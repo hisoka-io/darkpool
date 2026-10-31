@@ -116,7 +116,11 @@ interface State {
   readonly heads: readonly BlockId[];
   /** The whole-set nullifier sweep has covered every block up to this one, for every stored note. */
   readonly sweptThrough: number;
-  /** The head the last applied sweep read to, kept so a reorg under it is found from its hash. */
+  /**
+   * The block the sweep checkpoint stands on: the head the last applied sweep read to, or the ancestor a rollback
+   * moved the checkpoint back to. A sweep checks it by hash before reading past the checkpoint. Null only while
+   * `sweptThrough` is -1, when the next sweep reads from the deployment block.
+   */
   readonly sweptHead: BlockId | null;
   /** Notes a rollback dropped after they reached PSS; the next mirror write tombstones them. */
   readonly pendingTombstones: readonly DroppedNote[];
@@ -513,11 +517,12 @@ export class NoteStore {
           cursor: ancestor,
           heads: s.heads.filter((h) => !off(h) && h.number < below),
           sweptThrough: Math.min(s.sweptThrough, below),
-          // Every orphaned block lies above the ancestor, so a sweep head at or below it is still canonical.
+          // Every orphaned block lies above the ancestor, so a sweep head at or below it is still canonical; a
+          // higher one gives way to the ancestor, which the next sweep checks before it reads.
           sweptHead:
             s.sweptHead !== null && s.sweptHead.number <= below
               ? s.sweptHead
-              : null,
+              : ancestor,
           pendingTombstones: [...s.pendingTombstones, ...tombstones],
         },
         value: { droppedNotes: dropped, unspent, orphanedPlans },

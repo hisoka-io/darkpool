@@ -122,7 +122,10 @@ export interface SpendPipelineDeps {
   readonly entropy: EntropyPort;
   /** The complete compliance history (the runtime's producer). */
   readonly history: () => Promise<CompleteComplianceHistory>;
-  /** Brings the whole-set nullifier sweep to `latest`. */
+  /**
+   * Brings the whole-set nullifier sweep to `latest`: `sweepNullifiers` over `notes`, which checks the
+   * checkpoint's anchor block by hash before it reads past it.
+   */
   readonly sweep: () => Promise<void>;
   /** How long an action may hold its notes, in chain seconds. */
   readonly leaseSeconds: bigint;

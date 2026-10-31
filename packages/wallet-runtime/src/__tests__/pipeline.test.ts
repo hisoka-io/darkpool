@@ -17,6 +17,7 @@ import {
   NoxSubmitter,
   type NoxPaidExecutor,
 } from "../submit/nox.js";
+import { sweepNullifiers } from "../history/nullifiers.js";
 import { readPublicMemos } from "../history/publicMemos.js";
 import { funded, runtimeEnv, type RuntimeEnv } from "./fixtures/env.js";
 import { evenIncomingIndex } from "./fixtures/mint.js";
@@ -282,6 +283,22 @@ describe("spend pipeline", () => {
     };
     const err = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
     expect(err.code).toBe("INPUT_SPENT");
+    expect(env.submitter.calls).toEqual([]);
+  });
+
+  it("refuses at the pre-submit sweep an input spent in a block that replaced the select sweep's head", async () => {
+    const env = await runtimeEnv(30);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    env.prover.onProve = async () => {
+      env.pool.reorgFrom(33);
+      env.pool.spend(34, note!.nullifier);
+      env.pool.chain.mine(2);
+    };
+    const err = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(err.code).toBe("INPUT_SPENT");
+    expect(err.context.leafIndex).toBe(String(note!.leafIndex));
+    expect(env.notes.find(noteKey(note!))?.spent?.block.number).toBe(34);
     expect(env.submitter.calls).toEqual([]);
   });
 
@@ -684,6 +701,34 @@ describe("spend pipeline input selection", () => {
     };
     const err = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
     expect(err.code).toBe("INPUT_SPENT");
+    expect(proofs).toBe(0);
+    expect(env.submitter.calls).toEqual([]);
+  });
+
+  it("refuses at select an input spent in a block that replaced the last sweep head", async () => {
+    const env = await runtimeEnv(30);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    const config = env.pool.config;
+    await sweepNullifiers(
+      {
+        config,
+        chain: env.chain,
+        logs: RpcLogSource.over(env.pool.chain.rpc, config),
+      },
+      env.notes,
+    );
+    env.pool.reorgFrom(33);
+    env.pool.spend(34, note!.nullifier);
+    env.pool.chain.mine(2);
+    let proofs = 0;
+    env.prover.onProve = async () => {
+      proofs += 1;
+    };
+    const err = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(err.code).toBe("INPUT_SPENT");
+    expect(err.context.leafIndex).toBe(String(note!.leafIndex));
+    expect(env.notes.find(noteKey(note!))?.spent?.block.number).toBe(34);
     expect(proofs).toBe(0);
     expect(env.submitter.calls).toEqual([]);
   });

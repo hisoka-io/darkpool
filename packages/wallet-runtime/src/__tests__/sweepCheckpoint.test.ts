@@ -5,7 +5,10 @@ import { WalletRuntimeError } from "../errors.js";
 import { RpcLogSource, type LogSource } from "../chain/logs.js";
 import type { DiscoveryPort } from "../discovery/ports.js";
 import { readComplianceHistory } from "../history/compliance.js";
-import { sweepNullifiers } from "../history/nullifiers.js";
+import {
+  sweepNullifiers,
+  type NullifierSweepDeps,
+} from "../history/nullifiers.js";
 import { noteKey, type NoteView } from "../store/noteStore.js";
 import { syncWallet, type WalletSyncDeps } from "../walletSync.js";
 import { funded, runtimeEnv, type RuntimeEnv } from "./fixtures/env.js";
@@ -31,6 +34,15 @@ function deps(
     account: env.alice,
     history: async () => (await readComplianceHistory(historyDeps)).history,
     highWater: async () => ({ self, incoming: 0 }),
+  };
+}
+
+function sweepDeps(env: RuntimeEnv, logs?: LogSource): NullifierSweepDeps {
+  const config = env.pool.config;
+  return {
+    config,
+    chain: env.chain,
+    logs: logs ?? RpcLogSource.over(env.pool.chain.rpc, config),
   };
 }
 
@@ -216,5 +228,148 @@ describe("nullifier sweep checkpoint", () => {
       status: "failed",
       leased: [],
     });
+  });
+
+  it("re-reads the blocks that replaced the sweep head when an action sweeps between a reorg and the next sync", async () => {
+    const env = await runtimeEnv(20);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    await sweepNullifiers(sweepDeps(env), env.notes);
+    expect(env.notes.sweptThrough).toBe(25);
+    env.pool.reorgFrom(22);
+    env.pool.spend(23, note!.nullifier);
+    env.pool.chain.mine(2);
+    // An action's pre-step sweep runs before the next wallet sync.
+    await sweepNullifiers(sweepDeps(env), env.notes);
+    expect(env.notes.find(noteKey(note!))?.spent?.block.number).toBe(23);
+    expect(env.notes.sweptThrough).toBe(27);
+    await env.refresh();
+    await env.refresh();
+    const stored = env.notes.find(noteKey(note!))!;
+    expect(stored.spent?.block.number).toBe(23);
+    expect(env.notes.state(stored, view(env))).toBe("spent");
+  });
+
+  it("re-reads from below the checkpoint when the reorg starts at the sweep head's own block", async () => {
+    const env = await runtimeEnv(20);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    await sweepNullifiers(sweepDeps(env), env.notes);
+    expect(env.notes.sweptHead?.number).toBe(25);
+    env.pool.reorgFrom(25);
+    env.pool.spend(25, note!.nullifier);
+    env.pool.chain.mine(2);
+    await sweepNullifiers(sweepDeps(env), env.notes);
+    expect(env.notes.find(noteKey(note!))?.spent).toMatchObject({
+      block: { number: 25, hash: env.pool.chain.blocks[25]!.hash },
+    });
+    expect(env.notes.sweptHead).toEqual({
+      number: 27,
+      hash: env.pool.chain.blocks[27]!.hash,
+    });
+  });
+
+  it("fails REORG_TOO_DEEP and changes nothing when the reorg under the sweep head reaches below the reorg bound", async () => {
+    const env = await runtimeEnv(20);
+    await funded(env, [100n]);
+    env.pool.chain.mine(20);
+    await sweepNullifiers(sweepDeps(env), env.notes);
+    const head = env.notes.sweptHead;
+    expect(head?.number).toBe(40);
+    // The newest discovery head (block 20) sits below the bound 40 - maxReorgBlocks; the reorg takes it.
+    env.pool.reorgFrom(15);
+    env.pool.chain.mine(2);
+    const err = await sweepNullifiers(sweepDeps(env), env.notes).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(WalletRuntimeError);
+    expect((err as WalletRuntimeError).code).toBe("REORG_TOO_DEEP");
+    expect((err as WalletRuntimeError).context).toMatchObject({
+      block: "20",
+      floor: String(40 - env.pool.config.maxReorgBlocks),
+    });
+    expect(env.notes.sweptThrough).toBe(40);
+    expect(env.notes.sweptHead).toEqual(head);
+  });
+
+  it("discards a read whose anchor left the chain while it ran, and re-reads from the newest canonical discovery head", async () => {
+    const env = await runtimeEnv(20);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    await sweepNullifiers(sweepDeps(env), env.notes);
+    expect(env.notes.sweptHead?.number).toBe(25);
+    env.pool.chain.mine(3);
+    const inner = RpcLogSource.over(env.pool.chain.rpc, env.pool.config);
+    let reorged = false;
+    const reorging: LogSource = {
+      logs: async (query) => {
+        if (!reorged) {
+          reorged = true;
+          env.pool.reorgFrom(22);
+          env.pool.spend(23, note!.nullifier);
+          env.pool.chain.mine(2);
+        }
+        return inner.logs(query);
+      },
+    };
+    await sweepNullifiers(sweepDeps(env, reorging), env.notes);
+    expect(reorged).toBe(true);
+    expect(env.notes.find(noteKey(note!))?.spent?.block.number).toBe(23);
+    expect(env.notes.sweptThrough).toBe(30);
+  });
+
+  it("anchors the sweep of a sync when a reorg lands after the sync's own reorg check", async () => {
+    const env = await runtimeEnv(20);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    await sweepNullifiers(sweepDeps(env), env.notes);
+    let raced = false;
+    const racing: DiscoveryPort = {
+      sync: () => env.index.sync(),
+      match: async (tags) => {
+        const found = await env.index.match(tags);
+        if (!raced) {
+          raced = true;
+          env.pool.reorgFrom(22);
+          env.pool.spend(23, note!.nullifier);
+          env.pool.chain.mine(2);
+        }
+        return found;
+      },
+      leafAt: (i) => env.index.leafAt(i),
+    };
+    await syncWallet(deps(env, racing, 40));
+    expect(raced).toBe(true);
+    expect(env.notes.find(noteKey(note!))?.spent?.block.number).toBe(23);
+  });
+
+  it("checks the rollback ancestor before a sync's sweep reads past it", async () => {
+    const env = await runtimeEnv(30);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    await sweepNullifiers(sweepDeps(env), env.notes);
+    // The sync rolls the sweep head back to the cursor at 30; a second reorg then takes block 30 too.
+    env.pool.reorgFrom(33);
+    env.pool.chain.mine(3);
+    let raced = false;
+    const racing: DiscoveryPort = {
+      sync: () => env.index.sync(),
+      match: async (tags) => {
+        const found = await env.index.match(tags);
+        if (!raced) {
+          raced = true;
+          env.pool.reorgFrom(28);
+          env.pool.spend(29, note!.nullifier);
+          env.pool.chain.mine(2);
+        }
+        return found;
+      },
+      leafAt: (i) => env.index.leafAt(i),
+    };
+    const report = await syncWallet(deps(env, racing, 40));
+    expect(report.rolledBack).not.toBeNull();
+    expect(raced).toBe(true);
+    expect(env.notes.find(noteKey(note!))?.spent?.block.number).toBe(29);
   });
 });
