@@ -39,7 +39,7 @@ writeFileSync(
   `#!/bin/sh
 echo "$1" >> "$FAKE_BB_LOG"
 case "$1" in
-  --version) echo 5.0.0 ;;
+  --version) echo 5.3.0 ;;
   prove)
     stat -c '%a' "$(dirname "$5")" "$5" >> "$FAKE_BB_LOG"
     case "$FAKE_BB_MODE" in

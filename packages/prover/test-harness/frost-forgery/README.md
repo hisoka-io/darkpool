@@ -50,7 +50,7 @@ error: Failed constraint
      2: check_binding at src/main.nr:94:9
 ```
 
-Gold standard for the accept path (bb 5.0.0, UltraHonk):
+Gold standard for the accept path (bb 5.3.0, UltraHonk):
 
 ```
 nargo execute -> Circuit witness successfully solved

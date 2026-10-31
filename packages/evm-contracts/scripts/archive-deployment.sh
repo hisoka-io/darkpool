@@ -215,8 +215,8 @@ cat > "${ARCHIVE_DIR}/versions.json" << EOF
   "archived_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "solidity": "0.8.28",
   "compiler_settings": "resolved per contract in deployment.json versions.solidity and versions.solidityOverrides",
-  "noir": "1.0.0-beta.22",
-  "bb_js": "5.0.0",
+  "noir": "1.0.0",
+  "bb_js": "5.3.0",
   "hardhat": "$(npx hardhat --version 2>/dev/null || echo 'unknown')",
   "node": "$(node --version 2>/dev/null || echo 'unknown')",
   "archive_name": "${DEPLOYMENT_NAME}"

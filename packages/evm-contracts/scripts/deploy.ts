@@ -2508,8 +2508,8 @@ export async function deploy(
         ),
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         hardhat: require("hardhat/package.json").version,
-        noir: "1.0.0-beta.22",
-        bbjs: "5.0.0",
+        noir: "1.0.0",
+        bbjs: "5.3.0",
       },
       circuitHashes,
       vkHashes,

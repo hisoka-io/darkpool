@@ -21,7 +21,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-REQ_NARGO="1.0.0-beta.22"
+REQ_NARGO="1.0.0"
 REQ_JUST="1.40.0"
 # Single-sourced: the Node range from check-node.sh (better-sqlite3 ABI, mirrors "engines"), the Rust floor
 # from the toolchain the Nox workflow builds with.
@@ -32,8 +32,8 @@ if [ -z "$NODE_MIN_MAJOR" ] || [ -z "$NODE_MAX_MAJOR" ] || [ -z "$REQ_RUST" ]; t
     echo "check-deps: could not read the Node range from scripts/check-node.sh or the Rust pin from .github/workflows/nox-paid-e2e.yml" >&2
     exit 1
 fi
-REQ_BBJS="5.0.0"
-REQ_BB_NATIVE="5.0.0"
+REQ_BBJS="5.3.0"
+REQ_BB_NATIVE="5.3.0"
 REQ_TS="5.9.2"
 REQ_OZ_CONTRACTS="5.6.1"
 REQ_OZ_UPGRADEABLE="5.6.1"
@@ -230,7 +230,7 @@ if [ -x "$BB_NATIVE" ]; then
 else
     print_row "bb (native)" "Not Installed" "==$REQ_BB_NATIVE" "WARN"
     print_note "native bb absent at $BB_NATIVE: cannot regenerate --optimized verifiers or run Kage outer proving."
-    print_note "Install: bbup -v $REQ_BB_NATIVE (or point BB_NATIVE_PATH at an existing 5.0.0 binary)"
+    print_note "Install: bbup -v $REQ_BB_NATIVE (or point BB_NATIVE_PATH at an existing $REQ_BB_NATIVE binary)"
 fi
 
 if ! workstation_only "pkg-config, OpenSSL, Trufflehog CLI, direnv"; then

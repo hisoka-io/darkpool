@@ -25,11 +25,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json"
   },
   "dependencies": {
-    "@aztec/bb.js": "5.0.0",
+    "@aztec/bb.js": "5.3.0",
     "@aztec/foundation": "2.1.11",
     "@hisoka/howl-protocol": "workspace:*",
     "@hisoka/wallets": "workspace:*",
-    "@noir-lang/noir_js": "1.0.0-beta.22",
+    "@noir-lang/noir_js": "1.0.0",
     "@zk-kit/baby-jubjub": "^1.0.3"
   },
   "author": "hisoka-io",

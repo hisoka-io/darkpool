@@ -18,7 +18,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const BB_PATH = process.env.BB_NATIVE_PATH ?? resolve(homedir(), ".bb", "bb");
-const BB_VERSION = "5.0.0";
+const BB_VERSION = "5.3.0";
 
 const circuitsDir = resolve(__dirname, "../../circuits");
 const contractsDir = resolve(__dirname, "../../evm-contracts/contracts");
@@ -85,7 +85,7 @@ function generateOne(name, verifier) {
 
 function main() {
   console.log(
-    "--- Generating Solidity Verifiers (native bb 5.0 --optimized) ---",
+    `--- Generating Solidity Verifiers (native bb ${BB_VERSION} --optimized) ---`,
   );
   try {
     assertNativeBb();

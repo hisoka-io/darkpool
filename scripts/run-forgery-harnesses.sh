@@ -21,7 +21,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$REPO_ROOT/scripts/ci/lib/test-counts.sh"
 HARNESS_ROOT="$REPO_ROOT/packages/prover/test-harness"
 BB="${BB_NATIVE_PATH:-$HOME/.bb/bb}"
-BB_WANT="5.0.0"
+BB_WANT="5.3.0"
 
 # The reject / differential tests whose presence IS the harness's evidence. Each must actually execute.
 required_tests_for() {

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 // swap_settle (outer) proving/verifier-gen need native bb: recursion is excluded from the bb.js WASM build.
 export const BB_NATIVE_PATH: string =
   process.env.BB_NATIVE_PATH ?? resolve(homedir(), ".bb", "bb");
-export const BB_NATIVE_VERSION = "5.0.0";
+export const BB_NATIVE_VERSION = "5.3.0";
 
 // verify_proof_with_type proof-type: 6 = HONK_ZK; 7 (HN_FINAL) is rejected by UltraBuilder.
 export const KAGE_PROOF_TYPE = 6;

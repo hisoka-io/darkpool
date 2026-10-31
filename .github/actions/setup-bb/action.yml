@@ -7,18 +7,17 @@ description: Install the pinned native Barretenberg CLI at ~/.bb/bb from a check
 #
 # The release asset is fetched directly and checked against a pinned sha256 before it is unpacked, so no installer
 # script from a moving branch runs on the runner. The digest is the one GitHub publishes for
-# barretenberg-amd64-linux.tar.gz on the v5.0.0 release of both AztecProtocol/barretenberg and
-# AztecProtocol/aztec-packages; its bb binary is byte-identical to the one the committed verifiers were generated
-# with. A version bump changes both inputs together.
+# barretenberg-amd64-linux.tar.gz on the AztecProtocol/barretenberg v5.3.0 release; that bb regenerates the
+# committed verifiers byte-for-byte (scripts/check-vk-identity.sh). A version bump changes both inputs together.
 inputs:
   version:
     description: bb version to install
     required: false
-    default: 5.0.0
+    default: 5.3.0
   sha256:
     description: sha256 of barretenberg-amd64-linux.tar.gz for that version
     required: false
-    default: 4b42a64a0587e1e15089f7a20c87fa2d8a092acb4fc95465a798a73b98ba794d
+    default: 673412eed80fa30aeaa1c688b1d1957dab8b04f3e94784e5c5fbc35cd07af9c0
 
 runs:
   using: composite

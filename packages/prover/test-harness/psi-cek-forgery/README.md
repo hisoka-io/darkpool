@@ -57,7 +57,7 @@ nargo test                   # the differential (11 tests)
 
 ## Gold standard
 
-`run-gold-standard.sh` proves the ablated forgery with native `bb` 5.0.0 and verifies it:
+`run-gold-standard.sh` proves the ablated forgery with native `bb` 5.3.0 and verifies it:
 
 ```
 Proof verified successfully

@@ -34,7 +34,7 @@ t-of-n group produces one signature and the circuit verifies it like any other s
 
 - Node 20
 - pnpm 10
-- [Nargo 1.0.0-beta.22](https://noir-lang.org)
+- [Nargo 1.0.0](https://noir-lang.org)
 - [Foundry](https://getfoundry.sh)
 
 ```bash

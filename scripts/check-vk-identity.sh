@@ -49,7 +49,8 @@ command -v nargo >/dev/null || die "nargo not found on PATH"
 
 # Toolchain pins are read from their single sources, so a bump there is enforced here without an edit.
 REQ_BB="$(sed -nE 's/^const BB_VERSION = "([^"]+)";.*/\1/p' "$GENERATOR")"
-REQ_NARGO="$(sed -nE 's/^ *default: *([0-9][^ ]*) *$/\1/p' "$NARGO_ACTION")"
+# Only the `version` input's default: the action's `sha256` input has a default line of its own.
+REQ_NARGO="$(sed -nE '/^  version:/,/^  [a-z]/s/^ *default: *([0-9][^ ]*) *$/\1/p' "$NARGO_ACTION")"
 [ -n "$REQ_BB" ] || die "could not read BB_VERSION from $GENERATOR"
 [ -n "$REQ_NARGO" ] || die "could not read the nargo pin from $NARGO_ACTION"
 BB="${BB_NATIVE_PATH:-$HOME/.bb/bb}"
