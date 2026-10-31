@@ -1027,6 +1027,7 @@ export class SpendPipeline {
       }
     } catch (cause) {
       if (cause instanceof WalletRuntimeError) throw cause;
+      // Discovery port failures arrive as runtime errors, so a plain failure here is the PSS-held counter's.
       throw new WalletRuntimeError(
         "PSS_UNAVAILABLE",
         `reconciling the self counter with the chain failed at indices [${from}, ${to}): ${describeCause(cause)}`,

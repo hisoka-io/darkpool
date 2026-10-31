@@ -473,6 +473,41 @@ describe("spend pipeline", () => {
     expect(env.notes.plans[0]).toMatchObject({ status: "failed", leased: [] });
   });
 
+  it("names a discovery failure in the counter reconcile DISCOVERY_UNAVAILABLE and a counter failure PSS_UNAVAILABLE", async () => {
+    const env = await runtimeEnv();
+    const [note] = await funded(env, [100n]);
+    let proofs = 0;
+    env.prover.onProve = async () => {
+      proofs += 1;
+    };
+    const index = env.index as unknown as {
+      match: (tags: readonly Fr[]) => Promise<unknown>;
+    };
+    const match = index.match.bind(env.index);
+    index.match = async () => {
+      throw new Error("feed connection reset");
+    };
+    const discovery = await failure(
+      env.pipeline.withdraw(note!, 30n, RECIPIENT),
+    );
+    expect(discovery.code).toBe("DISCOVERY_UNAVAILABLE");
+    expect(discovery.context.operation).toBe("match");
+    expect(discovery.message).toContain("feed connection reset");
+
+    index.match = match;
+    const counter = env.counter as unknown as {
+      highWater: (scope: string) => Promise<number>;
+    };
+    counter.highWater = async () => {
+      throw new Error("state payload unreadable");
+    };
+    const pss = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(pss.code).toBe("PSS_UNAVAILABLE");
+    expect(pss.context.operation).toBe("reconcile");
+    expect(proofs).toBe(0);
+    expect(env.notes.plans.map((p) => p.status)).toEqual(["failed", "failed"]);
+  });
+
   it("refuses to mint on a read-only install before reserving any ephemeral index", async () => {
     const env = await runtimeEnv();
     const [note] = await funded(env, [100n]);
