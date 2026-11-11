@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { ethers } from "hardhat";
+import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -10,6 +10,7 @@ import {
   KAGE_MODULE_LAYOUT,
   LAUNCH_TOKENS,
   MULTISIG_CIRCUIT_IDS,
+  SAFE_PROXY_CODE_HASHES,
   SAFE_SINGLETONS,
   assertFeeAssets,
   assertSafeControls,
@@ -34,6 +35,8 @@ import { assertSokaChain } from "../../scripts/deploy-soka";
 import {
   checkKageModule,
   checkScheduledKageRegistration,
+  readLogsInRanges,
+  scheduleScanFromEnv,
   scheduledKageRegistrationProblems,
 } from "../../scripts/check-kage-module";
 
@@ -48,6 +51,29 @@ const OTHER_TOKEN = "0x1111111111111111111111111111111111111111";
 const SAFE_SENTINEL = "0x0000000000000000000000000000000000000001";
 const SAFE_GUARD_SLOT = ethers.id("guard_manager.guard.address");
 const SAFE_V141_L2_SINGLETON = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762";
+const SAFE_V130_SINGLETON = "0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552";
+const SAFE_V130_PROXY_CODE_HASH =
+  "0xb89c1b3bdf2cf8827818646bce9a8f6e372885f8c55e5c07acbd307cb133b000";
+const SAFE_V141_PROXY_CODE_HASH =
+  "0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c";
+// Proxy creation code exactly as proxyCreationCode() returns it from the v1.3.0 GnosisSafeProxyFactory
+// 0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2 and the v1.4.1 SafeProxyFactory 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67,
+// the factories safe-global/safe-deployments lists in src/assets/v1.3.0/proxy_factory.json and
+// src/assets/v1.4.1/safe_proxy_factory.json. The constructor stores its singleton argument in slot 0.
+const SAFE_V130_PROXY_CREATION =
+  "0x608060405234801561001057600080fd5b506040516101e63803806101e68339818101604052602081101561003357600080fd5b8101908080519060200190929190505050600073ffffffffffffffffffffffffffffffffffffffff168173ffffffffffffffffffffffffffffffffffffffff1614156100ca576040517f08c379a00000000000000000000000000000000000000000000000000000000081526004018080602001828103825260228152602001806101c46022913960400191505060405180910390fd5b806000806101000a81548173ffffffffffffffffffffffffffffffffffffffff021916908373ffffffffffffffffffffffffffffffffffffffff1602179055505060ab806101196000396000f3fe608060405273ffffffffffffffffffffffffffffffffffffffff600054167fa619486e0000000000000000000000000000000000000000000000000000000060003514156050578060005260206000f35b3660008037600080366000845af43d6000803e60008114156070573d6000fd5b3d6000f3fea2646970667358221220d1429297349653a4918076d650332de1a1068c5f3e07c5c82360c277770b955264736f6c63430007060033496e76616c69642073696e676c65746f6e20616464726573732070726f7669646564";
+const SAFE_V141_PROXY_CREATION =
+  "0x608060405234801561001057600080fd5b506040516101e63803806101e68339818101604052602081101561003357600080fd5b8101908080519060200190929190505050600073ffffffffffffffffffffffffffffffffffffffff168173ffffffffffffffffffffffffffffffffffffffff1614156100ca576040517f08c379a00000000000000000000000000000000000000000000000000000000081526004018080602001828103825260228152602001806101c46022913960400191505060405180910390fd5b806000806101000a81548173ffffffffffffffffffffffffffffffffffffffff021916908373ffffffffffffffffffffffffffffffffffffffff1602179055505060ab806101196000396000f3fe608060405273ffffffffffffffffffffffffffffffffffffffff600054167fa619486e0000000000000000000000000000000000000000000000000000000060003514156050578060005260206000f35b3660008037600080366000845af43d6000803e60008114156070573d6000fd5b3d6000f3fea264697066735822122003d1488ee65e08fa41e58e888a9865554c535f2c77126a82cb4c0f917f31441364736f6c63430007060033496e76616c69642073696e676c65746f6e20616464726573732070726f7669646564";
+// Stands in for a Safe singleton on the in-process chain, which has none. A proxy delegatecalls it, so it reads the
+// proxy's own storage: it answers selector s with the words stored from slot s + 1 on, cut to the byte length held
+// in slot s, and reverts when slot s is empty. One stand-in then serves proxies with different owners.
+const SAFE_SINGLETON_STAND_IN =
+  "0x60003560e01c805480601057600080fd5b60005b81811015602d578060051c83016001015481526020016013565b506000f3";
+// Every deploy in this file writes its record, latest pointer and secrets here, never into the package's deployments/.
+const DEPLOY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "launch-chain-"));
+after(function () {
+  fs.rmSync(DEPLOY_DIR, { recursive: true, force: true });
+});
 
 function tokensOf(chainId: bigint): { usdc: string; weth: string } {
   const tokens = LAUNCH_TOKENS.get(chainId);
@@ -108,6 +134,50 @@ function errorOf(body: () => unknown): string {
   throw new Error("expected a throw");
 }
 
+async function rejectionOf(pending: Promise<unknown>): Promise<string> {
+  try {
+    await pending;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+  throw new Error("expected a rejection");
+}
+
+/** Runs `body` while the in-process node refuses eth_getLogs over more than `cap` blocks, as hosted providers do. */
+async function withLogRangeCap<T>(
+  cap: number,
+  body: () => Promise<T>,
+): Promise<T> {
+  const provider = network.provider;
+  const send = provider.send;
+  provider.send = async (
+    method: string,
+    params?: unknown[],
+  ): Promise<unknown> => {
+    if (method === "eth_getLogs") {
+      const [filter] = (params ?? []) as {
+        fromBlock?: string;
+        toBlock?: string;
+      }[];
+      const latest = Number(await send.call(provider, "eth_blockNumber", []));
+      const block = (tag: string | undefined): number =>
+        tag === undefined || tag === "latest" ? latest : Number(tag);
+      const blocks = block(filter?.toBlock) - block(filter?.fromBlock) + 1;
+      if (blocks > cap) {
+        throw new Error(
+          `eth_getLogs over ${blocks} blocks exceeds the ${cap}-block cap`,
+        );
+      }
+    }
+    return send.call(provider, method, params);
+  };
+  try {
+    return await body();
+  } finally {
+    provider.send = send;
+  }
+}
+
 /**
  * Runtime code that answers each listed selector with fixed ABI-encoded bytes and reverts on anything else, so a
  * Safe's owner set can be served at an address without a Safe deployment on the in-process chain.
@@ -139,33 +209,108 @@ function fixedResponseCode(responses: ReadonlyMap<string, string>): string {
   return `0x${prologue}${dispatch}600080fd${cases}${blobs}`;
 }
 
-function safeCode(
+/** ABI-encoded answers to the three Safe getters the launch gate reads, by selector. */
+function safeGetterResponses(
   owners: readonly string[],
   threshold: number,
-  modules: readonly string[] = [],
-): string {
+  modules: readonly string[],
+): Map<string, string> {
   const iface = new ethers.Interface([
     "function getOwners() view returns (address[])",
     "function getThreshold() view returns (uint256)",
     "function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)",
   ]);
   const coder = ethers.AbiCoder.defaultAbiCoder();
-  return fixedResponseCode(
-    new Map([
-      [
-        iface.getFunction("getOwners")?.selector ?? "",
-        coder.encode(["address[]"], [owners]),
-      ],
-      [
-        iface.getFunction("getThreshold")?.selector ?? "",
-        coder.encode(["uint256"], [threshold]),
-      ],
-      [
-        iface.getFunction("getModulesPaginated")?.selector ?? "",
-        coder.encode(["address[]", "address"], [modules, SAFE_SENTINEL]),
-      ],
+  return new Map([
+    [
+      iface.getFunction("getOwners")?.selector ?? "",
+      coder.encode(["address[]"], [owners]),
+    ],
+    [
+      iface.getFunction("getThreshold")?.selector ?? "",
+      coder.encode(["uint256"], [threshold]),
+    ],
+    [
+      iface.getFunction("getModulesPaginated")?.selector ?? "",
+      coder.encode(["address[]", "address"], [modules, SAFE_SENTINEL]),
+    ],
+  ]);
+}
+
+function safeCode(
+  owners: readonly string[],
+  threshold: number,
+  modules: readonly string[] = [],
+): string {
+  return fixedResponseCode(safeGetterResponses(owners, threshold, modules));
+}
+
+async function setStorageWord(
+  address: string,
+  slot: bigint | string,
+  word: string,
+): Promise<void> {
+  await ethers.provider.send("hardhat_setStorageAt", [
+    address,
+    ethers.toQuantity(slot),
+    ethers.zeroPadValue(word, 32),
+  ]);
+}
+
+/** Deploys an official proxy's creation code with `singleton` as its constructor argument; returns the proxy. */
+async function deployProxy(
+  creationCode: string,
+  singleton: string,
+): Promise<string> {
+  // Not the deployer, whose nonce the forced-rules cases pin.
+  const [, , , fixtureSigner] = await ethers.getSigners();
+  const tx = await fixtureSigner.sendTransaction({
+    data: ethers.concat([
+      creationCode,
+      ethers.AbiCoder.defaultAbiCoder().encode(["address"], [singleton]),
     ]),
-  );
+  });
+  const proxy = (await tx.wait())?.contractAddress;
+  if (proxy === null || proxy === undefined) {
+    throw new Error(`proxy creation ${tx.hash} created no contract`);
+  }
+  return ethers.getAddress(proxy);
+}
+
+/**
+ * A Safe as the launch gate meets it: the official v1.4.1 SafeProxy deployed over `singleton`, which holds the
+ * singleton stand-in, with the getter answers and the guard in the proxy's own storage.
+ */
+async function installSafe(
+  owners: readonly string[],
+  threshold: number,
+  modules: readonly string[] = [],
+  guard: string | null = null,
+  singleton: string = SAFE_V141_L2_SINGLETON,
+): Promise<string> {
+  await ethers.provider.send("hardhat_setCode", [
+    singleton,
+    SAFE_SINGLETON_STAND_IN,
+  ]);
+  const proxy = await deployProxy(SAFE_V141_PROXY_CREATION, singleton);
+  for (const [selector, data] of safeGetterResponses(
+    owners,
+    threshold,
+    modules,
+  )) {
+    const base = BigInt(selector);
+    const bytes = ethers.getBytes(data);
+    await setStorageWord(proxy, base, ethers.toBeHex(bytes.length));
+    for (let word = 0; word * 32 < bytes.length; word++) {
+      await setStorageWord(
+        proxy,
+        base + 1n + BigInt(word),
+        ethers.hexlify(bytes.slice(word * 32, word * 32 + 32)),
+      );
+    }
+  }
+  if (guard !== null) await setStorageWord(proxy, SAFE_GUARD_SLOT, guard);
+  return proxy;
 }
 
 function controls(
@@ -174,6 +319,7 @@ function controls(
   modules: readonly string[] = [],
   guardWord: string = ethers.ZeroHash,
   singletonWord: string = ethers.zeroPadValue(SAFE_V141_L2_SINGLETON, 32),
+  codeHash: string = SAFE_V141_PROXY_CODE_HASH,
 ): SafeControls {
   return {
     ...ownership(
@@ -184,8 +330,12 @@ function controls(
     modules,
     guardWord,
     singletonWord,
+    codeHash,
   };
 }
+
+const randomOwners = (n: number): string[] =>
+  Array.from({ length: n }, () => ethers.Wallet.createRandom().address);
 
 function ownership(
   label: string,
@@ -495,11 +645,15 @@ describe("launch-chain rules: pure checks", function () {
     });
   });
 
-  describe("Safe singleton", function () {
+  describe("Safe proxy and singleton", function () {
     const singletonWord = (address: string): string =>
       ethers.zeroPadValue(address, 32);
-    const withSingleton = (word: string): SafeControls =>
-      controls("GOV_SAFE", 3n, [], ethers.ZeroHash, word);
+    const withSingleton = (
+      word: string,
+      codeHash: string = SAFE_V141_PROXY_CODE_HASH,
+    ): SafeControls =>
+      controls("GOV_SAFE", 3n, [], ethers.ZeroHash, word, codeHash);
+    const listedWord = singletonWord(SAFE_V141_L2_SINGLETON);
 
     it("lists exactly the reviewed v1.3.0 and v1.4.1 singletons", function () {
       expect([...SAFE_SINGLETONS.keys()]).to.deep.equal([
@@ -512,12 +666,24 @@ describe("launch-chain rules: pure checks", function () {
       ]);
     });
 
-    it("accepts a Safe proxy on every official singleton off the test chains", function () {
-      for (const [address, description] of SAFE_SINGLETONS) {
-        for (const chain of [ETHEREUM, ARBITRUM_ONE]) {
-          expect(
-            assertSafeSingleton(chain, withSingleton(singletonWord(address))),
-          ).to.equal(description);
+    it("lists exactly the reviewed v1.3.0 and v1.4.1 proxy runtimes", function () {
+      expect([...SAFE_PROXY_CODE_HASHES]).to.deep.equal([
+        [SAFE_V130_PROXY_CODE_HASH, "v1.3.0 GnosisSafeProxy"],
+        [SAFE_V141_PROXY_CODE_HASH, "v1.4.1 SafeProxy"],
+      ]);
+    });
+
+    it("accepts either official proxy over every official singleton off the test chains", function () {
+      for (const [codeHash, proxy] of SAFE_PROXY_CODE_HASHES) {
+        for (const [address, singleton] of SAFE_SINGLETONS) {
+          for (const chain of [ETHEREUM, ARBITRUM_ONE]) {
+            expect(
+              assertSafeSingleton(
+                chain,
+                withSingleton(singletonWord(address), codeHash),
+              ),
+            ).to.deep.equal({ proxy, singleton });
+          }
         }
       }
     });
@@ -525,12 +691,40 @@ describe("launch-chain rules: pure checks", function () {
     it("refuses a contract whose slot 0 is empty or an unreviewed address off the test chains", function () {
       const imposter = ethers.Wallet.createRandom().address;
       for (const word of [ethers.ZeroHash, singletonWord(imposter)]) {
-        expect(
-          errorOf(() => assertSafeSingleton(ARBITRUM_ONE, withSingleton(word))),
-        ).to.contain(
+        const message = errorOf(() =>
+          assertSafeSingleton(ARBITRUM_ONE, withSingleton(word)),
+        );
+        expect(message).to.contain(
           `has storage slot 0 ${word}, which is not an official Safe v1.3.0 or v1.4.1 singleton`,
         );
+        expect(message).to.not.contain("proxy (SAFE_PROXY_CODE_HASHES)");
       }
+    });
+
+    it("refuses code that is not an official Safe proxy off the test chains, whatever slot 0 holds", function () {
+      const getterCode = ethers.keccak256(safeCode(randomOwners(3), 2));
+      const delegatedEoa = ethers.keccak256(
+        ethers.concat(["0xef0100", SAFE_V141_L2_SINGLETON]),
+      );
+      for (const codeHash of [getterCode, delegatedEoa]) {
+        const message = errorOf(() =>
+          assertSafeSingleton(ETHEREUM, withSingleton(listedWord, codeHash)),
+        );
+        expect(message).to.contain(
+          `has runtime code hash ${codeHash}, which is not an official Safe v1.3.0 or v1.4.1 proxy`,
+        );
+        expect(message).to.not.contain("singleton (SAFE_SINGLETONS)");
+      }
+      expect(
+        errorOf(() =>
+          assertSafeSingleton(
+            ARBITRUM_ONE,
+            withSingleton(ethers.ZeroHash, getterCode),
+          ),
+        ),
+      ).to.contain(
+        `proxy (SAFE_PROXY_CODE_HASHES) and has storage slot 0 ${ethers.ZeroHash}`,
+      );
     });
 
     it("refuses a slot 0 word with bytes above the address set", function () {
@@ -540,9 +734,15 @@ describe("launch-chain rules: pure checks", function () {
       ).to.contain("is not an official Safe");
     });
 
-    it("leaves an unreviewed singleton to the operator on a test chain", function () {
+    it("leaves an unreviewed proxy or singleton to the operator on a test chain", function () {
       expect(
         assertSafeSingleton(ARBITRUM_SEPOLIA, withSingleton(ethers.ZeroHash)),
+      ).to.equal(null);
+      expect(
+        assertSafeSingleton(
+          ARBITRUM_SEPOLIA,
+          withSingleton(listedWord, ethers.ZeroHash),
+        ),
       ).to.equal(null);
     });
   });
@@ -619,6 +819,22 @@ describe("launch-chain rules: pure checks", function () {
               controls("GOV_SAFE", 3n, [], ethers.ZeroHash, ethers.ZeroHash),
             ),
           "is not an official Safe v1.3.0 or v1.4.1 singleton",
+        ],
+        [
+          "Safe proxy code",
+          () =>
+            assertSafeSingleton(
+              HARDHAT,
+              controls(
+                "GOV_SAFE",
+                3n,
+                [],
+                ethers.ZeroHash,
+                ethers.zeroPadValue(SAFE_V141_L2_SINGLETON, 32),
+                ethers.keccak256(safeCode([a, b], 2)),
+              ),
+            ),
+          "is not an official Safe v1.3.0 or v1.4.1 proxy",
         ],
         [
           "multisig verifiers",
@@ -914,6 +1130,80 @@ describe("launch-chain rules: pure checks", function () {
     });
   });
 
+  describe("Kage schedule log search", function () {
+    it("reads a block range in requests no longer than the configured block count, oldest first", async function () {
+      const requests: [number, number][] = [];
+      const read = async (from: number, to: number): Promise<number[]> => {
+        requests.push([from, to]);
+        if (to - from + 1 > 4) throw new Error("range over the cap");
+        return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+      };
+      expect(await readLogsInRanges(5, 27, 4, read)).to.deep.equal(
+        Array.from({ length: 23 }, (_, i) => 5 + i),
+      );
+      expect(requests).to.deep.equal([
+        [5, 8],
+        [9, 12],
+        [13, 16],
+        [17, 20],
+        [21, 24],
+        [25, 27],
+      ]);
+      requests.length = 0;
+      expect(await readLogsInRanges(7, 7, 4, read)).to.deep.equal([7]);
+      expect(requests).to.deep.equal([[7, 7]]);
+    });
+
+    it("names the range a capped provider refuses, and refuses an empty or inverted search", async function () {
+      const capped = async (from: number, to: number): Promise<number[]> => {
+        if (to - from + 1 > 10) {
+          throw new Error("query exceeds max block range 10");
+        }
+        return [];
+      };
+      expect(await rejectionOf(readLogsInRanges(0, 99, 50, capped))).to.equal(
+        "eth_getLogs over blocks 0..49 failed (50 blocks per request; lower LOG_RANGE_BLOCKS if the provider " +
+          "caps the range): query exceeds max block range 10",
+      );
+      expect(await rejectionOf(readLogsInRanges(0, 99, 0, capped))).to.contain(
+        "log range 0 must be a positive whole number of blocks",
+      );
+      expect(await rejectionOf(readLogsInRanges(10, 9, 5, capped))).to.contain(
+        "log search starts at block 10, above its end block 9",
+      );
+    });
+
+    it("takes the search start and request size from the environment, defaulting to the record and 10000 blocks", function () {
+      withEnv({ KAGE_SCHEDULE_FROM_BLOCK: "", LOG_RANGE_BLOCKS: "" }, () => {
+        expect(scheduleScanFromEnv()).to.deep.equal({
+          fromBlock: null,
+          rangeBlocks: 10000,
+        });
+      });
+      withEnv(
+        { KAGE_SCHEDULE_FROM_BLOCK: "123", LOG_RANGE_BLOCKS: "2000" },
+        () => {
+          expect(scheduleScanFromEnv()).to.deep.equal({
+            fromBlock: 123,
+            rangeBlocks: 2000,
+          });
+        },
+      );
+      for (const raw of ["0", "-5", "1.5", "1e3", "abc"]) {
+        withEnv({ KAGE_SCHEDULE_FROM_BLOCK: "", LOG_RANGE_BLOCKS: raw }, () => {
+          expect(errorOf(scheduleScanFromEnv)).to.contain(
+            `LOG_RANGE_BLOCKS=${raw} must be a whole number of at least 1`,
+          );
+        });
+      }
+      withEnv({ KAGE_SCHEDULE_FROM_BLOCK: "-1", LOG_RANGE_BLOCKS: "" }, () => {
+        expect(errorOf(scheduleScanFromEnv)).to.contain(
+          "KAGE_SCHEDULE_FROM_BLOCK=-1 must be a whole number of at least 0",
+        );
+      });
+    });
+  });
+
   it("refuses to deploy SOKA off the test chains", function () {
     for (const id of [ETHEREUM, ARBITRUM_ONE, 43114n]) {
       expect(errorOf(() => assertSokaChain(id))).to.contain(
@@ -980,8 +1270,17 @@ async function quietDeploy(env: Record<string, string>): Promise<{
   console.log = (...args: unknown[]) => {
     lines.push(args.map(String).join(" "));
   };
+  const deployDir = env.DEPLOYMENTS_DIR ?? DEPLOY_DIR;
   try {
-    const result = await withEnvAsync(env, () => deploy());
+    const result = await withEnvAsync(
+      { ...env, DEPLOYMENTS_DIR: deployDir },
+      () => deploy(),
+    );
+    if (path.dirname(result.deployFile) !== deployDir) {
+      throw new Error(
+        `deploy wrote its record to ${result.deployFile}, outside DEPLOYMENTS_DIR ${deployDir}`,
+      );
+    }
     return {
       ok: true,
       output: lines.join("\n"),
@@ -1027,16 +1326,8 @@ describe("launch-shaped deployment on the in-process chain", function () {
     const feeToken = await (
       await ethers.getContractFactory("MockERC20")
     ).deploy("Fee Coin", "FEE", 6);
-    govSafe = ethers.Wallet.createRandom().address;
-    guardianSafe = ethers.Wallet.createRandom().address;
-    await ethers.provider.send("hardhat_setCode", [
-      govSafe,
-      safeCode(govOwners, 3),
-    ]);
-    await ethers.provider.send("hardhat_setCode", [
-      guardianSafe,
-      safeCode(guardianOwners, 2),
-    ]);
+    govSafe = await installSafe(govOwners, 3);
+    guardianSafe = await installSafe(guardianOwners, 2);
     run = await quietDeploy({
       ...NO_KEY_ENV,
       DEPLOYMENTS_DIR: deployDir,
@@ -1404,6 +1695,63 @@ describe("Kage module deployment on the in-process chain", function () {
     ]);
   });
 
+  it("finds the scheduled registration through a provider that caps log ranges, and names a search that starts after it", async function () {
+    const id = await scheduleOnly([
+      {
+        target: kage.moduleRegistration.target,
+        data: kage.moduleRegistration.data,
+      },
+    ]);
+    const scheduledAt = await ethers.provider.getBlockNumber();
+    await ethers.provider.send("evm_mine", []);
+    const realLog = console.log;
+    console.log = () => undefined;
+    try {
+      await withLogRangeCap(3, () =>
+        checkScheduledKageRegistration(recordFile, id, {
+          fromBlock: null,
+          rangeBlocks: 3,
+        }),
+      );
+      expect(
+        await rejectionOf(
+          withLogRangeCap(3, () =>
+            checkScheduledKageRegistration(recordFile, id, {
+              fromBlock: null,
+              rangeBlocks: 10000,
+            }),
+          ),
+        ),
+      ).to.match(
+        /eth_getLogs over blocks \d+\.\.\d+ failed \(10000 blocks per request; .*exceeds the 3-block cap/,
+      );
+      const latest = await ethers.provider.getBlockNumber();
+      expect(
+        await rejectionOf(
+          checkScheduledKageRegistration(recordFile, id, {
+            fromBlock: scheduledAt + 1,
+            rangeBlocks: 3,
+          }),
+        ),
+      ).to.contain(
+        `is pending but blocks ${scheduledAt + 1}..${latest} hold no CallScheduled event for it; set ` +
+          "KAGE_SCHEDULE_FROM_BLOCK at or below the block that scheduled it",
+      );
+      expect(
+        await rejectionOf(
+          checkScheduledKageRegistration(recordFile, id, {
+            fromBlock: latest + 1000,
+            rangeBlocks: 3,
+          }),
+        ),
+      ).to.contain(
+        `The search start block ${latest + 1000} (KAGE_SCHEDULE_FROM_BLOCK) is above the latest block ${latest}`,
+      );
+    } finally {
+      console.log = realLog;
+    }
+  });
+
   it("refuses a scheduled registration with an unbounded past window, another verifier or another controller", async function () {
     const target = record.contracts.darkPool;
     const unbounded = await scheduleOnly([
@@ -1623,9 +1971,8 @@ describe("archive-deployment.sh", function () {
   this.timeout(600000);
 
   const root = path.join(__dirname, "../..");
-  const deployments = path.join(root, "deployments");
+  const deployments = DEPLOY_DIR;
   let name: string;
-  const created: string[] = [];
 
   function archive(deploymentName: string): {
     status: number | null;
@@ -1634,7 +1981,11 @@ describe("archive-deployment.sh", function () {
     const r = spawnSync(
       "bash",
       [path.join(root, "scripts/archive-deployment.sh"), deploymentName],
-      { cwd: root, encoding: "utf8" },
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, DEPLOYMENTS_DIR: deployments },
+      },
     );
     return { status: r.status, output: `${r.stdout}${r.stderr}` };
   }
@@ -1656,13 +2007,6 @@ describe("archive-deployment.sh", function () {
     );
     const deployFile = /Deployment record: (\S+)/.exec(r.output)?.[1] ?? "";
     name = path.basename(deployFile, ".json");
-    created.push(path.join(deployments, "archives", name));
-  });
-
-  after(function () {
-    for (const target of created) {
-      fs.rmSync(target, { recursive: true, force: true });
-    }
   });
 
   it("archives the stub verifier, the hook interface and both payment adapters' identity", function () {
@@ -1670,6 +2014,9 @@ describe("archive-deployment.sh", function () {
     expect(r.status, r.output).to.equal(0);
     expect(r.output).to.contain(
       "Circuit artifacts and verifier VK hashes match the record",
+    );
+    expect(r.output).to.contain(
+      "Verifier runtime code hashes match the record",
     );
     const dir = path.join(deployments, "archives", name);
     expect(
@@ -1701,6 +2048,26 @@ describe("archive-deployment.sh", function () {
         { address: string; codeHash: string; constructorArgs: unknown[] }
       >;
     };
+    const archivedRuntimeHash = (verifier: string): string =>
+      ethers.keccak256(
+        (
+          JSON.parse(
+            fs.readFileSync(
+              path.join(dir, `verifiers/${verifier}.json`),
+              "utf8",
+            ),
+          ) as { deployedBytecode: string }
+        ).deployedBytecode,
+      );
+    for (const slot of record.verifierSlots) {
+      expect(
+        archivedRuntimeHash(slot.verifier),
+        `slot ${slot.circuitId}`,
+      ).to.equal(slot.codeHash);
+    }
+    expect(archivedRuntimeHash("KageVerifier")).to.equal(
+      record.contractCodeHashes.kageVerifier,
+    );
     expect(identity.settlementHook.contract).to.equal(
       record.contracts.darkPool,
     );
@@ -1770,10 +2137,76 @@ describe("archive-deployment.sh", function () {
       const broken = `${name}-${label}`;
       const brokenFile = path.join(deployments, `${broken}.json`);
       fs.writeFileSync(brokenFile, JSON.stringify(record));
-      created.push(brokenFile, path.join(deployments, "archives", broken));
       const r = archive(broken);
       expect(r.status, label).to.equal(1);
       expect(r.output, label).to.contain("is not the build");
+      expect(r.output, label).to.contain(message);
+      expect(
+        fs.existsSync(path.join(deployments, "archives", broken)),
+        label,
+      ).to.equal(false);
+    }
+  });
+
+  it("refuses a record whose deployed verifier code is not the compiled verifier", function () {
+    const source = JSON.parse(
+      fs.readFileSync(path.join(deployments, `${name}.json`), "utf8"),
+    ) as {
+      verifierSlots: LaunchRecord["verifierSlots"];
+      contractCodeHashes: Record<string, string>;
+    };
+    const otherHash = (hash: string): string =>
+      hash.replace(/.$/, (c) => (c === "0" ? "1" : "0"));
+    const transfer = source.verifierSlots[2];
+    const stub = source.verifierSlots[6];
+    const kage = source.contractCodeHashes.kageVerifier;
+    expect([transfer.verifier, stub.verifier]).to.deep.equal([
+      "TransferVerifier",
+      "RevertingVerifier",
+    ]);
+    const cases: [string, (r: typeof source) => void, string][] = [
+      [
+        "slot-code",
+        (r) => {
+          r.verifierSlots[2].codeHash = otherHash(transfer.codeHash);
+        },
+        `TransferVerifier runtime code keccak256 ${transfer.codeHash}, record verifierSlots[2] ${otherHash(transfer.codeHash)}`,
+      ],
+      [
+        "stub-code",
+        (r) => {
+          r.verifierSlots[6].codeHash = otherHash(stub.codeHash);
+        },
+        `RevertingVerifier runtime code keccak256 ${stub.codeHash}, record verifierSlots[6] ${otherHash(stub.codeHash)}`,
+      ],
+      [
+        "kage-code",
+        (r) => {
+          r.contractCodeHashes.kageVerifier = otherHash(kage);
+        },
+        `KageVerifier runtime code keccak256 ${kage}, record contractCodeHashes.kageVerifier ${otherHash(kage)}`,
+      ],
+      [
+        "unknown-verifier",
+        (r) => {
+          r.verifierSlots[0].verifier = "../DepositVerifier";
+        },
+        "verifierSlots[0] names ../DepositVerifier, which is not a verifier this archive knows",
+      ],
+    ];
+    for (const [label, tamper, message] of cases) {
+      const record = JSON.parse(JSON.stringify(source)) as typeof source;
+      tamper(record);
+      const broken = `${name}-${label}`;
+      fs.writeFileSync(
+        path.join(deployments, `${broken}.json`),
+        JSON.stringify(record),
+      );
+      const r = archive(broken);
+      expect(r.status, label).to.equal(1);
+      expect(r.output, label).to.contain(
+        "the compiled verifiers are not the code",
+      );
       expect(r.output, label).to.contain(message);
       expect(
         fs.existsSync(path.join(deployments, "archives", broken)),
@@ -1792,7 +2225,6 @@ describe("archive-deployment.sh", function () {
     const broken = `${name}-incomplete`;
     const brokenFile = path.join(deployments, `${broken}.json`);
     fs.writeFileSync(brokenFile, JSON.stringify(record));
-    created.push(brokenFile, path.join(deployments, "archives", broken));
     const r = archive(broken);
     expect(r.status).to.equal(1);
     expect(r.output).to.contain("contracts.howlMultisigPaymentAdapter missing");
@@ -1825,7 +2257,6 @@ describe("archive-deployment.sh", function () {
       /Deployment record: (\S+)/.exec(r.output)?.[1] ?? "",
       ".json",
     );
-    created.push(path.join(deployments, "archives", kageName));
     const ok = archive(kageName);
     expect(ok.status, ok.output).to.equal(0);
     const dir = path.join(deployments, "archives", kageName);
@@ -1857,7 +2288,6 @@ describe("archive-deployment.sh", function () {
     const broken = `${kageName}-maxpast`;
     const brokenFile = path.join(deployments, `${broken}.json`);
     fs.writeFileSync(brokenFile, JSON.stringify(tampered));
-    created.push(brokenFile, path.join(deployments, "archives", broken));
     const refused = archive(broken);
     expect(refused.status).to.equal(1);
     expect(refused.output).to.contain(
@@ -1939,40 +2369,49 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
   let usdcLike: string;
   let feeToken: string;
 
-  async function installSafe(
+  /** Code that answers the Safe getters directly, with an official singleton written into its slot 0. */
+  async function installGetterCode(
     owners: readonly string[],
     threshold: number,
-    modules: readonly string[] = [],
-    guard: string | null = null,
-    singleton: string = SAFE_V141_L2_SINGLETON,
   ): Promise<string> {
     const address = ethers.Wallet.createRandom().address;
     await ethers.provider.send("hardhat_setCode", [
       address,
-      safeCode(owners, threshold, modules),
+      safeCode(owners, threshold),
     ]);
-    await ethers.provider.send("hardhat_setStorageAt", [
-      address,
-      "0x0",
-      ethers.zeroPadValue(singleton, 32),
-    ]);
-    if (guard !== null) {
-      await ethers.provider.send("hardhat_setStorageAt", [
-        address,
-        SAFE_GUARD_SLOT,
-        ethers.zeroPadValue(guard, 32),
-      ]);
-    }
+    await setStorageWord(address, 0n, SAFE_V141_L2_SINGLETON);
     return address;
   }
-
-  const randomOwners = (n: number): string[] =>
-    Array.from({ length: n }, () => ethers.Wallet.createRandom().address);
 
   before(async function () {
     const factory = await ethers.getContractFactory("MockERC20");
     usdcLike = await (await factory.deploy("USD Coin", "USDC", 6)).getAddress();
     feeToken = await (await factory.deploy("Fee Coin", "FEE", 6)).getAddress();
+  });
+
+  it("deploys each pinned proxy runtime from its factory's creation code, pointing at its singleton", async function () {
+    const masterCopy = new ethers.Interface([
+      "function masterCopy() view returns (address)",
+    ]);
+    for (const [creationCode, singleton, label] of [
+      [SAFE_V130_PROXY_CREATION, SAFE_V130_SINGLETON, "v1.3.0 GnosisSafeProxy"],
+      [SAFE_V141_PROXY_CREATION, SAFE_V141_L2_SINGLETON, "v1.4.1 SafeProxy"],
+    ]) {
+      const proxy = await deployProxy(creationCode, singleton);
+      const codeHash = ethers.keccak256(await ethers.provider.getCode(proxy));
+      expect(SAFE_PROXY_CODE_HASHES.get(codeHash), label).to.equal(label);
+      expect(await ethers.provider.getStorage(proxy, 0)).to.equal(
+        ethers.zeroPadValue(singleton, 32),
+      );
+      const answer = await ethers.provider.call({
+        to: proxy,
+        data: masterCopy.encodeFunctionData("masterCopy"),
+      });
+      expect(
+        masterCopy.decodeFunctionResult("masterCopy", answer)[0],
+        label,
+      ).to.equal(singleton);
+    }
   });
 
   it("refuses a contract that answers owners and threshold but cannot list its modules", async function () {
@@ -2065,6 +2504,14 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
     const guardAddr = ethers.Wallet.createRandom().address;
     const eoa = ethers.Wallet.createRandom().address;
     const imposterSingleton = ethers.Wallet.createRandom().address;
+    const imposterProxy = await installSafe(
+      guardianOwners,
+      2,
+      [],
+      null,
+      imposterSingleton,
+    );
+    const getterCode = await installGetterCode(guardianOwners, 2);
     const cases: [string, Record<string, string>, string][] = [
       [
         "short governance delay",
@@ -2137,17 +2584,16 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
         `guard ${guardAddr.toLowerCase()} is set`,
       ],
       [
-        "unofficial Safe singleton",
-        {
-          GUARDIAN_SAFE: await installSafe(
-            guardianOwners,
-            2,
-            [],
-            null,
-            imposterSingleton,
-          ),
-        },
-        "which is not an official Safe v1.3.0 or v1.4.1 singleton",
+        "official proxy over an unofficial singleton",
+        { GUARDIAN_SAFE: imposterProxy },
+        `GUARDIAN_SAFE ${imposterProxy} has storage slot 0 ${ethers.zeroPadValue(imposterSingleton, 32)}, which is ` +
+          "not an official Safe v1.3.0 or v1.4.1 singleton (SAFE_SINGLETONS); a launch Safe",
+      ],
+      [
+        "getter code with an official singleton in slot 0",
+        { GUARDIAN_SAFE: getterCode },
+        `GUARDIAN_SAFE ${getterCode} has runtime code hash ${ethers.keccak256(safeCode(guardianOwners, 2))}, which ` +
+          "is not an official Safe v1.3.0 or v1.4.1 proxy (SAFE_PROXY_CODE_HASHES); a launch Safe",
       ],
       [
         "missing staking token",
@@ -2179,10 +2625,10 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
       "FORCE_LAUNCH_RULES=1: launch-chain rules enforced, evaluated for chain id 31337",
     );
     expect(lastOutput).to.contain(
-      "GOV_SAFE singleton: v1.4.1 SafeL2 (canonical)",
+      "GOV_SAFE: v1.4.1 SafeProxy over singleton v1.4.1 SafeL2 (canonical)",
     );
     expect(lastOutput).to.contain(
-      "GUARDIAN_SAFE singleton: v1.4.1 SafeL2 (canonical)",
+      "GUARDIAN_SAFE: v1.4.1 SafeProxy over singleton v1.4.1 SafeL2 (canonical)",
     );
   });
 });

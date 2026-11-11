@@ -23,8 +23,9 @@
  *   GUARDIAN_SAFE  guardian multisig (2-of-3), DarkPool pauser, NoxRegistry slasher, NoxRewardPool
  *                  admin + distributor. Explicitly NOT a Timelock canceller. Off test chains no owner of
  *                  one Safe may own the other, and each Safe needs a threshold of at least 2, no enabled
- *                  module and no guard (warnings on test chains), and must be a proxy whose singleton is
- *                  an official Safe v1.3.0 or v1.4.1 singleton (SAFE_SINGLETONS).
+ *                  module and no guard (warnings on test chains), and must run the official Safe v1.3.0 or
+ *                  v1.4.1 proxy code (SAFE_PROXY_CODE_HASHES) over an official Safe v1.3.0 or v1.4.1
+ *                  singleton (SAFE_SINGLETONS).
  *   STAKING_TOKEN  ERC20 staking token. Required off local; a dev MockERC20 is deployed only on
  *                  hardhat/localhost, because it has an unpermissioned mint and NoxRegistry writes the
  *                  token once with no update path. Off test chains it must be the chain's WETH or USDC.
@@ -352,6 +353,8 @@ export interface SafeControls extends SafeOwnership {
   readonly guardWord: string;
   /** The raw storage word at slot 0, where a Safe proxy keeps its singleton. */
   readonly singletonWord: string;
+  /** keccak256 of the address's runtime code. */
+  readonly codeHash: string;
 }
 
 // Official Safe singletons, from safe-global/safe-deployments at commit b45417dd009957effb3575928941e736f8fd37d1:
@@ -380,27 +383,69 @@ export const SAFE_SINGLETONS: ReadonlyMap<string, string> = new Map([
 ]);
 const SAFE_SINGLETON_SLOT = 0n;
 
+// Official Safe proxy runtime code, by keccak256. A proxy keeps its singleton in slot 0 and has no immutables, so
+// every proxy a factory creates carries the same runtime code. Each hash is the runtime left by proxyCreationCode()
+// of the proxy factory that safe-global/safe-deployments at commit b45417dd009957effb3575928941e736f8fd37d1 lists
+// with its runtime code hash in src/assets/v1.3.0/proxy_factory.json (canonical and eip155, which share code) and
+// src/assets/v1.4.1/safe_proxy_factory.json (canonical); the creation code is part of that factory code. Proxies
+// those factories created on chains 1, 8453 and 42161 carry the same runtime code. The two versions differ only in
+// compiler metadata: both delegate every call to the address in slot 0.
+export const SAFE_PROXY_CODE_HASHES: ReadonlyMap<string, string> = new Map([
+  [
+    "0xb89c1b3bdf2cf8827818646bce9a8f6e372885f8c55e5c07acbd307cb133b000",
+    "v1.3.0 GnosisSafeProxy",
+  ],
+  [
+    "0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c",
+    "v1.4.1 SafeProxy",
+  ],
+]);
+
+export interface OfficialSafe {
+  readonly proxy: string;
+  readonly singleton: string;
+}
+
 /**
- * Off the test chains, refuses a Safe whose proxy does not point at an official Safe singleton: a contract that
- * merely answers the Safe getters can report any owners, threshold, modules and guard. Returns the singleton's
- * description, or null on a test chain where it is not one.
+ * Off the test chains, refuses an address that is not an official Safe proxy over an official Safe singleton. Any
+ * other code that answers the Safe getters, whatever its slot 0 holds, can report any owners, threshold, modules
+ * and guard. The two versions mix freely, since the official migration moves a v1.3.0 proxy onto a v1.4.1 singleton.
+ * Returns the proxy and singleton descriptions, or null on a test chain where the address is not one.
  */
 export function assertSafeSingleton(
   chainId: bigint,
   safe: SafeControls,
-): string | null {
+): OfficialSafe | null {
   const word = safe.singletonWord.toLowerCase();
   const highBytesClear = /^0x0{24}[0-9a-f]{40}$/.test(word);
-  const singleton = highBytesClear
+  const singletonAddress = highBytesClear
     ? ethers.getAddress(ethers.dataSlice(word, 12))
     : null;
-  const known = singleton === null ? undefined : SAFE_SINGLETONS.get(singleton);
-  if (known !== undefined) return known;
+  const singleton =
+    singletonAddress === null
+      ? undefined
+      : SAFE_SINGLETONS.get(singletonAddress);
+  const proxy = SAFE_PROXY_CODE_HASHES.get(safe.codeHash.toLowerCase());
+  if (proxy !== undefined && singleton !== undefined) {
+    return { proxy, singleton };
+  }
   if (isTestChain(chainId)) return null;
+  const problems: string[] = [];
+  if (proxy === undefined) {
+    problems.push(
+      `has runtime code hash ${safe.codeHash}, which is not an official Safe v1.3.0 or v1.4.1 proxy ` +
+        "(SAFE_PROXY_CODE_HASHES)",
+    );
+  }
+  if (singleton === undefined) {
+    problems.push(
+      `has storage slot 0 ${safe.singletonWord}, which is not an official Safe v1.3.0 or v1.4.1 singleton ` +
+        "(SAFE_SINGLETONS)",
+    );
+  }
   throw new Error(
-    `${safe.label} ${safe.address} has storage slot 0 ${safe.singletonWord}, which is not an official Safe ` +
-      "v1.3.0 or v1.4.1 singleton (SAFE_SINGLETONS); a launch Safe must be a Safe proxy deployed from the " +
-      "official contracts.",
+    `${safe.label} ${safe.address} ${problems.join(" and ")}; a launch Safe must be a Safe proxy deployed from ` +
+      "the official contracts.",
   );
 }
 
@@ -434,7 +479,11 @@ export function assertSafeControls(
   return problems;
 }
 
-async function readSafe(label: string, address: string): Promise<SafeControls> {
+async function readSafe(
+  label: string,
+  address: string,
+  code: string,
+): Promise<SafeControls> {
   const safe = new ethers.Contract(address, SAFE_ABI, ethers.provider);
   try {
     const owners = ((await safe.getOwners()) as string[]).map((o) =>
@@ -459,6 +508,7 @@ async function readSafe(label: string, address: string): Promise<SafeControls> {
         address,
         SAFE_SINGLETON_SLOT,
       ),
+      codeHash: ethers.keccak256(code),
     };
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
@@ -1277,11 +1327,14 @@ export async function deploy(
     ["GOV_SAFE", govSafe],
     ["GUARDIAN_SAFE", guardianSafe],
   ] as const) {
-    if ((await ethers.provider.getCode(addr)) !== "0x") {
-      const safe = await readSafe(label, addr);
-      const singleton = assertSafeSingleton(rulesChainId, safe);
-      if (singleton !== null) {
-        console.log(`  ${label} singleton: ${singleton}`);
+    const code = await ethers.provider.getCode(addr);
+    if (code !== "0x") {
+      const safe = await readSafe(label, addr, code);
+      const official = assertSafeSingleton(rulesChainId, safe);
+      if (official !== null) {
+        console.log(
+          `  ${label}: ${official.proxy} over singleton ${official.singleton}`,
+        );
       }
       const problems = assertSafeControls(rulesChainId, safe);
       if (problems.length > 0) {

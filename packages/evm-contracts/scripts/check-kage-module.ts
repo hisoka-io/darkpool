@@ -10,6 +10,9 @@
  * Env:
  *   DEPLOYMENT_RECORD  record written by deploy.ts with KAGE_MODULE=on (default deployments/<network>-latest.json)
  *   KAGE_OPERATION_ID  the Timelock operation id (bytes32) of the scheduled registration
+ *   KAGE_SCHEDULE_FROM_BLOCK  first block searched for the operation's CallScheduled events (default: the record's
+ *                      startBlock); the search ends at the latest block
+ *   LOG_RANGE_BLOCKS   blocks per eth_getLogs request (default 10000); set it to the provider's range cap
  *
  * Usage:
  *   KAGE_OPERATION_ID=0x.. npx hardhat run scripts/check-kage-module.ts --network <net>
@@ -46,6 +49,71 @@ const REGISTER_MODULE = new ethers.Interface([
   "function registerSettlementModule(address controller, address moduleVerifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture)",
 ]);
 const OPERATION_ID_RE = /^0x[0-9a-fA-F]{64}$/;
+const DEFAULT_LOG_RANGE_BLOCKS = 10_000;
+
+/** Where the pre-execution check looks for the operation's CallScheduled events. */
+export interface ScheduleScan {
+  /** First block searched; null starts at the record's startBlock. */
+  readonly fromBlock: number | null;
+  /** Blocks per eth_getLogs request. */
+  readonly rangeBlocks: number;
+}
+
+function blockCountEnv(name: string, min: number): number | null {
+  const raw = (process.env[name] ?? "").trim();
+  if (raw === "") return null;
+  const value = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(value) || value < min) {
+    throw new Error(
+      `${name}=${raw} must be a whole number of at least ${min}.`,
+    );
+  }
+  return value;
+}
+
+export function scheduleScanFromEnv(): ScheduleScan {
+  return {
+    fromBlock: blockCountEnv("KAGE_SCHEDULE_FROM_BLOCK", 0),
+    rangeBlocks:
+      blockCountEnv("LOG_RANGE_BLOCKS", 1) ?? DEFAULT_LOG_RANGE_BLOCKS,
+  };
+}
+
+/**
+ * Reads logs over blocks fromBlock..toBlock, oldest first, in requests of at most rangeBlocks blocks each, so a
+ * provider that caps the eth_getLogs range still answers. A failed request is reported with its range.
+ */
+export async function readLogsInRanges<T>(
+  fromBlock: number,
+  toBlock: number,
+  rangeBlocks: number,
+  read: (fromBlock: number, toBlock: number) => Promise<readonly T[]>,
+): Promise<T[]> {
+  if (!Number.isSafeInteger(rangeBlocks) || rangeBlocks < 1) {
+    throw new Error(
+      `log range ${rangeBlocks} must be a positive whole number of blocks.`,
+    );
+  }
+  if (fromBlock > toBlock) {
+    throw new Error(
+      `log search starts at block ${fromBlock}, above its end block ${toBlock}.`,
+    );
+  }
+  const logs: T[] = [];
+  for (let start = fromBlock; start <= toBlock; start += rangeBlocks) {
+    const end = Math.min(start + rangeBlocks, toBlock);
+    try {
+      logs.push(...(await read(start, end)));
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      throw new Error(
+        `eth_getLogs over blocks ${start}..${end} failed (${rangeBlocks} blocks per request; lower ` +
+          `LOG_RANGE_BLOCKS if the provider caps the range): ${detail}`,
+      );
+    }
+  }
+  return logs;
+}
 
 function readKageRecord(recordFile: string): KageRecordView & {
   readonly kage: NonNullable<KageRecordView["kage"]>;
@@ -127,6 +195,7 @@ export function scheduledKageRegistrationProblems(
 export async function checkScheduledKageRegistration(
   recordFile: string,
   operationId: string,
+  scan: ScheduleScan = scheduleScanFromEnv(),
 ): Promise<void> {
   if (!OPERATION_ID_RE.test(operationId)) {
     throw new Error(
@@ -150,10 +219,32 @@ export async function checkScheduledKageRegistration(
         "cancelled).",
     );
   }
-  const events = await timelock.queryFilter(
-    timelock.filters.CallScheduled(operationId),
-    record.meta.startBlock,
+  const fromBlock = scan.fromBlock ?? record.meta.startBlock;
+  const toBlock = await ethers.provider.getBlockNumber();
+  if (fromBlock > toBlock) {
+    const source =
+      scan.fromBlock === null
+        ? `the record's startBlock in ${recordFile}`
+        : "KAGE_SCHEDULE_FROM_BLOCK";
+    throw new Error(
+      `The search start block ${fromBlock} (${source}) is above the latest block ${toBlock} on network ` +
+        `${network.name}.`,
+    );
+  }
+  const scheduled = timelock.filters.CallScheduled(operationId);
+  const events = await readLogsInRanges(
+    fromBlock,
+    toBlock,
+    scan.rangeBlocks,
+    (from, to) => timelock.queryFilter(scheduled, from, to),
   );
+  // A pending operation was scheduled at some block, so no event in range means the search started too late.
+  if (events.length === 0) {
+    throw new Error(
+      `Timelock operation ${operationId} is pending but blocks ${fromBlock}..${toBlock} hold no CallScheduled ` +
+        "event for it; set KAGE_SCHEDULE_FROM_BLOCK at or below the block that scheduled it.",
+    );
+  }
   const calls: ScheduledCall[] = events.map((event) => ({
     target: String(event.args.target),
     value: BigInt(event.args.value),
