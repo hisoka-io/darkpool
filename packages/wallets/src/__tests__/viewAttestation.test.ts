@@ -14,9 +14,9 @@ import {
   frostAccountDkg,
 } from "../unsafe-sim/index.js";
 import { SCHNORR_DOMAIN, scalarBaseMul } from "../tss/index.js";
+import { addPoint } from "@zk-kit/baby-jubjub";
 
-const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+const BN254_FR = Fr.MODULUS;
 
 async function reason(p: Promise<unknown>): Promise<string> {
   try {
@@ -88,6 +88,35 @@ describe("gpk-bound multisig view key attestation", () => {
         verifyMultisigRecipient({ ...signedByOther, gpk: group.gpk }),
       ),
     ).toBe("ATTESTATION_INVALID");
+  });
+
+  it("rejects a group key or view key outside the prime-order subgroup, even one the group signed", async () => {
+    const group = await frostAccountDkg(3, 2, SCHNORR_DOMAIN);
+    const { viewPub } = await multisigAddress(group.gpk, new Fr(group.viewKey));
+    // (0, -1) has order 2; adding it keeps a point on the curve but moves it off the subgroup.
+    const orderTwo: [bigint, bigint] = [0n, BN254_FR - 1n];
+    const offView = addPoint(viewPub, orderTwo);
+    const signedOff = await attestViewKeyInProcess(
+      group.gpk,
+      group.shares,
+      [1n, 2n],
+      offView,
+    );
+    await expect(verifyMultisigRecipient(signedOff)).rejects.toThrow(
+      /view key is not in the prime-order subgroup/,
+    );
+    const signed = await attestViewKeyInProcess(
+      group.gpk,
+      group.shares,
+      [1n, 2n],
+      viewPub,
+    );
+    await expect(
+      verifyMultisigRecipient({
+        ...signed,
+        gpk: addPoint(group.gpk, orderTwo),
+      }),
+    ).rejects.toThrow(/group key is not in the prime-order subgroup/);
   });
 
   it("refuses at the witness gate a pair that was never verified, even a copy of a verified one", async () => {

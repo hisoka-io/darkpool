@@ -278,6 +278,39 @@ describe("WethRouter: native ether in and out of the pool", function () {
     );
   });
 
+  it("refuses a withdraw whose layout, recipient or asset is not a WETH unwrap to the router", async function () {
+    const { token, weth, router, bob } = await loadFixture(routerFixture);
+    const word = (value: bigint | string): string =>
+      ethers.zeroPadValue(ethers.toBeHex(value), 32);
+    // The router checks the public inputs before it calls the pool, so no proof is needed here.
+    const inputs = (recipient: string, asset: string): string[] => {
+      const out = Array.from({ length: 17 }, () => word(0n));
+      out[1] = word(recipient);
+      out[2] = word(INTENT_GOLDEN);
+      out[7] = word(asset);
+      return out;
+    };
+    const routerAddress = await router.getAddress();
+    const wethAddress = await weth.getAddress();
+    await expect(
+      router.withdrawETH(
+        "0x",
+        inputs(routerAddress, await token.getAddress()),
+        PAYEE_GOLDEN,
+      ),
+    ).to.be.revertedWithCustomError(router, "AssetNotWeth");
+    await expect(
+      router.withdrawETH("0x", inputs(bob.address, wethAddress), PAYEE_GOLDEN),
+    ).to.be.revertedWithCustomError(router, "InvalidProofRecipient");
+    await expect(
+      router.withdrawETH(
+        "0x",
+        inputs(routerAddress, wethAddress).slice(0, 16),
+        PAYEE_GOLDEN,
+      ),
+    ).to.be.revertedWithCustomError(router, "InvalidInputsLength");
+  });
+
   it("accepts ether only from WETH", async function () {
     const { router, alice } = await loadFixture(routerFixture);
     await expect(

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Interface, keccak256, toUtf8Bytes } from "ethers";
+import { Fr } from "@hisoka/wallets";
 import {
   WETH_UNWRAP_DOMAIN,
   encodeDepositETH,
@@ -7,8 +8,7 @@ import {
   wethUnwrapIntent,
 } from "./router.js";
 
-const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+const BN254_FR = Fr.MODULUS;
 const PAYEE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 
 describe("WETH router intent and calldata", () => {

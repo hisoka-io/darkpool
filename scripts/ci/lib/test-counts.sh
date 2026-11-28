@@ -5,11 +5,11 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=445
+  [wallets]=447
   [adaptors]=73
   [prover]=78
   [howl-e2e]=15
-  [wallet-runtime]=225
+  [wallet-runtime]=232
   [pss-client]=213
   [pss-server]=103
 )
@@ -54,7 +54,7 @@ FORGERY_VERIFIED_PROOFS=3
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=713
+  [test:fast]=714
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
