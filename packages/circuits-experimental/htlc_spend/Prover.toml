@@ -1,0 +1,37 @@
+withdraw_value = "40"
+_recipient = "0"
+_intent_hash = "0"
+compliance_pubkey_x = "0x085ed469c9a9f102b6d4f6f909b8ceaf6ca49b39759ac2e0feb7e0aada8b7111"
+compliance_pubkey_y = "0x245e25ab2bd42f0280a5ade750828dd6868f5225ae798d6b51c676f519c8f4e8"
+current_timestamp = "0"
+refund = false
+preimage = "0x5ec2e7"
+reveal = "0x0470acef1eb9038bd5163f5d500b5df693ef157457496de86de983f966042315"
+spend_scalar = "789"
+old_note_index = "0"
+old_note_path = ["0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"]
+change_eph = "8"
+
+[old_note]
+note_version = "1"
+asset_id = "0x1234567890123456789012345678901234567890"
+note_type = "2"
+conditions_hash = "0x12b5fc397285bde71910ae19d40b042d582e610fbd39db06a2e41bf34e6c2958"
+value = "100"
+owner = "0x2874ae964d8b283e2f521a7f14125fc92747bb9770139b8d4b70ee09e2d83785"
+psi = "0x0981a88f9e119b057498a4ab99ed5379a1ea91c642454fc0c07aacc1f5cd5731"
+parents = "0"
+
+[rule]
+kind = "2"
+words = ["0x0645555933c00b64a494f2a9fafa1ad6994af2c147d710af45bed103caebfb56", "0x2c032008127acb719f8f2a62494ff55b9aa9b4afe21dd672e18ae6476efa162d", "1800000000", "0", "0", "0"]
+
+[change_note]
+note_version = "1"
+asset_id = "0x1234567890123456789012345678901234567890"
+note_type = "0"
+conditions_hash = "0"
+value = "60"
+owner = "0x2874ae964d8b283e2f521a7f14125fc92747bb9770139b8d4b70ee09e2d83785"
+psi = "0x094cb623c946044df25c471166b70569c57b22e5b6af36baeb1349c48a4ba160"
+parents = "0"
