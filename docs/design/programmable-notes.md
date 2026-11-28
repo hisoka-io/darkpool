@@ -91,6 +91,15 @@ with 270 to spare under the LOG_N 14 edge [source], so the universal form would 
 [estimate]. Recommendation: separate conditional circuits under version 2, and revisit the universal form once
 row 222's combined circuit is measured.
 
+### 2.6 The rule slot is not the reserved hook
+
+`conditions_hash` holds a rule the note's own parties chose: it binds one note and is opened only by that note's
+spend. The reserved kernel hook (rows 220 and 318: ripening, exclusion, the rule table) applies pool-wide rules to
+every note. The two must stay separate. A pool-wide rule carried in `conditions_hash` would apply only to notes
+whose minter opted in, and a user rule carried in the hook would become pool state. A conditional spend circuit
+calls the hook like every other spend circuit does once the hook exists, so adding ripening later still needs no
+note migration.
+
 ## 3. HTLC: the built prototype (row 360)
 
 **Property.** A note pays its owner who shows a secret preimage, or pays a refund owner back after a timeout. The
