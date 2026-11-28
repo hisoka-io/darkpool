@@ -12,6 +12,8 @@ export const TAG = {
   MSG_TRANSFER: 0x3e3b36879d5da013n, // "hisoka.v2.msg.transfer"
   MSG_JOIN: 0xd8f9b548f113319bn, // "hisoka.v2.msg.join"
   MSG_SPLIT: 0xb14cb2f2166af0can, // "hisoka.v2.msg.split"
+  CLAIM: 0xa7291477578bf31an, // "hisoka.v2.claim"
+  MSG_CLAIM: 0xa20459023e28d8fcn, // "hisoka.v2.msg.claim"
   KEYSTORE: 0x03b7d6d6d31e9da1n, // "hisoka.v2.keystore"
   TREE_ROLLOVER: 0x50f185f66f42c068n, // "hisoka.v2.tree.rollover"
 } as const;
@@ -30,6 +32,8 @@ export const TAG_LABELS: Record<TagName, string> = {
   MSG_TRANSFER: "hisoka.v2.msg.transfer",
   MSG_JOIN: "hisoka.v2.msg.join",
   MSG_SPLIT: "hisoka.v2.msg.split",
+  CLAIM: "hisoka.v2.claim",
+  MSG_CLAIM: "hisoka.v2.msg.claim",
   KEYSTORE: "hisoka.v2.keystore",
   TREE_ROLLOVER: "hisoka.v2.tree.rollover",
 };

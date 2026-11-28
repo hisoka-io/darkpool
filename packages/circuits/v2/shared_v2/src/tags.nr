@@ -10,6 +10,8 @@ pub global MSG_WITHDRAW: Field = 0x4cb1956973735754; // "hisoka.v2.msg.withdraw"
 pub global MSG_TRANSFER: Field = 0x3e3b36879d5da013; // "hisoka.v2.msg.transfer"
 pub global MSG_JOIN: Field = 0xd8f9b548f113319b; // "hisoka.v2.msg.join"
 pub global MSG_SPLIT: Field = 0xb14cb2f2166af0ca; // "hisoka.v2.msg.split"
+pub global CLAIM: Field = 0xa7291477578bf31a; // "hisoka.v2.claim"
+pub global MSG_CLAIM: Field = 0xa20459023e28d8fc; // "hisoka.v2.msg.claim"
 pub global KEYSTORE: Field = 0x03b7d6d6d31e9da1; // "hisoka.v2.keystore"
 pub global TREE_ROLLOVER: Field = 0x50f185f66f42c068; // "hisoka.v2.tree.rollover"
 
@@ -18,7 +20,7 @@ pub global TREE_ROLLOVER: Field = 0x50f185f66f42c068; // "hisoka.v2.tree.rollove
 pub global SCHNORR_DOMAIN: Field =
     0x139e8d498ce9b957f9d6934dac8fd33d1a1d034092cd901442a6245269f014f2;
 
-global ALL: [Field; 13] = [
+global ALL: [Field; 15] = [
     LEAF,
     OWNER,
     NF,
@@ -30,6 +32,8 @@ global ALL: [Field; 13] = [
     MSG_TRANSFER,
     MSG_JOIN,
     MSG_SPLIT,
+    CLAIM,
+    MSG_CLAIM,
     KEYSTORE,
     TREE_ROLLOVER,
 ];

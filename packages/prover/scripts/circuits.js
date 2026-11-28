@@ -45,4 +45,9 @@ export const NOTE_V2_CIRCUITS = [
     vkHash:
       "0x257a6435ed5086c86274873fffb88e7aba1c32789b8b0ae8ec76914e81271894",
   },
+  {
+    name: "public_claim_v2",
+    vkHash:
+      "0x2162ea3001e0b57932e2381596c641adcb60b213ca55bd3c986b01bad4372b54",
+  },
 ];

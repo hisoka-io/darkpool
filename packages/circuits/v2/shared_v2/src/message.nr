@@ -40,3 +40,7 @@ pub fn split(nf: Field, out_1_leaf: Field, out_2_leaf: Field, bound_params_hash:
         [nf, out_1_leaf, out_2_leaf, bound_params_hash],
     )
 }
+
+pub fn claim(memo_id: Field, out_leaf: Field, bound_params_hash: Field) -> Field {
+    sponge::hash(tags::MSG_CLAIM, [memo_id, out_leaf, bound_params_hash])
+}

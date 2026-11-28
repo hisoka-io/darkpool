@@ -75,3 +75,17 @@ export async function splitMessage(
     ])
   ).toBigInt();
 }
+
+export async function claimMessage(
+  memoId: bigint,
+  outLeaf: bigint,
+  boundParamsHash: bigint,
+): Promise<bigint> {
+  return (
+    await taggedHash(TAG.MSG_CLAIM, [
+      fr(memoId),
+      fr(outLeaf),
+      fr(boundParamsHash),
+    ])
+  ).toBigInt();
+}
