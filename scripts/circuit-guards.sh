@@ -4,9 +4,9 @@ set -u
 CIRCUITS_DIR="${CIRCUITS_DIR:-packages/circuits}"
 CIRCUITS_ABS="$(realpath -m "$CIRCUITS_DIR")"
 # Baselines count tokens in comment-free source (see code_only below), not lines.
-BASELINE_MUL_SITES=48          # guard 4: .mul( / derive_* / assert_subgroup_scalar / check_subgroup /
+BASELINE_MUL_SITES=44          # guard 4: .mul( / derive_* / assert_subgroup_scalar / check_subgroup /
                                # assert_in_prime_subgroup surface
-BASELINE_POS_SITES=27          # guard 5: Poseidon2::hash( call surface
+BASELINE_POS_SITES=23          # guard 5: Poseidon2::hash( call surface
 BASELINE_SCALARFIELD_SITES=3   # guard 9: ScalarField tokens (alias / generic-propagation tripwire); frost.nr's
                                # `let e_scalar: ScalarField<63> = ScalarField::from(e)` holds two
 BASELINE_HINT_SITES=2          # guard 11: `unconstrained`/`unsafe` sites outside vendor; each must be bound
@@ -28,6 +28,7 @@ decomment() { grep -vE '^[^:]*:[0-9]+:[[:space:]]*//'; }
 # regex strips them reliably. `fn main` is matched over the whole file, so a newline or line comment between `fn`
 # and `main` cannot split the pair. The checks read raw text, so a keyword inside a comment or string only keeps
 # a file counted. The prohibition guards (1-3) still scan every file.
+# experimental/ holds sketches outside the Nargo workspace that no verifier compiles, so the counting guards skip it.
 NL=$'\001'
 FN_MAIN_RE="(^|[^A-Za-z0-9_])fn([[:space:]]|${NL}|//[^${NL}]*${NL})+main([^A-Za-z0-9_]|$)"
 is_test_leaf() {
@@ -40,6 +41,7 @@ is_test_leaf() {
   return 0
 }
 TEST_LEAVES="$(find "$CIRCUITS_DIR" -name '*.nr' -not -path "${CIRCUITS_DIR}/vendor/*" -not -path '*/target/*' \
+  -not -path "${CIRCUITS_DIR}/experimental/*" \
   | LC_ALL=C sort | while IFS= read -r f; do is_test_leaf "$f" && printf '%s\n' "$f"; done)"
 TEST_LEAF_COUNT=$(printf '%s' "$TEST_LEAVES" | grep -c .)
 
@@ -50,7 +52,8 @@ TEST_LEAF_COUNT=$(printf '%s' "$TEST_LEAVES" | grep -c .)
 command -v python3 >/dev/null 2>&1 || { echo "FAIL (guards 4/5/9/11): python3 is required to strip comments before counting."; exit 1; }
 CODE_DIR="$(mktemp -d)"
 trap 'rm -rf "$CODE_DIR"' EXIT
-find "$CIRCUITS_DIR" -name '*.nr' -not -path "${CIRCUITS_DIR}/vendor/*" -not -path '*/target/*' | LC_ALL=C sort \
+find "$CIRCUITS_DIR" -name '*.nr' -not -path "${CIRCUITS_DIR}/vendor/*" -not -path '*/target/*' \
+  -not -path "${CIRCUITS_DIR}/experimental/*" | LC_ALL=C sort \
   | awk 'NR == FNR { if ($0 != "") leaf[$0] = 1; next } !($0 in leaf)' <(printf '%s\n' "$TEST_LEAVES") - \
   > "$CODE_DIR/surface-files"
 if ! python3 - "$CIRCUITS_DIR" "$CODE_DIR/code" "$CODE_DIR/surface-files" <<'PY'
