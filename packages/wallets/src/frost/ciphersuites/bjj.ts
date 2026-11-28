@@ -26,21 +26,49 @@ import {
 
 const BN254_P =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+const MESSAGE_BYTES = 32;
 
+export class FrostMessageError extends Error {
+  constructor(
+    readonly reason: "LENGTH" | "NON_CANONICAL",
+    message: string,
+  ) {
+    super(message);
+    this.name = "FrostMessageError";
+  }
+}
+
+/** The 32-byte big-endian encoding of a spend message, which must be a canonical BN254 field element. */
 export function encodeMessage(m: bigint): Uint8Array {
-  const out = new Uint8Array(32);
+  if (m < 0n || m >= BN254_P)
+    throw new FrostMessageError(
+      "NON_CANONICAL",
+      `FROST message ${m} is outside [0, BN254 scalar modulus)`,
+    );
+  const out = new Uint8Array(MESSAGE_BYTES);
   let v = m;
-  for (let i = 31; i >= 0; i--) {
+  for (let i = MESSAGE_BYTES - 1; i >= 0; i--) {
     out[i] = Number(v & 0xffn);
     v >>= 8n;
   }
   return out;
 }
 
+// Reducing mod p at any length would let m, a zero-padded m and m + p share one signature.
 function decodeMessage(msg: Uint8Array): bigint {
+  if (msg.length !== MESSAGE_BYTES)
+    throw new FrostMessageError(
+      "LENGTH",
+      `FROST message must be exactly ${MESSAGE_BYTES} bytes, got ${msg.length}`,
+    );
   let v = 0n;
   for (const b of msg) v = (v << 8n) | BigInt(b);
-  return v % BN254_P;
+  if (v >= BN254_P)
+    throw new FrostMessageError(
+      "NON_CANONICAL",
+      "FROST message bytes encode a value at or above the BN254 scalar modulus",
+    );
+  return v;
 }
 
 function bytesToField(bytes: Uint8Array): bigint {
