@@ -23,8 +23,8 @@ const CIRCUIT = {
 } as const;
 const DRAIN_ONLY_BIT = 1n << 160n;
 
-// Pinned in all three languages: Solidity (the inserted leaf below), TS (@hisoka/wallets Poseidon) and Noir
-// (vendored poseidon Poseidon2::hash([d, 2, 1], 3)).
+// Checked against the pool's inserted leaf and @hisoka/wallets Poseidon; the vendored Noir
+// Poseidon2::hash([d, 2, 1], 3) gives the same value, which a tagged version's circuits must reproduce.
 const VERSION_LEAF_DOMAIN =
   0x1673e8e3b77b8a841c8f2c3f57964903042a936a98c55cf038d59257e6f844b4n;
 const VERSION2_LEAF_OF_1 =
@@ -301,7 +301,7 @@ describe("Per-version value ledger (turnstile)", function () {
   });
 
   describe("versions share one tree and one nullifier set under their own domain", function () {
-    it("version 1 inserts the commitment; version 2 inserts Poseidon2([domain, 2, commitment]) (TS and Noir pinned)", async function () {
+    it("version 1 inserts the commitment; version 2 inserts Poseidon2([domain, 2, commitment]) (golden pinned)", async function () {
       const f = await loadFixture(fixture);
       const one = b32(1n);
       const tsLeaf = await Poseidon.hash([
