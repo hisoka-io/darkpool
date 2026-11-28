@@ -31,10 +31,10 @@ construction. Rules 1 to 3 are checked one by one.
 | Privacy meter and freshest-root default  | meter, root policy, 12 tests            | ship the meter as guidance; the root default already holds              |
 | Dust-poisoning guard                     | screen plus guarded planner, 4 tests    | ship; it closes a real deanonymisation                                  |
 | PSS path stub and spend set              | stub builder, layout, capacity, 7 tests | ship with base64 stubs under a top-level key                            |
-| PSS write timing and read auth           | design                                  | counter leases plus a fixed write cadence; signed reads                 |
+| PSS write timing and read auth           | counter lease, 4 tests                  | counter leases plus a fixed write cadence; signed reads                 |
 | PSS retention, multi-writer, blob policy | design, capacity measured               | leases are the multi-writer path; evict stubs first at the top tier     |
 | Raven session and read metadata          | design                                  | Raven-side changes listed; Howl adapter requires per-request keys       |
-| Production Raven adapter                 | interface diff                          | two shape changes, one on each side                                     |
+| Production Raven adapter                 | interface diff                          | two changes in Howl's adapter, one in Raven                             |
 | Decoy transactions                       | design                                  | decoy joins, from independent senders; plain transfers help only timing |
 | Privacy schedule for large exits         | 1-2-5 split in the meter                | opt-in, bounded in time, cohort roots                                   |
 
@@ -70,6 +70,9 @@ constraints. On Howl the constraints are:
   private swap settlement moves value between owners; it never converts it;
 - the value: a withdraw spends one note, so a deposit smaller than the exit funds it only if a join (standard or
   multisig) came after it. Transfers, splits, swaps and claims never add two notes' values.
+
+A private swap therefore helps the person rather than the funds: someone who deposited one asset and swapped
+privately exits value whose provenance is the counterparty's deposit, so their own deposit sits outside the set.
 
 The set is counted in distinct depositor addresses, as the paper counts it. It is a ceiling: an analyst that
 also solves value flow across earlier exits can prune more, so a small number is always a valid warning and a
@@ -190,19 +193,24 @@ id needs no signature (`packages/pss-server/src/http/server.ts`).
 
 **Mechanism.**
 
-1. Counter leases. Reserve a span of L indices in one durable compare-and-swap write, ahead of need, and let
-   mints consume the lease locally. The counter interface already takes a span (`reserve(scope, span)` in
-   `PersistentEphemeralCounterStore`). Safety holds: the high-water mark in PSS always covers every index in use,
-   so a device that takes over starts above the lease and never reuses an index. The cost is gaps: an unused lease
-   leaves up to L unused indices, and a cold restore from the seed alone stops scanning after 20 unused indices in
-   a row (`DISCOVERY_LOOKAHEAD`). Keep L at 8 and refill only when half the lease is used, so two abandoned leases
-   in a row still fit the scan.
+1. Counter leases (`CounterLease` in `experimental/counterLease.ts`). Reserve a span of L indices in one durable
+   compare-and-swap write and let mints consume the lease locally. The counter interface already takes a span
+   (`reserve(scope, span)` in `PersistentEphemeralCounterStore`). Safety holds while the server serializes
+   writes honestly: the high-water mark in PSS covers a lease before any of its indices is used, so a restarted
+   or second device starts above it. The first lease is taken lazily at the first mint, so an install that never
+   mints leaves no gap; after that the next lease is prefetched on the write cadence once the current one is half
+   used. A dead device then leaves at most `floor(L / 2) + L` unused indices in a row, and a seed-only restore
+   crosses up to 20 (`DISCOVERY_LOOKAHEAD`), so L = 8 fits with room (12).
 2. A fixed write cadence. Note changes wait for the next tick instead of a debounce, and every tick writes,
    changed or not. The ciphertext is freshly encrypted and padded to the same tier, so a tick does not show
-   whether anything changed. With leases, a mint needs a write only once per 8 mints.
-3. Signed reads. A read carries the same signature and replay guard as a write, over the method, account id,
-   collection and timestamp, and moves the account id from the URL path to the signed body, so proxy logs do not
-   collect it.
+   whether anything changed.
+
+**Measured** (4 tests, the real `pssCounterPersistence` over an honest in-memory server): 100 mints cost 100
+durable writes today and 14 with L = 8, of which 1 lands right before a mint (an install's first) and 13 on the
+cadence; three devices interleaved at random over 50 seeds never share an index; a dead device's gap is 12; a
+server that hands back an already-leased base is refused. 3. Signed reads. A read carries the same signature and replay guard as a write, over the method, account id,
+collection and timestamp, and moves the account id from the URL path to the signed body, so proxy logs do not
+collect it.
 
 **Who learns what.** The server still links every write to one account; that is what an account store is. It
 learns when a wallet is open (one write per tick), but no longer when it mints. Routing PSS over Nox hides the
