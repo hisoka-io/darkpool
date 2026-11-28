@@ -14,4 +14,8 @@ members = [
     "kage/kage_lib",
     "kage/swap_intent",
     "kage/swap_settle",
+    "v2/shared_v2",
+    "v2/withdraw_v2",
+    "v2/transfer_v2",
+    "v2/join_v2",
 ]

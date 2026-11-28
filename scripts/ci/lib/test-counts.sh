@@ -41,6 +41,10 @@ declare -A NARGO_CRATE_TESTS=(
   [kage_lib]=90
   [swap_intent]=1
   [swap_settle]=1
+  [shared_v2]=22
+  [withdraw_v2]=22
+  [transfer_v2]=21
+  [join_v2]=13
 )
 EDWARDS_TESTS=20
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
