@@ -14,6 +14,7 @@ const EXPIRES = 1_800_000_000n;
 describe("wallet pin on compliance-key rotations", () => {
   let genesis: LocalCeremonyResult;
   let next: LocalCeremonyResult;
+  let otherChain: LocalCeremonyResult;
   let pinned: PinnedComplianceKey;
   let rotated: PinnedComplianceKey;
 
@@ -25,6 +26,11 @@ describe("wallet pin on compliance-key rotations", () => {
     });
     next = await runLocalComplianceCeremony({
       ...params,
+      nonce: `0x${"22".repeat(32)}`,
+    });
+    otherChain = await runLocalComplianceCeremony({
+      ...params,
+      chainId: 43113n,
       nonce: `0x${"22".repeat(32)}`,
     });
     pinned = { version: 1, pk: genesis.transcript.complianceKey };
@@ -63,11 +69,22 @@ describe("wallet pin on compliance-key rotations", () => {
       [undefined, "no ceremony transcript"],
       [genesis.transcript, "for a different key"],
       [{ ...next.transcript, chainId: 1n }, "does not verify"],
+      [otherChain.transcript, "does not verify"],
     ] as const) {
+      const p =
+        transcript === otherChain.transcript
+          ? {
+              current: {
+                version: 2,
+                pk: otherChain.transcript.complianceKey,
+              },
+              previous: { ...pinned, expiresAt: EXPIRES },
+            }
+          : pool();
       const d = await evaluateComplianceRotation({
         chainId: CHAIN,
         pinned,
-        pool: pool(),
+        pool: p,
         now: EXPIRES - 1n,
         ...(transcript === undefined ? {} : { transcript }),
       });
@@ -80,14 +97,21 @@ describe("wallet pin on compliance-key rotations", () => {
     }
   });
 
-  it("stops minting once the pool no longer accepts the pinned key", async () => {
-    const d = await evaluateComplianceRotation({
-      chainId: CHAIN,
-      pinned,
-      pool: pool(),
-      now: EXPIRES,
-    });
-    expect(d.status).toBe("pin-expired");
+  it("stops minting once the pool no longer accepts the pinned key, and still hands out a key to exit with", async () => {
+    for (const transcript of [undefined, genesis.transcript] as const) {
+      const d = await evaluateComplianceRotation({
+        chainId: CHAIN,
+        pinned,
+        pool: pool(),
+        now: EXPIRES,
+        ...(transcript === undefined ? {} : { transcript }),
+      });
+      expect(d.status).toBe("pin-expired");
+      if (d.status === "pin-expired") {
+        expect(d.exitKey).toEqual(rotated);
+        expect(d.expiredAt).toBe(EXPIRES);
+      }
+    }
   });
 
   it("refuses a pin the pool never held and a pin more than one rotation behind", async () => {

@@ -2,7 +2,15 @@
  * The wallet's rule for adopting a compliance-key rotation. A wallet pins the key it trusts (from a verified
  * ceremony transcript) and moves its pin only to a key that arrives with a ceremony transcript for this chain that
  * verifies and whose key is the pool's new key. Until then it keeps minting against its pinned key, which the pool
- * still accepts for the overlap window after a rotation, and tells its user when that window ends.
+ * still accepts for the overlap window after a rotation, and tells its user when that window ends. After the window
+ * (or a revocation) it can still exit: `pin-expired` carries the pool's current key for the change note of a
+ * full-value exit.
+ *
+ * Scope of the check: a verifying transcript proves the key is the sum of the dealers' committed constant terms,
+ * bound to this chain, with every dealer proving possession of its term and each member's verification key
+ * recorded. It does not prove the dealers were distinct people or members of the pinned committee: one operator
+ * can produce a verifying transcript alone. The pin therefore refuses a key that arrives without a DKG transcript;
+ * binding a rotation to the pinned committee needs member identity keys and is outside this rule.
  */
 
 import { pointEq, type Point } from "../tss/bjj.js";
@@ -34,8 +42,14 @@ export type RotationDecision =
       readonly reason: string;
     }
   | {
+      /**
+       * The pool no longer accepts the pinned key and the new key is unproven. Mint no value against `exitKey`;
+       * it is the pool's current key, offered only for the zero-value change note of a full-value exit, so the
+       * wallet's funds never wait on a transcript.
+       */
       readonly status: "pin-expired";
       readonly expiredAt: bigint;
+      readonly exitKey: PinnedComplianceKey;
       readonly reason: string;
     };
 
@@ -101,5 +115,10 @@ export async function evaluateComplianceRotation(input: {
       expiresAt: previous.expiresAt,
       reason,
     };
-  return { status: "pin-expired", expiredAt: previous.expiresAt, reason };
+  return {
+    status: "pin-expired",
+    expiredAt: previous.expiresAt,
+    exitKey: pool.current,
+    reason,
+  };
 }
