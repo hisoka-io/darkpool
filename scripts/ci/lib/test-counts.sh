@@ -9,7 +9,7 @@ declare -A VITEST_PASSED=(
   [adaptors]=70
   [prover]=77
   [howl-e2e]=15
-  [wallet-runtime]=223
+  [wallet-runtime]=228
   [pss-client]=206
   [pss-server]=103
 )
@@ -68,4 +68,4 @@ declare -A GAS_BENCH_PASSING=(
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )
-FORGE_INVARIANT_TESTS=22
+FORGE_INVARIANT_TESTS=24

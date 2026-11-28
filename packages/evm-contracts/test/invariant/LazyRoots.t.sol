@@ -4,7 +4,7 @@ pragma solidity ^0.8.25;
 import {DarkPool} from "../../contracts/DarkPool.sol";
 import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
-import {FullWalkMerkleTreeHarness} from "../../contracts/test/MerkleTreeLibHarness.sol";
+import {FullWalkMerkleTreeHarness, MerkleTreeLibHarness} from "../../contracts/test/MerkleTreeLibHarness.sol";
 import {Poseidon2} from "../../contracts/Poseidon/Poseidon2.sol";
 import {Field} from "../../contracts/Poseidon/Field.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
@@ -669,6 +669,24 @@ contract LazyRootsScenarios {
         require(recipient.innerReverted(), "checkpoint() re-entered the pool");
     }
 
+    function test_timeTriggerFiresAtExactlyTheMaxAge() public {
+        lp.mint();
+        pool.checkpoint();
+        (, uint256 n0, uint256 savedAt) = pool.latestCheckpoint();
+        uint256 maxAge = pool.CHECKPOINT_MAX_AGE();
+        VM.warp(savedAt + maxAge - 1);
+        lp.mint();
+        require(_count() == n0, "an action one second early saved a root");
+        require(!pool.checkpointDue(), "due one second early");
+        VM.warp(savedAt + maxAge);
+        require(pool.checkpointDue(), "not due at exactly the max age");
+        lp.mint();
+        require(
+            _count() == lp.count(),
+            "the action at exactly the max age did not save its root"
+        );
+    }
+
     function test_rootStampsCarryTheSaveTimeAndTheFirstRootOfEachEpoch()
         public
     {
@@ -696,5 +714,39 @@ contract LazyRootsScenarios {
         require(a3, "the first root of the next epoch is an anchor");
         (uint64 t0, bool a0) = pool.rootStamp(bytes32(uint256(12345)));
         require(t0 == 0 && !a0, "an unknown root has no stamp");
+    }
+}
+
+/// @dev Lazy insert + checkpoint against the per-insert walk from one warped frontier at counts in [2^20, 2^32), so
+///      the fold is exercised at tree levels the 128-leaf scenarios never reach.
+contract LazyRootsHighCount {
+    function testFuzz_lazyRootsMatchThePerInsertWalkAtHighCounts(
+        uint256 seed,
+        uint32 start,
+        uint8 inserts,
+        uint8 every
+    ) public {
+        uint256 n = (1 << 20) +
+            (uint256(start) % ((1 << 32) - 300 - (1 << 20)));
+        uint256 k = 1 + (uint256(inserts) % 80);
+        uint256 ev = 1 + (uint256(every) % 17);
+        MerkleTreeLibHarness lazy = new MerkleTreeLibHarness(32);
+        FullWalkMerkleTreeHarness eager = new FullWalkMerkleTreeHarness(32);
+        lazy.warpTo(n, 33);
+        eager.warpTo(n, 33);
+        for (uint256 i = 0; i < k; ++i) {
+            bytes32 leaf = leafAt(seed, i);
+            lazy.insertLazy(leaf);
+            eager.insert(leaf);
+            if ((i + 1) % ev == 0 || i + 1 == k) {
+                lazy.checkpoint();
+                bytes32 root = eager.getCurrentRoot();
+                require(
+                    lazy.getCurrentRoot() == root,
+                    "checkpoint root differs from the per-insert walk"
+                );
+                require(lazy.isKnownRoot(root), "checkpoint root not known");
+            }
+        }
     }
 }
