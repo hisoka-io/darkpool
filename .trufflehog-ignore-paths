@@ -6,3 +6,5 @@
 .*nox/circuits/
 .*deployments/.*json
 .*verifiers/.*\.sol
+.*circuits-experimental/circles/circle_lib/src/lib\.nr$
+.*circuits-experimental/circles/scripts/recursion_harness\.py$

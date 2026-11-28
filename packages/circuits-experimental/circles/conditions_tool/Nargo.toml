@@ -1,0 +1,8 @@
+[package]
+name = "conditions_tool"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+circle_lib = { path = "../circle_lib" }

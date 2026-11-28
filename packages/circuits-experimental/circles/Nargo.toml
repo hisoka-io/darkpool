@@ -1,0 +1,12 @@
+[workspace]
+members = [
+    "circle_lib",
+    "policy_members",
+    "policy_payroll",
+    "policy_heavy",
+    "recursion_only",
+    "circle_transfer",
+    "policy_transfer",
+    "reserves",
+    "conditions_tool",
+]

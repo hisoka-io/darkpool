@@ -1,0 +1,11 @@
+[package]
+name = "policy_transfer"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+circle_lib = { path = "../circle_lib" }
+shared = { path = "../../../circuits/shared" }
+poseidon = { path = "../../../circuits/vendor/poseidon" }
+ecdh = { path = "../../../circuits/vendor/ecdh" }
