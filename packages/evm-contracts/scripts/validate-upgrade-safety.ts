@@ -6,13 +6,16 @@
  * It fails (exit 1) if any of the four UUPS implementations is upgrade-unsafe, if the live
  * DarkPool storage is incompatible with the pinned DarkPoolV1 baseline (namespace-internal
  * reorder/retype included), if an unapproved unsafe flag or source annotation is used, if the
- * DarkPool external-library link set drifts from the pinned record, or if a library DarkPool links
- * (or inlines) uses inline assembly, delegatecall or selfdestruct.
+ * DarkPool external-library link set drifts from the pinned record, or if the source of DarkPoolAdmin,
+ * PublicMemoLib or BabyJubJub uses inline assembly, delegatecall or selfdestruct.
  *
  * The ONLY unsafe option permitted anywhere is `external-library-linking`, and only for
- * DarkPool. It links the stateless Poseidon2 pure library and the two libraries split out of it
- * (DarkPoolAdmin, PublicMemoLib), which the plugin does not validate; they reach the pool's storage
- * only through the typed storage pointers DarkPool passes, which the library scan below enforces.
+ * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin and
+ * PublicMemoLib, which the plugin does not validate. Their own source reaches the pool's storage only
+ * through the typed storage pointers DarkPool passes, which the scan below enforces. The scan reads
+ * those files only: the assembly they inline from Field (Poseidon2 field casts) and OpenZeppelin
+ * SafeERC20 (return-data checks) is reviewed code that touches no storage, and any new import into
+ * them needs the same review.
  * Every storage-relaxing / check-skipping flag is banned; the guard below enforces that in code.
  */
 
@@ -34,7 +37,7 @@ const LINK_PLACEHOLDERS: DarkPoolLibraries = {
   DarkPoolAdmin: "0x0000000000000000000000000000000000000002",
   PublicMemoLib: "0x0000000000000000000000000000000000000003",
 };
-// The libraries split out of DarkPool, as linked and as inlined, with the one library each may link itself.
+// The storage-writing libraries DarkPool links, and the internal one they inline, with what each may link itself.
 const SPLIT_LIBRARIES: {
   name: string;
   source: string;
@@ -247,9 +250,10 @@ async function assertLibraryLinkPin(): Promise<void> {
   }
 }
 
-/** Assert no library DarkPool links or inlines uses inline assembly (it could write storage outside the typed
+/** Assert no SPLIT_LIBRARIES source file uses inline assembly (it could write storage outside the typed
  *  pointers DarkPool passes, where neither the plugin nor the storage snapshot looks), delegatecall or
- *  selfdestruct (both rejected by the plugin in DarkPool itself). Comments are stripped first. */
+ *  selfdestruct (both rejected by the plugin in DarkPool itself). Only these files' own text is scanned,
+ *  comments stripped; imports they inline are not. */
 function assertSplitLibraryScan(): void {
   for (const lib of SPLIT_LIBRARIES) {
     const src = fs
@@ -290,7 +294,7 @@ async function main(): Promise<void> {
       ]),
     ),
   });
-  // The pinned baseline predates the split and links Poseidon2 only.
+  // DarkPoolV1 links Poseidon2 only.
   const darkPoolV1Factory = await ethers.getContractFactory("DarkPoolV1", {
     libraries: {
       [`${POSEIDON2_SOURCE}:Poseidon2`]: LINK_PLACEHOLDERS.Poseidon2,

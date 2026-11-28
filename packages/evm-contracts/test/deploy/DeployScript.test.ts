@@ -12,7 +12,12 @@ import {
   writeNewFile,
   type DeployOptions,
 } from "../../scripts/deploy";
-import { darkPoolLinkProblems } from "../../scripts/darkpool-libraries";
+import {
+  DARK_POOL_LIBRARIES,
+  darkPoolLinkProblems,
+  libraryCodeProblems,
+  type DarkPoolLibraryName,
+} from "../../scripts/darkpool-libraries";
 
 // Every deploy in this file writes here, so no other run's record, latest pointer or secret can be read back.
 const DEPLOY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-script-"));
@@ -298,6 +303,22 @@ describe("deploy script", function () {
         libraries,
       ),
     ).to.deep.equal([]);
+    expect(result.output).to.contain(
+      "[ok] Poseidon2, DarkPoolAdmin and PublicMemoLib run their compiled code, linked as deployed",
+    );
+    for (const [name, source] of Object.entries(DARK_POOL_LIBRARIES)) {
+      const artifact = await artifacts.readArtifact(`${source}:${name}`);
+      expect(
+        libraryCodeProblems(
+          name as DarkPoolLibraryName,
+          await ethers.provider.getCode(libraries[name as DarkPoolLibraryName]),
+          artifact.deployedBytecode,
+          artifact.deployedLinkReferences,
+          libraries,
+        ),
+        name,
+      ).to.deep.equal([]);
+    }
   });
 
   // Circuit ids are positional in initialize, so "every slot is non-zero" passes under a reorder of

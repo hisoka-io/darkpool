@@ -4,7 +4,7 @@
  */
 
 import { ethers } from "hardhat";
-import type { Signer } from "ethers";
+import { keccak256, type Signer } from "ethers";
 
 /** Every library the DarkPool implementation links, by name, with its source file. */
 export const DARK_POOL_LIBRARIES = {
@@ -27,16 +27,17 @@ export async function deployDarkPoolLibraries(
   poseidon2: string,
   signer?: Signer,
 ): Promise<DarkPoolLibraries> {
+  // Each deploy is mined before the next is sent, so a lagging RPC cannot hand both the same pending nonce.
   const admin = await (
     await ethers.getContractFactory("DarkPoolAdmin", signer)
   ).deploy();
+  await admin.waitForDeployment();
   const memo = await (
     await ethers.getContractFactory("PublicMemoLib", {
       signer,
       libraries: { Poseidon2: poseidon2 },
     })
   ).deploy();
-  await admin.waitForDeployment();
   await memo.waitForDeployment();
   return {
     Poseidon2: poseidon2,
@@ -85,6 +86,57 @@ export function darkPoolLinkProblems(
   }
   for (const name of Object.keys(DARK_POOL_LIBRARIES)) {
     if (!linked.has(name)) problems.push(`does not link ${name}`);
+  }
+  return problems;
+}
+
+/**
+ * One line per way the runtime code at `libraries[name]` differs from the compiled library linked to `libraries`.
+ * solc writes a library's own address into its call-protection PUSH20 (bytes 1..20) at deploy time, so that slot is
+ * filled with the deployed address before the comparison.
+ */
+export function libraryCodeProblems(
+  name: DarkPoolLibraryName,
+  runtimeCode: string,
+  deployedBytecode: string,
+  deployedLinkReferences: LinkReferences,
+  libraries: DarkPoolLibraries,
+): string[] {
+  const hex = (value: string): string => value.toLowerCase().replace(/^0x/, "");
+  const problems: string[] = [];
+  let expected = hex(deployedBytecode);
+  const put = (start: number, address: string): void => {
+    expected =
+      expected.slice(0, start * 2) +
+      hex(address) +
+      expected.slice((start + 20) * 2);
+  };
+  for (const [source, libs] of Object.entries(deployedLinkReferences)) {
+    for (const [linked, slots] of Object.entries(libs)) {
+      if (!(linked in DARK_POOL_LIBRARIES)) {
+        problems.push(
+          `${name} links ${source}:${linked}, which DARK_POOL_LIBRARIES does not name`,
+        );
+        continue;
+      }
+      for (const { start } of slots) {
+        put(start, libraries[linked as DarkPoolLibraryName]);
+      }
+    }
+  }
+  if (!expected.startsWith("73" + "0".repeat(40))) {
+    problems.push(
+      `${name} artifact does not open with the library call-protection PUSH20`,
+    );
+    return problems;
+  }
+  put(1, libraries[name]);
+  const code = hex(runtimeCode);
+  if (code !== expected) {
+    problems.push(
+      `${name} at ${libraries[name]} runs code ${keccak256("0x" + code)}, ` +
+        `expected ${keccak256("0x" + expected)} (the compiled artifact linked to the deployed libraries)`,
+    );
   }
   return problems;
 }

@@ -17,6 +17,9 @@
  *   .openzeppelin/<network>.json manifest on the fork job. The in-repo DarkPoolV1 baseline anchors the
  *   CI gate but cannot see a MerkleTreeLib.Tree reshape (shared library); the deployed manifest anchors
  *   to real proxy storage and is the authoritative pre-upgrade storage-compat check.
+ *   Every new DarkPool implementation ships with freshly compiled and freshly deployed DarkPoolAdmin and
+ *   PublicMemoLib: they write DarkPool's namespace structs with the field packing compiled into them, so a library
+ *   address taken from an earlier record can write an older layout into the new one.
  *
  * Required env:
  *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller
@@ -80,8 +83,11 @@ import {
 import { Manifest } from "@openzeppelin/upgrades-core";
 import type { BaseContract } from "ethers";
 import {
+  DARK_POOL_LIBRARIES,
   darkPoolLinkProblems,
   deployDarkPoolLibraries,
+  libraryCodeProblems,
+  type DarkPoolLibraryName,
 } from "./darkpool-libraries";
 
 const BJJ_SUBGROUP_ORDER =
@@ -1640,6 +1646,31 @@ export async function deploy(
   console.log(`  Poseidon2: ${poseidon2Addr}`);
   console.log(`  DarkPoolAdmin: ${darkPoolLibraries.DarkPoolAdmin}`);
   console.log(`  PublicMemoLib: ${darkPoolLibraries.PublicMemoLib}`);
+  // A library linked to the wrong hash library (PublicMemoLib -> Poseidon2) would record memo ids no claim proof
+  // can open, so each one's code is checked against its compiled artifact before the pool links it.
+  const libraryProblems: string[] = [];
+  for (const [name, source] of Object.entries(DARK_POOL_LIBRARIES)) {
+    const artifact = await artifacts.readArtifact(`${source}:${name}`);
+    libraryProblems.push(
+      ...libraryCodeProblems(
+        name as DarkPoolLibraryName,
+        await ethers.provider.getCode(
+          darkPoolLibraries[name as DarkPoolLibraryName],
+        ),
+        artifact.deployedBytecode,
+        artifact.deployedLinkReferences,
+        darkPoolLibraries,
+      ),
+    );
+  }
+  if (libraryProblems.length > 0) {
+    throw new Error(
+      `DarkPool libraries do not run the compiled code linked as deployed: ${libraryProblems.join("; ")}`,
+    );
+  }
+  console.log(
+    "  [ok] Poseidon2, DarkPoolAdmin and PublicMemoLib run their compiled code, linked as deployed",
+  );
   console.log();
 
   console.log("Step 2: Circuit verifiers...");

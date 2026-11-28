@@ -11,7 +11,9 @@ import {
   DARK_POOL_LIBRARIES,
   darkPoolLinkProblems,
   deployDarkPoolLibraries,
+  libraryCodeProblems,
   type DarkPoolLibraries,
+  type DarkPoolLibraryName,
 } from "../../scripts/darkpool-libraries";
 
 const abi = AbiCoder.defaultAbiCoder();
@@ -171,6 +173,48 @@ describe("DarkPool library split", function () {
     expect(darkPoolLinkProblems(code, unknown, f.libraries)).to.deep.equal([
       "links contracts/libraries/Other.sol:Other, which DARK_POOL_LIBRARIES does not name",
     ]);
+  });
+
+  it("each library runs its compiled code linked as deployed, and PublicMemoLib's Poseidon2 link is checked", async function () {
+    const f = await loadFixture(deployLinkedPool);
+    const check = async (
+      name: DarkPoolLibraryName,
+      libraries: DarkPoolLibraries,
+    ): Promise<string[]> => {
+      const artifact = await artifacts.readArtifact(
+        `${DARK_POOL_LIBRARIES[name]}:${name}`,
+      );
+      return libraryCodeProblems(
+        name,
+        await ethers.provider.getCode(f.libraries[name]),
+        artifact.deployedBytecode,
+        artifact.deployedLinkReferences,
+        libraries,
+      );
+    };
+    for (const name of Object.keys(DARK_POOL_LIBRARIES)) {
+      expect(
+        await check(name as DarkPoolLibraryName, f.libraries),
+        name,
+      ).to.deep.equal([]);
+    }
+
+    const otherHash = ethers.Wallet.createRandom().address;
+    const wrongLink = await check("PublicMemoLib", {
+      ...f.libraries,
+      Poseidon2: otherHash,
+    });
+    expect(wrongLink).to.have.length(1);
+    expect(wrongLink[0]).to.match(
+      /^PublicMemoLib at 0x[0-9a-fA-F]{40} runs code 0x/,
+    );
+
+    const elsewhere = await check("DarkPoolAdmin", {
+      ...f.libraries,
+      DarkPoolAdmin: f.libraries.PublicMemoLib,
+    });
+    expect(elsewhere).to.have.length(1);
+    expect(elsewhere[0]).to.match(/^DarkPoolAdmin at /);
   });
 
   it("a pool linked to a codeless DarkPoolAdmin cannot even initialize", async function () {

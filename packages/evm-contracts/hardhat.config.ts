@@ -253,7 +253,7 @@ const config: HardhatUserConfig = {
       ...VERIFIER_OVERRIDES,
       // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default, and a
       // runtime-tuned override trims per-action gas within its EIP-170 budget (pinned by BytecodeBudget). The
-      // libraries split out of it keep the same settings, so a moved path compiles as it did in place.
+      // libraries it links run the same settings as DarkPool.
       "contracts/DarkPool.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/PublicMemoLib.sol": DARK_POOL_SETTINGS,
