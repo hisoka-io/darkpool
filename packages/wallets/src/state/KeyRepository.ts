@@ -8,6 +8,7 @@ import {
   KeyRepoState,
   SelfEphemeral,
 } from "../repositories.js";
+import type { WalletNote } from "./types.js";
 import {
   EphemeralCounterStore,
   SealedEphemeralCounterStore,
@@ -55,6 +56,13 @@ export class KeyRepository implements IKeyRepository {
 
   public getSelfSpendScalar(): Promise<Fr> {
     return this.account.getSelfSpendKey();
+  }
+  public spendScalarFor(
+    note: Pick<WalletNote, "isIncoming" | "derivationIndex">,
+  ): Promise<Fr> {
+    return note.isIncoming
+      ? this.account.getIncomingKey(BigInt(note.derivationIndex))
+      : this.account.getSelfSpendKey();
   }
   public getSelfSpendPub(): Promise<Point<bigint>> {
     return this.account.getSelfSpendPub();

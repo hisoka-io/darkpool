@@ -360,7 +360,6 @@ describe("public claim assembly", () => {
       memoId: memo.memoId,
       ownerIndex: addressIndex,
       ownerPub: publicKey(await derivePublicIncomingKey(viewKey, addressIndex)),
-      recipientSk: await derivePublicIncomingKey(viewKey, addressIndex),
       asset: TOKEN,
       assetId: memo.assetId,
       value: memo.value,

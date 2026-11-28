@@ -158,7 +158,6 @@ export class PublicMemoScanner {
       memoId: memo.memoId,
       ownerIndex: key.index,
       ownerPub: key.pub,
-      recipientSk: key.scalar,
       asset: memo.asset,
       assetId: memo.assetId,
       value: memo.value,

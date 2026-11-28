@@ -33,6 +33,10 @@ export interface IKeyRepository {
   nextIncomingAddress(): Promise<IncomingAddress>;
 
   getSelfSpendScalar(): Promise<Fr>;
+  /** The scalar that spends `note`: the self-spend key, or the incoming key `in_key_j` at its index. */
+  spendScalarFor(
+    note: Pick<WalletNote, "isIncoming" | "derivationIndex">,
+  ): Promise<Fr>;
   getSelfSpendPub(): Promise<Point<bigint>>;
 
   ensureSelfLookahead(window: number): Promise<boolean>;
