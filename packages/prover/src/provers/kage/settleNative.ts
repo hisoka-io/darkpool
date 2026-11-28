@@ -14,6 +14,7 @@ import {
   SETTLE_PROOF_FIELDS,
 } from "../../config.js";
 import { runNative, withSecretWorkdir } from "./secretWorkdir.js";
+import { ensurePinnedSrs, pinnedSrsEnv } from "../../srs.js";
 
 // swap_settle proves on native bb: verify_proof_with_type is excluded from the bb.js WASM build.
 export function assertNativeBb(): void {
@@ -72,6 +73,7 @@ export async function proveSwapSettleNative(
     maker_change_eph: inputs.makerChangeEph.toString(),
   };
 
+  const srsEnv = pinnedSrsEnv(await ensurePinnedSrs());
   try {
     return await withSecretWorkdir("kage-settle-", async (dir) => {
       const { witness } = await new Noir(circuit as CompiledCircuit).execute(
@@ -85,33 +87,41 @@ export async function proveSwapSettleNative(
 
       let proveLog: string;
       try {
-        proveLog = await runNative(BB_NATIVE_PATH, [
-          "prove",
-          "-b",
-          bytecodePath,
-          "-w",
-          witPath,
-          "-o",
-          outDir,
-          "-t",
-          "evm",
-          "--write_vk",
-        ]);
+        proveLog = await runNative(
+          BB_NATIVE_PATH,
+          [
+            "prove",
+            "-b",
+            bytecodePath,
+            "-w",
+            witPath,
+            "-o",
+            outDir,
+            "-t",
+            "evm",
+            "--write_vk",
+          ],
+          srsEnv,
+        );
       } finally {
         rmSync(witPath, { force: true });
       }
       try {
-        await runNative(BB_NATIVE_PATH, [
-          "verify",
-          "-k",
-          join(outDir, "vk"),
-          "-p",
-          join(outDir, "proof"),
-          "-i",
-          join(outDir, "public_inputs"),
-          "-t",
-          "evm",
-        ]);
+        await runNative(
+          BB_NATIVE_PATH,
+          [
+            "verify",
+            "-k",
+            join(outDir, "vk"),
+            "-p",
+            join(outDir, "proof"),
+            "-i",
+            join(outDir, "public_inputs"),
+            "-t",
+            "evm",
+          ],
+          srsEnv,
+        );
       } catch (err) {
         const reason = proveDiagnostics(proveLog);
         throw new ProofError(

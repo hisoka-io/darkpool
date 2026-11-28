@@ -2,6 +2,7 @@ import { Barretenberg, UltraHonkBackend } from "@aztec/bb.js";
 import { CompiledCircuit, InputMap, Noir } from "@noir-lang/noir_js";
 import { ProofData } from "./types.js";
 import { ProofError, UnverifiedProofError } from "./errors.js";
+import { ensurePinnedSrs } from "./srs.js";
 
 const BB_THREADS = Math.max(
   1,
@@ -10,9 +11,21 @@ const BB_THREADS = Math.max(
 
 let bbInitialized = false;
 
+// The native backend's bb child takes its CRS directory from CRS_PATH at spawn; crsPath reaches only WASM.
+async function initOnPinnedSrs(crsPath: string): Promise<void> {
+  const prior = process.env.CRS_PATH;
+  process.env.CRS_PATH = crsPath;
+  try {
+    await Barretenberg.initSingleton({ threads: BB_THREADS, crsPath });
+  } finally {
+    if (prior === undefined) delete process.env.CRS_PATH;
+    else process.env.CRS_PATH = prior;
+  }
+}
+
 export async function ensureBBInitialized(): Promise<Barretenberg> {
   if (!bbInitialized) {
-    await Barretenberg.initSingleton({ threads: BB_THREADS });
+    await initOnPinnedSrs(await ensurePinnedSrs());
     bbInitialized = true;
   }
   return Barretenberg.getSingleton();

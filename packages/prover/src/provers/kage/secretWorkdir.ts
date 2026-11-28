@@ -83,9 +83,16 @@ export class NativeRunError extends Error {
 }
 
 /** Runs a native binary without blocking the event loop, so the signal handlers above stay live during it. */
-export function runNative(binary: string, args: string[]): Promise<string> {
+export function runNative(
+  binary: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(binary, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env,
+    });
     liveChildren.add(child);
     const chunks: Buffer[] = [];
     child.stdout.on("data", (b: Buffer) => chunks.push(b));
