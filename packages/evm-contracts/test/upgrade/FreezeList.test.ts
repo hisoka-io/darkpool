@@ -278,6 +278,17 @@ const FROZEN_EVENTS: Readonly<Record<string, FrozenEvent>> = {
     topics: 2,
     dataBytes: 32,
   },
+  AssetPolicyUpdated: {
+    signature: "AssetPolicyUpdated(address,address)",
+    topic0:
+      "0x6607253bf103c9dd66d5684346ba392a2e4211597c6aa8c8ea61e43e47a00a73",
+    params: [
+      ["previousPolicy", "address", false],
+      ["policy", "address", false],
+    ],
+    topics: 1,
+    dataBytes: 64,
+  },
   ModuleSettled: {
     signature: "ModuleSettled(address,uint256,uint256)",
     topic0:
@@ -320,6 +331,7 @@ const FROZEN_VIEWS: readonly (readonly [string, string, readonly string[]])[] =
     ["isValidPublicMemo(bytes32)", "0xa9c7c11b", ["bool"]],
     ["isPublicMemoSpent(bytes32)", "0xec3a2609", ["bool"]],
     ["verifier(uint256)", "0x8d129178", ["address"]],
+    ["assetPolicy()", "0x53b59a38", ["address"]],
   ];
 
 const FROZEN_ENTRYPOINTS: readonly (readonly [string, string])[] = [
@@ -385,6 +397,7 @@ const GOVERNANCE = [
   "revokeRole",
   "rollbackDefaultAdminDelay",
   "rotateComplianceKey",
+  "setAssetPolicy",
   "setModuleVerifier",
   "setVerifier",
   "unpause",
@@ -423,6 +436,8 @@ const NAMESPACES: Readonly<Record<string, string>> = {
     "0x4c6336ddd730b3b6886dcf6c397e5676dac845842540c4592f4e52cea8e9ae00",
   "hisoka.darkpool.settlement":
     "0x75aee5824eaef0474f0a9f0cefdca7b78967e2ca8426d4fe1fe0dd6f6af34700",
+  "hisoka.darkpool.assetpolicy":
+    "0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700",
   "openzeppelin.storage.ReentrancyGuard":
     "0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00",
 };
@@ -1003,6 +1018,8 @@ describe("Freeze list: values every pool reader depends on", function () {
       const [nx, ny] = mulPointEscalar(Base8, 5n);
       await mined(governance.rotateComplianceKey(nx, ny));
       await mined(governance.rotateComplianceKey(CX, CY));
+      await mined(governance.setAssetPolicy(f.stubs[0]));
+      await mined(governance.setAssetPolicy(ethers.ZeroAddress));
       for (const entry of INSERTING) {
         await mined(send(f, vectorFor(entry, await contextFor(f, entry))));
       }
@@ -1808,6 +1825,13 @@ describe("Freeze list: values every pool reader depends on", function () {
           NAMESPACES["openzeppelin.storage.ReentrancyGuard"],
         ),
       ).to.equal(1n);
+      await mined(f.pool.connect(f.upgrader).setAssetPolicy(f.stubs[0]));
+      expect(
+        await storageWord(
+          f.poolAddr,
+          NAMESPACES["hisoka.darkpool.assetpolicy"],
+        ),
+      ).to.equal(BigInt(f.stubs[0]));
     });
 
     for (const c of CIRCUITS) {

@@ -1,0 +1,280 @@
+import { expect } from "chai";
+import { ethers } from "hardhat";
+import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import type { AssetEntryPolicy, MockERC20 } from "../../typechain-types";
+
+const ALLOWLIST = 0;
+const DENYLIST = 1;
+
+describe("AssetEntryPolicy: launch list, caps and roles", function () {
+  async function deployPolicy(mode: number) {
+    const [admin, guardian, holder, outsider] = await ethers.getSigners();
+    const Policy = await ethers.getContractFactory("AssetEntryPolicy");
+    const policy = (await Policy.deploy(
+      0,
+      admin.address,
+      guardian.address,
+      mode,
+    )) as unknown as AssetEntryPolicy;
+    const Token = await ethers.getContractFactory("MockERC20");
+    const token = (await Token.deploy("A", "A", 18)) as unknown as MockERC20;
+    const other = (await Token.deploy("B", "B", 6)) as unknown as MockERC20;
+    return { policy, token, other, admin, guardian, holder, outsider };
+  }
+  const allowlistFixture = () => deployPolicy(ALLOWLIST);
+  const denylistFixture = () => deployPolicy(DENYLIST);
+
+  describe("construction", function () {
+    it("starts in the requested mode, grants the guardian, and announces the mode", async function () {
+      const { policy, admin, guardian } = await loadFixture(allowlistFixture);
+      expect(await policy.mode()).to.equal(ALLOWLIST);
+      expect(await policy.capsLifted()).to.equal(false);
+      expect(await policy.owner()).to.equal(admin.address);
+      expect(
+        await policy.hasRole(await policy.GUARDIAN_ROLE(), guardian.address),
+      ).to.equal(true);
+      const tx = policy.deploymentTransaction();
+      expect(tx).to.not.equal(null);
+      await expect(tx!).to.emit(policy, "EntryModeSet").withArgs(ALLOWLIST);
+    });
+
+    it("refuses a zero guardian and a zero admin", async function () {
+      const [admin] = await ethers.getSigners();
+      const Policy = await ethers.getContractFactory("AssetEntryPolicy");
+      await expect(
+        Policy.deploy(0, admin.address, ethers.ZeroAddress, ALLOWLIST),
+      ).to.be.revertedWithCustomError(Policy, "ZeroGuardian");
+      await expect(
+        Policy.deploy(0, ethers.ZeroAddress, admin.address, ALLOWLIST),
+      ).to.be.revertedWithCustomError(
+        Policy,
+        "AccessControlInvalidDefaultAdmin",
+      );
+    });
+  });
+
+  describe("allowlist mode", function () {
+    it("refuses an asset never allowlisted, and admits it once allowlisted", async function () {
+      const { policy, token } = await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await expect(policy.checkEntry(asset, 1n))
+        .to.be.revertedWithCustomError(policy, "EntryNotAllowlisted")
+        .withArgs(asset);
+      await expect(policy.allowAsset(asset, 0n))
+        .to.emit(policy, "AssetAllowed")
+        .withArgs(asset, 0n);
+      await policy.checkEntry(asset, 10n ** 30n);
+    });
+
+    it("a disallowed asset is refused again", async function () {
+      const { policy, token, guardian } = await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 0n);
+      await expect(policy.connect(guardian).disallowAsset(asset))
+        .to.emit(policy, "AssetDisallowed")
+        .withArgs(asset, guardian.address);
+      await expect(policy.checkEntry(asset, 1n)).to.be.revertedWithCustomError(
+        policy,
+        "EntryNotAllowlisted",
+      );
+    });
+
+    it("a denial wins over an allowlisting", async function () {
+      const { policy, token, guardian } = await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 0n);
+      await policy.connect(guardian).denyAsset(asset);
+      await expect(policy.checkEntry(asset, 1n))
+        .to.be.revertedWithCustomError(policy, "EntryDenied")
+        .withArgs(asset);
+      await expect(policy.undenyAsset(asset))
+        .to.emit(policy, "AssetUndenied")
+        .withArgs(asset);
+      await policy.checkEntry(asset, 1n);
+    });
+
+    it("refuses to allowlist the zero address", async function () {
+      const { policy } = await loadFixture(allowlistFixture);
+      await expect(
+        policy.allowAsset(ethers.ZeroAddress, 1n),
+      ).to.be.revertedWithCustomError(policy, "ZeroAsset");
+      await expect(
+        policy.setCap(ethers.ZeroAddress, 1n),
+      ).to.be.revertedWithCustomError(policy, "ZeroAsset");
+    });
+  });
+
+  describe("denylist mode", function () {
+    it("admits any asset that is not denied, and refuses a denied one", async function () {
+      const { policy, token, other, guardian } =
+        await loadFixture(denylistFixture);
+      const asset = await token.getAddress();
+      await policy.checkEntry(asset, 1n);
+      await policy.checkEntry(await other.getAddress(), 1n);
+      await expect(policy.connect(guardian).denyAsset(asset))
+        .to.emit(policy, "AssetDenied")
+        .withArgs(asset, guardian.address);
+      await expect(policy.checkEntry(asset, 1n))
+        .to.be.revertedWithCustomError(policy, "EntryDenied")
+        .withArgs(asset);
+      await policy.checkEntry(await other.getAddress(), 1n);
+    });
+
+    it("a switch to the allowlist refuses every unlisted asset, and back admits them", async function () {
+      const { policy, token } = await loadFixture(denylistFixture);
+      const asset = await token.getAddress();
+      await expect(policy.setMode(ALLOWLIST))
+        .to.emit(policy, "EntryModeSet")
+        .withArgs(ALLOWLIST);
+      await expect(policy.checkEntry(asset, 1n)).to.be.revertedWithCustomError(
+        policy,
+        "EntryNotAllowlisted",
+      );
+      await policy.setMode(DENYLIST);
+      await policy.checkEntry(asset, 1n);
+    });
+
+    it("a denial survives a mode switch in both directions", async function () {
+      const { policy, token } = await loadFixture(denylistFixture);
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 0n);
+      await policy.denyAsset(asset);
+      await policy.setMode(ALLOWLIST);
+      await expect(policy.checkEntry(asset, 1n)).to.be.revertedWithCustomError(
+        policy,
+        "EntryDenied",
+      );
+      await policy.setMode(DENYLIST);
+      await expect(policy.checkEntry(asset, 1n)).to.be.revertedWithCustomError(
+        policy,
+        "EntryDenied",
+      );
+    });
+  });
+
+  describe("caps on the calling pool's balance, in raw token units", function () {
+    it("admits an entry that lands exactly on the cap and refuses one unit more", async function () {
+      const { policy, token, holder } = await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 1_000n);
+      await token.mint(holder.address, 400n);
+      await policy.connect(holder).checkEntry(asset, 600n);
+      await expect(policy.connect(holder).checkEntry(asset, 601n))
+        .to.be.revertedWithCustomError(policy, "EntryCapExceeded")
+        .withArgs(asset, 1_000n, 400n, 601n);
+    });
+
+    it("refuses a single entry above the cap without overflowing", async function () {
+      const { policy, token, holder } = await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 1_000n);
+      await expect(policy.connect(holder).checkEntry(asset, ethers.MaxUint256))
+        .to.be.revertedWithCustomError(policy, "EntryCapExceeded")
+        .withArgs(asset, 1_000n, 0n, ethers.MaxUint256);
+    });
+
+    it("measures the caller's own balance, so one pool's holdings never count against another", async function () {
+      const { policy, token, holder, outsider } =
+        await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 1_000n);
+      await token.mint(holder.address, 1_000n);
+      await expect(
+        policy.connect(holder).checkEntry(asset, 1n),
+      ).to.be.revertedWithCustomError(policy, "EntryCapExceeded");
+      await policy.connect(outsider).checkEntry(asset, 1_000n);
+    });
+
+    it("caps one asset without touching another", async function () {
+      const { policy, token, other, holder } =
+        await loadFixture(allowlistFixture);
+      await policy.allowAsset(await token.getAddress(), 10n);
+      await policy.allowAsset(await other.getAddress(), 0n);
+      await token.mint(holder.address, 10n);
+      await expect(
+        policy.connect(holder).checkEntry(await token.getAddress(), 1n),
+      ).to.be.revertedWithCustomError(policy, "EntryCapExceeded");
+      await policy.connect(holder).checkEntry(await other.getAddress(), 1n);
+    });
+
+    it("applies a cap in denylist mode to the asset that carries one", async function () {
+      const { policy, token, other, holder } =
+        await loadFixture(denylistFixture);
+      const asset = await token.getAddress();
+      await expect(policy.setCap(asset, 5n))
+        .to.emit(policy, "AssetCapSet")
+        .withArgs(asset, 5n);
+      await expect(
+        policy.connect(holder).checkEntry(asset, 6n),
+      ).to.be.revertedWithCustomError(policy, "EntryCapExceeded");
+      await policy.connect(holder).checkEntry(await other.getAddress(), 6n);
+    });
+
+    it("liftCaps ends every cap for good and cannot run twice", async function () {
+      const { policy, token, holder } = await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 1n);
+      await expect(policy.liftCaps()).to.emit(policy, "CapsLifted");
+      expect(await policy.capsLifted()).to.equal(true);
+      await policy.connect(holder).checkEntry(asset, 10n ** 30n);
+      await expect(policy.liftCaps()).to.be.revertedWithCustomError(
+        policy,
+        "CapsAlreadyLifted",
+      );
+    });
+
+    it("ruleOf reads back the stored rule", async function () {
+      const { policy, token } = await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      const read = async () => {
+        const r = await policy.ruleOf(asset);
+        return [r.allowed, r.denied, r.cap];
+      };
+      expect(await read()).to.deep.equal([false, false, 0n]);
+      await policy.allowAsset(asset, 7n);
+      await policy.denyAsset(asset);
+      expect(await read()).to.deep.equal([true, true, 7n]);
+    });
+  });
+
+  describe("roles: the guardian can only restrict", function () {
+    it("the guardian cannot allowlist, undeny, set a cap, switch mode or lift caps", async function () {
+      const { policy, token, guardian } = await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      const adminRole = await policy.DEFAULT_ADMIN_ROLE();
+      const loosening = [
+        () => policy.connect(guardian).allowAsset(asset, 0n),
+        () => policy.connect(guardian).undenyAsset(asset),
+        () => policy.connect(guardian).setCap(asset, 0n),
+        () => policy.connect(guardian).setMode(DENYLIST),
+        () => policy.connect(guardian).liftCaps(),
+      ];
+      for (const call of loosening) {
+        await expect(call())
+          .to.be.revertedWithCustomError(
+            policy,
+            "AccessControlUnauthorizedAccount",
+          )
+          .withArgs(guardian.address, adminRole);
+      }
+    });
+
+    it("an outsider can neither deny nor disallow; the admin can do both", async function () {
+      const { policy, token, outsider, admin } =
+        await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await expect(policy.connect(outsider).denyAsset(asset))
+        .to.be.revertedWithCustomError(policy, "NotGuardianOrAdmin")
+        .withArgs(outsider.address);
+      await expect(policy.connect(outsider).disallowAsset(asset))
+        .to.be.revertedWithCustomError(policy, "NotGuardianOrAdmin")
+        .withArgs(outsider.address);
+      await expect(policy.connect(admin).denyAsset(asset))
+        .to.emit(policy, "AssetDenied")
+        .withArgs(asset, admin.address);
+      await expect(policy.connect(admin).disallowAsset(asset))
+        .to.emit(policy, "AssetDisallowed")
+        .withArgs(asset, admin.address);
+    });
+  });
+});

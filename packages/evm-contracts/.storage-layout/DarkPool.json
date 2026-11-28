@@ -2,6 +2,15 @@
   "storage": [],
   "types": null,
   "namespaces": {
+    "erc7201:hisoka.darkpool.assetpolicy": [
+      {
+        "contract": "DarkPool",
+        "label": "policy",
+        "slot": "0",
+        "offset": 0,
+        "type": "t_address"
+      }
+    ],
     "erc7201:hisoka.darkpool.compliance": [
       {
         "contract": "DarkPool",
@@ -253,6 +262,18 @@
           "slot": "0",
           "offset": 0,
           "type": "t_mapping(t_bytes32,t_struct(RoleData)_storage)"
+        }
+      ]
+    },
+    "t_struct(AssetPolicyStorage)_storage": {
+      "label": "struct DarkPool.AssetPolicyStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "label": "policy",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_address"
         }
       ]
     },

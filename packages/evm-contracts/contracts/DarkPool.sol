@@ -6,6 +6,7 @@ import {Field} from "./Poseidon/Field.sol";
 import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
 import {IWithdrawRecipient} from "./interfaces/IWithdrawRecipient.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
+import {IAssetPolicy} from "./interfaces/IAssetPolicy.sol";
 import {IDarkPoolSettlement, NO_BOUND} from "./interfaces/IDarkPoolSettlement.sol";
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -105,6 +106,7 @@ contract DarkPool is
     error ModuleAlreadyDisabled(address controller);
     error ControllerHasNoCode();
     error InvalidModuleLayout();
+    error AssetPolicyHasNoCode();
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -149,6 +151,7 @@ contract DarkPool is
         address previousVerifier,
         address verifier
     );
+    event AssetPolicyUpdated(address previousPolicy, address policy);
     event ComplianceKeyRotated(
         uint256 oldVersion,
         uint256 newVersion,
@@ -222,6 +225,11 @@ contract DarkPool is
         mapping(address => SettlementModule) modules;
     }
 
+    /// @custom:storage-location erc7201:hisoka.darkpool.assetpolicy
+    struct AssetPolicyStorage {
+        address policy;
+    }
+
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
     /// @custom:storage-location erc7201:openzeppelin.storage.ReentrancyGuard
     struct ReentrancyStorage {
@@ -246,6 +254,9 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.settlement")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant SETTLEMENT_LOCATION =
         0x75aee5824eaef0474f0a9f0cefdca7b78967e2ca8426d4fe1fe0dd6f6af34700;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.assetpolicy")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant ASSET_POLICY_LOCATION =
+        0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700;
     // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;
@@ -302,6 +313,16 @@ contract DarkPool is
     {
         assembly {
             $.slot := SETTLEMENT_LOCATION
+        }
+    }
+
+    function _assetPolicyStorage()
+        private
+        pure
+        returns (AssetPolicyStorage storage $)
+    {
+        assembly {
+            $.slot := ASSET_POLICY_LOCATION
         }
     }
 
@@ -504,6 +525,22 @@ contract DarkPool is
         return _settlementStorage().modules[controller];
     }
 
+    /// @notice Install, replace or (with zero) remove the entry-only asset policy. Spends and exits never consult it.
+    function setAssetPolicy(
+        address newPolicy
+    ) external onlyRole(UPGRADER_ROLE) {
+        if (newPolicy != address(0) && newPolicy.code.length == 0)
+            revert AssetPolicyHasNoCode();
+        AssetPolicyStorage storage a = _assetPolicyStorage();
+        emit AssetPolicyUpdated(a.policy, newPolicy);
+        a.policy = newPolicy;
+    }
+
+    /// @notice The entry-only asset policy; zero means every ERC-20 may enter.
+    function assetPolicy() external view returns (address) {
+        return _assetPolicyStorage().policy;
+    }
+
     /// @notice Rotate the compliance public key (versioned; old notes stay spendable). Callable while
     ///         paused so a compromised key can be replaced during a halt.
     function rotateComplianceKey(
@@ -545,10 +582,7 @@ contract DarkPool is
         address asset = address(uint160(uint256(_publicInputs[5])));
         if (value == 0) revert ValueZero();
 
-        uint256 bal0 = IERC20(asset).balanceOf(address(this));
-        IERC20(asset).safeTransferFrom(msg.sender, address(this), value);
-        if (IERC20(asset).balanceOf(address(this)) - bal0 != value)
-            revert FeeOnTransferUnsupported();
+        _pullEntry(asset, value);
         emit Deposited(msg.sender, asset, value);
 
         _insertNote(_publicInputs, 2, 3, 6);
@@ -811,10 +845,7 @@ contract DarkPool is
         MemoStorage storage m = _memoStorage();
         if (m.isValidPublicMemo[memoId]) revert MemoCollision();
 
-        uint256 bal0 = IERC20(_asset).balanceOf(address(this));
-        IERC20(_asset).safeTransferFrom(msg.sender, address(this), _value);
-        if (IERC20(_asset).balanceOf(address(this)) - bal0 != _value)
-            revert FeeOnTransferUnsupported();
+        _pullEntry(_asset, _value);
         m.isValidPublicMemo[memoId] = true;
 
         emit NewPublicMemo(memoId, _asset, _value, _timelock, _salt);
@@ -843,6 +874,17 @@ contract DarkPool is
         emit PublicMemoSpent(memoId);
 
         _insertNote(_publicInputs, 4, 5, 6);
+    }
+
+    /// @dev The one token-entry path: the asset policy, then an exact pull. A policy revert, out-of-gas included,
+    ///      refuses this entry and nothing else; no spend or exit reaches this function.
+    function _pullEntry(address asset, uint256 value) private {
+        address policy = _assetPolicyStorage().policy;
+        if (policy != address(0)) IAssetPolicy(policy).checkEntry(asset, value);
+        uint256 bal0 = IERC20(asset).balanceOf(address(this));
+        IERC20(asset).safeTransferFrom(msg.sender, address(this), value);
+        if (IERC20(asset).balanceOf(address(this)) - bal0 != value)
+            revert FeeOnTransferUnsupported();
     }
 
     function _setVerifier(uint256 circuitId, address newVerifier) internal {
