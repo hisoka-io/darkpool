@@ -95,11 +95,16 @@ export class TestWallet {
   private compliancePk: Point<bigint> = COMPLIANCE_PK;
   private complianceHistory = TEST_COMPLIANCE_HISTORY;
 
+  /** Sends every pool call (and a deposit's approval and funds); the owning signer by default. */
+  public submitter: ethers.ContractRunner & { address: string };
+
   private constructor(
     public readonly signer: ethers.ContractRunner & { address: string },
     public readonly darkPool: DarkPool,
     public readonly token: MockERC20,
-  ) {}
+  ) {
+    this.submitter = signer;
+  }
 
   static async create(
     signer: ethers.ContractRunner & {
@@ -267,11 +272,11 @@ export class TestWallet {
 
     await (
       await tokenContract
-        .connect(this.signer)
+        .connect(this.submitter)
         .approve(await this.darkPool.getAddress(), amount)
     ).wait();
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .deposit(proof.proof, proof.publicInputs);
     const receipt = await tx.wait();
 
@@ -311,7 +316,7 @@ export class TestWallet {
     }
 
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .withdraw(proof.proof, proof.publicInputs);
     await tx.wait();
     return proof;
@@ -350,7 +355,7 @@ export class TestWallet {
     const change = assembled.change;
     const proof = await proveTransfer(assembled.inputs);
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .privateTransfer(proof.proof, proof.publicInputs);
     await tx.wait();
 
@@ -388,7 +393,7 @@ export class TestWallet {
     }
     const proof = await proveSplit(assembled.inputs);
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .split(proof.proof, proof.publicInputs);
     await tx.wait();
 
@@ -426,7 +431,7 @@ export class TestWallet {
     const out = assembled.out;
     const proof = await proveJoin(assembled.inputs);
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .join(proof.proof, proof.publicInputs);
     await tx.wait();
 
@@ -467,7 +472,7 @@ export class TestWallet {
 
     const proof = await provePublicClaim(inputs);
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .publicClaim(proof.proof, proof.publicInputs);
     await tx.wait();
 
