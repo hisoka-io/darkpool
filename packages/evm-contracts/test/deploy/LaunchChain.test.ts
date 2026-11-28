@@ -43,6 +43,10 @@ import {
   scheduleScanFromEnv,
   scheduledKageRegistrationProblems,
 } from "../../scripts/check-kage-module";
+import {
+  sharedTestCeremony,
+  writeTestCeremony,
+} from "../helpers/complianceCeremony";
 
 const ARBITRUM_ONE = 42161n;
 const ETHEREUM = 1n;
@@ -123,6 +127,7 @@ async function withEnvAsync<T>(
 }
 
 const NO_KEY_ENV = {
+  COMPLIANCE_CEREMONY_FILE: "",
   COMPLIANCE_SECRET_KEY: "",
   LOCAL_TEST_COMPLIANCE_SECRET_KEY: "",
   COMPLIANCE_PUBLIC_KEY_X: "",
@@ -855,12 +860,17 @@ describe("launch-chain rules: pure checks", function () {
           "KAGE_MODULE=on is refused on chain id 31337",
         ],
         [
-          "compliance secret",
+          "bare compliance public key",
           () =>
-            withEnv({ ...NO_KEY_ENV, COMPLIANCE_SECRET_KEY: "7" }, () =>
-              resolveComplianceKey(HARDHAT, true),
+            withEnv(
+              {
+                ...NO_KEY_ENV,
+                COMPLIANCE_PUBLIC_KEY_X: Base8[0].toString(),
+                COMPLIANCE_PUBLIC_KEY_Y: Base8[1].toString(),
+              },
+              () => resolveComplianceKey(HARDHAT, true),
             ),
-          "takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only",
+          "takes the compliance key from a DKG ceremony transcript (COMPLIANCE_CEREMONY_FILE) only",
         ],
         [
           "governance delay",
@@ -1063,48 +1073,83 @@ describe("launch-chain rules: pure checks", function () {
   describe("compliance key source", function () {
     const pk = mulPointEscalar(Base8, 123456789n);
 
-    it("takes a public key with no secret on a launch chain", function () {
-      withEnv(
+    it("takes a DKG ceremony transcript, and nothing else, on a launch chain", async function () {
+      const { file, run } = await writeTestCeremony(ARBITRUM_ONE);
+      withEnv({ ...NO_KEY_ENV, COMPLIANCE_CEREMONY_FILE: file }, () => {
+        const key = resolveComplianceKey(ARBITRUM_ONE, false);
+        expect(key.source).to.equal("ceremony");
+        expect(key.pk).to.deep.equal([...run.transcript.complianceKey]);
+        expect(key.ceremony?.sha256).to.equal(run.digest);
+      });
+      for (const env of [
+        NO_KEY_ENV,
         {
           ...NO_KEY_ENV,
           COMPLIANCE_PUBLIC_KEY_X: pk[0].toString(),
           COMPLIANCE_PUBLIC_KEY_Y: `0x${pk[1].toString(16)}`,
         },
+      ]) {
+        withEnv(env, () => {
+          expect(
+            errorOf(() => resolveComplianceKey(ARBITRUM_ONE, false)),
+          ).to.contain(
+            "takes the compliance key from a DKG ceremony transcript (COMPLIANCE_CEREMONY_FILE) only",
+          );
+        });
+      }
+    });
+
+    it("refuses a compliance secret on every chain and writes no key of its own", function () {
+      for (const chainId of [ETHEREUM, ARBITRUM_SEPOLIA, HARDHAT]) {
+        withEnv({ ...NO_KEY_ENV, COMPLIANCE_SECRET_KEY: "7" }, () => {
+          expect(errorOf(() => resolveComplianceKey(chainId, true))).to.contain(
+            "COMPLIANCE_SECRET_KEY is not read",
+          );
+        });
+      }
+      withEnv(NO_KEY_ENV, () => {
+        expect(
+          errorOf(() => resolveComplianceKey(ARBITRUM_SEPOLIA, false)),
+        ).to.contain(
+          "No compliance key source. Run scripts/compliance-ceremony.ts",
+        );
+      });
+    });
+
+    it("still takes a bare public key on a test chain", function () {
+      withEnv(
+        {
+          ...NO_KEY_ENV,
+          COMPLIANCE_PUBLIC_KEY_X: pk[0].toString(),
+          COMPLIANCE_PUBLIC_KEY_Y: pk[1].toString(),
+        },
         () => {
-          const key = resolveComplianceKey(ARBITRUM_ONE, false);
+          const key = resolveComplianceKey(ARBITRUM_SEPOLIA, false);
           expect(key.source).to.equal("public-key");
-          expect(key.sk).to.equal(null);
+          expect(key.ceremony).to.equal(null);
           expect(key.pk).to.deep.equal(pk);
         },
       );
     });
 
-    it("refuses a generated or supplied secret off the test chains", function () {
-      withEnv(NO_KEY_ENV, () => {
-        expect(
-          errorOf(() => resolveComplianceKey(ARBITRUM_ONE, false)),
-        ).to.contain(
-          "takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only",
-        );
-      });
-      withEnv({ ...NO_KEY_ENV, COMPLIANCE_SECRET_KEY: "7" }, () => {
-        expect(errorOf(() => resolveComplianceKey(ETHEREUM, false))).to.contain(
-          "takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only",
-        );
-      });
-    });
-
-    it("still generates or reuses a secret on a test chain", function () {
-      withEnv(NO_KEY_ENV, () => {
-        const key = resolveComplianceKey(ARBITRUM_SEPOLIA, false);
-        expect(key.source).to.equal("generated");
-        expect(typeof key.sk).to.equal("bigint");
-      });
-      withEnv({ ...NO_KEY_ENV, COMPLIANCE_SECRET_KEY: "7" }, () => {
-        const key = resolveComplianceKey(ARBITRUM_SEPOLIA, false);
-        expect(key.source).to.equal("supplied-secret");
-        expect(key.pk).to.deep.equal(mulPointEscalar(Base8, 7n));
-      });
+    it("refuses a ceremony file that is missing or not a transcript", function () {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bad-ceremony-"));
+      const garbage = path.join(dir, "garbage.json");
+      fs.writeFileSync(garbage, JSON.stringify({ kind: "something-else" }));
+      try {
+        for (const [file, message] of [
+          [path.join(dir, "absent.json"), "cannot be read"],
+          [garbage, "is not a compliance ceremony transcript"],
+        ] as const) {
+          withEnv({ ...NO_KEY_ENV, COMPLIANCE_CEREMONY_FILE: file }, () => {
+            expect(
+              errorOf(() => resolveComplianceKey(ARBITRUM_ONE, false)),
+            ).to.contain(message);
+          });
+        }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it("refuses points off the curve, the identity, a low-order point and out-of-field coordinates", function () {
@@ -1132,7 +1177,7 @@ describe("launch-chain rules: pure checks", function () {
           },
           () => {
             expect(
-              errorOf(() => resolveComplianceKey(ARBITRUM_ONE, false)),
+              errorOf(() => resolveComplianceKey(ARBITRUM_SEPOLIA, false)),
               message,
             ).to.contain(message);
           },
@@ -1140,12 +1185,12 @@ describe("launch-chain rules: pure checks", function () {
       }
     });
 
-    it("refuses half a public key and a public key next to a secret", function () {
+    it("refuses half a public key and a public key next to another source", function () {
       withEnv(
         { ...NO_KEY_ENV, COMPLIANCE_PUBLIC_KEY_X: pk[0].toString() },
         () => {
           expect(
-            errorOf(() => resolveComplianceKey(ARBITRUM_ONE, false)),
+            errorOf(() => resolveComplianceKey(ARBITRUM_SEPOLIA, false)),
           ).to.contain(
             "Set both COMPLIANCE_PUBLIC_KEY_X and COMPLIANCE_PUBLIC_KEY_Y",
           );
@@ -1156,7 +1201,7 @@ describe("launch-chain rules: pure checks", function () {
           ...NO_KEY_ENV,
           COMPLIANCE_PUBLIC_KEY_X: pk[0].toString(),
           COMPLIANCE_PUBLIC_KEY_Y: pk[1].toString(),
-          COMPLIANCE_SECRET_KEY: "7",
+          LOCAL_TEST_COMPLIANCE_SECRET_KEY: "7",
         },
         () => {
           expect(errorOf(() => resolveComplianceKey(HARDHAT, true))).to.contain(
@@ -1330,7 +1375,17 @@ describe("launch-chain rules: pure checks", function () {
 
 interface LaunchRecord {
   contracts: Record<string, string>;
-  compliance: { source: string; publicKeyX: string; publicKeyY: string };
+  compliance: {
+    source: string;
+    publicKeyX: string;
+    publicKeyY: string;
+    ceremony: {
+      transcriptFile: string;
+      transcriptSha256: string;
+      threshold: number;
+      committeeSize: number;
+    } | null;
+  };
   multisigVerifiers: string;
   vkHashes: Record<string, string>;
   staking: {
@@ -1371,12 +1426,26 @@ interface LaunchRecord {
   } | null;
 }
 
+const COMPLIANCE_SOURCE_VARS = [
+  "COMPLIANCE_CEREMONY_FILE",
+  "COMPLIANCE_PUBLIC_KEY_X",
+  "LOCAL_TEST_COMPLIANCE_SECRET_KEY",
+  "COMPLIANCE_SECRET_KEY",
+] as const;
+
+/** A run that names no compliance source deploys against the shared test ceremony. */
 async function quietDeploy(env: Record<string, string>): Promise<{
   ok: boolean;
   output: string;
-  secretsFile: string | null;
+  ceremonyFile: string | null;
   record: LaunchRecord | null;
 }> {
+  if (COMPLIANCE_SOURCE_VARS.every((k) => (env[k] ?? "") === "")) {
+    env = {
+      ...env,
+      COMPLIANCE_CEREMONY_FILE: (await sharedTestCeremony()).file,
+    };
+  }
   const lines: string[] = [];
   const realLog = console.log;
   console.log = (...args: unknown[]) => {
@@ -1396,7 +1465,7 @@ async function quietDeploy(env: Record<string, string>): Promise<{
     return {
       ok: true,
       output: lines.join("\n"),
-      secretsFile: result.secretsFile,
+      ceremonyFile: result.ceremonyFile,
       record: result.deployment as unknown as LaunchRecord,
     };
   } catch (e) {
@@ -1404,7 +1473,7 @@ async function quietDeploy(env: Record<string, string>): Promise<{
     return {
       ok: false,
       output: `${lines.join("\n")}\n${message}`,
-      secretsFile: null,
+      ceremonyFile: null,
       record: null,
     };
   } finally {
@@ -1415,9 +1484,9 @@ async function quietDeploy(env: Record<string, string>): Promise<{
 describe("launch-shaped deployment on the in-process chain", function () {
   this.timeout(600000);
 
-  const pk = mulPointEscalar(Base8, 987654321n);
-  // Its own directory, so the secrets-file assertions see this run's files only.
+  // Its own directory, so the file assertions see this run's files only.
   const deployDir = fs.mkdtempSync(path.join(os.tmpdir(), "launch-shaped-"));
+  let ceremony: Awaited<ReturnType<typeof writeTestCeremony>>;
   let run: Awaited<ReturnType<typeof quietDeploy>>;
   let record: LaunchRecord;
   let govSafe: string;
@@ -1440,6 +1509,7 @@ describe("launch-shaped deployment on the in-process chain", function () {
     ).deploy("Fee Coin", "FEE", 6);
     govSafe = await installSafe(govOwners, 3);
     guardianSafe = await installSafe(guardianOwners, 2);
+    ceremony = await writeTestCeremony(HARDHAT, 3, 4);
     run = await quietDeploy({
       ...NO_KEY_ENV,
       DEPLOYMENTS_DIR: deployDir,
@@ -1450,8 +1520,7 @@ describe("launch-shaped deployment on the in-process chain", function () {
       MIN_STAKE: "1000",
       MIN_STAKE_FLOOR: "250",
       MULTISIG_VERIFIERS: "stub",
-      COMPLIANCE_PUBLIC_KEY_X: pk[0].toString(),
-      COMPLIANCE_PUBLIC_KEY_Y: pk[1].toString(),
+      COMPLIANCE_CEREMONY_FILE: ceremony.file,
     });
     if (run.record !== null) record = run.record;
   });
@@ -1464,19 +1533,36 @@ describe("launch-shaped deployment on the in-process chain", function () {
     expect(run.ok, run.output.slice(-2000)).to.equal(true);
   });
 
-  it("binds the pool to the supplied public key and writes no secret", async function () {
-    expect(run.secretsFile).to.equal(null);
-    expect(run.output).to.not.contain("Compliance secret written");
+  it("binds the pool to the ceremony's key, keeps its transcript and writes no secret", async function () {
     expect(run.output).to.contain(
-      "Using the supplied compliance public key; no compliance secret exists on this machine",
+      "Using the compliance key from the verified DKG ceremony transcript; its shares stay with the participants",
     );
-    expect(record.compliance.source).to.equal("public-key");
+    expect(record.compliance.source).to.equal("ceremony");
+    expect(record.compliance.ceremony?.transcriptSha256).to.equal(
+      ceremony.run.digest,
+    );
+    expect(record.compliance.ceremony?.threshold).to.equal(3);
+    expect(record.compliance.ceremony?.committeeSize).to.equal(4);
+    expect(run.ceremonyFile).to.be.a("string");
+    expect(path.dirname(run.ceremonyFile as string)).to.equal(deployDir);
+    expect(fs.readFileSync(run.ceremonyFile as string, "utf8")).to.equal(
+      ceremony.run.serialized,
+    );
+    expect(
+      fs.readdirSync(deployDir).filter((f) => f.includes("secret")),
+    ).to.deep.equal([]);
     const darkPool = await ethers.getContractAt(
       "DarkPool",
       record.contracts.darkPool,
     );
     const [x, y] = await darkPool.complianceKey();
-    expect([x, y]).to.deep.equal([pk[0], pk[1]]);
+    expect([x, y]).to.deep.equal([...ceremony.run.transcript.complianceKey]);
+    const registry = await ethers.getContractAt(
+      "ComplianceRegistry",
+      record.contracts.complianceRegistry,
+    );
+    expect(await registry.threshold()).to.equal(3n);
+    expect(await registry.committeeSize()).to.equal(4n);
   });
 
   it("writes the stake and its floor in the 6-decimal token's own units", async function () {
@@ -1559,8 +1645,8 @@ describe("launch-shaped deployment on the in-process chain", function () {
     });
     expect(await darkPool.isKnownRoot(rootLog.topics[1])).to.equal(true);
     const inputs: string[] = Array.from({ length: 17 }, () => ethers.ZeroHash);
-    inputs[3] = ethers.toBeHex(pk[0], 32);
-    inputs[4] = ethers.toBeHex(pk[1], 32);
+    inputs[3] = ethers.toBeHex(ceremony.run.transcript.complianceKey[0], 32);
+    inputs[4] = ethers.toBeHex(ceremony.run.transcript.complianceKey[1], 32);
     inputs[6] = rootLog.topics[1];
     await expect(
       darkPool.withdrawMultisig("0x", inputs),
@@ -2479,6 +2565,8 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
 
   const pk = mulPointEscalar(Base8, 24681357n);
   let usdcLike: string;
+  let ceremonyFile: string;
+  let otherChainCeremonyFile: string;
   let feeToken: string;
 
   /** Code that answers the Safe getters directly, with an official singleton written into its slot 0. */
@@ -2494,6 +2582,11 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
     await setStorageWord(address, 0n, SAFE_V141_L2_SINGLETON);
     return address;
   }
+
+  before(async function () {
+    ceremonyFile = (await writeTestCeremony(HARDHAT)).file;
+    otherChainCeremonyFile = (await writeTestCeremony(ETHEREUM)).file;
+  });
 
   before(async function () {
     const factory = await ethers.getContractFactory("MockERC20");
@@ -2609,8 +2702,7 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
       KAGE_MODULE: "",
       TIMELOCK_MIN_DELAY_SECS: "",
       ADMIN_TRANSFER_DELAY_SECS: "",
-      COMPLIANCE_PUBLIC_KEY_X: pk[0].toString(),
-      COMPLIANCE_PUBLIC_KEY_Y: pk[1].toString(),
+      COMPLIANCE_CEREMONY_FILE: ceremonyFile,
     };
     const moduleAddr = ethers.Wallet.createRandom().address;
     const guardAddr = ethers.Wallet.createRandom().address;
@@ -2637,18 +2729,27 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
       ],
       [
         "compliance secret",
+        { COMPLIANCE_CEREMONY_FILE: "", COMPLIANCE_SECRET_KEY: "7" },
+        "COMPLIANCE_SECRET_KEY is not read",
+      ],
+      [
+        "bare compliance public key",
         {
-          COMPLIANCE_PUBLIC_KEY_X: "",
-          COMPLIANCE_PUBLIC_KEY_Y: "",
-          COMPLIANCE_SECRET_KEY: "7",
+          COMPLIANCE_CEREMONY_FILE: "",
+          COMPLIANCE_PUBLIC_KEY_X: pk[0].toString(),
+          COMPLIANCE_PUBLIC_KEY_Y: pk[1].toString(),
         },
-        "takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only",
+        "takes the compliance key from a DKG ceremony transcript (COMPLIANCE_CEREMONY_FILE) only",
+      ],
+      [
+        "ceremony bound to another chain",
+        { COMPLIANCE_CEREMONY_FILE: otherChainCeremonyFile },
+        "does not verify for chain id 31337: transcript is bound to chain id 1",
       ],
       [
         "local compliance fixture",
         {
-          COMPLIANCE_PUBLIC_KEY_X: "",
-          COMPLIANCE_PUBLIC_KEY_Y: "",
+          COMPLIANCE_CEREMONY_FILE: "",
           LOCAL_TEST_COMPLIANCE_SECRET_KEY: "7",
         },
         "LOCAL_TEST_COMPLIANCE_SECRET_KEY is accepted only on hardhat or localhost, and not under FORCE_LAUNCH_RULES=1",

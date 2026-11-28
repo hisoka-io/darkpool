@@ -15,7 +15,7 @@
 # Env:
 #   FUJI_DEPLOYER_KEY_FILE  mode-600 file holding the deployer key (never printed)
 #   MODE                    fork (default) or live
-#   SECRETS_DIR             live mode: mode-700 directory for the Safe owner keys and the compliance secret
+#   SECRETS_DIR             live mode: mode-700 directory for the Safe owner keys and the compliance key shares
 #   FORK_RPC_URL            Fuji RPC: fork source, and the live endpoint (default https://api.avax-test.network/ext/bc/C/rpc)
 #   GOV_DELAY_SECS          Timelock and DarkPool admin-transfer delay (default 60)
 #   REUSE_TOKENS_AND_SAFES  live mode: "1" resumes after a failed stack deploy, reusing the recorded test tokens, Safe
@@ -116,6 +116,7 @@ echo "  start block ${FORK_BLOCK}"
 # Nothing from the operator's shell or .env may steer the rehearsal.
 unset GOV_SAFE GUARDIAN_SAFE STAKING_TOKEN KAGE_STAKING_TOKEN FEE_ASSETS SWAP_ROUTER COMPLIANCE_SECRET_KEY \
   COMPLIANCE_PUBLIC_KEY_X COMPLIANCE_PUBLIC_KEY_Y LOCAL_TEST_COMPLIANCE_SECRET_KEY MULTISIG_VERIFIERS \
+  COMPLIANCE_CEREMONY_FILE COMPLIANCE_CEREMONY_OUT COMPLIANCE_SHARES_DIR COMPLIANCE_THRESHOLD COMPLIANCE_COMMITTEE_SIZE \
   KAGE_MODULE KAGE_EXIT_DELAY_SECS FORCE_LAUNCH_RULES ALLOW_REDEPLOY TIMELOCK_SALT WAIT_FOR_DELAY DRY_RUN \
   SAFES_OUT SAFE_SALT_NONCE ALLOW_ALREADY_EXECUTED KAGE_OPERATION_ID NODE_OPTIONS
 export FUJI_FORK_URL="$RPC"
@@ -175,8 +176,14 @@ fi
 GOV=$(jq -r '.gov.address' "$DEPLOY_DIR/fuji-safes.json")
 GUARD=$(jq -r '.guardian.address' "$DEPLOY_DIR/fuji-safes.json")
 
-echo "[5/8] Deploying the Howl stack (Kage module on, governance delay ${GOV_DELAY_SECS}s)..."
+echo "[5/8] Compliance key ceremony (3-of-5, local participants), then the Howl stack (Kage module on, governance delay ${GOV_DELAY_SECS}s)..."
+CEREMONY="$WORK/compliance-ceremony.json"
+if [ "$MODE" = live ]; then SHARES_DIR="$SECRETS_DIR/compliance-shares-$(basename "$WORK")"; else SHARES_DIR="$WORK/compliance-shares"; fi
+COMPLIANCE_SHARES_DIR="$SHARES_DIR" COMPLIANCE_CEREMONY_OUT="$CEREMONY" \
+  hh scripts/compliance-ceremony.ts | tee "$WORK/ceremony.log"
+grep -q "Compliance key ceremony complete" "$WORK/ceremony.log" || fail "compliance key ceremony"
 step_begin
+COMPLIANCE_CEREMONY_FILE="$CEREMONY" \
 GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" STAKING_TOKEN="$MWETH" KAGE_STAKING_TOKEN="$MWETH" \
   FEE_ASSETS="$MUSDC,$MWETH,$MDAI" KAGE_MODULE=on \
   TIMELOCK_MIN_DELAY_SECS="$GOV_DELAY_SECS" ADMIN_TRANSFER_DELAY_SECS="$GOV_DELAY_SECS" \
@@ -296,10 +303,6 @@ if [ "$MODE" = live ]; then
     addr=$(jq -r --arg n "$name" '.contracts[$n] // empty' "$RECORD")
     [ -n "$addr" ] && [ "$addr" != null ] && verify "$addr"
   done
-  for f in "$DEPLOY_DIR"/fuji-*.secrets.json; do
-    [ -f "$f" ] || continue
-    install -m 600 "$f" "$SECRETS_DIR/$(basename "$f")"
-    cmp -s "$f" "$SECRETS_DIR/$(basename "$f")" && echo "  secrets record copied to $SECRETS_DIR/$(basename "$f")"
-  done
+  echo "  compliance shares (one file per participant) are in $SHARES_DIR"
 fi
 echo "RUN OK ($MODE) -> $OUT"

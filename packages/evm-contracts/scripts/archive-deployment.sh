@@ -5,7 +5,7 @@
 # Example: bash scripts/archive-deployment.sh arbitrumSepolia-2026-03-16T12-00-00-123-9f3a1c2e
 # Env: DEPLOYMENTS_DIR  where deploy.ts wrote the record (default deployments/); the archive lands in its archives/.
 #
-# Archives: deployment JSON, secrets, circuit artifacts, verifier sources (generated and stub) and their compiled
+# Archives: deployment JSON, the compliance ceremony transcript (or an older run's secrets file), circuit artifacts, verifier sources (generated and stub) and their compiled
 #           artifacts, ABIs (incl. the settlement hook interface), the verifier and payment-adapter identity
 #           (identity.json), and version metadata to a local directory, plus the network's
 #           SOKA record (<network>-soka-latest.json), Safe record (<network>-safes.json), the Kage
@@ -221,6 +221,10 @@ if [ -f "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.secrets.json" ]; then
   cp "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.secrets.json" "${ARCHIVE_DIR}/secrets.json"
   chmod 600 "${ARCHIVE_DIR}/secrets.json"
   echo "  Secrets file copied (chmod 600)"
+fi
+if [ -f "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.compliance-ceremony.json" ]; then
+  cp "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.compliance-ceremony.json" "${ARCHIVE_DIR}/compliance-ceremony.json"
+  echo "  Compliance ceremony transcript copied"
 fi
 for pair in "soka:${NETWORK_NAME}-soka-latest.json" "safes:${NETWORK_NAME}-safes.json"; do
   src="${DEPLOYMENTS_DIR}/${pair#*:}"
