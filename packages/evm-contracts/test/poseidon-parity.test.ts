@@ -31,6 +31,45 @@ describe("Poseidon2 parity (Yul-backed) vs TypeScript reference", () => {
     expect(ethers.toBeHex(got, 32)).to.equal(KNOWN_HASH_2_1_2);
   });
 
+  // The same literals as circuits shared/src/poseidon2_arity.nr kat_arity_vectors and
+  // wallets/src/__tests__/Poseidon2Arity.test.ts: one value set pinned in all three languages.
+  it("matches the Noir and TypeScript arity KATs through both Solidity paths", async () => {
+    const KATS: [bigint[], string][] = [
+      [
+        [1n],
+        "0x168758332d5b3e2d13be8048c8011b454590e06c44bce7f702f09103eef5a373",
+      ],
+      [
+        [1n, 2n],
+        "0x038682aa1cb5ae4e0a3f13da432a95c77c5c111f6f030faf9cad641ce1ed7383",
+      ],
+      [
+        [1n, 2n, 0n],
+        "0x14e2032f272084a8bcdf0b4af5042a5f11ed8c734d21e906a81adde7da3a9dcd",
+      ],
+      [
+        [1n, 2n, 0n, 0n, 0n, 0n, 0n, 0n],
+        "0x16baf281357237ed43d8d518ce9266e45a7f77fe0fcda9de69bbdcc3701090dc",
+      ],
+      [
+        [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n],
+        "0x01dec21c6e1b30609eda618d7e35e5d9d6152f8fa67320d939c1a89603647142",
+      ],
+    ];
+    for (const [inputs, want] of KATS) {
+      expect(ethers.toBeHex(await lib["hash(uint256[])"](inputs), 32)).to.equal(
+        want,
+      );
+      expect(ethers.toBeHex(await harness.hashArray(inputs), 32)).to.equal(
+        want,
+      );
+    }
+    expect(ethers.toBeHex(await lib.hash_1(1n), 32)).to.equal(KATS[0][1]);
+    expect(ethers.toBeHex(await lib.hash_3(1n, 2n, 0n), 32)).to.equal(
+      KATS[2][1],
+    );
+  });
+
   it("hash_1 matches TS Poseidon.hash([x])", async () => {
     for (const x of [1n, 2n, 42n, 1n << 200n]) {
       const ts = (await TsPoseidon.hash([toFr(x)])).toBigInt();
