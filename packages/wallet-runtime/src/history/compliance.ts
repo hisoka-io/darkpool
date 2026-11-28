@@ -40,9 +40,9 @@ export interface ComplianceHistoryRead {
   /** Every rotation up to this block is in `history`, and the current key was read at it. */
   readonly head: BlockRef;
   /**
-   * Rotations past the newest version an earlier read on this store had seen (past version 1 on a first read),
-   * oldest first. Every key in `history` passed the subgroup check; surfacing the change is the caller's job,
-   * so a governance rotation is never adopted without the wallet saying so.
+   * Rotations past the version the wallet last acknowledged (version 1 until it acknowledges one), oldest
+   * first. Every read reports them again until `acknowledgeComplianceRotations` records the newest one shown,
+   * so a crash or an ignored result never turns a governance rotation into a silent one.
    */
   readonly adopted: readonly ComplianceKeyAdoption[];
 }
@@ -151,12 +151,9 @@ export async function readComplianceHistory(
     );
   }
 
-  const seenVersion = Math.max(
-    COMPLIANCE_INITIAL_VERSION,
-    ...(cached?.rotations ?? []).map((r) => r.newVersion),
-  );
+  const acknowledged = await readAcknowledged(deps);
   const adopted = value.rotations
-    .filter((r) => r.newVersion > seenVersion)
+    .filter((r) => r.newVersion > acknowledged)
     .map((r) => ({
       version: r.newVersion,
       pk: [r.x, r.y] as Point<bigint>,
@@ -172,6 +169,59 @@ export async function readComplianceHistory(
     }),
   );
   return { history, head, adopted };
+}
+
+function acknowledgedKey(config: ChainConfig): string {
+  return runtimeKey(config.deployment, "complianceAcknowledged");
+}
+
+async function readAcknowledged(
+  deps: Pick<ComplianceHistoryDeps, "config" | "store">,
+): Promise<number> {
+  const raw = await deps.store.get(acknowledgedKey(deps.config));
+  if (raw === null) return COMPLIANCE_INITIAL_VERSION;
+  const version = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(version)) {
+    throw new WalletRuntimeError(
+      "STORE_CORRUPT",
+      `the acknowledged compliance version in the store is ${JSON.stringify(raw)}, not a version number`,
+      { key: acknowledgedKey(deps.config) },
+    );
+  }
+  return version;
+}
+
+/**
+ * Records that the wallet showed its user every rotation up to `version` (the newest `adopted` entry it
+ * displayed), so later reads stop reporting them. Only a version a read on this store has seen is accepted,
+ * and the record never moves back.
+ */
+export async function acknowledgeComplianceRotations(
+  deps: Pick<ComplianceHistoryDeps, "config" | "store">,
+  version: number,
+): Promise<void> {
+  const cached = parseSnapshot(
+    await deps.store.get(
+      runtimeKey(deps.config.deployment, "complianceHistory"),
+    ),
+  );
+  const newestSeen = Math.max(
+    COMPLIANCE_INITIAL_VERSION,
+    ...(cached?.rotations ?? []).map((r) => r.newVersion),
+  );
+  if (
+    !Number.isSafeInteger(version) ||
+    version < COMPLIANCE_INITIAL_VERSION ||
+    version > newestSeen
+  ) {
+    throw new WalletRuntimeError(
+      "COMPLIANCE_HISTORY_INVALID",
+      `cannot acknowledge compliance version ${version}: the newest version a history read on this store has seen is ${newestSeen}`,
+      { reason: "ACKNOWLEDGED_UNSEEN_VERSION", version: String(version) },
+    );
+  }
+  if (version <= (await readAcknowledged(deps))) return;
+  await deps.store.set(acknowledgedKey(deps.config), String(version));
 }
 
 function v1Unknown(firstBlock: number, why: string, cause?: unknown): never {

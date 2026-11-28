@@ -5,7 +5,10 @@ import { publicKey } from "@hisoka/wallets";
 import { RpcChainReader } from "../chain/chainReader.js";
 import { RpcLogSource } from "../chain/logs.js";
 import { WalletRuntimeError } from "../errors.js";
-import { readComplianceHistory } from "../history/compliance.js";
+import {
+  acknowledgeComplianceRotations,
+  readComplianceHistory,
+} from "../history/compliance.js";
 import {
   configFor,
   FakeChain,
@@ -85,23 +88,30 @@ describe("compliance key history", () => {
     ).toBe(false);
   });
 
-  it("reports each adopted rotation once, oldest first, and nothing on a read that adds none", async () => {
+  it("reports adopted rotations on every read until the wallet acknowledges them, then only newer ones", async () => {
     const chain = rotatingChain({ initEvent: true });
     const store = new MemoryStore();
-    const first = await readComplianceHistory(deps(chain, store));
-    expect(first.adopted).toEqual([
+    const d = deps(chain, store);
+    const both = [
       { version: 2, pk: K[1], block: 20 },
       { version: 3, pk: K[2], block: 30 },
-    ]);
-    expect((await readComplianceHistory(deps(chain, store))).adopted).toEqual(
-      [],
-    );
+    ];
+    expect((await readComplianceHistory(d)).adopted).toEqual(both);
+    expect((await readComplianceHistory(d)).adopted).toEqual(both);
+    await acknowledgeComplianceRotations(d, 2);
+    expect((await readComplianceHistory(d)).adopted).toEqual([both[1]]);
+    await acknowledgeComplianceRotations(d, 3);
+    await acknowledgeComplianceRotations(d, 2);
+    expect((await readComplianceHistory(d)).adopted).toEqual([]);
+
     chain.mine(50);
     chain.emit(45, "ComplianceKeyRotated", [3n, 4n, K[3]![0], K[3]![1]]);
     const prior = chain.compliance;
     chain.compliance = (n): ComplianceState =>
       n >= 45 ? { x: K[3]![0], y: K[3]![1], version: 4 } : prior(n);
-    expect((await readComplianceHistory(deps(chain, store))).adopted).toEqual([
+    const unseen = await failure(acknowledgeComplianceRotations(d, 4));
+    expect(unseen.context.reason).toBe("ACKNOWLEDGED_UNSEEN_VERSION");
+    expect((await readComplianceHistory(d)).adopted).toEqual([
       { version: 4, pk: K[3], block: 45 },
     ]);
   });
