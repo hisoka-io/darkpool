@@ -27,7 +27,8 @@ decomment() { grep -vE '^[^:]*:[0-9]+:[[:space:]]*//'; }
 # any Nargo.toml under a target dir, which guard 0 skips). A leaf holds no block comment: Noir nests them, so no
 # regex strips them reliably. `fn main` is matched over the whole file, so a newline or line comment between `fn`
 # and `main` cannot split the pair. The checks read raw text, so a keyword inside a comment or string only keeps
-# a file counted. The prohibition guards (1-3) still scan every file.
+# a file counted. The prohibition guards (1-3) still scan every file. Measurement crates under experimental/ are no
+# workspace member and reach no verifier, so they sit outside the counted surface; guards 0-3 and 6-8 still read them.
 NL=$'\001'
 FN_MAIN_RE="(^|[^A-Za-z0-9_])fn([[:space:]]|${NL}|//[^${NL}]*${NL})+main([^A-Za-z0-9_]|$)"
 is_test_leaf() {
@@ -40,6 +41,7 @@ is_test_leaf() {
   return 0
 }
 TEST_LEAVES="$(find "$CIRCUITS_DIR" -name '*.nr' -not -path "${CIRCUITS_DIR}/vendor/*" -not -path '*/target/*' \
+  -not -path "${CIRCUITS_DIR}/experimental/*" \
   | LC_ALL=C sort | while IFS= read -r f; do is_test_leaf "$f" && printf '%s\n' "$f"; done)"
 TEST_LEAF_COUNT=$(printf '%s' "$TEST_LEAVES" | grep -c .)
 
@@ -50,7 +52,8 @@ TEST_LEAF_COUNT=$(printf '%s' "$TEST_LEAVES" | grep -c .)
 command -v python3 >/dev/null 2>&1 || { echo "FAIL (guards 4/5/9/11): python3 is required to strip comments before counting."; exit 1; }
 CODE_DIR="$(mktemp -d)"
 trap 'rm -rf "$CODE_DIR"' EXIT
-find "$CIRCUITS_DIR" -name '*.nr' -not -path "${CIRCUITS_DIR}/vendor/*" -not -path '*/target/*' | LC_ALL=C sort \
+find "$CIRCUITS_DIR" -name '*.nr' -not -path "${CIRCUITS_DIR}/vendor/*" -not -path '*/target/*' \
+  -not -path "${CIRCUITS_DIR}/experimental/*" | LC_ALL=C sort \
   | awk 'NR == FNR { if ($0 != "") leaf[$0] = 1; next } !($0 in leaf)' <(printf '%s\n' "$TEST_LEAVES") - \
   > "$CODE_DIR/surface-files"
 if ! python3 - "$CIRCUITS_DIR" "$CODE_DIR/code" "$CODE_DIR/surface-files" <<'PY'

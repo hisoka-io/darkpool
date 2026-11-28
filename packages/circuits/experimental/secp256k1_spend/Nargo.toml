@@ -1,0 +1,2 @@
+[workspace]
+members = ["ecdsa_k1_x1", "ecdsa_k1_x2", "transfer_ecdsa"]
