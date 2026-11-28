@@ -173,16 +173,25 @@ describe("AssetEntryPolicy: launch list, caps and roles", function () {
         .withArgs(asset, 1_000n, 0n, ethers.MaxUint256);
     });
 
-    it("measures the caller's own balance, so one pool's holdings never count against another", async function () {
-      const { policy, token, holder, outsider } =
-        await loadFixture(allowlistFixture);
+    it("measures the calling contract's own balance, never another pool's or the transaction origin's", async function () {
+      const { policy, token, holder } = await loadFixture(allowlistFixture);
       const asset = await token.getAddress();
       await policy.allowAsset(asset, 1_000n);
-      await token.mint(holder.address, 1_000n);
+      const Caller = await ethers.getContractFactory("AssetPolicyCaller");
+      const fullPool = await Caller.deploy();
+      const emptyPool = await Caller.deploy();
+      await token.mint(await fullPool.getAddress(), 1_000n);
       await expect(
-        policy.connect(holder).checkEntry(asset, 1n),
-      ).to.be.revertedWithCustomError(policy, "EntryCapExceeded");
-      await policy.connect(outsider).checkEntry(asset, 1_000n);
+        fullPool
+          .connect(holder)
+          .checkEntry(await policy.getAddress(), asset, 1n),
+      )
+        .to.be.revertedWithCustomError(policy, "EntryCapExceeded")
+        .withArgs(asset, 1_000n, 1_000n, 1n);
+      await token.mint(holder.address, 1_000n);
+      await emptyPool
+        .connect(holder)
+        .checkEntry(await policy.getAddress(), asset, 1_000n);
     });
 
     it("caps one asset without touching another", async function () {

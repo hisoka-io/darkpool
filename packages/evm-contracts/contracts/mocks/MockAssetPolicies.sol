@@ -20,3 +20,14 @@ contract GasBurningAssetPolicy is IAssetPolicy {
         }
     }
 }
+
+/// @notice Forwards an entry check, so the policy sees a contract caller that differs from tx.origin.
+contract AssetPolicyCaller {
+    function checkEntry(
+        IAssetPolicy policy,
+        address asset,
+        uint256 amount
+    ) external view {
+        policy.checkEntry(asset, amount);
+    }
+}

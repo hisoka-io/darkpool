@@ -1,6 +1,11 @@
 import { expect } from "chai";
 import hre, { ethers } from "hardhat";
-import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
+import {
+  loadFixture,
+  takeSnapshot,
+  time,
+} from "@nomicfoundation/hardhat-network-helpers";
+import type { ContractTransactionResponse } from "ethers";
 import { Base8, mulPointEscalar } from "@zk-kit/baby-jubjub";
 import {
   PARENTS_HIDDEN,
@@ -38,8 +43,9 @@ import {
   depositMultisig,
   frostSign,
 } from "../helpers/frostMultisig";
+import { NO_BOUND, OUTPUT_WORDS, b32 } from "../helpers/settlementFixtures";
 
-const EXITS = [
+const PROVEN = [
   "withdraw",
   "withdrawMultisig",
   "publicClaim",
@@ -47,7 +53,25 @@ const EXITS = [
   "split",
   "join",
 ] as const;
+type ProvenEntry = (typeof PROVEN)[number];
+
+// Each multisig twin shares its standard twin's public-input layout; on a stub verifier it replays that proof's
+// inputs, so the entrypoint itself runs while the FROST statement is out of scope here.
+const STUBBED_TWIN = {
+  transferMultisig: { twin: "privateTransfer", circuitId: 7 },
+  splitMultisig: { twin: "split", circuitId: 8 },
+  joinMultisig: { twin: "join", circuitId: 9 },
+} as const;
+type StubbedEntry = keyof typeof STUBBED_TWIN;
+
+const EXITS = [
+  ...PROVEN,
+  ...(Object.keys(STUBBED_TWIN) as StubbedEntry[]),
+  "settle",
+] as const;
 type ExitEntry = (typeof EXITS)[number];
+
+const SETTLE_LAYOUT = { k: 1, m: 1, e: 0 } as const;
 
 const HOSTILE = ["RevertingAssetPolicy", "GasBurningAssetPolicy"] as const;
 
@@ -85,20 +109,37 @@ async function poolWithNotes() {
       0n,
       memoSalt,
     );
+  const stub = await (await ethers.getContractFactory("StubVerifier")).deploy();
+  for (const { circuitId } of Object.values(STUBBED_TWIN)) {
+    await darkPool.setVerifier(circuitId, await stub.getAddress());
+  }
+  const controller = await (
+    await ethers.getContractFactory("SettlementControllerHarness")
+  ).deploy(await darkPool.getAddress());
+  await darkPool.registerSettlementModule(
+    await controller.getAddress(),
+    await stub.getAddress(),
+    SETTLE_LAYOUT.k,
+    SETTLE_LAYOUT.m,
+    SETTLE_LAYOUT.e,
+    NO_BOUND,
+    NO_BOUND,
+  );
   return {
     ...ctx,
     assetFr,
     deposits,
     account,
     multisig,
+    controller,
     claim: { sk: claimSk, pub: claimPub, value: memoValue, salt: memoSalt },
   };
 }
 type Pool = Awaited<ReturnType<typeof poolWithNotes>>;
 
-let proofCache: Record<ExitEntry, ProofData> | undefined;
+let proofCache: Record<ProvenEntry, ProofData> | undefined;
 
-async function exitProofs(f: Pool): Promise<Record<ExitEntry, ProofData>> {
+async function exitProofs(f: Pool): Promise<Record<ProvenEntry, ProofData>> {
   if (proofCache !== undefined) return proofCache;
   const { assetFr, deposits, account, multisig, claim, alice, bob } = f;
   const tree = await newSeededTree();
@@ -292,20 +333,62 @@ async function installHostile(f: Pool, kind: (typeof HOSTILE)[number]) {
   return policy;
 }
 
+async function settleVector(f: Pool): Promise<string[]> {
+  const { k, m, e } = SETTLE_LAYOUT;
+  const pi = new Array<string>(4 + k + OUTPUT_WORDS * m + e).fill(b32(0n));
+  pi[0] = b32(COMPLIANCE_PK[0]);
+  pi[1] = b32(COMPLIANCE_PK[1]);
+  pi[2] = b32(BigInt(await time.latest()));
+  pi[3] = b32(0x5e771en);
+  pi[3 + k] = await f.darkPool.getCurrentRoot();
+  pi[4 + k] = b32(0x5e7710n);
+  pi[5 + k] = b32(0x5e7711n);
+  for (let c = 0; c < 7; c++) pi[6 + k + c] = b32(0x5e7720n + BigInt(c));
+  return pi;
+}
+
+async function exitCall(
+  f: Pool,
+  entry: ExitEntry,
+): Promise<() => Promise<ContractTransactionResponse>> {
+  if (entry === "settle") {
+    const pi = await settleVector(f);
+    return () => f.controller.settle("0x", pi);
+  }
+  const proofs = await exitProofs(f);
+  const p =
+    entry in STUBBED_TWIN
+      ? proofs[STUBBED_TWIN[entry as StubbedEntry].twin]
+      : proofs[entry as ProvenEntry];
+  return () => f.darkPool.connect(f.alice)[entry](p.proof, p.publicInputs);
+}
+
+async function gasUsed(
+  tx: Promise<ContractTransactionResponse>,
+): Promise<bigint> {
+  const receipt = await (await tx).wait();
+  if (receipt === null) throw new Error("exit transaction has no receipt");
+  return receipt.gasUsed;
+}
+
 describe("DarkPool asset policy: no spend or exit consults it", function () {
   for (const kind of HOSTILE) {
     describe(`with a ${kind} installed`, function () {
+      // Equal gas with and without the module is the runtime proof that the exit never reads the policy, even
+      // through a call that would swallow the module's failure.
       for (const entry of EXITS) {
-        it(`${entry} completes`, async function () {
+        it(`${entry} completes at the gas it costs with no module`, async function () {
           const f = await loadFixture(poolWithNotes);
-          const proofs = await exitProofs(f);
+          const submit = await exitCall(f, entry);
+          const clean = await takeSnapshot();
+          const gasWithout = await gasUsed(submit());
+          await clean.restore();
+
           await installHostile(f, kind);
-          const p = proofs[entry];
           const bobBefore = await f.token.balanceOf(f.bob.address);
           const leavesBefore = await f.darkPool.getNextLeafIndex();
-          await expect(
-            f.darkPool.connect(f.alice)[entry](p.proof, p.publicInputs),
-          ).to.not.be.reverted;
+          const gasWith = await gasUsed(submit());
+          expect(gasWith).to.equal(gasWithout);
           expect(await f.darkPool.getNextLeafIndex()).to.be.greaterThan(
             leavesBefore,
           );
@@ -352,22 +435,24 @@ interface AstNode {
   name?: string;
   memberName?: string;
   kind?: string;
+  absolutePath?: string;
 }
 
-/** Every (enclosing DarkPool function, referenced name) pair in the compiled DarkPool source. */
-async function darkPoolReferences(): Promise<
-  { fn: string; nodeType: string; name: string }[]
-> {
-  const buildInfo = await hre.artifacts.getBuildInfo(
-    "contracts/DarkPool.sol:DarkPool",
-  );
-  if (buildInfo === undefined) {
-    throw new Error(
-      "no build info for contracts/DarkPool.sol:DarkPool; run `npx hardhat compile`",
-    );
-  }
-  const root: unknown = buildInfo.output.sources["contracts/DarkPool.sol"].ast;
-  const found: { fn: string; nodeType: string; name: string }[] = [];
+interface SourceReference {
+  site: string;
+  nodeType: "Identifier" | "MemberAccess";
+  name: string;
+}
+
+const DARK_POOL_SOURCE = "contracts/DarkPool.sol";
+
+/** Appends every reference in one source's AST to `found` and every source it imports to `imports`. */
+function collectReferences(
+  source: string,
+  ast: unknown,
+  found: SourceReference[],
+  imports: string[],
+): void {
   const walk = (node: unknown, fn: string): void => {
     if (Array.isArray(node)) {
       for (const child of node) walk(child, fn);
@@ -375,6 +460,10 @@ async function darkPoolReferences(): Promise<
     }
     if (node === null || typeof node !== "object") return;
     const n = node as AstNode;
+    if (n.nodeType === "ImportDirective") {
+      if (n.absolutePath !== undefined) imports.push(n.absolutePath);
+      return;
+    }
     let enclosing = fn;
     if (
       n.nodeType === "FunctionDefinition" ||
@@ -383,56 +472,117 @@ async function darkPoolReferences(): Promise<
       enclosing =
         n.name !== undefined && n.name !== "" ? n.name : (n.kind ?? "");
     }
-    if (n.nodeType === "Identifier" && n.name !== undefined) {
-      found.push({ fn: enclosing, nodeType: "Identifier", name: n.name });
+    const site = `${source}:${enclosing}`;
+    if (
+      (n.nodeType === "Identifier" ||
+        n.nodeType === "IdentifierPath" ||
+        n.nodeType === "YulIdentifier") &&
+      n.name !== undefined
+    ) {
+      found.push({ site, nodeType: "Identifier", name: n.name });
     }
     if (n.nodeType === "MemberAccess" && n.memberName !== undefined) {
-      found.push({
-        fn: enclosing,
-        nodeType: "MemberAccess",
-        name: n.memberName,
-      });
+      found.push({ site, nodeType: "MemberAccess", name: n.memberName });
     }
     for (const value of Object.values(node)) walk(value, enclosing);
   };
-  walk(root, "");
+  walk(ast, "");
+}
+
+/**
+ * Every (source:enclosing function, referenced name) pair in DarkPool.sol and every source it imports,
+ * transitively, so a consult moved into a library or base contract is still seen. Yul and type-path names count
+ * as identifiers; import directives do not.
+ */
+async function darkPoolReferences(): Promise<SourceReference[]> {
+  const buildInfo = await hre.artifacts.getBuildInfo(
+    `${DARK_POOL_SOURCE}:DarkPool`,
+  );
+  if (buildInfo === undefined) {
+    throw new Error(
+      `no build info for ${DARK_POOL_SOURCE}:DarkPool; run \`npx hardhat compile\``,
+    );
+  }
+  const sources = buildInfo.output.sources;
+  const found: SourceReference[] = [];
+  const visited = new Set<string>();
+  const pending = [DARK_POOL_SOURCE];
+  for (
+    let source = pending.pop();
+    source !== undefined;
+    source = pending.pop()
+  ) {
+    if (visited.has(source)) continue;
+    visited.add(source);
+    const unit = sources[source];
+    if (unit === undefined) {
+      throw new Error(`build info for DarkPool is missing source ${source}`);
+    }
+    collectReferences(source, unit.ast, found, pending);
+  }
+  if (visited.size < 2) {
+    throw new Error("DarkPool import walk found no imported sources");
+  }
   return found;
 }
 
-function enclosingFunctions(
-  refs: { fn: string; nodeType: string; name: string }[],
-  nodeType: string,
+function referenceSites(
+  refs: SourceReference[],
+  nodeType: SourceReference["nodeType"],
   names: readonly string[],
+  sourcePrefix = "",
 ): string[] {
   return [
     ...new Set(
       refs
-        .filter((r) => r.nodeType === nodeType && names.includes(r.name))
-        .map((r) => r.fn),
+        .filter(
+          (r) =>
+            r.nodeType === nodeType &&
+            names.includes(r.name) &&
+            r.site.startsWith(sourcePrefix),
+        )
+        .map((r) => r.site),
     ),
   ].sort();
 }
 
+const inDarkPool = (...fns: string[]) =>
+  fns.map((fn) => `${DARK_POOL_SOURCE}:${fn}`).sort();
+
 describe("DarkPool asset policy: call sites in the compiled source", function () {
   it("only deposit and publicTransfer reach the policy, and every token pull goes through it", async function () {
     const refs = await darkPoolReferences();
+    expect(referenceSites(refs, "Identifier", ["_pullEntry"])).to.deep.equal(
+      inDarkPool("deposit", "publicTransfer"),
+    );
+    expect(referenceSites(refs, "MemberAccess", ["checkEntry"])).to.deep.equal(
+      inDarkPool("_pullEntry"),
+    );
+    expect(referenceSites(refs, "Identifier", ["IAssetPolicy"])).to.deep.equal(
+      inDarkPool("_pullEntry"),
+    );
     expect(
-      enclosingFunctions(refs, "Identifier", ["_pullEntry"]),
-    ).to.deep.equal(["deposit", "publicTransfer"]);
+      referenceSites(refs, "Identifier", ["ASSET_POLICY_LOCATION"]),
+    ).to.deep.equal(inDarkPool("_assetPolicyStorage"));
     expect(
-      enclosingFunctions(refs, "MemberAccess", ["checkEntry"]),
-    ).to.deep.equal(["_pullEntry"]);
+      referenceSites(refs, "Identifier", ["_assetPolicyStorage"]),
+    ).to.deep.equal(inDarkPool("_pullEntry", "assetPolicy", "setAssetPolicy"));
+    // Scoped to this repo's contracts: OpenZeppelin's SafeERC20 itself names transfer and transferFrom.
     expect(
-      enclosingFunctions(refs, "MemberAccess", [
-        "safeTransferFrom",
-        "transferFrom",
-      ]),
-    ).to.deep.equal(["_pullEntry"]);
+      referenceSites(
+        refs,
+        "MemberAccess",
+        ["safeTransferFrom", "transferFrom"],
+        "contracts/",
+      ),
+    ).to.deep.equal(inDarkPool("_pullEntry"));
     expect(
-      enclosingFunctions(refs, "MemberAccess", ["safeTransfer", "transfer"]),
-    ).to.deep.equal(["_withdraw"]);
-    expect(
-      enclosingFunctions(refs, "Identifier", ["_assetPolicyStorage"]),
-    ).to.deep.equal(["_pullEntry", "assetPolicy", "setAssetPolicy"]);
+      referenceSites(
+        refs,
+        "MemberAccess",
+        ["safeTransfer", "transfer"],
+        "contracts/",
+      ),
+    ).to.deep.equal(inDarkPool("_withdraw"));
   });
 });
