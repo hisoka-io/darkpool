@@ -1,5 +1,6 @@
 use crate::rule::{KIND_HTLC, lock_hash, reveal_mask, Rule};
 use ecdh::{bjj::BJJ, ECDHTrait, Point};
+use shared::mutation;
 use shared::note::{Note, NOTE_TYPE_CONDITIONAL};
 use shared::SUBORDER;
 use shared::test_fixtures::{FIXTURE_COMPLIANCE_X, FIXTURE_COMPLIANCE_Y};
@@ -20,6 +21,12 @@ global HTLC_LEAF: Field = 0x021bcf38d8ebe9e540203a00655b9f7d9a8e0551ff164fe4278c
 global HTLC_NULLIFIER: Field = 0x2761654f0b4e9f47ac9bafe900c723ead042a888da718a34b6ecc8036850755e;
 global CHANGE_EPH: Field = 8;
 global WVAL: u128 = 40;
+// The HTLC leaf at index 3 behind leaves 0x11, 0x22, 0x33 (TS LeanIMT computes the same root).
+global LEAF3_SIBLING1: Field = 0x0f1280f3755ec9fc46504af889f29826bf412349b9a71013930ae2ed92f71810;
+global LEAF3_ROOT: Field = 0x2297d904a5cbe12bbc8fb2660d52b9a9df3dc31c17891f9f9982d9f227edd5b0;
+global LEAF3_NULLIFIER: Field = 0x1eca4b9cfaf0e91cfc6c67cd79be1d3627c5c9bca9df6918f02d39aaa5457c97;
+global LEAF3_CHANGE_LEAF: Field =
+    0x1725120ad42cd7d4ef690abb7fd937e8067951564a4d91a282099c0688bfa152;
 
 fn htlc_rule() -> Rule {
     Rule { kind: KIND_HTLC, words: [HASHLOCK, REFUND_OWNER, TIMEOUT, 0, 0, 0] }
@@ -62,7 +69,9 @@ struct Spend {
     reveal: Field,
     scalar: Field,
     index: Field,
+    path: [Field; TREE_DEPTH],
     change: Note,
+    compliance: Point,
 }
 
 fn claim(now: Field) -> Spend {
@@ -76,7 +85,9 @@ fn claim(now: Field) -> Spend {
         reveal: REVEAL,
         scalar: CLAIM_SCALAR,
         index: 0,
+        path: [0; TREE_DEPTH],
         change: change_note(),
+        compliance: Point { x: FIXTURE_COMPLIANCE_X, y: FIXTURE_COMPLIANCE_Y },
     }
 }
 
@@ -91,8 +102,19 @@ fn refund(now: Field) -> Spend {
         reveal: 0x1234,
         scalar: REFUND_SCALAR,
         index: 0,
+        path: [0; TREE_DEPTH],
         change: change_note(),
+        compliance: Point { x: FIXTURE_COMPLIANCE_X, y: FIXTURE_COMPLIANCE_Y },
     }
+}
+
+fn at_leaf_three(s: Spend) -> Spend {
+    let mut out = s;
+    out.index = 3;
+    out.path[0] = 0x33;
+    out.path[1] = LEAF3_SIBLING1;
+    out.change.parents = 3;
+    out
 }
 
 // The note's conditions_hash re-committed to a mutated rule, so the failure lands on the rule check under test.
@@ -108,8 +130,8 @@ fn run(s: Spend) -> (Field, Field, Field, Field, Field, [Field; 7], Field) {
         s.wval,
         0,
         0,
-        FIXTURE_COMPLIANCE_X,
-        FIXTURE_COMPLIANCE_Y,
+        s.compliance.x,
+        s.compliance.y,
         s.now,
         s.note,
         s.rule,
@@ -118,7 +140,7 @@ fn run(s: Spend) -> (Field, Field, Field, Field, Field, [Field; 7], Field) {
         s.reveal,
         s.scalar,
         s.index,
-        [0; TREE_DEPTH],
+        s.path,
         s.change,
         CHANGE_EPH,
     )
@@ -170,6 +192,51 @@ fn refund_at_timeout_posts_the_claim_nullifier() {
     assert(refund_root == claim_root);
     assert(refund_change == claim_change);
     assert(refund_reveal == 0x1234);
+}
+
+// A non-zero index with non-zero siblings: the index must reach both the membership path and the nullifier.
+#[test]
+fn kat_claim_at_leaf_three_binds_index_into_root_and_nullifier() {
+    let (nf, root, _, change_leaf, _, _, _) = run(at_leaf_three(claim(0)));
+    assert(nf == LEAF3_NULLIFIER);
+    assert(root == LEAF3_ROOT);
+    assert(change_leaf == LEAF3_CHANGE_LEAF);
+}
+
+#[test]
+fn kat_refund_at_leaf_three_posts_the_claim_nullifier() {
+    let (nf, root, _, _, _, _, _) = run(at_leaf_three(refund(TIMEOUT)));
+    assert(nf == LEAF3_NULLIFIER);
+    assert(root == LEAF3_ROOT);
+}
+
+#[test(should_fail_with = "non-canonical leaf index: right child at empty level")]
+fn m_leaf_index_without_siblings() {
+    let mut s = claim(0);
+    s.index = 3;
+    s.change.parents = 3;
+    let _ = run(s);
+}
+
+#[test(should_fail_with = "compliance key must not be the identity")]
+fn m_compliance_identity() {
+    let mut s = claim(0);
+    s.compliance = mutation::bad_identity();
+    let _ = run(s);
+}
+
+#[test(should_fail_with = "compliance key not in prime-order subgroup")]
+fn m_compliance_small_order() {
+    let mut s = claim(0);
+    s.compliance = mutation::bad_small_order();
+    let _ = run(s);
+}
+
+#[test(should_fail_with = "compliance key not in prime-order subgroup")]
+fn m_compliance_non_subgroup() {
+    let mut s = claim(0);
+    s.compliance = mutation::bad_non_subgroup();
+    let _ = run(s);
 }
 
 #[test]

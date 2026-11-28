@@ -5,6 +5,7 @@ import { poseidon2 } from "../tss/hashToScalar.js";
 const BN254_FR =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 const TWO_POW_64 = 1n << 64n;
+const FIELD_BITS_MASK = (1n << 254n) - 1n;
 
 /** keccak256("hisoka.cond.v1") % BN254_Fr. Must match Noir `COND_DOMAIN`. */
 export const COND_DOMAIN =
@@ -138,6 +139,21 @@ export async function htlcReveal(
 ): Promise<bigint> {
   assertField("preimage", preimage);
   return (preimage + (await revealMask(psi))) % BN254_FR;
+}
+
+/**
+ * The `reveal` a refund posts. It must be a fresh uniform field element: a constant or a biased filler marks the
+ * spend as a refund on chain and fingerprints the wallet. Rejection sampling over 254 CSPRNG bits.
+ */
+export function htlcRefundFiller(): bigint {
+  const bytes = new Uint8Array(32);
+  for (;;) {
+    globalThis.crypto.getRandomValues(bytes);
+    let v = 0n;
+    for (const b of bytes) v = (v << 8n) | BigInt(b);
+    v &= FIELD_BITS_MASK;
+    if (v < BN254_FR) return v;
+  }
 }
 
 /** Counterparty side: unmask a claim's reveal with the note's psi and check it opens the agreed hashlock. */

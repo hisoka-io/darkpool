@@ -6,12 +6,15 @@ import {
   NOTE_TYPE_CONDITIONAL,
   conditionsHash,
   htlcLockHash,
+  htlcRefundFiller,
   htlcReveal,
   htlcRule,
   openHtlc,
   recoverHtlcPreimage,
 } from "../experimental/conditions";
-import { leaf } from "../note/note";
+import { leaf, packParents } from "../note/note";
+import { LeanIMT } from "../merkle/LeanIMT";
+import { poseidon2 } from "../tss/hashToScalar";
 import { publicKey, pubkeyOwner } from "../note/keys";
 
 // Pinned in packages/circuits-experimental/htlc_spend/src/tests.nr; a drift here is a TS/Noir parity break.
@@ -32,6 +35,17 @@ const REVEAL =
 const HTLC_LEAF =
   0x021bcf38d8ebe9e540203a00655b9f7d9a8e0551ff164fe4278c7c34e8382de4n;
 const ASSET = 0x1234567890123456789012345678901234567890n;
+// The leaf-three KAT in tests.nr: the HTLC leaf at index 3 behind leaves 0x11, 0x22, 0x33.
+const LEAF3_SIBLING1 =
+  0x0f1280f3755ec9fc46504af889f29826bf412349b9a71013930ae2ed92f71810n;
+const LEAF3_ROOT =
+  0x2297d904a5cbe12bbc8fb2660d52b9a9df3dc31c17891f9f9982d9f227edd5b0n;
+const LEAF3_NULLIFIER =
+  0x1eca4b9cfaf0e91cfc6c67cd79be1d3627c5c9bca9df6918f02d39aaa5457c97n;
+const LEAF3_CHANGE_LEAF =
+  0x1725120ad42cd7d4ef690abb7fd937e8067951564a4d91a282099c0688bfa152n;
+const CHANGE_PSI =
+  0x094cb623c946044df25c471166b70569c57b22e5b6af36baeb1349c48a4ba160n;
 const BN254_FR =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 
@@ -80,6 +94,25 @@ describe("experimental conditions: TS/Noir parity goldens", () => {
     });
     expect(l.toBigInt()).toBe(HTLC_LEAF);
   });
+
+  it("a spend at leaf three: LeanIMT root, nullifier and change leaf match the Noir KAT", async () => {
+    const tree = new LeanIMT(32);
+    for (const l of [0x11n, 0x22n, 0x33n]) await tree.insert(new Fr(l));
+    expect((await tree.insert(new Fr(HTLC_LEAF))).toBigInt()).toBe(LEAF3_ROOT);
+    expect(await poseidon2([0x11n, 0x22n, 0n])).toBe(LEAF3_SIBLING1);
+    expect(await poseidon2([HTLC_PSI, 3n])).toBe(LEAF3_NULLIFIER);
+    const change = await leaf({
+      noteVersion: new Fr(1n),
+      assetId: new Fr(ASSET),
+      noteType: new Fr(0n),
+      conditionsHash: new Fr(0n),
+      value: 60n,
+      owner: new Fr(CLAIM_OWNER),
+      psi: new Fr(CHANGE_PSI),
+      parents: packParents([{ leafIndex: 3 }, { leafIndex: 0 }]),
+    });
+    expect(change.toBigInt()).toBe(LEAF3_CHANGE_LEAF);
+  });
 });
 
 describe("experimental conditions: HTLC preimage recovery", () => {
@@ -101,6 +134,18 @@ describe("experimental conditions: HTLC preimage recovery", () => {
   it("a reveal unmasked with the wrong psi is refused", async () => {
     expect(
       await reason(recoverHtlcPreimage(REVEAL, HTLC_PSI + 1n, HASHLOCK)),
+    ).toBe("REVEAL_MISMATCH");
+  });
+
+  it("the refund filler is a fresh uniform field element", async () => {
+    const draws = Array.from({ length: 64 }, () => htlcRefundFiller());
+    expect(new Set(draws).size).toBe(draws.length);
+    for (const d of draws) {
+      expect(d >= 0n && d < BN254_FR).toBe(true);
+    }
+    expect(draws.some((d) => d >= 1n << 253n)).toBe(true);
+    expect(
+      await reason(recoverHtlcPreimage(draws[0], HTLC_PSI, HASHLOCK)),
     ).toBe("REVEAL_MISMATCH");
   });
 
