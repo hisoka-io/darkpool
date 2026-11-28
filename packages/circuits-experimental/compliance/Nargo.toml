@@ -1,0 +1,12 @@
+[workspace]
+members = [
+    "compliance_lib",
+    "deposit_ref",
+    "screened_deposit_g1",
+    "screened_deposit_g3",
+    "screened_deposit_bjj1",
+    "screened_deposit_k1",
+    "exclusion_d20",
+    "exclusion_d20_x2",
+    "exclusion_d32",
+]

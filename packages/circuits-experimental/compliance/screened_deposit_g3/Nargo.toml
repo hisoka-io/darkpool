@@ -1,0 +1,10 @@
+[package]
+name = "screened_deposit_g3"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+compliance_lib = { path = "../compliance_lib" }
+shared = { path = "../../../circuits/shared" }
+ecdh = { path = "../../../circuits/vendor/ecdh" }
