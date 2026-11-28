@@ -99,6 +99,7 @@ async function validVector(
   if (entry.startsWith("withdraw")) {
     pi[0] = b32(0n);
     pi[1] = ethers.zeroPadValue((await ethers.getSigners())[5].address, 32);
+    pi[2] = b32(0n);
     pi[7] = ethers.zeroPadValue(tokenAddr, 32);
   }
   if (entry === "publicClaim") {
@@ -163,6 +164,27 @@ describe("canonical-field guard on every public-input word", function () {
       const maxAddress = [...base];
       maxAddress[1] = b32((1n << 160n) - 1n);
       await expect(darkPool[entry]("0x", maxAddress)).to.not.be.reverted;
+    });
+  }
+
+  for (const entry of ["withdraw", "withdrawMultisig"] as const) {
+    it(`${entry}: a nonzero intent_hash to a recipient without code reverts UnusedIntentHash`, async function () {
+      const { darkPool, token, memoId } = await loadFixture(fixture);
+      const base = await validVector(
+        darkPool,
+        entry,
+        await token.getAddress(),
+        memoId,
+      );
+      for (const intent of [1n, 1n << 200n, BN254_FR - 1n]) {
+        const pi = [...base];
+        pi[2] = b32(intent);
+        await expect(
+          darkPool[entry]("0x", pi),
+          `${entry} intent ${intent}`,
+        ).to.be.revertedWithCustomError(darkPool, "UnusedIntentHash");
+      }
+      await expect(darkPool[entry]("0x", base)).to.not.be.reverted;
     });
   }
 

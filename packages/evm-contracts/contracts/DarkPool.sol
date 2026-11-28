@@ -99,6 +99,7 @@ contract DarkPool is
     );
     error NonCanonicalField();
     error NonCanonicalRecipient();
+    error UnusedIntentHash();
     error UnknownModule(address controller);
     error ModuleNotActive(address controller);
     error ModuleAlreadyRegistered(address controller);
@@ -680,8 +681,8 @@ contract DarkPool is
 
     /// @dev Layout: [0] value; [1] recipient; [2] intent_hash; [3,4] compliance; [5] nullifier; [6] root;
     ///      [7] asset; [8] change leaf; [9] change eph_pub.x; [10..16] change ciphertext.
-    ///      The circuits leave [1] a free field, so bits above 160 revert here: no payload rides past the
-    ///      address the transfer reads.
+    ///      The circuits leave [1] and [2] free fields, so bits of [1] above 160 revert here and [2] must be
+    ///      zero for a recipient without code, which never reads it: no payload rides in either word.
     ///      The code-gate covers EIP-7702-delegated EOAs, not just contracts. No root-freshness bound by
     ///      design: any historical known root is spendable, and the nullifier set is the double-spend guard.
     function _withdraw(
@@ -714,6 +715,8 @@ contract DarkPool is
                 nullifierHash,
                 uint256(_publicInputs[2])
             );
+        } else if (_publicInputs[2] != bytes32(0)) {
+            revert UnusedIntentHash();
         }
 
         _insertNote(_publicInputs, 8, 9, 10);
