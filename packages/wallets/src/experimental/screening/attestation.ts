@@ -1,7 +1,8 @@
 // Experimental: screener attestations checked inside the deposit proof.
-// Schnorr over Grumpkin (the embedded curve of BN254, y^2 = x^3 - 17 over BN254 Fr, prime order q = BN254 Fq),
-// challenge e = Poseidon2(domain, R, Y, m) as in the BabyJubJub FROST suite. Scalar multiplication runs in
-// barretenberg (bb.js) through @aztec/foundation, the same backend as the circuit's embedded-curve MSM.
+// Schnorr over Grumpkin (the embedded curve of BN254, y^2 = x^3 - 17 over BN254 Fr, prime order q = BN254 Fq), with
+// the prime-order verification equation z*G == R + e*Y of RFC 9591 (FROST) and challenge e = Poseidon2(domain, R, Y,
+// m) as in the BabyJubJub FROST suite; the ciphersuite itself has had no outside review. Scalar multiplication runs
+// in barretenberg (bb.js) through @aztec/foundation, the same backend as the circuit's embedded-curve MSM.
 
 import { Grumpkin, poseidon2Hash } from "@aztec/foundation/crypto";
 import { Fq, Fr, Point } from "@aztec/foundation/fields";
@@ -18,6 +19,9 @@ export const SCREENER_SET_DOMAIN =
 // keccak256("hisoka.screen.rule.v1") % BN254_Fr
 export const RULE_DOMAIN =
   0x0055fdb5ede6522531a861d78a4b605ea51033ee9a3988f022a13efb8b75e54fn;
+// keccak256("hisoka.screen.rule.blinder.v1") % BN254_Fr
+export const RULE_BLINDER_DOMAIN =
+  0x16b8792d3a37340b4c5ed5ca6f8d73182f78c4010c5aec7d614de641e6cacff5n;
 
 export const TIER_LOW = 0n;
 export const TIER_MEDIUM = 1n;
@@ -53,14 +57,16 @@ export interface GrumpkinPoint {
 }
 
 export interface AttestationFields {
-  /** keccak256(abi.encode(chainid, pool, depositor)) % BN254_Fr, recomputed by the pool contract. */
-  context: bigint;
+  /** keccak256(abi.encode(ORIGIN_DOMAIN, chainid, pool, payer)) % BN254_Fr, computed by the pool contract. */
+  origin: bigint;
+  /** The payer's deposit counter, read and incremented by the pool contract: one attestation, one deposit. */
+  depositNonce: bigint;
   assetId: bigint;
   value: bigint;
   tier: Tier;
   /** Unix seconds; the circuit asserts now <= expiry. */
   expiry: bigint;
-  /** The deposit's eph_pub.x: one attestation per deposit, no nonce storage. */
+  /** The deposit's eph_pub.x, which ties the attestation to one note's ciphertext. */
   depositBinding: bigint;
 }
 
@@ -121,10 +127,15 @@ export async function attestationMessage(
     throw new ScreeningError("value must fit in u128");
   if (f.expiry < 0n || f.expiry >= 1n << 64n)
     throw new ScreeningError("expiry must fit in u64");
+  if (f.depositNonce < 0n || f.depositNonce >= 1n << 64n)
+    throw new ScreeningError("deposit nonce must fit in u64");
+  if (f.origin <= 0n || f.origin >= BN254_FR)
+    throw new ScreeningError("origin must lie in [1, BN254_Fr)");
   const h = await poseidon2Hash(
     [
       ATTEST_DOMAIN,
-      f.context,
+      f.origin,
+      f.depositNonce,
       f.assetId,
       f.value,
       f.tier,
@@ -146,7 +157,11 @@ export async function schnorrChallenge(
   return h.toBigInt();
 }
 
-/** `nonce` MUST be fresh and random per signature; reusing it across two messages reveals `sk`. */
+/**
+ * `nonce` MUST be fresh and secret per signature; reusing it across two messages reveals `sk`. Taken from the caller
+ * so the known-answer vectors reproduce; a production signer derives it hedged (RFC 6979 style, key and message
+ * plus fresh randomness).
+ */
 export async function signAttestation(
   sk: bigint,
   nonce: bigint,
@@ -206,13 +221,24 @@ export function ripeEpoch(nowSeconds: bigint, tier: Tier): bigint {
   return nowSeconds / EPOCH_SECONDS + windowEpochs(tier);
 }
 
+/** Derived from the note's psi, so the wallet seed recovers it and the prover cannot pick it. */
+export async function ruleBlinder(psi: bigint): Promise<bigint> {
+  const h = await poseidon2Hash(
+    [RULE_BLINDER_DOMAIN, psi].map((v) => new Fr(v)),
+  );
+  return h.toBigInt();
+}
+
+/** The ripening rule: the epoch the note ripens at and the origin a later flag would match. */
 export async function ruleCommit(
-  tier: Tier,
   ripe: bigint,
+  origin: bigint,
   blinder: bigint,
 ): Promise<bigint> {
+  if (ripe < 0n || ripe >= 1n << 64n)
+    throw new ScreeningError("ripe epoch must fit in u64");
   const h = await poseidon2Hash(
-    [RULE_DOMAIN, tier, ripe, blinder].map((v) => new Fr(v)),
+    [RULE_DOMAIN, ripe, origin, blinder].map((v) => new Fr(v)),
   );
   return h.toBigInt();
 }

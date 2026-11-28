@@ -11,10 +11,15 @@ import {
 } from "../../tss/bjj.js";
 import { SCHNORR_DOMAIN } from "../../tss/index.js";
 import { runDkg } from "../../unsafe-sim/index.js";
-import { partialDecrypt, type Partial } from "../../threshold/compliance.js";
+import {
+  combine,
+  partialDecrypt,
+  type Partial,
+} from "../../threshold/compliance.js";
 import {
   ChamberError,
-  escrowKey,
+  chamberKeyFromTranscript,
+  complianceKeyFromChambers,
   keyFromVerificationShares,
   provePossession,
   redistributeDeal,
@@ -23,6 +28,7 @@ import {
   twoChamberCek,
   verifyPossession,
   type Chamber,
+  type MemberKeyEntry,
 } from "./twoChamber.js";
 
 const hex = (v: bigint): string => "0x" + v.toString(16).padStart(64, "0");
@@ -57,9 +63,27 @@ async function chambers(): Promise<{
   };
 }
 
-describe("two-chamber escrow key T = C + G (experimental)", () => {
+async function memberEntries(
+  role: "committee" | "guardian",
+  epoch: bigint,
+  secrets: ReadonlyMap<bigint, bigint>,
+): Promise<MemberKeyEntry[]> {
+  const out: MemberKeyEntry[] = [];
+  for (const [memberId, a0] of secrets)
+    out.push({
+      memberId,
+      commitment: scalarBaseMul(a0),
+      pop: await provePossession(a0, { role, epoch, memberId }),
+    });
+  return out;
+}
+
+describe("two-chamber compliance key T = C + G (experimental)", () => {
   it("KAT: CEK = (eph * (C + G)).x, pinned in the Noir parity test", () => {
-    const t = escrowKey(scalarBaseMul(0x1234n), scalarBaseMul(0x5678n));
+    const t = complianceKeyFromChambers(
+      scalarBaseMul(0x1234n),
+      scalarBaseMul(0x5678n),
+    );
     expect(hex(t[0])).toBe(
       "0x11b415744ff6d8485df92f021efc64e7a96bb2719cea9d39880003f6ef7eb5a5",
     );
@@ -73,7 +97,7 @@ describe("two-chamber escrow key T = C + G (experimental)", () => {
 
   it("both chambers together recover the encryptor's CEK; either chamber alone does not", async () => {
     const k = await chambers();
-    const t = escrowKey(k.committee.key, k.guardians.key);
+    const t = complianceKeyFromChambers(k.committee.key, k.guardians.key);
     const eph = randScalar();
     const ephPub = scalarMul(eph, BASE8);
     const encryptorCek = scalarMul(eph, t)[0];
@@ -89,8 +113,20 @@ describe("two-chamber escrow key T = C + G (experimental)", () => {
       },
     );
     expect(cek).toBe(encryptorCek);
-    expect(scalarMul(eph, k.committee.key)[0]).not.toBe(encryptorCek);
-    expect(scalarMul(eph, k.guardians.key)[0]).not.toBe(encryptorCek);
+    const committeeAlone = await combine(
+      ephPub,
+      await partialsFor([1n, 2n, 3n, 4n, 5n], k.committeeShares, ephPub),
+      k.committee.verificationShares,
+      3,
+    );
+    const guardiansAlone = await combine(
+      ephPub,
+      await partialsFor([1n, 2n, 3n, 4n, 5n], k.guardianShares, ephPub),
+      k.guardians.verificationShares,
+      3,
+    );
+    expect(committeeAlone[0]).not.toBe(encryptorCek);
+    expect(guardiansAlone[0]).not.toBe(encryptorCek);
   });
 
   it("a short guardian quorum stops the decryption even with a full committee", async () => {
@@ -115,21 +151,77 @@ describe("two-chamber escrow key T = C + G (experimental)", () => {
     ).rejects.toThrow(/need >= 3/);
   });
 
-  it("rejects T = identity (G = -C) and a rogue key without possession", async () => {
+  it("refuses related chamber keys: G = -C (T = identity) and C = G", () => {
     const c = scalarBaseMul(0x1234n);
-    expect(() => escrowKey(c, pointNeg(c))).toThrow(ChamberError);
-    const g = scalarBaseMul(randScalar());
-    const x = randScalar();
-    const rogue = pointAdd(scalarBaseMul(x), pointNeg(g));
-    expect(pointEq(escrowKey(rogue, g), scalarBaseMul(x))).toBe(true);
-    expect(await verifyPossession(rogue, await provePossession(x))).toBe(false);
-    const honest = randScalar();
+    expect(() => complianceKeyFromChambers(c, pointNeg(c))).toThrow(/identity/);
+    expect(() => complianceKeyFromChambers(c, c)).toThrow(/C = G/);
+  });
+
+  it("admits a chamber key only from its own members' bound proofs of possession", async () => {
+    const secrets = new Map<bigint, bigint>([
+      [1n, randScalar()],
+      [2n, randScalar()],
+      [3n, randScalar()],
+    ]);
+    const entries = await memberEntries("committee", 4n, secrets);
+    let sum = 0n;
+    for (const v of secrets.values()) sum += v;
     expect(
-      await verifyPossession(
-        scalarBaseMul(honest),
-        await provePossession(honest),
+      pointEq(
+        await chamberKeyFromTranscript("committee", 4n, entries),
+        scalarBaseMul(sum),
       ),
     ).toBe(true);
+
+    const g = scalarBaseMul(randScalar());
+    const x = randScalar();
+    const rogue: MemberKeyEntry = {
+      memberId: 3n,
+      commitment: pointAdd(
+        scalarBaseMul(x),
+        pointNeg(
+          pointAdd(pointAdd(entries[0].commitment, entries[1].commitment), g),
+        ),
+      ),
+      pop: await provePossession(x, {
+        role: "committee",
+        epoch: 4n,
+        memberId: 3n,
+      }),
+    };
+    await expect(
+      chamberKeyFromTranscript("committee", 4n, [
+        entries[0],
+        entries[1],
+        rogue,
+      ]),
+    ).rejects.toThrow(/member 3 has no valid proof/);
+  });
+
+  it("rejects forged, re-labelled and replayed proofs of possession", async () => {
+    const a0 = randScalar();
+    const key = scalarBaseMul(a0);
+    const ctx = { role: "committee" as const, epoch: 4n, memberId: 2n };
+    const pop = await provePossession(a0, ctx);
+    expect(await verifyPossession(key, ctx, pop)).toBe(true);
+    expect(await verifyPossession(key, ctx, { R: BASE8, z: 1n })).toBe(false);
+    expect(await verifyPossession(key, ctx, { R: key, z: 0n })).toBe(false);
+    expect(await verifyPossession(scalarBaseMul(randScalar()), ctx, pop)).toBe(
+      false,
+    );
+    expect(await verifyPossession(key, { ...ctx, role: "guardian" }, pop)).toBe(
+      false,
+    );
+    expect(await verifyPossession(key, { ...ctx, epoch: 5n }, pop)).toBe(false);
+    expect(await verifyPossession(key, { ...ctx, memberId: 3n }, pop)).toBe(
+      false,
+    );
+    const guardianPop = await provePossession(a0, { ...ctx, role: "guardian" });
+    await expect(
+      chamberKeyFromTranscript("committee", 4n, [
+        { memberId: 2n, commitment: key, pop: guardianPop },
+      ]),
+    ).rejects.toThrow(ChamberError);
   });
 
   it("redistribution to a new 4-of-7 committee keeps C and every CEK", async () => {
@@ -154,7 +246,16 @@ describe("two-chamber escrow key T = C + G (experimental)", () => {
           4,
         ).share,
       );
-      newV.set(j, redistributedVerificationShare(j, dealings));
+      newV.set(
+        j,
+        redistributedVerificationShare(
+          j,
+          dealings,
+          oldQuorum,
+          k.committee.verificationShares,
+          4,
+        ),
+      );
       expect(
         pointEq(scalarBaseMul(newShares.get(j) ?? 0n), newV.get(j) ?? BASE8),
       ).toBe(true);
@@ -185,7 +286,10 @@ describe("two-chamber escrow key T = C + G (experimental)", () => {
       },
     );
     expect(cek).toBe(
-      scalarMul(eph, escrowKey(k.committee.key, k.guardians.key))[0],
+      scalarMul(
+        eph,
+        complianceKeyFromChambers(k.committee.key, k.guardians.key),
+      )[0],
     );
   });
 
@@ -245,6 +349,45 @@ describe("two-chamber escrow key T = C + G (experimental)", () => {
         2,
       ),
     ).toThrow(/sent no sub-share/);
+  });
+
+  it("a dealing from outside the old quorum moves no share and no verification share", async () => {
+    const k = await chambers();
+    const oldQuorum = [1n, 2n, 3n];
+    const newIds = [41n, 42n, 43n];
+    const dealings = oldQuorum.map((i) =>
+      redistributeDeal(i, k.committeeShares.get(i) ?? 0n, oldQuorum, newIds, 2),
+    );
+    const stranger = redistributeDeal(
+      5n,
+      k.committeeShares.get(5n) ?? 0n,
+      [4n, 5n],
+      newIds,
+      2,
+    );
+    const clean = redistributedVerificationShare(
+      41n,
+      dealings,
+      oldQuorum,
+      k.committee.verificationShares,
+      2,
+    );
+    const noisy = redistributedVerificationShare(
+      41n,
+      [...dealings, stranger],
+      oldQuorum,
+      k.committee.verificationShares,
+      2,
+    );
+    expect(pointEq(clean, noisy)).toBe(true);
+    const share = redistributeReceive(
+      41n,
+      [...dealings, stranger, stranger],
+      oldQuorum,
+      k.committee.verificationShares,
+      2,
+    ).share;
+    expect(pointEq(scalarBaseMul(share), noisy)).toBe(true);
   });
 
   it("old and new epoch shares cannot be mixed into one quorum", async () => {

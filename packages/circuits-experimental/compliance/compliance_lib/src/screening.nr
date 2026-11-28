@@ -1,6 +1,7 @@
 // Screener attestations verified inside the deposit proof: Schnorr over Grumpkin, BN254's embedded curve
-// (y^2 = x^3 - 17 over BN254 Fr, prime order q = BN254 Fq, cofactor 1). The black-box MSM encodes infinity as (0, 0),
-// which is off the curve, so an on-curve check also rules out the identity. TS twin:
+// (y^2 = x^3 - 17 over BN254 Fr, prime order q = BN254 Fq, cofactor 1), checked with the prime-order verification
+// equation of RFC 9591 (FROST); the Poseidon2 ciphersuite has had no outside review. The black-box MSM encodes
+// infinity as (0, 0), which is off the curve, so an on-curve check also rules out the identity. TS twin:
 // packages/wallets/src/experimental/screening/attestation.ts.
 use poseidon::poseidon2::Poseidon2;
 use std::embedded_curve_ops::{EmbeddedCurvePoint, EmbeddedCurveScalar, multi_scalar_mul};
@@ -16,6 +17,9 @@ pub global SCREENER_SET_DOMAIN: Field =
     0x2eff79ed40a77d25014f836dbe7c92eaa3bbea9c8d9273d1c9446a4cb4e7e000;
 // keccak256("hisoka.screen.rule.v1") % BN254_Fr
 pub global RULE_DOMAIN: Field = 0x0055fdb5ede6522531a861d78a4b605ea51033ee9a3988f022a13efb8b75e54f;
+// keccak256("hisoka.screen.rule.blinder.v1") % BN254_Fr
+pub global RULE_BLINDER_DOMAIN: Field =
+    0x16b8792d3a37340b4c5ed5ca6f8d73182f78c4010c5aec7d614de641e6cacff5;
 
 pub global TIER_LOW: u8 = 0;
 pub global TIER_MEDIUM: u8 = 1;
@@ -38,8 +42,11 @@ pub struct Attestation {
     pub z: Field,
 }
 
+// origin and deposit_nonce are computed by the pool contract from the payer; the nonce makes each attestation
+// single use.
 pub struct DepositFacts {
-    pub context: Field,
+    pub origin: Field,
+    pub deposit_nonce: Field,
     pub asset_id: Field,
     pub value: Field,
     pub deposit_binding: Field,
@@ -53,14 +60,15 @@ pub fn attestation_message(f: DepositFacts, tier: u8, expiry: u64) -> Field {
     Poseidon2::hash(
         [
             ATTEST_DOMAIN,
-            f.context,
+            f.origin,
+            f.deposit_nonce,
             f.asset_id,
             f.value,
             tier as Field,
             expiry as Field,
             f.deposit_binding,
         ],
-        7,
+        8,
     )
 }
 
@@ -127,8 +135,13 @@ pub fn ripe_epoch(now: u64, tier: u8) -> u64 {
     now / EPOCH_SECONDS + window
 }
 
-pub fn rule_commit(tier: u8, ripe: u64, blinder: Field) -> Field {
-    Poseidon2::hash([RULE_DOMAIN, tier as Field, ripe as Field, blinder], 4)
+// The blinder comes from psi, so the wallet seed recovers it and the prover cannot choose it.
+pub fn rule_blinder(psi: Field) -> Field {
+    Poseidon2::hash([RULE_BLINDER_DOMAIN, psi], 2)
+}
+
+pub fn rule_commit(ripe: u64, origin: Field, blinder: Field) -> Field {
+    Poseidon2::hash([RULE_DOMAIN, ripe as Field, origin, blinder], 4)
 }
 
 pub mod kat {
@@ -159,7 +172,8 @@ pub mod kat {
     // Binds the deposit KAT: fixture note, eph = 5.
     pub fn facts() -> DepositFacts {
         DepositFacts {
-            context: 0xc0ffee,
+            origin: 0xc0ffee,
+            deposit_nonce: 7,
             asset_id: 0x1234567890123456789012345678901234567890,
             value: 100,
             deposit_binding: 0x1961ff2315812fd2f3e459a258f5ded2dde68cd35c79c8b9fb443e1860e1fbe4,
@@ -177,7 +191,7 @@ pub mod kat {
                     x: 0x0f7b3206ba7cd251b7c04b877279c60ba3a179035aa9b094de69d3c361d248cd,
                     y: 0x1f9f11c303d6306a61033df60f379ec2e4855c9ca595f00ae402fb8063a55f94,
                 },
-                z: 0x00b170f7bd5ac01ac4492e52840fc3646bb8b221530db20da587221840d4233d,
+                z: 0x2558a09f41cd28b43de25a778b8f08d88d03a7b2b9457a50bf9a879e776904cb,
             },
             Attestation {
                 present: true,
@@ -187,7 +201,7 @@ pub mod kat {
                     x: 0x2deacc165133ed48e67ff383c6056a26e3119d6faffd6d73013fa192113d138c,
                     y: 0x270dfa0dd3f80cb6f54c4d7bf8f6611e2f6fb3e0bf6cd844d2c689166c6171f8,
                 },
-                z: 0x1be68206c3f72c29de2aaae60c3f2e6eb044ea46a851d84e001056da5f7904a7,
+                z: 0x2e77cbcaa48aa7aa7fec3af79ec60a0863830d5338c106eef4d237bb17054a2e,
             },
             Attestation {
                 present: true,
@@ -197,7 +211,7 @@ pub mod kat {
                     x: 0x16a4a30fdec4ac2f53545f87f6089f70fc72bb977553670d44a6b7d4a5281a4c,
                     y: 0x039bf2fb1da78627431372539d6dba5476f22eb78ffafe2fcffc6c2bcda6ce7f,
                 },
-                z: 0x0b1613ba8f96e391b8831dfa82d36545e7b659b336914601aec43b828953720e,
+                z: 0x18bc8813fc7727cc7df0e455aaaa6cceaa8faf36c3a2efbd80b4d6f77d987c78,
             },
         ]
     }
@@ -219,11 +233,11 @@ fn kat_set_hash_and_messages_match_ts() {
     let f = kat::facts();
     assert(
         attestation_message(f, 0, kat::EXPIRY)
-            == 0x02dfbdd2f43183a5df57ec53339e16c4ef9cec89a616f3f5e93dab5c4df4394f,
+            == 0x0a3db982f4fd9c3fab75b96526c0b8c6e85d7df67e8c25b74ef36a77d222f753,
     );
     assert(
         attestation_message(f, 1, kat::EXPIRY)
-            == 0x08e1608271baa678d6544dde222504079db8040801b41c7478071791ac2e1614,
+            == 0x161c9e9284d885ac4fb6d59fce2360759ffb0067081fab531c23f0a29562600f,
     );
 }
 
@@ -238,9 +252,18 @@ fn kat_strictest_tier_wins() {
     );
     assert(tier == TIER_MEDIUM);
     assert(ripe_epoch(kat::NOW, tier) == 0x7a135);
+}
+
+// Fixture note psi; the rule binds the ripe epoch and the origin a later flag would match.
+#[test]
+fn kat_rule_blinder_and_commitment_match_ts() {
+    let blinder = rule_blinder(
+        0x0981a88f9e119b057498a4ab99ed5379a1ea91c642454fc0c07aacc1f5cd5731,
+    );
+    assert(blinder == 0x10093f94d8421b455a2f4a230024cb0aa07b6edfc2c551741ee7ffa0f52f9aa2);
     assert(
-        rule_commit(tier, ripe_epoch(kat::NOW, tier), 0x77)
-            == 0x246dc7620f5999fb055ae4bc8676e786960947e26536cad7c92d1c81879793c9,
+        rule_commit(0x7a135, 0xc0ffee, blinder)
+            == 0x0c39a7bbe1286e29a633bdb2a834a5badd459a3a42954012a58de5d003531031,
     );
 }
 
@@ -264,6 +287,46 @@ fn reject_attestation_for_another_deposit() {
     let mut f = kat::facts();
     f.deposit_binding += 1;
     let _ = screened_tier(kat::SCREENER_SET, kat::keys(), kat::atts(), f, kat::NOW);
+}
+
+#[test(should_fail_with = "screener signature invalid")]
+fn reject_attestation_on_the_next_deposit_nonce() {
+    let mut f = kat::facts();
+    f.deposit_nonce += 1;
+    let _ = screened_tier(kat::SCREENER_SET, kat::keys(), kat::atts(), f, kat::NOW);
+}
+
+#[test(should_fail_with = "screener signature invalid")]
+fn reject_attestation_for_another_origin() {
+    let mut f = kat::facts();
+    f.origin += 1;
+    let _ = screened_tier(kat::SCREENER_SET, kat::keys(), kat::atts(), f, kat::NOW);
+}
+
+#[test(should_fail_with = "point not on Grumpkin")]
+fn reject_off_curve_screener_key_under_its_own_set_hash() {
+    let mut keys = kat::keys();
+    keys[0].x += 1;
+    let _ = screened_tier(
+        screener_set_hash(keys),
+        keys,
+        kat::atts(),
+        kat::facts(),
+        kat::NOW,
+    );
+}
+
+// A valid signature by key 0x1111 (nonce 0xabc3) over tier 3, so only the range check rejects it.
+#[test(should_fail_with = "attested tier out of range")]
+fn reject_signed_tier_out_of_range() {
+    let mut atts = kat::atts();
+    atts[0].tier = 3;
+    atts[0].r = GPoint {
+        x: 0x185679f1d22011ed1faf97f490250f59729b1755b0f0df916e1e6b5aacb20433,
+        y: 0x0c66cd2734b5052d700e36ebc26ad2a62e8f8908c0e10133659449b20d239e19,
+    };
+    atts[0].z = 0x216f4da4815e2e496d9f020a6ff78bd9b9684aad982c591e3fdae1d08bbe5011;
+    let _ = screened_tier(kat::SCREENER_SET, kat::keys(), atts, kat::facts(), kat::NOW);
 }
 
 #[test(should_fail_with = "screener signature invalid")]
@@ -330,6 +393,6 @@ fn reject_twin_r_with_matching_x() {
         x: 0x0f97cffbe72fe08ee4ba397b6031ba3ec052475d8cbaae31f23792f1ad7d7260,
         y: 0x300d4cfec1b3e4dec6d906c6f6332f547098e0297a0d33af01a31f9b31b378c7,
     };
-    atts[0].z = 0x2ca7c9db080663bfc202ad6e089a98c091f8b5c0fb9917063be8090fa1054490;
+    atts[0].z = 0x25b509fccdf0f246d0059450548baead17507eb70d4bf5b64662f3c6b83241b5;
     let _ = screened_tier(kat::SCREENER_SET, kat::keys(), atts, kat::facts(), kat::NOW);
 }

@@ -1,8 +1,10 @@
-// Experimental: fixed-depth indexed Merkle tree for exclusion (non-membership) proofs, after Aztec's indexed
-// nullifier tree: each leaf stores (value, next_value), the leaves form a sorted linked list from a sentinel
-// (0, 0), and x is absent iff some leaf brackets it: value < x < next_value (next_value 0 = no successor).
-// Leaf = Poseidon2(EXCL_LEAF_DOMAIN, value, next_value); node at height h = Poseidon2(left, right, h); an empty slot
-// is 0. Noir twin: packages/circuits-experimental/compliance/compliance_lib/src/exclusion.nr.
+// Experimental: fixed-depth indexed Merkle tree for exclusion proofs, after the indexed Merkle tree of the Aztec
+// protocol specs (sorted linked list of leaves from a sentinel; x is absent iff a leaf brackets it:
+// value < x < next_value, next_value 0 = no successor). Each leaf also stores the epoch it was flagged in, so a flag
+// binds only notes still unripe at that epoch: x passes iff it is absent, or listed with flag_epoch > ripe_epoch.
+// A list whose epochs are all 0 is plain non-membership. Leaf = Poseidon2(EXCL_LEAF_DOMAIN, value, next_value,
+// flag_epoch); node at height h = Poseidon2(left, right, h); an empty slot is 0.
+// Noir twin: packages/circuits-experimental/compliance/compliance_lib/src/exclusion.nr.
 
 import { poseidon2Hash } from "@aztec/foundation/crypto";
 import { Fr } from "@aztec/foundation/fields";
@@ -21,16 +23,21 @@ export class ExclusionTreeError extends Error {
   }
 }
 
+const U64 = 1n << 64n;
+
 export interface IndexedLeaf {
   value: bigint;
   nextValue: bigint;
   nextIndex: number;
+  flagEpoch: bigint;
 }
 
-export interface NonMembershipWitness {
-  lowValue: bigint;
-  lowNextValue: bigint;
-  lowIndex: bigint;
+/** The leaf a proof opens: the listed leaf itself when x is listed, its predecessor (low leaf) otherwise. */
+export interface ExclusionWitness {
+  value: bigint;
+  nextValue: bigint;
+  flagEpoch: bigint;
+  index: bigint;
   siblings: bigint[];
 }
 
@@ -38,11 +45,22 @@ async function h3(a: bigint, b: bigint, c: bigint): Promise<bigint> {
   return (await poseidon2Hash([new Fr(a), new Fr(b), new Fr(c)])).toBigInt();
 }
 
+function assertEpoch(e: bigint, label: string): void {
+  if (e < 0n || e >= U64)
+    throw new ExclusionTreeError(`${label} ${e} must fit in u64`);
+}
+
 export async function exclusionLeafHash(
   value: bigint,
   nextValue: bigint,
+  flagEpoch: bigint,
 ): Promise<bigint> {
-  return h3(EXCL_LEAF_DOMAIN, value, nextValue);
+  assertEpoch(flagEpoch, "flag epoch");
+  return (
+    await poseidon2Hash(
+      [EXCL_LEAF_DOMAIN, value, nextValue, flagEpoch].map((v) => new Fr(v)),
+    )
+  ).toBigInt();
 }
 
 export async function zeroHashes(depth: number): Promise<bigint[]> {
@@ -72,15 +90,24 @@ export async function rootFromPath(
   return cur;
 }
 
-export async function verifyNonMembership(
+/** True iff x is absent, or was flagged only after `ripeEpoch` (a late flag never reaches ripe value). */
+export async function verifyNotExcluded(
   x: bigint,
+  ripeEpoch: bigint,
   root: bigint,
-  w: NonMembershipWitness,
+  w: ExclusionWitness,
 ): Promise<boolean> {
-  if (!(w.lowValue < x)) return false;
-  if (w.lowNextValue !== 0n && !(x < w.lowNextValue)) return false;
-  const leaf = await exclusionLeafHash(w.lowValue, w.lowNextValue);
-  return (await rootFromPath(leaf, w.lowIndex, w.siblings)) === root;
+  if (x <= 0n || x >= P) return false;
+  if (ripeEpoch < 0n || ripeEpoch >= U64) return false;
+  if (w.flagEpoch < 0n || w.flagEpoch >= U64) return false;
+  if (w.value === x) {
+    if (!(ripeEpoch < w.flagEpoch)) return false;
+  } else {
+    if (!(w.value < x)) return false;
+    if (w.nextValue !== 0n && !(x < w.nextValue)) return false;
+  }
+  const leaf = await exclusionLeafHash(w.value, w.nextValue, w.flagEpoch);
+  return (await rootFromPath(leaf, w.index, w.siblings)) === root;
 }
 
 export class IndexedExclusionTree {
@@ -104,7 +131,7 @@ export class IndexedExclusionTree {
       );
     const zeros = await zeroHashes(depth + 1);
     const tree = new IndexedExclusionTree(depth, zeros);
-    tree.leaves.push({ value: 0n, nextValue: 0n, nextIndex: 0 });
+    tree.leaves.push({ value: 0n, nextValue: 0n, nextIndex: 0, flagEpoch: 0n });
     await tree.writeLeaf(0);
     return tree;
   }
@@ -121,9 +148,11 @@ export class IndexedExclusionTree {
     return x !== 0n && this.leaves.some((l) => l.value === x);
   }
 
-  async insert(x: bigint): Promise<void> {
+  /** `flagEpoch` is the insert epoch the contract stamps; 0 makes the entry bind every note. */
+  async insert(x: bigint, flagEpoch: bigint): Promise<void> {
     if (x <= 0n || x >= P)
       throw new ExclusionTreeError("value must lie in [1, BN254_Fr)");
+    assertEpoch(flagEpoch, "flag epoch");
     if (this.has(x))
       throw new ExclusionTreeError(`value ${x} is already listed`);
     if (this.leaves.length >= 2 ** this.depth)
@@ -135,6 +164,7 @@ export class IndexedExclusionTree {
       value: x,
       nextValue: low.nextValue,
       nextIndex: low.nextIndex,
+      flagEpoch,
     });
     low.nextValue = x;
     low.nextIndex = newIndex;
@@ -142,20 +172,19 @@ export class IndexedExclusionTree {
     await this.writeLeaf(newIndex);
   }
 
-  async proveNonMembership(x: bigint): Promise<NonMembershipWitness> {
+  /** The leaf to open for x: its own leaf when listed (the circuit then compares epochs), else its low leaf. */
+  witness(x: bigint): ExclusionWitness {
     if (x <= 0n || x >= P)
       throw new ExclusionTreeError("value must lie in [1, BN254_Fr)");
-    if (this.has(x))
-      throw new ExclusionTreeError(
-        `value ${x} is listed; no non-membership proof exists`,
-      );
-    const lowIndex = this.lowIndexFor(x);
-    const low = this.leaves[lowIndex];
+    const listed = this.leaves.findIndex((l) => l.value === x);
+    const index = listed >= 0 ? listed : this.lowIndexFor(x);
+    const l = this.leaves[index];
     return {
-      lowValue: low.value,
-      lowNextValue: low.nextValue,
-      lowIndex: BigInt(lowIndex),
-      siblings: this.siblings(lowIndex),
+      value: l.value,
+      nextValue: l.nextValue,
+      flagEpoch: l.flagEpoch,
+      index: BigInt(index),
+      siblings: this.siblings(index),
     };
   }
 
@@ -184,7 +213,7 @@ export class IndexedExclusionTree {
 
   private async writeLeaf(index: number): Promise<void> {
     const l = this.leaves[index];
-    let cur = await exclusionLeafHash(l.value, l.nextValue);
+    let cur = await exclusionLeafHash(l.value, l.nextValue, l.flagEpoch);
     this.nodes[0].set(index, cur);
     let i = index;
     for (let level = 0; level < this.depth; level++) {

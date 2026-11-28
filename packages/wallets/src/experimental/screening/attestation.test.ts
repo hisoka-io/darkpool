@@ -5,6 +5,7 @@ import {
   BN254_FR,
   GRUMPKIN_GENERATOR,
   GRUMPKIN_ORDER,
+  RULE_BLINDER_DOMAIN,
   RULE_DOMAIN,
   SCREEN_SCHNORR_DOMAIN,
   SCREENER_SET_DOMAIN,
@@ -17,6 +18,7 @@ import {
   grumpkinMul,
   isOnGrumpkin,
   ripeEpoch,
+  ruleBlinder,
   ruleCommit,
   schnorrChallenge,
   screenerPublicKey,
@@ -33,7 +35,8 @@ const domainOf = (label: string): bigint =>
 // Pinned in packages/circuits-experimental/compliance/compliance_lib/src/screening.nr (kat module).
 const SKS = [0x1111n, 0x2222n, 0x3333n];
 const BASE: Omit<AttestationFields, "tier"> = {
-  context: 0xc0ffeen,
+  origin: 0xc0ffeen,
+  depositNonce: 7n,
   assetId: 0x1234567890123456789012345678901234567890n,
   value: 100n,
   expiry: 1_800_000_000n,
@@ -47,6 +50,7 @@ describe("screening attestation (experimental)", () => {
     expect(SCREEN_SCHNORR_DOMAIN).toBe(domainOf("hisoka.screen.schnorr.v1"));
     expect(SCREENER_SET_DOMAIN).toBe(domainOf("hisoka.screen.set.v1"));
     expect(RULE_DOMAIN).toBe(domainOf("hisoka.screen.rule.v1"));
+    expect(RULE_BLINDER_DOMAIN).toBe(domainOf("hisoka.screen.rule.blinder.v1"));
   });
 
   it("KAT: generator and 5*G match the Noir embedded curve", async () => {
@@ -71,11 +75,11 @@ describe("screening attestation (experimental)", () => {
     );
     const m1 = await attestationMessage({ ...BASE, tier: TIER_MEDIUM });
     expect(hex(m1)).toBe(
-      "0x08e1608271baa678d6544dde222504079db8040801b41c7478071791ac2e1614",
+      "0x161c9e9284d885ac4fb6d59fce2360759ffb0067081fab531c23f0a29562600f",
     );
     const sig = await signAttestation(SKS[1], 0xabc1n, m1);
     expect(hex(sig.z)).toBe(
-      "0x1be68206c3f72c29de2aaae60c3f2e6eb044ea46a851d84e001056da5f7904a7",
+      "0x2e77cbcaa48aa7aa7fec3af79ec60a0863830d5338c106eef4d237bb17054a2e",
     );
     expect(await verifyAttestation(keys[1], sig, m1)).toBe(true);
   });
@@ -108,13 +112,39 @@ describe("screening attestation (experimental)", () => {
     expect(effectiveTier([TIER_LOW, TIER_LOW, TIER_LOW])).toBe(TIER_LOW);
   });
 
-  it("KAT: ripe epoch and rule commitment match the Noir vector", async () => {
+  it("KAT: ripe epoch, blinder and rule commitment match the Noir vector", async () => {
     const ripe = ripeEpoch(1_799_990_000n, TIER_MEDIUM);
     expect(ripe).toBe(0x7a135n);
-    expect(hex(await ruleCommit(TIER_MEDIUM, ripe, 0x77n))).toBe(
-      "0x246dc7620f5999fb055ae4bc8676e786960947e26536cad7c92d1c81879793c9",
+    const blinder =
+      await ruleBlinder(
+        0x0981a88f9e119b057498a4ab99ed5379a1ea91c642454fc0c07aacc1f5cd5731n,
+      );
+    expect(hex(blinder)).toBe(
+      "0x10093f94d8421b455a2f4a230024cb0aa07b6edfc2c551741ee7ffa0f52f9aa2",
+    );
+    expect(hex(await ruleCommit(ripe, BASE.origin, blinder))).toBe(
+      "0x0c39a7bbe1286e29a633bdb2a834a5badd459a3a42954012a58de5d003531031",
     );
     expect(ripeEpoch(7200n, TIER_HIGH) - ripeEpoch(7200n, TIER_LOW)).toBe(72n);
+  });
+
+  it("an attestation binds the payer's origin and deposit counter", async () => {
+    const y = await screenerPublicKey(SKS[0]);
+    const m = await attestationMessage({ ...BASE, tier: TIER_LOW });
+    const sig = await signAttestation(SKS[0], 0xabc0n, m);
+    expect(await verifyAttestation(y, sig, m)).toBe(true);
+    const next = await attestationMessage({
+      ...BASE,
+      tier: TIER_LOW,
+      depositNonce: BASE.depositNonce + 1n,
+    });
+    expect(await verifyAttestation(y, sig, next)).toBe(false);
+    const other = await attestationMessage({
+      ...BASE,
+      tier: TIER_LOW,
+      origin: BASE.origin + 1n,
+    });
+    expect(await verifyAttestation(y, sig, other)).toBe(false);
   });
 
   it("fails closed on out-of-range inputs with actionable errors", async () => {
@@ -128,6 +158,13 @@ describe("screening attestation (experimental)", () => {
     await expect(screenerSetHash([{ x: 1n, y: 1n }])).rejects.toThrow(
       /not on Grumpkin/,
     );
+    await expect(
+      attestationMessage({ ...BASE, tier: TIER_LOW, depositNonce: 1n << 64n }),
+    ).rejects.toThrow(/deposit nonce/);
+    await expect(
+      attestationMessage({ ...BASE, tier: TIER_LOW, origin: 0n }),
+    ).rejects.toThrow(/origin/);
+    await expect(ruleCommit(1n << 64n, 1n, 1n)).rejects.toThrow(/ripe epoch/);
   });
 
   it("rejects the x-twins of a signature: -R with its own challenge, and -z", async () => {

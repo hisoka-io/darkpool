@@ -1,27 +1,36 @@
-// Experimental: two-chamber escrow key T = C + G. A compliance committee holds C, a guardian chamber holds G, each
-// as a (t, n) Shamir sharing; every note's CEK is (eph * T).x, so the circuits take T where they take C today and
-// neither chamber alone recovers a CEK. Each chamber's partials combine in the exponent (threshold/compliance.ts);
-// the two results add. Membership changes keep the secret through verifiable secret redistribution
-// (Desmedt and Jajodia 1997, "Redistributing secret shares to new access structures"; Wong, Wang and Wing 2002,
-// "Verifiable secret redistribution for archive systems"): each old quorum member deals lambda_i * s_i to the new
-// members under Feldman commitments, and commitment 0 must equal lambda_i * V_i, so no dealer can change the secret.
+// Experimental: a two-chamber compliance key T = C + G. The compliance committee holds C, the guardian chamber holds
+// G, each as a (t, n) Shamir sharing; every note's CEK is (eph * T).x, so the circuits take T where they take C today
+// and neither chamber alone recovers a CEK. Each chamber's partials combine in the exponent (threshold/compliance.ts);
+// the two results add. A chamber key is admitted only as the sum of its members' DKG constant terms, each with a
+// Schnorr proof of knowledge bound to the member id and to a context naming the chamber and the epoch (FROST keygen
+// round 1, Komlo and Goldberg, eprint 2020/852; proofs of possession against rogue keys, Ristenpart and Yilek,
+// EUROCRYPT 2007). Membership changes keep the secret through verifiable secret redistribution (Desmedt and Jajodia
+// 1997, "Redistributing secret shares to new access structures"; Wong, Wang and Wing 2002, "Verifiable secret
+// redistribution for archive systems"): each old quorum member deals lambda_i * s_i to the new members under Feldman
+// commitments, and commitment 0 must equal lambda_i * V_i, so no dealer can change the secret.
 
 import {
   Point,
-  BASE8,
   IDENTITY,
   assertInSubgroup,
+  inSubgroupNonId,
   isIdentity,
   modSub,
   pointAdd,
   pointEq,
   randScalar,
+  scalarBaseMul,
   scalarMul,
 } from "../../tss/bjj.js";
 import { lagrangeAtZero, polyEval } from "../../tss/shamir.js";
 import { feldmanCommit, feldmanVerifyShare } from "../../tss/vss.js";
-import { cpProve, cpVerify, type DleqProof } from "../../tss/chaumPedersen.js";
+import { provePoP, verifyPoP, type SchnorrPoP } from "../../tss/dkg.js";
+import { poseidon2 } from "../../tss/hashToScalar.js";
 import { combine, type Partial } from "../../threshold/compliance.js";
+
+// keccak256("hisoka.chamber.ctx.v1") % BN254_Fr
+export const CHAMBER_CONTEXT_DOMAIN =
+  0x1a91d72f618a1440722eb0b90ce7552ed8c57e5ae64c9676823fb45fc433de30n;
 
 export class ChamberError extends Error {
   constructor(message: string) {
@@ -41,12 +50,18 @@ export interface ChamberPartials {
   partials: Partial[];
 }
 
-/** T = C + G; both halves must be prime-order, non-identity, and T itself must not be the identity. */
-export function escrowKey(c: Point, g: Point): Point {
+/**
+ * T = C + G; both halves must be prime-order and non-identity, C = G and C = -G are refused, and T must not be the
+ * identity. Arithmetic cannot see any other relation between C and G; that the chambers have distinct members is
+ * what `chamberKeyFromTranscript` records per member id.
+ */
+export function complianceKeyFromChambers(c: Point, g: Point): Point {
   assertInSubgroup(c, "committee key C");
   assertInSubgroup(g, "guardian key G");
   if (isIdentity(c) || isIdentity(g))
     throw new ChamberError("a chamber key is the identity");
+  if (pointEq(c, g))
+    throw new ChamberError("C = G: one chamber would hold the whole key");
   const t = pointAdd(c, g);
   if (isIdentity(t))
     throw new ChamberError("T = C + G is the identity (G = -C)");
@@ -73,21 +88,93 @@ export async function twoChamberCek(
   return pointAdd(sc, sg)[0];
 }
 
-/**
- * Proof of possession for a chamber key: a Chaum-Pedersen proof with base B8 on both sides is a Schnorr proof
- * of knowledge of log(key). In production the outgoing quorum produces it with a threshold signature; the rogue
- * key C' = X - G fails it because nobody knows log(C').
- */
-export async function provePossession(secret: bigint): Promise<DleqProof> {
-  return cpProve(secret, BASE8);
+export type ChamberRole = "committee" | "guardian";
+
+export interface PossessionContext {
+  role: ChamberRole;
+  epoch: bigint;
+  memberId: bigint;
+}
+
+export async function chamberContext(
+  role: ChamberRole,
+  epoch: bigint,
+): Promise<bigint> {
+  if (epoch < 0n || epoch >= 1n << 64n)
+    throw new ChamberError(`epoch ${epoch} must fit in u64`);
+  return poseidon2([
+    CHAMBER_CONTEXT_DOMAIN,
+    role === "committee" ? 1n : 2n,
+    epoch,
+  ]);
+}
+
+/** Proof of knowledge of log(secret * B8), bound to one chamber, epoch and member; `secret` is never logged. */
+export async function provePossession(
+  secret: bigint,
+  ctx: PossessionContext,
+): Promise<SchnorrPoP> {
+  return provePoP(
+    ctx.memberId,
+    await chamberContext(ctx.role, ctx.epoch),
+    secret,
+    scalarBaseMul(secret),
+  );
 }
 
 export async function verifyPossession(
   key: Point,
-  pop: DleqProof,
+  ctx: PossessionContext,
+  pop: SchnorrPoP,
 ): Promise<boolean> {
-  if (!pointEq(pop.D, key)) return false;
-  return cpVerify(key, BASE8, pop);
+  if (!inSubgroupNonId(key) || !inSubgroupNonId(pop.R)) return false;
+  return verifyPoP(
+    ctx.memberId,
+    await chamberContext(ctx.role, ctx.epoch),
+    [key],
+    pop,
+  );
+}
+
+export interface MemberKeyEntry {
+  memberId: bigint;
+  /** The member's DKG constant-term commitment a_i0 * B8. */
+  commitment: Point;
+  pop: SchnorrPoP;
+}
+
+/**
+ * A chamber key from its own DKG transcript: every member proves knowledge of its constant term under this chamber's
+ * role and epoch, so a rogue term X - sum(others) and a proof replayed from the other chamber or epoch both fail.
+ */
+export async function chamberKeyFromTranscript(
+  role: ChamberRole,
+  epoch: bigint,
+  entries: readonly MemberKeyEntry[],
+): Promise<Point> {
+  if (entries.length === 0)
+    throw new ChamberError(`${role} transcript for epoch ${epoch} is empty`);
+  assertDistinctIds(
+    entries.map((e) => e.memberId),
+    `${role} transcript`,
+  );
+  let key: Point = IDENTITY;
+  for (const e of entries) {
+    if (
+      !(await verifyPossession(
+        e.commitment,
+        { role, epoch, memberId: e.memberId },
+        e.pop,
+      ))
+    )
+      throw new ChamberError(
+        `${role} member ${e.memberId} has no valid proof of possession for epoch ${epoch}`,
+      );
+    key = pointAdd(key, e.commitment);
+  }
+  if (isIdentity(key))
+    throw new ChamberError(`${role} key for epoch ${epoch} is the identity`);
+  return key;
 }
 
 export interface RedistributionDealing {
@@ -142,24 +229,24 @@ export interface RedistributedShare {
 }
 
 /**
- * New member `id` checks every dealing against the old verification shares and sums its sub-shares.
- * Fails closed on a missing dealer, a dealing that changes the secret, or a sub-share off its commitments.
+ * The old quorum's dealings, one per member, each checked against its weighted verification share. Dealings from
+ * outside the quorum carry no standing and are dropped, so a stranger posting one cannot move any V'_j.
  */
-export function redistributeReceive(
-  id: bigint,
+function quorumDealings(
   dealings: readonly RedistributionDealing[],
   oldQuorum: readonly bigint[],
   oldVerificationShares: ReadonlyMap<bigint, Point>,
   newThreshold: number,
-): RedistributedShare {
+): RedistributionDealing[] {
   assertDistinctIds(oldQuorum, "old quorum");
   const byDealer = new Map<bigint, RedistributionDealing>();
   for (const d of dealings) {
+    if (!oldQuorum.includes(d.from)) continue;
     if (byDealer.has(d.from))
       throw new ChamberError(`dealer ${d.from} dealt twice`);
     byDealer.set(d.from, d);
   }
-  let share = 0n;
+  const out: RedistributionDealing[] = [];
   for (const i of oldQuorum) {
     const d = byDealer.get(i);
     if (d === undefined)
@@ -180,6 +267,30 @@ export function redistributeReceive(
       throw new ChamberError(
         `dealer ${i} dealt a value other than its weighted share`,
       );
+    out.push(d);
+  }
+  return out;
+}
+
+/**
+ * New member `id` checks every dealing against the old verification shares and sums its sub-shares.
+ * Fails closed on a missing dealer, a dealing that changes the secret, or a sub-share off its commitments.
+ */
+export function redistributeReceive(
+  id: bigint,
+  dealings: readonly RedistributionDealing[],
+  oldQuorum: readonly bigint[],
+  oldVerificationShares: ReadonlyMap<bigint, Point>,
+  newThreshold: number,
+): RedistributedShare {
+  let share = 0n;
+  for (const d of quorumDealings(
+    dealings,
+    oldQuorum,
+    oldVerificationShares,
+    newThreshold,
+  )) {
+    const i = d.from;
     const s = d.subShares.get(id);
     if (s === undefined)
       throw new ChamberError(`dealer ${i} sent no sub-share to member ${id}`);
@@ -192,13 +303,21 @@ export function redistributeReceive(
   return { id, share };
 }
 
-/** New verification share V'_j = sum over dealers of sum_k j^k * C_{i,k}; anyone can compute it. */
+/** New verification share V'_j = sum over the old quorum's checked dealings of sum_k j^k * C_{i,k}; public. */
 export function redistributedVerificationShare(
   id: bigint,
   dealings: readonly RedistributionDealing[],
+  oldQuorum: readonly bigint[],
+  oldVerificationShares: ReadonlyMap<bigint, Point>,
+  newThreshold: number,
 ): Point {
   let acc: Point = IDENTITY;
-  for (const d of dealings) {
+  for (const d of quorumDealings(
+    dealings,
+    oldQuorum,
+    oldVerificationShares,
+    newThreshold,
+  )) {
     let jpow = 1n;
     for (const c of d.commitments) {
       acc = pointAdd(acc, scalarMul(jpow, c));
