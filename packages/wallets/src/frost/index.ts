@@ -5,3 +5,14 @@ export * from "./multisigNote.js";
 export * from "./groupViewKey.js";
 export * from "./multisigScan.js";
 export { bjjCiphersuite, encodeMessage } from "./ciphersuites/bjj.js";
+export {
+  FROST_TAG,
+  FROST_TAG_LABELS,
+  FrostRangeError,
+  GRUMPKIN_IDENTITY,
+  GrumpkinFrostError,
+  circuitSignature,
+  decodeMessage as decodeGrumpkinMessage,
+  encodeMessage as encodeGrumpkinMessage,
+  grumpkinCiphersuite,
+} from "./ciphersuites/grumpkin.js";

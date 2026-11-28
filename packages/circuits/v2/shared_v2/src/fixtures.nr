@@ -140,3 +140,48 @@ fn verifies_a_ts_signature_under_a_general_key() {
         0x0abc,
     );
 }
+
+// A 2-of-3 FROST-GRUMPKIN-POSEIDON2-v1 group signature made by the TS coordinator (wallets frost-grumpkin.test.ts:
+// dealer secret p + 0x3039, signers 1 and 3, m = 0x0def). The circuit sees only the group key.
+fn frost_group_key() -> EmbeddedCurvePoint {
+    EmbeddedCurvePoint {
+        x: 0x11c4052a58dbe4163539f0913237fdd157512259717fe84c58d3487f80e3f0e5,
+        y: 0x1bac1d8e57201e1bfd25565d10b123a15303eb1fe932fbc698e65b415eb822b1,
+    }
+}
+
+fn frost_group_signature() -> (EmbeddedCurvePoint, Field) {
+    (
+        EmbeddedCurvePoint {
+            x: 0x2d988bfca466113c599fb1939ce7631b79b19de8746eb2f19c782cab30af05f3,
+            y: 0x2c8ad8aa47ede9335ea6a939f52105956d2ffec2984d9044c4216c254bb63306,
+        }, 0x1a0dc899f9dc379f693e6bfac1e6e639a02fbfbbfc7fbb4f665867318037331c,
+    )
+}
+
+#[test]
+fn frost_group_key_is_the_dealer_secret_above_p() {
+    let s = std::embedded_curve_ops::EmbeddedCurveScalar::new(
+        0x2833e84879b9709143e1f593f000303a,
+        0x30644e72e131a029b85045b68181585d,
+    );
+    assert(std::embedded_curve_ops::fixed_base_scalar_mul(s) == frost_group_key());
+}
+
+#[test]
+fn verifies_a_ts_frost_2_of_3_group_signature() {
+    let (r, z) = frost_group_signature();
+    grumpkin::assert_schnorr(frost_group_key(), r, z, 0x0def);
+}
+
+#[test(should_fail_with = "spend signature invalid")]
+fn frost_group_signature_rejects_other_message() {
+    let (r, z) = frost_group_signature();
+    grumpkin::assert_schnorr(frost_group_key(), r, z, 0x0df0);
+}
+
+#[test(should_fail_with = "spend signature invalid")]
+fn frost_group_signature_rejects_a_single_signer_key() {
+    let (r, z) = frost_group_signature();
+    grumpkin::assert_schnorr(spender_ak(), r, z, 0x0def);
+}
