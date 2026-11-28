@@ -650,6 +650,7 @@ describe("YieldSwitchAdaptor (real proofs, local chain)", function () {
         .connect(ctx.relayer)
         .executeSwitch(p.proof, p.publicInputs, s, d)
     ).wait();
+    gas("executeSwitch ToYield, vault idle only", r);
     expect(memoOf(ctx, r).asset).to.equal(vaultAddr);
     expect(await darkPool.isNullifierSpent(p.publicInputs[5])).to.equal(true);
   });
