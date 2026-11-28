@@ -294,11 +294,113 @@ describe("Verifier backward-compat + compliance rotation", function () {
       await expect(darkPool.rotateComplianceKey(third[0], third[1]))
         .to.be.revertedWithCustomError(darkPool, "ComplianceKeyOverlapActive")
         .withArgs(expiresAt);
-      await time.increaseTo(expiresAt);
+      await time.setNextBlockTimestamp(expiresAt - 1n);
+      await expect(
+        darkPool.rotateComplianceKey(third[0], third[1]),
+      ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyOverlapActive");
+      await time.setNextBlockTimestamp(expiresAt);
       await darkPool.rotateComplianceKey(third[0], third[1]);
       const [px, py, pv] = await darkPool.previousComplianceKey();
       expect([px, py, pv]).to.deep.equal([NEW_PK[0], NEW_PK[1], 2n]);
       expect((await darkPool.complianceKey())[2]).to.equal(3n);
+    });
+
+    async function oldKeyDeposit(
+      ctx: Awaited<ReturnType<typeof deployDarkPoolFixture>>,
+      seed: bigint,
+    ): Promise<{ proof: Uint8Array; publicInputs: string[] }> {
+      const { token, alice } = ctx;
+      const eph = evenYEphemeral(seed);
+      const built = await buildSelfNoteWithPk(
+        eph,
+        30n,
+        await userSpendScalar(alice.address),
+        addressToFr(await token.getAddress()),
+        COMPLIANCE_PK,
+        toFr(0n),
+      );
+      const p = await proveDeposit({
+        compliancePk: COMPLIANCE_PK,
+        note: built.note,
+        eph,
+      });
+      return { proof: p.proof, publicInputs: [...p.publicInputs] };
+    }
+
+    it("accepts the previous key only as an exact pair and only strictly before its expiry second", async function () {
+      const ctx = await deployDarkPoolFixture();
+      const { darkPool, token, alice } = ctx;
+      await darkPool.rotateComplianceKey(NEW_PK[0], NEW_PK[1]);
+      const [, , , expiresAt] = await darkPool.previousComplianceKey();
+
+      const first = await oldKeyDeposit(ctx, 7007n);
+      const second = await oldKeyDeposit(ctx, 8008n);
+      await token.connect(alice).approve(await darkPool.getAddress(), 60n);
+      const wrongY = [...first.publicInputs];
+      wrongY[1] = ethers.toBeHex(NEW_PK[1], 32);
+      await expect(darkPool.connect(alice).deposit(first.proof, wrongY))
+        .to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale")
+        .withArgs(2n, NEW_PK[0], NEW_PK[1]);
+      const wrongX = [...first.publicInputs];
+      wrongX[0] = ethers.toBeHex(NEW_PK[0], 32);
+      await expect(darkPool.connect(alice).deposit(first.proof, wrongX))
+        .to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale")
+        .withArgs(2n, NEW_PK[0], NEW_PK[1]);
+
+      await time.setNextBlockTimestamp(expiresAt - 1n);
+      await darkPool.connect(alice).deposit(first.proof, first.publicInputs);
+
+      await time.setNextBlockTimestamp(expiresAt);
+      await expect(
+        darkPool.connect(alice).deposit(second.proof, second.publicInputs),
+      ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
+    });
+
+    it("revokes the previous key: stale at once, rotation open again, restricted to the pauser", async function () {
+      const ctx = await deployDarkPoolFixture();
+      const { darkPool, token, alice } = ctx;
+      await expect(
+        darkPool.revokePreviousComplianceKey(),
+      ).to.be.revertedWithCustomError(darkPool, "NoComplianceKeyOverlap");
+      await darkPool.rotateComplianceKey(NEW_PK[0], NEW_PK[1]);
+      await expect(
+        darkPool.connect(alice).revokePreviousComplianceKey(),
+      ).to.be.revertedWithCustomError(
+        darkPool,
+        "AccessControlUnauthorizedAccount",
+      );
+
+      const pending = await oldKeyDeposit(ctx, 9009n);
+      await token.connect(alice).approve(await darkPool.getAddress(), 30n);
+      const revocation = await (
+        await darkPool.revokePreviousComplianceKey()
+      ).wait();
+      const revokedAt = BigInt(
+        (await ethers.provider.getBlock(revocation!.blockNumber))!.timestamp,
+      );
+      await expect(revocation)
+        .to.emit(darkPool, "PreviousComplianceKeyRevoked")
+        .withArgs(1n);
+      expect([...(await darkPool.previousComplianceKey())]).to.deep.equal([
+        COMPLIANCE_PK[0],
+        COMPLIANCE_PK[1],
+        1n,
+        revokedAt,
+      ]);
+      await expect(
+        darkPool.connect(alice).deposit(pending.proof, pending.publicInputs),
+      )
+        .to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale")
+        .withArgs(2n, NEW_PK[0], NEW_PK[1]);
+      await expect(
+        darkPool.revokePreviousComplianceKey(),
+      ).to.be.revertedWithCustomError(darkPool, "NoComplianceKeyOverlap");
+
+      const third = mulPointEscalar(Base8, 31337n);
+      await darkPool.rotateComplianceKey(third[0], third[1]);
+      expect((await darkPool.complianceKey())[2]).to.equal(3n);
+      const [px, py, pv] = await darkPool.previousComplianceKey();
+      expect([px, py, pv]).to.deep.equal([NEW_PK[0], NEW_PK[1], 2n]);
     });
 
     it("reverts an off-curve rotation target", async function () {

@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { ethers, network, upgrades } from "hardhat";
-import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import type {
   ContractTransactionResponse,
   Interface,
@@ -164,6 +164,14 @@ const FROZEN_EVENTS: Readonly<Record<string, FrozenEvent>> = {
     ],
     topics: 1,
     dataBytes: 128,
+  },
+  PreviousComplianceKeyRevoked: {
+    signature: "PreviousComplianceKeyRevoked(uint256)",
+    topic0:
+      "0x4d800055d7b96c8d37d65190aca2b7bb3b2ecf9b3e10a11cb90f3a565346df94",
+    params: [["version", "uint256", false]],
+    topics: 1,
+    dataBytes: 32,
   },
   NewPublicMemo: {
     signature: "NewPublicMemo(bytes32,address,uint256,uint256,uint256)",
@@ -387,6 +395,7 @@ const GOVERNANCE = [
   "pause",
   "registerSettlementModule",
   "renounceRole",
+  "revokePreviousComplianceKey",
   "revokeRole",
   "rollbackDefaultAdminDelay",
   "rotateComplianceKey",
@@ -1007,7 +1016,7 @@ describe("Freeze list: values every pool reader depends on", function () {
       await mined(governance.setVerifier(0, f.stubs[1]));
       const [nx, ny] = mulPointEscalar(Base8, 5n);
       await mined(governance.rotateComplianceKey(nx, ny));
-      await time.increase(await f.pool.COMPLIANCE_KEY_OVERLAP());
+      await mined(f.pool.connect(f.pauser).revokePreviousComplianceKey());
       await mined(governance.rotateComplianceKey(CX, CY));
       for (const entry of INSERTING) {
         await mined(send(f, vectorFor(entry, await contextFor(f, entry))));

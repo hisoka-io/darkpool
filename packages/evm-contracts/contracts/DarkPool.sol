@@ -37,8 +37,8 @@ contract DarkPool is
     bytes32 public constant UPGRADER_ROLE = keccak256("UPGRADER_ROLE");
 
     uint256 private constant PROOF_TIMESTAMP_TOLERANCE = 5 minutes;
-    /// @notice How long the pool keeps accepting the previous compliance key after a rotation. Longer than the
-    ///         longest pause, so a wallet that has not adopted the new key always keeps an unpaused window to exit.
+    /// @notice How long the pool keeps accepting the previous compliance key after a rotation, counted in wall-clock
+    ///         time including any pause. It leaves an unpaused exit window only while every pause is shorter than it.
     uint64 public constant COMPLIANCE_KEY_OVERLAP = 7 days;
 
     uint256 private constant CIRCUIT_DEPOSIT = 0;
@@ -101,6 +101,7 @@ contract DarkPool is
         uint256 currentY
     );
     error ComplianceKeyOverlapActive(uint64 previousKeyExpiresAt);
+    error NoComplianceKeyOverlap();
     error NonCanonicalField();
     error UnknownModule(address controller);
     error ModuleNotActive(address controller);
@@ -159,6 +160,7 @@ contract DarkPool is
         uint256 newX,
         uint256 newY
     );
+    event PreviousComplianceKeyRevoked(uint256 version);
     event GenesisSeeded(uint256 indexed chainId, bytes32 genesisLeaf);
     event ModuleRegistered(
         address indexed controller,
@@ -513,8 +515,8 @@ contract DarkPool is
 
     /// @notice Rotate the compliance public key (versioned; old notes stay spendable). New notes may mint
     ///         against the previous key for COMPLIANCE_KEY_OVERLAP more, so proofs in flight still land and a
-    ///         wallet that has not adopted the new key can still exit. Refused while an overlap is running.
-    ///         Callable while paused so a compromised key can be replaced during a halt.
+    ///         wallet that has not adopted the new key can still exit. Refused while an overlap is running; end it
+    ///         first with revokePreviousComplianceKey. Callable while paused so a key can be replaced during a halt.
     function rotateComplianceKey(
         uint256 newX,
         uint256 newY
@@ -532,6 +534,17 @@ contract DarkPool is
         c.pkY = newY;
         c.version = newVersion;
         emit ComplianceKeyRotated(oldVersion, newVersion, newX, newY);
+    }
+
+    /// @notice End the running overlap now: the previous key stops being accepted for new notes and a rotation is
+    ///         allowed again. For a compromised previous key, or to replace a bad current key. Exits stay open
+    ///         through the current key; notes already minted against the previous key stay spendable.
+    function revokePreviousComplianceKey() external onlyRole(PAUSER_ROLE) {
+        ComplianceStorage storage c = _complianceStorage();
+        if (block.timestamp >= c.previousExpiresAt)
+            revert NoComplianceKeyOverlap();
+        c.previousExpiresAt = uint64(block.timestamp);
+        emit PreviousComplianceKeyRevoked(c.version - 1);
     }
 
     /// @notice Current compliance public key and its version; notes must mint against this pair.
