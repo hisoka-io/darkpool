@@ -10,11 +10,12 @@ export const CHECKPOINT_MAX_AGE_SECONDS = 600n;
 
 /**
  * Checkpoint gas at a leaf count with one set bit, and per further set bit: the fold hashes once at every set bit
- * above the lowest. Measured on the stub-verified pool as public `checkpoint()` execution (gasUsed minus the 21,000
- * intrinsic), which bounds the same fold run at the end of an action; re-measure when `MerkleTreeLib` changes.
+ * above the lowest. Fitted over public `checkpoint()` execution (gasUsed minus the 21,000 intrinsic) at popcounts 1,
+ * 2, 5, 10, 11, 16, 20, 21 and 32 so that the model is at or above every measurement (47,623 at one bit, 766,544 at
+ * 32); that bounds the same fold run at the end of an action. Re-measure when `MerkleTreeLib` changes.
  */
-export const CHECKPOINT_BASE_GAS = 39_600n;
-export const CHECKPOINT_GAS_PER_SET_BIT = 23_000n;
+export const CHECKPOINT_BASE_GAS = 51_000n;
+export const CHECKPOINT_GAS_PER_SET_BIT = 23_300n;
 
 const TREE_CAPACITY = 1n << 32n;
 

@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { LeanIMT, toFr } from "@hisoka/wallets";
+import { checkpointGasHeadroom } from "@hisoka/adaptors";
 import type { DarkPool } from "../../typechain-types";
 import { COMPLIANCE_PK, newSeededTree } from "../helpers/fixtures";
 import {
@@ -196,5 +197,32 @@ describe("Checkpoint roots on a pool upgraded in place from per-insert roots", f
     expect(savedAt > 0n).to.equal(true);
     expect(anchor).to.equal(true);
     expect(BigInt(await time.latest()) >= savedAt).to.equal(true);
+  });
+
+  it("the wallet gas headroom covers the pool's checkpoint at every popcount up to the depth-32 worst case", async function () {
+    const pool = await deployStubbedPool();
+    const addr = await pool.darkPool.getAddress();
+    for (const n of [
+      1n << 20n,
+      (1n << 20n) | 1023n,
+      (1n << 21n) - 1n,
+      (1n << 32n) - 1n,
+    ]) {
+      await setWord(addr, TREE_LOCATION + 2n, n);
+      for (let level = 0n; level <= 32n; level++) {
+        await setWord(
+          addr,
+          mappingSlot(level, TREE_LOCATION + 1n),
+          leafAt(Number(level) + 7000),
+        );
+      }
+      const now = BigInt(await time.latest());
+      await setWord(addr, CHECKPOINTS_LOCATION, (now << 64n) | (n - 1n));
+      const rc = await (await pool.darkPool.checkpoint()).wait();
+      const execution = rc!.gasUsed - 21_000n;
+      expect(execution <= checkpointGasHeadroom(n), `count ${n}`).to.equal(
+        true,
+      );
+    }
   });
 });

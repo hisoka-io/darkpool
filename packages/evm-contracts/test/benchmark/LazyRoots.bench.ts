@@ -241,14 +241,17 @@ interface Sample {
   execution: bigint;
 }
 
+/** Mines the action `advance` seconds after the latest block, with its proof timestamp at that block's time. */
 async function measure(
   p: Pool,
   action: Action,
   root: bigint,
   rng: () => bigint,
+  advance: number,
 ): Promise<Sample> {
   const block = (await ethers.provider.getBlock("latest"))!;
-  const ts = BigInt(block.timestamp) + 1n;
+  const ts = BigInt(block.timestamp + 1 + advance);
+  await ethers.provider.send("evm_setNextBlockTimestamp", [Number(ts)]);
   let memoId = 0n;
   if (action === "publicClaim") {
     memoId = (rng() % (BN254_FR - 1n)) + 1n;
@@ -289,21 +292,21 @@ run("Benchmark: lazy checkpoint roots, action gas", function () {
     it(`every action at random counts in [2^${k}, 2^${k + 1})`, async function () {
       const p = await deployStubPool();
       const regimes = p.lazy ? ["count", "every"] : ["eager"];
-      for (const action of ACTIONS) {
-        for (const regime of regimes) {
-          const rng = makeRng(SEED + BigInt(k) * 1000n);
+      for (const [a, action] of ACTIONS.entries()) {
+        for (const [r, regime] of regimes.entries()) {
+          // One stream per cell, so no nullifier or memo id repeats on the pool; the eager cell and the lazy `count`
+          // cell draw the same start counts and frontiers.
+          const rng = makeRng(
+            SEED + BigInt(k) * 1000n + BigInt(a) * 10n + BigInt(r),
+          );
           const perStart = Math.ceil(16 / OUTPUTS[action]);
           const samples: Sample[] = [];
           for (let s = 0; s < STARTS; s++) {
             const n = (1n << BigInt(k)) + (rng() % (1n << BigInt(k)));
             const root = await warpTree(p, n, rng);
-            for (let a = 0; a < perStart; a++) {
-              if (regime === "every") {
-                await ethers.provider.send("evm_increaseTime", [
-                  TIME_TRIGGER_SECONDS,
-                ]);
-              }
-              samples.push(await measure(p, action, root, rng));
+            for (let i = 0; i < perStart; i++) {
+              const advance = regime === "every" ? TIME_TRIGGER_SECONDS : 0;
+              samples.push(await measure(p, action, root, rng, advance));
             }
           }
           const exec = samples.map((x) => x.execution);

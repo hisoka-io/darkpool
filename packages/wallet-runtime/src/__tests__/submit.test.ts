@@ -101,7 +101,7 @@ describe("direct submitter", () => {
     expect(sent[0]!.gas).toBe(
       GAS_ESTIMATE + checkpointGasHeadroom(POOL_LEAVES),
     );
-    expect(sent[0]!.gas! - GAS_ESTIMATE).toBe(39_600n + 23_000n * 20n);
+    expect(sent[0]!.gas! - GAS_ESTIMATE).toBe(51_000n + 23_300n * 20n);
     const estimate = calls.find((c) => c.method === "eth_estimateGas");
     expect(estimate?.params[0]).toMatchObject({ to: POOL, data: CALL.data });
   });
