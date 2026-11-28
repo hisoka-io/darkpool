@@ -83,6 +83,21 @@ export function pssAddressCounterPersistence(
   };
 }
 
+function checkedIndex(
+  scope: AddressScope,
+  highest: number | undefined,
+): number | undefined {
+  if (highest === undefined) return undefined;
+  if (!Number.isSafeInteger(highest) || highest < 0) {
+    throw new WalletRuntimeError(
+      "ADDRESS_ISSUE_FAILED",
+      `discovered ${scope} index ${highest} is not a non-negative integer`,
+      { scope, highest: String(highest) },
+    );
+  }
+  return highest;
+}
+
 export interface IssuedPaymentAddress {
   /** The `hiso_` string to hand to exactly one counterparty. */
   readonly address: string;
@@ -173,38 +188,46 @@ export class AddressIssuer {
 
   /**
    * Call after discovery on restore. A counter at or below an index already used on chain is provably
-   * stale (its writes were lost), so it may also miss addresses that were issued but never paid; it is
-   * raised a full discovery window past the highest used index, the furthest a seed-only restore still
-   * scans. A counter above every used index is the durable record and is left alone.
+   * stale (its writes were lost), so it may also miss addresses that were issued but never paid. It is
+   * raised so the next address issued is the last one a seed-only restore still scans (the window past the
+   * highest used index), which skips every address the stale counter could have issued inside that reach.
+   * For the private family that is the highest even-y index in the window, since odd-y indices are never
+   * issued. A counter above every used index is the durable record and is left alone.
    */
   async floorPastDiscovered(found: DiscoveredIndices): Promise<void> {
-    await this.#floor(
-      INCOMING_ADDRESS_SCOPE,
-      found.incoming,
-      DISCOVERY_LOOKAHEAD,
-    );
-    await this.#floor(
-      PUBLIC_ADDRESS_SCOPE,
-      found.public,
-      PUBLIC_MEMO_INDEX_WINDOW,
-    );
+    const incoming = checkedIndex(INCOMING_ADDRESS_SCOPE, found.incoming);
+    if (incoming !== undefined)
+      await this.#floor(
+        INCOMING_ADDRESS_SCOPE,
+        incoming,
+        await this.#lastEvenYInWindow(incoming),
+      );
+    const publicHighest = checkedIndex(PUBLIC_ADDRESS_SCOPE, found.public);
+    if (publicHighest !== undefined)
+      await this.#floor(
+        PUBLIC_ADDRESS_SCOPE,
+        publicHighest,
+        publicHighest + PUBLIC_MEMO_INDEX_WINDOW,
+      );
+  }
+
+  async #lastEvenYInWindow(highest: number): Promise<number> {
+    for (let index = highest + DISCOVERY_LOOKAHEAD; index > highest; index--) {
+      const inPub = publicKey(
+        await this.#account.getIncomingKey(BigInt(index)),
+      );
+      if (isEvenY(inPub)) return index;
+    }
+    return highest + 1;
   }
 
   async #floor(
     scope: AddressScope,
-    highest: number | undefined,
-    window: number,
+    highest: number,
+    nextIndex: number,
   ): Promise<void> {
-    if (highest === undefined) return;
-    if (!Number.isSafeInteger(highest) || highest < 0) {
-      throw new WalletRuntimeError(
-        "ADDRESS_ISSUE_FAILED",
-        `discovered ${scope} index ${highest} is not a non-negative integer`,
-        { scope, highest: String(highest) },
-      );
-    }
     if ((await this.#counters.highWater(scope)) > highest) return;
-    await ratchetCounter(this.#counters, scope, highest + window);
+    await ratchetCounter(this.#counters, scope, nextIndex);
   }
 
   async #reserve(scope: AddressScope): Promise<number> {

@@ -13,6 +13,8 @@ import {
   type FreshOwnerSource,
 } from "@hisoka/adaptors";
 import { AddressIssuer } from "../receive/addresses.js";
+import { PUBLIC_MEMO_INDEX_WINDOW } from "../config.js";
+import { DISCOVERY_LOOKAHEAD } from "../discovery/sync.js";
 import { WalletRuntimeError } from "../errors.js";
 import { FakePss } from "./fixtures/pss.js";
 import { MNEMONIC } from "./fixtures/pool.js";
@@ -106,13 +108,23 @@ describe("receiving addresses from durable PSS counters", () => {
     expect(pss.current().known.publicIssueHighwater).toBe(2);
   });
 
-  it("floors a lost counter a full discovery window past the highest index found", async () => {
-    const issuer = new AddressIssuer(await account(), new FakePss());
-    await issuer.floorPastDiscovered({ incoming: 7, public: 3 });
-    expect((await issuer.nextPaymentAddress()).index).toBeGreaterThanOrEqual(
-      27,
-    );
-    expect((await issuer.nextPublicAddress()).index).toBe(23);
+  it("floors a lost counter so the next address is the last one a seed-only restore scans", async () => {
+    const wallet = await account();
+    for (let highest = 0; highest < 16; highest++) {
+      const issuer = new AddressIssuer(wallet, new FakePss());
+      await issuer.floorPastDiscovered({ incoming: highest, public: highest });
+      const reach = highest + DISCOVERY_LOOKAHEAD;
+      const issued = (await issuer.nextPaymentAddress()).index;
+      expect(issued).toBeGreaterThan(highest);
+      expect(issued).toBeLessThanOrEqual(reach);
+      for (let skipped = issued + 1; skipped <= reach; skipped++) {
+        const inPub = publicKey(await wallet.getIncomingKey(BigInt(skipped)));
+        expect(isEvenY(inPub)).toBe(false);
+      }
+      expect((await issuer.nextPublicAddress()).index).toBe(
+        highest + PUBLIC_MEMO_INDEX_WINDOW,
+      );
+    }
   });
 
   it("leaves a counter that is already past every index found", async () => {
