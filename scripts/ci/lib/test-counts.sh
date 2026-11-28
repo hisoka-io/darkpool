@@ -55,7 +55,7 @@ FORGERY_VERIFIED_PROOFS=4
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=756
+  [test:fast]=767
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).

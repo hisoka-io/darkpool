@@ -19,6 +19,14 @@ import {
 
 const ROTATED: Point<bigint> = mulPointEscalar(Base8, 2n);
 const NEVER_REGISTERED: Point<bigint> = mulPointEscalar(Base8, 5n);
+const BN254_FR =
+  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+// Each twin shares one coordinate with the current key: -C (in the subgroup), C plus the order-2 point, off-curve.
+const KEY_TWINS: [string, Point<bigint>][] = [
+  ["(-x, y)", [BN254_FR - COMPLIANCE_PK[0], COMPLIANCE_PK[1]]],
+  ["(x, -y)", [COMPLIANCE_PK[0], BN254_FR - COMPLIANCE_PK[1]]],
+  ["(x, y + 1)", [COMPLIANCE_PK[0], COMPLIANCE_PK[1] + 1n]],
+];
 
 type Pool = Awaited<ReturnType<typeof matrixFixture>>;
 
@@ -235,6 +243,20 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
         )
           .to.be.revertedWithCustomError(ctx.darkPool, "ComplianceKeyStale")
           .withArgs(version, COMPLIANCE_PK[0], COMPLIANCE_PK[1]);
+      });
+
+      it("rejects every one-coordinate twin of the current key with the exact stale-key error", async function () {
+        const ctx = await loadFixture(matrixFixture);
+        const [, , version] = await ctx.darkPool.complianceKey();
+        let seed = 10;
+        for (const [twin, key] of KEY_TWINS) {
+          await expect(
+            path.submit(ctx, await path.build(ctx, key, seed++)),
+            twin,
+          )
+            .to.be.revertedWithCustomError(ctx.darkPool, "ComplianceKeyStale")
+            .withArgs(version, COMPLIANCE_PK[0], COMPLIANCE_PK[1]);
+        }
       });
 
       it("after a rotation rejects the old key and accepts the new one", async function () {
