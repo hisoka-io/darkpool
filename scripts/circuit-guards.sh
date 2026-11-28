@@ -259,7 +259,17 @@ if [ "$HINTS" -ne "$BASELINE_HINT_SITES" ]; then
   red 11 "unconstrained-hint surface changed ($HINTS vs baseline $BASELINE_HINT_SITES); every hint MUST be bound by a following constraint -- prove it, then re-baseline."
 fi
 
+# Guard 12: spend_membership_nullifier proves membership but not ownership, so only the authorizing wrappers in
+# shared/src/spend.nr (verify_spend, open_multisig_note) may call it, and it may not be re-exported under an alias.
+NONAUTH="$({ grep -rnoE 'spend_membership_nullifier[[:space:]]*\(|spend_membership_nullifier[[:space:]]+as[[:space:]]' \
+  "$CODE_DIR/code" --include='*.nr' || true; } | grep -vE "^$CODE_DIR/code/shared/src/spend\.nr:[0-9]+:spend_membership_nullifier[[:space:]]*\(" \
+  | sed "s|^$CODE_DIR/code/||")"
+if [ -n "$NONAUTH" ]; then
+  red 12 "spend_membership_nullifier used outside shared/src/spend.nr; it does not check the owner, so call verify_spend or open_multisig_note."
+  printf '%s\n' "$NONAUTH" | sed 's/^/  guard12-nonauth: /' >&2
+fi
+
 if [ "$fail" -eq 0 ]; then
-  echo "circuit-guards: all 11 guards pass (git-dep=0, deep-toml=$DEEP_TOML, scalarfield64=0, msm=0, hasher=0, vendor-hash=ok, structural=ok, path-escape=0, mul-sites=$MUL, poseidon-sites=$POS, scalarfield-sites=$SFCNT, hint-sites=$HINTS, test-leaves-skipped=$TEST_LEAF_COUNT)."
+  echo "circuit-guards: all 12 guards pass (git-dep=0, deep-toml=$DEEP_TOML, scalarfield64=0, msm=0, hasher=0, vendor-hash=ok, structural=ok, path-escape=0, mul-sites=$MUL, poseidon-sites=$POS, scalarfield-sites=$SFCNT, hint-sites=$HINTS, nonauth-spend-callers=0, test-leaves-skipped=$TEST_LEAF_COUNT)."
 fi
 exit "$fail"
