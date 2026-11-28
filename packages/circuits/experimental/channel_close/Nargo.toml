@@ -8,3 +8,4 @@ license = "Apache-2.0"
 shared = { path = "../../shared" }
 ecdh = { path = "../../vendor/ecdh" }
 poseidon = { path = "../../vendor/poseidon" }
+edwards = { path = "../../vendor/noir-edwards" }

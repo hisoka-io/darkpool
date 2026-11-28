@@ -1,9 +1,12 @@
 // Payee close of a unidirectional payment channel. The channel note is a CONDITIONAL note owned by the payee
 // key whose conditions_hash commits to the channel terms; the payer authorises a cumulative balance with one
 // Schnorr signature. Outputs: the payee's self note (the balance) and an incoming note to the payer (the rest).
-// The contract checks block.timestamp < expiry; the refund path (payer, block.timestamp >= expiry) is separate.
+// expiry stays private: the closer publishes a coarse close_time, the circuit proves close_time < expiry and the
+// contract checks block.timestamp <= close_time. The refund path proves expiry <= refund_time and consumes the
+// same nullifier Poseidon2(psi, channel_index), so a channel pays out once.
 
-use ::ecdh::{bjj::BJJ, ECDHTrait, Point};
+use ::ecdh::{bjj::{BJJ, check_subgroup}, ECDHTrait, Point};
+use ::edwards::{bjj::BabyJubJub, CurveTrait};
 use ::poseidon::poseidon2::Poseidon2;
 use ::shared::{assert_subgroup_scalar, conservation, lean_imt_inclusion_proof, mint, TREE_DEPTH};
 use ::shared::frost::verify_frost_spend;
@@ -19,7 +22,10 @@ global CHANNEL_UPDATE_DOMAIN: Field =
 global CHANNEL_TERMS_DOMAIN: Field =
     0x13c28fed42f074f0476a92e718249992e3c7161974f5bb1d0574979e09464891;
 
-// Same formulas as shared owner::pubkey_owner and note_nullifier::nullifier (pinned by the KATs below).
+// The pool's 72 h exit bound; mirrored as CHANNEL_MAX_LIFETIME_SEC in TS.
+global CHANNEL_MAX_LIFETIME_SEC: u64 = 259200;
+
+// Same formulas as shared owner::pubkey_owner, note_nullifier::nullifier and even_y::is_even_y (KATs below).
 fn pubkey_owner(pk: Point) -> Field {
     Poseidon2::hash([pk.x, pk.y], 2)
 }
@@ -28,7 +34,13 @@ fn nullifier(psi: Field, leaf_index: Field) -> Field {
     Poseidon2::hash([psi, leaf_index], 2)
 }
 
-pub fn terms_hash(payer_pub: Point, payee_pub: Point, refund_owner: Field, expiry: Field) -> Field {
+global HALF_MODULUS: Field = 0x183227397098d014dc2822db40c0ac2e9419f4243cdcb848a1f0fac9f8000001;
+
+fn is_even_y(p: Point) -> bool {
+    (p.y * HALF_MODULUS).lt(HALF_MODULUS)
+}
+
+pub fn terms_hash(payer_pub: Point, payee_pub: Point, refund_owner: Field, expiry: u64) -> Field {
     Poseidon2::hash(
         [
             CHANNEL_TERMS_DOMAIN,
@@ -37,7 +49,7 @@ pub fn terms_hash(payer_pub: Point, payee_pub: Point, refund_owner: Field, expir
             payee_pub.x,
             payee_pub.y,
             refund_owner,
-            expiry,
+            expiry as Field,
         ],
         7,
     )
@@ -50,10 +62,29 @@ pub fn update_message(channel_leaf: Field, cumulative: u128) -> Field {
     )
 }
 
+// What a channel-open circuit asserts on the keys and expiry it commits into conditions_hash: the close's
+// verify_frost_spend and mint_incoming_note need exactly these facts, so every channel leaf stays closable, and
+// the lifetime bound against a contract-checked open_time keeps the payer's exit within 72 h.
+pub fn assert_closable_terms(payer_pub: Point, refund_pub: Point, open_time: u64, expiry: u64) {
+    let payer_ed = BabyJubJub::new(payer_pub.x, payer_pub.y);
+    assert(check_subgroup(payer_ed), "payer key not in prime-order subgroup");
+    assert(!payer_ed.is_zero(), "payer key must not be the identity");
+    let refund_ed = BabyJubJub::new(refund_pub.x, refund_pub.y);
+    assert(check_subgroup(refund_ed), "refund key not in prime-order subgroup");
+    assert(!refund_ed.is_zero(), "refund key must not be the identity");
+    assert(is_even_y(refund_pub), "refund key must be even-y");
+    assert(open_time < expiry, "expiry not after open");
+    assert(
+        expiry - open_time <= CHANNEL_MAX_LIFETIME_SEC,
+        "channel lifetime exceeds the exit bound",
+    );
+}
+
 fn main(
     compliance_pubkey_x: pub Field,
     compliance_pubkey_y: pub Field,
-    expiry: pub Field,
+    close_time: pub u64,
+    expiry: u64,
     channel_note: Note,
     channel_index: Field,
     channel_path: [Field; TREE_DEPTH],
@@ -71,6 +102,7 @@ fn main(
     let compliance_pk = Point { x: compliance_pubkey_x, y: compliance_pubkey_y };
     mint::assert_valid_compliance_pk(compliance_pk);
 
+    assert(close_time < expiry, "close time not before expiry");
     assert(channel_note.note_version == NOTE_VERSION, "unexpected note version");
     assert(channel_note.note_type == NOTE_TYPE_CONDITIONAL, "not a channel note");
     assert_asset_id(channel_note.asset_id);
@@ -125,11 +157,14 @@ fn main(
 }
 
 global ASSET: Field = 0x1234567890123456789012345678901234567890;
-global EXPIRY: Field = 1000000;
+global OTHER_ASSET: Field = 0x1234567890123456789012345678901234567891;
+global EXPIRY: u64 = 1000000;
+global OPEN_TIME: u64 = 827200;
 global PAYEE_SK: Field = 0x0fedcba987654321;
 global PAYEE_OWNER: Field = 0x203fd1d6871f7d877021563b1cf98353a8e3055ba9f2e0b6ad8a13dd1946fdf8;
-global REFUND_OWNER: Field = 0x0cb3135e5751cbf578407107b73d4f40dfa7b57137b60ce4b9d51e705c217508;
-global CHANNEL_LEAF: Field = 0x2cc4c49cc87aad563fe80ccb2b06349ce172f0d387b4de20cbbd7f2685920c9d;
+global REFUND_OWNER: Field = 0x190d6a918f009f632a109c7ee31e9743a099019ef68deec446fa3a39d6c6d981;
+global CHANNEL_LEAF: Field = 0x01584f2449ae1cf6ab2f56a5d7553c3ad91904ca78c67dcbcea264311bbedcb8;
+global SIG_Z: Field = 0x02b69fa6e741ddaa0bdd2fa7c6835abb2d95125f864154fc38ad97fa973f8371;
 
 fn payer_pub() -> Point {
     Point {
@@ -145,6 +180,21 @@ fn payee_pub() -> Point {
     }
 }
 
+fn refund_pub() -> Point {
+    Point {
+        x: 0x00b4da25c4b746f7a8e7b58b2c17fea765977edc7c7657f70947c1d610376ac9,
+        y: 0x07abb7b2ba1e78f9814c0a46a6818e61e87980a9b1a44eba0838e97db1f388e8,
+    }
+}
+
+// 2 * BASE8: in the prime-order subgroup with odd y, so no incoming note can be minted to it.
+fn odd_refund_pub() -> Point {
+    Point {
+        x: 0x162d7e417903fa1c82f2d227e35b846b1133cfca4f558b5feb9fdcd5f81dd902,
+        y: 0x01666cafbf0a30da8b9ebeaf848a1da067a892296f1043188e1705402b6d6853,
+    }
+}
+
 fn sig_r() -> Point {
     Point {
         x: 0x07d270b4af436ba02b1f9d5fbbea21cb8e47f6e68bea40ab7e9fe3707ffd47f9,
@@ -152,14 +202,12 @@ fn sig_r() -> Point {
     }
 }
 
-global SIG_Z: Field = 0x016325b78fe18fd26b6ce8adb4f5ff19932497b1710c34a123d163844adcb289;
-
 fn channel_note() -> Note {
     Note {
         note_version: 1,
         asset_id: ASSET,
         note_type: 2,
-        conditions_hash: 0x0ddc629751ee8c06e002f568745654bea4379fb404794232204fc4e0b55b1a56,
+        conditions_hash: 0x2f2e4216fff99e625e43b8360226798246a858a4df9e846ce9853773c19cb648,
         value: 1000,
         owner: PAYEE_OWNER,
         psi: 0x0981a88f9e119b057498a4ab99ed5379a1ea91c642454fc0c07aacc1f5cd5731,
@@ -194,38 +242,62 @@ fn refund_note(value: u128) -> Note {
     }
 }
 
-fn close(
-    expiry: Field,
+struct CloseArgs {
+    close_time: u64,
+    expiry: u64,
     channel: Note,
     payee_sk: Field,
     refund_pub: Point,
     z: Field,
     cumulative: u128,
     payee: Note,
+    payee_eph: Field,
     refund: Note,
+    refund_eph: Field,
+}
+
+fn honest() -> CloseArgs {
+    CloseArgs {
+        close_time: EXPIRY - 3600,
+        expiry: EXPIRY,
+        channel: channel_note(),
+        payee_sk: PAYEE_SK,
+        refund_pub: refund_pub(),
+        z: SIG_Z,
+        cumulative: 250,
+        payee: payee_note(250),
+        payee_eph: 9,
+        refund: refund_note(750),
+        refund_eph: 15,
+    }
+}
+
+fn close(
+    a: CloseArgs,
 ) -> (Field, Field, Field, Field, [Field; 7], Field, Field, Field, Field, [Field; 7]) {
     main(
         FIXTURE_COMPLIANCE_X,
         FIXTURE_COMPLIANCE_Y,
-        expiry,
-        channel,
+        a.close_time,
+        a.expiry,
+        a.channel,
         0,
         [0; TREE_DEPTH],
         payer_pub(),
-        payee_sk,
-        refund_pub,
+        a.payee_sk,
+        a.refund_pub,
         sig_r(),
-        z,
-        cumulative,
-        payee,
-        9,
-        refund,
-        15,
+        a.z,
+        a.cumulative,
+        a.payee,
+        a.payee_eph,
+        a.refund,
+        a.refund_eph,
     )
 }
 
 #[test]
-fn kat_owner_and_nullifier_match_shared() {
+fn kat_owner_nullifier_and_parity_match_shared() {
     let in_pub = Point {
         x: 0x158b1d9682257c0832785c20b002c360b7f84f59f253e667659cf90c1455f764,
         y: 0x132a0f65758b4775374cfc0a98d7f8a186e1cad626e4e4cd37b73532d7e50101,
@@ -235,13 +307,15 @@ fn kat_owner_and_nullifier_match_shared() {
     );
     let psi = 0x0441d9b1006cd55062a6458b5dd1db14869f1a5c8fbc66f73032208c2b109956;
     assert(nullifier(psi, 3) == 0x0ced8160f191dfff5c3432bc36f182188226143b294192021ea754f282075897);
+    assert(is_even_y(refund_pub()));
+    assert(!is_even_y(odd_refund_pub()));
 }
 
 // TS parity: the same literals are pinned in wallets channel-state.test.ts.
 #[test]
 fn kat_terms_leaf_message_match_ts() {
     assert(pubkey_owner(payee_pub()) == PAYEE_OWNER);
-    assert(pubkey_owner(payer_pub()) == REFUND_OWNER);
+    assert(pubkey_owner(refund_pub()) == REFUND_OWNER);
     let derived = BJJ::new(PAYEE_SK).derive_public_key();
     assert((derived.x == payee_pub().x) & (derived.y == payee_pub().y));
     assert(
@@ -251,125 +325,182 @@ fn kat_terms_leaf_message_match_ts() {
     assert(channel_note().leaf() == CHANNEL_LEAF);
     assert(
         update_message(CHANNEL_LEAF, 250)
-            == 0x160c736018b7babd3c9014e809c0d0676f111d8b4f18d88fcab9fc69e1b24aa6,
+            == 0x1a8e4921b5c8e3fbcf2fd4556c60aee0d7b2889150174937f76eb88df5deb3e9,
     );
 }
 
 #[test]
 fn close_accepts_the_ts_signed_balance() {
-    let (nf, root, payee_leaf, _, _, refund_leaf, _, tag, _, _) = close(
-        EXPIRY,
-        channel_note(),
-        PAYEE_SK,
-        payer_pub(),
-        SIG_Z,
-        250,
-        payee_note(250),
-        refund_note(750),
-    );
+    let (nf, root, payee_leaf, _, _, refund_leaf, _, tag, _, _) = close(honest());
     assert(root == CHANNEL_LEAF);
     assert(nf == nullifier(channel_note().psi, 0));
     assert(payee_leaf == payee_note(250).leaf());
     assert(refund_leaf == refund_note(750).leaf());
-    assert(tag == payer_pub().x);
+    assert(tag == refund_pub().x);
+}
+
+#[test(should_fail_with = "close time not before expiry")]
+fn close_rejects_a_close_time_at_expiry() {
+    let mut a = honest();
+    a.close_time = EXPIRY;
+    let _ = close(a);
 }
 
 #[test(should_fail_with = "FROST signature invalid")]
 fn close_rejects_a_raised_balance() {
-    let _ = close(
-        EXPIRY,
-        channel_note(),
-        PAYEE_SK,
-        payer_pub(),
-        SIG_Z,
-        251,
-        payee_note(251),
-        refund_note(749),
-    );
+    let mut a = honest();
+    a.cumulative = 251;
+    a.payee = payee_note(251);
+    a.refund = refund_note(749);
+    let _ = close(a);
 }
 
 #[test(should_fail_with = "value not conserved")]
 fn close_rejects_inflated_refund() {
-    let _ = close(
-        EXPIRY,
-        channel_note(),
-        PAYEE_SK,
-        payer_pub(),
-        SIG_Z,
-        250,
-        payee_note(250),
-        refund_note(751),
-    );
+    let mut a = honest();
+    a.refund = refund_note(751);
+    let _ = close(a);
 }
 
 #[test(should_fail_with = "payee value is not the signed balance")]
 fn close_rejects_payee_taking_more() {
-    let _ = close(
-        EXPIRY,
-        channel_note(),
-        PAYEE_SK,
-        payer_pub(),
-        SIG_Z,
-        250,
-        payee_note(260),
-        refund_note(740),
-    );
+    let mut a = honest();
+    a.payee = payee_note(260);
+    a.refund = refund_note(740);
+    let _ = close(a);
 }
 
 #[test(should_fail_with = "payee does not own the channel")]
 fn close_rejects_a_stranger() {
-    let _ = close(
-        EXPIRY,
-        channel_note(),
-        0x0123456789abcdef,
-        payer_pub(),
-        SIG_Z,
-        250,
-        payee_note(250),
-        refund_note(750),
-    );
+    let mut a = honest();
+    a.payee_sk = 0x0123456789abcdef;
+    let _ = close(a);
 }
 
 #[test(should_fail_with = "channel terms mismatch")]
 fn close_rejects_a_later_expiry() {
-    let _ = close(
-        EXPIRY + 1,
-        channel_note(),
-        PAYEE_SK,
-        payer_pub(),
-        SIG_Z,
-        250,
-        payee_note(250),
-        refund_note(750),
-    );
+    let mut a = honest();
+    a.expiry = EXPIRY + 1;
+    let _ = close(a);
 }
 
 #[test(should_fail_with = "channel terms mismatch")]
 fn close_rejects_redirected_refund() {
-    let _ = close(
-        EXPIRY,
-        channel_note(),
-        PAYEE_SK,
-        payee_pub(),
-        SIG_Z,
-        250,
-        payee_note(250),
-        refund_note(750),
-    );
+    let mut a = honest();
+    a.refund_pub = payee_pub();
+    let _ = close(a);
 }
 
 #[test(should_fail_with = "not a channel note")]
 fn close_rejects_a_standard_note() {
-    let mut channel = channel_note();
-    channel.note_type = 0;
-    let _ = close(
-        EXPIRY,
-        channel,
-        PAYEE_SK,
+    let mut a = honest();
+    a.channel.note_type = 0;
+    let _ = close(a);
+}
+
+#[test(should_fail_with = "unexpected note version")]
+fn close_rejects_another_note_version() {
+    let mut a = honest();
+    a.channel.note_version = 2;
+    let _ = close(a);
+}
+
+#[test(should_fail_with = "payee asset mismatch")]
+fn close_rejects_payee_asset_mismatch() {
+    let mut a = honest();
+    a.payee.asset_id = OTHER_ASSET;
+    let _ = close(a);
+}
+
+#[test(should_fail_with = "refund asset mismatch")]
+fn close_rejects_refund_asset_mismatch() {
+    let mut a = honest();
+    a.refund.asset_id = OTHER_ASSET;
+    let _ = close(a);
+}
+
+#[test(should_fail_with = "ephemerals must be distinct")]
+fn close_rejects_a_shared_ephemeral() {
+    let mut a = honest();
+    a.refund_eph = 9;
+    let _ = close(a);
+}
+
+#[test(should_fail_with = "payee note not owned by the payee")]
+fn close_rejects_payee_note_to_another_owner() {
+    let mut a = honest();
+    a.payee.owner = REFUND_OWNER;
+    let _ = close(a);
+}
+
+#[test(should_fail_with = "output parents not bound to consumed inputs")]
+fn close_rejects_unbound_payee_parents() {
+    let mut a = honest();
+    a.payee.parents = 5;
+    let _ = close(a);
+}
+
+#[test(should_fail_with = "refund parents must be hidden sentinel")]
+fn close_rejects_revealed_refund_parents() {
+    let mut a = honest();
+    a.refund.parents = 0;
+    let _ = close(a);
+}
+
+// Terms, leaf and signature are all valid for this key; only the refund mint fails, which is why the open checks it.
+#[test(should_fail_with = "incoming discovery tag must be even-y")]
+fn close_cannot_mint_to_an_odd_y_refund_key() {
+    let mut a = honest();
+    a.channel.conditions_hash = 0x1dd0e03a5d7c05b130ddd2feb48d56bf5acb9eae936d6a5c4921bd669da598d5;
+    assert(a.channel.leaf() == 0x1bcc3818decc519ba4c22c809c5896d6fb45740651bcb92061f5f6122ee40a4c);
+    a.refund_pub = odd_refund_pub();
+    a.z = 0x0395b1821d37f54a5e51e998d81e53028bb94d04e680ee1d7c3d1f23ebe1cc92;
+    a.refund.owner = 0x1d8b14a41c35114b2c982ef58e85260e773449bda1a31569af4a77c3ff64c8a6;
+    let _ = close(a);
+}
+
+#[test]
+fn open_accepts_the_fixture_terms() {
+    assert_closable_terms(payer_pub(), refund_pub(), OPEN_TIME, EXPIRY);
+    assert_closable_terms(
         payer_pub(),
-        SIG_Z,
-        250,
-        payee_note(250),
-        refund_note(750),
+        refund_pub(),
+        EXPIRY - CHANNEL_MAX_LIFETIME_SEC,
+        EXPIRY,
     );
+}
+
+#[test(should_fail_with = "refund key must be even-y")]
+fn open_rejects_an_odd_y_refund_key() {
+    assert_closable_terms(payer_pub(), odd_refund_pub(), OPEN_TIME, EXPIRY);
+}
+
+#[test(should_fail_with = "refund key must not be the identity")]
+fn open_rejects_the_identity_as_refund_key() {
+    assert_closable_terms(payer_pub(), Point { x: 0, y: 1 }, OPEN_TIME, EXPIRY);
+}
+
+#[test(should_fail_with = "refund key not in prime-order subgroup")]
+fn open_rejects_a_low_order_refund_key() {
+    assert_closable_terms(payer_pub(), Point { x: 0, y: -1 }, OPEN_TIME, EXPIRY);
+}
+
+#[test(should_fail_with = "payer key not in prime-order subgroup")]
+fn open_rejects_a_low_order_payer_key() {
+    assert_closable_terms(Point { x: 0, y: -1 }, refund_pub(), OPEN_TIME, EXPIRY);
+}
+
+#[test(should_fail_with = "channel lifetime exceeds the exit bound")]
+fn open_rejects_a_lifetime_past_72h() {
+    assert_closable_terms(
+        payer_pub(),
+        refund_pub(),
+        EXPIRY - CHANNEL_MAX_LIFETIME_SEC - 1,
+        EXPIRY,
+    );
+}
+
+#[test(should_fail_with = "expiry not after open")]
+fn open_rejects_an_expiry_before_open() {
+    assert_closable_terms(payer_pub(), refund_pub(), EXPIRY, EXPIRY);
 }
