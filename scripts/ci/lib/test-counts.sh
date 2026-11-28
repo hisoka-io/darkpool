@@ -6,7 +6,7 @@
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
   [wallets]=417
-  [adaptors]=67
+  [adaptors]=68
   [prover]=77
   [howl-e2e]=15
   [wallet-runtime]=215
