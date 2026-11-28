@@ -241,6 +241,7 @@ describe("deploy script", function () {
       "howlMultisigPaymentAdapter",
       "bundleExecutor",
       "complianceRegistry",
+      "disclosureLog",
       "stakingToken",
     ]) {
       expect(record.contracts[key], key).to.match(/^0x[0-9a-fA-F]{40}$/);

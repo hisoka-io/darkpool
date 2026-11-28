@@ -1898,6 +1898,14 @@ export async function deploy(
   console.log(
     `  ComplianceRegistry: ${complianceRegistryAddr} (t=${committeeThreshold}, n=${committeeSize}, admin=${timelockAddr})`,
   );
+  const disclosureLog = await (
+    await ethers.getContractFactory("DisclosureLog")
+  ).deploy();
+  await disclosureLog.waitForDeployment();
+  const disclosureLogAddr = await disclosureLog.getAddress();
+  console.log(
+    `  DisclosureLog: ${disclosureLogAddr} (no admin; sealed commitments, revealed partial decryptions)`,
+  );
   console.log();
 
   let kage: {
@@ -1966,6 +1974,7 @@ export async function deploy(
       : {}),
     kageVerifier: kageVerifierAddr,
     complianceRegistry: complianceRegistryAddr,
+    disclosureLog: disclosureLogAddr,
     noxRegistry: noxRegistryAddr,
     noxRewardPool: rewardPoolAddr,
     noxSandboxImplementation: sandboxImplementationAddr,
@@ -2720,6 +2729,7 @@ export async function deploy(
           committeeThreshold.toString(),
           committeeSize.toString(),
         ],
+        disclosureLog: [],
         ...(kage === null
           ? {}
           : { kageSettlement: [darkPoolAddr, kage.registry] }),
