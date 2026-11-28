@@ -168,8 +168,9 @@ the rule), each gated by an optional preimage and an optional "not before" time,
 | vault delay              | owner, after T (release) | guardian, any time (cancel to cold storage)            | 360 vault rule |
 
 Each kind keeps its own kind id, so wallets and auditors can name it, while the circuit maps kinds to fixed gate
-patterns. Making the lock and the time optional adds two predicated checks: about +400 to +500 gates over
-withdraw [estimate from the measured +402]. One verifier then covers five rows. The vault delay is capped at 72
+patterns. A scratch generalisation (words `[a_lock, a_not_before, b_owner, b_lock, b_not_before, 0]`, both gates
+optional on both branches) measured **17,545 gates, LOG_N 15**: +463 over withdraw and +61 over the dedicated HTLC.
+One verifier then covers five rows. The vault delay is capped at 72
 hours so a self-imposed delay never passes the exit bound.
 
 ## 5. Other conditional kinds (row 360)
@@ -373,7 +374,7 @@ the sender's own key instead of a kept link key, if that is wanted later.
 3. **Rule slot (219) at the version 2 bump:** the format of 2.1, the invariants of 2.2, the kind registry, and the
    rule preimage in the proof-bound memo.
 4. **First conditional kind at the bump: the two-branch circuit** (HTLC, timelock, inheritance, clawback link,
-   vault delay) as one separate circuit with the Poseidon2 lock. Measured +402 gates over withdraw for the HTLC.
+   vault delay) as one separate circuit with the Poseidon2 lock. Measured +463 gates over withdraw, LOG_N 15.
 5. **Partial notes (301): take the two-level leaf at the bump only if adaptor round trips or contract payers are
    wanted before the freeze.** It costs no gates with IV tags and about 23.4k gas per completion. Key single use by
    the leaf.
@@ -392,6 +393,7 @@ comes from `bb write_vk -t evm` plus `bb write_solidity_verifier` (`LOG_N` and `
 | transfer (base)                                                       | 27,484 gates, LOG_N 15                                                      |
 | HTLC spend (`htlc_spend`)                                             | 17,484 gates (+402 over withdraw), LOG_N 15, 19 public inputs (withdraw 17) |
 | HTLC with a SHA-256 lock                                              | 38,056 gates, LOG_N 16                                                      |
+| two-branch generalisation (scratch)                                   | 17,545 gates (+463 over withdraw), LOG_N 15                                 |
 | deposit (base)                                                        | 10,851 gates, LOG_N 14                                                      |
 | deposit to a private address                                          | 15,764 gates, LOG_N 14                                                      |
 | leaf: flat / two-level IV tags / two-level input tags                 | 244 / 243 / 393 gates                                                       |
