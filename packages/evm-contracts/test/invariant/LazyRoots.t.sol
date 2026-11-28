@@ -183,7 +183,9 @@ contract LazyPool {
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
-            upgrader: address(this)
+            upgrader: address(this),
+            verifierRegistry: address(this),
+            hardPauser: address(0xBEEF)
         });
         pool = DarkPool(
             address(

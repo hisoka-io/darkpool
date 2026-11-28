@@ -877,6 +877,7 @@ describe("Privileged powers: each is held by one role, moves no balance, and lea
       "cancelDefaultAdminTransfer",
       "changeDefaultAdminDelay",
       "initialize",
+      "initializeLazy",
       "renounceRole",
       "rollbackDefaultAdminDelay",
     ];
@@ -986,6 +987,7 @@ describe("Pause classes: every entrypoint behaves as its class says (extend paus
       "grantRole",
       "hardPause",
       "initialize",
+      "initializeLazy",
       "liftHardPause",
       "pause",
       "registerSettlementModule",

@@ -22,4 +22,4 @@ export const SOFT_GATED = [
  */
 export const HATCH = ["withdraw", "withdrawMultisig", "publicClaim"] as const;
 
-export const NEVER_PAUSED: readonly string[] = [];
+export const NEVER_PAUSED: readonly string[] = ["checkpoint"];
