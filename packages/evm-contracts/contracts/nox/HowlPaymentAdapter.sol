@@ -72,9 +72,10 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
     }
 
     /// @notice Pull the exact quoted fee from a withdraw of this instance's kind and forward it to EntryPoint.
-    /// @dev The payment id is the client's fresh random id, not the fee note's nullifier, so exits and RPCs that see
-    ///      it before settlement learn nothing about the note. It is bound through `executionId`: the quote's
-    ///      EIP-712 hash covers it, and the withdraw intent binds `executionId`.
+    /// @dev The payment id is the client's fresh random id, not the fee note's nullifier, so a quote names no note:
+    ///      a quote that never executes reveals nothing, and an executed one reveals the nullifier only in
+    ///      `paymentData` at settlement. It is bound through `executionId`: the quote's EIP-712 hash covers it,
+    ///      and the withdraw intent binds `executionId`.
     function pay(
         bytes32 executionId,
         bytes32,

@@ -372,8 +372,7 @@ describe("HowlPaymentAdapter", function () {
       ["bytes", "bytes32[]"],
       paymentData,
     );
-    // The payment id no longer names the nullifier, so the adapter forwards a swapped nullifier and the
-    // verifier, whose proof binds it, refuses.
+    // A swapped nullifier passes every adapter check; the verifier, whose proof binds it, refuses.
     const mutatedInputs = [...publicInputs];
     mutatedInputs[5] = ethers.zeroPadValue(ethers.toBeHex(0x1234n), 32);
     const mutatedData = ethers.AbiCoder.defaultAbiCoder().encode(
@@ -387,11 +386,12 @@ describe("HowlPaymentAdapter", function () {
       await adapter.ENTRY_POINT(),
       "0x56BC75E2D63100000",
     ]);
-    await expect(
+    await expectProofRejected(
       adapter
         .connect(adapterSigner)
         .pay(executionId, paymentId, asset, totalFee, mutatedData),
-    ).to.be.reverted;
+      [adapter.interface, darkPool.interface],
+    );
     expect(await darkPool.isNullifierSpent(mutatedInputs[5])).to.equal(false);
   });
 });
