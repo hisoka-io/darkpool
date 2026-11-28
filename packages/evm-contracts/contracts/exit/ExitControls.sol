@@ -81,8 +81,10 @@ abstract contract ExitControls is
         }
     }
 
+    /// @dev A running hard pause implies the soft pause (hardPause sets it, `_unpause` refuses while it runs), so an
+    ///      unpaused pool skips the hard-pause read.
     modifier whenHatchOpen() {
-        _requireNotHardPaused();
+        if (paused()) _requireNotHardPaused();
         _;
     }
 
@@ -109,7 +111,6 @@ abstract contract ExitControls is
 
     /// @notice Lift the soft pause. Refused while a hard pause runs, so the two levels end in order.
     function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
-        _requireNotHardPaused();
         _unpause();
     }
 
@@ -185,6 +186,12 @@ abstract contract ExitControls is
         unchecked {
             ++_exitStorage().pauseEpoch;
         }
+    }
+
+    /// @dev Keeps a running hard pause inside a soft pause on every unpause path.
+    function _unpause() internal override {
+        _requireNotHardPaused();
+        super._unpause();
     }
 
     /// @dev A no-op unless soft-paused; the caller has already passed `whenHatchOpen`.

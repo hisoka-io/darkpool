@@ -17,6 +17,10 @@ import {
 } from "../helpers/settlementFixtures";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import { HATCH, NEVER_PAUSED, SOFT_GATED } from "../helpers/pauseClasses";
+import {
+  assertPauseSignerSplit,
+  type SafeOwnership,
+} from "../../scripts/deploy";
 
 const HOUR = 3600n;
 const HARD_PAUSE = 72n * HOUR;
@@ -805,5 +809,46 @@ describe("Pause classes: every entrypoint behaves as its class says (extend paus
         "HardPauseActive",
       ]);
     }
+  });
+});
+
+describe("Deploy rule: the hard pause needs more signatures than the soft pause", function () {
+  const safe = (label: string, threshold: bigint): SafeOwnership => ({
+    label,
+    address: ethers.Wallet.createRandom().address,
+    owners: Array.from(
+      { length: 5 },
+      () => ethers.Wallet.createRandom().address,
+    ),
+    threshold,
+  });
+
+  it("refuses an equal or lower hard-pauser threshold off the test chains", function () {
+    for (const threshold of [1n, 2n]) {
+      expect(() =>
+        assertPauseSignerSplit(
+          1n,
+          safe("GOV_SAFE", threshold),
+          safe("GUARDIAN_SAFE", 2n),
+        ),
+      ).to.throw("must need more signatures than GUARDIAN_SAFE");
+    }
+    expect(
+      assertPauseSignerSplit(
+        1n,
+        safe("GOV_SAFE", 3n),
+        safe("GUARDIAN_SAFE", 2n),
+      ),
+    ).to.equal(true);
+  });
+
+  it("only reports the missing split on a test chain", function () {
+    expect(
+      assertPauseSignerSplit(
+        31337n,
+        safe("GOV_SAFE", 2n),
+        safe("GUARDIAN_SAFE", 2n),
+      ),
+    ).to.equal(false);
   });
 });
