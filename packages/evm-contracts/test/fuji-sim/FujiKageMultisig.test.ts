@@ -805,10 +805,7 @@ describe("Fuji smoke: Kage swap and FROST multisig on the deployed Howl pool", f
         join(OUT, "taker-keys.json"),
       );
       const index = new SolverIndex(poolLogs);
-      const solver = new KageSolver(
-        index,
-        await userSpendScalar(makerSigner.address),
-      );
+      const solver = new KageSolver(index, await userSpendScalar(makerSigner));
       // the maker registers a solver with the pool's KageRegistry at its minimum stake, approving settlements with
       // a fresh signing key that holds no funds
       const registry = KageRegistry__factory.connect(
@@ -1135,7 +1132,7 @@ describe("Fuji smoke: Kage swap and FROST multisig on the deployed Howl pool", f
       const filler = await mintSelfNote(
         evenYEphemeral(777n),
         1n,
-        await userSpendScalar(depositor.address),
+        await userSpendScalar(depositor),
         asset,
       );
       const fp = await proveDeposit({
@@ -1330,7 +1327,7 @@ describe("Fuji smoke: Kage swap and FROST multisig on the deployed Howl pool", f
         far.index >= W && far.index <= near.index + W,
         `far address ${far.index}: past the first window, inside the grown one`,
       ).to.equal(true);
-      const spendScalar = await userSpendScalar(depositor.address);
+      const spendScalar = await userSpendScalar(depositor);
       const sendToGroup = async (
         seed: bigint,
         addr: { viewKey: Fr; viewPub: Point<bigint> },

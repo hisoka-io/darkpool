@@ -11,8 +11,7 @@ import {
   Fr,
   toFr,
   addressToFr,
-  Kdf,
-  toBjjScalar,
+  DarkAccount,
   deriveCek,
   wrapCek,
   computePsi,
@@ -27,6 +26,10 @@ import {
   mintIncomingNote as walletsMintIncomingNote,
 } from "@hisoka/wallets";
 import { mintSelfNote as walletsMintSelfNote } from "@hisoka/wallets/unsafe-sim";
+import {
+  KeyRepository,
+  InMemoryEphemeralCounterStore,
+} from "@hisoka/wallets/reference";
 import type { MintedNote } from "@hisoka/wallets";
 import type { DerivedEph } from "@hisoka/wallets";
 import { Base8, mulPointEscalar, Point, subOrder } from "@zk-kit/baby-jubjub";
@@ -87,11 +90,42 @@ export function subgroupScalar(seed: bigint): Fr {
   return new Fr(s) as DerivedEph;
 }
 
-/** Deterministic per-user spend scalar so a test deposit stays spendable: owner == Poseidon2(scalar*Base8). */
-export async function userSpendScalar(address: string): Promise<Fr> {
-  return toBjjScalar(
-    await Kdf.derive("hisoka.test.spend", addressToFr(address)),
+/** The message an EOA signs to open its dark account; the wallets key-tree golden vectors pin it. */
+export const ACCOUNT_SETUP_MESSAGE = "Hisoka Dark Account Setup";
+
+export type AccountSigner = {
+  address: string;
+  signMessage(message: string): Promise<string>;
+};
+
+const accounts = new Map<string, Promise<DarkAccount>>();
+
+/** The production key tree of `signer`: `DarkAccount.fromSignature` over its setup signature, cached per address. */
+export function testAccount(signer: AccountSigner): Promise<DarkAccount> {
+  const key = signer.address.toLowerCase();
+  let account = accounts.get(key);
+  if (account === undefined) {
+    account = signer
+      .signMessage(ACCOUNT_SETUP_MESSAGE)
+      .then((signature) => DarkAccount.fromSignature(signature));
+    accounts.set(key, account);
+  }
+  return account;
+}
+
+/** A fresh key repository over `signer`'s production key tree: addresses come from `nextIncomingAddress`. */
+export async function testKeyRepository(
+  signer: AccountSigner,
+): Promise<KeyRepository> {
+  return new KeyRepository(
+    await testAccount(signer),
+    new InMemoryEphemeralCounterStore(),
   );
+}
+
+/** The production self-spend scalar of `signer`, so a test deposit stays spendable: owner == Poseidon2(scalar*Base8). */
+export async function userSpendScalar(signer: AccountSigner): Promise<Fr> {
+  return (await testAccount(signer)).getSelfSpendKey();
 }
 
 /** Test-fixture wrappers: the promoted versions take the compliance key explicitly, tests always use ours. */
@@ -323,12 +357,12 @@ export async function deployDarkPoolFixture() {
 export async function makeDeposit(
   darkPool: DarkPool,
   token: MockERC20,
-  user: ContractRunner & { address: string },
+  user: ContractRunner & AccountSigner,
   amount: bigint,
   eph?: DerivedEph,
 ) {
   const assetFr = addressToFr(await token.getAddress());
-  const spendScalar = await userSpendScalar(user.address);
+  const spendScalar = await userSpendScalar(user);
   const ephemeral =
     eph ?? evenYEphemeral(ethers.toBigInt(ethers.randomBytes(16)));
   const built = await mintSelfNote(ephemeral, amount, spendScalar, assetFr);

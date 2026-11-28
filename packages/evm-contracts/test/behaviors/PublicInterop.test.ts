@@ -105,7 +105,7 @@ describe("DarkPool Behavior: Public Interop", function () {
     ).args.memoId as string;
 
     const assetFr = addressToFr(await token.getAddress());
-    const spendScalar = await userSpendScalar(bob.address);
+    const spendScalar = await userSpendScalar(bob);
     const claimAt = async (currentTimestamp: number, ephSeed: bigint) => {
       const eph = evenYEphemeral(ephSeed);
       const noteOut = await mintSelfNote(eph, amount, spendScalar, assetFr);

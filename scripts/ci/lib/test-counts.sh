@@ -48,13 +48,14 @@ declare -A HARNESS_TESTS=(
   [frost-forgery]=8
   [psi-cek-forgery]=11
   [leaf-index-forgery]=7
+  [point-add-forgery]=11
 )
 # One native-bb verified proof per harness accept path.
-FORGERY_VERIFIED_PROOFS=3
+FORGERY_VERIFIED_PROOFS=4
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=753
+  [test:fast]=756
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).

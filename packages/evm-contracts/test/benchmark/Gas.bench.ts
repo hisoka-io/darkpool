@@ -104,7 +104,7 @@ run("Benchmark: per-entrypoint gas", function () {
   it("deposit", async function () {
     const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
     const assetFr = addressToFr(await token.getAddress());
-    const spendScalar = await userSpendScalar(alice.address);
+    const spendScalar = await userSpendScalar(alice);
     const eph = evenYEphemeral(101n);
     const built = await mintSelfNote(eph, 100n, spendScalar, assetFr);
     const proof = await proveDeposit({
@@ -302,7 +302,7 @@ run("Benchmark: per-entrypoint gas", function () {
     const outNote = await mintSelfNote(
       evenYEphemeral(3131n),
       value,
-      await userSpendScalar(alice.address),
+      await userSpendScalar(alice),
       assetFr,
     );
     const proof = await provePublicClaim({

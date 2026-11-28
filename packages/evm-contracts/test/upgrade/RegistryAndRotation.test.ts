@@ -128,7 +128,7 @@ describe("Verifier backward-compat + compliance rotation", function () {
       const ctx = await deployDarkPoolFixture();
       const { darkPool, token, alice } = ctx;
       const assetFr = addressToFr(await token.getAddress());
-      const spendScalar = await userSpendScalar(alice.address);
+      const spendScalar = await userSpendScalar(alice);
 
       const depOld = await makeDeposit(darkPool, token, alice, 100n);
       const tree = await newSeededTree();
