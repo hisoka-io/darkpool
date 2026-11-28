@@ -30,8 +30,8 @@
  *                  hardhat/localhost, because it has an unpermissioned mint and NoxRegistry writes the
  *                  token once with no update path. Off test chains it must be the chain's WETH or USDC.
  * Required off the test chains (SHORT_DELAY_CHAIN_IDS), optional on them:
- *   COMPLIANCE_PUBLIC_KEY_X, COMPLIANCE_PUBLIC_KEY_Y  the compliance public key (the committee key); no
- *                          secret touches this machine. Off test chains this is the only accepted source.
+ *   COMPLIANCE_PUBLIC_KEY_X, COMPLIANCE_PUBLIC_KEY_Y  the compliance public key (the compliance committee's
+ *                          key); no secret touches this machine. Off test chains this is the only accepted source.
  *   MIN_STAKE, MIN_STAKE_FLOOR  Nox stake and its permanent floor, in whole staking tokens (decimals read
  *                          from the token), e.g. 1000 or 0.5. Default 1 each on test chains.
  * Optional env:
@@ -764,8 +764,8 @@ export interface ComplianceKey {
 
 /**
  * Resolves the compliance key from exactly one source. Off the test chains only a public key is accepted: the
- * launch key is the committee's, which has no single secret, and a secret generated or pasted here would leave one
- * machine able to decrypt every note forever.
+ * launch key is the compliance committee's, which has no single secret, and a secret generated or pasted here would
+ * leave one machine able to decrypt every note forever.
  */
 export function resolveComplianceKey(
   chainId: bigint,
@@ -812,8 +812,8 @@ export function resolveComplianceKey(
   }
   if (!isTestChain(chainId)) {
     throw new Error(
-      `chain id ${chainId} takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only (the committee key); a ` +
-        "generated or supplied secret is accepted only on test chains.",
+      `chain id ${chainId} takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only (the compliance ` +
+        "committee's key); a generated or supplied secret is accepted only on test chains.",
     );
   }
   const suppliedSk = configuredSk ?? localFixtureSk;
@@ -2724,7 +2724,7 @@ export async function deploy(
       );
     } else {
       console.log(
-        "  - The compliance key was supplied as a public key; its secret shares stay with the committee.",
+        "  - The compliance key was supplied as a public key; its secret shares stay with the compliance committee.",
       );
     }
     console.log();

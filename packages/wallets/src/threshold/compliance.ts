@@ -1,4 +1,4 @@
-// A (t,n) committee recovers CEK = (c*eph_pub).x WITHOUT forming c: Lagrange-in-exponent over DLEQ-checked partials.
+// A (t,n) compliance committee recovers CEK = (c*eph_pub).x WITHOUT forming c: Lagrange-in-exponent over DLEQ-checked partials.
 
 import { Fr } from "@aztec/foundation/fields";
 import {

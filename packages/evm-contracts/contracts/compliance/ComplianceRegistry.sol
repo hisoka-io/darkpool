@@ -5,8 +5,8 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 
 /**
  * @title ComplianceRegistry
- * @notice Event-log audit trail for the threshold-compliance committee. Nothing is verified on-chain: this
- *         is an attestation log, not a cryptographic gate, and the committee key lives off-chain.
+ * @notice The compliance committee's disclosure log. Members record each disclosure step as an event; the
+ *         log verifies no proof and gates no decryption, and the committee's key shares live off-chain.
  */
 contract ComplianceRegistry is AccessControl {
     bytes32 public constant COMMITTEE_ADMIN_ROLE =
@@ -69,7 +69,7 @@ contract ComplianceRegistry is AccessControl {
         emit MemberRegistered(member, metadata);
     }
 
-    /// @notice Remove a committee member and revoke MEMBER_ROLE; past attestations stay in the log.
+    /// @notice Remove a committee member and revoke MEMBER_ROLE; past entries stay in the disclosure log.
     function deregisterMember(
         address member
     ) external onlyRole(COMMITTEE_ADMIN_ROLE) {
@@ -80,7 +80,7 @@ contract ComplianceRegistry is AccessControl {
         emit MemberDeregistered(member);
     }
 
-    /// @notice Record a compliance action against `targetTag`. Emits an attestation only; no verification.
+    /// @notice Record a compliance action against `targetTag`. Emits a disclosure-log entry only; no verification.
     function recordAction(
         Action action,
         bytes32 targetTag,
