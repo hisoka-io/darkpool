@@ -4,3 +4,4 @@ export * from "./grumpkin.js";
 export * from "./note.js";
 export * from "./message.js";
 export * from "./cipher.js";
+export * from "./bound.js";

@@ -3,6 +3,7 @@ import { poseidon2Hash } from "@aztec/foundation/crypto";
 import { Fr } from "@aztec/foundation/fields";
 import { keccak256, toUtf8Bytes } from "ethers";
 import {
+  BoundParamsError,
   GENERATOR,
   GRUMPKIN_ORDER,
   FR_MODULUS,
@@ -13,7 +14,10 @@ import {
   TAG,
   TAG_LABELS,
   TagName,
+  boundParamsHashV2,
   challenge,
+  claimMemoIdV2,
+  claimMessage,
   decryptWords,
   ecdhX,
   encryptWords,
@@ -38,6 +42,7 @@ import {
   transferMessage,
   unpackHead,
   unwrapCek,
+  withdrawActionParamsV2,
   withdrawMessage,
   wrapCek,
 } from "../notev2/index.js";
@@ -442,4 +447,54 @@ describe("note v2 circuit golden vectors", () => {
       await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
     ).toBe(true);
   });
+  it("public claim: memo id, output leaf and the owner's claim signature", async () => {
+    const s = await spender();
+    const memoId = await claimMemoIdV2(100n, ASSET, 1000n, s.owner, 0x5a17n);
+    expect(memoId).toBe(KAT_CLAIM_MEMO_ID);
+    const out = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
+    expect(await leafV2(out)).toBe(
+      0x07a79e94e532f1b97d39dd61d115c4055970ac24b29ceafc08d4dfed2a7357d6n,
+    );
+    const m = await claimMessage(memoId, await leafV2(out), BOUND);
+    expect(m).toBe(
+      0x2cf1a225e35c15837654220fd6f30cec97a34231ba64eeaf68a995c1395df9f9n,
+    );
+    expect(
+      await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
+    ).toBe(true);
+    expect(await claimMessage(memoId, await leafV2(out), BOUND + 1n)).not.toBe(
+      m,
+    );
+  });
+
+  it("contract vectors: owner and bound params match NoteV2Lib", async () => {
+    const s = await spender();
+    expect(s.owner).toBe(KAT_SPENDER_OWNER);
+    const params = {
+      chainId: 1n,
+      pool: "0x000000000000000000000000000000000000dEaD",
+      circuitId: 7n,
+      submitter: "0x00000000000000000000000000000000000000b0",
+      expiry: 1_900_000_000n,
+      actionParams: withdrawActionParamsV2(
+        "0x00000000000000000000000000000000000000c0",
+        `0x${"11".repeat(32)}`,
+      ),
+    };
+    const h = boundParamsHashV2(params);
+    expect(h).toBe(KAT_BOUND_PARAMS);
+    expect(h < FR_MODULUS).toBe(true);
+    expect(boundParamsHashV2({ ...params, circuitId: 8n })).not.toBe(h);
+    expect(boundParamsHashV2({ ...params, chainId: 2n })).not.toBe(h);
+    expect(() => boundParamsHashV2({ ...params, expiry: 1n << 64n })).toThrow(
+      BoundParamsError,
+    );
+  });
 });
+
+const KAT_CLAIM_MEMO_ID =
+  0x1b0d33a94552f1f24a31c45c9c1d70801d4fc91f4142e6f1d29b1d06c0bd290en;
+const KAT_SPENDER_OWNER =
+  0x08af366e1ff05462383d42fb3ade098c10c1440a6fd0e61259e269320b9019bfn;
+const KAT_BOUND_PARAMS =
+  0x085152bd0b483594cab59b2ec0a9dd0ae7006120f8729d622574db6baec691f1n;

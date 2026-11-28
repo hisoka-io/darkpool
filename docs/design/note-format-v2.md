@@ -62,6 +62,8 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 | MSG_TRANSFER  | `hisoka.v2.msg.transfer`  | `0x3e3b36879d5da013` | 7                              |
 | MSG_JOIN      | `hisoka.v2.msg.join`      | `0xd8f9b548f113319b` | 4                              |
 | MSG_SPLIT     | `hisoka.v2.msg.split`     | `0xb14cb2f2166af0ca` | 4                              |
+| CLAIM         | `hisoka.v2.claim`         | `0xa7291477578bf31a` | 5                              |
+| MSG_CLAIM     | `hisoka.v2.msg.claim`     | `0xa20459023e28d8fc` | 3                              |
 | KEYSTORE      | `hisoka.v2.keystore`      | `0x03b7d6d6d31e9da1` | reserved                       |
 | TREE_ROLLOVER | `hisoka.v2.tree.rollover` | `0x50f185f66f42c068` | reserved                       |
 
@@ -136,6 +138,7 @@ Signed messages:
 | transfer | `H_MSG_TRANSFER([nf, memo_leaf, memo_tag, memo_word_0, memo_word_1, change_leaf, bound_params_hash])` |
 | join     | `H_MSG_JOIN([nf_a, nf_b, out_leaf, bound_params_hash])`                                               |
 | split    | `H_MSG_SPLIT([nf, out_1_leaf, out_2_leaf, bound_params_hash])`                                        |
+| claim    | `H_MSG_CLAIM([memo_id, out_leaf, bound_params_hash])`                                                 |
 
 The leaves fix owner, value, asset, `psi` (hence the CEK and every ciphertext word) and `c_mint_x`; the payment tag
 fixes the recipient's discovery key; the memo words are witnesses, so they are signed directly. A prover that is
@@ -156,11 +159,15 @@ bound_params_hash = uint256(keccak256(abi.encode(
 ))) mod p
 ```
 
+The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, bytes32` (eight words) and
+`BOUND_DOMAIN = keccak256("hisoka.v2.bound")`.
+
 - `submitter` 0 means anyone may submit; otherwise `msg.sender` must equal it.
 - `expiry` 0 means none; otherwise `block.timestamp <= expiry`. Optional so offline wallets keep working.
 - `circuit_id` and `address(pool)` stop replay across circuits and pools.
 - `rule_table_root` is 0 until a rule table exists (section 11).
-- `action_params`: withdraw carries `recipient` and `intent_hash` here, so neither is a separate public input.
+- `action_params` is a `bytes32`: zero for an action without parameters; withdraw carries
+  `keccak256(abi.encode(recipient, intent_hash))`, so neither is a separate public input.
 
 ## 8. Encryption
 
@@ -208,10 +215,23 @@ Discovery:
 | join     | `bound_params_hash, C.x, C.y`                 | `nf_a, nf_b, root, out_leaf, out_eph_x, out_ct[5]`                                                              |
 | split    | `bound_params_hash, C.x, C.y`                 | `nf, root, out_1_leaf, out_1_eph_x, out_1_ct[5], out_2_leaf, out_2_eph_x, out_2_ct[5]`                          |
 | deposit  | `bound_params_hash, C.x, C.y`                 | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
+| claim    | `memo_id, bound_params_hash, C.x, C.y, now`   | `leaf, eph_x, ct[5]`                                                                                            |
 
 The contract checks the compliance key against its registry, checks `asset_id >> 160` against the chain id at
 withdraw, recomputes `bound_params_hash`, checks the root against root history and the nullifiers against the set,
 then inserts the output leaves. A Grumpkin key check on chain is the on-curve equation.
+
+### Public claim
+
+A public memo moves public value to a v2 owner: the poster sends the token with `AK`, `NK` (both checked on the
+curve on chain), `timelock` and `salt`, and the pool stores
+`memo_id = H_CLAIM([value, asset_id, timelock, owner, salt])` with `owner = H_OWNER([AK.x, AK.y, NK.x])`.
+`public_claim_v2` opens the memo and mints one self note of the same value and asset to that owner, after
+`now >= timelock` (both range-checked to 64 bits; the pool bounds `now` near `block.timestamp`). The owner's `AK`
+signs `H_MSG_CLAIM([memo_id, out_leaf, bound_params_hash])`: the poster knows the memo preimage, and without the
+signature it could claim the memo under an ephemeral the owner's wallet never derives, leaving the note
+undiscoverable. Like a deposit, the claim needs no `nk`, so a hardware signer claims without handing `nk` to a
+prover. The pool marks `memo_id` spent, so a memo is claimed once.
 
 ## 10. Who can compute what
 
