@@ -1,0 +1,124 @@
+{
+  "comment": "Opcode shapes the Rules.lean lemmas cite, searched in list order. Integers are ABI witnesses or constants; '$x' binds an internal witness, shared within a group.",
+  "groups": [
+    {
+      "name": "range_old_value",
+      "ops": [
+        {
+          "name": "range_old_value",
+          "op": ["range", 10, 128]
+        }
+      ]
+    },
+    {
+      "name": "range_memo_value",
+      "ops": [
+        {
+          "name": "range_memo_value",
+          "op": ["range", 52, 128]
+        }
+      ]
+    },
+    {
+      "name": "range_change_value",
+      "ops": [
+        {
+          "name": "range_change_value",
+          "op": ["range", 61, 128]
+        }
+      ]
+    },
+    {
+      "name": "conservation",
+      "ops": [
+        {
+          "name": "sum_out",
+          "op": [
+            "assert",
+            "$sum",
+            [],
+            [
+              [1, 52],
+              [1, 61]
+            ],
+            0
+          ]
+        },
+        {
+          "name": "sum_eq_in",
+          "op": ["assert", "$sum", [], [[1, 10]], 0]
+        }
+      ]
+    },
+    {
+      "name": "asset_memo",
+      "ops": [
+        {
+          "name": "asset_memo",
+          "op": ["assert", 49, [], [[1, 7]], 0]
+        }
+      ]
+    },
+    {
+      "name": "asset_change",
+      "ops": [
+        {
+          "name": "asset_change",
+          "op": ["assert", 58, [], [[1, 7]], 0]
+        }
+      ]
+    },
+    {
+      "name": "eph_ne",
+      "ops": [
+        {
+          "name": "eph_ne",
+          "op": [
+            "assert",
+            null,
+            [
+              [1, 56, "$inv"],
+              [-1, 65, "$inv"]
+            ],
+            [],
+            -1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "memo_parents",
+      "ops": [
+        {
+          "name": "memo_parents",
+          "op": ["assert", 55, [], [], -1]
+        }
+      ]
+    },
+    {
+      "name": "nullifier",
+      "ops": [
+        {
+          "name": "nf_perm",
+          "op": [
+            "perm",
+            [12, 15, "$zero", "$iv"],
+            ["$nf", "$nf1", "$nf2", "$nf3"]
+          ]
+        },
+        {
+          "name": "nf_out",
+          "op": ["assert", 66, [], [[1, "$nf"]], 0]
+        },
+        {
+          "name": "nf_zero",
+          "op": ["assert", "$zero", [], [], 0]
+        },
+        {
+          "name": "nf_iv",
+          "op": ["assert", "$iv", [], [], 36893488147419103232]
+        }
+      ]
+    }
+  ]
+}

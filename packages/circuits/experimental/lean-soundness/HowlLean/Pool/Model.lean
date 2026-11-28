@@ -5,14 +5,16 @@ Shape follows ethsystems/shielded-pool-model (commit a5e95a0): an abstract pool,
 checks, and invariants over every accepted history from the empty pool. The hashes are abstract functions;
 the one collision premise is local to each spend (`NoCollision`), never a global injectivity assumption.
 
-What each rule abstracts, and where it comes from:
-* `ownerOf sk = old.owner`: `verify_spend` (owner == Poseidon2(sk * G)).
+What each rule abstracts, and where it comes from. Every rule is a premise of this model; the layers are not
+composed, so no Lean statement derives `Accepts` from a satisfied circuit.
+* `ownerOf sk = old.owner`: `verify_spend` (owner == Poseidon2(sk * G)); not covered at ACIR level.
 * the membership conclusion `leaf ghost[idx] = leaf old`: `lean_imt_inclusion_proof` against a known root.
   The tree is append-only, so every historical root is a root of a prefix of today's leaves. That a valid
   path at `idx` implies the leaf sits at `idx` (Merkle binding) is a premise of this model, not proved here.
-* the nullifier `nullifier old.psi idx` and its freshness: the circuit (`nullifier_binding` over the compiled
-  transfer) and `DarkPool._spendNullifier`.
-* value conservation and equal assets: the circuit (`conservation`, `asset_consistency`).
+* the nullifier `nullifier old.psi idx` and its freshness: the circuit and `DarkPool._spendNullifier`;
+  `nullifier_binding` checks the formula over the compiled transfer only, not that `idx` is the path index.
+* value conservation and equal assets: proved at ACIR level for transfer (`conservation`, `asset_consistency`);
+  for withdraw they are premises only, since withdraw has no ACIR model.
 * deposit pulls `value` into the vault and withdraw pays `out` from it: the contract.
 -/
 

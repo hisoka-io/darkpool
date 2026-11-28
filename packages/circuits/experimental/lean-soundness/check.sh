@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Rebuild the transfer ACIR, extract it to Lean, check the solved witness, build every proof, audit the axioms
-# and require every Neg/ control to fail. Expects nargo 1.0.0, noir-inspector 1.0.0 and lean 4.33.1 on PATH.
-#   check.sh [--src <transfer src dir>]
+# Rebuild the transfer ACIR, require its VK hash to equal the deployed verifier's pin, extract it to Lean, check
+# the solved witness, build every proof, audit the axioms and require every Neg/ control to fail. Expects nargo
+# 1.0.0, noir-inspector 1.0.0, bb 5.3.0 and lean 4.33.1 on PATH.
+#   check.sh [--src <transfer src dir>]   (a --src run reports the VK hash instead of requiring the pin)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 circuits=$(cd "$here/../.." && pwd)
 src=$circuits/standard/transfer/src
+pinned=1
+vk_pins=$circuits/../evm-contracts/contracts/verifiers/vk-hashes.json
 while [ $# -gt 0 ]; do
   case $1 in
-    --src) src=$(cd "$2" && pwd); shift 2 ;;
+    --src) src=$(cd "$2" && pwd); pinned=0; shift 2 ;;
     *) echo "check.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -35,8 +38,23 @@ EOF
 cp "$pkg/target/transfer.json" "$here/build/transfer.json"
 noir-inspector print-acir "$pkg/target/transfer.json" > "$here/build/transfer.acir"
 
+# The proofs below are about this artifact; bind it to the verifier the pool deploys.
+mkdir -p "$pkg/vk"
+bb write_vk -b "$pkg/target/transfer.json" -o "$pkg/vk" -t evm >/dev/null
+bb write_solidity_verifier -k "$pkg/vk/vk" -o "$pkg/TransferVerifier.sol" -t evm --optimized >/dev/null
+vk_hash=$(sed -n 's/^uint256 constant VK_HASH = \(0x[0-9a-f]\{64\}\);$/\1/p' "$pkg/TransferVerifier.sol")
+want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["transfer"])' "$vk_pins")
+[ -n "$vk_hash" ] || { echo "check.sh: no VK_HASH in the generated verifier" >&2; exit 1; }
+if [ "$pinned" = 1 ]; then
+  [ "$vk_hash" = "$want" ] || { echo "check.sh: extracted transfer VK $vk_hash != deployed pin $want" >&2; exit 1; }
+  echo "VK PIN OK $vk_hash"
+else
+  echo "VK PIN SKIPPED (--src): $vk_hash, deployed pin $want"
+fi
+
 python3 "$here/scripts/acir2lean.py" "$here/build/transfer.acir" "$pkg/target/transfer.json" \
-  "$here/HowlLean/Acir/Transfer" Transfer --witness "$pkg/target/witness.gz" | tee "$here/build/extract.json"
+  "$here/HowlLean/Acir/Transfer" Transfer --witness "$pkg/target/witness.gz" \
+  --anchors "$here/anchors/transfer.json" | tee "$here/build/extract.json"
 
 if grep -rnE '\b(sorry|admit|native_decide|axiom|extern|implemented_by|unsafe|opaque|skipKernelTC)\b' \
     "$here/HowlLean" "$here/Neg" --include="*.lean" | grep -v '/Data/' ; then
