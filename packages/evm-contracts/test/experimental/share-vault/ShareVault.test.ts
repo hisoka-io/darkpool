@@ -252,6 +252,10 @@ describe("HowlShareVault", function () {
       );
 
     const victimBack = await token.balanceOf(victim.address);
+    const attackerBack = await token.balanceOf(attacker.address);
+    console.log(
+      `      MEASURE|donation attack|victim loss ${deposit - victimBack} wei, attacker loss ${donation + 1n - attackerBack} wei`,
+    );
     expect(
       victimBack >= deposit - deposit / 100_000n,
       `victim got ${victimBack}`,
@@ -324,6 +328,20 @@ describe("HowlShareVault", function () {
     expect(await venue.balanceOf(await vault.getAddress())).to.equal(
       venueBefore,
     );
+  });
+
+  it("rebalance stops at the venue supply cap and keeps the rest idle", async function () {
+    const ctx = await loadFixture(vaultFixture);
+    const { vault, venue, alice, token } = ctx;
+    const vaultAddr = await vault.getAddress();
+
+    await vault.connect(alice).deposit(1_000n * UNIT, alice.address);
+    await venue.setSupplyCap(300n * UNIT);
+    await vault.rebalance();
+    expect(
+      await venue.convertToAssets(await venue.balanceOf(vaultAddr)),
+    ).to.equal(300n * UNIT);
+    expect(await token.balanceOf(vaultAddr)).to.equal(701n * UNIT);
   });
 
   it("previews equal the call that follows while a fee is pending", async function () {

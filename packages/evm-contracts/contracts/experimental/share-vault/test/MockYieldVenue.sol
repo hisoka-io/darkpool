@@ -14,7 +14,8 @@ interface IMintableERC20 {
 /**
  * @dev Test-only ERC-4626 lending venue. `accrueInterest` mints underlying into the venue (yield), `realiseLoss`
  *      sends underlying away (bad debt), and `setLiquidity` caps what withdraw and redeem can release, the way
- *      100% utilisation does on a lending market. Shares stay transferable at any utilisation.
+ *      100% utilisation does on a lending market, and `setSupplyCap` bounds deposits. Shares stay transferable at
+ *      any utilisation.
  */
 contract MockYieldVenue is ERC4626 {
     using SafeERC20 for IERC20;
@@ -23,6 +24,7 @@ contract MockYieldVenue is ERC4626 {
         0x000000000000000000000000000000000000BAd0;
 
     uint256 public liquidity = type(uint256).max;
+    uint256 public supplyCap = type(uint256).max;
 
     constructor(
         IERC20 asset_
@@ -38,6 +40,15 @@ contract MockYieldVenue is ERC4626 {
 
     function setLiquidity(uint256 cash) external {
         liquidity = cash;
+    }
+
+    function setSupplyCap(uint256 cap) external {
+        supplyCap = cap;
+    }
+
+    function maxDeposit(address) public view override returns (uint256) {
+        uint256 held = totalAssets();
+        return supplyCap > held ? supplyCap - held : 0;
     }
 
     function maxWithdraw(address owner) public view override returns (uint256) {

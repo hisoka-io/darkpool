@@ -205,15 +205,20 @@ contract HowlShareVault is ERC4626, Ownable2Step, ReentrancyGuard {
     }
 
     /// @notice Move idle underlying toward the buffer target. Permissionless; while deposits are paused it only
-    ///         pulls from the venue, never pushes into it.
+    ///         pulls from the venue, never pushes into it. A venue at its supply cap takes what it can.
     function rebalance() external nonReentrant {
         IERC20 underlying = IERC20(asset());
         uint256 idle = underlying.balanceOf(address(this));
         uint256 target = totalAssets().mulDiv(bufferBps, BPS);
         if (idle > target && !depositsPaused) {
-            uint256 excess = idle - target;
-            underlying.forceApprove(address(VENUE), excess);
-            VENUE.deposit(excess, address(this));
+            uint256 excess = Math.min(
+                idle - target,
+                VENUE.maxDeposit(address(this))
+            );
+            if (excess > 0) {
+                underlying.forceApprove(address(VENUE), excess);
+                VENUE.deposit(excess, address(this));
+            }
         } else if (idle < target) {
             uint256 pull = Math.min(
                 target - idle,
