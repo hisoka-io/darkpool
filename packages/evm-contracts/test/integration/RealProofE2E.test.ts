@@ -910,7 +910,7 @@ describe("D1 real-proof e2e (MULTISIG, real 3-of-5 FROST account)", function () 
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 
-  it("joinMultisig: two quorum signatures merge two account notes, verifier rejects a mutated out leaf", async function () {
+  it("joinMultisig: one quorum signature merges two account notes, verifier rejects a mutated out leaf", async function () {
     const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
     const assetFr = addressToFr(await token.getAddress());
     const account = await frostAccountDkg(5, 3, 0x484f574c04n);
@@ -954,20 +954,16 @@ describe("D1 real-proof e2e (MULTISIG, real 3-of-5 FROST account)", function () 
       outLeaf: out.commitment.toBigInt(),
       asset: assetFr.toBigInt(),
     });
-    const sigA = await frostSign(account.gpk, account.shares, quorum, m);
-    const sigB = await frostSign(account.gpk, account.shares, quorum, m);
+    const sig = await frostSign(account.gpk, account.shares, quorum, m);
 
     const proof = await proveJoinMultisig({
       compliancePk: COMPLIANCE_PK,
-      gpkA: account.gpk,
-      frostRA: sigA.R,
-      frostZA: toFr(sigA.z),
+      gpk: account.gpk,
+      frostR: sig.R,
+      frostZ: toFr(sig.z),
       noteA: msA.noteInput,
       indexA: 1,
       pathA: tree.getMerklePath(1),
-      gpkB: account.gpk,
-      frostRB: sigB.R,
-      frostZB: toFr(sigB.z),
       noteB: msB.noteInput,
       indexB: 2,
       pathB: tree.getMerklePath(2),

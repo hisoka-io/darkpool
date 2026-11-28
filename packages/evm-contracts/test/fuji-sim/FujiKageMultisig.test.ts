@@ -1622,13 +1622,7 @@ describe("Fuji smoke: Kage swap and FROST multisig on the deployed Howl pool", f
           asset: asset.toBigInt(),
         }),
       );
-      const sigA = await groupSign(
-        spenders,
-        join.session,
-        account.gpk,
-        account.verificationKeys,
-      );
-      const sigB = await groupSign(
+      const joinSig = await groupSign(
         spenders,
         join.session,
         account.gpk,
@@ -1636,15 +1630,12 @@ describe("Fuji smoke: Kage swap and FROST multisig on the deployed Howl pool", f
       );
       const joinProof = await proveJoinMultisig({
         compliancePk: COMPLIANCE_PK,
-        gpkA: account.gpk,
-        frostRA: sigA.R as any,
-        frostZA: toFr(sigA.z),
+        gpk: account.gpk,
+        frostR: joinSig.R as any,
+        frostZ: toFr(joinSig.z),
         noteA: noteToInput(inFar.note),
         indexA: inFar.leafIndex,
         pathA: join.paths[0]!,
-        gpkB: account.gpk,
-        frostRB: sigB.R as any,
-        frostZB: toFr(sigB.z),
         noteB: noteToInput(selfFarNote.note),
         indexB: selfFarNote.leafIndex,
         pathB: join.paths[1]!,

@@ -32,7 +32,7 @@ const TWINS: [string, string][] = [
 const CIRCUIT_DIMS: Record<string, { size: number; logN: number }> = {
   DepositVerifier: { size: 16384, logN: 14 },
   PublicClaimVerifier: { size: 16384, logN: 14 },
-  WithdrawVerifier: { size: 32768, logN: 15 },
+  WithdrawVerifier: { size: 16384, logN: 14 },
   WithdrawMultisigVerifier: { size: 32768, logN: 15 },
   TransferVerifier: { size: 32768, logN: 15 },
   JoinVerifier: { size: 32768, logN: 15 },
