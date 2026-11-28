@@ -1,0 +1,10 @@
+# Measurement prototypes for multi-input and padded circuit shapes. Not deployed; outside the circuits workspace.
+[workspace]
+members = [
+    "shapes_lib",
+    "transfer_2in",
+    "transfer_2in_perkey",
+    "join_16in",
+    "envelope_2x2",
+    "aggregate_2",
+]

@@ -1,0 +1,10 @@
+[package]
+name = "transfer_2in"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+shapes_lib = { path = "../shapes_lib" }
+shared = { path = "../../../circuits/shared" }
+ecdh = { path = "../../../circuits/vendor/ecdh" }

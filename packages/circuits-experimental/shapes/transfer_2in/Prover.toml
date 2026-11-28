@@ -1,0 +1,14 @@
+compliance_pubkey_x = "0x085ed469c9a9f102b6d4f6f909b8ceaf6ca49b39759ac2e0feb7e0aada8b7111"
+compliance_pubkey_y = "0x245e25ab2bd42f0280a5ade750828dd6868f5225ae798d6b51c676f519c8f4e8"
+recipient_spend_pub = { x = "0x1b16e357953d68d73398c838aa883cc65ddae2aef75a4bc437e4232afdbe43c8", y = "0x02d7ee0be055310d2895c5ed5090a8aa1c700e73c64294f1e817ec77f46b4fdc" }
+recipient_view_pub = { x = "0x1b16e357953d68d73398c838aa883cc65ddae2aef75a4bc437e4232afdbe43c8", y = "0x02d7ee0be055310d2895c5ed5090a8aa1c700e73c64294f1e817ec77f46b4fdc" }
+in_notes = [{ asset_id = "0x1234567890123456789012345678901234567890", conditions_hash = "0", note_type = "0", note_version = "1", owner = "0x2874ae964d8b283e2f521a7f14125fc92747bb9770139b8d4b70ee09e2d83785", parents = "0", psi = "0x271c8cc2341079e393fa781a5e7b4664b27b649d4f0277a53110b7937ed9fada", value = "100" }, { asset_id = "0x1234567890123456789012345678901234567890", conditions_hash = "0", note_type = "0", note_version = "1", owner = "0x2874ae964d8b283e2f521a7f14125fc92747bb9770139b8d4b70ee09e2d83785", parents = "0", psi = "0x22c2ddd73188e4c766c528228312ae28595623aba1a5c5341a8f7154943842d3", value = "50" }]
+spend_scalar = "789"
+in_indexes = ["0", "1"]
+in_paths = [["0x2065744fd5ee65c5747ac8277513f27eadda10f02f9b5bb58d28131ec808b102", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"], ["0x1a6b6e47769e1f5de94e5ce9f3094b49cc9967d5ba3ef90df6af6598ca26d41b", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"]]
+dummy_r = ["0", "0x1bad5eed"]
+root = "0x015c488460086ad829ce11c0704ddbebe2e468ddba865417999c867a7b29b28c"
+memo_note = { asset_id = "0x1234567890123456789012345678901234567890", conditions_hash = "0", note_type = "0", note_version = "1", owner = "0x1113074e2fb269d979ad2b64e6fe70b1967c67b007b706600603b847306aefe3", parents = "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000", psi = "0x017131231dbfc29f6bdfb775d6e859c148b7379acc2844380ff9f824fa7073ad", value = "40" }
+memo_eph = "15"
+change_note = { asset_id = "0x1234567890123456789012345678901234567890", conditions_hash = "0", note_type = "0", note_version = "1", owner = "0x2874ae964d8b283e2f521a7f14125fc92747bb9770139b8d4b70ee09e2d83785", parents = "0x100000000", psi = "0x0b78b93ec011fe550e1f125af7f7fa286a69a839cca56d248fa04abfe9312f7b", value = "110" }
+change_eph = "9"
