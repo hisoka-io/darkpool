@@ -1,16 +1,18 @@
-// Unidirectional payment channel over a shielded channel note (Spilman construction): the payer signs
-// cumulative balances, the payee closes with the highest one before expiry, the payer refunds at or after
-// expiry. Amounts only grow, so the payee never needs a dispute path and the payer never needs a watcher.
-// Signatures are single-signer Schnorr on BabyJubJub with the FROST-BABYJUBJUB-POSEIDON2-v1 challenge, so the
-// in-circuit verify_frost_spend accepts them unchanged.
+// Unidirectional payment channel over a shielded channel note (Spilman construction, bitcoin-dev, April 2013; the
+// CLTV refund form of BIP 65): the payer signs cumulative balances, the payee closes with the highest one before
+// expiry, the payer refunds at or after expiry. Amounts only grow, so the payee never needs a dispute path and the
+// payer never needs a watcher. Signatures are single-signer Schnorr on BabyJubJub with the
+// FROST-BABYJUBJUB-POSEIDON2-v1 challenge, so the in-circuit verify_frost_spend accepts them unchanged.
 
 import { Fr } from "@aztec/foundation/fields";
 import { inCurve } from "@zk-kit/baby-jubjub";
 import { bjjCiphersuite, encodeMessage } from "../../frost/ciphersuites/bjj.js";
 import { verify, type Signature } from "../../frost/frost.js";
+import { TREE_DEPTH } from "../../merkle/genesis.js";
 import { poseidon2 } from "../../tss/hashToScalar.js";
-import { pubkeyOwner } from "../../note/keys.js";
-import { NOTE_VERSION, type Note } from "../../note/note.js";
+import { isEvenY, pubkeyOwner } from "../../note/keys.js";
+import { NOTE_VERSION, leaf, type Note } from "../../note/note.js";
+import { foldPath, WitnessSourceError } from "../../tx/witnessSources.js";
 import {
   type Point,
   BASE8,
@@ -28,7 +30,11 @@ export const CHANNEL_UPDATE_DOMAIN =
 export const CHANNEL_TERMS_DOMAIN =
   0x13c28fed42f074f0476a92e718249992e3c7161974f5bb1d0574979e09464891n;
 
+/** The pool's fixed exit rule: no exit waits more than 72 h, so no channel locks capacity longer. */
+export const CHANNEL_MAX_LIFETIME_SEC = 72n * 3600n;
+
 const U128_MAX = (1n << 128n) - 1n;
+const MAX_LEAF_INDEX = 1n << BigInt(TREE_DEPTH);
 
 /** The reserved CONDITIONAL note type; only a channel circuit opens it. */
 export const NOTE_TYPE_CHANNEL = 2n;
@@ -38,8 +44,11 @@ export type ChannelErrorCode =
   | "INVALID_AMOUNT"
   | "OVER_CAPACITY"
   | "NOT_MONOTONE"
+  | "WRONG_INCREMENT"
   | "BAD_SIGNATURE"
+  | "BAD_ACK"
   | "PAST_DEADLINE"
+  | "NOT_IN_TREE"
   | "NOT_OPEN"
   | "NOT_EXPIRED"
   | "INVALID_NONCE"
@@ -61,9 +70,18 @@ export interface ChannelTerms {
   capacity: bigint;
   payerPub: Point;
   payeePub: Point;
-  refundOwner: bigint;
-  /** Unix seconds: closes need block.timestamp < expiry, refunds need block.timestamp >= expiry. */
+  /** The close mints the refund as an incoming note to this key, so it must pass the mint's key checks. */
+  refundPub: Point;
+  /** Unix seconds: a close proves close_time < expiry, a refund proves expiry <= refund_time. */
   expiry: bigint;
+}
+
+/** What the payer sends the payee at open, checked against a root the payee read from the pool. */
+export interface ChannelOpening {
+  psi: bigint;
+  leafIndex: bigint;
+  path: readonly bigint[];
+  knownRoot: bigint;
 }
 
 export interface BalanceUpdate {
@@ -75,7 +93,8 @@ export interface BalanceUpdate {
 
 export type ChannelPhase = "open" | "closed" | "refunded";
 
-function assertTerms(terms: ChannelTerms): void {
+/** Every key check the close circuit makes, so a leaf these terms produce is always closable. */
+function assertKeys(terms: ChannelTerms): void {
   if (terms.capacity <= 0n || terms.capacity > U128_MAX)
     throw new ChannelError(
       "INVALID_TERMS",
@@ -91,12 +110,33 @@ function assertTerms(terms: ChannelTerms): void {
       "INVALID_TERMS",
       "payee key not a non-identity prime-subgroup point",
     );
-  if (terms.refundOwner === 0n)
-    throw new ChannelError("INVALID_TERMS", "refund owner must be non-zero");
+  if (!inSubgroupNonId(terms.refundPub))
+    throw new ChannelError(
+      "INVALID_TERMS",
+      "refund key not a non-identity prime-subgroup point",
+    );
+  if (!isEvenY(terms.refundPub))
+    throw new ChannelError(
+      "INVALID_TERMS",
+      "refund key has odd y: the close mints the refund to an even-y tag only",
+    );
   if (terms.expiry <= 0n)
     throw new ChannelError(
       "INVALID_TERMS",
       `expiry ${terms.expiry} must be positive`,
+    );
+}
+
+function assertLifetime(terms: ChannelTerms, nowSec: bigint): void {
+  if (terms.expiry <= nowSec)
+    throw new ChannelError(
+      "INVALID_TERMS",
+      `expiry ${terms.expiry} is not after now ${nowSec}`,
+    );
+  if (terms.expiry - nowSec > CHANNEL_MAX_LIFETIME_SEC)
+    throw new ChannelError(
+      "INVALID_TERMS",
+      `lifetime ${terms.expiry - nowSec}s exceeds the ${CHANNEL_MAX_LIFETIME_SEC}s exit bound`,
     );
 }
 
@@ -107,7 +147,7 @@ export async function conditionsHash(terms: ChannelTerms): Promise<bigint> {
     terms.payerPub[1],
     terms.payeePub[0],
     terms.payeePub[1],
-    terms.refundOwner,
+    (await pubkeyOwner(terms.refundPub)).toBigInt(),
     terms.expiry,
   ]);
 }
@@ -117,7 +157,7 @@ export async function channelNote(
   terms: ChannelTerms,
   psi: bigint,
 ): Promise<Note> {
-  assertTerms(terms);
+  assertKeys(terms);
   return {
     noteVersion: NOTE_VERSION,
     assetId: new Fr(terms.assetId),
@@ -128,6 +168,13 @@ export async function channelNote(
     psi: new Fr(psi),
     parents: new Fr(0n),
   };
+}
+
+export async function channelLeaf(
+  terms: ChannelTerms,
+  psi: bigint,
+): Promise<bigint> {
+  return (await leaf(await channelNote(terms, psi))).toBigInt();
 }
 
 export async function updateMessage(
@@ -158,7 +205,7 @@ export async function signUpdate(
   return { channelLeaf, cumulative, signature: { R, z } };
 }
 
-/** Accepts exactly the signatures the close circuit accepts, so a stored update is always closable. */
+/** Accepts only signatures the close circuit accepts (strict equation; the circuit checks the cofactored one). */
 export async function verifyUpdate(
   payerPub: Point,
   update: BalanceUpdate,
@@ -172,33 +219,59 @@ export async function verifyUpdate(
   return verify(bjjCiphersuite, payerPub, msg, update.signature);
 }
 
+/**
+ * One update in flight: each payment signs `acknowledged + amount`, so a lost update or a lost acknowledgement
+ * never charges the payer for a request the payee did not serve. The payee's acknowledgement resyncs the two.
+ */
 export class PayerChannel {
-  private paid = 0n;
+  private acked = 0n;
+  private signedMax = 0n;
   private phase: ChannelPhase = "open";
 
-  constructor(
+  private constructor(
     readonly terms: ChannelTerms,
     readonly channelLeaf: bigint,
+    private readonly refundOwner: bigint,
     private readonly payerSecret: bigint,
-  ) {
-    assertTerms(terms);
+  ) {}
+
+  static async open(
+    terms: ChannelTerms,
+    psi: bigint,
+    payerSecret: bigint,
+    nowSec: bigint,
+  ): Promise<PayerChannel> {
+    assertKeys(terms);
+    assertLifetime(terms, nowSec);
     const derived = scalarMul(payerSecret, BASE8);
     if (derived[0] !== terms.payerPub[0] || derived[1] !== terms.payerPub[1])
       throw new ChannelError(
         "INVALID_TERMS",
         "payer secret does not match terms.payerPub",
       );
+    return new PayerChannel(
+      terms,
+      await channelLeaf(terms, psi),
+      (await pubkeyOwner(terms.refundPub)).toBigInt(),
+      payerSecret,
+    );
   }
 
-  get cumulative(): bigint {
-    return this.paid;
+  /** The balance the payee confirmed. */
+  get acknowledged(): bigint {
+    return this.acked;
+  }
+
+  /** The most the payee can close with: the highest balance ever signed. */
+  get exposure(): bigint {
+    return this.signedMax;
   }
 
   get state(): ChannelPhase {
     return this.phase;
   }
 
-  /** Signs `cumulative + amount`. Refuses at or after expiry: the payee could not close it in time. */
+  /** Signs `acknowledged + amount`. Refuses at or after expiry: the payee could not close it in time. */
   async pay(
     amount: bigint,
     nowSec: bigint,
@@ -216,7 +289,7 @@ export class PayerChannel {
         "PAST_DEADLINE",
         `now ${nowSec} >= expiry ${this.terms.expiry}`,
       );
-    const next = this.paid + amount;
+    const next = this.acked + amount;
     if (next > this.terms.capacity)
       throw new ChannelError(
         "OVER_CAPACITY",
@@ -228,11 +301,21 @@ export class PayerChannel {
       next,
       random32,
     );
-    this.paid = next;
+    if (next > this.signedMax) this.signedMax = next;
     return update;
   }
 
-  /** The payer's exit: the whole capacity returns to refundOwner once the payee missed the deadline. */
+  /** Applies the payee's reported balance; it can never exceed what the payer signed. */
+  acknowledge(payeeCumulative: bigint): void {
+    if (payeeCumulative < this.acked || payeeCumulative > this.signedMax)
+      throw new ChannelError(
+        "BAD_ACK",
+        `payee reports ${payeeCumulative}, outside [${this.acked}, ${this.signedMax}]`,
+      );
+    this.acked = payeeCumulative;
+  }
+
+  /** The payer's exit: the whole capacity returns to the refund key once the payee missed the deadline. */
   refund(nowSec: bigint): { value: bigint; owner: bigint } {
     if (this.phase !== "open")
       throw new ChannelError("NOT_OPEN", `channel is ${this.phase}`);
@@ -242,7 +325,7 @@ export class PayerChannel {
         `now ${nowSec} < expiry ${this.terms.expiry}`,
       );
     this.phase = "refunded";
-    return { value: this.terms.capacity, owner: this.terms.refundOwner };
+    return { value: this.terms.capacity, owner: this.refundOwner };
   }
 
   /** Called when the wallet sees the channel note's nullifier spent by a close. */
@@ -253,6 +336,9 @@ export class PayerChannel {
 
 export interface CloseWitness {
   terms: ChannelTerms;
+  psi: bigint;
+  leafIndex: bigint;
+  path: readonly bigint[];
   update: BalanceUpdate;
   payeeValue: bigint;
   refundValue: bigint;
@@ -262,24 +348,68 @@ export class PayeeChannel {
   private best: BalanceUpdate | undefined;
   private phase: ChannelPhase = "open";
 
-  /** `closeMarginSec`: time the payee keeps to prove and land a close before expiry. */
-  constructor(
+  private constructor(
     readonly terms: ChannelTerms,
+    private readonly opening: ChannelOpening,
     readonly channelLeaf: bigint,
     readonly closeMarginSec: bigint,
-  ) {
-    assertTerms(terms);
-    if (closeMarginSec <= 0n || closeMarginSec >= terms.expiry)
+  ) {}
+
+  /**
+   * Serves nothing until the opening recomputes the channel leaf from the terms and folds it to `knownRoot`, a
+   * root the payee read from the pool's root history; `closeMarginSec` is the time kept to prove and land a close.
+   */
+  static async open(
+    terms: ChannelTerms,
+    opening: ChannelOpening,
+    closeMarginSec: bigint,
+    nowSec: bigint,
+  ): Promise<PayeeChannel> {
+    assertKeys(terms);
+    assertLifetime(terms, nowSec);
+    if (closeMarginSec <= 0n || closeMarginSec >= terms.expiry - nowSec)
       throw new ChannelError(
         "INVALID_TERMS",
-        `close margin ${closeMarginSec} must be positive and below expiry`,
+        `close margin ${closeMarginSec} must be positive and below the remaining lifetime`,
       );
+    if (opening.leafIndex < 0n || opening.leafIndex >= MAX_LEAF_INDEX)
+      throw new ChannelError(
+        "NOT_IN_TREE",
+        `leaf index ${opening.leafIndex} outside [0, 2^${TREE_DEPTH})`,
+      );
+    if (opening.path.length !== TREE_DEPTH)
+      throw new ChannelError(
+        "NOT_IN_TREE",
+        `path has ${opening.path.length} siblings, need ${TREE_DEPTH}`,
+      );
+    const leafValue = await channelLeaf(terms, opening.psi);
+    let root: bigint;
+    try {
+      root = (
+        await foldPath(
+          new Fr(leafValue),
+          Number(opening.leafIndex),
+          opening.path.map((s) => new Fr(s)),
+        )
+      ).toBigInt();
+    } catch (e) {
+      if (e instanceof WitnessSourceError)
+        throw new ChannelError("NOT_IN_TREE", e.message);
+      throw e;
+    }
+    if (root !== opening.knownRoot)
+      throw new ChannelError(
+        "NOT_IN_TREE",
+        `channel leaf at index ${opening.leafIndex} folds to ${root.toString(16)}, not the known root`,
+      );
+    return new PayeeChannel(terms, opening, leafValue, closeMarginSec);
   }
 
   get deadline(): bigint {
     return this.terms.expiry - this.closeMarginSec;
   }
 
+  /** Also the acknowledgement the payee returns after every update, accepted or not. */
   get cumulative(): bigint {
     return this.best?.cumulative ?? 0n;
   }
@@ -288,10 +418,19 @@ export class PayeeChannel {
     return this.phase;
   }
 
-  /** Returns the newly credited amount. Serve only after this resolves. */
-  async accept(update: BalanceUpdate, nowSec: bigint): Promise<bigint> {
+  /** Accepts an update that raises the balance by exactly `price`. Serve only after this resolves. */
+  async accept(
+    update: BalanceUpdate,
+    price: bigint,
+    nowSec: bigint,
+  ): Promise<bigint> {
     if (this.phase !== "open")
       throw new ChannelError("NOT_OPEN", `channel is ${this.phase}`);
+    if (price <= 0n)
+      throw new ChannelError(
+        "INVALID_AMOUNT",
+        `price ${price} must be positive`,
+      );
     if (nowSec >= this.deadline)
       throw new ChannelError(
         "PAST_DEADLINE",
@@ -313,13 +452,18 @@ export class PayeeChannel {
         "NOT_MONOTONE",
         `cumulative ${update.cumulative} <= accepted ${prior}`,
       );
+    if (update.cumulative - prior !== price)
+      throw new ChannelError(
+        "WRONG_INCREMENT",
+        `update raises ${prior} by ${update.cumulative - prior}, price is ${price}`,
+      );
     if (!(await verifyUpdate(this.terms.payerPub, update)))
       throw new ChannelError(
         "BAD_SIGNATURE",
         `payer signature invalid for cumulative ${update.cumulative}`,
       );
     this.best = update;
-    return update.cumulative - prior;
+    return price;
   }
 
   /** True once the payee must stop serving and close to keep what it earned. */
@@ -344,6 +488,9 @@ export class PayeeChannel {
       );
     return {
       terms: this.terms,
+      psi: this.opening.psi,
+      leafIndex: this.opening.leafIndex,
+      path: this.opening.path,
       update: this.best,
       payeeValue: this.best.cumulative,
       refundValue: this.terms.capacity - this.best.cumulative,
