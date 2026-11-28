@@ -16,3 +16,4 @@ export {
   encodeMessage as encodeGrumpkinMessage,
   grumpkinCiphersuite,
 } from "./ciphersuites/grumpkin.js";
+export * from "./gjkrGrumpkin.js";

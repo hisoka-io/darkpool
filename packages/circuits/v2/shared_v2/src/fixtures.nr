@@ -185,3 +185,12 @@ fn frost_group_signature_rejects_a_single_signer_key() {
     let (r, z) = frost_group_signature();
     grumpkin::assert_schnorr(spender_ak(), r, z, 0x0def);
 }
+
+// The GJKR Pedersen generator the TS DKG pins (wallets frost/gjkrGrumpkin.ts GJKR_H).
+#[test]
+fn gjkr_h_is_the_derived_generator() {
+    let h: [EmbeddedCurvePoint; 1] = std::hash::derive_generators("hisoka.v2.gjkr.h".as_bytes(), 0);
+    assert(h[0].x == 0x101c32a2dbf5f6a2d57721d8976ec06fd558e38527ed9a422e7c249d191456ee);
+    assert(h[0].y == 0x01dc0fd40e16ad8a01642d118d02d32cc77d4a6b0e941c97a640fc66de70f814);
+    assert(h[0] != EmbeddedCurvePoint::generator());
+}
