@@ -1,0 +1,8 @@
+[package]
+name = "tag_x1"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+keytree_parity = { path = "../../keytree_parity" }

@@ -65,7 +65,42 @@ pub fn owner(ak: EmbeddedCurvePoint, nk_point: EmbeddedCurvePoint) -> Field {
     tagged_hash(OWNER, [ak.x, ak.y, nk_point.x])
 }
 
+// The version 2 keystream (S_0 = perm([cek, 0, 0, ENC])) and a variant that also absorbs the note's leaf, so two
+// notes that share a CEK never share a keystream unless they share every plaintext field (deterministic encryption
+// in the SIV sense, RFC 5297). Both exist here only to price the variant with `bb gates`.
+global ENC: Field = 0x88d76369f45c8f3c;
+
+pub fn keystream<let N: u32>(cek: Field) -> [Field; N] {
+    keystream_from([cek, 0, 0, ENC])
+}
+
+pub fn keystream_leaf_keyed<let N: u32>(cek: Field, leaf: Field) -> [Field; N] {
+    keystream_from([cek, leaf, 0, ENC])
+}
+
+fn keystream_from<let N: u32>(initial: [Field; 4]) -> [Field; N] {
+    let mut state = initial;
+    let mut out: [Field; N] = [0; N];
+    for i in 0..N {
+        if i % RATE == 0 {
+            state = poseidon2_permutation(state);
+        }
+        out[i] = state[i % RATE];
+    }
+    out
+}
+
 global SK_ROOT: Field = 0x0b1e55ed5eed0f4a110001c0ffee000000000000000000000000000000000001;
+
+#[test]
+fn leaf_keyed_stream_differs_only_when_the_leaf_does() {
+    let a: [Field; 7] = keystream_leaf_keyed(5, 100);
+    let b: [Field; 7] = keystream_leaf_keyed(5, 101);
+    let plain: [Field; 7] = keystream(5);
+    assert(a != b);
+    assert(a != plain);
+    assert(keystream_leaf_keyed::<7>(5, 0) == plain);
+}
 
 #[test]
 fn tag_zero_is_plain_poseidon2() {

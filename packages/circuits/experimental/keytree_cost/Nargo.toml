@@ -1,0 +1,2 @@
+[workspace]
+members = ["tag_x1", "tag_x2", "stream_plain", "stream_leaf_keyed"]
