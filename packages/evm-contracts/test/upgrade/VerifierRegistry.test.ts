@@ -26,6 +26,7 @@ import {
   type WithdrawInputs,
 } from "@hisoka/prover";
 import { ULTRAHONK_PROOF_SYSTEM, verifierVkHash } from "../../scripts/deploy";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 const DELAY = 3600;
 const VERIFIER_REGISTRY_ROLE = ethers.id("VERIFIER_REGISTRY_ROLE");
@@ -130,7 +131,7 @@ async function deployRegistryPool() {
   ])) as unknown as VerifierRegistry;
   const registryAddr = await registry.getAddress();
   const factory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: await poseidon.getAddress() },
+    libraries: await deployDarkPoolLibraries(await poseidon.getAddress()),
   });
   const proxy = await upgrades.deployProxy(
     factory,
@@ -1304,7 +1305,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       ])) as unknown as VerifierRegistry;
       const other = await deployHonk("DepositVerifier");
       const factory = await ethers.getContractFactory("DarkPool", {
-        libraries: { Poseidon2: await poseidon.getAddress() },
+        libraries: await deployDarkPoolLibraries(await poseidon.getAddress()),
       });
       const slots = [other, ...Array<string>(9).fill(heldShut)];
       const proxy = await upgrades.deployProxy(
@@ -1379,7 +1380,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       const poseidon = await deployContract("Poseidon2");
       const stub = await (await deployContract("StubVerifier")).getAddress();
       const factory = await ethers.getContractFactory("DarkPool", {
-        libraries: { Poseidon2: await poseidon.getAddress() },
+        libraries: await deployDarkPoolLibraries(await poseidon.getAddress()),
       });
       await expect(
         upgrades.deployProxy(

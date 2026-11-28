@@ -74,6 +74,7 @@ async function deployPool(override: Partial<DarkPoolLibraries> = {}) {
         admin.address,
         pauser.address,
         upgrader.address,
+        upgrader.address,
       ],
     ],
     {
