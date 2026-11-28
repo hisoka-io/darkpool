@@ -112,19 +112,20 @@ export interface HowlWithdrawProfile {
 }
 
 /**
- * `withdraw`: proof length read from the deployed `WithdrawVerifier` (LOG_N 15); frames rounded up from the
- * highest traced on the Arbitrum Sepolia pool at leaves 28 to 31: pay 1,027,697, withdraw 879,320.
+ * `withdraw`: proof length read from the `WithdrawVerifier` (LOG_N 14); frames rounded up from the highest
+ * traced on the Arbitrum Sepolia pool at leaves 28 to 31 with the earlier LOG_N 15 verifier: pay 1,027,697,
+ * withdraw 879,320. The LOG_N 14 verifier is cheaper, so those frames still bound it.
  */
 export const HOWL_WITHDRAW_PROFILE: HowlWithdrawProfile = {
-  proofBytes: 8_384,
+  proofBytes: 8_000,
   payFrameGas: 1_030_000n,
   withdrawFrameGas: 880_000n,
 };
 
 /**
- * `withdrawMultisig`: proof length read from the deployed `WithdrawMultisigVerifier` (LOG_N 15). Its pay and
- * action frames equal the standard ones within proof-dependent noise (tens of gas either way, since proof bytes
- * differ per proof), far inside the headroom of the standard traced frames, so those frames bound it.
+ * `withdrawMultisig`: proof length read from the deployed `WithdrawMultisigVerifier` (LOG_N 15). The standard
+ * frames were traced with a LOG_N 15 withdraw verifier; the multisig frames equal those within proof-dependent
+ * noise (tens of gas either way, since proof bytes differ per proof), far inside their headroom, so they bound it.
  */
 export const HOWL_WITHDRAW_MULTISIG_PROFILE: HowlWithdrawProfile = {
   proofBytes: 8_384,

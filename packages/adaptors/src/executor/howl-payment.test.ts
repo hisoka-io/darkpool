@@ -249,9 +249,9 @@ describe("Howl Nox payment source", () => {
   it("declares the encoded size of a fee withdraw with a full-size proof", async () => {
     const payment = source((amount, recipient, intentHash) => ({
       ...feeProof(amount, recipient, intentHash),
-      proof: new Uint8Array(8_384).fill(7),
+      proof: new Uint8Array(8_000).fill(7),
     }));
-    expect(HOWL_PAYMENT_DATA_LENGTH).toBe(9_056);
+    expect(HOWL_PAYMENT_DATA_LENGTH).toBe(8_672);
     expect(payment.paymentDataLength).toBe(HOWL_PAYMENT_DATA_LENGTH);
     expect(await payment.buildPaymentData(paymentRequest)).toHaveLength(
       HOWL_PAYMENT_DATA_LENGTH,

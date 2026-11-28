@@ -691,14 +691,14 @@ contract DarkPool is
     ) internal {
         if (_publicInputs.length != 17) revert InvalidInputsLength();
 
-        if (uint256(_publicInputs[1]) >> 160 != 0)
-            revert NonCanonicalRecipient();
         address recipient = address(uint160(uint256(_publicInputs[1])));
 
         if (!_treeStorage().tree.isKnownRoot[_publicInputs[6]])
             revert InvalidRoot();
 
         _verifyComplianceKey(_publicInputs[3], _publicInputs[4]);
+        if (uint256(_publicInputs[1]) >> 160 != 0)
+            revert NonCanonicalRecipient();
 
         _verifyProof(_verifier(circuitId), _proof, _publicInputs);
 
