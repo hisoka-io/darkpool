@@ -6,8 +6,8 @@ Tokens are locked into shielded UTXO notes and spent with zero-knowledge proofs.
 who owns what: ownership is proven in-circuit, so the on-chain surface only verifies proofs, tracks
 nullifiers, and appends to a Merkle tree. Transactions can be relayed through a
 [mixnet](https://github.com/hisoka-io/nox), swaps settle inside the pool without revealing either side, and
-compliance runs through a threshold key from a distributed key generation ceremony, opened only by a committee
-quorum.
+compliance runs through a threshold key produced by a distributed key generation ceremony, with each member
+holding one share.
 
 ## How it works
 
@@ -15,9 +15,10 @@ A note is a commitment to eight plaintext fields, hashed with Poseidon2 into a d
 tree. Spending proves, in-circuit, knowledge of the BabyJubJub scalar behind the note's owner field, and
 publishes one nullifier per note so it cannot be spent twice. Note contents are encrypted field by field with a
 Poseidon2 stream under a content key derived by ECDH with a rotatable compliance key and wrapped to the
-recipient. The compliance key comes from a t-of-n distributed key generation ceremony (GJKR over BabyJubJub)
-run before deployment, which publishes only the key and the proofs that verify it, so compliance decryption
-takes a quorum of committee members working together.
+recipient. On launch chains, deployment takes the compliance key only from a verified t-of-n distributed key
+generation transcript (GJKR over BabyJubJub), which publishes the key and the proofs that verify it, and
+decryption combines a quorum of Chaum-Pedersen-checked partial decryptions. The ceremony runs with local
+participants on test chains today; per-member ceremony transport for the launch committee is the next milestone.
 
 Group-owned accounts spend with an in-circuit FROST threshold Schnorr signature over BabyJubJub, so a
 t-of-n group produces one signature and the circuit verifies it like any other spend.

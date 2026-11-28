@@ -39,10 +39,16 @@ plays no part in that proof.
 
 - **Threshold.** The key comes from a t-of-n DKG ceremony (`packages/wallets/src/threshold/ceremony.ts`,
   `scripts/compliance-ceremony.ts`); decryption of one note takes `t` partials, each checked against its member's
-  verification key. Any `t` members together can rebuild `c`, so "one note at a time" is a committee policy, made
-  visible by the on-chain disclosure log, and the cryptography enforces the quorum.
+  verification key. Any `t` members together can rebuild `c`, so "one note at a time" is a committee policy, which
+  the disclosure log contract (`contracts/compliance/DisclosureLog.sol`) can make visible, and the cryptography
+  enforces the quorum. A revealed log entry publishes the partials, so every chain reader can then open the named
+  notes; whether the log ships in the deployment is an open decision.
 - **Rotation.** `rotateComplianceKey` sets the key for new notes. Notes minted under an earlier key stay openable by
-  that key's committee, since their ciphertexts are permanent event data.
+  that key's committee, since their ciphertexts are permanent event data. The previous key stays accepted for
+  `COMPLIANCE_KEY_OVERLAP` so wallets that have not adopted the new key can still mint and exit;
+  `revokePreviousComplianceKey` ends that overlap at once (a compromised previous key, or to replace a bad new key).
+  The key rides in each transaction's public inputs, so during an overlap the key a transaction uses shows whether
+  its wallet has adopted the rotation; the overlap is kept to the length the exit guarantee needs.
 
 ## Format options for the next note version
 
@@ -52,7 +58,7 @@ plays no part in that proof.
 | B. Nullifier through an owner key: `nf = Poseidon2(NF_DOMAIN, (nk * C_mint).x, psi, leaf_index)`, `NK = nk*G` committed in the owner | content of every note; the nullifier of a note only through a second, separate `c * NK` partial decryption for that note | one public `NK.x` word per output; every spend circuit; the Nox fee `paymentId` | removes the payer's ability to compute the payee's nullifier; content disclosure and spend linking become two distinct, separately logged requests; one extra in-circuit BabyJubJub scalar multiplication per input |
 | C. Header and body under two keys                                                                                                    | a compliance header (`assetId`, `value`, `owner`); the rest only to the recipient                                        | a second key derivation and a split ciphertext                                  | narrows what one disclosure shows, and backward tracing through `parents` then needs the recipient's cooperation, which weakens the main compliance use; needs a design pass before it is costed                    |
 | D. Scheduled rotation (epoch keys)                                                                                                   | as A or B, per epoch                                                                                                     | none                                                                            | bounds the reach of one epoch's shares to that epoch's notes; pairs with the wallet pin on rotations                                                                                                                |
-| E. Two-chamber key `T = C + G`                                                                                                       | as A or B, with two committees required                                                                                  | none (T is one point in the same public input)                                  | a key-generation change: both chambers run a ceremony and the deploy publishes `T`; per-note access then needs both                                                                                                 |
+| E. Two-chamber key `T = C_1 + C_2`                                                                                                   | as A or B, with two committees required                                                                                  | none (T is one point in the same public input)                                  | a key-generation change: both chambers run a ceremony and the deploy publishes `T`; per-note access then needs both                                                                                                 |
 
 ## Recommendation for the format version
 
