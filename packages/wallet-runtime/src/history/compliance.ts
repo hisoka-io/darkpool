@@ -1,5 +1,6 @@
 import type { Point } from "@zk-kit/baby-jubjub";
 import {
+  COMPLIANCE_INITIAL_VERSION,
   completeComplianceHistory,
   ComplianceKeyError,
   type CompleteComplianceHistory,
@@ -27,10 +28,23 @@ export interface ComplianceHistoryDeps {
   readonly store: RuntimeStore;
 }
 
+/** A compliance key version this read adopted for new mints, for the wallet to show before it mints. */
+export interface ComplianceKeyAdoption {
+  readonly version: number;
+  readonly pk: Point<bigint>;
+  readonly block: number;
+}
+
 export interface ComplianceHistoryRead {
   readonly history: CompleteComplianceHistory;
   /** Every rotation up to this block is in `history`, and the current key was read at it. */
   readonly head: BlockRef;
+  /**
+   * Rotations past the newest version an earlier read on this store had seen (past version 1 on a first read),
+   * oldest first. Every key in `history` passed the subgroup check; surfacing the change is the caller's job,
+   * so a governance rotation is never adopted without the wallet saying so.
+   */
+  readonly adopted: readonly ComplianceKeyAdoption[];
 }
 
 interface Rotation {
@@ -137,6 +151,18 @@ export async function readComplianceHistory(
     );
   }
 
+  const seenVersion = Math.max(
+    COMPLIANCE_INITIAL_VERSION,
+    ...(cached?.rotations ?? []).map((r) => r.newVersion),
+  );
+  const adopted = value.rotations
+    .filter((r) => r.newVersion > seenVersion)
+    .map((r) => ({
+      version: r.newVersion,
+      pk: [r.x, r.y] as Point<bigint>,
+      block: r.block,
+    }));
+
   await deps.store.set(
     cacheKey,
     serializeSnapshot({
@@ -145,7 +171,7 @@ export async function readComplianceHistory(
       rotations: value.rotations,
     }),
   );
-  return { history, head };
+  return { history, head, adopted };
 }
 
 function v1Unknown(firstBlock: number, why: string, cause?: unknown): never {

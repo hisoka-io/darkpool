@@ -85,6 +85,43 @@ describe("compliance key history", () => {
     ).toBe(false);
   });
 
+  it("reports each adopted rotation once, oldest first, and nothing on a read that adds none", async () => {
+    const chain = rotatingChain({ initEvent: true });
+    const store = new MemoryStore();
+    const first = await readComplianceHistory(deps(chain, store));
+    expect(first.adopted).toEqual([
+      { version: 2, pk: K[1], block: 20 },
+      { version: 3, pk: K[2], block: 30 },
+    ]);
+    expect((await readComplianceHistory(deps(chain, store))).adopted).toEqual(
+      [],
+    );
+    chain.mine(50);
+    chain.emit(45, "ComplianceKeyRotated", [3n, 4n, K[3]![0], K[3]![1]]);
+    const prior = chain.compliance;
+    chain.compliance = (n): ComplianceState =>
+      n >= 45 ? { x: K[3]![0], y: K[3]![1], version: 4 } : prior(n);
+    expect((await readComplianceHistory(deps(chain, store))).adopted).toEqual([
+      { version: 4, pk: K[3], block: 45 },
+    ]);
+  });
+
+  it("refuses a rotation to a key outside the prime-order subgroup", async () => {
+    const chain = rotatingChain({ initEvent: true });
+    // (-x, -y) is P plus the order-2 point (0, -1): on the curve, which is all the pool checks, but not in the
+    // subgroup every circuit asserts.
+    const P = Fr.MODULUS;
+    const bad: Point<bigint> = [P - K[1]![0], P - K[1]![1]];
+    chain.mine(50);
+    chain.emit(45, "ComplianceKeyRotated", [3n, 4n, bad[0], bad[1]]);
+    const prior = chain.compliance;
+    chain.compliance = (n): ComplianceState =>
+      n >= 45 ? { x: bad[0], y: bad[1], version: 4 } : prior(n);
+    const err = await failure(readComplianceHistory(deps(chain)));
+    expect(err.code).toBe("COMPLIANCE_HISTORY_INVALID");
+    expect(err.context.reason).toBe("INVALID_KEY");
+  });
+
   it("falls back to state at the deployment block for a pool initialized before the event", async () => {
     const chain = rotatingChain({ initEvent: false });
     const { history } = await readComplianceHistory(deps(chain));

@@ -1,4 +1,5 @@
 import { Point } from "@zk-kit/baby-jubjub";
+import { assertBjjSubgroupPoint } from "./keys.js";
 
 export const COMPLIANCE_INITIAL_VERSION = 1;
 
@@ -42,7 +43,8 @@ export class ComplianceKeyError extends Error {
       | "DUPLICATE_VERSION"
       | "INVALID_VERSION_SEQUENCE"
       | "CURRENT_KEY_MISMATCH"
-      | "INCOMPLETE_HISTORY",
+      | "INCOMPLETE_HISTORY"
+      | "INVALID_KEY",
     message: string,
   ) {
     super(message);
@@ -260,6 +262,19 @@ function assertVersion(value: number, label: string): void {
  * `rotations` is the pool's `ComplianceKeyRotated` log in order, with or without the leading
  * initialization event `(0 -> 1)`; when present it must carry `genesisPk`.
  */
+// The pool checks a rotated key only for being on the curve. A key outside the prime-order subgroup fails
+// every circuit's compliance check, so a wallet that adopted it would mint notes no proof can spend.
+function assertComplianceKey(pk: Point<bigint>, which: string): void {
+  try {
+    assertBjjSubgroupPoint(pk, `compliance key ${which}`);
+  } catch (e) {
+    throw new ComplianceKeyError(
+      "INVALID_KEY",
+      e instanceof Error ? e.message : String(e),
+    );
+  }
+}
+
 export function completeComplianceHistory(input: {
   readonly genesisPk: Point<bigint>;
   readonly rotations: readonly ComplianceKeyRotation[];
@@ -267,6 +282,10 @@ export function completeComplianceHistory(input: {
   readonly currentVersion: number;
 }): CompleteComplianceHistory {
   assertVersion(input.currentVersion, "current compliance version");
+  assertComplianceKey(input.genesisPk, "version 1");
+  for (const r of input.rotations)
+    assertComplianceKey([r.newX, r.newY], `version ${r.newVersion}`);
+  assertComplianceKey(input.currentPk, "current");
   const init = splitInitialization(input.genesisPk, input.rotations, undefined);
   assertInitializationBlock(init.genesisBlock);
   let previousBlock = init.genesisBlock ?? -1;
