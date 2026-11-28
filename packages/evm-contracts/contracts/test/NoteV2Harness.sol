@@ -37,13 +37,32 @@ contract NoteV2Harness {
     }
 
     function claimMemoId(
+        address token,
         uint256 value,
-        uint256 asset,
+        uint256 timelock,
+        uint256 ownerHash,
+        uint256 salt
+    ) external view returns (uint256) {
+        return NoteV2Lib.claimMemoId(token, value, timelock, ownerHash, salt);
+    }
+
+    function claimMemoIdFor(
+        address token,
+        uint256 chainId,
+        uint256 value,
         uint256 timelock,
         uint256 ownerHash,
         uint256 salt
     ) external pure returns (uint256) {
-        return NoteV2Lib.claimMemoId(value, asset, timelock, ownerHash, salt);
+        return
+            NoteV2Lib.claimMemoIdFor(
+                token,
+                chainId,
+                value,
+                timelock,
+                ownerHash,
+                salt
+            );
     }
 
     function boundParamsHash(

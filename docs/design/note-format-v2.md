@@ -240,17 +240,21 @@ Discovery:
 | deposit  | `bound_params_hash, C.x, C.y`                 | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
 | claim    | `memo_id, bound_params_hash, C.x, C.y, now`   | `leaf, eph_x, ct[5]`                                                                                            |
 
-The contract checks the compliance key against its registry, checks `asset_id >> 160` against the chain id at
-withdraw, recomputes `bound_params_hash`, checks the root against root history and the nullifiers against the set,
+The contract checks the compliance key against its registry, decodes `asset_id` with `NoteV2Lib.localToken` at
+withdraw (bits 232 and up zero, kind ERC-20, chain id equal to `block.chainid`, token non-zero), recomputes `bound_params_hash`, checks the root against root history and the nullifiers against the set,
 then inserts the output leaves. A Grumpkin key check on chain is the on-curve equation.
 
 ### Public claim
 
 A public memo moves public value to a v2 owner: the poster sends the token with `AK`, `NK` (both checked on the
 curve on chain), `timelock` and `salt`, and the pool stores
-`memo_id = H_CLAIM([value, asset_id, timelock, owner, salt])` with `owner = H_OWNER([AK.x, AK.y, NK.x])`.
+`memo_id = H_CLAIM([value, asset_id, timelock, owner, salt])` with `owner = H_OWNER([AK.x, AK.y, NK.x])`. The pool
+computes it with `NoteV2Lib.claimMemoId`, which derives `asset_id` from the token and `block.chainid` and accepts
+only `0 < value < 2^128` and `timelock < 2^64`, the ranges `public_claim_v2` can open, so no escrow sits under a
+memo that can never be claimed.
 `public_claim_v2` opens the memo and mints one self note of the same value and asset to that owner, after
-`now >= timelock` (both range-checked to 64 bits; the pool bounds `now` near `block.timestamp`). The owner's `AK`
+`now >= timelock` (both range-checked to 64 bits; the pool requires `now <= block.timestamp`, so a claim never lands before its
+timelock). The owner's `AK`
 signs `H_MSG_CLAIM([memo_id, out_leaf, bound_params_hash])`: the poster knows the memo preimage, and without the
 signature it could claim the memo under an ephemeral the owner's wallet never derives, leaving the note
 undiscoverable. Like a deposit, the claim needs no `nk`, so a hardware signer claims without handing `nk` to a
@@ -279,6 +283,10 @@ prover. The pool marks `memo_id` spent, so a memo is claimed once.
 
 - A v2 circuit asserts `note_version == 2` on every input, so it never debits a v1 note. v1 value moves by a paired
   migration: a v1 withdraw proof and a v2 deposit proof in one transaction.
+- While both versions are live, each leaf is attributable to the entrypoint that minted it, so a v2 spend hides
+  among the v2 leaves and a v1 spend among the v1 leaves. The tree, roots and nullifier set stay shared; the
+  anonymity set of each version grows to the whole pool as v1 value migrates and v1 retires. The paired-migration
+  plan sets that pace.
 - v1 leaves (8 untagged inputs) and v2 leaves (9 tagged inputs) cannot be opened as each other.
 - The compliance key for v2 notes is a Grumpkin key, held beside the BabyJubJub key that v1 notes use.
 - Nothing about a tag or a slot is exclusive: anyone may mint a note to any tag and no mint occupies a slot, so no

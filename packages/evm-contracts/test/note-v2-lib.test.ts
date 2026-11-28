@@ -107,11 +107,45 @@ describe("NoteV2Lib (note format v2, contract side)", () => {
 
   it("recomputes the public_claim_v2 memo id", async () => {
     expect(
-      await lib.claimMemoId(100n, ASSET, 1000n, SPENDER_OWNER, 0x5a17n),
+      await lib.claimMemoIdFor(TOKEN, 1n, 100n, 1000n, SPENDER_OWNER, 0x5a17n),
     ).to.equal(CLAIM_MEMO_ID);
     expect(
-      await lib.claimMemoId(100n, ASSET, 1000n, SPENDER_OWNER, 0x5a18n),
+      await lib.claimMemoIdFor(TOKEN, 1n, 100n, 1000n, SPENDER_OWNER, 0x5a18n),
     ).to.not.equal(CLAIM_MEMO_ID);
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+    expect(
+      await lib.claimMemoId(TOKEN, 100n, 1000n, SPENDER_OWNER, 0x5a17n),
+    ).to.equal(
+      await lib.claimMemoIdFor(
+        TOKEN,
+        chainId,
+        100n,
+        1000n,
+        SPENDER_OWNER,
+        0x5a17n,
+      ),
+    );
+  });
+
+  it("rejects a claim memo public_claim_v2 could never open", async () => {
+    const max128 = (1n << 128n) - 1n;
+    const max64 = (1n << 64n) - 1n;
+    await lib.claimMemoId(TOKEN, max128, max64, SPENDER_OWNER, 1n);
+    await expect(lib.claimMemoId(TOKEN, 0n, 1000n, SPENDER_OWNER, 1n))
+      .to.be.revertedWithCustomError(lib, "ClaimValueOutOfRange")
+      .withArgs(0n);
+    await expect(lib.claimMemoId(TOKEN, max128 + 1n, 1000n, SPENDER_OWNER, 1n))
+      .to.be.revertedWithCustomError(lib, "ClaimValueOutOfRange")
+      .withArgs(max128 + 1n);
+    await expect(lib.claimMemoId(TOKEN, 100n, max64 + 1n, SPENDER_OWNER, 1n))
+      .to.be.revertedWithCustomError(lib, "ClaimTimelockOutOfRange")
+      .withArgs(max64 + 1n);
+    await expect(
+      lib.claimMemoId(ethers.ZeroAddress, 100n, 1000n, SPENDER_OWNER, 1n),
+    ).to.be.revertedWithCustomError(lib, "TokenZero");
+    await expect(lib.claimMemoId(TOKEN, 100n, 1000n, FR, 1n))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
   });
 
   it("packs the asset id and rejects a zero token or an out-of-range chain id", async () => {
@@ -196,8 +230,8 @@ describe("NoteV2Lib (note format v2, contract side)", () => {
       isOnGrumpkin: await lib.isOnGrumpkin.estimateGas(G.x, G.y),
       owner: await lib.owner.estimateGas(G.x, G.y, NK8.x, NK8.y),
       claimMemoId: await lib.claimMemoId.estimateGas(
+        TOKEN,
         100n,
-        ASSET,
         1000n,
         SPENDER_OWNER,
         0x5a17n,
@@ -212,14 +246,6 @@ describe("NoteV2Lib (note format v2, contract side)", () => {
         ZERO,
         ZERO,
       ),
-      v1MemoIdHash: await poseidon.hashArray.estimateGas([
-        100n,
-        1n,
-        1000n,
-        2n,
-        3n,
-        0x5a17n,
-      ]),
     };
     console.log("NoteV2Lib call gas (incl. 21k base and calldata):", gas);
     for (const g of Object.values(gas)) expect(g > 21_000n).to.equal(true);

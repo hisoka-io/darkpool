@@ -32,6 +32,8 @@ library NoteV2Lib {
     error SubmitterMismatch(address expected, address actual);
     error BoundParamsExpired(uint64 expiry, uint256 nowTimestamp);
     error NonCanonicalField(uint256 value);
+    error ClaimValueOutOfRange(uint256 value);
+    error ClaimTimelockOutOfRange(uint256 timelock);
 
     /// @notice True when (x, y) is a canonical affine point of y^2 = x^3 - 17 over Fr. Grumpkin has prime order
     /// and cofactor 1, and its identity has no affine encoding, so this is the whole validity check.
@@ -118,17 +120,41 @@ library NoteV2Lib {
         return taggedHash(TAG_OWNER, input);
     }
 
-    /// @notice memo_id = H_CLAIM([value, asset_id, timelock, owner, salt]), as public_claim_v2 recomputes it.
+    /// @notice memo_id = H_CLAIM([value, asset_id, timelock, owner, salt]) for an ERC-20 of this chain, as
+    /// public_claim_v2 recomputes it.
+    /// @dev Rejects every memo the claim circuit cannot open (value 0 or >= 2^128, timelock >= 2^64, a foreign or
+    /// raw asset id), so escrowed tokens can never sit under an unclaimable memo.
     function claimMemoId(
+        address token,
         uint256 value,
-        uint256 asset,
+        uint256 timelock,
+        uint256 ownerHash,
+        uint256 salt
+    ) internal view returns (uint256) {
+        return
+            claimMemoIdFor(
+                token,
+                block.chainid,
+                value,
+                timelock,
+                ownerHash,
+                salt
+            );
+    }
+
+    function claimMemoIdFor(
+        address token,
+        uint256 chainId,
+        uint256 value,
         uint256 timelock,
         uint256 ownerHash,
         uint256 salt
     ) internal pure returns (uint256) {
+        if (value == 0 || value >> 128 != 0) revert ClaimValueOutOfRange(value);
+        if (timelock >> 64 != 0) revert ClaimTimelockOutOfRange(timelock);
         uint256[] memory input = new uint256[](5);
         input[0] = value;
-        input[1] = asset;
+        input[1] = assetId(token, chainId);
         input[2] = timelock;
         input[3] = ownerHash;
         input[4] = salt;
