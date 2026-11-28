@@ -107,7 +107,11 @@ export function testAccount(signer: AccountSigner): Promise<DarkAccount> {
   if (account === undefined) {
     account = signer
       .signMessage(ACCOUNT_SETUP_MESSAGE)
-      .then((signature) => DarkAccount.fromSignature(signature));
+      .then((signature) => DarkAccount.fromSignature(signature))
+      .catch((cause: unknown) => {
+        accounts.delete(key);
+        throw cause;
+      });
     accounts.set(key, account);
   }
   return account;

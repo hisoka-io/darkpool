@@ -134,11 +134,18 @@ describe("KDF label registry", () => {
       expect(set.size, `${label} is used both ways`).toBe(1);
   });
 
-  it("label tags are pairwise distinct and distinct from the note-format domains", async () => {
+  // Every other string hashed through stringToFr; the genesis domain is keccak-derived and lives elsewhere.
+  const NON_KDF_STRING_DOMAINS = ["hisoka.tss.pedersen.h"];
+
+  it("label tags are pairwise distinct and distinct from the note-format and other string domains", async () => {
     const labels = Object.keys(REGISTRY);
-    const tags = await Promise.all(labels.map((l) => stringToFr(l)));
+    const tags = await Promise.all(
+      [...labels, ...NON_KDF_STRING_DOMAINS].map((l) => stringToFr(l)),
+    );
     const all = [...tags.map((t) => t.toBigInt()), ENC_DOMAIN, PSI_DOMAIN];
-    expect(new Set(all).size).toBe(labels.length + 2);
+    expect(new Set(all).size).toBe(
+      labels.length + NON_KDF_STRING_DOMAINS.length + 2,
+    );
   });
 
   it("retired labels are neither registered nor used by production code", () => {
