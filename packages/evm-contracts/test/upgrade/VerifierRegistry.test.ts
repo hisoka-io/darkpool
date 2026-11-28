@@ -789,7 +789,13 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .to.be.revertedWithCustomError(f.registry, "SuspensionRunning")
         .withArgs(WITHDRAW, until);
       await time.increaseTo(until);
-      await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
+      const lift = await f.registry
+        .connect(f.outsider)
+        .liftSuspension(WITHDRAW);
+      console.log(
+        `      suspend ${(await tx.wait())?.gasUsed} gas, liftSuspension ${(await lift.wait())?.gasUsed} gas`,
+      );
+      await expect(lift)
         .to.emit(f.registry, "SuspensionLifted")
         .withArgs(WITHDRAW, w, f.outsider.address)
         .and.to.emit(f.pool, "VerifierUpdated")
