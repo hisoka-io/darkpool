@@ -15,6 +15,7 @@ contract UniswapAdaptor is ReentrancyGuard, IWithdrawRecipient {
 
     error ZeroAddress();
     error InvalidProofRecipient();
+    error NonCanonicalAddress();
     error AssetMismatch();
     error WithdrawAmountMismatch();
     error UnsupportedSwapType();
@@ -120,7 +121,7 @@ contract UniswapAdaptor is ReentrancyGuard, IWithdrawRecipient {
             deadline
         );
 
-        address proofRecipient = address(uint160(uint256(publicInputs[1])));
+        address proofRecipient = _toAddress(publicInputs[1]);
         if (proofRecipient != address(this)) revert InvalidProofRecipient();
 
         // Binds the swap to the proof: a tampered swap yields a different hash and fails verification.
@@ -133,7 +134,7 @@ contract UniswapAdaptor is ReentrancyGuard, IWithdrawRecipient {
         _pullIntent = 0;
 
         uint256 withdrawnAmount = uint256(publicInputs[0]);
-        address withdrawnAsset = address(uint160(uint256(publicInputs[7])));
+        address withdrawnAsset = _toAddress(publicInputs[7]);
         uint256 balPreSwap = IERC20(withdrawnAsset).balanceOf(address(this));
 
         address outAsset;
@@ -314,6 +315,12 @@ contract UniswapAdaptor is ReentrancyGuard, IWithdrawRecipient {
                 p.salt
             );
         }
+    }
+
+    /// @dev A word above 160 bits would otherwise truncate to an address the proof never named.
+    function _toAddress(bytes32 word) private pure returns (address) {
+        if (uint256(word) >> 160 != 0) revert NonCanonicalAddress();
+        return address(uint160(uint256(word)));
     }
 
     function _returnFunds(
