@@ -250,3 +250,45 @@ describe("canonical-field guard on every public-input word", function () {
     });
   });
 });
+
+// Overflow leaves are covered above (every leaf word lifted by p). The tree refuses a zero leaf, which would
+// otherwise collapse the lean hash and alias an empty subtree.
+const OUTPUT_LEAVES: Record<Entrypoint, number[]> = {
+  deposit: [2],
+  withdraw: [8],
+  withdrawMultisig: [8],
+  privateTransfer: [4, 15],
+  transferMultisig: [4, 15],
+  join: [5],
+  joinMultisig: [5],
+  split: [4, 13],
+  splitMultisig: [4, 13],
+  publicClaim: [4],
+};
+
+describe("zero-leaf guard on every insert path", function () {
+  for (const entry of Object.keys(OUTPUT_LEAVES) as Entrypoint[]) {
+    it(`${entry}: each zero output leaf reverts InvalidLeaf under an accept-all verifier`, async function () {
+      const { darkPool, token, memoId } = await loadFixture(fixture);
+      const base = await validVector(
+        darkPool,
+        entry,
+        await token.getAddress(),
+        memoId,
+      );
+      for (const i of OUTPUT_LEAVES[entry]) {
+        const pi = [...base];
+        pi[i] = b32(0n);
+        await expect(
+          darkPool[entry]("0x", pi),
+          `${entry} leaf word ${i}`,
+        ).to.be.revertedWithCustomError(darkPool, "InvalidLeaf");
+      }
+      const before = await darkPool.getNextLeafIndex();
+      await expect(darkPool[entry]("0x", base)).to.not.be.reverted;
+      expect(await darkPool.getNextLeafIndex()).to.equal(
+        before + BigInt(OUTPUT_LEAVES[entry].length),
+      );
+    });
+  }
+});
