@@ -5,7 +5,7 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=432
+  [wallets]=440
   [adaptors]=67
   [prover]=77
   [howl-e2e]=15
@@ -18,7 +18,7 @@ declare -A VITEST_PASSED=(
 declare -A VITEST_SKIPPED=(
   [prover]=3
 )
-PSS_INTEGRATION_TESTS=19
+PSS_INTEGRATION_TESTS=20
 # The test plus the pss-client, pss-server, wallets, howl-protocol, wallet-runtime and adaptors builds.
 PSS_INTEGRATION_TASKS=7
 # Eight typecheck tasks plus the builds their ^build dependency pulls in.

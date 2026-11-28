@@ -36,6 +36,7 @@ export type {
 export * from "./discovery/reconcile.js";
 export * from "./state/EphemeralCounterStore.js";
 export * from "./state/PersistentEphemeralCounterStore.js";
+export * from "./state/LeasedEphemeralCounterStore.js";
 export {
   SELF_EPHEMERAL_SCOPE,
   SelfEphemeralAllocator,
