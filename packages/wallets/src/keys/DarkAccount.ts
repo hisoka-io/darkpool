@@ -112,8 +112,9 @@ export class DarkAccount implements IDarkAccount {
     return publicKey(await this.getSelfSpendKey());
   }
 
-  /** Derived from the root secret, not the view key: state is not viewing material, so handing out the
-   *  view key must not hand out the ability to read or forge state. */
+  /** Derived from the root secret, beside the view key rather than under it, so PSS state keys stay
+   *  domain-separated from the note key tree. The view key is spend material (it derives every incoming
+   *  and self spend key), so it must never be shared. */
   public async getStateKey(): Promise<Fr> {
     if (this.#stateKey === undefined) {
       this.#stateKey = await Kdf.derive(PSS_STATE_LABEL, this.#skRoot);

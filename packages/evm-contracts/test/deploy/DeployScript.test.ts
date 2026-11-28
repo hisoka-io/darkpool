@@ -484,8 +484,7 @@ describe("deploy script", function () {
     for (const [name, hash] of Object.entries(record.circuitHashes)) {
       expect(hash, name).to.not.equal("NOT_FOUND");
     }
-    // Resolved from the loaded config: the record previously hardcoded one optimizer setting for every
-    // contract, which is wrong for each of the overridden ones.
+    // Resolved from the loaded config, so each overridden contract records its own optimizer setting.
     expect(record.versions.solidity)
       .to.be.an("array")
       .with.length.greaterThan(0);

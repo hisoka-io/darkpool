@@ -24,7 +24,7 @@ encode `eph` and the binding is never attacked.
 
 ## Scope: this is not a drain
 
-`psi` is one of the 8 plaintext fields of the leaf commitment (`note.nr:42,56`) and `verify_spend` reads
+`psi` is one of the 8 plaintext fields of the leaf commitment (`note.nr:39,54`) and `verify_spend` reads
 `note.psi` back out of the committed note rather than re-deriving it (`spend.nr:20`). The Merkle inclusion
 proof therefore pins psi for the life of the note, so one leaf can never yield two nullifiers. The forgery
 defeats **compliance tracing**, not value. `psi_is_merkle_bound_not_rederived` pins that structural fact, so a

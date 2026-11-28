@@ -1,10 +1,11 @@
 /**
  * Fresh pre-mainnet deployment of the DarkPool + NOX contract set under governance.
  *
- * All stateful contracts are UUPS proxies initialized atomically (impl + initialize in one tx).
+ * DarkPool, NoxRegistry, NoxRewardPool and KageRegistry are UUPS proxies initialized atomically (impl +
+ * initialize in one tx); the other contracts are fixed deployments.
  * Governance:
  *   - OZ TimelockController (TIMELOCK_MIN_DELAY_SECS, default 48h) holds DEFAULT_ADMIN + UPGRADER on every
- *     contract.
+ *     proxy and administers ComplianceRegistry.
  *   - Governance Safe (3-of-5, out-of-band) is the sole proposer, executor and canceller on the
  *     Timelock. OZ grants CANCELLER to every proposer in the constructor, so the holder set is asserted
  *     exhaustively rather than probed address by address.
@@ -23,18 +24,18 @@
  *
  * Required env:
  *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller
- *   GUARDIAN_SAFE  guardian multisig (2-of-3), DarkPool pauser, NoxRegistry slasher, NoxRewardPool
- *                  admin + distributor. Explicitly NOT a Timelock canceller. Off test chains no owner of
- *                  one Safe may own the other, and each Safe needs a threshold of at least 2, no enabled
- *                  module and no guard (warnings on test chains), and must run the official Safe v1.3.0 or
+ *   GUARDIAN_SAFE  guardian multisig (2-of-3), DarkPool pauser, NoxRegistry and KageRegistry slasher,
+ *                  NoxRewardPool admin + distributor. Explicitly NOT a Timelock canceller. Off test chains
+ *                  no owner of one Safe may own the other, and each Safe needs a threshold of at least 2, no
+ *                  enabled module and no guard (warnings on test chains), and must run the official Safe v1.3.0 or
  *                  v1.4.1 proxy code (SAFE_PROXY_CODE_HASHES) over an official Safe v1.3.0 or v1.4.1
  *                  singleton (SAFE_SINGLETONS).
  *   STAKING_TOKEN  ERC20 staking token. Required off local; a dev MockERC20 is deployed only on
  *                  hardhat/localhost, because it has an unpermissioned mint and NoxRegistry writes the
  *                  token once with no update path. Off test chains it must be the chain's WETH or USDC.
  * Required off the test chains (SHORT_DELAY_CHAIN_IDS), optional on them:
- *   COMPLIANCE_PUBLIC_KEY_X, COMPLIANCE_PUBLIC_KEY_Y  the compliance public key (the committee key); no
- *                          secret touches this machine. Off test chains this is the only accepted source.
+ *   COMPLIANCE_PUBLIC_KEY_X, COMPLIANCE_PUBLIC_KEY_Y  the compliance public key (the compliance committee's
+ *                          key); no secret touches this machine. Off test chains this is the only accepted source.
  *   MIN_STAKE, MIN_STAKE_FLOOR  Nox stake and its permanent floor, in whole staking tokens (decimals read
  *                          from the token), e.g. 1000 or 0.5. Default 1 each on test chains.
  * Optional env:
@@ -774,8 +775,8 @@ export interface ComplianceKey {
 
 /**
  * Resolves the compliance key from exactly one source. Off the test chains only a public key is accepted: the
- * launch key is the committee's, which has no single secret, and a secret generated or pasted here would leave one
- * machine able to decrypt every note forever.
+ * launch key is the compliance committee's, which has no single secret, and a secret generated or pasted here would
+ * leave one machine able to decrypt every note forever.
  */
 export function resolveComplianceKey(
   chainId: bigint,
@@ -822,8 +823,8 @@ export function resolveComplianceKey(
   }
   if (!isTestChain(chainId)) {
     throw new Error(
-      `chain id ${chainId} takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only (the committee key); a ` +
-        "generated or supplied secret is accepted only on test chains.",
+      `chain id ${chainId} takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only (the compliance ` +
+        "committee's key); a generated or supplied secret is accepted only on test chains.",
     );
   }
   const suppliedSk = configuredSk ?? localFixtureSk;
@@ -1854,7 +1855,7 @@ export async function deploy(
   console.log(`  Classified fee assets: ${feeAssets.join(", ")}`);
   console.log();
 
-  console.log("Step 7b: ComplianceRegistry (social audit log)...");
+  console.log("Step 7b: ComplianceRegistry (disclosure log)...");
   const complianceRegistry = await (
     await ethers.getContractFactory("ComplianceRegistry")
   ).deploy(timelockAddr, committeeThreshold, committeeSize);
@@ -2780,7 +2781,7 @@ export async function deploy(
       );
     } else {
       console.log(
-        "  - The compliance key was supplied as a public key; its secret shares stay with the committee.",
+        "  - The compliance key was supplied as a public key; its secret shares stay with the compliance committee.",
       );
     }
     console.log();

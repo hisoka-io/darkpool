@@ -291,7 +291,7 @@ export class TestWallet {
     const [changeMint] = await this.selfMints(1);
 
     // Delegated to the shipped assembler, so this suite grades @hisoka/wallets rather than a parallel copy.
-    // Change derivation, parents packing and the merkle-index cross-check all live there now.
+    // Change derivation, parents packing and the merkle-index cross-check all live in the assembler.
     const assembled = await assembleWithdraw(this.assemblyCtx(), {
       input: {
         note: noteToInput(input.note),
@@ -333,7 +333,7 @@ export class TestWallet {
     }
 
     const [changeMint] = await this.selfMints(1);
-    // PARENTS_HIDDEN on the memo and the change parents packing are the assembler's job now.
+    // The assembler sets PARENTS_HIDDEN on the memo and packs the change note's parents.
     const assembled = await assembleTransfer(this.assemblyCtx(), {
       input: {
         note: noteToInput(input.note),

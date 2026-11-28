@@ -21,7 +21,7 @@
 // `eph` and the binding is never attacked. This harness attacks it.
 //
 // SCOPE -- WHY THIS IS NOT A DOUBLE-SPEND. `psi` is one of the 8 PLAINTEXT fields of the leaf commitment
-// (circuits/shared/src/common/note.nr:42,56) and `verify_spend` reads `note.psi` from that committed note
+// (circuits/shared/src/common/note.nr:39,54) and `verify_spend` reads `note.psi` from that committed note
 // rather than re-deriving it (circuits/shared/src/spend.nr:20). The Merkle inclusion proof therefore pins psi
 // for the entire life of the note, so one leaf can never yield two nullifiers. `psi_is_merkle_bound_not_rederived`
 // pins that structural fact so a future refactor that starts re-deriving psi on the spend path fails here.
@@ -418,7 +418,7 @@ fn psi_is_merkle_bound_not_rederived() {
     let c_pk = compliance_pk();
     let forged_psi = psi(derive_cek(EPH, c_pk, EPH_FORGE));
 
-    // The leaf commits psi (note.nr:42,56), so a note carrying forged_psi has exactly one nullifier per index.
+    // The leaf commits psi (note.nr:39,54), so a note carrying forged_psi has exactly one nullifier per index.
     let nf_a = nullifier(forged_psi, 7);
     let nf_b = nullifier(forged_psi, 7);
     assert(nf_a == nf_b, "a committed psi must yield one nullifier per leaf index");
