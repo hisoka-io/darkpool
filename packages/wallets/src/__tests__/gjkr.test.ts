@@ -18,7 +18,11 @@ import {
   pedersenCommit,
   pedersenVerifyShare,
   runGjkrDkg,
+  isValidFeldmanComplaint,
+  reconstructDealerPolynomial,
+  DualShare,
 } from "../tss/gjkr.js";
+import { feldmanCommit } from "../tss/vss.js";
 import {
   partialDecrypt,
   combine,
@@ -98,6 +102,77 @@ describe("gjkr: full (3,5) DKG", () => {
     expect(bad.qual.length).toBe(4);
     const c = interpolateAtZero(bad.shares, [1n, 3n, 4n]);
     expect(pointEq(scalarBaseMul(c), bad.C)).toBe(true);
+  });
+});
+
+describe("gjkr: complaint rounds", () => {
+  it("a false complainer in a 2-of-3 group disqualifies no dealer and reconstructs no honest secret", async () => {
+    const r = await runGjkrDkg(3, 2, CONTEXT, {
+      falseComplainers: new Set([3n]),
+    });
+    expect(r.disqualified).toEqual([]);
+    expect(r.qual).toEqual([1n, 2n, 3n]);
+    // Member 3 holds z_3; had z_1 and z_2 been reconstructed in public it would hold the group secret.
+    expect([...r.reconstructed.keys()]).toEqual([]);
+    const c = interpolateAtZero(r.shares, [1n, 2n]);
+    expect(pointEq(scalarBaseMul(c), r.C)).toBe(true);
+  });
+
+  it("a QUAL dealer with bad Feldman commitments is reconstructed, not allowed to abort, and C stays consistent", async () => {
+    const r = await runGjkrDkg(5, 3, CONTEXT, {
+      badFeldmanDealers: new Set([2n]),
+    });
+    expect(r.qual).toEqual([1n, 2n, 3n, 4n, 5n]);
+    expect([...r.reconstructed.keys()]).toEqual([2n]);
+    const c = interpolateAtZero(r.shares, [1n, 3n, 5n]);
+    expect(pointEq(scalarBaseMul(c), r.C)).toBe(true);
+    for (const [id, s] of r.shares)
+      expect(pointEq(r.V.get(id)!, scalarBaseMul(s))).toBe(true);
+  });
+
+  it("isValidFeldmanComplaint accepts only a Pedersen-valid share that fails Feldman", async () => {
+    const t = 3;
+    const a = Array.from({ length: t }, () => randScalar());
+    const b = Array.from({ length: t }, () => randScalar());
+    const pedersen = await pedersenCommit(a, b);
+    const feldman = feldmanCommit(a);
+    const tampered = [feldman[0], feldman[1], scalarBaseMul(randScalar())];
+    const share: DualShare = { f: polyEval(a, 4n), fPrime: polyEval(b, 4n) };
+    const forged: DualShare = { f: modSub(share.f + 1n), fPrime: share.fPrime };
+    expect(await isValidFeldmanComplaint(4n, share, pedersen, feldman)).toBe(
+      false,
+    );
+    expect(await isValidFeldmanComplaint(4n, forged, pedersen, feldman)).toBe(
+      false,
+    );
+    expect(await isValidFeldmanComplaint(4n, share, pedersen, tampered)).toBe(
+      true,
+    );
+    expect(
+      await isValidFeldmanComplaint(4n, share, pedersen, feldman.slice(0, 2)),
+    ).toBe(true);
+  });
+
+  it("reconstructDealerPolynomial ignores reveals that fail Pedersen and needs t valid ones", async () => {
+    const t = 3;
+    const a = Array.from({ length: t }, () => randScalar());
+    const b = Array.from({ length: t }, () => randScalar());
+    const pedersen = await pedersenCommit(a, b);
+    const reveal = (j: bigint): DualShare => ({
+      f: polyEval(a, j),
+      fPrime: polyEval(b, j),
+    });
+    const revealed = new Map<bigint, DualShare>([
+      [1n, { f: modSub(reveal(1n).f + 1n), fPrime: reveal(1n).fPrime }],
+      [2n, reveal(2n)],
+      [4n, reveal(4n)],
+      [5n, reveal(5n)],
+    ]);
+    expect(await reconstructDealerPolynomial(revealed, pedersen, t)).toEqual(a);
+    revealed.delete(5n);
+    await expect(
+      reconstructDealerPolynomial(revealed, pedersen, t),
+    ).rejects.toThrow(/needs 3 Pedersen-valid reveals, got 2/);
   });
 });
 
