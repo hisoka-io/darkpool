@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { ethers, network, upgrades } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import type {
   ContractTransactionResponse,
   Interface,
@@ -317,6 +317,11 @@ const FROZEN_VIEWS: readonly (readonly [string, string, readonly string[]])[] =
     ["isKnownRoot(bytes32)", "0x6d9833e3", ["bool"]],
     ["isNullifierSpent(bytes32)", "0xd5a4e325", ["bool"]],
     ["complianceKey()", "0x3c07a672", ["uint256", "uint256", "uint256"]],
+    [
+      "previousComplianceKey()",
+      "0x2a75b371",
+      ["uint256", "uint256", "uint256", "uint64"],
+    ],
     ["isValidPublicMemo(bytes32)", "0xa9c7c11b", ["bool"]],
     ["isPublicMemoSpent(bytes32)", "0xec3a2609", ["bool"]],
     ["verifier(uint256)", "0x8d129178", ["address"]],
@@ -1002,6 +1007,7 @@ describe("Freeze list: values every pool reader depends on", function () {
       await mined(governance.setVerifier(0, f.stubs[1]));
       const [nx, ny] = mulPointEscalar(Base8, 5n);
       await mined(governance.rotateComplianceKey(nx, ny));
+      await time.increase(await f.pool.COMPLIANCE_KEY_OVERLAP());
       await mined(governance.rotateComplianceKey(CX, CY));
       for (const entry of INSERTING) {
         await mined(send(f, vectorFor(entry, await contextFor(f, entry))));
