@@ -1,18 +1,21 @@
-import type { ConfirmationPolicy } from "../config.js";
-
 /**
  * Pre-flight privacy meter for an exit (withdraw, or an adaptor action that publishes asset and value).
  *
  * The anonymity set follows the non-heuristic pipeline of Guo, Chaliasos, Feng and Xu, "The Anonymity Gap"
- * (arXiv 2608.22987): the temporal baseline is every deposit in the tree at the proof's root, then public
- * constraints prune it. Here the constraints are Howl's: the exit names its asset and value, value of an asset
- * only ever comes from deposits of that asset (a private swap moves value between owners, it never converts it),
- * and a join is the only action that adds two notes' values. A pruned deposit is one that provably cannot fund
- * the exit, so the true source always survives. The set is counted in distinct depositor addresses, as the paper
- * does. It is a ceiling: an analyst that also solves the value flow across earlier exits can prune further.
+ * (arXiv 2608.22987): the temporal baseline is every value source in the tree at the proof's root, then public
+ * constraints prune it. Howl's constraints: every circuit binds each output's asset to an input's asset (Kage
+ * also requires the two swapped assets to differ), so value of an asset enters a note only through a deposit or
+ * a public claim of that asset. The one public conversion is an adaptor action, a withdraw of one asset and a
+ * public memo of another in the same transaction, which the trace records, so an adaptor claim's sources are
+ * those of the adaptor's withdraw. A join, or a settlement module that spends two or more notes, is the only
+ * action that adds two notes' values. A pruned source is one that provably cannot fund the exit, so the true
+ * source survives whenever the trace is complete. The set is counted in distinct funder addresses, as the paper
+ * does. It is a ceiling: an analyst that also solves value flow across earlier exits can prune further.
  *
  * The linkers are wallet-local: they read the wallet's own deposits, which never leave the device.
  */
+
+const ADDRESS = /^0x[0-9a-f]{40}$/;
 
 export interface TraceDeposit {
   readonly leafIndex: number;
@@ -25,11 +28,38 @@ export interface TraceDeposit {
   readonly timestamp: bigint;
 }
 
+/** An adaptor's public conversion: the pool withdraw whose output the adaptor re-shielded as another asset. */
+export interface TraceConversion {
+  readonly assetIn: string;
+  readonly valueIn: bigint;
+  /** Leaf count at the root the adaptor's withdraw proved against. */
+  readonly rootLeafCount: number;
+}
+
+/** A public memo (`publicTransfer`) claimed into a note (`publicClaim`). */
+export interface TraceClaim {
+  /** Leaf of the note the claim inserted. */
+  readonly leafIndex: number;
+  /** Lowercase 0x address. */
+  readonly assetId: string;
+  readonly value: bigint;
+  /** Lowercase 0x address that sent the `publicTransfer`. */
+  readonly funder: string;
+  /** Present exactly when `funder` is one of the trace's adaptors. */
+  readonly conversion?: TraceConversion;
+}
+
 /** The public pool trace the meter needs. Every list ascends by leaf index. */
 export interface PublicTrace {
   readonly deposits: readonly TraceDeposit[];
-  /** Output leaf of every join (standard or multisig): the only action that adds two notes' values. */
+  readonly claims: readonly TraceClaim[];
+  /**
+   * Output leaves of every action that can add two notes' values: standard and multisig joins, and every
+   * settlement module that spends two or more notes, except Kage, whose circuit binds each output to one input.
+   */
   readonly joinOutputs: readonly number[];
+  /** Lowercase 0x addresses of the pool's adaptor contracts. */
+  readonly adaptors: readonly string[];
   /** Leaf count at the pool's newest root. */
   readonly headLeafCount: number;
 }
@@ -69,13 +99,18 @@ export interface Finding {
 }
 
 export interface SetEstimate {
-  /** Deposits in the tree at the root (the temporal baseline), and their depositors. */
-  readonly baselineDeposits: number;
+  /** Deposits and non-adaptor claims in the tree at the root (the temporal baseline), and their funders. */
+  readonly baselineSources: number;
   readonly baselineDepositors: number;
-  /** After the asset rule. */
+  /** Direct sources of the exit's asset, before the value rule. */
   readonly assetDepositors: number;
-  /** After the value rule: the anonymity set. */
+  /** After the value rule, with adaptor claims traced back through their conversions: the anonymity set. */
   readonly depositors: number;
+}
+
+export interface CandidateSources {
+  readonly deposits: readonly TraceDeposit[];
+  readonly claims: readonly TraceClaim[];
 }
 
 export interface MeterReport {
@@ -124,27 +159,58 @@ function anyBetween(
 
 type ExitShape = Pick<ExitIntent, "assetId" | "value">;
 
-function assetRule(intent: ExitShape) {
-  return (d: TraceDeposit): boolean => d.assetId === intent.assetId;
-}
-
-function valueRule(trace: PublicTrace, intent: ExitShape, leafCount: number) {
-  return (d: TraceDeposit): boolean =>
-    d.value >= intent.value ||
-    anyBetween(trace.joinOutputs, d.leafIndex, leafCount);
-}
-
-/** Deposits that can fund `intent` at a root over the first `leafCount` leaves, under the public rules only. */
-export function candidateDeposits(
+function collect(
   trace: PublicTrace,
   intent: ExitShape,
   leafCount: number,
-): TraceDeposit[] {
-  const asset = assetRule(intent);
-  const value = valueRule(trace, intent, leafCount);
-  return trace.deposits.filter(
-    (d) => d.leafIndex < leafCount && asset(d) && value(d),
-  );
+  deposits: Set<TraceDeposit>,
+  claims: Set<TraceClaim>,
+  traced: Set<TraceClaim>,
+): void {
+  const funds = (leafIndex: number, assetId: string, value: bigint): boolean =>
+    leafIndex < leafCount &&
+    assetId === intent.assetId &&
+    (value >= intent.value ||
+      anyBetween(trace.joinOutputs, leafIndex, leafCount));
+  for (const d of trace.deposits) {
+    if (funds(d.leafIndex, d.assetId, d.value)) deposits.add(d);
+  }
+  for (const c of trace.claims) {
+    if (!funds(c.leafIndex, c.assetId, c.value)) continue;
+    if (c.conversion === undefined) {
+      claims.add(c);
+    } else if (!traced.has(c)) {
+      traced.add(c);
+      collect(
+        trace,
+        { assetId: c.conversion.assetIn, value: c.conversion.valueIn },
+        c.conversion.rootLeafCount,
+        deposits,
+        claims,
+        traced,
+      );
+    }
+  }
+}
+
+/**
+ * Sources that can fund `intent` at a root over the first `leafCount` leaves, under the public rules only. An
+ * adaptor claim is replaced by the sources of the withdraw it converted, so a cross-asset source survives.
+ */
+export function candidateSources(
+  trace: PublicTrace,
+  intent: ExitShape,
+  leafCount: number,
+): CandidateSources {
+  const deposits = new Set<TraceDeposit>();
+  const claims = new Set<TraceClaim>();
+  collect(trace, intent, leafCount, deposits, claims, new Set());
+  const byLeaf = (a: { leafIndex: number }, b: { leafIndex: number }) =>
+    a.leafIndex - b.leafIndex;
+  return {
+    deposits: [...deposits].sort(byLeaf),
+    claims: [...claims].sort(byLeaf),
+  };
 }
 
 export function estimateSet(
@@ -152,16 +218,24 @@ export function estimateSet(
   intent: ExitShape,
   leafCount: number,
 ): SetEstimate {
-  const baseline = trace.deposits.filter((d) => d.leafIndex < leafCount);
-  const assetOk = baseline.filter(assetRule(intent));
-  const valueOk = candidateDeposits(trace, intent, leafCount);
-  const depositors = (ds: readonly TraceDeposit[]): number =>
-    new Set(ds.map((d) => d.depositor)).size;
+  const deposits = trace.deposits.filter((d) => d.leafIndex < leafCount);
+  const claims = trace.claims.filter(
+    (c) => c.leafIndex < leafCount && c.conversion === undefined,
+  );
+  const funders = (
+    ds: readonly TraceDeposit[],
+    cs: readonly TraceClaim[],
+  ): number =>
+    new Set([...ds.map((d) => d.depositor), ...cs.map((c) => c.funder)]).size;
+  const found = candidateSources(trace, intent, leafCount);
   return {
-    baselineDeposits: baseline.length,
-    baselineDepositors: depositors(baseline),
-    assetDepositors: depositors(assetOk),
-    depositors: depositors(valueOk),
+    baselineSources: deposits.length + claims.length,
+    baselineDepositors: funders(deposits, claims),
+    assetDepositors: funders(
+      deposits.filter((d) => d.assetId === intent.assetId),
+      claims.filter((c) => c.assetId === intent.assetId),
+    ),
+    depositors: funders(found.deposits, found.claims),
   };
 }
 
@@ -196,8 +270,22 @@ export function oneTwoFive(value: bigint): bigint[] {
   return pieces;
 }
 
+function address(
+  value: string,
+  what: string,
+  code: "TRACE_INVALID" | "INTENT_INVALID",
+): void {
+  if (!ADDRESS.test(value)) {
+    throw new PrivacyMeterError(
+      code,
+      `${what} ${value} must be a lowercase 0x address of 40 hex digits`,
+    );
+  }
+}
+
 function validate(
   trace: PublicTrace,
+  own: readonly TraceDeposit[],
   intent: ExitIntent,
   policy: MeterPolicy,
 ): void {
@@ -205,13 +293,49 @@ function validate(
     trace.deposits.map((d) => d.leafIndex),
     "deposits",
   );
+  ascending(
+    trace.claims.map((c) => c.leafIndex),
+    "claims",
+  );
   ascending(trace.joinOutputs, "joinOutputs");
+  for (const a of trace.adaptors) address(a, "adaptor", "TRACE_INVALID");
+  const adaptors = new Set(trace.adaptors);
+  for (const d of [...trace.deposits, ...own]) {
+    address(d.assetId, `deposit ${d.leafIndex} asset`, "TRACE_INVALID");
+    address(d.depositor, `deposit ${d.leafIndex} depositor`, "TRACE_INVALID");
+  }
+  for (const c of trace.claims) {
+    address(c.assetId, `claim ${c.leafIndex} asset`, "TRACE_INVALID");
+    address(c.funder, `claim ${c.leafIndex} funder`, "TRACE_INVALID");
+    if (adaptors.has(c.funder) !== (c.conversion !== undefined)) {
+      throw new PrivacyMeterError(
+        "TRACE_INVALID",
+        `claim ${c.leafIndex}: a conversion must be recorded exactly when the funder is an adaptor`,
+      );
+    }
+    if (c.conversion !== undefined) {
+      address(
+        c.conversion.assetIn,
+        `claim ${c.leafIndex} conversion asset`,
+        "TRACE_INVALID",
+      );
+      const r = c.conversion.rootLeafCount;
+      if (!Number.isSafeInteger(r) || r < 1 || r > c.leafIndex) {
+        throw new PrivacyMeterError(
+          "TRACE_INVALID",
+          `claim ${c.leafIndex}: conversion root leaf count ${r} is outside [1, ${c.leafIndex}]`,
+        );
+      }
+    }
+  }
   if (!Number.isSafeInteger(trace.headLeafCount) || trace.headLeafCount < 1) {
     throw new PrivacyMeterError(
       "TRACE_INVALID",
       `headLeafCount ${trace.headLeafCount} is not a positive integer`,
     );
   }
+  address(intent.assetId, "exit asset", "INTENT_INVALID");
+  address(intent.recipient, "exit recipient", "INTENT_INVALID");
   if (intent.value <= 0n) {
     throw new PrivacyMeterError(
       "INTENT_INVALID",
@@ -245,15 +369,17 @@ export function meterExit(
   intent: ExitIntent,
   policy: MeterPolicy,
 ): MeterReport {
-  validate(trace, intent, policy);
+  validate(trace, own, intent, policy);
   const atRoot = estimateSet(trace, intent, intent.rootLeafCount);
   const atHead = estimateSet(trace, intent, trace.headLeafCount);
   const findings: Finding[] = [];
   const ownDepositors = new Set(own.map((d) => d.depositor));
 
   if (
-    ownDepositors.has(intent.recipient) ||
-    trace.deposits.some((d) => d.depositor === intent.recipient)
+    !trace.adaptors.includes(intent.recipient) &&
+    (ownDepositors.has(intent.recipient) ||
+      trace.deposits.some((d) => d.depositor === intent.recipient) ||
+      trace.claims.some((c) => c.funder === intent.recipient))
   ) {
     findings.push({
       code: "RECIPIENT_HAS_DEPOSITED",
@@ -345,26 +471,4 @@ export function meterExit(
       ? "fair"
       : "strong";
   return { rating, atRoot, atHead, findings };
-}
-
-export interface RootPolicy {
-  /** The everyday pin: the newest root at the chain's spendable depth. */
-  readonly everyday: ConfirmationPolicy;
-  /** Exits at or above `largeExit[asset]` pin a finalized root instead. */
-  readonly largeExit: ReadonlyMap<string, bigint>;
-}
-
-/**
- * The pin for one exit: the newest root by default, a finalized root for a large exit, where a reorg that drops
- * the root would cost the most. An asset with no threshold is treated as large, so it fails toward finality.
- */
-export function rootPolicyFor(
-  assetId: string,
-  value: bigint,
-  policy: RootPolicy,
-): ConfirmationPolicy {
-  const threshold = policy.largeExit.get(assetId);
-  if (threshold === undefined || value >= threshold)
-    return { kind: "tag", tag: "finalized" };
-  return policy.everyday;
 }

@@ -67,6 +67,7 @@ describe("dust guard", () => {
       expect(e instanceof DustGuardError && e.detail).toEqual({
         assetId: USDC,
         eligible: "1200",
+        remintable: "0",
         quarantined: "1",
         target: "1201",
       });
@@ -86,6 +87,7 @@ describe("dust guard", () => {
         n(8, 5n, PUBLIC_UNREVIEWED, true),
       ],
       GUARD,
+      "private",
     );
     expect(s.eligible.map((e) => e.leafIndex)).toEqual([1, 4, 5]);
     expect(s.quarantined.map((q) => [q.note.leafIndex, q.reasons])).toEqual([
@@ -95,6 +97,59 @@ describe("dust guard", () => {
       [7, ["NO_FLOOR_FOR_ASSET"]],
       [8, ["FLAGGED", "UNSOLICITED", "BELOW_DUST_FLOOR"]],
     ]);
+  });
+
+  it("keeps an issued-address note above the floor out of an exit, where its payer would see the recipient", () => {
+    const notes = [n(10, 500n, SELF), n(11, 101n, ISSUED_UNREVIEWED)];
+    const exitIntent = { op: "WITHDRAW", assetId: USDC, target: 100n } as const;
+    expect(planSpend(notes, exitIntent).steps[0]?.inputs).toEqual([11]);
+    const guarded = guardedPlanSpend(notes, exitIntent, GUARD);
+    expect(guarded.plan.steps[0]?.inputs).toEqual([10]);
+    expect(guarded.quarantined.map((q) => q.reasons)).toEqual([
+      ["INCOMING_IN_EXIT"],
+    ]);
+    const transfer = { op: "TRANSFER", assetId: USDC, target: 100n } as const;
+    expect(
+      guardedPlanSpend(notes, transfer, GUARD).plan.steps[0]?.inputs,
+    ).toEqual([11]);
+  });
+
+  it("asks for a self re-mint when only accepted incoming notes would cover an exit", () => {
+    const notes = [n(1, 100n, SELF), n(2, 1_000n, ACCEPTED)];
+    const intent = { op: "WITHDRAW", assetId: USDC, target: 500n } as const;
+    let caught: unknown = null;
+    try {
+      guardedPlanSpend(notes, intent, GUARD);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught instanceof DustGuardError && caught.code).toBe(
+      "NEEDS_SELF_REMINT",
+    );
+    expect(caught instanceof DustGuardError && caught.detail).toEqual({
+      assetId: USDC,
+      eligible: "100",
+      remintable: "1000",
+      quarantined: "1000",
+      target: "500",
+    });
+    const transfer = { op: "TRANSFER", assetId: USDC, target: 500n } as const;
+    expect(
+      guardedPlanSpend(notes, transfer, GUARD).plan.steps[0]?.inputs,
+    ).toEqual([2]);
+  });
+
+  it("asks for a review when only quarantined notes hold the asset", () => {
+    const intent = { op: "WITHDRAW", assetId: USDC, target: 100n } as const;
+    expect(() =>
+      guardedPlanSpend([n(1, 500n, PUBLIC_UNREVIEWED)], intent, GUARD),
+    ).toThrow(/NEEDS_QUARANTINED_NOTES/);
+  });
+
+  it("passes the planner's refusal through when quarantined notes could not cover the gap either", () => {
+    const notes = [n(1, 100n, SELF), n(2, 1n, PUBLIC_UNREVIEWED)];
+    const intent = { op: "TRANSFER", assetId: USDC, target: 5_000n } as const;
+    expect(() => guardedPlanSpend(notes, intent, GUARD)).toThrow(PlanError);
   });
 
   it("passes the planner's own refusal through when nothing is quarantined", () => {
