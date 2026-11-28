@@ -197,8 +197,16 @@ export function noteToInput(note: Note): NoteInput {
 }
 
 export async function deployDarkPoolFixture() {
-  const [deployer, alice, bob, charlie, attacker, compliance, relayer] =
-    await ethers.getSigners();
+  const [
+    deployer,
+    alice,
+    bob,
+    charlie,
+    attacker,
+    compliance,
+    relayer,
+    hardPauser,
+  ] = await ethers.getSigners();
 
   const Poseidon2Factory = await ethers.getContractFactory("Poseidon2");
   const poseidon2Lib = await Poseidon2Factory.deploy();
@@ -301,6 +309,7 @@ export async function deployDarkPoolFixture() {
         deployer.address,
         deployer.address,
         deployer.address,
+        hardPauser.address,
       ],
     ],
     { kind: "uups", unsafeAllow: ["external-library-linking"] },
@@ -319,6 +328,7 @@ export async function deployDarkPoolFixture() {
     attacker,
     compliance,
     relayer,
+    hardPauser,
   };
 }
 

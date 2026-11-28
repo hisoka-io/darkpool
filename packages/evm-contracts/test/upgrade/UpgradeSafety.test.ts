@@ -29,7 +29,8 @@ const UUPS_OPTS = {
 };
 
 async function deployDistinctRoles() {
-  const [admin, pauser, upgrader, outsider] = await ethers.getSigners();
+  const [admin, pauser, upgrader, outsider, hardPauser] =
+    await ethers.getSigners();
 
   const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
   await pos.waitForDeployment();
@@ -61,6 +62,7 @@ async function deployDistinctRoles() {
     pauser: pauser.address,
     upgrader: upgrader.address,
     verifierRegistry: upgrader.address,
+    hardPauser: hardPauser.address,
   };
 
   const proxy = (await upgrades.deployProxy(DarkPoolFactory, [params], {

@@ -865,10 +865,14 @@ describe("launch-chain rules: pure checks", function () {
         [
           "governance delay",
           () =>
-            withEnv({ TIMELOCK_MIN_DELAY_SECS: "0" }, () =>
-              governanceDelays(HARDHAT),
+            withEnv(
+              {
+                TIMELOCK_MIN_DELAY_SECS: "0",
+                ALLOW_SHORT_GOVERNANCE_DELAY: "1",
+              },
+              () => governanceDelays(HARDHAT),
             ),
-          "TIMELOCK_MIN_DELAY_SECS=0 is below the 172800s production default",
+          "ALLOW_SHORT_GOVERNANCE_DELAY=1 is refused on chain id 31337",
         ],
         [
           "SOKA",
@@ -1743,6 +1747,7 @@ describe("Kage module deployment on the in-process chain", function () {
       MULTISIG_VERIFIERS: "",
       TIMELOCK_MIN_DELAY_SECS: "0",
       ADMIN_TRANSFER_DELAY_SECS: "0",
+      ALLOW_SHORT_GOVERNANCE_DELAY: "1",
       KAGE_MODULE: "on",
       KAGE_STAKING_TOKEN: kageToken,
       KAGE_MIN_STAKE: "10000",
@@ -2712,7 +2717,7 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
       [
         "short governance delay",
         { TIMELOCK_MIN_DELAY_SECS: "60" },
-        "TIMELOCK_MIN_DELAY_SECS=60 is below the 172800s production default",
+        "TIMELOCK_MIN_DELAY_SECS=60 is below the 604800s stage-0 exit window",
       ],
       [
         "missing fee asset",

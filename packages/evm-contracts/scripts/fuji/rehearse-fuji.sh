@@ -17,7 +17,8 @@
 #   MODE                    fork (default) or live
 #   SECRETS_DIR             live mode: mode-700 directory for the Safe owner keys and the compliance secret
 #   FORK_RPC_URL            Fuji RPC: fork source, and the live endpoint (default https://api.avax-test.network/ext/bc/C/rpc)
-#   GOV_DELAY_SECS          Timelock and DarkPool admin-transfer delay (default 60)
+#   GOV_DELAY_SECS          Timelock and DarkPool admin-transfer delay (default 60; passed with
+#                           ALLOW_SHORT_GOVERNANCE_DELAY=1, which deploy.ts accepts on Fuji and refuses on launch chains)
 #   REUSE_TOKENS_AND_SAFES  live mode: "1" resumes after a failed stack deploy, reusing the recorded test tokens, Safe
 #                           owners and Safes (all three records and the owner keys must exist) instead of creating them
 #
@@ -179,7 +180,7 @@ echo "[5/8] Deploying the Howl stack (Kage module on, governance delay ${GOV_DEL
 step_begin
 GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" STAKING_TOKEN="$MWETH" KAGE_STAKING_TOKEN="$MWETH" \
   FEE_ASSETS="$MUSDC,$MWETH,$MDAI" KAGE_MODULE=on \
-  TIMELOCK_MIN_DELAY_SECS="$GOV_DELAY_SECS" ADMIN_TRANSFER_DELAY_SECS="$GOV_DELAY_SECS" \
+  TIMELOCK_MIN_DELAY_SECS="$GOV_DELAY_SECS" ADMIN_TRANSFER_DELAY_SECS="$GOV_DELAY_SECS" ALLOW_SHORT_GOVERNANCE_DELAY=1 \
   hh scripts/deploy.ts | tee "$WORK/deploy.log"
 step_end "deploy"
 grep -q "Governance topology verified; proceeding to renounce." "$WORK/deploy.log" || fail "deploy preflight"

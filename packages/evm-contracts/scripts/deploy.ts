@@ -4,13 +4,16 @@
  * DarkPool, NoxRegistry, NoxRewardPool and KageRegistry are UUPS proxies initialized atomically (impl +
  * initialize in one tx); the other contracts are fixed deployments.
  * Governance:
- *   - OZ TimelockController (TIMELOCK_MIN_DELAY_SECS, default 48h) holds DEFAULT_ADMIN + UPGRADER on every
- *     proxy and administers ComplianceRegistry.
+ *   - OZ TimelockController (TIMELOCK_MIN_DELAY_SECS, default 7 days: the stage-0 exit window in
+ *     GOVERNANCE_STAGES) holds DEFAULT_ADMIN + UPGRADER on every proxy and administers ComplianceRegistry.
  *   - Governance Safe (3-of-5, out-of-band) is the sole proposer, executor and canceller on the
  *     Timelock. OZ grants CANCELLER to every proposer in the constructor, so the holder set is asserted
  *     exhaustively rather than probed address by address.
- *   - Guardian Safe (2-of-3, out-of-band) holds the DarkPool PAUSER role and NOT the Timelock CANCELLER
- *     role. The pauser must not be able to veto its own unpause; see the wiring note at Step 8.
+ *   - Guardian Safe (2-of-3, out-of-band) holds the DarkPool PAUSER role (soft pause: withdraw stays open)
+ *     and NOT the Timelock CANCELLER role. The pauser must not be able to veto its own unpause; see the
+ *     wiring note at Step 8.
+ *   - Governance Safe also holds the DarkPool HARD_PAUSER role directly (hard pause: shuts withdraw for at
+ *     most 72h, then a 72h cooldown). Off test chains its threshold must exceed the guardian's.
  *   - The deploying EOA renounces all power before the script exits; every wiring assertion that can be
  *     evaluated beforehand runs in the preflight, so the renounce is the last irreversible act.
  *
@@ -23,7 +26,7 @@
  *   address taken from an earlier record can write an older layout into the new one.
  *
  * Required env:
- *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller
+ *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller, DarkPool hard pauser
  *   GUARDIAN_SAFE  guardian multisig (2-of-3), DarkPool pauser, NoxRegistry and KageRegistry slasher,
  *                  NoxRewardPool admin + distributor. Explicitly NOT a Timelock canceller. Off test chains
  *                  no owner of one Safe may own the other, and each Safe needs a threshold of at least 2, no
@@ -56,10 +59,11 @@
  *     KAGE_STAKING_TOKEN   solver stake token; required off local (local default: the Nox staking token)
  *     KAGE_MIN_STAKE, KAGE_MIN_STAKE_FLOOR  in whole tokens, scaled by its decimals (default 1 each on test chains)
  *     KAGE_EXIT_DELAY_SECS solver exit delay, at least 86400 (default 604800 = 7 days)
- *   TIMELOCK_MIN_DELAY_SECS    Timelock minimum delay in seconds (default 172800 = 48h)
+ *   TIMELOCK_MIN_DELAY_SECS    Timelock minimum delay in seconds (default 604800 = 7 days)
  *   ADMIN_TRANSFER_DELAY_SECS  AccessControlDefaultAdminRules DEFAULT_ADMIN transfer delay in seconds on
- *                              DarkPool, NoxRegistry and NoxRewardPool (default 172800 = 48h)
- *                          Either may be 0, but a value below 48h is refused outside SHORT_DELAY_CHAIN_IDS.
+ *                              DarkPool, NoxRegistry and NoxRewardPool (default 604800 = 7 days)
+ *   ALLOW_SHORT_GOVERNANCE_DELAY  "1" lets either delay go below the stage-0 minimum; accepted only on
+ *                              SHORT_DELAY_CHAIN_IDS and refused under the launch rules.
  *   SKIP_EXPLORER_VERIFY   "true" skips block-explorer verification (forks and rehearsals)
  *   FORCE_LAUNCH_RULES     "1" makes chain 31337 (a hardhat fork rehearsal) enforce every launch-chain refusal,
  *                          evaluated for the forked chain when Hardhat reports a fork of a non-test chain, else
@@ -95,9 +99,22 @@ import {
 const BJJ_SUBGROUP_ORDER =
   2736030358979909402780800718157159386076813972158567259200215660948447373041n;
 
-// Production default: a 48h timelock, and a 2-step DEFAULT_ADMIN transfer delay (AccessControlDefaultAdminRules)
-// that matches it.
-const DEFAULT_GOVERNANCE_DELAY = 48n * 60n * 60n;
+const DAY = 24n * 60n * 60n;
+/**
+ * Exit window per governance stage: every queued upgrade waits at least `minDelay`, so users can leave first. Stage 0
+ * is a fresh deploy (governance Safe plus security council); stage 1 follows the first audits with a council of at
+ * least 8 members acting at 75% or more, most of them outside the team; stage 2 is the frozen kernel, where only
+ * modules (verifiers, settlement modules, the compliance key) still change.
+ */
+export const GOVERNANCE_STAGES = [
+  { stage: 0, minDelay: 7n * DAY, recommendedDelay: 7n * DAY },
+  { stage: 1, minDelay: 14n * DAY, recommendedDelay: 30n * DAY },
+  { stage: 2, minDelay: 30n * DAY, recommendedDelay: 30n * DAY },
+] as const;
+// A fresh deploy is stage 0. The 2-step DEFAULT_ADMIN transfer delay (AccessControlDefaultAdminRules) matches the
+// timelock, because a new admin is a new upgrader.
+const DEFAULT_GOVERNANCE_DELAY = GOVERNANCE_STAGES[0].recommendedDelay;
+const MIN_GOVERNANCE_DELAY = GOVERNANCE_STAGES[0].minDelay;
 const UINT48_MAX = 2n ** 48n - 1n;
 // The test chains: the in-process chain, Arbitrum Sepolia, Sepolia and Avalanche Fuji. A delay below the production
 // default is a testnet affordance; anywhere else it would hand governance an instant path around the review window.
@@ -131,6 +148,27 @@ export function launchRulesForced(): boolean {
 export function isTestChain(chainId: bigint): boolean {
   if (chainId === IN_PROCESS_CHAIN_ID && launchRulesForced()) return false;
   return SHORT_DELAY_CHAIN_IDS.has(chainId);
+}
+
+/**
+ * ALLOW_SHORT_GOVERNANCE_DELAY=1 is the explicit opt-in for a delay below the stage-0 minimum. It is refused off the
+ * test chains and under FORCE_LAUNCH_RULES=1, so a launch can never carry it, and any other value is refused so a typo
+ * fails loudly.
+ */
+export function shortGovernanceDelayAllowed(chainId: bigint): boolean {
+  const raw = (process.env.ALLOW_SHORT_GOVERNANCE_DELAY ?? "").trim();
+  if (raw !== "" && raw !== "1") {
+    throw new Error(
+      `ALLOW_SHORT_GOVERNANCE_DELAY=${raw} must be "1" or unset.`,
+    );
+  }
+  if (raw === "1" && !isTestChain(chainId)) {
+    throw new Error(
+      `ALLOW_SHORT_GOVERNANCE_DELAY=1 is refused on chain id ${chainId}: the launch rules require the stage-0 ` +
+        `exit window of ${MIN_GOVERNANCE_DELAY}s.`,
+    );
+  }
+  return raw === "1";
 }
 
 /**
@@ -394,6 +432,26 @@ export interface SafeOwnership {
   readonly address: string;
   readonly owners: readonly string[];
   readonly threshold: bigint;
+}
+
+/**
+ * The hard pause shuts withdraw, so it must need more signatures than the soft pause, which never does. Off the test
+ * chains the hard pauser's threshold must exceed the pauser's; returns whether it does.
+ */
+export function assertPauseSignerSplit(
+  chainId: bigint,
+  hardPauser: SafeOwnership,
+  pauser: SafeOwnership,
+): boolean {
+  const split = hardPauser.threshold > pauser.threshold;
+  if (!split && !isTestChain(chainId)) {
+    throw new Error(
+      `${hardPauser.label} ${hardPauser.address} (${hardPauser.threshold}-of-${hardPauser.owners.length}) holds the ` +
+        `DarkPool hard pause and must need more signatures than ${pauser.label} ${pauser.address} ` +
+        `(${pauser.threshold}-of-${pauser.owners.length}), which holds the soft pause.`,
+    );
+  }
+  return split;
 }
 
 /**
@@ -960,7 +1018,10 @@ function governanceDelay(name: string, max: bigint): bigint {
   return value;
 }
 
-/** Reads TIMELOCK_MIN_DELAY_SECS and ADMIN_TRANSFER_DELAY_SECS, refusing a short delay off SHORT_DELAY_CHAIN_IDS. */
+/**
+ * Reads TIMELOCK_MIN_DELAY_SECS and ADMIN_TRANSFER_DELAY_SECS. A delay below the stage-0 minimum needs
+ * ALLOW_SHORT_GOVERNANCE_DELAY=1, which only SHORT_DELAY_CHAIN_IDS accept.
+ */
 export function governanceDelays(chainId: bigint): {
   timelockMinDelay: bigint;
   adminTransferDelay: bigint;
@@ -973,14 +1034,22 @@ export function governanceDelays(chainId: bigint): {
     "ADMIN_TRANSFER_DELAY_SECS",
     UINT48_MAX,
   );
+  const shortAllowed = shortGovernanceDelayAllowed(chainId);
   for (const [name, value] of [
     ["TIMELOCK_MIN_DELAY_SECS", timelockMinDelay],
     ["ADMIN_TRANSFER_DELAY_SECS", adminTransferDelay],
   ] as const) {
-    if (value < DEFAULT_GOVERNANCE_DELAY && !isTestChain(chainId)) {
+    if (value >= MIN_GOVERNANCE_DELAY) continue;
+    if (!isTestChain(chainId)) {
       throw new Error(
-        `${name}=${value} is below the ${DEFAULT_GOVERNANCE_DELAY}s production default, which is accepted ` +
+        `${name}=${value} is below the ${MIN_GOVERNANCE_DELAY}s stage-0 exit window, which is accepted ` +
           `only on chain ids ${[...SHORT_DELAY_CHAIN_IDS].join(", ")} (this is ${chainId}).`,
+      );
+    }
+    if (!shortAllowed) {
+      throw new Error(
+        `${name}=${value} is below the ${MIN_GOVERNANCE_DELAY}s stage-0 exit window; set ` +
+          `ALLOW_SHORT_GOVERNANCE_DELAY=1 to accept it on test chain ${chainId}.`,
       );
     }
   }
@@ -1404,11 +1473,11 @@ export async function deploy(
   console.log(`  Timelock min delay:    ${timelockMinDelay}s`);
   console.log(`  Admin transfer delay:  ${adminTransferDelay}s`);
   if (
-    timelockMinDelay < DEFAULT_GOVERNANCE_DELAY ||
-    adminTransferDelay < DEFAULT_GOVERNANCE_DELAY
+    timelockMinDelay < MIN_GOVERNANCE_DELAY ||
+    adminTransferDelay < MIN_GOVERNANCE_DELAY
   ) {
     console.log(
-      `  WARNING: governance delay below the ${DEFAULT_GOVERNANCE_DELAY}s production default; queued ` +
+      `  WARNING: governance delay below the ${MIN_GOVERNANCE_DELAY}s stage-0 exit window; queued ` +
         "actions get no review window.",
     );
   }
@@ -1449,6 +1518,12 @@ export async function deploy(
   }
   if (safeOwnerships.length === 2) {
     const [gov, guardian] = safeOwnerships;
+    if (!assertPauseSignerSplit(rulesChainId, gov, guardian)) {
+      console.log(
+        `  WARNING: GOV_SAFE (hard pauser) needs no more signatures than GUARDIAN_SAFE (pauser); accepted only on ` +
+          `test chain ${chainId}.`,
+      );
+    }
     const shared = assertSafeOwnersDisjoint(rulesChainId, gov, guardian);
     if (shared.length > 0) {
       console.log(
@@ -1827,6 +1902,7 @@ export async function deploy(
         guardianSafe, // pauser
         timelockAddr, // upgrader
         verifierRegistryAddr, // verifierRegistry
+        govSafe, // hardPauser
       ],
     ],
     { kind: "uups", unsafeAllow: ["external-library-linking"] },
@@ -2078,10 +2154,11 @@ export async function deploy(
   console.log("Step 8: Governance wiring...");
   // CANCELLER must NOT go to the DarkPool PAUSER holder. OZ TimelockController is its own DEFAULT_ADMIN
   // (TimelockController.sol:117), so revoking a canceller must itself be scheduled through the timelock, where
-  // that same canceller can cancel the revocation. An entity holding both PAUSER and CANCELLER can therefore
-  // pause the pool and cancel every unpause forever, with no on-chain recovery: a permanent freeze of all
-  // pooled value by a 2-of-3 minority. The roles are split so the guardian keeps the fast emergency stop while
-  // only govSafe can veto queued operations. Enforced structurally by the assertion in the verification step.
+  // that same canceller can cancel the revocation. An entity holding both PAUSER and CANCELLER could therefore
+  // keep the soft pause on by cancelling every unpause. Withdraw and memo claims stay open under a soft pause, so
+  // that is a halt of new activity rather than a freeze of funds, but the roles stay split so a 2-of-3 minority
+  // cannot impose it. govSafe holds HARD_PAUSER and CANCELLER together: a hard pause ends by itself after 72 h in
+  // the pause state it started from, so CANCELLER adds no way to extend it. Enforced by the verification step.
   const CANCELLER_ROLE = await timelock.CANCELLER_ROLE();
   await (await timelock.grantRole(CANCELLER_ROLE, govSafe)).wait();
   console.log(`  Granted Timelock CANCELLER_ROLE to govSafe ${govSafe}`);
@@ -2113,6 +2190,7 @@ export async function deploy(
   // BEFORE the renounce. Validating after the deployer has given up DEFAULT_ADMIN leaves a failure that
   // cannot be repaired: the roles are wrong and nobody outside the Timelock can still change them.
   const PAUSER_ROLE = await darkPool.PAUSER_ROLE();
+  const HARD_PAUSER_ROLE = await darkPool.HARD_PAUSER_ROLE();
   const DP_UPGRADER = await darkPool.UPGRADER_ROLE();
   const DP_VERIFIER_REGISTRY = await verifierRegistry.VERIFIER_REGISTRY_ROLE();
   const REG_UPGRADER = await noxRegistry.UPGRADER_ROLE();
@@ -2159,6 +2237,10 @@ export async function deploy(
     {
       label: "DarkPool.VERIFIER_REGISTRY",
       has: () => darkPool.hasRole(DP_VERIFIER_REGISTRY, deployer.address),
+    },
+    {
+      label: "DarkPool.HARD_PAUSER",
+      has: () => darkPool.hasRole(HARD_PAUSER_ROLE, deployer.address),
     },
     {
       label: "NoxRegistry.DEFAULT_ADMIN",
@@ -2214,8 +2296,14 @@ export async function deploy(
       label: "Guardian is DarkPool PAUSER",
       ok: await darkPool.hasRole(PAUSER_ROLE, guardianSafe),
     },
-    // The separation that prevents a permanent freeze. If one entity ever holds both, it can pause and then
-    // cancel every unpause, and the revocation of its own CANCELLER is equally cancellable.
+    {
+      label: "Gov Safe is DarkPool HARD_PAUSER and the guardian is not",
+      ok:
+        (await darkPool.hasRole(HARD_PAUSER_ROLE, govSafe)) &&
+        !(await darkPool.hasRole(HARD_PAUSER_ROLE, guardianSafe)),
+    },
+    // The separation that keeps a soft pause liftable. If one entity ever holds both, it can pause and then cancel
+    // every unpause, and the revocation of its own CANCELLER is equally cancellable.
     {
       label:
         "DarkPool PAUSER does NOT hold Timelock CANCELLER (no freeze deadlock)",
@@ -2421,6 +2509,11 @@ export async function deploy(
       contract: darkPool,
       roles: [
         { name: "PAUSER_ROLE", role: PAUSER_ROLE, holders: [guardianSafe] },
+        {
+          name: "HARD_PAUSER_ROLE",
+          role: HARD_PAUSER_ROLE,
+          holders: [govSafe],
+        },
         { name: "UPGRADER_ROLE", role: DP_UPGRADER, holders: [timelockAddr] },
         {
           name: "VERIFIER_REGISTRY_ROLE",

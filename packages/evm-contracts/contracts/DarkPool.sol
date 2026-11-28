@@ -10,12 +10,10 @@ import {IWithdrawRecipient} from "./interfaces/IWithdrawRecipient.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IAssetPolicy} from "./interfaces/IAssetPolicy.sol";
 import {IDarkPoolSettlement, NO_BOUND} from "./interfaces/IDarkPoolSettlement.sol";
+import {ExitControls} from "./exit/ExitControls.sol";
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
-// solhint-disable-next-line max-line-length
-import {AccessControlDefaultAdminRulesUpgradeable} from "@openzeppelin/contracts-upgradeable/access/extensions/AccessControlDefaultAdminRulesUpgradeable.sol";
-import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
@@ -30,13 +28,11 @@ contract DarkPool is
     IDarkPoolSettlement,
     Initializable,
     UUPSUpgradeable,
-    AccessControlDefaultAdminRulesUpgradeable,
-    PausableUpgradeable
+    ExitControls
 {
     using SafeERC20 for IERC20;
     using MerkleTreeLib for MerkleTreeLib.Tree;
 
-    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant UPGRADER_ROLE = keccak256("UPGRADER_ROLE");
     bytes32 private constant VERIFIER_REGISTRY_ROLE =
         keccak256("VERIFIER_REGISTRY_ROLE");
@@ -68,7 +64,6 @@ contract DarkPool is
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
     error ZeroAddress();
-    error ZeroPauser();
     error ZeroUpgrader();
     error ZeroVerifierRegistry();
     error InvalidInputsLength();
@@ -362,6 +357,7 @@ contract DarkPool is
         address pauser;
         address upgrader;
         address verifierRegistry;
+        address hardPauser;
     }
 
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -372,7 +368,6 @@ contract DarkPool is
     /// @notice One-time proxy init. Seeds the genesis leaf at index 0, so real notes start at index 1, and
     ///         announces compliance key version 1 with the same event every later rotation uses.
     function initialize(InitParams calldata p) external initializer {
-        if (p.pauser == address(0)) revert ZeroPauser();
         if (p.upgrader == address(0)) revert ZeroUpgrader();
         if (p.verifierRegistry == address(0)) revert ZeroVerifierRegistry();
 
@@ -380,9 +375,8 @@ contract DarkPool is
             p.initialAdminDelay,
             p.initialAdmin
         );
-        __Pausable_init();
+        __ExitControls_init(p.pauser, p.hardPauser);
         _reentrancyStorage().status = NOT_ENTERED;
-        _grantRole(PAUSER_ROLE, p.pauser);
         _grantRole(UPGRADER_ROLE, p.upgrader);
         _grantRole(VERIFIER_REGISTRY_ROLE, p.verifierRegistry);
         // Self-administered, so the admin cannot hand slot writes to anyone that skips the registry's add rules.
@@ -421,20 +415,10 @@ contract DarkPool is
         return Field.toBytes32(Poseidon2.hash(inputs));
     }
 
-    // solhint-disable no-empty-blocks
     function _authorizeUpgrade(
-        address newImplementation
-    ) internal override onlyRole(UPGRADER_ROLE) {}
-    // solhint-enable no-empty-blocks
-
-    /// @notice Halt every spend, deposit, and memo entrypoint. Compliance-key rotation stays open.
-    function pause() external onlyRole(PAUSER_ROLE) {
-        _pause();
-    }
-
-    /// @notice Resume the halted entrypoints.
-    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
-        _unpause();
+        address
+    ) internal view override onlyRole(UPGRADER_ROLE) {
+        _requireKernelNotFrozen();
     }
 
     /// @notice Point a circuit's verifier at a new address; a replacement MUST accept all pre-existing notes. Only
@@ -558,19 +542,20 @@ contract DarkPool is
         _insertNote(_publicInputs, 2, 3, 6);
     }
 
-    /// @notice Withdraw private assets to a public address.
+    /// @notice Withdraw private assets to a public address. The exit hatch: open under a soft pause (outflow-capped),
+    ///         shut only by a hard pause.
     function withdraw(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenHatchOpen {
         _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW);
     }
 
-    /// @notice FROST-multisig withdraw, authorized by a group signature.
+    /// @notice FROST-multisig withdraw, authorized by a group signature; the same hatch rules as withdraw.
     function withdrawMultisig(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenHatchOpen {
         _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW_MULTISIG);
     }
 
@@ -727,6 +712,7 @@ contract DarkPool is
         address asset = address(uint160(uint256(_publicInputs[7])));
 
         if (withdrawValue > 0) {
+            _meterHatchOutflow(asset, withdrawValue);
             IERC20(asset).safeTransfer(recipient, withdrawValue);
         }
 
@@ -817,13 +803,14 @@ contract DarkPool is
         emit NewPublicMemo(memoId, _asset, _value, _timelock, _salt);
     }
 
-    /// @notice Claim a public memo into a shielded self note.
+    /// @notice Claim a public memo into a shielded self note. Open under a soft pause, so escrow is never held longer
+    ///         than a hard pause.
     /// @dev Layout: [0] memoId; [1,2] compliance; [3] current_timestamp; [4] leaf; [5] eph_pub.x;
     ///      [6..12] ciphertext.
     function publicClaim(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenHatchOpen {
         if (_publicInputs.length != 13) revert InvalidInputsLength();
 
         bytes32 memoId = _publicInputs[0];

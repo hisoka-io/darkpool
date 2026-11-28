@@ -9,7 +9,7 @@ import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 const run = process.env.MERKLE_GAS ? describe : describe.skip;
 
 async function deployStubbedDarkPool() {
-  const [deployer, alice] = await ethers.getSigners();
+  const [deployer, alice, hardPauser] = await ethers.getSigners();
 
   const poseidon2 = await (
     await ethers.getContractFactory("Poseidon2")
@@ -38,6 +38,7 @@ async function deployStubbedDarkPool() {
         deployer.address,
         deployer.address,
         deployer.address,
+        hardPauser.address,
       ],
     ],
     { kind: "uups", unsafeAllow: ["external-library-linking"] },
