@@ -78,6 +78,7 @@ const FAST_TEST_DIRS = [
   "test/deploy",
   "test/integration",
   "test/kage",
+  "test/keystore",
   "test/nox",
   "test/upgrade",
 ];
