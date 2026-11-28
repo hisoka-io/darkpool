@@ -136,7 +136,7 @@ describe("keystore tree (parity with Noir sparse_root)", () => {
     expect((await KeystoreTree.create()).root()).toBe(EMPTY_ROOT);
   });
 
-  it("reproduces the spike's Noir/Solidity parity root", async () => {
+  it("matches the Noir sparse_root golden vector", async () => {
     const empty = await KeystoreTree.create();
     expect(await rootFromPath(0x1234n, 5n, empty.path(5n))).toBe(
       0x25f3e27a6fc6c312af9488f20acc39b365f7d29500583c35929ff160dbe24372n,

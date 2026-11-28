@@ -268,3 +268,29 @@ export function spendableBalance(
     .reduce((a, n) => a + n.value, 0n);
   return { total, inOneTx, withPlan: foldable };
 }
+
+/**
+ * Rotate the key of key-owned notes: move every note to the new key's address, one TRANSFER per note (the circuit
+ * takes one input), largest first within each asset, with no change. A sweep races anyone else holding the old key,
+ * so each landed step should secure as much value as it can; joining first costs the same number of transactions
+ * and secures nothing until the last one lands. Assets go in the caller's priority order (raw values of different
+ * assets do not compare), and notes of an asset the caller did not name stay where they are. Account-owned notes
+ * rotate in place through the keystore and never need this.
+ */
+export function planKeySweep(
+  notes: readonly PlannableNote[],
+  assetOrder: readonly string[],
+): readonly PlanStep[] {
+  const steps: PlanStep[] = [];
+  for (const assetId of new Set(assetOrder)) {
+    for (const n of forAsset(notes, assetId).reverse()) {
+      steps.push({
+        op: "TRANSFER",
+        inputs: [n.leafIndex],
+        outgoing: n.value,
+        change: 0n,
+      });
+    }
+  }
+  return steps;
+}

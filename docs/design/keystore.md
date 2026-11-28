@@ -92,7 +92,7 @@ pending_eta]`.
 `Keystore.sol` keeps `currentRoot` and `supersededAt[root]`. A mutation must name `currentRoot` as its old root
 (design P: proof-updated root, serial mutations); a racing mutation forces a re-prove, never a loss of state.
 
-- **Recency (row 241).** `isRecentRoot(root)`: the current root, always; a superseded root while
+- **Recency.** `isRecentRoot(root)`: the current root, always; a superseded root while
   `block.timestamp - supersededAt[root] < rootWindow`. A time window, not a count ring: a block of registrations
   can flush a ring of 64 roots for about $13, while a window cannot be flushed.
 - **Time bounds.** A rotation's `now` lies within 15 minutes of the block either way: a backdated `now` would
@@ -111,7 +111,7 @@ pending_eta]`.
 - The current root never expires (tested after 20 years idle). A wallet holding the account statics rebuilds its
   path from public `LeafWritten` events at any time, so a spend against the current root is always possible.
 - DarkPool's pause covers DarkPool's entrypoints only. Keystore mutations run in their own contract, so a theft
-  response (RECOVER) lands during any DarkPool pause (row 106). The rotation also lands before the pause lifts,
+  response (RECOVER) lands during any DarkPool pause. The rotation also lands before the pause lifts,
   and a retired key's roots expire W after the recovery, so a pause longer than W ends with the thief locked out.
 - **Exits and the 72 h rule.** An exit of an account-owned note needs a recent keystore root. The keystore adds at
   most one path refresh (a public-data sync) and one re-prove (about half a second native) to any exit: an exit
@@ -122,9 +122,9 @@ pending_eta]`.
   keeps its keys) while a successor keystore seeded with that root is deployed. The seeded constructor is the
   milestone that lands with that runbook.
 
-## 5. Conflicts resolved
+## 5. Design tensions resolved
 
-**C1, offline wallets versus W = 6 h.** Note roots stay valid forever; superseded keystore roots stay valid for W.
+**Offline wallets versus the 6 h window.** Note roots stay valid forever; superseded keystore roots stay valid for W.
 The two pull apart only for pre-built proofs, and the design keeps them apart:
 
 1. The current keystore root never expires, so an idle keystore never ages a wallet out.
@@ -134,27 +134,27 @@ The two pull apart only for pre-built proofs, and the design keeps them apart:
 3. Signatures never bind a keystore root. A keystore mutation signs its leaves; a v2 spend signs its action, whose
    message leaves the roots out. An offline or hardware signer signs once and the online prover attaches a fresh
    path when it submits. W bounds proof age, never signature age.
-4. Only proofs built ahead of time live at most W (row 244): Kage intents and Nox-relayed or pre-proven
+4. Only proofs built ahead of time live at most W: Kage intents and Nox-relayed or pre-proven
    transactions carrying a keystore root expire within W, or are re-proven. W = 6 h covers relay delays.
 
-**C9, keystore versus batch sweep (row 326).** The typed owner slot keeps both. Key-owned notes (all v1 notes, and
+**Keystore versus batch sweep.** The typed owner slot keeps both. Key-owned notes (all v1 notes, and
 v2 notes minted to a plain key address) rotate by a batch sweep: spend every note to a fresh owner, one spend per
 note (a join halves it), about 1M gas each, and a race if the old key is stolen. Account-owned notes rotate in
 place for one 0.86M-gas mutation however many notes the account holds, and recover lost or stolen keys through
 the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new v2
 identity and keep the sweep for v1 notes and plain-key addresses.
 
-**C17, the self-mint owner pin (row 246).** With per-address blinds every change owner differs, so the pin binds
+**The self-mint owner pin.** With per-address blinds every change owner differs, so the pin binds
 the account, never the owner hash: a change output of an account-owned note must open to the spender's
 `account_id` and `NK.x` with a free blind (section 6). Cost about two permutations, about 160 gates per pinned
 output [estimate: 79 to 80 gates per Poseidon2 permutation, measured on the keystore path]. Key-owned change keeps
-the spike's `owner_out == owner_in` pin (+1 to +2 gates).
+the plain pin `owner_out == owner_in` (+1 to +2 gates [estimate]).
 
 ## 6. Plugging into note format v2
 
 Note format v2 (`docs/design/note-format-v2.md` on the v2 branch) sets `owner = H_OWNER([AK.x, AK.y, NK.x])` with
 64-bit capacity tags and spends by a Schnorr signature of `AK` over the action. The keystore plugs in as the
-account kind of a typed owner slot (row 223), with no further note-format change:
+account kind of a typed owner slot, with no further note-format change:
 
 ```
 key owner      = H_OWNER([AK.x, AK.y, NK.x])                tag hisoka.v2.owner          0x4d3bcac56a0adbe2
@@ -175,20 +175,19 @@ leaf.nk_hash   = NK.x
   identical on chain. A key-owned spend passes the current root and the circuit leaves it unconstrained.
 - Costs. Circuit: `authorize_key` (keystore leaf, key commitment, account id, the live-key rule and the 20-level
   path) measures +2,048 gates over a circuit that already pays the u64 range table, as every spend does (4,859
-  against 2,811 for the same inputs without it; spike: +1,795 for KS-A, +2,038 with timelock and recovery on the
-  optimised stack). The v2 build measured
-  its circuits with a depth-20 keystore path added: withdraw 12,490 and transfer 15,405 gates stay at LOG_N 14;
+  against 2,811 for the same inputs without it). The v2 circuits, measured with a depth-20 keystore path added: withdraw 12,490 and transfer 15,405 gates stay at LOG_N 14;
   join reaches 17,044, 665 gates over LOG_N 14, so the join port is where the keystore saving work goes (the
   one-permutation tagged key commitment and one shared path for two notes of one account are the first two
   levers). Chain: `requireSpendable` as one cold external call costs
   5,470 gas (current root) or 7,749 (superseded), measured; inlined into DarkPool it would be about 2.2k / 4.5k
-  (spike) at the price of DarkPool bytecode (C15) and of the structural pause separation in section 4.
+  [estimate] at the price of DarkPool bytecode, close to its EIP-170 budget, and of the structural pause separation
+  in section 4.
 - Curve. v2 moves keys to Grumpkin. The keystore rotate circuit then swaps `verify_frost_spend` (BabyJubJub) for
   the v2 Grumpkin Schnorr check (one two-point MSM) and its hashes for the v2 tagged sponge (the key commitment
   then absorbs in one permutation instead of two). The leaf layout, tree, contract, events and TypeScript tree
   stay as they are; the v2 keystore is a fresh `Keystore` deployment with the v2 verifiers.
 
-## 7. Recovery model and passkeys (row 325, design)
+## 7. Recovery model and passkeys (design)
 
 - Recovery key: a cold key (one signer) or a FROST guardian group (t-of-n, the repository's FROST stack). Guardians
   learn `account_id`, never `acc_secret`, `nk` or any blind, so they can neither spend nor recognise notes.
@@ -202,7 +201,7 @@ leaf.nk_hash   = NK.x
   RIP-7212 on several L2s [verify per target chain]) checking the passkey signature over the transition message on
   chain, with the circuit opening `recovery_commit` to the passkey's public key.
 
-## 8. Wallet rules (row 243)
+## 8. Wallet rules
 
 - Register and rotate through Nox or a relayer, never from the depositing EOA: the slot of a mutation is public.
 - Register before handing out any account address: an address names a slot through its account, and notes sent to

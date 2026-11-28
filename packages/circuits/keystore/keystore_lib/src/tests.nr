@@ -141,7 +141,7 @@ fn empty_root_matches_the_pinned_constant() {
     assert(sparse_root(0, 0xfffff, zero_path()) == EMPTY_ROOT);
 }
 
-// The same tree fold as the keystore-proof spike's Noir sparse_root and Solidity StorageSparseTree.
+// Golden vector for the tree fold, pinned in wallets keystore.test.ts too.
 #[test]
 fn sparse_root_parity_vector() {
     assert(

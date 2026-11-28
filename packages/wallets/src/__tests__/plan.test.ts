@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  planKeySweep,
   planSpend,
   spendableBalance,
   PlanError,
@@ -166,5 +167,32 @@ describe("spendableBalance", () => {
     const bal = spendableBalance([note(1, 40n)], B);
     expect(bal.total).toBe(0n);
     expect(bal.inOneTx).toBe(0n);
+  });
+});
+
+describe("planKeySweep", () => {
+  it("moves every note in its own transfer, largest first, with no change", () => {
+    const steps = planKeySweep(
+      [note(1, 100n), note(2, 500n), note(3, 300n)],
+      [A],
+    );
+    expect(steps).toEqual([
+      { op: "TRANSFER", inputs: [2], outgoing: 500n, change: 0n },
+      { op: "TRANSFER", inputs: [3], outgoing: 300n, change: 0n },
+      { op: "TRANSFER", inputs: [1], outgoing: 100n, change: 0n },
+    ]);
+  });
+
+  it("follows the caller's asset order and leaves unnamed assets alone", () => {
+    const steps = planKeySweep(
+      [note(1, 7n, A), note(2, 9n, B), note(3, 5n, "0xcccc")],
+      [B, A],
+    );
+    expect(steps.map((s) => s.inputs[0])).toEqual([2, 1]);
+  });
+
+  it("skips empty notes and a repeated asset", () => {
+    const steps = planKeySweep([note(1, 0n), note(2, 4n)], [A, A]);
+    expect(steps.map((s) => s.inputs[0])).toEqual([2]);
   });
 });
