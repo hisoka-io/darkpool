@@ -1089,10 +1089,13 @@ function sha256File(filePath: string, required: boolean): string {
 
 const VK_HASH_RE = /uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});/;
 
+/** VerifierRegistry proof-system label of the generated bb UltraHonk verifiers (ZK flavor, keccak transcript). */
+export const ULTRAHONK_PROOF_SYSTEM = ethers.id("ultrahonk-zk-keccak");
+
 // Backend metadata read from the verifier source compiled and deployed in this run: a Honk verifier carries a
 // VK_HASH binding it to a circuit build, another proving system or the stub may carry none. The verifier's identity
 // in the record is its extcodehash, which every backend has.
-function verifierVkHash(contractPath: string): string | null {
+export function verifierVkHash(contractPath: string): string | null {
   const src = fs.readFileSync(path.join(__dirname, "..", contractPath), "utf8");
   return src.match(VK_HASH_RE)?.[1] ?? null;
 }

@@ -35,6 +35,8 @@ contract DarkPool is
 
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant UPGRADER_ROLE = keccak256("UPGRADER_ROLE");
+    bytes32 private constant VERIFIER_REGISTRY_ROLE =
+        keccak256("VERIFIER_REGISTRY_ROLE");
 
     uint256 private constant PROOF_TIMESTAMP_TOLERANCE = 5 minutes;
 
@@ -72,6 +74,7 @@ contract DarkPool is
     error ZeroAddress();
     error ZeroPauser();
     error ZeroUpgrader();
+    error ZeroVerifierRegistry();
     error InvalidInputsLength();
     error InvalidProof();
     error InvalidRoot();
@@ -340,6 +343,7 @@ contract DarkPool is
         address initialAdmin;
         address pauser;
         address upgrader;
+        address verifierRegistry;
     }
 
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -352,6 +356,7 @@ contract DarkPool is
     function initialize(InitParams calldata p) external initializer {
         if (p.pauser == address(0)) revert ZeroPauser();
         if (p.upgrader == address(0)) revert ZeroUpgrader();
+        if (p.verifierRegistry == address(0)) revert ZeroVerifierRegistry();
 
         __AccessControlDefaultAdminRules_init(
             p.initialAdminDelay,
@@ -361,6 +366,9 @@ contract DarkPool is
         _reentrancyStorage().status = NOT_ENTERED;
         _grantRole(PAUSER_ROLE, p.pauser);
         _grantRole(UPGRADER_ROLE, p.upgrader);
+        _grantRole(VERIFIER_REGISTRY_ROLE, p.verifierRegistry);
+        // Self-administered, so the admin cannot hand slot writes to anyone that skips the registry's add rules.
+        _setRoleAdmin(VERIFIER_REGISTRY_ROLE, VERIFIER_REGISTRY_ROLE);
 
         _setVerifier(CIRCUIT_DEPOSIT, p.depositVerifier);
         _setVerifier(CIRCUIT_WITHDRAW, p.withdrawVerifier);
@@ -412,11 +420,13 @@ contract DarkPool is
         _unpause();
     }
 
-    /// @notice Point a circuit's verifier at a new address; a replacement MUST accept all pre-existing notes.
+    /// @notice Point a circuit's verifier at a new address; a replacement MUST accept all pre-existing notes. Only
+    ///         the verifier registry calls this: it adds after the governance delay and a preflight, and removes by
+    ///         installing a verifier that rejects every proof.
     function setVerifier(
         uint256 circuitId,
         address newVerifier
-    ) external onlyRole(UPGRADER_ROLE) {
+    ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
         _setVerifier(circuitId, newVerifier);
     }
 

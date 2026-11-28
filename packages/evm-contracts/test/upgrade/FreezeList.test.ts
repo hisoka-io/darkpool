@@ -510,7 +510,18 @@ async function deployPinnedPool() {
   });
   const proxy = await upgrades.deployProxy(
     factory,
-    [[...stubs, CX, CY, 0, admin.address, pauser.address, upgrader.address]],
+    [
+      [
+        ...stubs,
+        CX,
+        CY,
+        0,
+        admin.address,
+        pauser.address,
+        upgrader.address,
+        upgrader.address,
+      ],
+    ],
     {
       kind: "uups",
       initializer: "initialize",
@@ -1470,6 +1481,7 @@ describe("Freeze list: values every pool reader depends on", function () {
         initialAdmin: f.admin.address,
         pauser: f.pauser.address,
         upgrader: f.upgrader.address,
+        verifierRegistry: f.upgrader.address,
       };
       await expect(f.pool.initialize(params)).to.be.revertedWithCustomError(
         f.pool,

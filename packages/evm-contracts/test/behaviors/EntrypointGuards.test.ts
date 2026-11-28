@@ -66,14 +66,14 @@ describe("DarkPool: entrypoint input + access guards", function () {
     ).to.emit(darkPool, "NewPublicMemo");
   });
 
-  it("setVerifier rejects a non-UPGRADER caller", async function () {
+  it("setVerifier rejects a caller without the verifier-registry role", async function () {
     const { darkPool, alice } = await loadFixture(deployDarkPoolFixture);
-    await expect(
-      darkPool.connect(alice).setVerifier(0, alice.address),
-    ).to.be.revertedWithCustomError(
-      darkPool,
-      "AccessControlUnauthorizedAccount",
-    );
+    await expect(darkPool.connect(alice).setVerifier(0, alice.address))
+      .to.be.revertedWithCustomError(
+        darkPool,
+        "AccessControlUnauthorizedAccount",
+      )
+      .withArgs(alice.address, ethers.id("VERIFIER_REGISTRY_ROLE"));
   });
 
   // Both memo guards below were found by ablation to have ZERO coverage: each could be deleted with the

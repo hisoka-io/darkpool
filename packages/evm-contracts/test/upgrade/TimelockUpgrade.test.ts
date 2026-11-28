@@ -64,6 +64,7 @@ async function deployWithTimelock() {
     initialAdmin: timelockAddr,
     pauser: guardian.address,
     upgrader: timelockAddr,
+    verifierRegistry: timelockAddr,
   };
 
   const proxy = (await upgrades.deployProxy(DarkPoolFactory, [params], {

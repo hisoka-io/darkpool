@@ -279,6 +279,7 @@ export async function deployUniswapFixture() {
         deployer.address,
         deployer.address,
         deployer.address,
+        deployer.address,
       ],
     ],
     {
