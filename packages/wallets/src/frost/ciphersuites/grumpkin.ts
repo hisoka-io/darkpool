@@ -244,7 +244,7 @@ export class FrostRangeError extends Error {
   }
 }
 
-// The circuit takes z as a Field. A z in [p, q) (probability about 2^-137) is refused, never reduced.
+// The circuit takes z as a Field. A z in [p, q) (probability about 2^-127) is refused, never reduced.
 export function circuitSignature(sig: { R: AffinePoint; z: bigint }): {
   r: AffinePoint;
   z: bigint;

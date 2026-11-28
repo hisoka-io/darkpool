@@ -130,6 +130,29 @@ nonces. The message `m` is one field element; signers encode it as exactly 32 bi
 Pending outside cryptographer review: the ciphersuite (domain tags, hash-to-scalar, the `z` encoding, the strict
 message encoding) and the GJKR second-generator derivation.
 
+The off-circuit hashes of the ciphersuite (wallets `frost/ciphersuites/grumpkin.ts`) use capacity-word tags
+(section 3), with hash-to-scalar as a wide reduction `(H(x || 0) * 2^254 + H(x || 1)) mod q`:
+
+| RFC 9591 hash           | form                                                                               | tag label               |
+| ----------------------- | ---------------------------------------------------------------------------------- | ----------------------- |
+| H1 binding factor       | `to_scalar(H_RHO([GPK.x, GPK.y, H4(m), H5(commitments), id]))`                     | `hisoka.v2.frost.rho`   |
+| H3 nonce                | `to_scalar(H_NONCE([r_hi, r_lo, s_hi, s_lo]))` over 32 random bytes and the secret | `hisoka.v2.frost.nonce` |
+| H4 message              | `H_MSG([m])`                                                                       | `hisoka.v2.frost.msg`   |
+| H5 commitment list      | `H_COM([id, D.x, D.y, E.x, E.y, ...])`, sorted by id                               | `hisoka.v2.frost.com`   |
+| DKG proof of possession | `H_POP([id, context, A_0.x, A_0.y, R.x, R.y]) mod q`                               | `hisoka.v2.frost.pop`   |
+
+The secret is split around `p` (`s_hi = s / p`, `s_lo = s mod p`) because shares live mod `q > p`. The coordinator
+rejects identity or off-curve commitments and repeated identifiers before hashing.
+
+Group keys come from a GJKR DKG (Gennaro, Jarecki, Krawczyk, Rabin, J. Cryptology 2007, Fig. 2; wallets
+`frost/gjkrGrumpkin.ts`). Phase 1 is Pedersen VSS with the second generator
+`H = std::hash::derive_generators("hisoka.v2.gjkr.h", 0)` (barretenberg hash-to-curve, so `log_G H` is unknown);
+a dealer with `t` or more distinct complaints, or one that cannot answer a complaint with a pair that verifies,
+leaves QUAL. Phase 2 reveals `A_k = a_k * G` with a proof of possession bound to the group context. A phase-2
+failure aborts the run and names the dealer, which the group restarts without: no secret is ever reconstructed.
+The circuit sees only the group key, so a t-of-n group spends exactly like a single signer (the Noir fixture
+`verifies_a_ts_frost_2_of_3_group_signature` checks a 2-of-3 signature made by the TS coordinator).
+
 Signed messages:
 
 | action   | `m`                                                                                                   |
