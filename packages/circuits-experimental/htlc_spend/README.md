@@ -13,9 +13,9 @@ Design, costs and the recommendation: `docs/design/programmable-notes.md`.
 ```sh
 nargo test
 nargo compile && bb gates -b target/htlc_spend.json -t evm
-nargo execute w && bb write_vk -b target/htlc_spend.json -t evm -o out \
-  && bb prove -b target/htlc_spend.json -w target/w.gz -k out/vk -t evm -o out \
-  && bb verify -k out/vk -p out/proof -i out/public_inputs -t evm
+nargo execute w && bb write_vk -b target/htlc_spend.json -t evm -o target \
+  && bb prove -b target/htlc_spend.json -w target/w.gz -k target/vk -t evm -o target \
+  && bb verify -k target/vk -p target/proof -i target/public_inputs -t evm
 ```
 
 `Prover.toml` holds the claim-branch witness of the KAT in `src/tests.nr`.
