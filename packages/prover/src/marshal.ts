@@ -1,6 +1,9 @@
 import { Fr } from "@aztec/foundation/fields";
 import { Point } from "@zk-kit/baby-jubjub";
-import { NOTE_TYPE_MULTISIG } from "@hisoka/wallets/frost";
+import {
+  NOTE_TYPE_MULTISIG,
+  assertAttestedMultisigRecipient,
+} from "@hisoka/wallets/frost";
 import { NoteInput } from "./types.js";
 import { ProofInputError } from "./errors.js";
 
@@ -29,6 +32,14 @@ export function memoRecipientPoints(
       throw new ProofInputError(
         circuit,
         "memo recipient: recipientMultisig requires the memo note_type to be MULTISIG",
+      );
+    }
+    try {
+      assertAttestedMultisigRecipient(multisig);
+    } catch (cause) {
+      throw new ProofInputError(
+        circuit,
+        `memo recipient: ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     }
     if (multisig.gpk[0] === multisig.viewPub[0]) {

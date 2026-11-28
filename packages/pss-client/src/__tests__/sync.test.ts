@@ -801,6 +801,7 @@ describe("spent-note prune", () => {
       updatedAt: 1,
       selfEphHighwater: 0,
       incomingIssueHighwater: 0,
+      publicIssueHighwater: 0,
       issuedAddresses: [],
       unspentNotes: [...notes],
       droppedNotes: [],

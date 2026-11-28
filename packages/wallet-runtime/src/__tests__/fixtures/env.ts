@@ -16,6 +16,7 @@ import type {
   PoolCall,
   SubmissionContext,
   SubmissionOutcome,
+  SubmissionSender,
   SubmitterPort,
 } from "../../submit/ports.js";
 import { ASSET, evenSelfIndex, selfNote } from "./mint.js";
@@ -43,6 +44,7 @@ export class CountingEntropy implements EntropyPort {
  * output inserted in the entrypoint's order, in one new block. Records every call.
  */
 export class PoolSubmitter implements SubmitterPort {
+  sender: SubmissionSender = "relayer";
   readonly calls: { readonly name: string; readonly to: string }[] = [];
   /** Amount of every ERC20 approval sent, in order. */
   readonly approvals: bigint[] = [];

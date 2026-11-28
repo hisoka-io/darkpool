@@ -8,3 +8,4 @@ export {
   asDerivedEph,
   markDerivedSelfMintCandidate,
 } from "../types/ephemeral.js";
+export { attestViewKeyInProcess } from "./viewAttestation.js";

@@ -5,6 +5,7 @@ import { AdaptorError } from "../errors.js";
 import {
   UniswapSwapParams,
   UniswapSwapParamsInput,
+  RoundTripSwapParamsInput,
   SwapType,
   RecipientIdentity,
 } from "./types.js";
@@ -102,7 +103,47 @@ function encodeSwapParams(params: UniswapSwapParams): string {
   }
 }
 
-// deadline is bound into intentHash and re-checked on-chain, capping a captured proof's lifetime.
+/**
+ * A source of public receiving owners that never hands the same one out twice; wallet-runtime's
+ * `AddressIssuer` is the durable one.
+ */
+export interface FreshOwnerSource {
+  nextPublicAddress(): Promise<{
+    readonly index: number;
+    readonly ownerPub: readonly [bigint, bigint];
+  }>;
+}
+
+export interface RoundTripSwap extends SwapIntent {
+  readonly recipient: RecipientIdentity;
+  /** Public receiving index of `recipient`, which the wallet needs to claim the output memo. */
+  readonly ownerIndex: number;
+}
+
+/**
+ * The swap a wallet should submit. The output memo publishes its owner point beside the input nullifier,
+ * so an owner used for two swaps links them; each round trip therefore draws its own owner from `owners`.
+ */
+export async function buildRoundTripSwap(
+  params: RoundTripSwapParamsInput,
+  deadline: bigint,
+  owners: FreshOwnerSource,
+): Promise<RoundTripSwap> {
+  const owner = await owners.nextPublicAddress();
+  const recipient = { ownerX: owner.ownerPub[0], ownerY: owner.ownerPub[1] };
+  // Cast needed: a spread does not distribute over the discriminated union.
+  const intent = await buildSwapIntent(
+    { ...params, recipient } as UniswapSwapParamsInput,
+    deadline,
+  );
+  return { ...intent, recipient, ownerIndex: owner.index };
+}
+
+/**
+ * Encodes and hashes a swap for an explicit recipient. Wallets use `buildRoundTripSwap`, which never
+ * reuses an owner; this form exists for parity vectors and callers that already hold a fresh owner.
+ * The deadline is bound into intentHash and re-checked on-chain, capping a captured proof's lifetime.
+ */
 export async function buildSwapIntent(
   params: UniswapSwapParamsInput,
   deadline: bigint,

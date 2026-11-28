@@ -19,6 +19,7 @@ import {
 } from "../submit/nox.js";
 import { sweepNullifiers } from "../history/nullifiers.js";
 import { readPublicMemos } from "../history/publicMemos.js";
+import type { PlanResult } from "../spend/pipeline.js";
 import { funded, runtimeEnv, type RuntimeEnv } from "./fixtures/env.js";
 import { evenIncomingIndex } from "./fixtures/mint.js";
 import { COMPLIANCE_PK } from "./fixtures/pool.js";
@@ -76,7 +77,122 @@ function recordOrder(env: RuntimeEnv): string[] {
   return order;
 }
 
+const RELAYED_SPENDS = [
+  "withdraw",
+  "transfer",
+  "split",
+  "join",
+  "public_claim",
+] as const;
+type RelayedSpend = (typeof RELAYED_SPENDS)[number];
+
 describe("spend pipeline", () => {
+  it("refuses to withdraw through the wallet's own account unless asked, before any proof", async () => {
+    const env = await runtimeEnv();
+    const [note] = await funded(env, [100n]);
+    const order = recordOrder(env);
+    env.submitter.sender = "wallet";
+    const refused = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(refused.code).toBe("SELF_SUBMIT_REFUSED");
+    expect(order).toEqual([]);
+    expect(env.submitter.calls).toEqual([]);
+
+    await env.pipeline.withdraw(note!, 30n, RECIPIENT, undefined, {
+      selfSubmit: true,
+    });
+    expect(env.submitter.calls.map((c) => c.name)).toEqual(["withdraw"]);
+  });
+
+  it.each(RELAYED_SPENDS)(
+    "%s: refused through the wallet's own account before any proof, and sent with selfSubmit",
+    async (circuit: RelayedSpend) => {
+      const env = await runtimeEnv();
+      const [n0, n1] = await funded(env, [100n, 60n]);
+      const recipient = await env.bob.getIncomingPub(
+        BigInt(await evenIncomingIndex(env.bob, 0)),
+      );
+      const asset = "0x00000000000000000000000000000000000a55e7";
+      const viewKey = await env.alice.getViewKey();
+      const owner = publicKey(await derivePublicIncomingKey(viewKey, 2n));
+      const memoId = await publicMemoId(
+        {
+          assetId: addressToFr(asset),
+          value: 40n,
+          timelock: 0n,
+          salt: new Fr(9n),
+        },
+        owner,
+      );
+      env.pool.chain.emit(12, "NewPublicMemo", [
+        memoId.toString(),
+        asset,
+        40n,
+        0n,
+        9n,
+      ]);
+      const [memo] = (
+        await readPublicMemos(
+          {
+            config: env.pool.config,
+            chain: env.chain,
+            logs: RpcLogSource.over(env.pool.chain.rpc, env.pool.config),
+          },
+          viewKey,
+          0,
+        )
+      ).memos;
+      const run = (options?: {
+        readonly selfSubmit: boolean;
+      }): Promise<PlanResult> => {
+        switch (circuit) {
+          case "withdraw":
+            return env.pipeline.withdraw(
+              n0!,
+              30n,
+              RECIPIENT,
+              undefined,
+              options,
+            );
+          case "transfer":
+            return env.pipeline.transfer(n0!, 30n, recipient, options);
+          case "split":
+            return env.pipeline.split(n0!, 30n, options);
+          case "join":
+            return env.pipeline.join(n0!, n1!, options);
+          case "public_claim":
+            return env.pipeline.claimPublic(memo!, options);
+        }
+      };
+      const order = recordOrder(env);
+      env.submitter.sender = "wallet";
+      const refused = await failure(run());
+      expect(refused.code).toBe("SELF_SUBMIT_REFUSED");
+      expect(refused.context.circuit).toBe(circuit);
+      expect(order).toEqual([]);
+      expect(env.submitter.calls).toEqual([]);
+      await run({ selfSubmit: true });
+      expect(env.submitter.calls.length).toBeGreaterThan(0);
+    },
+  );
+
+  it("applies the relayed default to every spend type, but not to a deposit its sender pays", async () => {
+    const env = await runtimeEnv();
+    const [note] = await funded(env, [100n]);
+    env.submitter.sender = "wallet";
+    const refused = await failure(env.pipeline.split(note!, 40n));
+    expect(refused.code).toBe("SELF_SUBMIT_REFUSED");
+    expect(refused.context.circuit).toBe("split");
+    expect(env.submitter.calls).toEqual([]);
+    await env.pipeline.deposit(
+      "0x00000000000000000000000000000000000a55e7",
+      10n,
+    );
+    expect(env.submitter.calls.map((c) => c.name)).toEqual([
+      "approve",
+      "deposit",
+    ]);
+  });
+
   it("runs select, witness, root check, assemble, prove, verify, submit in that order and the change is found after", async () => {
     const env = await runtimeEnv();
     const [note] = await funded(env, [100n]);
@@ -229,6 +345,7 @@ describe("spend pipeline", () => {
         logs: RpcLogSource.over(env.pool.chain.rpc, env.pool.config),
       },
       viewKey,
+      0,
     );
     const memo = read.memos[0]!;
     expect(memo.claimable).toBe(true);

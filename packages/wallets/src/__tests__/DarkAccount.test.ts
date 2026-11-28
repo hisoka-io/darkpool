@@ -2,12 +2,25 @@ import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 import { inspect } from "node:util";
 import { Wallet } from "ethers";
 import { Base8, mulPointEscalar, subOrder } from "@zk-kit/baby-jubjub";
-import { DarkAccount } from "../keys/DarkAccount";
+import {
+  DarkAccount,
+  SIGNER_LOGIN_DOMAIN,
+  SIGNER_LOGIN_MESSAGE,
+  SIGNER_LOGIN_TYPES,
+  SignerLoginError,
+  type TypedDataSigner,
+} from "../keys/DarkAccount";
 import { Kdf } from "../crypto/Kdf";
 import { isEvenY } from "../note/keys";
 
 const MNEMONIC = "test test test test test test test test test test test junk";
-const MESSAGE = "Hisoka Dark Account Setup";
+// The first well-known Hardhat development key: public, so the vector is reproducible anywhere.
+const LOGIN_TEST_KEY =
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+const LOGIN_SIGNATURE_KAT =
+  "0xb6ed025820234cd7c6724b12dc28c6df76805b043be2e66da21c2ca65b6e34004a006cc9b743b0ce4981df35c9ac1ea0ffee9e0a807dcba269f852484c72ab5b1c";
+const LOGIN_VIEW_KEY_KAT =
+  "0x1ec2fe120c03cd56c928a58b987a5084943160ca988aa00ace972a21c87cc98a";
 // Checked-in vector. pss-client turns these 32 bytes into an Ed25519 key and then into accountId, which
 // is a server-side primary key, so a silent change here would orphan every stored blob.
 const PSS_STATE_KEY_KAT =
@@ -40,12 +53,55 @@ describe("DarkAccount (Option A)", () => {
       }
     });
 
-    it("derives one account deterministically from a signature", async () => {
-      const eoa = Wallet.createRandom();
-      const signature = await eoa.signMessage(MESSAGE);
-      const a = await DarkAccount.fromSignature(signature);
-      const b = await DarkAccount.fromSignature(signature);
+    it("derives one account from the EIP-712 login signature, pinned by a golden vector", async () => {
+      const signer = new Wallet(LOGIN_TEST_KEY);
+      expect(
+        await signer.signTypedData(
+          SIGNER_LOGIN_DOMAIN,
+          SIGNER_LOGIN_TYPES,
+          SIGNER_LOGIN_MESSAGE,
+        ),
+      ).toBe(LOGIN_SIGNATURE_KAT);
+      const a = await DarkAccount.fromSigner(signer);
+      const b = await DarkAccount.fromSigner(signer);
+      expect((await a.getViewKey()).toString()).toBe(LOGIN_VIEW_KEY_KAT);
       expect((await a.getViewKey()).equals(await b.getViewKey())).toBe(true);
+    });
+
+    it("asks the signer twice, always for the pinned Hisoka domain", async () => {
+      const signer = new Wallet(LOGIN_TEST_KEY);
+      const spy = vi.spyOn(signer, "signTypedData");
+      await DarkAccount.fromSigner(signer);
+      expect(spy).toHaveBeenCalledTimes(2);
+      for (const call of spy.mock.calls) {
+        expect(call[0]).toEqual({ name: "Hisoka", version: "1" });
+        expect(call[1]).toEqual(SIGNER_LOGIN_TYPES);
+      }
+    });
+
+    it("refuses a signer that signs the same message differently twice", async () => {
+      const randomised: TypedDataSigner = {
+        signTypedData: (domain, types, value) =>
+          Wallet.createRandom().signTypedData(domain, types, value),
+      };
+      const failure = await DarkAccount.fromSigner(randomised).catch(
+        (e: unknown) => e,
+      );
+      expect(failure).toBeInstanceOf(SignerLoginError);
+      expect((failure as SignerLoginError).reason).toBe(
+        "NON_DETERMINISTIC_SIGNER",
+      );
+    });
+
+    it("reports a signer that refuses as a typed failure", async () => {
+      const refusing: TypedDataSigner = {
+        signTypedData: () => Promise.reject(new Error("user rejected")),
+      };
+      const failure = await DarkAccount.fromSigner(refusing).catch(
+        (e: unknown) => e,
+      );
+      expect(failure).toBeInstanceOf(SignerLoginError);
+      expect((failure as SignerLoginError).reason).toBe("SIGNER_FAILED");
     });
 
     it("rejects an invalid mnemonic", async () => {

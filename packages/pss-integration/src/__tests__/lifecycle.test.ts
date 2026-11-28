@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DarkAccount } from "@hisoka/wallets";
+import { DarkAccount, LeasedEphemeralCounterStore } from "@hisoka/wallets";
 import {
   DEFAULT_SYNC_CONFIG,
   type PssKeys,
@@ -24,9 +24,14 @@ import {
   startServer,
 } from "@hisoka/pss-server";
 import type { RunningServer } from "@hisoka/pss-server";
-import { PssEphemeralCounterStore } from "@hisoka/wallet-runtime";
+import {
+  AddressIssuer,
+  PssEphemeralCounterStore,
+} from "@hisoka/wallet-runtime";
 
 const MNEMONIC = "test test test test test test test test test test test junk";
+const OTHER_MNEMONIC =
+  "legal winner thank year wave sausage worth useful legal winner thank yellow";
 const GCM_NONCE_BYTES = 12;
 
 class MemoryStore implements PssStore {
@@ -52,21 +57,27 @@ let keys: PssKeys;
 
 // Issuance is manual and out of band by design, so there is no API to call. This writes the same row an
 // operator would, through the server's own connection helper rather than a second sqlite dependency.
-function insertInvite(code: string): void {
-  const db = openDatabase({ ...loadConfig(), databasePath });
+function insertInvite(code: string, path: string = databasePath): void {
+  const db = openDatabase({ ...loadConfig(), databasePath: path });
   db.prepare("INSERT INTO invites (code_hash, spent) VALUES (?, 0)").run(
     createHash("sha256").update(code, "utf8").digest(),
   );
   db.close();
 }
 
-async function device(invite?: string): Promise<StateSync> {
+async function device(
+  invite?: string,
+  target: { readonly url: string; readonly keys: PssKeys } = {
+    url: baseUrl,
+    keys,
+  },
+): Promise<StateSync> {
   const store = new MemoryStore();
   return StateSync.open({
     store,
-    floor: new VersionFloor(store, toHexRaw(keys.accountId)),
+    floor: new VersionFloor(store, toHexRaw(target.keys.accountId)),
     transport: createHttpTransport({
-      baseUrl,
+      baseUrl: target.url,
       fetch: (url, request) =>
         fetch(url, {
           method: request.method,
@@ -78,7 +89,7 @@ async function device(invite?: string): Promise<StateSync> {
     }),
     oracle: { spentBetween: () => Promise.resolve(new Set<string>()) },
     backend: nobleBackend,
-    keys,
+    keys: target.keys,
     config: DEFAULT_SYNC_CONFIG,
     platform: "extension/chrome",
     now: () => Date.now(),
@@ -120,6 +131,86 @@ afterAll(async () => {
 });
 
 describe("two devices against a real server", () => {
+  it("never repeats a self index or an address across takeovers", async () => {
+    // Its own account and server: every lease and address is one compare-and-swap write, more than the
+    // shared account's write burst leaves for the other cases.
+    const repeatDb = join(directory, "no-repeat.db");
+    const repeatServer = await startServer({
+      ...loadConfig(),
+      port: 0,
+      databasePath: repeatDb,
+      migrationsDir: defaultMigrationsDir(),
+      writeBurst: 64,
+    });
+    insertInvite("invite-no-repeat-1", repeatDb);
+    const account = await DarkAccount.fromMnemonic(OTHER_MNEMONIC);
+    const target = {
+      url: `http://127.0.0.1:${repeatServer.port}`,
+      keys: await deriveKeys(
+        nobleBackend,
+        Uint8Array.from((await account.getStateKey()).toBuffer()),
+      ),
+    };
+    const take = async (
+      counters: LeasedEphemeralCounterStore,
+    ): Promise<number> => {
+      const reservation = await counters.reserve("self", 1);
+      await reservation.commit(reservation.base);
+      return reservation.base;
+    };
+    const selfIndices: number[] = [];
+    const addresses: string[] = [];
+
+    const a = await device("invite-no-repeat-1", target);
+    await a.pull();
+    await a.update((p) => ({
+      known: { ...p.known, unspentNotes: [note(1)] },
+      extra: p.extra,
+    }));
+    await a.flushNow();
+    expect(a.state.mode).toBe("writer");
+    const aSelf = new LeasedEphemeralCounterStore(
+      new PssEphemeralCounterStore(a),
+    );
+    const aAddresses = new AddressIssuer(account, a);
+    for (let i = 0; i < 3; i++) selfIndices.push(await take(aSelf));
+    for (let i = 0; i < 2; i++)
+      addresses.push((await aAddresses.nextPaymentAddress()).address);
+
+    const b = await device(undefined, target);
+    await b.pull();
+    await b.confirmTakeover({ state: 0, labels: 0 });
+    expect(b.state.mode).toBe("writer");
+    const bSelf = new LeasedEphemeralCounterStore(
+      new PssEphemeralCounterStore(b),
+    );
+    const bAddresses = new AddressIssuer(account, b);
+
+    // The displaced device may finish its lease without writing; the new writer leases above it.
+    for (let i = 0; i < 2; i++) selfIndices.push(await take(aSelf));
+    for (let i = 0; i < 10; i++) selfIndices.push(await take(bSelf));
+    for (let i = 0; i < 3; i++)
+      addresses.push((await bAddresses.nextPaymentAddress()).address);
+
+    await a.pull();
+    expect(a.state.mode).toBe("readonly");
+    await expect(aAddresses.nextPaymentAddress()).rejects.toThrow(
+      /ADDRESS_ISSUE_FAILED/,
+    );
+    for (let i = 0; i < 3; i++) selfIndices.push(await take(aSelf));
+    await expect(take(aSelf)).rejects.toThrow(/read-only/);
+
+    await a.confirmTakeover({ state: 0, labels: 0 });
+    for (let i = 0; i < 3; i++) selfIndices.push(await take(aSelf));
+    addresses.push((await aAddresses.nextPaymentAddress()).address);
+
+    expect(new Set(selfIndices).size).toBe(selfIndices.length);
+    expect(new Set(addresses).size).toBe(addresses.length);
+    await a.stop();
+    await b.stop();
+    await repeatServer.close();
+  });
+
   it("runs the full lifecycle, and the takeover preserves the first device's state", async () => {
     insertInvite("invite-lifecycle-1");
     const a = await device("invite-lifecycle-1");

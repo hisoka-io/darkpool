@@ -72,9 +72,9 @@ describe("odd-y discovery-tag rejection in address encode/decode", () => {
   });
 
   it("rejects an odd-y point on encode", () => {
-    expect(() =>
-      encodeHisokaAddress({ inPub: ODD_ADDRESS_POINT, index: 0n }),
-    ).toThrow(/odd y/i);
+    expect(() => encodeHisokaAddress({ inPub: ODD_ADDRESS_POINT })).toThrow(
+      /odd y/i,
+    );
   });
 
   it("rejects a crafted odd-y payload on decode", () => {
@@ -87,10 +87,9 @@ describe("odd-y discovery-tag rejection in address encode/decode", () => {
   });
 
   it("round-trips an even-y address unchanged", () => {
-    const evenAddr = { inPub: NOIR_EVEN, index: 3n };
+    const evenAddr = { inPub: NOIR_EVEN };
     const decoded = decodeHisokaAddress(encodeHisokaAddress(evenAddr));
     expect(decoded.inPub[0]).toBe(NOIR_EVEN[0]);
     expect(decoded.inPub[1]).toBe(NOIR_EVEN[1]);
-    expect(decoded.index).toBe(3n);
   });
 });

@@ -14,6 +14,7 @@ import { Fr } from "@aztec/foundation/fields";
 import type { Point } from "@zk-kit/baby-jubjub";
 import { toBjjScalar } from "../crypto/index.js";
 import { NOTE_TYPE_MULTISIG } from "../note/note.js";
+import { assertAttestedMultisigRecipient } from "../frost/viewAttestation.js";
 import type {
   ProverNoteInput,
   PublicClaimWitness,
@@ -175,6 +176,7 @@ function transferRecipient(witness: TransferWitness): {
         "invalid input for transfer: memo recipient: recipientMultisig requires the memo note_type to be MULTISIG",
       );
     }
+    assertAttestedMultisigRecipient(witness.recipientMultisig);
     if (
       witness.recipientMultisig.gpk[0] === witness.recipientMultisig.viewPub[0]
     ) {

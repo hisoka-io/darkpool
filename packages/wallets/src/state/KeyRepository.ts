@@ -73,6 +73,15 @@ export class KeyRepository implements IKeyRepository {
 
   public nextIncomingAddress(): Promise<IncomingAddress> {
     return this.#withLock(async () => {
+      // A counter at or below an index already paid on chain lost its state (a restore without it), and
+      // may also miss issued-but-unpaid addresses, so issuing restarts a full lookahead window past the
+      // highest paid index rather than at the next one.
+      if (this.#highestMatchedIncoming >= this.#incomingIssueCounter) {
+        this.#incomingIssueCounter = Math.min(
+          this.#highestMatchedIncoming + DEFAULT_LOOKAHEAD_WINDOW,
+          MAX_KEY_INDEX,
+        );
+      }
       const start = this.#incomingIssueCounter;
       for (let index = start; index < start + MAX_INDEX_ROLL; index++) {
         const inKey = await this.account.getIncomingKey(BigInt(index));

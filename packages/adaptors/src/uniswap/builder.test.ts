@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { AbiCoder } from "ethers";
-import { buildSwapIntent } from "./builder.js";
+import {
+  buildRoundTripSwap,
+  buildSwapIntent,
+  type FreshOwnerSource,
+} from "./builder.js";
 import { hashUniswapIntent } from "./intent.js";
 import { encodePath } from "./path.js";
 import {
@@ -233,5 +237,51 @@ describe("buildSwapIntent salt entropy", () => {
   it("still honours an explicitly supplied salt", async () => {
     const built = await buildSwapIntent(exactInputSingle, TEST_DEADLINE);
     expect(built.salt).toBe(salt);
+  });
+});
+
+describe("buildRoundTripSwap", () => {
+  const { salt: _salt, recipient: _recipient, ...unowned } = exactInputSingle;
+
+  function counterOwners(): FreshOwnerSource & { readonly drawn: number[] } {
+    const drawn: number[] = [];
+    return {
+      drawn,
+      nextPublicAddress: () => {
+        const index = drawn.length;
+        drawn.push(index);
+        return Promise.resolve({
+          index,
+          ownerPub: [1000n + BigInt(index), 2000n + BigInt(index)] as const,
+        });
+      },
+    };
+  }
+
+  it("draws a fresh owner for every round trip and binds it into the intent", async () => {
+    const owners = counterOwners();
+    const a = await buildRoundTripSwap(unowned, TEST_DEADLINE, owners);
+    const b = await buildRoundTripSwap(unowned, TEST_DEADLINE, owners);
+    expect(owners.drawn).toEqual([0, 1]);
+    expect([a.ownerIndex, b.ownerIndex]).toEqual([0, 1]);
+    expect(a.recipient).toEqual({ ownerX: 1000n, ownerY: 2000n });
+    expect(b.recipient).not.toEqual(a.recipient);
+    const [decoded] = coder.decode([SINGLE_IN_TUPLE], b.encodedParams);
+    expect(decoded.recipient.ownerX).toBe(1001n);
+    expect(decoded.recipient.ownerY).toBe(2001n);
+    const direct = await hashUniswapIntent(
+      { ...unowned, recipient: b.recipient, salt: b.salt },
+      TEST_DEADLINE,
+    );
+    expect(b.intentHash.toString()).toBe(direct.toString());
+  });
+
+  it("propagates a failed owner draw instead of building with a stale owner", async () => {
+    const failing: FreshOwnerSource = {
+      nextPublicAddress: () => Promise.reject(new Error("pss read-only")),
+    };
+    await expect(
+      buildRoundTripSwap(unowned, TEST_DEADLINE, failing),
+    ).rejects.toThrow(/read-only/);
   });
 });

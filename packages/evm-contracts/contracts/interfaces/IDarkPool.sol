@@ -2,6 +2,12 @@
 pragma solidity ^0.8.25;
 
 interface IDarkPool {
+    /// @notice Deposits public assets into the shielded pool; pulls the value from the caller.
+    function deposit(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external;
+
     /// @notice Used by adaptors to "pull" funds out of the shielded pool synchronously.
     function withdraw(
         bytes calldata _proof,

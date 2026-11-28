@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
 import {
+  DarkAccount,
   addressToFr,
   derivePublicIncomingKey,
   publicKey,
@@ -9,7 +10,11 @@ import {
 import { RpcChainReader } from "../chain/chainReader.js";
 import { RpcLogSource } from "../chain/logs.js";
 import { readPublicMemos } from "../history/publicMemos.js";
+import { AddressIssuer } from "../receive/addresses.js";
+import { WalletRuntimeError } from "../errors.js";
 import { configFor, FakeChain } from "./fixtures/chain.js";
+import { FakePss } from "./fixtures/pss.js";
+import { MNEMONIC } from "./fixtures/pool.js";
 
 const VIEW_KEY = new Fr(0x5ca1ab1en);
 const OTHER_VIEW_KEY = new Fr(0xdeadn);
@@ -107,6 +112,7 @@ describe("public memos", () => {
         logs: RpcLogSource.over(chain.rpc, config),
       },
       VIEW_KEY,
+      0,
     );
 
     expect(read.head.number).toBe(60);
@@ -153,10 +159,59 @@ describe("public memos", () => {
       chain: RpcChainReader.over(forked.rpc, config),
       logs: RpcLogSource.over(forked.rpc, config),
     };
-    expect((await readPublicMemos(d, VIEW_KEY)).memos).toHaveLength(2);
+    expect((await readPublicMemos(d, VIEW_KEY, 0)).memos).toHaveLength(2);
     forked.reorgFrom(30);
     expect(
-      (await readPublicMemos(d, VIEW_KEY)).memos.map((m) => m.block.number),
+      (await readPublicMemos(d, VIEW_KEY, 0)).memos.map((m) => m.block.number),
     ).toEqual([10]);
+  });
+
+  it("finds a payment to the last of 25 issued public addresses when the first 24 were never paid", async () => {
+    const wallet = await DarkAccount.fromMnemonic(MNEMONIC);
+    const issuer = new AddressIssuer(wallet, new FakePss());
+    let last = await issuer.nextPublicAddress();
+    for (let i = 1; i < 25; i++) last = await issuer.nextPublicAddress();
+    expect(last.index).toBe(24);
+
+    const paid = new FakeChain(30, 1_000_000);
+    const memoId = await publicMemoId(
+      {
+        assetId: addressToFr(ASSET),
+        value: 12n,
+        timelock: 0n,
+        salt: new Fr(8n),
+      },
+      last.ownerPub,
+    );
+    paid.emit(10, "NewPublicMemo", [memoId.toString(), ASSET, 12n, 0n, 8n]);
+    const config = configFor(DEPLOY);
+    const read = await readPublicMemos(
+      {
+        config,
+        chain: RpcChainReader.over(paid.rpc, config),
+        logs: RpcLogSource.over(paid.rpc, config),
+      },
+      await wallet.getViewKey(),
+      (await issuer.highWater()).public,
+    );
+    expect(read.memos).toHaveLength(1);
+    expect(read.memos[0]).toMatchObject({ ownerIndex: 24n, value: 12n });
+    expect(read.memos[0]!.memoId.equals(memoId)).toBe(true);
+  });
+
+  it("rejects a public issue high-water that is not a non-negative integer", async () => {
+    const config = configFor(DEPLOY);
+    const d = {
+      config,
+      chain: RpcChainReader.over(chain.rpc, config),
+      logs: RpcLogSource.over(chain.rpc, config),
+    };
+    for (const bad of [-1, 1.5, Number.NaN]) {
+      const err = await readPublicMemos(d, VIEW_KEY, bad).catch(
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(WalletRuntimeError);
+      expect((err as WalletRuntimeError).code).toBe("CONFIG_INVALID");
+    }
   });
 });

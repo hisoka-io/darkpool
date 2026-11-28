@@ -5,12 +5,12 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=417
-  [adaptors]=67
-  [prover]=102
+  [wallets]=447
+  [adaptors]=73
+  [prover]=103
   [howl-e2e]=15
-  [wallet-runtime]=215
-  [pss-client]=206
+  [wallet-runtime]=232
+  [pss-client]=213
   [pss-server]=103
 )
 # The prover skips are opt-in suites: the native-bb Kage gate (two tests, run by kage-native.sh) and the Kage golden
@@ -18,7 +18,7 @@ declare -A VITEST_PASSED=(
 declare -A VITEST_SKIPPED=(
   [prover]=3
 )
-PSS_INTEGRATION_TESTS=19
+PSS_INTEGRATION_TESTS=20
 # The test plus the pss-client, pss-server, wallets, howl-protocol, wallet-runtime and adaptors builds.
 PSS_INTEGRATION_TASKS=7
 # Eight typecheck tasks plus the builds their ^build dependency pulls in.
@@ -55,7 +55,7 @@ FORGERY_VERIFIED_PROOFS=5
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=871
+  [test:fast]=880
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).

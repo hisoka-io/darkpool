@@ -67,6 +67,11 @@ export interface PssStatePayload {
   readonly updatedAt: number;
   readonly selfEphHighwater: number;
   readonly incomingIssueHighwater: number;
+  /**
+   * Next index of the public (`hisopub_`) receiving family. A reissued index publishes the same owner point
+   * in two memos and links them, so like the incoming counter it only ever rises. Absent before schema 4.
+   */
+  readonly publicIssueHighwater: number;
   readonly issuedAddresses: readonly IssuedAddress[];
   readonly unspentNotes: readonly UnspentNote[];
   readonly droppedNotes: readonly DroppedNote[];
@@ -97,6 +102,7 @@ export const STATE_PAYLOAD_KNOWN_KEYS: readonly (keyof PssStatePayload)[] = [
   "updatedAt",
   "selfEphHighwater",
   "incomingIssueHighwater",
+  "publicIssueHighwater",
   "issuedAddresses",
   "unspentNotes",
   "droppedNotes",

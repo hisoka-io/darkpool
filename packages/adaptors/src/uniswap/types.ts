@@ -61,3 +61,12 @@ export type UniswapSwapParamsInput =
   | Unsalted<ExactInputParams>
   | Unsalted<ExactOutputSingleParams>
   | Unsalted<ExactOutputParams>;
+
+type Unowned<T> = Omit<T, "recipient" | "salt"> & { salt?: bigint };
+
+/** Swap params for a round trip: the recipient owner is drawn fresh by the builder, never passed in. */
+export type RoundTripSwapParamsInput =
+  | Unowned<ExactInputSingleParams>
+  | Unowned<ExactInputParams>
+  | Unowned<ExactOutputSingleParams>
+  | Unowned<ExactOutputParams>;

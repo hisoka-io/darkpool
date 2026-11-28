@@ -57,6 +57,7 @@ function payload(
       updatedAt: 1_785_900_000,
       selfEphHighwater: 0,
       incomingIssueHighwater: 0,
+      publicIssueHighwater: 0,
       issuedAddresses: [],
       unspentNotes: [],
       droppedNotes: [],
@@ -412,13 +413,14 @@ describe("schema 3 note merge", () => {
     blockHash: n.blockHash,
   });
 
-  it("writes schema 3, the version a schema-2 reader refuses", () => {
-    expect(PSS_SCHEMA_VERSION).toBe(3);
-    expect(emptyStatePayload(INSTALL_A, "web", 1).known.schema).toBe(3);
+  it("writes schema 4, the version a schema-3 reader refuses", () => {
+    expect(PSS_SCHEMA_VERSION).toBe(4);
+    expect(emptyStatePayload(INSTALL_A, "web", 1).known.schema).toBe(4);
     const merged = mergeStatePayloads([complete(payload({ schema: 2 }))]);
-    expect(JSON.parse(serializeStatePayload(merged)).schema).toBe(3);
-    // The gate a schema-2 reader runs is `schema > 2`; what this build writes trips it.
-    expect(merged.known.schema > 2).toBe(true);
+    expect(JSON.parse(serializeStatePayload(merged)).schema).toBe(4);
+    // The gate a schema-3 reader runs is `schema > 3`; what this build writes trips it, so an older
+    // client can never merge away the public counter it does not know.
+    expect(merged.known.schema > 3).toBe(true);
   });
 
   it("does not resurrect a note another device tombstoned after a reorg", () => {
@@ -687,6 +689,7 @@ describe("payload capacity", () => {
       updatedAt: 1_785_900_000,
       selfEphHighwater: 0,
       incomingIssueHighwater: 0,
+      publicIssueHighwater: 0,
       issuedAddresses: [],
       unspentNotes: Array.from({ length: count }, (_unused, i) => ({
         leafIndex: i,
@@ -713,8 +716,9 @@ describe("payload capacity", () => {
     const marginal = bytes(101) - bytes(100);
     // 185 before schema 3; the inclusion block and its hash add `,"block":21830001,"blockHash":"0x..."`.
     expect(marginal).toBe(283);
-    // 309 at schema 2 plus exactly `,"droppedNotes":[]` when no tombstone is held.
-    expect(bytes(0)).toBe(327);
+    // 309 at schema 2, plus `,"droppedNotes":[]` at schema 3 when no tombstone is held, plus
+    // `,"publicIssueHighwater":0` at schema 4.
+    expect(bytes(0)).toBe(352);
   });
 
   it("fits the note counts the capacity table claims", () => {
@@ -869,5 +873,57 @@ describe("identity validation", () => {
     );
     const stamped = guard.stamp(empty, null, 6);
     expect(decodeStatePayload(serializeStatePayload(stamped))).toEqual(stamped);
+  });
+});
+
+describe("schema 4 public receiving counter", () => {
+  const schema3 = (extra: Record<string, unknown> = {}): string => {
+    const known: Record<string, unknown> = {
+      ...payload().known,
+      schema: 3,
+      incomingIssueHighwater: 6,
+      ...extra,
+    };
+    delete known.publicIssueHighwater;
+    return JSON.stringify(known);
+  };
+
+  it("reads a schema-3 payload, which never had the field, as 0 and keeps every counter", () => {
+    const parsed = decodeStatePayload(schema3());
+    expect(parsed.known.publicIssueHighwater).toBe(0);
+    expect(parsed.known.incomingIssueHighwater).toBe(6);
+    const written = JSON.parse(
+      serializeStatePayload(mergeStatePayloads([complete(parsed)])),
+    );
+    expect(written.schema).toBe(4);
+    expect(written.publicIssueHighwater).toBe(0);
+    expect(written.incomingIssueHighwater).toBe(6);
+  });
+
+  it("refuses a schema-4 payload that drops the field rather than rewinding it to 0", () => {
+    const known: Record<string, unknown> = { ...payload().known };
+    delete known.publicIssueHighwater;
+    expect(() => decodeStatePayload(JSON.stringify(known))).toThrow(
+      /publicIssueHighwater/,
+    );
+  });
+
+  const hostile: readonly unknown[] = [-1, 1.5, "7", null];
+  for (const value of hostile) {
+    it(`refuses a hostile public counter ${String(value)}`, () => {
+      const known = { ...payload().known, publicIssueHighwater: value };
+      expect(() => decodeStatePayload(JSON.stringify(known))).toThrow(
+        PssStateError,
+      );
+    });
+  }
+
+  it("merges the public counter by max, so no device can rewind it", () => {
+    const merged = mergeStatePayloads([
+      complete(payload({ publicIssueHighwater: 12, updatedAt: 9 })),
+      complete(payload({ publicIssueHighwater: 40, updatedAt: 1 })),
+      complete(payload({ publicIssueHighwater: 3, updatedAt: 5 })),
+    ]);
+    expect(merged.known.publicIssueHighwater).toBe(40);
   });
 });

@@ -27,7 +27,10 @@ import {
   deriveCek,
 } from "@hisoka/wallets";
 import * as frost from "@hisoka/wallets/frost";
-import { frostAccountDkg } from "@hisoka/wallets/unsafe-sim";
+import {
+  attestViewKeyInProcess,
+  frostAccountDkg,
+} from "@hisoka/wallets/unsafe-sim";
 import {
   proveDeposit,
   proveWithdraw,
@@ -333,7 +336,14 @@ describe("D1 real-proof e2e (STANDARD)", function () {
 
     const proof = await proveTransfer({
       compliancePk: COMPLIANCE_PK,
-      recipientMultisig: { gpk: account.gpk, viewPub: publicKey(v) },
+      recipientMultisig: await frost.verifyMultisigRecipient(
+        await attestViewKeyInProcess(
+          account.gpk,
+          account.shares,
+          [...account.shares.keys()].slice(0, 3),
+          publicKey(v),
+        ),
+      ),
       oldNote: dep.built.note,
       spendScalar: dep.spendScalar,
       oldNoteIndex: 1,

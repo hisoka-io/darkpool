@@ -53,7 +53,10 @@ import {
   type HowlNoteRecord,
 } from "@hisoka/wallets";
 import * as frost from "@hisoka/wallets/frost";
-import { frostAccountDkg } from "@hisoka/wallets/unsafe-sim";
+import {
+  attestViewKeyInProcess,
+  frostAccountDkg,
+} from "@hisoka/wallets/unsafe-sim";
 import { InMemoryEphemeralCounterStore } from "@hisoka/wallets/reference";
 import {
   proveDeposit,
@@ -1378,7 +1381,14 @@ describe("Fuji smoke: Kage swap and FROST multisig on the deployed Howl pool", f
         );
         const tp = await proveTransfer({
           compliancePk: COMPLIANCE_PK,
-          recipientMultisig: { gpk: account.gpk, viewPub: addr.viewPub },
+          recipientMultisig: await frost.verifyMultisigRecipient(
+            await attestViewKeyInProcess(
+              account.gpk,
+              account.shares,
+              [...account.shares.keys()].slice(0, 2),
+              addr.viewPub,
+            ),
+          ),
           oldNote: src.note,
           spendScalar,
           oldNoteIndex: srcIndex,
