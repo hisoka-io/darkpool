@@ -263,7 +263,7 @@ function assertVersion(value: number, label: string): void {
  * initialization event `(0 -> 1)`; when present it must carry `genesisPk`.
  */
 // The pool checks a rotated key only for being on the curve. A key outside the prime-order subgroup fails
-// every circuit's compliance check, so a wallet that adopted it would mint notes no proof can spend.
+// every circuit's compliance check: a wallet must never mint to it, and no note can exist under it.
 function assertComplianceKey(pk: Point<bigint>, which: string): void {
   try {
     assertBjjSubgroupPoint(pk, `compliance key ${which}`);
@@ -275,6 +275,15 @@ function assertComplianceKey(pk: Point<bigint>, which: string): void {
   }
 }
 
+function inComplianceSubgroup(pk: Point<bigint>): boolean {
+  try {
+    assertBjjSubgroupPoint(pk, "compliance key");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function completeComplianceHistory(input: {
   readonly genesisPk: Point<bigint>;
   readonly rotations: readonly ComplianceKeyRotation[];
@@ -282,9 +291,6 @@ export function completeComplianceHistory(input: {
   readonly currentVersion: number;
 }): CompleteComplianceHistory {
   assertVersion(input.currentVersion, "current compliance version");
-  assertComplianceKey(input.genesisPk, "version 1");
-  for (const r of input.rotations)
-    assertComplianceKey([r.newX, r.newY], `version ${r.newVersion}`);
   assertComplianceKey(input.currentPk, "current");
   const init = splitInitialization(input.genesisPk, input.rotations, undefined);
   assertInitializationBlock(init.genesisBlock);
@@ -346,8 +352,12 @@ export function completeComplianceHistory(input: {
       `compliance history current key does not match chain version ${input.currentVersion}`,
     );
   }
+  // A past version outside the subgroup holds no note, so it is left out of the ring instead of failing
+  // the history: one mistaken rotation, later corrected, must not stop every wallet from syncing and exiting.
   const history = Object.freeze({
-    ring: ComplianceKeyRing.from(epochs),
+    ring: ComplianceKeyRing.from(
+      epochs.filter((e) => inComplianceSubgroup(e.pk)),
+    ),
     currentPk: Object.freeze([
       input.currentPk[0],
       input.currentPk[1],

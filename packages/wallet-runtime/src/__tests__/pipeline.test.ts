@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
+import type { Point } from "@zk-kit/baby-jubjub";
 import { WalletRuntimeError } from "../errors.js";
 import { noteKey } from "../store/noteStore.js";
 import {
@@ -537,6 +538,31 @@ describe("spend pipeline", () => {
       after.find((n) => n.commitment.equals(result.commitments[0]!))?.note
         .value,
     ).toBe(25n);
+  });
+
+  it("syncs and withdraws after a rotation to a key outside the subgroup that governance then corrected", async () => {
+    const env = await runtimeEnv();
+    const [note] = await funded(env, [100n]);
+    // (-x, -y) is a valid key plus the order-2 point (0, -1): on the curve, which is all the pool checks.
+    const P = Fr.MODULUS;
+    const offSubgroup: Point<bigint> = [
+      P - COMPLIANCE_PK[1]![0],
+      P - COMPLIANCE_PK[1]![1],
+    ];
+    env.pool.chain.mine();
+    env.pool.rotate(env.pool.chain.head, 2, offSubgroup);
+    env.pool.chain.mine();
+    env.pool.rotate(env.pool.chain.head, 3);
+    env.pool.chain.mine();
+
+    const found = await env.refresh();
+    expect(found.some((n) => noteKey(n) === noteKey(note!))).toBe(true);
+    await env.pipeline.withdraw(note!, 30n, RECIPIENT);
+    expect(env.submitter.calls.map((c) => c.name)).toEqual(["withdraw"]);
+    const after = await env.refresh();
+    expect(
+      after.find((n) => noteKey(n) === noteKey(note!))?.spent,
+    ).not.toBeNull();
   });
 
   it("refuses to assemble when the compliance key rotated after the history was read", async () => {
