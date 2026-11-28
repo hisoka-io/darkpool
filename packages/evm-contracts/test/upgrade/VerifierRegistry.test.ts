@@ -46,6 +46,14 @@ const PUBLIC_CLAIM = 5;
 const WITHDRAW_MULTISIG = 6;
 const STATUS_ACTIVE = 1n;
 const STATUS_REMOVED = 2n;
+const EXIT_SUSPENSION = 72n * 3600n;
+const CIRCUIT_SOURCES = [
+  ...STANDARD,
+  "WithdrawMultisigVerifier",
+  "TransferMultisigVerifier",
+  "SplitMultisigVerifier",
+  "JoinMultisigVerifier",
+] as const;
 
 interface Registration {
   verifier: string;
@@ -197,6 +205,40 @@ async function govern(f: Fixture, data: string) {
   const execute = await schedule(f, data);
   await time.increase(DELAY);
   return execute();
+}
+
+/** Lowers the Timelock's own minimum delay to `shorter` through a full-delay operation. */
+async function cutDelay(f: Fixture, shorter: number) {
+  const updateDelay = f.timelock.interface.encodeFunctionData("updateDelay", [
+    shorter,
+  ]);
+  const salt = ethers.hexlify(ethers.randomBytes(32));
+  await (
+    await f.timelock
+      .connect(f.gov)
+      .schedule(f.timelockAddr, 0, updateDelay, ethers.ZeroHash, salt, DELAY)
+  ).wait();
+  await time.increase(DELAY);
+  await (
+    await f.timelock
+      .connect(f.gov)
+      .execute(f.timelockAddr, 0, updateDelay, ethers.ZeroHash, salt)
+  ).wait();
+  expect(await f.timelock.getMinDelay()).to.equal(BigInt(shorter));
+}
+
+/** Schedules `data` on the registry with the Timelock's current, shorter delay and returns the execute call. */
+async function governWithDelay(f: Fixture, data: string, delay: number) {
+  const salt = ethers.hexlify(ethers.randomBytes(32));
+  await (
+    await f.timelock
+      .connect(f.gov)
+      .schedule(f.registryAddr, 0, data, ethers.ZeroHash, salt, delay)
+  ).wait();
+  await time.increase(delay);
+  return f.timelock
+    .connect(f.gov)
+    .execute(f.registryAddr, 0, data, ethers.ZeroHash, salt);
 }
 
 const registerCall = (f: Fixture, r: Registration, pair: ProofPair): string =>
@@ -411,48 +453,103 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     it("refuses to add while the governor's minimum delay is below the floor, and refuses such a governor at construction", async function () {
       const f = await loadFixture(deployRegistryPool);
       const shorter = DELAY / 2;
-      const salt = ethers.ZeroHash;
-      const updateDelay = f.timelock.interface.encodeFunctionData(
-        "updateDelay",
-        [shorter],
-      );
-      const timelockAddr = f.timelockAddr;
-      await (
-        await f.timelock
-          .connect(f.gov)
-          .schedule(timelockAddr, 0, updateDelay, ethers.ZeroHash, salt, DELAY)
-      ).wait();
-      await time.increase(DELAY);
-      await (
-        await f.timelock
-          .connect(f.gov)
-          .execute(timelockAddr, 0, updateDelay, ethers.ZeroHash, salt)
-      ).wait();
-      expect(await f.timelock.getMinDelay()).to.equal(BigInt(shorter));
+      await cutDelay(f, shorter);
 
       const r = await freshDepositVerifier();
-      const data = registerCall(f, r, await depositPair(f));
-      const salt2 = ethers.hexlify(ethers.randomBytes(32));
-      await (
-        await f.timelock
-          .connect(f.gov)
-          .schedule(f.registryAddr, 0, data, ethers.ZeroHash, salt2, shorter)
-      ).wait();
-      await time.increase(shorter);
       await expect(
-        f.timelock
-          .connect(f.gov)
-          .execute(f.registryAddr, 0, data, ethers.ZeroHash, salt2),
+        governWithDelay(f, registerCall(f, r, await depositPair(f)), shorter),
       )
         .to.be.revertedWithCustomError(f.registry, "GovernorDelayTooShort")
         .withArgs(shorter, DELAY);
 
       const factory = await ethers.getContractFactory("VerifierRegistry");
       await expect(
-        factory.deploy(timelockAddr, DELAY, f.guardian.address, f.heldShut, []),
+        factory.deploy(
+          f.timelockAddr,
+          DELAY,
+          f.guardian.address,
+          f.heldShut,
+          [],
+        ),
       )
         .to.be.revertedWithCustomError(factory, "GovernorDelayTooShort")
         .withArgs(shorter, DELAY);
+    });
+
+    it("refuses to activate a standby while the governor's minimum delay is below the floor", async function () {
+      const f = await loadFixture(deployRegistryPool);
+      const r = await freshDepositVerifier();
+      await govern(f, registerCall(f, r, await depositPair(f)));
+      const shorter = DELAY / 2;
+      await cutDelay(f, shorter);
+      await expect(
+        governWithDelay(
+          f,
+          f.registry.interface.encodeFunctionData("activate", [r.verifier]),
+          shorter,
+        ),
+      )
+        .to.be.revertedWithCustomError(f.registry, "GovernorDelayTooShort")
+        .withArgs(shorter, DELAY);
+      expect(await f.pool.verifier(DEPOSIT)).to.equal(f.standard[DEPOSIT]);
+    });
+
+    it("refuses to activate the verifier that is already live", async function () {
+      const f = await loadFixture(deployRegistryPool);
+      const live = f.standard[DEPOSIT];
+      await expect(
+        govern(f, f.registry.interface.encodeFunctionData("activate", [live])),
+      )
+        .to.be.revertedWithCustomError(f.registry, "AlreadyLive")
+        .withArgs(live);
+    });
+
+    it("pins each circuit's statement length to the pool's and refuses a preflight of another length", async function () {
+      const f = await loadFixture(deployRegistryPool);
+      const pinned = [13, 17, 24, 14, 22, 13, 17, 24, 22, 14];
+      for (let c = 0; c < 10; c++) {
+        const source = readFileSync(
+          resolve(
+            __dirname,
+            `../../contracts/verifiers/${CIRCUIT_SOURCES[c]}.sol`,
+          ),
+          "utf8",
+        );
+        const total = /uint256 constant NUMBER_PUBLIC_INPUTS = (\d+);/.exec(
+          source,
+        );
+        const pairing = /uint256 constant PAIRING_POINTS_SIZE = (\d+);/.exec(
+          source,
+        );
+        if (total === null || pairing === null) {
+          throw new Error(
+            `${CIRCUIT_SOURCES[c]}.sol declares no public-input or pairing-point count`,
+          );
+        }
+        expect(Number(total[1]) - Number(pairing[1]), `circuit ${c}`).to.equal(
+          pinned[c],
+        );
+        expect(await f.registry.statementLength(c), `circuit ${c}`).to.equal(
+          BigInt(pinned[c]),
+        );
+      }
+      await expect(f.registry.statementLength(10))
+        .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
+        .withArgs(10);
+
+      const deposit = await deployHonk("DepositVerifier");
+      await expect(
+        govern(
+          f,
+          registerCall(
+            f,
+            registration(deposit, WITHDRAW, "WithdrawVerifier"),
+            await depositPair(f),
+          ),
+        ),
+      )
+        .to.be.revertedWithCustomError(f.registry, "StatementLengthMismatch")
+        .withArgs(WITHDRAW, 13, 17);
     });
   });
 
@@ -624,6 +721,156 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
   });
 
+  describe("an exit circuit's live verifier is suspended, never removed, and for at most 72 h", function () {
+    it("withdraw_multisig's live verifier cannot be removed by the guardian or the governor, only suspended", async function () {
+      const f = await loadFixture(deployRegistryPool);
+      const p = await proveWithdraw(await withdrawInputs(f));
+      const pair = {
+        proof: ethers.hexlify(p.proof),
+        statement: p.publicInputs,
+      };
+      const pinned = await (
+        await deployContract("PinnedProofVerifier", [
+          ethers.keccak256(pair.proof),
+          statementHash(pair.statement),
+        ])
+      ).getAddress();
+      await govern(
+        f,
+        registerCall(
+          f,
+          registration(pinned, WITHDRAW_MULTISIG, "WithdrawMultisigVerifier"),
+          pair,
+        ),
+      );
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("activate", [pinned]),
+      );
+      expect(await f.pool.verifier(WITHDRAW_MULTISIG)).to.equal(pinned);
+      await expect(f.registry.connect(f.guardian).remove(pinned))
+        .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
+        .withArgs(WITHDRAW_MULTISIG, pinned);
+      await expect(
+        govern(f, f.registry.interface.encodeFunctionData("remove", [pinned])),
+      )
+        .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
+        .withArgs(WITHDRAW_MULTISIG, pinned);
+      await expect(f.registry.connect(f.guardian).suspend(pinned))
+        .to.emit(f.pool, "VerifierUpdated")
+        .withArgs(WITHDRAW_MULTISIG, pinned, f.heldShut);
+    });
+
+    it("the guardian suspends the live withdraw verifier instantly; anyone restores it once 72 h pass, and it is suspendable once", async function () {
+      const f = await loadFixture(deployRegistryPool);
+      const p = await proveWithdraw(await withdrawInputs(f));
+      const w = f.standard[WITHDRAW];
+      expect(await f.registry.EXIT_SUSPENSION()).to.equal(EXIT_SUSPENSION);
+      const tx = await f.registry.connect(f.guardian).suspend(w);
+      const block = await ethers.provider.getBlock(
+        (await tx.wait())!.blockNumber,
+      );
+      const until = BigInt(block!.timestamp) + EXIT_SUSPENSION;
+      await expect(tx)
+        .to.emit(f.registry, "VerifierSuspended")
+        .withArgs(WITHDRAW, w, until, f.guardian.address)
+        .and.to.emit(f.pool, "VerifierUpdated")
+        .withArgs(WITHDRAW, w, f.heldShut);
+      expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(until);
+      expect(await f.registry.liveVerifier(WITHDRAW)).to.equal(w);
+      expect(await f.pool.verifier(WITHDRAW)).to.equal(f.heldShut);
+      const stub = await ethers.getContractAt("RevertingVerifier", f.heldShut);
+      await expect(
+        f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs),
+      ).to.be.revertedWithCustomError(stub, "VerifierNotConfigured");
+
+      await time.increaseTo(until - 2n);
+      await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
+        .to.be.revertedWithCustomError(f.registry, "SuspensionRunning")
+        .withArgs(WITHDRAW, until);
+      await time.increaseTo(until);
+      await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
+        .to.emit(f.registry, "SuspensionLifted")
+        .withArgs(WITHDRAW, w, f.outsider.address)
+        .and.to.emit(f.pool, "VerifierUpdated")
+        .withArgs(WITHDRAW, f.heldShut, w);
+      expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(0n);
+      expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
+      await (
+        await f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs)
+      ).wait();
+
+      await expect(f.registry.connect(f.guardian).suspend(w))
+        .to.be.revertedWithCustomError(f.registry, "SuspensionAlreadyUsed")
+        .withArgs(w);
+      await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
+        .to.be.revertedWithCustomError(f.registry, "NotSuspended")
+        .withArgs(WITHDRAW);
+    });
+
+    it("only a live exit verifier is suspendable, by the guardian or governor; the governor lifts early and an activation ends a suspension", async function () {
+      const f = await loadFixture(deployRegistryPool);
+      const p = await proveWithdraw(await withdrawInputs(f));
+      await expect(f.registry.connect(f.guardian).suspend(f.standard[DEPOSIT]))
+        .to.be.revertedWithCustomError(f.registry, "NotExitCircuit")
+        .withArgs(DEPOSIT);
+      await expect(f.registry.connect(f.guardian).suspend(f.outsider.address))
+        .to.be.revertedWithCustomError(f.registry, "NotActive")
+        .withArgs(f.outsider.address);
+      await expect(f.registry.connect(f.outsider).suspend(f.standard[WITHDRAW]))
+        .to.be.revertedWithCustomError(f.registry, "NotGuardianOrGovernor")
+        .withArgs(f.outsider.address);
+
+      const replacement = registration(
+        await deployHonk("WithdrawVerifier"),
+        WITHDRAW,
+        "WithdrawVerifier",
+      );
+      await govern(
+        f,
+        registerCall(f, replacement, {
+          proof: ethers.hexlify(p.proof),
+          statement: p.publicInputs,
+        }),
+      );
+      await expect(f.registry.connect(f.guardian).suspend(replacement.verifier))
+        .to.be.revertedWithCustomError(f.registry, "NotLive")
+        .withArgs(replacement.verifier);
+
+      const claim = f.standard[PUBLIC_CLAIM];
+      await (await f.registry.connect(f.guardian).suspend(claim)).wait();
+      await expect(
+        govern(
+          f,
+          f.registry.interface.encodeFunctionData("liftSuspension", [
+            PUBLIC_CLAIM,
+          ]),
+        ),
+      )
+        .to.emit(f.registry, "SuspensionLifted")
+        .withArgs(PUBLIC_CLAIM, claim, f.timelockAddr);
+      expect(await f.pool.verifier(PUBLIC_CLAIM)).to.equal(claim);
+
+      await (
+        await f.registry.connect(f.guardian).suspend(f.standard[WITHDRAW])
+      ).wait();
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("activate", [
+          replacement.verifier,
+        ]),
+      );
+      expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(0n);
+      expect(await f.pool.verifier(WITHDRAW)).to.equal(replacement.verifier);
+      await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
+        .to.be.revertedWithCustomError(f.registry, "NotSuspended")
+        .withArgs(WITHDRAW);
+      await (
+        await f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs)
+      ).wait();
+    });
+  });
+
   describe("preflight: a new verifier must accept a valid proof and reject two tampered copies", function () {
     it("registers a fresh real verifier with a real proof, at a measured gas cost", async function () {
       const f = await loadFixture(deployRegistryPool);
@@ -734,7 +981,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           [f.standard[DEPOSIT]],
         ],
         [r, { ...pair, statement: aliased }, "NonCanonicalField", []],
-        [r, { ...pair, statement: [] }, "PreflightInputTooShort", []],
+        [
+          r,
+          { ...pair, statement: [] },
+          "StatementLengthMismatch",
+          [DEPOSIT, 0, 13],
+        ],
         [
           r,
           { ...pair, proof: "0x" + "00".repeat(31) },
@@ -743,9 +995,6 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         ],
       ];
       for (const [reg, p, error, args] of cases) {
-        await expect(
-          f.registry.connect(f.gov).register(reg, p.proof, p.statement),
-        ).to.be.revertedWithCustomError(f.registry, "NotGovernor");
         await expect(govern(f, registerCall(f, reg, p)), error)
           .to.be.revertedWithCustomError(f.registry, error)
           .withArgs(...args);
@@ -754,7 +1003,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
   });
 
   describe("launch control burns for good", function () {
-    it("after the guardian burns it, nobody holds instant removal or the emergency declaration, and governance cannot restore them", async function () {
+    it("after the guardian burns it, nobody holds instant removal, suspension or the emergency declaration; the governor keeps only its delayed removal", async function () {
       const f = await loadFixture(deployRegistryPool);
       await expect(f.registry.connect(f.guardian).burnLaunchControl())
         .to.emit(f.registry, "LaunchControlBurned")
@@ -773,7 +1022,19 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         await expect(f.registry.connect(caller).burnLaunchControl())
           .to.be.revertedWithCustomError(f.registry, "NotGuardianOrGovernor")
           .withArgs(caller.address);
+        await expect(f.registry.connect(caller).suspend(f.standard[WITHDRAW]))
+          .to.be.revertedWithCustomError(f.registry, "NotGuardianOrGovernor")
+          .withArgs(caller.address);
       }
+      await expect(
+        govern(
+          f,
+          f.registry.interface.encodeFunctionData(
+            "declareCryptographicEmergency",
+          ),
+        ),
+      ).to.be.revertedWithCustomError(f.registry, "LaunchControlIsBurned");
+      expect(await f.registry.cryptographicEmergencySince()).to.equal(0n);
       await expect(
         govern(
           f,
@@ -871,9 +1132,11 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           "bindPool",
           "burnLaunchControl",
           "declareCryptographicEmergency",
+          "liftSuspension",
           "register",
           "remove",
           "setGuardian",
+          "suspend",
         ].sort(),
       );
     });

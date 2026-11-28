@@ -25,10 +25,16 @@ interface IGovernorDelay {
  * @notice The only writer of DarkPool's per-circuit verifier slots. Each verifier is an entry (circuit id, proof
  *         system, key hash, statement version, status); a circuit may hold several entries and exactly one of them
  *         is live, the one in the pool's slot. The governor (the Timelock) adds and activates entries, and a new
- *         entry must accept a valid proof and reject two tampered copies of it. The guardian removes an entry
- *         instantly. Removal only restricts: a removed entry never returns, a removed live entry leaves its circuit
- *         held shut, and the live verifier of an exit circuit is never removable, so funds always have a way out. The
- *         guardian's instant powers end for good with `burnLaunchControl`.
+ *         entry must take its circuit's statement length, accept a valid proof and reject two tampered copies of it.
+ *         The guardian restricts instantly: it removes an entry for good (a removed live entry leaves its circuit
+ *         held shut), and it suspends an exit circuit's live verifier for at most EXIT_SUSPENSION, once per
+ *         verifier, after which anyone restores it. Neither guardian nor governor can remove an exit circuit's live
+ *         verifier; the governor replaces it through `activate` and its delay. Circuit id, key hash and statement
+ *         version are governance's assertion: under the no-allowlist rule the registry pins no expected key per
+ *         circuit, so a verifier for another circuit of the same statement length is caught only off chain. The
+ *         preflight shows a verifier is not trivial, never that it accepts every honest proof. `burnLaunchControl`
+ *         ends the guardian's instant powers and every emergency declaration for good; the governor keeps its
+ *         delayed removal, suspension and replacement.
  * @dev Not upgradeable, holds no funds and sits outside the spend path: the pool calls its live verifier directly.
  *      Replay protection stays in the pool, where one tree and one nullifier set serve every verifier and a
  *      nullifier spends once whatever proof bytes carried it.
@@ -63,9 +69,25 @@ contract VerifierRegistry {
     /// @dev The circuits funds leave through, whose live verifier no removal may take away: withdraw (1) and
     ///      withdraw_multisig (6) for notes, public_claim (5) for a posted public memo, which has no other way out.
     uint256 public constant EXIT_CIRCUITS = (1 << 1) | (1 << 5) | (1 << 6);
-    /// @dev The public-input layouts DarkPool's entrypoints parse. A verifier for another layout of the same length
-    ///      would let the pool read proven words at the wrong indices, so no such verifier can be recorded.
+    /// @dev The public-input layout version DarkPool's entrypoints parse. Declared by the registration, so it guards
+    ///      against a governance mistake, never against a verifier that lies about its layout.
     uint16 public constant POOL_STATEMENT_VERSION = 1;
+    /// @dev Byte c is the public-input count DarkPool requires of circuit c (its InvalidInputsLength checks):
+    ///      deposit 13, withdraw 17, transfer 24, join 14, split 22, public_claim 13, and the multisig four as their
+    ///      single-owner twins.
+    uint256 public constant STATEMENT_LENGTHS =
+        13 |
+            (17 << 8) |
+            (24 << 16) |
+            (14 << 24) |
+            (22 << 32) |
+            (13 << 40) |
+            (17 << 48) |
+            (24 << 56) |
+            (22 << 64) |
+            (14 << 72);
+    /// @notice The longest an exit circuit's live verifier stays suspended; the fixed cap on blocking exits.
+    uint256 public constant EXIT_SUSPENSION = 72 hours;
     /// @dev Equal to DarkPool.VERIFIER_REGISTRY_ROLE.
     bytes32 public constant VERIFIER_REGISTRY_ROLE =
         keccak256("VERIFIER_REGISTRY_ROLE");
@@ -87,6 +109,10 @@ contract VerifierRegistry {
     /// @notice The verifier the pool calls for each circuit; zero while the circuit is held shut.
     mapping(uint256 => address) public liveVerifier;
     mapping(address => Entry) private entries;
+    /// @notice When an exit circuit's suspension ends; zero while it is not suspended.
+    mapping(uint256 => uint64) public suspendedUntil;
+    /// @notice Whether a verifier has used its one suspension.
+    mapping(address => bool) public suspensionUsed;
 
     error ZeroAddress();
     error NoCode(address account);
@@ -107,6 +133,16 @@ contract VerifierRegistry {
     error NotActive(address verifier);
     error AlreadyLive(address verifier);
     error ExitVerifierProtected(uint256 circuitId, address verifier);
+    error StatementLengthMismatch(
+        uint256 circuitId,
+        uint256 length,
+        uint256 expected
+    );
+    error NotExitCircuit(uint256 circuitId);
+    error NotLive(address verifier);
+    error SuspensionAlreadyUsed(address verifier);
+    error NotSuspended(uint256 circuitId);
+    error SuspensionRunning(uint256 circuitId, uint64 until);
     error LaunchControlIsBurned();
     error EmergencyAlreadyDeclared(uint64 since);
     error NonCanonicalField();
@@ -133,6 +169,17 @@ contract VerifierRegistry {
         address indexed verifier,
         uint8 indexed circuitId,
         bool wasLive,
+        address by
+    );
+    event VerifierSuspended(
+        uint8 indexed circuitId,
+        address indexed verifier,
+        uint64 until,
+        address by
+    );
+    event SuspensionLifted(
+        uint8 indexed circuitId,
+        address indexed verifier,
         address by
     );
     event GuardianChanged(address previous, address guardian);
@@ -200,8 +247,9 @@ contract VerifierRegistry {
         emit PoolBound(address(pool_));
     }
 
-    /// @notice Add a verifier as a standby entry. It must accept `validProof` for `validStatement`, and reject the
-    ///         same statement with word 0 incremented and the same proof with one bit of word 0 flipped.
+    /// @notice Add a verifier as a standby entry. `validStatement` must have its circuit's length, and the verifier
+    ///         must accept `validProof` for it and reject the same statement with word 0 incremented and the same
+    ///         proof with one bit of word 0 flipped.
     function register(
         Registration calldata r,
         bytes calldata validProof,
@@ -209,11 +257,19 @@ contract VerifierRegistry {
     ) external onlyGovernor {
         _requireGovernorDelay();
         _requireRegistrable(r);
+        uint256 expected = statementLength(r.circuitId);
+        if (validStatement.length != expected)
+            revert StatementLengthMismatch(
+                r.circuitId,
+                validStatement.length,
+                expected
+            );
         _preflight(r.verifier, validProof, validStatement);
         _record(r);
     }
 
-    /// @notice Make an active entry its circuit's live verifier. The entry it replaces stays active as a standby.
+    /// @notice Make an active entry its circuit's live verifier, ending any suspension of that circuit. The entry it
+    ///         replaces stays active as a standby.
     function activate(address verifier) external onlyGovernor {
         _requireGovernorDelay();
         Entry storage e = entries[verifier];
@@ -223,12 +279,13 @@ contract VerifierRegistry {
         if (previous == verifier) revert AlreadyLive(verifier);
         IVerifierSlots p = _boundPool();
         liveVerifier[c] = verifier;
+        suspendedUntil[c] = 0;
         emit VerifierActivated(c, verifier, previous);
         p.setVerifier(c, verifier);
     }
 
     /// @notice Remove an entry for good. A live entry leaves its circuit held shut; an exit circuit's live entry
-    ///         cannot be removed, only replaced through `activate`.
+    ///         cannot be removed, only suspended or replaced through `activate`.
     function remove(address verifier) external onlyGuardianOrGovernor {
         Entry storage e = entries[verifier];
         if (e.status != Status.Active) revert NotActive(verifier);
@@ -245,6 +302,36 @@ contract VerifierRegistry {
         }
     }
 
+    /// @notice Hold an exit circuit shut for EXIT_SUSPENSION while its live verifier is replaced. Each verifier can
+    ///         be suspended once, so no caller chains suspensions past the cap without a governance activation.
+    function suspend(address verifier) external onlyGuardianOrGovernor {
+        Entry storage e = entries[verifier];
+        if (e.status != Status.Active) revert NotActive(verifier);
+        uint8 c = e.circuitId;
+        if (!isExitCircuit(c)) revert NotExitCircuit(c);
+        if (liveVerifier[c] != verifier) revert NotLive(verifier);
+        if (suspensionUsed[verifier]) revert SuspensionAlreadyUsed(verifier);
+        IVerifierSlots p = _boundPool();
+        uint64 until = uint64(block.timestamp + EXIT_SUSPENSION);
+        suspensionUsed[verifier] = true;
+        suspendedUntil[c] = until;
+        emit VerifierSuspended(c, verifier, until, msg.sender);
+        p.setVerifier(c, heldShutVerifier);
+    }
+
+    /// @notice Restore a suspended exit circuit's live verifier: anyone once the suspension ends, the governor at any
+    ///         time.
+    function liftSuspension(uint256 circuitId) external {
+        uint64 until = suspendedUntil[circuitId];
+        if (until == 0) revert NotSuspended(circuitId);
+        if (msg.sender != governor && block.timestamp < until)
+            revert SuspensionRunning(circuitId, until);
+        address live = liveVerifier[circuitId];
+        suspendedUntil[circuitId] = 0;
+        emit SuspensionLifted(uint8(circuitId), live, msg.sender);
+        _boundPool().setVerifier(circuitId, live);
+    }
+
     /// @notice Hand the instant powers to a new guardian; refused once launch control is burned.
     function setGuardian(address guardian_) external onlyGovernor {
         if (launchControlBurned) revert LaunchControlIsBurned();
@@ -253,8 +340,8 @@ contract VerifierRegistry {
         guardian = guardian_;
     }
 
-    /// @notice End the guardian's instant removal and emergency powers for good. After this only the governor
-    ///         acts, through its delay.
+    /// @notice End the guardian's instant powers and every emergency declaration for good. After this the governor
+    ///         alone removes, suspends and replaces, through its delay.
     function burnLaunchControl() external onlyGuardianOrGovernor {
         if (launchControlBurned) revert LaunchControlIsBurned();
         launchControlBurned = true;
@@ -263,8 +350,10 @@ contract VerifierRegistry {
         emit LaunchControlBurned(msg.sender);
     }
 
-    /// @notice Record that a proof system may be broken. The break-glass exit reads this; it is never withdrawn.
+    /// @notice Record that a proof system may be broken. The break-glass exit reads this; it is never withdrawn, and
+    ///         nobody may declare once launch control is burned.
     function declareCryptographicEmergency() external onlyGuardianOrGovernor {
+        if (launchControlBurned) revert LaunchControlIsBurned();
         uint64 since = cryptographicEmergencySince;
         if (since != 0) revert EmergencyAlreadyDeclared(since);
         cryptographicEmergencySince = uint64(block.timestamp);
@@ -286,6 +375,12 @@ contract VerifierRegistry {
     /// @notice The registry's record of `verifier`; status None if never registered.
     function entry(address verifier) external view returns (Entry memory) {
         return entries[verifier];
+    }
+
+    /// @notice The public-input count DarkPool requires of `circuitId`.
+    function statementLength(uint256 circuitId) public pure returns (uint256) {
+        if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(circuitId);
+        return (STATEMENT_LENGTHS >> (8 * circuitId)) & 0xff;
     }
 
     function isExitCircuit(uint256 circuitId) public pure returns (bool) {
@@ -351,7 +446,9 @@ contract VerifierRegistry {
     }
 
     /// @dev A revert counts as a rejection unless the call ran out of gas: an executor that under-funds the call
-    ///      must not turn "accepts a tampered proof" into a caught revert.
+    ///      must not turn "accepts a tampered proof" into a caught revert. The check sees only the verifier's own
+    ///      frame; an out-of-gas inside a nested call (a precompile, an adapter) that the verifier turns into a
+    ///      revert reads as a rejection, so the executor must fund the registration fully.
     function _accepts(
         address v,
         bytes memory proof,
