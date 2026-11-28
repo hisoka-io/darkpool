@@ -1,13 +1,13 @@
 // The in-circuit half of the experimental key tree (packages/wallets/src/experimental/keytree): the tagged sponge
 // every derivation uses, and the per-address points a spend circuit recomputes. The tests pin the TypeScript golden
-// vectors, so a drift on either side fails both suites.
+// vectors. CI runs only the TypeScript side; after changing either side run
+// `packages/circuits/experimental/run-isolated.sh keytree_parity nargo test`.
 use std::embedded_curve_ops::{
     embedded_curve_add, EmbeddedCurvePoint, EmbeddedCurveScalar, fixed_base_scalar_mul,
 };
 use std::hash::poseidon2_permutation;
 
 global TWO_POW_64: Field = 18446744073709551616;
-global TWO_POW_252: Field = 0x1000000000000000000000000000000000000000000000000000000000000000;
 global RATE: u32 = 3;
 
 // Tags: the top 8 bytes of keccak256(label).
@@ -44,19 +44,6 @@ pub fn tagged_hash<let N: u32>(tag: Field, input: [Field; N]) -> Field {
     state[0]
 }
 
-// A tweakable scalar: the candidate is accepted below 3 * 2^252 and reduced mod 2^252, as the wallet does.
-pub fn tweakable(candidate: Field) -> Field {
-    assert(candidate.lt(3 * TWO_POW_252), "candidate rejected; the wallet takes the next attempt");
-    let mut x = candidate;
-    if !x.lt(TWO_POW_252) {
-        x -= TWO_POW_252;
-    }
-    if !x.lt(TWO_POW_252) {
-        x -= TWO_POW_252;
-    }
-    x
-}
-
 pub fn base_mul(scalar: Field) -> EmbeddedCurvePoint {
     fixed_base_scalar_mul(EmbeddedCurveScalar::from_field(scalar))
 }
@@ -65,9 +52,9 @@ pub fn owner(ak: EmbeddedCurvePoint, nk_point: EmbeddedCurvePoint) -> Field {
     tagged_hash(OWNER, [ak.x, ak.y, nk_point.x])
 }
 
-// The version 2 keystream (S_0 = perm([cek, 0, 0, ENC])) and a variant that also absorbs the note's leaf, so two
-// notes that share a CEK never share a keystream unless they share every plaintext field (deterministic encryption
-// in the SIV sense, RFC 5297). Both exist here only to price the variant with `bb gates`.
+// The version 2 keystream (S_0 = perm([cek, 0, 0, ENC])) and a variant that also absorbs the note's leaf commitment,
+// so two notes that share a CEK share a keystream only if they share every field the leaf commits to (the memo
+// words are outside it). Both exist here only to price the variant with `bb gates`.
 global ENC: Field = 0x88d76369f45c8f3c;
 
 pub fn keystream<let N: u32>(cek: Field) -> [Field; N] {
@@ -110,6 +97,8 @@ fn tag_zero_is_plain_poseidon2() {
     );
 }
 
+global LANE: Field = 0x1a4e5c0ffee0000000000000000000000000000000000000000000000000d00d;
+
 #[test]
 fn account_secrets_match_typescript() {
     let root = tagged_hash(ACCOUNT, [SK_ROOT, 0]);
@@ -118,8 +107,8 @@ fn account_secrets_match_typescript() {
             == 0x1332b9371f7a94e4b8cd3799dc4a669971f79f77fd1b7dbb3ddd65e6431c901d,
     );
     assert(
-        tweakable(tagged_hash(NK, [root, 0]))
-            == 0x0c55358fa3696106b1a05d5edfbd553e349fe092070078b6e9fde60d785aae03,
+        tagged_hash(NK, [root])
+            == 0x1484382dd5c7e7d0ea79458499a85626aa6e53c898858c07567e5d032c8c02bb,
     );
     assert(
         tagged_hash(IVK, [root])
@@ -135,38 +124,72 @@ fn account_secrets_match_typescript() {
 fn address_points_match_typescript_and_the_circuit_derivation() {
     let root = tagged_hash(ACCOUNT, [SK_ROOT, 0]);
     let ask = tagged_hash(ASK, [root]);
-    let nk = tweakable(tagged_hash(NK, [root, 0]));
+    let nk = tagged_hash(NK, [root]);
     let v = tagged_hash(IVK, [root]);
     let dk = tagged_hash(DK, [root]);
     let ra = tagged_hash(DIV_AK, [dk, 0]);
-    let rn = tweakable(tagged_hash(DIV_NK, [dk, 0, 0]));
+    let rn = tagged_hash(DIV_NK, [dk, 0]);
     let rv = tagged_hash(DIV_V, [dk, 0]);
-    assert(rn == 0x0fe3abf00d5be8a9cd2b6ca7a9e43199e7152368f8983787371cbefa83588465);
+    assert(rn == 0x1182c3cf81a4ffcff993e233de1d92fcb5287184ba22831e0383c2f7ed5989c1);
 
     let ak_d = embedded_curve_add(base_mul(ask), base_mul(ra));
     let nk_server = embedded_curve_add(base_mul(nk), base_mul(rn));
     let v_d = embedded_curve_add(base_mul(v), base_mul(rv));
-    let nk_d = nk + rn;
-    assert(nk_d == 0x1c38e17fb0c549b07ecbca0689a186d81bb503faff98b03e211aa507fbb33268);
+    let nk_d = 0x2606fbfd576ce7a0e40d27b877c5e9235f96c54d52a80f255a021ffb19e58c7c;
+    assert(nk + rn == nk_d);
     assert(base_mul(nk_d) == nk_server);
     assert(base_mul(nk_d - 1) != nk_server);
 
     assert(ak_d.x == 0x280e617a621f91ba824860a1ded84f05e234ed6b8d252251a4cf9363ae895d0e);
     assert(ak_d.y == 0x20332156d5b369e9c72a1cdbde6a3ba70d0ca64d751895307bb9d54ae60ecc8d);
-    assert(nk_server.x == 0x04ea91713863ff43c2f06e9f4f56f4b398dc6458303d4176341b1a361cdab0b7);
-    assert(nk_server.y == 0x17cd52d1e914c1386f672d3f60ba0a05db3175e4a69b6b91aad56ef374cf4851);
+    assert(nk_server.x == 0x0a41e1a912c15a3795cf99867caf04a4033a84aaa391196f94091384f63e1856);
+    assert(nk_server.y == 0x0412f68c611f28de1471bd690d3c798d1d4d2f504215b95fad833e165d603839);
     assert(v_d.x == 0x08fb82833560ecf641a31eac118eaa322c24973f56f8aef3961414a4b6fd8f0f);
     assert(v_d.y == 0x17e4a02262e495d4205135a4f9ae63e50c067f8e2c964a66e0da1999d183bb9d);
     assert(
         owner(ak_d, nk_server)
-            == 0x01002ba7e4ece71e06db9e4e4ddd4b6951d150f828db9f5de6adf57f9e9ea800,
+            == 0x273f284012ccfbbebfea8f609ed90006cce23cb63984f5fd77450f56310ed953,
     );
     assert(
-        tagged_hash(PAY_TAG, [v_d.x, 0])
-            == 0x07b3fa2ba4b268dbb150ab03b2a98e0add88ba9b17397c3c7e55eab4d135ea5d,
+        tagged_hash(PAY_TAG, [v_d.x, 0, 0])
+            == 0x28944fbfbb061c553d0f4633956405931f98fb8e76d769947207a0dd8118f05a,
     );
     assert(
-        tagged_hash(PAY_TAG, [v_d.x, 1])
-            == 0x00221bdf0a6c0790f8c8c9d0d91a9e6bd8a1159014a7b167bd03b2134787b62e,
+        tagged_hash(PAY_TAG, [v_d.x, LANE, 0])
+            == 0x28fb2f82ddc0c6ec36e82cd8ad0398ddf28d6d27320a0defa588e4020721e499,
     );
+    assert(
+        tagged_hash(PAY_TAG, [v_d.x, LANE, 1])
+            == 0x2eff3cdaa18636768a0d1739d9068ddd8398eaa072e94f6d684c7669a66fa1ed,
+    );
+}
+
+// Address 1 is a case where nk + rn_1 >= Q: the wallet's witness (nk + rn_1) mod Q opens the address server's point,
+// while the field sum (reduced mod P) misses it.
+#[test]
+fn wrapped_nullifier_key_is_reduced_mod_q() {
+    let root = tagged_hash(ACCOUNT, [SK_ROOT, 0]);
+    let ask = tagged_hash(ASK, [root]);
+    let nk = tagged_hash(NK, [root]);
+    let dk = tagged_hash(DK, [root]);
+    let ra = tagged_hash(DIV_AK, [dk, 1]);
+    let rn = tagged_hash(DIV_NK, [dk, 1]);
+    let nk_server = embedded_curve_add(base_mul(nk), base_mul(rn));
+    let witness = 0x0fcd561afdb36d2cac2502b1b2cceaab3a306c76c8036d4392111e0e664864d6;
+    assert(base_mul(witness) == nk_server);
+    assert(base_mul(nk + rn).x != nk_server.x);
+    let ak_d = embedded_curve_add(base_mul(ask), base_mul(ra));
+    assert(
+        owner(ak_d, base_mul(witness))
+            == 0x1c6bf917fc1a5153a006652eca2e09857f262fba374eaf3e22cf3dcfde700f23,
+    );
+}
+
+// The scalar s = P + 5 lies in [P, Q) and no field element holds it; the wallet proves Q - s, whose point is -(s * G):
+// the same x (all that owner and nullifier read) and the negated y.
+#[test]
+fn a_scalar_above_p_is_proven_by_its_negation() {
+    let point = base_mul(0x6f4d8248eeb859fbf83e9682e87cfd41);
+    assert(point.x == 0x235187d241ab391621b5799886e79f2f59515df8acddc48304122d06b8e4dd51);
+    assert(point.y + 0x20b2c30ea3903c9025f8deea4fba0ff2cf287dca962e0106030ae2d5875f5a97 == 0);
 }

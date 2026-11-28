@@ -27,8 +27,8 @@ decomment() { grep -vE '^[^:]*:[0-9]+:[[:space:]]*//'; }
 # any Nargo.toml under a target dir, which guard 0 skips). A leaf holds no block comment: Noir nests them, so no
 # regex strips them reliably. `fn main` is matched over the whole file, so a newline or line comment between `fn`
 # and `main` cannot split the pair. The checks read raw text, so a keyword inside a comment or string only keeps
-# a file counted. The prohibition guards (1-3) still scan every file. Measurement crates under experimental/ are no
-# workspace member and reach no verifier, so they sit outside the counted surface; guards 0-3 and 6-8 still read them.
+# a file counted. The prohibition guards (1-3) still scan every file. Measurement crates under experimental/ sit
+# outside the counted surface; guard 0 keeps them out of the workspace, and guards 0-3 and 6-8 still read them.
 NL=$'\001'
 FN_MAIN_RE="(^|[^A-Za-z0-9_])fn([[:space:]]|${NL}|//[^${NL}]*${NL})+main([^A-Za-z0-9_]|$)"
 is_test_leaf() {
@@ -138,6 +138,26 @@ fi
 # as a circuit while the counting guards skip it. Every crate root must be main.nr or lib.nr.
 if grep -rnE '(^|[^A-Za-z0-9_])("|'"'"')?entry("|'"'"')?[[:space:]]*=' "$CIRCUITS_DIR" --include=Nargo.toml | grep -v '/target/'; then
   red 0 "a circuit Nargo.toml sets an 'entry' key; remove it so the crate root is src/main.nr or src/lib.nr."
+fi
+# Guard 0 experimental fence: the counting guards skip experimental/, so no workspace member may sit there and no
+# crate outside it may path-depend on one.
+EXP_ABS="$CIRCUITS_ABS/experimental"
+EXP_LINKS="$(
+  sed -n '/^[[:space:]]*members[[:space:]]*=/,/\]/p' "$CIRCUITS_DIR/Nargo.toml" 2>/dev/null | grep -oE '"[^"]*"' | tr -d '"' \
+    | while IFS= read -r m; do
+        case "$(realpath -m "$CIRCUITS_ABS/$m")/" in "$EXP_ABS"/*) printf 'member %s\n' "$m" ;; esac
+      done
+  grep -rnE '(^|[^A-Za-z_])path[[:space:]]*=' "$CIRCUITS_DIR" --include=Nargo.toml | grep -vE '/target/' | while IFS= read -r hit; do
+    toml="${hit%%:*}"
+    case "$(realpath -m "$(dirname "$toml")")/" in "$EXP_ABS"/*) continue ;; esac
+    val="$(printf '%s\n' "$hit" | grep -oE 'path[[:space:]]*=[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
+    [ -z "$val" ] && continue
+    case "$(realpath -m "$(dirname "$toml")/$val")/" in "$EXP_ABS"/*) printf '%s -> %s\n' "$toml" "$val" ;; esac
+  done
+)"
+if [ -n "$EXP_LINKS" ]; then
+  red 0 "a workspace member or production dependency resolves under experimental/, which the counting guards skip; move the crate out of experimental/ first."
+  printf '%s\n' "$EXP_LINKS" | sed 's/^/  guard0-experimental: /' >&2
 fi
 # Guards 0/8 deep layer: TOML parse proving every path dep resolves inside packages/circuits.
 if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' >/dev/null 2>&1; then
