@@ -219,7 +219,7 @@ describe("settle (generic settlement hook)", function () {
       );
     });
 
-    it("rejects a compliance key that is not the current one, including the key rotated away from", async function () {
+    it("rejects a compliance key that is not the current one, including the key rotated away from once its overlap ends", async function () {
       const { darkPool, controller, upgrader } = await loadFixture(kageModule);
       const wrong = await moduleVector(darkPool, KAGE);
       wrong[0] = b32(COMPLIANCE_PK[0] + 1n);
@@ -232,6 +232,7 @@ describe("settle (generic settlement hook)", function () {
       const BASE8_Y =
         16950150798460657717958625567821834550301663161624707787222815936182638968203n;
       await darkPool.connect(upgrader).rotateComplianceKey(BASE8_X, BASE8_Y);
+      await time.increase(await darkPool.COMPLIANCE_KEY_OVERLAP());
       const stale = await moduleVector(darkPool, KAGE);
       await expect(controller.settle("0x", stale))
         .to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale")

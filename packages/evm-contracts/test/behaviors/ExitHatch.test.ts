@@ -814,6 +814,12 @@ describe("Privileged powers: each is held by one role, moves no balance, and lea
       send: (p) => p.rotateComplianceKey(nx, ny, GAS),
     },
     {
+      fn: "revokePreviousComplianceKey",
+      role: "PAUSER",
+      setup: (f) => f.darkPool.connect(f.upgrader).rotateComplianceKey(nx, ny),
+      send: (p) => p.revokePreviousComplianceKey(GAS),
+    },
+    {
       fn: "setAssetPolicy",
       role: "UPGRADER",
       send: async (p) => {
@@ -992,6 +998,7 @@ describe("Pause classes: every entrypoint behaves as its class says (extend paus
       "pause",
       "registerSettlementModule",
       "renounceRole",
+      "revokePreviousComplianceKey",
       "revokeRole",
       "rollbackDefaultAdminDelay",
       "rotateComplianceKey",

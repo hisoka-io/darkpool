@@ -41,6 +41,27 @@
         "slot": "2",
         "offset": 0,
         "type": "t_uint256"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "previousX",
+        "slot": "3",
+        "offset": 0,
+        "type": "t_uint256"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "previousY",
+        "slot": "4",
+        "offset": 0,
+        "type": "t_uint256"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "previousExpiresAt",
+        "slot": "5",
+        "offset": 0,
+        "type": "t_uint64"
       }
     ],
     "erc7201:hisoka.darkpool.exit": [
@@ -377,7 +398,7 @@
     },
     "t_struct(ComplianceStorage)_storage": {
       "label": "struct DarkPool.ComplianceStorage",
-      "numberOfBytes": "96",
+      "numberOfBytes": "192",
       "members": [
         {
           "label": "pkX",
@@ -396,6 +417,24 @@
           "slot": "2",
           "offset": 0,
           "type": "t_uint256"
+        },
+        {
+          "label": "previousX",
+          "slot": "3",
+          "offset": 0,
+          "type": "t_uint256"
+        },
+        {
+          "label": "previousY",
+          "slot": "4",
+          "offset": 0,
+          "type": "t_uint256"
+        },
+        {
+          "label": "previousExpiresAt",
+          "slot": "5",
+          "offset": 0,
+          "type": "t_uint64"
         }
       ]
     },

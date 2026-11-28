@@ -5,8 +5,8 @@ export const COMPLIANCE_INITIAL_VERSION = 1;
 /**
  * The compliance key history a scanner needs to open its own notes.
  *
- * A note binds its content key to the compliance key that was CURRENT WHEN IT WAS MINTED
- * (`cek = (eph * C).x`), and `rotateComplianceKey` changes that key without touching any existing note.
+ * A note binds its content key to the compliance key it was minted against, the current key or, inside a rotation
+ * overlap, the previous one (`cek = (eph * C).x`), and `rotateComplianceKey` changes that key without touching any existing note.
  * So a wallet holding only the latest key derives the wrong `cek` for every older note, the leaf check
  * fails, and the balance silently shrinks. The chain keeps only the current key in storage; the history
  * lives in the `ComplianceKeyRotated` log, which is public.
@@ -153,7 +153,7 @@ export class ComplianceKeyRing {
     return this.ordered;
   }
 
-  /** The key a NEW note must be minted against; the pool rejects any other. */
+  /** The key a NEW note should be minted against; after a rotation the pool also accepts the previous key until its overlap ends. */
   get current(): Point<bigint> {
     return this.ordered[this.ordered.length - 1]!.pk;
   }

@@ -157,6 +157,14 @@ const FROZEN_EVENTS: Readonly<Record<string, FrozenEvent>> = {
     topics: 1,
     dataBytes: 128,
   },
+  PreviousComplianceKeyRevoked: {
+    signature: "PreviousComplianceKeyRevoked(uint256)",
+    topic0:
+      "0x4d800055d7b96c8d37d65190aca2b7bb3b2ecf9b3e10a11cb90f3a565346df94",
+    params: [["version", "uint256", false]],
+    topics: 1,
+    dataBytes: 32,
+  },
   NewPublicMemo: {
     signature: "NewPublicMemo(bytes32,address,uint256,uint256,uint256)",
     topic0:
@@ -347,6 +355,11 @@ const FROZEN_VIEWS: readonly (readonly [string, string, readonly string[]])[] =
     ["isKnownRoot(bytes32)", "0x6d9833e3", ["bool"]],
     ["isNullifierSpent(bytes32)", "0xd5a4e325", ["bool"]],
     ["complianceKey()", "0x3c07a672", ["uint256", "uint256", "uint256"]],
+    [
+      "previousComplianceKey()",
+      "0x2a75b371",
+      ["uint256", "uint256", "uint256", "uint64"],
+    ],
     ["isValidPublicMemo(bytes32)", "0xa9c7c11b", ["bool"]],
     ["isPublicMemoSpent(bytes32)", "0xec3a2609", ["bool"]],
     ["verifier(uint256)", "0x8d129178", ["address"]],
@@ -423,6 +436,7 @@ const GOVERNANCE = [
   "pause",
   "registerSettlementModule",
   "renounceRole",
+  "revokePreviousComplianceKey",
   "revokeRole",
   "rollbackDefaultAdminDelay",
   "rotateComplianceKey",
@@ -1079,6 +1093,7 @@ describe("Freeze list: values every pool reader depends on", function () {
       await mined(governance.setVerifier(0, f.stubs[1]));
       const [nx, ny] = mulPointEscalar(Base8, 5n);
       await mined(governance.rotateComplianceKey(nx, ny));
+      await mined(f.pool.connect(f.pauser).revokePreviousComplianceKey());
       await mined(governance.rotateComplianceKey(CX, CY));
       await mined(governance.setAssetPolicy(f.stubs[0]));
       await mined(governance.setAssetPolicy(ethers.ZeroAddress));

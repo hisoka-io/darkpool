@@ -37,14 +37,18 @@
  *                  hardhat/localhost, because it has an unpermissioned mint and NoxRegistry writes the
  *                  token once with no update path. Off test chains it must be the chain's WETH or USDC.
  * Required off the test chains (SHORT_DELAY_CHAIN_IDS), optional on them:
- *   COMPLIANCE_PUBLIC_KEY_X, COMPLIANCE_PUBLIC_KEY_Y  the compliance public key (the compliance committee's
- *                          key); no secret touches this machine. Off test chains this is the only accepted source.
+ *   COMPLIANCE_CEREMONY_FILE  the public transcript of the compliance-key DKG (scripts/compliance-ceremony.ts on a
+ *                          test chain; one participant per member's machine for a launch). It is verified before
+ *                          any transaction, binds the pool to its key C, sets the ComplianceRegistry threshold and
+ *                          committee size, and is copied next to the record. No compliance secret touches this
+ *                          machine. Off test chains this is the only accepted source.
  *   MIN_STAKE, MIN_STAKE_FLOOR  Nox stake and its permanent floor, in whole staking tokens (decimals read
  *                          from the token), e.g. 1000 or 0.5. Default 1 each on test chains.
  * Optional env:
- *   COMPLIANCE_SECRET_KEY  test chains only: reuse an existing compliance BJJ secret (else one is generated
- *                          and written to the sibling .secrets.json before any deploy transaction)
+ *   COMPLIANCE_PUBLIC_KEY_X, COMPLIANCE_PUBLIC_KEY_Y  test chains only: an existing compliance public key
  *   LOCAL_TEST_COMPLIANCE_SECRET_KEY  deterministic fixture accepted only by hardhat/localhost
+ *   COMPLIANCE_THRESHOLD, COMPLIANCE_COMMITTEE_SIZE  ComplianceRegistry t and n (default 3 and 5); with a ceremony
+ *                          they must equal the transcript's, or be unset
  *   SWAP_ROUTER            deploy UniswapAdaptor against this router
  *   FEE_ASSETS             comma-separated ERC20 addresses accepted for Nox execution fees; required off local,
  *                          and off test chains exactly the chain's USDC
@@ -69,7 +73,7 @@
  *                          evaluated for the forked chain when Hardhat reports a fork of a non-test chain, else
  *                          for 31337 itself, which has no token row and so refuses any staking or fee token
  *   ALLOW_REDEPLOY         "true" deploys even though <network>-latest.json exists; refused otherwise off local
- *   DEPLOYMENTS_DIR        where the record, the latest pointer and the secrets land (default deployments/)
+ *   DEPLOYMENTS_DIR        where the record, the latest pointer and the ceremony copy land (default deployments/)
  *
  * Usage:
  *   GOV_SAFE=0x.. GUARDIAN_SAFE=0x.. npx hardhat run scripts/deploy.ts --network <net>
@@ -87,6 +91,12 @@ import {
   r as BN254_FR,
 } from "@zk-kit/baby-jubjub";
 import { Manifest } from "@openzeppelin/upgrades-core";
+import {
+  parseTranscript,
+  transcriptDigest,
+  verifyTranscript,
+  type CeremonyTranscript,
+} from "@hisoka/wallets/threshold";
 import type { BaseContract } from "ethers";
 import {
   DARK_POOL_LIBRARIES,
@@ -819,23 +829,52 @@ export function assertCompliancePublicKey(pk: Point<bigint>): void {
   }
 }
 
-export type ComplianceKeySource =
-  | "public-key"
-  | "supplied-secret"
-  | "local-fixture"
-  | "generated";
+export type ComplianceKeySource = "ceremony" | "public-key" | "local-fixture";
+
+export interface ComplianceCeremony {
+  readonly file: string;
+  readonly serialized: string;
+  readonly sha256: string;
+  readonly transcript: CeremonyTranscript;
+}
 
 export interface ComplianceKey {
   readonly source: ComplianceKeySource;
   readonly pk: Point<bigint>;
-  /** Present only when this run knows the secret: generated, supplied or the local fixture. */
-  readonly sk: bigint | null;
+  /** Present for the ceremony source; deploy() verifies it against the deploying chain before any transaction. */
+  readonly ceremony: ComplianceCeremony | null;
+}
+
+function readCeremony(file: string): ComplianceCeremony {
+  let serialized: string;
+  try {
+    serialized = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    throw new Error(
+      `COMPLIANCE_CEREMONY_FILE ${file} cannot be read: ${detail}`,
+    );
+  }
+  let transcript: CeremonyTranscript;
+  try {
+    transcript = parseTranscript(serialized);
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    throw new Error(
+      `COMPLIANCE_CEREMONY_FILE ${file} is not a compliance ceremony transcript: ${detail}`,
+    );
+  }
+  return {
+    file,
+    serialized,
+    sha256: transcriptDigest(serialized),
+    transcript,
+  };
 }
 
 /**
- * Resolves the compliance key from exactly one source. Off the test chains only a public key is accepted: the
- * launch key is the compliance committee's, which has no single secret, and a secret generated or pasted here would
- * leave one machine able to decrypt every note forever.
+ * Resolves the compliance key from exactly one source. Off the test chains only a DKG ceremony transcript is
+ * accepted: the key is the committee's, and no single secret for it exists anywhere.
  */
 export function resolveComplianceKey(
   chainId: bigint,
@@ -845,31 +884,48 @@ export function resolveComplianceKey(
     const raw = process.env[name];
     return raw === undefined || raw.trim() === "" ? undefined : raw;
   };
-  const configuredSk = env("COMPLIANCE_SECRET_KEY");
+  if (env("COMPLIANCE_SECRET_KEY") !== undefined) {
+    throw new Error(
+      "COMPLIANCE_SECRET_KEY is not read: the compliance key comes from the DKG ceremony. Run " +
+        "scripts/compliance-ceremony.ts and set COMPLIANCE_CEREMONY_FILE.",
+    );
+  }
+  const ceremonyFile = env("COMPLIANCE_CEREMONY_FILE");
   const localFixtureSk = env("LOCAL_TEST_COMPLIANCE_SECRET_KEY");
   const pkX = env("COMPLIANCE_PUBLIC_KEY_X");
   const pkY = env("COMPLIANCE_PUBLIC_KEY_Y");
-  if (configuredSk !== undefined && localFixtureSk !== undefined) {
-    throw new Error(
-      "Set only one of COMPLIANCE_SECRET_KEY or LOCAL_TEST_COMPLIANCE_SECRET_KEY.",
-    );
-  }
   if ((pkX === undefined) !== (pkY === undefined)) {
     throw new Error(
       "Set both COMPLIANCE_PUBLIC_KEY_X and COMPLIANCE_PUBLIC_KEY_Y, or neither.",
     );
   }
-  if (
-    pkX !== undefined &&
-    (configuredSk !== undefined || localFixtureSk !== undefined)
-  ) {
+  const sources = [ceremonyFile, pkX, localFixtureSk].filter(
+    (v) => v !== undefined,
+  ).length;
+  if (sources > 1) {
     throw new Error(
-      "Set either COMPLIANCE_PUBLIC_KEY_X/Y or a compliance secret, not both.",
+      "Set one compliance key source (COMPLIANCE_CEREMONY_FILE, COMPLIANCE_PUBLIC_KEY_X/Y or " +
+        "LOCAL_TEST_COMPLIANCE_SECRET_KEY), not both.",
     );
   }
   if (localFixtureSk !== undefined && !isLocal) {
     throw new Error(
       "LOCAL_TEST_COMPLIANCE_SECRET_KEY is accepted only on hardhat or localhost, and not under FORCE_LAUNCH_RULES=1.",
+    );
+  }
+  if (ceremonyFile !== undefined) {
+    const ceremony = readCeremony(ceremonyFile);
+    const pk: Point<bigint> = [
+      ceremony.transcript.complianceKey[0],
+      ceremony.transcript.complianceKey[1],
+    ];
+    assertCompliancePublicKey(pk);
+    return { source: "ceremony", pk, ceremony };
+  }
+  if (!isTestChain(chainId)) {
+    throw new Error(
+      `chain id ${chainId} takes the compliance key from a DKG ceremony transcript (COMPLIANCE_CEREMONY_FILE) only; ` +
+        "a bare public key or a local fixture is accepted only on test chains.",
     );
   }
   if (pkX !== undefined && pkY !== undefined) {
@@ -878,43 +934,96 @@ export function resolveComplianceKey(
       bjjCoordinate("COMPLIANCE_PUBLIC_KEY_Y", pkY),
     ];
     assertCompliancePublicKey(pk);
-    return { source: "public-key", pk, sk: null };
+    return { source: "public-key", pk, ceremony: null };
   }
-  if (!isTestChain(chainId)) {
+  if (localFixtureSk === undefined) {
     throw new Error(
-      `chain id ${chainId} takes the compliance key as COMPLIANCE_PUBLIC_KEY_X/Y only (the compliance ` +
-        "committee's key); a generated or supplied secret is accepted only on test chains.",
+      "No compliance key source. Run scripts/compliance-ceremony.ts and set COMPLIANCE_CEREMONY_FILE (on a test " +
+        "chain COMPLIANCE_PUBLIC_KEY_X/Y also works, and LOCAL_TEST_COMPLIANCE_SECRET_KEY on hardhat/localhost).",
     );
   }
-  const suppliedSk = configuredSk ?? localFixtureSk;
-  if (suppliedSk === undefined) {
-    const generated = generateComplianceKeypair();
-    return { source: "generated", ...generated };
-  }
-  const suppliedSkName =
-    configuredSk === undefined
-      ? "LOCAL_TEST_COMPLIANCE_SECRET_KEY"
-      : "COMPLIANCE_SECRET_KEY";
   let rawSk: bigint;
   try {
-    rawSk = BigInt(suppliedSk);
+    rawSk = BigInt(localFixtureSk);
   } catch {
     throw new Error(
-      `${suppliedSkName} must be an unsigned decimal or hexadecimal integer.`,
+      "LOCAL_TEST_COMPLIANCE_SECRET_KEY must be an unsigned decimal or hexadecimal integer.",
     );
   }
   if (rawSk <= 0n) {
-    throw new Error(`${suppliedSkName} must be positive.`);
+    throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY must be positive.");
   }
   const sk = rawSk % BJJ_SUBGROUP_ORDER;
   if (sk === 0n) {
-    throw new Error(`${suppliedSkName} reduces to zero.`);
+    throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY reduces to zero.");
   }
   return {
-    source: configuredSk === undefined ? "local-fixture" : "supplied-secret",
+    source: "local-fixture",
     pk: mulPointEscalar(Base8, sk),
-    sk,
+    ceremony: null,
   };
+}
+
+/**
+ * The ComplianceRegistry's t and n. With a ceremony they are the transcript's, and an explicit env value that
+ * disagrees is refused rather than silently overridden.
+ */
+export function committeeShape(compliance: ComplianceKey): {
+  readonly threshold: bigint;
+  readonly committeeSize: bigint;
+} {
+  const threshold = positiveUint256("COMPLIANCE_THRESHOLD", "3");
+  const committeeSize = positiveUint256("COMPLIANCE_COMMITTEE_SIZE", "5");
+  if (compliance.ceremony === null) {
+    if (threshold > committeeSize) {
+      throw new Error(
+        "COMPLIANCE_THRESHOLD must not exceed COMPLIANCE_COMMITTEE_SIZE.",
+      );
+    }
+    return { threshold, committeeSize };
+  }
+  const t = BigInt(compliance.ceremony.transcript.threshold);
+  const n = BigInt(compliance.ceremony.transcript.committeeSize);
+  for (const [name, value, expected] of [
+    ["COMPLIANCE_THRESHOLD", threshold, t],
+    ["COMPLIANCE_COMMITTEE_SIZE", committeeSize, n],
+  ] as const) {
+    const explicit = (process.env[name] ?? "").trim() !== "";
+    if (explicit && value !== expected) {
+      throw new Error(
+        `${name}=${value} disagrees with the ceremony transcript (${expected}); unset it or run a matching ceremony.`,
+      );
+    }
+  }
+  return { threshold: t, committeeSize: n };
+}
+
+/** Re-checks the whole transcript (proofs, derived key, chain binding) before anything is deployed against it. */
+export async function verifyComplianceCeremony(
+  compliance: ComplianceKey,
+  chainId: bigint,
+): Promise<void> {
+  if (compliance.ceremony === null) return;
+  let verifiedKey: readonly [bigint, bigint];
+  try {
+    const verified = await verifyTranscript(compliance.ceremony.transcript, {
+      chainId,
+    });
+    verifiedKey = verified.complianceKey;
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    throw new Error(
+      `COMPLIANCE_CEREMONY_FILE ${compliance.ceremony.file} does not verify for chain id ${chainId}: ${detail}`,
+    );
+  }
+  if (
+    verifiedKey[0] !== compliance.pk[0] ||
+    verifiedKey[1] !== compliance.pk[1]
+  ) {
+    throw new Error(
+      `COMPLIANCE_CEREMONY_FILE ${compliance.ceremony.file} verified to a different key than it records.`,
+    );
+  }
 }
 
 // EIP-1967 storage slots.
@@ -1056,14 +1165,6 @@ export function governanceDelays(chainId: bigint): {
   return { timelockMinDelay, adminTransferDelay };
 }
 
-function generateComplianceKeypair(): { sk: bigint; pk: Point<bigint> } {
-  for (;;) {
-    const rawSk = BigInt("0x" + crypto.randomBytes(32).toString("hex"));
-    const sk = rawSk % BJJ_SUBGROUP_ORDER;
-    if (sk !== 0n) return { sk, pk: mulPointEscalar(Base8, sk) };
-  }
-}
-
 export interface VerifierSpec {
   /** Key in the deployment record's `contracts`. */
   readonly key: string;
@@ -1143,11 +1244,11 @@ async function tokenDecimals(label: string, token: string): Promise<bigint> {
 
 const COMPLIANCE_SOURCE_LABELS: Readonly<Record<ComplianceKeySource, string>> =
   {
+    ceremony:
+      "Using the compliance key from the verified DKG ceremony transcript; its shares stay with the participants",
     "public-key":
       "Using the supplied compliance public key; no compliance secret exists on this machine",
-    "supplied-secret": "Reusing supplied compliance keypair",
     "local-fixture": "Using deterministic local test compliance keypair",
-    generated: "Generated a fresh compliance keypair",
   };
 
 // Circuit provenance is the point of the record, so a missing artifact is an abort off local rather
@@ -1348,7 +1449,7 @@ export function assertNoPriorDeployment(
 }
 
 /**
- * The record and secrets base name for one run: the network, the UTC time to the millisecond and a random suffix,
+ * The record base name for one run: the network, the UTC time to the millisecond and a random suffix,
  * so two runs never share a name, even in the same millisecond or across machines writing to one directory.
  */
 export function deploymentBaseName(
@@ -1361,8 +1462,8 @@ export function deploymentBaseName(
 }
 
 /**
- * Creates `file` and refuses if it already exists: a record or a compliance secret from another run is never
- * overwritten, since a lost secret leaves every note encrypted to its key undecryptable.
+ * Creates `file` and refuses if it already exists: a record, a ceremony transcript or a participant's share from
+ * another run is never overwritten, since a lost share brings its holder's committee closer to losing the key.
  */
 export function writeNewFile(
   file: string,
@@ -1410,7 +1511,7 @@ export interface DeployOptions {
 export interface DeployResult {
   readonly deployment: Record<string, unknown>;
   readonly deployFile: string;
-  readonly secretsFile: string | null;
+  readonly ceremonyFile: string | null;
 }
 
 /**
@@ -1441,14 +1542,10 @@ export async function deploy(
   const stakingToken = optionalAddress("STAKING_TOKEN");
   const swapRouter = optionalAddress("SWAP_ROUTER");
   const explicitFeeAssets = configuredFeeAssets(relaxLocalRules);
-  const committeeThreshold = positiveUint256("COMPLIANCE_THRESHOLD", "3");
-  const committeeSize = positiveUint256("COMPLIANCE_COMMITTEE_SIZE", "5");
-  if (committeeThreshold > committeeSize) {
-    throw new Error(
-      "COMPLIANCE_THRESHOLD must not exceed COMPLIANCE_COMMITTEE_SIZE.",
-    );
-  }
   const compliance = resolveComplianceKey(rulesChainId, relaxLocalRules);
+  const { threshold: committeeThreshold, committeeSize } =
+    committeeShape(compliance);
+  await verifyComplianceCeremony(compliance, chainId);
   const multisigVerifiers = multisigVerifierMode(rulesChainId);
   const kageEnabled = kageModuleEnabled(rulesChainId);
   // One address holding both roles collapses the separation the wiring assertions exist to enforce, and
@@ -1637,10 +1734,16 @@ export async function deploy(
   const deployFile = path.join(deployDir, `${baseName}.json`);
   const latestFile = path.join(deployDir, `${network.name}-latest.json`);
   assertNoPriorDeployment(latestFile, isLocal);
-  const secretsFile = path.join(deployDir, `${baseName}.secrets.json`);
+  const ceremonyFile =
+    compliance.ceremony === null
+      ? null
+      : path.join(deployDir, `${baseName}.compliance-ceremony.json`);
   // writeRecord creates this run's record exclusively on its first call and refreshes the same file after.
   let recordCreated = false;
-  for (const file of [deployFile, secretsFile]) {
+  for (const file of [
+    deployFile,
+    ...(ceremonyFile === null ? [] : [ceremonyFile]),
+  ]) {
     if (fs.existsSync(file)) {
       throw new Error(
         `${file} already exists before any transaction; refusing to overwrite another deployment's file.`,
@@ -1650,28 +1753,12 @@ export async function deploy(
 
   console.log(`Step 0: ${COMPLIANCE_SOURCE_LABELS[compliance.source]}.`);
 
-  // Written to disk BEFORE any transaction. A generated secret that exists only in memory is lost to
-  // any throw after the first deploy, and by then the pool is deployed and bound to its public key, so
-  // every note encrypted to it would be permanently undecryptable. The file is gitignored alongside the
-  // record and is owner-read-only.
-  if (compliance.source === "generated" && compliance.sk !== null) {
-    writeNewFile(
-      secretsFile,
-      JSON.stringify(
-        {
-          network: network.name,
-          chainId: Number(chainId),
-          createdAt: startTime,
-          complianceSecretKey: compliance.sk.toString(),
-          compliancePublicKeyX: compliance.pk[0].toString(),
-          compliancePublicKeyY: compliance.pk[1].toString(),
-        },
-        null,
-        2,
-      ),
-      0o600,
+  // The public transcript travels with the record, so the backup alone shows how the pool's key was made.
+  if (compliance.ceremony !== null && ceremonyFile !== null) {
+    writeNewFile(ceremonyFile, compliance.ceremony.serialized);
+    console.log(
+      `  Ceremony transcript (sha256 ${compliance.ceremony.sha256}, t=${committeeThreshold}, n=${committeeSize}) copied to ${ceremonyFile}`,
     );
-    console.log(`  Compliance secret written to ${secretsFile}`);
   }
   console.log(`  Compliance PK: (${compliance.pk[0]}, ${compliance.pk[1]})`);
   console.log();
@@ -2857,6 +2944,16 @@ export async function deploy(
         source: compliance.source,
         publicKeyX: compliance.pk[0].toString(),
         publicKeyY: compliance.pk[1].toString(),
+        ceremony:
+          compliance.ceremony === null || ceremonyFile === null
+            ? null
+            : {
+                transcriptFile: path.basename(ceremonyFile),
+                transcriptSha256: compliance.ceremony.sha256,
+                threshold: compliance.ceremony.transcript.threshold,
+                committeeSize: compliance.ceremony.transcript.committeeSize,
+                context: compliance.ceremony.transcript.context.toString(),
+              },
       },
       contracts: deployedContracts,
       constructorArgs: {
@@ -2963,19 +3060,9 @@ export async function deploy(
     console.log(
       `  - ${deployFile} (addresses, proxy slots, circuit hashes, VK hashes, storage manifest)`,
     );
-    if (compliance.source === "generated") {
+    if (ceremonyFile !== null) {
       console.log(
-        `  - ${secretsFile} (COMPLIANCE SECRET KEY, written before any transaction, mode 0600)`,
-      );
-      console.log(
-        "    Move it into the secrets vault and remove the local copy. Losing it makes every note",
-      );
-      console.log(
-        "    encrypted to the compliance key permanently undecryptable.",
-      );
-    } else if (compliance.source === "supplied-secret") {
-      console.log(
-        "  - COMPLIANCE_SECRET_KEY was supplied via env; ensure it is already backed up.",
+        `  - ${ceremonyFile} (public compliance ceremony transcript; the key's shares stay with the participants)`,
       );
     } else {
       console.log(
@@ -2989,7 +3076,7 @@ export async function deploy(
   return {
     deployment: buildRecord(await ethers.provider.getBlockNumber()),
     deployFile,
-    secretsFile: compliance.source === "generated" ? secretsFile : null,
+    ceremonyFile,
   };
 }
 

@@ -98,12 +98,21 @@ library DarkPoolAdmin {
     function rotateComplianceKey(
         DarkPool.ComplianceStorage storage c,
         uint256 newX,
-        uint256 newY
+        uint256 newY,
+        uint64 overlap
     ) external {
         if (!BabyJubJub.isValidPoint(newX, newY))
             revert DarkPool.InvalidComplianceKeyPoint();
+        if (block.timestamp < c.previousExpiresAt)
+            revert DarkPool.ComplianceKeyOverlapActive(c.previousExpiresAt);
         uint256 oldVersion = c.version;
         uint256 newVersion = oldVersion + 1;
+        // initialize seeds version 1 through here; with no previous key there is no overlap to open.
+        if (oldVersion != 0) {
+            c.previousX = c.pkX;
+            c.previousY = c.pkY;
+            c.previousExpiresAt = uint64(block.timestamp) + overlap;
+        }
         c.pkX = newX;
         c.pkY = newY;
         c.version = newVersion;

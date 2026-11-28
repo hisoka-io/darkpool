@@ -38,6 +38,9 @@ contract DarkPool is
         keccak256("VERIFIER_REGISTRY_ROLE");
 
     uint256 private constant PROOF_TIMESTAMP_TOLERANCE = 5 minutes;
+    /// @notice How long the pool keeps accepting the previous compliance key after a rotation, counted in wall-clock
+    ///         time including any pause. It leaves an unpaused exit window only while every pause is shorter than it.
+    uint64 public constant COMPLIANCE_KEY_OVERLAP = 7 days;
 
     uint256 private constant CIRCUIT_DEPOSIT = 0;
     uint256 private constant CIRCUIT_WITHDRAW = 1;
@@ -98,6 +101,8 @@ contract DarkPool is
         uint256 currentX,
         uint256 currentY
     );
+    error ComplianceKeyOverlapActive(uint64 previousKeyExpiresAt);
+    error NoComplianceKeyOverlap();
     error NonCanonicalField();
     error NonCanonicalRecipient();
     error UnusedIntentHash();
@@ -162,6 +167,7 @@ contract DarkPool is
         uint256 newX,
         uint256 newY
     );
+    event PreviousComplianceKeyRevoked(uint256 version);
     event GenesisSeeded(uint256 indexed chainId, bytes32 genesisLeaf);
     event ModuleRegistered(
         address indexed controller,
@@ -227,6 +233,9 @@ contract DarkPool is
         uint256 pkX;
         uint256 pkY;
         uint256 version;
+        uint256 previousX;
+        uint256 previousY;
+        uint64 previousExpiresAt;
     }
 
     /// @custom:storage-location erc7201:hisoka.darkpool.settlement
@@ -434,7 +443,8 @@ contract DarkPool is
         DarkPoolAdmin.rotateComplianceKey(
             _complianceStorage(),
             p.compliancePkX,
-            p.compliancePkY
+            p.compliancePkY,
+            COMPLIANCE_KEY_OVERLAP
         );
 
         _treeStorage().tree.init(MERKLE_TREE_DEPTH);
@@ -573,13 +583,31 @@ contract DarkPool is
         return _assetPolicyStorage().policy;
     }
 
-    /// @notice Rotate the compliance public key (versioned; old notes stay spendable). Callable while
-    ///         paused so a compromised key can be replaced during a halt.
+    /// @notice Rotate the compliance public key (versioned; old notes stay spendable). New notes may mint
+    ///         against the previous key for COMPLIANCE_KEY_OVERLAP more, so proofs in flight still land and a
+    ///         wallet that has not adopted the new key can still exit. Refused while an overlap is running; end it
+    ///         first with revokePreviousComplianceKey. Callable while paused so a key can be replaced during a halt.
     function rotateComplianceKey(
         uint256 newX,
         uint256 newY
     ) external onlyRole(UPGRADER_ROLE) {
-        DarkPoolAdmin.rotateComplianceKey(_complianceStorage(), newX, newY);
+        DarkPoolAdmin.rotateComplianceKey(
+            _complianceStorage(),
+            newX,
+            newY,
+            COMPLIANCE_KEY_OVERLAP
+        );
+    }
+
+    /// @notice End the running overlap now: the previous key stops being accepted for new notes and a rotation is
+    ///         allowed again. For a compromised previous key, or to replace a bad current key. Exits stay open
+    ///         through the current key; notes already minted against the previous key stay spendable.
+    function revokePreviousComplianceKey() external onlyRole(PAUSER_ROLE) {
+        ComplianceStorage storage c = _complianceStorage();
+        if (block.timestamp >= c.previousExpiresAt)
+            revert NoComplianceKeyOverlap();
+        c.previousExpiresAt = uint64(block.timestamp);
+        emit PreviousComplianceKeyRevoked(c.version - 1);
     }
 
     /// @notice Current compliance public key and its version; notes must mint against this pair.
@@ -590,6 +618,17 @@ contract DarkPool is
     {
         ComplianceStorage storage c = _complianceStorage();
         return (c.pkX, c.pkY, c.version);
+    }
+
+    /// @notice The key the pool still accepts until `expiresAt` (unix seconds); all zero before the first rotation.
+    function previousComplianceKey()
+        external
+        view
+        returns (uint256 x, uint256 y, uint256 version, uint64 expiresAt)
+    {
+        ComplianceStorage storage c = _complianceStorage();
+        if (c.previousExpiresAt == 0) return (0, 0, 0, 0);
+        return (c.previousX, c.previousY, c.version - 1, c.previousExpiresAt);
     }
 
     /// @notice Deposit public assets into the shielded pool (funds a STANDARD or MULTISIG account).
@@ -1011,9 +1050,13 @@ contract DarkPool is
 
     function _verifyComplianceKey(bytes32 px, bytes32 py) internal view {
         ComplianceStorage storage c = _complianceStorage();
-        if (uint256(px) != c.pkX || uint256(py) != c.pkY) {
-            revert ComplianceKeyStale(c.version, c.pkX, c.pkY);
-        }
+        if (uint256(px) == c.pkX && uint256(py) == c.pkY) return;
+        if (
+            block.timestamp < c.previousExpiresAt &&
+            uint256(px) == c.previousX &&
+            uint256(py) == c.previousY
+        ) return;
+        revert ComplianceKeyStale(c.version, c.pkX, c.pkY);
     }
 
     /// @dev Ceilings a prover timestamp near now so a claimer cannot forge a future one to clear the timelock.

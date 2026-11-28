@@ -9,3 +9,5 @@ export {
   markDerivedSelfMintCandidate,
 } from "../types/ephemeral.js";
 export { attestViewKeyInProcess } from "./viewAttestation.js";
+export { runLocalComplianceCeremony } from "./complianceCeremony.js";
+export type { LocalCeremonyResult } from "./complianceCeremony.js";
