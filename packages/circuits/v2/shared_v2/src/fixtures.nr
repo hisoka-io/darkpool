@@ -113,3 +113,30 @@ fn signature_rejects_other_key() {
     let (r, z) = sign_unit(0x1234, 5);
     grumpkin::assert_schnorr(payee_ak(), r, z, 0x1234);
 }
+
+// z = e - k satisfies z*G - e*G == -R: an x-only comparison would accept it, the full point check must not.
+#[test(should_fail_with = "spend signature invalid")]
+fn signature_rejects_the_negated_relation() {
+    let k: Field = 5;
+    let r = grumpkin::fixed_base(k);
+    let e = grumpkin::challenge(r, spender_ak(), 0x1234);
+    grumpkin::assert_schnorr(spender_ak(), r, e - k, 0x1234);
+}
+
+// Signed by the TS signer (wallets notev2 schnorrSign, ask below, nonce 0x5eed, m = 0x0abc).
+#[test]
+fn verifies_a_ts_signature_under_a_general_key() {
+    let ak = grumpkin::fixed_base(
+        0x2b9f4d7e61c3a5082f6e4d1c9b7a5e3f1d2c4b6a8e0f9d7c5b3a1e2f4d6c8b0a,
+    );
+    let r = EmbeddedCurvePoint {
+        x: 0x22e54a7c1a5efb19e67dcdff2f7ba984022d228207b79572804432a58dab1a6,
+        y: 0x2eb8db9a3b266a86023434a0a2bb5c83d727138a8f22a0082f8e8c867795932a,
+    };
+    grumpkin::assert_schnorr(
+        ak,
+        r,
+        0x48b2f83500626f7b1ee0657a47b7021524f329d56c2dc1badf882eb0d86c685,
+        0x0abc,
+    );
+}
