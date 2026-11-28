@@ -3,15 +3,18 @@
 #
 # Usage: bash scripts/archive-deployment.sh <deployment-name>
 # Example: bash scripts/archive-deployment.sh arbitrumSepolia-2026-03-16T12-00-00-123-9f3a1c2e
+# Env: DEPLOYMENTS_DIR  where deploy.ts wrote the record (default deployments/); the archive lands in its archives/.
 #
-# Archives: deployment JSON, secrets, circuit artifacts, verifier sources (generated and stub),
-#           ABIs (incl. the settlement hook interface), the verifier and payment-adapter identity
+# Archives: deployment JSON, secrets, circuit artifacts, verifier sources (generated and stub) and their compiled
+#           artifacts, ABIs (incl. the settlement hook interface), the verifier and payment-adapter identity
 #           (identity.json), and version metadata to a local directory, plus the network's
 #           SOKA record (<network>-soka-latest.json), Safe record (<network>-safes.json), the Kage
 #           module (contracts, ABIs, registration call) when the record has one,
 #           and, when REGISTER_RESULT points at one, the register-nodes result.
-# Refuses unless every circuit artifact hashes to the record's circuitHashes and every verifier source carries the
-# record's vkHashes entry, checked on the sources and again on the archived copies.
+# Refuses unless every circuit artifact hashes to the record's circuitHashes, every verifier source carries the
+# record's vkHashes entry, and every deployed verifier's compiled runtime code hashes to the code hash the record
+# took from the chain (verifierSlots[].codeHash, contractCodeHashes.kageVerifier), checked on the working tree and
+# again on the archived copies.
 # Pushing to the private backup repo is a manual step; the script prints the commands.
 
 set -euo pipefail
@@ -20,9 +23,10 @@ DEPLOYMENT_NAME="${1:?Usage: archive-deployment.sh <deployment-name>}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONTRACTS_DIR="$(dirname "$SCRIPT_DIR")"
 CIRCUITS_DIR="$(dirname "$CONTRACTS_DIR")/circuits"
-ARCHIVE_BASE="${CONTRACTS_DIR}/deployments/archives"
+DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:-${CONTRACTS_DIR}/deployments}"
+ARCHIVE_BASE="${DEPLOYMENTS_DIR}/archives"
 ARCHIVE_DIR="${ARCHIVE_BASE}/${DEPLOYMENT_NAME}"
-DEPLOYMENT_FILE="${CONTRACTS_DIR}/deployments/${DEPLOYMENT_NAME}.json"
+DEPLOYMENT_FILE="${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.json"
 NETWORK_NAME="${DEPLOYMENT_NAME%%-*}"
 CIRCUITS=(deposit withdraw transfer join split public_claim withdraw_multisig transfer_multisig split_multisig join_multisig swap_intent swap_settle)
 VERIFIERS=(DepositVerifier WithdrawVerifier TransferVerifier JoinVerifier SplitVerifier PublicClaimVerifier WithdrawMultisigVerifier TransferMultisigVerifier SplitMultisigVerifier JoinMultisigVerifier KageVerifier)
@@ -57,6 +61,20 @@ for verifier in "${STUB_VERIFIERS[@]}"; do
   src="${CONTRACTS_DIR}/contracts/verifiers-stub/${verifier}.sol"
   if [ ! -f "${src}" ]; then
     echo "ERROR: required stub verifier source not found: ${src}" >&2
+    exit 1
+  fi
+done
+# The Hardhat artifact a verifier compiles to: each generated source holds one HonkVerifier, each stub its own name.
+compiled_verifier() {
+  if [[ " ${STUB_VERIFIERS[*]} " == *" $1 "* ]]; then
+    echo "${CONTRACTS_DIR}/artifacts/contracts/verifiers-stub/$1.sol/$1.json"
+  else
+    echo "${CONTRACTS_DIR}/artifacts/contracts/verifiers/$1.sol/HonkVerifier.json"
+  fi
+}
+for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do
+  if [ ! -f "$(compiled_verifier "${verifier}")" ]; then
+    echo "ERROR: compiled verifier not found: $(compiled_verifier "${verifier}"); run hardhat compile first" >&2
     exit 1
   fi
 done
@@ -117,6 +135,66 @@ if [ -n "${identity_problems}" ]; then
   echo "${identity_problems}" | sed 's/^/  /' >&2
   exit 1
 fi
+
+# keccak256 of each named artifact's deployedBytecode, one line per argument in order; "unreadable" for a file that is
+# missing or holds no plain bytecode. The verifiers have no immutables or linked libraries, so this is the exact
+# runtime code deploy.ts hashed from the chain.
+runtime_code_hashes() {
+  (cd "${CONTRACTS_DIR}" && node -e '
+    const { keccak256 } = require("ethers");
+    const fs = require("fs");
+    for (const file of process.argv.slice(1)) {
+      let hash = "unreadable";
+      try {
+        const code = JSON.parse(fs.readFileSync(file, "utf8")).deployedBytecode;
+        if (typeof code === "string" && /^0x([0-9a-fA-F]{2})+$/.test(code)) hash = keccak256(code);
+      } catch (e) {}
+      console.log(hash);
+    }
+  ' "$@")
+}
+
+# Prints one line per deployed verifier whose compiled runtime code does not hash to the code hash the record holds
+# for it. <compiled dir> is "tree" for the Hardhat artifacts, or a directory of <verifier>.json copies.
+verifier_code_problems() {
+  local compiled_dir="$1" deployed verifier expected where hash i
+  local -a verifiers=() expected_hashes=() sources=() artifacts=() hashes=()
+  if ! deployed=$(jq -r '
+    ((.verifierSlots // [])[] | "\(.verifier) \(.codeHash) verifierSlots[\(.circuitId)]"),
+    "KageVerifier \(.contractCodeHashes.kageVerifier // "missing") contractCodeHashes.kageVerifier"
+  ' "${DEPLOYMENT_FILE}"); then
+    echo "cannot read the deployed verifier code hashes from ${DEPLOYMENT_FILE}"
+    return
+  fi
+  while read -r verifier expected where; do
+    if [[ " ${VERIFIERS[*]} ${STUB_VERIFIERS[*]} " != *" ${verifier} "* ]]; then
+      echo "${where} names ${verifier}, which is not a verifier this archive knows"
+      continue
+    fi
+    verifiers+=("${verifier}")
+    expected_hashes+=("${expected}")
+    sources+=("${where}")
+    if [ "${compiled_dir}" = tree ]; then
+      artifacts+=("$(compiled_verifier "${verifier}")")
+    else
+      artifacts+=("${compiled_dir}/${verifier}.json")
+    fi
+  done <<<"${deployed}"
+  while read -r hash; do hashes+=("${hash}"); done < <(runtime_code_hashes "${artifacts[@]}")
+  for i in "${!verifiers[@]}"; do
+    hash="${hashes[$i]:-unreadable}"
+    if [ "${hash}" != "${expected_hashes[$i]}" ]; then
+      echo "${verifiers[$i]} runtime code keccak256 ${hash}, record ${sources[$i]} ${expected_hashes[$i]}"
+    fi
+  done
+}
+
+code_problems=$(verifier_code_problems tree)
+if [ -n "${code_problems}" ]; then
+  echo "ERROR: the compiled verifiers are not the code ${DEPLOYMENT_FILE} records as deployed; rebuild the deployed commit first:" >&2
+  echo "${code_problems}" | sed 's/^/  /' >&2
+  exit 1
+fi
 for abi in "${ABIS[@]}"; do
   found=$(find "${CONTRACTS_DIR}/artifacts" -name "${abi}.json" -not -name "*.dbg.json" -not -path "*/build-info/*" -print -quit)
   if [ -z "${found}" ]; then
@@ -139,13 +217,13 @@ trap '[ "${archive_done}" = 1 ] || rm -rf "${ARCHIVE_DIR}"' EXIT
 # 1. Copy deployment JSON + secrets
 echo "[1/7] Copying deployment records..."
 cp "${DEPLOYMENT_FILE}" "${ARCHIVE_DIR}/deployment.json"
-if [ -f "${CONTRACTS_DIR}/deployments/${DEPLOYMENT_NAME}.secrets.json" ]; then
-  cp "${CONTRACTS_DIR}/deployments/${DEPLOYMENT_NAME}.secrets.json" "${ARCHIVE_DIR}/secrets.json"
+if [ -f "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.secrets.json" ]; then
+  cp "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.secrets.json" "${ARCHIVE_DIR}/secrets.json"
   chmod 600 "${ARCHIVE_DIR}/secrets.json"
   echo "  Secrets file copied (chmod 600)"
 fi
 for pair in "soka:${NETWORK_NAME}-soka-latest.json" "safes:${NETWORK_NAME}-safes.json"; do
-  src="${CONTRACTS_DIR}/deployments/${pair#*:}"
+  src="${DEPLOYMENTS_DIR}/${pair#*:}"
   if [ -f "${src}" ]; then
     cp "${src}" "${ARCHIVE_DIR}/${pair%%:*}.json"
     echo "  ${pair%%:*}.json copied from ${pair#*:}"
@@ -176,14 +254,20 @@ for verifier in "${STUB_VERIFIERS[@]}"; do
   cp "$src" "${ARCHIVE_DIR}/verifiers/${verifier}.sol"
   echo "  ${verifier}.sol (stub)"
 done
+for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do
+  cp "$(compiled_verifier "${verifier}")" "${ARCHIVE_DIR}/verifiers/${verifier}.json"
+  echo "  ${verifier}.json (compiled)"
+done
 
 identity_problems=$(build_identity_problems "${ARCHIVE_DIR}/circuits" "${ARCHIVE_DIR}/verifiers")
-if [ -n "${identity_problems}" ]; then
+code_problems=$(verifier_code_problems "${ARCHIVE_DIR}/verifiers")
+if [ -n "${identity_problems}${code_problems}" ]; then
   echo "ERROR: archived copies differ from the build ${DEPLOYMENT_FILE} records; the files changed during the run:" >&2
-  echo "${identity_problems}" | sed 's/^/  /' >&2
+  printf '%s\n' "${identity_problems}" "${code_problems}" | sed '/^$/d; s/^/  /' >&2
   exit 1
 fi
 echo "  Circuit artifacts and verifier VK hashes match the record"
+echo "  Verifier runtime code hashes match the record"
 
 # 4. Copy ABIs
 echo "[4/7] Copying ABIs..."
