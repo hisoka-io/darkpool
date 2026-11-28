@@ -22,6 +22,11 @@ import { isEvenY, publicKey } from "../note/keys.js";
  * ceil(fill * priceNum / priceDen) of the buy asset into a payback note, and re-posts the rest as a remainder order.
  * Both maker outputs take their ephemeral from (orderSeed, order nullifier), so the maker and the order book
  * recover them from the chain alone.
+ *
+ * Provenance: the idea of output secrets derived from an order seed, with no spend key at claim, follows Penumbra's
+ * SwapClaim (penumbra-zone/penumbra@36a31c1, docs/protocol/src/dex/swap.md). The concrete derivation here (Poseidon2
+ * over the seed, the order nullifier and a rejection-sampled u8 counter, under the BabyJubJub subgroup and even-y
+ * rules) is new and awaits outside cryptographic review.
  */
 
 export const NOTE_TYPE_CONDITIONAL = 2n;

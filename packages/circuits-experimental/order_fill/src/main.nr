@@ -5,6 +5,10 @@
 //! payback note, takes the filled sell asset, and re-posts the unfilled part as a remainder ORDER under the same
 //! terms. Payback and remainder ephemerals derive from (order_seed, order nullifier), so the offline maker and the
 //! order book recover both outputs from chain data alone. Settlement-hook layout k = 2, m = 4, e = 0.
+//!
+//! Provenance: seed-derived output secrets with no spend key at claim follow Penumbra's SwapClaim
+//! (penumbra-zone/penumbra@36a31c1, docs/protocol/src/dex/swap.md). The concrete derivation (Poseidon2 over seed,
+//! order nullifier and a rejection-sampled u8 counter) is new and awaits outside cryptographic review.
 
 use ecdh::{bjj::BJJ, ECDHTrait, Point};
 use poseidon::poseidon2::Poseidon2;
