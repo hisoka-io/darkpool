@@ -505,10 +505,15 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     it("the exit verifiers cannot be removed by anyone while live, but governance can replace one", async function () {
       const f = await loadFixture(deployRegistryPool);
       const w = f.standard[WITHDRAW];
-      expect(await f.registry.isExitCircuit(WITHDRAW)).to.equal(true);
-      expect(await f.registry.isExitCircuit(WITHDRAW_MULTISIG)).to.equal(true);
+      const exits = [WITHDRAW, PUBLIC_CLAIM, WITHDRAW_MULTISIG];
+      for (const c of exits) {
+        expect(await f.registry.isExitCircuit(c), `circuit ${c}`).to.equal(
+          true,
+        );
+      }
+      expect(await f.registry.isExitCircuit(10)).to.equal(false);
       for (let c = 0; c < 10; c++) {
-        if (c === WITHDRAW || c === WITHDRAW_MULTISIG) continue;
+        if (exits.includes(c)) continue;
         expect(await f.registry.isExitCircuit(c), `circuit ${c}`).to.equal(
           false,
         );
@@ -522,6 +527,10 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
         .withArgs(WITHDRAW, w);
       expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
+      const claim = f.standard[PUBLIC_CLAIM];
+      await expect(f.registry.connect(f.guardian).remove(claim))
+        .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
+        .withArgs(PUBLIC_CLAIM, claim);
 
       const inputs = await withdrawInputs(f);
       const p = await proveWithdraw(inputs);

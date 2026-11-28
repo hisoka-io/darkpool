@@ -27,7 +27,7 @@ interface IGovernorDelay {
  *         is live, the one in the pool's slot. The governor (the Timelock) adds and activates entries, and a new
  *         entry must accept a valid proof and reject two tampered copies of it. The guardian removes an entry
  *         instantly. Removal only restricts: a removed entry never returns, a removed live entry leaves its circuit
- *         held shut, and the live verifier of an exit circuit is never removable, so withdrawals stay open. The
+ *         held shut, and the live verifier of an exit circuit is never removable, so funds always have a way out. The
  *         guardian's instant powers end for good with `burnLaunchControl`.
  * @dev Not upgradeable, holds no funds and sits outside the spend path: the pool calls its live verifier directly.
  *      Replay protection stays in the pool, where one tree and one nullifier set serve every verifier and a
@@ -60,8 +60,9 @@ contract VerifierRegistry {
 
     /// @dev DarkPool circuit ids run from deposit (0) to join_multisig (9).
     uint256 public constant CIRCUIT_COUNT = 10;
-    /// @dev withdraw (1) and withdraw_multisig (6): the exits whose live verifier no removal may take away.
-    uint256 public constant EXIT_CIRCUITS = (1 << 1) | (1 << 6);
+    /// @dev The circuits funds leave through, whose live verifier no removal may take away: withdraw (1) and
+    ///      withdraw_multisig (6) for notes, public_claim (5) for a posted public memo, which has no other way out.
+    uint256 public constant EXIT_CIRCUITS = (1 << 1) | (1 << 5) | (1 << 6);
     /// @dev The public-input layouts DarkPool's entrypoints parse. A verifier for another layout of the same length
     ///      would let the pool read proven words at the wrong indices, so no such verifier can be recorded.
     uint16 public constant POOL_STATEMENT_VERSION = 1;

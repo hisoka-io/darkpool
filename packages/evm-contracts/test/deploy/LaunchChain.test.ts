@@ -1543,6 +1543,46 @@ describe("launch-shaped deployment on the in-process chain", function () {
     );
   });
 
+  it("wires the verifier registry: bound, sole self-administered slot writer, Timelock governor, guardian, live slots", async function () {
+    const registryAddr = record.contracts.verifierRegistry;
+    expect(registryAddr).to.match(/^0x[0-9a-fA-F]{40}$/);
+    const registry = await ethers.getContractAt(
+      "VerifierRegistry",
+      registryAddr,
+    );
+    const darkPool = await ethers.getContractAt(
+      "DarkPool",
+      record.contracts.darkPool,
+    );
+    const role = ethers.id("VERIFIER_REGISTRY_ROLE");
+    expect(await registry.pool()).to.equal(record.contracts.darkPool);
+    expect(await darkPool.hasRole(role, registryAddr)).to.equal(true);
+    expect(await darkPool.getRoleAdmin(role)).to.equal(role);
+    expect(await darkPool.hasRole(role, record.governance.timelock)).to.equal(
+      false,
+    );
+    expect(await registry.governor()).to.equal(record.governance.timelock);
+    expect(await registry.heldShutVerifier()).to.equal(
+      record.contracts.revertingVerifier,
+    );
+    for (let circuitId = 0; circuitId < CIRCUIT_VERIFIERS.length; circuitId++) {
+      const slot = record.verifierSlots[circuitId];
+      const live = await registry.liveVerifier(circuitId);
+      if (MULTISIG_CIRCUIT_IDS.has(circuitId)) {
+        expect(live, `circuit ${circuitId}`).to.equal(ethers.ZeroAddress);
+        continue;
+      }
+      expect(live, `circuit ${circuitId}`).to.equal(slot.address);
+      expect((await registry.entry(live)).keyHash).to.equal(slot.vkHash);
+    }
+    for (const line of [
+      "[ok] VerifierRegistry is bound to DarkPool and is the only, self-administered VERIFIER_REGISTRY holder",
+      "[ok] VerifierRegistry records every live slot and holds the rest shut with the reverting stub",
+    ]) {
+      expect(run.output).to.contain(line);
+    }
+  });
+
   it("rejects a multisig spend at the stub with its own error", async function () {
     const darkPool = await ethers.getContractAt(
       "DarkPool",
@@ -2115,7 +2155,7 @@ describe("archive-deployment.sh", function () {
     });
     expect(r.ok, r.output.slice(-2000)).to.equal(true);
     expect(r.output).to.contain(
-      "multisig actions and multisig Nox fees revert until the Timelock sets the real verifiers",
+      "multisig actions and multisig Nox fees revert until the Timelock activates the real verifiers",
     );
     const deployFile = /Deployment record: (\S+)/.exec(r.output)?.[1] ?? "";
     name = path.basename(deployFile, ".json");
