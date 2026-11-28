@@ -9,6 +9,8 @@ import { assertField, assertSlot } from "./leaf.js";
 export interface KeystoreLeafEvent {
   readonly slot: bigint;
   readonly leaf: bigint;
+  /** The root the contract emitted after writing this leaf. */
+  readonly newRoot: bigint;
 }
 
 export class KeystoreTree {
@@ -32,12 +34,27 @@ export class KeystoreTree {
     return new KeystoreTree(zeros);
   }
 
-  /** Replays events in chain order; a later event for a slot replaces its leaf, as the contract does. */
+  /** Replays events in chain order; a later event for a slot replaces its leaf, as the contract does. Each event's
+   *  emitted root and the contract's `currentRoot` are checked, so a dropped, reordered or missing trailing event
+   *  fails here, before any proof is built on a stale path. */
   static async fromEvents(
     events: readonly KeystoreLeafEvent[],
+    currentRoot: bigint,
   ): Promise<KeystoreTree> {
     const tree = await KeystoreTree.create();
-    for (const e of events) await tree.set(e.slot, e.leaf);
+    for (const [i, e] of events.entries()) {
+      const root = await tree.set(e.slot, e.leaf);
+      if (root !== e.newRoot)
+        throw new KeystoreInputError(
+          "events",
+          `event ${i} (slot ${e.slot}) emitted root ${e.newRoot}, replay gives ${root}: the event list is incomplete or out of order`,
+        );
+    }
+    if (tree.root() !== currentRoot)
+      throw new KeystoreInputError(
+        "events",
+        `replay of ${events.length} events gives root ${tree.root()}, the contract's current root is ${currentRoot}: events are missing`,
+      );
     return tree;
   }
 

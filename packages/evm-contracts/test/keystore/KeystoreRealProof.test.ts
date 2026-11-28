@@ -27,6 +27,8 @@ type Point = [bigint, bigint];
 type Proof = { proof: Uint8Array; publicInputs: string[] };
 
 const WINDOW = 6 * 3600;
+const BN254_FR =
+  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 // Golden registration shared with Noir keystore_register kat_tests.nr and wallets keystore.test.ts.
 const KAT = {
   slot: 777n,
@@ -68,6 +70,11 @@ async function assertEveryInputBound(
     const pi = [...p.publicInputs];
     pi[i] = word(BigInt(pi[i]) + 1n);
     await expect(submit(p.proof, pi), `public input [${i}]`).to.be.reverted;
+    pi[i] = word(BigInt(p.publicInputs[i]) + BN254_FR);
+    await expect(
+      submit(p.proof, pi),
+      `public input [${i}] + BN254_Fr`,
+    ).to.be.revertedWithCustomError(ks, "NonCanonicalField");
   }
   expect(await ks.currentRoot()).to.equal(before);
 }
@@ -82,6 +89,7 @@ describe("Keystore with real proofs", function () {
   let alice: KeystoreLeaf;
   let bob: KeystoreLeaf;
   let preScheduleRoot: string;
+  let preRecoverRoot: string;
   const verifiers: Record<string, string> = {};
   const sample: Record<string, Proof> = {};
 
@@ -344,12 +352,25 @@ describe("Keystore with real proofs", function () {
       now: later,
       signature: first.signature,
     });
+    preRecoverRoot = await ks.currentRoot();
     await land("rotate recover", KAT.slot, again.next, () =>
       ks.rotate(again.proof.proof, again.proof.publicInputs),
     );
     alice = again.next;
     expect(alice.pendingCommit).to.equal(0n);
     expect(alice.spendCommit).to.equal(freshC);
+  });
+
+  // The replaced key spends only on the pre-recovery leaf (keystore_lib replaced_key_* tests); this is how long.
+  it("keeps the pre-recovery root spendable for the window after an instant recovery", async function () {
+    const at = await ks.supersededAt(preRecoverRoot);
+    expect(at).to.be.greaterThan(0n);
+    await time.increaseTo(at + BigInt(WINDOW) - 1n);
+    await ks.requireSpendable(preRecoverRoot, await time.latest());
+    await time.increaseTo(at + BigInt(WINDOW));
+    await expect(
+      ks.requireSpendable(preRecoverRoot, await time.latest()),
+    ).to.be.revertedWithCustomError(ks, "KeystoreRootNotRecent");
   });
 
   it("cancels a schedule and replaces the recovery key, after which the old one cannot act", async function () {
@@ -418,7 +439,12 @@ describe("Keystore with real proofs", function () {
   it("rebuilds the tree and opens every leaf from the events", async function () {
     const events = await ks.queryFilter(ks.filters.LeafWritten(), 0, "latest");
     const rebuilt = await KeystoreTree.fromEvents(
-      events.map((e) => ({ slot: e.args.slot, leaf: BigInt(e.args.leaf) })),
+      events.map((e) => ({
+        slot: e.args.slot,
+        leaf: BigInt(e.args.leaf),
+        newRoot: BigInt(e.args.newRoot),
+      })),
+      BigInt(await ks.currentRoot()),
     );
     expect(word(rebuilt.root())).to.equal(await ks.currentRoot());
     const statics = new Map([
@@ -453,5 +479,16 @@ describe("Keystore with real proofs", function () {
       );
     }
     expect(gas["verify rotate"]).to.be.greaterThan(gas["verify register"]);
+    const ceilings: [RegExp, bigint][] = [
+      [/^verify register$/, 660_000n],
+      [/^verify rotate$/, 700_000n],
+      [/^register/, 830_000n],
+      [/^rotate/, 880_000n],
+    ];
+    for (const [label, g] of Object.entries(gas)) {
+      const ceiling = ceilings.find(([re]) => re.test(label));
+      expect(ceiling, `no gas ceiling for ${label}`).to.not.equal(undefined);
+      expect(g, `${label} gas ceiling`).to.be.lessThan(ceiling![1]);
+    }
   });
 });

@@ -11,7 +11,8 @@ interface IKeystore {
     function isRecentRoot(bytes32 root) external view returns (bool);
 
     /// @notice Reverts unless `root` is recent and `proofNow` lies in [block.timestamp - rootWindow,
-    ///         block.timestamp + NOW_TOLERANCE]: a scheduled key cannot activate early, and a spend proof may
-    ///         wait as long as its root stays recent.
+    ///         block.timestamp + NOW_TOLERANCE]: a spend proof may wait as long as its root stays recent. A
+    ///         rotation therefore hands over with an overlap: the scheduled key spends from eta - NOW_TOLERANCE in
+    ///         block time and the key it replaces until eta + rootWindow.
     function requireSpendable(bytes32 root, uint256 proofNow) external view;
 }

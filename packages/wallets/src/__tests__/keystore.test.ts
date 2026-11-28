@@ -34,6 +34,7 @@ import {
   signKeystoreAction,
   verifyKeystoreSignature,
   type KeystoreLeaf,
+  type KeystoreLeafEvent,
 } from "../keystore/index.js";
 
 const P =
@@ -154,18 +155,49 @@ describe("keystore tree (parity with Noir sparse_root)", () => {
     }
   });
 
+  async function emitted(
+    writes: readonly [bigint, bigint][],
+  ): Promise<KeystoreLeafEvent[]> {
+    const chain = await KeystoreTree.create();
+    const out: KeystoreLeafEvent[] = [];
+    for (const [slot, leaf] of writes)
+      out.push({ slot, leaf, newRoot: await chain.set(slot, leaf) });
+    return out;
+  }
+
   it("rebuilds from events, a later event replacing the slot's leaf", async () => {
-    const events = [
-      { slot: 9n, leaf: 11n },
-      { slot: 10n, leaf: 12n },
-      { slot: 9n, leaf: 13n },
-    ];
-    const replayed = await KeystoreTree.fromEvents(events);
+    const events = await emitted([
+      [9n, 11n],
+      [10n, 12n],
+      [9n, 13n],
+    ]);
     const direct = await KeystoreTree.create();
     await direct.set(10n, 12n);
     await direct.set(9n, 13n);
+    const replayed = await KeystoreTree.fromEvents(events, direct.root());
     expect(replayed.root()).toBe(direct.root());
     expect(replayed.leaf(9n)).toBe(13n);
+  });
+
+  it("refuses an event list that drops, reorders or misses events", async () => {
+    const events = await emitted([
+      [9n, 11n],
+      [10n, 12n],
+      [9n, 13n],
+    ]);
+    const current = events[2].newRoot;
+    await expect(
+      KeystoreTree.fromEvents([events[0], events[2]], current),
+    ).rejects.toThrow(/event 1 \(slot 9\) emitted root/);
+    await expect(
+      KeystoreTree.fromEvents([events[1], events[0], events[2]], current),
+    ).rejects.toThrow(/event 0 \(slot 10\) emitted root/);
+    await expect(
+      KeystoreTree.fromEvents(events.slice(0, 2), current),
+    ).rejects.toThrow(/events are missing/);
+    await expect(KeystoreTree.fromEvents([], current)).rejects.toThrow(
+      KeystoreInputError,
+    );
   });
 
   it("rejects a slot outside the tree and a short path", async () => {

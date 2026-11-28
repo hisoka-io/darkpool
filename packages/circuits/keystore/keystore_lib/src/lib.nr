@@ -17,7 +17,8 @@ use shared::frost::verify_frost_spend;
 
 pub global KS_DEPTH: u32 = 20;
 
-// A scheduled spend key becomes the only spend key this long after it is scheduled (48 h).
+// A scheduled spend key takes over from the stored key this long after it is scheduled (48 h). The hand-over
+// overlaps: Keystore.sol's time bounds let the scheduled key spend from eta - 15 min and the stored key until eta + W.
 pub global ROTATION_DELAY: u64 = 172800;
 
 pub global OP_SCHEDULE: u8 = 0;
@@ -166,10 +167,11 @@ pub fn register(
 
 /// One keystore mutation, authorised by one Schnorr signature (verify_frost_spend; a cold key signs 1-of-1):
 ///   SCHEDULE      by the live spend key: a scheduled key that is already live becomes the stored key, and
-///                 `new_commit` becomes the only spend key at now + ROTATION_DELAY. It replaces any schedule
-///                 that is not yet live, so a thief and an owner holding one key contest; a recovery key ends it.
+///                 `new_commit` takes over at now + ROTATION_DELAY. It replaces any schedule that is not yet
+///                 live, so a thief and an owner holding one key contest; a recovery key ends it.
 ///   RECOVER       by the recovery key: `new_commit` becomes the stored spend key now and any schedule is dropped.
-///   CANCEL        by the recovery key: drops a schedule that is not yet live; once live, RECOVER is the answer.
+///   CANCEL        by the recovery key: drops a schedule that is not yet live and keeps the stored key, so it
+///                 answers an owner's own mistake; a schedule the owner did not sign is answered by RECOVER.
 ///   SET_RECOVERY  by the recovery key: `new_commit` becomes the recovery commitment (0 removes it).
 pub fn rotate(
     chain_id: Field,

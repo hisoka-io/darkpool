@@ -172,12 +172,15 @@ describe("Keystore", function () {
       await expect(ks.register("0x", pi.slice(1)))
         .to.be.revertedWithCustomError(ks, "PublicInputCount")
         .withArgs(5, 6);
-      const aliased = [...pi];
-      aliased[2] = word(0x77n + BN254_FR);
-      await expect(ks.register("0x", aliased)).to.be.revertedWithCustomError(
-        ks,
-        "NonCanonicalField",
-      );
+      for (let i = 0; i < pi.length; i++) {
+        const aliased = [...pi];
+        aliased[i] = word(BigInt(pi[i]) + BN254_FR);
+        await expect(
+          ks.register("0x", aliased),
+          `register input [${i}]`,
+        ).to.be.revertedWithCustomError(ks, "NonCanonicalField");
+      }
+      await ks.register("0x", pi);
     });
   });
 
@@ -292,6 +295,28 @@ describe("Keystore", function () {
         .to.be.revertedWithCustomError(ks, "PublicInputCount")
         .withArgs(6, 12);
     });
+
+    it("rejects every rotate input aliased by the field modulus", async function () {
+      const { ks, chainId } = await loadFixture(deploy);
+      await registerAt(ks, T0, 0x77n);
+      await time.setNextBlockTimestamp(T0 + 100);
+      const pi = rotateInputs({
+        chainId,
+        now: T0 + 100,
+        oldRoot: word(0x77),
+        newRoot: 0x78n,
+      });
+      for (let i = 0; i < pi.length; i++) {
+        const aliased = [...pi];
+        aliased[i] = word(BigInt(pi[i]) + BN254_FR);
+        await expect(
+          ks.rotate("0x", aliased),
+          `rotate input [${i}]`,
+        ).to.be.revertedWithCustomError(ks, "NonCanonicalField");
+      }
+      await ks.rotate("0x", pi);
+      expect(await ks.currentRoot()).to.equal(word(0x78));
+    });
   });
 
   describe("recency window", function () {
@@ -309,7 +334,7 @@ describe("Keystore", function () {
       expect(await ks.isRecentRoot(word(0x78))).to.equal(true);
     });
 
-    it("lets a spend proof wait the window and never activate early", async function () {
+    it("accepts a spend time from the window behind the block to NOW_TOLERANCE ahead", async function () {
       const { ks } = await loadFixture(deploy);
       await registerAt(ks, T0, 0x77n);
       await time.increaseTo(T0 + 1000);
@@ -362,6 +387,10 @@ describe("Keystore", function () {
         `      keystore requireSpendable gas: current root ${current}, superseded root ${superseded}`,
       );
       expect(current).to.be.lessThan(superseded);
+      expect(current, "current-root check gas ceiling").to.be.lessThan(6_000n);
+      expect(superseded, "superseded-root check gas ceiling").to.be.lessThan(
+        8_500n,
+      );
     });
   });
 });

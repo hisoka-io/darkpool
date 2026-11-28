@@ -427,6 +427,35 @@ fn recovery_rotates_now() {
     let _ = spend(NEXT_SK, NOW, out.leaf);
 }
 
+// An instant RECOVER leaves the replaced key the pre-recovery root alone, which Keystore.sol keeps recent for W:
+// that is the owner's sweep window after a recovery it did not request.
+#[test]
+fn replaced_key_keeps_only_the_pre_recovery_root() {
+    let old = fresh();
+    let out = run(
+        OP_RECOVER,
+        NOW,
+        old,
+        GUARDIAN_SK,
+        kc(NEXT_SK),
+        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
+    );
+    assert(spend(OWNER_SK, NOW, old) == out.old_root);
+}
+
+#[test(should_fail_with = "key not authorised by the keystore")]
+fn replaced_key_rejected_on_the_recovered_leaf() {
+    let out = run(
+        OP_RECOVER,
+        NOW,
+        fresh(),
+        GUARDIAN_SK,
+        kc(NEXT_SK),
+        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
+    );
+    let _ = spend(OWNER_SK, NOW, out.leaf);
+}
+
 #[test]
 fn recovery_after_eta_evicts_a_thief() {
     let thief_live = leaf(2, kc(OWNER_SK), rc(GUARDIAN_SK), kc(THIEF_SK), NOW - 1);
