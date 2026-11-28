@@ -33,6 +33,7 @@ contract HowlShareVault is ERC4626, Ownable2Step, ReentrancyGuard {
     error BufferAboveMax(uint256 requestedBps, uint256 maxBps);
     error NoPendingFee();
     error FeeIncreaseNotReady(uint256 eta, uint256 nowTs);
+    error FeeIncreaseLapsed(uint256 lastAcceptable, uint256 nowTs);
 
     event FeeAccrued(
         address indexed recipient,
@@ -62,6 +63,8 @@ contract HowlShareVault is ERC4626, Ownable2Step, ReentrancyGuard {
     uint256 public constant MAX_FEE_BPS = 1_500;
     /// @notice A fee increase waits this long, longer than the 72 h hard-pause bound, so holders can leave first.
     uint256 public constant FEE_INCREASE_DELAY = 7 days;
+    /// @notice A scheduled increase not accepted within this window after its eta lapses and must be proposed again.
+    uint256 public constant FEE_ACCEPT_WINDOW = 7 days;
     uint256 public constant MAX_BUFFER_BPS = BPS;
     address public constant DEAD_SHARES_HOLDER =
         0x000000000000000000000000000000000000dEaD;
@@ -250,9 +253,15 @@ contract HowlShareVault is ERC4626, Ownable2Step, ReentrancyGuard {
         emit FeeIncreaseProposed(newFeeBps, pendingFeeEta);
     }
 
-    /// @notice Apply a scheduled increase. Yield earned before this call is charged at the old rate.
+    /// @notice Apply a scheduled increase within its acceptance window. Yield earned before this call is charged at
+    ///         the old rate.
     function acceptFee() external onlyOwner {
         if (pendingFeeEta == 0) revert NoPendingFee();
+        if (block.timestamp > pendingFeeEta + FEE_ACCEPT_WINDOW)
+            revert FeeIncreaseLapsed(
+                pendingFeeEta + FEE_ACCEPT_WINDOW,
+                block.timestamp
+            );
         if (block.timestamp < pendingFeeEta)
             revert FeeIncreaseNotReady(pendingFeeEta, block.timestamp);
         _accrueFee();

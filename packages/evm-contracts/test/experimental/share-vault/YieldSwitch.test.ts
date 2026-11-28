@@ -28,6 +28,7 @@ const BN254_P =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 const TO_YIELD = 0;
 const TO_PLAIN = 1;
+const SHARE_UNIT = 10n ** 24n;
 // The bb --optimized verifier reverts from assembly rather than returning false, so DarkPool's InvalidProof never
 // fires for a proof whose public inputs were altered; the transcript diverges and sumcheck fails.
 const SUMCHECK_FAILED = ethers.id("SumcheckFailed()").slice(0, 10);
@@ -320,7 +321,7 @@ function terms(
 describe("YieldSwitchAdaptor (real proofs, local chain)", function () {
   this.timeout(600_000);
 
-  it("switches a plain note into shares and back, exact, with no fee", async function () {
+  it("switches a plain note into shares and back, exact, with no fee, exiting a round amount", async function () {
     const ctx = await setup();
     const { vault, venue, adaptor, darkPool, token } = ctx;
     const vaultAddr = await vault.getAddress();
@@ -333,6 +334,8 @@ describe("YieldSwitchAdaptor (real proofs, local chain)", function () {
       100n * UNIT,
       "plain deposit (real deposit proof)",
     );
+    await vault.rebalance();
+    await venue.accrueInterest(UNIT / 7n);
 
     const sk1 = new Fr(0x5101n);
     const s1 = terms(vaultAddr, TO_YIELD, 1n, sk1, 11n);
@@ -351,6 +354,10 @@ describe("YieldSwitchAdaptor (real proofs, local chain)", function () {
     const memo1 = memoOf(ctx, r1);
     expect(memo1.asset).to.equal(vaultAddr);
     expect(memo1.value).to.equal(expectedShares);
+    expect(
+      memo1.value % SHARE_UNIT,
+      "a switch output after yield is not round",
+    ).to.not.equal(0n);
     expect(await vault.balanceOf(adaptorAddr)).to.equal(0n);
     expect(await token.balanceOf(adaptorAddr)).to.equal(0n);
 
@@ -365,18 +372,27 @@ describe("YieldSwitchAdaptor (real proofs, local chain)", function () {
     await vault.rebalance();
     await venue.accrueInterest(4n * UNIT);
 
-    const half = memo1.value / 2n;
+    const roundOut = 20n * SHARE_UNIT;
+    expect(roundOut < memo1.value).to.equal(true);
     const sk2 = new Fr(0x5202n);
     const s2 = terms(vaultAddr, TO_PLAIN, 1n, sk2, 22n);
     const d2 = await deadlineSoon();
     const p2 = await proveSpend(
       ctx,
       yieldNote,
-      half,
+      roundOut,
       adaptorAddr,
       switchIntent(ctx.chainId, adaptorAddr, s2, d2),
     );
-    const expectedAssets = await vault.previewRedeem(half);
+    expect(BigInt(p2.publicInputs[0])).to.equal(roundOut);
+    expect(
+      p2.publicInputs.some(
+        (w) =>
+          BigInt(w) === memo1.value || BigInt(w) === memo1.value - roundOut,
+      ),
+      "the switch-back proof publishes only the round amount",
+    ).to.equal(false);
+    const expectedAssets = await vault.previewRedeem(roundOut);
     expect(expectedAssets).to.be.greaterThan(20n * UNIT);
     const r2 = await (
       await adaptor
@@ -400,7 +416,7 @@ describe("YieldSwitchAdaptor (real proofs, local chain)", function () {
     expect(await token.balanceOf(poolAddr)).to.equal(
       60n * UNIT + expectedAssets,
     );
-    expect(await vault.balanceOf(poolAddr)).to.equal(memo1.value - half);
+    expect(await vault.balanceOf(poolAddr)).to.equal(memo1.value - roundOut);
   });
 
   it("a share note exits in kind through a plain pool withdraw with the venue frozen", async function () {
@@ -589,6 +605,202 @@ describe("YieldSwitchAdaptor (real proofs, local chain)", function () {
     )
       .to.be.revertedWithCustomError(adaptor, "DepositMismatch")
       .withArgs(vaultAddr, 5n * UNIT);
+  });
+
+  it("refuses a pull it did not start, so a switch proof sent straight to the pool spends nothing", async function () {
+    const ctx = await setup();
+    const { vault, adaptor, darkPool, token } = ctx;
+    const vaultAddr = await vault.getAddress();
+    const adaptorAddr = await adaptor.getAddress();
+
+    const plain = await shield(
+      ctx,
+      await token.getAddress(),
+      10n * UNIT,
+      "plain deposit",
+    );
+    const s = terms(vaultAddr, TO_YIELD, 1n, new Fr(0x5606n), 66n);
+    const d = await deadlineSoon();
+    const p = await proveSpend(
+      ctx,
+      plain,
+      10n * UNIT,
+      adaptorAddr,
+      switchIntent(ctx.chainId, adaptorAddr, s, d),
+    );
+    const noIntent = await proveSpend(ctx, plain, 10n * UNIT, adaptorAddr, 0n);
+    for (const direct of [p, noIntent]) {
+      await expect(
+        darkPool
+          .connect(ctx.relayer)
+          .withdraw(direct.proof, direct.publicInputs),
+      )
+        .to.be.revertedWithCustomError(
+          darkPool,
+          "RecipientCannotAcceptWithdraw",
+        )
+        .withArgs(adaptorAddr);
+      expect(await darkPool.isNullifierSpent(direct.publicInputs[5])).to.equal(
+        false,
+      );
+    }
+
+    const r = await (
+      await adaptor
+        .connect(ctx.relayer)
+        .executeSwitch(p.proof, p.publicInputs, s, d)
+    ).wait();
+    expect(memoOf(ctx, r).asset).to.equal(vaultAddr);
+    expect(await darkPool.isNullifierSpent(p.publicInputs[5])).to.equal(true);
+  });
+
+  it("a switch to plain is bounded by vault cash: above it reverts atomically, within it goes through", async function () {
+    const ctx = await setup();
+    const { vault, venue, adaptor, darkPool } = ctx;
+    const vaultAddr = await vault.getAddress();
+    const adaptorAddr = await adaptor.getAddress();
+
+    const shares = 20n * SHARE_UNIT;
+    const note = await shieldIntoShares(ctx, shares);
+    await vault.rebalance();
+    await venue.setLiquidity(0n);
+    const cashShares = await vault.maxRedeem(await darkPool.getAddress());
+    expect(cashShares < shares).to.equal(true);
+
+    const s = terms(vaultAddr, TO_PLAIN, 1n, new Fr(0x5707n), 77n);
+    const d = await deadlineSoon();
+    const p = await proveSpend(
+      ctx,
+      note,
+      shares,
+      adaptorAddr,
+      switchIntent(ctx.chainId, adaptorAddr, s, d),
+    );
+    await expect(
+      adaptor.connect(ctx.relayer).executeSwitch(p.proof, p.publicInputs, s, d),
+    ).to.be.revertedWithCustomError(vault, "ERC4626ExceededMaxRedeem");
+    expect(await darkPool.isNullifierSpent(p.publicInputs[5])).to.equal(false);
+
+    const within = 2n * SHARE_UNIT;
+    expect(within <= cashShares).to.equal(true);
+    const s2 = terms(vaultAddr, TO_PLAIN, 1n, new Fr(0x5708n), 78n);
+    const d2 = await deadlineSoon();
+    const p2 = await proveSpend(
+      ctx,
+      note,
+      within,
+      adaptorAddr,
+      switchIntent(ctx.chainId, adaptorAddr, s2, d2),
+    );
+    const expected = await vault.previewRedeem(within);
+    const r = await (
+      await adaptor
+        .connect(ctx.relayer)
+        .executeSwitch(p2.proof, p2.publicInputs, s2, d2)
+    ).wait();
+    gas("executeSwitch ToPlain from the buffer, venue frozen", r);
+    expect(memoOf(ctx, r).value).to.equal(expected);
+  });
+
+  it("rejects malformed switch and entry requests before any pull", async function () {
+    const ctx = await setup();
+    const { vault, adaptor, token } = ctx;
+    const vaultAddr = await vault.getAddress();
+    const adaptorAddr = await adaptor.getAddress();
+    const tokenAddr = await token.getAddress();
+    const now = BigInt((await ethers.provider.getBlock("latest"))!.timestamp);
+    const soon = now + 600n;
+    const lifetime = await adaptor.MAX_INTENT_LIFETIME();
+    const withdrawInputs = (
+      value: bigint,
+      recipient: string,
+      asset: string,
+    ) => {
+      const w = Array<string>(17).fill(ethers.ZeroHash);
+      w[0] = ethers.toBeHex(value, 32);
+      w[1] = ethers.zeroPadValue(recipient, 32);
+      w[7] = ethers.zeroPadValue(asset, 32);
+      return w;
+    };
+    const good = withdrawInputs(UNIT, adaptorAddr, tokenAddr);
+    const toYield = terms(vaultAddr, TO_YIELD, 1n, new Fr(9n), 1n);
+    const unknownVault = ethers.Wallet.createRandom().address;
+    const outsider = ethers.Wallet.createRandom().address;
+
+    await expect(adaptor.executeSwitch("0x", good, toYield, now - 1n))
+      .to.be.revertedWithCustomError(adaptor, "IntentExpired")
+      .withArgs(now - 1n);
+    await expect(
+      adaptor.executeSwitch("0x", good, toYield, now + lifetime + 100n),
+    ).to.be.revertedWithCustomError(adaptor, "DeadlineTooFar");
+    await expect(
+      adaptor.executeSwitch(
+        "0x",
+        good,
+        terms(vaultAddr, TO_YIELD, 0n, new Fr(9n), 1n),
+        soon,
+      ),
+    ).to.be.revertedWithCustomError(adaptor, "ZeroSlippageBound");
+    await expect(
+      adaptor.executeSwitch(
+        "0x",
+        good,
+        terms(unknownVault, TO_PLAIN, 1n, new Fr(9n), 1n),
+        soon,
+      ),
+    )
+      .to.be.revertedWithCustomError(adaptor, "VaultNeverListed")
+      .withArgs(unknownVault);
+    await expect(
+      adaptor.executeSwitch(
+        "0x",
+        withdrawInputs(UNIT, outsider, tokenAddr),
+        toYield,
+        soon,
+      ),
+    )
+      .to.be.revertedWithCustomError(adaptor, "InvalidProofRecipient")
+      .withArgs(outsider);
+    await expect(
+      adaptor.executeSwitch(
+        "0x",
+        withdrawInputs(0n, adaptorAddr, tokenAddr),
+        toYield,
+        soon,
+      ),
+    ).to.be.revertedWithCustomError(adaptor, "ZeroAmount");
+    await expect(
+      adaptor.executeSwitch(
+        "0x",
+        withdrawInputs(UNIT, adaptorAddr, vaultAddr),
+        toYield,
+        soon,
+      ),
+    )
+      .to.be.revertedWithCustomError(adaptor, "AssetMismatch")
+      .withArgs(tokenAddr, vaultAddr);
+
+    await expect(
+      adaptor.depositToYield(
+        vaultAddr,
+        1n,
+        1n,
+        "0x",
+        Array<string>(12).fill(ethers.ZeroHash),
+      ),
+    )
+      .to.be.revertedWithCustomError(adaptor, "DepositLayoutMismatch")
+      .withArgs(12n);
+    const shares = 5n * SHARE_UNIT;
+    const deposit = Array<string>(13).fill(ethers.ZeroHash);
+    deposit[4] = ethers.toBeHex(shares, 32);
+    deposit[5] = ethers.zeroPadValue(vaultAddr, 32);
+    const cost = await vault.previewMint(shares);
+    await expect(
+      adaptor.depositToYield(vaultAddr, shares, cost - 1n, "0x", deposit),
+    )
+      .to.be.revertedWithCustomError(adaptor, "AssetsAboveMax")
+      .withArgs(cost, cost - 1n);
   });
 
   it("intent hash: the TypeScript mirror equals the contract for both directions", async function () {

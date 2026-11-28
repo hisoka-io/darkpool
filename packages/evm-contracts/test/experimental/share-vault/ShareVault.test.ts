@@ -215,6 +215,27 @@ describe("HowlShareVault", function () {
     );
   });
 
+  it("lets a scheduled fee increase lapse once its acceptance window passes", async function () {
+    const ctx = await loadFixture(vaultFixture);
+    const { vault, owner } = ctx;
+    const window = await vault.FEE_ACCEPT_WINDOW();
+
+    await vault.connect(owner).proposeFee(1_500);
+    const eta = await vault.pendingFeeEta();
+    await time.increaseTo(eta + window);
+    await expect(vault.connect(owner).acceptFee())
+      .to.be.revertedWithCustomError(vault, "FeeIncreaseLapsed")
+      .withArgs(eta + window, eta + window + 1n);
+    expect(await vault.feeBps()).to.equal(BigInt(DEFAULT_FEE_BPS));
+
+    await vault.connect(owner).proposeFee(1_500);
+    const freshEta = await vault.pendingFeeEta();
+    expect(freshEta > eta + window).to.equal(true);
+    await time.increaseTo(freshEta + window - 1n);
+    await vault.connect(owner).acceptFee();
+    expect(await vault.feeBps()).to.equal(1_500n);
+  });
+
   it("keeps a victim's deposit whole against a first-depositor donation attack", async function () {
     const [owner, victim, attacker, treasury] = await ethers.getSigners();
     const token = await deployToken();
