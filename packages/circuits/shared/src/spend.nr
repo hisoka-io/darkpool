@@ -6,7 +6,8 @@ use crate::owner;
 use ecdh::{bjj::BJJ, ECDHTrait, Point};
 use edwards::{bjj::BabyJubJub, CurveTrait};
 
-fn spend_membership_nullifier(
+// Does NOT authorize: callers MUST bind note.owner to a proven key, as verify_spend does.
+pub fn spend_membership_nullifier(
     note: Note,
     leaf_index: Field,
     path: [Field; TREE_DEPTH],

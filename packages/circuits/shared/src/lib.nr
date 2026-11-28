@@ -7,10 +7,10 @@ mod poseidon2_arity;
 pub mod mint;
 pub mod mutation;
 
-pub use common::{conservation, note, test_fixtures};
-use common::{dem, domains, even_y, kem, note_nullifier, owner, subgroup};
+pub use common::{conservation, note, owner, test_fixtures};
+use common::{dem, domains, even_y, kem, note_nullifier, subgroup};
 pub use multisig::frost;
-pub use spend::{open_multisig_note, verify_spend};
+pub use spend::{open_multisig_note, spend_membership_nullifier, verify_spend};
 
 use poseidon::poseidon2::Poseidon2;
 
