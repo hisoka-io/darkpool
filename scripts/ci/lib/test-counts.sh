@@ -6,10 +6,10 @@
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
   [wallets]=440
-  [adaptors]=67
+  [adaptors]=69
   [prover]=77
   [howl-e2e]=15
-  [wallet-runtime]=222
+  [wallet-runtime]=223
   [pss-client]=213
   [pss-server]=103
 )

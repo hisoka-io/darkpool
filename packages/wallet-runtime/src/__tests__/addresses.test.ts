@@ -7,6 +7,11 @@ import {
   publicKey,
 } from "@hisoka/wallets";
 import type { ParsedStatePayload } from "@hisoka/pss-client";
+import {
+  SwapType,
+  buildRoundTripSwap,
+  type FreshOwnerSource,
+} from "@hisoka/adaptors";
 import { AddressIssuer } from "../receive/addresses.js";
 import { WalletRuntimeError } from "../errors.js";
 import { FakePss } from "./fixtures/pss.js";
@@ -81,6 +86,24 @@ describe("receiving addresses from durable PSS counters", () => {
       ownerPub: (await wallet.canonicalPublicAddress(1n)).pub,
       index: 1n,
     });
+  });
+
+  it("gives every Uniswap round trip its own durable public owner", async () => {
+    const pss = new FakePss();
+    const owners: FreshOwnerSource = new AddressIssuer(await account(), pss);
+    const params = {
+      type: SwapType.ExactInputSingle,
+      assetIn: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      assetOut: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      fee: 500,
+      amountOutMin: 1n,
+    } as const;
+    const first = await buildRoundTripSwap(params, 1_800_000_000n, owners);
+    const restarted: FreshOwnerSource = new AddressIssuer(await account(), pss);
+    const second = await buildRoundTripSwap(params, 1_800_000_000n, restarted);
+    expect([first.ownerIndex, second.ownerIndex]).toEqual([0, 1]);
+    expect(second.recipient).not.toEqual(first.recipient);
+    expect(pss.current().known.publicIssueHighwater).toBe(2);
   });
 
   it("floors a lost counter a full discovery window past the highest index found", async () => {
