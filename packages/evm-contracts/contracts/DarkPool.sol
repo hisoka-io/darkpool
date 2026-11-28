@@ -4,6 +4,8 @@ pragma solidity ^0.8.25;
 import {Poseidon2} from "./Poseidon/Poseidon2.sol";
 import {Field} from "./Poseidon/Field.sol";
 import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
+import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
+import {PublicMemoLib} from "./libraries/PublicMemoLib.sol";
 import {IWithdrawRecipient} from "./interfaces/IWithdrawRecipient.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IDarkPoolSettlement, NO_BOUND} from "./interfaces/IDarkPoolSettlement.sol";
@@ -50,9 +52,6 @@ contract DarkPool is
     uint256 private constant CIRCUIT_JOIN_MULTISIG = 9;
     uint256 private constant CIRCUIT_COUNT = 10;
 
-    uint256 private constant MAX_MODULE_NULLIFIERS = 16;
-    uint256 private constant MAX_MODULE_OUTPUTS = 16;
-    uint256 private constant MAX_MODULE_EXTRAS = 8;
     /// @dev Words per module output: leaf, eph_pub.x, 7-word ciphertext.
     uint256 private constant MODULE_OUTPUT_WORDS = 9;
 
@@ -61,10 +60,6 @@ contract DarkPool is
     uint256 private constant NOT_ENTERED = 1;
     uint256 private constant ENTERED = 2;
 
-    /// @dev BabyJubJub twisted Edwards params a*x^2 + y^2 == 1 + d*x^2*y^2 over BN254 Fr
-    /// (noir-edwards v0.2.5 src/bjj.nr).
-    uint256 private constant BJJ_A = 168700;
-    uint256 private constant BJJ_D = 168696;
     /// @dev BN254 scalar field order; matches Poseidon/Field.sol PRIME and verifiers/*.sol MODULUS.
     uint256 private constant BN254_FR =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
@@ -373,12 +368,11 @@ contract DarkPool is
         _setVerifier(CIRCUIT_SPLIT_MULTISIG, p.splitMultisigVerifier);
         _setVerifier(CIRCUIT_JOIN_MULTISIG, p.joinMultisigVerifier);
 
-        _requireValidComplianceKey(p.compliancePkX, p.compliancePkY);
-        ComplianceStorage storage c = _complianceStorage();
-        c.pkX = p.compliancePkX;
-        c.pkY = p.compliancePkY;
-        c.version = 1;
-        emit ComplianceKeyRotated(0, 1, p.compliancePkX, p.compliancePkY);
+        DarkPoolAdmin.rotateComplianceKey(
+            _complianceStorage(),
+            p.compliancePkX,
+            p.compliancePkY
+        );
 
         _treeStorage().tree.init(MERKLE_TREE_DEPTH);
         bytes32 genesis = _genesisLeaf();
@@ -432,32 +426,8 @@ contract DarkPool is
         uint32 maxPast,
         uint32 maxFuture
     ) external onlyRole(UPGRADER_ROLE) {
-        if (controller == address(0)) revert ZeroAddress();
-        // An EOA controller would reduce the module gate to whoever holds that key.
-        if (controller.code.length == 0) revert ControllerHasNoCode();
-        SettlementStorage storage s = _settlementStorage();
-        if (s.modules[controller].verifier != address(0))
-            revert ModuleAlreadyRegistered(controller);
-        _requireVerifierCode(moduleVerifier);
-        // A module that consumes no note would be a pure mint.
-        if (
-            nullifierCount == 0 ||
-            nullifierCount > MAX_MODULE_NULLIFIERS ||
-            outputCount == 0 ||
-            outputCount > MAX_MODULE_OUTPUTS ||
-            extraCount > MAX_MODULE_EXTRAS
-        ) revert InvalidModuleLayout();
-
-        s.modules[controller] = SettlementModule({
-            verifier: moduleVerifier,
-            nullifierCount: nullifierCount,
-            outputCount: outputCount,
-            extraCount: extraCount,
-            maxPast: maxPast,
-            maxFuture: maxFuture,
-            active: true
-        });
-        emit ModuleRegistered(
+        DarkPoolAdmin.registerSettlementModule(
+            _settlementStorage(),
             controller,
             moduleVerifier,
             nullifierCount,
@@ -473,28 +443,23 @@ contract DarkPool is
         address controller,
         address newVerifier
     ) external onlyRole(UPGRADER_ROLE) {
-        SettlementModule storage m = _registeredModule(controller);
-        _requireVerifierCode(newVerifier);
-        m.verifier = newVerifier;
-        emit ModuleVerifierUpdated(controller, newVerifier);
+        DarkPoolAdmin.setModuleVerifier(
+            _settlementStorage(),
+            controller,
+            newVerifier
+        );
     }
 
     /// @notice Halt one module's settlements.
     function disableModule(address controller) external onlyRole(PAUSER_ROLE) {
-        SettlementModule storage m = _registeredModule(controller);
-        if (!m.active) revert ModuleAlreadyDisabled(controller);
-        m.active = false;
-        emit ModuleDisabled(controller, msg.sender);
+        DarkPoolAdmin.disableModule(_settlementStorage(), controller);
     }
 
     /// @notice Resume a disabled module.
     function enableModule(
         address controller
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        SettlementModule storage m = _registeredModule(controller);
-        if (m.active) revert ModuleAlreadyEnabled(controller);
-        m.active = true;
-        emit ModuleEnabled(controller);
+        DarkPoolAdmin.enableModule(_settlementStorage(), controller);
     }
 
     /// @notice Registration of `controller`; an unregistered address returns a zero verifier.
@@ -510,14 +475,7 @@ contract DarkPool is
         uint256 newX,
         uint256 newY
     ) external onlyRole(UPGRADER_ROLE) {
-        _requireValidComplianceKey(newX, newY);
-        ComplianceStorage storage c = _complianceStorage();
-        uint256 oldVersion = c.version;
-        uint256 newVersion = oldVersion + 1;
-        c.pkX = newX;
-        c.pkY = newY;
-        c.version = newVersion;
-        emit ComplianceKeyRotated(oldVersion, newVersion, newX, newY);
+        DarkPoolAdmin.rotateComplianceKey(_complianceStorage(), newX, newY);
     }
 
     /// @notice Current compliance public key and its version; notes must mint against this pair.
@@ -791,33 +749,15 @@ contract DarkPool is
         uint256 _timelock,
         uint256 _salt
     ) external nonReentrant whenNotPaused {
-        if (_value == 0) revert ValueZero();
-        if (_value > type(uint128).max) revert ValueTooLarge();
-        // public_claim compares the timelock `as u64`; an unbounded value truncates in-circuit and voids the lock.
-        if (_timelock > type(uint64).max) revert TimelockTooLarge();
-        // The memo stores no depositor, so an off-curve/identity owner burns the escrow unrecoverably.
-        if (!_isValidBjjPoint(_ownerX, _ownerY)) revert InvalidMemoOwnerPoint();
-
-        Field.Type[] memory inputs = new Field.Type[](6);
-        inputs[0] = Field.toField(_value);
-        inputs[1] = Field.toField(uint256(uint160(_asset)));
-        inputs[2] = Field.toField(_timelock);
-        inputs[3] = Field.toField(_ownerX);
-        inputs[4] = Field.toField(_ownerY);
-        inputs[5] = Field.toField(_salt);
-
-        bytes32 memoId = Field.toBytes32(Poseidon2.hash(inputs));
-
-        MemoStorage storage m = _memoStorage();
-        if (m.isValidPublicMemo[memoId]) revert MemoCollision();
-
-        uint256 bal0 = IERC20(_asset).balanceOf(address(this));
-        IERC20(_asset).safeTransferFrom(msg.sender, address(this), _value);
-        if (IERC20(_asset).balanceOf(address(this)) - bal0 != _value)
-            revert FeeOnTransferUnsupported();
-        m.isValidPublicMemo[memoId] = true;
-
-        emit NewPublicMemo(memoId, _asset, _value, _timelock, _salt);
+        PublicMemoLib.publicTransfer(
+            _memoStorage(),
+            _ownerX,
+            _ownerY,
+            _asset,
+            _value,
+            _timelock,
+            _salt
+        );
     }
 
     /// @notice Claim a public memo into a shielded self note.
@@ -847,29 +787,17 @@ contract DarkPool is
 
     function _setVerifier(uint256 circuitId, address newVerifier) internal {
         if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId();
-        _requireVerifierCode(newVerifier);
+        DarkPoolAdmin.requireVerifierCode(newVerifier);
         VerifierStorage storage v = _verifierStorage();
         address previousVerifier = v.verifiers[circuitId];
         v.verifiers[circuitId] = newVerifier;
         emit VerifierUpdated(circuitId, previousVerifier, newVerifier);
     }
 
-    function _requireVerifierCode(address candidate) private view {
-        if (candidate == address(0)) revert ZeroAddress();
-        if (candidate.code.length == 0) revert VerifierHasNoCode();
-    }
-
     function _verifier(uint256 circuitId) internal view returns (address) {
         address v = _verifierStorage().verifiers[circuitId];
         if (v == address(0)) revert VerifierUnset(circuitId);
         return v;
-    }
-
-    function _registeredModule(
-        address controller
-    ) private view returns (SettlementModule storage m) {
-        m = _settlementStorage().modules[controller];
-        if (m.verifier == address(0)) revert UnknownModule(controller);
     }
 
     /// @dev Every word DarkPool stores, keys on or forwards is a BN254 field element. The checks run here, not
@@ -960,29 +888,6 @@ contract DarkPool is
         if (uint256(px) != c.pkX || uint256(py) != c.pkY) {
             revert ComplianceKeyStale(c.version, c.pkX, c.pkY);
         }
-    }
-
-    /// @dev On-curve + non-identity + coord-range, NOT a subgroup check (no BJJ scalar-mul lib in-repo); the
-    /// circuit's assert_valid_compliance_pk (shared/src/mint.nr) is the backstop, so a bad key gets no notes.
-    function _isValidBjjPoint(
-        uint256 x,
-        uint256 y
-    ) private pure returns (bool) {
-        if (x >= BN254_FR || y >= BN254_FR) return false;
-        if (x == 0 && y == 1) return false;
-        uint256 x2 = mulmod(x, x, BN254_FR);
-        uint256 y2 = mulmod(y, y, BN254_FR);
-        uint256 lhs = addmod(mulmod(BJJ_A, x2, BN254_FR), y2, BN254_FR);
-        uint256 rhs = addmod(
-            1,
-            mulmod(mulmod(BJJ_D, x2, BN254_FR), y2, BN254_FR),
-            BN254_FR
-        );
-        return lhs == rhs;
-    }
-
-    function _requireValidComplianceKey(uint256 x, uint256 y) private pure {
-        if (!_isValidBjjPoint(x, y)) revert InvalidComplianceKeyPoint();
     }
 
     /// @dev Ceilings a prover timestamp near now so a claimer cannot forge a future one to clear the timelock.

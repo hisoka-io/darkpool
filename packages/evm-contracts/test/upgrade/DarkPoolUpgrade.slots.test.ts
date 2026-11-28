@@ -3,6 +3,7 @@ import { ethers, upgrades } from "hardhat";
 import { AbiCoder, keccak256, toBeHex, toUtf8Bytes, ZeroHash } from "ethers";
 import type { DarkPool } from "../../typechain-types";
 import { DarkPool__factory } from "../../typechain-types";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 const abi = AbiCoder.defaultAbiCoder();
 
@@ -79,9 +80,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     await pos.waitForDeployment();
 
     const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
-      libraries: {
-        "contracts/Poseidon/Poseidon2.sol:Poseidon2": await pos.getAddress(),
-      },
+      libraries: await deployDarkPoolLibraries(await pos.getAddress()),
     });
 
     const stub = await (

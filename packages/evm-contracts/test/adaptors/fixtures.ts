@@ -18,6 +18,7 @@ import {
   UniswapAdaptor__factory,
   NoxRewardPool,
 } from "../../typechain-types";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 export const WETH_ADDRESS = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
 export const USDC_ADDRESS = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
@@ -256,7 +257,7 @@ export async function deployUniswapFixture() {
   await rewardPool.setAssetStatus(USDC_ADDRESS, true);
 
   const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: poseidonAddress },
+    libraries: await deployDarkPoolLibraries(poseidonAddress),
   });
 
   const darkPool = (await upgrades.deployProxy(

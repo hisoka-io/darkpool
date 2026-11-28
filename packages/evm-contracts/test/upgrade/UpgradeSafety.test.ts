@@ -6,6 +6,7 @@ import type {
   DarkPool__factory,
   DarkPoolV2Mock__factory,
 } from "../../typechain-types";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 const abi = AbiCoder.defaultAbiCoder();
 
@@ -32,10 +33,10 @@ async function deployDistinctRoles() {
 
   const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
   await pos.waitForDeployment();
-  const posAddr = await pos.getAddress();
+  const libraries = await deployDarkPoolLibraries(await pos.getAddress());
 
   const DarkPoolFactory = (await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: posAddr },
+    libraries,
   })) as unknown as DarkPool__factory;
 
   const stub = await (await ethers.getContractFactory("StubVerifier")).deploy();
@@ -69,7 +70,7 @@ async function deployDistinctRoles() {
   const proxyAddr = await proxy.getAddress();
 
   const V2Factory = (await ethers.getContractFactory("DarkPoolV2Mock", {
-    libraries: { Poseidon2: posAddr },
+    libraries,
   })) as unknown as DarkPoolV2Mock__factory;
 
   return {

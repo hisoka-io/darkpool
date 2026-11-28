@@ -64,6 +64,7 @@ import {
   unwrapCek,
 } from "@hisoka/wallets";
 import { proveTransfer } from "@hisoka/prover";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 // Everything a deployed pool's readers (wallets, discovery, adaptors, indexers) decode for the life of the proxy.
 // A reader cannot be redeployed with the pool, so a change to any value below strands notes or log consumers
@@ -497,6 +498,7 @@ async function deployPinnedPool() {
     await ethers.getContractFactory("Poseidon2")
   ).deploy();
   const poseidonAddr = await poseidon.getAddress();
+  const libraries = await deployDarkPoolLibraries(poseidonAddr);
   const stubFactory = await ethers.getContractFactory("StubVerifier");
   const stubs: string[] = [];
   for (let i = 0; i < CIRCUIT_COUNT; i++) {
@@ -506,7 +508,7 @@ async function deployPinnedPool() {
     await (await ethers.getContractFactory("FalseVerifier")).deploy()
   ).getAddress();
   const factory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: poseidonAddr },
+    libraries,
   });
   const proxy = await upgrades.deployProxy(
     factory,
@@ -553,7 +555,7 @@ async function deployPinnedPool() {
     pool,
     poolAddr,
     implAddr: await upgrades.erc1967.getImplementationAddress(poolAddr),
-    poseidonAddr,
+    libraries,
     stubs,
     rejecting,
     moduleVerifier,
@@ -1008,7 +1010,7 @@ describe("Freeze list: values every pool reader depends on", function () {
       }
       const v2 = await (
         await ethers.getContractFactory("DarkPoolV2Mock", {
-          libraries: { Poseidon2: f.poseidonAddr },
+          libraries: f.libraries,
         })
       ).deploy();
       await mined(governance.upgradeToAndCall(await v2.getAddress(), "0x"));
@@ -1618,7 +1620,7 @@ describe("Freeze list: values every pool reader depends on", function () {
 
       const v2 = await (
         await ethers.getContractFactory("DarkPoolV2Mock", {
-          libraries: { Poseidon2: f.poseidonAddr },
+          libraries: f.libraries,
         })
       ).deploy();
       const v2Addr = await v2.getAddress();

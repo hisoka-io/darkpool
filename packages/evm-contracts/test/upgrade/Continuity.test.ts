@@ -12,6 +12,7 @@ import {
 import { Fr, toFr, addressToFr, packParents } from "@hisoka/wallets";
 import { proveWithdraw, WithdrawInputs, NoteInput } from "@hisoka/prover";
 import type { DarkPool, DarkPoolV2Mock__factory } from "../../typechain-types";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 const UUPS_OPTS = {
   kind: "uups" as const,
@@ -111,7 +112,7 @@ describe("Anonymity-set continuity across upgrade (CI-6, anti-Nomad)", function 
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
     await pos.waitForDeployment();
     const V2Factory = (await ethers.getContractFactory("DarkPoolV2Mock", {
-      libraries: { Poseidon2: await pos.getAddress() },
+      libraries: await deployDarkPoolLibraries(await pos.getAddress()),
     })) as unknown as DarkPoolV2Mock__factory;
 
     const upgraded = (await upgrades.upgradeProxy(

@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { ethers, network } from "hardhat";
+import { artifacts, ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
 import { Base8, mulPointEscalar } from "@zk-kit/baby-jubjub";
@@ -12,6 +12,12 @@ import {
   writeNewFile,
   type DeployOptions,
 } from "../../scripts/deploy";
+import {
+  DARK_POOL_LIBRARIES,
+  darkPoolLinkProblems,
+  libraryCodeProblems,
+  type DarkPoolLibraryName,
+} from "../../scripts/darkpool-libraries";
 
 // Every deploy in this file writes here, so no other run's record, latest pointer or secret can be read back.
 const DEPLOY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-script-"));
@@ -275,6 +281,43 @@ describe("deploy script", function () {
         ethers.keccak256(implementationCode),
       );
       expect(slots.admin).to.equal(ethers.ZeroAddress);
+    }
+  });
+
+  it("links the DarkPool implementation to exactly the libraries it records", async function () {
+    expect(result.output).to.contain(
+      "[ok] DarkPool implementation links exactly Poseidon2, DarkPoolAdmin and PublicMemoLib as deployed",
+    );
+    const libraries = {
+      Poseidon2: record.contracts.poseidon2,
+      DarkPoolAdmin: record.contracts.darkPoolAdmin,
+      PublicMemoLib: record.contracts.publicMemoLib,
+    };
+    for (const [name, address] of Object.entries(libraries)) {
+      expect(address, name).to.match(/^0x[0-9a-fA-F]{40}$/);
+    }
+    expect(
+      darkPoolLinkProblems(
+        await ethers.provider.getCode(record.proxySlots.darkPool.impl),
+        (await artifacts.readArtifact("DarkPool")).deployedLinkReferences,
+        libraries,
+      ),
+    ).to.deep.equal([]);
+    expect(result.output).to.contain(
+      "[ok] Poseidon2, DarkPoolAdmin and PublicMemoLib run their compiled code, linked as deployed",
+    );
+    for (const [name, source] of Object.entries(DARK_POOL_LIBRARIES)) {
+      const artifact = await artifacts.readArtifact(`${source}:${name}`);
+      expect(
+        libraryCodeProblems(
+          name as DarkPoolLibraryName,
+          await ethers.provider.getCode(libraries[name as DarkPoolLibraryName]),
+          artifact.deployedBytecode,
+          artifact.deployedLinkReferences,
+          libraries,
+        ),
+        name,
+      ).to.deep.equal([]);
     }
   });
 

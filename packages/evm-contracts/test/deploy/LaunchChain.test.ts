@@ -2199,6 +2199,50 @@ describe("archive-deployment.sh", function () {
     });
   });
 
+  it("archives the libraries the DarkPool implementation links, and refuses a record that omits one", function () {
+    const source = JSON.parse(
+      fs.readFileSync(path.join(deployments, `${name}.json`), "utf8"),
+    ) as LaunchRecord & { contractCodeHashes: Record<string, string> };
+    const copy = `${name}-libraries`;
+    fs.writeFileSync(
+      path.join(deployments, `${copy}.json`),
+      JSON.stringify(source),
+    );
+    const archived = archive(copy);
+    expect(archived.status, archived.output).to.equal(0);
+    const identity = JSON.parse(
+      fs.readFileSync(
+        path.join(deployments, "archives", copy, "identity.json"),
+        "utf8",
+      ),
+    ) as { darkPoolLibraries: Record<string, unknown> };
+    const entry = (key: string) => ({
+      address: source.contracts[key],
+      codeHash: source.contractCodeHashes[key],
+    });
+    expect(identity.darkPoolLibraries).to.deep.equal({
+      Poseidon2: entry("poseidon2"),
+      DarkPoolAdmin: entry("darkPoolAdmin"),
+      PublicMemoLib: entry("publicMemoLib"),
+    });
+
+    const record = JSON.parse(JSON.stringify(source)) as typeof source;
+    delete record.contracts.darkPoolAdmin;
+    const broken = `${name}-no-admin-library`;
+    fs.writeFileSync(
+      path.join(deployments, `${broken}.json`),
+      JSON.stringify(record),
+    );
+    const r = archive(broken);
+    expect(r.status).to.equal(1);
+    expect(r.output).to.contain(
+      "contracts.darkPoolAdmin lacks an address or code hash",
+    );
+    expect(fs.existsSync(path.join(deployments, "archives", broken))).to.equal(
+      false,
+    );
+  });
+
   it("refuses a record whose circuit or verifier hashes are not the working tree's build", function () {
     const source = JSON.parse(
       fs.readFileSync(path.join(deployments, `${name}.json`), "utf8"),

@@ -1,5 +1,12 @@
 {
   "DarkPool": {
+    "DarkPoolAdmin": "contracts/libraries/DarkPoolAdmin.sol",
+    "Poseidon2": "contracts/Poseidon/Poseidon2.sol",
+    "PublicMemoLib": "contracts/libraries/PublicMemoLib.sol"
+  },
+  "DarkPoolAdmin": {},
+  "PublicMemoLib": {
     "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
-  }
+  },
+  "BabyJubJub": {}
 }

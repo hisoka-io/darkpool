@@ -17,6 +17,9 @@
  *   .openzeppelin/<network>.json manifest on the fork job. The in-repo DarkPoolV1 baseline anchors the
  *   CI gate but cannot see a MerkleTreeLib.Tree reshape (shared library); the deployed manifest anchors
  *   to real proxy storage and is the authoritative pre-upgrade storage-compat check.
+ *   Every new DarkPool implementation ships with freshly compiled and freshly deployed DarkPoolAdmin and
+ *   PublicMemoLib: they write DarkPool's namespace structs with the field packing compiled into them, so a library
+ *   address taken from an earlier record can write an older layout into the new one.
  *
  * Required env:
  *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller
@@ -66,7 +69,7 @@
  *   GOV_SAFE=0x.. GUARDIAN_SAFE=0x.. npx hardhat run scripts/deploy.ts --network <net>
  */
 
-import { config, ethers, network, upgrades, run } from "hardhat";
+import { artifacts, config, ethers, network, upgrades, run } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
@@ -79,6 +82,13 @@ import {
 } from "@zk-kit/baby-jubjub";
 import { Manifest } from "@openzeppelin/upgrades-core";
 import type { BaseContract } from "ethers";
+import {
+  DARK_POOL_LIBRARIES,
+  darkPoolLinkProblems,
+  deployDarkPoolLibraries,
+  libraryCodeProblems,
+  type DarkPoolLibraryName,
+} from "./darkpool-libraries";
 
 const BJJ_SUBGROUP_ORDER =
   2736030358979909402780800718157159386076813972158567259200215660948447373041n;
@@ -1626,13 +1636,41 @@ export async function deploy(
   );
   console.log();
 
-  console.log("Step 1: Poseidon2 library...");
+  console.log("Step 1: Poseidon2 and the DarkPool libraries...");
   const poseidon2 = await (
     await ethers.getContractFactory("Poseidon2")
   ).deploy();
   await poseidon2.waitForDeployment();
   const poseidon2Addr = await poseidon2.getAddress();
+  const darkPoolLibraries = await deployDarkPoolLibraries(poseidon2Addr);
   console.log(`  Poseidon2: ${poseidon2Addr}`);
+  console.log(`  DarkPoolAdmin: ${darkPoolLibraries.DarkPoolAdmin}`);
+  console.log(`  PublicMemoLib: ${darkPoolLibraries.PublicMemoLib}`);
+  // A library linked to the wrong hash library (PublicMemoLib -> Poseidon2) would record memo ids no claim proof
+  // can open, so each one's code is checked against its compiled artifact before the pool links it.
+  const libraryProblems: string[] = [];
+  for (const [name, source] of Object.entries(DARK_POOL_LIBRARIES)) {
+    const artifact = await artifacts.readArtifact(`${source}:${name}`);
+    libraryProblems.push(
+      ...libraryCodeProblems(
+        name as DarkPoolLibraryName,
+        await ethers.provider.getCode(
+          darkPoolLibraries[name as DarkPoolLibraryName],
+        ),
+        artifact.deployedBytecode,
+        artifact.deployedLinkReferences,
+        darkPoolLibraries,
+      ),
+    );
+  }
+  if (libraryProblems.length > 0) {
+    throw new Error(
+      `DarkPool libraries do not run the compiled code linked as deployed: ${libraryProblems.join("; ")}`,
+    );
+  }
+  console.log(
+    "  [ok] Poseidon2, DarkPoolAdmin and PublicMemoLib run their compiled code, linked as deployed",
+  );
   console.log();
 
   console.log("Step 2: Circuit verifiers...");
@@ -1721,7 +1759,7 @@ export async function deploy(
 
   console.log("Step 7: DarkPool proxy (atomic)...");
   const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: poseidon2Addr },
+    libraries: darkPoolLibraries,
   });
   const darkPool = await upgrades.deployProxy(
     DarkPoolFactory,
@@ -1741,6 +1779,20 @@ export async function deploy(
   await darkPool.waitForDeployment();
   const darkPoolAddr = await darkPool.getAddress();
   console.log(`  DarkPool: ${darkPoolAddr}`);
+  // An implementation linked to any other address would delegatecall code nobody reviewed for this deployment.
+  const linkProblems = darkPoolLinkProblems(
+    await ethers.provider.getCode(await slot(darkPoolAddr, IMPL_SLOT)),
+    (await artifacts.readArtifact("DarkPool")).deployedLinkReferences,
+    darkPoolLibraries,
+  );
+  if (linkProblems.length > 0) {
+    throw new Error(
+      `DarkPool implementation does not link the libraries this run deployed: ${linkProblems.join("; ")}`,
+    );
+  }
+  console.log(
+    "  [ok] DarkPool implementation links exactly Poseidon2, DarkPoolAdmin and PublicMemoLib as deployed",
+  );
   console.log();
 
   console.log("Step 7a: Nox paid execution contracts...");
@@ -1863,6 +1915,8 @@ export async function deploy(
 
   const recordedCoreContracts = {
     poseidon2: poseidon2Addr,
+    darkPoolAdmin: darkPoolLibraries.DarkPoolAdmin,
+    publicMemoLib: darkPoolLibraries.PublicMemoLib,
     ...Object.fromEntries(
       CIRCUIT_VERIFIERS.map((spec, circuitId) => [
         spec.key,
@@ -2540,6 +2594,8 @@ export async function deploy(
   if (!isLocal && process.env.SKIP_EXPLORER_VERIFY !== "true") {
     console.log("Step 13: Block-explorer verification (best-effort)...");
     await tryVerify(poseidon2Addr, []);
+    await tryVerify(darkPoolLibraries.DarkPoolAdmin, []);
+    await tryVerify(darkPoolLibraries.PublicMemoLib, []);
     for (const [spec, address] of verifierAddresses) {
       await tryVerify(address, [], `${spec.source}:${spec.contract}`);
     }
