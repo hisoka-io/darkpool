@@ -9,6 +9,7 @@ import type {
   DarkPoolV2Mock__factory,
   TimelockController,
 } from "../../typechain-types";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 // Canonical BabyJubJub Base8 subgroup point; on-curve so initialize accepts it.
 const BASE8_X =
@@ -37,10 +38,10 @@ async function deployWithTimelock() {
 
   const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
   await pos.waitForDeployment();
-  const posAddr = await pos.getAddress();
+  const libraries = await deployDarkPoolLibraries(await pos.getAddress());
 
   const DarkPoolFactory = (await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: posAddr },
+    libraries,
   })) as unknown as DarkPool__factory;
 
   const stub = await (await ethers.getContractFactory("StubVerifier")).deploy();
@@ -74,7 +75,7 @@ async function deployWithTimelock() {
   const proxyAddr = await proxy.getAddress();
 
   const V2Factory = (await ethers.getContractFactory("DarkPoolV2Mock", {
-    libraries: { Poseidon2: posAddr },
+    libraries,
   })) as unknown as DarkPoolV2Mock__factory;
   const v2Impl = await V2Factory.deploy();
   await v2Impl.waitForDeployment();

@@ -78,8 +78,9 @@ for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do
     exit 1
   fi
 done
-# The record must name both payment adapters with their constructor arguments, and identify every circuit slot by
-# address and runtime code hash; an archive without them cannot show what governs fees or proofs.
+# The record must name both payment adapters with their constructor arguments, identify every circuit slot by
+# address and runtime code hash, and identify every library the DarkPool implementation links; an archive without
+# them cannot show what governs fees, proofs or the code the pool delegatecalls.
 record_problems=$(jq -r --argjson slots "${CIRCUIT_SLOTS}" '
   def addr: type == "string" and test("^0x[0-9a-fA-F]{40}$");
   def hash: type == "string" and test("^0x[0-9a-fA-F]{64}$");
@@ -92,6 +93,9 @@ record_problems=$(jq -r --argjson slots "${CIRCUIT_SLOTS}" '
       | "verifierSlots must list \($slots) circuit slots"),
     ((.verifierSlots // [])[] | select((.address | addr | not) or (.codeHash | hash | not))
       | "verifierSlots[\(.circuitId)] lacks an address or code hash"),
+    (["poseidon2", "darkPoolAdmin", "publicMemoLib"][] as $k
+      | select((.contracts[$k] | addr | not) or (.contractCodeHashes[$k] | hash | not))
+      | "contracts.\($k) lacks an address or code hash"),
     (.kage // empty | select((.registry | addr | not) or (.settlement | addr | not)
       or (.moduleLayout.maxPast != 0) or ((.moduleRegistration.data | type) != "string"))
       | "kage section lacks its contracts, its registration call, or maxPast 0")
@@ -285,6 +289,11 @@ jq '{
   kage: (.kage // null),
   multisigVerifiers: (.multisigVerifiers // "real"),
   verifierSlots: .verifierSlots,
+  darkPoolLibraries: {
+    Poseidon2: {address: .contracts.poseidon2, codeHash: .contractCodeHashes.poseidon2},
+    DarkPoolAdmin: {address: .contracts.darkPoolAdmin, codeHash: .contractCodeHashes.darkPoolAdmin},
+    PublicMemoLib: {address: .contracts.publicMemoLib, codeHash: .contractCodeHashes.publicMemoLib}
+  },
   paymentAdapters: {
     standard: {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter},
     multisig: {address: .contracts.howlMultisigPaymentAdapter, codeHash: .contractCodeHashes.howlMultisigPaymentAdapter, constructorArgs: .constructorArgs.howlMultisigPaymentAdapter}

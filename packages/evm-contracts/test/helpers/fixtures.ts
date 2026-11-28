@@ -30,6 +30,7 @@ import { mintSelfNote as walletsMintSelfNote } from "@hisoka/wallets/unsafe-sim"
 import type { MintedNote } from "@hisoka/wallets";
 import type { DerivedEph } from "@hisoka/wallets";
 import { Base8, mulPointEscalar, Point, subOrder } from "@zk-kit/baby-jubjub";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 export const COMPLIANCE_SK = 987654321n;
 export const COMPLIANCE_PK: Point<bigint> = mulPointEscalar(
@@ -276,7 +277,7 @@ export async function deployDarkPoolFixture() {
   await token.mint(attacker.address, initialBalance);
 
   const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: await poseidon2Lib.getAddress() },
+    libraries: await deployDarkPoolLibraries(await poseidon2Lib.getAddress()),
   });
 
   const darkPool = (await upgrades.deployProxy(

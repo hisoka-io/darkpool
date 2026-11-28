@@ -8,6 +8,7 @@ import {
 } from "../../typechain-types";
 import { COMPLIANCE_PK } from "./fixtures";
 import { KAGE_LEAF_A, KAGE_LEAF_B } from "../integration/kageGolden";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 export const NO_BOUND = 2n ** 32n - 1n;
 export const BN254_FR =
@@ -36,7 +37,7 @@ export async function deployStubbedPool(): Promise<StubbedPool> {
   ).deploy()) as unknown as StubVerifier;
   const stubAddr = await stub.getAddress();
   const Factory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: await pos.getAddress() },
+    libraries: await deployDarkPoolLibraries(await pos.getAddress()),
   });
   const darkPool = (await upgrades.deployProxy(
     Factory,

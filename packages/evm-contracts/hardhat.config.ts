@@ -226,6 +226,14 @@ const VERIFIER_OVERRIDES = Object.fromEntries(
   ]),
 );
 
+const DARK_POOL_SETTINGS = {
+  version: "0.8.28",
+  settings: {
+    optimizer: { enabled: true, runs: 200 },
+    evmVersion: "cancun" as const,
+  },
+};
+
 const config: HardhatUserConfig = {
   solidity: {
     compilers: [
@@ -243,15 +251,12 @@ const config: HardhatUserConfig = {
     // tightest contract in the repo against EIP-170, so its size is pinned by BytecodeBudget.
     overrides: {
       ...VERIFIER_OVERRIDES,
-      // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default. It has
-      // ~8.3KB of EIP-170 headroom, so a runtime-tuned override trims per-action gas without a size risk.
-      "contracts/DarkPool.sol": {
-        version: "0.8.28",
-        settings: {
-          optimizer: { enabled: true, runs: 200 },
-          evmVersion: "cancun",
-        },
-      },
+      // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default, and a
+      // runtime-tuned override trims per-action gas within its EIP-170 budget (pinned by BytecodeBudget). The
+      // libraries split out of it keep the same settings, so a moved path compiles as it did in place.
+      "contracts/DarkPool.sol": DARK_POOL_SETTINGS,
+      "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
+      "contracts/libraries/PublicMemoLib.sol": DARK_POOL_SETTINGS,
       "contracts/Poseidon/Poseidon2.sol": {
         version: "0.8.28",
         settings: {
