@@ -4,7 +4,7 @@ Test-only. Not a production circuit, not a workspace member of `packages/circuit
 
 ## What it closes
 
-`assert_parents_bound` (`packages/circuits/shared/src/common/note.nr:77-83`) narrows the spend indexes with
+`assert_parents_bound` (`packages/circuits/shared/src/common/note.nr:75-81`) narrows the spend indexes with
 `indexes[i] as u32`. That cast **truncates silently**: `3 as u32 == (2^32 + 3) as u32`. So the parents binding
 contributes nothing to bounding the index — `the_parents_cast_aliases` pins this against the real function.
 

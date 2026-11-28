@@ -1,6 +1,6 @@
 // FROST forged-scalar regression harness (TEST-ONLY; not a production circuit).
 //
-// WHAT IT PROVES. `verify_frost_spend` (circuits/shared/src/multisig/frost.nr:29) decodes the Schnorr
+// WHAT IT PROVES. `verify_frost_spend` (circuits/shared/src/multisig/frost.nr:28) decodes the Schnorr
 // challenge with `ScalarField<63>::from(e)`. The wNAF slices come from an UNCONSTRAINED hint, so a prover
 // chooses them freely; the only thing forcing them to encode `e` is the width-63 binding
 // `assert(acc - skew == x)`. If that binding is absent, a forger who knows no secret picks any `z` and any

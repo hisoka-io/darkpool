@@ -60,7 +60,7 @@ describe("body caps", () => {
   });
 
   // The create path is where this bites: the invite allowance is spare only while no invite is sent, so
-  // a maximal create was previously exactly on the cap and any inserted whitespace was a 413 on signup.
+  // a cap set exactly at a maximal create would turn any inserted whitespace into a 413 on signup.
   it("admits a pretty-printed maximal create", () => {
     const widest = widestPut();
     for (const indent of [2, 4]) {

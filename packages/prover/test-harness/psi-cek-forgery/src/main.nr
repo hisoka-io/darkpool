@@ -1,13 +1,13 @@
 // psi/CEK forged-scalar regression harness (TEST-ONLY; not a production circuit).
 //
 // WHAT IT PROVES. Every mint binds the note's `psi` to the compliance ECDH secret:
-// `assert(note.psi == psi(cek))` (circuits/shared/src/mint.nr:54) where `cek = (eph * C).x`
+// `assert(note.psi == psi(cek))` (circuits/shared/src/mint.nr:53) where `cek = (eph * C).x`
 // (circuits/shared/src/common/kem.nr:6-9). That scalar mul decodes `eph` with `ScalarField<63>::from`, whose
 // wNAF slices come from an UNCONSTRAINED hint; the width-63 binding `assert(acc - skew == x)` is the only
 // thing forcing them to encode `eph`.
 //
 // The published `eph_pub = eph * Base8` is derived by a SECOND, independent `ScalarField::from(eph)` call
-// (mint.nr:56). So a prover who forges only the hint inside `derive_cek` produces a note whose `psi` is keyed
+// (mint.nr:55). So a prover who forges only the hint inside `derive_cek` produces a note whose `psi` is keyed
 // to `eph_forge` while the on-chain `eph_pub` still commits to `eph`. Compliance holds `c` with `C = c*Base8`
 // and recovers the content key as `(c * eph_pub).x = (eph * C).x` -- the HONEST cek. It therefore derives a
 // psi that is not the note's psi, and the note becomes permanently untraceable while staying fully spendable
@@ -21,7 +21,7 @@
 // `eph` and the binding is never attacked. This harness attacks it.
 //
 // SCOPE -- WHY THIS IS NOT A DOUBLE-SPEND. `psi` is one of the 8 PLAINTEXT fields of the leaf commitment
-// (circuits/shared/src/common/note.nr:42,56) and `verify_spend` reads `note.psi` from that committed note
+// (circuits/shared/src/common/note.nr:39,54) and `verify_spend` reads `note.psi` from that committed note
 // rather than re-deriving it (circuits/shared/src/spend.nr:18). The Merkle inclusion proof therefore pins psi
 // for the entire life of the note, so one leaf can never yield two nullifiers. `psi_is_merkle_bound_not_rederived`
 // pins that structural fact so a future refactor that starts re-deriving psi on the spend path fails here.
@@ -229,14 +229,14 @@ fn derive_cek(eph: Field, compliance_pk: Point, mul_scalar: Field) -> Field {
     compliance_pk.mul(scalar).x
 }
 
-// mint.nr:47-59, reduced to the psi binding under attack. Returns the leaf-committed psi.
+// mint.nr:40-59, reduced to the psi binding under attack. Returns the leaf-committed psi.
 fn mint_psi_binding(note_psi: Field, eph: Field, compliance_pk: Point, mul_scalar: Field) -> Field {
     let cek = derive_cek(eph, compliance_pk, mul_scalar);
     assert(note_psi == psi(cek), "psi not bound to CEK");
     note_psi
 }
 
-// mint.nr:56 -- the published ephemeral, ALWAYS derived from the honest eph.
+// mint.nr:55 -- the published ephemeral, ALWAYS derived from the honest eph.
 fn eph_pub(eph: Field) -> Point {
     BJJ::new(eph).derive_public_key()
 }
@@ -418,7 +418,7 @@ fn psi_is_merkle_bound_not_rederived() {
     let c_pk = compliance_pk();
     let forged_psi = psi(derive_cek(EPH, c_pk, EPH_FORGE));
 
-    // The leaf commits psi (note.nr:42,56), so a note carrying forged_psi has exactly one nullifier per index.
+    // The leaf commits psi (note.nr:39,54), so a note carrying forged_psi has exactly one nullifier per index.
     let nf_a = nullifier(forged_psi, 7);
     let nf_b = nullifier(forged_psi, 7);
     assert(nf_a == nf_b, "a committed psi must yield one nullifier per leaf index");

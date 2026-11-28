@@ -7,14 +7,14 @@ so it does not enter `nargo test` there or the circuit-guard call-site baselines
 
 Every mint binds the note's `psi` to the compliance ECDH secret:
 
-- `assert(note.psi == psi(cek))` — `packages/circuits/shared/src/mint.nr:54`
+- `assert(note.psi == psi(cek))` — `packages/circuits/shared/src/mint.nr:53`
 - `cek = (eph * C).x` — `packages/circuits/shared/src/common/kem.nr:6-9`
 
 That scalar mul decodes `eph` with `ScalarField<63>::from`, whose wNAF slices come from an **unconstrained**
 hint. The width-63 binding `assert(acc - skew == x)` is the only thing forcing them to encode `eph`.
 
 The published `eph_pub = eph * Base8` comes from a **second, independent** `ScalarField::from(eph)` call
-(`mint.nr:56`). So a prover who forges only the hint inside `derive_cek` mints a note whose `psi` is keyed to
+(`mint.nr:55`). So a prover who forges only the hint inside `derive_cek` mints a note whose `psi` is keyed to
 `eph_forge` while the on-chain `eph_pub` still commits to `eph`. Compliance holds `c` with `C = c*Base8` and
 recovers the content key as `(c * eph_pub).x = (eph * C).x` — the honest cek. It derives a psi that is not the
 note's psi, so the note is **permanently untraceable while staying fully spendable by its owner**.
@@ -24,7 +24,7 @@ encode `eph` and the binding is never attacked.
 
 ## Scope: this is not a drain
 
-`psi` is one of the 8 plaintext fields of the leaf commitment (`note.nr:42,56`) and `verify_spend` reads
+`psi` is one of the 8 plaintext fields of the leaf commitment (`note.nr:39,54`) and `verify_spend` reads
 `note.psi` back out of the committed note rather than re-deriving it (`spend.nr:18`). The Merkle inclusion
 proof therefore pins psi for the life of the note, so one leaf can never yield two nullifiers. The forgery
 defeats **compliance tracing**, not value. `psi_is_merkle_bound_not_rederived` pins that structural fact, so a

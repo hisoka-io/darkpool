@@ -1,6 +1,6 @@
 // leaf_index range-binding regression harness (TEST-ONLY; not a production circuit).
 //
-// WHAT IT PROVES. `assert_parents_bound` (circuits/shared/src/common/note.nr:77-83) narrows the spend indexes
+// WHAT IT PROVES. `assert_parents_bound` (circuits/shared/src/common/note.nr:75-81) narrows the spend indexes
 // with `indexes[i] as u32`. That cast TRUNCATES silently: `3 as u32 == (2^32 + 3) as u32`
 // (`the_parents_cast_aliases` pins it). So `assert_parents_bound` contributes NOTHING to bounding the index.
 //

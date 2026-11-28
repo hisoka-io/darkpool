@@ -5,7 +5,9 @@ flow that actually differentiates Howl from a trial-decrypt pool has somewhere t
 
 Howl's claim is single-shot discovery: a wallet computes its own tag locally and fetches only its own rows
 in a bounded number of round trips. `ScanEngine` downloads every note event and filters locally, which is
-O(pool) bandwidth. It is kept here as a differential ORACLE and is never the path under test.
+O(pool) bandwidth. It is kept here as a differential ORACLE and is never the path under test. The production
+full-history path, for solvers, servers and full-sync desktop wallets, is `SelfIndexDiscovery` in
+`wallet-runtime`: it replays the pool's own logs into a local tree and checks every root against the chain.
 
 `MockRaven` is a key-value store with XOR-masked cells standing in for the real PIR. It is faithful about
 the things that break integrations (record bytes, the two-round-trip shape, one tag mapping to many notes,

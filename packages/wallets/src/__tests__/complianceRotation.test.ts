@@ -3,8 +3,9 @@
  *
  * A note binds its content key to the compliance key current AT MINT TIME, and `rotateComplianceKey`
  * replaces that key without touching any existing note. A scanner holding only the latest key derives the
- * wrong cek for every older note, the leaf check fails, and `process` used to return null with no log: a
- * seed-only reinstall then reported a smaller balance than the wallet actually owned.
+ * wrong cek for every older note and the leaf check fails. A silent null from `process` there would let a
+ * seed-only reinstall report a smaller balance than the wallet actually owns, so the loss must be counted
+ * and logged.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
@@ -154,7 +155,7 @@ describe("compliance-key rotation", () => {
     const processor = new NoteProcessor(repo, KEY_V1);
     expect(await processor.process(event)).toBeNull();
 
-    // The whole point of the fix: the loss is no longer silent.
+    // The loss is counted and logged, never silent.
     expect(processor.unopenableNoteCount).toBe(1);
     expect(err).toHaveBeenCalledTimes(1);
     expect(String(err.mock.calls[0]![0])).toMatch(/UNDER-reported/);

@@ -158,7 +158,7 @@ describe("multisig note VIEW layer (FROST accounts, decoupled owner/view, member
   const compliancePk: Point = scalarBaseMul(randScalar());
   const v = evenYViewKey();
 
-  // An odd-y v is no longer rejected: the index rolls until V lands even-y, matching the standard path.
+  // Any v is accepted: the index rolls until V lands even-y, matching the standard path.
   it("address: owner = Poseidon2(gpk), V even-y, and any v yields a usable address", async () => {
     const { ownerCommitment, viewPub } = await multisigAddress(gpk, v);
     expect(ownerCommitment.toBigInt()).toBe(await multisigOwner(gpk));
