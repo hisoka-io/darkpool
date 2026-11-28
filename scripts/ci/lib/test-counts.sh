@@ -48,9 +48,10 @@ declare -A HARNESS_TESTS=(
   [frost-forgery]=8
   [psi-cek-forgery]=11
   [leaf-index-forgery]=7
+  [msm-forgery]=4
 )
-# One native-bb verified proof per harness accept path.
-FORGERY_VERIFIED_PROOFS=3
+# One native-bb verified proof per mirroring harness accept path, plus the MSM probe's two consistent witnesses.
+FORGERY_VERIFIED_PROOFS=5
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(

@@ -128,7 +128,7 @@ jobs:
         run: pnpm turbo run build --filter=@hisoka/wallets --filter=@hisoka/prover
       - name: Run gate (must execute, never skip)
         run: bash scripts/ci/kage-native.sh
-      - name: Forgery accept-path controls, all 3 harnesses (must execute, never skip)
+      - name: Forgery accept-path controls and the MSM probe, all 4 harnesses (must execute, never skip)
         run: bash scripts/ci/forgery-accept.sh
 
   evm-tests:
