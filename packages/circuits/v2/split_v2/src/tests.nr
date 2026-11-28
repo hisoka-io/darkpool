@@ -121,7 +121,7 @@ fn rejects_unbound_second_parents() {
     let _ = run(signed(w));
 }
 
-#[test(should_fail_with = "ephemerals must be distinct")]
+#[test(should_fail_with = "outputs must use distinct CEKs")]
 fn rejects_shared_ephemeral() {
     let mut w = unsigned();
     w.eph_2 = EPH_1;
@@ -154,3 +154,27 @@ global KAT_NF: Field = 0x0b2e7b379a4da49516d39bc1249903a589459231e88b0f088075046
 global KAT_ROOT: Field = 0x264c2ab3ec70764c8e4f9722fb31700b7dc9321fa8ca41ec6e5419d7f9e6f87c;
 global KAT_LEAF_1: Field = 0x2db3a9f27e9a344cc4da19c5ad55c17ca7e59f56ba797a08d16da4bc806d86a7;
 global KAT_LEAF_2: Field = 0x0dc2829e27c0da3009814200764592c17fe307ba81fe762529857e64e9508a99;
+
+global BIG_EPH: Field = 0x2000000000000000000000000000000000000000000000000000000000000000;
+global Q_MINUS_P: Field = 147946756881789318990833708069417712966;
+
+// q - eph, reduced into Fr, is a different scalar with the same CEK: the distinctness rule must still fire.
+#[test(should_fail_with = "outputs must use distinct CEKs")]
+fn rejects_negated_ephemeral_sharing_a_cek() {
+    let mut w = unsigned();
+    let twin = Q_MINUS_P - BIG_EPH;
+    assert(
+        grumpkin::ecdh_x(twin, fixtures::compliance_pk())
+            == grumpkin::ecdh_x(BIG_EPH, fixtures::compliance_pk()),
+    );
+    w.eph_1 = BIG_EPH;
+    w.out_1 = fixtures::output_note(
+        30,
+        fixtures::spender_owner(),
+        pack_parents(INDEX, 0),
+        BIG_EPH,
+    );
+    w.eph_2 = twin;
+    w.out_2 = fixtures::output_note(70, fixtures::spender_owner(), pack_parents(INDEX, 0), twin);
+    let _ = run(signed(w));
+}

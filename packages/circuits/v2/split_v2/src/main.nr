@@ -30,7 +30,8 @@ fn main(
 
     assert(note_out_1.asset_id == note_in.asset_id, "out1 asset mismatch");
     assert(note_out_2.asset_id == note_in.asset_id, "out2 asset mismatch");
-    assert(eph_1 != eph_2, "ephemerals must be distinct");
+    // psi binds the CEK, and on Grumpkin eph and q - eph share one CEK, so distinct scalars are not enough.
+    assert(note_out_1.psi != note_out_2.psi, "outputs must use distinct CEKs");
     assert(note_out_1.owner == owner, "split outputs must return to the spender");
     assert(note_out_2.owner == owner, "split outputs must return to the spender");
     let parents = pack_parents(index_in, 0);

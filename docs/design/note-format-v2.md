@@ -28,6 +28,8 @@ All in-circuit keys move from BabyJubJub to Grumpkin, the curve embedded in BN25
 - A scalar is a non-zero element of `Fr`. Since `p < q`, every such scalar is a distinct, valid key.
 - x-only use is sign-independent: `(k * (-P)).x == (k * P).x`, so ECDH outputs and transmitted ephemeral x
   coordinates need no even-y rule.
+- For the same reason `eph` and `q - eph` give one CEK, so the outputs of one action are required to have distinct
+  `psi` (hence distinct CEKs), not merely distinct ephemeral scalars.
 
 | key   | holder                                     | public form    | used for                                          |
 | ----- | ------------------------------------------ | -------------- | ------------------------------------------------- |

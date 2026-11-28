@@ -36,7 +36,8 @@ fn main(
     assert(payment_note.asset_id == old_note.asset_id, "payment asset mismatch");
     assert(change_note.asset_id == old_note.asset_id, "change asset mismatch");
     assert(payment_note.value != 0, "payment value must be non-zero");
-    assert(payment_eph != change_eph, "ephemerals must be distinct");
+    // psi binds the CEK, and on Grumpkin eph and q - eph share one CEK, so distinct scalars are not enough.
+    assert(payment_note.psi != change_note.psi, "outputs must use distinct CEKs");
     assert(change_note.owner == owner, "change must return to the spender");
     assert(
         change_note.parents == pack_parents(old_note_index, 0),

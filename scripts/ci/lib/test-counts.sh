@@ -43,10 +43,10 @@ declare -A NARGO_CRATE_TESTS=(
   [swap_settle]=1
   [shared_v2]=24
   [withdraw_v2]=22
-  [transfer_v2]=21
+  [transfer_v2]=22
   [join_v2]=13
   [deposit_v2]=11
-  [split_v2]=8
+  [split_v2]=9
 )
 EDWARDS_TESTS=20
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).

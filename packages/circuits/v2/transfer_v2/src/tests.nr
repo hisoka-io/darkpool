@@ -210,7 +210,7 @@ fn rejects_payment_parents_revealed() {
     let _ = run(signed(w));
 }
 
-#[test(should_fail_with = "ephemerals must be distinct")]
+#[test(should_fail_with = "outputs must use distinct CEKs")]
 fn rejects_shared_ephemeral() {
     let mut w = unsigned(40);
     w.change_eph = PAYMENT_EPH;
@@ -308,3 +308,22 @@ global KAT_PAYMENT_CT_0: Field = 0x0f1762d7b1aae1801f3cd903e1d261b4f2fffd2a15bfc
 global KAT_PAYMENT_CT_6: Field = 0x01feef1a8fef39a633f8fd33bfb0c51a287bccaa0faf5406b13d7904aa031788;
 global KAT_CHANGE_LEAF: Field = 0x14b5ad4c1b6f58cb35780fa544692d3d1eee10d2e7a798580dbf7f7c1180885a;
 global KAT_CHANGE_CT_4: Field = 0x1da9113450c1a7be1c3d7145f7a4580058b6b7f7f6bc3f5c33d956dbbd5d05ae;
+
+global BIG_EPH: Field = 0x2000000000000000000000000000000000000000000000000000000000000000;
+global Q_MINUS_P: Field = 147946756881789318990833708069417712966;
+
+// q - eph, reduced into Fr, is a different scalar with the same CEK: the distinctness rule must still fire.
+#[test(should_fail_with = "outputs must use distinct CEKs")]
+fn rejects_negated_ephemeral_sharing_a_cek() {
+    let mut w = unsigned(40);
+    let twin = Q_MINUS_P - BIG_EPH;
+    assert(
+        grumpkin::ecdh_x(twin, fixtures::compliance_pk())
+            == grumpkin::ecdh_x(BIG_EPH, fixtures::compliance_pk()),
+    );
+    w.payment_eph = BIG_EPH;
+    w.payment = fixtures::output_note(40, w.payment.owner, w.payment.parents, BIG_EPH);
+    w.change_eph = twin;
+    w.change = fixtures::output_note(60, fixtures::spender_owner(), pack_parents(INDEX, 0), twin);
+    let _ = run(signed(w));
+}
