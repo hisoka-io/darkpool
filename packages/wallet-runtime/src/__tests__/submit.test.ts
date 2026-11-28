@@ -45,6 +45,7 @@ function direct(
       rpc,
       from: "0x00000000000000000000000000000000000000f0",
       sendTransaction: send,
+      sender: "wallet",
       pollIntervalMs: POLL_INTERVAL_MS,
       receiptTimeoutMs: RECEIPT_TIMEOUT_MS,
       clock: virtualClock(),

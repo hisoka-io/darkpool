@@ -61,7 +61,15 @@ export type SubmissionOutcome =
       readonly resumeToken: string | null;
     };
 
+/**
+ * Whose account lands as `msg.sender`. The pool records it as `Withdrawal.relayer` beside the spent
+ * nullifier, so a `"wallet"` sender links the user's own EOA to the spend; a `"relayer"` sender (Nox, or any
+ * third-party relayer) does not.
+ */
+export type SubmissionSender = "wallet" | "relayer";
+
 export interface SubmitterPort {
+  readonly sender: SubmissionSender;
   submit(
     call: PoolCall,
     context: SubmissionContext,

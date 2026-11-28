@@ -77,6 +77,22 @@ function recordOrder(env: RuntimeEnv): string[] {
 }
 
 describe("spend pipeline", () => {
+  it("refuses to withdraw through the wallet's own account unless asked, before any proof", async () => {
+    const env = await runtimeEnv();
+    const [note] = await funded(env, [100n]);
+    const order = recordOrder(env);
+    env.submitter.sender = "wallet";
+    const refused = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(refused.code).toBe("SELF_SUBMIT_REFUSED");
+    expect(order).toEqual([]);
+    expect(env.submitter.calls).toEqual([]);
+
+    await env.pipeline.withdraw(note!, 30n, RECIPIENT, undefined, {
+      selfSubmit: true,
+    });
+    expect(env.submitter.calls.map((c) => c.name)).toEqual(["withdraw"]);
+  });
+
   it("runs select, witness, root check, assemble, prove, verify, submit in that order and the change is found after", async () => {
     const env = await runtimeEnv();
     const [note] = await funded(env, [100n]);

@@ -5,6 +5,7 @@ import type {
   PoolCall,
   SubmissionContext,
   SubmissionOutcome,
+  SubmissionSender,
   SubmitterPort,
 } from "./ports.js";
 
@@ -29,6 +30,8 @@ export interface DirectSubmitterDeps {
    * sent" only when it is a user rejection (EIP-1193 `4001`); any other throw may follow a broadcast.
    */
   readonly sendTransaction: (call: PoolCall) => Promise<string>;
+  /** `"wallet"` when `sendTransaction` signs with the user's own account, `"relayer"` when a relayer's. */
+  readonly sender: SubmissionSender;
   readonly pollIntervalMs: number;
   readonly receiptTimeoutMs: number;
   /** Times the receipt wait; the wall clock when omitted. */
@@ -99,6 +102,10 @@ function refusedBeforeSigning(error: unknown): boolean {
  */
 export class DirectSubmitter implements SubmitterPort {
   constructor(private readonly deps: DirectSubmitterDeps) {}
+
+  get sender(): SubmissionSender {
+    return this.deps.sender;
+  }
 
   async submit(
     call: PoolCall,

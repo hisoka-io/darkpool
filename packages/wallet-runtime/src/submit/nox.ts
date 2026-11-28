@@ -172,6 +172,7 @@ export function decodeNoxResume(
  * `validUntilUnix`, so a new action cannot pay a second fee for the same notes while the first can still land.
  */
 export class NoxSubmitter implements SubmitterPort {
+  readonly sender = "relayer" as const;
   /** Unknown executions to resume, by the plan that sent them: another action must never inherit one. */
   readonly #pending = new Map<
     string,

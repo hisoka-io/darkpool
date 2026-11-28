@@ -139,6 +139,11 @@ export interface ActionOptions {
    * asks with the quote's amount, recipient and intent.
    */
   readonly fee?: StoredNote;
+  /**
+   * Lets a withdraw go out through a submitter whose sender is the user's own account. Off by default: the
+   * pool records the sender beside the nullifier, so a self-submitted withdraw ties the EOA to the spend.
+   */
+  readonly selfSubmit?: boolean;
 }
 
 export interface PlanResult {
@@ -230,6 +235,18 @@ export class SpendPipeline {
     intentHash?: Fr,
     options: ActionOptions = {},
   ): Promise<PlanResult> {
+    if (
+      this.deps.submitter.sender === "wallet" &&
+      options.selfSubmit !== true
+    ) {
+      return Promise.reject(
+        new WalletRuntimeError(
+          "SELF_SUBMIT_REFUSED",
+          "this withdraw would be sent from the wallet's own account, which the pool records beside the nullifier; submit through Nox or a relayer, or pass selfSubmit: true to accept the link",
+          { circuit: "withdraw", sender: "wallet" },
+        ),
+      );
+    }
     const recipientFr = addressFr(recipient);
     return this.#run(
       "withdraw",
