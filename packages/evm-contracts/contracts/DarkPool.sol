@@ -52,8 +52,15 @@ contract DarkPool is
 
     /// @dev Version 1 is today's circuit set: its leaves, nullifiers and memo ids enter shared state raw, on the
     ///      keys every historical root and nullifier already uses. Every later version is domain-separated, so a
-    ///      broken version can neither write state another version's circuits accept nor debit its ledger.
+    ///      broken later version can neither write state version 1 or another later version accepts nor debit
+    ///      their ledgers. Version 1 and settlement modules write raw words, so isolation from them rests on the
+    ///      later version's circuits.
     uint256 private constant LEGACY_VERSION = 1;
+    /// @dev `ledgerPhase`: a pool initialized before the ledger starts UNSEEDED, `seedVersionLedger` moves it to
+    ///      SEEDING, and the first `registerVersion` (or a fresh `initialize`) makes it LIVE, which ends seeding.
+    uint8 private constant LEDGER_UNSEEDED = 0;
+    uint8 private constant LEDGER_SEEDING = 1;
+    uint8 private constant LEDGER_LIVE = 2;
     /// @dev Verifier word = verifier address in bits 0..159, drain-only flag in bit 160: one read gives both.
     uint256 private constant DRAIN_ONLY_BIT = 1 << 160;
     uint256 private constant VERSION_LEAF_DOMAIN =
@@ -132,6 +139,9 @@ contract DarkPool is
     error MigrationSameVersion();
     error MigrationMismatch();
     error MigrationNotBound();
+    error VerifierInUse(address verifier, uint256 version);
+    error LedgerUnseeded();
+    error LedgerSeeded();
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -262,11 +272,15 @@ contract DarkPool is
 
     /// @dev The turnstile: `poolValue[version][asset]` is what that version took in and has not paid out, so a
     ///      version pays out at most its own balance. `verifierWords` holds versions 2 and up, keyed
-    ///      [version][circuitId].
+    ///      [version][circuitId]. `codeVersion` maps a verifier's runtime code hash to the one version that may
+    ///      use it: the version is not a public input of today's circuits, so one circuit set under two versions
+    ///      would open each note under two nullifier domains.
     /// @custom:storage-location erc7201:hisoka.darkpool.versions
     struct VersionStorage {
         mapping(uint256 => mapping(uint256 => uint256)) verifierWords;
         mapping(uint256 => mapping(address => uint256)) poolValue;
+        mapping(bytes32 => uint256) codeVersion;
+        uint8 ledgerPhase;
     }
 
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
@@ -438,6 +452,7 @@ contract DarkPool is
         c.version = 1;
         emit ComplianceKeyRotated(0, 1, p.compliancePkX, p.compliancePkY);
 
+        _versionStorage().ledgerPhase = LEDGER_LIVE;
         _treeStorage().tree.init(MERKLE_TREE_DEPTH);
         bytes32 genesis = _genesisLeaf();
         _treeStorage().tree.insert(genesis);
@@ -478,20 +493,47 @@ contract DarkPool is
         _setVerifier(circuitId, newVerifier);
     }
 
+    /// @notice Ledger seed for a pool initialized before the ledger existed; run it in the upgrade's
+    ///         `upgradeToAndCall`, and again for any asset missed, until the first version registers. Version 1
+    ///         is the only version until then, so it owns everything the pool holds in each of `assets`, open
+    ///         memos included; its verifiers' code is claimed for version 1.
+    function seedVersionLedger(
+        address[] calldata assets
+    ) external onlyRole(UPGRADER_ROLE) {
+        VersionStorage storage s = _versionStorage();
+        if (s.ledgerPhase == LEDGER_LIVE) revert LedgerSeeded();
+        s.ledgerPhase = LEDGER_SEEDING;
+        mapping(address => uint256) storage ledger = s.poolValue[
+            LEGACY_VERSION
+        ];
+        for (uint256 i = 0; i < assets.length; ++i) {
+            ledger[assets[i]] = IERC20(assets[i]).balanceOf(address(this));
+        }
+        for (uint256 id = 0; id < CIRCUIT_COUNT; ++id) {
+            address legacy = address(
+                uint160(_verifierWord(LEGACY_VERSION, id))
+            );
+            if (legacy != address(0))
+                _claimVerifierCode(LEGACY_VERSION, legacy);
+        }
+    }
+
     /// @notice Register note version `version` (2 or above) with one verifier per circuit id, in id order. Its
     ///         notes share the tree and nullifier set under the version's domain and its value is capped by its
-    ///         own ledger.
+    ///         own ledger. A verifier whose code another version uses is refused.
     function registerVersion(
         uint32 version,
         address[10] calldata verifiers_
     ) external onlyRole(UPGRADER_ROLE) {
+        VersionStorage storage s = _versionStorage();
+        if (s.ledgerPhase == LEDGER_UNSEEDED) revert LedgerUnseeded();
+        s.ledgerPhase = LEDGER_LIVE;
         if (version <= LEGACY_VERSION) revert VersionReserved(version);
-        mapping(uint256 => uint256) storage words = _versionStorage()
-            .verifierWords[version];
+        mapping(uint256 => uint256) storage words = s.verifierWords[version];
         if (words[CIRCUIT_DEPOSIT] != 0)
             revert VersionAlreadyRegistered(version);
         for (uint256 id = 0; id < CIRCUIT_COUNT; ++id) {
-            _requireVerifierCode(verifiers_[id]);
+            _claimVerifierCode(version, verifiers_[id]);
             words[id] = uint160(verifiers_[id]);
         }
         emit VersionRegistered(version, verifiers_);
@@ -1158,7 +1200,7 @@ contract DarkPool is
 
     function _setVerifier(uint256 circuitId, address newVerifier) internal {
         if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId();
-        _requireVerifierCode(newVerifier);
+        _claimVerifierCode(LEGACY_VERSION, newVerifier);
         uint256 word = _verifierWord(LEGACY_VERSION, circuitId);
         _setVerifierWord(
             LEGACY_VERSION,
@@ -1171,6 +1213,17 @@ contract DarkPool is
     function _requireVerifierCode(address candidate) private view {
         if (candidate == address(0)) revert ZeroAddress();
         if (candidate.code.length == 0) revert VerifierHasNoCode();
+    }
+
+    function _claimVerifierCode(uint256 version, address candidate) private {
+        _requireVerifierCode(candidate);
+        mapping(bytes32 => uint256) storage owners = _versionStorage()
+            .codeVersion;
+        bytes32 code = candidate.codehash;
+        uint256 owner = owners[code];
+        if (owner != 0 && owner != version)
+            revert VerifierInUse(candidate, owner);
+        owners[code] = version;
     }
 
     function _verifierWord(

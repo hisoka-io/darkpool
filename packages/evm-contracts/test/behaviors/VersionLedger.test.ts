@@ -1,7 +1,8 @@
 import { expect } from "chai";
-import { ethers } from "hardhat";
+import { ethers, upgrades } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import type { ContractTransactionReceipt, EventLog } from "ethers";
+import type { DarkPool, DarkPoolV1 } from "../../typechain-types";
 import { Poseidon, toFr } from "@hisoka/wallets";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
@@ -50,25 +51,93 @@ const versionKey = (version: bigint, key: string): string =>
 const mappingSlot = (keyType: string, key: unknown, base: string): string =>
   ethers.keccak256(coder.encode([keyType, "uint256"], [key, base]));
 
+async function saltedStub(salt: bigint): Promise<string> {
+  const stub = await (
+    await ethers.getContractFactory("SaltedStubVerifier")
+  ).deploy(salt);
+  return stub.getAddress();
+}
+
+const UUPS = {
+  kind: "uups" as const,
+  unsafeAllow: ["external-library-linking" as const],
+};
+
+// A pool initialized by the pre-ledger implementation, holding a note's deposit and an open memo.
+async function legacyPool() {
+  const [admin, pauser, upgrader, user] = await ethers.getSigners();
+  const poseidon = await (
+    await ethers.getContractFactory("Poseidon2")
+  ).deploy();
+  const libraries = { Poseidon2: await poseidon.getAddress() };
+  const stub = await (await ethers.getContractFactory("StubVerifier")).deploy();
+  const stubAddr = await stub.getAddress();
+  const legacy = (await upgrades.deployProxy(
+    await ethers.getContractFactory("DarkPoolV1", { libraries }),
+    [
+      [
+        ...Array<string>(6).fill(stubAddr),
+        COMPLIANCE_PK[0],
+        COMPLIANCE_PK[1],
+        0,
+        admin.address,
+        pauser.address,
+        upgrader.address,
+      ],
+    ],
+    { ...UUPS, initializer: "initialize" },
+  )) as unknown as DarkPoolV1;
+  const poolAddr = await legacy.getAddress();
+  const token = await (
+    await ethers.getContractFactory("MockERC20")
+  ).deploy("Seed", "SEED", 18);
+  await token.mint(admin.address, 1000n);
+  await token.approve(poolAddr, 125n);
+  const asset = await token.getAddress();
+  const pi = fresh(14);
+  pi[0] = b32(COMPLIANCE_PK[0]);
+  pi[1] = b32(COMPLIANCE_PK[1]);
+  pi[5] = b32(100n);
+  pi[6] = addr(asset);
+  await legacy.deposit("0x", pi);
+  await legacy.publicTransfer(
+    COMPLIANCE_PK[0],
+    COMPLIANCE_PK[1],
+    asset,
+    25n,
+    0n,
+    7n,
+  );
+  const factory = await ethers.getContractFactory("DarkPool", {
+    libraries,
+    signer: upgrader,
+  });
+  const salted = Array<string>(10).fill(await saltedStub(2n));
+  return { upgrader, user, stubAddr, token, asset, poolAddr, factory, salted };
+}
+
 async function fixture() {
   const pool = await deployStubbedPool();
   const { darkPool, stub, token, upgrader } = pool;
   const stubAddr = await stub.getAddress();
+  const v2StubAddr = await saltedStub(2n);
   await (
     await darkPool
       .connect(upgrader)
-      .registerVersion(2, Array<string>(10).fill(stubAddr))
+      .registerVersion(2, Array<string>(10).fill(v2StubAddr))
   ).wait();
   return {
     ...pool,
     stubAddr,
+    v2StubAddr,
     poolAddr: await darkPool.getAddress(),
     asset: await token.getAddress(),
   };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+type PoolRef = Pick<Fixture, "darkPool" | "asset">;
 
-function depositPi(f: Fixture, value: bigint, leaf?: string): string[] {
+function depositPi(f: PoolRef, value: bigint, leaf?: string): string[] {
   const pi = fresh(13);
   pi[0] = b32(COMPLIANCE_PK[0]);
   pi[1] = b32(COMPLIANCE_PK[1]);
@@ -79,7 +148,7 @@ function depositPi(f: Fixture, value: bigint, leaf?: string): string[] {
 }
 
 async function withdrawPi(
-  f: Fixture,
+  f: PoolRef,
   value: bigint,
   recipient: string,
   intent = 0n,
@@ -505,7 +574,7 @@ describe("Per-version value ledger (turnstile)", function () {
   describe("version registration and the 2^32 cap", function () {
     it("registerVersion refuses versions 0 and 1, a second registration, a missing verifier and a non-upgrader", async function () {
       const f = await loadFixture(fixture);
-      const stubs = Array<string>(10).fill(f.stubAddr);
+      const stubs = Array<string>(10).fill(await saltedStub(3n));
       const gov = f.darkPool.connect(f.upgrader);
       for (const v of [0n, 1n]) {
         await expect(gov.registerVersion(v, stubs))
@@ -527,9 +596,34 @@ describe("Per-version value ledger (turnstile)", function () {
         .to.emit(f.darkPool, "VersionRegistered")
         .withArgs(3, stubs);
       expect(await f.darkPool.versionVerifier(3, 9)).to.deep.equal([
-        f.stubAddr,
+        stubs[9],
         false,
       ]);
+    });
+
+    it("a verifier whose code another version uses is refused, by registerVersion and by setVerifier", async function () {
+      const f = await loadFixture(fixture);
+      const gov = f.darkPool.connect(f.upgrader);
+      const own = Array<string>(10).fill(await saltedStub(3n));
+      const v1Twin = await (
+        await ethers.getContractFactory("StubVerifier")
+      ).deploy();
+      const v1Code = [...own];
+      v1Code[4] = await v1Twin.getAddress();
+      await expect(gov.registerVersion(3, v1Code))
+        .to.be.revertedWithCustomError(f.darkPool, "VerifierInUse")
+        .withArgs(v1Code[4], 1);
+      const v2Twin = await saltedStub(2n);
+      const v2Code = [...own];
+      v2Code[0] = v2Twin;
+      await expect(gov.registerVersion(3, v2Code))
+        .to.be.revertedWithCustomError(f.darkPool, "VerifierInUse")
+        .withArgs(v2Twin, 2);
+      await expect(gov.setVerifier(CIRCUIT.withdraw, v2Twin))
+        .to.be.revertedWithCustomError(f.darkPool, "VerifierInUse")
+        .withArgs(v2Twin, 2);
+      await gov.registerVersion(3, own);
+      await gov.setVerifier(CIRCUIT.withdraw, await v1Twin.getAddress());
     });
 
     it("an unregistered version reverts VersionUnknown; an unknown circuit id reverts UnknownCircuitId", async function () {
@@ -561,7 +655,7 @@ describe("Per-version value ledger (turnstile)", function () {
       await expect(
         f.user.sendTransaction({ to: f.poolAddr, data: wrapped }),
       ).to.be.revertedWithoutReason();
-      const stubs = Array<string>(10).fill(f.stubAddr);
+      const stubs = Array<string>(10).fill(await saltedStub(5n));
       const reg = iface.encodeFunctionData("registerVersion", [5n, stubs]);
       await expect(
         f.upgrader.sendTransaction({
@@ -675,6 +769,33 @@ describe("Per-version value ledger (turnstile)", function () {
       await call(good.wpi, good.dpi);
     });
 
+    it("refuses a withdraw half under an unknown root and a stale compliance key on either half", async function () {
+      const f = await loadFixture(fixture);
+      await f.darkPool.deposit("0x", depositPi(f, 100n));
+      const good = await migrationPair(f, 2n, 10n, b32(counter++));
+      const call = (wpi: string[], dpi: string[]) =>
+        f.darkPool.migratePaired(1, CIRCUIT.withdraw, "0x", wpi, 2, "0x", dpi);
+      const unknownRoot = [...good.wpi];
+      unknownRoot[6] = b32(counter++);
+      await expect(call(unknownRoot, good.dpi)).to.be.revertedWithCustomError(
+        f.darkPool,
+        "InvalidRoot",
+      );
+      const stale = [b32(COMPLIANCE_PK[0] + 1n), b32(COMPLIANCE_PK[1])];
+      const staleWithdraw = [...good.wpi];
+      [staleWithdraw[3], staleWithdraw[4]] = stale;
+      await expect(call(staleWithdraw, good.dpi))
+        .to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyStale")
+        .withArgs(1, COMPLIANCE_PK[0], COMPLIANCE_PK[1]);
+      const staleDeposit = [...good.dpi];
+      [staleDeposit[0], staleDeposit[1]] = stale;
+      await expect(call(good.wpi, staleDeposit))
+        .to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyStale")
+        .withArgs(1, COMPLIANCE_PK[0], COMPLIANCE_PK[1]);
+      await call(good.wpi, good.dpi);
+      expect(await f.darkPool.poolValue(2, f.asset)).to.equal(10n);
+    });
+
     it("the plain withdraw refuses a proof that pays the pool (a migration's source half)", async function () {
       const f = await loadFixture(fixture);
       await f.darkPool.deposit("0x", depositPi(f, 100n));
@@ -685,6 +806,100 @@ describe("Per-version value ledger (turnstile)", function () {
       await expect(
         f.darkPool.submit(2, CIRCUIT.withdraw, "0x", wpi),
       ).to.be.revertedWithCustomError(f.darkPool, "WithdrawToPool");
+    });
+  });
+
+  describe("in-place upgrade from a pool without the ledger", function () {
+    it("an upgrade that calls seedVersionLedger gives version 1 everything the pool holds, so every exit stays open", async function () {
+      const g = await loadFixture(legacyPool);
+      const pool = (await upgrades.upgradeProxy(g.poolAddr, g.factory, {
+        ...UUPS,
+        call: { fn: "seedVersionLedger", args: [[g.asset]] },
+      })) as unknown as DarkPool;
+      expect(await pool.poolValue(1, g.asset)).to.equal(125n);
+      const f = { darkPool: pool, asset: g.asset };
+      await pool.withdraw("0x", await withdrawPi(f, 125n, g.user.address));
+      expect(await g.token.balanceOf(g.user.address)).to.equal(125n);
+      expect(await pool.poolValue(1, g.asset)).to.equal(0n);
+      const v1Code = [...g.salted];
+      v1Code[1] = g.stubAddr;
+      await expect(pool.connect(g.upgrader).registerVersion(2, v1Code))
+        .to.be.revertedWithCustomError(pool, "VerifierInUse")
+        .withArgs(g.stubAddr, 1);
+      await pool.connect(g.upgrader).registerVersion(2, g.salted);
+      await expect(
+        pool.connect(g.upgrader).seedVersionLedger([g.asset]),
+      ).to.be.revertedWithCustomError(pool, "LedgerSeeded");
+    });
+
+    it("an asset missed by the upgrade's seed can be seeded later, until the first version registers", async function () {
+      const g = await loadFixture(legacyPool);
+      const pool = (await upgrades.upgradeProxy(g.poolAddr, g.factory, {
+        ...UUPS,
+        call: { fn: "seedVersionLedger", args: [[]] },
+      })) as unknown as DarkPool;
+      expect(await pool.poolValue(1, g.asset)).to.equal(0n);
+      await pool.connect(g.upgrader).seedVersionLedger([g.asset]);
+      expect(await pool.poolValue(1, g.asset)).to.equal(125n);
+      await pool.connect(g.upgrader).registerVersion(2, g.salted);
+      await expect(
+        pool.connect(g.upgrader).seedVersionLedger([g.asset]),
+      ).to.be.revertedWithCustomError(pool, "LedgerSeeded");
+    });
+
+    it("without the seed, version-1 exits revert VersionInsolvent and no version registers; a later seed opens both", async function () {
+      const g = await loadFixture(legacyPool);
+      const pool = (await upgrades.upgradeProxy(
+        g.poolAddr,
+        g.factory,
+        UUPS,
+      )) as unknown as DarkPool;
+      const f = { darkPool: pool, asset: g.asset };
+      const pi = await withdrawPi(f, 30n, g.user.address);
+      await expect(pool.withdraw("0x", pi))
+        .to.be.revertedWithCustomError(pool, "VersionInsolvent")
+        .withArgs(1, g.asset, 0n, 30n);
+      await expect(
+        pool.connect(g.upgrader).registerVersion(2, g.salted),
+      ).to.be.revertedWithCustomError(pool, "LedgerUnseeded");
+      await expect(pool.connect(g.user).seedVersionLedger([g.asset])).to.be
+        .reverted;
+      await pool.connect(g.upgrader).seedVersionLedger([g.asset]);
+      await pool.withdraw("0x", pi);
+      expect(await pool.poolValue(1, g.asset)).to.equal(95n);
+      await pool.connect(g.upgrader).registerVersion(2, g.salted);
+    });
+
+    it("a fresh pool is live from initialize: seedVersionLedger refuses", async function () {
+      const f = await loadFixture(fixture);
+      await expect(
+        f.darkPool.connect(f.upgrader).seedVersionLedger([f.asset]),
+      ).to.be.revertedWithCustomError(f.darkPool, "LedgerSeeded");
+    });
+
+    it("a drain-only version 1 stays drain-only across an implementation swap", async function () {
+      const f = await loadFixture(fixture);
+      await f.darkPool.connect(f.upgrader).retireVersion(1);
+      const poseidon = await (
+        await ethers.getContractFactory("Poseidon2")
+      ).deploy();
+      const pool = (await upgrades.upgradeProxy(
+        f.poolAddr,
+        await ethers.getContractFactory("DarkPool", {
+          libraries: { Poseidon2: await poseidon.getAddress() },
+          signer: f.upgrader,
+        }),
+        { ...UUPS, redeployImplementation: "always" },
+      )) as unknown as DarkPool;
+      for (let id = 0; id < 10; id++) {
+        expect(await pool.versionVerifier(1, id)).to.deep.equal([
+          f.stubAddr,
+          true,
+        ]);
+      }
+      await expect(pool.deposit("0x", depositPi(f, 1n)))
+        .to.be.revertedWithCustomError(pool, "VersionDrainOnly")
+        .withArgs(1);
     });
   });
 });

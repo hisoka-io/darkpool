@@ -91,6 +91,20 @@
         "slot": "1",
         "offset": 0,
         "type": "t_mapping(t_uint256,t_mapping(t_address,t_uint256))"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "codeVersion",
+        "slot": "2",
+        "offset": 0,
+        "type": "t_mapping(t_bytes32,t_uint256)"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "ledgerPhase",
+        "slot": "3",
+        "offset": 0,
+        "type": "t_uint8"
       }
     ],
     "erc7201:openzeppelin.storage.AccessControl": [
@@ -212,6 +226,10 @@
     },
     "t_mapping(t_bytes32,t_struct(RoleData)_storage)": {
       "label": "mapping(bytes32 => struct AccessControlUpgradeable.RoleData)",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_bytes32,t_uint256)": {
+      "label": "mapping(bytes32 => uint256)",
       "numberOfBytes": "32"
     },
     "t_mapping(t_uint256,t_address)": {
@@ -524,7 +542,7 @@
     },
     "t_struct(VersionStorage)_storage": {
       "label": "struct DarkPool.VersionStorage",
-      "numberOfBytes": "64",
+      "numberOfBytes": "128",
       "members": [
         {
           "label": "verifierWords",
@@ -537,6 +555,18 @@
           "slot": "1",
           "offset": 0,
           "type": "t_mapping(t_uint256,t_mapping(t_address,t_uint256))"
+        },
+        {
+          "label": "codeVersion",
+          "slot": "2",
+          "offset": 0,
+          "type": "t_mapping(t_bytes32,t_uint256)"
+        },
+        {
+          "label": "ledgerPhase",
+          "slot": "3",
+          "offset": 0,
+          "type": "t_uint8"
         }
       ]
     },

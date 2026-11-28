@@ -10,7 +10,7 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 // Keyed by artifact path: every generated verifier declares `contract HonkVerifier`, so the NAME is not a key.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24006,
-  "DarkPool.sol/DarkPool.json": 24003,
+  "DarkPool.sol/DarkPool.json": 24007,
   "verifiers/KageVerifier.sol/HonkVerifier.json": 18185,
   "verifiers/JoinMultisigVerifier.sol/HonkVerifier.json": 17067,
   "verifiers/TransferMultisigVerifier.sol/HonkVerifier.json": 17066,
@@ -101,8 +101,9 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
           `${d.key} = ${d.bytes} (${((d.bytes / EIP_170_LIMIT) * 100).toFixed(1)}%)`,
       );
     expect(tight).to.deep.equal([
-      `DarkPool.sol/DarkPool.json = 24003 (97.7%)`,
+      `DarkPool.sol/DarkPool.json = 24007 (97.7%)`,
       `Poseidon/Poseidon2.sol/Poseidon2.json = 24006 (97.7%)`,
+      `mocks/DarkPoolV2Mock.sol/DarkPoolV2Mock.json = 23875 (97.1%)`,
     ]);
   });
 });

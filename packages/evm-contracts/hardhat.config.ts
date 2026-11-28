@@ -243,12 +243,12 @@ const config: HardhatUserConfig = {
     // tightest contract in the repo against EIP-170, so its size is pinned by BytecodeBudget.
     overrides: {
       ...VERIFIER_OVERRIDES,
-      // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default. It has
-      // ~8.3KB of EIP-170 headroom, so a runtime-tuned override trims per-action gas without a size risk.
+      // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default. A
+      // runtime-tuned override trims per-action gas; runs=100 is what fits it under EIP-170 (BytecodeBudget pin).
       "contracts/DarkPool.sol": {
         version: "0.8.28",
         settings: {
-          optimizer: { enabled: true, runs: 200 },
+          optimizer: { enabled: true, runs: 100 },
           evmVersion: "cancun",
         },
       },

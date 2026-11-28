@@ -421,6 +421,7 @@ const GOVERNANCE = [
   "revokeRole",
   "rollbackDefaultAdminDelay",
   "rotateComplianceKey",
+  "seedVersionLedger",
   "setModuleVerifier",
   "setVerifier",
   "unpause",
@@ -1060,7 +1061,15 @@ describe("Freeze list: values every pool reader depends on", function () {
       for (const entry of INSERTING) {
         await mined(send(f, vectorFor(entry, await contextFor(f, entry))));
       }
-      await mined(governance.registerVersion(2, f.stubs));
+      const v2Stub = await (
+        await (await ethers.getContractFactory("SaltedStubVerifier")).deploy(2n)
+      ).getAddress();
+      await mined(
+        governance.registerVersion(
+          2,
+          Array<string>(CIRCUIT_COUNT).fill(v2Stub),
+        ),
+      );
       const migrationLeaf = w(wordCounter++);
       const wpi = vectorFor(
         "withdraw",

@@ -237,6 +237,7 @@ contract TurnstileHandler {
     uint256 public frontRuns;
     uint256 public honestWithdrawOk;
     uint256 public migrateIntoV1Ok;
+    uint256 public fakeRootMigrations;
 
     constructor(DarkPool pool_, MockERC20 token_, TreeMirror mirror_) {
         pool = pool_;
@@ -577,6 +578,52 @@ contract TurnstileHandler {
         }
     }
 
+    /// @dev A sound version-1 withdraw of a note that exists only in a one-leaf tree the attacker built offline,
+    ///      paired into version 2: the known-root check is all that keeps version 1's ledger from paying it.
+    function attackerMigrateFakeRoot(uint256 valueSeed) external {
+        uint256 value = 1 +
+            (valueSeed % (pool.poolValue(V1, address(token)) + 1));
+        uint256 salt = _next() * 1000;
+        uint256 own = NoteModel.owner(ATK_SECRET);
+        bytes32 fake = NoteModel.leaf(own, address(token), value, salt);
+        bytes32 l2 = bytes32(_next());
+        bytes memory proof = abi.encode(
+            SoundModelVerifier.WithdrawWitness(
+                ATK_SECRET,
+                value,
+                salt,
+                0,
+                new bytes32[](0),
+                salt + 1
+            )
+        );
+        bytes32[] memory wpi = _withdrawInputs(
+            value,
+            address(pool),
+            pool.migrationIntent(V2, l2),
+            NoteModel.nullifier(ATK_SECRET, fake),
+            fake,
+            NoteModel.leaf(own, address(token), 0, salt + 1)
+        );
+        vm.recordLogs();
+        try
+            pool.migratePaired(
+                V1,
+                CIRCUIT_WITHDRAW,
+                proof,
+                wpi,
+                V2,
+                "",
+                _depositInputs(value, l2)
+            )
+        {
+            fakeRootMigrations++;
+            _sync();
+        } catch {
+            vm.getRecordedLogs();
+        }
+    }
+
     function attackerWithdrawOwnV1(uint256 ns) external {
         if (attackerV1.length == 0) return;
         uint256 k = ns % attackerV1.length;
@@ -686,6 +733,10 @@ contract VersionTurnstileInvariant {
             handler.attackerOut() <= handler.attackerIn(),
             "broken version extracted value it never paid in"
         );
+        require(
+            handler.fakeRootMigrations() == 0,
+            "a version-1 note under an unknown root migrated out"
+        );
     }
 
     /// Every honest version-1 note and open version-1 memo stays covered by version 1's own ledger, and every
@@ -718,6 +769,7 @@ contract VersionTurnstileInvariant {
         _log("counterfeit spends rejected", handler.counterfeitSpendRejected());
         _log("front-run nullifiers burned in v2", handler.frontRuns());
         _log("migrations v2 to v1 ok", handler.migrateIntoV1Ok());
+        _log("fake-root migrations ok", handler.fakeRootMigrations());
         _log("open v1 memos", handler.openV1MemoCount());
     }
 
