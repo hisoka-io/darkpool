@@ -60,6 +60,7 @@ tmp/
 
 # Deployment secrets
 *.secrets.json
+*.share.json
 packages/evm-contracts/deployments/archives/
 deployments
 
