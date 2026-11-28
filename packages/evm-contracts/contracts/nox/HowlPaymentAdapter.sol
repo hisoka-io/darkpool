@@ -42,7 +42,7 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
     error NotEntryPoint();
     error NotDarkPool();
     error InvalidInputsLength();
-    error PaymentIdMismatch();
+    error NullifierMismatch();
     error RecipientMismatch();
     error IntentMismatch();
     error FeeAssetMismatch();
@@ -72,9 +72,12 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
     }
 
     /// @notice Pull the exact quoted fee from a withdraw of this instance's kind and forward it to EntryPoint.
+    /// @dev The payment id is the client's fresh random id, not the fee note's nullifier, so exits and RPCs that see
+    ///      it before settlement learn nothing about the note. It is bound through `executionId`: the quote's
+    ///      EIP-712 hash covers it, and the withdraw intent binds `executionId`.
     function pay(
         bytes32 executionId,
-        bytes32 paymentId,
+        bytes32,
         address feeAsset,
         uint256 amount,
         bytes calldata paymentData
@@ -86,7 +89,6 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
         );
         if (publicInputs.length != WITHDRAW_INPUTS)
             revert InvalidInputsLength();
-        if (publicInputs[5] != paymentId) revert PaymentIdMismatch();
         if (uint256(publicInputs[1]) != uint256(uint160(address(this))))
             revert RecipientMismatch();
 
@@ -99,7 +101,7 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
         IERC20 token = IERC20(feeAsset);
         uint256 startingBalance = token.balanceOf(address(this));
         pulling = true;
-        expectedNullifier = paymentId;
+        expectedNullifier = publicInputs[5];
         expectedIntent = intent;
         if (MULTISIG) {
             IMultisigWithdraw(DARK_POOL).withdrawMultisig(proof, publicInputs);
@@ -128,7 +130,7 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
     ) external view returns (bytes4) {
         if (msg.sender != DARK_POOL) revert NotDarkPool();
         if (!pulling) revert NoPullInProgress();
-        if (nullifier != expectedNullifier) revert PaymentIdMismatch();
+        if (nullifier != expectedNullifier) revert NullifierMismatch();
         if (intentHash != expectedIntent) revert IntentMismatch();
         return IWithdrawRecipient.acceptWithdraw.selector;
     }

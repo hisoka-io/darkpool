@@ -728,7 +728,7 @@ describe("NOX funded non-benchmark paid mesh", function () {
       deployment.contracts.howlPaymentAdapter,
       paymentProof,
     );
-    expect(payment.paymentId).to.equal(paymentId.toString());
+    expect(payment.nullifier).to.equal(paymentId.toString());
     expect(payment.amount).to.equal(totalFee);
     expect(ethers.dataLength(payment.paymentData)).to.equal(
       HOWL_PAYMENT_DATA_LENGTH,
@@ -863,7 +863,7 @@ describe("NOX funded non-benchmark paid mesh", function () {
       .find((log) => log?.name === "PaidExecutionSettled");
     if (!settlement) throw new Error("PaidExecutionSettled event missing");
     expect(settlement.args.executionId).to.equal(executionId);
-    expect(settlement.args.paymentId).to.equal(payment.paymentId);
+    expect(settlement.args.paymentId).to.equal(paymentId.toString());
     expect(settlement.args.exit).to.equal(
       ethers.getAddress(mesh.selected_exit.address),
     );

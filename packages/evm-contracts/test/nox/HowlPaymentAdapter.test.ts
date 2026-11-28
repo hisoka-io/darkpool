@@ -108,9 +108,11 @@ describe("HowlPaymentAdapter", function () {
     const deposit = await makeDeposit(darkPool, token, alice, feeNoteValue);
     const tree = await newSeededTree();
     await tree.insert(deposit.commitment);
-    const paymentId = (
+    const feeNullifier = (
       await computeNullifier(deposit.built.note.psi, toFr(1n))
     ).toString();
+    // A fresh random id: the quote reaches exits before the fee settles, so it must not be the nullifier.
+    const paymentId = ethers.hexlify(ethers.randomBytes(32));
 
     const actionData = target.interface.encodeFunctionData("setValue", [99]);
     const chainId = (await ethers.provider.getNetwork()).chainId;
@@ -222,6 +224,7 @@ describe("HowlPaymentAdapter", function () {
       paymentData,
       totalFee,
       paymentId,
+      feeNullifier,
       proveFeeNoteWithdraw,
       encodePayment,
       signQuote,
@@ -241,10 +244,12 @@ describe("HowlPaymentAdapter", function () {
       token,
       asset,
       paymentId,
+      feeNullifier,
       darkPool,
       adapter,
       totalFee,
     } = await loadFixture(deployFixture);
+    expect(paymentId).to.not.equal(feeNullifier);
 
     const tx = await entryPoint
       .connect(relayer)
@@ -260,7 +265,7 @@ describe("HowlPaymentAdapter", function () {
     );
     expect(ethers.dataLength(proof)).to.equal(HOWL_WITHDRAW_PROFILE.proofBytes);
     expect(await target.value()).to.equal(99n);
-    expect(await darkPool.isNullifierSpent(paymentId)).to.equal(true);
+    expect(await darkPool.isNullifierSpent(feeNullifier)).to.equal(true);
     expect(await rewardPool.totalCollected(asset)).to.equal(totalFee);
     expect(await adapter.expectedNullifier()).to.equal(ethers.ZeroHash);
     expect(await adapter.expectedIntent()).to.equal(0n);
@@ -280,7 +285,7 @@ describe("HowlPaymentAdapter", function () {
       rewardPool,
       token,
       asset,
-      paymentId,
+      feeNullifier,
       totalFee,
       proveFeeNoteWithdraw,
       encodePayment,
@@ -293,7 +298,7 @@ describe("HowlPaymentAdapter", function () {
       1n,
       9292n,
     );
-    expect(actionProof.publicInputs[5]).to.equal(paymentId);
+    expect(actionProof.publicInputs[5]).to.equal(feeNullifier);
     const actionData = darkPool.interface.encodeFunctionData("withdraw", [
       actionProof.proof,
       actionProof.publicInputs,
@@ -341,13 +346,14 @@ describe("HowlPaymentAdapter", function () {
     expect(settlement?.args.executionId).to.equal(executionId);
     expect(settlement?.args.actionSuccess).to.equal(false);
     expect(await rewardPool.totalCollected(asset)).to.equal(totalFee);
-    expect(await darkPool.isNullifierSpent(paymentId)).to.equal(true);
+    expect(await darkPool.isNullifierSpent(feeNullifier)).to.equal(true);
     expect(await token.balanceOf(alice.address)).to.equal(aliceBefore);
     expect(await darkPool.getNextLeafIndex()).to.equal(3n);
   });
 
   it("rejects direct calls and payment data whose public bindings do not match", async function () {
     const {
+      darkPool,
       adapter,
       attacker,
       executionId,
@@ -366,8 +372,10 @@ describe("HowlPaymentAdapter", function () {
       ["bytes", "bytes32[]"],
       paymentData,
     );
+    // The payment id no longer names the nullifier, so the adapter forwards a swapped nullifier and the
+    // verifier, whose proof binds it, refuses.
     const mutatedInputs = [...publicInputs];
-    mutatedInputs[5] = ethers.id("wrong-payment");
+    mutatedInputs[5] = ethers.zeroPadValue(ethers.toBeHex(0x1234n), 32);
     const mutatedData = ethers.AbiCoder.defaultAbiCoder().encode(
       ["bytes", "bytes32[]"],
       [proof, mutatedInputs],
@@ -383,7 +391,8 @@ describe("HowlPaymentAdapter", function () {
       adapter
         .connect(adapterSigner)
         .pay(executionId, paymentId, asset, totalFee, mutatedData),
-    ).to.be.revertedWithCustomError(adapter, "PaymentIdMismatch");
+    ).to.be.reverted;
+    expect(await darkPool.isNullifierSpent(mutatedInputs[5])).to.equal(false);
   });
 });
 

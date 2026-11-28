@@ -680,6 +680,30 @@ describe("spend pipeline over Nox", () => {
     });
   });
 
+  it("refuses a received note as the fee note before leasing or proving anything", async () => {
+    const env = await runtimeEnv();
+    const [input, fee] = await funded(env, [100n, 10n]);
+    // The store's copy decides, so the store must hold the fee note as received.
+    const received = { ...fee!, origin: "incoming" as const };
+    await env.notes.record([received], null);
+    expect(env.notes.find(noteKey(received))?.origin).toBe("incoming");
+    noxOver(env, 3n);
+    let proofs = 0;
+    env.prover.onProve = async () => {
+      proofs += 1;
+    };
+    const head = env.pool.chain.head;
+    const err = await failure(
+      env.pipeline.withdraw(input!, 30n, RECIPIENT, undefined, {
+        fee: received,
+      }),
+    );
+    expect(err.code).toBe("FEE_NOTE_INCOMING");
+    expect(proofs).toBe(0);
+    expect(env.pool.chain.head).toBe(head);
+    expect(env.notes.plans).toEqual([]);
+  });
+
   it("refuses a fee note that is also an input, and a Nox action with no fee note, sending nothing", async () => {
     const env = await runtimeEnv();
     const [input] = await funded(env, [100n]);
