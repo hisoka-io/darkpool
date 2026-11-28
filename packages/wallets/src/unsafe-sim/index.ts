@@ -8,3 +8,5 @@ export {
   asDerivedEph,
   markDerivedSelfMintCandidate,
 } from "../types/ephemeral.js";
+export { runLocalComplianceCeremony } from "./complianceCeremony.js";
+export type { LocalCeremonyResult } from "./complianceCeremony.js";
