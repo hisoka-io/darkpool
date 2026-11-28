@@ -8,27 +8,27 @@ describe("Kdf", () => {
 
   describe("stringToFr", () => {
     it("should be deterministic", async () => {
-      const fr1 = await stringToFr("hisoka.spend");
-      const fr2 = await stringToFr("hisoka.spend");
+      const fr1 = await stringToFr("hisoka.selfSpend");
+      const fr2 = await stringToFr("hisoka.selfSpend");
       expect(fr1.equals(fr2)).toBe(true);
     });
   });
 
   describe("derive", () => {
     it("should derive deterministically without nonce", async () => {
-      const sk_spend1 = await Kdf.derive("hisoka.spend", sk_root);
-      const sk_spend2 = await Kdf.derive("hisoka.spend", sk_root);
+      const sk_spend1 = await Kdf.derive("hisoka.selfSpend", sk_root);
+      const sk_spend2 = await Kdf.derive("hisoka.selfSpend", sk_root);
       expect(sk_spend1.equals(sk_spend2)).toBe(true);
     });
 
     it("should derive different keys for different purposes", async () => {
-      const sk_spend = await Kdf.derive("hisoka.spend", sk_root);
+      const sk_spend = await Kdf.derive("hisoka.selfSpend", sk_root);
       const sk_view = await Kdf.derive("hisoka.view", sk_root);
       expect(sk_spend.equals(sk_view)).toBe(false);
     });
 
     it("should derive a key different from the master key", async () => {
-      const sk_spend = await Kdf.derive("hisoka.spend", sk_root);
+      const sk_spend = await Kdf.derive("hisoka.selfSpend", sk_root);
       expect(sk_spend.equals(sk_root)).toBe(false);
     });
 

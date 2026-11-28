@@ -38,6 +38,8 @@ describe("note-format domain tags (parity)", () => {
       "hisoka.selfSpend",
       "hisoka.msInKey",
       "hisoka.msSelfEph",
+      "hisoka.msView",
+      "hisoka.pss.state",
     ];
     const frs = await Promise.all(labels.map((l) => stringToFr(l)));
     const distinct = new Set(frs.map((f) => f.toString()));
