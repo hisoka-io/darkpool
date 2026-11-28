@@ -93,6 +93,24 @@ describe("spend pipeline", () => {
     expect(env.submitter.calls.map((c) => c.name)).toEqual(["withdraw"]);
   });
 
+  it("applies the relayed default to every spend type, but not to a deposit its sender pays", async () => {
+    const env = await runtimeEnv();
+    const [note] = await funded(env, [100n]);
+    env.submitter.sender = "wallet";
+    const refused = await failure(env.pipeline.split(note!, 40n));
+    expect(refused.code).toBe("SELF_SUBMIT_REFUSED");
+    expect(refused.context.circuit).toBe("split");
+    expect(env.submitter.calls).toEqual([]);
+    await env.pipeline.deposit(
+      "0x00000000000000000000000000000000000a55e7",
+      10n,
+    );
+    expect(env.submitter.calls.map((c) => c.name)).toEqual([
+      "approve",
+      "deposit",
+    ]);
+  });
+
   it("runs select, witness, root check, assemble, prove, verify, submit in that order and the change is found after", async () => {
     const env = await runtimeEnv();
     const [note] = await funded(env, [100n]);

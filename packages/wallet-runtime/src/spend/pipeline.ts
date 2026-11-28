@@ -140,8 +140,8 @@ export interface ActionOptions {
    */
   readonly fee?: StoredNote;
   /**
-   * Lets a withdraw go out through a submitter whose sender is the user's own account. Off by default: the
-   * pool records the sender beside the nullifier, so a self-submitted withdraw ties the EOA to the spend.
+   * Lets a spend go out through a submitter whose sender is the user's own account. Off by default: the
+   * pool records the sender of every spend (beside the nullifier for a withdraw), which ties the EOA to it.
    */
   readonly selfSubmit?: boolean;
 }
@@ -235,18 +235,6 @@ export class SpendPipeline {
     intentHash?: Fr,
     options: ActionOptions = {},
   ): Promise<PlanResult> {
-    if (
-      this.deps.submitter.sender === "wallet" &&
-      options.selfSubmit !== true
-    ) {
-      return Promise.reject(
-        new WalletRuntimeError(
-          "SELF_SUBMIT_REFUSED",
-          "this withdraw would be sent from the wallet's own account, which the pool records beside the nullifier; submit through Nox or a relayer, or pass selfSubmit: true to accept the link",
-          { circuit: "withdraw", sender: "wallet" },
-        ),
-      );
-    }
     const recipientFr = addressFr(recipient);
     return this.#run(
       "withdraw",
@@ -556,8 +544,21 @@ export class SpendPipeline {
     options: {
       readonly approve?: { readonly asset: string; readonly value: bigint };
       readonly fee?: StoredNote;
+      readonly selfSubmit?: boolean;
     } = {},
   ): Promise<PlanResult> {
+    // A deposit's sender pays it and is public by design; every spend is refused before any work.
+    if (
+      circuit !== "deposit" &&
+      this.deps.submitter.sender === "wallet" &&
+      options.selfSubmit !== true
+    ) {
+      throw new WalletRuntimeError(
+        "SELF_SUBMIT_REFUSED",
+        `this ${circuit} would be sent from the wallet's own account, which the pool records as the sender of the spend; submit through Nox or a relayer, or pass selfSubmit: true to accept the link`,
+        { circuit, sender: "wallet" },
+      );
+    }
     if (mintCount > 0 || options.fee !== undefined) {
       requireWriter(this.deps.pss);
     }
