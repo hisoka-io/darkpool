@@ -53,6 +53,8 @@ import {
   type SpendableNote,
   type MerkleWitnessSource,
 } from "@hisoka/wallets/tx";
+import { verifyMultisigRecipient } from "@hisoka/wallets/frost";
+import { attestViewKeyInProcess } from "@hisoka/wallets/unsafe-sim";
 
 const VECTORS = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -353,7 +355,7 @@ describe("transaction golden vectors", () => {
     expect(witness.recipient_sk).toBe(toBjjScalar(oversized).toString());
   });
 
-  it("preserves standard and multisig transfer recipient points", () => {
+  it("preserves standard and multisig transfer recipient points", async () => {
     const spendPub = publicKey(toFr(81n));
     const viewPub = publicKey(toFr(82n));
     const zeroNote = {
@@ -386,7 +388,14 @@ describe("transaction golden vectors", () => {
 
     const multisig = toStandardWitnessDto("transfer", {
       ...transfer,
-      recipientMultisig: { gpk: spendPub, viewPub },
+      recipientMultisig: await verifyMultisigRecipient(
+        await attestViewKeyInProcess(
+          spendPub,
+          new Map([[1n, 81n]]),
+          [1n],
+          viewPub,
+        ),
+      ),
       memoNote: { ...zeroNote, noteType: toFr(1n) },
     });
     expect(multisig.recipient_spend_pub.x).toBe(
