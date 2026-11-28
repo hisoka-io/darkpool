@@ -35,11 +35,18 @@ export class LeasedEphemeralCounterStore implements EphemeralCounterStore {
 
   reserve(scope: string, span: number): Promise<EphemeralReservation> {
     if (span !== 1) {
-      // A wider span is a ratchet past indices seen in use. The rest of the local lease may sit below
-      // them, so it is dropped and the span is reserved on the durable counter, above every lease.
+      // A wider span is a ratchet: `highWater() + span` is its target. The rest of the local lease may sit
+      // below the target, so it is dropped. The durable counter is raised only to the target: other devices'
+      // leases may already hold it higher, and reserving the full span on top of them would open a gap of
+      // unused indices wider than the discovery window.
       return this.#withLock(async () => {
+        const from = await this.#nextFor(scope);
         this.#leases.delete(scope);
-        return this.#durable.reserve(scope, span);
+        const target = from + span;
+        const durable = await this.#durable.highWater(scope);
+        if (target > durable)
+          return this.#durable.reserve(scope, target - durable);
+        return burned(from, span);
       });
     }
     return this.#withLock(async () => {
@@ -56,11 +63,13 @@ export class LeasedEphemeralCounterStore implements EphemeralCounterStore {
    * durable counter, which also covers other devices' leases.
    */
   highWater(scope: string): Promise<number> {
-    return this.#withLock(async () => {
-      const held = this.#leases.get(scope);
-      if (held !== undefined && held.next < held.end) return held.next;
-      return this.#durable.highWater(scope);
-    });
+    return this.#withLock(() => this.#nextFor(scope));
+  }
+
+  async #nextFor(scope: string): Promise<number> {
+    const held = this.#leases.get(scope);
+    if (held !== undefined && held.next < held.end) return held.next;
+    return this.#durable.highWater(scope);
   }
 
   async #leaseFor(scope: string): Promise<Lease> {
@@ -110,6 +119,21 @@ function single(index: number): EphemeralReservation {
               `ephemeral commit: usedThrough ${usedThrough} is not the leased index ${index}`,
             ),
           ),
+    release: (): Promise<void> => Promise.resolve(),
+  };
+}
+
+/** A ratchet span that the durable counter already covers: every index in it is burned, none is handed out. */
+function burned(base: number, span: number): EphemeralReservation {
+  return {
+    base,
+    span,
+    commit: (usedThrough: number): Promise<void> =>
+      Promise.reject(
+        new Error(
+          `ephemeral commit: indices ${base}..${base + span - 1} were burned by a ratchet, usedThrough ${usedThrough} was never handed out`,
+        ),
+      ),
     release: (): Promise<void> => Promise.resolve(),
   };
 }

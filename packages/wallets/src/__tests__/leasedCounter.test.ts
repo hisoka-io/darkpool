@@ -100,6 +100,27 @@ describe("leased ephemeral counter", () => {
     }
   });
 
+  it("ratchets a displaced lease to the chain's highest index without stacking the span on other leases", async () => {
+    const shared = new InMemoryEphemeralCounterStore();
+    const phone = new LeasedEphemeralCounterStore(shared);
+    const laptop = new LeasedEphemeralCounterStore(shared);
+    expect(await take(phone)).toBe(0);
+    const laptopUsed: number[] = [];
+    for (let i = 0; i <= EPHEMERAL_LEASE_SPAN; i++)
+      laptopUsed.push(await take(laptop));
+    const highestOnChain = Math.max(...laptopUsed);
+    expect(highestOnChain).toBe(2 * EPHEMERAL_LEASE_SPAN);
+    const durableBefore = await shared.highWater(SCOPE);
+
+    await ratchetCounter(phone, SCOPE, highestOnChain + 1);
+
+    expect(await shared.highWater(SCOPE)).toBe(durableBefore);
+    const next = await take(phone);
+    expect(next).toBe(durableBefore);
+    // A seed-only restore scans the discovery window (20) past the highest index found.
+    expect(next - highestOnChain).toBeLessThanOrEqual(20);
+  });
+
   it("refuses to commit an index other than the one it leased", async () => {
     const leased = new LeasedEphemeralCounterStore(
       new InMemoryEphemeralCounterStore(),
