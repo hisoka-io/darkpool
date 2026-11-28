@@ -130,6 +130,8 @@ fn main(
     assert(sell_asset != terms.buy_asset, "order assets must differ");
     assert(terms.price_num != 0, "order price must be non-zero");
     assert(terms.price_den != 0, "order price denominator must be non-zero");
+    // A zero minimum lets one plaintext holder take each order version with a dust fill every block.
+    assert(terms.min_fill != 0, "order minimum must be non-zero");
 
     // No owner proof for the order: anyone holding its plaintext may fill it on its terms.
     let root = lean_imt_inclusion_proof(order.leaf(), order_index, order_path);

@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
@@ -8,6 +11,7 @@ import {
   stubDeposit,
 } from "../helpers/settlementFixtures";
 import {
+  ORDER_FILL_CIRCUIT_SHA256,
   ORDER_FILL_ORDER_LEAF,
   ORDER_FILL_PROOF,
   ORDER_FILL_PUBLIC_INPUTS,
@@ -26,6 +30,10 @@ const FIRST_OUTPUT = 6;
 // Genesis at 0, the order at 1, the taker's note at 2: the fill's outputs start at leaf 3.
 const FIRST_OUTPUT_LEAF = 3n;
 const LOSER_GAS_LIMIT = 3_000_000n;
+const CIRCUIT_SOURCE = join(
+  __dirname,
+  "../../../circuits-experimental/order_fill/src/main.nr",
+);
 
 async function deployOrderFillFixture() {
   const pool = await deployStubbedPool();
@@ -69,6 +77,14 @@ async function deployOrderFillFixture() {
 
 describe("Experimental: order notes through the settlement hook (real proof)", function () {
   this.timeout(300_000);
+
+  // CI never compiles the experimental circuit, so a source edit must fail here until golden.sh re-runs.
+  it("was generated from the committed order_fill circuit source", function () {
+    const digest = createHash("sha256")
+      .update(readFileSync(CIRCUIT_SOURCE))
+      .digest("hex");
+    expect(digest).to.equal(ORDER_FILL_CIRCUIT_SHA256);
+  });
 
   it("settles a real fill: both nullifiers, then the four notes in vector order", async function () {
     const { darkPool, module } = await loadFixture(deployOrderFillFixture);

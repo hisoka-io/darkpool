@@ -33,31 +33,35 @@ const TAKER_OWNER = new Fr(
 const MAKER_OWNER = new Fr(
   0x0bb44e077410f254c45a30b25976ce465e83511d7fda88f26e1296c6978eaf27n,
 );
+const PAYBACK_OWNER = new Fr(
+  0x1f0c5a8e3b7d29e4a6c1f08b2d93e75a4c6b1e0f9d8a7c6b5e4d3c2b1a090807n,
+);
+const GENESIS_LEAF = new Fr(0x0e9en);
 
 // The 39 words order_fill returns for its partial-fill KAT (packages/circuits-experimental/order_fill tests).
 const NOIR_KAT = [
-  "0x2c086f794a7de016438e6a7cc4be18f14b9d26ed84d39c3ba225318cf8474743",
-  "0x25b01f8de2803367bb9a496e82fe4ea7cb9992a224795f356f1026a6d2998d30",
-  "0x08e32012d321978ec118b4e6dcb40d4f1e6d4ff2411a2b908dfe0628004c64c7",
-  "0x112099bfef2f7c97177724f624b8d4d536e2bfb8ecc659366f787b2b88d20f8e",
-  "0x1b4a0674cd7fb626adc087bf0cbf47f278c2f0cd13f84e5837d3659a2d451a9c",
-  "0x0665065432ce4f7b3ce1e672c17da5f46ab2d5caec998eb6094e16ad80aca716",
-  "0x0cdbf3498075bd5d0692b5cbfa29e59cbe8c5f6f5a4fa910913c1fe8ea5cf347",
-  "0x1b2e4ade9a9b8f4842171c336838cc76e728f7b5568303c408cff04349108c7e",
-  "0x14e3bdbd8806e340ef2488bca18010af25a5311fec41bafab5fdf7e3b9100429",
-  "0x03b49c4c59f181c0b4f4c45f42ce06de71f05c3a8a12d362adcca512bb476981",
-  "0x2995176a920babc216cd4bc797ef1895e515417d423367226a8cc17616a58756",
-  "0x21dde1a186105e3734561e1a2a258de326c6d152104f3ebba21942dc7081bf58",
-  "0x1c2d04b4bc13f369365cce077429a608cfbcb8f5c48c1d1a6493254ee0056105",
-  "0x0c0f86785f1b9fd7f999578fbd723868d07f303caed169804243178635b68b4a",
-  "0x090a639d1193b3fc9938532f02103b2482b944cdf848d4d3945f699329d3b871",
-  "0x09ffe9b6fa57f4a85db7e724f5327dba7822012c641b191b08e5d0ad986d05c6",
-  "0x168f93f02ff4a99da782d34a094ef3231c3005866c2d41964b6087680f8d7b00",
-  "0x17aee75992908db41bd10b4e16d92cba325f7fdb3fc5d793eced2d5c1f3661ce",
-  "0x1902044fd75957013f465de80432e260627cb291c0f9b3f4869b4d57bed13ddf",
-  "0x1ab43fc4224bbe08ad8e941fec59d01637b7e16d92ff53fb6d07ef206fc07b68",
-  "0x21030481ab9856f88d584437cb4a4642fc86742e8da44bbb66f666f5731cbcb0",
-  "0x2944293403337c61cf8ca0d0655e260fa3aba179b41fc5fc766bfc17a24fadf5",
+  "0x2d12a3bc26f7bdbe8c375e92f8f3a53eaf2e8e79d8b32a97b426d666a11081ed",
+  "0x0b0720253418cd9ebd32e2d17ab2768ac496dc8dda1b19eaa6b57e626db5a1e8",
+  "0x2ac6a0ea7dbab2c793c7d55fa1e12f2cd74f6820c00940567e56f4f8159a7c5b",
+  "0x22de93805917047dc11e329acd4115272314162a1bf71bc38bf6a437218b3d61",
+  "0x289150ab821fb8dfbb0a54458b51be7f23296df3d9c9fc51d183b63bf870cbcc",
+  "0x020aaaccafb246f59e84c1f5a416b64b99d74483e23839fc73c366d9b910c044",
+  "0x1c6d3af72f5b381eb1be9473c04eb3cf1c0fbd8c9a2a87ae2d91d7ae55599042",
+  "0x1259e7678edeb475b2ddd6d5dca9584f1e1395ebc8070e1e964f0a15e0d3ee66",
+  "0x275307b5c26c04d90b290f5480b286f84ba9840c79578723fc9070e08bd1a5e4",
+  "0x1c3160d1301103c6f8b12e858940615aed3f92c8215899248c278645c8bf1e6b",
+  "0x089b7d2248bf6860dc7c3bd2b4a0a2ac31385c4884f1fd24eeb73e31926004a5",
+  "0x1859c4cd6b4d6ea0ab5df215f8c1d3c275dfb6b5ec77eaf4dd8207274beee99e",
+  "0x1b8ace3ece544ee650f3c38e8c0c3f1336844ec4622096ce456392ad5434ddb3",
+  "0x22b8b9add1f944a8e2e853fda69e5dfbfeebe200cbb820cff820f3d56d4fee67",
+  "0x129b53ce5e7bf51ed33519b83478dadb3827571a76c640452fe61ac4c4ae287e",
+  "0x1b4c378fe2186f73e6395c2d1cabb4d9da9d3c09223ac03581d4c3ba6a4cdc7b",
+  "0x13b5a9ebf3c220184ef6ed597db59a2d86841e55d6a0e18c11b14294bf6433e5",
+  "0x1c4dcdce8bc1cc8e07940e1c287f9a7c61e9a8015757392965865bd77a977192",
+  "0x295324d103023476ca5f6e5153ae1df1b076a943122eb23a91ce7e3498cef0f1",
+  "0x288b29fb46fa3314f040ef86d78f2878caafd1dfcaba310777d0583801ce9e94",
+  "0x2df581273a1f4232229bf63edbbe2982859b7865e4b17709d5254abf414cbbf6",
+  "0x24fd72c810d62042aa0b3eb8a8fd56d2655e73f4a4787fc6ddb45f0b311ae9ba",
   "0x0d2c8ddcfdd735e9fdd0d51538022ba533cfa83b81d2acec70b17f505c17f048",
   "0x068ce47d657722bad36cdc4a62ea2eda509a4d750d3aed5a6217f6bac4126413",
   "0x20d005ef9d502a7c74d019cd228fce2fbc0af25226d21acc3b7c54b7959d1bb0",
@@ -65,8 +69,8 @@ const NOIR_KAT = [
   "0x0e9454ccf13ae61faf1d29834fcdd952fcd84a1922d932ecc8c1fe671f19c157",
   "0x1283d25e8fb77781bbffc4e9e66a68d1ed0ae3baadc24b5527b830a0800a5ad2",
   "0x2334f5ea84be17fe4c0b551281985862af6d372b19f9d6da098d40c184d30099",
-  "0x1adf0a5630fed360a4526ca7027b61171ea5afee21d64e9345340c07213b99ad",
-  "0x01c535126e1e58adc16eb215e2e196396191dd6dbd13d05c3bdb768e4baf8cc5",
+  "0x1adf0a5630fed360a4526ca7027b61171ea5afee21d64e9345340c07213b99ae",
+  "0x08a3958fa25fc354295e23f0be78c27282cfb170028d4f11ba282b942cabc623",
   "0x0a677185fd6cd905b6a544b1006f4b3ea4a0dd596d47cabdab76a305859d928f",
   "0x2a64ecd1a565510001a4be3b38c6c62610915f6941a0f2e33f2ab960e327f28c",
   "0x2487da39c75d3102e92179b77b242ad89698c7b415d3406f2d5f7054bdfc523e",
@@ -74,7 +78,7 @@ const NOIR_KAT = [
   "0x208beb9124bdd6633db485f1a8fec05fe5a51dac055a19b30b3db487412c876d",
   "0x26e8efa7c73ddd8647956a8d55c31890c2fa65c2e9268f3ceaa1cf7489805eca",
   "0x0679b3ef37fd71c7040a1d4fc5d55d701b9f629cc63ff1e7ade3192780d2d2ee",
-  "0x186a5c31e828e71e5f90dd57189b8c718fc107fecda0a132f22e705a6896c8d7",
+  "0x186a5c31e828e71e5f90dd57189b8c718fc107fecda0a132f22e705a6896c8d8",
 ];
 
 const terms = (over: Partial<OrderTerms> = {}): OrderTerms => ({
@@ -83,7 +87,7 @@ const terms = (over: Partial<OrderTerms> = {}): OrderTerms => ({
   priceDen: 2n,
   minFill: 100n,
   expiry: 2_000_000_000n,
-  paybackOwner: MAKER_OWNER,
+  paybackOwner: PAYBACK_OWNER,
   orderSeed: new Fr(0x5eedn),
   ...over,
 });
@@ -103,7 +107,7 @@ async function orderNote(t: OrderTerms, value: bigint): Promise<Note> {
   };
 }
 
-// The circuit KAT's scenario: the order at index 0, the taker's 800 BUY note at index 1, fill 333 at 3/2.
+// The circuit KAT's scenario: tree [genesis, order, taker's 800 BUY note], fill 333 at 3/2.
 async function katWitness() {
   const t = terms();
   const order = await orderNote(t, 1000n);
@@ -119,22 +123,27 @@ async function katWitness() {
   };
   const orderLeaf = await leaf(order);
   const takerLeaf = await leaf(takerIn);
-  const root = await Poseidon.hash([orderLeaf, takerLeaf, Fr.ZERO]);
-  const path = (sibling: Fr) => [sibling, ...Array<Fr>(31).fill(Fr.ZERO)];
+  const pair = await Poseidon.hash([GENESIS_LEAF, orderLeaf, Fr.ZERO]);
+  const root = await Poseidon.hash([pair, takerLeaf, new Fr(1n)]);
+  const path = (level0: Fr, level1: Fr) => [
+    level0,
+    level1,
+    ...Array<Fr>(30).fill(Fr.ZERO),
+  ];
   return buildFillWitness({
     compliancePk: C,
     timestamp: 1_000_000_000n,
     root,
     order,
-    orderIndex: 0,
-    orderPath: path(takerLeaf),
+    orderIndex: 1,
+    orderPath: path(GENESIS_LEAF, takerLeaf),
     terms: t,
     fill: 333n,
     taker: {
       noteIn: takerIn,
       spendScalar: new Fr(789n),
-      index: 1,
-      path: path(orderLeaf),
+      index: 2,
+      path: path(Fr.ZERO, pair),
       owner: TAKER_OWNER,
       receivedEph: new Fr(15n),
       changeEph: new Fr(9n),
@@ -267,6 +276,9 @@ describe("order notes: TypeScript half of order_fill (Noir parity)", () => {
     ).toBe("NOT_AN_ORDER");
     expect(
       await reason(planFill(order, 0, terms({ priceDen: 0n }), 333n, C)),
+    ).toBe("TERMS_RANGE");
+    expect(
+      await reason(planFill(order, 0, terms({ minFill: 0n }), 333n, C)),
     ).toBe("TERMS_RANGE");
     const small = await orderNote(t, 80n);
     expect(await reason(planFill(small, 0, t, 80n, C))).toBe("accepted");

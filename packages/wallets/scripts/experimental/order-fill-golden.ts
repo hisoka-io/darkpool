@@ -29,6 +29,9 @@ const TAKER_OWNER = new Fr(
 const MAKER_OWNER = new Fr(
   0x0bb44e077410f254c45a30b25976ce465e83511d7fda88f26e1296c6978eaf27n,
 );
+const PAYBACK_OWNER = new Fr(
+  0x1f0c5a8e3b7d29e4a6c1f08b2d93e75a4c6b1e0f9d8a7c6b5e4d3c2b1a090807n,
+);
 // Far enough ahead of any local chain's clock that a module registered with maxPast = 0 accepts it.
 const PROOF_TIMESTAMP = 1_999_999_000n;
 
@@ -62,7 +65,7 @@ async function main(): Promise<void> {
     priceDen: 2n,
     minFill: 100n,
     expiry: 2_000_000_000n,
-    paybackOwner: MAKER_OWNER,
+    paybackOwner: PAYBACK_OWNER,
     orderSeed: new Fr(0x5eedn),
   };
   const order: Note = {

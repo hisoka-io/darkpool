@@ -84,8 +84,11 @@ function assertTerms(t: OrderTerms): void {
       "TERMS_RANGE",
       `priceDen must be in (0, 2^64): ${t.priceDen}`,
     );
-  if (t.minFill < 0n || t.minFill >= U128_LIMIT)
-    throw new OrderError("TERMS_RANGE", `minFill must be a u128: ${t.minFill}`);
+  if (t.minFill <= 0n || t.minFill >= U128_LIMIT)
+    throw new OrderError(
+      "TERMS_RANGE",
+      `minFill must be in (0, 2^128): ${t.minFill}`,
+    );
 }
 
 /** conditions_hash of an order note; byte-identical to Noir `OrderTerms::hash`. */
