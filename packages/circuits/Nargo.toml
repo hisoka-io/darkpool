@@ -14,4 +14,7 @@ members = [
     "kage/kage_lib",
     "kage/swap_intent",
     "kage/swap_settle",
+    "keystore/keystore_lib",
+    "keystore/keystore_register",
+    "keystore/keystore_rotate",
 ]

@@ -14,3 +14,5 @@ export * from "./provers/multisig/joinMultisig.js";
 export * from "./config.js";
 export * from "./provers/kage/swapIntent.js";
 export * from "./provers/kage/swapSettle.js";
+export * from "./provers/keystore/register.js";
+export * from "./provers/keystore/rotate.js";

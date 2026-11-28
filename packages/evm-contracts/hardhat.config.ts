@@ -78,6 +78,7 @@ const FAST_TEST_DIRS = [
   "test/deploy",
   "test/integration",
   "test/kage",
+  "test/keystore",
   "test/nox",
   "test/upgrade",
 ];
@@ -220,6 +221,8 @@ const VERIFIER_OVERRIDES = Object.fromEntries(
     "SplitMultisigVerifier",
     "JoinMultisigVerifier",
     "KageVerifier",
+    "KeystoreRegisterVerifier",
+    "KeystoreRotateVerifier",
   ].map((name) => [
     `contracts/verifiers/${name}.sol`,
     solc(RUNTIME_TUNED_RUNS),

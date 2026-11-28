@@ -8,13 +8,15 @@ import {
 } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
-import { CIRCUITS, KAGE_CIRCUITS } from "./circuits.js";
+import { CIRCUITS, KAGE_CIRCUITS, KEYSTORE_CIRCUITS } from "./circuits.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const NARGO_PATH = execSync("which nargo", { encoding: "utf8" }).trim();
 
-const circuits = [...CIRCUITS, ...KAGE_CIRCUITS].map((c) => c.name);
+const circuits = [...CIRCUITS, ...KAGE_CIRCUITS, ...KEYSTORE_CIRCUITS].map(
+  (c) => c.name,
+);
 const circuitsDir = resolve(__dirname, "../../circuits");
 const proverDir = resolve(__dirname, "..");
 const generatedDir = resolve(proverDir, "src/generated");

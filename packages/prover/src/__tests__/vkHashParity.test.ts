@@ -16,6 +16,8 @@ import { circuit as transfer_multisig } from "../generated/transfer_multisig_cir
 import { circuit as split_multisig } from "../generated/split_multisig_circuit.js";
 import { circuit as join_multisig } from "../generated/join_multisig_circuit.js";
 import { circuit as swap_settle } from "../generated/swap_settle_circuit.js";
+import { circuit as keystore_register } from "../generated/keystore_register_circuit.js";
+import { circuit as keystore_rotate } from "../generated/keystore_rotate_circuit.js";
 
 // bb.js VK == native-bb CLI VK (barretenberg #1649), so this runs in CI without native bb.
 const VK_HASH_RE = /uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});/;
@@ -38,6 +40,8 @@ const DEPLOYED_CIRCUITS: Record<string, CompiledCircuit> = {
   split_multisig,
   join_multisig,
   swap_settle,
+  keystore_register,
+  keystore_rotate,
 };
 
 async function deriveVkHash(bytecode: string): Promise<string> {
@@ -55,7 +59,7 @@ describe("prover<->verifier VK-hash parity (bundled bytecode vs committed manife
     string
   >;
 
-  it("manifest covers exactly the 11 bundled deployed circuits", () => {
+  it("manifest covers exactly the 13 bundled deployed circuits", () => {
     expect(Object.keys(manifest).sort()).toEqual(
       Object.keys(DEPLOYED_CIRCUITS).sort(),
     );

@@ -17,3 +17,9 @@ export const KAGE_CIRCUITS = [
   { name: "swap_intent", verifier: null },
   { name: "swap_settle", verifier: "KageVerifier.sol" },
 ];
+
+// Keystore mutations, verified by the Keystore contract (not DarkPool).
+export const KEYSTORE_CIRCUITS = [
+  { name: "keystore_register", verifier: "KeystoreRegisterVerifier.sol" },
+  { name: "keystore_rotate", verifier: "KeystoreRotateVerifier.sol" },
+];

@@ -12,6 +12,7 @@ export default defineConfig({
     "threshold/index": "src/threshold/index.ts",
     "unsafe-sim/index": "src/unsafe-sim/index.ts",
     "tx/index": "src/tx/index.ts",
+    "keystore/index": "src/keystore/index.ts",
   },
   format: ["cjs", "esm"],
   dts: true,
