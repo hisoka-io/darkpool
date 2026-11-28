@@ -12,6 +12,7 @@ global WORK_ROUNDS: u32 = 600;
 fn main(
     circle_id: pub Field,
     nullifier: Field,
+    spent_note: Note,
     memo_note: Note,
     change_note: Note,
     member_index: Field,
@@ -31,5 +32,13 @@ fn main(
         acc = Poseidon2::hash([acc, i as Field], 2);
     }
     let params_hash = Poseidon2::hash([member_root, asset_id, cap as Field, acc], 4);
-    (params_hash, action_digest(nullifier, memo_note.leaf(), change_note.leaf()))
+    (
+        params_hash,
+        action_digest(
+            nullifier,
+            spent_note.leaf(),
+            memo_note.leaf(),
+            change_note.leaf(),
+        ),
+    )
 }

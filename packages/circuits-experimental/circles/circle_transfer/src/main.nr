@@ -1,8 +1,12 @@
 //! Universal circle spend: today's transfer, plus the spent note's circle condition and one recursive proof of
-//! that circle's policy over this exact action. Public outputs are word-for-word the transfer's, so a verifier sees
-//! no circle id, policy key or params.
+//! that circle's policy over this exact action. The change stays with the spent note's owner under the same
+//! circle condition for every circle, so a policy judges only the payment. Public outputs are word-for-word the
+//! transfer's, so a verifier sees no circle id, policy key or params.
 
-use ::circle_lib::{action_digest, POLICY_PROOF_LEN, POLICY_VK_LEN, verify_circle_policy};
+use ::circle_lib::{
+    action_digest, assert_change_stays, mint_conditioned_self_note, POLICY_PROOF_LEN, POLICY_VK_LEN,
+    verify_circle_policy,
+};
 use ::ecdh::Point;
 use ::shared::{conservation, mint, TREE_DEPTH, verify_spend};
 use ::shared::note::{assert_parents_bound, Note, PARENTS_HIDDEN};
@@ -46,14 +50,15 @@ fn main(
         recipient_spend_pub,
         recipient_view_pub,
     );
-    let change = mint::mint_self_note(change_note, change_eph, compliance_pk);
+    assert_change_stays(old_note, change_note);
+    let change = mint_conditioned_self_note(change_note, change_eph, compliance_pk);
 
     verify_circle_policy(
         old_note.conditions_hash,
         circle_id,
         policy_vk_hash,
         params_hash,
-        action_digest(nullifier, memo.leaf, change.leaf),
+        action_digest(nullifier, old_note.leaf(), memo.leaf, change.leaf),
         policy_vk,
         policy_proof,
     );

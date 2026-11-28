@@ -11,6 +11,7 @@ global MEMBER_DEPTH: u32 = 16;
 fn main(
     circle_id: pub Field,
     nullifier: Field,
+    spent_note: Note,
     memo_note: Note,
     change_note: Note,
     member_index: Field,
@@ -25,5 +26,13 @@ fn main(
     assert(change_note.asset_id == asset_id, "change asset is not the circle asset");
     assert(memo_note.value <= cap, "payment above the circle cap");
     let params_hash = Poseidon2::hash([member_root, asset_id, cap as Field], 3);
-    (params_hash, action_digest(nullifier, memo_note.leaf(), change_note.leaf()))
+    (
+        params_hash,
+        action_digest(
+            nullifier,
+            spent_note.leaf(),
+            memo_note.leaf(),
+            change_note.leaf(),
+        ),
+    )
 }

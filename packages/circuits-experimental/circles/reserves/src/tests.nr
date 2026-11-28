@@ -1,4 +1,4 @@
-use super::{GAP_DEPTH, gap_leaf, main, SLOTS, statement_tag};
+use super::{GAP_DEPTH, gap_leaf, main, SLOTS, statement_message, statement_tag};
 use ::ecdh::Point;
 use ::poseidon::poseidon2::Poseidon2;
 use ::shared::note::Note;
@@ -8,12 +8,25 @@ global ASSET: Field = 0x1234567890123456789012345678901234567890;
 global FR_MAX: Field = 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000;
 global STATEMENT: Field = 0x5157;
 // A spent nullifier splitting the gap tree in two.
+// statement_message for the fixture at threshold 400, and the TS signatures over it: by gpk, and by
+// 0x3c3c3c3c3c3c3c * Base8 with the same nonce.
+global MSG_400: Field = 0x27f513db39ce1c5fdfbfdd46be3501a9553bfd798886b7a163d73cad306f6426;
+global SIG_Z: Field = 0x05c2deeb2cf69aaa4ab83eeb8a09016c0de48400a82358233316dcff5f6c0f27;
+global OTHER_KEY_Z: Field = 0x05bb1c3d0f5b8c717b2e182fa5e6f241d1a8b8986f32b4492ad7c69babd81931;
+fn sig_r() -> Point {
+    Point {
+        x: 0x04870c012dfef06e8c9ff9ae36f5be575dd0b70a276f9df03b92308b4d3d050f,
+        y: 0x15159ddf51bb28b579d3f25cf616750c632f4a560e731fb0565d68e52a018fcb,
+    }
+}
 global SPLIT: Field = 0x2000000000000000000000000000000000000000000000000000000000000000;
 
+// gpk = 0x2a2a2a2a2a2a2a * Base8. Signatures below come from the wallets TS FROST ciphersuite (nonce
+// 0x1b1b1b1b1b1b1b) and pass its own verify, so these vectors also pin TS <-> Noir challenge parity.
 fn gpk() -> Point {
     Point {
-        x: 0x2546ab52faee9ab8ead1ad868567473b9757c6456c137274b12a5c51330d764d,
-        y: 0x0d7a564269d3675f75799ee9d7574b00d01190b243041994c0e460af507a71aa,
+        x: 0x2c1e6acffd7d7ad03f08b11cb5febf2935c336c2f526593e2777a4744cf540cf,
+        y: 0x23d07be1c8df6dcad0190086588b5c2db3d877f28f28e35f058972a788be4481,
     }
 }
 
@@ -97,6 +110,16 @@ fn fixture() -> Fixture {
 }
 
 fn prove(f: Fixture, threshold: u128, asset_id: Field) -> [Field; SLOTS] {
+    prove_signed(f, threshold, asset_id, sig_r(), SIG_Z)
+}
+
+fn prove_signed(
+    f: Fixture,
+    threshold: u128,
+    asset_id: Field,
+    r: Point,
+    z: Field,
+) -> [Field; SLOTS] {
     main(
         f.root,
         f.gap_root,
@@ -104,6 +127,8 @@ fn prove(f: Fixture, threshold: u128, asset_id: Field) -> [Field; SLOTS] {
         asset_id,
         threshold,
         STATEMENT,
+        r,
+        z,
         f.used,
         f.notes,
         f.indexes,
@@ -219,4 +244,39 @@ fn spent_note_lower_gap_rejected() {
     f.gap_paths[1] = [0; GAP_DEPTH];
     f.gap_paths[1][0] = g1;
     let _ = prove(f, 1, ASSET);
+}
+
+#[test]
+fn statement_message_kat() {
+    let f = fixture();
+    assert(statement_message(f.root, f.gap_root, gpk(), ASSET, 400, STATEMENT) == MSG_400);
+}
+
+#[test]
+fn statement_message_binds_every_field() {
+    let g = gpk();
+    let base = statement_message(1, 2, g, 3, 4, 5);
+    assert(base != statement_message(9, 2, g, 3, 4, 5));
+    assert(base != statement_message(1, 9, g, 3, 4, 5));
+    assert(base != statement_message(1, 2, Point { x: g.y, y: g.x }, 3, 4, 5));
+    assert(base != statement_message(1, 2, g, 9, 4, 5));
+    assert(base != statement_message(1, 2, g, 3, 9, 5));
+    assert(base != statement_message(1, 2, g, 3, 4, 9));
+}
+
+#[test(should_fail_with = "FROST signature invalid")]
+fn signature_tampered_rejected() {
+    let _ = prove_signed(fixture(), 400, ASSET, sig_r(), SIG_Z + 1);
+}
+
+// Signed for threshold 400; presenting it for 300 must fail even though 300 is covered.
+#[test(should_fail_with = "FROST signature invalid")]
+fn signature_over_other_threshold_rejected() {
+    let _ = prove_signed(fixture(), 300, ASSET, sig_r(), SIG_Z);
+}
+
+// A valid signature over the same statement by another key: knowing the notes is not control of gpk.
+#[test(should_fail_with = "FROST signature invalid")]
+fn signature_by_other_key_rejected() {
+    let _ = prove_signed(fixture(), 400, ASSET, sig_r(), OTHER_KEY_Z);
 }

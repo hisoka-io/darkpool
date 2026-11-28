@@ -2,13 +2,14 @@
 //! the auditor's block (each nullifier falls strictly inside a gap of the auditor's sorted gap tree over every
 //! NullifierSpent up to that block), and they sum to at least `threshold` of one asset. No nullifier, leaf index
 //! or value leaves the proof; each counted note yields a per-statement tag the auditor can match across
-//! statements with the same statement_id.
+//! statements with the same statement_id. A FROST signature by gpk over the whole statement proves the group itself
+//! made it: knowing the notes' plaintexts (a sender, the compliance key) is not enough.
 
 mod tests;
 
 use ::ecdh::Point;
 use ::poseidon::poseidon2::Poseidon2;
-use ::shared::{lean_imt_inclusion_proof, open_multisig_note, TREE_DEPTH};
+use ::shared::{frost::verify_frost_spend, lean_imt_inclusion_proof, open_multisig_note, TREE_DEPTH};
 use ::shared::note::Note;
 
 global SLOTS: u32 = 4;
@@ -17,6 +18,10 @@ global GAP_DEPTH: u32 = 32;
 global GAP_DOMAIN: Field = 0x13f6624764bae39ab617d125191266143919cd3588f713c765aac4ff2d49964a;
 // keccak256("hisoka.reserves.stmt.v1") % BN254_Fr
 global STMT_DOMAIN: Field = 0x1cfe606a274df93756f9c153a5b895419ddee7cf85f647104f0ba2f9f43bdc17;
+// keccak256("hisoka.reserves.sig.v1") % BN254_Fr; distinct from every spend ACTION tag, so a reserves signature
+// never authorizes a spend.
+global RESERVES_SIG_DOMAIN: Field =
+    0x1696b26892055ddf6cc3991910ba322d395d07e7f0542d40d094ae474fcd97e0;
 
 pub fn gap_leaf(low: Field, high: Field) -> Field {
     Poseidon2::hash([GAP_DOMAIN, low, high], 3)
@@ -27,6 +32,29 @@ pub fn statement_tag(psi: Field, statement_id: Field) -> Field {
     Poseidon2::hash([STMT_DOMAIN, psi, statement_id], 3)
 }
 
+pub fn statement_message(
+    root: Field,
+    gap_root: Field,
+    gpk: Point,
+    asset_id: Field,
+    threshold: u128,
+    statement_id: Field,
+) -> Field {
+    Poseidon2::hash(
+        [
+            RESERVES_SIG_DOMAIN,
+            root,
+            gap_root,
+            gpk.x,
+            gpk.y,
+            asset_id,
+            threshold as Field,
+            statement_id,
+        ],
+        8,
+    )
+}
+
 fn main(
     root: pub Field,
     gap_root: pub Field,
@@ -34,6 +62,8 @@ fn main(
     asset_id: pub Field,
     threshold: pub u128,
     statement_id: pub Field,
+    sig_r: Point,
+    sig_z: Field,
     used: [bool; SLOTS],
     notes: [Note; SLOTS],
     indexes: [Field; SLOTS],
@@ -68,5 +98,11 @@ fn main(
         }
     }
     assert(total >= threshold, "reserves below the attested threshold");
+    verify_frost_spend(
+        gpk,
+        sig_r,
+        sig_z,
+        statement_message(root, gap_root, gpk, asset_id, threshold, statement_id),
+    );
     tags
 }

@@ -1,7 +1,11 @@
 //! Policy-account spend: today's transfer, plus a typed POLICY rule (payee allowlist and per-payment cap) checked
-//! in this circuit with no recursion. Public outputs are word-for-word the transfer's.
+//! in this circuit with no recursion. A plain note (NONE) spends exactly as today's transfer; a POLICY note pays
+//! only an allowlisted payee up to the cap and keeps its change under the same owner and rule. Public outputs are
+//! word-for-word the transfer's.
 
-use ::circle_lib::{ALLOWLIST_DEPTH, assert_policy_payment};
+mod tests;
+
+use ::circle_lib::{ALLOWLIST_DEPTH, assert_policy_spend, mint_conditioned_self_note};
 use ::ecdh::Point;
 use ::shared::{conservation, mint, TREE_DEPTH, verify_spend};
 use ::shared::note::{assert_parents_bound, Note, PARENTS_HIDDEN};
@@ -43,15 +47,15 @@ fn main(
         recipient_spend_pub,
         recipient_view_pub,
     );
-    let change = mint::mint_self_note(change_note, change_eph, compliance_pk);
+    let change = mint_conditioned_self_note(change_note, change_eph, compliance_pk);
 
-    assert_policy_payment(
-        old_note.conditions_hash,
+    assert_policy_spend(
+        old_note,
+        memo_note,
+        change_note,
         cap,
-        memo_note.owner,
         payee_index,
         payee_path,
-        memo_note.value,
     );
 
     (

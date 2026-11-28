@@ -7,3 +7,4 @@ license = "Apache-2.0"
 [dependencies]
 shared = { path = "../../../circuits/shared" }
 poseidon = { path = "../../../circuits/vendor/poseidon" }
+ecdh = { path = "../../../circuits/vendor/ecdh" }

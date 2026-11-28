@@ -11,6 +11,7 @@ global PAYROLL_DEPTH: u32 = 32;
 fn main(
     circle_id: pub Field,
     nullifier: Field,
+    spent_note: Note,
     memo_note: Note,
     change_note: Note,
     line_index: Field,
@@ -25,5 +26,13 @@ fn main(
         "change asset differs from the payroll line",
     );
     let params_hash = Poseidon2::hash([payroll_root, period], 2);
-    (params_hash, action_digest(nullifier, memo_note.leaf(), change_note.leaf()))
+    (
+        params_hash,
+        action_digest(
+            nullifier,
+            spent_note.leaf(),
+            memo_note.leaf(),
+            change_note.leaf(),
+        ),
+    )
 }
