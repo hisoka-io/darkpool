@@ -40,6 +40,7 @@ import {
 } from "@hisoka/prover";
 import { Base8, mulPointEscalar } from "@zk-kit/baby-jubjub";
 import { KAGE_PROOF, KAGE_PUBLIC_INPUTS } from "../integration/kageGolden";
+import costTargets from "./cost-targets.json";
 import {
   HOT_KEY,
   SETTLE_WINDOW,
@@ -600,5 +601,28 @@ run("Benchmark: per-entrypoint gas", function () {
       )
     ).wait();
     record("settleSwap", receipt?.gasUsed);
+  });
+
+  // Cost target K1: a private transfer costs under $1 at the median L1 gas price. Prices the gas this run
+  // measured, so a regression that stays under the ceiling above still has to clear the dollar target.
+  it("K1: a private transfer costs under the dollar ceiling at the median L1 gas price", function () {
+    const transfer = results.find((r) => r.op === "transfer");
+    if (transfer === undefined) {
+      throw new Error(
+        "K1 needs the transfer gas, measured by the transfer bench above",
+      );
+    }
+    const usd =
+      Number(transfer.gas) *
+      costTargets.medianL1GasPriceGwei *
+      1e-9 *
+      costTargets.ethUsd;
+    console.log(
+      `K1: transfer ${transfer.gas} gas x ${costTargets.medianL1GasPriceGwei} gwei x USD ${costTargets.ethUsd} = USD ${usd.toFixed(4)}`,
+    );
+    expect(usd).to.be.below(
+      costTargets.privateTransferUsdCeiling,
+      `private transfer costs USD ${usd.toFixed(4)} at ${costTargets.medianL1GasPriceGwei} gwei (${costTargets.source})`,
+    );
   });
 });

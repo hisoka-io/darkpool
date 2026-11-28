@@ -64,7 +64,7 @@ GAS_BENCHES=(
   test/benchmark/FrontierParity.bench.ts
 )
 declare -A GAS_BENCH_PASSING=(
-  [test/benchmark/Gas.bench.ts]=11
+  [test/benchmark/Gas.bench.ts]=12
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )

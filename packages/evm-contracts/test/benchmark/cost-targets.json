@@ -1,0 +1,6 @@
+{
+  "privateTransferUsdCeiling": 1,
+  "medianL1GasPriceGwei": 0.128,
+  "ethUsd": 1741.84,
+  "source": "Ethereum L1 all-in fee, 30-day median ending 2026-11-23; ETH/USD from CoinGecko on 2026-11-23"
+}
