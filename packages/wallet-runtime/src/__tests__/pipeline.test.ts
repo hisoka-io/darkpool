@@ -639,8 +639,12 @@ function noxOver(env: RuntimeEnv, feeAmount: bigint, maxTotalFee = 10n) {
     maxTotalFee,
     intentSalt: new Uint8Array(32),
     preflight: {
-      // The withdraw adapter instance: MULTISIG() answers false.
-      call: async () => `0x${"00".repeat(32)}`,
+      // The pool's leaf count read answers one leaf; the withdraw adapter's MULTISIG() answers false.
+      call: async (tx) =>
+        tx.data ===
+        DARK_POOL_INTERFACE.getFunction("getNextLeafIndex")!.selector
+          ? DARK_POOL_INTERFACE.encodeFunctionResult("getNextLeafIndex", [1n])
+          : `0x${"00".repeat(32)}`,
       estimateGas: async () => 0n,
     },
   });
@@ -692,6 +696,39 @@ describe("spend pipeline over Nox", () => {
     expect(
       after.find((n) => noteKey(n) === noteKey(fee!))?.spent,
     ).not.toBeNull();
+  });
+
+  it("in a quiet pool, refuses a direct checkpoint() before a relayed spend and sends nothing", async () => {
+    const env = await runtimeEnv(80, { checkpointFallback: true });
+    env.pool.checkpointEveryInsert = false;
+    const [input, fee] = await funded(env, [100n, 10n]);
+    noxOver(env, 3n);
+    const err = await failure(
+      env.pipeline.withdraw(input!, 30n, RECIPIENT, undefined, { fee: fee! }),
+    );
+    expect(err.code).toBe("NOT_CHECKPOINTED");
+    expect(err.context).toMatchObject({ route: "direct" });
+    expect(env.submitter.calls).toEqual([]);
+  });
+
+  it("in a quiet pool, runs a direct checkpoint() before a relayed spend when the app opted in", async () => {
+    const env = await runtimeEnv(80, {
+      checkpointFallback: "beforeRelayedSpends",
+    });
+    env.pool.checkpointEveryInsert = false;
+    const [input, fee] = await funded(env, [100n, 10n]);
+    noxOver(env, 3n);
+    const result = await env.pipeline.withdraw(
+      input!,
+      30n,
+      RECIPIENT,
+      undefined,
+      { fee: fee! },
+    );
+    expect(env.submitter.calls.map((c) => c.name)[0]).toBe("checkpoint");
+    expect(
+      env.notes.plans.find((p) => p.planId === result.planId)?.status,
+    ).toBe("included");
   });
 
   it("refuses a fee withdraw proof whose public inputs are not the quote's, before anything lands", async () => {

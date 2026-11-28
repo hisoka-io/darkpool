@@ -263,25 +263,56 @@ const FEE: FeeWithdrawProver = {
 };
 const PAID: SubmissionContext = { ...CONTEXT, fee: FEE };
 
-function nox(results: NoxPaidResult[]) {
+const ENTRY_POINT = "0x00000000000000000000000000000000000e0001";
+const NOX_ESTIMATE = 21_000n;
+
+/** The pool's leaf count read answers `POOL_LEAVES`; the withdraw adapter's MULTISIG() answers false. */
+function noxPreflight(
+  estimateGas: NoxPaidOptions["preflight"]["estimateGas"] = async () =>
+    NOX_ESTIMATE,
+): NoxPaidOptions["preflight"] {
+  return {
+    call: async (tx) =>
+      tx.data === LEAF_COUNT_SELECTOR
+        ? DARK_POOL_INTERFACE.encodeFunctionResult("getNextLeafIndex", [
+            POOL_LEAVES,
+          ])
+        : `0x${"00".repeat(32)}`,
+    estimateGas,
+  };
+}
+
+function nox(
+  results: NoxPaidResult[],
+  overrides: {
+    readonly actionGasLimit?: bigint;
+    readonly preflight?: NoxPaidOptions["preflight"];
+  } = {},
+) {
   const ex = executor(results);
   return {
     ...ex,
     submitter: new NoxSubmitter({
       executor: ex.executor,
       chainId: 31337n,
-      entryPoint: "0x00000000000000000000000000000000000e0001",
+      entryPoint: ENTRY_POINT,
       paymentAdapter: ADAPTER,
       maxTotalFee: 1_000n,
       intentSalt: new Uint8Array(32).fill(9),
-      preflight: {
-        // The withdraw adapter instance: MULTISIG() answers false.
-        call: async () => `0x${"00".repeat(32)}`,
-        estimateGas: async () => 21_000n,
-      },
+      preflight: overrides.preflight ?? noxPreflight(),
+      ...(overrides.actionGasLimit === undefined
+        ? {}
+        : { actionGasLimit: overrides.actionGasLimit }),
     }),
   };
 }
+
+const SETTLED: NoxPaidResult = {
+  status: "settled",
+  executionId: `0x${"01".repeat(32)}`,
+  transactionHash: TX,
+  blockNumber: 77n,
+};
 
 describe("Nox submitter", () => {
   it("passes the pool call as the paid action with the fee note's payment source", async () => {
@@ -306,6 +337,63 @@ describe("Nox submitter", () => {
     expect(BigInt(hexlify(options.payment.paymentId))).toBe(0x0505n);
     expect(options.maxTotalFee).toBe(1_000n);
     expect(options.pending).toBeUndefined();
+  });
+
+  it("sets the action gas limit to the estimate from the EntryPoint plus the checkpoint headroom at the pool's leaf count", async () => {
+    const estimates: { from: string; to: string; data: string }[] = [];
+    const { submitter, seen } = nox([SETTLED], {
+      preflight: noxPreflight(async (tx) => {
+        estimates.push(tx);
+        return NOX_ESTIMATE;
+      }),
+    });
+    expect(await submitter.submit(CALL, PAID)).toMatchObject({
+      status: "included",
+    });
+    expect(seen[0]!.action.gasLimit).toBe(
+      NOX_ESTIMATE + checkpointGasHeadroom(POOL_LEAVES),
+    );
+    expect(seen[0]!.action.gasLimit! - NOX_ESTIMATE).toBe(
+      51_000n + 23_300n * 20n,
+    );
+    expect(estimates).toEqual([
+      { from: ENTRY_POINT, to: POOL, data: CALL.data },
+    ]);
+  });
+
+  it("keeps an app-set action gas limit, and pays nothing when the action cannot be estimated", async () => {
+    const fixed = nox([SETTLED], { actionGasLimit: 2_000_000n });
+    await fixed.submitter.submit(CALL, PAID);
+    expect(fixed.seen[0]!.action.gasLimit).toBe(2_000_000n);
+
+    const failing = nox([], {
+      preflight: noxPreflight(async () => {
+        throw new Error("execution reverted: NullifierAlreadySpent");
+      }),
+    });
+    expect(await failing.submitter.submit(CALL, PAID)).toMatchObject({
+      status: "not-sent",
+      stage: "gas",
+    });
+    expect(failing.seen).toEqual([]);
+  });
+
+  it("still resumes an unknown execution whose action no longer estimates", async () => {
+    const pending = {
+      executionId: `0x${"07".repeat(32)}`,
+      validUntilUnix: 789n,
+    };
+    const { submitter, seen } = nox([SETTLED], {
+      preflight: noxPreflight(async () => {
+        throw new Error("execution reverted: NullifierAlreadySpent");
+      }),
+    });
+    expect(submitter.resume(PAID.planId, encodeNoxResume(pending))).toBe(true);
+    expect(await submitter.submit(CALL, PAID)).toMatchObject({
+      status: "included",
+    });
+    expect(seen[0]!.pending).toEqual(pending);
+    expect(seen[0]!.action.gasLimit).toBeUndefined();
   });
 
   it("maps every executePaid outcome, and resumes an unknown one instead of paying twice", async () => {
@@ -462,6 +550,7 @@ describe("Nox submitter", () => {
     );
     expect(proved).toBe(false);
     expect(reads.map((r) => ({ ...r, to: r.to.toLowerCase() }))).toEqual([
+      { to: POOL, data: LEAF_COUNT_SELECTOR, block: "latest" },
       { to: ADAPTER, data: "0x2530b145", block: "latest" },
     ]);
   });

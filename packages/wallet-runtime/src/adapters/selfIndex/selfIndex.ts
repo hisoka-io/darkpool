@@ -78,11 +78,11 @@ class StaleHead extends Error {}
  * pool's at the same block hash, which is what catches an RPC that drops logs. The RPC sees one unfiltered
  * full-history download and nothing per note.
  *
- * Two trees: the head tree (every leaf to `latest`) answers occupancy and root checks; the confirmed tree
- * (leaves up to the confirmed head for spendable notes) answers spend paths. A path is always for an explicit
- * tree size and any other size is rebuilt from the stored leaves, so a sync that lands while an action is
- * assembling cannot move the tree its pin names. A spend pins the latest checkpoint's count, which can sit below
- * both tree sizes.
+ * Two trees: the head tree (every leaf to `latest`) answers occupancy, root checks and spend paths; the
+ * confirmed tree (leaves up to the confirmed head for spendable notes) answers the confirmed leaf count. A path
+ * is always taken from the head tree at an explicit tree size, so a sync that lands while an action is assembling
+ * cannot move the tree its pin names. A spend pins the latest checkpoint's count, which can sit below both tree
+ * sizes.
  */
 export class SelfIndexDiscovery implements DiscoveryPort, WitnessPort {
   #leaves: IndexedLeaf[] = [];
@@ -155,12 +155,14 @@ export class SelfIndexDiscovery implements DiscoveryPort, WitnessPort {
       );
     }
     const leaf = this.#leaves[leafIndex]?.leaf ?? Fr.ZERO;
+    // One tree for both reads: a truncate between the awaits replaces #head.
+    const tree = this.#head;
     return {
       leafIndex,
       leafCount,
       leaf,
-      siblings: await this.#head.getMerklePathAt(leafIndex, leafCount),
-      root: await this.#head.getRootAt(leafCount),
+      siblings: await tree.getMerklePathAt(leafIndex, leafCount),
+      root: await tree.getRootAt(leafCount),
     };
   }
 

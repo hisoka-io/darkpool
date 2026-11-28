@@ -166,10 +166,15 @@ export interface RuntimeEnv {
   refresh(): Promise<readonly StoredNote[]>;
 }
 
-/** `checkpointFallback` hands the pipeline the pool submitter as its quiet-pool checkpointer. */
+/**
+ * `checkpointFallback` hands the pipeline the pool submitter as its direct quiet-pool checkpointer;
+ * `"beforeRelayedSpends"` also lets it run before a relayed action.
+ */
 export async function runtimeEnv(
   height = 40,
-  options: { readonly checkpointFallback?: boolean } = {},
+  options: {
+    readonly checkpointFallback?: boolean | "beforeRelayedSpends";
+  } = {},
 ): Promise<RuntimeEnv> {
   const pool = await SimPool.create(height);
   const { alice, bob } = await accounts();
@@ -202,7 +207,17 @@ export async function runtimeEnv(
       await sweepNullifiers({ config, chain, logs }, notes);
     },
     leaseSeconds: 600n,
-    ...(options.checkpointFallback === true ? { checkpointer: submitter } : {}),
+    ...(options.checkpointFallback === undefined ||
+    options.checkpointFallback === false
+      ? {}
+      : {
+          checkpointer: {
+            submitter,
+            route: "direct" as const,
+            beforeRelayedSpends:
+              options.checkpointFallback === "beforeRelayedSpends",
+          },
+        }),
   });
   const refresh = async (): Promise<readonly StoredNote[]> => {
     await syncWallet({
