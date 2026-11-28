@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import {
   InMemoryPaidRequestLedger,
   PaymentRequestError,
@@ -7,6 +7,7 @@ import {
   identityPublicKey,
   matchPayments,
   paymentRequestDigest,
+  releasePayment,
   signPaymentRequest,
   verifyPaymentRequest,
   type PaymentRequestBody,
@@ -15,6 +16,7 @@ import {
   type VerifyContext,
 } from "../experimental/paymentRequest";
 import { SUBORDER } from "../tss/bjj";
+import { pubkeyOwner } from "../note/keys";
 
 const RECEIVE_POINT: [bigint, bigint] = [
   0x1b16e357953d68d73398c838aa883cc65ddae2aef75a4bc437e4232afdbe43c8n,
@@ -30,6 +32,14 @@ const OTHER_ASSET = 0x1111111111111111111111111111111111111111n;
 const EXPIRY = 1900000000n;
 const NOW = 1800000000n;
 const ISSUER_SECRET = 0x1234567n;
+const FOREIGN_OWNER =
+  0x2c032008127acb719f8f2a62494ff55b9aa9b4afe21dd672e18ae6476efa162dn;
+const SOME_RULE =
+  0x12b5fc397285bde71910ae19d40b042d582e610fbd39db06a2e41bf34e6c2958n;
+let RECEIVE_OWNER = 0n;
+beforeAll(async () => {
+  RECEIVE_OWNER = (await pubkeyOwner(RECEIVE_POINT)).toBigInt();
+});
 const ATTACKER_SECRET = 0x7654321n;
 // Poseidon2 over the explicit field list, computed with @aztec/foundation outside this module.
 const DIGEST =
@@ -79,7 +89,16 @@ function receipt(
   value: bigint,
   extra: Partial<Receipt> = {},
 ): Receipt {
-  return { leafIndex, assetId: ASSET, value, receivedAt: NOW, ...extra };
+  return {
+    leafIndex,
+    assetId: ASSET,
+    value,
+    noteType: 0n,
+    conditionsHash: 0n,
+    owner: RECEIVE_OWNER,
+    receivedAt: NOW,
+    ...extra,
+  };
 }
 
 describe("payment request: encoding and signature", () => {
@@ -290,30 +309,60 @@ describe("payment request: payer-side single use", () => {
       ).value,
     ).toBe(1000n);
   });
+
+  it("open mode accepts exactly the signed minimum", async () => {
+    const open = await signPaymentRequest(openBody(), ISSUER_SECRET);
+    expect(
+      (
+        await authorizePayment(
+          open,
+          ctx(),
+          new InMemoryPaidRequestLedger(),
+          10n,
+        )
+      ).value,
+    ).toBe(10n);
+  });
+
+  it("a released request can be authorised again after a failed transaction", async () => {
+    const signed = await signPaymentRequest(fixedBody(), ISSUER_SECRET);
+    const ledger = new InMemoryPaidRequestLedger();
+    await authorizePayment(signed, ctx(), ledger);
+    await releasePayment(signed, ledger);
+    expect((await authorizePayment(signed, ctx(), ledger)).value).toBe(
+      250000000n,
+    );
+    expect(await reason(authorizePayment(signed, ctx(), ledger))).toBe(
+      "ALREADY_PAID",
+    );
+  });
 });
 
 describe("payment request: payee matcher and the dust phantom", () => {
-  it("a dust note before the real payment neither marks the request paid nor hides the payment", () => {
+  it("a dust note before the real payment neither marks the request paid nor hides the payment", async () => {
     const dust = receipt(5n, 1n);
     const real = receipt(9n, 250000000n);
-    const onlyDust = matchPayments(fixedBody(), [dust], 0n);
+    const onlyDust = await matchPayments(fixedBody(), [dust], 0n);
     expect(onlyDust.status).toBe("unpaid");
-    const report = matchPayments(fixedBody(), [real, dust], 0n);
+    const report = await matchPayments(fixedBody(), [real, dust], 0n);
     expect(report.status).toBe("paid");
-    expect(report.payment).toEqual(real);
+    expect(report.payments).toEqual([real]);
+    expect(report.total).toBe(250000000n);
     expect(report.rejected).toEqual([
       { receipt: dust, reason: "AMOUNT_OUT_OF_TERMS" },
     ]);
   });
 
-  it("names each rejection reason", () => {
-    const report = matchPayments(
+  it("names each rejection reason", async () => {
+    const report = await matchPayments(
       openBody(),
       [
         receipt(1n, 0n),
         receipt(2n, 500n, { assetId: OTHER_ASSET }),
         receipt(3n, 5n),
         receipt(4n, 500n, { receivedAt: EXPIRY + 61n }),
+        receipt(5n, 500n, { noteType: 2n, conditionsHash: SOME_RULE }),
+        receipt(6n, 500n, { owner: FOREIGN_OWNER }),
       ],
       60n,
     );
@@ -323,29 +372,77 @@ describe("payment request: payee matcher and the dust phantom", () => {
       "ASSET_MISMATCH",
       "AMOUNT_OUT_OF_TERMS",
       "LATE",
+      "NOT_PLAIN_NOTE",
+      "FOREIGN_OWNER",
     ]);
   });
 
-  it("a payment inside the grace window counts; the earliest qualifying leaf wins, later ones are duplicates", () => {
-    const late = receipt(4n, 500n, { receivedAt: EXPIRY + 60n });
-    const second = receipt(8n, 700n);
-    const report = matchPayments(openBody(), [second, late], 60n);
-    expect(report.payment).toEqual(late);
+  it("a conditional, multisig or ruled note never settles a request, even with the exact amount", async () => {
+    const value = 250000000n;
+    const clawback = receipt(3n, value, {
+      noteType: 2n,
+      conditionsHash: SOME_RULE,
+    });
+    const multisig = receipt(4n, value, { noteType: 1n });
+    const ruledPlain = receipt(5n, value, { conditionsHash: SOME_RULE });
+    const conditionalNoRule = receipt(6n, value, { noteType: 2n });
+    const report = await matchPayments(
+      fixedBody(),
+      [clawback, multisig, ruledPlain, conditionalNoRule],
+      0n,
+    );
+    expect(report.status).toBe("unpaid");
+    expect(report.payments).toEqual([]);
+    expect(report.rejected.map((r) => r.reason)).toEqual([
+      "NOT_PLAIN_NOTE",
+      "NOT_PLAIN_NOTE",
+      "NOT_PLAIN_NOTE",
+      "NOT_PLAIN_NOTE",
+    ]);
+  });
+
+  it("a note owned by another key never settles a request", async () => {
+    const report = await matchPayments(
+      fixedBody(),
+      [receipt(3n, 250000000n, { owner: FOREIGN_OWNER })],
+      0n,
+    );
+    expect(report.status).toBe("unpaid");
+    expect(report.rejected[0].reason).toBe("FOREIGN_OWNER");
+  });
+
+  it("open mode: an in-bounds front-run cannot displace the real payment; every in-bounds note counts", async () => {
+    const frontRun = receipt(5n, 10n);
+    const real = receipt(9n, 1000n);
+    const report = await matchPayments(openBody(), [real, frontRun], 0n);
+    expect(report.status).toBe("paid");
+    expect(report.payments).toEqual([frontRun, real]);
+    expect(report.total).toBe(1010n);
+    expect(report.duplicates).toEqual([]);
+  });
+
+  it("fixed mode: a payment inside the grace window counts; the earliest qualifying leaf wins, later ones are duplicates", async () => {
+    const value = 250000000n;
+    const late = receipt(4n, value, { receivedAt: EXPIRY + 60n });
+    const second = receipt(8n, value);
+    const report = await matchPayments(fixedBody(), [second, late], 60n);
+    expect(report.payments).toEqual([late]);
+    expect(report.total).toBe(value);
     expect(report.duplicates).toEqual([second]);
   });
 
   it("refuses a leaf listed twice and a negative grace", async () => {
     expect(
-      await reason(() =>
+      await reason(
         matchPayments(fixedBody(), [receipt(1n, 5n), receipt(1n, 6n)], 0n),
       ),
     ).toBe("INVALID_RECEIPTS");
-    expect(await reason(() => matchPayments(fixedBody(), [], -1n))).toBe(
+    expect(await reason(matchPayments(fixedBody(), [], -1n))).toBe(
       "INVALID_RECEIPTS",
     );
   });
 
-  it("property: receipts partition, and junk added anywhere never changes payment or duplicates", () => {
+  it("property: receipts partition, and junk added anywhere never changes payments or duplicates", async () => {
     let seed = 0x9e3779b9;
     const next = (n: number): number => {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -362,43 +459,61 @@ describe("payment request: payee matcher and the dust phantom", () => {
         used.add(i);
         return i;
       };
+      const body = next(2) === 0 ? openBody() : fixedBody();
+      const inTerms = body.amount.mode === "fixed" ? body.amount.value : 500n;
       const base: Receipt[] = [];
       for (let k = next(6); k > 0; k--) {
         base.push(
-          receipt(fresh(), values[next(values.length)], {
-            assetId: next(4) === 0 ? OTHER_ASSET : ASSET,
-            receivedAt: next(4) === 0 ? EXPIRY + 1n : NOW,
-          }),
+          receipt(
+            fresh(),
+            next(3) === 0 ? inTerms : values[next(values.length)],
+            {
+              assetId: next(4) === 0 ? OTHER_ASSET : ASSET,
+              receivedAt: next(4) === 0 ? EXPIRY + 1n : NOW,
+            },
+          ),
         );
       }
       const junk: Receipt[] = [];
       for (let k = next(5); k > 0; k--) {
-        const kind = next(3);
+        const kind = next(5);
         junk.push(
           kind === 0
             ? receipt(fresh(), 0n)
             : kind === 1
-              ? receipt(fresh(), 500n, { assetId: OTHER_ASSET })
-              : receipt(fresh(), 9n),
+              ? receipt(fresh(), inTerms, { assetId: OTHER_ASSET })
+              : kind === 2
+                ? receipt(fresh(), 9n)
+                : kind === 3
+                  ? receipt(fresh(), inTerms, {
+                      noteType: 2n,
+                      conditionsHash: SOME_RULE,
+                    })
+                  : receipt(fresh(), inTerms, { owner: FOREIGN_OWNER }),
         );
       }
-      const a = matchPayments(openBody(), base, 0n);
-      const b = matchPayments(openBody(), [...junk, ...base].reverse(), 0n);
+      const a = await matchPayments(body, base, 0n);
+      const b = await matchPayments(body, [...junk, ...base].reverse(), 0n);
       const all = [
-        a.payment,
+        ...a.payments,
         ...a.duplicates,
         ...a.rejected.map((r) => r.receipt),
-      ].filter((r): r is Receipt => r !== null);
+      ];
       expect(all.length).toBe(base.length);
       expect(new Set(all.map((r) => r.leafIndex)).size).toBe(base.length);
-      expect(b.payment).toEqual(a.payment);
+      expect(b.payments).toEqual(a.payments);
+      expect(b.total).toBe(a.total);
       expect(b.duplicates).toEqual(a.duplicates);
       expect(b.rejected.length).toBe(a.rejected.length + junk.length);
-      expect(a.status === "paid").toBe(a.payment !== null);
-      for (const d of a.duplicates) {
-        expect(a.payment !== null && a.payment.leafIndex < d.leafIndex).toBe(
-          true,
-        );
+      expect(a.status === "paid").toBe(a.payments.length > 0);
+      expect(a.total).toBe(a.payments.reduce((t, r) => t + r.value, 0n));
+      if (body.amount.mode === "fixed") {
+        expect(a.payments.length).toBeLessThanOrEqual(1);
+        for (const d of a.duplicates) {
+          expect(a.payments[0].leafIndex < d.leafIndex).toBe(true);
+        }
+      } else {
+        expect(a.duplicates).toEqual([]);
       }
     }
   });

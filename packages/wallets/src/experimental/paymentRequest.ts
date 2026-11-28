@@ -15,7 +15,8 @@ import {
   verify,
   type Signature,
 } from "../frost/frost.js";
-import { assertBjjSubgroupPoint, isEvenY } from "../note/keys.js";
+import { assertBjjSubgroupPoint, isEvenY, pubkeyOwner } from "../note/keys.js";
+import { NOTE_TYPE_STANDARD } from "../note/note.js";
 import { BASE8, SUBORDER, scalarMul, type Point } from "../tss/bjj.js";
 import { poseidon2 } from "../tss/hashToScalar.js";
 
@@ -71,30 +72,47 @@ export interface PaymentInstruction {
   requestId: bigint;
 }
 
-/** A note the payee's wallet found on the request's receive address. `receivedAt` is its block time. */
+/**
+ * A note the payee's wallet found on the request's receive address, with its decrypted type, rule hash and owner.
+ * `receivedAt` is its block time.
+ */
 export interface Receipt {
   leafIndex: bigint;
   assetId: bigint;
   value: bigint;
+  noteType: bigint;
+  conditionsHash: bigint;
+  owner: bigint;
   receivedAt: bigint;
 }
 
 export type ReceiptRejection =
+  | "NOT_PLAIN_NOTE"
+  | "FOREIGN_OWNER"
   | "ZERO_VALUE"
   | "ASSET_MISMATCH"
   | "AMOUNT_OUT_OF_TERMS"
   | "LATE";
 
+/**
+ * `fixed`: `payments` holds at most the earliest qualifying note; later qualifying notes are `duplicates`.
+ * `open`: any payer may pay inside the bounds, so every qualifying note is a payment and `total` is their sum.
+ */
 export interface MatchReport {
   status: "paid" | "unpaid";
-  payment: Receipt | null;
+  payments: Receipt[];
+  total: bigint;
   duplicates: Receipt[];
   rejected: { receipt: Receipt; reason: ReceiptRejection }[];
 }
 
-/** Payer-side single use. `markPaid` is test-and-set: it returns false when the key was already marked. */
+/**
+ * Payer-side single use. `markPaid` is test-and-set: it returns false when the key was already marked.
+ * `release` undoes a mark whose transaction never landed.
+ */
 export interface PaidRequestLedger {
   markPaid(key: string): Promise<boolean>;
+  release(key: string): Promise<void>;
 }
 
 export class InMemoryPaidRequestLedger implements PaidRequestLedger {
@@ -103,6 +121,9 @@ export class InMemoryPaidRequestLedger implements PaidRequestLedger {
     if (this.#paid.has(key)) return false;
     this.#paid.add(key);
     return true;
+  }
+  async release(key: string): Promise<void> {
+    this.#paid.delete(key);
   }
 }
 
@@ -254,14 +275,10 @@ export function identityPublicKey(identitySecret: bigint): Point {
   return scalarMul(identitySecret, BASE8);
 }
 
-/** `entropy` defaults to 64 fresh CSPRNG bytes; a repeated nonce across two messages reveals the key. */
+/** Nonce entropy is always fresh CSPRNG output: a nonce repeated across two messages reveals the identity key. */
 export async function signPaymentRequest(
   body: PaymentRequestBody,
   identitySecret: bigint,
-  entropy: { hiding: Uint8Array; binding: Uint8Array } = {
-    hiding: randomBytes(32),
-    binding: randomBytes(32),
-  },
 ): Promise<SignedPaymentRequest> {
   const issuer = identityPublicKey(identitySecret);
   const msg = encodeMessage(await paymentRequestDigest(body));
@@ -270,8 +287,8 @@ export async function signPaymentRequest(
     cs,
     SIGNER_ID,
     identitySecret,
-    entropy.hiding,
-    entropy.binding,
+    randomBytes(32),
+    randomBytes(32),
   );
   const rhos = await bindingFactors(cs, issuer, msg, [commitment]);
   const R = groupCommitment(cs, [commitment], rhos);
@@ -392,11 +409,25 @@ export async function authorizePayment(
   };
 }
 
+/** Undo `authorizePayment` in the payer's ledger when the payment transaction failed or was never sent. */
+export async function releasePayment(
+  signed: SignedPaymentRequest,
+  ledger: PaidRequestLedger,
+): Promise<void> {
+  await ledger.release(ledgerKey(signed.issuer, signed.body.requestId));
+}
+
+// A typed or ruled note (conditional, multisig) may carry a branch the payer keeps, so only a plain note owned by
+// the receive key settles a request.
 function rejection(
   body: PaymentRequestBody,
+  receiveOwner: bigint,
   r: Receipt,
   graceSeconds: bigint,
 ): ReceiptRejection | null {
+  if (r.noteType !== NOTE_TYPE_STANDARD || r.conditionsHash !== 0n)
+    return "NOT_PLAIN_NOTE";
+  if (r.owner !== receiveOwner) return "FOREIGN_OWNER";
   if (r.value === 0n) return "ZERO_VALUE";
   if (r.assetId !== body.assetId) return "ASSET_MISMATCH";
   if (!withinTerms(body.amount, r.value)) return "AMOUNT_OUT_OF_TERMS";
@@ -405,15 +436,14 @@ function rejection(
 }
 
 /**
- * Payee side. Every receipt lands in exactly one of payment, duplicates or rejected, so no receipt can hide
- * another; only a receipt that meets the signed terms can mark the request paid. The earliest qualifying
- * leaf is the payment; later qualifying ones are duplicates (funds received, still the payee's).
+ * Payee side. Every receipt lands in exactly one of payments, duplicates or rejected, so no receipt can hide
+ * another; only a plain note to the receive key that meets the signed terms can mark the request paid.
  */
-export function matchPayments(
+export async function matchPayments(
   body: PaymentRequestBody,
   receipts: readonly Receipt[],
   graceSeconds: bigint,
-): MatchReport {
+): Promise<MatchReport> {
   if (graceSeconds < 0n) {
     throw new PaymentRequestError(
       "INVALID_RECEIPTS",
@@ -433,18 +463,21 @@ export function matchPayments(
   const ordered = [...receipts].sort((a, b) =>
     a.leafIndex < b.leafIndex ? -1 : a.leafIndex > b.leafIndex ? 1 : 0,
   );
-  let payment: Receipt | null = null;
+  const receiveOwner = (await pubkeyOwner(body.receive.inPub)).toBigInt();
+  const payments: Receipt[] = [];
   const duplicates: Receipt[] = [];
   const rejected: MatchReport["rejected"] = [];
   for (const r of ordered) {
-    const reason = rejection(body, r, graceSeconds);
+    const reason = rejection(body, receiveOwner, r, graceSeconds);
     if (reason !== null) rejected.push({ receipt: r, reason });
-    else if (payment === null) payment = r;
+    else if (body.amount.mode === "open" || payments.length === 0)
+      payments.push(r);
     else duplicates.push(r);
   }
   return {
-    status: payment === null ? "unpaid" : "paid",
-    payment,
+    status: payments.length === 0 ? "unpaid" : "paid",
+    payments,
+    total: payments.reduce((sum, r) => sum + r.value, 0n),
     duplicates,
     rejected,
   };
