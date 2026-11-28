@@ -4,8 +4,10 @@
  * split into the rounds one participant runs. Round 1 deals Pedersen-VSS shares, which fixes the dealer set before
  * any public-key contribution is visible; round 2 reveals Feldman commitments with a Schnorr proof of possession of
  * the constant term. The compliance key is C = sum of every dealer's constant-term commitment, and no party ever
- * holds c. A complaint in either round aborts the ceremony and names the accused dealer: no share is ever
- * reconstructed in public, and a re-run draws fresh, independent polynomials.
+ * holds c. A complaint in either round aborts the ceremony and names the accuser and the accused dealer: no share
+ * is ever reconstructed in public, and a re-run draws fresh, independent polynomials. A complaint is the accuser's
+ * word only (nothing here adjudicates it), so an abort never decides who is at fault: re-run with the same
+ * threshold and the committee roster fixed before the ceremony, never with the accused dropped.
  *
  * Every participant object holds only its own polynomials and the shares dealt to it. How the private dealings
  * travel between machines is the caller's concern; the message types here carry secrets and are never logged.
@@ -494,7 +496,7 @@ export class CeremonyParticipant {
       const accused = [...new Set(this.#complaints.map((c) => c.accused))];
       throw new CeremonyError(
         "COMPLAINT",
-        `participant ${this.id} complained against dealer(s) ${accused.join(", ")}; the ceremony aborts and must be re-run without them`,
+        `participant ${this.id} complained against dealer(s) ${accused.join(", ")}; the ceremony aborts. A complaint is unadjudicated, so the accuser and the accused are equally suspect: re-run with the same threshold and roster`,
       );
     }
     if (accepted.size !== this.params.committeeSize)

@@ -61,6 +61,16 @@ function syncReasonOf(body: () => unknown): string {
   return "NO_ERROR";
 }
 
+async function messageOf(body: () => Promise<unknown>): Promise<string> {
+  try {
+    await body();
+  } catch (e) {
+    if (e instanceof CeremonyError) return e.message;
+    throw e;
+  }
+  return "NO_ERROR";
+}
+
 async function noteEphemeral(): Promise<{ eph: bigint; ephPub: Point }> {
   const eph = randScalar();
   return { eph, ephPub: scalarBaseMul(eph) };
@@ -100,6 +110,13 @@ describe("compliance key ceremony (GJKR, local participants)", () => {
       quorum,
     );
     expect(pointEq(scalarBaseMul(c), verified.complianceKey)).toBe(true);
+    const belowThreshold = interpolateAtZero(
+      new Map(run.shares.map((s) => [s.id, s.share])),
+      [1n, 3n],
+    );
+    expect(pointEq(scalarBaseMul(belowThreshold), verified.complianceKey)).toBe(
+      false,
+    );
   });
 
   it("a threshold of Chaum-Pedersen-checked partials recovers a note's CEK; fewer cannot", async () => {
@@ -281,6 +298,12 @@ describe("compliance key ceremony complaints abort the run", () => {
     expect(await reasonOf(() => m.participants.get(4n)!.revealFeldman())).toBe(
       "COMPLAINT",
     );
+    const guidance = await messageOf(() =>
+      m.participants.get(4n)!.revealFeldman(),
+    );
+    expect(guidance).toContain("equally suspect");
+    expect(guidance).toContain("same threshold and roster");
+    expect(guidance).not.toContain("without");
   });
 
   it("Feldman commitments that disagree with the dealt polynomial draw a complaint", async () => {
@@ -299,6 +322,15 @@ describe("compliance key ceremony complaints abort the run", () => {
     };
     const complaint = await m.participants.get(1n)!.acceptFeldman(reveals[2]);
     expect(complaint).toEqual({ accuser: 1n, accused: 3n, round: "feldman" });
+    const forgedPoP: FeldmanBroadcast = {
+      ...reveals[1],
+      pop: { ...reveals[1].pop, z: modSub(reveals[1].pop.z + 1n) },
+    };
+    expect(await m.participants.get(4n)!.acceptFeldman(forgedPoP)).toEqual({
+      accuser: 4n,
+      accused: 2n,
+      round: "feldman",
+    });
   });
 
   it("a participant refuses to attest a transcript other than the one it saw", async () => {
@@ -319,6 +351,20 @@ describe("compliance key ceremony complaints abort the run", () => {
     const digest = transcriptDigest(serializeTranscript(forged));
     expect(
       syncReasonOf(() => m.participants.get(2n)!.finish(forged, digest)),
+    ).toBe("TRANSCRIPT_MISMATCH");
+    const movedKey: CeremonyTranscript = {
+      ...honest,
+      verificationKeys: new Map(honest.verificationKeys).set(
+        2n,
+        honest.verificationKeys.get(3n)!,
+      ),
+    };
+    expect(
+      syncReasonOf(() =>
+        m.participants
+          .get(2n)!
+          .finish(movedKey, transcriptDigest(serializeTranscript(movedKey))),
+      ),
     ).toBe("TRANSCRIPT_MISMATCH");
     const share = m.participants
       .get(2n)!

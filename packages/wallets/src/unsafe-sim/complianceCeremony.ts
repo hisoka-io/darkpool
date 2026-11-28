@@ -52,7 +52,7 @@ export async function runLocalComplianceCeremony(
   if (complaints.length > 0)
     throw new CeremonyError(
       "COMPLAINT",
-      `dealing round complaints against ${[...new Set(complaints.map((c) => c.accused))].join(", ")}; re-run without them`,
+      `dealing round complaints by ${[...new Set(complaints.map((c) => c.accuser))].join(", ")} against ${[...new Set(complaints.map((c) => c.accused))].join(", ")}; the accuser and the accused are equally suspect: re-run with the same threshold and roster`,
     );
   const reveals: FeldmanBroadcast[] = [];
   for (const id of ids) {
@@ -67,7 +67,7 @@ export async function runLocalComplianceCeremony(
       if (complaint !== null)
         throw new CeremonyError(
           "COMPLAINT",
-          `participant ${complaint.accuser} complained against dealer ${complaint.accused} in the Feldman round; re-run without it`,
+          `participant ${complaint.accuser} complained against dealer ${complaint.accused} in the Feldman round; the accuser and the accused are equally suspect: re-run with the same threshold and roster`,
         );
     }
   }
