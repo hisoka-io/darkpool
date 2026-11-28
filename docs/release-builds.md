@@ -20,26 +20,26 @@ One build recipe, pinned end to end, so two builders on different machines produ
 - **Toolchain.** pnpm at the exact version in `packageManager` (`package.json`), Node at an exact patch version
   inside the Node 20 line that `.nvmrc` names, nargo at the version and
   checksum in `.github/actions/setup-nargo`, native bb at the version in `.github/actions/setup-bb`, and the exact
-  `@aztec/bb.js` and `@noir-lang/noir_js` versions in `packages/prover/package.json`. The release runs in a container
-  image pinned by digest that carries these tools.
+  `@aztec/bb.js` and `@noir-lang/noir_js` versions in `packages/prover/package.json`. The release will run in a
+  container image pinned by digest that carries these tools.
 - **Dependencies.** `pnpm install --frozen-lockfile` only, so the lockfile is the dependency set.
 - **Time and paths.** `SOURCE_DATE_EPOCH` is the tagged commit's timestamp, archives are packed with fixed file times
   and sorted entries, and the build runs from a fixed path so no absolute path leaks into an artifact.
 - **Circuits and verifiers.** `scripts/check-vk-identity.sh` recompiles every circuit from source, re-derives every
   verification key with native bb, and fails on any difference from the committed verifiers and `vk-hashes.json`. A
-  release runs it as a gate.
-- **Two builders.** The release workflow and an independent rebuild on a second machine both produce `SHA256SUMS`; the
-  release publishes only when the two files match.
+  release will run it as a gate.
+- **Two builders.** The release workflow and an independent rebuild on a second machine will both produce
+  `SHA256SUMS`; the release publishes only when the two files match.
 
 ## Signed
 
 - **Tags.** Every release is an annotated, signed git tag on a reviewed commit. Maintainer tag-signing keys live on
   hardware tokens.
-- **Artifacts.** The release workflow signs `SHA256SUMS` and each artifact with Sigstore keyless signing, using the
-  workflow's own OIDC identity, so the signature names the repository, workflow and commit that built it, and no
+- **Artifacts.** The release workflow will sign `SHA256SUMS` and each artifact with Sigstore keyless signing, using
+  the workflow's own OIDC identity, so the signature names the repository, workflow and commit that built it, and no
   long-lived signing key exists to leak.
-- **npm packages.** Packages publish with npm provenance (`npm publish --provenance`), which records a SLSA provenance
-  statement tying each tarball to its source commit and workflow run.
+- **npm packages.** Packages will publish with npm provenance (`npm publish --provenance`), which records a SLSA
+  provenance statement tying each tarball to its source commit and workflow run.
 
 ## Checking a release
 
@@ -47,8 +47,9 @@ One build recipe, pinned end to end, so two builders on different machines produ
 2. Verify the Sigstore signature on `SHA256SUMS` against the expected repository and workflow identity, then check
    each artifact against it. For npm packages, `npm audit signatures` checks registry signatures and provenance.
 3. Rebuild from the tag with the pinned recipe and compare hashes.
-4. Compare the release's VK hashes with the verifiers deployed on chain; `packages/evm-contracts/scripts/archive-deployment.sh`
-   records each deployed verifier's code hash for this comparison.
+4. Compare the release's VK hashes with the verifiers deployed on chain. The deploy record that `deploy.ts` writes holds
+   each deployed verifier's on-chain code hash, and `packages/evm-contracts/scripts/archive-deployment.sh` checks those
+   hashes against the compiled verifiers.
 
 ## Rollout
 

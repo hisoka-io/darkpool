@@ -21,11 +21,14 @@ Howl launches with strong team control for safety and publishes a clear roadmap 
 
 What the deployment script enforces today (`packages/evm-contracts/scripts/deploy.ts`):
 
-- Every stateful contract is a UUPS proxy. An OpenZeppelin `TimelockController` holds the admin and upgrader roles,
-  with a 48-hour minimum delay off the test chains.
+- DarkPool, NoxRegistry, NoxRewardPool and, when the Kage module is deployed, KageRegistry are UUPS proxies. An
+  OpenZeppelin `TimelockController` holds their default-admin and upgrader roles, with a 48-hour minimum delay off the
+  test chains. The other contracts (ComplianceRegistry, the Nox entry point and payment adapters, the bundle executor
+  and KageSettlement) are fixed deployments; the timelock administers ComplianceRegistry.
 - A 3-of-5 governance Safe is the only proposer, executor and canceller on that timelock.
-- A separate 2-of-3 guardian Safe holds the emergency pause role and cannot cancel timelock operations, so the pauser
-  cannot veto its own unpause. Off the test chains the two Safes share no owner.
+- A separate 2-of-3 guardian Safe holds the DarkPool pause role, the NoxRegistry and KageRegistry slasher roles, and
+  the NoxRewardPool operational admin and reward-distributor roles. It cannot cancel timelock operations, so the
+  pauser cannot veto its own unpause. Off the test chains the two Safes share no owner.
 - The deploying key renounces every role before the script exits.
 
 The roadmap moves this control step by step from the team to a security council, and then to a kernel that nobody can

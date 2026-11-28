@@ -170,8 +170,8 @@ describe("multisig note VIEW layer (FROST accounts, decoupled owner/view, member
     expect(isEvenY(rolled.viewPub)).toBe(true);
   });
 
-  // The treasury-clustering fix: distinct indices must yield distinct on-chain tags, or one log filter
-  // recovers a group's entire inbound history.
+  // Distinct indices must yield distinct on-chain tags, or one log filter recovers a group's entire inbound
+  // history.
   it("address: rotating the index yields a different tag under the same group", async () => {
     const a = await multisigAddress(gpk, v, 0n);
     const b = await multisigAddress(gpk, v, a.index + 1n);

@@ -7,7 +7,7 @@ so it does not enter `nargo test` there or the circuit-guard call-site baselines
 
 Every mint binds the note's `psi` to the compliance ECDH secret:
 
-- `assert(note.psi == psi(cek))` — `packages/circuits/shared/src/mint.nr:53`
+- `assert(note.psi == psi(cek))`: `packages/circuits/shared/src/mint.nr:53`
 - `cek = (eph * C).x` — `packages/circuits/shared/src/common/kem.nr:6-9`
 
 That scalar mul decodes `eph` with `ScalarField<63>::from`, whose wNAF slices come from an **unconstrained**

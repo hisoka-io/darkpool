@@ -1,10 +1,11 @@
 /**
  * Fresh pre-mainnet deployment of the DarkPool + NOX contract set under governance.
  *
- * All stateful contracts are UUPS proxies initialized atomically (impl + initialize in one tx).
+ * DarkPool, NoxRegistry, NoxRewardPool and KageRegistry are UUPS proxies initialized atomically (impl +
+ * initialize in one tx); the other contracts are fixed deployments.
  * Governance:
  *   - OZ TimelockController (TIMELOCK_MIN_DELAY_SECS, default 48h) holds DEFAULT_ADMIN + UPGRADER on every
- *     contract.
+ *     proxy and administers ComplianceRegistry.
  *   - Governance Safe (3-of-5, out-of-band) is the sole proposer, executor and canceller on the
  *     Timelock. OZ grants CANCELLER to every proposer in the constructor, so the holder set is asserted
  *     exhaustively rather than probed address by address.
@@ -20,10 +21,10 @@
  *
  * Required env:
  *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller
- *   GUARDIAN_SAFE  guardian multisig (2-of-3), DarkPool pauser, NoxRegistry slasher, NoxRewardPool
- *                  admin + distributor. Explicitly NOT a Timelock canceller. Off test chains no owner of
- *                  one Safe may own the other, and each Safe needs a threshold of at least 2, no enabled
- *                  module and no guard (warnings on test chains), and must run the official Safe v1.3.0 or
+ *   GUARDIAN_SAFE  guardian multisig (2-of-3), DarkPool pauser, NoxRegistry and KageRegistry slasher,
+ *                  NoxRewardPool admin + distributor. Explicitly NOT a Timelock canceller. Off test chains
+ *                  no owner of one Safe may own the other, and each Safe needs a threshold of at least 2, no
+ *                  enabled module and no guard (warnings on test chains), and must run the official Safe v1.3.0 or
  *                  v1.4.1 proxy code (SAFE_PROXY_CODE_HASHES) over an official Safe v1.3.0 or v1.4.1
  *                  singleton (SAFE_SINGLETONS).
  *   STAKING_TOKEN  ERC20 staking token. Required off local; a dev MockERC20 is deployed only on
@@ -1802,7 +1803,7 @@ export async function deploy(
   console.log(`  Classified fee assets: ${feeAssets.join(", ")}`);
   console.log();
 
-  console.log("Step 7b: ComplianceRegistry (social audit log)...");
+  console.log("Step 7b: ComplianceRegistry (disclosure log)...");
   const complianceRegistry = await (
     await ethers.getContractFactory("ComplianceRegistry")
   ).deploy(timelockAddr, committeeThreshold, committeeSize);

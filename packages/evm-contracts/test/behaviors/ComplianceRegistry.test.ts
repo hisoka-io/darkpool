@@ -17,7 +17,7 @@ async function deployRegistryFixture() {
   return { registry, admin, member, outsider };
 }
 
-describe("ComplianceRegistry: member-gated attestation log", function () {
+describe("ComplianceRegistry: member-gated disclosure log", function () {
   describe("recordAction access control (the ACTUAL registered-member set)", function () {
     it("lets a registered member emit ComplianceAction", async function () {
       const { registry, admin, member } = await loadFixture(
