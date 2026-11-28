@@ -1,18 +1,18 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import type { EventLog, TransactionReceipt } from "ethers";
+import type { EventLog, HDNodeWallet, TransactionReceipt } from "ethers";
 import { publicKey } from "@hisoka/wallets";
 import { deployDarkPoolFixture } from "../helpers/fixtures";
 import { TestWallet } from "../helpers/TestWallet";
 
-async function freshAccount(): Promise<ethers.Wallet> {
+async function freshAccount(): Promise<HDNodeWallet> {
   const account = ethers.Wallet.createRandom().connect(ethers.provider);
   await ethers.provider.send("hardhat_setBalance", [
     account.address,
     ethers.toQuantity(ethers.parseEther("10")),
   ]);
-  return account as unknown as ethers.Wallet;
+  return account;
 }
 
 function senderOf(receipt: TransactionReceipt | null): string {
