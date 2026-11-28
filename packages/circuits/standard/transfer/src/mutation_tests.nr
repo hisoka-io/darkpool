@@ -156,6 +156,12 @@ fn m_old_note_version() {
     o.note_version = 2;
     v(rin(), o, SCALAR, 0, memo(), MEPH, change(), CEPH);
 }
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_old_conditions_hash() {
+    let mut o = old();
+    o.conditions_hash = 1;
+    v(rin(), o, SCALAR, 0, memo(), MEPH, change(), CEPH);
+}
 #[test(should_fail_with = "memo asset mismatch")]
 fn m_old_asset_mismatch() {
     let mut o = old();

@@ -1,0 +1,7 @@
+func 0
+private parameters: [w0, w1]
+public parameters: []
+return values: [w2, w3]
+BLACKBOX::MULTI_SCALAR_MUL points: [1, 17631683881184975370165255887551781615748388533673675138860], scalars: [w0, w1], predicate: 1, outputs: [w4, w5]
+ASSERT w2 = w4
+ASSERT w3 = w5

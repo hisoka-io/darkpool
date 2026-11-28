@@ -115,6 +115,12 @@ fn settle_reject_input_version() {
     a.note_in.note_version = 2;
     let _ = run_settle(a);
 }
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn settle_reject_input_conditions_hash() {
+    let mut a = settle_args();
+    a.note_in.conditions_hash = 1;
+    let _ = run_settle(a);
+}
 
 #[test(should_fail_with = "Field failed to decompose into specified 20 limbs")]
 fn settle_reject_input_asset_over_160_bits() {

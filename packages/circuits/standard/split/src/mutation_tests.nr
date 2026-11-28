@@ -72,6 +72,13 @@ fn m_in_note_version() {
     ni.note_version = 2;
     run(cx, cy, ni, SCALAR, 0, out1(), EPH1, out2(), EPH2);
 }
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_in_conditions_hash() {
+    let (cx, cy) = compliance();
+    let mut ni = note_in();
+    ni.conditions_hash = 1;
+    run(cx, cy, ni, SCALAR, 0, out1(), EPH1, out2(), EPH2);
+}
 #[test(should_fail_with = "out1 asset mismatch")]
 fn m_in_asset_mismatch() {
     let (cx, cy) = compliance();

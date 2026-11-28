@@ -24,6 +24,10 @@ fn main(
 ) -> pub (Field, Field, [Field; 7]) {
     let computed_id = Poseidon2::hash([val, asset_id, timelock, owner_x, owner_y, salt], 6);
     assert(computed_id == memo_id, "memo id mismatch");
+    // Width asserts, then casts: an over-wide value fails instead of wrapping, and the casts lose their
+    // full-field decomposition. publicTransfer bounds the timelock to u64 and the contract ceilings the timestamp.
+    timelock.assert_max_bit_size::<64>();
+    current_timestamp.assert_max_bit_size::<64>();
     assert(
         (timelock == 0) | (current_timestamp as u64 >= timelock as u64),
         "Timelock has not expired",

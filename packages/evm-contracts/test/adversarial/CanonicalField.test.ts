@@ -43,8 +43,14 @@ interface Shape {
 
 const SHAPES: Record<Entrypoint, Shape> = {
   deposit: { length: 13, compliance: [0, 1], preChecked: [] },
-  withdraw: { length: 17, compliance: [3, 4], root: 6, preChecked: [] },
-  withdrawMultisig: { length: 17, compliance: [3, 4], root: 6, preChecked: [] },
+  // [1] recipient must fit 160 bits before verify.
+  withdraw: { length: 17, compliance: [3, 4], root: 6, preChecked: [1] },
+  withdrawMultisig: {
+    length: 17,
+    compliance: [3, 4],
+    root: 6,
+    preChecked: [1],
+  },
   privateTransfer: { length: 24, compliance: [0, 1], root: 3, preChecked: [] },
   transferMultisig: { length: 24, compliance: [0, 1], root: 3, preChecked: [] },
   join: { length: 14, compliance: [0, 1], root: 4, preChecked: [] },
@@ -93,6 +99,7 @@ async function validVector(
   if (entry.startsWith("withdraw")) {
     pi[0] = b32(0n);
     pi[1] = ethers.zeroPadValue((await ethers.getSigners())[5].address, 32);
+    pi[2] = b32(0n);
     pi[7] = ethers.zeroPadValue(tokenAddr, 32);
   }
   if (entry === "publicClaim") {
@@ -133,6 +140,51 @@ describe("canonical-field guard on every public-input word", function () {
       );
       await expect(darkPool[entry]("0x", base), `${entry} canonical`).to.not.be
         .reverted;
+    });
+  }
+
+  for (const entry of ["withdraw", "withdrawMultisig"] as const) {
+    it(`${entry}: a recipient word with any bit above 160 reverts NonCanonicalRecipient before verify`, async function () {
+      const { darkPool, token, memoId } = await loadFixture(fixture);
+      const base = await validVector(
+        darkPool,
+        entry,
+        await token.getAddress(),
+        memoId,
+      );
+      const address = BigInt(base[1]);
+      for (const bit of [160n, 200n, 253n]) {
+        const pi = [...base];
+        pi[1] = b32(address + (1n << bit));
+        await expect(
+          darkPool[entry]("0x", pi),
+          `${entry} bit ${bit}`,
+        ).to.be.revertedWithCustomError(darkPool, "NonCanonicalRecipient");
+      }
+      const maxAddress = [...base];
+      maxAddress[1] = b32((1n << 160n) - 1n);
+      await expect(darkPool[entry]("0x", maxAddress)).to.not.be.reverted;
+    });
+  }
+
+  for (const entry of ["withdraw", "withdrawMultisig"] as const) {
+    it(`${entry}: a nonzero intent_hash to a recipient without code reverts UnusedIntentHash`, async function () {
+      const { darkPool, token, memoId } = await loadFixture(fixture);
+      const base = await validVector(
+        darkPool,
+        entry,
+        await token.getAddress(),
+        memoId,
+      );
+      for (const intent of [1n, 1n << 200n, BN254_FR - 1n]) {
+        const pi = [...base];
+        pi[2] = b32(intent);
+        await expect(
+          darkPool[entry]("0x", pi),
+          `${entry} intent ${intent}`,
+        ).to.be.revertedWithCustomError(darkPool, "UnusedIntentHash");
+      }
+      await expect(darkPool[entry]("0x", base)).to.not.be.reverted;
     });
   }
 
@@ -225,9 +277,10 @@ describe("canonical-field guard on every public-input word", function () {
       const redirected = [...pi];
       redirected[1] = b32(BigInt(pi[1]) + BN254_FR);
       expect(await reducing.verify("0x", redirected)).to.equal(true);
+      // recipient + p always sets a bit above 160, so the recipient guard fires before the field guard.
       await expect(
         darkPool.withdraw("0x", redirected),
-      ).to.be.revertedWithCustomError(darkPool, "NonCanonicalField");
+      ).to.be.revertedWithCustomError(darkPool, "NonCanonicalRecipient");
     });
 
     it("a settled module nullifier cannot be spent again as nf + p", async function () {

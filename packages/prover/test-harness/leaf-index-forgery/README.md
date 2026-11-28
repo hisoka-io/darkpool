@@ -4,11 +4,12 @@ Test-only. Not a production circuit, not a workspace member of `packages/circuit
 
 ## What it closes
 
-`assert_parents_bound` (`packages/circuits/shared/src/common/note.nr:77-83`) narrows the spend indexes with
-`indexes[i] as u32`. That cast **truncates silently**: `3 as u32 == (2^32 + 3) as u32`. So the parents binding
-contributes nothing to bounding the index — `the_parents_cast_aliases` pins this against the real function.
+`assert_parents_bound` (`packages/circuits/shared/src/common/note.nr:82-88`) narrows the spend indexes through
+`leaf_index_u32`, which width-asserts 32 bits before the cast, so it rejects `2^32 + 3` on its own
+(`the_parents_binding_rejects_an_over_wide_index` pins this against the real function). A bare `as u32` would
+truncate silently: `3 as u32 == (2^32 + 3) as u32`.
 
-The same `leaf_index` witness reaches `nullifier(psi, leaf_index)` (`spend.nr:18`) as a **raw Field**. If the
+The same `leaf_index` witness reaches `nullifier(psi, leaf_index)` (`spend.nr:20`) as a **raw Field**. If the
 index were unbounded, `k` and `2^32 + k` would drive the identical Merkle path (the path only ever consumes 32
 bits) while producing two different nullifiers for one committed leaf — a repeatable double-spend of every
 note in the pool.
@@ -50,15 +51,15 @@ nargo test                   # the differential (7 tests)
 
 ## What the tests establish
 
-| test                                                          | establishes                                                                                                                |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `nullifier_mirror_matches_the_kat`                            | the reproduced nullifier matches the committed production KAT                                                              |
-| `modelled_body_matches_the_real_inclusion_proof`              | the modelled body agrees with the real function on an honest witness, so the ablation differs in exactly one thing         |
-| `real_inclusion_proof_rejects_out_of_range_index`             | **production guard**, exercised against the REAL circuit function, not a mirror                                            |
-| `the_parents_cast_aliases`                                    | **the differential**: `assert_parents_bound` accepts the out-of-range index, so only the range check stops `k` vs `2^32+k` |
-| `unbound_index_yields_two_nullifiers_for_one_leaf`            | **the consequence**: path bits derived from the forged index reproduce the honest root while the nullifier differs         |
-| `modelled_body_still_rejects_a_wrong_sibling`                 | membership is genuinely enforced without the index binding (not vacuous)                                                   |
-| `modelled_body_still_rejects_a_right_child_at_an_empty_level` | LeanIMT canonicality still enforced                                                                                        |
+| test                                                          | establishes                                                                                                        |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `nullifier_mirror_matches_the_kat`                            | the reproduced nullifier matches the committed production KAT                                                      |
+| `modelled_body_matches_the_real_inclusion_proof`              | the modelled body agrees with the real function on an honest witness, so the ablation differs in exactly one thing |
+| `real_inclusion_proof_rejects_out_of_range_index`             | **production guard**, exercised against the REAL circuit function, not a mirror                                    |
+| `the_parents_binding_rejects_an_over_wide_index`              | **second guard**: `assert_parents_bound` width-asserts the index, so it rejects `2^32+k` on its own                |
+| `unbound_index_yields_two_nullifiers_for_one_leaf`            | **the consequence**: path bits derived from the forged index reproduce the honest root while the nullifier differs |
+| `modelled_body_still_rejects_a_wrong_sibling`                 | membership is genuinely enforced without the index binding (not vacuous)                                           |
+| `modelled_body_still_rejects_a_right_child_at_an_empty_level` | LeanIMT canonicality still enforced                                                                                |
 
 ## Anti-drift guard
 

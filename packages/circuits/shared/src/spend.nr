@@ -12,6 +12,8 @@ fn spend_membership_nullifier(
     path: [Field; TREE_DEPTH],
 ) -> (Field, Field) {
     assert(note.note_version == NOTE_VERSION, "unexpected note version");
+    // No spend circuit enforces a rule, so a note committing to one must not be spendable here.
+    assert(note.conditions_hash == 0, "unexpected note conditions_hash");
     assert_asset_id(note.asset_id);
     let leaf = note.leaf();
     let computed_root = lean_imt_inclusion_proof(leaf, leaf_index, path);

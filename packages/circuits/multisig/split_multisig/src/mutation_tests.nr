@@ -304,6 +304,22 @@ fn m_old_note_version() {
         EPH_2,
     );
 }
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_old_conditions_hash() {
+    let mut n = inp();
+    n.conditions_hash = 1;
+    v(
+        gpk(),
+        r(),
+        super::KAT_FROST_Z,
+        n,
+        0,
+        o1(),
+        EPH_1,
+        o2(),
+        EPH_2,
+    );
+}
 #[test(should_fail_with = "out1 asset mismatch")]
 fn m_old_asset_mismatch() {
     let mut n = inp();

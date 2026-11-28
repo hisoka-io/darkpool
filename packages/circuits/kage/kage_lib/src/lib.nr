@@ -19,7 +19,7 @@ global CT_LEN: u32 = 7;
 // hash(vk) == key_hash literally, so any other value (zero included) rejects every proof. That check lives in
 // barretenberg, not the stdlib, so this must stay a compile-time constant.
 pub global INTENT_VK_HASH: Field =
-    0x23a046bae6af32b5e02a21ef5713d7106b9676d49173825f82da7c4fdeae1dca;
+    0x1cd5ceab3c69dd8565042c07da330f1852fd94b5340d9ea5ee0cb30f66605c03;
 pub global PROOF_TYPE: u32 = 6;
 // Compiled swap_intent recursion widths; regenerate with INTENT_VK_HASH on any swap_intent change.
 pub global INTENT_VK_LEN: u32 = 115;

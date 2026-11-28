@@ -15,7 +15,7 @@ esac
 # exits on the first match, `echo` dies of SIGPIPE, and pipefail promotes 141 to the pipeline status -- so a
 # PRESENT pattern reported FAILURE roughly one run in three. A mandatory gate that cries wolf gets ignored.
 
-HARNESSES=(frost-forgery psi-cek-forgery leaf-index-forgery)
+HARNESSES=(frost-forgery psi-cek-forgery leaf-index-forgery msm-forgery)
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/ci/lib/test-counts.sh
 source "$REPO_ROOT/scripts/ci/lib/test-counts.sh"
@@ -31,8 +31,19 @@ required_tests_for() {
     psi-cek-forgery)
       echo "forgery_rejected_by_binding_63 forgery_rejected_by_binding_64 forged_witness_passes_every_guard_except_the_binding ablated_rig_still_rejects_a_mutated_psi" ;;
     leaf-index-forgery)
-      echo "unbound_index_yields_two_nullifiers_for_one_leaf modelled_body_still_rejects_a_wrong_sibling modelled_body_still_rejects_a_right_child_at_an_empty_level real_inclusion_proof_rejects_out_of_range_index" ;;
+      echo "unbound_index_yields_two_nullifiers_for_one_leaf modelled_body_still_rejects_a_wrong_sibling modelled_body_still_rejects_a_right_child_at_an_empty_level real_inclusion_proof_rejects_out_of_range_index the_parents_binding_rejects_an_over_wide_index" ;;
+    msm-forgery)
+      echo "probe_matches_generator_addition acvm_rejects_lo_limb_at_2_128 acvm_rejects_hi_limb_at_2_128 acvm_rejects_scalar_at_or_above_q" ;;
     *) echo "" ;;
+  esac
+}
+
+# Step 1 per harness: the three source-mirroring harnesses diff their mirror against the real code; the MSM probe
+# mirrors no source and instead pins its compiled ACIR shape.
+anti_drift_for() {
+  case "$1" in
+    msm-forgery) echo "check-acir-shape.sh" ;;
+    *) echo "check-byte-identity.sh" ;;
   esac
 }
 
@@ -56,8 +67,9 @@ for h in "${HARNESSES[@]}"; do
   echo "==================== $h ===================="
   [ -d "$dir" ] || { echo "FAIL: harness $h missing at $dir"; failed=1; continue; }
 
-  ( cd "$dir" && ./check-byte-identity.sh ) \
-    || { echo "FAIL: harness $h step 1 (check-byte-identity) failed"; failed=1; continue; }
+  drift_check="$(anti_drift_for "$h")"
+  ( cd "$dir" && "./$drift_check" ) \
+    || { echo "FAIL: harness $h step 1 ($drift_check) failed"; failed=1; continue; }
 
   test_out="$(cd "$dir" && nargo test 2>&1)"; test_rc=$?
   echo "$test_out"
@@ -98,7 +110,7 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 if [ "$REJECT_ONLY" -eq 1 ]; then
-  echo "run-forgery-harnesses: all 3 harnesses PASS (anti-drift + asserted reject battery; accept paths not run)"
+  echo "run-forgery-harnesses: all ${#HARNESSES[@]} harnesses PASS (anti-drift + asserted reject battery; accept paths not run)"
 else
-  echo "run-forgery-harnesses: all 3 harnesses PASS (anti-drift + asserted reject battery + accept-path)"
+  echo "run-forgery-harnesses: all ${#HARNESSES[@]} harnesses PASS (anti-drift + asserted reject battery + accept-path)"
 fi

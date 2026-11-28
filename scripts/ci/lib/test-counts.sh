@@ -7,7 +7,7 @@ declare -A VITEST_PASSED=(
   [howl-protocol]=276
   [wallets]=417
   [adaptors]=67
-  [prover]=77
+  [prover]=102
   [howl-e2e]=15
   [wallet-runtime]=215
   [pss-client]=206
@@ -27,18 +27,18 @@ KAGE_NATIVE_TESTS=2
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
-  [shared]=69
+  [shared]=73
   [deposit]=21
-  [withdraw]=30
-  [transfer]=50
-  [split]=40
-  [join]=43
-  [public_claim]=34
-  [withdraw_multisig]=38
-  [transfer_multisig]=55
-  [split_multisig]=48
-  [join_multisig]=60
-  [kage_lib]=90
+  [withdraw]=31
+  [transfer]=51
+  [split]=41
+  [join]=45
+  [public_claim]=36
+  [withdraw_multisig]=39
+  [transfer_multisig]=56
+  [split_multisig]=49
+  [join_multisig]=50
+  [kage_lib]=92
   [swap_intent]=1
   [swap_settle]=1
 )
@@ -48,13 +48,14 @@ declare -A HARNESS_TESTS=(
   [frost-forgery]=8
   [psi-cek-forgery]=11
   [leaf-index-forgery]=7
+  [msm-forgery]=4
 )
-# One native-bb verified proof per harness accept path.
-FORGERY_VERIFIED_PROOFS=3
+# One native-bb verified proof per mirroring harness accept path, plus the MSM probe's two consistent witnesses.
+FORGERY_VERIFIED_PROOFS=5
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=717
+  [test:fast]=721
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).

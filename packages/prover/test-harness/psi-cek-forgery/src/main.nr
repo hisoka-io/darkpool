@@ -22,7 +22,7 @@
 //
 // SCOPE -- WHY THIS IS NOT A DOUBLE-SPEND. `psi` is one of the 8 PLAINTEXT fields of the leaf commitment
 // (circuits/shared/src/common/note.nr:42,56) and `verify_spend` reads `note.psi` from that committed note
-// rather than re-deriving it (circuits/shared/src/spend.nr:18). The Merkle inclusion proof therefore pins psi
+// rather than re-deriving it (circuits/shared/src/spend.nr:20). The Merkle inclusion proof therefore pins psi
 // for the entire life of the note, so one leaf can never yield two nullifiers. `psi_is_merkle_bound_not_rederived`
 // pins that structural fact so a future refactor that starts re-deriving psi on the spend path fails here.
 //

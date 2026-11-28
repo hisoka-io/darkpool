@@ -10,19 +10,19 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 // Keyed by artifact path: every generated verifier declares `contract HonkVerifier`, so the NAME is not a key.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24006,
-  "DarkPool.sol/DarkPool.json": 17896,
+  "DarkPool.sol/DarkPool.json": 18021,
   "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 2399,
   "libraries/PublicMemoLib.sol/PublicMemoLib.json": 1922,
   "verifiers/KageVerifier.sol/HonkVerifier.json": 18185,
-  "verifiers/JoinMultisigVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/TransferMultisigVerifier.sol/HonkVerifier.json": 17066,
-  "verifiers/SplitMultisigVerifier.sol/HonkVerifier.json": 17067,
+  "verifiers/JoinMultisigVerifier.sol/HonkVerifier.json": 17066,
+  "verifiers/TransferMultisigVerifier.sol/HonkVerifier.json": 17067,
+  "verifiers/SplitMultisigVerifier.sol/HonkVerifier.json": 17068,
   "verifiers/JoinVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/SplitVerifier.sol/HonkVerifier.json": 17068,
+  "verifiers/SplitVerifier.sol/HonkVerifier.json": 17066,
   "verifiers/TransferVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 17068,
-  "verifiers/WithdrawMultisigVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/PublicClaimVerifier.sol/HonkVerifier.json": 16857,
+  "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16856,
+  "verifiers/WithdrawMultisigVerifier.sol/HonkVerifier.json": 17068,
+  "verifiers/PublicClaimVerifier.sol/HonkVerifier.json": 16856,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16856,
 };
 
