@@ -1,0 +1,10 @@
+[package]
+name = "keystore_register"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+keystore_lib = { path = "../keystore_lib" }
+ecdh = { path = "../../vendor/ecdh" }
+poseidon = { path = "../../vendor/poseidon" }

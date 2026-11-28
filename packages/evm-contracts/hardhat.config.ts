@@ -220,6 +220,8 @@ const VERIFIER_OVERRIDES = Object.fromEntries(
     "SplitMultisigVerifier",
     "JoinMultisigVerifier",
     "KageVerifier",
+    "KeystoreRegisterVerifier",
+    "KeystoreRotateVerifier",
   ].map((name) => [
     `contracts/verifiers/${name}.sol`,
     solc(RUNTIME_TUNED_RUNS),
