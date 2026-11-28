@@ -5,11 +5,11 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=417
+  [wallets]=434
   [adaptors]=68
   [prover]=77
   [howl-e2e]=15
-  [wallet-runtime]=214
+  [wallet-runtime]=216
   [pss-client]=206
   [pss-server]=103
 )
