@@ -87,15 +87,17 @@ const BJJ_SUBGROUP_ORDER =
 // that matches it.
 const DEFAULT_GOVERNANCE_DELAY = 48n * 60n * 60n;
 const UINT48_MAX = 2n ** 48n - 1n;
-// The test chains: the in-process chain, Arbitrum Sepolia and Sepolia. A delay below the production default is a
-// testnet affordance; anywhere else it would hand governance an instant path around the review window. Every other
-// launch-chain rule below (fee asset, staking token, stake amounts, compliance key source, Safe owners and controls,
-// multisig verifier stub) is likewise relaxed only here.
+// The test chains: the in-process chain, Arbitrum Sepolia, Sepolia and Avalanche Fuji. A delay below the production
+// default is a testnet affordance; anywhere else it would hand governance an instant path around the review window.
+// Every other launch-chain rule below (fee asset, staking token, stake amounts, compliance key source, Safe owners and
+// controls, multisig verifier stub) is likewise relaxed only here.
 const IN_PROCESS_CHAIN_ID = 31337n;
+const AVALANCHE_FUJI_CHAIN_ID = 43113n;
 const SHORT_DELAY_CHAIN_IDS: ReadonlySet<bigint> = new Set([
   IN_PROCESS_CHAIN_ID,
   421614n,
   11155111n,
+  AVALANCHE_FUJI_CHAIN_ID,
 ]);
 
 const UNSTAKE_DELAY = 86400n; // contract minimum (1 day)
@@ -135,18 +137,89 @@ export function launchRulesChainId(
   return forkedChainId;
 }
 
-// Hardhat's own metadata call names the forked chain; any other node (anvil, a live RPC) does not answer it, and a
-// fork there is rehearsed under the forked chain's own id instead.
+// Public RPCs cap eth_getLogs ranges (Avalanche Fuji's public endpoint allows 100 blocks), so every log scan from a
+// deploy block reads the range in windows no wider than LOG_QUERY_MAX_BLOCKS.
+const DEFAULT_LOG_QUERY_MAX_BLOCKS = 100;
+
+export function logQueryMaxBlocks(): number {
+  const raw = (process.env.LOG_QUERY_MAX_BLOCKS ?? "").trim();
+  if (raw === "") return DEFAULT_LOG_QUERY_MAX_BLOCKS;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(
+      `LOG_QUERY_MAX_BLOCKS=${raw} must be a positive integer block count.`,
+    );
+  }
+  return value;
+}
+
+interface LogQueryable<E> {
+  queryFilter(
+    filter: never,
+    fromBlock: number,
+    toBlock: number,
+  ): Promise<readonly E[]>;
+}
+
+/** Every log matching `filter` from `fromBlock` to `toBlock` inclusive, read in windows of `maxBlocks`. */
+export async function queryFilterChunked<E>(
+  contract: LogQueryable<E>,
+  filter: unknown,
+  fromBlock: number,
+  toBlock: number,
+  maxBlocks: number = logQueryMaxBlocks(),
+): Promise<E[]> {
+  if (!Number.isSafeInteger(maxBlocks) || maxBlocks < 1) {
+    throw new Error(
+      `log query window ${maxBlocks} must be a positive integer.`,
+    );
+  }
+  const events: E[] = [];
+  for (let start = fromBlock; start <= toBlock; start += maxBlocks) {
+    const end = Math.min(toBlock, start + maxBlocks - 1);
+    events.push(...(await contract.queryFilter(filter as never, start, end)));
+  }
+  return events;
+}
+
+export class ForkedNetworkMetadataError extends Error {
+  constructor(detail: string) {
+    super(
+      `hardhat_metadata forkedNetwork is malformed (${detail}); expected null, absent, or { chainId: positive integer }.`,
+    );
+    this.name = "ForkedNetworkMetadataError";
+  }
+}
+
+// Hardhat leaves forkedNetwork absent when unforked and anvil answers null, so both read as no fork.
+export function forkedChainIdFromMetadata(metadata: unknown): bigint | null {
+  if (typeof metadata !== "object" || metadata === null) return null;
+  const forkedNetwork: unknown = (metadata as { forkedNetwork?: unknown })
+    .forkedNetwork;
+  if (forkedNetwork === undefined || forkedNetwork === null) return null;
+  if (typeof forkedNetwork !== "object") {
+    throw new ForkedNetworkMetadataError(`got ${typeof forkedNetwork}`);
+  }
+  const chainId: unknown = (forkedNetwork as { chainId?: unknown }).chainId;
+  if (
+    typeof chainId !== "number" ||
+    !Number.isSafeInteger(chainId) ||
+    chainId <= 0
+  ) {
+    throw new ForkedNetworkMetadataError(`chainId ${String(chainId)}`);
+  }
+  return BigInt(chainId);
+}
+
+// Hardhat's own metadata call names the forked chain; a node that does not answer it is rehearsed under its own id.
 async function forkedChainId(): Promise<bigint | null> {
-  let metadata: { forkedNetwork?: { chainId: number } };
+  let metadata: unknown;
   try {
     metadata = await ethers.provider.send("hardhat_metadata", []);
   } catch {
     return null;
   }
-  return metadata.forkedNetwork === undefined
-    ? null
-    : BigInt(metadata.forkedNetwork.chainId);
+  return forkedChainIdFromMetadata(metadata);
 }
 
 export interface LaunchTokens {
@@ -1110,9 +1183,11 @@ export async function roleHolderProblems(
     for (const holder of entry.holders) add(entry.role, holder);
     for (const account of probe.keys()) add(entry.role, account);
   }
-  for (const event of await contract.queryFilter(
+  for (const event of await queryFilterChunked(
+    contract,
     contract.getEvent("RoleGranted"),
     fromBlock,
+    await ethers.provider.getBlockNumber(),
   )) {
     if ("args" in event) {
       add(
@@ -1941,15 +2016,20 @@ export async function deploy(
   // Timelock was deployed in this run, so scanning from its deploy block sees every grant that exists,
   // including the constructor's automatic grant to each proposer.
   const cancellerHolders = new Set<string>();
-  for (const ev of await timelock.queryFilter(
+  const scanTo = await ethers.provider.getBlockNumber();
+  for (const ev of await queryFilterChunked(
+    timelock,
     timelock.filters.RoleGranted(CANCELLER_ROLE),
     timelockDeployBlock,
+    scanTo,
   )) {
     cancellerHolders.add(ethers.getAddress(ev.args.account));
   }
-  for (const ev of await timelock.queryFilter(
+  for (const ev of await queryFilterChunked(
+    timelock,
     timelock.filters.RoleRevoked(CANCELLER_ROLE),
     timelockDeployBlock,
+    scanTo,
   )) {
     cancellerHolders.delete(ethers.getAddress(ev.args.account));
   }
@@ -2318,15 +2398,19 @@ export async function deploy(
     }
     const operations =
       (
-        await timelock.queryFilter(
+        await queryFilterChunked(
+          timelock,
           timelock.filters.CallScheduled(),
           timelockDeployBlock,
+          await ethers.provider.getBlockNumber(),
         )
       ).length +
       (
-        await timelock.queryFilter(
+        await queryFilterChunked(
+          timelock,
           timelock.filters.CallExecuted(),
           timelockDeployBlock,
+          await ethers.provider.getBlockNumber(),
         )
       ).length;
     if (operations > 0) {

@@ -17,7 +17,11 @@ import {
   assertSafeSingleton,
   assertSafeOwnersDisjoint,
   assertStakingToken,
+  ForkedNetworkMetadataError,
   deploy,
+  forkedChainIdFromMetadata,
+  logQueryMaxBlocks,
+  queryFilterChunked,
   governanceDelays,
   isTestChain,
   kageExitDelay,
@@ -351,8 +355,8 @@ function ownership(
 }
 
 describe("launch-chain rules: pure checks", function () {
-  it("treats exactly the in-process chain, Arbitrum Sepolia and Sepolia as test chains", function () {
-    for (const id of [HARDHAT, ARBITRUM_SEPOLIA, 11155111n]) {
+  it("treats exactly the in-process chain, Arbitrum Sepolia, Sepolia and Avalanche Fuji as test chains", function () {
+    for (const id of [HARDHAT, ARBITRUM_SEPOLIA, 11155111n, 43113n]) {
       expect(isTestChain(id), `${id}`).to.equal(true);
     }
     for (const id of [ETHEREUM, 10n, 8453n, ARBITRUM_ONE, 43114n]) {
@@ -903,6 +907,114 @@ describe("launch-chain rules: pure checks", function () {
         expect(() => assertFeeAssets(rules, [usdc], weth)).to.not.throw();
         expect(() => assertStakingToken(rules, weth, 18n)).to.not.throw();
       });
+    });
+  });
+
+  describe("chunked log queries", function () {
+    // A provider that, like Avalanche Fuji's public RPC, refuses any range wider than its cap.
+    function cappedContract(cap: number, logs: number[]) {
+      const windows: [number, number][] = [];
+      return {
+        windows,
+        async queryFilter(
+          _filter: never,
+          from: number,
+          to: number,
+        ): Promise<number[]> {
+          if (to - from + 1 > cap) {
+            throw new Error(
+              `block range too large: exceeds the maximum of ${cap} blocks`,
+            );
+          }
+          windows.push([from, to]);
+          return logs.filter((b) => b >= from && b <= to);
+        },
+      };
+    }
+
+    it("reads a range wider than the provider cap in windows that each fit it", async function () {
+      const contract = cappedContract(100, [5, 150, 250, 301]);
+      const events = await queryFilterChunked(contract, "f", 1, 301, 100);
+      expect(events).to.deep.equal([5, 150, 250, 301]);
+      expect(contract.windows).to.deep.equal([
+        [1, 100],
+        [101, 200],
+        [201, 300],
+        [301, 301],
+      ]);
+    });
+
+    it("reads an empty range with no query and a one-block range with one", async function () {
+      const contract = cappedContract(100, [7]);
+      expect(await queryFilterChunked(contract, "f", 8, 7, 100)).to.deep.equal(
+        [],
+      );
+      expect(await queryFilterChunked(contract, "f", 7, 7, 100)).to.deep.equal([
+        7,
+      ]);
+      expect(contract.windows).to.deep.equal([[7, 7]]);
+    });
+
+    it("defaults to 100-block windows and refuses a malformed LOG_QUERY_MAX_BLOCKS", function () {
+      withEnv({ LOG_QUERY_MAX_BLOCKS: "" }, () =>
+        expect(logQueryMaxBlocks()).to.equal(100),
+      );
+      withEnv({ LOG_QUERY_MAX_BLOCKS: "2000" }, () =>
+        expect(logQueryMaxBlocks()).to.equal(2000),
+      );
+      for (const bad of ["0", "-5", "1.5", "lots"]) {
+        withEnv({ LOG_QUERY_MAX_BLOCKS: bad }, () =>
+          expect(() => logQueryMaxBlocks()).to.throw(
+            "must be a positive integer block count",
+          ),
+        );
+      }
+    });
+  });
+
+  describe("forked chain id from hardhat_metadata", function () {
+    const BASE = 8453n;
+
+    it("reads an absent forkedNetwork (Hardhat, unforked) as no fork", function () {
+      expect(forkedChainIdFromMetadata({ chainId: 31337 })).to.equal(null);
+    });
+
+    it("reads a null forkedNetwork (anvil, unforked) as no fork", function () {
+      expect(
+        forkedChainIdFromMetadata({ chainId: 31337, forkedNetwork: null }),
+      ).to.equal(null);
+    });
+
+    it("returns the forked chain id", function () {
+      expect(
+        forkedChainIdFromMetadata({
+          chainId: 31337,
+          forkedNetwork: { chainId: 8453, forkBlockNumber: 1 },
+        }),
+      ).to.equal(BASE);
+    });
+
+    it("reads null or non-object metadata as no fork", function () {
+      expect(forkedChainIdFromMetadata(null)).to.equal(null);
+      expect(forkedChainIdFromMetadata(undefined)).to.equal(null);
+      expect(forkedChainIdFromMetadata("hardhat")).to.equal(null);
+    });
+
+    it("refuses a forkedNetwork without a positive integer chainId", function () {
+      for (const forkedNetwork of [
+        {},
+        { chainId: "8453" },
+        { chainId: 8453.5 },
+        { chainId: -1 },
+        { chainId: 0 },
+        { chainId: null },
+        8453,
+      ]) {
+        expect(
+          () => forkedChainIdFromMetadata({ forkedNetwork }),
+          JSON.stringify(forkedNetwork),
+        ).to.throw(ForkedNetworkMetadataError, "forkedNetwork is malformed");
+      }
     });
   });
 
