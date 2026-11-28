@@ -299,7 +299,7 @@ if [ "$MODE" = live ]; then
       "$(jq -r --arg t "$t" '.tokens[$t].name' "$WORK/tokens.json")" "$t" \
       "$(jq -r --arg t "$t" '.tokens[$t].decimals' "$WORK/tokens.json")" "$DEPLOYER"
   done
-  for name in darkPool noxRegistry noxRewardPool kageRegistry complianceRegistry disclosureLog; do
+  for name in darkPool noxRegistry noxRewardPool kageRegistry complianceRegistry; do
     addr=$(jq -r --arg n "$name" '.contracts[$n] // empty' "$RECORD")
     [ -n "$addr" ] && [ "$addr" != null ] && verify "$addr"
   done

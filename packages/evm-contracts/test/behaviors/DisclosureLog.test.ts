@@ -1,7 +1,12 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import { Base8, mulPointEscalar, type Point } from "@zk-kit/baby-jubjub";
+import {
+  Base8,
+  mulPointEscalar,
+  subOrder,
+  type Point,
+} from "@zk-kit/baby-jubjub";
 import { Fr, deriveCek } from "@hisoka/wallets";
 import {
   combine,
@@ -234,6 +239,15 @@ describe("DisclosureLog: sealed commitments, revealed partial decryptions", func
           {
             ...disclosed[0],
             partials: [{ ...disclosed[0].partials[0], dY: BN254_FR }],
+          },
+        ],
+        "NonCanonicalCoordinate",
+      ],
+      [
+        [
+          {
+            ...disclosed[0],
+            partials: [{ ...disclosed[0].partials[0], z: subOrder }],
           },
         ],
         "NonCanonicalCoordinate",

@@ -9,8 +9,9 @@ pragma solidity ^0.8.25;
  *         each disclosed note, every member's partial decryption D_i = c_i * eph_pub with its Chaum-Pedersen
  *         proof (A, B, z). Anyone checks a revealed entry against the member verification keys in the compliance
  *         key ceremony transcript (the same check `combine` in the wallets threshold module runs), and anyone can
- *         then recompute each disclosed note's content key. The log holds no member list; an entry earns its
- *         meaning from proofs that verify, and the contract checks only shape and field range.
+ *         then recompute each disclosed note's content key, so a reveal makes each named note's fields, nullifier
+ *         and spend link readable by every chain reader, permanently. The log holds no member list; an entry earns
+ *         its meaning from proofs that verify, and the contract checks only shape and field range.
  */
 contract DisclosureLog {
     uint256 private constant BN254_FR =

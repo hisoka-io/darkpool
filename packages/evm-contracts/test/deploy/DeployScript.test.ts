@@ -241,7 +241,6 @@ describe("deploy script", function () {
       "howlMultisigPaymentAdapter",
       "bundleExecutor",
       "complianceRegistry",
-      "disclosureLog",
       "stakingToken",
     ]) {
       expect(record.contracts[key], key).to.match(/^0x[0-9a-fA-F]{40}$/);
@@ -829,6 +828,13 @@ describe("deploy script preconditions", function () {
         LOCAL_TEST_COMPLIANCE_SECRET_KEY: "2",
       },
       "not both",
+    );
+    await expectPreTransactionFailure(
+      {
+        LOCAL_TEST_COMPLIANCE_SECRET_KEY:
+          "2736030358979909402780800718157159386076813972158567259200215660948447373041",
+      },
+      "LOCAL_TEST_COMPLIANCE_SECRET_KEY reduces to zero",
     );
   });
 
