@@ -197,6 +197,31 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     expect(z).toBe(KAT_Z);
   });
 
+  it("derives the same binding factors whatever order the commitment list arrives in", async () => {
+    const shares = dealerShares(GROUP_SECRET, A1, IDS);
+    const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
+    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const commitments: Commitment<AffinePoint>[] = [];
+    for (const id of IDS) {
+      const share = shares.get(id);
+      if (share === undefined) throw new Error(`no share for signer ${id}`);
+      const round = await commit(
+        cs,
+        id,
+        share,
+        fixedBytes(Number(id) * 2),
+        fixedBytes(Number(id) * 2 + 1),
+      );
+      commitments.push(round.commitment);
+    }
+    const shuffled = [commitments[2], commitments[0], commitments[1]];
+    for (const id of IDS) {
+      expect(await cs.bindingFactor(gpk, msg, shuffled, id)).toBe(
+        await cs.bindingFactor(gpk, msg, commitments, id),
+      );
+    }
+  });
+
   it("names the cheating signer and refuses short or replayed share sets", async () => {
     const shares = dealerShares(GROUP_SECRET, A1, IDS);
     const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);

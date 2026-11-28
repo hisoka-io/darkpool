@@ -89,3 +89,16 @@ pub fn unwrap_cek(cek_wrap: Field, view_key: Field, eph_x: Field, eph_y: Field) 
             [grumpkin::ecdh_x(view_key, EmbeddedCurvePoint { x: eph_x, y: eph_y })],
         )
 }
+
+#[test(should_fail_with = "note owner must be non-zero")]
+fn rejects_zero_owner() {
+    let eph: Field = 0x0e0e;
+    let c = crate::fixtures::compliance_pk();
+    let note = crate::fixtures::output_note(100, 0, 0, eph);
+    let _ = mint_self(
+        note,
+        eph,
+        c,
+        grumpkin::fixed_base(crate::fixtures::SPENDER_NK).x,
+    );
+}

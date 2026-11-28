@@ -96,3 +96,9 @@ fn distinct_nk_gives_distinct_owner() {
 fn rejects_zero_nk() {
     let _ = owner_of(grumpkin::fixed_base(3), 0);
 }
+
+#[test(should_fail_with = "authority key not on Grumpkin")]
+fn rejects_off_curve_ak() {
+    let g = grumpkin::fixed_base(3);
+    let _ = owner_of(EmbeddedCurvePoint { x: g.x, y: g.y + 1 }, 8);
+}

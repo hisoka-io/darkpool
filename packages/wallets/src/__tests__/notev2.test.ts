@@ -14,6 +14,7 @@ import {
   TAG,
   TAG_LABELS,
   TagName,
+  assetIdV2,
   boundParamsHashV2,
   challenge,
   claimMemoIdV2,
@@ -187,6 +188,20 @@ describe("note v2 leaf and packing", () => {
       "payload version 1 is not v2",
     );
     expect(() => packParentsV2(1n << 32n, 0n)).toThrow("u32");
+    expect(() =>
+      unpackHead(2n << 240n, (PARENTS_HIDDEN_V2 + 1n) << 128n),
+    ).toThrow("packed parents exceed 2^64");
+  });
+
+  it("packs a chain id only from [1, 2^64)", () => {
+    const token = ASSET & ((1n << 160n) - 1n);
+    expect(assetIdV2(token, (1n << 64n) - 1n)).toBe(
+      token + (((1n << 64n) - 1n) << 160n),
+    );
+    expect(() => assetIdV2(token, 0n)).toThrow("chain id must be in [1, 2^64)");
+    expect(() => assetIdV2(token, 1n << 64n)).toThrow(
+      "chain id must be in [1, 2^64)",
+    );
   });
 });
 

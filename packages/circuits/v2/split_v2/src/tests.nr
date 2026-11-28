@@ -121,6 +121,34 @@ fn rejects_unbound_second_parents() {
     let _ = run(signed(w));
 }
 
+#[test(should_fail_with = "out1 asset mismatch")]
+fn rejects_first_output_asset_swap() {
+    let mut w = unsigned();
+    w.out_1.asset_id += 1;
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "split outputs must return to the spender")]
+fn rejects_first_output_to_another_owner() {
+    let mut w = unsigned();
+    w.out_1.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "out1 parents not bound to input")]
+fn rejects_unbound_first_parents() {
+    let mut w = unsigned();
+    w.out_1.parents = 0;
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "compliance key not on Grumpkin")]
+fn rejects_off_curve_compliance_key() {
+    let mut w = unsigned();
+    w.cy += 1;
+    let _ = run(signed(w));
+}
+
 #[test(should_fail_with = "outputs must use distinct CEKs")]
 fn rejects_shared_ephemeral() {
     let mut w = unsigned();

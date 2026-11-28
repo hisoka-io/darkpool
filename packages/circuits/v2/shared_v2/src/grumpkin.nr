@@ -72,3 +72,9 @@ fn ecdh_is_symmetric_and_sign_independent() {
     assert(ecdh_x(a, pb) == ecdh_x(b, pa));
     assert(ecdh_x(a, EmbeddedCurvePoint { x: pb.x, y: -pb.y }) == ecdh_x(a, pb));
 }
+
+#[test(should_fail_with = "signature R not on Grumpkin")]
+fn rejects_off_curve_r() {
+    let g = EmbeddedCurvePoint::generator();
+    assert_schnorr(g, EmbeddedCurvePoint { x: g.x, y: g.y + 1 }, 1, 0);
+}

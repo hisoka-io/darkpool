@@ -53,6 +53,13 @@ fn rejects_owner_not_bound_to_nk() {
     let _ = run(w);
 }
 
+#[test(should_fail_with = "compliance key not on Grumpkin")]
+fn rejects_off_curve_compliance_key() {
+    let mut w = honest();
+    w.cy += 1;
+    let _ = run(w);
+}
+
 #[test(should_fail_with = "nullifier key not on Grumpkin")]
 fn rejects_off_curve_nk() {
     let mut w = honest();
