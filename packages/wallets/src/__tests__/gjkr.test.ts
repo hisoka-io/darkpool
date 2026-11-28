@@ -130,6 +130,20 @@ describe("gjkr: complaint rounds", () => {
       expect(pointEq(r.V.get(id)!, scalarBaseMul(s))).toBe(true);
   });
 
+  it("a QUAL dealer with a wrong non-constant Feldman coefficient and a valid PoP is reconstructed through the members' complaints", async () => {
+    const r = await runGjkrDkg(5, 3, CONTEXT, {
+      badFeldmanTailDealers: new Set([4n]),
+    });
+    expect(r.qual).toEqual([1n, 2n, 3n, 4n, 5n]);
+    expect(r.disqualified).toEqual([]);
+    expect([...r.reconstructed.keys()]).toEqual([4n]);
+    const c = interpolateAtZero(r.shares, [2n, 3n, 5n]);
+    expect(pointEq(scalarBaseMul(c), r.C)).toBe(true);
+    expect(interpolateAtZero(r.shares, [1n, 4n, 5n])).toBe(c);
+    for (const [id, s] of r.shares)
+      expect(pointEq(r.V.get(id)!, scalarBaseMul(s))).toBe(true);
+  });
+
   it("isValidFeldmanComplaint accepts only a Pedersen-valid share that fails Feldman", async () => {
     const t = 3;
     const a = Array.from({ length: t }, () => randScalar());

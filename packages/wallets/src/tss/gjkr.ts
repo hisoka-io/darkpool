@@ -199,8 +199,10 @@ export interface GjkrResult extends DkgResult {
 export interface GjkrFaults {
   /** Deal one member a wrong share and stand by it when that member complains. */
   badShareDealers?: Set<bigint>;
-  /** Publish phase-2 Feldman commitments that do not match the phase-1 polynomial. */
+  /** Publish a wrong A_0 in phase 2, which its proof of possession then fails. */
   badFeldmanDealers?: Set<bigint>;
+  /** Publish a wrong top Feldman coefficient A_{t-1} with a correct A_0, so only the members' complaints catch it. */
+  badFeldmanTailDealers?: Set<bigint>;
   /** Complain against every other dealer in both phases, whatever the shares received. */
   falseComplainers?: Set<bigint>;
 }
@@ -286,6 +288,14 @@ export async function runGjkrDkg(
     let feldman = feldmanCommit(dealer.aCoeffs);
     if (faults?.badFeldmanDealers?.has(dealer.id))
       feldman = [pointAdd(feldman[0], BASE8), ...feldman.slice(1)];
+    if (faults?.badFeldmanTailDealers?.has(dealer.id)) {
+      if (feldman.length < 2)
+        throw new Error(
+          `gjkr: a tail Feldman fault needs t >= 2 coefficients, dealer ${dealer.id} has ${feldman.length}`,
+        );
+      const top = feldman.length - 1;
+      feldman = [...feldman.slice(0, top), pointAdd(feldman[top], BASE8)];
+    }
     let pop = await provePoP(dealer.id, context, dealer.aCoeffs[0], feldman[0]);
 
     let validComplaint = !(await verifyPoP(dealer.id, context, feldman, pop));
