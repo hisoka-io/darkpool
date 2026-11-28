@@ -149,6 +149,7 @@ async function deployRegistryPool() {
         guardian.address,
         timelockAddr,
         registryAddr,
+        gov.address,
       ],
     ],
     {
@@ -1284,7 +1285,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses a pool whose slots differ from the registry's record", async function () {
-      const [deployer, , guardian] = await ethers.getSigners();
+      const [deployer, hardPauser, guardian] = await ethers.getSigners();
       const poseidon = await deployContract("Poseidon2");
       const heldShut = await (
         await deployContract("RevertingVerifier")
@@ -1320,6 +1321,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
             guardian.address,
             deployer.address,
             await registry.getAddress(),
+            hardPauser.address,
           ],
         ],
         {
@@ -1376,7 +1378,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("the pool refuses a zero registry at initialize", async function () {
-      const [deployer, , guardian] = await ethers.getSigners();
+      const [deployer, hardPauser, guardian] = await ethers.getSigners();
       const poseidon = await deployContract("Poseidon2");
       const stub = await (await deployContract("StubVerifier")).getAddress();
       const factory = await ethers.getContractFactory("DarkPool", {
@@ -1395,6 +1397,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
               guardian.address,
               deployer.address,
               ethers.ZeroAddress,
+              hardPauser.address,
             ],
           ],
           {

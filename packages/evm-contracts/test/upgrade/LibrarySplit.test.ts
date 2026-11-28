@@ -54,7 +54,7 @@ async function mined(
 
 /** A pool linked to `override` in place of the deployed library addresses it names. */
 async function deployPool(override: Partial<DarkPoolLibraries> = {}) {
-  const [admin, pauser, upgrader, user] = await ethers.getSigners();
+  const [admin, pauser, upgrader, user, hardPauser] = await ethers.getSigners();
   const poseidon = await (
     await ethers.getContractFactory("Poseidon2")
   ).deploy();
@@ -75,6 +75,7 @@ async function deployPool(override: Partial<DarkPoolLibraries> = {}) {
         pauser.address,
         upgrader.address,
         upgrader.address,
+        hardPauser.address,
       ],
     ],
     {

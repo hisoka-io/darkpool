@@ -16,6 +16,7 @@ import {
   deployStubbedPool,
 } from "../helpers/settlementFixtures";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import { HATCH, NEVER_PAUSED, SOFT_GATED } from "../helpers/pauseClasses";
 import {
   assertPauseSignerSplit,
@@ -386,7 +387,7 @@ describe("Exit hatch: hard pause shuts withdraw for at most 72 hours", function 
       await (await ethers.getContractFactory("StubVerifier")).deploy()
     ).getAddress();
     const factory = await ethers.getContractFactory("DarkPool", {
-      libraries: { Poseidon2: await pos.getAddress() },
+      libraries: await deployDarkPoolLibraries(await pos.getAddress()),
     });
     for (const [hardPauser, error] of [
       [pauser.address, "HardPauserIsPauser"],
@@ -404,6 +405,7 @@ describe("Exit hatch: hard pause shuts withdraw for at most 72 hours", function 
               0,
               admin.address,
               pauser.address,
+              upgrader.address,
               upgrader.address,
               hardPauser,
             ],
@@ -649,7 +651,7 @@ describe("Kernel freeze switch", function () {
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
     const v2 = await (
       await ethers.getContractFactory("DarkPoolV2Mock", {
-        libraries: { Poseidon2: await pos.getAddress() },
+        libraries: await deployDarkPoolLibraries(await pos.getAddress()),
       })
     ).deploy();
     await expect(
@@ -695,7 +697,7 @@ describe("Kernel freeze switch", function () {
         await upgrades.upgradeProxy(
           v1,
           await ethers.getContractFactory("DarkPool", {
-            libraries,
+            libraries: await deployDarkPoolLibraries(libraries.Poseidon2),
             signer: upgrader,
           }),
           { kind: "uups", unsafeAllow: ["external-library-linking"] },
@@ -812,6 +814,16 @@ describe("Privileged powers: each is held by one role, moves no balance, and lea
       send: (p) => p.rotateComplianceKey(nx, ny, GAS),
     },
     {
+      fn: "setAssetPolicy",
+      role: "UPGRADER",
+      send: async (p) => {
+        const refuseAll = await (
+          await ethers.getContractFactory("RevertingAssetPolicy")
+        ).deploy();
+        return p.setAssetPolicy(await refuseAll.getAddress(), GAS);
+      },
+    },
+    {
       fn: "upgradeToAndCall",
       role: "UPGRADER",
       send: async (p) => {
@@ -820,7 +832,7 @@ describe("Privileged powers: each is held by one role, moves no balance, and lea
         ).deploy();
         const v2 = await (
           await ethers.getContractFactory("DarkPoolV2Mock", {
-            libraries: { Poseidon2: await pos.getAddress() },
+            libraries: await deployDarkPoolLibraries(await pos.getAddress()),
           })
         ).deploy();
         return p.upgradeToAndCall(await v2.getAddress(), "0x", GAS);
@@ -981,6 +993,7 @@ describe("Pause classes: every entrypoint behaves as its class says (extend paus
       "revokeRole",
       "rollbackDefaultAdminDelay",
       "rotateComplianceKey",
+      "setAssetPolicy",
       "setModuleVerifier",
       "setVerifier",
       "unpause",
