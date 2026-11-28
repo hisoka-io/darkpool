@@ -1,0 +1,5 @@
+.lake/
+build/
+HowlLean/Acir/Transfer/Data.lean
+HowlLean/Acir/Transfer/Data/
+__pycache__/

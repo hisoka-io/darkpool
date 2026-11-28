@@ -1,0 +1,7 @@
+name = "howl-lean-soundness"
+defaultTargets = ["HowlLean"]
+
+[[lean_lib]]
+name = "HowlLean"
+globs = ["HowlLean.+"]
+moreLeanArgs = ["-M3600"]
