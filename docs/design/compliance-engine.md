@@ -59,13 +59,15 @@ chain verifies it inside the proof, and a missing attestation never refuses anyo
   two-point MSM.
 - `context = keccak256(chainid, pool, depositor) mod p` is recomputed by the contract, so an attestation cannot
   move to another chain, pool or depositor. `eph_pub.x` is the deposit's own ephemeral key, so an attestation is
-  single use with no nonce storage. `expiry` is checked against the public `now` (the contract bounds `now` by
-  `block.timestamp`).
+  single use with no nonce storage. `expiry` is checked against the public `now`. The contract must hold `now`
+  inside a short window ending at `block.timestamp`: `now` also dates the ripening clock, so a prover that chose an
+  old `now` would ripen early.
 - The tier is the strictest over the whole set; an absent attestation counts as HIGH. Withholding the strict
   screener's attestation therefore cannot lower the tier, and nobody is refused for lacking one.
 - The tier and its ripening epoch leave the circuit only inside a hiding commitment
   `Poseidon2(RULE_DOMAIN, tier, ripe_epoch, blinder)`. Under the version 2 note format this commitment fills the
-  note's conditions slot, so the chain sees one leaf and nothing else.
+  note's conditions slot, so the chain sees one leaf and nothing else. The preimage travels in the note
+  ciphertext and the blinder derives from the CEK (as `psi` does), so the wallet seed alone recovers it.
 - Sanctions refusal stays the single refusal: the deposit transaction reads an on-chain sanctions oracle for the
   payer and reverts on a listed payer. That check sits at entry, before any funds are in the pool.
 
