@@ -15,7 +15,7 @@ with other builds, so wall times are upper bounds under load.
    rule check sits in the circuit every spend of that shape uses.
 2. **Programmable circles (the circle's own logic as its own circuit) work, and one verification key serves every
    circle.** Measured: one recursive policy check inside a transfer costs +700,528 gates (27,484 -> 728,012, LOG_N
-   15 -> 20), proves natively in 4.4 to 8.9 s at about 1.07 GB peak RSS, and the outer verification key is
+   15 -> 20), proves natively in 4.4 to 15.6 s on a loaded host at about 1.07 to 1.10 GB peak RSS, and the outer verification key is
    byte-identical for three different policy circuits (2^13, 2^13 and 2^16). Wrong key hash, foreign circle,
    replayed policy proof and tampered proofs are all rejected.
 3. **Programmable circles ship only inside a recursive batch lane, never as their own on-chain
@@ -35,16 +35,16 @@ with other builds, so wall times are upper bounds under load.
 | ------------------------------- | ------------------------------------------------------------------------ | -------: | ----: | -------------: | ----------------: |
 | transfer (production, baseline) | 1-in 2-out spend                                                         |   27,484 |    15 |                |                   |
 | policy_transfer                 | transfer + typed POLICY rule (allowlist depth 16, cap)                   |   29,093 |    15 |                |                   |
-| policy_members                  | example circle policy: payee is a member, asset, cap                     |    4,927 |    13 | 0.54 to 0.85 s |       32 to 35 MB |
-| policy_payroll                  | example circle policy: payout equals an approved payroll line (depth 32) |    6,360 |    13 |  0.55 to 1.6 s |             37 MB |
-| policy_heavy                    | members policy + 600 Poseidon2 rounds (size variant)                     |   49,385 |    16 | 0.94 to 1.14 s |             95 MB |
+| policy_members                  | example circle policy: payee is a member, asset, cap                     |    4,927 |    13 | 0.54 to 1.94 s |       32 to 35 MB |
+| policy_payroll                  | example circle policy: payout equals an approved payroll line (depth 32) |    6,360 |    13 | 0.55 to 1.73 s |             37 MB |
+| policy_heavy                    | members policy + 600 Poseidon2 rounds (size variant)                     |   49,385 |    16 | 0.94 to 3.34 s |             95 MB |
 | recursion_only                  | circle opening + one recursive policy check, nothing else                |  703,895 |    20 |                |                   |
-| circle_transfer                 | transfer + circle opening + one recursive policy check                   |  728,012 |    20 | 4.37 to 8.88 s | 1,063 to 1,086 MB |
+| circle_transfer                 | transfer + circle opening + one recursive policy check                   |  728,012 |    20 | 4.37 to 15.6 s | 1,063 to 1,098 MB |
 | reserves                        | proof of reserves, 4 note slots, pool depth 32, gap tree depth 32        |   28,763 |    15 |                |                   |
 
 LOG_N is the smallest power of two that holds the gate count. Inner policies prove with target `noir-recursive`
 (UltraHonk ZK, Poseidon2 transcript); the outer proves with target `evm` and verifies with `bb verify`. Ranges are
-two harness runs at host load averages of 16 to 25. Peak RSS matches the repo's memory model (32 MiB plus about 1.4
+three harness runs at host load averages of 16 to 28. Peak RSS matches the repo's memory model (32 MiB plus about 1.4
 KiB per gate predicts about 1,027 MiB at 728,012 gates).
 
 Universal key: the outer verification key hash is `0x1dd48449ba320ea2f5ac673dfb2400c85514b80b77d37e071aaa32a7ae33b1c6`
@@ -55,13 +55,14 @@ circuit.
 
 Rejections (each must fail, and does; the reason is bb's own log line):
 
-| case                                                                                     | stage that rejects                 | reason                                          |
-| ---------------------------------------------------------------------------------------- | ---------------------------------- | ----------------------------------------------- |
-| key hash the VK does not hash to (opening recomputed to match)                           | bb verify                          | "Recursive Ultra Verifier: VK Hash Mismatch"    |
-| self-consistent foreign policy (its VK, its hash, its params) against this circle's note | nargo execute                      | "spent note is not bound to this circle policy" |
-| foreign VK and proof under this circle's key hash                                        | bb verify                          | VK Hash Mismatch                                |
-| policy proof made for another spend (different nullifier)                                | bb verify                          | recursive verification fails                    |
-| tampered proof word (commitment, then a late scalar)                                     | bb prove aborts or bb verify fails |                                                 |
+| case                                                                                     | stage that rejects | reason                                          |
+| ---------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------- |
+| key hash the VK does not hash to (opening recomputed to match)                           | bb verify          | "Recursive Ultra Verifier: VK Hash Mismatch"    |
+| self-consistent foreign policy (its VK, its hash, its params) against this circle's note | nargo execute      | "spent note is not bound to this circle policy" |
+| foreign VK and proof under this circle's key hash                                        | bb verify          | VK Hash Mismatch                                |
+| policy proof made for another spend (different nullifier)                                | bb verify          | recursive verification fails                    |
+| tampered commitment word                                                                 | bb prove aborts    | witness-side field assertion                    |
+| tampered sumcheck scalar word                                                            | bb verify          | recursive verification fails                    |
 
 Gas: no contract was touched, so there is no gas delta. A stand-alone circle-spend verifier would be a new LOG_N 20
 verifier; its gas was not measured because section 4 stops that mechanism.
@@ -109,21 +110,21 @@ prover sees the witness but cannot sign a different action.
 
 ## 4. The crowd: what each actor learns
 
-| actor                          | stand-alone circle verifier (stopped)                                                                    | circle spend inside the batch lane (recommended)                          | typed rule in the shape's one circuit (recommended) |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------- |
-| chain observer, Raven, relayer | "this is a circle spend"; its input is one of the circle-born notes                                      | a batch of N spends; nothing per slot                                     | a normal spend                                      |
-| shared aggregator              | n/a                                                                                                      | which slots used the circle-spend key; not which circle, policy or params | n/a                                                 |
-| institution (circle operator)  | everything about its own circle; nothing about other circles                                             | same                                                                      | same                                                |
-| member                         | its own notes                                                                                            | same                                                                      | same                                                |
-| payee outside the circle       | a normal incoming note                                                                                   | same                                                                      | same                                                |
-| compliance                     | decrypts every note, condition included (the condition rides in the DEM ciphertext's transmitted fields) | same                                                                      | same                                                |
-| attacker with a foreign policy | rejected (measured)                                                                                      | rejected                                                                  | n/a                                                 |
+| actor                          | stand-alone circle verifier (stopped)                                                                                                                                                                           | circle spend inside the batch lane (recommended)                          | typed rule in the shape's one circuit (recommended) |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------- |
+| chain observer, Raven, relayer | "this is a circle spend"; its input is one of the circle-born notes                                                                                                                                             | a batch of N spends; nothing per slot                                     | a normal spend                                      |
+| shared aggregator              | n/a                                                                                                                                                                                                             | which slots used the circle-spend key; not which circle, policy or params | n/a                                                 |
+| institution (circle operator)  | everything about its own circle; nothing about other circles                                                                                                                                                    | same                                                                      | same                                                |
+| member                         | its own notes                                                                                                                                                                                                   | same                                                                      | same                                                |
+| payee outside the circle       | a normal incoming note                                                                                                                                                                                          | same                                                                      | same                                                |
+| compliance                     | decrypts every note's fields, `conditions_hash` included (it is a transmitted DEM field), so it can group one circle's notes by their shared condition; it learns the circle id, policy and params only if told | same                                                                      | same                                                |
+| attacker with a foreign policy | rejected (measured)                                                                                                                                                                                             | rejected                                                                  | n/a                                                 |
 
 Why the stand-alone verifier splits the crowd: the verifier address is public, so every circle spend is labelled.
 With the birth rule, a circle note is born only from a circle spend or an admission, so a later circle spend's
 possible inputs are the outputs of earlier circle transactions, not the whole tree. That is a smaller crowd for
 circle members, the split the fixed rules forbid. Hiding which circle (circle_id, policy and params never leave
-the proof) does not undo it.
+the proof) does not undo it. Every note of one circle carries the same `conditions_hash`; anyone who can decrypt a note (its owner, compliance) sees that equality, which a per-note blinder inside the condition body would remove at one extra field [not built].
 
 Why the batch lane keeps one crowd: the batch circuit verifies each slot against a key from a fixed set (plain spend
 shapes plus the circle spend), proves set membership in circuit and posts only the statements. A circle spend
