@@ -264,21 +264,21 @@ would also work, but it costs a second claim proof per switch, so it is set asid
 
 | Action                                                                                    | Gas                    | Compared with                                                       |
 | ----------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------- |
-| plain deposit                                                                             | 974,207 to 974,375     | baseline                                                            |
-| `depositToYield` (deposit proof + vault mint)                                             | 1,074,597 to 1,080,552 | +100k to +106k over a plain deposit                                 |
-| plain withdraw                                                                            | 1,010,371              | baseline                                                            |
-| withdraw of a share note in kind (venue frozen, deposits paused)                          | 1,033,128              | +22.8k, mostly the receiver's first share-balance write [inference] |
-| Path A to yield, vault idle only: `executeSwitch` (withdraw proof + vault deposit + memo) | 1,210,195              | +200k over a plain withdraw                                         |
-| Path A to yield, vault with a venue position and pending fee                              | 1,240,625              | +30k: venue reads and the fee mint inside the vault [inference]     |
-| Path A: claim the share memo (`publicClaim`)                                              | 968,512                | second proof of the switch                                          |
-| Path A to plain: `executeSwitch` (withdraw proof + vault redeem + memo)                   | 1,240,823              | the redeem pulls from the venue                                     |
-| Path A to plain from the buffer, venue frozen                                             | 1,222,028              | no venue call                                                       |
-| Path A: claim the underlying memo                                                         | 973,717                |                                                                     |
+| plain deposit                                                                             | 974,207 to 974,423     | baseline                                                            |
+| `depositToYield` (deposit proof + vault mint)                                             | 1,074,597 to 1,080,648 | +100k to +106k over a plain deposit                                 |
+| plain withdraw                                                                            | 1,010,287 to 1,010,371 | baseline                                                            |
+| withdraw of a share note in kind (venue frozen, deposits paused)                          | 1,033,128 to 1,033,176 | +22.8k, mostly the receiver's first share-balance write [inference] |
+| Path A to yield, vault idle only: `executeSwitch` (withdraw proof + vault deposit + memo) | 1,205,251              | +195k over a plain withdraw                                         |
+| Path A to yield, vault with a venue position and pending fee                              | 1,240,625 to 1,240,733 | +35k: venue reads and the fee mint inside the vault [inference]     |
+| Path A: claim the share memo (`publicClaim`)                                              | 968,428 to 968,512     | second proof of the switch                                          |
+| Path A to plain: `executeSwitch` (withdraw proof + vault redeem + memo)                   | 1,240,823 to 1,240,943 | the redeem pulls from the venue                                     |
+| Path A to plain from the buffer, venue frozen                                             | 1,222,028 to 1,222,040 | no venue call                                                       |
+| Path A: claim the underlying memo                                                         | 973,717 to 973,801     |                                                                     |
 | vault `deposit` (idle) / `redeem` (idle)                                                  | 102,882 / 96,255       | mock venue                                                          |
 | vault `rebalance` push / fee-accrual mint                                                 | 135,071 / 107,860      | mock venue                                                          |
 | vault `redeem` from buffer with venue frozen / `redeemInKind`                             | 103,374 / 103,982      | mock venue                                                          |
 
-- Path A total: about 2.18M to 2.21M gas to yield and 2.20M to 2.23M to plain, two proofs. With a same-transaction
+- Path A total: about 2.17M to 2.21M gas to yield and 2.20M to 2.21M to plain, two proofs. With a same-transaction
   partial-note completion the claim proof folds into the switch, saving about 0.95M [estimate].
 - The 6k spread across `depositToYield` runs reproduces from run to run: the higher figure is the call made after
   two earlier leaves were inserted in the same test, so it follows the tree position of the new leaf [inference, not
@@ -288,7 +288,7 @@ would also work, but it costs a second claim proof per switch, so it is set asid
 - Donation attack, worst case (1-wei seed, attacker deposits 1 wei and donates 1,000 tokens before a 100-token
   deposit): the victim loses 81,818,196,694,218 wei (about 0.00008%) and the attacker loses about 700 tokens.
 - Circuits: none touched, so gate counts and LOG_N are unchanged for every circuit.
-- Bytecode: `DarkPool` unchanged at 19,788 B. New: `HowlShareVault` 9,704 B, `YieldSwitchAdaptor` 6,876 B, both well
+- Bytecode: `DarkPool` unchanged at 19,788 B. New: `HowlShareVault` 9,784 B, `YieldSwitchAdaptor` 6,876 B, both well
   inside EIP-170 (24,576 B).
 - Venue gas on mainnet (Aave supply and withdraw) is not measured here; the fork run measures it.
 
