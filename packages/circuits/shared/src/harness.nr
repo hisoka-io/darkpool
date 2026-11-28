@@ -63,6 +63,13 @@ fn audit_wrong_note_type_rejected() {
     let _ = spend_at_zero(note, VALID_SCALAR, 0);
 }
 
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn audit_spend_nonzero_conditions_hash_rejected() {
+    let mut note = valid_note();
+    note.conditions_hash = 1;
+    let _ = spend_at_zero(note, VALID_SCALAR, 0);
+}
+
 #[test(should_fail_with = "non-canonical leaf index")]
 fn audit_noncanonical_index_rejected() {
     let _ = spend_at_zero(valid_note(), VALID_SCALAR, 7);

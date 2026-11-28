@@ -66,6 +66,13 @@ fn m_old_note_version() {
     o.note_version = 2;
     run(WVAL, cx, cy, o, SCALAR, 0, change(), EPH);
 }
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_old_conditions_hash() {
+    let (cx, cy) = super::compliance();
+    let mut o = old();
+    o.conditions_hash = 1;
+    run(WVAL, cx, cy, o, SCALAR, 0, change(), EPH);
+}
 #[test(should_fail_with = "asset mismatch")]
 fn m_old_asset_mismatch() {
     let (cx, cy) = super::compliance();

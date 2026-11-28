@@ -243,6 +243,48 @@ fn m_timelock_premature() {
     );
 }
 
+// A bare `as u64` wraps 2^64 + 1000 to 1000, so a memo locked past u64 would open at timestamp 1000.
+#[test(should_fail_with = "call to assert_max_bit_size")]
+fn m_timelock_above_u64() {
+    let timelock = 0x100000000000003e8;
+    let id = memo(VAL, ASSET, timelock, OWNER_X, OWNER_Y, SALT);
+    run(
+        id,
+        super::CX,
+        super::CY,
+        1000,
+        VAL,
+        ASSET,
+        timelock,
+        OWNER_X,
+        OWNER_Y,
+        SALT,
+        RECIPIENT_SK,
+        note(),
+        EPH,
+    );
+}
+
+#[test(should_fail_with = "call to assert_max_bit_size")]
+fn m_timestamp_above_u64() {
+    let id = memo(VAL, ASSET, 1000, OWNER_X, OWNER_Y, SALT);
+    run(
+        id,
+        super::CX,
+        super::CY,
+        0x100000000000003e8,
+        VAL,
+        ASSET,
+        1000,
+        OWNER_X,
+        OWNER_Y,
+        SALT,
+        RECIPIENT_SK,
+        note(),
+        EPH,
+    );
+}
+
 #[test(should_fail_with = "scalar must be non-zero")]
 fn m_recipient_sk_zero() {
     run(

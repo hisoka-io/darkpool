@@ -3,21 +3,18 @@ mod mutation_tests;
 use ::ecdh::Point;
 use ::shared::{conservation, mint, open_multisig_note, TREE_DEPTH};
 use ::shared::frost::{msg_join, verify_frost_spend};
-use ::shared::note::{assert_parents_bound, Note};
+use ::shared::note::{assert_parents_bound, leaf_index_u32, Note};
 use ::shared::test_fixtures::{FIXTURE_COMPLIANCE_X, FIXTURE_COMPLIANCE_Y};
 
 fn main(
     compliance_pubkey_x: pub Field,
     compliance_pubkey_y: pub Field,
-    gpk_a: Point,
-    frost_r_a: Point,
-    frost_z_a: Field,
+    gpk: Point,
+    frost_r: Point,
+    frost_z: Field,
     note_a: Note,
     index_a: Field,
     path_a: [Field; TREE_DEPTH],
-    gpk_b: Point,
-    frost_r_b: Point,
-    frost_z_b: Field,
     note_b: Note,
     index_b: Field,
     path_b: [Field; TREE_DEPTH],
@@ -27,26 +24,27 @@ fn main(
     let compliance_pk = Point { x: compliance_pubkey_x, y: compliance_pubkey_y };
     mint::assert_valid_compliance_pk(compliance_pk);
 
-    let (nullifier_a, root_a) = open_multisig_note(note_a, gpk_a, index_a, path_a);
-    let (nullifier_b, root_b) = open_multisig_note(note_b, gpk_b, index_b, path_b);
+    // Both inputs open under the one account gpk, so a cross-account join cannot reach the signature, and the
+    // single quorum signature over m authorizes both spends.
+    let (nullifier_a, root_a) = open_multisig_note(note_a, gpk, index_a, path_a);
+    let (nullifier_b, root_b) = open_multisig_note(note_b, gpk, index_b, path_b);
     assert(root_a == root_b, "inputs must share a root");
     assert(nullifier_a != nullifier_b, "cannot join a note with itself");
-    // open_multisig_note's to_le_bits::<TREE_DEPTH> already range-bound both indexes, so the u32 compare is exact.
-    assert((index_a as u32) < (index_b as u32), "join inputs must be strictly index-ordered");
-
-    // Cross-account join is barred: with an unbound output owner either signer could redirect the merged value.
-    assert((gpk_a.x == gpk_b.x) & (gpk_a.y == gpk_b.y), "join inputs must share one account gpk");
+    // index_a < index_b pins one canonical parent packing (pack_parents is positional).
+    assert(
+        leaf_index_u32(index_a) < leaf_index_u32(index_b),
+        "join inputs must be strictly index-ordered",
+    );
 
     assert(note_a.asset_id == note_b.asset_id, "input asset mismatch");
     assert(note_a.asset_id == note_out.asset_id, "output asset mismatch");
     conservation::assert_conserved([note_a.value, note_b.value], [note_out.value], 0);
     assert_parents_bound(note_out, [index_a, index_b]);
 
-    let out = mint::mint_self_note_multisig(note_out, eph_out, compliance_pk, gpk_a);
+    let out = mint::mint_self_note_multisig(note_out, eph_out, compliance_pk, gpk);
 
     let m = msg_join(root_a, nullifier_a, nullifier_b, out.leaf, note_a.asset_id);
-    verify_frost_spend(gpk_a, frost_r_a, frost_z_a, m);
-    verify_frost_spend(gpk_b, frost_r_b, frost_z_b, m);
+    verify_frost_spend(gpk, frost_r, frost_z, m);
 
     (nullifier_a, nullifier_b, root_a, out.leaf, out.eph_pub.x, out.ciphertext)
 }
@@ -117,9 +115,6 @@ fn audit_reject_off_gpk_change_owner() {
         note_a,
         0,
         path_a,
-        kat_gpk(),
-        gpk_b(),
-        1,
         note_b,
         1,
         path_b,
@@ -145,9 +140,6 @@ fn audit_reject_out_note_type_2() {
         note_a,
         0,
         path_a,
-        kat_gpk(),
-        gpk_b(),
-        1,
         note_b,
         1,
         path_b,
@@ -173,9 +165,6 @@ fn audit_reject_out_note_type_standard() {
         note_a,
         0,
         path_a,
-        kat_gpk(),
-        gpk_b(),
-        1,
         note_b,
         1,
         path_b,
@@ -184,7 +173,7 @@ fn audit_reject_out_note_type_standard() {
     );
 }
 
-#[test(should_fail_with = "join inputs must share one account gpk")]
+#[test(should_fail_with = "spender does not own this multisig note")]
 fn audit_reject_cross_account_gpk() {
     let b = gpk_b();
     let owner_b = poseidon::poseidon2::Poseidon2::hash([b.x, b.y], 2);
@@ -203,9 +192,6 @@ fn audit_reject_cross_account_gpk() {
         note_a,
         0,
         path_a,
-        gpk_b(),
-        gpk_b(),
-        1,
         note_b,
         1,
         path_b,
@@ -255,9 +241,6 @@ fn kat_multisig_join_accepts() {
         note_a,
         0,
         path_a,
-        kat_gpk(),
-        kat_frost_r(),
-        KAT_FROST_Z,
         note_b,
         1,
         path_b,
@@ -267,7 +250,7 @@ fn kat_multisig_join_accepts() {
 }
 
 #[test(should_fail_with = "FROST signature invalid")]
-fn audit_reject_mutated_signed_z_b() {
+fn audit_reject_mutated_signed_z() {
     let note_a = join_input(100, gpk_owner(), 0x01);
     let note_b = join_input(50, gpk_owner(), 0x02);
     let mut path_a = [0; TREE_DEPTH];
@@ -279,13 +262,10 @@ fn audit_reject_mutated_signed_z_b() {
         CY,
         kat_gpk(),
         kat_frost_r(),
-        KAT_FROST_Z,
+        KAT_FROST_Z + 1,
         note_a,
         0,
         path_a,
-        kat_gpk(),
-        kat_frost_r(),
-        KAT_FROST_Z + 1,
         note_b,
         1,
         path_b,

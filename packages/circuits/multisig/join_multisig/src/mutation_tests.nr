@@ -29,14 +29,11 @@ fn out_v() -> Note {
 fn run(
     cx: Field,
     cy: Field,
-    ga: ecdh::Point,
-    ra: ecdh::Point,
-    za: Field,
+    g: ecdh::Point,
+    r: ecdh::Point,
+    z: Field,
     na: Note,
     ia: Field,
-    gb: ecdh::Point,
-    rb: ecdh::Point,
-    zb: Field,
     nb: Note,
     ib: Field,
     out: Note,
@@ -46,24 +43,7 @@ fn run(
     pa[0] = nb.leaf();
     let mut pb = [0; TREE_DEPTH];
     pb[0] = na.leaf();
-    let _ = super::main(
-        cx,
-        cy,
-        ga,
-        ra,
-        za,
-        na,
-        ia,
-        pa,
-        gb,
-        rb,
-        zb,
-        nb,
-        ib,
-        pb,
-        out,
-        eph,
-    );
+    let _ = super::main(cx, cy, g, r, z, na, ia, pa, nb, ib, pb, out, eph);
 }
 
 #[test]
@@ -76,9 +56,6 @@ fn m_valid_accepts() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -97,9 +74,6 @@ fn m_compliance_identity() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -117,9 +91,6 @@ fn m_compliance_non_subgroup() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -128,7 +99,7 @@ fn m_compliance_non_subgroup() {
 }
 
 #[test(should_fail_with = "gpk must not be the identity")]
-fn m_gpk_a_identity() {
+fn m_gpk_identity() {
     run(
         super::CX,
         super::CY,
@@ -137,9 +108,6 @@ fn m_gpk_a_identity() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -147,7 +115,7 @@ fn m_gpk_a_identity() {
     );
 }
 #[test(should_fail)]
-fn m_gpk_a_off_curve() {
+fn m_gpk_off_curve() {
     run(
         super::CX,
         super::CY,
@@ -156,9 +124,6 @@ fn m_gpk_a_off_curve() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -166,7 +131,7 @@ fn m_gpk_a_off_curve() {
     );
 }
 #[test(should_fail_with = "gpk not in prime-order subgroup")]
-fn m_gpk_a_small_order() {
+fn m_gpk_small_order() {
     run(
         super::CX,
         super::CY,
@@ -175,9 +140,6 @@ fn m_gpk_a_small_order() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -185,7 +147,7 @@ fn m_gpk_a_small_order() {
     );
 }
 #[test(should_fail_with = "gpk not in prime-order subgroup")]
-fn m_gpk_a_non_subgroup() {
+fn m_gpk_non_subgroup() {
     run(
         super::CX,
         super::CY,
@@ -194,9 +156,6 @@ fn m_gpk_a_non_subgroup() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -204,7 +163,7 @@ fn m_gpk_a_non_subgroup() {
     );
 }
 #[test(should_fail_with = "spender does not own this multisig note")]
-fn m_gpk_a_wrong_valid() {
+fn m_gpk_wrong_valid() {
     run(
         super::CX,
         super::CY,
@@ -213,105 +172,6 @@ fn m_gpk_a_wrong_valid() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-
-#[test(should_fail_with = "gpk must not be the identity")]
-fn m_gpk_b_identity() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        mutation::bad_identity(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail)]
-fn m_gpk_b_off_curve() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        mutation::bad_off_curve(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "gpk not in prime-order subgroup")]
-fn m_gpk_b_small_order() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        mutation::bad_small_order(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "gpk not in prime-order subgroup")]
-fn m_gpk_b_non_subgroup() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        mutation::bad_non_subgroup(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "spender does not own this multisig note")]
-fn m_gpk_b_wrong_valid() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        r(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -331,9 +191,6 @@ fn m_note_a_owner() {
         Z,
         na,
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -352,9 +209,6 @@ fn m_note_a_note_type() {
         Z,
         na,
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -373,9 +227,24 @@ fn m_note_a_version() {
         Z,
         na,
         0,
+        note_b_v(),
+        1,
+        out_v(),
+        EPH,
+    );
+}
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_note_a_conditions_hash() {
+    let mut na = note_a_v();
+    na.conditions_hash = 1;
+    run(
+        super::CX,
+        super::CY,
         gpk(),
         r(),
         Z,
+        na,
+        0,
         note_b_v(),
         1,
         out_v(),
@@ -392,9 +261,6 @@ fn m_note_a_noncanonical_index() {
         Z,
         note_a_v(),
         7,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -414,9 +280,6 @@ fn m_note_b_owner() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         nb,
         1,
         out_v(),
@@ -435,9 +298,6 @@ fn m_note_b_note_type() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         nb,
         1,
         out_v(),
@@ -456,9 +316,24 @@ fn m_note_b_version() {
         Z,
         note_a_v(),
         0,
+        nb,
+        1,
+        out_v(),
+        EPH,
+    );
+}
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_note_b_conditions_hash() {
+    let mut nb = note_b_v();
+    nb.conditions_hash = 1;
+    run(
+        super::CX,
+        super::CY,
         gpk(),
         r(),
         Z,
+        note_a_v(),
+        0,
         nb,
         1,
         out_v(),
@@ -475,9 +350,6 @@ fn m_note_b_noncanonical_index() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         7,
         out_v(),
@@ -502,9 +374,6 @@ fn m_inputs_share_root() {
         na,
         0,
         pa,
-        gpk(),
-        r(),
-        Z,
         nb,
         1,
         pb,
@@ -525,9 +394,6 @@ fn m_join_with_itself() {
         note,
         0,
         empty,
-        gpk(),
-        r(),
-        Z,
         note,
         0,
         empty,
@@ -545,16 +411,13 @@ fn m_index_not_ordered() {
         Z,
         note_a_v(),
         1,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         0,
         out_v(),
         EPH,
     );
 }
-#[test(should_fail_with = "join inputs must share one account gpk")]
+#[test(should_fail_with = "spender does not own this multisig note")]
 fn m_cross_account_gpk() {
     let b = super::gpk_b();
     let owner_b = poseidon::poseidon2::Poseidon2::hash([b.x, b.y], 2);
@@ -567,9 +430,6 @@ fn m_cross_account_gpk() {
         Z,
         note_a_v(),
         0,
-        b,
-        r(),
-        Z,
         nb,
         1,
         out_v(),
@@ -589,9 +449,6 @@ fn m_input_asset_mismatch() {
         Z,
         na,
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -610,9 +467,6 @@ fn m_output_asset_mismatch() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out,
@@ -632,9 +486,6 @@ fn m_value_not_conserved() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out,
@@ -653,9 +504,6 @@ fn m_value_input_overflow() {
         Z,
         na,
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -675,9 +523,6 @@ fn m_out_owner_off_gpk() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out,
@@ -696,9 +541,6 @@ fn m_out_note_type_standard() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out,
@@ -717,9 +559,6 @@ fn m_out_version() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out,
@@ -738,9 +577,6 @@ fn m_out_conditions_hash() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out,
@@ -759,9 +595,6 @@ fn m_out_psi_unbound() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out,
@@ -780,9 +613,6 @@ fn m_out_parents_forged() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out,
@@ -800,9 +630,6 @@ fn m_eph_zero() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -819,9 +646,6 @@ fn m_eph_ge_suborder() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -830,7 +654,7 @@ fn m_eph_ge_suborder() {
 }
 
 #[test(should_fail_with = "R must not be the identity")]
-fn m_frost_r_a_identity() {
+fn m_frost_r_identity() {
     run(
         super::CX,
         super::CY,
@@ -839,9 +663,6 @@ fn m_frost_r_a_identity() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -849,7 +670,7 @@ fn m_frost_r_a_identity() {
     );
 }
 #[test(should_fail)]
-fn m_frost_r_a_off_curve() {
+fn m_frost_r_off_curve() {
     run(
         super::CX,
         super::CY,
@@ -858,9 +679,6 @@ fn m_frost_r_a_off_curve() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -868,7 +686,7 @@ fn m_frost_r_a_off_curve() {
     );
 }
 #[test(should_fail_with = "FROST signature invalid")]
-fn m_frost_r_a_non_subgroup() {
+fn m_frost_r_non_subgroup() {
     run(
         super::CX,
         super::CY,
@@ -877,9 +695,6 @@ fn m_frost_r_a_non_subgroup() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -887,7 +702,7 @@ fn m_frost_r_a_non_subgroup() {
     );
 }
 #[test(should_fail_with = "FROST signature invalid")]
-fn m_frost_r_a_mutated() {
+fn m_frost_r_mutated() {
     run(
         super::CX,
         super::CY,
@@ -896,85 +711,6 @@ fn m_frost_r_a_mutated() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "R must not be the identity")]
-fn m_frost_r_b_identity() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        gpk(),
-        mutation::bad_identity(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail)]
-fn m_frost_r_b_off_curve() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        gpk(),
-        mutation::bad_off_curve(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "FROST signature invalid")]
-fn m_frost_r_b_non_subgroup() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        gpk(),
-        mutation::bad_non_subgroup(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "FROST signature invalid")]
-fn m_frost_r_b_mutated() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        gpk(),
-        gpk(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -983,7 +719,7 @@ fn m_frost_r_b_mutated() {
 }
 
 #[test(should_fail_with = "scalar must be non-zero")]
-fn m_frost_z_a_zero() {
+fn m_frost_z_zero() {
     run(
         super::CX,
         super::CY,
@@ -991,66 +727,6 @@ fn m_frost_z_a_zero() {
         r(),
         0,
         note_a_v(),
-        0,
-        gpk(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "scalar not in BabyJubJub prime-order subgroup")]
-fn m_frost_z_a_ge_suborder() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        SUBORDER,
-        note_a_v(),
-        0,
-        gpk(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "FROST signature invalid")]
-fn m_frost_z_a_mutated() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z + 1,
-        note_a_v(),
-        0,
-        gpk(),
-        r(),
-        Z,
-        note_b_v(),
-        1,
-        out_v(),
-        EPH,
-    );
-}
-#[test(should_fail_with = "scalar must be non-zero")]
-fn m_frost_z_b_zero() {
-    run(
-        super::CX,
-        super::CY,
-        gpk(),
-        r(),
-        Z,
-        note_a_v(),
-        0,
-        gpk(),
-        r(),
         0,
         note_b_v(),
         1,
@@ -1059,18 +735,15 @@ fn m_frost_z_b_zero() {
     );
 }
 #[test(should_fail_with = "scalar not in BabyJubJub prime-order subgroup")]
-fn m_frost_z_b_ge_suborder() {
+fn m_frost_z_ge_suborder() {
     run(
         super::CX,
         super::CY,
         gpk(),
         r(),
-        Z,
+        SUBORDER,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        SUBORDER,
         note_b_v(),
         1,
         out_v(),
@@ -1078,18 +751,15 @@ fn m_frost_z_b_ge_suborder() {
     );
 }
 #[test(should_fail_with = "FROST signature invalid")]
-fn m_frost_z_b_mutated() {
+fn m_frost_z_mutated() {
     run(
         super::CX,
         super::CY,
         gpk(),
         r(),
-        Z,
+        Z + 1,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z + 1,
         note_b_v(),
         1,
         out_v(),
@@ -1110,9 +780,6 @@ fn m_signed_nullifier_a() {
         Z,
         na,
         0,
-        gpk(),
-        r(),
-        Z,
         note_b_v(),
         1,
         out_v(),
@@ -1131,9 +798,6 @@ fn m_signed_nullifier_b() {
         Z,
         note_a_v(),
         0,
-        gpk(),
-        r(),
-        Z,
         nb,
         1,
         out_v(),
