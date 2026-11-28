@@ -20,7 +20,7 @@ import {
   PUBLIC_MEMO_INDEX_WINDOW,
   type ChainConfig,
 } from "../config.js";
-import { describeCause } from "../errors.js";
+import { WalletRuntimeError, describeCause } from "../errors.js";
 
 /** `publicTransfer` bounds: value is the in-circuit u128, timelock is compared as u64. */
 const TWO_POW_128 = 1n << 128n;
@@ -79,13 +79,24 @@ interface OwnerKey {
 /**
  * Public memos owned by `viewKey`, recomputed from the pool's logs on every call (a reorged-away memo simply
  * disappears). `NewPublicMemo` omits the owner point, so a memo is recognised by recomputing its id under each
- * public receiving key in a gap-limited window. Chain time is the head block's timestamp, never the device clock,
- * and the same value must be passed to `buildPublicClaim`.
+ * public receiving key in a gap-limited window that starts past `issuedHighWater` (the durable public issue
+ * counter, `AddressIssuer.highWater().public`): issued indices that were never paid would otherwise end the scan
+ * before a later paid one. Chain time is the head block's timestamp, never the device clock, and the same value
+ * must be passed to `buildPublicClaim`.
  */
 export async function readPublicMemos(
   deps: PublicMemosDeps,
   viewKey: Fr,
+  issuedHighWater: number,
 ): Promise<PublicMemosRead> {
+  if (!Number.isSafeInteger(issuedHighWater) || issuedHighWater < 0) {
+    throw new WalletRuntimeError(
+      "CONFIG_INVALID",
+      `public issue high-water ${issuedHighWater} is not a non-negative integer`,
+      { issuedHighWater: String(issuedHighWater) },
+    );
+  }
+  const cap = BigInt(MAX_PUBLIC_MEMO_INDEX);
   const firstBlock = deploymentBlock(deps.config);
   const { head, value } = await readAtStableHead(
     deps.chain,
@@ -114,7 +125,8 @@ export async function readPublicMemos(
   const memos: RuntimePublicMemo[] = [];
   let pending = value.posted;
   let derived = 0n;
-  let target = BigInt(PUBLIC_MEMO_INDEX_WINDOW);
+  const reach = BigInt(issuedHighWater) + BigInt(PUBLIC_MEMO_INDEX_WINDOW);
+  let target = reach > cap ? cap : reach;
   while (derived < target && pending.length > 0) {
     const keys = await ownerKeys(viewKey, derived, target);
     derived = target;
@@ -151,7 +163,6 @@ export async function readPublicMemos(
     pending = unmatched;
     if (highest >= 0n) {
       const extended = highest + 1n + BigInt(PUBLIC_MEMO_INDEX_WINDOW);
-      const cap = BigInt(MAX_PUBLIC_MEMO_INDEX);
       if (extended > target) target = extended > cap ? cap : extended;
     }
   }
