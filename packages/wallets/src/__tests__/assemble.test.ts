@@ -533,6 +533,16 @@ describe("assembleTransfer", () => {
     expect(a.memo.eph.toString()).not.toBe(weak.toString());
   });
 
+  it("leaves no caller-chosen memo ephemeral on the main or tx barrel", async () => {
+    const main = await import("../index.js");
+    const tx = await import("../tx/index.js");
+    expect("mintIncomingNote" in main).toBe(false);
+    expect("mintIncomingNote" in tx).toBe(false);
+    expect("mintIncomingNote" in (await import("../unsafe-sim/index.js"))).toBe(
+      true,
+    );
+  });
+
   it("gives up loudly when the platform random source never varies", () => {
     const spy = vi
       .spyOn(globalThis.crypto, "getRandomValues")

@@ -2,13 +2,12 @@ import { Fr } from "@aztec/foundation/fields";
 import type { Point } from "@zk-kit/baby-jubjub";
 import {
   isEvenY,
-  mintIncomingNote,
   publicKey,
   type DarkAccount,
   type MintedNote,
   type SentMemoNote,
 } from "@hisoka/wallets";
-import { mintSelfNote } from "@hisoka/wallets/unsafe-sim";
+import { mintIncomingNote, mintSelfNote } from "@hisoka/wallets/unsafe-sim";
 
 export const ASSET = new Fr(0x00000000000000000000000000000000000a55e7n);
 
