@@ -9,7 +9,7 @@ Test-only. Not a production circuit, not a workspace member of `packages/circuit
 (`the_parents_binding_rejects_an_over_wide_index` pins this against the real function). A bare `as u32` would
 truncate silently: `3 as u32 == (2^32 + 3) as u32`.
 
-The same `leaf_index` witness reaches `nullifier(psi, leaf_index)` (`spend.nr:18`) as a **raw Field**. If the
+The same `leaf_index` witness reaches `nullifier(psi, leaf_index)` (`spend.nr:20`) as a **raw Field**. If the
 index were unbounded, `k` and `2^32 + k` would drive the identical Merkle path (the path only ever consumes 32
 bits) while producing two different nullifiers for one committed leaf — a repeatable double-spend of every
 note in the pool.

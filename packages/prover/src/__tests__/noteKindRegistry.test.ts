@@ -8,6 +8,8 @@
  * Multisig witnesses reuse the standard vectors with the spender's key as the account gpk and a dummy signature:
  * every kind check precedes the FROST check, so the honest multisig witness fails exactly there. The multisig
  * join re-seats its two inputs as the two leaves of a fresh tree, since retyping them moves their leaves.
+ * swap_settle executes under the ACVM, which leaves the recursive intent-proof check to the prover backend, so
+ * its maker slots are reached with an honest bb.js intent proof.
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -27,8 +29,10 @@ import { circuit as transfer_multisig } from "../generated/transfer_multisig_cir
 import { circuit as split_multisig } from "../generated/split_multisig_circuit.js";
 import { circuit as join_multisig } from "../generated/join_multisig_circuit.js";
 import { circuit as swap_intent } from "../generated/swap_intent_circuit.js";
+import { circuit as swap_settle } from "../generated/swap_settle_circuit.js";
+import { proveSwapIntent } from "../provers/kage/swapIntent.js";
 import { marshalNote, marshalU128, pointHex } from "../marshal.js";
-import { swapFixture } from "./fixtures/kageSwap.js";
+import { EXPECTED_RETURN, swapFixture } from "./fixtures/kageSwap.js";
 
 const STANDARD = 0n;
 const MULTISIG = 1n;
@@ -148,6 +152,29 @@ async function swapIntentWitness(): Promise<Witness> {
   };
 }
 
+async function swapSettleWitness(): Promise<Witness> {
+  const fixture = await swapFixture();
+  const intent = await proveSwapIntent(fixture.intentInputs);
+  const m = await fixture.maker(EXPECTED_RETURN);
+  const c = pointHex(m.compliancePk);
+  return {
+    compliance_pubkey_x: c.x,
+    compliance_pubkey_y: c.y,
+    current_timestamp: m.currentTimestamp.toString(),
+    verification_key: intent.vkAsFields,
+    intent_proof: intent.proofAsFields,
+    intent_public_inputs: intent.publicInputs,
+    maker_note_in: marshalNote("swap_settle", m.makerNoteIn),
+    maker_spend_scalar: m.makerSpendScalar.toString(),
+    maker_index: m.makerIndex.toString(),
+    maker_path: m.makerPath.map((p) => p.toString()),
+    maker_received: marshalNote("swap_settle", m.makerReceived),
+    maker_received_eph: m.makerReceivedEph.toString(),
+    maker_change: marshalNote("swap_settle", m.makerChange),
+    maker_change_eph: m.makerChangeEph.toString(),
+  };
+}
+
 async function registry(): Promise<Record<string, Entry>> {
   const w = vector("withdraw");
   const wMs = await asMultisig(vector("withdraw"), "spend_scalar", [
@@ -228,6 +255,13 @@ async function registry(): Promise<Record<string, Entry>> {
       mints: [std("change_note"), std("received_note")],
       multisig: false,
     },
+    swap_settle: {
+      circuit: swap_settle as CompiledCircuit,
+      witness: await swapSettleWitness(),
+      spends: [std("maker_note_in")],
+      mints: [std("maker_received"), std("maker_change")],
+      multisig: false,
+    },
     withdraw_multisig: {
       circuit: withdraw_multisig as CompiledCircuit,
       witness: wMs,
@@ -305,6 +339,7 @@ const CIRCUIT_NAMES = [
   "join",
   "public_claim",
   "swap_intent",
+  "swap_settle",
   "withdraw_multisig",
   "transfer_multisig",
   "split_multisig",
@@ -315,7 +350,7 @@ describe("note-kind registry: no circuit consumes or mints a kind outside its ro
   let table: Record<string, Entry>;
   beforeAll(async () => {
     table = await registry();
-  }, 60_000);
+  }, 300_000);
 
   it("covers every compiled circuit with a note slot", () => {
     expect(Object.keys(table).sort()).toEqual([...CIRCUIT_NAMES].sort());

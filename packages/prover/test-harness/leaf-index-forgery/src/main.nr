@@ -5,7 +5,7 @@
 // (`the_parents_binding_rejects_an_over_wide_index` pins it). A bare `as u32` would truncate silently.
 //
 // The same `leaf_index` witness also reaches `nullifier(psi, leaf_index)`
-// (circuits/shared/src/spend.nr:18) as a RAW Field. If the index were unbounded, `k` and `2^32 + k` would
+// (circuits/shared/src/spend.nr:20) as a RAW Field. If the index were unbounded, `k` and `2^32 + k` would
 // drive the identical Merkle path -- the path only ever consumes 32 bits -- while producing two DIFFERENT
 // nullifiers for one committed leaf. That is a double-spend of every note in the pool, repeatable.
 //
