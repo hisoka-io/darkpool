@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { ethers, network, upgrades } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import type {
   ContractTransactionResponse,
   Interface,
@@ -290,6 +290,33 @@ const FROZEN_EVENTS: Readonly<Record<string, FrozenEvent>> = {
     topics: 2,
     dataBytes: 64,
   },
+  HardPaused: {
+    signature: "HardPaused(address,uint256)",
+    topic0:
+      "0xdfe1d0208062ce6d78f7fe6e9f6c036821080460ff6a858b4823b11fc50e31ed",
+    params: [
+      ["by", "address", true],
+      ["until", "uint256", false],
+    ],
+    topics: 2,
+    dataBytes: 32,
+  },
+  HardPauseLifted: {
+    signature: "HardPauseLifted(address)",
+    topic0:
+      "0x574b9aabfd234470f19a74f7a1a049583610a33d3cac5810423312dd52a5d62e",
+    params: [["by", "address", true]],
+    topics: 2,
+    dataBytes: 0,
+  },
+  KernelFrozen: {
+    signature: "KernelFrozen(address)",
+    topic0:
+      "0x70c9645f2dbdf65901c4e0024751a97055e6cdd40907cec1538bc9a21e549231",
+    params: [["by", "address", true]],
+    topics: 2,
+    dataBytes: 0,
+  },
 };
 
 // Inherited OpenZeppelin events; their layouts are OZ's and are not part of the pool's own surface.
@@ -378,7 +405,10 @@ const GOVERNANCE = [
   "changeDefaultAdminDelay",
   "disableModule",
   "enableModule",
+  "freezeKernel",
   "grantRole",
+  "hardPause",
+  "liftHardPause",
   "pause",
   "registerSettlementModule",
   "renounceRole",
@@ -425,6 +455,8 @@ const NAMESPACES: Readonly<Record<string, string>> = {
     "0x75aee5824eaef0474f0a9f0cefdca7b78967e2ca8426d4fe1fe0dd6f6af34700",
   "openzeppelin.storage.ReentrancyGuard":
     "0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00",
+  "hisoka.darkpool.exit":
+    "0xe56f879965d8f3588420e15bd3a69e1f1f7a422f8848a47068e934c2acdd9500",
 };
 
 const GENESIS_DOMAIN_RAW =
@@ -492,7 +524,8 @@ async function mined(
 }
 
 async function deployPinnedPool() {
-  const [admin, pauser, upgrader, user, outsider] = await ethers.getSigners();
+  const [admin, pauser, upgrader, user, outsider, hardPauser] =
+    await ethers.getSigners();
   const poseidon = await (
     await ethers.getContractFactory("Poseidon2")
   ).deploy();
@@ -510,7 +543,18 @@ async function deployPinnedPool() {
   });
   const proxy = await upgrades.deployProxy(
     factory,
-    [[...stubs, CX, CY, 0, admin.address, pauser.address, upgrader.address]],
+    [
+      [
+        ...stubs,
+        CX,
+        CY,
+        0,
+        admin.address,
+        pauser.address,
+        upgrader.address,
+        hardPauser.address,
+      ],
+    ],
     {
       kind: "uups",
       initializer: "initialize",
@@ -562,6 +606,7 @@ async function deployPinnedPool() {
     admin,
     pauser,
     upgrader,
+    hardPauser,
     user,
     outsider,
     initReceipt,
@@ -1013,6 +1058,10 @@ describe("Freeze list: values every pool reader depends on", function () {
       ).deploy();
       await mined(governance.upgradeToAndCall(await v2.getAddress(), "0x"));
       await mined(governance.upgradeToAndCall(f.implAddr, "0x"));
+      await mined(f.pool.connect(f.hardPauser).hardPause());
+      await mined(f.pool.connect(f.hardPauser).liftHardPause());
+      await time.increase(730 * 24 * 60 * 60);
+      await mined(f.pool.connect(f.admin).freezeKernel());
       const logs = await ethers.provider.getLogs({
         fromBlock: f.initReceipt.blockNumber,
         toBlock: "latest",
@@ -1470,6 +1519,7 @@ describe("Freeze list: values every pool reader depends on", function () {
         initialAdmin: f.admin.address,
         pauser: f.pauser.address,
         upgrader: f.upgrader.address,
+        hardPauser: f.hardPauser.address,
       };
       await expect(f.pool.initialize(params)).to.be.revertedWithCustomError(
         f.pool,
@@ -1681,18 +1731,18 @@ describe("Freeze list: values every pool reader depends on", function () {
     const PRODUCTION_CHAINS = [1n, 10n, 8453n, 42161n, 43114n];
     const SHORT_DELAY_CHAINS = [31337n, 421614n, 11155111n];
 
-    it("defaults both delays to 172800 s on every chain", function () {
+    it("defaults both delays to the 604800 s stage-0 exit window on every chain", function () {
       withDelayEnv(undefined, undefined, () => {
         for (const chainId of [...PRODUCTION_CHAINS, ...SHORT_DELAY_CHAINS]) {
           expect(governanceDelays(chainId)).to.deep.equal({
-            timelockMinDelay: 172800n,
-            adminTransferDelay: 172800n,
+            timelockMinDelay: 604800n,
+            adminTransferDelay: 604800n,
           });
         }
       });
     });
 
-    it("refuses a zero delay on production chains and accepts it on exactly 31337, 421614 and 11155111", function () {
+    it("refuses a zero delay on production chains and accepts it on exactly 31337, 421614 and 11155111 behind the flag", function () {
       withDelayEnv("0", "0", () => {
         for (const chainId of PRODUCTION_CHAINS) {
           expect(() => governanceDelays(chainId), `${chainId}`).to.throw(
@@ -1700,15 +1750,33 @@ describe("Freeze list: values every pool reader depends on", function () {
           );
         }
         for (const chainId of SHORT_DELAY_CHAINS) {
-          expect(governanceDelays(chainId)).to.deep.equal({
-            timelockMinDelay: 0n,
-            adminTransferDelay: 0n,
-          });
+          expect(() => governanceDelays(chainId), `${chainId}`).to.throw(
+            "set ALLOW_SHORT_GOVERNANCE_DELAY=1",
+          );
+        }
+        const saved = process.env.ALLOW_SHORT_GOVERNANCE_DELAY;
+        process.env.ALLOW_SHORT_GOVERNANCE_DELAY = "1";
+        try {
+          for (const chainId of SHORT_DELAY_CHAINS) {
+            expect(governanceDelays(chainId)).to.deep.equal({
+              timelockMinDelay: 0n,
+              adminTransferDelay: 0n,
+            });
+          }
+          for (const chainId of PRODUCTION_CHAINS) {
+            expect(() => governanceDelays(chainId), `${chainId}`).to.throw(
+              "ALLOW_SHORT_GOVERNANCE_DELAY=1 is refused",
+            );
+          }
+        } finally {
+          if (saved === undefined)
+            delete process.env.ALLOW_SHORT_GOVERNANCE_DELAY;
+          else process.env.ALLOW_SHORT_GOVERNANCE_DELAY = saved;
         }
       });
-      withDelayEnv(undefined, "172799", () => {
+      withDelayEnv(undefined, "604799", () => {
         expect(() => governanceDelays(1n)).to.throw(
-          "ADMIN_TRANSFER_DELAY_SECS=172799 is below the 172800s production default",
+          "ADMIN_TRANSFER_DELAY_SECS=604799 is below the 604800s stage-0 exit window",
         );
       });
     });

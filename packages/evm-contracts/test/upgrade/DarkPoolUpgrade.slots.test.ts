@@ -73,7 +73,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
 
   async function deploy() {
     const signers = await ethers.getSigners();
-    const [adminS, pauserS, upgraderS, outsiderS] = signers;
+    const [adminS, pauserS, upgraderS, outsiderS, hardPauserS] = signers;
 
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
     await pos.waitForDeployment();
@@ -110,6 +110,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       initialAdmin: adminS.address,
       pauser: pauserS.address,
       upgrader: upgraderS.address,
+      hardPauser: hardPauserS.address,
     };
 
     // External-library-linking is the OZ-sanctioned acknowledgment for a manually verified library; it relaxes no storage-layout check.

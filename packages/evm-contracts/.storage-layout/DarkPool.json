@@ -25,6 +25,50 @@
         "type": "t_uint256"
       }
     ],
+    "erc7201:hisoka.darkpool.exit": [
+      {
+        "contract": "ExitControls",
+        "label": "hardPausedUntil",
+        "slot": "0",
+        "offset": 0,
+        "type": "t_uint64"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "nextHardPauseAt",
+        "slot": "0",
+        "offset": 8,
+        "type": "t_uint64"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "pauseEpoch",
+        "slot": "0",
+        "offset": 16,
+        "type": "t_uint64"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "kernelSunsetAt",
+        "slot": "0",
+        "offset": 24,
+        "type": "t_uint64"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "kernelFrozen",
+        "slot": "1",
+        "offset": 0,
+        "type": "t_bool"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "flows",
+        "slot": "2",
+        "offset": 0,
+        "type": "t_mapping(t_address,t_struct(HatchFlow)_storage)"
+      }
+    ],
     "erc7201:hisoka.darkpool.memos": [
       {
         "contract": "DarkPool",
@@ -182,6 +226,10 @@
       "label": "mapping(address => bool)",
       "numberOfBytes": "32"
     },
+    "t_mapping(t_address,t_struct(HatchFlow)_storage)": {
+      "label": "mapping(address => struct ExitControls.HatchFlow)",
+      "numberOfBytes": "32"
+    },
     "t_mapping(t_address,t_struct(SettlementModule)_storage)": {
       "label": "mapping(address => struct DarkPool.SettlementModule)",
       "numberOfBytes": "32"
@@ -277,6 +325,78 @@
           "slot": "2",
           "offset": 0,
           "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(ExitStorage)_storage": {
+      "label": "struct ExitControls.ExitStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "label": "hardPausedUntil",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_uint64"
+        },
+        {
+          "label": "nextHardPauseAt",
+          "slot": "0",
+          "offset": 8,
+          "type": "t_uint64"
+        },
+        {
+          "label": "pauseEpoch",
+          "slot": "0",
+          "offset": 16,
+          "type": "t_uint64"
+        },
+        {
+          "label": "kernelSunsetAt",
+          "slot": "0",
+          "offset": 24,
+          "type": "t_uint64"
+        },
+        {
+          "label": "kernelFrozen",
+          "slot": "1",
+          "offset": 0,
+          "type": "t_bool"
+        },
+        {
+          "label": "flows",
+          "slot": "2",
+          "offset": 0,
+          "type": "t_mapping(t_address,t_struct(HatchFlow)_storage)"
+        }
+      ]
+    },
+    "t_struct(HatchFlow)_storage": {
+      "label": "struct ExitControls.HatchFlow",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "label": "base",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_uint256"
+        },
+        {
+          "label": "used",
+          "slot": "1",
+          "offset": 0,
+          "type": "t_uint256"
+        },
+        {
+          "label": "epoch",
+          "slot": "2",
+          "offset": 0,
+          "type": "t_uint64"
+        },
+        {
+          "label": "window",
+          "slot": "2",
+          "offset": 8,
+          "type": "t_uint64"
         }
       ]
     },

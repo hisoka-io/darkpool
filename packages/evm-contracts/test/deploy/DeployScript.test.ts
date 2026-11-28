@@ -22,7 +22,7 @@ const GOV_SAFE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 const GUARDIAN_SAFE = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
 const THIRD_PARTY = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
 const DEFAULT_ADMIN_ROLE = ethers.ZeroHash;
-const FORTY_EIGHT_HOURS = 48n * 60n * 60n;
+const SEVEN_DAYS = 7n * 24n * 60n * 60n;
 
 interface Record {
   meta: {
@@ -411,27 +411,25 @@ describe("deploy script", function () {
     }
   });
 
-  it("defaults both governance delays to the 48h production value", async function () {
+  it("defaults both governance delays to the 7-day stage-0 exit window", async function () {
     const timelock = await ethers.getContractAt(
       "TimelockController",
       record.governance.timelock,
     );
-    expect(await timelock.getMinDelay()).to.equal(FORTY_EIGHT_HOURS);
+    expect(await timelock.getMinDelay()).to.equal(SEVEN_DAYS);
     for (const [name, key] of [
       ["DarkPool", "darkPool"],
       ["NoxRegistry", "noxRegistry"],
       ["NoxRewardPool", "noxRewardPool"],
     ] as const) {
       const contract = await ethers.getContractAt(name, record.contracts[key]);
-      expect(await contract.defaultAdminDelay(), name).to.equal(
-        FORTY_EIGHT_HOURS,
-      );
+      expect(await contract.defaultAdminDelay(), name).to.equal(SEVEN_DAYS);
     }
     expect(record.governance.timelockMinDelaySeconds).to.equal(
-      Number(FORTY_EIGHT_HOURS),
+      Number(SEVEN_DAYS),
     );
     expect(record.governance.adminTransferDelaySeconds).to.equal(
-      Number(FORTY_EIGHT_HOURS),
+      Number(SEVEN_DAYS),
     );
     expect(result.output).to.not.contain("below the");
   });
@@ -709,6 +707,7 @@ describe("post-renounce re-check", function () {
         STAKING_TOKEN: "",
         TIMELOCK_MIN_DELAY_SECS: "0",
         ADMIN_TRANSFER_DELAY_SECS: "0",
+        ALLOW_SHORT_GOVERNANCE_DELAY: "1",
       },
       {
         beforeRenounce: async ({
@@ -792,6 +791,7 @@ describe("deploy script governance delays", function () {
       STAKING_TOKEN: "",
       TIMELOCK_MIN_DELAY_SECS: "0",
       ADMIN_TRANSFER_DELAY_SECS: "0",
+      ALLOW_SHORT_GOVERNANCE_DELAY: "1",
     });
     expect(r.ok, r.output.slice(-2000)).to.equal(true);
     expect(r.output).to.contain("WARNING: governance delay below the");
@@ -834,7 +834,7 @@ describe("deploy script governance delays", function () {
     );
   });
 
-  it("refuses a delay below 48h on a chain that is not a testnet", function () {
+  it("refuses a delay below 7 days on a chain that is not a testnet, and on a testnet without the flag", function () {
     const saved = {
       timelock: process.env.TIMELOCK_MIN_DELAY_SECS,
       admin: process.env.ADMIN_TRANSFER_DELAY_SECS,
@@ -844,25 +844,38 @@ describe("deploy script governance delays", function () {
       delete process.env.ADMIN_TRANSFER_DELAY_SECS;
       for (const mainnet of [1n, 42161n]) {
         expect(() => governanceDelays(mainnet)).to.throw(
-          "TIMELOCK_MIN_DELAY_SECS=0 is below the 172800s production default",
+          "TIMELOCK_MIN_DELAY_SECS=0 is below the 604800s stage-0 exit window",
         );
       }
+      expect(() => governanceDelays(421614n)).to.throw(
+        "set ALLOW_SHORT_GOVERNANCE_DELAY=1 to accept it on test chain 421614",
+      );
+      process.env.ALLOW_SHORT_GOVERNANCE_DELAY = "1";
       expect(governanceDelays(421614n)).to.deep.equal({
         timelockMinDelay: 0n,
-        adminTransferDelay: FORTY_EIGHT_HOURS,
+        adminTransferDelay: SEVEN_DAYS,
       });
+      expect(() => governanceDelays(1n)).to.throw(
+        "ALLOW_SHORT_GOVERNANCE_DELAY=1 is refused on chain id 1",
+      );
+      process.env.ALLOW_SHORT_GOVERNANCE_DELAY = "yes";
+      expect(() => governanceDelays(421614n)).to.throw(
+        'ALLOW_SHORT_GOVERNANCE_DELAY=yes must be "1" or unset',
+      );
+      delete process.env.ALLOW_SHORT_GOVERNANCE_DELAY;
 
       delete process.env.TIMELOCK_MIN_DELAY_SECS;
       process.env.ADMIN_TRANSFER_DELAY_SECS = "3600";
       expect(() => governanceDelays(42161n)).to.throw(
-        "ADMIN_TRANSFER_DELAY_SECS=3600 is below the 172800s production default",
+        "ADMIN_TRANSFER_DELAY_SECS=3600 is below the 604800s stage-0 exit window",
       );
-      process.env.ADMIN_TRANSFER_DELAY_SECS = "604800";
+      process.env.ADMIN_TRANSFER_DELAY_SECS = "2592000";
       expect(governanceDelays(1n)).to.deep.equal({
-        timelockMinDelay: FORTY_EIGHT_HOURS,
-        adminTransferDelay: 604800n,
+        timelockMinDelay: SEVEN_DAYS,
+        adminTransferDelay: 2592000n,
       });
     } finally {
+      delete process.env.ALLOW_SHORT_GOVERNANCE_DELAY;
       if (saved.timelock === undefined)
         delete process.env.TIMELOCK_MIN_DELAY_SECS;
       else process.env.TIMELOCK_MIN_DELAY_SECS = saved.timelock;

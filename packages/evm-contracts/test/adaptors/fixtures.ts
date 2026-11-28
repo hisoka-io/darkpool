@@ -173,7 +173,7 @@ const IWETH_ABI = [
 ];
 
 export async function deployUniswapFixture() {
-  const [deployer, alice, attacker] = await ethers.getSigners();
+  const [deployer, alice, attacker, hardPauser] = await ethers.getSigners();
 
   const fromBlock = await ethers.provider.getBlockNumber();
 
@@ -279,6 +279,7 @@ export async function deployUniswapFixture() {
         deployer.address,
         deployer.address,
         deployer.address,
+        hardPauser.address,
       ],
     ],
     {

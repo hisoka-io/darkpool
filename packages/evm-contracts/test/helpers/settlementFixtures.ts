@@ -25,11 +25,12 @@ export interface StubbedPool {
   pauser: HardhatEthersSigner;
   upgrader: HardhatEthersSigner;
   user: HardhatEthersSigner;
+  hardPauser: HardhatEthersSigner;
 }
 
 /** DarkPool with every circuit on an accept-all StubVerifier and the three roles on distinct signers. */
 export async function deployStubbedPool(): Promise<StubbedPool> {
-  const [admin, pauser, upgrader, user] = await ethers.getSigners();
+  const [admin, pauser, upgrader, user, hardPauser] = await ethers.getSigners();
   const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
   const stub = (await (
     await ethers.getContractFactory("StubVerifier")
@@ -49,6 +50,7 @@ export async function deployStubbedPool(): Promise<StubbedPool> {
         admin.address,
         pauser.address,
         upgrader.address,
+        hardPauser.address,
       ],
     ],
     {
@@ -62,7 +64,7 @@ export async function deployStubbedPool(): Promise<StubbedPool> {
   ).deploy("Seed", "SEED", 18)) as unknown as MockERC20;
   await token.mint(admin.address, 10n ** 24n);
   await token.approve(await darkPool.getAddress(), ethers.MaxUint256);
-  return { darkPool, stub, token, admin, pauser, upgrader, user };
+  return { darkPool, stub, token, admin, pauser, upgrader, user, hardPauser };
 }
 
 export async function deployController(
