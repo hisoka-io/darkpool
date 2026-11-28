@@ -1148,6 +1148,7 @@ describe("Howl payment source spend veto against the compiled pool", function ()
       if (spend.inputs === 17) {
         words[0] = ethers.ZeroHash;
         words[1] = ethers.zeroPadValue(alice.address, 32);
+        words[2] = ethers.ZeroHash;
         words[7] = ethers.zeroPadValue(await token.getAddress(), 32);
       }
       const receipt = await (

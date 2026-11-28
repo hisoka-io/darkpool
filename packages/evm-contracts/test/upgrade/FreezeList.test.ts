@@ -620,6 +620,7 @@ function vectorFor(entry: ProofEntry, ctx: VectorContext): Vector {
       const pi = fresh(17);
       pi[0] = w(0n);
       pi[1] = addrWord(ctx.recipient);
+      pi[2] = w(0n);
       pi[3] = w(CX);
       pi[4] = w(CY);
       pi[6] = ctx.root;
