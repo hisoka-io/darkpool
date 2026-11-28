@@ -13,11 +13,15 @@ import {
 } from "./rpc.js";
 
 export interface TreeState {
-  /** `getNextLeafIndex()`. */
+  /** `getNextLeafIndex()`: every leaf inserted so far. */
   readonly leafCount: number;
-  /** `getCurrentRoot()`. */
+  /** `latestCheckpoint().root`, which is also `getCurrentRoot()`: the newest root a spend can prove against. */
   readonly root: Fr;
-  /** Both reads were made at exactly this block. */
+  /** `latestCheckpoint().leafCount`: the tree size `root` covers, at most `leafCount`. */
+  readonly checkpointCount: number;
+  /** `latestCheckpoint().savedAt`, in seconds. */
+  readonly checkpointSavedAt: number;
+  /** Every read was made at exactly this block. */
   readonly block: BlockRef;
 }
 
@@ -35,11 +39,13 @@ export interface ChainReader {
   isKnownRoot(root: Fr, at?: BlockRef | "latest"): Promise<boolean>;
   complianceKey(at?: BlockRef | "latest"): Promise<ComplianceKeyAt>;
   nextLeafIndex(): Promise<number>;
+  /** Leaf count of the latest checkpoint at `latest`: the tree size every spend proves at. */
+  latestCheckpointCount(): Promise<number>;
 }
 
 type CallName =
   | "getNextLeafIndex"
-  | "getCurrentRoot"
+  | "latestCheckpoint"
   | "isKnownRoot"
   | "complianceKey";
 
@@ -73,18 +79,33 @@ export class RpcChainReader implements ChainReader {
   }
 
   /**
-   * `(leafCount, root)` of one block. Both calls carry the same EIP-1898 block hash, so they read one state of
-   * one fork whatever the node does between them; a node that refuses the hash form fails `RPC_CAPABILITY`.
+   * Leaf count and latest checkpoint of one block. Both calls carry the same EIP-1898 block hash, so they read one
+   * state of one fork whatever the node does between them; a node that refuses the hash form fails
+   * `RPC_CAPABILITY`.
    */
   async treeState(at: BlockRef): Promise<TreeState> {
     const block = atBlock(at);
-    const [count, root] = await Promise.all([
+    const [count, checkpoint] = await Promise.all([
       this.read("getNextLeafIndex", [], block),
-      this.read("getCurrentRoot", [], block),
+      this.read("latestCheckpoint", [], block),
     ]);
+    const leafCount = safeNumber(count[0], "getNextLeafIndex");
+    const checkpointCount = safeNumber(
+      checkpoint[1],
+      "latestCheckpoint.leafCount",
+    );
+    if (checkpointCount < 1 || checkpointCount > leafCount) {
+      invalidResponse(
+        "latestCheckpoint.leafCount",
+        String(checkpointCount),
+        `is outside 1..${leafCount} (the pool's leaf count at the same block)`,
+      );
+    }
     return Object.freeze({
-      leafCount: safeNumber(count[0], "getNextLeafIndex"),
-      root: field(root[0], "getCurrentRoot"),
+      leafCount,
+      root: field(checkpoint[0], "latestCheckpoint.root"),
+      checkpointCount,
+      checkpointSavedAt: safeNumber(checkpoint[2], "latestCheckpoint.savedAt"),
       block: at,
     });
   }
@@ -124,6 +145,11 @@ export class RpcChainReader implements ChainReader {
   async nextLeafIndex(): Promise<number> {
     const [count] = await this.read("getNextLeafIndex", [], "latest");
     return safeNumber(count, "getNextLeafIndex");
+  }
+
+  async latestCheckpointCount(): Promise<number> {
+    const [, count] = await this.read("latestCheckpoint", [], "latest");
+    return safeNumber(count, "latestCheckpoint.leafCount");
   }
 
   private async read(

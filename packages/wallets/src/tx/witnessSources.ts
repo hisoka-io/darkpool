@@ -13,7 +13,7 @@ import { Fr } from "@aztec/foundation/fields";
 import { Poseidon } from "../crypto/Poseidon.js";
 import { toFr } from "../crypto/fields.js";
 import { LeanIMT } from "../merkle/LeanIMT.js";
-import type { MerkleWitnessSource } from "./ports.js";
+import type { CheckpointView, MerkleWitnessSource } from "./ports.js";
 
 export class WitnessSourceError extends Error {
   constructor(
@@ -23,6 +23,8 @@ export class WitnessSourceError extends Error {
       | "INVALID_LEAF_INDEX"
       | "MALFORMED_RESPONSE"
       | "ROOT_MISMATCH"
+      | "LEAF_NOT_CHECKPOINTED"
+      | "TREE_BEHIND_CHECKPOINT"
       | "TRANSPORT",
     message: string,
   ) {
@@ -65,9 +67,15 @@ export async function foldPath(
  * The local tree. Correct and trust-free, but it costs O(pool) bandwidth to build, because the only way to
  * know every sibling is to have seen every note. Right for tests and for a desktop wallet willing to
  * full-sync; wrong for a phone.
+ *
+ * The pool saves a root only at a checkpoint, so the witness is built at the latest checkpoint's leaf count,
+ * never at the synced count: a root over the synced count is unknown on chain until a checkpoint covers it.
  */
 export class LocalTreeWitnessSource implements MerkleWitnessSource {
-  constructor(private readonly tree: LeanIMT) {}
+  constructor(
+    private readonly tree: LeanIMT,
+    private readonly checkpoints: CheckpointView,
+  ) {}
 
   async witnessFor(
     leaf: Fr,
@@ -91,10 +99,37 @@ export class LocalTreeWitnessSource implements MerkleWitnessSource {
         `local tree holds ${atIndex.toString()} at index ${expectedLeafIndex}, not leaf ${leaf.toString()}`,
       );
     }
+    let count: number;
+    try {
+      count = await this.checkpoints.latestCheckpointCount();
+    } catch (e) {
+      throw new WitnessSourceError(
+        "TRANSPORT",
+        `latest checkpoint read failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    if (!Number.isSafeInteger(count) || count < 1) {
+      throw new WitnessSourceError(
+        "MALFORMED_RESPONSE",
+        `latest checkpoint leaf count ${count} is not a positive integer`,
+      );
+    }
+    if (count > this.tree.nextLeafIndex) {
+      throw new WitnessSourceError(
+        "TREE_BEHIND_CHECKPOINT",
+        `the latest checkpoint covers ${count} leaves but the local tree is synced to ${this.tree.nextLeafIndex}; sync before proving`,
+      );
+    }
+    if (expectedLeafIndex >= count) {
+      throw new WitnessSourceError(
+        "LEAF_NOT_CHECKPOINTED",
+        `leaf index ${expectedLeafIndex} is not under the latest checkpoint (${count} leaves); wait for the next checkpoint or call checkpoint()`,
+      );
+    }
     return {
       leafIndex: expectedLeafIndex,
-      siblings: this.tree.getMerklePath(expectedLeafIndex),
-      root: this.tree.getRoot(),
+      siblings: await this.tree.getMerklePathAt(expectedLeafIndex, count),
+      root: await this.tree.getRootAt(count),
     };
   }
 }

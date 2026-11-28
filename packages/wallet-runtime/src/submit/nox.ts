@@ -1,5 +1,7 @@
-import { howlPaymentSource } from "@hisoka/adaptors";
+import { checkpointGasHeadroom, howlPaymentSource } from "@hisoka/adaptors";
 import { getBytes, type ContractRunner } from "ethers";
+import { DARK_POOL_INTERFACE } from "../abi.js";
+import { invalidResponse } from "../chain/rpc.js";
 import { describeCause, WalletRuntimeError } from "../errors.js";
 import type {
   FeeWithdrawProver,
@@ -106,6 +108,10 @@ export interface NoxSubmitterDeps {
   /** Kept with the plan and reused on every retry of the same action. */
   readonly intentSalt: Uint8Array;
   readonly preflight: NoxPaidOptions["preflight"];
+  /**
+   * The paid action's gas limit. When omitted it is the preflight estimate plus the checkpoint headroom at the
+   * pool's leaf count, as `DirectSubmitter` sends.
+   */
   readonly actionGasLimit?: bigint;
 }
 
@@ -170,6 +176,8 @@ export function decodeNoxResume(
  * execution id it must bind, at no more than `maxTotalFee`. An `unknown` result carries the execution id and
  * validity in its resume token; the pipeline journals it and keeps the plan's notes leased until
  * `validUntilUnix`, so a new action cannot pay a second fee for the same notes while the first can still land.
+ * The action's gas limit carries the checkpoint headroom: an action estimated with nothing pending can fall due
+ * before it lands, and one that then runs out of gas still pays its fee.
  */
 export class NoxSubmitter implements SubmitterPort {
   readonly sender = "relayer" as const;
@@ -245,15 +253,28 @@ export class NoxSubmitter implements SubmitterPort {
       };
     }
     const pending = this.#pending.get(context.planId);
+    let gasLimit = this.deps.actionGasLimit;
+    if (gasLimit === undefined) {
+      try {
+        gasLimit = await this.#actionGasLimit(call);
+      } catch (cause) {
+        // A resumed execution may already have spent these inputs; executePaid settles it from the chain.
+        if (pending === undefined) {
+          return {
+            status: "not-sent",
+            stage: "gas",
+            detail: `gas limit for the paid action: ${describeCause(cause)}`,
+          };
+        }
+      }
+    }
     const result = await this.deps.executor.execute({
       chainId: this.deps.chainId,
       entryPoint: this.deps.entryPoint,
       action: {
         target: call.to,
         data: getBytes(call.data),
-        ...(this.deps.actionGasLimit === undefined
-          ? {}
-          : { gasLimit: this.deps.actionGasLimit }),
+        ...(gasLimit === undefined ? {} : { gasLimit }),
       },
       payment,
       maxTotalFee: this.deps.maxTotalFee,
@@ -301,5 +322,31 @@ export class NoxSubmitter implements SubmitterPort {
                 }),
         };
     }
+  }
+
+  /** The action estimated from the EntryPoint (the pool reads no caller on a spend) plus the checkpoint headroom. */
+  async #actionGasLimit(call: PoolCall): Promise<bigint> {
+    const [estimate, count] = await Promise.all([
+      this.deps.preflight.estimateGas({
+        from: this.deps.entryPoint,
+        to: call.to,
+        data: call.data,
+      }),
+      this.deps.preflight.call(
+        {
+          to: call.to,
+          data: DARK_POOL_INTERFACE.encodeFunctionData("getNextLeafIndex"),
+        },
+        "latest",
+      ),
+    ]);
+    const [leafCount] = DARK_POOL_INTERFACE.decodeFunctionResult(
+      "getNextLeafIndex",
+      count,
+    );
+    if (typeof leafCount !== "bigint") {
+      invalidResponse("preflight getNextLeafIndex", leafCount, "is not a uint");
+    }
+    return estimate + checkpointGasHeadroom(leafCount);
   }
 }

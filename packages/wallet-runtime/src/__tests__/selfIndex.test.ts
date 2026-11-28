@@ -118,15 +118,36 @@ describe("self-index discovery", () => {
     expect(await code(index.witness(5, 5))).toBe("WITNESS_MISMATCH");
   });
 
-  it("fails LOG_GAP when a LeafInserted log is missing", async () => {
+  it("fails LOG_GAP when a CheckpointSaved covers more leaves than the note events give", async () => {
     const { pool } = await populated();
-    const logs = tampered(pool, (all) => {
-      const inserts = all.filter(
-        (l) => l.topics[0] === EVENT_TOPICS.LeafInserted,
-      );
-      return all.filter((l) => l !== inserts[2]);
-    });
+    const logs = tampered(pool, (all) =>
+      all.map((l) =>
+        l.topics[0] === EVENT_TOPICS.CheckpointSaved &&
+        l.data === `0x${"0".repeat(63)}3`
+          ? { ...l, data: `0x${"0".repeat(62)}63` }
+          : l,
+      ),
+    );
     expect(await code((await open(pool, { logs })).sync())).toBe("LOG_GAP");
+  });
+
+  it("checks roots only at checkpoints and serves the path at the latest checkpoint count", async () => {
+    const { pool } = await populated();
+    pool.checkpointEveryInsert = false;
+    const pk = COMPLIANCE_PK[0]!;
+    await pool.insertSelf(18, await selfNote(alice, selfIdx[1]!, 21n, pk));
+    await pool.insertSelf(20, await selfNote(alice, selfIdx[1]!, 22n, pk));
+    const index = await open(pool);
+    const head = await index.sync();
+    expect(head.leafCount).toBe(7);
+    const w = await index.witness(2, 5);
+    expect(
+      w.root.equals(pool.checkpoints[pool.checkpoints.length - 1]!.root),
+    ).toBe(true);
+    expect((await foldPath(w.leaf, 2, w.siblings)).equals(w.root)).toBe(true);
+    await pool.checkpoint(22);
+    expect((await index.sync()).leafCount).toBe(7);
+    expect((await index.witness(6, 7)).root.equals(pool.root())).toBe(true);
   });
 
   it("fails LOG_GAP when a leaf has no note event", async () => {
@@ -138,13 +159,13 @@ describe("self-index discovery", () => {
     expect(await code((await open(pool, { logs })).sync())).toBe("LOG_GAP");
   });
 
-  it("fails TREE_ROOT_MISMATCH when a LeafInserted root is not the replayed root", async () => {
+  it("fails TREE_ROOT_MISMATCH when a CheckpointSaved root is not the replayed root", async () => {
     const { pool } = await populated();
     const logs = tampered(pool, (all) =>
       all.map((l) =>
-        l.topics[0] === EVENT_TOPICS.LeafInserted &&
-        l.topics[1] === `0x${"0".repeat(63)}3`
-          ? { ...l, data: `${l.data.slice(0, 66)}${"11".repeat(32)}` }
+        l.topics[0] === EVENT_TOPICS.CheckpointSaved &&
+        l.data === `0x${"0".repeat(63)}3`
+          ? { ...l, topics: [l.topics[0]!, `0x${"11".repeat(32)}`] }
           : l,
       ),
     );

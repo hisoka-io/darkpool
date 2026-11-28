@@ -24,8 +24,9 @@ import {
   assembleSplit,
   assembleJoin,
   LocalTreeWitnessSource,
+  WitnessSourceError,
 } from "@hisoka/wallets/tx";
-import type { AssemblyContext } from "@hisoka/wallets/tx";
+import type { AssemblyContext, MerkleWitnessSource } from "@hisoka/wallets/tx";
 import {
   KeyRepository,
   InMemoryEphemeralCounterStore,
@@ -181,7 +182,34 @@ export class TestWallet {
       complianceVersion: 1,
       complianceHistory: this.complianceHistory,
       ...this.selfMintDomain(),
-      merkle: new LocalTreeWitnessSource(this.tree),
+      merkle: this.checkpointedWitnesses(),
+    };
+  }
+
+  /**
+   * Witnesses at the pool's latest checkpoint. A test pool is quiet, so when a note is not under a checkpoint yet
+   * the spender saves one itself and retries, as the wallet's quiet-pool fallback does.
+   */
+  private checkpointedWitnesses(): MerkleWitnessSource {
+    const local = new LocalTreeWitnessSource(this.tree, {
+      latestCheckpointCount: async () =>
+        Number((await this.darkPool.latestCheckpoint()).leafCount),
+    });
+    return {
+      witnessFor: async (leaf, expectedLeafIndex) => {
+        try {
+          return await local.witnessFor(leaf, expectedLeafIndex);
+        } catch (e) {
+          if (
+            !(e instanceof WitnessSourceError) ||
+            e.reason !== "LEAF_NOT_CHECKPOINTED"
+          ) {
+            throw e;
+          }
+          await (await this.darkPool.connect(this.signer).checkpoint()).wait();
+          return local.witnessFor(leaf, expectedLeafIndex);
+        }
+      },
     };
   }
 

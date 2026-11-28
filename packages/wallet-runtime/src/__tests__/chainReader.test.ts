@@ -29,27 +29,31 @@ function expectCode(e: unknown, code: string): WalletRuntimeError {
   return e as WalletRuntimeError;
 }
 
-function poolAt(leafCount: bigint, root: Fr) {
+/** A pool with `leafCount` leaves whose latest checkpoint covers `saved` of them under `root`, saved at time 500. */
+function poolAt(leafCount: bigint, root: Fr, saved = leafCount) {
   return poolCallHandler((name) => {
     if (name === "getNextLeafIndex") return [leafCount];
     if (name === "getCurrentRoot") return [root.toString()];
+    if (name === "latestCheckpoint") return [root.toString(), saved, 500n];
     if (name === "isKnownRoot") return [true];
     return [7n, 8n, 2n];
   });
 }
 
 describe("chain reader", () => {
-  it("reads (leafCount, root) with one EIP-1898 block hash on both calls", async () => {
+  it("reads the leaf count and the latest checkpoint with one EIP-1898 block hash on both calls", async () => {
     const { rpc, calls } = scriptedRpc({
       eth_getBlockByNumber: ([tag]) =>
         blockJson(tag === "latest" ? 40 : Number(tag)),
-      eth_call: poolAt(9n, ROOT),
+      eth_call: poolAt(9n, ROOT, 6n),
     });
     const reader = RpcChainReader.over(rpc, CONFIG);
     const head = await reader.latest();
     const state = await reader.treeState(head);
 
     expect(state.leafCount).toBe(9);
+    expect(state.checkpointCount).toBe(6);
+    expect(state.checkpointSavedAt).toBe(500);
     expect(state.root.equals(ROOT)).toBe(true);
     expect(state.block).toBe(head);
     const reads = calls.filter((c) => c.method === "eth_call");
@@ -103,10 +107,19 @@ describe("chain reader", () => {
     expectCode(await reader.latest().catch((e: unknown) => e), "RPC_TRANSPORT");
   });
 
+  it("rejects a checkpoint above the leaf count it was read with", async () => {
+    const { rpc } = scriptedRpc({ eth_call: poolAt(3n, ROOT, 4n) });
+    const head = { number: 4, hash: hash32(4), timestamp: 1n };
+    const err = await RpcChainReader.over(rpc, CONFIG)
+      .treeState(head)
+      .catch((e: unknown) => e);
+    expectCode(err, "RPC_RESPONSE_INVALID");
+  });
+
   it("rejects a root that is not a field element", async () => {
     const { rpc } = scriptedRpc({
       eth_call: poolCallHandler((name) =>
-        name === "getNextLeafIndex" ? [3n] : [`0x${"ff".repeat(32)}`],
+        name === "getNextLeafIndex" ? [3n] : [`0x${"ff".repeat(32)}`, 2n, 500n],
       ),
     });
     const head = { number: 4, hash: hash32(4), timestamp: 1n };

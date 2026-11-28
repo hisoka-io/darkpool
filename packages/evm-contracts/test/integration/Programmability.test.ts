@@ -121,6 +121,7 @@ describe("Integration: Note-type invariants (STANDARD notes)", function () {
       .connect(alice)
       .withdraw(lockProof.proof, lockProof.publicInputs);
     await tree.insert(reNote.commitment);
+    await darkPool.checkpoint();
 
     const change = await mintSelfNote(
       evenYEphemeral(1234n),

@@ -120,6 +120,7 @@ describe("Behavior: MockMultisigAdaptor (FROST withdraw -> public-transfer)", fu
 
     expect(await token.balanceOf(poolAddr)).to.equal(poolBefore);
     await tree.insert(change.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 

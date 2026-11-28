@@ -134,10 +134,9 @@ async function buildVectors(): Promise<Record<string, unknown>> {
       for (let i = 0; i <= top; i++) {
         await tree.insert(placed.get(i) ?? toFr(BigInt(0x10000 + i)));
       }
-      return new LocalTreeWitnessSource(tree).witnessFor(
-        leaf,
-        expectedLeafIndex,
-      );
+      return new LocalTreeWitnessSource(tree, {
+        latestCheckpointCount: async () => tree.nextLeafIndex,
+      }).witnessFor(leaf, expectedLeafIndex);
     },
   };
   const spendable = async (

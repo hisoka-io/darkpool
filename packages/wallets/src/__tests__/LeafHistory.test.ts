@@ -5,23 +5,34 @@ import { TREE_DEPTH, genesisLeaf } from "../merkle/genesis.js";
 import {
   LeafHistory,
   LeafHistoryError,
-  type LeafInsertedLog,
+  type CheckpointLog,
+  type LeafLog,
 } from "../merkle/LeafHistory.js";
 import { foldPath } from "../tx/witnessSources.js";
 import { toFr } from "../crypto/fields.js";
 
 const LEAF_COUNT = 21;
 
-/** The LeafInserted logs a pool would emit for `leaves`, roots taken from an independent LeanIMT. */
-async function logsFor(leaves: readonly Fr[]): Promise<LeafInsertedLog[]> {
+interface Logs {
+  leaves: LeafLog[];
+  /** The checkpoint for size i + 1 sits at index i. */
+  checkpoints: CheckpointLog[];
+}
+
+/** The leaf logs a pool would emit for `leaves` and a checkpoint at every size, roots from an independent LeanIMT. */
+async function logsFor(leaves: readonly Fr[]): Promise<Logs> {
   const t = new LeanIMT(TREE_DEPTH);
-  const logs: LeafInsertedLog[] = [];
+  const logs: Logs = { leaves: [], checkpoints: [] };
   for (let i = 0; i < leaves.length; i++) {
-    const newRoot = await t.insert(leaves[i]!);
-    logs.push({ leafIndex: BigInt(i), leaf: leaves[i]!, newRoot });
+    const root = await t.insert(leaves[i]!);
+    logs.leaves.push({ leafIndex: BigInt(i), leaf: leaves[i]! });
+    logs.checkpoints.push({ root, leafCount: BigInt(i + 1) });
   }
   return logs;
 }
+
+const build = (logs: Logs, depth?: number) =>
+  LeafHistory.fromLogs(logs.leaves, logs.checkpoints, depth);
 
 async function rebuiltPath(
   leaves: readonly Fr[],
@@ -49,14 +60,14 @@ async function expectReason(
 
 describe("LeafHistory (solver tree at a historical size)", () => {
   let leaves: Fr[];
-  let logs: LeafInsertedLog[];
+  let logs: Logs;
   let history: LeafHistory;
 
   beforeAll(async () => {
     leaves = [await genesisLeaf(31337n)];
     for (let i = 1; i < LEAF_COUNT; i++) leaves.push(toFr(0x1000n + BigInt(i)));
     logs = await logsFor(leaves);
-    history = await LeafHistory.fromLogs(logs);
+    history = await build(logs);
   });
 
   it("every path at every historical size folds to that size's logged root and equals a rebuild of the first n leaves", async () => {
@@ -64,10 +75,10 @@ describe("LeafHistory (solver tree at a historical size)", () => {
     for (let size = 1; size <= LEAF_COUNT; size++) {
       for (let i = 0; i < size; i++) {
         const { siblings, root } = await history.pathAt(i, size);
-        expect(root.equals(logs[size - 1]!.newRoot)).toBe(true);
+        expect(root.equals(logs.checkpoints[size - 1]!.root)).toBe(true);
         expect(
           (await foldPath(leaves[i]!, i, siblings)).equals(
-            logs[size - 1]!.newRoot,
+            logs.checkpoints[size - 1]!.root,
           ),
         ).toBe(true);
         const rebuilt = await rebuiltPath(leaves, i, size);
@@ -86,15 +97,15 @@ describe("LeafHistory (solver tree at a historical size)", () => {
     expect(current.getMerklePath(4)[0]!.equals(leaves[5]!)).toBe(true);
     expect(
       (await foldPath(leaves[4]!, 4, current.getMerklePath(4))).equals(
-        logs[4]!.newRoot,
+        logs.checkpoints[4]!.root,
       ),
     ).toBe(false);
   });
 
   it("maps each logged root to its size, and refuses an unknown root or a mismatched hint", async () => {
-    logs.forEach((log, i) => {
-      expect(history.sizeAt(log.newRoot)).toBe(i + 1);
-      expect(history.resolveSize(log.newRoot, i + 1)).toBe(i + 1);
+    logs.checkpoints.forEach((cp, i) => {
+      expect(history.sizeAt(cp.root)).toBe(i + 1);
+      expect(history.resolveSize(cp.root, i + 1)).toBe(i + 1);
     });
     expect(history.sizeAt(toFr(12345n))).toBeUndefined();
     await expectReason(
@@ -102,7 +113,7 @@ describe("LeafHistory (solver tree at a historical size)", () => {
       "UNKNOWN_ROOT",
     );
     await expectReason(
-      () => history.resolveSize(logs[6]!.newRoot, 8),
+      () => history.resolveSize(logs.checkpoints[6]!.root, 8),
       "SIZE_HINT_MISMATCH",
     );
   });
@@ -118,35 +129,57 @@ describe("LeafHistory (solver tree at a historical size)", () => {
     );
   });
 
-  it("refuses a gapped log list and a log whose newRoot was not produced by its leaf", async () => {
+  it("refuses a gapped leaf list, a checkpoint root its leaves do not produce, and a checkpoint past the leaves", async () => {
     await expectReason(
-      () => LeafHistory.fromLogs([logs[0]!, logs[2]!]),
+      () => LeafHistory.fromLogs([logs.leaves[0]!, logs.leaves[2]!], []),
       "LOG_GAP",
     );
-    const forged = logs.slice(0, 4).map((l) => ({ ...l }));
-    forged[3] = { ...forged[3]!, newRoot: logs[2]!.newRoot };
-    await expectReason(() => LeafHistory.fromLogs(forged), "ROOT_MISMATCH");
+    const forged = logs.checkpoints.slice(0, 4).map((c) => ({ ...c }));
+    forged[3] = { ...forged[3]!, root: logs.checkpoints[2]!.root };
+    await expectReason(
+      () => LeafHistory.fromLogs(logs.leaves.slice(0, 4), forged),
+      "ROOT_MISMATCH",
+    );
+    await expectReason(
+      () =>
+        LeafHistory.fromLogs(
+          logs.leaves.slice(0, 4),
+          logs.checkpoints.slice(0, 5),
+        ),
+      "SIZE_OUT_OF_RANGE",
+    );
+  });
+
+  it("with checkpoints only at some sizes, serves paths at those sizes and refuses every other size", async () => {
+    const saved = new Set([1, 5, 16, 17, LEAF_COUNT]);
+    const h = await LeafHistory.fromLogs(
+      logs.leaves,
+      logs.checkpoints.filter((c) => saved.has(Number(c.leafCount))),
+    );
+    for (let size = 1; size <= LEAF_COUNT; size++) {
+      if (saved.has(size)) {
+        const { root } = await h.pathAt(size - 1, size);
+        expect(root.equals(logs.checkpoints[size - 1]!.root)).toBe(true);
+        expect(h.sizeAt(root)).toBe(size);
+      } else {
+        await expectReason(() => h.pathAt(0, size), "NOT_A_CHECKPOINT");
+        expect(h.sizeAt(logs.checkpoints[size - 1]!.root)).toBeUndefined();
+      }
+    }
   });
 
   it("refuses a zero leaf and a log past the tree capacity with a typed error", async () => {
-    const zeroed = logs.slice(0, 3).map((l) => ({ ...l }));
+    const zeroed = logs.leaves.slice(0, 3).map((l) => ({ ...l }));
     zeroed[2] = { ...zeroed[2]!, leaf: new Fr(0n) };
-    await expectReason(() => LeafHistory.fromLogs(zeroed), "ZERO_LEAF");
+    await expectReason(() => LeafHistory.fromLogs(zeroed, []), "ZERO_LEAF");
 
     const depth = 1;
-    const shallow = new LeanIMT(depth);
-    const overflow: LeafInsertedLog[] = [];
-    for (let i = 0; i < 3; i++) {
-      const leaf = leaves[i]!;
-      const newRoot =
-        i < 2 ? await shallow.insert(leaf) : overflow[i - 1]!.newRoot;
-      overflow.push({ leafIndex: BigInt(i), leaf, newRoot });
-    }
+    const overflow = logs.leaves.slice(0, 3);
     await expect(
-      LeafHistory.fromLogs(overflow.slice(0, 2), depth),
+      LeafHistory.fromLogs(overflow.slice(0, 2), [], depth),
     ).resolves.toBeInstanceOf(LeafHistory);
     await expectReason(
-      () => LeafHistory.fromLogs(overflow, depth),
+      () => LeafHistory.fromLogs(overflow, [], depth),
       "TREE_FULL",
     );
   });
@@ -163,7 +196,7 @@ describe("LeafHistory (solver tree at a historical size)", () => {
         "0x1c5167bdcfe8209e3d647bfa2ac08351d4149c414c84fe36825a3c0d7cc04b3b",
       ),
     ]);
-    const h = await LeafHistory.fromLogs(golden);
+    const h = await build(golden);
     const goldenRoot = Fr.fromString(
       "0x02f41bedcc622998ffab5b079d4ad43e119eb580b9c91b70d04fa2d00160b9b3",
     );

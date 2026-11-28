@@ -9,14 +9,16 @@ export const DARK_POOL_FRAGMENTS = [
   "function getCurrentRoot() view returns (bytes32)",
   "function isKnownRoot(bytes32 _root) view returns (bool)",
   "function complianceKey() view returns (uint256 x, uint256 y, uint256 version)",
+  "function latestCheckpoint() view returns (bytes32 root, uint256 leafCount, uint256 savedAt)",
+  "function checkpointDue() view returns (bool)",
+  "function checkpoint()",
   "function deposit(bytes _proof, bytes32[] _publicInputs)",
   "function withdraw(bytes _proof, bytes32[] _publicInputs)",
   "function privateTransfer(bytes _proof, bytes32[] _publicInputs)",
   "function split(bytes _proof, bytes32[] _publicInputs)",
   "function join(bytes _proof, bytes32[] _publicInputs)",
   "function publicClaim(bytes _proof, bytes32[] _publicInputs)",
-  "event LeafInserted(uint256 indexed leafIndex, bytes32 leaf, bytes32 newRoot)",
-  "event RootSaved(bytes32 indexed root)",
+  "event CheckpointSaved(bytes32 indexed root, uint256 leafCount)",
   "event NewNote(uint256 indexed leafIndex, bytes32 indexed commitment, uint256 ephemeralPK_x, bytes32[7] packedCiphertext)",
   "event NewPrivateMemo(uint256 indexed leafIndex, bytes32 indexed commitment, uint256 indexed tag, uint256 ephemeralPK_x, uint256 cekWrap, bytes32[7] packedCiphertext)",
   "event NewPublicMemo(bytes32 indexed memoId, address asset, uint256 value, uint256 timelock, uint256 salt)",
@@ -58,10 +60,8 @@ export const ERC20_INTERFACE = new Interface([
 
 /** topic0 of every event above, as literals so a fragment edit cannot silently move a log filter. */
 export const EVENT_TOPICS = {
-  LeafInserted:
-    "0x2d3c13ae449947e04070bf2ac89327dc1fc56f31042172f3c9fdceb8f51c90e6",
-  RootSaved:
-    "0xa55369296f4adc70a8d99192608e0c4d18f10f343890264bc50b59981afdec51",
+  CheckpointSaved:
+    "0x777fd405c816e73ab056db9927580ec91c5dcf3f8b18ff4b12af25af19ede631",
   NewNote: "0xf908f59e72bf09167999004bbfe849fd507952d06581f7e70134588458700854",
   NewPrivateMemo:
     "0x7a202c1f6029a8f736ab7bb5da53a4930c10ccb35effa9881ece389ad9bd2544",

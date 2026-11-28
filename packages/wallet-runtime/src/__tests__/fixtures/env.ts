@@ -97,6 +97,10 @@ export class PoolSubmitter implements SubmitterPort {
   async play(data: string, block: number): Promise<void> {
     const parsed = DARK_POOL_INTERFACE.parseTransaction({ data });
     if (parsed === null) throw new Error("not a pool call");
+    if (parsed.name === "checkpoint") {
+      await this.pool.checkpoint(block);
+      return;
+    }
     const pi = (parsed.args[1] as string[]).map((w) => new Fr(BigInt(w)));
     const at = (i: number): Fr => {
       const w = pi[i];
@@ -164,7 +168,16 @@ export interface RuntimeEnv {
   refresh(): Promise<readonly StoredNote[]>;
 }
 
-export async function runtimeEnv(height = 40): Promise<RuntimeEnv> {
+/**
+ * `checkpointFallback` hands the pipeline the pool submitter as its direct quiet-pool checkpointer;
+ * `"beforeRelayedSpends"` also lets it run before a relayed action.
+ */
+export async function runtimeEnv(
+  height = 40,
+  options: {
+    readonly checkpointFallback?: boolean | "beforeRelayedSpends";
+  } = {},
+): Promise<RuntimeEnv> {
   const pool = await SimPool.create(height);
   const { alice, bob } = await accounts();
   const store = new MemoryStore();
@@ -196,6 +209,17 @@ export async function runtimeEnv(height = 40): Promise<RuntimeEnv> {
       await sweepNullifiers({ config, chain, logs }, notes);
     },
     leaseSeconds: 600n,
+    ...(options.checkpointFallback === undefined ||
+    options.checkpointFallback === false
+      ? {}
+      : {
+          checkpointer: {
+            submitter,
+            route: "direct" as const,
+            beforeRelayedSpends:
+              options.checkpointFallback === "beforeRelayedSpends",
+          },
+        }),
   });
   const refresh = async (): Promise<readonly StoredNote[]> => {
     await syncWallet({

@@ -1,5 +1,11 @@
+import { checkpointGasHeadroom } from "@hisoka/adaptors";
 import { DARK_POOL_INTERFACE } from "../abi.js";
-import { parseSafeNumber, type JsonRpc } from "../chain/rpc.js";
+import {
+  invalidResponse,
+  parseQuantity,
+  parseSafeNumber,
+  type JsonRpc,
+} from "../chain/rpc.js";
 import { describeCause } from "../errors.js";
 import type {
   PoolCall,
@@ -98,7 +104,9 @@ function refusedBeforeSigning(error: unknown): boolean {
 /**
  * Sends a pool call from an app-supplied signer: simulates it at `latest` first, so a call the pool would
  * reject (a stale compliance key, a spent nullifier, an unknown root) is never broadcast and comes back with
- * the pool's error name; then sends it and waits for the receipt.
+ * the pool's error name; then sends it with a gas limit of the estimate plus the checkpoint headroom at the
+ * pool's leaf count, and waits for the receipt. The headroom covers a checkpoint that falls due between the
+ * estimate and inclusion, which a percentage margin on the estimate does not.
  */
 export class DirectSubmitter implements SubmitterPort {
   constructor(private readonly deps: DirectSubmitterDeps) {}
@@ -126,9 +134,19 @@ export class DirectSubmitter implements SubmitterPort {
       };
     }
 
+    let gas: bigint;
+    try {
+      gas = await this.#gasLimit(call);
+    } catch (cause) {
+      return {
+        status: "not-sent",
+        stage: "gas",
+        detail: `gas limit for the pool call: ${describeCause(cause)}`,
+      };
+    }
     let txHash: string;
     try {
-      txHash = await this.deps.sendTransaction(call);
+      txHash = await this.deps.sendTransaction({ ...call, gas });
     } catch (cause) {
       if (refusedBeforeSigning(cause)) {
         return {
@@ -180,5 +198,35 @@ export class DirectSubmitter implements SubmitterPort {
       detail: `no receipt for ${txHash} within ${this.deps.receiptTimeoutMs}ms`,
       resumeToken: txHash,
     };
+  }
+
+  async #gasLimit(call: PoolCall): Promise<bigint> {
+    const [estimate, count] = await Promise.all([
+      this.deps.rpc("eth_estimateGas", [
+        { from: this.deps.from, to: call.to, data: call.data },
+        "latest",
+      ]),
+      this.deps.rpc("eth_call", [
+        {
+          to: call.to,
+          data: DARK_POOL_INTERFACE.encodeFunctionData("getNextLeafIndex"),
+        },
+        "latest",
+      ]),
+    ]);
+    if (typeof count !== "string" || !/^0x[0-9a-fA-F]*$/.test(count)) {
+      invalidResponse("eth_call getNextLeafIndex", count, "is not hex data");
+    }
+    const [leafCount] = DARK_POOL_INTERFACE.decodeFunctionResult(
+      "getNextLeafIndex",
+      count,
+    );
+    if (typeof leafCount !== "bigint") {
+      invalidResponse("eth_call getNextLeafIndex", leafCount, "is not a uint");
+    }
+    return (
+      parseQuantity(estimate, "eth_estimateGas") +
+      checkpointGasHeadroom(leafCount)
+    );
   }
 }

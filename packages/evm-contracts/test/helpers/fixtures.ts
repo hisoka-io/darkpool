@@ -352,7 +352,12 @@ export async function makeDeposit(
   });
 
   await token.connect(user).approve(await darkPool.getAddress(), amount);
-  await darkPool.connect(user).deposit(proof.proof, proof.publicInputs);
+  const receipt = await (
+    await darkPool.connect(user).deposit(proof.proof, proof.publicInputs)
+  ).wait();
+  // A test pool is quiet: no later action fires the trigger, so the depositor saves the root its next
+  // proof needs, as a wallet's quiet-pool fallback does.
+  await darkPool.connect(user).checkpoint();
 
-  return { built, commitment: built.commitment, proof, spendScalar };
+  return { built, commitment: built.commitment, proof, spendScalar, receipt };
 }

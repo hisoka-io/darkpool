@@ -115,11 +115,12 @@ async function placedTree(): Promise<LeanIMT> {
 
 function source(): MerkleWitnessSource {
   return {
-    witnessFor: async (leafValue: Fr, expectedLeafIndex: number) =>
-      new LocalTreeWitnessSource(await placedTree()).witnessFor(
-        leafValue,
-        expectedLeafIndex,
-      ),
+    witnessFor: async (leafValue: Fr, expectedLeafIndex: number) => {
+      const tree = await placedTree();
+      return new LocalTreeWitnessSource(tree, {
+        latestCheckpointCount: async () => tree.nextLeafIndex,
+      }).witnessFor(leafValue, expectedLeafIndex);
+    },
   };
 }
 

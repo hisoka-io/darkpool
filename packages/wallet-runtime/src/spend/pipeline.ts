@@ -1,6 +1,7 @@
 import { Fr } from "@aztec/foundation/fields";
 import type { Point } from "@zk-kit/baby-jubjub";
 import type { ProofEnvelope } from "@hisoka/howl-protocol";
+import { CHECKPOINT_MAX_AGE_SECONDS } from "@hisoka/adaptors";
 import type {
   StandardCircuitId,
   StandardWitnessByCircuit,
@@ -119,6 +120,11 @@ export interface SpendPipelineDeps {
   >;
   readonly prover: ProverPort;
   readonly submitter: SubmitterPort;
+  /**
+   * Saves a checkpoint when a confirmed input is above the latest one and the pool's time trigger has passed with
+   * no action to fire it (a quiet pool). Without it such an action stops with `NOT_CHECKPOINTED`.
+   */
+  readonly checkpointer?: QuietPoolCheckpointer;
   readonly entropy: EntropyPort;
   /** The complete compliance history (the runtime's producer). */
   readonly history: () => Promise<CompleteComplianceHistory>;
@@ -129,6 +135,18 @@ export interface SpendPipelineDeps {
   readonly sweep: () => Promise<void>;
   /** How long an action may hold its notes, in chain seconds. */
   readonly leaseSeconds: bigint;
+}
+
+/**
+ * Sends `checkpoint()` for the quiet-pool fallback. It moves no value, so it needs no fee note. A `direct` route sends
+ * it from an account the app holds: with one fresh leaf pending, that ties the account to the note spent seconds
+ * later. So a direct checkpointer runs before a relayed (fee-paying) action only when `beforeRelayedSpends` says
+ * the app accepts that link.
+ */
+export interface QuietPoolCheckpointer {
+  readonly submitter: SubmitterPort;
+  readonly route: "direct" | "relayed";
+  readonly beforeRelayedSpends?: boolean;
 }
 
 /** Per-action options. */
@@ -358,7 +376,7 @@ export class SpendPipeline {
             "join needs two inputs",
             {
               leafIndex: String(lo.leafIndex),
-              leafCount: String(pin.leafCount),
+              leafCount: String(pin.checkpointCount),
             },
           );
         }
@@ -509,6 +527,66 @@ export class SpendPipeline {
       : this.deps.account.getIncomingKey(BigInt(note.derivationIndex));
   }
 
+  /**
+   * The pin, after the quiet-pool fallback: when an input is confirmed but above the latest checkpoint and the time
+   * trigger has passed, `checkpointer` saves a checkpoint and the tree is pinned again. Calling it tells the chain a
+   * fresh note is about to be spent, so it waits the full trigger age first; before that the witness step stops
+   * with `NOT_CHECKPOINTED`. A relayed action refuses a direct checkpointer unless the app opted in.
+   */
+  async #checkpointedPin(
+    notes: readonly Pick<StoredNote, "leafIndex">[],
+    relayed: boolean,
+  ): Promise<TreeState> {
+    const pin = await this.#pin();
+    const uncovered = notes.find(
+      (n) => n.leafIndex >= pin.checkpointCount && n.leafIndex < pin.leafCount,
+    );
+    const checkpointer = this.deps.checkpointer;
+    if (
+      uncovered === undefined ||
+      checkpointer === undefined ||
+      BigInt(pin.block.timestamp) <
+        BigInt(pin.checkpointSavedAt) + CHECKPOINT_MAX_AGE_SECONDS
+    ) {
+      return pin;
+    }
+    if (
+      relayed &&
+      checkpointer.route === "direct" &&
+      checkpointer.beforeRelayedSpends !== true
+    ) {
+      throw new WalletRuntimeError(
+        "NOT_CHECKPOINTED",
+        `leaf ${uncovered.leafIndex} is not under the latest checkpoint (${pin.checkpointCount} leaves) and this action is relayed; a direct checkpoint() would link the app's account to it. Wait for the next inserting action, use a relayed checkpointer, or set beforeRelayedSpends`,
+        {
+          leafIndex: String(uncovered.leafIndex),
+          checkpointCount: String(pin.checkpointCount),
+          checkpointSavedAt: String(pin.checkpointSavedAt),
+          route: checkpointer.route,
+        },
+      );
+    }
+    const outcome = await checkpointer.submitter.submit(
+      {
+        to: this.deps.config.deployment.dark_pool,
+        data: DARK_POOL_INTERFACE.encodeFunctionData("checkpoint"),
+      },
+      {
+        planId: `checkpoint-${pin.block.number}`,
+        nullifiers: [],
+        commitments: [],
+      },
+    );
+    if (outcome.status !== "included") {
+      throw new WalletRuntimeError(
+        "SUBMIT_FAILED",
+        `the quiet-pool checkpoint() over ${pin.leafCount} leaves did not land: ${outcome.status}${"detail" in outcome ? `, ${outcome.detail}` : ""}`,
+        { stage: "checkpoint", status: outcome.status },
+      );
+    }
+    return this.#pin();
+  }
+
   /** Re-pins until the pinned block is still canonical when both tree reads land. */
   async #pin(): Promise<TreeState> {
     let last: unknown;
@@ -572,7 +650,10 @@ export class SpendPipeline {
     }
     return this.#exclusive(async () => {
       const { notes, chain } = this.deps;
-      const pin = await this.#pin();
+      const pin = await this.#checkpointedPin(
+        fee === undefined ? inputs : [...inputs, fee],
+        fee !== undefined,
+      );
       const history = await this.deps.history();
       await this.deps.sweep();
 
@@ -1194,7 +1275,11 @@ export class SpendPipeline {
     commitments: readonly Fr[],
   ): Promise<void> {
     const logs = await this.deps.logs.logs({
-      topic0: [EVENT_TOPICS.NullifierSpent, EVENT_TOPICS.LeafInserted],
+      topic0: [
+        EVENT_TOPICS.NullifierSpent,
+        EVENT_TOPICS.NewNote,
+        EVENT_TOPICS.NewPrivateMemo,
+      ],
       fromBlock: outcome.block.number,
       toBlock: outcome.block.number,
     });
@@ -1210,7 +1295,7 @@ export class SpendPipeline {
       });
       if (parsed?.name === "NullifierSpent")
         spent.add(BigInt(parsed.args[0] as string).toString());
-      if (parsed?.name === "LeafInserted")
+      if (parsed?.name === "NewNote" || parsed?.name === "NewPrivateMemo")
         inserted.add(BigInt(parsed.args[1] as string).toString());
     }
     const missing = [

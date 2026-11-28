@@ -108,6 +108,26 @@ describe("Anonymity-set continuity across upgrade (CI-6, anti-Nomad)", function 
     expect(await treeSlot(0n)).to.equal(32n); // TREE_DEPTH
     expect(await treeSlot(2n)).to.equal(nextIndexBefore); // nextLeafIndex
     expect(await treeSlot(3n)).to.equal(BigInt(rootBefore)); // latestRoot
+    // Root stamps (+4) pack bit 0 known, bit 1 epoch anchor, bits 2..65 the save time; the checkpoint namespace is
+    // one word, leafCount in bits 0..63 and savedAt in bits 64..127.
+    const CHECKPOINTS_LOCATION =
+      "0x567c86e44c5f6ec2ea48aa9ce1a1104ff6b89037fe32404c4305b9cb240e7900";
+    const word = async (slot: string): Promise<bigint> =>
+      BigInt(await ethers.provider.getStorage(proxyAddr, slot));
+    const stampSlot = ethers.keccak256(
+      ethers.AbiCoder.defaultAbiCoder().encode(
+        ["bytes32", "uint256"],
+        [rootBefore, BigInt(TREE_LOCATION) + 4n],
+      ),
+    );
+    const [cpRoot, cpCount, cpSavedAt] = await darkPool.latestCheckpoint();
+    expect(cpRoot).to.equal(rootBefore);
+    expect(cpCount).to.equal(3n);
+    const checkpointWord = await word(CHECKPOINTS_LOCATION);
+    expect(checkpointWord).to.equal((cpSavedAt << 64n) | cpCount);
+    const stampWord = await word(stampSlot);
+    expect(stampWord & 1n).to.equal(1n);
+    expect(stampWord >> 2n).to.equal(cpSavedAt);
 
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
     await pos.waitForDeployment();
@@ -128,17 +148,22 @@ describe("Anonymity-set continuity across upgrade (CI-6, anti-Nomad)", function 
     expect(await upgraded.getNextLeafIndex()).to.equal(nextIndexBefore);
     expect(await upgraded.isNullifierSpent(realNullifier)).to.equal(true);
     expect(await treeSlot(3n)).to.equal(BigInt(rootBefore));
+    expect(await word(CHECKPOINTS_LOCATION)).to.equal(checkpointWord);
+    expect(await word(stampSlot)).to.equal(stampWord);
 
     // Anti-Nomad zero-sentinel guard: an empty root and an unseen nullifier are never trusted.
     expect(await upgraded.isKnownRoot(ZeroHash)).to.equal(false);
     const unseenNullifier = ethers.keccak256(ethers.toUtf8Bytes("never-spent"));
     expect(await upgraded.isNullifierSpent(unseenNullifier)).to.equal(false);
 
+    // The synced tree holds 4 leaves but the latest checkpoint covers 3: the spend proves at the checkpoint count.
+    const [, savedCount] = await upgraded.latestCheckpoint();
+    expect(savedCount).to.equal(3n);
     const wB = await buildWithdraw({
       oldNote: depB.built.note,
       spendScalar: depB.spendScalar,
       index: 2,
-      path: tree.getMerklePath(2),
+      path: await tree.getMerklePathAt(2, Number(savedCount)),
       amount: 50n,
       changeValue: 0n,
       changeEphSeed: 7777n,

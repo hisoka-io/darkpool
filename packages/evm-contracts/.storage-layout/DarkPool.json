@@ -11,6 +11,15 @@
         "type": "t_address"
       }
     ],
+    "erc7201:hisoka.darkpool.checkpoints": [
+      {
+        "contract": "DarkPool",
+        "label": "checkpoint",
+        "slot": "0",
+        "offset": 0,
+        "type": "t_struct(Checkpoint)_storage"
+      }
+    ],
     "erc7201:hisoka.darkpool.compliance": [
       {
         "contract": "DarkPool",
@@ -258,6 +267,10 @@
       "label": "mapping(bytes32 => struct AccessControlUpgradeable.RoleData)",
       "numberOfBytes": "32"
     },
+    "t_mapping(t_bytes32,t_uint256)": {
+      "label": "mapping(bytes32 => uint256)",
+      "numberOfBytes": "32"
+    },
     "t_mapping(t_uint256,t_address)": {
       "label": "mapping(uint256 => address)",
       "numberOfBytes": "32"
@@ -329,6 +342,36 @@
           "slot": "0",
           "offset": 0,
           "type": "t_address"
+        }
+      ]
+    },
+    "t_struct(Checkpoint)_storage": {
+      "label": "struct MerkleTreeLib.Checkpoint",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "label": "leafCount",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_uint64"
+        },
+        {
+          "label": "savedAt",
+          "slot": "0",
+          "offset": 8,
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(CheckpointStorage)_storage": {
+      "label": "struct DarkPool.CheckpointStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "label": "checkpoint",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_struct(Checkpoint)_storage"
         }
       ]
     },
@@ -613,10 +656,10 @@
           "type": "t_bytes32"
         },
         {
-          "label": "isKnownRoot",
+          "label": "rootStamps",
           "slot": "4",
           "offset": 0,
-          "type": "t_mapping(t_bytes32,t_bool)"
+          "type": "t_mapping(t_bytes32,t_uint256)"
         }
       ]
     },

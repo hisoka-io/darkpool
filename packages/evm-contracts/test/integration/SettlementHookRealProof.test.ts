@@ -82,6 +82,7 @@ describe("settle (real recursive Kage proof through a registered module)", funct
     for (const h of [KAGE_LEAF_A, KAGE_LEAF_B, ...outLeaves]) {
       await tree.insert(new Fr(BigInt(h)));
     }
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
 
     expect(await token.balanceOf(poolAddr)).to.equal(poolTokenBefore);

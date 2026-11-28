@@ -10,14 +10,15 @@ import {
   type MerkleHarness,
 } from "../helpers/merkleTree";
 
-// MerkleTreeLib.insert stops the frontier walk once the running index reaches 0; every write above that is
-// dead. The mutation that corrupts the tree is breaking BEFORE the write at the `index == 0` level.
+// MerkleTreeLib.insert writes one frontier slot, at the lowest clear bit of the leaf index, and only the slots at the
+// set bits of the leaf count carry state. The reference full walk writes every level. The mutation that corrupts a
+// per-insert walk is breaking BEFORE the write at the `index == 0` level.
 
 const ZERO32 = ethers.ZeroHash;
 const DEEP = !!process.env.MERKLE_DEEP;
 const SEQUENCES = Number(process.env.FUZZ_SEQUENCES ?? (DEEP ? 700 : 6));
 
-/** Root equality for N inserts says nothing about insert N+1: the frontier is the state that carries. False on an upgraded proxy (stale writes). */
+/** Root equality for N inserts says nothing about insert N+1: the frontier at the set bits of N is the state that carries. False on an upgraded proxy (stale writes). */
 async function expectFrontierEquivalent(
   patched: MerkleHarness,
   reference: MerkleHarness,
@@ -29,6 +30,7 @@ async function expectFrontierEquivalent(
   const topLevel = Math.min(bitLength(next - 1), depth - 1);
 
   for (let level = 0; level <= topLevel; level++) {
+    if (((next >> level) & 1) === 0) continue;
     expect(
       await patched.sideNode(level),
       `frontier mismatch at live level ${level} (leaves=${next})`,
