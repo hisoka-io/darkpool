@@ -122,7 +122,10 @@ export interface SpendPipelineDeps {
   readonly entropy: EntropyPort;
   /** The complete compliance history (the runtime's producer). */
   readonly history: () => Promise<CompleteComplianceHistory>;
-  /** Brings the whole-set nullifier sweep to `latest`. */
+  /**
+   * Brings the whole-set nullifier sweep to `latest`: `sweepNullifiers` over `notes`, which checks the
+   * checkpoint's anchor block by hash before it reads past it.
+   */
   readonly sweep: () => Promise<void>;
   /** How long an action may hold its notes, in chain seconds. */
   readonly leaseSeconds: bigint;
@@ -1024,6 +1027,7 @@ export class SpendPipeline {
       }
     } catch (cause) {
       if (cause instanceof WalletRuntimeError) throw cause;
+      // Discovery port failures arrive as runtime errors, so a plain failure here is the PSS-held counter's.
       throw new WalletRuntimeError(
         "PSS_UNAVAILABLE",
         `reconciling the self counter with the chain failed at indices [${from}, ${to}): ${describeCause(cause)}`,

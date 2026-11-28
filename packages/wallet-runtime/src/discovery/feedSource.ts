@@ -9,7 +9,7 @@ import {
   type HowlNoteRecord,
   type OccurrenceRequest,
 } from "@hisoka/wallets";
-import { WalletRuntimeError } from "../errors.js";
+import { describeCause, WalletRuntimeError } from "../errors.js";
 import { checkMatches } from "./sync.js";
 import type { DiscoveryHead, DiscoveryPort, TagMatches } from "./ports.js";
 
@@ -27,6 +27,27 @@ function paddedMiss(): HowlNoteRecord {
 }
 
 /**
+ * A port failure that carries no runtime code surfaces as `DISCOVERY_UNAVAILABLE`, so a caller that also
+ * touches PSS never reports it under a PSS code.
+ */
+async function fromPort<T>(
+  operation: "sync" | "match",
+  call: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (cause) {
+    if (cause instanceof WalletRuntimeError) throw cause;
+    throw new WalletRuntimeError(
+      "DISCOVERY_UNAVAILABLE",
+      `the discovery port's ${operation} failed: ${describeCause(cause)}`,
+      { adapter: "discoverySourceOver", operation },
+      cause,
+    );
+  }
+}
+
+/**
  * The wallets `DiscoverySource` that self-mint preflight and counter reconcile take, served from a
  * `DiscoveryPort`. Each probe syncs the port to `latest` first and reports the FULL matched count, so
  * `occurrenceCount` sees unconfirmed notes and every coincidental prefix match: under the skip rule any
@@ -41,11 +62,11 @@ export function discoverySourceOver(
   let last = new Map<string, TagMatches>();
   return {
     async probeFirst(tags): Promise<readonly FirstOccurrence[]> {
-      const head = await port.sync();
+      const head = await fromPort("sync", () => port.sync());
       if (head.rewoundTo !== undefined) {
         onRewind({ ...head, rewoundTo: head.rewoundTo });
       }
-      const matches = await port.match(tags);
+      const matches = await fromPort("match", () => port.match(tags));
       checkMatches(tags, matches, cap);
       last = new Map(matches.map((m) => [m.tag.toString(), m]));
       return matches.map((m) => ({

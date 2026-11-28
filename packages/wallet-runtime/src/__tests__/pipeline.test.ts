@@ -17,6 +17,7 @@ import {
   NoxSubmitter,
   type NoxPaidExecutor,
 } from "../submit/nox.js";
+import { sweepNullifiers } from "../history/nullifiers.js";
 import { readPublicMemos } from "../history/publicMemos.js";
 import { funded, runtimeEnv, type RuntimeEnv } from "./fixtures/env.js";
 import { evenIncomingIndex } from "./fixtures/mint.js";
@@ -285,6 +286,22 @@ describe("spend pipeline", () => {
     expect(env.submitter.calls).toEqual([]);
   });
 
+  it("refuses at the pre-submit sweep an input spent in a block that replaced the select sweep's head", async () => {
+    const env = await runtimeEnv(30);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    env.prover.onProve = async () => {
+      env.pool.reorgFrom(33);
+      env.pool.spend(34, note!.nullifier);
+      env.pool.chain.mine(2);
+    };
+    const err = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(err.code).toBe("INPUT_SPENT");
+    expect(err.context.leafIndex).toBe(String(note!.leafIndex));
+    expect(env.notes.find(noteKey(note!))?.spent?.block.number).toBe(34);
+    expect(env.submitter.calls).toEqual([]);
+  });
+
   it("maps a reverted simulation to SIMULATION_REVERTED and an unknown outcome to SUBMIT_UNKNOWN that keeps the lease", async () => {
     const env = await runtimeEnv();
     const [note] = await funded(env, [100n]);
@@ -454,6 +471,41 @@ describe("spend pipeline", () => {
     expect(err.context).toMatchObject({ rewoundTo: "1", leafIndex: "1" });
     expect(proved).toBe(false);
     expect(env.notes.plans[0]).toMatchObject({ status: "failed", leased: [] });
+  });
+
+  it("names a discovery failure in the counter reconcile DISCOVERY_UNAVAILABLE and a counter failure PSS_UNAVAILABLE", async () => {
+    const env = await runtimeEnv();
+    const [note] = await funded(env, [100n]);
+    let proofs = 0;
+    env.prover.onProve = async () => {
+      proofs += 1;
+    };
+    const index = env.index as unknown as {
+      match: (tags: readonly Fr[]) => Promise<unknown>;
+    };
+    const match = index.match.bind(env.index);
+    index.match = async () => {
+      throw new Error("feed connection reset");
+    };
+    const discovery = await failure(
+      env.pipeline.withdraw(note!, 30n, RECIPIENT),
+    );
+    expect(discovery.code).toBe("DISCOVERY_UNAVAILABLE");
+    expect(discovery.context.operation).toBe("match");
+    expect(discovery.message).toContain("feed connection reset");
+
+    index.match = match;
+    const counter = env.counter as unknown as {
+      highWater: (scope: string) => Promise<number>;
+    };
+    counter.highWater = async () => {
+      throw new Error("state payload unreadable");
+    };
+    const pss = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(pss.code).toBe("PSS_UNAVAILABLE");
+    expect(pss.context.operation).toBe("reconcile");
+    expect(proofs).toBe(0);
+    expect(env.notes.plans.map((p) => p.status)).toEqual(["failed", "failed"]);
   });
 
   it("refuses to mint on a read-only install before reserving any ephemeral index", async () => {
@@ -684,6 +736,34 @@ describe("spend pipeline input selection", () => {
     };
     const err = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
     expect(err.code).toBe("INPUT_SPENT");
+    expect(proofs).toBe(0);
+    expect(env.submitter.calls).toEqual([]);
+  });
+
+  it("refuses at select an input spent in a block that replaced the last sweep head", async () => {
+    const env = await runtimeEnv(30);
+    const [note] = await funded(env, [100n]);
+    env.pool.chain.mine(5);
+    const config = env.pool.config;
+    await sweepNullifiers(
+      {
+        config,
+        chain: env.chain,
+        logs: RpcLogSource.over(env.pool.chain.rpc, config),
+      },
+      env.notes,
+    );
+    env.pool.reorgFrom(33);
+    env.pool.spend(34, note!.nullifier);
+    env.pool.chain.mine(2);
+    let proofs = 0;
+    env.prover.onProve = async () => {
+      proofs += 1;
+    };
+    const err = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(err.code).toBe("INPUT_SPENT");
+    expect(err.context.leafIndex).toBe(String(note!.leafIndex));
+    expect(env.notes.find(noteKey(note!))?.spent?.block.number).toBe(34);
     expect(proofs).toBe(0);
     expect(env.submitter.calls).toEqual([]);
   });

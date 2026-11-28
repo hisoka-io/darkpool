@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
 import { hexlify } from "ethers";
 import { DARK_POOL_INTERFACE } from "../abi.js";
-import { DirectSubmitter } from "../submit/direct.js";
+import { DirectSubmitter, type ReceiptClock } from "../submit/direct.js";
 import {
   decodeNoxResume,
   encodeNoxResume,
@@ -21,6 +21,19 @@ const CONTEXT: SubmissionContext = {
   commitments: [],
 };
 const TX = `0x${"ab".repeat(32)}`;
+const POLL_INTERVAL_MS = 2_000;
+const RECEIPT_TIMEOUT_MS = 60_000;
+
+/** Time that moves only when the submitter sleeps, so the receipt deadline never races the event loop. */
+function virtualClock(): ReceiptClock {
+  let now = 0;
+  return {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  };
+}
 
 function direct(
   handlers: Parameters<typeof scriptedRpc>[0],
@@ -32,8 +45,9 @@ function direct(
       rpc,
       from: "0x00000000000000000000000000000000000000f0",
       sendTransaction: send,
-      pollIntervalMs: 1,
-      receiptTimeoutMs: 50,
+      pollIntervalMs: POLL_INTERVAL_MS,
+      receiptTimeoutMs: RECEIPT_TIMEOUT_MS,
+      clock: virtualClock(),
     }),
     calls,
   };
@@ -113,6 +127,9 @@ describe("direct submitter", () => {
       status: "unknown",
       resumeToken: TX,
     });
+    expect(
+      slow.calls.filter((c) => c.method === "eth_getTransactionReceipt"),
+    ).toHaveLength(RECEIPT_TIMEOUT_MS / POLL_INTERVAL_MS);
     const refused = direct({ eth_call: () => "0x" }, async () => {
       throw Object.assign(new Error("user rejected"), { code: 4001 });
     });

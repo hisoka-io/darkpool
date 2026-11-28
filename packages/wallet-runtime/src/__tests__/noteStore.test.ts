@@ -392,7 +392,7 @@ describe("note store", () => {
     expect(notes.plans[0]?.status).toBe("submitted");
   });
 
-  it("refuses a sweep whose starting checkpoint dropped while it read, and forgets a sweep head that left the chain", async () => {
+  it("refuses a sweep whose starting checkpoint dropped while it read, and anchors on the ancestor when its sweep head left the chain", async () => {
     const notes = await NoteStore.open(new MemoryStore(), KEY);
     await notes.record([await stored(1, 10)], at(10));
     expect(await notes.markSpent([], block(20), -1)).toBe(true);
@@ -415,8 +415,11 @@ describe("note store", () => {
 
     expect(await notes.markSpent([], block(22), 13)).toBe(true);
     await notes.rollback({ ancestor: block(10), orphaned: [block(22)] });
-    expect(notes.sweptHead).toBeNull();
+    expect(notes.sweptHead).toEqual(block(10));
     expect(notes.sweptThrough).toBe(10);
+    await notes.rollback({ ancestor: null, orphaned: [block(10)] });
+    expect(notes.sweptHead).toBeNull();
+    expect(notes.sweptThrough).toBe(-1);
   });
 
   it("re-sweeps from the start a document written before the sweep head was kept", async () => {

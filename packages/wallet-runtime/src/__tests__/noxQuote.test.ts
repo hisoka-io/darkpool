@@ -3,7 +3,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
-import { howlPaymentIntent } from "@hisoka/adaptors";
+import {
+  HOWL_WITHDRAW_MULTISIG_PROFILE,
+  howlPaymentGasLimit,
+  howlPaymentIntent,
+  howlWithdrawActionGasLimit,
+} from "@hisoka/adaptors";
 import { keccak256, TypedDataEncoder, hexlify } from "ethers";
 import { WalletRuntimeError } from "../errors.js";
 import {
@@ -45,10 +50,10 @@ const QUOTE: ExecutionQuote = {
   feeAsset: FEE_ASSET,
   exitFee: 600n,
   networkFee: 150n,
-  paymentGasLimit: 1_955_800n,
+  paymentGasLimit: howlPaymentGasLimit(HOWL_WITHDRAW_MULTISIG_PROFILE),
   actionTarget: POOL,
   actionCalldataHash: keccak256(hexlify(ACTION)),
-  actionGasLimit: 1_914_000n,
+  actionGasLimit: howlWithdrawActionGasLimit(HOWL_WITHDRAW_MULTISIG_PROFILE),
   trackedAssetsHash: `0x${"00".repeat(32)}`,
   maximumTransactionGas: 4_200_000n,
   maximumFeePerGas: 2_000_000_000n,

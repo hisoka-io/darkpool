@@ -8,6 +8,18 @@ import type {
   SubmitterPort,
 } from "./ports.js";
 
+/** Time for the receipt wait, in milliseconds. */
+export interface ReceiptClock {
+  now(): number;
+  /** Resolves once `ms` of this clock's time has passed. */
+  sleep(ms: number): Promise<void>;
+}
+
+const WALL_CLOCK: ReceiptClock = {
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
 export interface DirectSubmitterDeps {
   readonly rpc: JsonRpc;
   /** The account that signs, used as `from` in the simulation. */
@@ -19,6 +31,8 @@ export interface DirectSubmitterDeps {
   readonly sendTransaction: (call: PoolCall) => Promise<string>;
   readonly pollIntervalMs: number;
   readonly receiptTimeoutMs: number;
+  /** Times the receipt wait; the wall clock when omitted. */
+  readonly clock?: ReceiptClock;
 }
 
 /** The revert payload a node attaches to an `eth_call` error, wherever its client library put it. */
@@ -124,8 +138,9 @@ export class DirectSubmitter implements SubmitterPort {
       };
     }
 
-    const deadline = Date.now() + this.deps.receiptTimeoutMs;
-    while (Date.now() < deadline) {
+    const clock = this.deps.clock ?? WALL_CLOCK;
+    const deadline = clock.now() + this.deps.receiptTimeoutMs;
+    while (clock.now() < deadline) {
       let receipt: unknown;
       try {
         receipt = await this.deps.rpc("eth_getTransactionReceipt", [txHash]);
@@ -151,9 +166,7 @@ export class DirectSubmitter implements SubmitterPort {
               reason: `receipt status ${String(r.status)}`,
             };
       }
-      await new Promise((resolve) =>
-        setTimeout(resolve, this.deps.pollIntervalMs),
-      );
+      await clock.sleep(this.deps.pollIntervalMs);
     }
     return {
       status: "unknown",
