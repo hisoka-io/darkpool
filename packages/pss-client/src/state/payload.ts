@@ -162,6 +162,8 @@ function parseEphemeralCounters(value: unknown): Record<string, number> {
 
 /** The first schema whose notes carry their inclusion block. */
 const SCHEMA_NOTE_BLOCKS = 3;
+/** The first schema that carries the public receiving counter. */
+const SCHEMA_PUBLIC_COUNTER = 4;
 
 export function parseStatePayload(value: unknown): ParsedStatePayload {
   const raw = record(value, "payload");
@@ -184,6 +186,12 @@ export function parseStatePayload(value: unknown): ParsedStatePayload {
       raw.incomingIssueHighwater,
       "incomingIssueHighwater",
     ),
+    // An older payload never had the field, so 0 is the honest reading; the wallet floors it past every
+    // public index it finds on chain before issuing.
+    publicIssueHighwater:
+      schema < SCHEMA_PUBLIC_COUNTER && raw.publicIssueHighwater === undefined
+        ? 0
+        : count(raw.publicIssueHighwater, "publicIssueHighwater"),
     issuedAddresses: array(raw.issuedAddresses, "issuedAddresses").map(
       parseIssuedAddress,
     ),
@@ -237,6 +245,7 @@ export function emptyStatePayload(
       updatedAt,
       selfEphHighwater: 0,
       incomingIssueHighwater: 0,
+      publicIssueHighwater: 0,
       issuedAddresses: [],
       unspentNotes: [],
       droppedNotes: [],

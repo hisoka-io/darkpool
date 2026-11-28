@@ -26,3 +26,4 @@ export * from "./submit/direct.js";
 export * from "./submit/nox.js";
 export * from "./submit/noxQuote.js";
 export * from "./walletSync.js";
+export * from "./receive/addresses.js";

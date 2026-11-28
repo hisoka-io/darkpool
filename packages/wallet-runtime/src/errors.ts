@@ -34,6 +34,7 @@ export const RUNTIME_ERROR_CODES = [
   "SUBMIT_UNKNOWN",
   "QUOTE_REJECTED",
   "ENTROPY_EXHAUSTED",
+  "ADDRESS_ISSUE_FAILED",
 ] as const;
 
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];

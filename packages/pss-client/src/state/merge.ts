@@ -216,6 +216,9 @@ export function mergeStatePayloads(
       incomingIssueHighwater: Math.max(
         ...inputs.map((input) => input.payload.known.incomingIssueHighwater),
       ),
+      publicIssueHighwater: Math.max(
+        ...inputs.map((input) => input.payload.known.publicIssueHighwater),
+      ),
       issuedAddresses: mergeIssuedAddresses(inputs),
       unspentNotes: unspent.notes,
       droppedNotes,
