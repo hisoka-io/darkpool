@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { ethers, network, upgrades } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import type {
   ContractTransactionResponse,
   Interface,
@@ -113,25 +113,16 @@ const FROZEN_EVENTS: Readonly<Record<string, FrozenEvent>> = {
     topics: 4,
     dataBytes: 288,
   },
-  LeafInserted: {
-    signature: "LeafInserted(uint256,bytes32,bytes32)",
+  CheckpointSaved: {
+    signature: "CheckpointSaved(bytes32,uint256)",
     topic0:
-      "0x2d3c13ae449947e04070bf2ac89327dc1fc56f31042172f3c9fdceb8f51c90e6",
+      "0x777fd405c816e73ab056db9927580ec91c5dcf3f8b18ff4b12af25af19ede631",
     params: [
-      ["leafIndex", "uint256", true],
-      ["leaf", "bytes32", false],
-      ["newRoot", "bytes32", false],
+      ["root", "bytes32", true],
+      ["leafCount", "uint256", false],
     ],
     topics: 2,
-    dataBytes: 64,
-  },
-  RootSaved: {
-    signature: "RootSaved(bytes32)",
-    topic0:
-      "0xa55369296f4adc70a8d99192608e0c4d18f10f343890264bc50b59981afdec51",
-    params: [["root", "bytes32", true]],
-    topics: 2,
-    dataBytes: 0,
+    dataBytes: 32,
   },
   GenesisSeeded: {
     signature: "GenesisSeeded(uint256,bytes32)",
@@ -320,6 +311,12 @@ const FROZEN_VIEWS: readonly (readonly [string, string, readonly string[]])[] =
     ["isValidPublicMemo(bytes32)", "0xa9c7c11b", ["bool"]],
     ["isPublicMemoSpent(bytes32)", "0xec3a2609", ["bool"]],
     ["verifier(uint256)", "0x8d129178", ["address"]],
+    ["latestCheckpoint()", "0x907c0f92", ["bytes32", "uint256", "uint256"]],
+    ["checkpointDue()", "0x844d08e5", ["bool"]],
+    ["rootStamp(bytes32)", "0x3545c3ba", ["uint64", "bool"]],
+    ["CHECKPOINT_EVERY()", "0x72d4b99b", ["uint256"]],
+    ["CHECKPOINT_MAX_AGE()", "0xb1a828cd", ["uint256"]],
+    ["ROOT_EPOCH()", "0x67a3818b", ["uint256"]],
   ];
 
 const FROZEN_ENTRYPOINTS: readonly (readonly [string, string])[] = [
@@ -338,6 +335,7 @@ const FROZEN_ENTRYPOINTS: readonly (readonly [string, string])[] = [
     "publicTransfer(uint256,uint256,address,uint256,uint256,uint256)",
     "0xa38fc159",
   ],
+  ["checkpoint()", "0xc2c4c5c1"],
   ["proxiableUUID()", "0x52d1902d"],
   ["upgradeToAndCall(address,bytes)", "0x4f1ef286"],
 ];
@@ -370,7 +368,7 @@ const INSERTING: readonly ProofEntry[] = [
   "publicClaim",
   "settle",
 ];
-const GUARDED_NON_INSERTING = ["publicTransfer"];
+const GUARDED_NON_INSERTING = ["publicTransfer", "checkpoint"];
 const GOVERNANCE = [
   "acceptDefaultAdminTransfer",
   "beginDefaultAdminTransfer",
@@ -390,7 +388,7 @@ const GOVERNANCE = [
   "unpause",
   "upgradeToAndCall",
 ];
-const INITIALIZER = ["initialize"];
+const INITIALIZER = ["initialize", "initializeLazy"];
 
 const CIRCUITS: readonly {
   readonly id: number;
@@ -413,6 +411,8 @@ const CIRCUIT_COUNT = 10;
 const NAMESPACES: Readonly<Record<string, string>> = {
   "hisoka.darkpool.tree":
     "0xbdd00c81e71bd165e3ff2099ca204334ffd58a8d7225a33b4761542b7a86e200",
+  "hisoka.darkpool.checkpoints":
+    "0x567c86e44c5f6ec2ea48aa9ce1a1104ff6b89037fe32404c4305b9cb240e7900",
   "hisoka.darkpool.nullifiers":
     "0xcb1d3464d85c75a880c4f95a3cfd4a5cd80b39c53862d4987d9ec14bb8af6700",
   "hisoka.darkpool.memos":
@@ -767,8 +767,9 @@ function expectFrozenShape(l: Log): void {
   expect(ethers.dataLength(l.data), `${name} data bytes`).to.equal(e.dataBytes);
 }
 
-const TRIPLE_NOTE = ["RootSaved", "LeafInserted", "NewNote"];
-const TRIPLE_MEMO = ["RootSaved", "LeafInserted", "NewPrivateMemo"];
+// One log per insert; a root is saved only by a checkpoint, which an action that leaves the trigger met emits last.
+const TRIPLE_NOTE = ["NewNote"];
+const TRIPLE_MEMO = ["NewPrivateMemo"];
 const EXPECTED_LOGS: Readonly<Record<ProofEntry, readonly string[]>> = {
   deposit: ["Deposited", ...TRIPLE_NOTE],
   withdraw: ["NullifierSpent", ...TRIPLE_NOTE, "Withdrawal"],
@@ -791,10 +792,21 @@ const EXPECTED_LOGS: Readonly<Record<ProofEntry, readonly string[]>> = {
   ],
 };
 
-/** Runs one stub-verified entrypoint and pins its log group: order, adjacency, and the values each log carries. */
-async function runAndPinLogs(f: PinnedPool, entry: ProofEntry): Promise<void> {
+/**
+ * Runs one stub-verified entrypoint and pins its log group: order and the values each log carries. With `due`, the
+ * time trigger is met first, so the action must end with a checkpoint over every leaf, its own included.
+ */
+async function runAndPinLogs(
+  f: PinnedPool,
+  entry: ProofEntry,
+  due = false,
+): Promise<void> {
   const v = vectorFor(entry, await contextFor(f, entry));
   const firstIndex = await f.pool.getNextLeafIndex();
+  const rootBefore = await f.pool.getCurrentRoot();
+  if (due) {
+    await time.increase(await f.pool.CHECKPOINT_MAX_AGE());
+  }
   const receipt = await mined(send(f, v));
   const raw = receipt.logs.filter((l) => l.address === f.poolAddr);
   raw.forEach(expectFrozenShape);
@@ -802,32 +814,22 @@ async function runAndPinLogs(f: PinnedPool, entry: ProofEntry): Promise<void> {
   expect(
     parsed.map((p) => p.name),
     `${entry} log order`,
-  ).to.deep.equal(EXPECTED_LOGS[entry]);
+  ).to.deep.equal(
+    due ? [...EXPECTED_LOGS[entry], "CheckpointSaved"] : EXPECTED_LOGS[entry],
+  );
 
   const spent = parsed.filter((p) => p.name === "NullifierSpent");
   expect(spent.map((p) => p.args.nullifierHash)).to.deep.equal(
     v.nullifiers.map((i) => v.pi[i]),
   );
 
-  const starts = parsed.flatMap((p, i) => (p.name === "RootSaved" ? [i] : []));
-  expect(starts.length, `${entry} insert count`).to.equal(v.inserts.length);
+  const notes = parsed.filter(
+    (p) => p.name === "NewNote" || p.name === "NewPrivateMemo",
+  );
+  expect(notes.length, `${entry} insert count`).to.equal(v.inserts.length);
   v.inserts.forEach((ins, j) => {
-    const at = starts[j];
-    const [saved, inserted, minted] = [
-      parsed[at],
-      parsed[at + 1],
-      parsed[at + 2],
-    ];
-    expect(raw[at + 1].index, "LeafInserted follows RootSaved").to.equal(
-      raw[at].index + 1,
-    );
-    expect(raw[at + 2].index, "note event follows LeafInserted").to.equal(
-      raw[at].index + 2,
-    );
+    const minted = notes[j];
     const leafIndex = firstIndex + BigInt(j);
-    expect(inserted.args.leafIndex).to.equal(leafIndex);
-    expect(inserted.args.leaf).to.equal(v.pi[ins.leaf]);
-    expect(inserted.args.newRoot).to.equal(saved.args.root);
     expect(minted.args.leafIndex).to.equal(leafIndex);
     expect(minted.args.commitment).to.equal(v.pi[ins.leaf]);
     if (ins.memo) {
@@ -844,10 +846,20 @@ async function runAndPinLogs(f: PinnedPool, entry: ProofEntry): Promise<void> {
       );
     }
   });
-  const lastRoot = parsed[starts[starts.length - 1]].args.root as string;
-  expect(await f.pool.getCurrentRoot()).to.equal(lastRoot);
+  const leafCount = firstIndex + BigInt(v.inserts.length);
+  expect(await f.pool.getNextLeafIndex()).to.equal(leafCount);
+  if (due) {
+    const saved = parsed.find((p) => p.name === "CheckpointSaved")!;
+    expect(saved.args.leafCount).to.equal(leafCount);
+    expect(await f.pool.getCurrentRoot()).to.equal(saved.args.root);
+    expect(await f.pool.isKnownRoot(saved.args.root)).to.equal(true);
+    expect((await f.pool.latestCheckpoint()).leafCount).to.equal(leafCount);
+  } else {
+    expect(await f.pool.getCurrentRoot()).to.equal(rootBefore);
+    expect((await f.pool.latestCheckpoint()).leafCount).to.equal(firstIndex);
+  }
   if (entry === "settle") {
-    const settled = parsed[parsed.length - 1];
+    const settled = parsed.find((p) => p.name === "ModuleSettled")!;
     expect(settled.args.controller).to.equal(await f.controller.getAddress());
     expect(settled.args.firstLeafIndex).to.equal(firstIndex);
     expect(settled.args.outputCount).to.equal(BigInt(v.inserts.length));
@@ -912,9 +924,10 @@ async function outerDepositOfReentrantToken(
 
 async function innerCalldata(
   f: PinnedPool,
-  entry: ProofEntry | "publicTransfer",
+  entry: ProofEntry | "publicTransfer" | "checkpoint",
 ): Promise<string> {
   const iface: Interface = f.pool.interface;
+  if (entry === "checkpoint") return iface.encodeFunctionData("checkpoint");
   if (entry === "publicTransfer") {
     const [ox, oy] = mulPointEscalar(Base8, 7n);
     return iface.encodeFunctionData("publicTransfer", [
@@ -1113,12 +1126,10 @@ describe("Freeze list: values every pool reader depends on", function () {
         100n,
         depositEph,
       );
-      const depBlock = await ethers.provider.getBlockNumber();
-      const depositLogs = await ethers.provider.getLogs({
-        address: poolAddr,
-        fromBlock: depBlock,
-        toBlock: depBlock,
-      });
+      if (dep.receipt === null) throw new Error("deposit was not mined");
+      const depositLogs = dep.receipt.logs.filter(
+        (l) => l.address === poolAddr,
+      );
 
       const tree = await newSeededTree();
       await tree.insert(dep.commitment);
@@ -1366,39 +1377,42 @@ describe("Freeze list: values every pool reader depends on", function () {
       }
     });
 
-    it("initialize seeds genesis exactly once as RootSaved, LeafInserted(0), GenesisSeeded(31337) in adjacent logs", async function () {
+    it("initialize seeds genesis exactly once as CheckpointSaved(genesis, 1), GenesisSeeded(31337) in adjacent logs", async function () {
       const f = await loadFixture(deployPinnedPool);
       expect((await ethers.provider.getNetwork()).chainId).to.equal(31337n);
       const raw = f.initReceipt.logs.filter((l) => l.address === f.poolAddr);
       const names = parsePool(f.pool, raw).map((p) => p.name);
-      expect(names.slice(-5)).to.deep.equal([
+      expect(names.slice(-4)).to.deep.equal([
         "ComplianceKeyRotated",
-        "RootSaved",
-        "LeafInserted",
+        "CheckpointSaved",
         "GenesisSeeded",
         "Initialized",
       ]);
-      for (const once of ["RootSaved", "LeafInserted", "GenesisSeeded"]) {
+      for (const once of ["CheckpointSaved", "GenesisSeeded"]) {
         expect(names.filter((n) => n === once).length, once).to.equal(1);
       }
-      const at = names.indexOf("RootSaved");
+      const at = names.indexOf("CheckpointSaved");
       expect(raw[at + 1].index).to.equal(raw[at].index + 1);
-      expect(raw[at + 2].index).to.equal(raw[at].index + 2);
       const g = GENESIS["31337"];
       expect(raw[at].topics[1]).to.equal(g);
-      expect(raw[at + 1].topics[1]).to.equal(w(0n));
-      expect(raw[at + 1].data).to.equal(ethers.concat([g, g]));
-      expect(raw[at + 2].topics[1]).to.equal(w(31337n));
-      expect(raw[at + 2].data).to.equal(g);
+      expect(raw[at].data).to.equal(w(1n));
+      expect(raw[at + 1].topics[1]).to.equal(w(31337n));
+      expect(raw[at + 1].data).to.equal(g);
       expect(await f.pool.getCurrentRoot()).to.equal(g);
+      const [, leafCount] = await f.pool.latestCheckpoint();
+      expect(leafCount).to.equal(1n);
     });
   });
 
-  describe("one insert = three adjacent logs; nonReentrant on every inserting entrypoint", function () {
+  describe("one insert = one note log; a due action ends with CheckpointSaved; nonReentrant on every inserting entrypoint", function () {
     for (const entry of INSERTING) {
       it(`${entry}: ${EXPECTED_LOGS[entry].join(", ")}`, async function () {
         const f = await loadFixture(deployPinnedPool);
         await runAndPinLogs(f, entry);
+      });
+      it(`${entry} past the time trigger: ${EXPECTED_LOGS[entry].join(", ")}, CheckpointSaved`, async function () {
+        const f = await loadFixture(deployPinnedPool);
+        await runAndPinLogs(f, entry, true);
       });
     }
 
@@ -1419,6 +1433,7 @@ describe("Freeze list: values every pool reader depends on", function () {
     for (const entry of [...INSERTING, ...GUARDED_NON_INSERTING] as (
       | ProofEntry
       | "publicTransfer"
+      | "checkpoint"
     )[]) {
       it(`${entry} re-entered during a deposit's token pull reverts ReentrancyGuardReentrantCall`, async function () {
         const f = await loadFixture(deployPinnedPool);
@@ -1496,6 +1511,7 @@ describe("Freeze list: values every pool reader depends on", function () {
         const v = vectorFor("deposit", await contextFor(f, "deposit"));
         v.pi[2] = w(BigInt(i + 1));
         await mined(send(f, v));
+        await mined(f.pool.checkpoint());
         await tree.insert(new Fr(BigInt(i + 1)));
         expect(
           await f.pool.getCurrentRoot(),
@@ -1716,14 +1732,16 @@ describe("Freeze list: values every pool reader depends on", function () {
 
   describe("roots are kept forever", function () {
     // More inserts than any bounded root ring up to 256, so a future windowed history cannot pass.
-    it(`every root seen across ${ROOT_HISTORY_INSERTS} inserts stays known`, async function () {
+    it(`every root saved across ${ROOT_HISTORY_INSERTS} checkpointed inserts stays known`, async function () {
       const f = await loadFixture(deployPinnedPool);
       const roots = [GENESIS["31337"]];
       for (let i = 0; i < ROOT_HISTORY_INSERTS; i++) {
         const v = vectorFor("deposit", await contextFor(f, "deposit"));
-        const saved = parsePool(f.pool, (await mined(send(f, v))).logs).find(
-          (p) => p.name === "RootSaved",
-        );
+        await mined(send(f, v));
+        const saved = parsePool(
+          f.pool,
+          (await mined(f.pool.checkpoint())).logs,
+        ).find((p) => p.name === "CheckpointSaved");
         roots.push(saved!.args.root as string);
       }
       expect(new Set(roots).size).to.equal(ROOT_HISTORY_INSERTS + 1);
@@ -1752,12 +1770,24 @@ describe("Freeze list: values every pool reader depends on", function () {
       expect(w(await storageWord(f.poolAddr, offsetSlot(tree, 3n)))).to.equal(
         await f.pool.getCurrentRoot(),
       );
-      expect(
-        await storageWord(
-          f.poolAddr,
-          mappingSlot("bytes32", GENESIS["31337"], offsetSlot(tree, 4n)),
-        ),
-      ).to.equal(1n);
+      // A root stamp packs bit 0 known, bit 1 epoch anchor, bits 2..65 the save time; genesis is the first root.
+      const genesisStamp = await storageWord(
+        f.poolAddr,
+        mappingSlot("bytes32", GENESIS["31337"], offsetSlot(tree, 4n)),
+      );
+      const [genesisSavedAt, genesisAnchor] = await f.pool.rootStamp(
+        GENESIS["31337"],
+      );
+      expect(genesisStamp & 3n).to.equal(3n);
+      expect(genesisStamp >> 2n).to.equal(genesisSavedAt);
+      expect(genesisAnchor).to.equal(true);
+      const [, cpCount, cpSavedAt] = await f.pool.latestCheckpoint();
+      const cpWord = await storageWord(
+        f.poolAddr,
+        NAMESPACES["hisoka.darkpool.checkpoints"],
+      );
+      expect(cpWord & (2n ** 64n - 1n)).to.equal(cpCount);
+      expect(cpWord >> 64n).to.equal(cpSavedAt);
       expect(await storageWord(f.poolAddr, compliance)).to.equal(CX);
       expect(
         await storageWord(f.poolAddr, offsetSlot(compliance, 1n)),
@@ -1979,7 +2009,7 @@ describe("Freeze list: values every pool reader depends on", function () {
   });
 
   describe("settlement outputs use the existing insert event", function () {
-    it("a real Kage settle emits only frozen topics, its outputs as NewNote triples", async function () {
+    it("a real Kage settle emits only frozen topics, its outputs as NewNote logs", async function () {
       const { darkPool, controller } = await loadFixture(
         deployGoldenSettlementFixture,
       );
@@ -1999,7 +2029,7 @@ describe("Freeze list: values every pool reader depends on", function () {
       }
       const parsed = parsePool(darkPool, receipt.logs);
       expect(parsed.map((p) => p.name)).to.deep.equal(EXPECTED_LOGS.settle);
-      const settled = parsed[parsed.length - 1];
+      const settled = parsed.find((p) => p.name === "ModuleSettled")!;
       expect(settled.args.controller).to.equal(await controller.getAddress());
       expect(settled.args.firstLeafIndex).to.equal(leavesBefore);
       expect(settled.args.outputCount).to.equal(4n);
@@ -2010,7 +2040,7 @@ describe("Freeze list: values every pool reader depends on", function () {
     it("each runtime topic0 equals the frozen literal and the compiled event", function () {
       const compiled = POOL_ABI;
       const { topics } = runtimeAbiTables();
-      expect(Object.keys(topics).length).to.equal(9);
+      expect(Object.keys(topics).length).to.equal(8);
       for (const [name, topic] of Object.entries(topics)) {
         expect(topic, name).to.equal(FROZEN_EVENTS[name]?.topic0);
         expect(topic, name).to.equal(compiled.getEvent(name)?.topicHash);

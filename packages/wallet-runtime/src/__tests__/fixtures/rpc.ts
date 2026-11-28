@@ -46,6 +46,7 @@ export function blockJson(
 type CallName =
   | "getNextLeafIndex"
   | "getCurrentRoot"
+  | "latestCheckpoint"
   | "isKnownRoot"
   | "complianceKey";
 

@@ -95,6 +95,10 @@ export class PoolSubmitter implements SubmitterPort {
   async play(data: string, block: number): Promise<void> {
     const parsed = DARK_POOL_INTERFACE.parseTransaction({ data });
     if (parsed === null) throw new Error("not a pool call");
+    if (parsed.name === "checkpoint") {
+      await this.pool.checkpoint(block);
+      return;
+    }
     const pi = (parsed.args[1] as string[]).map((w) => new Fr(BigInt(w)));
     const at = (i: number): Fr => {
       const w = pi[i];
@@ -162,7 +166,11 @@ export interface RuntimeEnv {
   refresh(): Promise<readonly StoredNote[]>;
 }
 
-export async function runtimeEnv(height = 40): Promise<RuntimeEnv> {
+/** `checkpointFallback` hands the pipeline the pool submitter as its quiet-pool checkpointer. */
+export async function runtimeEnv(
+  height = 40,
+  options: { readonly checkpointFallback?: boolean } = {},
+): Promise<RuntimeEnv> {
   const pool = await SimPool.create(height);
   const { alice, bob } = await accounts();
   const store = new MemoryStore();
@@ -194,6 +202,7 @@ export async function runtimeEnv(height = 40): Promise<RuntimeEnv> {
       await sweepNullifiers({ config, chain, logs }, notes);
     },
     leaseSeconds: 600n,
+    ...(options.checkpointFallback === true ? { checkpointer: submitter } : {}),
   });
   const refresh = async (): Promise<readonly StoredNote[]> => {
     await syncWallet({

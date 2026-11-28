@@ -51,15 +51,25 @@ interface PoolLeaf {
   readonly block: number;
 }
 
+interface SavedCheckpoint {
+  readonly block: number;
+  readonly leafCount: number;
+  readonly root: Fr;
+}
+
 /**
- * A pool on a `FakeChain` that behaves like DarkPool: one LeanIMT with the genesis leaf, `LeafInserted` with
- * the real new root, the note event beside it, `isKnownRoot` over every root ever saved, and the state the
- * pool held at any block. A chain reorg drops the leaves of the replaced blocks.
+ * A pool on a `FakeChain` that behaves like DarkPool: one LeanIMT with the genesis leaf, the note event per insert,
+ * `CheckpointSaved` with the real root, `isKnownRoot` over every root a checkpoint saved, and the state the pool held
+ * at any block. With `checkpointEveryInsert` (the default) every insert is followed by a checkpoint, as in a pool
+ * busy enough that every action fires the trigger; without it only `checkpoint` saves a root. A chain reorg drops
+ * the leaves and checkpoints of the replaced blocks.
  */
 export class SimPool {
   readonly chain: FakeChain;
   readonly config: ChainConfig;
   leaves: PoolLeaf[] = [];
+  checkpoints: SavedCheckpoint[] = [];
+  checkpointEveryInsert = true;
   complianceVersion = 1;
   rotations: { block: number; version: number }[] = [];
 
@@ -75,14 +85,22 @@ export class SimPool {
     };
     this.chain.poolCall = (name, args, block) => {
       const at = this.leaves.filter((l) => l.block <= block);
+      const saved = this.checkpoints.filter((c) => c.block <= block);
+      const latest = saved[saved.length - 1];
       if (name === "getNextLeafIndex") return [BigInt(at.length)];
-      if (name === "getCurrentRoot") return [word(this.#rootOf(at))];
+      if (name === "getCurrentRoot") return [word(latest?.root ?? Fr.ZERO)];
+      if (name === "latestCheckpoint") {
+        return latest === undefined
+          ? [word(Fr.ZERO), 0n, 0n]
+          : [
+              word(latest.root),
+              BigInt(latest.leafCount),
+              BigInt(this.chain.timestampOf(latest.block)),
+            ];
+      }
       if (name === "isKnownRoot") {
         const asked = BigInt(args[0] as string);
-        for (let k = 1; k <= at.length; k++) {
-          if (this.#rootOf(at.slice(0, k)).toBigInt() === asked) return [true];
-        }
-        return [false];
+        return [saved.some((c) => c.root.toBigInt() === asked)];
       }
       throw new Error(`unscripted pool call ${name}`);
     };
@@ -111,6 +129,7 @@ export class SimPool {
     pool.chain.emit(DEPLOY, "ComplianceKeyRotated", [0n, 1n, pk[0], pk[1]]);
     const genesis = await genesisLeaf(CHAIN_ID);
     await pool.#append(DEPLOY, genesis);
+    await pool.checkpoint(DEPLOY);
     pool.chain.emit(DEPLOY, "GenesisSeeded", [CHAIN_ID, word(genesis)]);
     return pool;
   }
@@ -118,13 +137,22 @@ export class SimPool {
   async #append(block: number, leaf: Fr): Promise<number> {
     const index = this.leaves.length;
     this.leaves.push({ leaf, block });
-    const root = await this.#remember(this.leaves);
-    this.chain.emit(block, "LeafInserted", [
-      BigInt(index),
-      word(leaf),
-      word(root),
-    ]);
+    await this.#remember(this.leaves);
     return index;
+  }
+
+  async #afterInsert(block: number): Promise<void> {
+    if (this.checkpointEveryInsert) await this.checkpoint(block);
+  }
+
+  /** Saves a root over every leaf so far, as `checkpoint()` does; a no-op when nothing is pending. */
+  async checkpoint(block: number): Promise<void> {
+    const leafCount = this.leaves.length;
+    const last = this.checkpoints[this.checkpoints.length - 1];
+    if (last !== undefined && last.leafCount === leafCount) return;
+    const root = this.#rootOf(this.leaves);
+    this.checkpoints.push({ block, leafCount, root });
+    this.chain.emit(block, "CheckpointSaved", [word(root), BigInt(leafCount)]);
   }
 
   /** Inserts a self note the way `_insertNote` does and returns its leaf index. */
@@ -136,6 +164,7 @@ export class SimPool {
       minted.ephPub[0],
       (await packedCiphertext(minted)).map(word),
     ]);
+    await this.#afterInsert(block);
     return index;
   }
 
@@ -150,6 +179,7 @@ export class SimPool {
       memo.cekWrap.toBigInt(),
       (await packedCiphertext(memo)).map(word),
     ]);
+    await this.#afterInsert(block);
     return index;
   }
 
@@ -167,6 +197,7 @@ export class SimPool {
       ephX.toBigInt(),
       ct.map(word),
     ]);
+    await this.#afterInsert(block);
     return index;
   }
 
@@ -187,6 +218,7 @@ export class SimPool {
       cekWrap.toBigInt(),
       ct.map(word),
     ]);
+    await this.#afterInsert(block);
     return index;
   }
 
@@ -209,6 +241,7 @@ export class SimPool {
   reorgFrom(height: number): void {
     this.chain.reorgFrom(height);
     this.leaves = this.leaves.filter((l) => l.block < height);
+    this.checkpoints = this.checkpoints.filter((c) => c.block < height);
     this.rotations = this.rotations.filter((r) => r.block < height);
   }
 

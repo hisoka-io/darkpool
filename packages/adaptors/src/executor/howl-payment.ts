@@ -91,7 +91,11 @@ const SPEND_ENTRYPOINTS: ReadonlyMap<string, SpendEntrypoint> = new Map(
 /** Bundles nested inside bound calls are searched to this depth; a deeper action is refused, not passed. */
 const MAX_BUNDLE_DEPTH = 4;
 
-/** A withdraw inserts one leaf; each of the 32 tree levels costs at most one Poseidon2 hash_3. */
+/**
+ * A withdraw inserts one leaf and may save a checkpoint after it. The insert at index i hashes once per trailing one
+ * of i and the checkpoint once per set bit of i + 1 above the lowest, popcount(i) <= 32 hashes in all, so 32
+ * Poseidon2 hash_3 calls bound the tree work at every index.
+ */
 const TREE_ALLOWANCE_GAS = 32n * 24_000n;
 /** A payment that runs out of gas reverts uncharged; an action that runs out of gas is charged. */
 const PAYMENT_MARGIN_BPS = 1_000n;

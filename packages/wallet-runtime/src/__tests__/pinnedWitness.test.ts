@@ -25,6 +25,8 @@ beforeAll(async () => {
   pin = {
     leafCount: leaves.length,
     root: tree.getRoot(),
+    checkpointCount: leaves.length,
+    checkpointSavedAt: 1,
     block: { number: 10, hash: `0x${"0a".repeat(32)}`, timestamp: 1n },
   };
 });
@@ -67,6 +69,38 @@ function tampered(
 }
 
 describe("pinned witness checks", () => {
+  it("builds the path at the latest checkpoint count when it sits below the leaf count", async () => {
+    const saved = await treeOf(leaves.slice(0, 4));
+    const port = new LeafListWitnessPort(leaves);
+    const behind: TreeState = {
+      ...pin,
+      root: saved.getRoot(),
+      checkpointCount: 4,
+    };
+    const w = await checkedWitness(checksOver(port), behind, {
+      leafIndex: 3,
+      commitment: leaves[3]!,
+    });
+    expect(w.leafCount).toBe(4);
+    expect(w.root.equals(saved.getRoot())).toBe(true);
+    expect(port.requests).toEqual([{ leafIndex: 3, leafCount: 4 }]);
+  });
+
+  it("stops a confirmed note above the latest checkpoint with NOT_CHECKPOINTED before any witness read", async () => {
+    const port = new LeafListWitnessPort(leaves);
+    const behind: TreeState = { ...pin, checkpointCount: 4 };
+    const err = await checkedWitness(checksOver(port), behind, {
+      leafIndex: 4,
+      commitment: leaves[4]!,
+    }).catch((e: unknown) => e);
+    expect((err as WalletRuntimeError).code).toBe("NOT_CHECKPOINTED");
+    expect((err as WalletRuntimeError).context).toMatchObject({
+      leafIndex: "4",
+      checkpointCount: "4",
+    });
+    expect(port.requests).toEqual([]);
+  });
+
   it("accepts a path that names the note, folds to the pinned root, and is known on chain", async () => {
     const w = await checkedWitness(
       checksOver(new LeafListWitnessPort(leaves)),

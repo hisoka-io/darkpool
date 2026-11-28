@@ -17,11 +17,20 @@ async function treeWith(leaves: Fr[]) {
   return t;
 }
 
+/** A chain whose latest checkpoint covers `count` leaves. */
+const checkpointAt = (count: number) => ({
+  latestCheckpointCount: async () => count,
+});
+
+/** A source over `tree` whose latest checkpoint covers every synced leaf. */
+const fullySaved = (tree: Awaited<ReturnType<typeof treeWith>>) =>
+  new LocalTreeWitnessSource(tree, checkpointAt(tree.nextLeafIndex));
+
 describe("LocalTreeWitnessSource", () => {
   it("returns a witness that folds back to the tree root", async () => {
     const leaves = [toFr(11n), toFr(22n), toFr(33n)];
     const tree = await treeWith(leaves);
-    const src = new LocalTreeWitnessSource(tree);
+    const src = fullySaved(tree);
 
     // Genesis occupies index 0, so the second inserted note sits at index 2.
     const w = await src.witnessFor(toFr(22n), 2);
@@ -33,7 +42,7 @@ describe("LocalTreeWitnessSource", () => {
   });
 
   it("fails CLOSED for an index it has not synced", async () => {
-    const src = new LocalTreeWitnessSource(await treeWith([toFr(11n)]));
+    const src = fullySaved(await treeWith([toFr(11n)]));
     await expect(src.witnessFor(toFr(999n), 2)).rejects.toMatchObject({
       name: "WitnessSourceError",
       reason: "LEAF_NOT_FOUND",
@@ -42,7 +51,7 @@ describe("LocalTreeWitnessSource", () => {
 
   it("serves each copy of a duplicated leaf at the index the caller expects", async () => {
     const tree = await treeWith([toFr(11n), toFr(22n), toFr(22n)]);
-    const src = new LocalTreeWitnessSource(tree);
+    const src = fullySaved(tree);
     for (const index of [2, 3]) {
       const w = await src.witnessFor(toFr(22n), index);
       expect(w.leafIndex).toBe(index);
@@ -53,16 +62,14 @@ describe("LocalTreeWitnessSource", () => {
   });
 
   it("refuses an expected index that holds a different leaf", async () => {
-    const src = new LocalTreeWitnessSource(
-      await treeWith([toFr(11n), toFr(22n)]),
-    );
+    const src = fullySaved(await treeWith([toFr(11n), toFr(22n)]));
     await expect(src.witnessFor(toFr(22n), 1)).rejects.toMatchObject({
       reason: "LEAF_INDEX_MISMATCH",
     });
   });
 
   it("refuses an expected index that is not a non-negative integer", async () => {
-    const src = new LocalTreeWitnessSource(await treeWith([toFr(11n)]));
+    const src = fullySaved(await treeWith([toFr(11n)]));
     for (const index of [-1, 1.5, Number.NaN]) {
       await expect(src.witnessFor(toFr(11n), index)).rejects.toThrow(
         WitnessSourceError,
@@ -74,11 +81,65 @@ describe("LocalTreeWitnessSource", () => {
   });
 });
 
+describe("LocalTreeWitnessSource at the latest checkpoint", () => {
+  const leaves = [toFr(11n), toFr(22n), toFr(33n), toFr(44n), toFr(55n)];
+
+  it("builds the path and root at the checkpoint count, not the synced count", async () => {
+    const tree = await treeWith(leaves);
+    const src = new LocalTreeWitnessSource(tree, checkpointAt(4));
+    const w = await src.witnessFor(toFr(22n), 2);
+    const savedAtFour = await treeWith(leaves.slice(0, 3));
+    expect(w.root).toStrictEqual(savedAtFour.getRoot());
+    expect(w.root.equals(tree.getRoot())).toBe(false);
+    expect(await foldPath(toFr(22n), 2, w.siblings)).toStrictEqual(w.root);
+  });
+
+  it("refuses a leaf the latest checkpoint does not cover", async () => {
+    const src = new LocalTreeWitnessSource(
+      await treeWith(leaves),
+      checkpointAt(4),
+    );
+    await expect(src.witnessFor(toFr(44n), 4)).rejects.toMatchObject({
+      reason: "LEAF_NOT_CHECKPOINTED",
+    });
+  });
+
+  it("refuses a checkpoint beyond the synced tree", async () => {
+    const src = new LocalTreeWitnessSource(
+      await treeWith(leaves.slice(0, 2)),
+      checkpointAt(5),
+    );
+    await expect(src.witnessFor(toFr(11n), 1)).rejects.toMatchObject({
+      reason: "TREE_BEHIND_CHECKPOINT",
+    });
+  });
+
+  it("refuses a malformed checkpoint count and reports a failed read", async () => {
+    const tree = await treeWith(leaves);
+    for (const bad of [0, -1, 2.5, Number.NaN]) {
+      await expect(
+        new LocalTreeWitnessSource(tree, checkpointAt(bad)).witnessFor(
+          toFr(11n),
+          1,
+        ),
+      ).rejects.toMatchObject({ reason: "MALFORMED_RESPONSE" });
+    }
+    const failing = {
+      latestCheckpointCount: async (): Promise<number> => {
+        throw new Error("rpc down");
+      },
+    };
+    await expect(
+      new LocalTreeWitnessSource(tree, failing).witnessFor(toFr(11n), 1),
+    ).rejects.toMatchObject({ reason: "TRANSPORT" });
+  });
+});
+
 describe("IndexerWitnessSource", () => {
   /** Serve honest witnesses out of a real local tree, as a correct indexer would. */
   async function honestTransport(leaves: Fr[]) {
     const tree = await treeWith(leaves);
-    const local = new LocalTreeWitnessSource(tree);
+    const local = fullySaved(tree);
     return async (leafHex: string, leafIndex: number) => {
       const w = await local.witnessFor(Fr.fromString(leafHex), leafIndex);
       return {

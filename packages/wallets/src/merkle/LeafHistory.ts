@@ -1,15 +1,25 @@
 import { Fr } from "@aztec/foundation/fields";
-import { Poseidon } from "../crypto/Poseidon.js";
-import { toFr } from "../crypto/fields.js";
 import { foldPath } from "../tx/witnessSources.js";
 import { LeanIMT } from "./LeanIMT.js";
 import { TREE_DEPTH } from "./genesis.js";
 
-/** One decoded `LeafInserted(uint256 indexed leafIndex, bytes32 leaf, bytes32 newRoot)` log. */
-export interface LeafInsertedLog {
+/**
+ * One inserted leaf: `(leafIndex, commitment)` of a `NewNote` or `NewPrivateMemo` log, or the genesis leaf at index 0
+ * (`GenesisSeeded.genesisLeaf`).
+ */
+export interface LeafLog {
   readonly leafIndex: bigint;
   readonly leaf: Fr;
-  readonly newRoot: Fr;
+}
+
+/**
+ * One saved root: a decoded `CheckpointSaved(bytes32 indexed root, uint256 leafCount)` log. A pool that saved a root
+ * on every insert (before checkpoint roots) maps each `LeafInserted(leafIndex, leaf, newRoot)` to
+ * `{ root: newRoot, leafCount: leafIndex + 1 }`.
+ */
+export interface CheckpointLog {
+  readonly root: Fr;
+  readonly leafCount: bigint;
 }
 
 export class LeafHistoryError extends Error {
@@ -22,6 +32,7 @@ export class LeafHistoryError extends Error {
       | "UNKNOWN_ROOT"
       | "SIZE_HINT_MISMATCH"
       | "SIZE_OUT_OF_RANGE"
+      | "NOT_A_CHECKPOINT"
       | "INDEX_NOT_BELOW_SIZE",
     message: string,
   ) {
@@ -30,72 +41,81 @@ export class LeafHistoryError extends Error {
   }
 }
 
-const ZERO = new Fr(0n);
-
 /**
- * The pool's tree at every size it has had, rebuilt from `LeafInserted` logs. A Kage solver proves against the
- * taker's root, which is the root at some historical size `n`; the maker's input note must sit below `n` and its
- * path must be the one in the tree of exactly `n` leaves, not the current tree (a right sibling that was empty
- * at `n` may be filled now).
+ * The pool's tree at every size a root was saved at, rebuilt from its leaf logs and checked against its checkpoint
+ * logs. A Kage solver proves against the taker's root, which is the root of some saved size `n`; the maker's input
+ * note must sit below `n` and its path must be the one in the tree of exactly `n` leaves, not the current tree (a
+ * right sibling that was empty at `n` may be filled now).
  *
- * Every log's `newRoot` is recomputed while building, so a gapped, reordered or forged log list is refused
+ * Every checkpoint root is recomputed while building, so a gapped, reordered or forged log list is refused
  * instead of producing paths that fail in the prover.
  */
 export class LeafHistory {
   private constructor(
     private readonly tree: LeanIMT,
-    private readonly rootBySize: readonly Fr[],
+    private readonly rootBySize: ReadonlyMap<number, Fr>,
     private readonly sizeByRoot: ReadonlyMap<bigint, number>,
   ) {}
 
-  /** Build from every `LeafInserted` log of the pool, starting at the genesis leaf (index 0), in index order. */
+  /** Build from every leaf log of the pool in index order, starting at the genesis leaf, and its checkpoint logs. */
   static async fromLogs(
-    logs: readonly LeafInsertedLog[],
+    leaves: readonly LeafLog[],
+    checkpoints: readonly CheckpointLog[],
     depth: number = TREE_DEPTH,
   ): Promise<LeafHistory> {
     const tree = new LeanIMT(depth);
-    const rootBySize: Fr[] = [];
-    const sizeByRoot = new Map<bigint, number>();
     const capacity = 1n << BigInt(depth);
-    for (let i = 0; i < logs.length; i++) {
-      const log = logs[i]!;
+    for (let i = 0; i < leaves.length; i++) {
+      const log = leaves[i]!;
       if (log.leafIndex !== BigInt(i)) {
         throw new LeafHistoryError(
           "LOG_GAP",
-          `LeafInserted log ${i} carries leafIndex ${log.leafIndex}; logs must be contiguous from index 0`,
+          `leaf log ${i} carries leafIndex ${log.leafIndex}; leaf logs must be contiguous from index 0`,
         );
       }
       if (log.leaf.isZero()) {
         throw new LeafHistoryError(
           "ZERO_LEAF",
-          `LeafInserted log ${i} carries a zero leaf; the pool never inserts one`,
+          `leaf log ${i} carries a zero leaf; the pool never inserts one`,
         );
       }
       if (BigInt(i) >= capacity) {
         throw new LeafHistoryError(
           "TREE_FULL",
-          `LeafInserted log ${i} exceeds the depth-${depth} tree capacity of ${capacity} leaves`,
+          `leaf log ${i} exceeds the depth-${depth} tree capacity of ${capacity} leaves`,
         );
       }
-      const root = await tree.insert(log.leaf);
-      if (!root.equals(log.newRoot)) {
+      await tree.insert(log.leaf);
+    }
+    const rootBySize = new Map<number, Fr>();
+    const sizeByRoot = new Map<bigint, number>();
+    for (const cp of checkpoints) {
+      if (cp.leafCount < 1n || cp.leafCount > BigInt(leaves.length)) {
+        throw new LeafHistoryError(
+          "SIZE_OUT_OF_RANGE",
+          `checkpoint at ${cp.leafCount} leaves is outside the ${leaves.length} leaf logs given`,
+        );
+      }
+      const size = Number(cp.leafCount);
+      const root = await tree.getRootAt(size);
+      if (!root.equals(cp.root)) {
         throw new LeafHistoryError(
           "ROOT_MISMATCH",
-          `LeafInserted log ${i}: recomputed root ${root.toString()} != logged newRoot ${log.newRoot.toString()}`,
+          `checkpoint at ${size} leaves: recomputed root ${root.toString()} != logged root ${cp.root.toString()}`,
         );
       }
-      rootBySize.push(root);
-      sizeByRoot.set(root.toBigInt(), i + 1);
+      rootBySize.set(size, root);
+      sizeByRoot.set(root.toBigInt(), size);
     }
     return new LeafHistory(tree, rootBySize, sizeByRoot);
   }
 
   /** Number of leaves seen, i.e. the current size. */
   get size(): number {
-    return this.rootBySize.length;
+    return this.tree.nextLeafIndex;
   }
 
-  /** The tree size at which `root` was the current root, or undefined if this pool never had it. */
+  /** The tree size `root` was saved at, or undefined if this pool never saved it. */
   sizeAt(root: Fr): number | undefined {
     return this.sizeByRoot.get(root.toBigInt());
   }
@@ -118,10 +138,17 @@ export class LeafHistory {
     return size;
   }
 
-  /** The root of the tree holding exactly the first `size` leaves. */
+  /** The root saved for the tree holding exactly the first `size` leaves. */
   rootAt(size: number): Fr {
     this.assertSize(size);
-    return this.rootBySize[size - 1]!;
+    const root = this.rootBySize.get(size);
+    if (root === undefined) {
+      throw new LeafHistoryError(
+        "NOT_A_CHECKPOINT",
+        `no root was saved at size ${size}; a proof can only use a size the pool checkpointed`,
+      );
+    }
+    return root;
   }
 
   /**
@@ -145,15 +172,8 @@ export class LeafHistory {
         `leaf index ${leafIndex} is not inside the tree of size ${size}; a note inserted after the root cannot be proven against it`,
       );
     }
-    const siblings: Fr[] = [];
-    let index = leafIndex;
-    for (let level = 0; level < this.tree.depth; level++) {
-      siblings.push(
-        await this.nodeAt(level, index % 2 === 0 ? index + 1 : index - 1, size),
-      );
-      index = Math.floor(index / 2);
-    }
     const root = this.rootAt(size);
+    const siblings = await this.tree.getMerklePathAt(leafIndex, size);
     const folded = await foldPath(
       this.tree.levels[0]![leafIndex]!,
       leafIndex,
@@ -175,29 +195,5 @@ export class LeafHistory {
         `tree size ${size} is outside 1..${this.size} (the sizes this history has seen)`,
       );
     }
-  }
-
-  /**
-   * Node `index` at `level` in the tree of the first `size` leaves. A subtree that was already full at `size`
-   * never changes afterwards, so it is read from the current tree; only the one partial subtree per level is
-   * recombined, which keeps a path at O(depth^2) hashes instead of a rebuild of `size` leaves.
-   */
-  private async nodeAt(
-    level: number,
-    index: number,
-    size: number,
-  ): Promise<Fr> {
-    const width = 2 ** level;
-    const start = index * width;
-    if (start >= size) return ZERO;
-    if (level === 0) return this.tree.levels[0]![index]!;
-    if (start + width <= size && level < this.tree.depth) {
-      return this.tree.levels[level]![index]!;
-    }
-    const left = await this.nodeAt(level - 1, 2 * index, size);
-    const right = await this.nodeAt(level - 1, 2 * index + 1, size);
-    // The lean rule of LeanIMT.insert and MerkleTreeLib: an empty right child passes the left child up unhashed.
-    if (right.equals(ZERO)) return left;
-    return Poseidon.hash([left, right, toFr(BigInt(level - 1))]);
   }
 }

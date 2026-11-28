@@ -1554,7 +1554,7 @@ describe("launch-shaped deployment on the in-process chain", function () {
     );
     const [rootLog] = await ethers.provider.getLogs({
       address: record.contracts.darkPool,
-      topics: [ethers.id("RootSaved(bytes32)")],
+      topics: [ethers.id("CheckpointSaved(bytes32,uint256)")],
       fromBlock: 0,
     });
     expect(await darkPool.isKnownRoot(rootLog.topics[1])).to.equal(true);

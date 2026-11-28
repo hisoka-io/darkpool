@@ -88,6 +88,7 @@ export async function stubDeposit(
   pi[4] = b32(1n);
   pi[5] = ethers.zeroPadValue(await token.getAddress(), 32);
   await darkPool.deposit("0x", pi);
+  await darkPool.checkpoint();
 }
 
 export interface GoldenSettlement extends StubbedPool {

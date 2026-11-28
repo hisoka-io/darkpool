@@ -113,6 +113,8 @@ export async function depositMultisig(
   });
   await token.connect(user).approve(await darkPool.getAddress(), value);
   await darkPool.connect(user).deposit(proof.proof, proof.publicInputs);
+  // A quiet test pool: the depositor saves the root the next proof needs (see makeDeposit).
+  await darkPool.connect(user).checkpoint();
   return ms;
 }
 

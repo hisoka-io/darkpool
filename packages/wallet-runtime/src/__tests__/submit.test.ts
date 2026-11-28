@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
+import { checkpointGasHeadroom } from "@hisoka/adaptors";
 import { hexlify } from "ethers";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import { DirectSubmitter, type ReceiptClock } from "../submit/direct.js";
@@ -10,8 +11,12 @@ import {
   type NoxPaidOptions,
   type NoxPaidResult,
 } from "../submit/nox.js";
-import type { FeeWithdrawProver, SubmissionContext } from "../submit/ports.js";
-import { scriptedRpc } from "./fixtures/rpc.js";
+import type {
+  FeeWithdrawProver,
+  PoolCall,
+  SubmissionContext,
+} from "../submit/ports.js";
+import { scriptedRpc, type Handler } from "./fixtures/rpc.js";
 
 const POOL = "0x6dab000000000000000000000000000000000001";
 const CALL = { to: POOL, data: "0x12345678" };
@@ -35,11 +40,31 @@ function virtualClock(): ReceiptClock {
   };
 }
 
+const GAS_ESTIMATE = 900_000n;
+const POOL_LEAVES = 1_048_577n;
+const LEAF_COUNT_SELECTOR =
+  DARK_POOL_INTERFACE.getFunction("getNextLeafIndex")!.selector;
+
+/** Answers the pool's leaf count read and the gas estimate; every other eth_call goes to the test's handler. */
 function direct(
-  handlers: Parameters<typeof scriptedRpc>[0],
-  send = async () => TX,
+  handlers: Readonly<Record<string, Handler>>,
+  send: (call: PoolCall) => Promise<string> = async () => TX,
 ) {
-  const { rpc, calls } = scriptedRpc(handlers);
+  const simulate = handlers["eth_call"];
+  const { rpc, calls } = scriptedRpc({
+    eth_estimateGas: () => `0x${GAS_ESTIMATE.toString(16)}`,
+    ...handlers,
+    eth_call: (params) => {
+      const data = (params[0] as { readonly data: string }).data;
+      if (data === LEAF_COUNT_SELECTOR) {
+        return DARK_POOL_INTERFACE.encodeFunctionResult("getNextLeafIndex", [
+          POOL_LEAVES,
+        ]);
+      }
+      if (simulate === undefined) throw new Error("eth_call not scripted");
+      return simulate(params);
+    },
+  });
   return {
     submitter: new DirectSubmitter({
       rpc,
@@ -54,6 +79,54 @@ function direct(
 }
 
 describe("direct submitter", () => {
+  it("sends the estimate plus the checkpoint headroom at the pool's leaf count as the gas limit", async () => {
+    const sent: PoolCall[] = [];
+    const { submitter, calls } = direct(
+      {
+        eth_call: () => "0x",
+        eth_getTransactionReceipt: () => ({
+          status: "0x1",
+          blockNumber: "0x2a",
+        }),
+      },
+      async (call) => {
+        sent.push(call);
+        return TX;
+      },
+    );
+    expect(await submitter.submit(CALL, CONTEXT)).toMatchObject({
+      status: "included",
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.gas).toBe(
+      GAS_ESTIMATE + checkpointGasHeadroom(POOL_LEAVES),
+    );
+    expect(sent[0]!.gas! - GAS_ESTIMATE).toBe(39_600n + 23_000n * 20n);
+    const estimate = calls.find((c) => c.method === "eth_estimateGas");
+    expect(estimate?.params[0]).toMatchObject({ to: POOL, data: CALL.data });
+  });
+
+  it("does not send when the gas estimate fails", async () => {
+    let sent = 0;
+    const { submitter } = direct(
+      {
+        eth_call: () => "0x",
+        eth_estimateGas: () => {
+          throw new Error("out of gas");
+        },
+      },
+      async () => {
+        sent += 1;
+        return TX;
+      },
+    );
+    expect(await submitter.submit(CALL, CONTEXT)).toMatchObject({
+      status: "not-sent",
+      stage: "gas",
+    });
+    expect(sent).toBe(0);
+  });
+
   it("simulates first and never sends a call the pool would reject, naming the pool's error", async () => {
     let sent = 0;
     const revert = DARK_POOL_INTERFACE.encodeErrorResult("ComplianceKeyStale", [

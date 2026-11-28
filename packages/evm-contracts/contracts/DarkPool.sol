@@ -58,6 +58,13 @@ contract DarkPool is
 
     uint32 private constant MERKLE_TREE_DEPTH = 32;
 
+    /// @dev An action that leaves this many leaves pending, or any pending leaf this long after the last
+    ///      checkpoint, saves a root before it returns.
+    uint256 public constant CHECKPOINT_EVERY = 16;
+    uint256 public constant CHECKPOINT_MAX_AGE = 10 minutes;
+    /// @dev The first root saved in each epoch of this length is flagged as an epoch anchor.
+    uint256 public constant ROOT_EPOCH = 1 hours;
+
     uint256 private constant NOT_ENTERED = 1;
     uint256 private constant ENTERED = 2;
 
@@ -105,6 +112,8 @@ contract DarkPool is
     error ModuleAlreadyDisabled(address controller);
     error ControllerHasNoCode();
     error InvalidModuleLayout();
+    error FrontierMismatch(bytes32 folded, bytes32 latestRoot);
+    error CheckpointsAlreadyActive();
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -194,6 +203,11 @@ contract DarkPool is
         MerkleTreeLib.Tree tree;
     }
 
+    /// @custom:storage-location erc7201:hisoka.darkpool.checkpoints
+    struct CheckpointStorage {
+        MerkleTreeLib.Checkpoint checkpoint;
+    }
+
     /// @custom:storage-location erc7201:hisoka.darkpool.nullifiers
     struct NullifierStorage {
         mapping(bytes32 => bool) isNullifierSpent;
@@ -231,6 +245,9 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.tree")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant TREE_LOCATION =
         0xbdd00c81e71bd165e3ff2099ca204334ffd58a8d7225a33b4761542b7a86e200;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.checkpoints")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant CHECKPOINTS_LOCATION =
+        0x567c86e44c5f6ec2ea48aa9ce1a1104ff6b89037fe32404c4305b9cb240e7900;
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.nullifiers")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant NULLIFIERS_LOCATION =
         0xcb1d3464d85c75a880c4f95a3cfd4a5cd80b39c53862d4987d9ec14bb8af6700;
@@ -257,6 +274,18 @@ contract DarkPool is
         assembly {
             $.slot := TREE_LOCATION
         }
+    }
+
+    function _checkpointStorage()
+        private
+        view
+        returns (MerkleTreeLib.Checkpoint storage)
+    {
+        CheckpointStorage storage $;
+        assembly {
+            $.slot := CHECKPOINTS_LOCATION
+        }
+        return $.checkpoint;
     }
 
     function _nullifierStorage()
@@ -323,6 +352,15 @@ contract DarkPool is
         $.status = NOT_ENTERED;
     }
 
+    /// @dev Runs after the action body, inside nonReentrant, so the action's own outputs are under the root.
+    modifier checkpointAfter() {
+        _;
+        MerkleTreeLib.Tree storage tree = _treeStorage().tree;
+        MerkleTreeLib.Checkpoint storage cp = _checkpointStorage();
+        if (tree.isDue(cp, CHECKPOINT_EVERY, CHECKPOINT_MAX_AGE))
+            tree.checkpoint(cp, ROOT_EPOCH);
+    }
+
     struct InitParams {
         address depositVerifier;
         address withdrawVerifier;
@@ -383,7 +421,40 @@ contract DarkPool is
         _treeStorage().tree.init(MERKLE_TREE_DEPTH);
         bytes32 genesis = _genesisLeaf();
         _treeStorage().tree.insert(genesis);
+        _treeStorage().tree.checkpoint(_checkpointStorage(), ROOT_EPOCH);
         emit GenesisSeeded(block.chainid, genesis);
+    }
+
+    /// @notice Turns on checkpoint roots for a pool upgraded in place from per-insert roots. Run atomically
+    ///         with the upgrade. Every existing root stays known; the latest one is dated now, an upper bound
+    ///         on its true time, and the older ones stay undated, which an age rule must refuse.
+    function initializeLazy()
+        external
+        reinitializer(2)
+        onlyRole(UPGRADER_ROLE)
+    {
+        MerkleTreeLib.Tree storage tree = _treeStorage().tree;
+        MerkleTreeLib.Checkpoint storage cp = _checkpointStorage();
+        if (cp.savedAt != 0) revert CheckpointsAlreadyActive();
+        bytes32 folded = tree.computeRoot();
+        bytes32 latest = tree.latestRoot;
+        if (folded != latest) revert FrontierMismatch(folded, latest);
+        uint256 n = tree.nextLeafIndex;
+        cp.leafCount = uint64(n);
+        cp.savedAt = uint64(block.timestamp);
+        if (tree.rootStamps[latest] == MerkleTreeLib.STAMP_KNOWN) {
+            tree.rootStamps[latest] = MerkleTreeLib.stampOf(
+                block.timestamp,
+                true
+            );
+        }
+        emit MerkleTreeLib.CheckpointSaved(latest, n);
+    }
+
+    /// @notice Saves a root over every pending leaf. Anyone may call it, it pays nothing, it is a no-op when
+    ///         nothing is pending, and no pause stops it: the exit path needs roots over the newest notes.
+    function checkpoint() external nonReentrant {
+        _treeStorage().tree.checkpoint(_checkpointStorage(), ROOT_EPOCH);
     }
 
     /// @dev Poseidon2(domain, chainid) chain-binds every root against cross-chain replay, and is a
@@ -535,7 +606,7 @@ contract DarkPool is
     function deposit(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         if (_publicInputs.length != 13) revert InvalidInputsLength();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
 
@@ -558,7 +629,7 @@ contract DarkPool is
     function withdraw(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW);
     }
 
@@ -566,7 +637,7 @@ contract DarkPool is
     function withdrawMultisig(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW_MULTISIG);
     }
 
@@ -574,7 +645,7 @@ contract DarkPool is
     function privateTransfer(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         _transfer(_proof, _publicInputs, CIRCUIT_TRANSFER);
     }
 
@@ -582,7 +653,7 @@ contract DarkPool is
     function transferMultisig(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         _transfer(_proof, _publicInputs, CIRCUIT_TRANSFER_MULTISIG);
     }
 
@@ -590,7 +661,7 @@ contract DarkPool is
     function join(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         _join(_proof, _publicInputs, CIRCUIT_JOIN);
     }
 
@@ -598,7 +669,7 @@ contract DarkPool is
     function joinMultisig(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         _join(_proof, _publicInputs, CIRCUIT_JOIN_MULTISIG);
     }
 
@@ -606,7 +677,7 @@ contract DarkPool is
     function split(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         _split(_proof, _publicInputs, CIRCUIT_SPLIT);
     }
 
@@ -614,7 +685,7 @@ contract DarkPool is
     function splitMultisig(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         _split(_proof, _publicInputs, CIRCUIT_SPLIT_MULTISIG);
     }
 
@@ -624,7 +695,7 @@ contract DarkPool is
     function settle(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         SettlementModule memory m = _settlementStorage().modules[msg.sender];
         if (m.verifier == address(0)) revert UnknownModule(msg.sender);
         if (!m.active) revert ModuleNotActive(msg.sender);
@@ -634,7 +705,7 @@ contract DarkPool is
             _publicInputs.length !=
             rootIndex + 1 + MODULE_OUTPUT_WORDS * m.outputCount + m.extraCount
         ) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[rootIndex]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[rootIndex]))
             revert InvalidRoot();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
         _checkModuleTimestamp(
@@ -690,7 +761,7 @@ contract DarkPool is
 
         address recipient = address(uint160(uint256(_publicInputs[1])));
 
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[6]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[6]))
             revert InvalidRoot();
 
         _verifyComplianceKey(_publicInputs[3], _publicInputs[4]);
@@ -732,7 +803,7 @@ contract DarkPool is
         uint256 circuitId
     ) internal {
         if (_publicInputs.length != 24) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[3]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[3]))
             revert InvalidRoot();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
 
@@ -751,7 +822,7 @@ contract DarkPool is
         uint256 circuitId
     ) internal {
         if (_publicInputs.length != 14) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[4]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[4]))
             revert InvalidRoot();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
 
@@ -770,7 +841,7 @@ contract DarkPool is
         uint256 circuitId
     ) internal {
         if (_publicInputs.length != 22) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[3]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[3]))
             revert InvalidRoot();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
 
@@ -826,7 +897,7 @@ contract DarkPool is
     function publicClaim(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenNotPaused checkpointAfter {
         if (_publicInputs.length != 13) revert InvalidInputsLength();
 
         bytes32 memoId = _publicInputs[0];
@@ -1043,7 +1114,36 @@ contract DarkPool is
 
     /// @notice Whether a root was ever current; any historical root is spendable.
     function isKnownRoot(bytes32 _root) external view returns (bool) {
-        return _treeStorage().tree.isKnownRoot[_root];
+        return _treeStorage().tree.isKnown(_root);
+    }
+
+    /// @notice When a root was saved and whether it was the first root of its epoch. `savedAt` is 0 for an
+    ///         unknown root and for a root saved before stamps existed.
+    function rootStamp(
+        bytes32 _root
+    ) external view returns (uint64 savedAt, bool epochAnchor) {
+        return _treeStorage().tree.rootStamp(_root);
+    }
+
+    /// @notice The latest checkpoint: wallets prove at `leafCount` against `root`.
+    function latestCheckpoint()
+        external
+        view
+        returns (bytes32 root, uint256 leafCount, uint256 savedAt)
+    {
+        MerkleTreeLib.Checkpoint storage cp = _checkpointStorage();
+        return (_treeStorage().tree.latestRoot, cp.leafCount, cp.savedAt);
+    }
+
+    /// @notice True when the pending leaves already meet the trigger, so the next inserting action saves a
+    ///         checkpoint before it returns.
+    function checkpointDue() external view returns (bool) {
+        return
+            _treeStorage().tree.isDue(
+                _checkpointStorage(),
+                CHECKPOINT_EVERY,
+                CHECKPOINT_MAX_AGE
+            );
     }
 
     /// @notice Latest note-tree root.

@@ -99,6 +99,10 @@ export class FakeChain {
     return this.blocks.length - 1;
   }
 
+  timestampOf(n: number): number {
+    return this.blocks[n]?.timestamp ?? this.genesisTime + 12 * n;
+  }
+
   mine(count = 1): void {
     for (let i = 0; i < count; i++)
       this.blocks.push(this.block(this.blocks.length));

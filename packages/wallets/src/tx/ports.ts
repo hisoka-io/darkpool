@@ -61,7 +61,7 @@ export interface MerkleWitnessSource {
   }>;
 }
 
-/** The three chain reads assembly needs, and nothing else. Keeps `ethers` out of this package. */
+/** The chain reads assembly needs, and nothing else. Keeps `ethers` out of this package. */
 export interface ChainView {
   isKnownRoot(root: Fr): Promise<boolean>;
   /** `(x, y, version)`. The version is the anchor: a rotation mid-flight invalidates an in-progress build. */
@@ -70,7 +70,12 @@ export interface ChainView {
     readonly version: number;
   }>;
   nextLeafIndex(): Promise<number>;
+  /** Leaf count of the latest saved checkpoint: the tree size every spend proves at. */
+  latestCheckpointCount(): Promise<number>;
 }
+
+/** The chain read a witness source needs to build at the latest checkpoint. */
+export type CheckpointView = Pick<ChainView, "latestCheckpointCount">;
 
 /** Read-only view of spendable notes. Async so IndexedDB, chrome.storage and sqlite all satisfy it. */
 export interface NoteSource {

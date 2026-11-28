@@ -112,6 +112,7 @@ describe("KageSettlement", function () {
       ]) {
         await tree.insert(new Fr(BigInt(h)));
       }
+      await darkPool.checkpoint();
       expect(await darkPool.getCurrentRoot()).to.equal(
         tree.getRoot().toString(),
       );

@@ -201,6 +201,7 @@ describe("D1 real-proof e2e (STANDARD)", function () {
 
     const tree = await newSeededTree();
     await tree.insert(built.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
     expect(await darkPool.getNextLeafIndex()).to.equal(2n);
   });
@@ -247,6 +248,7 @@ describe("D1 real-proof e2e (STANDARD)", function () {
       true,
     );
     await tree.insert(change.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 
@@ -302,6 +304,7 @@ describe("D1 real-proof e2e (STANDARD)", function () {
     );
     await tree.insert(memo.commitment);
     await tree.insert(change.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 
@@ -357,6 +360,7 @@ describe("D1 real-proof e2e (STANDARD)", function () {
     expect(proof.publicInputs[6]).to.equal(toBytes32(publicKey(v)[0]));
     await tree.insert(memo.commitment);
     await tree.insert(change.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
 
     const recoveredEphPub = recoverEvenY(BigInt(proof.publicInputs[5]));
@@ -477,6 +481,7 @@ describe("D1 real-proof e2e (STANDARD)", function () {
     );
     await tree.insert(out1.commitment);
     await tree.insert(out2.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 
@@ -524,6 +529,7 @@ describe("D1 real-proof e2e (STANDARD)", function () {
       true,
     );
     await tree.insert(out.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 
@@ -592,6 +598,7 @@ describe("D1 real-proof e2e (STANDARD)", function () {
     expect(await darkPool.isPublicMemoSpent(memoId)).to.equal(true);
     const tree = await newSeededTree();
     await tree.insert(outNote.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
     expect(await darkPool.getNextLeafIndex()).to.equal(2n);
   });
@@ -678,6 +685,7 @@ describe("D1 real-proof e2e (MULTISIG, real 3-of-5 FROST account)", function () 
       true,
     );
     await tree.insert(change.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 
@@ -826,6 +834,7 @@ describe("D1 real-proof e2e (MULTISIG, real 3-of-5 FROST account)", function () 
     );
     await tree.insert(memo.commitment);
     await tree.insert(change.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 
@@ -907,6 +916,7 @@ describe("D1 real-proof e2e (MULTISIG, real 3-of-5 FROST account)", function () 
     );
     await tree.insert(out1.commitment);
     await tree.insert(out2.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 
@@ -994,6 +1004,7 @@ describe("D1 real-proof e2e (MULTISIG, real 3-of-5 FROST account)", function () 
       true,
     );
     await tree.insert(out.commitment);
+    await darkPool.checkpoint();
     expect(await darkPool.getCurrentRoot()).to.equal(tree.getRoot().toString());
   });
 });

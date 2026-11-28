@@ -6,8 +6,11 @@ import {Field} from "../Poseidon/Field.sol";
 
 /**
  * @title MerkleTreeLib
- * @notice Append-only Lean Incremental Merkle Tree (Poseidon2) storing only the O(depth) frontier. The root
- * is byte-identical to a full-tree lean IMT. Operates on a storage struct owned by the calling contract.
+ * @notice Append-only Lean Incremental Merkle Tree (Poseidon2) storing only the O(depth) frontier. An insert
+ * updates the frontier and computes no root; `checkpoint` folds the frontier into the root of the tree at its
+ * current leaf count and records it. Every checkpoint root is byte-identical to the full-tree lean IMT root at
+ * that count, so it is also a root the per-insert tree would have produced. Operates on storage structs owned
+ * by the calling contract.
  */
 library MerkleTreeLib {
     using Field for uint256;
@@ -17,22 +20,32 @@ library MerkleTreeLib {
     error AlreadyInitialized();
     error InvalidLeaf();
 
-    event LeafInserted(
-        uint256 indexed leafIndex,
-        bytes32 leaf,
-        bytes32 newRoot
-    );
-    event RootSaved(bytes32 indexed root);
+    /// @notice The root over the first `leafCount` leaves is now spendable against.
+    event CheckpointSaved(bytes32 indexed root, uint256 leafCount);
 
-    /// @dev `sideNodes[level]` holds the frontier: the left node waiting for its right sibling at `level`.
-    ///      Every inserted root is retained forever in `isKnownRoot` (never cleared); the nullifier set, not
-    ///      root recency, is the double-spend guard, so a proof against any historical root stays valid.
+    /// @dev A root stamp packs bit 0 = known, bit 1 = first root saved in its epoch, bits 2..65 = the uint64
+    ///      block time it was saved at. A stamp of exactly STAMP_KNOWN is a known root with no recorded time
+    ///      (written as `true` before stamps existed); an age rule must refuse it.
+    uint256 internal constant STAMP_KNOWN = 1;
+    uint256 internal constant STAMP_EPOCH_ANCHOR = 2;
+    uint256 internal constant STAMP_TIME_SHIFT = 2;
+
+    /// @dev `sideNodes[b]`, for every set bit b of `nextLeafIndex`, is the root of the complete height-b subtree
+    ///      left of every later leaf; other slots are scratch. Every saved root is retained forever in
+    ///      `rootStamps` (never cleared); the nullifier set, not root recency, is the double-spend guard, so a
+    ///      proof against any historical root stays valid.
     struct Tree {
         uint256 TREE_DEPTH;
         mapping(uint256 => bytes32) sideNodes;
         uint256 nextLeafIndex;
         bytes32 latestRoot;
-        mapping(bytes32 => bool) isKnownRoot;
+        mapping(bytes32 => uint256) rootStamps;
+    }
+
+    /// @dev The leaf count `latestRoot` covers and the block time it was saved at.
+    struct Checkpoint {
+        uint64 leafCount;
+        uint64 savedAt;
     }
 
     function init(Tree storage self, uint32 _depth) internal {
@@ -41,59 +54,143 @@ library MerkleTreeLib {
         self.TREE_DEPTH = _depth;
     }
 
+    /// @notice Append a leaf: fold it into the left siblings it completes and write one frontier slot.
     function insert(
         Tree storage self,
         bytes32 _leaf
-    ) internal returns (uint256) {
+    ) internal returns (uint256 leafIndex) {
         if (_leaf == bytes32(0)) revert InvalidLeaf();
-        uint256 depth = self.TREE_DEPTH;
-        uint256 leafIndex = self.nextLeafIndex;
-        if (leafIndex >= (1 << depth)) revert TreeIsFull();
+        leafIndex = self.nextLeafIndex;
+        if (leafIndex >= (1 << self.TREE_DEPTH)) revert TreeIsFull();
 
         bytes32 node = _leaf;
         uint256 index = leafIndex;
-
-        // Counters are bounded by depth (<=32) and index < 2^depth, so the increments cannot overflow.
-        for (uint256 level = 0; level < depth; ) {
-            if (index & 1 == 0) {
-                self.sideNodes[level] = node;
-                // The frontier write must precede this break -- leaf 2^L reads the slot as its left sibling.
-                if (index == 0) break;
-            } else {
-                // Odd position: the frontier is the left sibling, so hash left||right||level. The level is
-                // absorbed so a sibling cannot be relocated between levels; see the matching binding in
-                // Noir `lean_imt_inclusion_proof` and `LeanIMT.ts`.
-                node = bytes32(
-                    Field.Type.unwrap(
-                        Poseidon2.hash_3(
-                            uint256(self.sideNodes[level]).toField(),
-                            uint256(node).toField(),
-                            level.toField()
-                        )
-                    )
-                );
-            }
+        uint256 level;
+        // index < 2^depth bounds the climb by depth (<= 32), so the counters cannot overflow.
+        while (index & 1 == 1) {
+            node = _hash(self.sideNodes[level], node, level);
             unchecked {
                 index >>= 1;
                 ++level;
             }
         }
-
+        self.sideNodes[level] = node;
         unchecked {
             self.nextLeafIndex = leafIndex + 1;
         }
-        _saveRoot(self, node);
-        emit LeafInserted(leafIndex, _leaf, node);
-        return leafIndex;
     }
 
-    function _saveRoot(Tree storage self, bytes32 _root) private {
-        self.isKnownRoot[_root] = true;
-        self.latestRoot = _root;
-        emit RootSaved(_root);
+    /// @notice Root of the first `nextLeafIndex` leaves, folded from the frontier at the set bits of the count.
+    function computeRoot(
+        Tree storage self
+    ) internal view returns (bytes32 node) {
+        uint256 n = self.nextLeafIndex;
+        if (n == 0) return bytes32(0);
+        uint256 level;
+        while ((n >> level) & 1 == 0) {
+            unchecked {
+                ++level;
+            }
+        }
+        node = self.sideNodes[level];
+        uint256 rest = n >> (level + 1);
+        unchecked {
+            ++level;
+        }
+        // A clear bit means an empty right subtree: the lean IMT carries the node up unhashed.
+        while (rest != 0) {
+            if (rest & 1 == 1) node = _hash(self.sideNodes[level], node, level);
+            unchecked {
+                rest >>= 1;
+                ++level;
+            }
+        }
+    }
+
+    /// @notice Count-or-time trigger: at least `maxPending` leaves pending, or a leaf pending and `maxAge`
+    ///         seconds since the last checkpoint.
+    function isDue(
+        Tree storage self,
+        Checkpoint storage cp,
+        uint256 maxPending,
+        uint256 maxAge
+    ) internal view returns (bool) {
+        uint256 pending = self.nextLeafIndex - cp.leafCount;
+        return
+            pending != 0 &&
+            (pending >= maxPending ||
+                block.timestamp >= uint256(cp.savedAt) + maxAge);
+    }
+
+    /// @notice Save the root over every leaf so far. A no-op (no root, no event, no revert) when nothing is
+    ///         pending, so a front-run or duplicate call never fails a bundle that appends it.
+    function checkpoint(
+        Tree storage self,
+        Checkpoint storage cp,
+        uint256 epochLength
+    ) internal returns (bool saved) {
+        uint256 n = self.nextLeafIndex;
+        if (n == cp.leafCount) return false;
+        bytes32 root = computeRoot(self);
+        uint256 last = cp.savedAt;
+        bool anchor = last == 0 ||
+            block.timestamp / epochLength != last / epochLength;
+        self.rootStamps[root] = stampOf(block.timestamp, anchor);
+        self.latestRoot = root;
+        cp.leafCount = uint64(n);
+        cp.savedAt = uint64(block.timestamp);
+        emit CheckpointSaved(root, n);
+        return true;
+    }
+
+    function stampOf(
+        uint256 savedAt,
+        bool epochAnchor
+    ) internal pure returns (uint256) {
+        return
+            (uint256(uint64(savedAt)) << STAMP_TIME_SHIFT) |
+            (epochAnchor ? STAMP_EPOCH_ANCHOR : 0) |
+            STAMP_KNOWN;
+    }
+
+    function isKnown(
+        Tree storage self,
+        bytes32 _root
+    ) internal view returns (bool) {
+        return self.rootStamps[_root] != 0;
+    }
+
+    /// @return savedAt Block time the root was saved at; 0 for an unknown root or one saved before stamps.
+    /// @return epochAnchor True when the root was the first saved in its epoch.
+    function rootStamp(
+        Tree storage self,
+        bytes32 _root
+    ) internal view returns (uint64 savedAt, bool epochAnchor) {
+        uint256 s = self.rootStamps[_root];
+        savedAt = uint64(s >> STAMP_TIME_SHIFT);
+        epochAnchor = s & STAMP_EPOCH_ANCHOR != 0;
     }
 
     function getCurrentRoot(Tree storage self) internal view returns (bytes32) {
         return self.latestRoot;
+    }
+
+    /// @dev The level is absorbed so a sibling cannot be relocated between levels; see the matching binding in
+    ///      Noir `lean_imt_inclusion_proof` and `LeanIMT.ts`.
+    function _hash(
+        bytes32 left,
+        bytes32 right,
+        uint256 level
+    ) private pure returns (bytes32) {
+        return
+            bytes32(
+                Field.Type.unwrap(
+                    Poseidon2.hash_3(
+                        uint256(left).toField(),
+                        uint256(right).toField(),
+                        level.toField()
+                    )
+                )
+            );
     }
 }

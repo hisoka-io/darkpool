@@ -24,9 +24,31 @@ function witnessMismatch(
 ): never {
   throw new WalletRuntimeError(
     "WITNESS_MISMATCH",
-    `witness for leaf ${input.leafIndex} at tree size ${pin.leafCount} ${why}`,
-    { leafIndex: String(input.leafIndex), leafCount: String(pin.leafCount) },
+    `witness for leaf ${input.leafIndex} at tree size ${pin.checkpointCount} ${why}`,
+    {
+      leafIndex: String(input.leafIndex),
+      leafCount: String(pin.checkpointCount),
+    },
     cause,
+  );
+}
+
+/**
+ * A confirmed note above the latest checkpoint has no saved root yet: a spend of it reverts `InvalidRoot` until the
+ * next inserting action or a `checkpoint()` call saves one.
+ */
+export function notCheckpointed(
+  leafIndex: number,
+  pin: Pick<TreeState, "checkpointCount" | "checkpointSavedAt" | "block">,
+): WalletRuntimeError {
+  return new WalletRuntimeError(
+    "NOT_CHECKPOINTED",
+    `leaf ${leafIndex} is not under the latest checkpoint at block ${pin.block.number} (${pin.checkpointCount} leaves, saved at ${pin.checkpointSavedAt}); the next inserting action or a checkpoint() call saves it`,
+    {
+      leafIndex: String(leafIndex),
+      checkpointCount: String(pin.checkpointCount),
+      checkpointSavedAt: String(pin.checkpointSavedAt),
+    },
   );
 }
 
@@ -51,9 +73,15 @@ export async function checkedWitness(
       "is outside the pinned tree [1, leafCount); the note is not confirmed at the pin",
     );
   }
+  if (input.leafIndex >= pin.checkpointCount) {
+    throw notCheckpointed(input.leafIndex, pin);
+  }
 
-  const w = await checks.witnesses.witness(input.leafIndex, pin.leafCount);
-  if (w.leafIndex !== input.leafIndex || w.leafCount !== pin.leafCount) {
+  const w = await checks.witnesses.witness(
+    input.leafIndex,
+    pin.checkpointCount,
+  );
+  if (w.leafIndex !== input.leafIndex || w.leafCount !== pin.checkpointCount) {
     witnessMismatch(
       input,
       pin,

@@ -3,6 +3,8 @@ import type { Fr } from "@aztec/foundation/fields";
 export interface PoolCall {
   readonly to: string;
   readonly data: string;
+  /** Gas limit the submitter chose; the signer's own estimate is used when absent. */
+  readonly gas?: bigint;
 }
 
 /**

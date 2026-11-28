@@ -25,19 +25,12 @@ const FROZEN: Record<
     indexed: 3,
     words: 9,
   },
-  LeafInserted: {
-    sig: "LeafInserted(uint256,bytes32,bytes32)",
+  CheckpointSaved: {
+    sig: "CheckpointSaved(bytes32,uint256)",
     topic0:
-      "0x2d3c13ae449947e04070bf2ac89327dc1fc56f31042172f3c9fdceb8f51c90e6",
+      "0x777fd405c816e73ab056db9927580ec91c5dcf3f8b18ff4b12af25af19ede631",
     indexed: 1,
-    words: 2,
-  },
-  RootSaved: {
-    sig: "RootSaved(bytes32)",
-    topic0:
-      "0xa55369296f4adc70a8d99192608e0c4d18f10f343890264bc50b59981afdec51",
-    indexed: 1,
-    words: 0,
+    words: 1,
   },
   GenesisSeeded: {
     sig: "GenesisSeeded(uint256,bytes32)",

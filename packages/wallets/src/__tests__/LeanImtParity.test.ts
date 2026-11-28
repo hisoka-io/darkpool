@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { LeanIMT } from "../merkle/LeanIMT.js";
 import { toFr } from "../crypto/fields.js";
+import { foldPath } from "../tx/witnessSources.js";
 
 // Parity vs circuit lib.nr kat_leanimt_tri_parity: the 'right-zero-sibling -> parent = left child' lean rule must match both sides.
 const DEPTH = 32;
@@ -43,5 +44,64 @@ describe("LeanIMT Noir<->TS parity (deep indices)", () => {
   it("getMerklePath returns a full depth-32 path at a deep index", async () => {
     const t = await treeOf(40);
     expect(t.getMerklePath(39).length).toBe(DEPTH);
+  });
+});
+
+const hex = (t: { toBigInt(): bigint }) =>
+  "0x" + t.toBigInt().toString(16).padStart(64, "0");
+
+describe("LeanIMT at a past leaf count (the root a checkpoint saved)", () => {
+  it("a 40-leaf tree reproduces the circuit KAT roots at counts 16, 17 and 33", async () => {
+    const t = await treeOf(40);
+    for (const { n, root } of CASES) {
+      expect(hex(await t.getRootAt(n))).toBe(root);
+    }
+  });
+
+  it("every count 0..40 equals the root of a tree that only ever held that many leaves", async () => {
+    const t = await treeOf(40);
+    expect((await t.getRootAt(0)).toBigInt()).toBe(0n);
+    for (let c = 1; c <= 40; c++) {
+      expect(hex(await t.getRootAt(c)), `count ${c}`).toBe(
+        hex((await treeOf(c)).getRoot()),
+      );
+    }
+  });
+
+  it("every path at every past count folds to that count's root", async () => {
+    const t = await treeOf(23);
+    for (let c = 1; c <= 23; c++) {
+      const root = await t.getRootAt(c);
+      for (let i = 0; i < c; i++) {
+        const path = await t.getMerklePathAt(i, c);
+        expect(path.length).toBe(DEPTH);
+        expect(
+          (await foldPath(toFr(BigInt(i + 1)), i, path)).equals(root),
+          `leaf ${i} at count ${c}`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("at the synced count the path and root equal the current ones", async () => {
+    const t = await treeOf(29);
+    expect((await t.getRootAt(29)).equals(t.getRoot())).toBe(true);
+    for (const i of [0, 7, 16, 28]) {
+      const atCount = await t.getMerklePathAt(i, 29);
+      const current = t.getMerklePath(i);
+      expect(atCount.map(hex)).toStrictEqual(current.map(hex));
+    }
+  });
+
+  it("refuses a count beyond the synced tree and an index at or above the count", async () => {
+    const t = await treeOf(5);
+    await expect(t.getRootAt(6)).rejects.toThrow(/outside the synced tree/);
+    await expect(t.getRootAt(-1)).rejects.toThrow(/outside the synced tree/);
+    await expect(t.getMerklePathAt(3, 3)).rejects.toThrow(
+      /not below the leaf count/,
+    );
+    await expect(t.getMerklePathAt(0, 6)).rejects.toThrow(
+      /outside the synced tree/,
+    );
   });
 });

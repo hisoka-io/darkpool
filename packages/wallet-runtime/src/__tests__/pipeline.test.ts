@@ -104,6 +104,44 @@ describe("spend pipeline", () => {
     expect(change?.note.value).toBe(70n);
   });
 
+  it("stops a note no checkpoint covers yet at NOT_CHECKPOINTED before proving, sending nothing", async () => {
+    const env = await runtimeEnv(40, { checkpointFallback: true });
+    env.pool.checkpointEveryInsert = false;
+    const [note] = await funded(env, [100n]);
+    const err = await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT));
+    expect(err.code).toBe("NOT_CHECKPOINTED");
+    expect(err.context).toMatchObject({ leafIndex: "1", checkpointCount: "1" });
+    expect(env.submitter.calls).toEqual([]);
+    expect(env.notes.plans[env.notes.plans.length - 1]).toMatchObject({
+      status: "failed",
+      leased: [],
+    });
+  });
+
+  it("in a quiet pool past the time trigger, saves a checkpoint first and then spends at it", async () => {
+    const env = await runtimeEnv(80, { checkpointFallback: true });
+    env.pool.checkpointEveryInsert = false;
+    const [note] = await funded(env, [100n]);
+    const result = await env.pipeline.withdraw(note!, 30n, RECIPIENT);
+    expect(env.submitter.calls.map((c) => c.name)).toEqual([
+      "checkpoint",
+      "withdraw",
+    ]);
+    expect(
+      env.notes.plans.find((p) => p.planId === result.planId)?.status,
+    ).toBe("included");
+  });
+
+  it("without a checkpointer, a quiet pool past the trigger still stops at NOT_CHECKPOINTED", async () => {
+    const env = await runtimeEnv(80);
+    env.pool.checkpointEveryInsert = false;
+    const [note] = await funded(env, [100n]);
+    expect(
+      (await failure(env.pipeline.withdraw(note!, 30n, RECIPIENT))).code,
+    ).toBe("NOT_CHECKPOINTED");
+    expect(env.submitter.calls).toEqual([]);
+  });
+
   it("stops at ROOT_UNKNOWN before reserving an ephemeral or proving, and frees the note", async () => {
     const env = await runtimeEnv();
     const [note] = await funded(env, [100n]);

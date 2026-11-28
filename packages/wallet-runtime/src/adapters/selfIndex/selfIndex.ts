@@ -59,7 +59,7 @@ interface Meta {
 }
 
 const NOTE_TOPICS: readonly [string, ...string[]] = [
-  EVENT_TOPICS.LeafInserted,
+  EVENT_TOPICS.CheckpointSaved,
   EVENT_TOPICS.NewNote,
   EVENT_TOPICS.NewPrivateMemo,
   EVENT_TOPICS.GenesisSeeded,
@@ -72,15 +72,17 @@ class StaleHead extends Error {}
 /**
  * Discovery and Merkle paths from the pool's own logs, for solvers, servers and full-sync desktop wallets.
  *
- * Every `LeafInserted` is replayed into a local LeanIMT and its `newRoot` must match, every leaf must carry
- * exactly one note event with the same commitment, and after each sync the local `(leafCount, root)` must
- * equal the pool's at the same block hash, which is what catches an RPC that drops logs. The RPC sees one
- * unfiltered full-history download and nothing per note.
+ * Every leaf comes from exactly one note event (the genesis leaf from `GenesisSeeded`), at contiguous indices,
+ * and is replayed into a local LeanIMT; every `CheckpointSaved` root must equal the local root at its leaf count,
+ * and after each sync the local leaf count and the root at the pool's latest checkpoint count must equal the
+ * pool's at the same block hash, which is what catches an RPC that drops logs. The RPC sees one unfiltered
+ * full-history download and nothing per note.
  *
  * Two trees: the head tree (every leaf to `latest`) answers occupancy and root checks; the confirmed tree
  * (leaves up to the confirmed head for spendable notes) answers spend paths. A path is always for an explicit
  * tree size and any other size is rebuilt from the stored leaves, so a sync that lands while an action is
- * assembling cannot move the tree its pin names.
+ * assembling cannot move the tree its pin names. A spend pins the latest checkpoint's count, which can sit below
+ * both tree sizes.
  */
 export class SelfIndexDiscovery implements DiscoveryPort, WitnessPort {
   #leaves: IndexedLeaf[] = [];
@@ -152,17 +154,13 @@ export class SelfIndexDiscovery implements DiscoveryPort, WitnessPort {
         { leafIndex: String(leafIndex), leafCount: String(leafCount) },
       );
     }
-    let tree: LeanIMT;
-    if (leafCount === this.#confirmed.nextLeafIndex) tree = this.#confirmed;
-    else if (leafCount === this.#head.nextLeafIndex) tree = this.#head;
-    else tree = await buildTree(this.#leaves.slice(0, leafCount));
     const leaf = this.#leaves[leafIndex]?.leaf ?? Fr.ZERO;
     return {
       leafIndex,
       leafCount,
       leaf,
-      siblings: tree.getMerklePath(leafIndex),
-      root: tree.getRoot(),
+      siblings: await this.#head.getMerklePathAt(leafIndex, leafCount),
+      root: await this.#head.getRootAt(leafCount),
     };
   }
 
@@ -223,33 +221,49 @@ export class SelfIndexDiscovery implements DiscoveryPort, WitnessPort {
       this.deps.config,
     );
     try {
-      for (const entry of staged) {
-        const root = await this.#head.insert(entry.leaf);
-        if (!root.equals(entry.newRoot)) {
+      for (const entry of staged.leaves) {
+        await this.#head.insert(entry.leaf);
+        this.#leaves.push(entry.indexed);
+      }
+      for (const cp of staged.checkpoints) {
+        if (cp.leafCount > this.#leaves.length) {
+          throw logGap(
+            from,
+            head.number,
+            this.#leaves.length,
+            `CheckpointSaved covers ${cp.leafCount} leaves but only ${this.#leaves.length} were seen`,
+          );
+        }
+        const local = await this.#head.getRootAt(cp.leafCount);
+        if (!local.equals(cp.root)) {
           throw new WalletRuntimeError(
             "TREE_ROOT_MISMATCH",
-            `replaying leaf ${this.#head.nextLeafIndex - 1} gives root ${root.toString()}, the log says ${entry.newRoot.toString()}`,
+            `the local tree at ${cp.leafCount} leaves has root ${local.toString()}, CheckpointSaved says ${cp.root.toString()}`,
             {
-              leafCount: String(this.#head.nextLeafIndex),
-              local: root.toString(),
-              chain: entry.newRoot.toString(),
+              leafCount: String(cp.leafCount),
+              local: local.toString(),
+              chain: cp.root.toString(),
             },
           );
         }
-        this.#leaves.push(entry.indexed);
       }
       if (this.#leaves.length > 0) {
         const state = await this.deps.chain.treeState(head);
+        const local =
+          state.checkpointCount <= this.#leaves.length
+            ? await this.#head.getRootAt(state.checkpointCount)
+            : null;
         if (
           state.leafCount !== this.#leaves.length ||
-          !state.root.equals(this.#head.getRoot())
+          local === null ||
+          !state.root.equals(local)
         ) {
           throw new WalletRuntimeError(
             "TREE_ROOT_MISMATCH",
-            `after replay the local tree is (${this.#leaves.length}, ${this.#head.getRoot().toString()}) and the pool at block ${head.number} is (${state.leafCount}, ${state.root.toString()}): the log source dropped or invented leaves`,
+            `after replay the local tree has ${this.#leaves.length} leaves and root ${local?.toString() ?? "none"} at ${state.checkpointCount}; the pool at block ${head.number} has ${state.leafCount} leaves and checkpoint root ${state.root.toString()}: the log source dropped or invented leaves`,
             {
               leafCount: String(state.leafCount),
-              local: this.#head.getRoot().toString(),
+              local: local?.toString() ?? "",
               chain: state.root.toString(),
             },
           );
@@ -466,8 +480,16 @@ function missing(tag: Fr): never {
 
 interface StagedLeaf {
   readonly leaf: Fr;
-  readonly newRoot: Fr;
   readonly indexed: IndexedLeaf;
+}
+
+interface StagedLogs {
+  readonly leaves: readonly StagedLeaf[];
+  /** Every `CheckpointSaved` in range, in log order. */
+  readonly checkpoints: readonly {
+    readonly root: Fr;
+    readonly leafCount: number;
+  }[];
 }
 
 function word(value: unknown, log: RawLog, what: string): Fr {
@@ -509,9 +531,9 @@ function logGap(
 }
 
 /**
- * Decodes one sync's logs into leaves in insertion order and checks their structure: contiguous leaf
- * indices from `firstLeaf`, exactly one note event per non-genesis leaf with the leaf as its commitment,
- * and a genesis leaf that is this chain's.
+ * Decodes one sync's logs into leaves in insertion order and checks their structure: one note event per leaf at
+ * contiguous indices from `firstLeaf`, the genesis leaf at index 0 from `GenesisSeeded` and this chain's, and the
+ * saved checkpoints in log order.
  */
 async function stageLogs(
   logs: readonly RawLog[],
@@ -519,10 +541,10 @@ async function stageLogs(
   fromBlock: number,
   toBlock: number,
   config: ChainConfig,
-): Promise<StagedLeaf[]> {
-  const inserted: { index: number; leaf: Fr; newRoot: Fr; log: RawLog }[] = [];
+): Promise<StagedLogs> {
   const events = new Map<number, { event: ChainNoteEvent; log: RawLog }>();
-  let genesisSeeded: { chainId: bigint; leaf: Fr } | null = null;
+  const checkpoints: { root: Fr; leafCount: number }[] = [];
+  let genesisSeeded: { chainId: bigint; leaf: Fr; log: RawLog } | null = null;
 
   for (const log of logs) {
     const parsed = DARK_POOL_INTERFACE.parseLog({
@@ -538,17 +560,25 @@ async function stageLogs(
       );
     }
     const args = [...parsed.args];
-    if (parsed.name === "LeafInserted") {
-      inserted.push({
-        index: Number(args[0]),
-        leaf: word(args[1], log, "LeafInserted.leaf"),
-        newRoot: word(args[2], log, "LeafInserted.newRoot"),
-        log,
+    if (parsed.name === "CheckpointSaved") {
+      const leafCount = BigInt(args[1] as bigint);
+      if (leafCount < 1n || leafCount > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw logGap(
+          fromBlock,
+          toBlock,
+          firstLeaf,
+          `CheckpointSaved in block ${log.blockNumber} names ${leafCount} leaves`,
+        );
+      }
+      checkpoints.push({
+        root: word(args[0], log, "CheckpointSaved.root"),
+        leafCount: Number(leafCount),
       });
     } else if (parsed.name === "GenesisSeeded") {
       genesisSeeded = {
         chainId: BigInt(args[0] as bigint),
         leaf: word(args[1], log, "GenesisSeeded.genesisLeaf"),
+        log,
       };
     } else if (parsed.name === "NewNote" || parsed.name === "NewPrivateMemo") {
       const leafIndex = Number(args[0]);
@@ -573,12 +603,14 @@ async function stageLogs(
               cekWrap: word(args[4], log, "NewPrivateMemo.cekWrap"),
               packedCiphertext: ct,
             };
-      if (events.has(leafIndex)) {
+      if (leafIndex === 0 || events.has(leafIndex)) {
         throw logGap(
           fromBlock,
           toBlock,
           leafIndex,
-          `leaf ${leafIndex} has two note events`,
+          leafIndex === 0
+            ? "a note event names leaf 0, which is the genesis leaf"
+            : `leaf ${leafIndex} has two note events`,
         );
       }
       events.set(leafIndex, { event, log });
@@ -587,75 +619,63 @@ async function stageLogs(
 
   const staged: StagedLeaf[] = [];
   let expected = firstLeaf;
-  for (const ins of inserted) {
-    if (ins.index !== expected) {
+  if (expected === 0 && (genesisSeeded !== null || events.size > 0)) {
+    const chainId = BigInt(config.deployment.chain_id);
+    const expectedGenesis = await genesisLeaf(chainId);
+    if (
+      genesisSeeded === null ||
+      genesisSeeded.chainId !== chainId ||
+      !genesisSeeded.leaf.equals(expectedGenesis)
+    ) {
+      throw new WalletRuntimeError(
+        "GENESIS_MISMATCH",
+        `chain ${chainId} seeds ${expectedGenesis.toString()} at leaf 0 and GenesisSeeded ${genesisSeeded === null ? "is absent" : `says chain ${genesisSeeded.chainId}, leaf ${genesisSeeded.leaf.toString()}`}`,
+        { chainId: chainId.toString() },
+      );
+    }
+    staged.push({
+      leaf: genesisSeeded.leaf,
+      indexed: {
+        leaf: genesisSeeded.leaf,
+        block: {
+          number: genesisSeeded.log.blockNumber,
+          hash: genesisSeeded.log.blockHash,
+        },
+        record: null,
+        tag: null,
+      },
+    });
+    expected = 1;
+  } else if (genesisSeeded !== null) {
+    throw logGap(
+      fromBlock,
+      toBlock,
+      expected,
+      "GenesisSeeded arrived after leaf 0 was indexed",
+    );
+  }
+  const ordered = [...events.entries()].sort(([a], [b]) => a - b);
+  for (const [index, note] of ordered) {
+    if (index !== expected) {
       throw logGap(
         fromBlock,
         toBlock,
         expected,
-        `LeafInserted(${ins.index}) arrived where leaf ${expected} was due`,
+        `a note event for leaf ${index} arrived where leaf ${expected} was due`,
       );
     }
-    const block: BlockId = {
-      number: ins.log.blockNumber,
-      hash: ins.log.blockHash,
-    };
-    if (ins.index === 0) {
-      const chainId = BigInt(config.deployment.chain_id);
-      const expectedGenesis = await genesisLeaf(chainId);
-      if (
-        !ins.leaf.equals(expectedGenesis) ||
-        genesisSeeded === null ||
-        genesisSeeded.chainId !== chainId ||
-        !genesisSeeded.leaf.equals(ins.leaf)
-      ) {
-        throw new WalletRuntimeError(
-          "GENESIS_MISMATCH",
-          `leaf 0 is ${ins.leaf.toString()}; chain ${chainId} seeds ${expectedGenesis.toString()} and GenesisSeeded ${genesisSeeded === null ? "is absent" : `says chain ${genesisSeeded.chainId}, leaf ${genesisSeeded.leaf.toString()}`}`,
-          { chainId: chainId.toString() },
-        );
-      }
-      staged.push({
-        leaf: ins.leaf,
-        newRoot: ins.newRoot,
-        indexed: { leaf: ins.leaf, block, record: null, tag: null },
-      });
-    } else {
-      const note = events.get(ins.index);
-      if (note === undefined || !note.event.commitment.equals(ins.leaf)) {
-        throw logGap(
-          fromBlock,
-          toBlock,
-          ins.index,
-          note === undefined
-            ? `leaf ${ins.index} has no NewNote or NewPrivateMemo`
-            : `leaf ${ins.index} is ${ins.leaf.toString()} but its note event commits to ${note.event.commitment.toString()}`,
-        );
-      }
-      events.delete(ins.index);
-      staged.push({
-        leaf: ins.leaf,
-        newRoot: ins.newRoot,
-        indexed: {
-          leaf: ins.leaf,
-          block,
-          record: toRecord(note.event),
-          tag: tagOf(note.event),
-        },
-      });
-    }
+    staged.push({
+      leaf: note.event.commitment,
+      indexed: {
+        leaf: note.event.commitment,
+        block: { number: note.log.blockNumber, hash: note.log.blockHash },
+        record: toRecord(note.event),
+        tag: tagOf(note.event),
+      },
+    });
     expected += 1;
   }
-  const orphan = [...events.keys()][0];
-  if (orphan !== undefined) {
-    throw logGap(
-      fromBlock,
-      toBlock,
-      orphan,
-      `a note event names leaf ${orphan}, which no LeafInserted in range inserted`,
-    );
-  }
-  return staged;
+  return { leaves: staged, checkpoints };
 }
 
 interface EncodedLeaf {
