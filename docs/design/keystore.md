@@ -15,7 +15,9 @@ Live in this repository:
 - TypeScript: `@hisoka/wallets/keystore` (hashes, transition rules, tree rebuilt from events, single-key signer)
   and `proveKeystoreRegister` / `proveKeystoreRotate` in `@hisoka/prover`.
 - One golden vector pinned in all three languages (Noir `kat_tests.nr`, `wallets/src/__tests__/keystore.test.ts`,
-  `evm-contracts/test/keystore/KeystoreRealProof.test.ts`), and a real-proof lifecycle on a local chain.
+  `evm-contracts/test/keystore/KeystoreRealProof.test.ts`), a real-proof lifecycle on a local chain, and stateful
+  Foundry invariants for the recency window (`test/invariant/KeystoreInvariant.t.sol`).
+- `planKeySweep` in `@hisoka/wallets/tx` for key-owned notes (section 5).
 
 The next milestone is the spend side: v2 spend circuits that accept account-owned notes (section 6).
 
@@ -138,8 +140,9 @@ The two pull apart only for pre-built proofs, and the design keeps them apart:
    transactions carrying a keystore root expire within W, or are re-proven. W = 6 h covers relay delays.
 
 **Keystore versus batch sweep.** The typed owner slot keeps both. Key-owned notes (all v1 notes, and
-v2 notes minted to a plain key address) rotate by a batch sweep: spend every note to a fresh owner, one spend per
-note (a join halves it), about 1M gas each, and a race if the old key is stolen. Account-owned notes rotate in
+v2 notes minted to a plain key address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new
+key's address, largest first, about 1M gas each, racing anyone else who holds the old key. Joining first costs the
+same number of transactions and secures nothing until the last one lands. Account-owned notes rotate in
 place for one 0.86M-gas mutation however many notes the account holds, and recover lost or stolen keys through
 the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new v2
 identity and keep the sweep for v1 notes and plain-key addresses.
