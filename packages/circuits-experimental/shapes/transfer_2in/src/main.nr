@@ -3,7 +3,7 @@
 
 use ::ecdh::Point;
 use ::shapes_lib::spend_same_owner;
-use ::shared::{conservation, mint, TREE_DEPTH};
+use ::shared::{conservation, lean_imt_inclusion_proof, mint, TREE_DEPTH};
 use ::shared::note::{assert_parents_bound, Note, PARENTS_HIDDEN};
 use ::shared::test_fixtures::{FIXTURE_COMPLIANCE_X, FIXTURE_COMPLIANCE_Y, fixture_note};
 
@@ -181,7 +181,7 @@ fn test_two_inputs_kat() {
     assert(memo_x == 0x0d2c8ddcfdd735e9fdd0d51538022ba533cfa83b81d2acec70b17f505c17f048);
     assert(tag == recipient().x);
     assert(cek_wrap == 0x1c26e418b18e2072f8862447c7abbff3cc888b9bef1976bf14d7cf6910a926a0);
-    assert(ch_leaf == change_note(110, 0x100000000).leaf());
+    assert(ch_leaf == 0x261ff341f4f3185c870e79cd948bec2c0d41089a7657eecf42e98ec07ead974e);
     assert(ch_x == 0x0a677185fd6cd905b6a544b1006f4b3ea4a0dd596d47cabdab76a305859d928f);
 }
 
@@ -262,29 +262,54 @@ fn audit_reject_unordered_inputs() {
     );
 }
 
+// Two value-0 dummies under a free root and zero outputs pass every other check; without the first-real rule the
+// posted root would come from no inclusion proof at all.
 #[test(should_fail_with = "the first input must be real")]
 fn audit_reject_dummy_first() {
+    let mut memo = memo_note();
+    memo.value = 0;
     let _ = run(
-        [dummy(), fixture_note()],
+        [dummy(), dummy()],
         [0, 0],
         [[0; TREE_DEPTH], [0; TREE_DEPTH]],
-        ROOT_FIXTURE,
-        memo_note(),
-        change_note(60, 0),
+        0x1234,
+        memo,
+        change_note(0, 0),
     );
 }
 
+// The foreign note IS in the tree (the root is rebuilt over it), so the owner check is the only thing between a
+// spender and a note it holds the opening of but not the key for.
 #[test(should_fail_with = "spender does not own this note")]
 fn audit_reject_foreign_second_input() {
+    let a = note_a();
     let mut b = note_b();
     b.owner = 0x1113074e2fb269d979ad2b64e6fe70b1967c67b007b706600603b847306aefe3;
+    let mut path_a = [0; TREE_DEPTH];
+    path_a[0] = b.leaf();
+    let mut path_b = [0; TREE_DEPTH];
+    path_b[0] = a.leaf();
     let _ = run(
-        [note_a(), b],
+        [a, b],
         [0, 1],
-        paths_ab(),
-        ROOT_AB,
+        [path_a, path_b],
+        lean_imt_inclusion_proof(a.leaf(), 0, [b.leaf()]),
         memo_note(),
         change_note(110, 0x100000000),
+    );
+}
+
+// One note in both slots at one index: only the strict ordering stops a doubled value under equal nullifiers.
+#[test(should_fail_with = "real inputs must be strictly index-ordered")]
+fn audit_reject_same_note_twice() {
+    let path_a = paths_ab()[0];
+    let _ = run(
+        [note_a(), note_a()],
+        [0, 0],
+        [path_a, path_a],
+        ROOT_AB,
+        memo_note(),
+        change_note(160, 0),
     );
 }
 

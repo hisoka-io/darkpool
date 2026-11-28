@@ -1,14 +1,18 @@
 //! Sixteen-input join: up to 16 same-owner notes into one self note, one key derivation. Unused slots are value-0
 //! dummies, so the chain sees 16 nullifiers whatever the real count. The output's parents is a commitment to the
-//! consumed index list, because 16 indexes do not fit the two-index packing.
+//! consumed index list, because 16 indexes do not fit the two-index packing; the list itself travels encrypted
+//! (three words) so compliance can trace the consumed notes.
 
 use ::ecdh::Point;
-use ::shapes_lib::{commit_parents, spend_same_owner};
+use ::shapes_lib::{
+    commit_parents, decrypt_parents_list, encrypt_parents_list, parent_slots, spend_same_owner,
+};
 use ::shared::{conservation, lean_imt_inclusion_proof, mint, TREE_DEPTH};
 use ::shared::note::Note;
 use ::shared::test_fixtures::{FIXTURE_COMPLIANCE_X, FIXTURE_COMPLIANCE_Y};
 
 global N_IN: u32 = 16;
+global LIST_WORDS: u32 = 3;
 
 fn main(
     compliance_pubkey_x: pub Field,
@@ -21,7 +25,7 @@ fn main(
     root: Field,
     note_out: Note,
     eph_out: Field,
-) -> pub ([Field; N_IN], Field, Field, Field, [Field; 7]) {
+) -> pub ([Field; N_IN], Field, Field, Field, [Field; 7], [Field; LIST_WORDS]) {
     let compliance_pk = Point { x: compliance_pubkey_x, y: compliance_pubkey_y };
     mint::assert_valid_compliance_pk(compliance_pk);
 
@@ -38,9 +42,11 @@ fn main(
         "output parents not bound to consumed inputs",
     );
 
+    let parents_list = encrypt_parents_list(in_indexes, spent.is_dummy, note_out.psi);
+
     let out = mint::mint_self_note(note_out, eph_out, compliance_pk);
 
-    (spent.nullifiers, root, out.leaf, out.eph_pub.x, out.ciphertext)
+    (spent.nullifiers, root, out.leaf, out.eph_pub.x, out.ciphertext, parents_list)
 }
 
 global SELF_OWNER: Field = 0x2874ae964d8b283e2f521a7f14125fc92747bb9770139b8d4b70ee09e2d83785;
@@ -138,8 +144,8 @@ fn sixteen_real() -> Witness {
     Witness { notes, indexes, paths, dummy_r: [0; N_IN], root }
 }
 
-fn run(w: Witness, out: Note) -> ([Field; N_IN], Field, Field) {
-    let (nfs, root, leaf, _, _) = main(
+fn run(w: Witness, out: Note) -> ([Field; N_IN], Field, Field, [Field; LIST_WORDS]) {
+    let (nfs, root, leaf, _, _, list) = main(
         FIXTURE_COMPLIANCE_X,
         FIXTURE_COMPLIANCE_Y,
         w.notes,
@@ -151,7 +157,7 @@ fn run(w: Witness, out: Note) -> ([Field; N_IN], Field, Field) {
         out,
         OUT_EPH,
     );
-    (nfs, root, leaf)
+    (nfs, root, leaf, list)
 }
 
 fn dummy_flags(real: u32) -> [bool; N_IN] {
@@ -170,7 +176,12 @@ fn test_two_real_fourteen_dummies_kat() {
     let w = two_real();
     let parents = commit_parents(w.indexes, dummy_flags(2));
     assert(parents == 0x2d9da4d67b0dd39191d2055a0ed1ba45e9ff3c1f4230b1c67ae3384f63eb71a4);
-    let (nfs, root, leaf) = run(w, output(150, parents));
+    let (nfs, root, leaf, list) = run(w, output(150, parents));
+    assert(list[0] == 0x2a04d4c3cdc920ae60c798087b7616cf7c808325ab647ea2798e8a9de90fdd05);
+    assert(list[1] == 0x1b81ba0c5361648f8493f868a2a1a17da1f486837f985a07c961955b709176c5);
+    assert(list[2] == 0x27a5bd4de9c752a9f699bf258efb2e7c34a90e0bdf778acb89186bccc434253d);
+    let slots: [Field; N_IN] = decrypt_parents_list(list, OUT_PSI);
+    assert(slots == parent_slots(two_real().indexes, dummy_flags(2)));
     assert(nfs[0] == 0x0d03e7c701405c0572f9c8904d08cadc64679d2fb2c7430cf3b691c2fc0517e0);
     assert(nfs[1] == 0x0ce50a6b4132e77d1aba13c3d3763957eb373bfe81e4cd1582e1b9ac26f143eb);
     assert(root == ROOT_AB);
@@ -187,7 +198,11 @@ fn test_sixteen_real_inputs() {
     let w = sixteen_real();
     let parents = commit_parents(w.indexes, dummy_flags(16));
     assert(parents == 0x1e7bc1da74d5a19f86d01334113667915371f9136ae141379777bfcb9d64966a);
-    let (_, root, leaf) = run(w, output(136, parents));
+    let indexes = w.indexes;
+    let (_, root, leaf, list) = run(w, output(136, parents));
+    let slots: [Field; N_IN] = decrypt_parents_list(list, OUT_PSI);
+    assert(slots == parent_slots(indexes, dummy_flags(16)));
+    assert(slots[15] == 16);
     assert(root == 0x2c7dab81e1b496326e41f7f267f06b72ffba97ecd38c8046d86e9e85e88fb0d2);
     assert(leaf == 0x185fc6f7d5921ce58111d436c0a84c6d61b5bc34321ffed4609d6aaed90c9927);
 }
@@ -200,17 +215,45 @@ fn audit_reject_one_input_outside_tree() {
     let _ = run(w, output(136, parents));
 }
 
-#[test(should_fail_with = "real inputs must precede dummies")]
-fn audit_reject_real_after_dummy() {
+// The same real note in slots 0 and 2 around a dummy at index 0: every other check passes (each slot proves
+// membership, the ordering check sees 0 < 1, the parents and values agree), so only the precede rule stops one 50
+// note from minting 100 under two equal nullifiers.
+fn same_note_across_a_dummy_gap() -> (Witness, Field) {
     let mut w = two_real();
-    w.notes[2] = w.notes[1];
-    w.indexes[2] = 1;
-    w.paths[2] = w.paths[1];
+    let b = w.notes[1];
+    let b_path = w.paths[1];
+    w.notes[0] = b;
+    w.indexes[0] = 1;
+    w.paths[0] = b_path;
     w.notes[1] = input(0, 0x2a);
     w.indexes[1] = 0;
     w.paths[1] = [0; TREE_DEPTH];
     w.dummy_r[1] = 0x1bad5eed;
-    let _ = run(w, output(150, 0));
+    w.notes[2] = b;
+    w.indexes[2] = 1;
+    w.paths[2] = b_path;
+    let mut flags = [true; N_IN];
+    flags[0] = false;
+    flags[2] = false;
+    let parents = commit_parents(w.indexes, flags);
+    (w, parents)
+}
+
+#[test(should_fail_with = "real inputs must precede dummies")]
+fn audit_reject_real_after_dummy() {
+    let (w, parents) = same_note_across_a_dummy_gap();
+    let _ = run(w, output(100, parents));
+}
+
+// Two slots holding one note at one index: only the strict ordering stops a doubled value under equal nullifiers.
+#[test(should_fail_with = "real inputs must be strictly index-ordered")]
+fn audit_reject_same_note_twice() {
+    let mut w = two_real();
+    w.notes[1] = w.notes[0];
+    w.indexes[1] = 0;
+    w.paths[1] = w.paths[0];
+    let parents = commit_parents(w.indexes, dummy_flags(2));
+    let _ = run(w, output(200, parents));
 }
 
 #[test(should_fail_with = "value not conserved")]
