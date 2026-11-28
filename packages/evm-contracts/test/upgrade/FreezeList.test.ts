@@ -290,6 +290,38 @@ const FROZEN_EVENTS: Readonly<Record<string, FrozenEvent>> = {
     topics: 2,
     dataBytes: 64,
   },
+  VersionRegistered: {
+    signature: "VersionRegistered(uint256,address[10])",
+    topic0:
+      "0x3091b79095a07a602cce9866b49d277cd9450e142c3c3df15a7fa8d429770ee9",
+    params: [
+      ["version", "uint256", true],
+      ["verifiers", "address[10]", false],
+    ],
+    topics: 2,
+    dataBytes: 320,
+  },
+  VersionRetired: {
+    signature: "VersionRetired(uint256)",
+    topic0:
+      "0xbfbbc11d02640d439f28bbb13c989d2cadc4cd2afbcfeea3ad8bcb073c724aa8",
+    params: [["version", "uint256", true]],
+    topics: 2,
+    dataBytes: 0,
+  },
+  Migrated: {
+    signature: "Migrated(uint256,uint256,address,uint256)",
+    topic0:
+      "0x59bad713bf254379b75e076da37dffef24fa9a6839e5e9def60f3cf4f8eb5e54",
+    params: [
+      ["fromVersion", "uint256", true],
+      ["toVersion", "uint256", true],
+      ["asset", "address", true],
+      ["value", "uint256", false],
+    ],
+    topics: 4,
+    dataBytes: 32,
+  },
 };
 
 // Inherited OpenZeppelin events; their layouts are OZ's and are not part of the pool's own surface.
@@ -370,7 +402,9 @@ const INSERTING: readonly ProofEntry[] = [
   "publicClaim",
   "settle",
 ];
-const GUARDED_NON_INSERTING = ["publicTransfer"];
+// Version-routed writers: the same internal paths as the named entrypoints, selected by note version.
+const VERSIONED_INSERTING = ["submit", "migratePaired"];
+const GUARDED_NON_INSERTING = ["publicTransfer", "publicTransferToVersion"];
 const GOVERNANCE = [
   "acceptDefaultAdminTransfer",
   "beginDefaultAdminTransfer",
@@ -381,7 +415,9 @@ const GOVERNANCE = [
   "grantRole",
   "pause",
   "registerSettlementModule",
+  "registerVersion",
   "renounceRole",
+  "retireVersion",
   "revokeRole",
   "rollbackDefaultAdminDelay",
   "rotateComplianceKey",
@@ -910,20 +946,38 @@ async function outerDepositOfReentrantToken(
   return f.pool.deposit("0x", outer.pi);
 }
 
+type GuardedEntry =
+  | ProofEntry
+  | "publicTransfer"
+  | "publicTransferToVersion"
+  | "submit"
+  | "migratePaired";
+
 async function innerCalldata(
   f: PinnedPool,
-  entry: ProofEntry | "publicTransfer",
+  entry: GuardedEntry,
 ): Promise<string> {
   const iface: Interface = f.pool.interface;
-  if (entry === "publicTransfer") {
+  if (entry === "publicTransfer" || entry === "publicTransferToVersion") {
     const [ox, oy] = mulPointEscalar(Base8, 7n);
-    return iface.encodeFunctionData("publicTransfer", [
-      ox,
-      oy,
-      await f.token.getAddress(),
+    const args = [ox, oy, await f.token.getAddress(), 1n, 0n, wordCounter++];
+    return entry === "publicTransfer"
+      ? iface.encodeFunctionData("publicTransfer", args)
+      : iface.encodeFunctionData("publicTransferToVersion", [1n, ...args]);
+  }
+  if (entry === "submit") {
+    const v = vectorFor("deposit", await contextFor(f, "deposit"));
+    return iface.encodeFunctionData("submit", [1n, 0n, "0x", v.pi]);
+  }
+  if (entry === "migratePaired") {
+    return iface.encodeFunctionData("migratePaired", [
       1n,
-      0n,
-      wordCounter++,
+      1n,
+      "0x",
+      fresh(17),
+      2n,
+      "0x",
+      fresh(13),
     ]);
   }
   const v = vectorFor(entry, await contextFor(f, entry));
@@ -1006,6 +1060,19 @@ describe("Freeze list: values every pool reader depends on", function () {
       for (const entry of INSERTING) {
         await mined(send(f, vectorFor(entry, await contextFor(f, entry))));
       }
+      await mined(governance.registerVersion(2, f.stubs));
+      const migrationLeaf = w(wordCounter++);
+      const wpi = vectorFor(
+        "withdraw",
+        await contextFor(f, "withdraw"),
+      ).pi.slice();
+      wpi[0] = w(1n);
+      wpi[1] = addrWord(f.poolAddr);
+      wpi[2] = w(await f.pool.migrationIntent(2, migrationLeaf));
+      const dpi = vectorFor("deposit", await contextFor(f, "deposit")).pi;
+      dpi[2] = migrationLeaf;
+      await mined(f.pool.migratePaired(1, 1, "0x", wpi, 2, "0x", dpi));
+      await mined(governance.retireVersion(2));
       const v2 = await (
         await ethers.getContractFactory("DarkPoolV2Mock", {
           libraries: { Poseidon2: f.poseidonAddr },
@@ -1416,10 +1483,11 @@ describe("Freeze list: values every pool reader depends on", function () {
       );
     });
 
-    for (const entry of [...INSERTING, ...GUARDED_NON_INSERTING] as (
-      | ProofEntry
-      | "publicTransfer"
-    )[]) {
+    for (const entry of [
+      ...INSERTING,
+      ...VERSIONED_INSERTING,
+      ...GUARDED_NON_INSERTING,
+    ] as GuardedEntry[]) {
       it(`${entry} re-entered during a deposit's token pull reverts ReentrancyGuardReentrantCall`, async function () {
         const f = await loadFixture(deployPinnedPool);
         await setCode(
@@ -1444,6 +1512,7 @@ describe("Freeze list: values every pool reader depends on", function () {
       expect(declared.sort()).to.deep.equal(
         [
           ...INSERTING,
+          ...VERSIONED_INSERTING,
           ...GUARDED_NON_INSERTING,
           ...GOVERNANCE,
           ...INITIALIZER,

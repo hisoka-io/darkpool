@@ -77,6 +77,22 @@
         "type": "t_mapping(t_uint256,t_address)"
       }
     ],
+    "erc7201:hisoka.darkpool.versions": [
+      {
+        "contract": "DarkPool",
+        "label": "verifierWords",
+        "slot": "0",
+        "offset": 0,
+        "type": "t_mapping(t_uint256,t_mapping(t_uint256,t_uint256))"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "poolValue",
+        "slot": "1",
+        "offset": 0,
+        "type": "t_mapping(t_uint256,t_mapping(t_address,t_uint256))"
+      }
+    ],
     "erc7201:openzeppelin.storage.AccessControl": [
       {
         "contract": "AccessControlUpgradeable",
@@ -186,6 +202,10 @@
       "label": "mapping(address => struct DarkPool.SettlementModule)",
       "numberOfBytes": "32"
     },
+    "t_mapping(t_address,t_uint256)": {
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32"
+    },
     "t_mapping(t_bytes32,t_bool)": {
       "label": "mapping(bytes32 => bool)",
       "numberOfBytes": "32"
@@ -200,6 +220,18 @@
     },
     "t_mapping(t_uint256,t_bytes32)": {
       "label": "mapping(uint256 => bytes32)",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_uint256,t_mapping(t_address,t_uint256))": {
+      "label": "mapping(uint256 => mapping(address => uint256))",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_uint256,t_mapping(t_uint256,t_uint256))": {
+      "label": "mapping(uint256 => mapping(uint256 => uint256))",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_uint256,t_uint256)": {
+      "label": "mapping(uint256 => uint256)",
       "numberOfBytes": "32"
     },
     "t_struct(AccessControlDefaultAdminRulesStorage)_storage": {
@@ -487,6 +519,24 @@
           "slot": "0",
           "offset": 0,
           "type": "t_mapping(t_uint256,t_address)"
+        }
+      ]
+    },
+    "t_struct(VersionStorage)_storage": {
+      "label": "struct DarkPool.VersionStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "label": "verifierWords",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_mapping(t_uint256,t_mapping(t_uint256,t_uint256))"
+        },
+        {
+          "label": "poolValue",
+          "slot": "1",
+          "offset": 0,
+          "type": "t_mapping(t_uint256,t_mapping(t_address,t_uint256))"
         }
       ]
     },

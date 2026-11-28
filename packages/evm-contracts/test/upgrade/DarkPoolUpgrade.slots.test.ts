@@ -26,6 +26,7 @@ const NS = {
   verifiers: "hisoka.darkpool.verifiers",
   compliance: "hisoka.darkpool.compliance",
   settlement: "hisoka.darkpool.settlement",
+  versions: "hisoka.darkpool.versions",
 } as const;
 
 // Values hardcoded as the *_LOCATION constants in DarkPool.sol; the JS formula must reproduce them.
@@ -40,6 +41,8 @@ const EXPECTED: Record<keyof typeof NS, string> = {
     "0x4c6336ddd730b3b6886dcf6c397e5676dac845842540c4592f4e52cea8e9ae00",
   settlement:
     "0x75aee5824eaef0474f0a9f0cefdca7b78967e2ca8426d4fe1fe0dd6f6af34700",
+  versions:
+    "0xab3ee606f7215347465051a15a772413a855197c68afaa29b68d987ba6780e00",
 };
 
 const VERIFIER_COUNT = 10;
@@ -152,7 +155,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     deployTxHash = d.deployTxHash;
   });
 
-  it("computes the 6 namespace slot constants from the ERC-7201 formula", function () {
+  it("computes the 7 namespace slot constants from the ERC-7201 formula", function () {
     for (const key of Object.keys(NS) as (keyof typeof NS)[]) {
       expect(erc7201(NS[key]), `${NS[key]} slot`).to.equal(EXPECTED[key]);
     }

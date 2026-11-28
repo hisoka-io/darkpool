@@ -50,6 +50,18 @@ contract DarkPool is
     uint256 private constant CIRCUIT_JOIN_MULTISIG = 9;
     uint256 private constant CIRCUIT_COUNT = 10;
 
+    /// @dev Version 1 is today's circuit set: its leaves, nullifiers and memo ids enter shared state raw, on the
+    ///      keys every historical root and nullifier already uses. Every later version is domain-separated, so a
+    ///      broken version can neither write state another version's circuits accept nor debit its ledger.
+    uint256 private constant LEGACY_VERSION = 1;
+    /// @dev Verifier word = verifier address in bits 0..159, drain-only flag in bit 160: one read gives both.
+    uint256 private constant DRAIN_ONLY_BIT = 1 << 160;
+    uint256 private constant VERSION_LEAF_DOMAIN =
+        uint256(keccak256("hisoka.darkpool.version-leaf")) % BN254_FR;
+    bytes32 private constant VERSION_KEY_BIT = bytes32(uint256(1) << 255);
+    bytes32 private constant MIGRATION_DOMAIN =
+        keccak256("hisoka.darkpool.migration");
+
     uint256 private constant MAX_MODULE_NULLIFIERS = 16;
     uint256 private constant MAX_MODULE_OUTPUTS = 16;
     uint256 private constant MAX_MODULE_EXTRAS = 8;
@@ -105,6 +117,21 @@ contract DarkPool is
     error ModuleAlreadyDisabled(address controller);
     error ControllerHasNoCode();
     error InvalidModuleLayout();
+    error VersionUnknown(uint256 version);
+    error VersionReserved(uint256 version);
+    error VersionAlreadyRegistered(uint256 version);
+    error VersionAlreadyRetired(uint256 version);
+    error VersionDrainOnly(uint256 version);
+    error VersionInsolvent(
+        uint256 version,
+        address asset,
+        uint256 balance,
+        uint256 value
+    );
+    error WithdrawToPool();
+    error MigrationSameVersion();
+    error MigrationMismatch();
+    error MigrationNotBound();
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -174,6 +201,15 @@ contract DarkPool is
         uint256 firstLeafIndex,
         uint256 outputCount
     );
+    event VersionRegistered(uint256 indexed version, address[10] verifiers);
+    event VersionRetired(uint256 indexed version);
+    /// @dev Migration amounts are public, as at any turnstile.
+    event Migrated(
+        uint256 indexed fromVersion,
+        uint256 indexed toVersion,
+        address indexed asset,
+        uint256 value
+    );
 
     /// @notice A settlement module, keyed by its controller contract. Fits one storage slot.
     /// @dev Public-input layout fixed at registration: [0,1] compliance; [2] timestamp; [3..3+k-1]
@@ -205,6 +241,8 @@ contract DarkPool is
         mapping(bytes32 => bool) isPublicMemoSpent;
     }
 
+    /// @dev Version 1's verifier per circuit id. Each slot is a verifier word (address plus DRAIN_ONLY_BIT), read
+    ///      and written whole by `_verifierWord`/`_setVerifierWord`; a bare address is that verifier, flag clear.
     /// @custom:storage-location erc7201:hisoka.darkpool.verifiers
     struct VerifierStorage {
         mapping(uint256 => address) verifiers;
@@ -220,6 +258,15 @@ contract DarkPool is
     /// @custom:storage-location erc7201:hisoka.darkpool.settlement
     struct SettlementStorage {
         mapping(address => SettlementModule) modules;
+    }
+
+    /// @dev The turnstile: `poolValue[version][asset]` is what that version took in and has not paid out, so a
+    ///      version pays out at most its own balance. `verifierWords` holds versions 2 and up, keyed
+    ///      [version][circuitId].
+    /// @custom:storage-location erc7201:hisoka.darkpool.versions
+    struct VersionStorage {
+        mapping(uint256 => mapping(uint256 => uint256)) verifierWords;
+        mapping(uint256 => mapping(address => uint256)) poolValue;
     }
 
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
@@ -246,6 +293,9 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.settlement")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant SETTLEMENT_LOCATION =
         0x75aee5824eaef0474f0a9f0cefdca7b78967e2ca8426d4fe1fe0dd6f6af34700;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.versions")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant VERSIONS_LOCATION =
+        0xab3ee606f7215347465051a15a772413a855197c68afaa29b68d987ba6780e00;
     // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;
@@ -275,13 +325,15 @@ contract DarkPool is
         }
     }
 
-    function _verifierStorage()
-        private
-        pure
-        returns (VerifierStorage storage $)
-    {
-        assembly {
-            $.slot := VERIFIERS_LOCATION
+    /// @dev Slot of `verifiers[circuitId]`; the mapping is VerifierStorage's first member, so its root is the
+    ///      namespace root.
+    function _legacyVerifierSlot(
+        uint256 circuitId
+    ) private pure returns (uint256 slot) {
+        assembly ("memory-safe") {
+            mstore(0x00, circuitId)
+            mstore(0x20, VERIFIERS_LOCATION)
+            slot := keccak256(0x00, 0x40)
         }
     }
 
@@ -302,6 +354,12 @@ contract DarkPool is
     {
         assembly {
             $.slot := SETTLEMENT_LOCATION
+        }
+    }
+
+    function _versionStorage() private pure returns (VersionStorage storage $) {
+        assembly {
+            $.slot := VERSIONS_LOCATION
         }
     }
 
@@ -420,6 +478,38 @@ contract DarkPool is
         _setVerifier(circuitId, newVerifier);
     }
 
+    /// @notice Register note version `version` (2 or above) with one verifier per circuit id, in id order. Its
+    ///         notes share the tree and nullifier set under the version's domain and its value is capped by its
+    ///         own ledger.
+    function registerVersion(
+        uint32 version,
+        address[10] calldata verifiers_
+    ) external onlyRole(UPGRADER_ROLE) {
+        if (version <= LEGACY_VERSION) revert VersionReserved(version);
+        mapping(uint256 => uint256) storage words = _versionStorage()
+            .verifierWords[version];
+        if (words[CIRCUIT_DEPOSIT] != 0)
+            revert VersionAlreadyRegistered(version);
+        for (uint256 id = 0; id < CIRCUIT_COUNT; ++id) {
+            _requireVerifierCode(verifiers_[id]);
+            words[id] = uint160(verifiers_[id]);
+        }
+        emit VersionRegistered(version, verifiers_);
+    }
+
+    /// @notice Make `version` drain-only, for good: it then runs only withdraws, migration out and claims of
+    ///         memos already bound to it, so its holders can always leave and nothing new enters.
+    function retireVersion(uint32 version) external onlyRole(UPGRADER_ROLE) {
+        for (uint256 id = 0; id < CIRCUIT_COUNT; ++id) {
+            uint256 word = _verifierWord(version, id);
+            if (word == 0) revert VersionUnknown(version);
+            if (word & DRAIN_ONLY_BIT != 0)
+                revert VersionAlreadyRetired(version);
+            _setVerifierWord(version, id, word | DRAIN_ONLY_BIT);
+        }
+        emit VersionRetired(version);
+    }
+
     /// @notice Register `controller` as a settlement module verified by `moduleVerifier`, with a public-input
     ///         layout of `nullifierCount` spends, `outputCount` notes and `extraCount` module words, and a
     ///         timestamp rule (`maxPast`, `maxFuture`; NO_BOUND disables a side). A controller registers once.
@@ -531,15 +621,212 @@ contract DarkPool is
     }
 
     /// @notice Deposit public assets into the shielded pool (funds a STANDARD or MULTISIG account).
-    /// @dev Layout: [0,1] compliance; [2] leaf; [3] eph_pub.x; [4] value; [5] asset; [6..12] ciphertext.
     function deposit(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
     ) external nonReentrant whenNotPaused {
+        _deposit(LEGACY_VERSION, _proof, _publicInputs);
+    }
+
+    /// @notice Withdraw private assets to a public address.
+    function withdraw(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        _withdraw(LEGACY_VERSION, _proof, _publicInputs, CIRCUIT_WITHDRAW);
+    }
+
+    /// @notice FROST-multisig withdraw, authorized by a group signature.
+    function withdrawMultisig(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        _withdraw(
+            LEGACY_VERSION,
+            _proof,
+            _publicInputs,
+            CIRCUIT_WITHDRAW_MULTISIG
+        );
+    }
+
+    /// @notice Spend one note into a private memo to a recipient plus self change.
+    function privateTransfer(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        _transfer(LEGACY_VERSION, _proof, _publicInputs, CIRCUIT_TRANSFER);
+    }
+
+    /// @notice FROST-multisig private transfer, authorized by a group signature.
+    function transferMultisig(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        _transfer(
+            LEGACY_VERSION,
+            _proof,
+            _publicInputs,
+            CIRCUIT_TRANSFER_MULTISIG
+        );
+    }
+
+    /// @notice Join two notes into one.
+    function join(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        _join(LEGACY_VERSION, _proof, _publicInputs, CIRCUIT_JOIN);
+    }
+
+    /// @notice FROST-multisig join, authorized by a group signature per input.
+    function joinMultisig(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        _join(LEGACY_VERSION, _proof, _publicInputs, CIRCUIT_JOIN_MULTISIG);
+    }
+
+    /// @notice Split one note into two.
+    function split(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        _split(LEGACY_VERSION, _proof, _publicInputs, CIRCUIT_SPLIT);
+    }
+
+    /// @notice FROST-multisig split, authorized by a group signature.
+    function splitMultisig(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        _split(LEGACY_VERSION, _proof, _publicInputs, CIRCUIT_SPLIT_MULTISIG);
+    }
+
+    /// @notice Run circuit `circuitId` of note version `version` on that circuit's version-1 public-input layout;
+    ///         the named entrypoints are this call at version 1.
+    function submit(
+        uint32 version,
+        uint256 circuitId,
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) external nonReentrant whenNotPaused {
+        if (circuitId == CIRCUIT_DEPOSIT) {
+            _deposit(version, _proof, _publicInputs);
+        } else if (
+            circuitId == CIRCUIT_WITHDRAW ||
+            circuitId == CIRCUIT_WITHDRAW_MULTISIG
+        ) {
+            _withdraw(version, _proof, _publicInputs, circuitId);
+        } else if (
+            circuitId == CIRCUIT_TRANSFER ||
+            circuitId == CIRCUIT_TRANSFER_MULTISIG
+        ) {
+            _transfer(version, _proof, _publicInputs, circuitId);
+        } else if (
+            circuitId == CIRCUIT_JOIN || circuitId == CIRCUIT_JOIN_MULTISIG
+        ) {
+            _join(version, _proof, _publicInputs, circuitId);
+        } else if (
+            circuitId == CIRCUIT_SPLIT || circuitId == CIRCUIT_SPLIT_MULTISIG
+        ) {
+            _split(version, _proof, _publicInputs, circuitId);
+        } else if (circuitId == CIRCUIT_PUBLIC_CLAIM) {
+            _publicClaim(version, _proof, _publicInputs);
+        } else {
+            revert UnknownCircuitId();
+        }
+    }
+
+    /// @notice Move one note's value from `fromVersion` to `toVersion` with no token transfer. `withdrawInputs` is
+    ///         `fromVersion`'s withdraw (circuit `withdrawCircuitId`) paying this pool with intent
+    ///         `migrationIntent(toVersion, leaf)`; `depositInputs` is `toVersion`'s deposit minting `leaf` for the
+    ///         same asset and value. Each version's own circuit authorises its own side of the ledger.
+    function migratePaired(
+        uint32 fromVersion,
+        uint256 withdrawCircuitId,
+        bytes calldata withdrawProof,
+        bytes32[] calldata withdrawInputs,
+        uint32 toVersion,
+        bytes calldata depositProof,
+        bytes32[] calldata depositInputs
+    ) external nonReentrant whenNotPaused {
+        if (fromVersion == toVersion) revert MigrationSameVersion();
+        if (
+            withdrawCircuitId != CIRCUIT_WITHDRAW &&
+            withdrawCircuitId != CIRCUIT_WITHDRAW_MULTISIG
+        ) revert UnknownCircuitId();
+        if (withdrawInputs.length != 17 || depositInputs.length != 13)
+            revert InvalidInputsLength();
+        uint256 value = uint256(withdrawInputs[0]);
+        if (value == 0) revert ValueZero();
+        if (
+            uint256(depositInputs[4]) != value ||
+            depositInputs[5] != withdrawInputs[7]
+        ) revert MigrationMismatch();
+        if (
+            uint256(withdrawInputs[1]) != uint256(uint160(address(this))) ||
+            uint256(withdrawInputs[2]) !=
+            migrationIntent(toVersion, depositInputs[2])
+        ) revert MigrationNotBound();
+        if (!_treeStorage().tree.isKnownRoot[withdrawInputs[6]])
+            revert InvalidRoot();
+        _verifyComplianceKey(withdrawInputs[3], withdrawInputs[4]);
+        _verifyComplianceKey(depositInputs[0], depositInputs[1]);
+
+        _verifyProof(
+            _versionVerifier(fromVersion, withdrawCircuitId, true),
+            withdrawProof,
+            withdrawInputs
+        );
+        _verifyProof(
+            _versionVerifier(toVersion, CIRCUIT_DEPOSIT, false),
+            depositProof,
+            depositInputs
+        );
+
+        _spendNullifier(fromVersion, withdrawInputs[5]);
+        address asset = address(uint160(uint256(withdrawInputs[7])));
+        _debitVersion(fromVersion, asset, value);
+        _creditVersion(toVersion, asset, value);
+        _insertNote(fromVersion, withdrawInputs, 8, 9, 10);
+        _insertNote(toVersion, depositInputs, 2, 3, 6);
+        emit Migrated(fromVersion, toVersion, asset, value);
+    }
+
+    /// @notice The intent hash a migration's withdraw proof must carry: it pins the destination version and leaf,
+    ///         so a copied withdraw proof cannot fund a different note.
+    function migrationIntent(
+        uint256 toVersion,
+        bytes32 leaf
+    ) public view returns (uint256) {
+        return
+            uint256(
+                keccak256(
+                    abi.encode(
+                        MIGRATION_DOMAIN,
+                        block.chainid,
+                        address(this),
+                        toVersion,
+                        leaf
+                    )
+                )
+            ) % BN254_FR;
+    }
+
+    /// @dev Layout: [0,1] compliance; [2] leaf; [3] eph_pub.x; [4] value; [5] asset; [6..12] ciphertext.
+    function _deposit(
+        uint256 version,
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) private {
         if (_publicInputs.length != 13) revert InvalidInputsLength();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
 
-        _verifyProof(_verifier(CIRCUIT_DEPOSIT), _proof, _publicInputs);
+        _verifyProof(
+            _versionVerifier(version, CIRCUIT_DEPOSIT, false),
+            _proof,
+            _publicInputs
+        );
 
         uint256 value = uint256(_publicInputs[4]);
         address asset = address(uint160(uint256(_publicInputs[5])));
@@ -549,73 +836,10 @@ contract DarkPool is
         IERC20(asset).safeTransferFrom(msg.sender, address(this), value);
         if (IERC20(asset).balanceOf(address(this)) - bal0 != value)
             revert FeeOnTransferUnsupported();
+        _creditVersion(version, asset, value);
         emit Deposited(msg.sender, asset, value);
 
-        _insertNote(_publicInputs, 2, 3, 6);
-    }
-
-    /// @notice Withdraw private assets to a public address.
-    function withdraw(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
-        _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW);
-    }
-
-    /// @notice FROST-multisig withdraw, authorized by a group signature.
-    function withdrawMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
-        _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW_MULTISIG);
-    }
-
-    /// @notice Spend one note into a private memo to a recipient plus self change.
-    function privateTransfer(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
-        _transfer(_proof, _publicInputs, CIRCUIT_TRANSFER);
-    }
-
-    /// @notice FROST-multisig private transfer, authorized by a group signature.
-    function transferMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
-        _transfer(_proof, _publicInputs, CIRCUIT_TRANSFER_MULTISIG);
-    }
-
-    /// @notice Join two notes into one.
-    function join(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
-        _join(_proof, _publicInputs, CIRCUIT_JOIN);
-    }
-
-    /// @notice FROST-multisig join, authorized by a group signature per input.
-    function joinMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
-        _join(_proof, _publicInputs, CIRCUIT_JOIN_MULTISIG);
-    }
-
-    /// @notice Split one note into two.
-    function split(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
-        _split(_proof, _publicInputs, CIRCUIT_SPLIT);
-    }
-
-    /// @notice FROST-multisig split, authorized by a group signature.
-    function splitMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
-        _split(_proof, _publicInputs, CIRCUIT_SPLIT_MULTISIG);
+        _insertNote(version, _publicInputs, 2, 3, 6);
     }
 
     /// @inheritdoc IDarkPoolSettlement
@@ -628,6 +852,8 @@ contract DarkPool is
         SettlementModule memory m = _settlementStorage().modules[msg.sender];
         if (m.verifier == address(0)) revert UnknownModule(msg.sender);
         if (!m.active) revert ModuleNotActive(msg.sender);
+        // Modules spend and mint version-1 notes, so a drain-only version 1 closes them too.
+        _versionVerifier(LEGACY_VERSION, CIRCUIT_TRANSFER, false);
 
         uint256 rootIndex = 3 + m.nullifierCount;
         if (
@@ -646,12 +872,12 @@ contract DarkPool is
         _verifyProof(m.verifier, _proof, _publicInputs);
 
         for (uint256 i = 3; i < rootIndex; ++i) {
-            _spendNullifier(_publicInputs[i]);
+            _spendNullifier(LEGACY_VERSION, _publicInputs[i]);
         }
         uint256 firstLeafIndex = _treeStorage().tree.nextLeafIndex;
         uint256 end = rootIndex + 1 + MODULE_OUTPUT_WORDS * m.outputCount;
         for (uint256 b = rootIndex + 1; b < end; b += MODULE_OUTPUT_WORDS) {
-            _insertNote(_publicInputs, b, b + 1, b + 2);
+            _insertNote(LEGACY_VERSION, _publicInputs, b, b + 1, b + 2);
         }
         emit ModuleSettled(msg.sender, firstLeafIndex, m.outputCount);
     }
@@ -681,24 +907,35 @@ contract DarkPool is
     ///      [7] asset; [8] change leaf; [9] change eph_pub.x; [10..16] change ciphertext.
     ///      The code-gate covers EIP-7702-delegated EOAs, not just contracts. No root-freshness bound by
     ///      design: any historical known root is spendable, and the nullifier set is the double-spend guard.
+    ///      A withdraw paying the pool itself is a migration's source half and only `migratePaired` takes it.
     function _withdraw(
+        uint256 version,
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
         uint256 circuitId
-    ) internal {
+    ) private {
         if (_publicInputs.length != 17) revert InvalidInputsLength();
 
         address recipient = address(uint160(uint256(_publicInputs[1])));
+        if (recipient == address(this)) revert WithdrawToPool();
 
         if (!_treeStorage().tree.isKnownRoot[_publicInputs[6]])
             revert InvalidRoot();
 
         _verifyComplianceKey(_publicInputs[3], _publicInputs[4]);
 
-        _verifyProof(_verifier(circuitId), _proof, _publicInputs);
+        _verifyProof(
+            _versionVerifier(version, circuitId, true),
+            _proof,
+            _publicInputs
+        );
 
         bytes32 nullifierHash = _publicInputs[5];
-        _spendNullifier(nullifierHash);
+        _spendNullifier(version, nullifierHash);
+
+        uint256 withdrawValue = uint256(_publicInputs[0]);
+        address asset = address(uint160(uint256(_publicInputs[7])));
+        if (withdrawValue > 0) _debitVersion(version, asset, withdrawValue);
 
         // After the proof verifies and the nullifier is spent, so a recipient that reenters cannot double
         // spend, and before any token moves, so a rejection costs nothing. The code check also covers
@@ -711,10 +948,7 @@ contract DarkPool is
             );
         }
 
-        _insertNote(_publicInputs, 8, 9, 10);
-
-        uint256 withdrawValue = uint256(_publicInputs[0]);
-        address asset = address(uint160(uint256(_publicInputs[7])));
+        _insertNote(version, _publicInputs, 8, 9, 10);
 
         if (withdrawValue > 0) {
             IERC20(asset).safeTransfer(recipient, withdrawValue);
@@ -727,58 +961,73 @@ contract DarkPool is
     ///      [7] cek_wrap; [8..14] memo ciphertext; [15] change leaf; [16] change eph_pub.x;
     ///      [17..23] change ciphertext.
     function _transfer(
+        uint256 version,
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
         uint256 circuitId
-    ) internal {
+    ) private {
         if (_publicInputs.length != 24) revert InvalidInputsLength();
         if (!_treeStorage().tree.isKnownRoot[_publicInputs[3]])
             revert InvalidRoot();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
 
-        _verifyProof(_verifier(circuitId), _proof, _publicInputs);
+        _verifyProof(
+            _versionVerifier(version, circuitId, false),
+            _proof,
+            _publicInputs
+        );
 
-        _spendNullifier(_publicInputs[2]);
-        _insertMemoAt(_publicInputs, 4);
-        _insertNote(_publicInputs, 15, 16, 17);
+        _spendNullifier(version, _publicInputs[2]);
+        _insertMemoAt(version, _publicInputs, 4);
+        _insertNote(version, _publicInputs, 15, 16, 17);
     }
 
     /// @dev Layout: [0,1] compliance; [2] nullifier_a; [3] nullifier_b; [4] root; [5] out leaf;
     ///      [6] out eph_pub.x; [7..13] out ciphertext.
     function _join(
+        uint256 version,
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
         uint256 circuitId
-    ) internal {
+    ) private {
         if (_publicInputs.length != 14) revert InvalidInputsLength();
         if (!_treeStorage().tree.isKnownRoot[_publicInputs[4]])
             revert InvalidRoot();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
 
-        _verifyProof(_verifier(circuitId), _proof, _publicInputs);
+        _verifyProof(
+            _versionVerifier(version, circuitId, false),
+            _proof,
+            _publicInputs
+        );
 
-        _spendNullifier(_publicInputs[2]);
-        _spendNullifier(_publicInputs[3]);
-        _insertNote(_publicInputs, 5, 6, 7);
+        _spendNullifier(version, _publicInputs[2]);
+        _spendNullifier(version, _publicInputs[3]);
+        _insertNote(version, _publicInputs, 5, 6, 7);
     }
 
     /// @dev Layout: [0,1] compliance; [2] nullifier; [3] root; [4] out1 leaf; [5] out1 eph_pub.x;
     ///      [6..12] out1 ciphertext; [13] out2 leaf; [14] out2 eph_pub.x; [15..21] out2 ciphertext.
     function _split(
+        uint256 version,
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
         uint256 circuitId
-    ) internal {
+    ) private {
         if (_publicInputs.length != 22) revert InvalidInputsLength();
         if (!_treeStorage().tree.isKnownRoot[_publicInputs[3]])
             revert InvalidRoot();
         _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
 
-        _verifyProof(_verifier(circuitId), _proof, _publicInputs);
+        _verifyProof(
+            _versionVerifier(version, circuitId, false),
+            _proof,
+            _publicInputs
+        );
 
-        _spendNullifier(_publicInputs[2]);
-        _insertNote(_publicInputs, 4, 5, 6);
-        _insertNote(_publicInputs, 13, 14, 15);
+        _spendNullifier(version, _publicInputs[2]);
+        _insertNote(version, _publicInputs, 4, 5, 6);
+        _insertNote(version, _publicInputs, 13, 14, 15);
     }
 
     /// @notice Post a public memo redeemable by a designated key into the shielded pool.
@@ -791,6 +1040,51 @@ contract DarkPool is
         uint256 _timelock,
         uint256 _salt
     ) external nonReentrant whenNotPaused {
+        _publicTransfer(
+            LEGACY_VERSION,
+            _ownerX,
+            _ownerY,
+            _asset,
+            _value,
+            _timelock,
+            _salt
+        );
+    }
+
+    /// @notice `publicTransfer` bound to note version `version`: only that version's claim circuit can redeem it,
+    ///         and the escrow counts in that version's ledger from the post. Events and the memo views carry the
+    ///         stored key, keccak256(abi.encode(version, memoId)).
+    function publicTransferToVersion(
+        uint32 version,
+        uint256 _ownerX,
+        uint256 _ownerY,
+        address _asset,
+        uint256 _value,
+        uint256 _timelock,
+        uint256 _salt
+    ) external nonReentrant whenNotPaused {
+        _publicTransfer(
+            version,
+            _ownerX,
+            _ownerY,
+            _asset,
+            _value,
+            _timelock,
+            _salt
+        );
+    }
+
+    function _publicTransfer(
+        uint256 version,
+        uint256 _ownerX,
+        uint256 _ownerY,
+        address _asset,
+        uint256 _value,
+        uint256 _timelock,
+        uint256 _salt
+    ) private {
+        // A memo is bound to a version that can still claim it.
+        _versionVerifier(version, CIRCUIT_PUBLIC_CLAIM, false);
         if (_value == 0) revert ValueZero();
         if (_value > type(uint128).max) revert ValueTooLarge();
         // public_claim compares the timelock `as u64`; an unbounded value truncates in-circuit and voids the lock.
@@ -806,52 +1100,72 @@ contract DarkPool is
         inputs[4] = Field.toField(_ownerY);
         inputs[5] = Field.toField(_salt);
 
-        bytes32 memoId = Field.toBytes32(Poseidon2.hash(inputs));
+        bytes32 memoKey = _versionKey(
+            version,
+            Field.toBytes32(Poseidon2.hash(inputs))
+        );
 
         MemoStorage storage m = _memoStorage();
-        if (m.isValidPublicMemo[memoId]) revert MemoCollision();
+        if (m.isValidPublicMemo[memoKey]) revert MemoCollision();
 
         uint256 bal0 = IERC20(_asset).balanceOf(address(this));
         IERC20(_asset).safeTransferFrom(msg.sender, address(this), _value);
         if (IERC20(_asset).balanceOf(address(this)) - bal0 != _value)
             revert FeeOnTransferUnsupported();
-        m.isValidPublicMemo[memoId] = true;
+        m.isValidPublicMemo[memoKey] = true;
+        _creditVersion(version, _asset, _value);
 
-        emit NewPublicMemo(memoId, _asset, _value, _timelock, _salt);
+        emit NewPublicMemo(memoKey, _asset, _value, _timelock, _salt);
     }
 
     /// @notice Claim a public memo into a shielded self note.
-    /// @dev Layout: [0] memoId; [1,2] compliance; [3] current_timestamp; [4] leaf; [5] eph_pub.x;
-    ///      [6..12] ciphertext.
     function publicClaim(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
     ) external nonReentrant whenNotPaused {
+        _publicClaim(LEGACY_VERSION, _proof, _publicInputs);
+    }
+
+    /// @dev Layout: [0] memoId; [1,2] compliance; [3] current_timestamp; [4] leaf; [5] eph_pub.x;
+    ///      [6..12] ciphertext. Ledger-neutral: the escrow was credited to this version at post, which is also
+    ///      why a drain-only version still redeems the memos bound to it.
+    function _publicClaim(
+        uint256 version,
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs
+    ) private {
         if (_publicInputs.length != 13) revert InvalidInputsLength();
 
-        bytes32 memoId = _publicInputs[0];
+        bytes32 memoKey = _versionKey(version, _publicInputs[0]);
         MemoStorage storage m = _memoStorage();
-        if (!m.isValidPublicMemo[memoId]) revert MemoInvalid();
-        if (m.isPublicMemoSpent[memoId]) revert MemoSpent();
+        if (!m.isValidPublicMemo[memoKey]) revert MemoInvalid();
+        if (m.isPublicMemoSpent[memoKey]) revert MemoSpent();
 
         _verifyComplianceKey(_publicInputs[1], _publicInputs[2]);
         _verifyProofTimestamp(uint256(_publicInputs[3]));
 
-        _verifyProof(_verifier(CIRCUIT_PUBLIC_CLAIM), _proof, _publicInputs);
+        _verifyProof(
+            _versionVerifier(version, CIRCUIT_PUBLIC_CLAIM, true),
+            _proof,
+            _publicInputs
+        );
 
-        m.isPublicMemoSpent[memoId] = true;
-        emit PublicMemoSpent(memoId);
+        m.isPublicMemoSpent[memoKey] = true;
+        emit PublicMemoSpent(memoKey);
 
-        _insertNote(_publicInputs, 4, 5, 6);
+        _insertNote(version, _publicInputs, 4, 5, 6);
     }
 
     function _setVerifier(uint256 circuitId, address newVerifier) internal {
         if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId();
         _requireVerifierCode(newVerifier);
-        VerifierStorage storage v = _verifierStorage();
-        address previousVerifier = v.verifiers[circuitId];
-        v.verifiers[circuitId] = newVerifier;
-        emit VerifierUpdated(circuitId, previousVerifier, newVerifier);
+        uint256 word = _verifierWord(LEGACY_VERSION, circuitId);
+        _setVerifierWord(
+            LEGACY_VERSION,
+            circuitId,
+            (word & DRAIN_ONLY_BIT) | uint160(newVerifier)
+        );
+        emit VerifierUpdated(circuitId, address(uint160(word)), newVerifier);
     }
 
     function _requireVerifierCode(address candidate) private view {
@@ -859,10 +1173,103 @@ contract DarkPool is
         if (candidate.code.length == 0) revert VerifierHasNoCode();
     }
 
-    function _verifier(uint256 circuitId) internal view returns (address) {
-        address v = _verifierStorage().verifiers[circuitId];
-        if (v == address(0)) revert VerifierUnset(circuitId);
-        return v;
+    function _verifierWord(
+        uint256 version,
+        uint256 circuitId
+    ) private view returns (uint256 word) {
+        if (version == LEGACY_VERSION) {
+            uint256 slot = _legacyVerifierSlot(circuitId);
+            assembly {
+                word := sload(slot)
+            }
+            return word;
+        }
+        return _versionStorage().verifierWords[version][circuitId];
+    }
+
+    function _setVerifierWord(
+        uint256 version,
+        uint256 circuitId,
+        uint256 word
+    ) private {
+        if (version == LEGACY_VERSION) {
+            uint256 slot = _legacyVerifierSlot(circuitId);
+            assembly {
+                sstore(slot, word)
+            }
+        } else {
+            _versionStorage().verifierWords[version][circuitId] = word;
+        }
+    }
+
+    /// @dev `drainOpen` marks what a drain-only version still runs: exits and claims of memos already bound to
+    ///      it. Version 1's self mints do not pin the output owner (shared/src/mint.nr), so its split, join and
+    ///      transfer could pay a third party and close with the rest.
+    function _versionVerifier(
+        uint256 version,
+        uint256 circuitId,
+        bool drainOpen
+    ) private view returns (address) {
+        uint256 word = _verifierWord(version, circuitId);
+        if (word == 0) {
+            if (version == LEGACY_VERSION) revert VerifierUnset(circuitId);
+            revert VersionUnknown(version);
+        }
+        if (!drainOpen && word & DRAIN_ONLY_BIT != 0)
+            revert VersionDrainOnly(version);
+        return address(uint160(word));
+    }
+
+    /// @dev Version 1 keeps the raw key. A later version keys the shared nullifier and memo maps by
+    ///      keccak256(abi.encode(version, key)) with bit 255 set: every version-1 key is a canonical field element
+    ///      (below 2^254), so no version can spend, claim or burn another version's entry.
+    function _versionKey(
+        uint256 version,
+        bytes32 key
+    ) private pure returns (bytes32) {
+        if (version == LEGACY_VERSION) return key;
+        return keccak256(abi.encode(version, key)) | VERSION_KEY_BIT;
+    }
+
+    /// @dev Version 1 inserts the commitment itself. A later version inserts Poseidon2 over
+    ///      [VERSION_LEAF_DOMAIN, version, commitment], which no version-1 note (Poseidon2 over 8 fields, another
+    ///      sponge IV) and no other version can open.
+    function _treeLeaf(
+        uint256 version,
+        bytes32 commitment
+    ) private pure returns (bytes32) {
+        if (version == LEGACY_VERSION) return commitment;
+        return
+            Field.toBytes32(
+                Poseidon2.hash_3(
+                    Field.toField(VERSION_LEAF_DOMAIN),
+                    Field.toField(version),
+                    Field.toField(commitment)
+                )
+            );
+    }
+
+    function _creditVersion(
+        uint256 version,
+        address asset,
+        uint256 value
+    ) private {
+        _versionStorage().poolValue[version][asset] += value;
+    }
+
+    function _debitVersion(
+        uint256 version,
+        address asset,
+        uint256 value
+    ) private {
+        mapping(address => uint256) storage ledger = _versionStorage()
+            .poolValue[version];
+        uint256 balance = ledger[asset];
+        if (balance < value)
+            revert VersionInsolvent(version, asset, balance, value);
+        unchecked {
+            ledger[asset] = balance - value;
+        }
     }
 
     function _registeredModule(
@@ -900,13 +1307,15 @@ contract DarkPool is
             revert InvalidProof();
     }
 
+    /// @dev The note events carry the leaf as inserted, the commitment itself for version 1.
     function _insertNote(
+        uint256 version,
         bytes32[] calldata _publicInputs,
         uint256 leafIndex,
         uint256 epkXIndex,
         uint256 ctStartIndex
-    ) internal {
-        bytes32 commitment = _publicInputs[leafIndex];
+    ) private {
+        bytes32 commitment = _treeLeaf(version, _publicInputs[leafIndex]);
         uint256 insertedAt = _treeStorage().tree.insert(commitment);
 
         // The caller's length check keeps this unchecked copy in range.
@@ -930,10 +1339,11 @@ contract DarkPool is
     /// @dev Memo inputs are contiguous from `leafIndex`: leaf, eph_x, tag, cek_wrap, 7-word ciphertext. The
     /// caller's length check keeps the unchecked copy in range.
     function _insertMemoAt(
+        uint256 version,
         bytes32[] calldata _publicInputs,
         uint256 leafIndex
-    ) internal {
-        bytes32 commitment = _publicInputs[leafIndex];
+    ) private {
+        bytes32 commitment = _treeLeaf(version, _publicInputs[leafIndex]);
         uint256 insertedAt = _treeStorage().tree.insert(commitment);
 
         bytes32[7] memory ct;
@@ -1009,18 +1419,40 @@ contract DarkPool is
         ) revert TimestampInvalid();
     }
 
-    function _spendNullifier(bytes32 _nullifierHash) internal {
+    /// @dev The event and `isNullifierSpent` carry the stored key (see `_versionKey`).
+    function _spendNullifier(uint256 version, bytes32 _nullifierHash) private {
+        bytes32 key = _versionKey(version, _nullifierHash);
         NullifierStorage storage n = _nullifierStorage();
-        if (n.isNullifierSpent[_nullifierHash]) revert NullifierAlreadySpent();
-        n.isNullifierSpent[_nullifierHash] = true;
-        emit NullifierSpent(_nullifierHash);
+        if (n.isNullifierSpent[key]) revert NullifierAlreadySpent();
+        n.isNullifierSpent[key] = true;
+        emit NullifierSpent(key);
     }
 
-    /// @notice Verifier bound to a circuit id; zero means spends of that circuit revert VerifierUnset, or that
-    ///         the id is not a circuit.
+    /// @notice Version 1's verifier for a circuit id; zero means spends of that circuit revert VerifierUnset, or
+    ///         that the id is not a circuit.
     function verifier(uint256 circuitId) external view returns (address) {
         if (circuitId >= CIRCUIT_COUNT) return address(0);
-        return _verifierStorage().verifiers[circuitId];
+        return address(uint160(_verifierWord(LEGACY_VERSION, circuitId)));
+    }
+
+    /// @notice A version's verifier for a circuit id and whether the version is drain-only; a zero verifier means
+    ///         the version is not registered or the id is not a circuit.
+    function versionVerifier(
+        uint256 version,
+        uint256 circuitId
+    ) external view returns (address verifier_, bool drainOnly) {
+        if (circuitId >= CIRCUIT_COUNT) return (address(0), false);
+        uint256 word = _verifierWord(version, circuitId);
+        return (address(uint160(word)), word & DRAIN_ONLY_BIT != 0);
+    }
+
+    /// @notice Value `version` holds in `asset`: what it took in (deposits, posted memos, migration in) less what
+    ///         it paid out (withdraws, migration out). The most any bug in that version's circuits can release.
+    function poolValue(
+        uint256 version,
+        address asset
+    ) external view returns (uint256) {
+        return _versionStorage().poolValue[version][asset];
     }
 
     /// @notice Whether a nullifier has been spent; the double-spend guard.
