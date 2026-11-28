@@ -5,20 +5,17 @@ import {DarkPool} from "../DarkPool.sol";
 import {BabyJubJub} from "./BabyJubJub.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 /**
  * @title PublicMemoLib
- * @notice DarkPool's public-memo escrow, kept out of the pool's runtime code for EIP-170 room.
- * @dev A linked public library like DarkPoolAdmin: DarkPool delegatecalls it from its guarded `publicTransfer`, so
- *      msg.sender is the poster, address(this) is the pool, and the escrow, memo record and event belong to the
- *      pool. It holds no state and no owner; a change ships only as a new DarkPool implementation.
+ * @notice DarkPool's public-memo argument checks and memo id, kept out of the pool's runtime code for EIP-170 room.
+ * @dev A linked public library like DarkPoolAdmin: DarkPool delegatecalls it from its guarded `publicTransfer`, which
+ *      then pulls the escrow through the pool's single token-entry path, records the memo and emits the event. It
+ *      holds no state and no owner; a change ships only as a new DarkPool implementation.
  */
 library PublicMemoLib {
-    using SafeERC20 for IERC20;
-
-    function publicTransfer(
+    /// @return memoId Poseidon2(value, asset, timelock, ownerX, ownerY, salt), refused if already recorded.
+    function checkedMemoId(
         DarkPool.MemoStorage storage m,
         uint256 _ownerX,
         uint256 _ownerY,
@@ -26,7 +23,7 @@ library PublicMemoLib {
         uint256 _value,
         uint256 _timelock,
         uint256 _salt
-    ) external {
+    ) external view returns (bytes32 memoId) {
         if (_value == 0) revert DarkPool.ValueZero();
         if (_value > type(uint128).max) revert DarkPool.ValueTooLarge();
         // public_claim compares the timelock `as u64`; an unbounded value truncates in-circuit and voids the lock.
@@ -43,16 +40,8 @@ library PublicMemoLib {
         inputs[4] = Field.toField(_ownerY);
         inputs[5] = Field.toField(_salt);
 
-        bytes32 memoId = Field.toBytes32(Poseidon2.hash(inputs));
+        memoId = Field.toBytes32(Poseidon2.hash(inputs));
 
         if (m.isValidPublicMemo[memoId]) revert DarkPool.MemoCollision();
-
-        uint256 bal0 = IERC20(_asset).balanceOf(address(this));
-        IERC20(_asset).safeTransferFrom(msg.sender, address(this), _value);
-        if (IERC20(_asset).balanceOf(address(this)) - bal0 != _value)
-            revert DarkPool.FeeOnTransferUnsupported();
-        m.isValidPublicMemo[memoId] = true;
-
-        emit DarkPool.NewPublicMemo(memoId, _asset, _value, _timelock, _salt);
     }
 }

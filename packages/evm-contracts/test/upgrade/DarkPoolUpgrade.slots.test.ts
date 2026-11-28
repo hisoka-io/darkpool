@@ -1,6 +1,13 @@
 import { expect } from "chai";
 import { ethers, upgrades } from "hardhat";
-import { AbiCoder, keccak256, toBeHex, toUtf8Bytes, ZeroHash } from "ethers";
+import {
+  AbiCoder,
+  keccak256,
+  toBeHex,
+  toUtf8Bytes,
+  ZeroAddress,
+  ZeroHash,
+} from "ethers";
 import type { DarkPool } from "../../typechain-types";
 import { DarkPool__factory } from "../../typechain-types";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
@@ -27,6 +34,7 @@ const NS = {
   verifiers: "hisoka.darkpool.verifiers",
   compliance: "hisoka.darkpool.compliance",
   settlement: "hisoka.darkpool.settlement",
+  assetPolicy: "hisoka.darkpool.assetpolicy",
 } as const;
 
 // Values hardcoded as the *_LOCATION constants in DarkPool.sol; the JS formula must reproduce them.
@@ -41,6 +49,8 @@ const EXPECTED: Record<keyof typeof NS, string> = {
     "0x4c6336ddd730b3b6886dcf6c397e5676dac845842540c4592f4e52cea8e9ae00",
   settlement:
     "0x75aee5824eaef0474f0a9f0cefdca7b78967e2ca8426d4fe1fe0dd6f6af34700",
+  assetPolicy:
+    "0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700",
 };
 
 const VERIFIER_COUNT = 10;
@@ -151,7 +161,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     deployTxHash = d.deployTxHash;
   });
 
-  it("computes the 6 namespace slot constants from the ERC-7201 formula", function () {
+  it("computes the 7 namespace slot constants from the ERC-7201 formula", function () {
     for (const key of Object.keys(NS) as (keyof typeof NS)[]) {
       expect(erc7201(NS[key]), `${NS[key]} slot`).to.equal(EXPECTED[key]);
     }
@@ -176,6 +186,17 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     );
 
     expect(await slotValue(proxyAddr, REENTRANCY_LOCATION)).to.equal(1n);
+  });
+
+  it("keeps the asset policy address at the asset-policy namespace root, zero until governance sets it", async function () {
+    const governance = darkpool.connect(await ethers.getSigner(upgrader));
+    expect(await slotValue(proxyAddr, EXPECTED.assetPolicy)).to.equal(0n);
+    await governance.setAssetPolicy(verifiers[0]);
+    expect(await slotValue(proxyAddr, EXPECTED.assetPolicy)).to.equal(
+      BigInt(verifiers[0]),
+    );
+    await governance.setAssetPolicy(ZeroAddress);
+    expect(await slotValue(proxyAddr, EXPECTED.assetPolicy)).to.equal(0n);
   });
 
   it("stores a registered settlement module as one packed word at its mapping slot in the settlement namespace", async function () {

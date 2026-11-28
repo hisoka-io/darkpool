@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import {
   deployDarkPoolFixture,
@@ -57,6 +58,11 @@ const run = process.env.GAS_BENCH ? describe : describe.skip;
 // never widen a budget to get back to green.
 const GAS_BUDGET: Record<string, number> = {
   deposit: 1_002_000,
+  // Both pool entries with an AssetEntryPolicy installed in its costliest mode (allowlist, capped): the module
+  // call plus one balanceOf. Measured on a fresh pool (the memo is its first token balance write): depositGated
+  // 986,077 and publicTransferGated 152,824, plus 3%.
+  depositGated: 1_016_000,
+  publicTransferGated: 157_500,
   withdraw: 1_044_000,
   transfer: 1_104_000,
   split: 1_102_000,
@@ -116,6 +122,49 @@ run("Benchmark: per-entrypoint gas", function () {
       await darkPool.connect(alice).deposit(proof.proof, proof.publicInputs)
     ).wait();
     record("deposit", receipt?.gasUsed);
+  });
+
+  async function gatedPool() {
+    const f = await deployDarkPoolFixture();
+    const policy = await (
+      await ethers.getContractFactory("AssetEntryPolicy")
+    ).deploy(0, f.deployer.address, f.deployer.address, 0);
+    await policy.allowAsset(await f.token.getAddress(), 10n ** 30n);
+    await f.darkPool.setAssetPolicy(await policy.getAddress());
+    return f;
+  }
+
+  it("depositGated", async function () {
+    const { darkPool, token, alice } = await loadFixture(gatedPool);
+    const assetFr = addressToFr(await token.getAddress());
+    const spendScalar = await userSpendScalar(alice.address);
+    const eph = evenYEphemeral(101n);
+    const built = await mintSelfNote(eph, 100n, spendScalar, assetFr);
+    const proof = await proveDeposit({
+      compliancePk: COMPLIANCE_PK,
+      note: built.note,
+      eph,
+    });
+    await token.connect(alice).approve(await darkPool.getAddress(), 100n);
+    const receipt = await (
+      await darkPool.connect(alice).deposit(proof.proof, proof.publicInputs)
+    ).wait();
+    record("depositGated", receipt?.gasUsed);
+  });
+
+  it("publicTransferGated", async function () {
+    const { darkPool, token, alice } = await loadFixture(gatedPool);
+    const [ownerX, ownerY] = mulPointEscalar(
+      Base8,
+      subgroupScalar(0xbe7cn).toBigInt(),
+    );
+    await token.connect(alice).approve(await darkPool.getAddress(), 30n);
+    const receipt = await (
+      await darkPool
+        .connect(alice)
+        .publicTransfer(ownerX, ownerY, await token.getAddress(), 30n, 0n, 1n)
+    ).wait();
+    record("publicTransferGated", receipt?.gasUsed);
   });
 
   it("withdraw", async function () {

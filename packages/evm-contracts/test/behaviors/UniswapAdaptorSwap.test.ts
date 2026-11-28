@@ -194,6 +194,230 @@ describe("UniswapAdaptor swap-withdraw (mock router, no fork)", function () {
     expect(await tokenOut.balanceOf(adaptorAddr)).to.equal(0n);
   });
 
+  it("an output the asset policy refuses reverts the whole swap, and the input note stays spendable", async function () {
+    const ctx = await loadFixture(deploySwapFixture);
+    const { darkPool, token, alice, deployer, tokenOut, adaptor } = ctx;
+    const darkPoolAddr = await darkPool.getAddress();
+    const adaptorAddr = await adaptor.getAddress();
+    const assetIn = await token.getAddress();
+    const assetOut = await tokenOut.getAddress();
+    const amountIn = 40n;
+    const [ownerX, ownerY] = publicKey(new Fr(0x5678n));
+    const fee = 3000;
+    const salt = 9n;
+    const deadline = await swapDeadline();
+    const intentHash = await hashUniswapIntent(
+      {
+        type: SwapType.ExactInputSingle,
+        assetIn,
+        assetOut,
+        fee,
+        recipient: { ownerX, ownerY },
+        amountOutMin: 39n,
+        salt,
+      },
+      deadline,
+    );
+    const dep = await makeDeposit(darkPool, token, alice, 100n);
+
+    const policy = await (
+      await ethers.getContractFactory("AssetEntryPolicy")
+    ).deploy(0, deployer.address, deployer.address, 0);
+    await policy.allowAsset(assetIn, 0n);
+    await darkPool.setAssetPolicy(await policy.getAddress());
+
+    const tree = await newSeededTree();
+    await tree.insert(dep.commitment);
+    const changeEph = evenYEphemeral(4242n);
+    const change = await mintSelfNote(
+      changeEph,
+      100n - amountIn,
+      dep.spendScalar,
+      addressToFr(assetIn),
+      packParents([{ leafIndex: 1 }, { leafIndex: 0 }]),
+    );
+    const proof = await proveWithdraw({
+      withdrawValue: toFr(amountIn),
+      recipient: addressToFr(adaptorAddr),
+      intentHash,
+      compliancePk: COMPLIANCE_PK,
+      oldNote: dep.built.note,
+      spendScalar: dep.spendScalar,
+      oldNoteIndex: 1,
+      oldNotePath: tree.getMerklePath(1),
+      changeNote: change.note,
+      changeEph,
+    });
+    const encoded = ethers.AbiCoder.defaultAbiCoder().encode(
+      [
+        "tuple(address assetIn,address assetOut,uint24 fee,tuple(uint256 ownerX,uint256 ownerY) recipient,uint256 amountOutMin,uint256 salt)",
+      ],
+      [[assetIn, assetOut, fee, [ownerX, ownerY], 39n, salt]],
+    );
+
+    await expect(
+      adaptor.executeSwap(
+        proof.proof,
+        proof.publicInputs,
+        0,
+        encoded,
+        deadline,
+      ),
+    )
+      .to.be.revertedWithCustomError(policy, "EntryNotAllowlisted")
+      .withArgs(assetOut);
+    expect(await darkPool.isNullifierSpent(proof.publicInputs[5])).to.equal(
+      false,
+    );
+    expect(await token.balanceOf(darkPoolAddr)).to.equal(100n);
+    expect(await tokenOut.balanceOf(darkPoolAddr)).to.equal(0n);
+  });
+
+  // Entry gating reaches this one spend: an exact-output swap returns its unused input through publicTransfer,
+  // so a refused input asset reverts that swap. The note stays spendable by exact input or a plain withdraw.
+  it("an exact-output refund of a denied input reverts the swap, and an exact-input swap of the same note still leaves", async function () {
+    const ctx = await loadFixture(deploySwapFixture);
+    const { darkPool, token, alice, deployer, tokenOut, adaptor } = ctx;
+    const darkPoolAddr = await darkPool.getAddress();
+    const adaptorAddr = await adaptor.getAddress();
+    const assetIn = await token.getAddress();
+    const assetOut = await tokenOut.getAddress();
+    const withdrawn = 40n;
+    const [ownerX, ownerY] = publicKey(new Fr(0x5678n));
+    const recipient = { ownerX, ownerY };
+    const fee = 3000;
+    const salt = 11n;
+    const dep = await makeDeposit(darkPool, token, alice, 100n);
+
+    const DENYLIST = 1;
+    const policy = await (
+      await ethers.getContractFactory("AssetEntryPolicy")
+    ).deploy(0, deployer.address, deployer.address, DENYLIST);
+    await policy.denyAsset(assetIn);
+    await darkPool.setAssetPolicy(await policy.getAddress());
+
+    const tree = await newSeededTree();
+    await tree.insert(dep.commitment);
+    const proveToAdaptor = async (intentHash: Fr, ephSeed: bigint) => {
+      const changeEph = evenYEphemeral(ephSeed);
+      const change = await mintSelfNote(
+        changeEph,
+        100n - withdrawn,
+        dep.spendScalar,
+        addressToFr(assetIn),
+        packParents([{ leafIndex: 1 }, { leafIndex: 0 }]),
+      );
+      return proveWithdraw({
+        withdrawValue: toFr(withdrawn),
+        recipient: addressToFr(adaptorAddr),
+        intentHash,
+        compliancePk: COMPLIANCE_PK,
+        oldNote: dep.built.note,
+        spendScalar: dep.spendScalar,
+        oldNoteIndex: 1,
+        oldNotePath: tree.getMerklePath(1),
+        changeNote: change.note,
+        changeEph,
+      });
+    };
+
+    const amountOut = 30n;
+    const outDeadline = await swapDeadline();
+    const exactOut = await proveToAdaptor(
+      await hashUniswapIntent(
+        {
+          type: SwapType.ExactOutputSingle,
+          assetIn,
+          assetOut,
+          fee,
+          recipient,
+          amountOut,
+          amountInMaximum: withdrawn,
+          salt,
+        },
+        outDeadline,
+      ),
+      0x0e1000n,
+    );
+    const exactOutParams = ethers.AbiCoder.defaultAbiCoder().encode(
+      [
+        "tuple(address assetIn,address assetOut,uint24 fee,tuple(uint256 ownerX,uint256 ownerY) recipient,uint256 amountOut,uint256 amountInMaximum,uint256 salt)",
+      ],
+      [
+        [
+          assetIn,
+          assetOut,
+          fee,
+          [recipient.ownerX, recipient.ownerY],
+          amountOut,
+          withdrawn,
+          salt,
+        ],
+      ],
+    );
+    await expect(
+      adaptor.executeSwap(
+        exactOut.proof,
+        exactOut.publicInputs,
+        SwapType.ExactOutputSingle,
+        exactOutParams,
+        outDeadline,
+      ),
+    )
+      .to.be.revertedWithCustomError(policy, "EntryDenied")
+      .withArgs(assetIn);
+    expect(await darkPool.isNullifierSpent(exactOut.publicInputs[5])).to.equal(
+      false,
+    );
+    expect(await token.balanceOf(darkPoolAddr)).to.equal(100n);
+
+    const inDeadline = await swapDeadline();
+    const exactIn = await proveToAdaptor(
+      await hashUniswapIntent(
+        {
+          type: SwapType.ExactInputSingle,
+          assetIn,
+          assetOut,
+          fee,
+          recipient,
+          amountOutMin: withdrawn,
+          salt,
+        },
+        inDeadline,
+      ),
+      0x0e2000n,
+    );
+    const exactInParams = ethers.AbiCoder.defaultAbiCoder().encode(
+      [
+        "tuple(address assetIn,address assetOut,uint24 fee,tuple(uint256 ownerX,uint256 ownerY) recipient,uint256 amountOutMin,uint256 salt)",
+      ],
+      [
+        [
+          assetIn,
+          assetOut,
+          fee,
+          [recipient.ownerX, recipient.ownerY],
+          withdrawn,
+          salt,
+        ],
+      ],
+    );
+    await expect(
+      adaptor.executeSwap(
+        exactIn.proof,
+        exactIn.publicInputs,
+        SwapType.ExactInputSingle,
+        exactInParams,
+        inDeadline,
+      ),
+    ).to.emit(darkPool, "NewPublicMemo");
+    expect(await darkPool.isNullifierSpent(exactIn.publicInputs[5])).to.equal(
+      true,
+    );
+    expect(await token.balanceOf(darkPoolAddr)).to.equal(100n - withdrawn);
+    expect(await tokenOut.balanceOf(darkPoolAddr)).to.equal(withdrawn);
+  });
+
   it("refuses a raw pool withdraw naming the adaptor that the adaptor never asked for", async function () {
     const ctx = await loadFixture(deploySwapFixture);
     const { darkPool, token, alice, adaptor } = ctx;
