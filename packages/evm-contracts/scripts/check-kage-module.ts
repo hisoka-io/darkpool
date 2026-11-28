@@ -101,7 +101,7 @@ export async function readLogsInRanges<T>(
   }
   const logs: T[] = [];
   for (let start = fromBlock; start <= toBlock; start += rangeBlocks) {
-    const end = Math.min(start + rangeBlocks, toBlock);
+    const end = Math.min(start + rangeBlocks - 1, toBlock);
     try {
       logs.push(...(await read(start, end)));
     } catch (e) {
