@@ -22,6 +22,7 @@ import {
   assertMemoInputs,
   mintSelfNote,
   mintMemoNote,
+  sampleMemoEph,
   type MintedNote,
   type SentMemoNote,
 } from "../note/mint.js";
@@ -254,11 +255,11 @@ export async function assembleTransfer(
     readonly recipientInPub: Point<bigint>;
     /** Owns the CHANGE, never the input's key. Spending a received note is the case that separates them. */
     readonly selfSpendScalar: Fr;
-    readonly memoEph: Fr;
     readonly changeMint: SelfMintAuthorization;
   },
 ): Promise<AssembledTransfer> {
-  assertMemoInputs(req.memoEph, req.recipientInPub);
+  const memoEph = sampleMemoEph();
+  assertMemoInputs(memoEph, req.recipientInPub);
   const spend = await openSpend(ctx, req.input);
   const changeValue = req.input.note.value.toBigInt() - req.value;
   assertPositive(changeValue, "transfer change");
@@ -270,7 +271,7 @@ export async function assembleTransfer(
   );
 
   const memo = await mintMemoNote(
-    req.memoEph,
+    memoEph,
     req.value,
     req.recipientInPub,
     req.input.note.assetId,
@@ -295,7 +296,7 @@ export async function assembleTransfer(
       oldNoteIndex: spend.index,
       oldNotePath: spend.path,
       memoNote: memo.note,
-      memoEph: req.memoEph,
+      memoEph,
       changeNote: change.note,
       changeEph: changeMint.eph,
     },

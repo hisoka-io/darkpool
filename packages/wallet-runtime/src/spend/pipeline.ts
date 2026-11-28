@@ -63,7 +63,7 @@ import type {
   SubmitterPort,
 } from "../submit/ports.js";
 import { encodeNoxResume, decodeNoxResume } from "../submit/nox.js";
-import { newPlanId, sampleMemoEphemeral, type EntropyPort } from "./entropy.js";
+import { newPlanId, type EntropyPort } from "./entropy.js";
 import type { RuntimePublicMemo } from "../history/publicMemos.js";
 import { pinnedWitnessSource } from "./pinnedWitness.js";
 import {
@@ -280,7 +280,6 @@ export class SpendPipeline {
           value,
           recipientInPub,
           selfSpendScalar: await this.deps.account.getSelfSpendKey(),
-          memoEph: sampleMemoEphemeral(this.deps.entropy),
           changeMint: this.#mint(mints, 0),
         });
         return {

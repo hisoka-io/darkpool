@@ -6,8 +6,6 @@ import {
   toFr,
   addressToFr,
   completeComplianceHistory,
-  isEvenY,
-  publicKey,
   pubkeyOwner,
   SelfMintPreflight,
   CIPHERTEXT_KEPT_INDICES,
@@ -50,7 +48,6 @@ import {
   newSeededTree,
   mintSelfNote,
   noteToInput,
-  subgroupScalar,
 } from "./fixtures";
 import { DarkPool, MockERC20 } from "../../typechain-types";
 
@@ -326,12 +323,6 @@ export class TestWallet {
     const assetFr = await this.assetFr(asset);
     const input = this.pickNote(assetFr, amount);
 
-    // The emitted memo eph_pub must be even-y so its y is recoverable off-chain; roll until even.
-    let memoEph = subgroupScalar(ethers.toBigInt(ethers.randomBytes(16)));
-    while (!isEvenY(publicKey(memoEph))) {
-      memoEph = subgroupScalar(ethers.toBigInt(ethers.randomBytes(16)));
-    }
-
     const [changeMint] = await this.selfMints(1);
     // PARENTS_HIDDEN on the memo and the change parents packing are the assembler's job now.
     const assembled = await assembleTransfer(this.assemblyCtx(), {
@@ -344,7 +335,6 @@ export class TestWallet {
       value: amount,
       recipientInPub,
       selfSpendScalar: await this.account.getSelfSpendKey(),
-      memoEph,
       changeMint,
     });
     const memo = assembled.memo;

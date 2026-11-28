@@ -704,16 +704,12 @@ export class FujiAgent {
     amount: bigint,
     to: Point<bigint>,
   ): Promise<ProofData> {
-    let memoEph = new Fr(BigInt(ethers.hexlify(ethers.randomBytes(16))));
-    while (!isEvenY(publicKey(memoEph)))
-      memoEph = new Fr(BigInt(ethers.hexlify(ethers.randomBytes(16))));
     const [changeMint] = await this.#selfMints(1);
     const assembled = await assembleTransfer(this.ctx(), {
       input: this.#input(input),
       value: amount,
       recipientInPub: to,
       selfSpendScalar: await this.account.getSelfSpendKey(),
-      memoEph,
       changeMint: changeMint!,
     });
     return proveTransfer(assembled.inputs);

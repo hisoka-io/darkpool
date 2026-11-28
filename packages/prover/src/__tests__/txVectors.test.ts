@@ -11,7 +11,7 @@
  * REGENERATE (only when the witness shape legitimately changes, and say why in the commit):
  *   GEN_TX_VECTORS=1 npx vitest run src/__tests__/txVectors.test.ts
  */
-import { beforeAll, describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect, vi } from "vitest";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -174,15 +174,29 @@ async function buildVectors(): Promise<Record<string, unknown>> {
   });
 
   const tIn = await spendable(1000n, 2);
+  const recipientInPub = (await recipient.canonicalIncomingAddress(0n)).pub;
+  const transferChange = await checked();
+  // The assembler draws the memo ephemeral from the platform RNG. Pinning that one draw to the bytes that
+  // map to 76 (an even-y key) keeps the frozen vector byte-identical.
+  const rng = vi
+    .spyOn(globalThis.crypto, "getRandomValues")
+    .mockImplementationOnce(<T extends ArrayBufferView | null>(array: T): T => {
+      if (array !== null) {
+        const bytes = new Uint8Array(array.buffer);
+        bytes.fill(0);
+        bytes[bytes.length - 1] = 75;
+      }
+      return array;
+    });
   const tr = await assembleTransfer(ctx(merkle), {
     input: tIn,
     value: 250n,
-    recipientInPub: (await recipient.canonicalIncomingAddress(0n)).pub,
+    recipientInPub,
     selfSpendScalar: spendScalar,
-    // A memo ephemeral is sampled in production; fixed here, with the even-y key the circuit asserts.
-    memoEph: toFr(76n),
-    changeMint: await checked(),
+    changeMint: transferChange,
   });
+  rng.mockRestore();
+  expect(tr.inputs.memoEph.toBigInt()).toBe(76n);
 
   const sIn = await spendable(1000n, 3);
   const sp = await assembleSplit(ctx(merkle), {
