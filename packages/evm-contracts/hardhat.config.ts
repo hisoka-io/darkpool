@@ -76,6 +76,7 @@ const FAST_TEST_DIRS = [
   "test/adversarial",
   "test/behaviors",
   "test/deploy",
+  "test/experimental",
   "test/integration",
   "test/kage",
   "test/nox",

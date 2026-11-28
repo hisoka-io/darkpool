@@ -5,4 +5,4 @@ contracts/test/**/*.sol
 node_modules/
 artifacts/
 cache/
-typechain-types/
+typechain-types/contracts/experimental/*Verifier.sol

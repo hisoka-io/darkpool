@@ -1,0 +1,10 @@
+[package]
+name = "order_fill"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+shared = { path = "../../circuits/shared" }
+ecdh = { path = "../../circuits/vendor/ecdh" }
+poseidon = { path = "../../circuits/vendor/poseidon" }

@@ -25,3 +25,6 @@ packages/evm-contracts/contracts/Poseidon
 
 # Gitignored AI context / archived docs
 no-commit
+
+# Generated experimental verifiers (bb write_solidity_verifier); never hand-format
+packages/evm-contracts/contracts/experimental/*Verifier.sol
