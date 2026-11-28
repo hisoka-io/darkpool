@@ -63,6 +63,13 @@
       },
       {
         "contract": "ExitControls",
+        "label": "softPauseLapses",
+        "slot": "1",
+        "offset": 1,
+        "type": "t_bool"
+      },
+      {
+        "contract": "ExitControls",
         "label": "flows",
         "slot": "2",
         "offset": 0,
@@ -360,6 +367,12 @@
           "label": "kernelFrozen",
           "slot": "1",
           "offset": 0,
+          "type": "t_bool"
+        },
+        {
+          "label": "softPauseLapses",
+          "slot": "1",
+          "offset": 1,
           "type": "t_bool"
         },
         {

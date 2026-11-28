@@ -2049,10 +2049,11 @@ export async function deploy(
   console.log("Step 8: Governance wiring...");
   // CANCELLER must NOT go to the DarkPool PAUSER holder. OZ TimelockController is its own DEFAULT_ADMIN
   // (TimelockController.sol:117), so revoking a canceller must itself be scheduled through the timelock, where
-  // that same canceller can cancel the revocation. An entity holding both PAUSER and CANCELLER can therefore
-  // pause the pool and cancel every unpause forever, with no on-chain recovery: a permanent freeze of all
-  // pooled value by a 2-of-3 minority. The roles are split so the guardian keeps the fast emergency stop while
-  // only govSafe can veto queued operations. Enforced structurally by the assertion in the verification step.
+  // that same canceller can cancel the revocation. An entity holding both PAUSER and CANCELLER could therefore
+  // keep the soft pause on by cancelling every unpause. Withdraw and memo claims stay open under a soft pause, so
+  // that is a halt of new activity rather than a freeze of funds, but the roles stay split so a 2-of-3 minority
+  // cannot impose it. govSafe holds HARD_PAUSER and CANCELLER together: a hard pause ends by itself after 72 h in
+  // the pause state it started from, so CANCELLER adds no way to extend it. Enforced by the verification step.
   const CANCELLER_ROLE = await timelock.CANCELLER_ROLE();
   await (await timelock.grantRole(CANCELLER_ROLE, govSafe)).wait();
   console.log(`  Granted Timelock CANCELLER_ROLE to govSafe ${govSafe}`);
@@ -2191,8 +2192,8 @@ export async function deploy(
         (await darkPool.hasRole(HARD_PAUSER_ROLE, govSafe)) &&
         !(await darkPool.hasRole(HARD_PAUSER_ROLE, guardianSafe)),
     },
-    // The separation that prevents a permanent freeze. If one entity ever holds both, it can pause and then
-    // cancel every unpause, and the revocation of its own CANCELLER is equally cancellable.
+    // The separation that keeps a soft pause liftable. If one entity ever holds both, it can pause and then cancel
+    // every unpause, and the revocation of its own CANCELLER is equally cancellable.
     {
       label:
         "DarkPool PAUSER does NOT hold Timelock CANCELLER (no freeze deadlock)",

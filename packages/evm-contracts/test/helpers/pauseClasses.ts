@@ -13,11 +13,13 @@ export const SOFT_GATED = [
   "split",
   "splitMultisig",
   "publicTransfer",
-  "publicClaim",
   "settle",
 ] as const;
 
-/** Open under a soft pause (outflow-capped), shut only by a hard pause of at most 72 hours. */
-export const HATCH = ["withdraw", "withdrawMultisig"] as const;
+/**
+ * Open under a soft pause, shut only by a hard pause of at most 72 hours. Withdraws are outflow-capped; publicClaim
+ * moves no token and turns escrowed memo value into a note that leaves through the capped withdraw.
+ */
+export const HATCH = ["withdraw", "withdrawMultisig", "publicClaim"] as const;
 
 export const NEVER_PAUSED: readonly string[] = [];

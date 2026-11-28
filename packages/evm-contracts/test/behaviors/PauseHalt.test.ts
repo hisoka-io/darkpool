@@ -4,7 +4,7 @@ import { BytesLike } from "ethers";
 import { deployDarkPoolFixture } from "../helpers/fixtures";
 
 // whenNotPaused runs before proof verification, so dropping it from one entrypoint silently defeats the halt there.
-describe("DarkPool: soft pause halts every money entrypoint except the withdraw hatch", function () {
+describe("DarkPool: soft pause halts every money entrypoint except the hatch (withdraw, memo claim)", function () {
   it("reverts EnforcedPause on all spend/claim paths while paused", async function () {
     const { darkPool, deployer, alice } = await loadFixture(
       deployDarkPoolFixture,
@@ -18,7 +18,6 @@ describe("DarkPool: soft pause halts every money entrypoint except the withdraw 
       () => darkPool.connect(alice).privateTransfer(p, pi),
       () => darkPool.connect(alice).split(p, pi),
       () => darkPool.connect(alice).join(p, pi),
-      () => darkPool.connect(alice).publicClaim(p, pi),
       () => darkPool.connect(alice).transferMultisig(p, pi),
       () => darkPool.connect(alice).splitMultisig(p, pi),
       () => darkPool.connect(alice).joinMultisig(p, pi),
@@ -40,6 +39,7 @@ describe("DarkPool: soft pause halts every money entrypoint except the withdraw 
     for (const call of [
       () => darkPool.connect(alice).withdraw(p, pi),
       () => darkPool.connect(alice).withdrawMultisig(p, pi),
+      () => darkPool.connect(alice).publicClaim(p, pi),
     ]) {
       await expect(call()).to.be.revertedWithCustomError(
         darkPool,

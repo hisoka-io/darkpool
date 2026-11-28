@@ -806,13 +806,14 @@ contract DarkPool is
         emit NewPublicMemo(memoId, _asset, _value, _timelock, _salt);
     }
 
-    /// @notice Claim a public memo into a shielded self note.
+    /// @notice Claim a public memo into a shielded self note. Open under a soft pause, so escrow is never held longer
+    ///         than a hard pause.
     /// @dev Layout: [0] memoId; [1,2] compliance; [3] current_timestamp; [4] leaf; [5] eph_pub.x;
     ///      [6..12] ciphertext.
     function publicClaim(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused {
+    ) external nonReentrant whenHatchOpen {
         if (_publicInputs.length != 13) revert InvalidInputsLength();
 
         bytes32 memoId = _publicInputs[0];

@@ -14,8 +14,9 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  * @dev Soft pause (PAUSER_ROLE) halts every `whenNotPaused` entrypoint; the hatch (`whenHatchOpen`) stays open, with
  *      each asset's outflow capped per HATCH_WINDOW. Hard pause (HARD_PAUSER_ROLE, a separate higher-threshold holder)
  *      also shuts the hatch, ends by itself after HARD_PAUSE_DURATION, and cannot start again until
- *      HARD_PAUSE_COOLDOWN after it ends. An entrypoint that must stay outside every pause (a root checkpoint the
- *      hatch depends on, keystore recovery after a key theft) carries neither modifier.
+ *      HARD_PAUSE_COOLDOWN after it ends. A hard pause started on an unpaused pool ends unpaused: the soft pause it
+ *      sets lapses with it unless the pauser adopts it. An entrypoint that must stay outside every pause (a root
+ *      checkpoint the hatch depends on, keystore recovery after a key theft) carries neither modifier.
  */
 abstract contract ExitControls is
     AccessControlDefaultAdminRulesUpgradeable,
@@ -68,6 +69,7 @@ abstract contract ExitControls is
         uint64 pauseEpoch;
         uint64 kernelSunsetAt;
         bool kernelFrozen;
+        bool softPauseLapses;
         mapping(address => HatchFlow) flows;
     }
 
@@ -95,7 +97,6 @@ abstract contract ExitControls is
     ) internal onlyInitializing {
         if (pauser == address(0)) revert ZeroPauser();
         if (hardPauser == address(0)) revert ZeroHardPauser();
-        if (hardPauser == pauser) revert HardPauserIsPauser();
         __Pausable_init();
         _grantRole(PAUSER_ROLE, pauser);
         _grantRole(HARD_PAUSER_ROLE, hardPauser);
@@ -104,8 +105,15 @@ abstract contract ExitControls is
         );
     }
 
-    /// @notice Soft pause: halt deposits, transfers, splits, joins, public memos and settlement. Withdraw stays open.
+    /// @notice Soft pause: halt deposits, transfers, splits, joins, public memo posting and settlement. Withdraw and
+    ///         memo claims stay open. During a hard pause it adopts the soft pause, which then outlives the hard pause.
     function pause() external onlyRole(PAUSER_ROLE) {
+        ExitStorage storage $ = _exitStorage();
+        if ($.softPauseLapses && block.timestamp < $.hardPausedUntil) {
+            $.softPauseLapses = false;
+            emit Paused(msg.sender);
+            return;
+        }
         _pause();
     }
 
@@ -114,16 +122,19 @@ abstract contract ExitControls is
         _unpause();
     }
 
-    /// @notice Hard pause: also shut withdraw, for an exploit in the withdraw path itself. Ends by itself after
-    ///         HARD_PAUSE_DURATION and leaves the soft pause on; refused until HARD_PAUSE_COOLDOWN after the last one.
+    /// @notice Hard pause: also shut withdraw and memo claims, for an exploit in those paths. Ends by itself after
+    ///         HARD_PAUSE_DURATION in the pause state it started from; refused until HARD_PAUSE_COOLDOWN after the
+    ///         last one.
     function hardPause() external onlyRole(HARD_PAUSER_ROLE) {
         ExitStorage storage $ = _exitStorage();
         uint256 next = $.nextHardPauseAt;
         if (block.timestamp < next) revert HardPauseCoolingDown(next);
+        bool wasPaused = paused();
+        if (!wasPaused) _pause();
+        $.softPauseLapses = !wasPaused;
         uint256 until = block.timestamp + HARD_PAUSE_DURATION;
         $.hardPausedUntil = uint64(until);
         $.nextHardPauseAt = uint64(until + HARD_PAUSE_COOLDOWN);
-        if (!paused()) _pause();
         emit HardPaused(msg.sender, until);
     }
 
@@ -180,11 +191,20 @@ abstract contract ExitControls is
         return cap - used;
     }
 
+    /// @notice True under a soft pause, and under the soft pause a running hard pause set on an unpaused pool.
+    function paused() public view override returns (bool) {
+        if (!super.paused()) return false;
+        ExitStorage storage $ = _exitStorage();
+        return !$.softPauseLapses || block.timestamp < $.hardPausedUntil;
+    }
+
     /// @dev Bumps the pause episode, so the next hatch withdraw of each asset snapshots a fresh base.
     function _pause() internal override {
         super._pause();
+        ExitStorage storage $ = _exitStorage();
+        $.softPauseLapses = false;
         unchecked {
-            ++_exitStorage().pauseEpoch;
+            ++$.pauseEpoch;
         }
     }
 
@@ -234,6 +254,18 @@ abstract contract ExitControls is
             ((base % BPS) * HATCH_RATE_BPS) /
             BPS;
         if (cap == 0) cap = base;
+    }
+
+    /// @dev One holder never carries both pause levels, at initialize or through any later grant.
+    function _grantRole(
+        bytes32 role,
+        address account
+    ) internal virtual override returns (bool) {
+        if (
+            (role == HARD_PAUSER_ROLE && hasRole(PAUSER_ROLE, account)) ||
+            (role == PAUSER_ROLE && hasRole(HARD_PAUSER_ROLE, account))
+        ) revert HardPauserIsPauser();
+        return super._grantRole(role, account);
     }
 
     function _requireNotHardPaused() private view {

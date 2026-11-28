@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rehearses the Arbitrum Sepolia cutover from scratch on a local anvil fork:
-#   SOKA -> Gov (3-of-5) and Guardian (2-of-3) Safes -> deploy.ts with zero governance delays ->
+#   SOKA -> Gov (3-of-5) and Guardian (2-of-3) Safes -> deploy.ts with zero governance delays (opted in with
+#   ALLOW_SHORT_GOVERNANCE_DELAY=1, which deploy.ts accepts only on test chains) ->
 #   register-nodes (Gov Safe -> Timelock -> registerPrivileged) -> idempotent re-run ->
 #   guardian freeze/unfreeze -> repeated Timelock action needs a fresh salt -> independent cast checks ->
 #   gas priced for the live chain.
@@ -163,7 +164,7 @@ GUARD=$(jq -r '.guardian.address' "$WORK/safes.json")
 echo "[5/9] Deploying the contract set with zero governance delays..."
 step_begin
 GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" STAKING_TOKEN="$SOKA" FEE_ASSETS="$SOKA" \
-  TIMELOCK_MIN_DELAY_SECS=0 ADMIN_TRANSFER_DELAY_SECS=0 \
+  TIMELOCK_MIN_DELAY_SECS=0 ADMIN_TRANSFER_DELAY_SECS=0 ALLOW_SHORT_GOVERNANCE_DELAY=1 \
   hh scripts/deploy.ts | tee "$WORK/deploy.log"
 step_end "deploy"
 grep -q "Governance topology verified; proceeding to renounce." "$WORK/deploy.log" || fail "deploy preflight"

@@ -78,6 +78,33 @@ async function withdraw(
     : f.darkPool.connect(f.user).withdraw("0x", pi, GAS);
 }
 
+async function postMemo(f: Pool, value: bigint): Promise<string> {
+  const [ox, oy] = mulPointEscalar(Base8, 7n);
+  const receipt = await (
+    await f.darkPool
+      .connect(f.admin)
+      .publicTransfer(ox, oy, await f.token.getAddress(), value, 0n, next())
+  ).wait();
+  for (const log of receipt!.logs) {
+    const parsed = f.darkPool.interface.parseLog(log);
+    if (parsed?.name === "NewPublicMemo") return parsed.args.memoId as string;
+  }
+  throw new Error("publicTransfer emitted no NewPublicMemo");
+}
+
+async function claimMemo(
+  f: Pool,
+  memoId: string,
+): Promise<ContractTransactionResponse> {
+  const [cx, cy] = await f.darkPool.complianceKey();
+  const pi = new Array<string>(13).fill(b32(0n));
+  pi[0] = memoId;
+  pi[1] = b32(cx);
+  pi[2] = b32(cy);
+  pi[4] = b32(next());
+  return f.darkPool.connect(f.user).publicClaim("0x", pi, GAS);
+}
+
 async function exitState(f: Pool) {
   const [hardPausedUntil, nextHardPauseAt, pauseEpoch, kernelSunsetAt, frozen] =
     await f.darkPool.exitState();
@@ -188,7 +215,7 @@ describe("Exit hatch: hard pause shuts withdraw for at most 72 hours", function 
     );
     await time.setNextBlockTimestamp(s.hardPausedUntil);
     await expect(withdraw(f, 1n)).to.emit(f.darkPool, "Withdrawal");
-    expect(await f.darkPool.paused()).to.equal(true);
+    expect(await f.darkPool.paused()).to.equal(false);
   });
 
   it("cannot be renewed back to back: refused while running and until the cooldown after it ends", async function () {
@@ -238,16 +265,74 @@ describe("Exit hatch: hard pause shuts withdraw for at most 72 hours", function 
     ).to.be.revertedWithCustomError(f.darkPool, "NotHardPaused");
   });
 
-  it("the soft pause cannot be lifted while the hard pause runs; it can after", async function () {
-    const { f, s } = await loadFixture(hardPaused);
+  it("a guardian soft pause cannot be lifted while the hard pause runs; it outlives it and lifts after", async function () {
+    const f = await loadFixture(fundedPool);
+    await f.darkPool.connect(f.pauser).pause();
+    await f.darkPool.connect(f.hardPauser).hardPause();
+    const s = await exitState(f);
     await expect(f.darkPool.connect(f.admin).unpause(GAS))
       .to.be.revertedWithCustomError(f.darkPool, "HardPauseActive")
       .withArgs(s.hardPausedUntil);
     await time.setNextBlockTimestamp(s.hardPausedUntil);
+    await expect(deposit(f, 1n)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "EnforcedPause",
+    );
     await expect(f.darkPool.connect(f.admin).unpause(GAS)).to.emit(
       f.darkPool,
       "Unpaused",
     );
+  });
+
+  it("a hard pause started on an unpaused pool ends unpaused, at expiry or at an early lift, with no unpause", async function () {
+    const { f, s } = await loadFixture(hardPaused);
+    await expect(deposit(f, 1n)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "EnforcedPause",
+    );
+    await time.setNextBlockTimestamp(s.hardPausedUntil);
+    await deposit(f, 1n);
+    expect(await f.darkPool.paused()).to.equal(false);
+    expect(
+      await f.darkPool.hatchRemaining(await f.token.getAddress()),
+    ).to.equal(ethers.MaxUint256);
+    await expect(
+      f.darkPool.connect(f.admin).unpause(GAS),
+    ).to.be.revertedWithCustomError(f.darkPool, "ExpectedPause");
+
+    await time.setNextBlockTimestamp(s.nextHardPauseAt);
+    await f.darkPool.connect(f.hardPauser).hardPause(GAS);
+    expect(await f.darkPool.paused()).to.equal(true);
+    await f.darkPool.connect(f.hardPauser).liftHardPause(GAS);
+    expect(await f.darkPool.paused()).to.equal(false);
+    await deposit(f, 1n);
+  });
+
+  it("the guardian can adopt the soft pause during a hard pause, and it then outlives the hard pause", async function () {
+    const { f, s } = await loadFixture(hardPaused);
+    await expect(f.darkPool.connect(f.pauser).pause(GAS))
+      .to.emit(f.darkPool, "Paused")
+      .withArgs(f.pauser.address);
+    await time.setNextBlockTimestamp(s.hardPausedUntil);
+    await expect(deposit(f, 1n)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "EnforcedPause",
+    );
+    await expect(withdraw(f, 1n)).to.emit(f.darkPool, "Withdrawal");
+    await expect(
+      f.darkPool.connect(f.pauser).pause(GAS),
+    ).to.be.revertedWithCustomError(f.darkPool, "EnforcedPause");
+  });
+
+  it("after a lapsed hard pause the guardian can soft pause again and the hatch meters a fresh episode", async function () {
+    const { f, s } = await loadFixture(hardPaused);
+    await time.setNextBlockTimestamp(s.hardPausedUntil);
+    await f.darkPool.connect(f.pauser).pause(GAS);
+    expect((await exitState(f)).pauseEpoch).to.equal(s.pauseEpoch + 1n);
+    expect(await f.darkPool.paused()).to.equal(true);
+    expect(
+      await f.darkPool.hatchRemaining(await f.token.getAddress()),
+    ).to.equal(100n);
   });
 
   it("the hard pauser cannot unpause, soft-lift, upgrade, set a verifier, grant a role or freeze", async function () {
@@ -267,6 +352,21 @@ describe("Exit hatch: hard pause shuts withdraw for at most 72 hours", function 
         "AccessControlUnauthorizedAccount",
       );
     }
+  });
+
+  it("no later grant gives one holder both pause levels", async function () {
+    const f = await loadFixture(fundedPool);
+    const admin = f.darkPool.connect(f.admin);
+    const pauserRole = await f.darkPool.PAUSER_ROLE();
+    const hardRole = await f.darkPool.HARD_PAUSER_ROLE();
+    await expect(
+      admin.grantRole(hardRole, f.pauser.address, GAS),
+    ).to.be.revertedWithCustomError(f.darkPool, "HardPauserIsPauser");
+    await expect(
+      admin.grantRole(pauserRole, f.hardPauser.address, GAS),
+    ).to.be.revertedWithCustomError(f.darkPool, "HardPauserIsPauser");
+    await admin.grantRole(hardRole, f.user.address, GAS);
+    expect(await f.darkPool.hasRole(hardRole, f.user.address)).to.equal(true);
   });
 
   it("the guardian cannot hard pause", async function () {
@@ -474,6 +574,47 @@ describe("Exit hatch: outflow cap under a soft pause", function () {
   });
 });
 
+describe("Exit hatch: public-memo escrow is never held past a hard pause", function () {
+  async function memoPosted() {
+    const f = await fundedPool();
+    const memoId = await postMemo(f, 500n);
+    return { f, memoId };
+  }
+
+  it("under a soft pause that never lifts, the memo is claimed and its value withdrawn", async function () {
+    const { f, memoId } = await loadFixture(memoPosted);
+    await f.darkPool.connect(f.pauser).pause();
+    await time.increase(30n * 24n * HOUR);
+    await expect(claimMemo(f, memoId)).to.emit(f.darkPool, "PublicMemoSpent");
+    const before = await f.token.balanceOf(f.user.address);
+    await expect(withdraw(f, 150n)).to.emit(f.darkPool, "Withdrawal");
+    expect(await f.token.balanceOf(f.user.address)).to.equal(before + 150n);
+    expect(await f.darkPool.paused()).to.equal(true);
+  });
+
+  it("a hard pause shuts the claim and it reopens at hardPausedUntil", async function () {
+    const { f, memoId } = await loadFixture(memoPosted);
+    await f.darkPool.connect(f.pauser).pause();
+    await f.darkPool.connect(f.hardPauser).hardPause();
+    const s = await exitState(f);
+    await time.setNextBlockTimestamp(s.hardPausedUntil - 1n);
+    await expect(claimMemo(f, memoId))
+      .to.be.revertedWithCustomError(f.darkPool, "HardPauseActive")
+      .withArgs(s.hardPausedUntil);
+    await time.setNextBlockTimestamp(s.hardPausedUntil);
+    await expect(claimMemo(f, memoId)).to.emit(f.darkPool, "PublicMemoSpent");
+  });
+
+  it("posting a new memo stays soft-gated", async function () {
+    const f = await loadFixture(fundedPool);
+    await f.darkPool.connect(f.pauser).pause();
+    await expect(postMemo(f, 1n)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "EnforcedPause",
+    );
+  });
+});
+
 describe("Kernel freeze switch", function () {
   it("is refused before kernelSunsetAt = initialize + 730 days, and to anyone but DEFAULT_ADMIN", async function () {
     const f = await loadFixture(fundedPool);
@@ -525,9 +666,60 @@ describe("Kernel freeze switch", function () {
     );
     await expect(withdraw(f, 10n)).to.emit(f.darkPool, "Withdrawal");
   });
+
+  it("a proxy upgraded in place from DarkPoolV1 has no sunset and no hard pauser, so it can never freeze", async function () {
+    const [admin, pauser, upgrader, user, hardPauser] =
+      await ethers.getSigners();
+    const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
+    const libraries = { Poseidon2: await pos.getAddress() };
+    const stub = await (
+      await (await ethers.getContractFactory("StubVerifier")).deploy()
+    ).getAddress();
+    const v1 = await upgrades.deployProxy(
+      await ethers.getContractFactory("DarkPoolV1", { libraries }),
+      [
+        [
+          ...Array<string>(6).fill(stub),
+          COMPLIANCE_PK[0],
+          COMPLIANCE_PK[1],
+          0,
+          admin.address,
+          pauser.address,
+          upgrader.address,
+        ],
+      ],
+      { kind: "uups", unsafeAllow: ["external-library-linking"] },
+    );
+    const pool = DarkPool__factory.connect(
+      await (
+        await upgrades.upgradeProxy(
+          v1,
+          await ethers.getContractFactory("DarkPool", {
+            libraries,
+            signer: upgrader,
+          }),
+          { kind: "uups", unsafeAllow: ["external-library-linking"] },
+        )
+      ).getAddress(),
+      admin,
+    );
+    const [, , , kernelSunsetAt] = await pool.exitState();
+    expect(kernelSunsetAt).to.equal(0n);
+    await time.increase(SUNSET);
+    await expect(pool.freezeKernel(GAS))
+      .to.be.revertedWithCustomError(pool, "KernelSunsetNotReached")
+      .withArgs(0n);
+    const hardRole = await pool.HARD_PAUSER_ROLE();
+    for (const who of [admin, pauser, upgrader, user, hardPauser]) {
+      expect(await pool.hasRole(hardRole, who.address)).to.equal(false);
+      await expect(
+        pool.connect(who).hardPause(GAS),
+      ).to.be.revertedWithCustomError(pool, "AccessControlUnauthorizedAccount");
+    }
+  });
 });
 
-describe("Restrict-only powers: no role can move, redirect or hold funds past 72 h", function () {
+describe("Privileged powers: each is held by one role, moves no balance, and leaves the hatch open within 72 h", function () {
   type RoleName = "PAUSER" | "HARD_PAUSER" | "UPGRADER" | "ADMIN";
   interface Ctx extends Pool {
     controller: string;
@@ -682,12 +874,13 @@ describe("Restrict-only powers: no role can move, redirect or hold funds past 72
   });
 
   for (const power of POWERS) {
-    it(`${power.fn}: only ${power.role} may call it, and afterwards the pool still pays out within 72 h`, async function () {
+    it(`${power.fn}: only ${power.role} may call it; 72 h later withdraw and memo claim still pay out`, async function () {
       const pool = await loadFixture(fundedPool);
       const f: Ctx = {
         ...pool,
         controller: await (await deployController(pool.darkPool)).getAddress(),
       };
+      const memoId = await postMemo(f, 5n);
       if (power.setup) await power.setup(f);
       for (const other of [
         f.pauser,
@@ -716,8 +909,31 @@ describe("Restrict-only powers: no role can move, redirect or hold funds past 72
         userBefore + 10n,
       );
       expect(await poolBalance(f)).to.equal(before - 10n);
+      await expect(claimMemo(f, memoId)).to.emit(f.darkPool, "PublicMemoSpent");
     });
   }
+
+  it("the instant powers stacked (pause, every module disabled, hard pause) still leave the hatch open at 72 h", async function () {
+    const pool = await loadFixture(fundedPool);
+    const controller = await (
+      await deployController(pool.darkPool)
+    ).getAddress();
+    const f: Ctx = { ...pool, controller };
+    const memoId = await postMemo(f, 5n);
+    await register(f);
+    await f.darkPool.connect(f.pauser).pause();
+    await f.darkPool.connect(f.pauser).disableModule(controller);
+    await f.darkPool.connect(f.hardPauser).hardPause();
+    await expect(
+      f.darkPool.connect(f.pauser).pause(GAS),
+    ).to.be.revertedWithCustomError(f.darkPool, "EnforcedPause");
+    await expect(
+      f.darkPool.connect(f.hardPauser).hardPause(GAS),
+    ).to.be.revertedWithCustomError(f.darkPool, "HardPauseCoolingDown");
+    await time.increase(HARD_PAUSE);
+    await expect(withdraw(f, 10n)).to.emit(f.darkPool, "Withdrawal");
+    await expect(claimMemo(f, memoId)).to.emit(f.darkPool, "PublicMemoSpent");
+  });
 });
 
 describe("Pause classes: every entrypoint behaves as its class says (extend pauseClasses.ts)", function () {
