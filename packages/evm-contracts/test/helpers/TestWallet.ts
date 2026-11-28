@@ -104,7 +104,7 @@ export class TestWallet {
   static async create(
     signer: ethers.ContractRunner & {
       address: string;
-      signMessage: (m: string) => Promise<string>;
+      signTypedData: ethers.Signer["signTypedData"];
     },
     darkPool: DarkPool,
     token: MockERC20,
@@ -122,8 +122,7 @@ export class TestWallet {
         currentVersion: 1,
       });
     }
-    const signature = await signer.signMessage("Hisoka Test Login");
-    wallet.account = await DarkAccount.fromSignature(signature);
+    wallet.account = await DarkAccount.fromSigner(signer);
 
     const provider = signer.provider;
     const chainId = provider

@@ -111,6 +111,20 @@ interface SavedKeys {
   publicIssued: number;
 }
 
+// One EOA holds several named shielded accounts here (a Kage taker beside its owner's own), which signature
+// login cannot express, so each name seeds its own recovery phrase from a per-name signature.
+async function agentAccount(
+  signer: ethers.Signer,
+  name: string,
+): Promise<DarkAccount> {
+  const seed = ethers.keccak256(
+    await signer.signMessage(`Hisoka Test Login ${name}`),
+  );
+  return DarkAccount.fromMnemonic(
+    ethers.Mnemonic.fromEntropy(ethers.dataSlice(seed, 0, 16)).phrase,
+  );
+}
+
 function writeAtomic(file: string, body: string): void {
   writeFileSync(`${file}.tmp`, body, { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
@@ -285,8 +299,7 @@ export class FujiAgent {
       poolLogs,
       keyFile,
     );
-    const signature = await signer.signMessage(`Hisoka Test Login ${name}`);
-    a.account = await DarkAccount.fromSignature(signature);
+    a.account = await agentAccount(signer, name);
     a.chainId = (await signer.provider!.getNetwork()).chainId;
     const saved: SavedKeys | null = existsSync(keyFile)
       ? (JSON.parse(readFileSync(keyFile, "utf8")) as SavedKeys)
@@ -498,10 +511,7 @@ export class FujiAgent {
 
   /** The chain's own view of this wallet, from every note event the pool emitted. */
   async oracle(): Promise<FoundNote[]> {
-    const signature = await this.signer.signMessage(
-      `Hisoka Test Login ${this.name}`,
-    );
-    const account = await DarkAccount.fromSignature(signature);
+    const account = await agentAccount(this.signer, this.name);
     const keys = new KeyRepository(
       account,
       new InMemoryEphemeralCounterStore(),
