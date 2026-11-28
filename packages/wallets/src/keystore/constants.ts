@@ -28,9 +28,6 @@ export const RECOVERY_DOMAIN =
 /** keccak256("hisoka.frost.action.keystore.v1"). */
 export const ACTION_KEYSTORE =
   0x01fc4342136c031cd386ffaca5f6a708aeec04ef46696b72876a65b02033b6dfn;
-/** keccak256("hisoka.owner.account.v1"): the account kind of the typed owner slot. */
-export const OWNER_ACCOUNT_DOMAIN =
-  0x256997a33bd7735f85417dbc515afffc2b2ca3727ced65f47539d28e0f3c4ae8n;
 
 /** Root of the empty tree: z_0 = 0, z_{i+1} = Poseidon2([z_i, z_i, i]), EMPTY_ROOT = z_20. */
 export const EMPTY_ROOT =

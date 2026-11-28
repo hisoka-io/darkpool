@@ -20,11 +20,9 @@ import {
   KeystoreTransitionError,
   KeystoreTree,
   LEAF_DOMAIN,
-  OWNER_ACCOUNT_DOMAIN,
   RECOVERY_DOMAIN,
   ROTATION_DELAY,
   accountId,
-  accountOwner,
   actionMessage,
   keyCommit,
   leafHash,
@@ -112,7 +110,6 @@ describe("keystore domain tags", () => {
     expect(KEY_DOMAIN).toBe(domainOf("hisoka.keystore.key.v1"));
     expect(RECOVERY_DOMAIN).toBe(domainOf("hisoka.keystore.recovery.v1"));
     expect(ACTION_KEYSTORE).toBe(domainOf("hisoka.frost.action.keystore.v1"));
-    expect(OWNER_ACCOUNT_DOMAIN).toBe(domainOf("hisoka.owner.account.v1"));
   });
 
   it("are pairwise distinct from each other and from every repo tag", () => {
@@ -122,7 +119,6 @@ describe("keystore domain tags", () => {
       KEY_DOMAIN,
       RECOVERY_DOMAIN,
       ACTION_KEYSTORE,
-      OWNER_ACCOUNT_DOMAIN,
       ENC_DOMAIN,
       PSI_DOMAIN,
       SCHNORR_DOMAIN,
@@ -236,12 +232,11 @@ describe("keystore KAT (shared with Noir and Solidity)", () => {
     expect(await tree.set(KAT.slot, KAT.leafRecovered)).toBe(KAT.rootRecovered);
   });
 
-  it("the account owner and the recovery commitment are domain-separated", async () => {
+  it("separates key from recovery commitments and binds the account to its slot", async () => {
     const acc = await accountId(KAT.slot, KAT.accSecret);
     expect(await recoveryCommit(acc, guardian)).not.toBe(
       await keyCommit(acc, guardian),
     );
-    expect(await accountOwner(acc, 1n)).not.toBe(await accountOwner(acc, 2n));
     expect(await accountId(KAT.slot + 1n, KAT.accSecret)).not.toBe(acc);
   });
 });
@@ -325,6 +320,21 @@ describe("keystore mutation rules (mirror of keystore_lib rotate)", () => {
     expect(() =>
       nextLeaf(KeystoreOp.Schedule, leaf({}), 1n << 64n, KAT.freshCommit),
     ).toThrow(KeystoreInputError);
+    const pending = leaf({
+      pendingCommit: KAT.nextCommit,
+      pendingEta: 1n << 63n,
+    });
+    expect(() => nextLeaf(KeystoreOp.Cancel, pending, 1n << 64n, 0n)).toThrow(
+      "keystore now:",
+    );
+    expect(() =>
+      nextLeaf(
+        KeystoreOp.Schedule,
+        leaf({}),
+        (1n << 64n) - 1n,
+        KAT.freshCommit,
+      ),
+    ).toThrow("keystore pendingEta:");
   });
 });
 

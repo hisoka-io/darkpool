@@ -51,13 +51,18 @@ function corruptProof(proof: Uint8Array): string {
   return ethers.hexlify(bytes);
 }
 
-/** Every public input and the proof bytes are bound: each single change is refused and leaves the root alone. */
+type Submit = (proof: Uint8Array | string, pi: string[]) => Promise<unknown>;
+
+/** The pristine proof is accepted (simulated) while every single change to it is refused, so a refusal comes from
+ *  the change, never from stale state, and the root stays where it was. */
 async function assertEveryInputBound(
   ks: Keystore,
-  submit: (proof: Uint8Array | string, pi: string[]) => Promise<unknown>,
+  accept: Submit,
+  submit: Submit,
   p: Proof,
 ): Promise<void> {
   const before = await ks.currentRoot();
+  await accept(p.proof, p.publicInputs);
   await expect(submit(corruptProof(p.proof), p.publicInputs)).to.be.reverted;
   for (let i = 0; i < p.publicInputs.length; i++) {
     const pi = [...p.publicInputs];
@@ -77,6 +82,8 @@ describe("Keystore with real proofs", function () {
   let alice: KeystoreLeaf;
   let bob: KeystoreLeaf;
   let preScheduleRoot: string;
+  const verifiers: Record<string, string> = {};
+  const sample: Record<string, Proof> = {};
 
   // Builds, signs and proves one mutation of `leaf` at `slot`, landing in the next block at `now`.
   async function rotation(args: {
@@ -143,11 +150,13 @@ describe("Keystore with real proofs", function () {
           )
         ).deploy()
       ).getAddress();
+    verifiers.register = await v("KeystoreRegisterVerifier");
+    verifiers.rotate = await v("KeystoreRotateVerifier");
     ks = (await (
       await ethers.getContractFactory("Keystore")
     ).deploy(
-      await v("KeystoreRegisterVerifier"),
-      await v("KeystoreRotateVerifier"),
+      verifiers.register,
+      verifiers.rotate,
       WINDOW,
     )) as unknown as Keystore;
     chainId = (await ethers.provider.getNetwork()).chainId;
@@ -177,7 +186,13 @@ describe("Keystore with real proofs", function () {
       recoveryKey: key(791n),
     });
     expect(proof.publicInputs[3]).to.equal(KAT.leafRegistered);
-    await assertEveryInputBound(ks, (p, pi) => ks.register(p, pi), proof);
+    sample.register = proof;
+    await assertEveryInputBound(
+      ks,
+      (p, pi) => ks.register.staticCall(p, pi),
+      (p, pi) => ks.register(p, pi),
+      proof,
+    );
     await land("register", KAT.slot, alice, () =>
       ks.register(proof.proof, proof.publicInputs),
     );
@@ -250,7 +265,13 @@ describe("Keystore with real proofs", function () {
       newCommit: 0x1234n,
       now,
     });
-    await assertEveryInputBound(ks, (p, pi) => ks.rotate(p, pi), proof);
+    sample.rotate = proof;
+    await assertEveryInputBound(
+      ks,
+      (p, pi) => ks.rotate.staticCall(p, pi),
+      (p, pi) => ks.rotate(p, pi),
+      proof,
+    );
   });
 
   it("keeps the pre-schedule root spendable for the window, then refuses it", async function () {
@@ -418,5 +439,19 @@ describe("Keystore with real proofs", function () {
       });
       expect(word(opened)).to.equal(e.args.leaf);
     }
+  });
+
+  it("prices one verification of each circuit", async function () {
+    const probe = await (
+      await ethers.getContractFactory("VerifierGasProbe")
+    ).deploy();
+    for (const name of ["register", "rotate"]) {
+      gas[`verify ${name}`] = await probe.measure(
+        verifiers[name],
+        sample[name].proof,
+        sample[name].publicInputs,
+      );
+    }
+    expect(gas["verify rotate"]).to.be.greaterThan(gas["verify register"]);
   });
 });

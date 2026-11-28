@@ -10,7 +10,6 @@ import {
   KS_DEPTH,
   KeystoreOp,
   LEAF_DOMAIN,
-  OWNER_ACCOUNT_DOMAIN,
   RECOVERY_DOMAIN,
   ROTATION_DELAY,
   U64_MAX,
@@ -53,15 +52,6 @@ export async function accountId(
   assertSlot(slot);
   assertField("accSecret", accSecret);
   return poseidon2([ACCOUNT_DOMAIN, slot, accSecret]);
-}
-
-/** The owner a payer is given for an account: the account kind of the typed owner slot, one blind per address. */
-export async function accountOwner(
-  account: bigint,
-  blind: bigint,
-): Promise<bigint> {
-  assertField("blind", blind);
-  return poseidon2([OWNER_ACCOUNT_DOMAIN, account, blind]);
 }
 
 export async function keyCommit(account: bigint, key: Point): Promise<bigint> {

@@ -1,8 +1,8 @@
-use super::{ACCOUNT_DOMAIN, ACTION_KEYSTORE, LEAF_DOMAIN, OWNER_ACCOUNT_DOMAIN};
+use super::{ACCOUNT_DOMAIN, ACTION_KEYSTORE, LEAF_DOMAIN};
 use super::{
-    account_id, account_owner, action_message, assert_account_owns, authorize_spend, commit,
-    EMPTY_ROOT, KEY_DOMAIN, KS_DEPTH, Leaf, Mutation, OP_CANCEL, OP_RECOVER, OP_SCHEDULE,
-    OP_SET_RECOVERY, RECOVERY_DOMAIN, register, rotate, ROTATION_DELAY, sparse_root,
+    account_id, action_message, authorize_key, commit, EMPTY_ROOT, KEY_DOMAIN, KS_DEPTH, Leaf,
+    Mutation, OP_CANCEL, OP_RECOVER, OP_SCHEDULE, OP_SET_RECOVERY, RECOVERY_DOMAIN, register,
+    rotate, ROTATION_DELAY, sparse_root,
 };
 use ecdh::{bjj::BJJ, ECDHTrait, Point};
 use poseidon::poseidon2::Poseidon2;
@@ -21,7 +21,6 @@ global CHAIN: Field = 31337;
 global SLOT: Field = 5;
 global ACC_SECRET: Field = 0x1111;
 global NK_HASH: Field = 0x3333;
-global BLIND: Field = 0x2222;
 global NOW: u64 = 1795000000;
 
 // Secret keys below 6 keep k + sk * e under the subgroup order (e < 2^248), so the test signer needs no reduction.
@@ -133,16 +132,7 @@ fn run(
 }
 
 fn spend(sk: Field, now: u64, l: Leaf) -> Field {
-    authorize_spend(
-        account_owner(acc(), BLIND),
-        BLIND,
-        key(sk),
-        now,
-        SLOT,
-        ACC_SECRET,
-        l,
-        path(),
-    )
+    authorize_key(key(sk), NK_HASH, now, SLOT, ACC_SECRET, l, path())
 }
 
 #[test]
@@ -173,7 +163,6 @@ fn domains_pairwise_distinct() {
         KEY_DOMAIN,
         RECOVERY_DOMAIN,
         ACTION_KEYSTORE,
-        OWNER_ACCOUNT_DOMAIN,
         ENC_DOMAIN,
         PSI_DOMAIN,
         SCHNORR_DOMAIN,
@@ -257,25 +246,15 @@ fn spend_with_the_stored_key_at_any_time() {
 #[test(should_fail_with = "keystore leaf belongs to another account")]
 fn spend_rejects_the_same_secret_at_another_slot() {
     let l = fresh();
-    let _ = authorize_spend(
-        account_owner(acc(), BLIND),
-        BLIND,
-        key(OWNER_SK),
-        NOW,
-        6,
-        ACC_SECRET,
-        l,
-        path(),
-    );
+    let _ = authorize_key(key(OWNER_SK), NK_HASH, NOW, 6, ACC_SECRET, l, path());
 }
 
-#[test(should_fail_with = "note not owned by this account")]
-fn spend_rejects_a_note_of_another_account() {
-    let other = account_owner(account_id(SLOT, 0x9999), BLIND);
-    let _ = authorize_spend(
-        other,
-        BLIND,
+// The nullifier key is fixed per account: a spend with any other one would give the note a second nullifier.
+#[test(should_fail_with = "nullifier key is not the account's")]
+fn spend_rejects_another_nullifier_key() {
+    let _ = authorize_key(
         key(OWNER_SK),
+        0x4444,
         NOW,
         SLOT,
         ACC_SECRET,
@@ -326,20 +305,6 @@ fn scheduled_key_spends_from_eta_under_the_same_root() {
 #[test(should_fail_with = "key not authorised by the keystore")]
 fn stored_key_rejected_from_eta() {
     let _ = spend(OWNER_SK, NOW, scheduled(NOW));
-}
-
-#[test]
-fn owner_pin_accepts_a_change_note_of_the_same_account() {
-    assert_account_owns(account_owner(acc(), 0x7777), acc(), 0x7777);
-}
-
-#[test(should_fail_with = "note not owned by this account")]
-fn owner_pin_rejects_a_change_note_of_another_account() {
-    assert_account_owns(
-        account_owner(account_id(6, ACC_SECRET), 0x7777),
-        acc(),
-        0x7777,
-    );
 }
 
 #[test]

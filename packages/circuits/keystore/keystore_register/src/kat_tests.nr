@@ -54,19 +54,20 @@ fn kat_register_into_the_empty_tree() {
 global ROOT_AFTER: Field = 0x2736fbe84bc14e50d78e04e56261f8e0d930a5e92f1bca8ca816a406372c2223;
 global LEAF: Field = 0x0c58da1d8a3418ff17ddc4fd5fe874c706c41dc93b8e986ba5029cf2273280c3;
 
-// A taken slot cannot be registered again: its honest path proves the root with leaf 0 there, which is not the
-// tree's root, so the contract's old_root == current check rejects it.
+// A taken slot cannot be registered again, even with the very same leaf: its honest path proves the root with
+// leaf 0 there, which is not the tree's root, so the contract's old_root == current check rejects it.
 #[test]
 fn kat_second_registration_of_a_taken_slot_proves_a_stale_root() {
-    let (old_root, _, _, _, _) = super::main(
+    let (old_root, new_root, _, _, _) = super::main(
         SLOT,
         zero_path(),
-        0x5eed,
+        ACC_SECRET,
         NK_HASH,
         owner(),
-        false,
+        true,
         guardian(),
     );
+    assert(new_root == ROOT_AFTER);
     assert(old_root != ROOT_AFTER);
 }
 

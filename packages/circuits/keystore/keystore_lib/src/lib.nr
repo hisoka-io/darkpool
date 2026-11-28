@@ -38,9 +38,6 @@ pub global RECOVERY_DOMAIN: Field =
 // keccak256("hisoka.frost.action.keystore.v1") % BN254_Fr
 pub global ACTION_KEYSTORE: Field =
     0x01fc4342136c031cd386ffaca5f6a708aeec04ef46696b72876a65b02033b6df;
-// keccak256("hisoka.owner.account.v1") % BN254_Fr
-pub global OWNER_ACCOUNT_DOMAIN: Field =
-    0x256997a33bd7735f85417dbc515afffc2b2ca3727ced65f47539d28e0f3c4ae8;
 
 // Root of the empty tree: z_0 = 0, z_{i+1} = Poseidon2([z_i, z_i, i], 3), EMPTY_ROOT = z_20.
 pub global EMPTY_ROOT: Field = 0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4;
@@ -91,11 +88,6 @@ pub fn account_id(slot: Field, acc_secret: Field) -> Field {
     Poseidon2::hash([ACCOUNT_DOMAIN, slot, acc_secret], 3)
 }
 
-/// The account kind of the typed owner slot: the owner a payer is given for an account, one blind per address.
-pub fn account_owner(account_id: Field, blind: Field) -> Field {
-    Poseidon2::hash([OWNER_ACCOUNT_DOMAIN, account_id, blind], 3)
-}
-
 /// Key commitments are salted with account_id: one guardian group or reused key never links two accounts' events.
 pub fn commit(domain: Field, account_id: Field, key: Point) -> Field {
     Poseidon2::hash([domain, account_id, key.x, key.y], 4)
@@ -128,10 +120,6 @@ pub fn action_message(
         [ACTION_KEYSTORE, chain_id, op as Field, slot, old_leaf, new_leaf],
         6,
     )
-}
-
-pub fn assert_account_owns(note_owner: Field, account_id: Field, blind: Field) {
-    assert(note_owner == account_owner(account_id, blind), "note not owned by this account");
 }
 
 pub struct Mutation {
@@ -248,13 +236,13 @@ pub fn rotate(
     }
 }
 
-/// Spend-side authorisation for a note owned by an account: the account owns the note, the leaf at the account's
-/// slot belongs to it, and `spend_key` is the key live at `now`. Returns the keystore root the contract must accept
-/// as recent. The caller proves control of `spend_key` and binds its nullifier key to `leaf.nk_hash`.
-pub fn authorize_spend(
-    note_owner: Field,
-    owner_blind: Field,
+/// Spend-side rule for a note owned by an account: the leaf at the account's slot belongs to the account, holds
+/// the spender's nullifier-key commitment, and names `spend_key` as the key live at `now`. Returns the keystore root
+/// the contract must accept as recent. The caller opens the note's owner to this account and verifies the action's
+/// signature by `spend_key`.
+pub fn authorize_key(
     spend_key: Point,
+    nk_commit: Field,
     now: u64,
     slot: Field,
     acc_secret: Field,
@@ -263,7 +251,7 @@ pub fn authorize_spend(
 ) -> Field {
     let account = account_id(slot, acc_secret);
     assert(leaf.account_id == account, "keystore leaf belongs to another account");
-    assert_account_owns(note_owner, account, owner_blind);
+    assert(leaf.nk_hash == nk_commit, "nullifier key is not the account's");
     assert(
         commit(KEY_DOMAIN, account, spend_key) == leaf.live_spend_commit(now),
         "key not authorised by the keystore",
