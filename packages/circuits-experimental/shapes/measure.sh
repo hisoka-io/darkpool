@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Measures each shape prototype end to end: bb gates, LOG_N, native prove wall time and peak RSS, native verify, and
-# the gas of its --optimized Solidity verifier on a local anvil chain. Every on-chain run also sends a copy with one
-# public input changed, which must be rejected, so a reported gas figure always belongs to a verifier that checks.
+# the gas of its --optimized Solidity verifier on a local anvil chain. Every on-chain run also sends two copies, one
+# with the compliance key changed and one with the first statement word changed; both must be rejected, so a
+# reported gas figure always belongs to a verifier that checks. Tx and calldata gas are single samples: each ZK proof
+# has its own zero-byte count, so they move by up to about 200 gas between runs; verify gas is stable.
 # `transfer` is today's production circuit, measured the same way as the anchor for every delta.
 #
 #   BB=<native bb 5.3.0> SOLC=<solc 0.8.28> ./measure.sh [circuit ...]
@@ -114,14 +116,17 @@ for c in "${targets[@]}"; do
   cd_gas=$(calldata_gas "$data")
   verify_gas=$((tx_gas - 21000 - cd_gas))
 
-  first=$(xxd -p -c 32 "$d/public_inputs" | head -1)
-  flipped=$(printf '%s' "$first" | sed -E 's/.$/'"$( [ "${first: -1}" = 0 ] && echo 1 || echo 0 )"'/')
-  bad_pis=$(xxd -p -c 32 "$d/public_inputs" | sed "1s/.*/$flipped/" | sed 's/^/0x/' | paste -sd, -)
-  bad=$(cast calldata 'verify(bytes,bytes32[])' "$proof_hex" "[$bad_pis]")
-  if res=$(cast call "$deployed" "$bad" --rpc-url "$rpc" 2>&1) \
-    && [ "$res" = "0x0000000000000000000000000000000000000000000000000000000000000001" ]; then
-    echo "measure: $c verifier ACCEPTED a changed public input" >&2; exit 1
-  fi
+  # Word 1 is the compliance key x; word 3 is the first statement word (a nullifier, or the inner statement).
+  for line in 1 3; do
+    word=$(xxd -p -c 32 "$d/public_inputs" | sed -n "${line}p")
+    flipped=$(printf '%s' "$word" | sed -E 's/.$/'"$( [ "${word: -1}" = 0 ] && echo 1 || echo 0 )"'/')
+    bad_pis=$(xxd -p -c 32 "$d/public_inputs" | sed "${line}s/.*/$flipped/" | sed 's/^/0x/' | paste -sd, -)
+    bad=$(cast calldata 'verify(bytes,bytes32[])' "$proof_hex" "[$bad_pis]")
+    if res=$(cast call "$deployed" "$bad" --rpc-url "$rpc" 2>&1) \
+      && [ "$res" = "0x0000000000000000000000000000000000000000000000000000000000000001" ]; then
+      echo "measure: $c verifier ACCEPTED a change to public input word $line" >&2; exit 1
+    fi
+  done
   tampered=rejected
 
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$c" "$gates" "$log_n" "$n_pi" "$prove_s" "$rss_mb" \
