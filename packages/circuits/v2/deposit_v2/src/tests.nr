@@ -1,0 +1,119 @@
+use crate::main;
+use ::shared_v2::{fixtures, grumpkin, keys, sponge};
+use ::shared_v2::note::NoteV2;
+use std::embedded_curve_ops::EmbeddedCurvePoint;
+
+global BOUND: Field = 0x0b0b;
+global EPH: Field = 0x0e0e;
+
+struct Witness {
+    bound: Field,
+    cx: Field,
+    cy: Field,
+    note: NoteV2,
+    ak: EmbeddedCurvePoint,
+    nk_pub: EmbeddedCurvePoint,
+    eph: Field,
+}
+
+fn honest() -> Witness {
+    let c = fixtures::compliance_pk();
+    Witness {
+        bound: BOUND,
+        cx: c.x,
+        cy: c.y,
+        note: fixtures::output_note(100, fixtures::spender_owner(), 0, EPH),
+        ak: fixtures::spender_ak(),
+        nk_pub: grumpkin::fixed_base(fixtures::SPENDER_NK),
+        eph: EPH,
+    }
+}
+
+fn run(w: Witness) -> (Field, Field, Field, Field, [Field; 5]) {
+    main(w.bound, w.cx, w.cy, w.note, w.ak, w.nk_pub, w.eph)
+}
+
+#[test]
+fn kat_deposit_v2() {
+    let (leaf, eph_x, value, asset, ct) = run(honest());
+    assert(leaf == KAT_LEAF);
+    assert(eph_x == grumpkin::fixed_base(EPH).x);
+    assert(value == 100);
+    assert(asset == fixtures::ASSET);
+    let cek = grumpkin::ecdh_x(EPH, fixtures::compliance_pk());
+    let pt = sponge::decrypt(cek, ct);
+    assert(pt[4] == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
+    assert(pt[3] == fixtures::spender_owner());
+}
+
+#[test(should_fail_with = "deposit owner does not match its keys")]
+fn rejects_owner_not_bound_to_nk() {
+    let mut w = honest();
+    w.nk_pub = grumpkin::fixed_base(9);
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "nullifier key not on Grumpkin")]
+fn rejects_off_curve_nk() {
+    let mut w = honest();
+    w.nk_pub.y += 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "authority key not on Grumpkin")]
+fn rejects_off_curve_ak() {
+    let mut w = honest();
+    w.ak.y += 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "deposit parents must be zero")]
+fn rejects_parents() {
+    let mut w = honest();
+    w.note.parents = 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "psi not bound to CEK")]
+fn rejects_psi_not_from_eph() {
+    let mut w = honest();
+    w.eph += 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "output is not a v2 note")]
+fn rejects_v1_output() {
+    let mut w = honest();
+    w.note.note_version = 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "note_type not in {SINGLE, GROUP}")]
+fn rejects_unknown_note_type() {
+    let mut w = honest();
+    w.note.note_type = 2;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "output C_mint must be the current compliance key")]
+fn rejects_stale_c_mint() {
+    let mut w = honest();
+    w.note.c_mint_x = grumpkin::fixed_base(0x0c0ffef).x;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "ephemeral scalar must be non-zero")]
+fn rejects_zero_ephemeral() {
+    let mut w = honest();
+    w.eph = 0;
+    let _ = run(w);
+}
+
+#[test]
+fn deposit_owner_derives_the_same_owner_as_a_spend() {
+    let (owner, nk_x) = keys::owner_of(fixtures::spender_ak(), fixtures::SPENDER_NK);
+    assert(owner == fixtures::spender_owner());
+    assert(nk_x == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
+}
+
+global KAT_LEAF: Field = 0x07a79e94e532f1b97d39dd61d115c4055970ac24b29ceafc08d4dfed2a7357d6;

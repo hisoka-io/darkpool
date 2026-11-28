@@ -33,3 +33,10 @@ pub fn transfer(
 pub fn join(nf_a: Field, nf_b: Field, out_leaf: Field, bound_params_hash: Field) -> Field {
     sponge::hash(tags::MSG_JOIN, [nf_a, nf_b, out_leaf, bound_params_hash])
 }
+
+pub fn split(nf: Field, out_1_leaf: Field, out_2_leaf: Field, bound_params_hash: Field) -> Field {
+    sponge::hash(
+        tags::MSG_SPLIT,
+        [nf, out_1_leaf, out_2_leaf, bound_params_hash],
+    )
+}

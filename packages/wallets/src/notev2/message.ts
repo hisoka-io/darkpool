@@ -59,3 +59,19 @@ export async function joinMessage(
     ])
   ).toBigInt();
 }
+
+export async function splitMessage(
+  nf: bigint,
+  out1Leaf: bigint,
+  out2Leaf: bigint,
+  boundParamsHash: bigint,
+): Promise<bigint> {
+  return (
+    await taggedHash(TAG.MSG_SPLIT, [
+      fr(nf),
+      fr(out1Leaf),
+      fr(out2Leaf),
+      fr(boundParamsHash),
+    ])
+  ).toBigInt();
+}

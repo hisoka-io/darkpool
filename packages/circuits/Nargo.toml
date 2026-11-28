@@ -18,4 +18,6 @@ members = [
     "v2/withdraw_v2",
     "v2/transfer_v2",
     "v2/join_v2",
+    "v2/deposit_v2",
+    "v2/split_v2",
 ]

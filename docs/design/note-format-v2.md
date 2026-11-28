@@ -59,7 +59,7 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 | MSG_WITHDRAW  | `hisoka.v2.msg.withdraw`  | `0x4cb1956973735754` | 5                              |
 | MSG_TRANSFER  | `hisoka.v2.msg.transfer`  | `0x3e3b36879d5da013` | 7                              |
 | MSG_JOIN      | `hisoka.v2.msg.join`      | `0xd8f9b548f113319b` | 4                              |
-| MSG_SPLIT     | `hisoka.v2.msg.split`     | `0xb14cb2f2166af0ca` | reserved                       |
+| MSG_SPLIT     | `hisoka.v2.msg.split`     | `0xb14cb2f2166af0ca` | 4                              |
 | KEYSTORE      | `hisoka.v2.keystore`      | `0x03b7d6d6d31e9da1` | reserved                       |
 | TREE_ROLLOVER | `hisoka.v2.tree.rollover` | `0x50f185f66f42c068` | reserved                       |
 
@@ -133,13 +133,15 @@ Signed messages:
 | withdraw | `H_MSG_WITHDRAW([nf, change_leaf, withdraw_value, asset_id, bound_params_hash])`                      |
 | transfer | `H_MSG_TRANSFER([nf, memo_leaf, memo_tag, memo_word_0, memo_word_1, change_leaf, bound_params_hash])` |
 | join     | `H_MSG_JOIN([nf_a, nf_b, out_leaf, bound_params_hash])`                                               |
+| split    | `H_MSG_SPLIT([nf, out_1_leaf, out_2_leaf, bound_params_hash])`                                        |
 
 The leaves fix owner, value, asset, `psi` (hence the CEK and every ciphertext word) and `c_mint_x`; the payment tag
 fixes the recipient's discovery key; the memo words are witnesses, so they are signed directly. A prover that is
 handed the witness therefore cannot redirect an output. It does learn `nk`, so delegated proving stays opt-in.
 The root is left out of `m`: authority does not depend on which valid root the proof uses.
 
-A join spends two notes of one owner under one signature; wallets join per key.
+A join spends two notes of one owner under one signature; wallets join per key. A deposit carries no signature:
+it proves the owner hash matches the depositor's `AK` and on-curve `NK`, which binds the `NK.x` word.
 
 ## 7. Bound parameters
 
@@ -202,6 +204,8 @@ Discovery:
 | withdraw | `bound_params_hash, C.x, C.y, withdraw_value` | `nf, root, asset_id, change_leaf, change_eph_x, change_ct[5]`                                                   |
 | transfer | `bound_params_hash, C.x, C.y`                 | `nf, root, memo_leaf, memo_eph_x, memo_tag, memo_cek_wrap, memo_ct[7], change_leaf, change_eph_x, change_ct[5]` |
 | join     | `bound_params_hash, C.x, C.y`                 | `nf_a, nf_b, root, out_leaf, out_eph_x, out_ct[5]`                                                              |
+| split    | `bound_params_hash, C.x, C.y`                 | `nf, root, out_1_leaf, out_1_eph_x, out_1_ct[5], out_2_leaf, out_2_eph_x, out_2_ct[5]`                          |
+| deposit  | `bound_params_hash, C.x, C.y`                 | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
 
 The contract checks the compliance key against its registry, checks `asset_id >> 160` against the chain id at
 withdraw, recomputes `bound_params_hash`, checks the root against root history and the nullifiers against the set,

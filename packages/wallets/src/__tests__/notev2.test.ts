@@ -33,6 +33,7 @@ import {
   schnorrSign,
   schnorrVerify,
   selfPlaintext,
+  splitMessage,
   taggedHash,
   transferMessage,
   unpackHead,
@@ -401,6 +402,42 @@ describe("note v2 circuit golden vectors", () => {
       0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2n,
     );
     const m = await joinMessage(nfA, nfB, await leafV2(out), BOUND);
+    expect(
+      await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
+    ).toBe(true);
+  });
+
+  it("deposit and split: leaves match the Noir KATs", async () => {
+    const s = await spender();
+    const deposit = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
+    expect(await leafV2(deposit)).toBe(
+      0x07a79e94e532f1b97d39dd61d115c4055970ac24b29ceafc08d4dfed2a7357d6n,
+    );
+    const out1 = await changeNote(
+      30n,
+      s.owner,
+      packParentsV2(1n, 0n),
+      CHANGE_EPH,
+    );
+    const out2 = await changeNote(
+      70n,
+      s.owner,
+      packParentsV2(1n, 0n),
+      PAYMENT_EPH,
+    );
+    expect(await leafV2(out1)).toBe(
+      0x2db3a9f27e9a344cc4da19c5ad55c17ca7e59f56ba797a08d16da4bc806d86a7n,
+    );
+    expect(await leafV2(out2)).toBe(
+      0x0dc2829e27c0da3009814200764592c17fe307ba81fe762529857e64e9508a99n,
+    );
+    const nf = await nullifierV2(SPENDER_NK, s.c, INPUT_PSI, 1n);
+    const m = await splitMessage(
+      nf,
+      await leafV2(out1),
+      await leafV2(out2),
+      BOUND,
+    );
     expect(
       await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
     ).toBe(true);
