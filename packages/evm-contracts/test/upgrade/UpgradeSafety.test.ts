@@ -60,6 +60,7 @@ async function deployDistinctRoles() {
     initialAdmin: admin.address,
     pauser: pauser.address,
     upgrader: upgrader.address,
+    verifierRegistry: upgrader.address,
   };
 
   const proxy = (await upgrades.deployProxy(DarkPoolFactory, [params], {

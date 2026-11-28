@@ -50,6 +50,7 @@ export async function deployStubbedPool(): Promise<StubbedPool> {
         admin.address,
         pauser.address,
         upgrader.address,
+        upgrader.address,
       ],
     ],
     {

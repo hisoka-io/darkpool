@@ -119,6 +119,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       initialAdmin: adminS.address,
       pauser: pauserS.address,
       upgrader: upgraderS.address,
+      verifierRegistry: upgraderS.address,
     };
 
     // External-library-linking is the OZ-sanctioned acknowledgment for a manually verified library; it relaxes no storage-layout check.

@@ -431,7 +431,8 @@ contract DarkPoolInvariant {
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
-            upgrader: address(this)
+            upgrader: address(this),
+            verifierRegistry: address(this)
         });
 
         address impl = address(new DarkPool());

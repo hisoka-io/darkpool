@@ -46,7 +46,8 @@
  *   FEE_ASSETS             comma-separated ERC20 addresses accepted for Nox execution fees; required off local,
  *                          and off test chains exactly the chain's USDC
  *   MULTISIG_VERIFIERS     "stub" or "real": what the four multisig circuit slots hold. Off test chains only
- *                          "stub" (a RevertingVerifier until the Timelock installs the real ones); default
+ *                          "stub" (a RevertingVerifier until the Timelock registers and activates the real ones
+ *                          through the VerifierRegistry); default
  *                          "real" on test chains. While the stub holds them, every multisig action reverts,
  *                          including multisig Nox fee payments through the multisig payment adapter.
  *   KAGE_MODULE            "on" deploys the Kage settlement module (KageRegistry proxy + KageSettlement) and
@@ -606,7 +607,7 @@ export type MultisigVerifierMode = "stub" | "real";
 
 /**
  * What the four multisig circuit slots hold. Off the test chains they hold a RevertingVerifier until production
- * DKG, after which the Timelock installs the real verifiers with setVerifier.
+ * DKG, after which the Timelock registers and activates the real verifiers through the VerifierRegistry.
  */
 export function multisigVerifierMode(chainId: bigint): MultisigVerifierMode {
   const raw = (process.env.MULTISIG_VERIFIERS ?? "").trim();
@@ -617,7 +618,7 @@ export function multisigVerifierMode(chainId: bigint): MultisigVerifierMode {
   if (raw === "real") {
     throw new Error(
       `MULTISIG_VERIFIERS=real is refused on chain id ${chainId}; the multisig slots ship the RevertingVerifier ` +
-        "and the Timelock installs the real verifiers after production DKG.",
+        "and the Timelock activates the real verifiers through the VerifierRegistry after production DKG.",
     );
   }
   return "stub";
@@ -1100,10 +1101,13 @@ function sha256File(filePath: string, required: boolean): string {
 
 const VK_HASH_RE = /uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});/;
 
+/** VerifierRegistry proof-system label of the generated bb UltraHonk verifiers (ZK flavor, keccak transcript). */
+export const ULTRAHONK_PROOF_SYSTEM = ethers.id("ultrahonk-zk-keccak");
+
 // Backend metadata read from the verifier source compiled and deployed in this run: a Honk verifier carries a
 // VK_HASH binding it to a circuit build, another proving system or the stub may carry none. The verifier's identity
 // in the record is its extcodehash, which every backend has.
-function verifierVkHash(contractPath: string): string | null {
+export function verifierVkHash(contractPath: string): string | null {
   const src = fs.readFileSync(path.join(__dirname, "..", contractPath), "utf8");
   return src.match(VK_HASH_RE)?.[1] ?? null;
 }
@@ -1542,7 +1546,7 @@ export async function deploy(
   );
   console.log(
     multisigVerifiers === "stub"
-      ? "  Multisig verifier slots: stub (multisig actions and multisig Nox fees revert until the Timelock sets the real verifiers)"
+      ? "  Multisig verifier slots: stub (multisig actions and multisig Nox fees revert until the Timelock activates the real verifiers)"
       : "  Multisig verifier slots: real",
   );
   console.log(`  Kage module: ${kageEnabled ? "on" : "off"}`);
@@ -1602,7 +1606,10 @@ export async function deploy(
       ? REVERTING_VERIFIER
       : spec,
   );
-  const deployedSpecs = [...new Set([...slotSpecs, KAGE_VERIFIER])];
+  // The reverting stub also holds shut any circuit whose verifier the registry removes, so every chain deploys it.
+  const deployedSpecs = [
+    ...new Set([...slotSpecs, KAGE_VERIFIER, REVERTING_VERIFIER]),
+  ];
   // Everything below reads the filesystem and can throw, so it runs BEFORE the first transaction. Doing
   // it at record-build time put a throw after the renounce, where an abort leaves live governed
   // contracts and no deployment record at all.
@@ -1631,6 +1638,17 @@ export async function deploy(
     const vkHash = verifierVkHash(spec.source);
     if (vkHash !== null) vkHashes[verifierName(spec)] = vkHash;
   }
+  // The registry records each live verifier with the key hash its transcript absorbs first.
+  const slotKeyHashes = slotSpecs.map((spec) => {
+    if (spec === REVERTING_VERIFIER) return null;
+    const keyHash = vkHashes[verifierName(spec)];
+    if (keyHash === undefined) {
+      throw new Error(
+        `${spec.source} declares no VK_HASH; the VerifierRegistry records a key hash for every live verifier.`,
+      );
+    }
+    return keyHash;
+  });
   console.log(
     `  Circuit artifacts and VK hashes read: ${Object.keys(circuitHashes).length} circuits, ` +
       `${Object.keys(vkHashes).length} verifiers.`,
@@ -1713,6 +1731,41 @@ export async function deploy(
   console.log(`  TimelockController: ${timelockAddr}`);
   console.log();
 
+  console.log("Step 4a: VerifierRegistry...");
+  const revertingVerifierAddr = requireDeployed(
+    verifierAddresses,
+    REVERTING_VERIFIER,
+  );
+  const registryGenesis = slotKeyHashes.flatMap((keyHash, circuitId) =>
+    keyHash === null
+      ? []
+      : [
+          {
+            verifier: slotAddresses[circuitId],
+            circuitId,
+            statementVersion: 1,
+            proofSystem: ULTRAHONK_PROOF_SYSTEM,
+            keyHash,
+          },
+        ],
+  );
+  const verifierRegistry = await (
+    await ethers.getContractFactory("VerifierRegistry")
+  ).deploy(
+    timelockAddr,
+    timelockMinDelay,
+    guardianSafe,
+    revertingVerifierAddr,
+    registryGenesis,
+  );
+  await verifierRegistry.waitForDeployment();
+  const verifierRegistryAddr = await verifierRegistry.getAddress();
+  console.log(
+    `  VerifierRegistry: ${verifierRegistryAddr} (governor Timelock, delay floor ${timelockMinDelay}s, ` +
+      `guardian ${guardianSafe}, ${registryGenesis.length} live verifiers)`,
+  );
+  console.log();
+
   console.log("Step 5: NoxRegistry proxy...");
   const NoxRegistryFactory = await ethers.getContractFactory("NoxRegistry");
   const noxRegistry = await upgrades.deployProxy(
@@ -1773,6 +1826,7 @@ export async function deploy(
         timelockAddr, // initialAdmin
         guardianSafe, // pauser
         timelockAddr, // upgrader
+        verifierRegistryAddr, // verifierRegistry
       ],
     ],
     { kind: "uups", unsafeAllow: ["external-library-linking"] },
@@ -1794,6 +1848,8 @@ export async function deploy(
   console.log(
     "  [ok] DarkPool implementation links exactly Poseidon2, DarkPoolAdmin and PublicMemoLib as deployed",
   );
+  await (await verifierRegistry.bindPool(darkPoolAddr)).wait();
+  console.log(`  VerifierRegistry bound to DarkPool`);
   console.log();
 
   console.log("Step 7a: Nox paid execution contracts...");
@@ -1924,14 +1980,8 @@ export async function deploy(
         slotAddresses[circuitId],
       ]),
     ),
-    ...(multisigVerifiers === "stub"
-      ? {
-          [REVERTING_VERIFIER.key]: requireDeployed(
-            verifierAddresses,
-            REVERTING_VERIFIER,
-          ),
-        }
-      : {}),
+    [REVERTING_VERIFIER.key]: revertingVerifierAddr,
+    verifierRegistry: verifierRegistryAddr,
     kageVerifier: kageVerifierAddr,
     complianceRegistry: complianceRegistryAddr,
     noxRegistry: noxRegistryAddr,
@@ -2064,6 +2114,7 @@ export async function deploy(
   // cannot be repaired: the roles are wrong and nobody outside the Timelock can still change them.
   const PAUSER_ROLE = await darkPool.PAUSER_ROLE();
   const DP_UPGRADER = await darkPool.UPGRADER_ROLE();
+  const DP_VERIFIER_REGISTRY = await verifierRegistry.VERIFIER_REGISTRY_ROLE();
   const REG_UPGRADER = await noxRegistry.UPGRADER_ROLE();
   const POOL_UPGRADER = await rewardPool.UPGRADER_ROLE();
 
@@ -2104,6 +2155,10 @@ export async function deploy(
     {
       label: "DarkPool.PAUSER",
       has: () => darkPool.hasRole(PAUSER_ROLE, deployer.address),
+    },
+    {
+      label: "DarkPool.VERIFIER_REGISTRY",
+      has: () => darkPool.hasRole(DP_VERIFIER_REGISTRY, deployer.address),
     },
     {
       label: "NoxRegistry.DEFAULT_ADMIN",
@@ -2220,6 +2275,42 @@ export async function deploy(
       ).every(Boolean),
     },
     {
+      label:
+        "VerifierRegistry is bound to DarkPool and is the only, self-administered VERIFIER_REGISTRY holder",
+      ok:
+        (await verifierRegistry.pool()) === darkPoolAddr &&
+        (await darkPool.hasRole(DP_VERIFIER_REGISTRY, verifierRegistryAddr)) &&
+        (await darkPool.getRoleAdmin(DP_VERIFIER_REGISTRY)) ===
+          DP_VERIFIER_REGISTRY &&
+        !(await darkPool.hasRole(DP_VERIFIER_REGISTRY, timelockAddr)),
+    },
+    {
+      label: `VerifierRegistry governor is the Timelock with a ${timelockMinDelay}s delay floor; its guardian is the Guardian Safe`,
+      ok:
+        (await verifierRegistry.governor()) === timelockAddr &&
+        (await verifierRegistry.minGovernorDelay()) === timelockMinDelay &&
+        (await verifierRegistry.guardian()) === guardianSafe &&
+        !(await verifierRegistry.launchControlBurned()) &&
+        (await verifierRegistry.cryptographicEmergencySince()) === 0n,
+    },
+    {
+      label:
+        "VerifierRegistry records every live slot and holds the rest shut with the reverting stub",
+      ok:
+        (await verifierRegistry.heldShutVerifier()) === revertingVerifierAddr &&
+        (
+          await Promise.all(
+            slotKeyHashes.map(
+              async (keyHash, circuitId) =>
+                (await verifierRegistry.liveVerifier(circuitId)) ===
+                (keyHash === null
+                  ? ethers.ZeroAddress
+                  : slotAddresses[circuitId]),
+            ),
+          )
+        ).every(Boolean),
+    },
+    {
       label: "BundleExecutor is linked to DarkPool",
       ok: (await bundleExecutor.DARK_POOL()) === darkPoolAddr,
     },
@@ -2318,6 +2409,7 @@ export async function deploy(
     [govSafe, "govSafe"],
     [guardianSafe, "guardianSafe"],
     [noxEntryPointAddr, "noxEntryPoint"],
+    [verifierRegistryAddr, "verifierRegistry"],
   ]);
   const roleTables: {
     label: string;
@@ -2330,6 +2422,11 @@ export async function deploy(
       roles: [
         { name: "PAUSER_ROLE", role: PAUSER_ROLE, holders: [guardianSafe] },
         { name: "UPGRADER_ROLE", role: DP_UPGRADER, holders: [timelockAddr] },
+        {
+          name: "VERIFIER_REGISTRY_ROLE",
+          role: DP_VERIFIER_REGISTRY,
+          holders: [verifierRegistryAddr],
+        },
       ],
     },
     {
@@ -2675,6 +2772,13 @@ export async function deploy(
         howlPaymentAdapter: [darkPoolAddr, noxEntryPointAddr, false],
         howlMultisigPaymentAdapter: [darkPoolAddr, noxEntryPointAddr, true],
         bundleExecutor: [darkPoolAddr],
+        verifierRegistry: [
+          timelockAddr,
+          timelockMinDelay.toString(),
+          guardianSafe,
+          revertingVerifierAddr,
+          registryGenesis,
+        ],
         complianceRegistry: [
           timelockAddr,
           committeeThreshold.toString(),
@@ -2739,6 +2843,7 @@ export async function deploy(
   console.log("DEPLOYMENT COMPLETE");
   console.log(`  Timelock:      ${timelockAddr}`);
   console.log(`  DarkPool:      ${darkPoolAddr}`);
+  console.log(`  VerifierRegistry: ${verifierRegistryAddr}`);
   console.log(`  NoxRegistry:   ${noxRegistryAddr}`);
   console.log(`  NoxRewardPool: ${rewardPoolAddr}`);
   console.log(`  NoxEntryPoint: ${noxEntryPointAddr}`);

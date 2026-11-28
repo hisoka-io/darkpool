@@ -31,7 +31,7 @@ NETWORK_NAME="${DEPLOYMENT_NAME%%-*}"
 CIRCUITS=(deposit withdraw transfer join split public_claim withdraw_multisig transfer_multisig split_multisig join_multisig swap_intent swap_settle)
 VERIFIERS=(DepositVerifier WithdrawVerifier TransferVerifier JoinVerifier SplitVerifier PublicClaimVerifier WithdrawMultisigVerifier TransferMultisigVerifier SplitMultisigVerifier JoinMultisigVerifier KageVerifier)
 STUB_VERIFIERS=(RevertingVerifier)
-ABIS=(DarkPool IDarkPoolSettlement IProofVerifier RevertingVerifier KageRegistry KageSettlement IKageRegistry NoxRegistry NoxRewardPool NoxExecutionSandbox NoxEntryPoint HowlPaymentAdapter BundleExecutor ComplianceRegistry MockERC20 SokaToken TimelockController)
+ABIS=(DarkPool IDarkPoolSettlement IProofVerifier RevertingVerifier VerifierRegistry KageRegistry KageSettlement IKageRegistry NoxRegistry NoxRewardPool NoxExecutionSandbox NoxEntryPoint HowlPaymentAdapter BundleExecutor ComplianceRegistry MockERC20 SokaToken TimelockController)
 MULTISIG_VERIFIER_NAMES=(WithdrawMultisigVerifier TransferMultisigVerifier SplitMultisigVerifier JoinMultisigVerifier)
 CIRCUIT_SLOTS=10
 
@@ -294,6 +294,7 @@ jq '{
     DarkPoolAdmin: {address: .contracts.darkPoolAdmin, codeHash: .contractCodeHashes.darkPoolAdmin},
     PublicMemoLib: {address: .contracts.publicMemoLib, codeHash: .contractCodeHashes.publicMemoLib}
   },
+  verifierRegistry: {address: .contracts.verifierRegistry, codeHash: .contractCodeHashes.verifierRegistry, constructorArgs: .constructorArgs.verifierRegistry},
   paymentAdapters: {
     standard: {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter},
     multisig: {address: .contracts.howlMultisigPaymentAdapter, codeHash: .contractCodeHashes.howlMultisigPaymentAdapter, constructorArgs: .constructorArgs.howlMultisigPaymentAdapter}
