@@ -1316,7 +1316,11 @@ describe("launch-chain rules: pure checks", function () {
     });
 
     it("names the range a capped provider refuses, and refuses an empty or inverted search", async function () {
+      let reads = 0;
       const capped = async (from: number, to: number): Promise<number[]> => {
+        // A search that never advances would otherwise spin without yielding to the test timeout.
+        reads += 1;
+        if (reads > 100) throw new Error(`read ${reads} times`);
         if (to - from + 1 > 10) {
           throw new Error("query exceeds max block range 10");
         }
@@ -1326,9 +1330,13 @@ describe("launch-chain rules: pure checks", function () {
         "eth_getLogs over blocks 0..49 failed (50 blocks per request; lower LOG_RANGE_BLOCKS if the provider " +
           "caps the range): query exceeds max block range 10",
       );
-      expect(await rejectionOf(readLogsInRanges(0, 99, 0, capped))).to.contain(
-        "log range 0 must be a positive whole number of blocks",
-      );
+      for (const size of [0, 2.5, Number.NaN]) {
+        expect(
+          await rejectionOf(readLogsInRanges(0, 99, size, capped)),
+        ).to.contain(
+          `log range ${size} must be a positive whole number of blocks`,
+        );
+      }
       expect(await rejectionOf(readLogsInRanges(10, 9, 5, capped))).to.contain(
         "log search starts at block 10, above its end block 9",
       );
@@ -1362,6 +1370,18 @@ describe("launch-chain rules: pure checks", function () {
           "KAGE_SCHEDULE_FROM_BLOCK=-1 must be a whole number of at least 0",
         );
       });
+      for (const name of ["KAGE_SCHEDULE_FROM_BLOCK", "LOG_RANGE_BLOCKS"]) {
+        for (const raw of ["1.5", "1e3", "abc", "99999999999999999999"]) {
+          withEnv(
+            { KAGE_SCHEDULE_FROM_BLOCK: "", LOG_RANGE_BLOCKS: "", [name]: raw },
+            () => {
+              expect(errorOf(scheduleScanFromEnv)).to.contain(
+                `${name}=${raw} must be a whole number`,
+              );
+            },
+          );
+        }
+      }
     });
   });
 
@@ -1990,6 +2010,23 @@ describe("Kage module deployment on the in-process chain", function () {
       ).to.contain(
         `The search start block ${latest + 1000} (KAGE_SCHEDULE_FROM_BLOCK) is above the latest block ${latest}`,
       );
+      const lateRecordFile = path.join(DEPLOY_DIR, "kage-late-start.json");
+      const lateRecord = JSON.parse(fs.readFileSync(recordFile, "utf8")) as {
+        meta: { startBlock: number };
+      };
+      lateRecord.meta.startBlock = latest + 1000;
+      fs.writeFileSync(lateRecordFile, JSON.stringify(lateRecord));
+      expect(
+        await rejectionOf(
+          checkScheduledKageRegistration(lateRecordFile, id, {
+            fromBlock: null,
+            rangeBlocks: 3,
+          }),
+        ),
+      ).to.contain(
+        `The search start block ${latest + 1000} (the record's startBlock in ${lateRecordFile}) is above the ` +
+          `latest block ${latest}`,
+      );
     } finally {
       console.log = realLog;
     }
@@ -2217,19 +2254,19 @@ describe("archive-deployment.sh", function () {
   const deployments = DEPLOY_DIR;
   let name: string;
 
-  function archive(deploymentName: string): {
+  function archive(
+    deploymentName: string,
+    env: Record<string, string> = {},
+    script: string = path.join(root, "scripts/archive-deployment.sh"),
+  ): {
     status: number | null;
     output: string;
   } {
-    const r = spawnSync(
-      "bash",
-      [path.join(root, "scripts/archive-deployment.sh"), deploymentName],
-      {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...process.env, DEPLOYMENTS_DIR: deployments },
-      },
-    );
+    const r = spawnSync("bash", [script, deploymentName], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, DEPLOYMENTS_DIR: deployments, ...env },
+    });
     return { status: r.status, output: `${r.stdout}${r.stderr}` };
   }
 
@@ -2480,6 +2517,14 @@ describe("archive-deployment.sh", function () {
         },
         "verifierSlots[0] names ../DepositVerifier, which is not a verifier this archive knows",
       ],
+      [
+        "spaced-verifier",
+        (r) => {
+          r.verifierSlots[2].verifier = `TransferVerifier ${transfer.codeHash}`;
+          r.verifierSlots[2].codeHash = source.verifierSlots[0].codeHash;
+        },
+        `verifierSlots[2] names TransferVerifier ${transfer.codeHash}, which is not a verifier this archive knows`,
+      ],
     ];
     for (const [label, tamper, message] of cases) {
       const record = JSON.parse(JSON.stringify(source)) as typeof source;
@@ -2494,6 +2539,137 @@ describe("archive-deployment.sh", function () {
       expect(r.output, label).to.contain(
         "the compiled verifiers are not the code",
       );
+      expect(r.output, label).to.contain(message);
+      expect(
+        fs.existsSync(path.join(deployments, "archives", broken)),
+        label,
+      ).to.equal(false);
+    }
+  });
+
+  it("refuses before archiving anything when a compiled verifier artifact is missing", function () {
+    const tree = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "archive-tree-")),
+    );
+    try {
+      // The package as the script sees it, with every input linked from the real one except one compiled verifier.
+      const pkg = path.join(tree, "evm-contracts");
+      fs.mkdirSync(path.join(pkg, "scripts"), { recursive: true });
+      const script = path.join(pkg, "scripts/archive-deployment.sh");
+      fs.copyFileSync(path.join(root, "scripts/archive-deployment.sh"), script);
+      fs.symlinkSync(
+        path.join(root, "../circuits"),
+        path.join(tree, "circuits"),
+      );
+      fs.symlinkSync(path.join(root, "contracts"), path.join(pkg, "contracts"));
+      const compiled = path.join(pkg, "artifacts/contracts");
+      fs.mkdirSync(path.join(compiled, "verifiers"), { recursive: true });
+      fs.symlinkSync(
+        path.join(root, "artifacts/contracts/verifiers-stub"),
+        path.join(compiled, "verifiers-stub"),
+      );
+      const realVerifiers = path.join(root, "artifacts/contracts/verifiers");
+      for (const entry of fs.readdirSync(realVerifiers)) {
+        if (entry === "JoinVerifier.sol") continue;
+        fs.symlinkSync(
+          path.join(realVerifiers, entry),
+          path.join(compiled, "verifiers", entry),
+        );
+      }
+      const copy = `${name}-no-compiled-join`;
+      fs.copyFileSync(
+        path.join(deployments, `${name}.json`),
+        path.join(deployments, `${copy}.json`),
+      );
+      const r = archive(copy, {}, script);
+      expect(r.status, r.output).to.equal(1);
+      expect(r.output).to.contain(
+        `compiled verifier not found: ${path.join(compiled, "verifiers/JoinVerifier.sol/HonkVerifier.json")}; ` +
+          "run hardhat compile first",
+      );
+      expect(fs.existsSync(path.join(deployments, "archives", copy))).to.equal(
+        false,
+      );
+    } finally {
+      fs.rmSync(tree, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses, and leaves no archive, when an archived compiled verifier is not the code it checked", function () {
+    const source = JSON.parse(
+      fs.readFileSync(path.join(deployments, `${name}.json`), "utf8"),
+    ) as { verifierSlots: LaunchRecord["verifierSlots"] };
+    const transfer = source.verifierSlots[2];
+    expect(transfer.verifier).to.equal("TransferVerifier");
+    const shim = fs.mkdtempSync(path.join(os.tmpdir(), "archive-cp-"));
+    try {
+      // A cp that swaps the archived TransferVerifier artifact after copying it, as a change mid-run would.
+      const realCp = spawnSync("bash", ["-c", "command -v cp"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      fs.writeFileSync(
+        path.join(shim, "cp"),
+        [
+          "#!/usr/bin/env bash",
+          `"${realCp}" "$@" || exit`,
+          'dest="${@: -1}"',
+          'case "${dest}" in */verifiers/TransferVerifier.json) printf \'{"deployedBytecode":"0x00"}\' > "${dest}" ;; esac',
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      const copy = `${name}-swapped-copy`;
+      fs.copyFileSync(
+        path.join(deployments, `${name}.json`),
+        path.join(deployments, `${copy}.json`),
+      );
+      const r = archive(copy, { PATH: `${shim}:${process.env.PATH ?? ""}` });
+      expect(r.status, r.output).to.equal(1);
+      expect(r.output).to.contain("archived copies differ from the build");
+      expect(r.output).to.contain(
+        `TransferVerifier runtime code keccak256 ${ethers.keccak256("0x00")}, record verifierSlots[2] ` +
+          transfer.codeHash,
+      );
+      expect(fs.existsSync(path.join(deployments, "archives", copy))).to.equal(
+        false,
+      );
+    } finally {
+      fs.rmSync(shim, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a record whose verifier slot entry or verifier name is not plain data", function () {
+    const source = JSON.parse(
+      fs.readFileSync(path.join(deployments, `${name}.json`), "utf8"),
+    ) as { verifierSlots: unknown[] };
+    const cases: [string, (r: typeof source) => void, string][] = [
+      [
+        "slot-number",
+        (r) => {
+          r.verifierSlots[0] = 5;
+        },
+        "Cannot index number",
+      ],
+      [
+        "verifier-object",
+        (r) => {
+          (r.verifierSlots[1] as { verifier: unknown }).verifier = {
+            name: "WithdrawVerifier",
+          };
+        },
+        "cannot read the deployed verifier code hashes",
+      ],
+    ];
+    for (const [label, tamper, message] of cases) {
+      const record = JSON.parse(JSON.stringify(source)) as typeof source;
+      tamper(record);
+      const broken = `${name}-${label}`;
+      fs.writeFileSync(
+        path.join(deployments, `${broken}.json`),
+        JSON.stringify(record),
+      );
+      const r = archive(broken);
+      expect(r.status, label).to.not.equal(0);
       expect(r.output, label).to.contain(message);
       expect(
         fs.existsSync(path.join(deployments, "archives", broken)),

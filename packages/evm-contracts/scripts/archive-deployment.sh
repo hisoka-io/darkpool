@@ -163,14 +163,17 @@ runtime_code_hashes() {
 verifier_code_problems() {
   local compiled_dir="$1" deployed verifier expected where hash i
   local -a verifiers=() expected_hashes=() sources=() artifacts=() hashes=()
+  # Tab-separated with @tsv escaping, so a record value holding spaces stays one field and cannot shift its code
+  # hash out of the comparison; a value that is not a scalar makes jq fail.
   if ! deployed=$(jq -r '
-    ((.verifierSlots // [])[] | "\(.verifier) \(.codeHash) verifierSlots[\(.circuitId)]"),
-    "KageVerifier \(.contractCodeHashes.kageVerifier // "missing") contractCodeHashes.kageVerifier"
+    ((.verifierSlots // [])[] | [.verifier, .codeHash, "verifierSlots[\(.circuitId)]"]),
+    ["KageVerifier", (.contractCodeHashes.kageVerifier // "missing"), "contractCodeHashes.kageVerifier"]
+    | @tsv
   ' "${DEPLOYMENT_FILE}"); then
     echo "cannot read the deployed verifier code hashes from ${DEPLOYMENT_FILE}"
     return
   fi
-  while read -r verifier expected where; do
+  while IFS=$'\t' read -r verifier expected where; do
     if [[ " ${VERIFIERS[*]} ${STUB_VERIFIERS[*]} " != *" ${verifier} "* ]]; then
       echo "${where} names ${verifier}, which is not a verifier this archive knows"
       continue
