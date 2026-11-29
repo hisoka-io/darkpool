@@ -2,7 +2,7 @@ import type { Point } from "@zk-kit/baby-jubjub";
 import { decodeHisokaAddress, type IDarkAccount } from "@hisoka/wallets";
 import { planKeySweep } from "@hisoka/wallets/tx";
 import { describeCause, WalletRuntimeError } from "../errors.js";
-import { DISCOVERY_LOOKAHEAD } from "../discovery/sync.js";
+import { DISCOVERY_LOOKAHEAD, MAX_DISCOVERY_INDEX } from "../discovery/sync.js";
 import type { NoteStore, StoredNote } from "../store/noteStore.js";
 import type { SpendPipeline } from "./pipeline.js";
 
@@ -12,6 +12,8 @@ export interface AccountSweepDeps {
   readonly account: Pick<IDarkAccount, "getSelfSpendPub" | "getIncomingPub">;
   /** Brings discovery and the nullifier sweep to the chain head before the notes are read. */
   readonly sync: () => Promise<void>;
+  /** Highest incoming address index issued (the PSS counter), the same reading `WalletSyncDeps.highWater` takes. */
+  readonly highWater: () => Promise<{ readonly incoming: number }>;
 }
 
 export interface AccountSweepOptions {
@@ -76,13 +78,9 @@ function samePoint(a: Point<bigint>, b: Point<bigint>): boolean {
   return a[0] === b[0] && a[1] === b[1];
 }
 
-async function destinationPoint(
-  destination: string,
-  deps: AccountSweepDeps,
-): Promise<Point<bigint>> {
-  let inPub: Point<bigint>;
+function decodeDestination(destination: string): Point<bigint> {
   try {
-    inPub = decodeHisokaAddress(destination).inPub;
+    return decodeHisokaAddress(destination).inPub;
   } catch (cause) {
     throw new WalletRuntimeError(
       "SWEEP_DESTINATION_INVALID",
@@ -91,13 +89,37 @@ async function destinationPoint(
       cause,
     );
   }
+}
+
+/**
+ * Refuses a destination the swept account owns. The incoming window covers every address issued (unpaid ones
+ * included) and every address discovery found used, plus the lookahead, read after `sync` so the notes found
+ * by that sync count.
+ */
+async function refuseOwnDestination(
+  destination: string,
+  inPub: Point<bigint>,
+  deps: AccountSweepDeps,
+): Promise<void> {
   const own = [await deps.account.getSelfSpendPub()];
-  const highest = deps.notes.notes.reduce(
+  const received = deps.notes.notes.reduce(
     (max, n) =>
       n.origin === "incoming" ? Math.max(max, n.derivationIndex) : max,
     0,
   );
-  for (let i = 0; i <= highest + DISCOVERY_LOOKAHEAD; i++) {
+  const issued = (await deps.highWater()).incoming;
+  if (!Number.isSafeInteger(issued) || issued < 0) {
+    throw new WalletRuntimeError(
+      "SWEEP_ABORTED",
+      `the incoming address high-water ${issued} is not a non-negative integer, so the own-account check cannot run`,
+      { highWater: String(issued), swept: "0", planned: "0" },
+    );
+  }
+  const last = Math.min(
+    MAX_DISCOVERY_INDEX,
+    Math.max(received, issued) + DISCOVERY_LOOKAHEAD,
+  );
+  for (let i = 0; i <= last; i++) {
     own.push(await deps.account.getIncomingPub(BigInt(i)));
   }
   if (own.some((p) => samePoint(p, inPub))) {
@@ -107,13 +129,12 @@ async function destinationPoint(
       { destination, reason: "OWN_ACCOUNT" },
     );
   }
-  return inPub;
 }
 
 /**
  * The theft response: moves every unspent note of the account, whole, to one address of a fresh account, one
- * transfer per note in `planKeySweep` order (asset by asset, largest note first). Run it as soon as a key may be stolen; the thief's copy of the key spends as
- * fast as the owner's.
+ * transfer per note in `planKeySweep` order (asset by asset, largest note first). Run it as soon as a key may be
+ * stolen; the thief's copy of the key spends as fast as the owner's.
  *
  * Each note's failure is recorded and the sweep moves on to the next note, so one contested note never holds the
  * rest back. A note left in `unswept` stays where it was: `INPUT_SPENT` means it was spent elsewhere first,
@@ -127,8 +148,9 @@ export async function sweepAccount(
   destination: string,
   options: AccountSweepOptions = {},
 ): Promise<AccountSweepResult> {
-  const recipient = await destinationPoint(destination, deps);
+  const recipient = decodeDestination(destination);
   await deps.sync();
+  await refuseOwnDestination(destination, recipient, deps);
   const unspent = deps.notes.notes.filter((n) => n.spent === null);
   const byLeaf = new Map(unspent.map((n) => [n.leafIndex, n]));
   const treeOrder = [...unspent]

@@ -17,7 +17,7 @@ the first minutes count.
    import { sweepAccount } from "@hisoka/wallet-runtime";
 
    const result = await sweepAccount(
-     { pipeline, notes, account, sync },
+     { pipeline, notes, account, sync, highWater },
      freshAddress,
      { onProgress: (event) => show(event) },
    );
@@ -25,7 +25,8 @@ the first minutes count.
 
    It brings discovery and the nullifier sweep to the chain head, then moves every unspent note, whole, to the
    fresh address: one private transfer per note, asset by asset, largest note first (`assetOrder` puts the
-   assets you name first). It refuses an address that belongs to the account being swept.
+   assets you name first). It refuses an address that belongs to the account being swept, including every
+   address the account has issued (`highWater` is the address counter, `AddressIssuer.highWater`), paid or not.
 
 3. Read the result. `swept` lists every note that moved. `unswept` lists each note that did not, with its error
    code: `INPUT_SPENT` means it was spent elsewhere first; `LEASE_HELD`, `INPUT_PENDING` and `SUBMIT_FAILED` clear

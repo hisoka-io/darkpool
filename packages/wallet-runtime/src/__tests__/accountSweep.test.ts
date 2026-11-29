@@ -19,9 +19,11 @@ import {
   ASSET,
   evenIncomingIndex,
   evenSelfIndex,
+  memoTo,
   selfNote,
 } from "./fixtures/mint.js";
 import { COMPLIANCE_PK } from "./fixtures/pool.js";
+import { DISCOVERY_LOOKAHEAD } from "../discovery/sync.js";
 
 async function freshAddress(
   env: RuntimeEnv,
@@ -32,7 +34,7 @@ async function freshAddress(
   return { address: encodeHisokaAddress({ inPub }), inPub };
 }
 
-function deps(env: RuntimeEnv) {
+function deps(env: RuntimeEnv, issued = 0) {
   return {
     pipeline: env.pipeline,
     notes: env.notes,
@@ -40,6 +42,7 @@ function deps(env: RuntimeEnv) {
     sync: async () => {
       await env.refresh();
     },
+    highWater: async () => ({ incoming: issued }),
   };
 }
 
@@ -303,6 +306,43 @@ describe(
         expect(err.code).toBe("SWEEP_DESTINATION_INVALID");
         expect(err.context.reason).toBe(reason);
       }
+      expect(env.submitter.calls).toEqual([]);
+    });
+
+    it("refuses an own address issued but never paid, and one past a note the first sync finds", async () => {
+      const env = await runtimeEnv();
+      await funded(env, [10n]);
+      const ownAt = async (from: number): Promise<string> =>
+        encodeHisokaAddress({
+          inPub: await env.alice.getIncomingPub(
+            BigInt(await evenIncomingIndex(env.alice, from)),
+          ),
+        });
+      const issuedOnly = await ownAt(DISCOVERY_LOOKAHEAD + 5);
+      const unpaid = await failure(
+        sweepAccount(deps(env, DISCOVERY_LOOKAHEAD + 10), issuedOnly),
+      );
+      expect(unpaid.code).toBe("SWEEP_DESTINATION_INVALID");
+      expect(unpaid.context.reason).toBe("OWN_ACCOUNT");
+
+      const pastIndex = await evenIncomingIndex(
+        env.alice,
+        DISCOVERY_LOOKAHEAD + 1,
+      );
+      const paidIndex = await evenIncomingIndex(
+        env.alice,
+        pastIndex - DISCOVERY_LOOKAHEAD,
+      );
+      env.pool.chain.mine();
+      await env.pool.insertMemo(
+        env.pool.chain.head,
+        await memoTo(env.alice, paidIndex, 4n, COMPLIANCE_PK[0]!, 11n),
+      );
+      const pastPaid = await ownAt(pastIndex);
+      expect(env.notes.notes.some((n) => n.origin === "incoming")).toBe(false);
+      const found = await failure(sweepAccount(deps(env), pastPaid));
+      expect(found.code).toBe("SWEEP_DESTINATION_INVALID");
+      expect(found.context.reason).toBe("OWN_ACCOUNT");
       expect(env.submitter.calls).toEqual([]);
     });
 
