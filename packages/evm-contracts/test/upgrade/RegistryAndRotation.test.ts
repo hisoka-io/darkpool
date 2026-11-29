@@ -418,6 +418,39 @@ describe("Verifier backward-compat + compliance rotation", function () {
       ).to.be.revertedWithCustomError(darkPool, "InvalidComplianceKeyPoint");
     });
 
+    it("opens no overlap at genesis: the never-set key (0,0) is stale from the first block", async function () {
+      const { darkPool, alice } = await deployDarkPoolFixture();
+      expect([...(await darkPool.complianceKey())]).to.deep.equal([
+        COMPLIANCE_PK[0],
+        COMPLIANCE_PK[1],
+        1n,
+      ]);
+      expect([...(await darkPool.previousComplianceKey())]).to.deep.equal([
+        0n,
+        0n,
+        0n,
+        0n,
+      ]);
+
+      const zero = ethers.ZeroHash;
+      const filler = ethers.zeroPadValue("0x01", 32);
+      const depositInputs = [zero, zero, ...Array(11).fill(filler)];
+      const withdrawInputs = Array(17).fill(filler);
+      withdrawInputs[3] = zero;
+      withdrawInputs[4] = zero;
+      withdrawInputs[6] = await darkPool.getCurrentRoot();
+      const anyProof = "0x" + "11".repeat(64);
+      for (const elapsed of [1, 6 * 24 * 3600]) {
+        await time.increase(elapsed);
+        await expect(
+          darkPool.connect(alice).deposit(anyProof, depositInputs),
+        ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
+        await expect(
+          darkPool.connect(alice).withdraw(anyProof, withdrawInputs),
+        ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
+      }
+    });
+
     it("reverts rotation from a non-UPGRADER account", async function () {
       const { darkPool, alice } = await deployDarkPoolFixture();
       await expect(
