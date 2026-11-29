@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
-import {Poseidon2} from "./Poseidon/Poseidon2.sol";
-import {Field} from "./Poseidon/Field.sol";
 import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
 import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
 import {PublicMemoLib} from "./libraries/PublicMemoLib.sol";
@@ -16,6 +14,18 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+
+uint256 constant CIRCUIT_DEPOSIT = 0;
+uint256 constant CIRCUIT_WITHDRAW = 1;
+uint256 constant CIRCUIT_TRANSFER = 2;
+uint256 constant CIRCUIT_JOIN = 3;
+uint256 constant CIRCUIT_SPLIT = 4;
+uint256 constant CIRCUIT_PUBLIC_CLAIM = 5;
+uint256 constant CIRCUIT_WITHDRAW_MULTISIG = 6;
+uint256 constant CIRCUIT_TRANSFER_MULTISIG = 7;
+uint256 constant CIRCUIT_SPLIT_MULTISIG = 8;
+uint256 constant CIRCUIT_JOIN_MULTISIG = 9;
+uint256 constant CIRCUIT_COUNT = 10;
 
 /**
  * @title Hisoka DarkPool
@@ -42,22 +52,8 @@ contract DarkPool is
     ///         time including any pause. It leaves an unpaused exit window only while every pause is shorter than it.
     uint64 public constant COMPLIANCE_KEY_OVERLAP = 7 days;
 
-    uint256 private constant CIRCUIT_DEPOSIT = 0;
-    uint256 private constant CIRCUIT_WITHDRAW = 1;
-    uint256 private constant CIRCUIT_TRANSFER = 2;
-    uint256 private constant CIRCUIT_JOIN = 3;
-    uint256 private constant CIRCUIT_SPLIT = 4;
-    uint256 private constant CIRCUIT_PUBLIC_CLAIM = 5;
-    uint256 private constant CIRCUIT_WITHDRAW_MULTISIG = 6;
-    uint256 private constant CIRCUIT_TRANSFER_MULTISIG = 7;
-    uint256 private constant CIRCUIT_SPLIT_MULTISIG = 8;
-    uint256 private constant CIRCUIT_JOIN_MULTISIG = 9;
-    uint256 private constant CIRCUIT_COUNT = 10;
-
     /// @dev Words per module output: leaf, eph_pub.x, 7-word ciphertext.
     uint256 private constant MODULE_OUTPUT_WORDS = 9;
-
-    uint32 private constant MERKLE_TREE_DEPTH = 32;
 
     /// @dev An action that leaves this many leaves pending, or any pending leaf this long after the last
     ///      checkpoint, saves a root before it returns.
@@ -117,6 +113,9 @@ contract DarkPool is
     error AssetPolicyHasNoCode();
     error FrontierMismatch(bytes32 folded, bytes32 latestRoot);
     error CheckpointsAlreadyActive();
+    /// @dev MerkleTreeLib.init's errors, raised from this address by DarkPoolAdmin.initializePool.
+    error AlreadyInitialized();
+    error InvalidDepth();
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -283,9 +282,6 @@ contract DarkPool is
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;
 
-    bytes32 private constant GENESIS_DOMAIN_TAG =
-        keccak256("hisoka.darkpool.genesis");
-
     function _treeStorage() private pure returns (TreeStorage storage $) {
         assembly {
             $.slot := TREE_LOCATION
@@ -371,11 +367,16 @@ contract DarkPool is
     }
 
     modifier nonReentrant() {
+        _nonReentrantBefore();
+        _;
+        _reentrancyStorage().status = NOT_ENTERED;
+    }
+
+    /// @dev Out of the modifier body so every guarded entrypoint shares one copy of the check.
+    function _nonReentrantBefore() private {
         ReentrancyStorage storage $ = _reentrancyStorage();
         if ($.status == ENTERED) revert ReentrancyGuardReentrantCall();
         $.status = ENTERED;
-        _;
-        $.status = NOT_ENTERED;
     }
 
     /// @dev Runs after the action body, inside nonReentrant, so the action's own outputs are under the root.
@@ -430,29 +431,17 @@ contract DarkPool is
         // Self-administered, so the admin cannot hand slot writes to anyone that skips the registry's add rules.
         _setRoleAdmin(VERIFIER_REGISTRY_ROLE, VERIFIER_REGISTRY_ROLE);
 
-        _setVerifier(CIRCUIT_DEPOSIT, p.depositVerifier);
-        _setVerifier(CIRCUIT_WITHDRAW, p.withdrawVerifier);
-        _setVerifier(CIRCUIT_TRANSFER, p.transferVerifier);
-        _setVerifier(CIRCUIT_JOIN, p.joinVerifier);
-        _setVerifier(CIRCUIT_SPLIT, p.splitVerifier);
-        _setVerifier(CIRCUIT_PUBLIC_CLAIM, p.publicClaimVerifier);
-        _setVerifier(CIRCUIT_WITHDRAW_MULTISIG, p.withdrawMultisigVerifier);
-        _setVerifier(CIRCUIT_TRANSFER_MULTISIG, p.transferMultisigVerifier);
-        _setVerifier(CIRCUIT_SPLIT_MULTISIG, p.splitMultisigVerifier);
-        _setVerifier(CIRCUIT_JOIN_MULTISIG, p.joinMultisigVerifier);
-
-        DarkPoolAdmin.rotateComplianceKey(
+        // `p` is the call's only argument, so msg.data[4:] is its ABI encoding; forwarding it whole avoids
+        // re-encoding eighteen fields here.
+        DarkPoolAdmin.initializePool(
+            msg.data[4:],
+            _verifierStorage(),
             _complianceStorage(),
-            p.compliancePkX,
-            p.compliancePkY,
-            COMPLIANCE_KEY_OVERLAP
+            _treeStorage().tree,
+            _checkpointStorage(),
+            COMPLIANCE_KEY_OVERLAP,
+            ROOT_EPOCH
         );
-
-        _treeStorage().tree.init(MERKLE_TREE_DEPTH);
-        bytes32 genesis = _genesisLeaf();
-        _treeStorage().tree.insert(genesis);
-        _treeStorage().tree.checkpoint(_checkpointStorage(), ROOT_EPOCH);
-        emit GenesisSeeded(block.chainid, genesis);
     }
 
     /// @notice Turns on checkpoint roots for a pool upgraded in place from per-insert roots. Run atomically
@@ -463,38 +452,13 @@ contract DarkPool is
         reinitializer(2)
         onlyRole(UPGRADER_ROLE)
     {
-        MerkleTreeLib.Tree storage tree = _treeStorage().tree;
-        MerkleTreeLib.Checkpoint storage cp = _checkpointStorage();
-        if (cp.savedAt != 0) revert CheckpointsAlreadyActive();
-        bytes32 folded = tree.computeRoot();
-        bytes32 latest = tree.latestRoot;
-        if (folded != latest) revert FrontierMismatch(folded, latest);
-        uint256 n = tree.nextLeafIndex;
-        cp.leafCount = uint64(n);
-        cp.savedAt = uint64(block.timestamp);
-        if (tree.rootStamps[latest] == MerkleTreeLib.STAMP_KNOWN) {
-            tree.rootStamps[latest] = MerkleTreeLib.stampOf(
-                block.timestamp,
-                true
-            );
-        }
-        emit MerkleTreeLib.CheckpointSaved(latest, n);
+        DarkPoolAdmin.initializeLazy(_treeStorage().tree, _checkpointStorage());
     }
 
     /// @notice Saves a root over every pending leaf. Anyone may call it, it pays nothing, it is a no-op when
     ///         nothing is pending, and no pause stops it: the exit path needs roots over the newest notes.
     function checkpoint() external nonReentrant {
         _treeStorage().tree.checkpoint(_checkpointStorage(), ROOT_EPOCH);
-    }
-
-    /// @dev Poseidon2(domain, chainid) chain-binds every root against cross-chain replay, and is a
-    /// non-spendable sentinel so a spend with packed parents 0 is unambiguously a deposit.
-    function _genesisLeaf() private view returns (bytes32) {
-        uint256 domain = uint256(GENESIS_DOMAIN_TAG) % BN254_FR;
-        Field.Type[] memory inputs = new Field.Type[](2);
-        inputs[0] = Field.toField(domain);
-        inputs[1] = Field.toField(block.chainid);
-        return Field.toBytes32(Poseidon2.hash(inputs));
     }
 
     function _authorizeUpgrade(
@@ -510,7 +474,7 @@ contract DarkPool is
         uint256 circuitId,
         address newVerifier
     ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
-        _setVerifier(circuitId, newVerifier);
+        DarkPoolAdmin.setVerifier(_verifierStorage(), circuitId, newVerifier);
     }
 
     /// @notice Register `controller` as a settlement module verified by `moduleVerifier`, with a public-input
@@ -572,11 +536,7 @@ contract DarkPool is
     function setAssetPolicy(
         address newPolicy
     ) external onlyRole(UPGRADER_ROLE) {
-        if (newPolicy != address(0) && newPolicy.code.length == 0)
-            revert AssetPolicyHasNoCode();
-        AssetPolicyStorage storage a = _assetPolicyStorage();
-        emit AssetPolicyUpdated(a.policy, newPolicy);
-        a.policy = newPolicy;
+        DarkPoolAdmin.setAssetPolicy(_assetPolicyStorage(), newPolicy);
     }
 
     /// @notice The entry-only asset policy; zero means every ERC-20 may enter.
@@ -604,11 +564,7 @@ contract DarkPool is
     ///         allowed again. For a compromised previous key, or to replace a bad current key. Exits stay open
     ///         through the current key; notes already minted against the previous key stay spendable.
     function revokePreviousComplianceKey() external onlyRole(PAUSER_ROLE) {
-        ComplianceStorage storage c = _complianceStorage();
-        if (block.timestamp >= c.previousExpiresAt)
-            revert NoComplianceKeyOverlap();
-        c.previousExpiresAt = uint64(block.timestamp);
-        emit PreviousComplianceKeyRevoked(c.version - 1);
+        DarkPoolAdmin.revokePreviousComplianceKey(_complianceStorage());
     }
 
     /// @notice Current compliance public key and its version; notes must mint against this pair.
@@ -949,15 +905,6 @@ contract DarkPool is
         IERC20(asset).safeTransferFrom(msg.sender, address(this), value);
         if (IERC20(asset).balanceOf(address(this)) - bal0 != value)
             revert FeeOnTransferUnsupported();
-    }
-
-    function _setVerifier(uint256 circuitId, address newVerifier) internal {
-        if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId();
-        DarkPoolAdmin.requireVerifierCode(newVerifier);
-        VerifierStorage storage v = _verifierStorage();
-        address previousVerifier = v.verifiers[circuitId];
-        v.verifiers[circuitId] = newVerifier;
-        emit VerifierUpdated(circuitId, previousVerifier, newVerifier);
     }
 
     function _verifier(uint256 circuitId) internal view returns (address) {

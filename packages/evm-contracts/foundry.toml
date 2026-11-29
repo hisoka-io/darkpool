@@ -10,7 +10,8 @@ cache_path = "foundry-cache"
 libs = ["node_modules"]
 solc = "0.8.28"
 optimizer = true
-optimizer_runs = 200
+# Matches the DarkPool override in hardhat.config.ts, so the invariants run the bytecode that ships.
+optimizer_runs = 100
 evm_version = "cancun"
 skip = [
   "contracts/verifiers/**",

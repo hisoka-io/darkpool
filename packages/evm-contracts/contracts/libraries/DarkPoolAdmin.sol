@@ -1,22 +1,98 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
-import {DarkPool} from "../DarkPool.sol";
+import {DarkPool, CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_PUBLIC_CLAIM, CIRCUIT_WITHDRAW_MULTISIG, CIRCUIT_TRANSFER_MULTISIG, CIRCUIT_SPLIT_MULTISIG, CIRCUIT_JOIN_MULTISIG} from "../DarkPool.sol";
+import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION, HATCH_WINDOW, HATCH_RATE_BPS, BPS} from "../exit/ExitControls.sol";
 import {BabyJubJub} from "./BabyJubJub.sol";
+import {MerkleTreeLib} from "./MerkleTreeLib.sol";
+import {Poseidon2} from "../Poseidon/Poseidon2.sol";
+import {Field} from "../Poseidon/Field.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /**
  * @title DarkPoolAdmin
- * @notice DarkPool's settlement-module administration and compliance-key rotation, kept out of the pool's
- *         runtime code for EIP-170 room.
+ * @notice DarkPool's cold code: initialization and the lazy-root migration, verifier-slot writes, settlement-module
+ *         and asset-policy administration, compliance-key rotation and revocation, the exit hatch's outflow meter, the
+ *         hard-pause bookkeeping and the kernel freeze. Kept out of the pool's runtime code for EIP-170 room.
  * @dev A linked public library: DarkPool delegatecalls it from entrypoints that have already checked the caller's
  *      role, so it writes the pool's own namespaced storage, keeps the caller's msg.sender, and its events and
  *      errors come from the pool's address with the pool's declarations. It holds no state and no owner; a change
  *      ships only as a new DarkPool implementation through the upgrade path.
  */
 library DarkPoolAdmin {
+    using MerkleTreeLib for MerkleTreeLib.Tree;
+
     uint256 private constant MAX_MODULE_NULLIFIERS = 16;
     uint256 private constant MAX_MODULE_OUTPUTS = 16;
     uint256 private constant MAX_MODULE_EXTRAS = 8;
+
+    uint32 private constant MERKLE_TREE_DEPTH = 32;
+    bytes32 private constant GENESIS_DOMAIN_TAG =
+        keccak256("hisoka.darkpool.genesis");
+
+    /// @dev `encodedParams` is the ABI encoding of DarkPool.InitParams. Wires the ten circuit verifiers, seeds
+    ///      compliance key version 1, then initializes the tree, seeds the genesis leaf at index 0 and saves the
+    ///      first checkpoint.
+    function initializePool(
+        bytes calldata encodedParams,
+        DarkPool.VerifierStorage storage v,
+        DarkPool.ComplianceStorage storage c,
+        MerkleTreeLib.Tree storage tree,
+        MerkleTreeLib.Checkpoint storage cp,
+        uint64 overlap,
+        uint256 rootEpoch
+    ) external {
+        DarkPool.InitParams memory p = abi.decode(
+            encodedParams,
+            (DarkPool.InitParams)
+        );
+        _setVerifier(v, CIRCUIT_DEPOSIT, p.depositVerifier);
+        _setVerifier(v, CIRCUIT_WITHDRAW, p.withdrawVerifier);
+        _setVerifier(v, CIRCUIT_TRANSFER, p.transferVerifier);
+        _setVerifier(v, CIRCUIT_JOIN, p.joinVerifier);
+        _setVerifier(v, CIRCUIT_SPLIT, p.splitVerifier);
+        _setVerifier(v, CIRCUIT_PUBLIC_CLAIM, p.publicClaimVerifier);
+        _setVerifier(v, CIRCUIT_WITHDRAW_MULTISIG, p.withdrawMultisigVerifier);
+        _setVerifier(v, CIRCUIT_TRANSFER_MULTISIG, p.transferMultisigVerifier);
+        _setVerifier(v, CIRCUIT_SPLIT_MULTISIG, p.splitMultisigVerifier);
+        _setVerifier(v, CIRCUIT_JOIN_MULTISIG, p.joinMultisigVerifier);
+
+        rotateComplianceKey(c, p.compliancePkX, p.compliancePkY, overlap);
+
+        tree.init(MERKLE_TREE_DEPTH);
+        bytes32 genesis = _genesisLeaf();
+        tree.insert(genesis);
+        tree.checkpoint(cp, rootEpoch);
+        emit DarkPool.GenesisSeeded(block.chainid, genesis);
+    }
+
+    function initializeLazy(
+        MerkleTreeLib.Tree storage tree,
+        MerkleTreeLib.Checkpoint storage cp
+    ) external {
+        if (cp.savedAt != 0) revert DarkPool.CheckpointsAlreadyActive();
+        bytes32 folded = tree.computeRoot();
+        bytes32 latest = tree.latestRoot;
+        if (folded != latest) revert DarkPool.FrontierMismatch(folded, latest);
+        uint256 n = tree.nextLeafIndex;
+        cp.leafCount = uint64(n);
+        cp.savedAt = uint64(block.timestamp);
+        if (tree.rootStamps[latest] == MerkleTreeLib.STAMP_KNOWN) {
+            tree.rootStamps[latest] = MerkleTreeLib.stampOf(
+                block.timestamp,
+                true
+            );
+        }
+        emit MerkleTreeLib.CheckpointSaved(latest, n);
+    }
+
+    function setVerifier(
+        DarkPool.VerifierStorage storage v,
+        uint256 circuitId,
+        address newVerifier
+    ) external {
+        _setVerifier(v, circuitId, newVerifier);
+    }
 
     function registerSettlementModule(
         DarkPool.SettlementStorage storage s,
@@ -94,13 +170,14 @@ library DarkPoolAdmin {
         emit DarkPool.ModuleEnabled(controller);
     }
 
-    /// @dev Also seeds version 1 at initialize, where the fresh namespace holds version 0.
+    /// @dev Also seeds version 1 at initialize, where the fresh namespace holds version 0. Public so
+    ///      initializePool reaches it with a jump.
     function rotateComplianceKey(
         DarkPool.ComplianceStorage storage c,
         uint256 newX,
         uint256 newY,
         uint64 overlap
-    ) external {
+    ) public {
         if (!BabyJubJub.isValidPoint(newX, newY))
             revert DarkPool.InvalidComplianceKeyPoint();
         if (block.timestamp < c.previousExpiresAt)
@@ -119,10 +196,132 @@ library DarkPoolAdmin {
         emit DarkPool.ComplianceKeyRotated(oldVersion, newVersion, newX, newY);
     }
 
-    /// @dev Internal, so DarkPool's circuit-verifier path inlines the same check without a delegatecall.
+    function revokePreviousComplianceKey(
+        DarkPool.ComplianceStorage storage c
+    ) external {
+        if (block.timestamp >= c.previousExpiresAt)
+            revert DarkPool.NoComplianceKeyOverlap();
+        c.previousExpiresAt = uint64(block.timestamp);
+        emit DarkPool.PreviousComplianceKeyRevoked(c.version - 1);
+    }
+
+    function setAssetPolicy(
+        DarkPool.AssetPolicyStorage storage a,
+        address newPolicy
+    ) external {
+        if (newPolicy != address(0) && newPolicy.code.length == 0)
+            revert DarkPool.AssetPolicyHasNoCode();
+        emit DarkPool.AssetPolicyUpdated(a.policy, newPolicy);
+        a.policy = newPolicy;
+    }
+
+    /// @dev ExitControls calls this only while soft-paused, after `whenHatchOpen`.
+    function meterHatchOutflow(
+        ExitControls.ExitStorage storage $,
+        address asset,
+        uint256 value
+    ) external {
+        (uint256 base, uint256 used, uint256 cap) = _hatchFlow($, asset);
+        uint256 window = block.timestamp / HATCH_WINDOW;
+        uint256 total = used + value;
+        if (total > cap)
+            revert ExitControls.HatchOutflowCapped(
+                asset,
+                cap - used,
+                (window + 1) * HATCH_WINDOW
+            );
+        $.flows[asset] = ExitControls.HatchFlow({
+            base: base,
+            used: total,
+            epoch: $.pauseEpoch,
+            window: uint64(window)
+        });
+    }
+
+    /// @dev ExitControls calls this only while soft-paused and not hard-paused.
+    function hatchRemaining(
+        ExitControls.ExitStorage storage $,
+        address asset
+    ) external view returns (uint256) {
+        (, uint256 used, uint256 cap) = _hatchFlow($, asset);
+        return cap - used;
+    }
+
+    /// @dev ExitControls has checked the cooldown and set the soft pause when the pool was not paused.
+    function startHardPause(
+        ExitControls.ExitStorage storage $,
+        bool wasPaused
+    ) external {
+        $.softPauseLapses = !wasPaused;
+        uint256 until = block.timestamp + HARD_PAUSE_DURATION;
+        $.hardPausedUntil = uint64(until);
+        $.nextHardPauseAt = uint64(until + HARD_PAUSE_COOLDOWN);
+        emit ExitControls.HardPaused(msg.sender, until);
+    }
+
+    function liftHardPause(ExitControls.ExitStorage storage $) external {
+        if (block.timestamp >= $.hardPausedUntil)
+            revert ExitControls.NotHardPaused();
+        $.hardPausedUntil = uint64(block.timestamp);
+        $.nextHardPauseAt = uint64(block.timestamp + HARD_PAUSE_COOLDOWN);
+        emit ExitControls.HardPauseLifted(msg.sender);
+    }
+
+    function freezeKernel(ExitControls.ExitStorage storage $) external {
+        uint256 sunset = $.kernelSunsetAt;
+        if (sunset == 0 || block.timestamp < sunset)
+            revert ExitControls.KernelSunsetNotReached(sunset);
+        if ($.kernelFrozen) revert ExitControls.KernelUpgradesFrozen();
+        $.kernelFrozen = true;
+        emit ExitControls.KernelFrozen(msg.sender);
+    }
+
     function requireVerifierCode(address candidate) internal view {
         if (candidate == address(0)) revert DarkPool.ZeroAddress();
         if (candidate.code.length == 0) revert DarkPool.VerifierHasNoCode();
+    }
+
+    function _setVerifier(
+        DarkPool.VerifierStorage storage v,
+        uint256 circuitId,
+        address newVerifier
+    ) private {
+        if (circuitId >= CIRCUIT_COUNT) revert DarkPool.UnknownCircuitId();
+        requireVerifierCode(newVerifier);
+        address previousVerifier = v.verifiers[circuitId];
+        v.verifiers[circuitId] = newVerifier;
+        emit DarkPool.VerifierUpdated(circuitId, previousVerifier, newVerifier);
+    }
+
+    /// @dev Poseidon2(domain, chainid) chain-binds every root against cross-chain replay, and is a
+    /// non-spendable sentinel so a spend with packed parents 0 is unambiguously a deposit.
+    function _genesisLeaf() private view returns (bytes32) {
+        uint256 domain = uint256(GENESIS_DOMAIN_TAG) % Field.PRIME;
+        Field.Type[] memory inputs = new Field.Type[](2);
+        inputs[0] = Field.toField(domain);
+        inputs[1] = Field.toField(block.chainid);
+        return Field.toBytes32(Poseidon2.hash(inputs));
+    }
+
+    /// @dev The flow as of now: a new episode (or an unset base) re-snapshots the balance, a new window resets `used`.
+    ///      A base too small to yield a nonzero share releases in full, so dust never stays behind.
+    function _hatchFlow(
+        ExitControls.ExitStorage storage $,
+        address asset
+    ) private view returns (uint256 base, uint256 used, uint256 cap) {
+        ExitControls.HatchFlow storage f = $.flows[asset];
+        if (f.base != 0 && f.epoch == $.pauseEpoch) {
+            base = f.base;
+            if (f.window == block.timestamp / HATCH_WINDOW) used = f.used;
+        } else {
+            base = IERC20(asset).balanceOf(address(this));
+        }
+        cap =
+            (base / BPS) *
+            HATCH_RATE_BPS +
+            ((base % BPS) * HATCH_RATE_BPS) /
+            BPS;
+        if (cap == 0) cap = base;
     }
 
     function _registeredModule(

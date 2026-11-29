@@ -4,9 +4,12 @@
     "Poseidon2": "contracts/Poseidon/Poseidon2.sol",
     "PublicMemoLib": "contracts/libraries/PublicMemoLib.sol"
   },
-  "DarkPoolAdmin": {},
+  "DarkPoolAdmin": {
+    "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
+  },
   "PublicMemoLib": {
     "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
   },
-  "BabyJubJub": {}
+  "BabyJubJub": {},
+  "MerkleTreeLib": {}
 }

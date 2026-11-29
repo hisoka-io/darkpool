@@ -4,7 +4,15 @@ pragma solidity ^0.8.25;
 // solhint-disable-next-line max-line-length
 import {AccessControlDefaultAdminRulesUpgradeable} from "@openzeppelin/contracts-upgradeable/access/extensions/AccessControlDefaultAdminRulesUpgradeable.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {DarkPoolAdmin} from "../libraries/DarkPoolAdmin.sol";
+
+uint256 constant HARD_PAUSE_DURATION = 72 hours;
+/// @dev At least HARD_PAUSE_DURATION, so the hatch is open at least half of any span of back-to-back hard pauses.
+uint256 constant HARD_PAUSE_COOLDOWN = 72 hours;
+uint256 constant HATCH_WINDOW = 1 hours;
+/// @dev Share of a pause episode's opening balance the hatch releases per window: the pool empties in 10 windows.
+uint256 constant HATCH_RATE_BPS = 1_000;
+uint256 constant BPS = 10_000;
 
 /**
  * @title ExitControls
@@ -16,7 +24,9 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  *      also shuts the hatch, ends by itself after HARD_PAUSE_DURATION, and cannot start again until
  *      HARD_PAUSE_COOLDOWN after it ends. A hard pause started on an unpaused pool ends unpaused: the soft pause it
  *      sets lapses with it unless the pauser adopts it. An entrypoint that must stay outside every pause (a root
- *      checkpoint the hatch depends on, keystore recovery after a key theft) carries neither modifier.
+ *      checkpoint the hatch depends on, keystore recovery after a key theft) carries neither modifier. The outflow
+ *      meter, the hard-pause bookkeeping and the kernel freeze run in the linked DarkPoolAdmin library on this
+ *      storage.
  */
 abstract contract ExitControls is
     AccessControlDefaultAdminRulesUpgradeable,
@@ -25,13 +35,6 @@ abstract contract ExitControls is
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant HARD_PAUSER_ROLE = keccak256("HARD_PAUSER_ROLE");
 
-    uint256 internal constant HARD_PAUSE_DURATION = 72 hours;
-    /// @dev At least HARD_PAUSE_DURATION, so the hatch is open at least half of any span of back-to-back hard pauses.
-    uint256 internal constant HARD_PAUSE_COOLDOWN = 72 hours;
-    uint256 internal constant HATCH_WINDOW = 1 hours;
-    /// @dev Share of a pause episode's opening balance the hatch releases per window: the pool empties in 10 windows.
-    uint256 internal constant HATCH_RATE_BPS = 1_000;
-    uint256 private constant BPS = 10_000;
     /// @dev Earliest freeze, counted from initialize; the freeze itself still needs a timelocked governance call.
     uint256 internal constant KERNEL_SUNSET_DELAY = 730 days;
 
@@ -131,32 +134,18 @@ abstract contract ExitControls is
         if (block.timestamp < next) revert HardPauseCoolingDown(next);
         bool wasPaused = paused();
         if (!wasPaused) _pause();
-        $.softPauseLapses = !wasPaused;
-        uint256 until = block.timestamp + HARD_PAUSE_DURATION;
-        $.hardPausedUntil = uint64(until);
-        $.nextHardPauseAt = uint64(until + HARD_PAUSE_COOLDOWN);
-        emit HardPaused(msg.sender, until);
+        DarkPoolAdmin.startHardPause($, wasPaused);
     }
 
     /// @notice End a running hard pause early; the cooldown restarts from now.
     function liftHardPause() external onlyRole(HARD_PAUSER_ROLE) {
-        ExitStorage storage $ = _exitStorage();
-        if (block.timestamp >= $.hardPausedUntil) revert NotHardPaused();
-        $.hardPausedUntil = uint64(block.timestamp);
-        $.nextHardPauseAt = uint64(block.timestamp + HARD_PAUSE_COOLDOWN);
-        emit HardPauseLifted(msg.sender);
+        DarkPoolAdmin.liftHardPause(_exitStorage());
     }
 
     /// @notice Freeze the kernel: no implementation upgrade is ever authorized again. Only after kernelSunsetAt, and
     ///         only through DEFAULT_ADMIN (the timelock), whose queued call is the public ratification.
     function freezeKernel() external onlyRole(DEFAULT_ADMIN_ROLE) {
-        ExitStorage storage $ = _exitStorage();
-        uint256 sunset = $.kernelSunsetAt;
-        if (sunset == 0 || block.timestamp < sunset)
-            revert KernelSunsetNotReached(sunset);
-        if ($.kernelFrozen) revert KernelUpgradesFrozen();
-        $.kernelFrozen = true;
-        emit KernelFrozen(msg.sender);
+        DarkPoolAdmin.freezeKernel(_exitStorage());
     }
 
     /// @notice Pause and freeze state: hard pause end, earliest next hard pause, soft-pause episode counter, earliest
@@ -187,8 +176,7 @@ abstract contract ExitControls is
     function hatchRemaining(address asset) external view returns (uint256) {
         if (block.timestamp < _exitStorage().hardPausedUntil) return 0;
         if (!paused()) return type(uint256).max;
-        (, uint256 used, uint256 cap) = _hatchFlow(asset);
-        return cap - used;
+        return DarkPoolAdmin.hatchRemaining(_exitStorage(), asset);
     }
 
     /// @notice True under a soft pause, and under the soft pause a running hard pause set on an unpaused pool.
@@ -217,43 +205,7 @@ abstract contract ExitControls is
     /// @dev A no-op unless soft-paused; the caller has already passed `whenHatchOpen`.
     function _meterHatchOutflow(address asset, uint256 value) internal {
         if (!paused()) return;
-        (uint256 base, uint256 used, uint256 cap) = _hatchFlow(asset);
-        uint256 window = block.timestamp / HATCH_WINDOW;
-        uint256 total = used + value;
-        if (total > cap)
-            revert HatchOutflowCapped(
-                asset,
-                cap - used,
-                (window + 1) * HATCH_WINDOW
-            );
-        ExitStorage storage $ = _exitStorage();
-        $.flows[asset] = HatchFlow({
-            base: base,
-            used: total,
-            epoch: $.pauseEpoch,
-            window: uint64(window)
-        });
-    }
-
-    /// @dev The flow as of now: a new episode (or an unset base) re-snapshots the balance, a new window resets `used`.
-    ///      A base too small to yield a nonzero share releases in full, so dust never stays behind.
-    function _hatchFlow(
-        address asset
-    ) private view returns (uint256 base, uint256 used, uint256 cap) {
-        ExitStorage storage $ = _exitStorage();
-        HatchFlow storage f = $.flows[asset];
-        if (f.base != 0 && f.epoch == $.pauseEpoch) {
-            base = f.base;
-            if (f.window == block.timestamp / HATCH_WINDOW) used = f.used;
-        } else {
-            base = IERC20(asset).balanceOf(address(this));
-        }
-        cap =
-            (base / BPS) *
-            HATCH_RATE_BPS +
-            ((base % BPS) * HATCH_RATE_BPS) /
-            BPS;
-        if (cap == 0) cap = base;
+        DarkPoolAdmin.meterHatchOutflow(_exitStorage(), asset, value);
     }
 
     /// @dev One holder never carries both pause levels, at initialize or through any later grant.
