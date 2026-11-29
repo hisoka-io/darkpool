@@ -113,9 +113,14 @@ export async function setupAdaptorNote(
       .connect(data.alice as never)
       .approve(await data.darkPool.getAddress(), amount)
   ).wait();
-  await data.darkPool
-    .connect(data.alice as never)
-    .deposit(proof.proof, proof.publicInputs);
+  await (
+    await data.darkPool
+      .connect(data.alice as never)
+      .deposit(proof.proof, proof.publicInputs)
+  ).wait();
+  // A test pool is quiet: no later action fires the trigger, so the depositor saves the root its next
+  // proof needs, as a wallet's quiet-pool fallback does.
+  await (await data.darkPool.connect(data.alice as never).checkpoint()).wait();
 
   const { chainId } = await ethers.provider.getNetwork();
   const tree = await newSeededTree(chainId);
