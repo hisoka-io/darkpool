@@ -159,6 +159,8 @@ jobs:
           version: v1.3.2
       - name: Run invariant tests (Foundry)
         run: bash scripts/ci/evm-invariant.sh
+      - name: Fresh-deploy rehearsal on a local anvil chain (must execute, never skip)
+        run: bash scripts/ci/evm-rehearsal.sh
       - name: Validate upgrade safety
         run: pnpm --filter evm-contracts run validate:upgrades
       - name: Check storage-layout snapshots
