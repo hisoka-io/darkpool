@@ -343,6 +343,8 @@ contract VerifierRegistry {
 
     /// @notice Clear a suspension: the governor at any time, which reopens the circuit early, and anyone once it
     ///         has ended, when the pool has already reopened the circuit by itself.
+    /// @dev The pool reads a zero write as a suspension. A suspended circuit's live verifier is never zero
+    ///      (`suspend` needs it live and `remove` refuses an exit circuit's live entry), so this write only reopens.
     function liftSuspension(uint256 circuitId) external {
         uint64 until = suspendedUntil[circuitId];
         if (until == 0) revert NotSuspended(circuitId);

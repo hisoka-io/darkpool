@@ -259,8 +259,10 @@ async function expectNoCloserUntil(
         .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
         .withArgs(nextClosureAt),
     );
-    await attempt(
-      () => expect(govern(f, suspendCall(f, live), when + 1n)).to.be.reverted,
+    await attempt(() =>
+      expect(govern(f, suspendCall(f, live), when + 1n))
+        .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
+        .withArgs(nextClosureAt),
     );
     expect(await f.registry.suspensionUsed(live)).to.equal(false);
   }
@@ -407,6 +409,26 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
     expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(
       liftedAt + COOLDOWN + BUDGET,
     );
+  });
+
+  it("a suspension left from an expired episode does not carry into the next: lifting that episode's hard pause opens every exit and ends it", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    await close(f, "guardian", WITHDRAW);
+    const first = await now();
+    await time.increaseTo(first + BUDGET + COOLDOWN);
+    await close(f, "hardPauser");
+    const start = await now();
+    expect((await state(f)).suspendedExits).to.equal(0n);
+    expect(await closedExits(f)).to.deep.equal([...EXITS]);
+    await (await f.pool.connect(f.hardPauser).liftHardPause(GAS)).wait();
+    const liftedAt = await now();
+    const s = await state(f);
+    expect(s.closureEndsAt).to.equal(liftedAt);
+    expect(s.nextClosureAt).to.equal(liftedAt + COOLDOWN);
+    expect(liftedAt).to.be.lessThan(start + BUDGET);
+    expect(await closedExits(f)).to.deep.equal([]);
+    await payOut(f, 10n);
+    await expectNoCloserUntil(f, liftedAt + COOLDOWN);
   });
 
   it("lifting the hard pause early leaves a running suspension, and the episode, to its own end", async function () {

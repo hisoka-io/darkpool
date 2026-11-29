@@ -25,9 +25,12 @@ contract GovernorAccount {}
 /**
  * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit
  *      circuit) and every way to reopen one (lifts, replacement activations, expiry), each from a role picked at
- *      random among all role holders and an outsider, between random time warps and warps to each deadline's edge.
- *      Closure is observed, never computed: after every call the handler sends each exit entrypoint an empty
- *      statement, which a closed exit refuses in its modifier and an open one refuses in its body.
+ *      random among all role holders and an outsider, between random time warps and warps to each deadline's edge,
+ *      with the soft pause toggled in between. Closure is observed, never read from pool state: after every call the
+ *      handler sends each exit entrypoint an empty statement, which a closed exit refuses in its modifier and an
+ *      open one refuses in its body. Each successful call also advances a model of the rule kept apart from the pool
+ *      (one episode of 72 h from its first closure, ending early once nothing placed in it runs, then a 72 h
+ *      cooldown), and every observation must match it.
  */
 contract ExitBudgetHandler {
     Vm internal constant vm =
@@ -45,9 +48,13 @@ contract ExitBudgetHandler {
 
     uint256 public episodes;
     uint256 public episodeStart;
-    uint256 public lastClosedAt;
     bool public overran;
     bool public startedInCooldown;
+    bool public modelMismatch;
+    uint256 public modelEnd;
+    uint256 public modelNext;
+    bool internal modelHardPaused;
+    bool[3] internal modelSuspended;
     uint256 public closingCalls;
     uint256 public replacements;
     uint256 internal salt;
@@ -80,6 +87,8 @@ contract ExitBudgetHandler {
         vm.prank(_role(role));
         try pool.hardPause() {
             ++closingCalls;
+            _modelOpen();
+            modelHardPaused = true;
         } catch {}
         _observe(before);
     }
@@ -87,7 +96,10 @@ contract ExitBudgetHandler {
     function liftHardPause(uint8 role) external {
         bool before = _anyClosed();
         vm.prank(_role(role));
-        try pool.liftHardPause() {} catch {}
+        try pool.liftHardPause() {
+            modelHardPaused = false;
+            _modelEndIfIdle();
+        } catch {}
         _observe(before);
     }
 
@@ -97,6 +109,8 @@ contract ExitBudgetHandler {
         vm.prank(_role(role));
         try registry.suspend(live) {
             ++closingCalls;
+            _modelOpen();
+            modelSuspended[exit % EXIT_COUNT] = true;
         } catch {}
         _observe(before);
     }
@@ -104,7 +118,23 @@ contract ExitBudgetHandler {
     function liftSuspension(uint8 exit, uint8 role) external {
         bool before = _anyClosed();
         vm.prank(_role(role));
-        try registry.liftSuspension(exitCircuit(exit)) {} catch {}
+        try registry.liftSuspension(exitCircuit(exit)) {
+            _modelReopen(exit);
+        } catch {}
+        _observe(before);
+    }
+
+    function pause(uint8 role) external {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try pool.pause() {} catch {}
+        _observe(before);
+    }
+
+    function unpause(uint8 role) external {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try pool.unpause() {} catch {}
         _observe(before);
     }
 
@@ -136,6 +166,7 @@ contract ExitBudgetHandler {
         vm.prank(governor);
         registry.activate(address(v));
         ++replacements;
+        _modelReopen(exit);
         _observe(before);
     }
 
@@ -171,16 +202,53 @@ contract ExitBudgetHandler {
         _observe(before);
     }
 
+    /// @dev A closing call succeeded: it joins the model's running episode, or starts one, which the rule allows
+    ///      only once the cooldown after the model's last episode end has passed.
+    function _modelOpen() internal {
+        if (block.timestamp < modelEnd) return;
+        if (block.timestamp < modelNext) startedInCooldown = true;
+        modelEnd = block.timestamp + BUDGET;
+        modelNext = modelEnd + COOLDOWN;
+        modelHardPaused = false;
+        for (uint256 i; i < EXIT_COUNT; ++i) modelSuspended[i] = false;
+    }
+
+    /// @dev A lift or an activation reopened exit `exit`, ending the episode if nothing placed in it still runs.
+    function _modelReopen(uint8 exit) internal {
+        uint256 i = exit % EXIT_COUNT;
+        if (block.timestamp >= modelEnd || !modelSuspended[i]) return;
+        modelSuspended[i] = false;
+        _modelEndIfIdle();
+    }
+
+    function _modelEndIfIdle() internal {
+        if (block.timestamp >= modelEnd || modelHardPaused) return;
+        for (uint256 i; i < EXIT_COUNT; ++i) {
+            if (modelSuspended[i]) return;
+        }
+        modelEnd = block.timestamp;
+        modelNext = block.timestamp + COOLDOWN;
+    }
+
+    function modelClosed(uint256 i) public view returns (bool) {
+        return
+            block.timestamp < modelEnd &&
+            (modelHardPaused || modelSuspended[i % EXIT_COUNT]);
+    }
+
     function _observe(bool closedBefore) internal {
-        if (!_anyClosed()) return;
+        bool anyClosed;
+        for (uint256 i; i < EXIT_COUNT; ++i) {
+            bool closed = isClosed(exitCircuit(i));
+            if (closed != modelClosed(i)) modelMismatch = true;
+            anyClosed = anyClosed || closed;
+        }
+        if (!anyClosed) return;
         if (!closedBefore) {
-            if (episodes != 0 && block.timestamp < lastClosedAt + COOLDOWN)
-                startedInCooldown = true;
             episodeStart = block.timestamp;
             ++episodes;
         }
         if (block.timestamp >= episodeStart + BUDGET) overran = true;
-        lastClosedAt = block.timestamp;
     }
 
     function _anyClosed() internal returns (bool) {
@@ -217,9 +285,10 @@ contract ExitBudgetHandler {
 }
 
 /**
- * @dev Decision 026 at the contract layer: one 72 h budget across the hard pause and every exit-verifier
- *      suspension. No exit is seen closed at or after its episode's start plus 72 h, and no episode starts within
- *      HARD_PAUSE_COOLDOWN of the last moment an exit was seen closed.
+ * @dev One 72 h budget across the hard pause and every exit-verifier suspension. No exit is seen closed at or after
+ *      its episode's start plus 72 h, no episode starts within HARD_PAUSE_COOLDOWN of the last episode's end (its
+ *      expiry, or the moment its last closure was lifted), and an exit is seen closed exactly while a hard pause or
+ *      a suspension of that circuit placed in the running episode holds it.
  */
 contract ExitBudgetInvariant {
     Vm internal constant vm =
@@ -317,6 +386,13 @@ contract ExitBudgetInvariant {
         );
     }
 
+    function invariant_exitsMatchTheEpisodeModel() public view {
+        require(
+            !handler.modelMismatch(),
+            "an exit was open or closed against the episode model"
+        );
+    }
+
     /// @dev A suspension holds an exit shut in the pool's clock, never by swapping its slot.
     function invariant_exitSlotsAlwaysHoldTheLiveVerifier() public view {
         for (uint256 i; i < 3; ++i) {
@@ -359,7 +435,9 @@ contract ExitBudgetInvariant {
             "a suspension started inside the cooldown"
         );
         require(
-            !handler.overran() && !handler.startedInCooldown(),
+            !handler.overran() &&
+                !handler.startedInCooldown() &&
+                !handler.modelMismatch(),
             "the handler flagged a run that kept the budget"
         );
     }
