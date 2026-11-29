@@ -8,8 +8,11 @@ import * as fs from "fs";
 import * as path from "path";
 import { ethers } from "ethers";
 import * as dotenv from "dotenv";
+import { dotenvSkipped, localhostRpcUrl } from "./scripts/local-network-env";
 
-dotenv.config({ path: path.join(__dirname, ".env"), quiet: true });
+if (!dotenvSkipped(process.env.SKIP_DOTENV)) {
+  dotenv.config({ path: path.join(__dirname, ".env"), quiet: true });
+}
 
 const MAINNET_FORK_URL = process.env.MAINNET_FORK_URL;
 const PRIVATE_KEY = process.env.PRIVATE_KEY || "";
@@ -300,7 +303,7 @@ const config: HardhatUserConfig = {
       },
     },
     localhost: {
-      url: "http://127.0.0.1:8545",
+      url: localhostRpcUrl(process.env.LOCALHOST_RPC_URL),
       allowUnlimitedContractSize: true,
     },
     arbitrumSepolia: {
