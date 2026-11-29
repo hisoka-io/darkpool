@@ -1,14 +1,25 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import { deploySoka } from "../../scripts/deploy-soka";
+
+// Every run in this file writes its records here, never into the package's deployments/.
+const DEPLOY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-soka-"));
+after(function () {
+  fs.rmSync(DEPLOY_DIR, { recursive: true, force: true });
+});
 
 async function withEnv<T>(
   env: Record<string, string>,
   body: () => Promise<T>,
 ): Promise<T> {
   const saved: Record<string, string | undefined> = {};
-  for (const [k, v] of Object.entries(env)) {
+  for (const [k, v] of Object.entries({
+    DEPLOYMENTS_DIR: DEPLOY_DIR,
+    ...env,
+  })) {
     saved[k] = process.env[k];
     if (v === "") delete process.env[k];
     else process.env[k] = v;
@@ -38,6 +49,7 @@ describe("deploy-soka script", function () {
       deploySoka,
     );
     expect(reused).to.equal(false);
+    expect(path.dirname(latestFile)).to.equal(DEPLOY_DIR);
 
     const token = await ethers.getContractAt("SokaToken", record.token.address);
     const supply = ethers.parseEther("250000000");
