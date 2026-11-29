@@ -1,5 +1,5 @@
-// Golden vectors shared with wallets keystore.test.ts and evm-contracts Keystore.test.ts: the registered leaf of
-// keystore_register's KAT, a SCHEDULE signed by the spend key 789, a RECOVER signed by the recovery key 791 (which
+// Golden vectors shared with wallets keystore.test.ts (evm-contracts KeystoreRealProof.test.ts pins the registered
+// root): the registered leaf of keystore_register's KAT, a SCHEDULE signed by the spend key 789, a RECOVER signed by the recovery key 791 (which
 // replaces the pending key and waits the delay), then a CANCEL of that recovery signed by the spend key 789.
 use ecdh::Point;
 use keystore_lib::{KS_DEPTH, Leaf};

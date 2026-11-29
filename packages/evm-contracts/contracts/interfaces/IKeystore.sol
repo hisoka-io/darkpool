@@ -8,6 +8,7 @@ pragma solidity ^0.8.25;
  */
 interface IKeystore {
     /// @notice True for the current root (never expires) and for a root superseded less than `rootWindow` ago.
+    ///         Recency alone does not bound the proof time, so a spend check calls requireSpendable.
     function isRecentRoot(bytes32 root) external view returns (bool);
 
     /// @notice Reverts unless `root` is recent, `proofNow` lies in [block.timestamp - rootWindow,

@@ -360,8 +360,7 @@ fn schedule_rejects_a_zero_commitment() {
     );
 }
 
-// A thief holding the stored key replaces the owner's schedule and restarts the delay; only the recovery key ends
-// that contest.
+// A thief holding the stored key replaces the owner's schedule and restarts the delay.
 #[test]
 fn thief_with_the_spend_key_overwrites_a_schedule() {
     let owner_schedule = scheduled(NOW + 10);
@@ -481,7 +480,8 @@ fn owner_rejected_from_the_recovery_eta() {
     let _ = spend(OWNER_SK, NOW + ROTATION_DELAY, out.leaf);
 }
 
-// Signing the old instant transition no longer authorises anything: RECOVER always writes a pending key.
+// A RECOVER signed over a leaf that replaces the spend key at once does not verify: RECOVER always writes a pending
+// key.
 #[test(should_fail_with = "FROST signature invalid")]
 fn instant_recovery_is_not_provable() {
     let old = fresh();
