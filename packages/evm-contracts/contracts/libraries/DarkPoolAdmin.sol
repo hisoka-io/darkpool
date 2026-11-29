@@ -11,6 +11,13 @@ import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
+/// @notice The two registry reads the pool makes before it lets the registry's word decide an exit switch.
+interface IExitSwitchRegistry {
+    function securityCouncil() external view returns (address);
+
+    function liveVerifier(uint256 circuitId) external view returns (address);
+}
+
 /**
  * @title DarkPoolAdmin
  * @notice DarkPool's cold code: initialization and the lazy-root migration, verifier-slot writes, settlement-module
@@ -21,13 +28,6 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  *      errors come from the pool's address with the pool's declarations. It holds no state and no owner; a change
  *      ships only as a new DarkPool implementation through the upgrade path.
  */
-/// @notice The two registry reads the pool makes before it lets the registry's word decide an exit switch.
-interface IExitSwitchRegistry {
-    function securityCouncil() external view returns (address);
-
-    function liveVerifier(uint256 circuitId) external view returns (address);
-}
-
 library DarkPoolAdmin {
     using MerkleTreeLib for MerkleTreeLib.Tree;
 
