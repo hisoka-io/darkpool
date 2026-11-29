@@ -74,6 +74,8 @@ export interface WithdrawOptions {
   intentHash?: Fr;
   /** Nullifier of the note to spend; without it the first unspent note that covers the amount is used. */
   inputNullifier?: Fr;
+  /** Return the proof without submitting it. A proof with a non-zero intent hash is never submitted. */
+  proveOnly?: boolean;
 }
 
 export interface ReceiveAddress {
@@ -336,7 +338,7 @@ export class TestWallet {
     });
     const proof = await proveWithdraw(assembled.inputs);
 
-    if (!intentHash.isZero()) {
+    if (options.proveOnly || !intentHash.isZero()) {
       return proof;
     }
 

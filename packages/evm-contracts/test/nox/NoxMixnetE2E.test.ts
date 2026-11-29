@@ -17,7 +17,7 @@ import {
   type BundleCall,
   type HowlPaymentSource,
 } from "@hisoka/adaptors";
-import { Fr, toFr } from "@hisoka/wallets";
+import { Fr } from "@hisoka/wallets";
 import { TestWallet } from "../helpers/TestWallet";
 
 interface MeshNodeInfo {
@@ -1018,8 +1018,8 @@ describe("NOX funded non-benchmark paid mesh", function () {
 
     const actionProof = await wallet.withdraw(1n, {
       recipient: alice.address,
-      intentHash: toFr(1n),
       inputNullifier: notes[0]!.nullifier,
+      proveOnly: true,
     });
     const actionData = darkPool.interface.encodeFunctionData("withdraw", [
       actionProof.proof,

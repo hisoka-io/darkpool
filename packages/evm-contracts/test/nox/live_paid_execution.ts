@@ -39,7 +39,6 @@ import {
   type BundleCall,
   type HowlPaymentSource,
 } from "@hisoka/adaptors";
-import { toFr } from "@hisoka/wallets";
 import { TestWallet } from "../helpers/TestWallet";
 
 const FORK_NETWORK = "arbitrumSepoliaFork";
@@ -55,8 +54,6 @@ const BUNDLE_DEADLINE_SECS = 600n;
 /** Gas each bundled ERC-20 transfer may use; a transfer to a new holder stays near half of it. */
 const BUNDLE_TRANSFER_GAS_LIMIT = 100_000n;
 const BUNDLE_RETURN_DATA_LIMIT = 32n;
-/** A standalone withdraw proof carries a non-zero intent so the wallet proves it and submits nothing. */
-const PROOF_ONLY_INTENT = 1n;
 /** The buffer a fleet exit adds to its own gas estimate (`gas_limit_buffer_bps`). */
 const EXIT_GAS_BUFFER_BPS = 2_000n;
 /** Quote lifetime, fees and funding of the local exit of a fork rehearsal. */
@@ -827,8 +824,8 @@ async function main(): Promise<void> {
       }
       const proof = await wallet.withdraw(amount, {
         recipient,
-        intentHash: toFr(PROOF_ONLY_INTENT),
         inputNullifier: actionNote.nullifier,
+        proveOnly: true,
       });
       balanceWatch.push(recipient);
       plan = {
