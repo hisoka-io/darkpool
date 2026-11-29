@@ -54,6 +54,13 @@ abstract contract ExitControls is
         uint256 remaining,
         uint256 nextWindowAt
     );
+    error HardPauserNotCouncil(address account, address securityCouncil);
+    error ExitVerifierNotLive(
+        uint256 circuitId,
+        address verifier,
+        address liveVerifier
+    );
+    error RegistryUnreadable(address registry);
     error KernelSunsetNotReached(uint256 kernelSunsetAt);
     error KernelUpgradesFrozen();
 
@@ -108,8 +115,6 @@ abstract contract ExitControls is
         address pauser,
         address hardPauser
     ) internal onlyInitializing {
-        if (pauser == address(0)) revert ZeroPauser();
-        if (hardPauser == address(0)) revert ZeroHardPauser();
         __Pausable_init();
         _grantRole(PAUSER_ROLE, pauser);
         _grantRole(HARD_PAUSER_ROLE, hardPauser);
@@ -221,17 +226,22 @@ abstract contract ExitControls is
         DarkPoolAdmin.meterHatchOutflow(_exitStorage(), asset, value);
     }
 
-    /// @dev One holder never carries both pause levels, at initialize or through any later grant.
+    /// @dev One holder never carries both pause levels, at initialize or through any later grant, and after
+    ///      initialize the hard pause goes only to the bound registry's security council.
     function _grantRole(
         bytes32 role,
         address account
     ) internal virtual override returns (bool) {
-        if (
-            (role == HARD_PAUSER_ROLE && hasRole(PAUSER_ROLE, account)) ||
-            (role == PAUSER_ROLE && hasRole(HARD_PAUSER_ROLE, account))
-        ) revert HardPauserIsPauser();
+        if (role == HARD_PAUSER_ROLE) {
+            if (hasRole(PAUSER_ROLE, account)) revert HardPauserIsPauser();
+            if (!_isInitializing()) _requireSecurityCouncil(account);
+        } else if (role == PAUSER_ROLE && hasRole(HARD_PAUSER_ROLE, account))
+            revert HardPauserIsPauser();
         return super._grantRole(role, account);
     }
+
+    /// @dev Refuses unless `account` is the bound verifier registry's security council.
+    function _requireSecurityCouncil(address account) internal view virtual;
 
     /// @dev A running hard pause implies the soft pause (hardPause sets it, `_unpause` refuses while it runs), so an
     ///      unpaused pool skips the hard-pause read.

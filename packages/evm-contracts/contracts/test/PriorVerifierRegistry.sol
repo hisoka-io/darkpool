@@ -1,0 +1,494 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity ^0.8.25;
+
+import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
+
+/// @notice The pool surface the registry drives: one live verifier slot per circuit.
+interface IPriorVerifierSlots {
+    function setVerifier(uint256 circuitId, address newVerifier) external;
+
+    function verifier(uint256 circuitId) external view returns (address);
+
+    function hasRole(
+        bytes32 role,
+        address account
+    ) external view returns (bool);
+}
+
+/// @notice The one read the registry makes of its governor: OpenZeppelin TimelockController's minimum delay.
+interface IPriorGovernorDelay {
+    function getMinDelay() external view returns (uint256);
+}
+
+/**
+ * @title PriorVerifierRegistry
+ * @notice Test only: the VerifierRegistry as it shipped before the shared exit budget, unchanged but for its names. Its
+ *         guardian suspends an exit by writing the held-shut verifier into the pool's slot on its own clock, which the
+ *         pool now refuses; the tests drive a deployed copy to show it. As shipped: the only writer of DarkPool's per-circuit verifier slots. Each verifier is an entry (circuit id, proof
+ *         system, key hash, statement version, status); a circuit may hold several entries and exactly one of them
+ *         is live, the one in the pool's slot. The governor (the Timelock) adds and activates entries, and a new
+ *         entry must take its circuit's statement length, accept a valid proof and reject two tampered copies of it.
+ *         The guardian restricts instantly: it removes an entry for good (a removed live entry leaves its circuit
+ *         held shut), and it suspends an exit circuit's live verifier for at most EXIT_SUSPENSION, once per
+ *         verifier, after which anyone restores it. Neither guardian nor governor can remove an exit circuit's live
+ *         verifier; the governor replaces it through `activate` and its delay. Circuit id, key hash and statement
+ *         version are governance's assertion: under the no-allowlist rule the registry pins no expected key per
+ *         circuit, so a verifier for another circuit of the same statement length is caught only off chain. The
+ *         preflight shows a verifier is not trivial, never that it accepts every honest proof. `burnLaunchControl`
+ *         ends the guardian's instant powers and every emergency declaration for good; the governor keeps its
+ *         delayed removal, suspension and replacement.
+ * @dev Not upgradeable, holds no funds and sits outside the spend path: the pool calls its live verifier directly.
+ *      Replay protection stays in the pool, where one tree and one nullifier set serve every verifier and a
+ *      nullifier spends once whatever proof bytes carried it.
+ */
+contract PriorVerifierRegistry {
+    enum Status {
+        None,
+        Active,
+        Removed
+    }
+
+    struct Entry {
+        Status status;
+        uint8 circuitId;
+        uint16 statementVersion;
+        bytes32 proofSystem;
+        bytes32 keyHash;
+    }
+
+    /// @param keyHash The verification-key hash the verifier absorbs first in its transcript (bb's `VK_HASH`).
+    /// @param statementVersion The public-input layout the verifier checks; must equal POOL_STATEMENT_VERSION.
+    struct Registration {
+        address verifier;
+        uint8 circuitId;
+        uint16 statementVersion;
+        bytes32 proofSystem;
+        bytes32 keyHash;
+    }
+
+    /// @dev DarkPool circuit ids run from deposit (0) to join_multisig (9).
+    uint256 public constant CIRCUIT_COUNT = 10;
+    /// @dev The circuits funds leave through, whose live verifier no removal may take away: withdraw (1) and
+    ///      withdraw_multisig (6) for notes, public_claim (5) for a posted public memo, which has no other way out.
+    uint256 public constant EXIT_CIRCUITS = (1 << 1) | (1 << 5) | (1 << 6);
+    /// @dev The public-input layout version DarkPool's entrypoints parse. Declared by the registration, so it guards
+    ///      against a governance mistake, never against a verifier that lies about its layout.
+    uint16 public constant POOL_STATEMENT_VERSION = 1;
+    /// @dev Byte c is the public-input count DarkPool requires of circuit c (its InvalidInputsLength checks):
+    ///      deposit 13, withdraw 17, transfer 24, join 14, split 22, public_claim 13, and the multisig four as their
+    ///      single-owner twins.
+    uint256 public constant STATEMENT_LENGTHS =
+        13 |
+            (17 << 8) |
+            (24 << 16) |
+            (14 << 24) |
+            (22 << 32) |
+            (13 << 40) |
+            (17 << 48) |
+            (24 << 56) |
+            (22 << 64) |
+            (14 << 72);
+    /// @notice The longest an exit circuit's live verifier stays suspended; the fixed cap on blocking exits.
+    uint256 public constant EXIT_SUSPENSION = 72 hours;
+    /// @dev Equal to DarkPool.VERIFIER_REGISTRY_ROLE.
+    bytes32 public constant VERIFIER_REGISTRY_ROLE =
+        keccak256("VERIFIER_REGISTRY_ROLE");
+    uint256 private constant BN254_FR =
+        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+
+    address public immutable governor;
+    /// @notice Governor actions that add verifiers refuse while the governor's minimum delay is below this floor.
+    uint256 public immutable minGovernorDelay;
+    /// @notice Installed in a circuit's slot when its live verifier is removed; it rejects every proof.
+    address public immutable heldShutVerifier;
+    address private immutable binder;
+
+    IPriorVerifierSlots public pool;
+    address public guardian;
+    bool public launchControlBurned;
+    /// @notice When a cryptographic emergency was declared; zero if never. A declaration is never withdrawn.
+    uint64 public cryptographicEmergencySince;
+    /// @notice The verifier the pool calls for each circuit; zero while the circuit is held shut.
+    mapping(uint256 => address) public liveVerifier;
+    mapping(address => Entry) private entries;
+    /// @notice When an exit circuit's suspension ends; zero while it is not suspended.
+    mapping(uint256 => uint64) public suspendedUntil;
+    /// @notice Whether a verifier has used its one suspension.
+    mapping(address => bool) public suspensionUsed;
+
+    error ZeroAddress();
+    error NoCode(address account);
+    error NotGovernor(address caller);
+    error NotGuardianOrGovernor(address caller);
+    error NotBinder(address caller);
+    error PoolAlreadyBound();
+    error PoolNotBound();
+    error RegistryRoleMissing(address pool);
+    error PoolSlotMismatch(uint256 circuitId, address expected, address actual);
+    error GovernorDelayTooShort(uint256 delay, uint256 floor);
+    error UnknownCircuitId(uint256 circuitId);
+    error InvalidMetadata(address verifier);
+    error StatementVersionMismatch(uint16 version);
+    error HeldShutVerifierNotRegistrable();
+    error AlreadyRegistered(address verifier);
+    error GenesisCircuitTaken(uint256 circuitId);
+    error NotActive(address verifier);
+    error AlreadyLive(address verifier);
+    error ExitVerifierProtected(uint256 circuitId, address verifier);
+    error StatementLengthMismatch(
+        uint256 circuitId,
+        uint256 length,
+        uint256 expected
+    );
+    error NotExitCircuit(uint256 circuitId);
+    error NotLive(address verifier);
+    error SuspensionAlreadyUsed(address verifier);
+    error NotSuspended(uint256 circuitId);
+    error SuspensionRunning(uint256 circuitId, uint64 until);
+    error LaunchControlIsBurned();
+    error EmergencyAlreadyDeclared(uint64 since);
+    error NonCanonicalField();
+    error PreflightInputTooShort();
+    error PreflightRejectedValid(address verifier);
+    error PreflightAcceptedTamperedStatement(address verifier);
+    error PreflightAcceptedTamperedProof(address verifier);
+    error PreflightOutOfGas(address verifier);
+
+    event PoolBound(address indexed pool);
+    event VerifierRegistered(
+        address indexed verifier,
+        uint8 indexed circuitId,
+        bytes32 proofSystem,
+        bytes32 keyHash,
+        uint16 statementVersion
+    );
+    event VerifierActivated(
+        uint8 indexed circuitId,
+        address indexed verifier,
+        address previous
+    );
+    event VerifierRemoved(
+        address indexed verifier,
+        uint8 indexed circuitId,
+        bool wasLive,
+        address by
+    );
+    event VerifierSuspended(
+        uint8 indexed circuitId,
+        address indexed verifier,
+        uint64 until,
+        address by
+    );
+    event SuspensionLifted(
+        uint8 indexed circuitId,
+        address indexed verifier,
+        address by
+    );
+    event GuardianChanged(address previous, address guardian);
+    event LaunchControlBurned(address by);
+    event CryptographicEmergencyDeclared(address by);
+
+    modifier onlyGovernor() {
+        if (msg.sender != governor) revert NotGovernor(msg.sender);
+        _;
+    }
+
+    modifier onlyGuardianOrGovernor() {
+        if (msg.sender != governor && msg.sender != guardian)
+            revert NotGuardianOrGovernor(msg.sender);
+        _;
+    }
+
+    /// @param genesis The verifiers DarkPool.initialize installs, recorded live without a preflight; every circuit
+    ///        not listed must hold `heldShut_` in the pool, which `bindPool` checks.
+    constructor(
+        address governor_,
+        uint256 minGovernorDelay_,
+        address guardian_,
+        address heldShut_,
+        Registration[] memory genesis
+    ) {
+        if (governor_ == address(0) || guardian_ == address(0))
+            revert ZeroAddress();
+        _requireCode(governor_);
+        _requireCode(heldShut_);
+        governor = governor_;
+        minGovernorDelay = minGovernorDelay_;
+        heldShutVerifier = heldShut_;
+        binder = msg.sender;
+        guardian = guardian_;
+        emit GuardianChanged(address(0), guardian_);
+        _requireGovernorDelay();
+
+        for (uint256 i; i < genesis.length; ++i) {
+            Registration memory r = genesis[i];
+            _requireRegistrable(r);
+            if (liveVerifier[r.circuitId] != address(0))
+                revert GenesisCircuitTaken(r.circuitId);
+            _record(r);
+            liveVerifier[r.circuitId] = r.verifier;
+            emit VerifierActivated(r.circuitId, r.verifier, address(0));
+        }
+    }
+
+    /// @notice Bind the pool once, after its initialize granted this registry VERIFIER_REGISTRY_ROLE. Every slot
+    ///         must already hold what the registry records, so the two never start out of step.
+    function bindPool(IPriorVerifierSlots pool_) external {
+        if (msg.sender != binder) revert NotBinder(msg.sender);
+        if (address(pool) != address(0)) revert PoolAlreadyBound();
+        _requireCode(address(pool_));
+        if (!pool_.hasRole(VERIFIER_REGISTRY_ROLE, address(this)))
+            revert RegistryRoleMissing(address(pool_));
+        for (uint256 c; c < CIRCUIT_COUNT; ++c) {
+            address expected = _slotValue(c);
+            address actual = pool_.verifier(c);
+            if (actual != expected)
+                revert PoolSlotMismatch(c, expected, actual);
+        }
+        pool = pool_;
+        emit PoolBound(address(pool_));
+    }
+
+    /// @notice Add a verifier as a standby entry. `validStatement` must have its circuit's length, and the verifier
+    ///         must accept `validProof` for it and reject the same statement with word 0 incremented and the same
+    ///         proof with one bit of word 0 flipped.
+    function register(
+        Registration calldata r,
+        bytes calldata validProof,
+        bytes32[] calldata validStatement
+    ) external onlyGovernor {
+        _requireGovernorDelay();
+        _requireRegistrable(r);
+        uint256 expected = statementLength(r.circuitId);
+        if (validStatement.length != expected)
+            revert StatementLengthMismatch(
+                r.circuitId,
+                validStatement.length,
+                expected
+            );
+        _preflight(r.verifier, validProof, validStatement);
+        _record(r);
+    }
+
+    /// @notice Make an active entry its circuit's live verifier, ending any suspension of that circuit. The entry it
+    ///         replaces stays active as a standby.
+    function activate(address verifier) external onlyGovernor {
+        _requireGovernorDelay();
+        Entry storage e = entries[verifier];
+        if (e.status != Status.Active) revert NotActive(verifier);
+        uint8 c = e.circuitId;
+        address previous = liveVerifier[c];
+        if (previous == verifier) revert AlreadyLive(verifier);
+        IPriorVerifierSlots p = _boundPool();
+        liveVerifier[c] = verifier;
+        suspendedUntil[c] = 0;
+        emit VerifierActivated(c, verifier, previous);
+        p.setVerifier(c, verifier);
+    }
+
+    /// @notice Remove an entry for good. A live entry leaves its circuit held shut; an exit circuit's live entry
+    ///         cannot be removed, only suspended or replaced through `activate`.
+    function remove(address verifier) external onlyGuardianOrGovernor {
+        Entry storage e = entries[verifier];
+        if (e.status != Status.Active) revert NotActive(verifier);
+        uint8 c = e.circuitId;
+        bool wasLive = liveVerifier[c] == verifier;
+        if (wasLive && isExitCircuit(c))
+            revert ExitVerifierProtected(c, verifier);
+        e.status = Status.Removed;
+        emit VerifierRemoved(verifier, c, wasLive, msg.sender);
+        if (wasLive) {
+            IPriorVerifierSlots p = _boundPool();
+            liveVerifier[c] = address(0);
+            p.setVerifier(c, heldShutVerifier);
+        }
+    }
+
+    /// @notice Hold an exit circuit shut for EXIT_SUSPENSION while its live verifier is replaced. Each verifier can
+    ///         be suspended once, so no caller chains suspensions past the cap without a governance activation.
+    function suspend(address verifier) external onlyGuardianOrGovernor {
+        Entry storage e = entries[verifier];
+        if (e.status != Status.Active) revert NotActive(verifier);
+        uint8 c = e.circuitId;
+        if (!isExitCircuit(c)) revert NotExitCircuit(c);
+        if (liveVerifier[c] != verifier) revert NotLive(verifier);
+        if (suspensionUsed[verifier]) revert SuspensionAlreadyUsed(verifier);
+        IPriorVerifierSlots p = _boundPool();
+        uint64 until = uint64(block.timestamp + EXIT_SUSPENSION);
+        suspensionUsed[verifier] = true;
+        suspendedUntil[c] = until;
+        emit VerifierSuspended(c, verifier, until, msg.sender);
+        p.setVerifier(c, heldShutVerifier);
+    }
+
+    /// @notice Restore a suspended exit circuit's live verifier: anyone once the suspension ends, the governor at any
+    ///         time.
+    function liftSuspension(uint256 circuitId) external {
+        uint64 until = suspendedUntil[circuitId];
+        if (until == 0) revert NotSuspended(circuitId);
+        if (msg.sender != governor && block.timestamp < until)
+            revert SuspensionRunning(circuitId, until);
+        address live = liveVerifier[circuitId];
+        suspendedUntil[circuitId] = 0;
+        emit SuspensionLifted(uint8(circuitId), live, msg.sender);
+        _boundPool().setVerifier(circuitId, live);
+    }
+
+    /// @notice Hand the instant powers to a new guardian; refused once launch control is burned.
+    function setGuardian(address guardian_) external onlyGovernor {
+        if (launchControlBurned) revert LaunchControlIsBurned();
+        if (guardian_ == address(0)) revert ZeroAddress();
+        emit GuardianChanged(guardian, guardian_);
+        guardian = guardian_;
+    }
+
+    /// @notice End the guardian's instant powers and every emergency declaration for good. After this the governor
+    ///         alone removes, suspends and replaces, through its delay.
+    function burnLaunchControl() external onlyGuardianOrGovernor {
+        if (launchControlBurned) revert LaunchControlIsBurned();
+        launchControlBurned = true;
+        emit GuardianChanged(guardian, address(0));
+        guardian = address(0);
+        emit LaunchControlBurned(msg.sender);
+    }
+
+    /// @notice Record that a proof system may be broken. The break-glass exit reads this; it is never withdrawn, and
+    ///         nobody may declare once launch control is burned.
+    function declareCryptographicEmergency() external onlyGuardianOrGovernor {
+        if (launchControlBurned) revert LaunchControlIsBurned();
+        uint64 since = cryptographicEmergencySince;
+        if (since != 0) revert EmergencyAlreadyDeclared(since);
+        cryptographicEmergencySince = uint64(block.timestamp);
+        emit CryptographicEmergencyDeclared(msg.sender);
+    }
+
+    /// @notice Check `proof` for `statement` against an active entry, with the pool's canonical-field rule.
+    function verify(
+        address verifierId,
+        bytes32[] calldata statement,
+        bytes calldata proof
+    ) external view returns (bool) {
+        if (entries[verifierId].status != Status.Active)
+            revert NotActive(verifierId);
+        _requireCanonical(statement);
+        return IProofVerifier(verifierId).verify(proof, statement);
+    }
+
+    /// @notice The registry's record of `verifier`; status None if never registered.
+    function entry(address verifier) external view returns (Entry memory) {
+        return entries[verifier];
+    }
+
+    /// @notice The public-input count DarkPool requires of `circuitId`.
+    function statementLength(uint256 circuitId) public pure returns (uint256) {
+        if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(circuitId);
+        return (STATEMENT_LENGTHS >> (8 * circuitId)) & 0xff;
+    }
+
+    function isExitCircuit(uint256 circuitId) public pure returns (bool) {
+        return
+            circuitId < CIRCUIT_COUNT && (EXIT_CIRCUITS >> circuitId) & 1 == 1;
+    }
+
+    function _record(Registration memory r) private {
+        entries[r.verifier] = Entry({
+            status: Status.Active,
+            circuitId: r.circuitId,
+            statementVersion: r.statementVersion,
+            proofSystem: r.proofSystem,
+            keyHash: r.keyHash
+        });
+        emit VerifierRegistered(
+            r.verifier,
+            r.circuitId,
+            r.proofSystem,
+            r.keyHash,
+            r.statementVersion
+        );
+    }
+
+    function _requireRegistrable(Registration memory r) private view {
+        if (r.circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(r.circuitId);
+        if (r.verifier == address(0)) revert ZeroAddress();
+        if (r.verifier == heldShutVerifier)
+            revert HeldShutVerifierNotRegistrable();
+        _requireCode(r.verifier);
+        if (r.proofSystem == bytes32(0) || r.keyHash == bytes32(0))
+            revert InvalidMetadata(r.verifier);
+        if (r.statementVersion != POOL_STATEMENT_VERSION)
+            revert StatementVersionMismatch(r.statementVersion);
+        if (entries[r.verifier].status != Status.None)
+            revert AlreadyRegistered(r.verifier);
+    }
+
+    /// @dev Two tampered copies, derived here so a vacuous invalid case (say, a blob of the wrong length that every
+    ///      verifier refuses) cannot stand in: one changes only the statement, one changes only the proof.
+    function _preflight(
+        address v,
+        bytes calldata proof,
+        bytes32[] calldata statement
+    ) private view {
+        if (statement.length == 0 || proof.length < 32)
+            revert PreflightInputTooShort();
+        _requireCanonical(statement);
+        bytes memory validProof = proof;
+        bytes32[] memory validStatement = statement;
+        if (!_accepts(v, validProof, validStatement))
+            revert PreflightRejectedValid(v);
+
+        bytes32 word0 = validStatement[0];
+        validStatement[0] = bytes32(addmod(uint256(word0), 1, BN254_FR));
+        if (_accepts(v, validProof, validStatement))
+            revert PreflightAcceptedTamperedStatement(v);
+        validStatement[0] = word0;
+
+        validProof[31] ^= 0x01;
+        if (_accepts(v, validProof, validStatement))
+            revert PreflightAcceptedTamperedProof(v);
+    }
+
+    /// @dev A revert counts as a rejection unless the call ran out of gas: an executor that under-funds the call
+    ///      must not turn "accepts a tampered proof" into a caught revert. The check sees only the verifier's own
+    ///      frame; an out-of-gas inside a nested call (a precompile, an adapter) that the verifier turns into a
+    ///      revert reads as a rejection, so the executor must fund the registration fully.
+    function _accepts(
+        address v,
+        bytes memory proof,
+        bytes32[] memory statement
+    ) private view returns (bool) {
+        uint256 gasBefore = gasleft();
+        try IProofVerifier(v).verify(proof, statement) returns (bool ok) {
+            return ok;
+        } catch {
+            if (gasleft() <= gasBefore / 64) revert PreflightOutOfGas(v);
+            return false;
+        }
+    }
+
+    function _requireCanonical(bytes32[] calldata statement) private pure {
+        for (uint256 i; i < statement.length; ++i) {
+            if (uint256(statement[i]) >= BN254_FR) revert NonCanonicalField();
+        }
+    }
+
+    function _requireGovernorDelay() private view {
+        if (minGovernorDelay == 0) return;
+        uint256 delay = IPriorGovernorDelay(governor).getMinDelay();
+        if (delay < minGovernorDelay)
+            revert GovernorDelayTooShort(delay, minGovernorDelay);
+    }
+
+    function _boundPool() private view returns (IPriorVerifierSlots p) {
+        p = pool;
+        if (address(p) == address(0)) revert PoolNotBound();
+    }
+
+    function _slotValue(uint256 circuitId) private view returns (address) {
+        address live = liveVerifier[circuitId];
+        return live == address(0) ? heldShutVerifier : live;
+    }
+
+    function _requireCode(address account) private view {
+        if (account.code.length == 0) revert NoCode(account);
+    }
+}

@@ -9,6 +9,7 @@ import {
   userSpendScalar,
   newSeededTree,
   COMPLIANCE_PK,
+  writeVerifierSlot,
 } from "../helpers/fixtures";
 import {
   Fr,
@@ -89,7 +90,14 @@ describe("Verifier backward-compat + compliance rotation", function () {
       const freshAddr = await fresh.getAddress();
       expect(freshAddr).to.not.equal(oldVerifier);
 
-      await darkPool.setVerifier(CIRCUIT_WITHDRAW, freshAddr);
+      await (
+        await writeVerifierSlot(
+          darkPool,
+          ctx.deployer,
+          CIRCUIT_WITHDRAW,
+          freshAddr,
+        )
+      ).wait();
       expect(await darkPool.verifier(CIRCUIT_WITHDRAW)).to.equal(freshAddr);
 
       const changeEph = evenYEphemeral(1234n);

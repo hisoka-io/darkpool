@@ -1,10 +1,11 @@
 import { ethers, upgrades } from "hardhat";
-import { ContractRunner } from "ethers";
+import { ContractRunner, type Signer } from "ethers";
 import {
   DarkPool,
   MockERC20,
   MockERC20__factory,
   NoxRewardPool,
+  RegistryStandIn__factory,
 } from "../../typechain-types";
 import { proveDeposit, NoteInput } from "@hisoka/prover";
 import {
@@ -227,6 +228,27 @@ export function noteToInput(note: Note): NoteInput {
     psi: note.psi,
     parents: note.parents,
   };
+}
+
+/**
+ * Writes `verifier` into `circuitId`'s slot through a fresh RegistryStandIn admitted to VERIFIER_REGISTRY_ROLE by
+ * `holder`, a holder of that role: an exit circuit's slot takes only the writing registry's live verifier.
+ */
+export async function writeVerifierSlot(
+  pool: DarkPool,
+  holder: Signer,
+  circuitId: number | bigint,
+  verifier: string,
+) {
+  const standIn = await new RegistryStandIn__factory(holder).deploy();
+  await standIn.waitForDeployment();
+  const standInAddr = await standIn.getAddress();
+  await (
+    await pool
+      .connect(holder)
+      .grantRole(ethers.id("VERIFIER_REGISTRY_ROLE"), standInAddr)
+  ).wait();
+  return standIn.writeSlot(await pool.getAddress(), circuitId, verifier);
 }
 
 export async function deployDarkPoolFixture() {

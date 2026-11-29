@@ -142,6 +142,7 @@ contract VerifierRegistry {
     error NotSecurityCouncil(address caller);
     error CouncilNotSeparate(address account);
     error CouncilNotHardPauser(address council);
+    error CouncilStillHardPauser(address council);
     error GuardianIsHardPauser(address guardian);
     error NotBinder(address caller);
     error PoolAlreadyBound();
@@ -401,15 +402,18 @@ contract VerifierRegistry {
         guardian = guardian_;
     }
 
-    /// @notice Hand the exit-closing switch to a new security council, which must already hold the pool's
-    ///         HARD_PAUSER_ROLE (grant it first in the same governance batch). Never the guardian or the governor.
+    /// @notice Hand the exit-closing switches to a new security council, never the guardian or the governor. The
+    ///         old council must no longer hold the pool's HARD_PAUSER_ROLE, and the pool grants that role to the
+    ///         council alone, so one governance batch revokes it from the old council, calls this, then grants it to
+    ///         the new one, and no other account holds the hard pause at any step.
     function setSecurityCouncil(address council) external onlyGovernor {
         if (council == address(0)) revert ZeroAddress();
         if (council == guardian || council == governor)
             revert CouncilNotSeparate(council);
-        if (!_boundPool().hasRole(HARD_PAUSER_ROLE, council))
-            revert CouncilNotHardPauser(council);
-        emit SecurityCouncilChanged(securityCouncil, council);
+        address previous = securityCouncil;
+        if (_boundPool().hasRole(HARD_PAUSER_ROLE, previous))
+            revert CouncilStillHardPauser(previous);
+        emit SecurityCouncilChanged(previous, council);
         securityCouncil = council;
     }
 

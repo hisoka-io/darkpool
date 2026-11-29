@@ -179,6 +179,13 @@
         "slot": "0",
         "offset": 0,
         "type": "t_mapping(t_uint256,t_address)"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "registry",
+        "slot": "1",
+        "offset": 0,
+        "type": "t_address"
       }
     ],
     "erc7201:openzeppelin.storage.AccessControl": [
@@ -742,13 +749,19 @@
     },
     "t_struct(VerifierStorage)_storage": {
       "label": "struct DarkPool.VerifierStorage",
-      "numberOfBytes": "32",
+      "numberOfBytes": "64",
       "members": [
         {
           "label": "verifiers",
           "slot": "0",
           "offset": 0,
           "type": "t_mapping(t_uint256,t_address)"
+        },
+        {
+          "label": "registry",
+          "slot": "1",
+          "offset": 0,
+          "type": "t_address"
         }
       ]
     },
