@@ -5,6 +5,7 @@ import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 
 /// @notice The pool surface the registry drives: one live verifier slot per circuit.
 interface IVerifierSlots {
+    /// @dev The zero address suspends an exit circuit until the end of the pool's closure episode.
     function setVerifier(uint256 circuitId, address newVerifier) external;
 
     function verifier(uint256 circuitId) external view returns (address);
@@ -13,6 +14,19 @@ interface IVerifierSlots {
         bytes32 role,
         address account
     ) external view returns (bool);
+
+    function exitState()
+        external
+        view
+        returns (
+            uint256 hardPausedUntil,
+            uint256 nextHardPauseAt,
+            uint256 pauseEpoch,
+            uint256 kernelSunsetAt,
+            bool kernelFrozen,
+            uint256 closureEndsAt,
+            uint256 suspendedExits
+        );
 }
 
 /// @notice The one read the registry makes of its governor: OpenZeppelin TimelockController's minimum delay.
@@ -27,8 +41,10 @@ interface IGovernorDelay {
  *         is live, the one in the pool's slot. The governor (the Timelock) adds and activates entries, and a new
  *         entry must take its circuit's statement length, accept a valid proof and reject two tampered copies of it.
  *         The guardian restricts instantly: it removes an entry for good (a removed live entry leaves its circuit
- *         held shut), and it suspends an exit circuit's live verifier for at most EXIT_SUSPENSION, once per
- *         verifier, after which anyone restores it. Neither guardian nor governor can remove an exit circuit's live
+ *         held shut), and it suspends an exit circuit's live verifier, once per verifier, inside the pool's one
+ *         closure episode, which it shares with the pool's hard pause: every suspension and hard pause of an episode
+ *         ends by itself at the episode's end, at most EXIT_SUSPENSION after its start, and none starts a new episode
+ *         during the pool's cooldown. Neither guardian nor governor can remove an exit circuit's live
  *         verifier; the governor replaces it through `activate` and its delay. Circuit id, key hash and statement
  *         version are governance's assertion: under the no-allowlist rule the registry pins no expected key per
  *         circuit, so a verifier for another circuit of the same statement length is caught only off chain. The
@@ -86,7 +102,7 @@ contract VerifierRegistry {
             (24 << 56) |
             (22 << 64) |
             (14 << 72);
-    /// @notice The longest an exit circuit's live verifier stays suspended; the fixed cap on blocking exits.
+    /// @notice The longest an exit circuit stays suspended: the pool's closure budget, shared with its hard pause.
     uint256 public constant EXIT_SUSPENSION = 72 hours;
     /// @dev Equal to DarkPool.VERIFIER_REGISTRY_ROLE.
     bytes32 public constant VERIFIER_REGISTRY_ROLE =
@@ -109,7 +125,7 @@ contract VerifierRegistry {
     /// @notice The verifier the pool calls for each circuit; zero while the circuit is held shut.
     mapping(uint256 => address) public liveVerifier;
     mapping(address => Entry) private entries;
-    /// @notice When an exit circuit's suspension ends; zero while it is not suspended.
+    /// @notice When an exit circuit's suspension ends at the latest; zero while it is not suspended.
     mapping(uint256 => uint64) public suspendedUntil;
     /// @notice Whether a verifier has used its one suspension.
     mapping(address => bool) public suspensionUsed;
@@ -143,6 +159,7 @@ contract VerifierRegistry {
     error SuspensionAlreadyUsed(address verifier);
     error NotSuspended(uint256 circuitId);
     error SuspensionRunning(uint256 circuitId, uint64 until);
+    error SuspensionOutOfBounds(uint256 circuitId, uint256 until);
     error LaunchControlIsBurned();
     error EmergencyAlreadyDeclared(uint64 since);
     error NonCanonicalField();
@@ -302,8 +319,9 @@ contract VerifierRegistry {
         }
     }
 
-    /// @notice Hold an exit circuit shut for EXIT_SUSPENSION while its live verifier is replaced. Each verifier can
-    ///         be suspended once, so no caller chains suspensions past the cap without a governance activation.
+    /// @notice Hold an exit circuit shut while its live verifier is replaced, until the end of the pool's closure
+    ///         episode this starts or joins. The pool refuses during its cooldown, and so does this call. Each verifier
+    ///         can be suspended once.
     function suspend(address verifier) external onlyGuardianOrGovernor {
         Entry storage e = entries[verifier];
         if (e.status != Status.Active) revert NotActive(verifier);
@@ -312,15 +330,21 @@ contract VerifierRegistry {
         if (liveVerifier[c] != verifier) revert NotLive(verifier);
         if (suspensionUsed[verifier]) revert SuspensionAlreadyUsed(verifier);
         IVerifierSlots p = _boundPool();
-        uint64 until = uint64(block.timestamp + EXIT_SUSPENSION);
         suspensionUsed[verifier] = true;
-        suspendedUntil[c] = until;
-        emit VerifierSuspended(c, verifier, until, msg.sender);
-        p.setVerifier(c, heldShutVerifier);
+        p.setVerifier(c, address(0));
+        (, , , , , uint256 until, ) = p.exitState();
+        if (
+            until <= block.timestamp ||
+            until > block.timestamp + EXIT_SUSPENSION
+        ) revert SuspensionOutOfBounds(c, until);
+        suspendedUntil[c] = uint64(until);
+        emit VerifierSuspended(c, verifier, uint64(until), msg.sender);
     }
 
-    /// @notice Restore a suspended exit circuit's live verifier: anyone once the suspension ends, the governor at any
-    ///         time.
+    /// @notice Clear a suspension: the governor at any time, which reopens the circuit early, and anyone once it
+    ///         has ended, when the pool has already reopened the circuit by itself.
+    /// @dev The pool reads a zero write as a suspension. A suspended circuit's live verifier is never zero
+    ///      (`suspend` needs it live and `remove` refuses an exit circuit's live entry), so this write only reopens.
     function liftSuspension(uint256 circuitId) external {
         uint64 until = suspendedUntil[circuitId];
         if (until == 0) revert NotSuspended(circuitId);

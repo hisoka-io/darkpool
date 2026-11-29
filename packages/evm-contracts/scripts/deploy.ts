@@ -1827,8 +1827,9 @@ export async function deploy(
   console.log(`  Poseidon2: ${poseidon2Addr}`);
   console.log(`  DarkPoolAdmin: ${darkPoolLibraries.DarkPoolAdmin}`);
   console.log(`  PublicMemoLib: ${darkPoolLibraries.PublicMemoLib}`);
-  // A library linked to the wrong hash library (PublicMemoLib -> Poseidon2) would record memo ids no claim proof
-  // can open, so each one's code is checked against its compiled artifact before the pool links it.
+  // A library linked to the wrong hash library (PublicMemoLib or DarkPoolAdmin -> Poseidon2) would record memo ids
+  // or a genesis root no proof can open, so each one's code is checked against its compiled artifact before the
+  // pool links it.
   const libraryProblems: string[] = [];
   for (const [name, source] of Object.entries(DARK_POOL_LIBRARIES)) {
     const artifact = await artifacts.readArtifact(`${source}:${name}`);

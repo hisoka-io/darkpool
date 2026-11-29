@@ -10,14 +10,15 @@ cache_path = "foundry-cache"
 libs = ["node_modules"]
 solc = "0.8.28"
 optimizer = true
-optimizer_runs = 200
+# Matches the runs of the DarkPool override in hardhat.config.ts (DarkPool and the libraries it links).
+optimizer_runs = 100
 evm_version = "cancun"
 skip = [
   "contracts/verifiers/**",
   "contracts/DarkPoolV1.sol",
   "contracts/adaptors/**",
   "contracts/nox/**",
-  "contracts/governance/**",
+  "contracts/governance/GovernanceImports.sol",
   "contracts/compliance/**",
 ]
 remappings = [

@@ -759,11 +759,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
         .withArgs(WITHDRAW_MULTISIG, pinned);
       await expect(f.registry.connect(f.guardian).suspend(pinned))
-        .to.emit(f.pool, "VerifierUpdated")
-        .withArgs(WITHDRAW_MULTISIG, pinned, f.heldShut);
+        .to.emit(f.pool, "ExitCircuitSuspended")
+        .and.not.to.emit(f.pool, "VerifierUpdated");
+      expect(await f.pool.verifier(WITHDRAW_MULTISIG)).to.equal(pinned);
     });
 
-    it("the guardian suspends the live withdraw verifier instantly; anyone restores it once 72 h pass, and it is suspendable once", async function () {
+    it("the guardian suspends the live withdraw verifier instantly; it reopens by itself 72 h later, anyone then clears the record, and it is suspendable once", async function () {
       const f = await loadFixture(deployRegistryPool);
       const p = await proveWithdraw(await withdrawInputs(f));
       const w = f.standard[WITHDRAW];
@@ -776,21 +777,23 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       await expect(tx)
         .to.emit(f.registry, "VerifierSuspended")
         .withArgs(WITHDRAW, w, until, f.guardian.address)
-        .and.to.emit(f.pool, "VerifierUpdated")
-        .withArgs(WITHDRAW, w, f.heldShut);
+        .and.to.emit(f.pool, "ExitCircuitSuspended")
+        .withArgs(WITHDRAW, until);
       expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(until);
       expect(await f.registry.liveVerifier(WITHDRAW)).to.equal(w);
-      expect(await f.pool.verifier(WITHDRAW)).to.equal(f.heldShut);
-      const stub = await ethers.getContractAt("RevertingVerifier", f.heldShut);
-      await expect(
-        f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs),
-      ).to.be.revertedWithCustomError(stub, "VerifierNotConfigured");
+      expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
+      await expect(f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs))
+        .to.be.revertedWithCustomError(f.pool, "ExitSuspended")
+        .withArgs(WITHDRAW, until);
 
       await time.increaseTo(until - 2n);
       await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
         .to.be.revertedWithCustomError(f.registry, "SuspensionRunning")
         .withArgs(WITHDRAW, until);
-      await time.increaseTo(until);
+      await time.setNextBlockTimestamp(until);
+      await (
+        await f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs)
+      ).wait();
       const lift = await f.registry
         .connect(f.outsider)
         .liftSuspension(WITHDRAW);
@@ -800,13 +803,9 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       await expect(lift)
         .to.emit(f.registry, "SuspensionLifted")
         .withArgs(WITHDRAW, w, f.outsider.address)
-        .and.to.emit(f.pool, "VerifierUpdated")
-        .withArgs(WITHDRAW, f.heldShut, w);
+        .and.not.to.emit(f.pool, "ExitCircuitReopened");
       expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(0n);
       expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
-      await (
-        await f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs)
-      ).wait();
 
       await expect(f.registry.connect(f.guardian).suspend(w))
         .to.be.revertedWithCustomError(f.registry, "SuspensionAlreadyUsed")
@@ -856,9 +855,16 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         ),
       )
         .to.emit(f.registry, "SuspensionLifted")
-        .withArgs(PUBLIC_CLAIM, claim, f.timelockAddr);
+        .withArgs(PUBLIC_CLAIM, claim, f.timelockAddr)
+        .and.to.emit(f.pool, "ExitCircuitReopened")
+        .withArgs(PUBLIC_CLAIM);
       expect(await f.pool.verifier(PUBLIC_CLAIM)).to.equal(claim);
 
+      const [, nextClosureAt] = await f.pool.exitState();
+      await expect(f.registry.connect(f.guardian).suspend(f.standard[WITHDRAW]))
+        .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
+        .withArgs(nextClosureAt);
+      await time.increaseTo(nextClosureAt);
       await (
         await f.registry.connect(f.guardian).suspend(f.standard[WITHDRAW])
       ).wait();

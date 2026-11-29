@@ -10,10 +10,10 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 // Keyed by artifact path: every generated verifier declares `contract HonkVerifier`, so the NAME is not a key.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24006,
-  "DarkPool.sol/DarkPool.json": 23646,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 2611,
-  "libraries/PublicMemoLib.sol/PublicMemoLib.json": 1346,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 8479,
+  "DarkPool.sol/DarkPool.json": 20451,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 8168,
+  "libraries/PublicMemoLib.sol/PublicMemoLib.json": 1333,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 8759,
   "verifiers/KageVerifier.sol/HonkVerifier.json": 18185,
   "verifiers/JoinMultisigVerifier.sol/HonkVerifier.json": 17066,
   "verifiers/TransferMultisigVerifier.sol/HonkVerifier.json": 17067,
@@ -28,6 +28,9 @@ const BUDGETS: Record<string, number> = {
 };
 
 const WARN_RATIO = 0.95;
+// DarkPool is the contract that grows with each feature; this floor keeps a later re-pin from spending its room silently.
+const DARK_POOL_KEY = "DarkPool.sol/DarkPool.json";
+const DARK_POOL_MIN_HEADROOM = 4096;
 
 interface Deployed {
   key: string;
@@ -75,6 +78,15 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
     ).to.deep.equal([]);
   });
 
+  it(`DarkPool keeps at least ${DARK_POOL_MIN_HEADROOM} bytes of EIP-170 headroom`, function () {
+    const hit = deployed.find((d) => d.key === DARK_POOL_KEY);
+    expect(hit, `no artifact at ${DARK_POOL_KEY}`).to.not.equal(undefined);
+    expect(
+      EIP_170_LIMIT - hit!.bytes,
+      `DarkPool is ${hit!.bytes} bytes; move cold code into a linked library before re-pinning`,
+    ).to.be.at.least(DARK_POOL_MIN_HEADROOM);
+  });
+
   it("every budgeted contract is present in the artifacts", function () {
     const keys = new Set(deployed.map((d) => d.key));
     const missing = Object.keys(BUDGETS).filter((k) => !keys.has(k));
@@ -104,7 +116,6 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
           `${d.key} = ${d.bytes} (${((d.bytes / EIP_170_LIMIT) * 100).toFixed(1)}%)`,
       );
     expect(tight).to.deep.equal([
-      `DarkPool.sol/DarkPool.json = 23646 (96.2%)`,
       `Poseidon/Poseidon2.sol/Poseidon2.json = 24006 (97.7%)`,
     ]);
   });

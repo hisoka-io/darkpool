@@ -1,12 +1,13 @@
 import { expect } from "chai";
 import { artifacts, ethers, upgrades } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import { AbiCoder, keccak256, toBeHex, toUtf8Bytes } from "ethers";
 import type { TransactionReceipt } from "ethers";
 import { Base8, mulPointEscalar } from "@zk-kit/baby-jubjub";
 import type { DarkPool, MockERC20 } from "../../typechain-types";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import { revertData } from "../helpers/revertData";
+import { b32, deployStubbedPool } from "../helpers/settlementFixtures";
 import {
   DARK_POOL_LIBRARIES,
   darkPoolLinkProblems,
@@ -31,6 +32,8 @@ function erc7201(id: string): bigint {
 const SETTLEMENT = erc7201("hisoka.darkpool.settlement");
 const COMPLIANCE = erc7201("hisoka.darkpool.compliance");
 const MEMOS = erc7201("hisoka.darkpool.memos");
+const EXIT = erc7201("hisoka.darkpool.exit");
+const HOUR = 3600n;
 
 const mappingSlot = (keyType: string, key: unknown, base: bigint): string =>
   keccak256(abi.encode([keyType, "uint256"], [key, base]));
@@ -102,6 +105,7 @@ async function deployPool(override: Partial<DarkPoolLibraries> = {}) {
     pauser,
     upgrader,
     user,
+    hardPauser,
   };
 }
 
@@ -177,7 +181,7 @@ describe("DarkPool library split", function () {
     ]);
   });
 
-  it("each library runs its compiled code linked as deployed, and PublicMemoLib's Poseidon2 link is checked", async function () {
+  it("each library runs its compiled code linked as deployed, and both Poseidon2 links are checked", async function () {
     const f = await loadFixture(deployLinkedPool);
     const check = async (
       name: DarkPoolLibraryName,
@@ -209,6 +213,15 @@ describe("DarkPool library split", function () {
     expect(wrongLink).to.have.length(1);
     expect(wrongLink[0]).to.match(
       /^PublicMemoLib at 0x[0-9a-fA-F]{40} runs code 0x/,
+    );
+
+    const adminWrongLink = await check("DarkPoolAdmin", {
+      ...f.libraries,
+      Poseidon2: otherHash,
+    });
+    expect(adminWrongLink).to.have.length(1);
+    expect(adminWrongLink[0]).to.match(
+      /^DarkPoolAdmin at 0x[0-9a-fA-F]{40} runs code 0x/,
     );
 
     const elsewhere = await check("DarkPoolAdmin", {
@@ -386,5 +399,181 @@ describe("DarkPool library split", function () {
             .slice(2),
       }),
     ).to.be.revertedWithoutReason();
+  });
+
+  it("initialize wires each circuit, then seeds key version 1, the genesis leaf and its root, in order, from the pool", async function () {
+    const [admin, pauser, upgrader, , hardPauser] = await ethers.getSigners();
+    const poseidon = await (
+      await ethers.getContractFactory("Poseidon2")
+    ).deploy();
+    const libraries = await deployDarkPoolLibraries(
+      await poseidon.getAddress(),
+    );
+    const stubFactory = await ethers.getContractFactory("StubVerifier");
+    const verifiers: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      verifiers.push(await (await stubFactory.deploy()).getAddress());
+    }
+    const proxy = await upgrades.deployProxy(
+      await ethers.getContractFactory("DarkPool", { libraries }),
+      [
+        [
+          ...verifiers,
+          COMPLIANCE_PK[0],
+          COMPLIANCE_PK[1],
+          0,
+          admin.address,
+          pauser.address,
+          upgrader.address,
+          upgrader.address,
+          hardPauser.address,
+        ],
+      ],
+      {
+        kind: "uups",
+        initializer: "initialize",
+        unsafeAllow: ["external-library-linking"],
+      },
+    );
+    const pool = proxy as unknown as DarkPool;
+    const poolAddr = await pool.getAddress();
+    const receipt = await proxy.deploymentTransaction()!.wait();
+    if (receipt === null) throw new Error("transaction was not mined");
+    logsOnlyFromPool(receipt, poolAddr, libraries);
+
+    const events = receipt.logs
+      .map((l) => pool.interface.parseLog(l))
+      .filter((e) => e !== null);
+    const firstWiring = events.findIndex((e) => e.name === "VerifierUpdated");
+    expect(events.slice(firstWiring).map((e) => e.name)).to.deep.equal([
+      ...Array<string>(10).fill("VerifierUpdated"),
+      "ComplianceKeyRotated",
+      "CheckpointSaved",
+      "GenesisSeeded",
+      "Initialized",
+    ]);
+    for (let i = 0; i < 10; i++) {
+      const e = events[firstWiring + i];
+      expect([e.args[0], e.args[1], e.args[2]]).to.deep.equal([
+        BigInt(i),
+        ethers.ZeroAddress,
+        verifiers[i],
+      ]);
+      expect(await pool.verifier(i)).to.equal(verifiers[i]);
+    }
+    const rotated = events[firstWiring + 10];
+    expect([...rotated.args]).to.deep.equal([
+      0n,
+      1n,
+      COMPLIANCE_PK[0],
+      COMPLIANCE_PK[1],
+    ]);
+    const saved = events[firstWiring + 11];
+    const seeded = events[firstWiring + 12];
+    expect(saved.args[0]).to.equal(await pool.getCurrentRoot());
+    expect(saved.args[1]).to.equal(1n);
+    expect(seeded.args[0]).to.equal(
+      (await ethers.provider.getNetwork()).chainId,
+    );
+    // A one-leaf lean tree's root is the leaf itself.
+    expect(seeded.args[1]).to.equal(saved.args[0]);
+    expect(await pool.getNextLeafIndex()).to.equal(1n);
+  });
+
+  it("hard-pause bookkeeping, its lift and the kernel freeze write the pool's exit namespace and log from the pool", async function () {
+    const f = await loadFixture(deployLinkedPool);
+    const exitWord = async (offset: bigint): Promise<bigint> =>
+      word(f.poolAddr, EXIT + offset);
+    const sunset = (await f.darkPool.exitState()).kernelSunsetAt;
+    const slot0 = (until: bigint, next: bigint, epoch: bigint): bigint =>
+      until | (next << 64n) | (epoch << 128n) | (sunset << 192n);
+
+    const paused = await mined(f.darkPool.connect(f.hardPauser).hardPause());
+    logsOnlyFromPool(paused, f.poolAddr, f.libraries);
+    const t1 = BigInt(
+      (await ethers.provider.getBlock(paused.blockNumber))!.timestamp,
+    );
+    expect(await exitWord(0n)).to.equal(
+      slot0(t1 + 72n * HOUR, t1 + 144n * HOUR, 1n),
+    );
+    // softPauseLapses (byte 1) set: the pool was not paused when the hard pause began.
+    expect(await exitWord(1n)).to.equal(1n << 8n);
+
+    const lifted = await mined(
+      f.darkPool.connect(f.hardPauser).liftHardPause(),
+    );
+    logsOnlyFromPool(lifted, f.poolAddr, f.libraries);
+    const t2 = BigInt(
+      (await ethers.provider.getBlock(lifted.blockNumber))!.timestamp,
+    );
+    expect(await exitWord(0n)).to.equal(slot0(t2, t2 + 72n * HOUR, 1n));
+
+    await time.increaseTo(sunset);
+    logsOnlyFromPool(
+      await mined(f.darkPool.connect(f.admin).freezeKernel()),
+      f.poolAddr,
+      f.libraries,
+    );
+    expect(await exitWord(1n)).to.equal((1n << 8n) | 1n);
+    for (const lib of Object.values(f.libraries)) {
+      for (const offset of [0n, 1n]) {
+        expect(await word(lib, EXIT + offset), lib).to.equal(0n);
+      }
+    }
+  });
+
+  it("the hatch meter records each asset's flow in the pool's exit namespace and refuses past the cap from the pool", async function () {
+    const { darkPool, token, admin, pauser, user } =
+      await loadFixture(deployStubbedPool);
+    const poolAddr = await darkPool.getAddress();
+    const tokenAddr = await token.getAddress();
+    const asset = ethers.zeroPadValue(tokenAddr, 32);
+    const deposit = new Array<string>(13).fill(b32(0n));
+    deposit[0] = b32(COMPLIANCE_PK[0]);
+    deposit[1] = b32(COMPLIANCE_PK[1]);
+    deposit[2] = b32(0x1001n);
+    deposit[4] = b32(1000n);
+    deposit[5] = asset;
+    await mined(darkPool.connect(admin).deposit("0x", deposit));
+    await mined(darkPool.connect(pauser).pause());
+
+    const withdrawal = async (
+      nullifier: bigint,
+      leaf: bigint,
+      value: bigint,
+    ) => {
+      const pi = new Array<string>(17).fill(b32(0n));
+      pi[0] = b32(value);
+      pi[1] = ethers.zeroPadValue(user.address, 32);
+      pi[3] = b32(COMPLIANCE_PK[0]);
+      pi[4] = b32(COMPLIANCE_PK[1]);
+      pi[5] = b32(nullifier);
+      pi[6] = await darkPool.getCurrentRoot();
+      pi[7] = asset;
+      pi[8] = b32(leaf);
+      return pi;
+    };
+    const out = await mined(
+      darkPool
+        .connect(admin)
+        .withdraw("0x", await withdrawal(0xbb01n, 0x1002n, 40n)),
+    );
+    const window =
+      BigInt((await ethers.provider.getBlock(out.blockNumber))!.timestamp) /
+      HOUR;
+    const flow = BigInt(mappingSlot("address", tokenAddr, EXIT + 2n));
+    expect(await word(poolAddr, flow)).to.equal(1000n);
+    expect(await word(poolAddr, flow + 1n)).to.equal(40n);
+    // epoch 1 (the soft pause above) in the low 64 bits, the window above it.
+    expect(await word(poolAddr, flow + 2n)).to.equal(1n | (window << 64n));
+    expect(await darkPool.hatchRemaining(tokenAddr)).to.equal(60n);
+
+    await expect(
+      darkPool
+        .connect(admin)
+        .withdraw("0x", await withdrawal(0xbb02n, 0x1003n, 61n)),
+    )
+      .to.be.revertedWithCustomError(darkPool, "HatchOutflowCapped")
+      .withArgs(tokenAddr, 60n, (window + 1n) * HOUR);
   });
 });
