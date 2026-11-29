@@ -13,6 +13,11 @@ import {IKeystore} from "../interfaces/IKeystore.sol";
  *      and the current root never expires. Mutations are serial: a proof names the root it rewrites, so a racing
  *      mutation forces a re-prove, never a loss of state. Every mutation emits the leaf's mutable fields, so a
  *      holder of the account statics can always open the current leaf.
+ *      Monitoring: a wallet watches LeafWritten for its slot. op 1 (RECOVER) with a pendingEta it did not request
+ *      is a recovery the owner can still CANCEL (op 2); a CANCEL that lands before pendingEta - NOW_TOLERANCE stops
+ *      the recovered key from ever spending. LeafWritten across all slots, one per block over a sustained run while
+ *      the wallet's own mutation reverts with StaleKeystoreRoot, is contention on the global root: it delays account
+ *      control only, since spends and exits accept the current root and recent ones.
  */
 contract Keystore is IKeystore {
     /// @notice Root of the empty tree, keystore_lib EMPTY_ROOT.
@@ -20,8 +25,8 @@ contract Keystore is IKeystore {
         0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4;
     /// @notice A rotation proof's time may differ from the chain by this much either way; a spend proof's only ahead.
     uint256 public constant NOW_TOLERANCE = 15 minutes;
-    /// @notice keystore_lib ROTATION_DELAY, the ceiling of `rootWindow`: W <= T keeps a retired key's last spend
-    ///         within one window of a scheduled key's activation.
+    /// @notice keystore_lib ROTATION_DELAY, the wait of every SCHEDULE and RECOVER and the ceiling of `rootWindow`:
+    ///         W <= T keeps the hand-over overlap (eta - NOW_TOLERANCE to eta + W) no longer than the delay itself.
     uint256 public constant ROTATION_DELAY = 48 hours;
     /// @notice LeafWritten op for a registration; 0 to 3 are the rotate circuit's SCHEDULE, RECOVER, CANCEL and
     ///         SET_RECOVERY.
@@ -55,7 +60,7 @@ contract Keystore is IKeystore {
     IProofVerifier public immutable registerVerifier;
     IProofVerifier public immutable rotateVerifier;
     /// @notice How long a superseded root stays accepted: the longest a proof may wait for inclusion, and how long
-    ///         a retired key can still spend after an instant recovery.
+    ///         the key a rotation or recovery replaces can still spend after the eta.
     uint256 public immutable rootWindow;
 
     bytes32 public currentRoot;
@@ -83,6 +88,11 @@ contract Keystore is IKeystore {
     error ProofTimeOutOfRange(uint256 proofNow, uint256 blockTime);
     error StaleKeystoreRoot(bytes32 proven, bytes32 current);
     error KeystoreRootNotRecent(bytes32 root);
+    error ProofAfterRootSuperseded(
+        bytes32 root,
+        uint256 proofNow,
+        uint256 supersededAt
+    );
     error InvalidProof();
 
     constructor(
@@ -179,7 +189,14 @@ contract Keystore is IKeystore {
     function requireSpendable(bytes32 root, uint256 proofNow) external view {
         if (_outside(proofNow, rootWindow, NOW_TOLERANCE))
             revert ProofTimeOutOfRange(proofNow, block.timestamp);
-        if (!isRecentRoot(root)) revert KeystoreRootNotRecent(root);
+        if (root == currentRoot) return;
+        uint256 at = supersededAt[root];
+        if (at == 0 || block.timestamp - at >= rootWindow)
+            revert KeystoreRootNotRecent(root);
+        // A root vouches only for the times it was current, so a schedule cancelled or replaced before its eta
+        // never goes live from the root that still held it.
+        if (proofNow > at + NOW_TOLERANCE)
+            revert ProofAfterRootSuperseded(root, proofNow, at);
     }
 
     function _advance(

@@ -360,8 +360,7 @@ fn schedule_rejects_a_zero_commitment() {
     );
 }
 
-// A thief holding the stored key replaces the owner's schedule and restarts the delay; only the recovery key ends
-// that contest.
+// A thief holding the stored key replaces the owner's schedule and restarts the delay.
 #[test]
 fn thief_with_the_spend_key_overwrites_a_schedule() {
     let owner_schedule = scheduled(NOW + 10);
@@ -414,50 +413,134 @@ fn stored_key_cannot_schedule_after_eta() {
     );
 }
 
+// The leaf a RECOVER of fresh() at NOW writes: the recovered key waits the same delay a rotation does.
+fn recovered() -> Leaf {
+    leaf(
+        2,
+        kc(OWNER_SK),
+        rc(GUARDIAN_SK),
+        kc(NEXT_SK),
+        NOW + ROTATION_DELAY,
+    )
+}
+
 #[test]
-fn recovery_rotates_now() {
+fn recovery_schedules_the_key_after_the_delay() {
     let out = run(
         OP_RECOVER,
         NOW,
         fresh(),
         GUARDIAN_SK,
         kc(NEXT_SK),
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
+        recovered(),
     );
-    let _ = spend(NEXT_SK, NOW, out.leaf);
-}
-
-// An instant RECOVER leaves the replaced key the pre-recovery root alone, which Keystore.sol keeps recent for W:
-// that is the owner's sweep window after a recovery it did not request.
-#[test]
-fn replaced_key_keeps_only_the_pre_recovery_root() {
-    let old = fresh();
-    let out = run(
-        OP_RECOVER,
-        NOW,
-        old,
-        GUARDIAN_SK,
-        kc(NEXT_SK),
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
-    );
-    assert(spend(OWNER_SK, NOW, old) == out.old_root);
+    assert(out.leaf.spend_commit == kc(OWNER_SK));
+    assert(out.leaf.pending_commit == kc(NEXT_SK));
+    assert(out.leaf.pending_eta == NOW + 172800);
+    let _ = spend(NEXT_SK, NOW + ROTATION_DELAY, out.leaf);
 }
 
 #[test(should_fail_with = "key not authorised by the keystore")]
-fn replaced_key_rejected_on_the_recovered_leaf() {
+fn recovered_key_rejected_before_eta() {
     let out = run(
         OP_RECOVER,
         NOW,
         fresh(),
         GUARDIAN_SK,
         kc(NEXT_SK),
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
+        recovered(),
     );
-    let _ = spend(OWNER_SK, NOW, out.leaf);
+    let _ = spend(NEXT_SK, NOW + ROTATION_DELAY - 1, out.leaf);
 }
 
+// Until the recovery's eta the owner's key spends on the recovered leaf, and it can cancel.
 #[test]
-fn recovery_after_eta_evicts_a_thief() {
+fn owner_keeps_spending_until_the_recovery_eta() {
+    let out = run(
+        OP_RECOVER,
+        NOW,
+        fresh(),
+        GUARDIAN_SK,
+        kc(NEXT_SK),
+        recovered(),
+    );
+    let _ = spend(OWNER_SK, NOW + ROTATION_DELAY - 1, out.leaf);
+}
+
+#[test(should_fail_with = "key not authorised by the keystore")]
+fn owner_rejected_from_the_recovery_eta() {
+    let out = run(
+        OP_RECOVER,
+        NOW,
+        fresh(),
+        GUARDIAN_SK,
+        kc(NEXT_SK),
+        recovered(),
+    );
+    let _ = spend(OWNER_SK, NOW + ROTATION_DELAY, out.leaf);
+}
+
+// A RECOVER signed over a leaf that replaces the spend key at once does not verify: RECOVER always writes a pending
+// key.
+#[test(should_fail_with = "FROST signature invalid")]
+fn instant_recovery_is_not_provable() {
+    let old = fresh();
+    let instant = leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0);
+    let (r, z) = sign(
+        GUARDIAN_SK,
+        action_message(CHAIN, OP_RECOVER, SLOT, old.hash(), instant.hash()),
+    );
+    let _ = rotate(
+        CHAIN,
+        SLOT,
+        NOW,
+        OP_RECOVER,
+        path(),
+        old,
+        key(GUARDIAN_SK),
+        r,
+        z,
+        kc(NEXT_SK),
+    );
+}
+
+// The recovered key takes over at eta and from then on acts as the live spend key.
+#[test]
+fn recovered_key_folds_in_at_its_next_schedule() {
+    let live = leaf(2, kc(OWNER_SK), rc(GUARDIAN_SK), kc(NEXT_SK), NOW - 1);
+    let expected = leaf(
+        3,
+        kc(NEXT_SK),
+        rc(GUARDIAN_SK),
+        kc(THIEF_SK),
+        NOW + ROTATION_DELAY,
+    );
+    let _ = run(OP_SCHEDULE, NOW, live, NEXT_SK, kc(THIEF_SK), expected);
+}
+
+// A recovery replaces an owner's schedule that is not yet live.
+#[test]
+fn recovery_replaces_a_pending_schedule() {
+    let expected = leaf(
+        3,
+        kc(OWNER_SK),
+        rc(GUARDIAN_SK),
+        kc(THIEF_SK),
+        NOW + ROTATION_DELAY,
+    );
+    let _ = run(
+        OP_RECOVER,
+        NOW,
+        scheduled(NOW + 10),
+        GUARDIAN_SK,
+        kc(THIEF_SK),
+        expected,
+    );
+}
+
+// A recovery after a schedule went live keeps that live key as the stored key, exactly as SCHEDULE does.
+#[test]
+fn recovery_after_a_live_schedule_folds_it_in() {
     let thief_live = leaf(2, kc(OWNER_SK), rc(GUARDIAN_SK), kc(THIEF_SK), NOW - 1);
     let out = run(
         OP_RECOVER,
@@ -465,9 +548,35 @@ fn recovery_after_eta_evicts_a_thief() {
         thief_live,
         GUARDIAN_SK,
         kc(NEXT_SK),
-        leaf(3, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
+        leaf(
+            3,
+            kc(THIEF_SK),
+            rc(GUARDIAN_SK),
+            kc(NEXT_SK),
+            NOW + ROTATION_DELAY,
+        ),
     );
-    assert(out.leaf.pending_commit == 0);
+    assert(out.leaf.spend_commit == kc(THIEF_SK));
+}
+
+// The owner may also schedule over a pending recovery: SCHEDULE replaces any schedule that is not yet live.
+#[test]
+fn owner_schedules_over_a_pending_recovery() {
+    let out = run(
+        OP_SCHEDULE,
+        NOW + 60,
+        recovered(),
+        OWNER_SK,
+        kc(THIEF_SK),
+        leaf(
+            3,
+            kc(OWNER_SK),
+            rc(GUARDIAN_SK),
+            kc(THIEF_SK),
+            NOW + 60 + ROTATION_DELAY,
+        ),
+    );
+    assert(out.leaf.pending_commit == kc(THIEF_SK));
 }
 
 #[test(should_fail_with = "signer not authorised for this op")]
@@ -478,7 +587,13 @@ fn thief_with_the_spend_key_cannot_recover() {
         fresh(),
         OWNER_SK,
         kc(THIEF_SK),
-        leaf(2, kc(THIEF_SK), rc(GUARDIAN_SK), 0, 0),
+        leaf(
+            2,
+            kc(OWNER_SK),
+            rc(GUARDIAN_SK),
+            kc(THIEF_SK),
+            NOW + ROTATION_DELAY,
+        ),
     );
 }
 
@@ -491,11 +606,11 @@ fn recover_rejected_without_a_recovery_key() {
         old,
         GUARDIAN_SK,
         kc(NEXT_SK),
-        leaf(2, kc(NEXT_SK), 0, 0, 0),
+        leaf(2, kc(OWNER_SK), 0, kc(NEXT_SK), NOW + ROTATION_DELAY),
     );
 }
 
-#[test(should_fail_with = "recovered key commitment must be non-zero")]
+#[test(should_fail_with = "scheduled key commitment must be non-zero")]
 fn recover_rejects_a_zero_commitment() {
     let _ = run(
         OP_RECOVER,
@@ -503,33 +618,56 @@ fn recover_rejects_a_zero_commitment() {
         fresh(),
         GUARDIAN_SK,
         0,
-        leaf(2, 0, rc(GUARDIAN_SK), 0, 0),
+        leaf(2, kc(OWNER_SK), rc(GUARDIAN_SK), 0, NOW + ROTATION_DELAY),
     );
 }
 
-// The guardian needs only public event data to open the leaf, never the thief's key.
 #[test]
-fn recovery_cancels_a_thief_schedule_and_keeps_the_stored_key() {
-    let thief_pending = leaf(2, kc(OWNER_SK), rc(GUARDIAN_SK), 0x5eed, NOW + 10);
+fn spend_key_cancels_a_pending_recovery() {
     let out = run(
         OP_CANCEL,
-        NOW,
-        thief_pending,
-        GUARDIAN_SK,
+        NOW + ROTATION_DELAY - 1,
+        recovered(),
+        OWNER_SK,
         0,
         leaf(3, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
     );
     assert(out.leaf.pending_eta == 0);
+    let _ = spend(OWNER_SK, NOW + ROTATION_DELAY, out.leaf);
 }
 
-#[test(should_fail_with = "scheduled key already live; recover instead")]
-fn cancel_rejected_once_the_scheduled_key_is_live() {
-    let thief_live = leaf(2, kc(OWNER_SK), rc(GUARDIAN_SK), kc(THIEF_SK), NOW);
+#[test]
+fn spend_key_cancels_its_own_schedule() {
     let _ = run(
         OP_CANCEL,
         NOW,
-        thief_live,
-        GUARDIAN_SK,
+        scheduled(NOW + 10),
+        OWNER_SK,
+        0,
+        leaf(3, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
+    );
+}
+
+// At eta the pending key is the live key, so the stored key no longer signs for the account.
+#[test(should_fail_with = "signer not authorised for this op")]
+fn stored_key_cannot_cancel_from_the_recovery_eta() {
+    let _ = run(
+        OP_CANCEL,
+        NOW + ROTATION_DELAY,
+        recovered(),
+        OWNER_SK,
+        0,
+        leaf(3, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
+    );
+}
+
+#[test(should_fail_with = "scheduled key already live")]
+fn cancel_rejected_once_the_scheduled_key_is_live() {
+    let _ = run(
+        OP_CANCEL,
+        NOW + ROTATION_DELAY,
+        recovered(),
+        NEXT_SK,
         0,
         leaf(3, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
     );
@@ -541,21 +679,76 @@ fn cancel_rejected_with_nothing_scheduled() {
         OP_CANCEL,
         NOW,
         fresh(),
-        GUARDIAN_SK,
+        OWNER_SK,
         0,
         leaf(2, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
     );
 }
 
 #[test(should_fail_with = "signer not authorised for this op")]
-fn thief_with_the_spend_key_cannot_cancel() {
+fn recovery_key_cannot_cancel() {
     let _ = run(
         OP_CANCEL,
         NOW,
-        scheduled(NOW + 10),
+        recovered(),
+        GUARDIAN_SK,
+        0,
+        leaf(3, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
+    );
+}
+
+#[test(should_fail_with = "signer not authorised for this op")]
+fn pending_key_cannot_cancel_before_eta() {
+    let _ = run(
+        OP_CANCEL,
+        NOW,
+        recovered(),
+        NEXT_SK,
+        0,
+        leaf(3, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
+    );
+}
+
+// The accepted availability trade-off: whoever holds the live spend key cancels every recovery before its eta.
+#[test]
+fn spend_key_holder_cancels_every_recovery() {
+    let first = run(
+        OP_RECOVER,
+        NOW,
+        fresh(),
+        GUARDIAN_SK,
+        kc(NEXT_SK),
+        recovered(),
+    );
+    let cancelled = run(
+        OP_CANCEL,
+        NOW + 60,
+        first.leaf,
         OWNER_SK,
         0,
         leaf(3, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
+    );
+    let again = run(
+        OP_RECOVER,
+        NOW + 120,
+        cancelled.leaf,
+        GUARDIAN_SK,
+        kc(NEXT_SK),
+        leaf(
+            4,
+            kc(OWNER_SK),
+            rc(GUARDIAN_SK),
+            kc(NEXT_SK),
+            NOW + 120 + ROTATION_DELAY,
+        ),
+    );
+    let _ = run(
+        OP_CANCEL,
+        NOW + 180,
+        again.leaf,
+        OWNER_SK,
+        0,
+        leaf(5, kc(OWNER_SK), rc(GUARDIAN_SK), 0, 0),
     );
 }
 
@@ -569,7 +762,13 @@ fn recovery_key_replaces_itself() {
         rc(NEW_GUARDIAN_SK),
         leaf(2, kc(OWNER_SK), rc(NEW_GUARDIAN_SK), 0, 0),
     );
-    let next = leaf(3, kc(NEXT_SK), rc(NEW_GUARDIAN_SK), 0, 0);
+    let next = leaf(
+        3,
+        kc(OWNER_SK),
+        rc(NEW_GUARDIAN_SK),
+        kc(NEXT_SK),
+        NOW + ROTATION_DELAY,
+    );
     let _ = run(
         OP_RECOVER,
         NOW,
@@ -589,7 +788,13 @@ fn replaced_recovery_key_loses_authority() {
         replaced,
         GUARDIAN_SK,
         kc(NEXT_SK),
-        leaf(3, kc(NEXT_SK), rc(NEW_GUARDIAN_SK), 0, 0),
+        leaf(
+            3,
+            kc(OWNER_SK),
+            rc(NEW_GUARDIAN_SK),
+            kc(NEXT_SK),
+            NOW + ROTATION_DELAY,
+        ),
     );
 }
 
@@ -621,14 +826,7 @@ fn set_recovery_keeps_a_pending_schedule() {
 
 #[test(should_fail_with = "unknown keystore op")]
 fn unknown_op_rejected() {
-    let _ = run(
-        4,
-        NOW,
-        fresh(),
-        GUARDIAN_SK,
-        kc(NEXT_SK),
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
-    );
+    let _ = run(4, NOW, fresh(), GUARDIAN_SK, kc(NEXT_SK), recovered());
 }
 
 fn signed_rotate(
@@ -637,6 +835,7 @@ fn signed_rotate(
     slot: Field,
     signed_new: Leaf,
     new_commit: Field,
+    now: u64,
 ) -> Mutation {
     let old = fresh();
     let (r, z) = sign(
@@ -646,7 +845,7 @@ fn signed_rotate(
     rotate(
         CHAIN,
         SLOT,
-        NOW,
+        now,
         OP_RECOVER,
         path(),
         old,
@@ -659,46 +858,22 @@ fn signed_rotate(
 
 #[test]
 fn recover_signature_accepted_as_signed() {
-    let _ = signed_rotate(
-        CHAIN,
-        OP_RECOVER,
-        SLOT,
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
-        kc(NEXT_SK),
-    );
+    let _ = signed_rotate(CHAIN, OP_RECOVER, SLOT, recovered(), kc(NEXT_SK), NOW);
 }
 
 #[test(should_fail_with = "FROST signature invalid")]
 fn signature_for_another_chain_rejected() {
-    let _ = signed_rotate(
-        1,
-        OP_RECOVER,
-        SLOT,
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
-        kc(NEXT_SK),
-    );
+    let _ = signed_rotate(1, OP_RECOVER, SLOT, recovered(), kc(NEXT_SK), NOW);
 }
 
 #[test(should_fail_with = "FROST signature invalid")]
 fn signature_for_another_op_rejected() {
-    let _ = signed_rotate(
-        CHAIN,
-        OP_SET_RECOVERY,
-        SLOT,
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
-        kc(NEXT_SK),
-    );
+    let _ = signed_rotate(CHAIN, OP_SET_RECOVERY, SLOT, recovered(), kc(NEXT_SK), NOW);
 }
 
 #[test(should_fail_with = "FROST signature invalid")]
 fn signature_for_another_slot_rejected() {
-    let _ = signed_rotate(
-        CHAIN,
-        OP_RECOVER,
-        6,
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
-        kc(NEXT_SK),
-    );
+    let _ = signed_rotate(CHAIN, OP_RECOVER, 6, recovered(), kc(NEXT_SK), NOW);
 }
 
 #[test(should_fail_with = "FROST signature invalid")]
@@ -707,15 +882,28 @@ fn signature_for_another_new_key_rejected() {
         CHAIN,
         OP_RECOVER,
         SLOT,
-        leaf(2, kc(THIEF_SK), rc(GUARDIAN_SK), 0, 0),
+        leaf(
+            2,
+            kc(OWNER_SK),
+            rc(GUARDIAN_SK),
+            kc(THIEF_SK),
+            NOW + ROTATION_DELAY,
+        ),
         kc(NEXT_SK),
+        NOW,
     );
+}
+
+// A recovery signature binds its eta, so it is proven within NOW_TOLERANCE of the time it was signed for.
+#[test(should_fail_with = "FROST signature invalid")]
+fn recover_signature_for_another_time_rejected() {
+    let _ = signed_rotate(CHAIN, OP_RECOVER, SLOT, recovered(), kc(NEXT_SK), NOW + 1);
 }
 
 #[test(should_fail_with = "FROST signature invalid")]
 fn mutated_signature_scalar_rejected() {
     let old = fresh();
-    let new = leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0);
+    let new = recovered();
     let (r, z) = sign(
         GUARDIAN_SK,
         action_message(CHAIN, OP_RECOVER, SLOT, old.hash(), new.hash()),
@@ -756,11 +944,8 @@ fn signer_outside_the_subgroup_rejected() {
 #[test]
 fn every_op_increments_the_version_and_keeps_the_statics() {
     let ops = [OP_SCHEDULE, OP_RECOVER, OP_SET_RECOVERY];
-    let expected = [
-        scheduled(NOW + ROTATION_DELAY),
-        leaf(2, kc(NEXT_SK), rc(GUARDIAN_SK), 0, 0),
-        leaf(2, kc(OWNER_SK), kc(NEXT_SK), 0, 0),
-    ];
+    let expected =
+        [scheduled(NOW + ROTATION_DELAY), recovered(), leaf(2, kc(OWNER_SK), kc(NEXT_SK), 0, 0)];
     let signers = [OWNER_SK, GUARDIAN_SK, GUARDIAN_SK];
     for i in 0..3 {
         let out = run(ops[i], NOW, fresh(), signers[i], kc(NEXT_SK), expected[i]);

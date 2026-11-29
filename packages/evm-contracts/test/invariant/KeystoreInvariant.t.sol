@@ -13,7 +13,8 @@ interface Hevm {
  * @dev Drives the Keystore through registrations, rotations, time jumps and spend checks behind an accepting
  *      verifier. Fresh roots model the circuits' guarantee that a root never returns (leaf versions only grow).
  *      The ghost state records when each root was superseded, and probeSpend counts every disagreement between
- *      requireSpendable and the window rule written out independently below.
+ *      requireSpendable and the window rule written out independently below: recent root, proof time inside the
+ *      window, and for a superseded root a proof time at most TOL past its supersession.
  */
 contract KeystoreHandler {
     Hevm internal constant HEVM =
@@ -92,20 +93,23 @@ contract KeystoreHandler {
             ? ks.currentRoot()
             : superseded[pick % n];
         uint256 ts = block.timestamp;
-        // Mostly within two seconds of either bound; otherwise anywhere in the field.
-        proofNow = pick % 4 == 0
-            ? proofNow % FIELD
-            : ts - WINDOW - 2 + (proofNow % (WINDOW + TOL + 5));
-        bool recent = root == ks.currentRoot() ||
+        bool current = root == ks.currentRoot();
+        // Mostly within two seconds of a time bound or of the root's supersession bound; otherwise anywhere.
+        if (pick % 4 == 0) proofNow = proofNow % FIELD;
+        else if (pick % 4 == 1 && !current)
+            proofNow = ghostAt[root] + TOL - 2 + (proofNow % 5);
+        else proofNow = ts - WINDOW - 2 + (proofNow % (WINDOW + TOL + 5));
+        bool recent = current ||
             (ghostAt[root] != 0 && ts - ghostAt[root] < WINDOW);
         bool timely = proofNow <= ts + TOL && proofNow + WINDOW >= ts;
+        bool vouched = current || proofNow <= ghostAt[root] + TOL;
         bool accepted;
         try ks.requireSpendable(root, proofNow) {
             accepted = true;
         } catch {
             accepted = false;
         }
-        if (accepted != (recent && timely)) spendMismatches++;
+        if (accepted != (recent && timely && vouched)) spendMismatches++;
     }
 
     function supersededCount() external view returns (uint256) {

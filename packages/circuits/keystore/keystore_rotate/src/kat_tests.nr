@@ -1,5 +1,6 @@
-// Golden vectors shared with wallets keystore.test.ts and evm-contracts Keystore.test.ts: the registered leaf of
-// keystore_register's KAT, a SCHEDULE signed by the spend key 789, then a RECOVER signed by the recovery key 791.
+// Golden vectors shared with wallets keystore.test.ts (evm-contracts KeystoreRealProof.test.ts pins the registered
+// root): the registered leaf of keystore_register's KAT, a SCHEDULE signed by the spend key 789, a RECOVER signed by the recovery key 791 (which
+// replaces the pending key and waits the delay), then a CANCEL of that recovery signed by the spend key 789.
 use ecdh::Point;
 use keystore_lib::{KS_DEPTH, Leaf};
 use poseidon::poseidon2::Poseidon2;
@@ -15,10 +16,13 @@ global NEXT_COMMIT: Field = 0x29f2974b28f8318678b2e5476b3cabb9c3b1269c25a21e8727
 global FRESH_COMMIT: Field = 0x207116c37c0c0371ac18cba28cbc47a0e689750b5b9e063ac132db7d263c7bdd;
 global ROOT_REGISTERED: Field = 0x2736fbe84bc14e50d78e04e56261f8e0d930a5e92f1bca8ca816a406372c2223;
 global ROOT_SCHEDULED: Field = 0x24554d8404ac88480e319771d1c5afbb59b8bcba2bf6057e6c900773af85126e;
-global ROOT_RECOVERED: Field = 0x1c7cd3b3f2e1e8c3b92dfaf7bb1125716f500e358d172fe9063e043b867ef843;
+global ROOT_RECOVERED: Field = 0x174af7f31bdc5fc542fb109c130b9b0f7a724ec6e4b8e1fb65cffaac84c8237d;
+global ROOT_CANCELLED: Field = 0x1998c5e931b5e072e2024f2d41a953c4bb4c27412ed279060a068d1f0e433071;
 global LEAF_SCHEDULED: Field = 0x23069fcad54dfbae61d6ee554b9e85c1c0b80cf1828d7db5bab40410e64ddae7;
-global LEAF_RECOVERED: Field = 0x10080cfee748bd77682fa4ca47a3869ddba6740a25e413e4d46223f88f495538;
+global LEAF_RECOVERED: Field = 0x2cae7fdd107b4d3e6ab4a4825f8619132f2ca0a416699aaa2b0bbdaf501c9c00;
+global LEAF_CANCELLED: Field = 0x1f1afa7d2c18d78b2472566157ce987eb6582ebb2d8d963d0656d7937984dc92;
 global ETA: u64 = 1795172800;
+global RECOVERY_ETA: u64 = 1795172860;
 
 fn zero_path() -> [Field; KS_DEPTH] {
     let mut z = [0; KS_DEPTH];
@@ -80,9 +84,18 @@ fn schedule_sig() -> (Point, Field) {
 fn recover_sig() -> (Point, Field) {
     (
         Point {
-            x: 0x042ce255c8dd15177b5b18791282ae46f77172429883a6e2cda52685dcac18a1,
-            y: 0x1d464c48e5169179c4ca9ecae8ca060f9e6f1732358bfa2ac2496827f8e404d8,
-        }, 0x041a9a5a94778b08705fc4dfff2b9d9a821f5d227de277b253f131fdbf26781e,
+            x: 0x238b7426158de58448bd0ed2e742b0068b975d5be50ee14986e3fda6a9a669c7,
+            y: 0x13d6b67b251448088102f253a9baef560b78e2e60422c736a71fadb4734f357d,
+        }, 0x0374ee3136c1b498ab2ae3b337550d30af3a612a5e0282ee3bbe41619c4173cb,
+    )
+}
+
+fn cancel_sig() -> (Point, Field) {
+    (
+        Point {
+            x: 0x25428ad22a984f31211c9623f2e92b50fa5966c54f91ace39f0f72016121c701,
+            y: 0x1aac29b2f35c293ecd8721e3c5fe1ff659d7bbf3978ef93e6a2abc9ac81a18bd,
+        }, 0x0006f84046ba265498481021095855c98ec28ce08e01a438c156b3c733891d5e,
     )
 }
 
@@ -128,7 +141,40 @@ fn kat_recover_by_the_recovery_key() {
     assert(
         out
             == (
-                ROOT_SCHEDULED, ROOT_RECOVERED, LEAF_RECOVERED, 3, FRESH_COMMIT, RECOVERY_COMMIT, 0,
+                ROOT_SCHEDULED, ROOT_RECOVERED, LEAF_RECOVERED, 3, OWNER_COMMIT, RECOVERY_COMMIT,
+                FRESH_COMMIT, RECOVERY_ETA,
+            ),
+    );
+}
+
+#[test]
+fn kat_cancel_of_the_recovery_by_the_spend_key() {
+    let (r, z) = cancel_sig();
+    let recovered = Leaf {
+        account_id: ACCOUNT,
+        nk_hash: NK_HASH,
+        version: 3,
+        spend_commit: OWNER_COMMIT,
+        recovery_commit: RECOVERY_COMMIT,
+        pending_commit: FRESH_COMMIT,
+        pending_eta: RECOVERY_ETA,
+    };
+    let out = super::main(
+        CHAIN,
+        SLOT,
+        NOW + 120,
+        2,
+        zero_path(),
+        recovered,
+        owner(),
+        r,
+        z,
+        0,
+    );
+    assert(
+        out
+            == (
+                ROOT_RECOVERED, ROOT_CANCELLED, LEAF_CANCELLED, 4, OWNER_COMMIT, RECOVERY_COMMIT, 0,
                 0,
             ),
     );

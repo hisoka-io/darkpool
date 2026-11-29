@@ -2,7 +2,7 @@
 
 export const KS_DEPTH = 20;
 
-/** Seconds from a schedule to the moment the scheduled key becomes the only spend key (48 h). */
+/** Seconds from a SCHEDULE or RECOVER to the moment the scheduled key becomes the only spend key (48 h). */
 export const ROTATION_DELAY = 172_800n;
 
 export const KeystoreOp = {

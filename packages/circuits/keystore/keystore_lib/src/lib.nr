@@ -17,8 +17,9 @@ use shared::frost::verify_frost_spend;
 
 pub global KS_DEPTH: u32 = 20;
 
-// A scheduled spend key takes over from the stored key this long after it is scheduled (48 h). The hand-over
-// overlaps: Keystore.sol's time bounds let the scheduled key spend from eta - 15 min and the stored key until eta + W.
+// A scheduled spend key, whether the live spend key or the recovery key scheduled it, takes over from the stored key
+// this long after it is scheduled (48 h). The hand-over overlaps: Keystore.sol's time bounds let the scheduled key
+// spend from eta - 15 min and the stored key until eta + W.
 pub global ROTATION_DELAY: u64 = 172800;
 
 pub global OP_SCHEDULE: u8 = 0;
@@ -167,11 +168,11 @@ pub fn register(
 
 /// One keystore mutation, authorised by one Schnorr signature (verify_frost_spend; a cold key signs 1-of-1):
 ///   SCHEDULE      by the live spend key: a scheduled key that is already live becomes the stored key, and
-///                 `new_commit` takes over at now + ROTATION_DELAY. It replaces any schedule that is not yet
-///                 live, so a thief and an owner holding one key contest; a recovery key ends it.
-///   RECOVER       by the recovery key: `new_commit` becomes the stored spend key now and any schedule is dropped.
-///   CANCEL        by the recovery key: drops a schedule that is not yet live and keeps the stored key, so it
-///                 answers an owner's own mistake; a schedule the owner did not sign is answered by RECOVER.
+///                 `new_commit` takes over at now + ROTATION_DELAY. It replaces any schedule that is not yet live.
+///   RECOVER       by the recovery key: the same transition as SCHEDULE, so a recovered key also waits
+///                 ROTATION_DELAY and the stored key keeps spending until then.
+///   CANCEL        by the live spend key: drops a schedule that is not yet live (a recovery or its own rotation)
+///                 and keeps the stored key.
 ///   SET_RECOVERY  by the recovery key: `new_commit` becomes the recovery commitment (0 removes it).
 pub fn rotate(
     chain_id: Field,
@@ -186,7 +187,7 @@ pub fn rotate(
     new_commit: Field,
 ) -> Mutation {
     assert(op <= OP_SET_RECOVERY, "unknown keystore op");
-    let by_recovery = op != OP_SCHEDULE;
+    let by_recovery = (op == OP_RECOVER) | (op == OP_SET_RECOVERY);
     if by_recovery {
         assert(old.recovery_commit != 0, "account has no recovery key");
     }
@@ -203,19 +204,14 @@ pub fn rotate(
 
     let mut new = old;
     new.version = old.version + 1;
-    if op == OP_SCHEDULE {
+    if (op == OP_SCHEDULE) | (op == OP_RECOVER) {
         assert(new_commit != 0, "scheduled key commitment must be non-zero");
         new.spend_commit = live_spend;
         new.pending_commit = new_commit;
         new.pending_eta = now + ROTATION_DELAY;
-    } else if op == OP_RECOVER {
-        assert(new_commit != 0, "recovered key commitment must be non-zero");
-        new.spend_commit = new_commit;
-        new.pending_commit = 0;
-        new.pending_eta = 0;
     } else if op == OP_CANCEL {
         assert(old.pending_commit != 0, "no scheduled key to cancel");
-        assert(now < old.pending_eta, "scheduled key already live; recover instead");
+        assert(now < old.pending_eta, "scheduled key already live");
         new.pending_commit = 0;
         new.pending_eta = 0;
     } else {
