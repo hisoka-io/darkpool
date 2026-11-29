@@ -23,14 +23,14 @@ uint256 constant MAX_WARP = 100 hours;
 contract GovernorAccount {}
 
 /**
- * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit
- *      circuit) and every way to reopen one (lifts, replacement activations, expiry), each from a role picked at
- *      random among all role holders (security council, guardian, governor, admin) and an outsider, between random time warps and warps to each deadline's edge,
- *      with the soft pause toggled in between. Closure is observed, never read from pool state: after every call the
- *      handler sends each exit entrypoint an empty statement, which a closed exit refuses in its modifier and an
- *      open one refuses in its body. Each successful call also advances a model of the rule kept apart from the pool
- *      (one episode of 72 h from its first closure, ending early once nothing placed in it runs, then a 72 h
- *      cooldown), and every observation must match it.
+ * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit circuit)
+ *      and every way to reopen one (lifts, replacement activations, expiry), each from a role picked at random among
+ *      all role holders (security council, guardian, governor, admin) and an outsider, between random time warps and
+ *      warps to each deadline's edge, with the soft pause toggled in between. Closure is observed, never read from
+ *      pool state: after every call the handler sends each exit entrypoint an empty statement, which a closed exit
+ *      refuses in its modifier and an open one refuses in its body. Each successful call also advances a model of the
+ *      rule kept apart from the pool (one episode of 72 h from its first closure, ending early once nothing placed in
+ *      it runs, then a 72 h cooldown), and every observation must match it.
  */
 contract ExitBudgetHandler {
     Vm internal constant vm =

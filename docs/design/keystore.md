@@ -265,7 +265,8 @@ leaf.nk_hash   = NK.x
   group of parties the user chose; Hisoka runs no guardian service.
 - Timelock: a spend-key rotation and a recovery each take 48 h. It protects control of the account: a stolen live
   spend key spends at once, so a wallet that detects a theft sweeps first (`sweepAccount` in
-  `@hisoka/wallet-runtime`, one action over every note the wallet holds).
+  `@hisoka/wallet-runtime` moves every note the wallet holds in one action; account-owned notes join it with the
+  v2 spend circuits).
 - Viewing keys (`v`, `nk`) are account statics; the keystore rotates spend authority only. A leaked `nk` ends the
   privacy of that account's spends; the answer is a new account and a sweep.
 - Multisig: a FROST group key as the spend key in the leaf; membership changes are one mutation.

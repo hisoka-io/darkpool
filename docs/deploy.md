@@ -26,9 +26,13 @@ cooldown.
 | Timelock (governor)                                    | DEFAULT_ADMIN, UPGRADER, registry governor                                                                                    | opens only: lifts a suspension early, activates a replacement           |
 
 The security council is the one body that can block an exit. The registry refuses a council that is the guardian or
-the governor, and `bindPool` refuses a pool whose hard pause the council lacks or the guardian also holds. The
-Timelock holds no closing switch; as DarkPool admin and registry governor it reassigns the council's two roles, and
-each such change waits the Timelock delay.
+the governor, and it ties the council to the pool's hard pause at launch (`bindPool` refuses a pool whose hard pause
+the council lacks or the guardian also holds) and at every rotation (`setSecurityCouncil`). The deploy script checks
+the full role table once, before the deploying key gives up its power. After launch the Timelock holds no closing
+switch of its own; as DarkPool admin and registry governor it can reassign the council's two roles, and as
+DarkPool admin it can grant `HARD_PAUSER_ROLE` to any account, itself included. Each such change waits the Timelock
+delay. Run a monitor that flags every `RoleGranted(HARD_PAUSER_ROLE, account)` where `account` is not
+`VerifierRegistry.securityCouncil()`: the delay is the window to cancel such a batch.
 
 ## What the script checks
 

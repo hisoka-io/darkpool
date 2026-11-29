@@ -1,6 +1,7 @@
 /**
- * Generates fresh Gov, Guardian and security council Safe owner keys: a secret keys file (mode 0600, for OWNER_KEYS_FILE) and
- * a public owners file (for SAFE_OWNERS_FILE). Refuses to overwrite either file. Keys are never printed.
+ * Generates fresh Gov, Guardian and security council Safe owner keys: a secret keys file (mode 0600, for
+ * OWNER_KEYS_FILE) and a public owners file (for SAFE_OWNERS_FILE). Refuses to overwrite either file. Keys are never
+ * printed.
  *
  * Required env:
  *   OWNER_KEYS_OUT   secret output, e.g. a path inside the private secrets repo

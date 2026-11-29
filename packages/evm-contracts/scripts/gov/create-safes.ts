@@ -1,7 +1,7 @@
 /**
- * Creates the Gov Safe, the Guardian Safe and the security council Safe from the canonical Safe v1.4.1 deployments (SafeL2 singleton,
- * SafeProxyFactory, CompatibilityFallbackHandler), or adopts them when they already exist with exactly this
- * configuration. Safe addresses are CREATE2-deterministic in (owners, threshold, SAFE_SALT_NONCE).
+ * Creates the Gov Safe, the Guardian Safe and the security council Safe from the canonical Safe v1.4.1 deployments
+ * (SafeL2 singleton, SafeProxyFactory, CompatibilityFallbackHandler), or adopts them when they already exist with
+ * exactly this configuration. Safe addresses are CREATE2-deterministic in (owners, threshold, SAFE_SALT_NONCE).
  *
  * Required env:
  *   SAFE_OWNERS_FILE  JSON: { "gov": { "threshold": 3, "owners": [5 addresses] },
