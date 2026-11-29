@@ -179,7 +179,6 @@ export class NoteProcessor {
         commitment,
         leafIndex,
         nullifier,
-        spendScalar,
         isIncoming,
         derivationIndex,
         spent: false,

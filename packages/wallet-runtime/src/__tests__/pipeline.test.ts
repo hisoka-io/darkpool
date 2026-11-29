@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
+import type { Point } from "@zk-kit/baby-jubjub";
 import { WalletRuntimeError } from "../errors.js";
 import { noteKey } from "../store/noteStore.js";
 import {
@@ -694,6 +695,31 @@ describe("spend pipeline", () => {
     ).toBe(25n);
   });
 
+  it("syncs and withdraws after a rotation to a key outside the subgroup that governance then corrected", async () => {
+    const env = await runtimeEnv();
+    const [note] = await funded(env, [100n]);
+    // (-x, -y) is a valid key plus the order-2 point (0, -1): on the curve, which is all the pool checks.
+    const P = Fr.MODULUS;
+    const offSubgroup: Point<bigint> = [
+      P - COMPLIANCE_PK[1]![0],
+      P - COMPLIANCE_PK[1]![1],
+    ];
+    env.pool.chain.mine();
+    env.pool.rotate(env.pool.chain.head, 2, offSubgroup);
+    env.pool.chain.mine();
+    env.pool.rotate(env.pool.chain.head, 3);
+    env.pool.chain.mine();
+
+    const found = await env.refresh();
+    expect(found.some((n) => noteKey(n) === noteKey(note!))).toBe(true);
+    await env.pipeline.withdraw(note!, 30n, RECIPIENT);
+    expect(env.submitter.calls.map((c) => c.name)).toEqual(["withdraw"]);
+    const after = await env.refresh();
+    expect(
+      after.find((n) => noteKey(n) === noteKey(note!))?.spent,
+    ).not.toBeNull();
+  });
+
   it("refuses to assemble when the compliance key rotated after the history was read", async () => {
     const env = await runtimeEnv();
     const [note] = await funded(env, [100n]);
@@ -870,6 +896,30 @@ describe("spend pipeline over Nox", () => {
       status: "failed",
       leased: [],
     });
+  });
+
+  it("refuses a received note as the fee note before leasing or proving anything", async () => {
+    const env = await runtimeEnv();
+    const [input, fee] = await funded(env, [100n, 10n]);
+    // The store's copy decides, so the store must hold the fee note as received.
+    const received = { ...fee!, origin: "incoming" as const };
+    await env.notes.record([received], null);
+    expect(env.notes.find(noteKey(received))?.origin).toBe("incoming");
+    noxOver(env, 3n);
+    let proofs = 0;
+    env.prover.onProve = async () => {
+      proofs += 1;
+    };
+    const head = env.pool.chain.head;
+    const err = await failure(
+      env.pipeline.withdraw(input!, 30n, RECIPIENT, undefined, {
+        fee: received,
+      }),
+    );
+    expect(err.code).toBe("FEE_NOTE_INCOMING");
+    expect(proofs).toBe(0);
+    expect(env.pool.chain.head).toBe(head);
+    expect(env.notes.plans).toEqual([]);
   });
 
   it("refuses a fee note that is also an input, and a Nox action with no fee note, sending nothing", async () => {

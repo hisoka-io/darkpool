@@ -6,8 +6,6 @@ import {
   toFr,
   addressToFr,
   completeComplianceHistory,
-  isEvenY,
-  publicKey,
   pubkeyOwner,
   SelfMintPreflight,
   CIPHERTEXT_KEPT_INDICES,
@@ -51,7 +49,6 @@ import {
   newSeededTree,
   mintSelfNote,
   noteToInput,
-  subgroupScalar,
 } from "./fixtures";
 import { DarkPool, MockERC20 } from "../../typechain-types";
 
@@ -329,7 +326,7 @@ export class TestWallet {
         note: noteToInput(input.note),
         leaf: input.commitment,
         leafIndex: Number(input.leafIndex),
-        spendScalar: input.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(input),
       },
       value: amount,
       recipient: addressToFr(recipient),
@@ -358,12 +355,6 @@ export class TestWallet {
     const assetFr = await this.assetFr(asset);
     const input = this.pickNote(assetFr, amount);
 
-    // The emitted memo eph_pub must be even-y so its y is recoverable off-chain; roll until even.
-    let memoEph = subgroupScalar(ethers.toBigInt(ethers.randomBytes(16)));
-    while (!isEvenY(publicKey(memoEph))) {
-      memoEph = subgroupScalar(ethers.toBigInt(ethers.randomBytes(16)));
-    }
-
     const [changeMint] = await this.selfMints(1);
     // The assembler sets PARENTS_HIDDEN on the memo and packs the change note's parents.
     const assembled = await assembleTransfer(this.assemblyCtx(), {
@@ -371,12 +362,11 @@ export class TestWallet {
         note: noteToInput(input.note),
         leaf: input.commitment,
         leafIndex: Number(input.leafIndex),
-        spendScalar: input.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(input),
       },
       value: amount,
       recipientInPub,
       selfSpendScalar: await this.account.getSelfSpendKey(),
-      memoEph,
       changeMint,
     });
     const memo = assembled.memo;
@@ -406,7 +396,7 @@ export class TestWallet {
         note: noteToInput(input.note),
         leaf: input.commitment,
         leafIndex: Number(input.leafIndex),
-        spendScalar: input.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(input),
       },
       value1: amountA,
       selfSpendScalar: await this.account.getSelfSpendKey(),
@@ -445,13 +435,13 @@ export class TestWallet {
         note: noteToInput(noteA.note),
         leaf: noteA.commitment,
         leafIndex: Number(noteA.leafIndex),
-        spendScalar: noteA.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(noteA),
       },
       inputB: {
         note: noteToInput(noteB.note),
         leaf: noteB.commitment,
         leafIndex: Number(noteB.leafIndex),
-        spendScalar: noteB.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(noteB),
       },
       selfSpendScalar: await this.account.getSelfSpendKey(),
       selfMint,

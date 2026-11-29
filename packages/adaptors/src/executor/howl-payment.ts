@@ -196,7 +196,8 @@ export interface HowlWithdrawProof {
 }
 
 export interface BuiltHowlPayment {
-  readonly paymentId: string;
+  /** The fee note's nullifier, public input 5; it reaches the chain only when the fee settles. */
+  readonly nullifier: string;
   readonly feeAsset: string;
   readonly amount: bigint;
   readonly intentHash: Fr;
@@ -245,9 +246,9 @@ export function buildHowlPayment(
       "Howl payment withdraw recipient is not the payment adapter",
     );
   }
-  const paymentId = inputs[5]!;
-  if (paymentId.toLowerCase() === ZERO_BYTES32) {
-    throw new AdaptorError("Howl payment withdraw has a zero payment ID");
+  const nullifier = inputs[5]!;
+  if (nullifier.toLowerCase() === ZERO_BYTES32) {
+    throw new AdaptorError("Howl payment withdraw has a zero nullifier");
   }
   const amount = BigInt(inputs[0]!);
   if (amount === 0n) {
@@ -260,7 +261,7 @@ export function buildHowlPayment(
   const feeAsset = getAddress(`0x${assetValue.toString(16).padStart(40, "0")}`);
   const proof = hexlify(withdrawProof.proof);
   return {
-    paymentId,
+    nullifier,
     feeAsset,
     amount,
     intentHash: expectedIntent,
@@ -408,6 +409,21 @@ function assertActionSparesNote(
   }
 }
 
+/**
+ * A fresh random payment id. The quote carries it to exits and RPCs before the fee settles, so it must not be
+ * the fee note's nullifier; the quote's EIP-712 execution id binds it, and the fee withdraw intent binds that.
+ */
+function freshPaymentId(): Uint8Array {
+  const id = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(id);
+  if (id.every((b) => b === 0)) {
+    throw new AdaptorError(
+      "Howl payment id drew 32 zero bytes; the platform random source is not random",
+    );
+  }
+  return id;
+}
+
 function createHowlPaymentSource(
   args: HowlPaymentSourceArgs,
   defaultProfile: HowlWithdrawProfile,
@@ -445,7 +461,7 @@ function createHowlPaymentSource(
   return {
     adapter,
     feeAsset,
-    paymentId: getBytes(feeNoteNullifier),
+    paymentId: freshPaymentId(),
     gasLimit,
     paymentDataLength,
     checkAction(action) {
@@ -478,9 +494,9 @@ function createHowlPaymentSource(
         howlPaymentIntent(execution),
       );
       const payment = buildHowlPayment(execution, adapter, proof);
-      if (payment.paymentId.toLowerCase() !== feeNoteNullifier) {
+      if (payment.nullifier.toLowerCase() !== feeNoteNullifier) {
         throw new AdaptorError(
-          "Fee withdraw proof spends a different note than the quoted payment ID",
+          "Fee withdraw proof spends a different note than this payment source's fee note",
         );
       }
       if (payment.amount !== amount) {

@@ -17,6 +17,10 @@ vi.mock("@noir-lang/noir_js", () => ({
   },
 }));
 
+vi.mock("../srs.js", () => ({
+  ensurePinnedSrs: () => Promise.resolve("/pinned-srs"),
+}));
+
 vi.mock("@aztec/bb.js", () => ({
   Barretenberg: {
     initSingleton: () => Promise.resolve(),

@@ -37,6 +37,7 @@ export const RUNTIME_ERROR_CODES = [
   "ENTROPY_EXHAUSTED",
   "ADDRESS_ISSUE_FAILED",
   "SELF_SUBMIT_REFUSED",
+  "FEE_NOTE_INCOMING",
 ] as const;
 
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];

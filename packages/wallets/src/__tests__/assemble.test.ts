@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
 import { Base8, mulPointEscalar, type Point } from "@zk-kit/baby-jubjub";
 import { toFr } from "../crypto/fields.js";
@@ -24,7 +24,12 @@ import {
   type AssemblyContext,
   type SpendableNote,
 } from "../tx/assemble.js";
-import { MemoMintError, mintSelfNote } from "../note/mint.js";
+import {
+  MemoMintError,
+  assertMemoInputs,
+  mintSelfNote,
+  sampleMemoEph,
+} from "../note/mint.js";
 import type { MerkleWitnessSource } from "../tx/ports.js";
 import { LocalTreeWitnessSource } from "../tx/witnessSources.js";
 import { completeComplianceHistory } from "../note/complianceKeys.js";
@@ -406,8 +411,7 @@ describe("assembleWithdraw", () => {
 });
 
 describe("assembleTransfer", () => {
-  // 76 and 31 are even-y scalars; the circuit rejects an odd-y memo ephemeral or recipient key.
-  const MEMO_EPH = toFr(76n);
+  // 31 is an even-y scalar; the circuit rejects an odd-y recipient key.
   const RECIPIENT_IN_KEY = toFr(31n);
 
   it("forces the memo parents to PARENTS_HIDDEN", async () => {
@@ -417,7 +421,6 @@ describe("assembleTransfer", () => {
       value: 25n,
       recipientInPub: publicKey(RECIPIENT_IN_KEY),
       selfSpendScalar: SPEND,
-      memoEph: MEMO_EPH,
       changeMint: await preflighted(78n),
     });
     // The circuit asserts this, and it is what hides the sender's leaf index from the recipient.
@@ -435,7 +438,6 @@ describe("assembleTransfer", () => {
       value: 25n,
       recipientInPub: publicKey(RECIPIENT_IN_KEY),
       selfSpendScalar: SPEND,
-      memoEph: toFr(79n),
       changeMint: await preflighted(80n),
     });
     expect("spendScalar" in a.memo).toBe(false);
@@ -483,13 +485,12 @@ describe("assembleTransfer", () => {
     expect(value!.toBigInt()).toBe(25n);
   });
 
-  async function transferWith(memoEph: Fr, recipientInPub: Point<bigint>) {
+  async function transferWith(recipientInPub: Point<bigint>) {
     return assembleTransfer(ctx(), {
       input: await spendable(100n, 4),
       value: 25n,
       recipientInPub,
       selfSpendScalar: SPEND,
-      memoEph,
       changeMint: await preflighted(81n),
     });
   }
@@ -506,43 +507,89 @@ describe("assembleTransfer", () => {
     expect((err as MemoMintError).reason).toBe(reason);
   }
 
-  it("refuses an odd-y memo ephemeral", async () => {
-    expect(isEvenY(publicKey(toFr(77n)))).toBe(false);
-    await expectMemoError(
-      transferWith(toFr(77n), publicKey(RECIPIENT_IN_KEY)),
-      "MEMO_EPH_ODD_Y",
+  it("draws its own memo ephemeral: valid, fresh per call, and the one the witness carries", async () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 4; i++) {
+      const a = await transferWith(publicKey(RECIPIENT_IN_KEY));
+      const eph = a.memo.eph.toBigInt();
+      expect(eph > 0n && eph < BJJ_SUBGROUP_ORDER).toBe(true);
+      expect(isEvenY(publicKey(a.memo.eph))).toBe(true);
+      expect(a.inputs.memoEph.toString()).toBe(a.memo.eph.toString());
+      seen.add(a.memo.eph.toString());
+    }
+    expect(seen.size).toBe(4);
+  });
+
+  it("ignores a memo ephemeral smuggled into the request", async () => {
+    const weak = toFr(76n);
+    const a = await assembleTransfer(ctx(), {
+      input: await spendable(100n, 4),
+      value: 25n,
+      recipientInPub: publicKey(RECIPIENT_IN_KEY),
+      selfSpendScalar: SPEND,
+      changeMint: await preflighted(83n),
+      // @ts-expect-error the request has no memo ephemeral field
+      memoEph: weak,
+    });
+    expect(a.memo.eph.toString()).not.toBe(weak.toString());
+  });
+
+  it("leaves no caller-chosen memo ephemeral on the main or tx barrel", async () => {
+    const main = await import("../index.js");
+    const tx = await import("../tx/index.js");
+    expect("mintIncomingNote" in main).toBe(false);
+    expect("mintIncomingNote" in tx).toBe(false);
+    expect("mintIncomingNote" in (await import("../unsafe-sim/index.js"))).toBe(
+      true,
     );
   });
 
-  it("refuses a memo ephemeral outside [1, subgroup order)", async () => {
-    await expectMemoError(
-      transferWith(toFr(0n), publicKey(RECIPIENT_IN_KEY)),
-      "MEMO_EPH_RANGE",
-    );
-    await expectMemoError(
-      transferWith(toFr(BJJ_SUBGROUP_ORDER), publicKey(RECIPIENT_IN_KEY)),
-      "MEMO_EPH_RANGE",
-    );
+  it("gives up loudly when the platform random source never varies", () => {
+    const spy = vi
+      .spyOn(globalThis.crypto, "getRandomValues")
+      .mockImplementation(<T extends ArrayBufferView | null>(array: T): T => {
+        if (array !== null) new Uint8Array(array.buffer).fill(0);
+        return array;
+      });
+    try {
+      // All-zero bytes give the scalar 1, whose public key Base8 has odd y, on every draw.
+      expect(() => sampleMemoEph()).toThrow(MemoMintError);
+      expect(spy).toHaveBeenCalledTimes(256);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("the memo checks refuse an odd-y or out-of-range ephemeral", () => {
+    const inPub = publicKey(RECIPIENT_IN_KEY);
+    expect(isEvenY(publicKey(toFr(77n)))).toBe(false);
+    for (const [eph, reason] of [
+      [toFr(77n), "MEMO_EPH_ODD_Y"],
+      [toFr(0n), "MEMO_EPH_RANGE"],
+      [toFr(BJJ_SUBGROUP_ORDER), "MEMO_EPH_RANGE"],
+    ] as const) {
+      let err: unknown = null;
+      try {
+        assertMemoInputs(eph, inPub);
+      } catch (e) {
+        err = e;
+      }
+      expect((err as MemoMintError).reason).toBe(reason);
+    }
   });
 
   it("refuses a recipient key that is the identity, low order or off the curve", async () => {
     const BN254_P = Fr.MODULUS;
     const lowOrder: Point<bigint> = [0n, BN254_P - 1n];
     for (const bad of [[0n, 1n], lowOrder, [1n, 2n]] as Point<bigint>[]) {
-      await expectMemoError(
-        transferWith(MEMO_EPH, bad),
-        "RECIPIENT_KEY_INVALID",
-      );
+      await expectMemoError(transferWith(bad), "RECIPIENT_KEY_INVALID");
     }
   });
 
   it("refuses an odd-y recipient key, whose x would not identify it", async () => {
     const oddKey = publicKey(toFr(55n));
     expect(isEvenY(oddKey)).toBe(false);
-    await expectMemoError(
-      transferWith(MEMO_EPH, oddKey),
-      "RECIPIENT_KEY_ODD_Y",
-    );
+    await expectMemoError(transferWith(oddKey), "RECIPIENT_KEY_ODD_Y");
   });
 
   it("checks the memo before consuming the change authorization", async () => {
@@ -550,16 +597,21 @@ describe("assembleTransfer", () => {
     const request = {
       input: await spendable(100n, 4),
       value: 25n,
-      recipientInPub: publicKey(RECIPIENT_IN_KEY),
       selfSpendScalar: SPEND,
       changeMint,
     };
     await expectMemoError(
-      assembleTransfer(ctx(), { ...request, memoEph: toFr(77n) }),
-      "MEMO_EPH_ODD_Y",
+      assembleTransfer(ctx(), {
+        ...request,
+        recipientInPub: publicKey(toFr(55n)),
+      }),
+      "RECIPIENT_KEY_ODD_Y",
     );
     await expect(
-      assembleTransfer(ctx(), { ...request, memoEph: MEMO_EPH }),
+      assembleTransfer(ctx(), {
+        ...request,
+        recipientInPub: publicKey(RECIPIENT_IN_KEY),
+      }),
     ).resolves.toBeDefined();
   });
 });

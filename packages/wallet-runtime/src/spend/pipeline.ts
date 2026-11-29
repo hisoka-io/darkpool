@@ -64,7 +64,7 @@ import type {
   SubmitterPort,
 } from "../submit/ports.js";
 import { encodeNoxResume, decodeNoxResume } from "../submit/nox.js";
-import { newPlanId, sampleMemoEphemeral, type EntropyPort } from "./entropy.js";
+import { newPlanId, type EntropyPort } from "./entropy.js";
 import type { RuntimePublicMemo } from "../history/publicMemos.js";
 import { pinnedWitnessSource } from "./pinnedWitness.js";
 import {
@@ -303,7 +303,6 @@ export class SpendPipeline {
           value,
           recipientInPub,
           selfSpendScalar: await this.deps.account.getSelfSpendKey(),
-          memoEph: sampleMemoEphemeral(this.deps.entropy),
           changeMint: this.#mint(mints, 0),
         });
         return {
@@ -667,6 +666,14 @@ export class SpendPipeline {
       const held = (fee === undefined ? inputs : [...inputs, fee]).map((n) =>
         this.#stored(circuit, n, "select"),
       );
+      const feeHeld = fee === undefined ? undefined : held[inputs.length];
+      if (feeHeld !== undefined && feeHeld.origin !== "self") {
+        throw new WalletRuntimeError(
+          "FEE_NOTE_INCOMING",
+          `the fee note at leaf ${feeHeld.leafIndex} was received from another wallet, whose sender can compute its nullifier and link this paid action to the payment; pay fees from a self-change note`,
+          { leafIndex: String(feeHeld.leafIndex) },
+        );
+      }
       for (const input of held) {
         // An unverified note is checked against the pinned tree at the witness step, or the action stops.
         const state = notes.state(

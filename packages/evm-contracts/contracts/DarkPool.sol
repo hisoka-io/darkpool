@@ -106,6 +106,7 @@ contract DarkPool is
     error NonCanonicalField();
     error NonCanonicalRecipient();
     error UnusedIntentHash();
+    error NonCanonicalAddress();
     error UnknownModule(address controller);
     error ModuleNotActive(address controller);
     error ModuleAlreadyRegistered(address controller);
@@ -643,7 +644,7 @@ contract DarkPool is
         _verifyProof(_verifier(CIRCUIT_DEPOSIT), _proof, _publicInputs);
 
         uint256 value = uint256(_publicInputs[4]);
-        address asset = address(uint160(uint256(_publicInputs[5])));
+        address asset = _toAddress(_publicInputs[5]);
         if (value == 0) revert ValueZero();
 
         _pullEntry(asset, value);
@@ -789,8 +790,6 @@ contract DarkPool is
     ) internal {
         if (_publicInputs.length != 17) revert InvalidInputsLength();
 
-        address recipient = address(uint160(uint256(_publicInputs[1])));
-
         if (!_treeStorage().tree.isKnown(_publicInputs[6]))
             revert InvalidRoot();
 
@@ -799,6 +798,8 @@ contract DarkPool is
             revert NonCanonicalRecipient();
 
         _verifyProof(_verifier(circuitId), _proof, _publicInputs);
+
+        address recipient = _toAddress(_publicInputs[1]);
 
         bytes32 nullifierHash = _publicInputs[5];
         _spendNullifier(nullifierHash);
@@ -819,7 +820,7 @@ contract DarkPool is
         _insertNote(_publicInputs, 8, 9, 10);
 
         uint256 withdrawValue = uint256(_publicInputs[0]);
-        address asset = address(uint160(uint256(_publicInputs[7])));
+        address asset = _toAddress(_publicInputs[7]);
 
         if (withdrawValue > 0) {
             _meterHatchOutflow(asset, withdrawValue);
@@ -1046,6 +1047,12 @@ contract DarkPool is
             uint256(_publicInputs[leafIndex + 3]),
             ct
         );
+    }
+
+    /// @dev A word above 160 bits would otherwise truncate to an address the proof never named.
+    function _toAddress(bytes32 word) private pure returns (address) {
+        if (uint256(word) >> 160 != 0) revert NonCanonicalAddress();
+        return address(uint160(uint256(word)));
     }
 
     function _verifyComplianceKey(bytes32 px, bytes32 py) internal view {

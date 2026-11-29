@@ -184,7 +184,7 @@ describe("Howl Nox payment builder", () => {
       proof,
       publicInputs: inputs,
     });
-    expect(built.paymentId).toBe(PAYMENT_ID);
+    expect(built.nullifier).toBe(PAYMENT_ID);
     expect(built.feeAsset).toBe(ASSET);
     expect(built.amount).toBe(40n);
     expect(built.intentHash.toString()).toBe(inputs[2]);
@@ -215,9 +215,12 @@ describe("Howl Nox payment builder", () => {
 });
 
 describe("Howl Nox payment source", () => {
-  it("exposes the fee note as the payment ID and the default payment gas limit", () => {
+  it("exposes a fresh random payment ID, never the fee note nullifier, and the default payment gas limit", () => {
     const payment = source();
-    expect(hexlify(payment.paymentId)).toBe(PAYMENT_ID);
+    expect(payment.paymentId).toHaveLength(32);
+    expect(hexlify(payment.paymentId)).not.toBe(PAYMENT_ID);
+    expect(payment.paymentId.some((b) => b !== 0)).toBe(true);
+    expect(hexlify(source().paymentId)).not.toBe(hexlify(payment.paymentId));
     expect(payment.adapter).toBe(ADAPTER);
     expect(payment.feeAsset).toBe(ASSET);
     expect(payment.gasLimit).toBe(HOWL_PAYMENT_GAS_LIMIT);
@@ -439,7 +442,7 @@ describe("Howl Nox multisig payment source", () => {
   it("declares the multisig profile gas and payment data bound", () => {
     const payment = howlMultisigPaymentSource(multisigArgs);
     expect(payment.adapter).toBe(ADAPTER);
-    expect(hexlify(payment.paymentId)).toBe(PAYMENT_ID);
+    expect(hexlify(payment.paymentId)).not.toBe(PAYMENT_ID);
     expect(payment.gasLimit).toBe(
       howlPaymentGasLimit(HOWL_WITHDRAW_MULTISIG_PROFILE),
     );

@@ -12,6 +12,7 @@ export * from "./provers/multisig/transferMultisig.js";
 export * from "./provers/multisig/splitMultisig.js";
 export * from "./provers/multisig/joinMultisig.js";
 export * from "./config.js";
+export * from "./srs.js";
 export * from "./provers/kage/swapIntent.js";
 export * from "./provers/kage/swapSettle.js";
 export * from "./provers/keystore/register.js";

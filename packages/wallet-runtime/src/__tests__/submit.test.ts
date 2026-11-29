@@ -335,7 +335,9 @@ describe("Nox submitter", () => {
     expect([...options.action.data]).toEqual([0x12, 0x34, 0x56, 0x78]);
     expect(options.payment.adapter.toLowerCase()).toBe(ADAPTER);
     expect(options.payment.feeAsset.toLowerCase()).toBe(FEE_ASSET);
-    expect(BigInt(hexlify(options.payment.paymentId))).toBe(0x0505n);
+    // A fresh random id, never the fee note's nullifier (0x0505 here), which exits must not see before it lands.
+    expect(options.payment.paymentId).toHaveLength(32);
+    expect(BigInt(hexlify(options.payment.paymentId))).not.toBe(0x0505n);
     expect(options.maxTotalFee).toBe(1_000n);
     expect(options.pending).toBeUndefined();
   });

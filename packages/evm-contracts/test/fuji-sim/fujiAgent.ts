@@ -463,7 +463,6 @@ export class FujiAgent {
         commitment,
         leafIndex: n.leafIndex,
         nullifier,
-        spendScalar: owner.scalar,
         isIncoming: owner.incoming,
         derivationIndex: owner.index,
         spent,
@@ -660,12 +659,12 @@ export class FujiAgent {
     return this.account.getSelfSpendKey();
   }
 
-  #input(n: WalletNote) {
+  async #input(n: WalletNote) {
     return {
       note: noteToInput(n.note),
       leaf: n.commitment,
       leafIndex: Number(n.leafIndex),
-      spendScalar: n.spendScalar,
+      spendScalar: await this.keyRepo.spendScalarFor(n),
     };
   }
 
@@ -699,7 +698,7 @@ export class FujiAgent {
   ): Promise<ProofData> {
     const [changeMint] = await this.#selfMints(1);
     const assembled = await assembleWithdraw(this.ctx(), {
-      input: this.#input(input),
+      input: await this.#input(input),
       value: amount,
       recipient: addressToFr(recipient),
       selfSpendScalar: await this.account.getSelfSpendKey(),
@@ -714,16 +713,12 @@ export class FujiAgent {
     amount: bigint,
     to: Point<bigint>,
   ): Promise<ProofData> {
-    let memoEph = new Fr(BigInt(ethers.hexlify(ethers.randomBytes(16))));
-    while (!isEvenY(publicKey(memoEph)))
-      memoEph = new Fr(BigInt(ethers.hexlify(ethers.randomBytes(16))));
     const [changeMint] = await this.#selfMints(1);
     const assembled = await assembleTransfer(this.ctx(), {
-      input: this.#input(input),
+      input: await this.#input(input),
       value: amount,
       recipientInPub: to,
       selfSpendScalar: await this.account.getSelfSpendKey(),
-      memoEph,
       changeMint: changeMint!,
     });
     return proveTransfer(assembled.inputs);
@@ -732,7 +727,7 @@ export class FujiAgent {
   async proveSplit(input: WalletNote, amountA: bigint): Promise<ProofData> {
     const selfMints = await this.#selfMints(2);
     const assembled = await assembleSplit(this.ctx(), {
-      input: this.#input(input),
+      input: await this.#input(input),
       value1: amountA,
       selfSpendScalar: await this.account.getSelfSpendKey(),
       selfMints: selfMints as readonly [
@@ -746,8 +741,8 @@ export class FujiAgent {
   async proveJoin(a: WalletNote, b: WalletNote): Promise<ProofData> {
     const [selfMint] = await this.#selfMints(1);
     const assembled = await assembleJoin(this.ctx(), {
-      inputA: this.#input(a),
-      inputB: this.#input(b),
+      inputA: await this.#input(a),
+      inputB: await this.#input(b),
       selfSpendScalar: await this.account.getSelfSpendKey(),
       selfMint: selfMint!,
     });

@@ -934,7 +934,7 @@ describe("Fuji smoke: Kage swap and FROST multisig on the deployed Howl pool", f
         const intent = await proveSwapIntent({
           compliancePk: COMPLIANCE_PK,
           noteIn: noteToInput(input.note),
-          spendScalar: input.spendScalar,
+          spendScalar: await taker.keyRepo.spendScalarFor(input),
           indexIn: Number(input.leafIndex),
           pathIn: w.siblings as Fr[],
           changeNote: change.note,

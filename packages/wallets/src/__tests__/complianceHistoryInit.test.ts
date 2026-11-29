@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AbiCoder, id } from "ethers";
 import type { Point } from "@zk-kit/baby-jubjub";
+import { Fr } from "@aztec/foundation/fields";
 import {
   ComplianceKeyError,
   ComplianceKeyRing,
@@ -161,6 +162,41 @@ describe("compliance history from a real deployment's ComplianceKeyRotated log",
         (e) => e.version,
       ),
     ).toEqual([1, 2, 3]);
+  });
+
+  describe("a key outside the prime-order subgroup", () => {
+    // (-x, -y) is a valid key plus the order-2 point (0, -1): on the curve, which is all the pool checks.
+    const offSubgroup = (pk: Point<bigint>): Point<bigint> => [
+      Fr.MODULUS - pk[0],
+      Fr.MODULUS - pk[1],
+    ];
+    const [init, toV2, toV3] = LOG;
+
+    it("in a past version is left out of the ring, and the history still builds", () => {
+      const bad = offSubgroup([toV2.newX, toV2.newY]);
+      const history = completeComplianceHistory({
+        genesisPk: GENESIS,
+        rotations: [init, { ...toV2, newX: bad[0], newY: bad[1] }, toV3],
+        currentPk: CURRENT,
+        currentVersion: 3,
+      });
+      expect(history.ring.epochs.map((e) => e.version)).toEqual([1, 3]);
+      expect(history.currentPk).toEqual(CURRENT);
+    });
+
+    it("as the current key fails the history closed, so no wallet mints to it", () => {
+      const bad = offSubgroup(CURRENT);
+      expect(
+        reasonOf(() =>
+          completeComplianceHistory({
+            genesisPk: GENESIS,
+            rotations: [init, toV2, { ...toV3, newX: bad[0], newY: bad[1] }],
+            currentPk: bad,
+            currentVersion: 3,
+          }),
+        ),
+      ).toBe("INVALID_KEY");
+    });
   });
 
   describe("rejects every other version-0 event", () => {

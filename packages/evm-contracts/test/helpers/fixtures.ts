@@ -23,9 +23,11 @@ import {
   LeanIMT,
   genesisLeaf as walletsGenesisLeaf,
   newSeededTree as walletsNewSeededTree,
-  mintIncomingNote as walletsMintIncomingNote,
 } from "@hisoka/wallets";
-import { mintSelfNote as walletsMintSelfNote } from "@hisoka/wallets/unsafe-sim";
+import {
+  mintIncomingNote as walletsMintIncomingNote,
+  mintSelfNote as walletsMintSelfNote,
+} from "@hisoka/wallets/unsafe-sim";
 import {
   KeyRepository,
   InMemoryEphemeralCounterStore,

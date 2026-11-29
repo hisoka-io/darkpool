@@ -71,7 +71,11 @@ export class SimPool {
   checkpoints: SavedCheckpoint[] = [];
   checkpointEveryInsert = true;
   complianceVersion = 1;
-  rotations: { block: number; version: number }[] = [];
+  rotations: {
+    block: number;
+    version: number;
+    pk: Point<bigint>;
+  }[] = [];
 
   constructor(height: number) {
     this.chain = new FakeChain(height);
@@ -79,9 +83,9 @@ export class SimPool {
     this.chain.compliance = (n) => {
       if (n < DEPLOY) return { x: 0n, y: 0n, version: 0 };
       const live = this.rotations.filter((r) => r.block <= n);
-      const v = live.length === 0 ? 1 : live[live.length - 1]!.version;
-      const pk = COMPLIANCE_PK[v - 1]!;
-      return { x: pk[0], y: pk[1], version: v };
+      const last = live[live.length - 1];
+      const pk = last === undefined ? COMPLIANCE_PK[0]! : last.pk;
+      return { x: pk[0], y: pk[1], version: last?.version ?? 1 };
     };
     this.chain.poolCall = (name, args, block) => {
       const at = this.leaves.filter((l) => l.block <= block);
@@ -222,9 +226,13 @@ export class SimPool {
     return index;
   }
 
-  rotate(block: number, version: number): void {
-    const pk = COMPLIANCE_PK[version - 1]!;
-    this.rotations.push({ block, version });
+  /** `pk` defaults to the fixture key for `version`; the pool, like DarkPool, takes any key it is given. */
+  rotate(
+    block: number,
+    version: number,
+    pk: Point<bigint> = COMPLIANCE_PK[version - 1]!,
+  ): void {
+    this.rotations.push({ block, version, pk });
     this.chain.emit(block, "ComplianceKeyRotated", [
       BigInt(version - 1),
       BigInt(version),

@@ -88,6 +88,7 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
     error ExpiredDeadline();
     error InvalidInputsLength();
     error RecipientNotExecutor();
+    error NonCanonicalAddress();
     error NonZeroCallValue(uint256 index);
     error RequiredCallFailed(
         uint256 index,
@@ -218,14 +219,10 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
         );
         publicInputs[INTENT_IDX] = bytes32(intentHash);
 
-        if (
-            address(uint160(uint256(publicInputs[RECIPIENT_IDX]))) !=
-            address(this)
-        ) revert RecipientNotExecutor();
+        if (_toAddress(publicInputs[RECIPIENT_IDX]) != address(this))
+            revert RecipientNotExecutor();
 
-        address withdrawnAsset = address(
-            uint160(uint256(publicInputs[ASSET_IDX]))
-        );
+        address withdrawnAsset = _toAddress(publicInputs[ASSET_IDX]);
         uint256[] memory startingBalances = _validateAndSnapshot(
             withdrawnAsset,
             boundCalls,
@@ -353,10 +350,14 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
         );
         if (nestedInputs.length != WITHDRAW_INPUTS)
             revert InvalidInputsLength();
-        if (
-            address(uint160(uint256(nestedInputs[RECIPIENT_IDX]))) ==
-            address(this)
-        ) revert NestedWithdrawToSelf(index);
+        if (_toAddress(nestedInputs[RECIPIENT_IDX]) == address(this))
+            revert NestedWithdrawToSelf(index);
+    }
+
+    /// @dev A word above 160 bits would otherwise truncate to an address the proof never named.
+    function _toAddress(bytes32 word) private pure returns (address) {
+        if (uint256(word) >> 160 != 0) revert NonCanonicalAddress();
+        return address(uint160(uint256(word)));
     }
 
     function _requireTrackedTransfer(

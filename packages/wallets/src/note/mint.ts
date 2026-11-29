@@ -4,6 +4,7 @@ import type { DerivedEph } from "../types/ephemeral.js";
 import { deriveCek, wrapCek } from "../crypto/kem.js";
 import { toFr } from "../crypto/fields.js";
 import { BJJ_SUBGROUP_ORDER } from "../crypto/constants.js";
+import { randScalar } from "../tss/bjj.js";
 import { computePsi } from "./nullifier.js";
 import {
   assertBjjSubgroupPoint,
@@ -145,6 +146,7 @@ export class MemoMintError extends Error {
     readonly reason:
       | "MEMO_EPH_RANGE"
       | "MEMO_EPH_ODD_Y"
+      | "MEMO_EPH_ENTROPY"
       | "RECIPIENT_KEY_INVALID"
       | "RECIPIENT_KEY_ODD_Y",
     message: string,
@@ -152,6 +154,25 @@ export class MemoMintError extends Error {
     super(message);
     this.name = "MemoMintError";
   }
+}
+
+/** Draws per memo ephemeral before giving up; an even-y key comes up about every second draw. */
+const MEMO_EPH_MAX_DRAWS = 256;
+
+/**
+ * A fresh memo ephemeral from the platform CSPRNG, uniform in [1, l), redrawn while its public key has odd y
+ * (only `eph_pub.x` is published). Its strength is what keeps the memo's content key secret, so the sender
+ * API never takes one from a caller.
+ */
+export function sampleMemoEph(): Fr {
+  for (let draw = 0; draw < MEMO_EPH_MAX_DRAWS; draw++) {
+    const eph = new Fr(randScalar());
+    if (isEvenY(publicKey(eph))) return eph;
+  }
+  throw new MemoMintError(
+    "MEMO_EPH_ENTROPY",
+    `no even-y memo ephemeral in ${MEMO_EPH_MAX_DRAWS} draws; the platform random source is not random`,
+  );
 }
 
 /**

@@ -72,6 +72,15 @@ class Repo implements IKeyRepository {
   async getSelfSpendScalar(): Promise<Fr> {
     return SELF_SPEND;
   }
+  async spendScalarFor(note: {
+    isIncoming: boolean;
+    derivationIndex: number | bigint;
+  }): Promise<Fr> {
+    if (!note.isIncoming) return SELF_SPEND;
+    for (const { inKey, index } of this.incomingTags.values())
+      if (BigInt(index) === BigInt(note.derivationIndex)) return inKey;
+    throw new Error(`no incoming key at index ${note.derivationIndex}`);
+  }
   async getSelfSpendPub(): Promise<Point<bigint>> {
     return publicKey(SELF_SPEND);
   }
