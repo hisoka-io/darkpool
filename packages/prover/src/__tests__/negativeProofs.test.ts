@@ -50,7 +50,7 @@ type Keyed = keyof typeof KEYS;
 // REAL_NUMBER_PUBLIC_INPUTS); bb.js counts the 8 pairing-point limbs as public inputs too.
 const SHAPE: Record<Keyed, { logN: number; publicInputs: number }> = {
   deposit: { logN: 14, publicInputs: 13 },
-  withdraw: { logN: 15, publicInputs: 17 },
+  withdraw: { logN: 14, publicInputs: 17 },
   transfer: { logN: 15, publicInputs: 24 },
   split: { logN: 15, publicInputs: 22 },
   join: { logN: 15, publicInputs: 14 },
@@ -156,7 +156,6 @@ describe("bb.js rejects negative proofs with one exact outcome", () => {
     const sameShape: [Proven, Keyed][] = [
       ["deposit", "public_claim"],
       ["public_claim", "deposit"],
-      ["withdraw", "withdraw_multisig"],
       ["transfer", "transfer_multisig"],
       ["split", "split_multisig"],
       ["join", "join_multisig"],

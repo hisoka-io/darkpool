@@ -72,21 +72,27 @@ describe("address words above 160 bits are refused, never truncated", function (
   });
 
   for (const entry of ["withdraw", "withdrawMultisig"] as const) {
-    it(`${entry}: a recipient or asset word with a high bit set reverts NonCanonicalAddress`, async function () {
+    it(`${entry}: a recipient word with a high bit set reverts NonCanonicalRecipient, an asset word NonCanonicalAddress`, async function () {
       const { darkPool, token, user } = await loadFixture(fixture);
       const base = await withdrawVector(
         darkPool,
         user.address,
         await token.getAddress(),
       );
-      for (const word of [1, 7]) {
+      // The user is an EOA, so the pool requires a zero intent hash.
+      base[2] = b32(0n);
+      // The recipient width is checked before the proof is verified, so its word owes the earlier error.
+      for (const [word, error] of [
+        [1, "NonCanonicalRecipient"],
+        [7, "NonCanonicalAddress"],
+      ] as const) {
         for (const high of HIGH_BITS) {
           const pi = [...base];
           pi[word] = lift(base[word], high);
           await expect(
             darkPool[entry]("0x", pi),
             `${entry} word ${word} | 2^${high.toString(2).length - 1}`,
-          ).to.be.revertedWithCustomError(darkPool, "NonCanonicalAddress");
+          ).to.be.revertedWithCustomError(darkPool, error);
         }
       }
       await expect(darkPool[entry]("0x", base)).to.not.be.reverted;

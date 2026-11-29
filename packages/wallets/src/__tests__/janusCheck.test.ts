@@ -125,7 +125,11 @@ describe("Janus check: tag, cek_wrap and owner must resolve to one address index
       ).process(await memoEvent(addr.pub, addr.pub, addr.pub, 11n));
       expect(note, `index ${addr.index}`).not.toBeNull();
       expect(note!.derivationIndex).toBe(addr.index);
-      expect(note!.spendScalar.equals(addr.key)).toBe(true);
+      const scalar = await new KeyRepository(
+        account,
+        new InMemoryEphemeralCounterStore(),
+      ).spendScalarFor(note!);
+      expect(scalar.equals(addr.key)).toBe(true);
       expect(note!.note.value).toBe(VALUE);
     }
   });
