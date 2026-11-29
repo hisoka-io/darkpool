@@ -21,6 +21,7 @@ export * from "./history/nullifiers.js";
 export * from "./spend/entropy.js";
 export * from "./spend/publicInputs.js";
 export * from "./spend/pipeline.js";
+export * from "./spend/accountSweep.js";
 export * from "./submit/ports.js";
 export * from "./submit/direct.js";
 export * from "./submit/nox.js";

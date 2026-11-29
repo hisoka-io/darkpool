@@ -26,8 +26,9 @@ cooldown.
 | Timelock (governor)                                    | DEFAULT_ADMIN, UPGRADER, registry governor                                                                                    | opens only: lifts a suspension early, activates a replacement           |
 
 The security council is the one body that can block an exit. The registry refuses a council that is the guardian or
-the governor, and `bindPool` refuses a pool whose hard pause is held by anyone but the council or also by the
-guardian.
+the governor, and `bindPool` refuses a pool whose hard pause the council lacks or the guardian also holds. The
+Timelock holds no closing switch; as DarkPool admin and registry governor it reassigns the council's two roles, and
+each such change waits the Timelock delay.
 
 ## What the script checks
 
