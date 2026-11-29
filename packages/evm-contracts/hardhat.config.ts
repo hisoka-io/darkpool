@@ -24,6 +24,30 @@ const ARB_SEPOLIA_FORK_URL =
 const ARB_SEPOLIA_FORK_PRIVATE_KEY =
   process.env.ARB_SEPOLIA_FORK_PRIVATE_KEY || "";
 
+// Avalanche Fuji (43113) pre-freeze test build. The deployer key is read from a mode-600 file outside the repo and
+// never from the environment, so it cannot reach a shell history or a process listing. The fork network signs with
+// the same key so a rehearsal reproduces the live addresses; it only ever talks to a local anvil.
+const FUJI_RPC_URL =
+  process.env.FUJI_RPC_URL || "https://api.avax-test.network/ext/bc/C/rpc";
+const FUJI_FORK_URL = process.env.FUJI_FORK_URL || "http://127.0.0.1:18546";
+function fujiDeployerAccounts(): string[] {
+  const file = process.env.FUJI_DEPLOYER_KEY_FILE;
+  if (file === undefined || file === "") return [];
+  const mode = fs.statSync(file).mode & 0o777;
+  if ((mode & 0o077) !== 0) {
+    throw new Error(
+      `FUJI_DEPLOYER_KEY_FILE ${file} is mode ${mode.toString(8)}; restrict it to 600.`,
+    );
+  }
+  const key = fs.readFileSync(file, "utf8").trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) {
+    throw new Error(
+      `FUJI_DEPLOYER_KEY_FILE ${file} does not hold one 0x-prefixed 32-byte hex key.`,
+    );
+  }
+  return [key];
+}
+
 // Validation for fork mode
 if (process.env.FORK_MAINNET === "true" && !MAINNET_FORK_URL) {
   throw new Error("MAINNET_FORK_URL not set in .env but FORK_MAINNET is true");
@@ -48,27 +72,88 @@ function getTestFiles(dir: string): string[] {
   return files;
 }
 
+const FAST_TEST_DIRS = [
+  "test/adversarial",
+  "test/behaviors",
+  "test/deploy",
+  "test/integration",
+  "test/kage",
+  "test/keystore",
+  "test/nox",
+  "test/upgrade",
+];
+const FAST_TEST_FILES = [
+  "test/merkle-tree.test.ts",
+  "test/poseidon-parity.test.ts",
+];
+// Every other directory under test/, with the suite that owns it. test:fast refuses to run while a directory is in
+// neither list, so a new directory cannot drop out of every gate unnoticed.
+const EXCLUDED_TEST_DIRS: Record<string, string> = {
+  "test/adaptors": "mainnet-fork suite, run by test:fork",
+  "test/benchmark": "env-gated gas benches, run by the CI gas guard",
+  "test/fuji-sim":
+    "Fuji test-build simulation with a Raven node, run by test/fuji-sim/run.sh",
+  "test/helpers": "shared fixtures, no test files",
+  "test/invariant": "Foundry invariants, run by test:invariant",
+  "test/setup": "mocha setup file, loaded first by test:fast and test:slow",
+};
+// Excluded directories whose suite is not mocha, so a *.test.ts there would run nowhere.
+const NO_MOCHA_DIRS = [
+  "test/benchmark",
+  "test/helpers",
+  "test/invariant",
+  "test/setup",
+];
+
+function assertTestTreeCovered(): void {
+  const listed = new Set([
+    ...FAST_TEST_DIRS,
+    ...Object.keys(EXCLUDED_TEST_DIRS),
+  ]);
+  const problems: string[] = [];
+  for (const entry of fs.readdirSync("test", { withFileTypes: true })) {
+    const rel = `test/${entry.name}`;
+    if (entry.isDirectory() && !listed.has(rel)) {
+      problems.push(
+        `${rel}/ is in neither FAST_TEST_DIRS nor EXCLUDED_TEST_DIRS`,
+      );
+    } else if (
+      entry.isFile() &&
+      entry.name.endsWith(".test.ts") &&
+      !FAST_TEST_FILES.includes(rel)
+    ) {
+      problems.push(`${rel} is not in FAST_TEST_FILES`);
+    }
+  }
+  for (const dir of NO_MOCHA_DIRS) {
+    for (const f of getTestFiles(dir)) {
+      problems.push(`${f} is a mocha test inside ${dir}, which no suite runs`);
+    }
+  }
+  for (const listedPath of [...FAST_TEST_DIRS, ...FAST_TEST_FILES]) {
+    if (!fs.existsSync(listedPath)) {
+      problems.push(`${listedPath} is listed for test:fast but does not exist`);
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `test:fast does not cover the test tree (hardhat.config.ts):\n  ${problems.join("\n  ")}`,
+    );
+  }
+}
+
 task("test:fast", "Runs core logic tests (no fork)")
   .addFlag("parallel", "Run tests in parallel")
   .setAction(async (args, hre) => {
-    // Define the exact folders/files for fast tests
-    const dirs = [
-      "test/adversarial",
-      "test/behaviors",
-      "test/deploy",
-      "test/integration",
-      "test/kage",
-      "test/nox",
-      "test/upgrade",
-    ];
+    assertTestTreeCovered();
     // The setup file is loaded first so its process handlers are installed before any test executes;
     // hardhat's programmatic (serial) Mocha ignores the `mocha.require` list, so it is wired here instead.
     const setup = "test/setup/fail-on-unhandled-rejection.ts";
-    const files = ["test/merkle-tree.test.ts", "test/poseidon-parity.test.ts"];
 
     let testFiles: string[] = fs.existsSync(setup) ? [setup] : [];
-    for (const d of dirs) testFiles = testFiles.concat(getTestFiles(d));
-    testFiles = testFiles.concat(files.filter((f) => fs.existsSync(f)));
+    for (const d of FAST_TEST_DIRS)
+      testFiles = testFiles.concat(getTestFiles(d));
+    testFiles = testFiles.concat(FAST_TEST_FILES);
 
     // Exclude heavy tests that make 100+ deposits with proof generation.
     // These need dedicated CI time (test:slow) rather than the parallel suite.
@@ -136,11 +221,21 @@ const VERIFIER_OVERRIDES = Object.fromEntries(
     "SplitMultisigVerifier",
     "JoinMultisigVerifier",
     "KageVerifier",
+    "KeystoreRegisterVerifier",
+    "KeystoreRotateVerifier",
   ].map((name) => [
     `contracts/verifiers/${name}.sol`,
     solc(RUNTIME_TUNED_RUNS),
   ]),
 );
+
+const DARK_POOL_SETTINGS = {
+  version: "0.8.28",
+  settings: {
+    optimizer: { enabled: true, runs: 100 },
+    evmVersion: "cancun" as const,
+  },
+};
 
 const config: HardhatUserConfig = {
   solidity: {
@@ -159,15 +254,13 @@ const config: HardhatUserConfig = {
     // tightest contract in the repo against EIP-170, so its size is pinned by BytecodeBudget.
     overrides: {
       ...VERIFIER_OVERRIDES,
-      // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default. It has
-      // ~8.3KB of EIP-170 headroom, so a runtime-tuned override trims per-action gas without a size risk.
-      "contracts/DarkPool.sol": {
-        version: "0.8.28",
-        settings: {
-          optimizer: { enabled: true, runs: 200 },
-          evmVersion: "cancun",
-        },
-      },
+      // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default, and a
+      // runtime-tuned override trims per-action gas within its EIP-170 budget (pinned by BytecodeBudget). runs=100
+      // trades a few hundred gas per action against runs=200 for EIP-170 room; much lower runs cost per-action gas
+      // faster than they save bytes. The libraries it links run the same settings as DarkPool.
+      "contracts/DarkPool.sol": DARK_POOL_SETTINGS,
+      "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
+      "contracts/libraries/PublicMemoLib.sol": DARK_POOL_SETTINGS,
       "contracts/Poseidon/Poseidon2.sol": {
         version: "0.8.28",
         settings: {
@@ -222,9 +315,35 @@ const config: HardhatUserConfig = {
         : [],
       chainId: 421614,
     },
+    fuji: {
+      url: FUJI_RPC_URL,
+      accounts: fujiDeployerAccounts(),
+      chainId: 43113,
+      timeout: 180000,
+    },
+    fujiFork: {
+      url: FUJI_FORK_URL,
+      accounts: fujiDeployerAccounts(),
+      chainId: 43113,
+    },
   },
   etherscan: {
-    apiKey: ARBISCAN_API_KEY,
+    apiKey: {
+      arbitrumSepolia: ARBISCAN_API_KEY,
+      // Routescan serves Snowtrace verification without an account key.
+      fuji: process.env.SNOWTRACE_API_KEY || "snowtrace",
+    },
+    customChains: [
+      {
+        network: "fuji",
+        chainId: 43113,
+        urls: {
+          apiURL:
+            "https://api.routescan.io/v2/network/testnet/evm/43113/etherscan",
+          browserURL: "https://testnet.snowtrace.io",
+        },
+      },
+    ],
   },
   mocha: {
     timeout: 120000,

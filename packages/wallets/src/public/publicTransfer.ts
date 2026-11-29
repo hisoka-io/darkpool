@@ -98,7 +98,7 @@ export async function buildPublicTransfer(
   const assetId = addressToFr(asset);
   assertMemoAsset(assetId);
 
-  // memoId is the escrow key: repeating (owner, asset, value, timelock) under a reused salt hits the live
+  // memoId keys the escrow: repeating (owner, asset, value, timelock) under a reused salt hits the live
   // memo and DarkPool reverts MemoCollision, so every send draws a fresh one.
   const salt = request.salt ?? new Fr(randScalar());
   const terms: PublicMemoTerms = {

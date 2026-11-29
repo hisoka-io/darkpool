@@ -3,12 +3,13 @@ import { ethers, upgrades } from "hardhat";
 import type { DarkPool, MockERC20 } from "../../typechain-types";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import { bitLength, leafAt, deployMerkleHarness } from "../helpers/merkleTree";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 // MERKLE_GAS=1 npx hardhat test test/benchmark/MerkleDeadWrite.bench.ts
 const run = process.env.MERKLE_GAS ? describe : describe.skip;
 
 async function deployStubbedDarkPool() {
-  const [deployer, alice] = await ethers.getSigners();
+  const [deployer, alice, hardPauser] = await ethers.getSigners();
 
   const poseidon2 = await (
     await ethers.getContractFactory("Poseidon2")
@@ -22,7 +23,7 @@ async function deployStubbedDarkPool() {
   await token.mint(alice.address, ethers.parseEther("10000"));
 
   const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: await poseidon2.getAddress() },
+    libraries: await deployDarkPoolLibraries(await poseidon2.getAddress()),
   });
 
   const darkPool = (await upgrades.deployProxy(
@@ -36,6 +37,8 @@ async function deployStubbedDarkPool() {
         deployer.address,
         deployer.address,
         deployer.address,
+        deployer.address,
+        hardPauser.address,
       ],
     ],
     { kind: "uups", unsafeAllow: ["external-library-linking"] },

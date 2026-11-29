@@ -1,12 +1,13 @@
 import { Point } from "@zk-kit/baby-jubjub";
+import { assertBjjSubgroupPoint } from "./keys.js";
 
 export const COMPLIANCE_INITIAL_VERSION = 1;
 
 /**
  * The compliance key history a scanner needs to open its own notes.
  *
- * A note binds its content key to the compliance key that was CURRENT WHEN IT WAS MINTED
- * (`cek = (eph * C).x`), and `rotateComplianceKey` changes that key without touching any existing note.
+ * A note binds its content key to the compliance key it was minted against, the current key or, inside a rotation
+ * overlap, the previous one (`cek = (eph * C).x`), and `rotateComplianceKey` changes that key without touching any existing note.
  * So a wallet holding only the latest key derives the wrong `cek` for every older note, the leaf check
  * fails, and the balance silently shrinks. The chain keeps only the current key in storage; the history
  * lives in the `ComplianceKeyRotated` log, which is public.
@@ -23,7 +24,10 @@ export interface ComplianceKeyEpoch {
   readonly fromBlock?: number;
 }
 
-/** Shape of one `ComplianceKeyRotated` log, as the scanner needs it. */
+/**
+ * Shape of one `ComplianceKeyRotated` log, as the scanner needs it. `initialize` emits the first one,
+ * `(0, 1, genesis x, genesis y)`; every later one is a `rotateComplianceKey`.
+ */
 export interface ComplianceKeyRotation {
   readonly oldVersion: number;
   readonly newVersion: number;
@@ -39,7 +43,8 @@ export class ComplianceKeyError extends Error {
       | "DUPLICATE_VERSION"
       | "INVALID_VERSION_SEQUENCE"
       | "CURRENT_KEY_MISMATCH"
-      | "INCOMPLETE_HISTORY",
+      | "INCOMPLETE_HISTORY"
+      | "INVALID_KEY",
     message: string,
   ) {
     super(message);
@@ -100,21 +105,29 @@ export class ComplianceKeyRing {
     return new ComplianceKeyRing(epochs);
   }
 
-  /** Build from the genesis key plus the `ComplianceKeyRotated` logs read off the pool. */
+  /**
+   * Build from the genesis key plus the `ComplianceKeyRotated` logs read off the pool, in log order. The
+   * log may start with the initialization event `(0 -> 1)`; it must then carry `genesis`, and its block
+   * stands in for an omitted `genesisBlock`.
+   */
   static fromRotations(
     genesis: Point<bigint>,
     rotations: readonly ComplianceKeyRotation[],
     genesisBlock?: number,
   ): ComplianceKeyRing {
+    const init = splitInitialization(genesis, rotations, genesisBlock);
+    assertInitializationBlock(init.genesisBlock);
     const epochs: ComplianceKeyEpoch[] = [
       {
         version: COMPLIANCE_INITIAL_VERSION,
         pk: genesis,
-        ...(genesisBlock !== undefined ? { fromBlock: genesisBlock } : {}),
+        ...(init.genesisBlock !== undefined
+          ? { fromBlock: init.genesisBlock }
+          : {}),
       },
     ];
     let expectedOld = COMPLIANCE_INITIAL_VERSION;
-    for (const r of rotations) {
+    for (const r of init.rotations) {
       if (r.oldVersion !== expectedOld || r.newVersion !== expectedOld + 1) {
         throw new ComplianceKeyError(
           "INVALID_VERSION_SEQUENCE",
@@ -142,7 +155,7 @@ export class ComplianceKeyRing {
     return this.ordered;
   }
 
-  /** The key a NEW note must be minted against; the pool rejects any other. */
+  /** The key a NEW note should be minted against; after a rotation the pool also accepts the previous key until its overlap ends. */
   get current(): Point<bigint> {
     return this.ordered[this.ordered.length - 1]!.pk;
   }
@@ -169,6 +182,60 @@ export class ComplianceKeyRing {
   }
 }
 
+/**
+ * Consumes a leading initialization event `(0 -> 1)`. It is accepted only as the first log and only when it
+ * carries the genesis key and agrees with any `genesisBlock` given; a version-0 log anywhere else, or one
+ * naming a different key, fails the sequence check exactly as an unknown rotation does.
+ */
+function splitInitialization(
+  genesis: Point<bigint>,
+  rotations: readonly ComplianceKeyRotation[],
+  genesisBlock: number | undefined,
+): {
+  readonly rotations: readonly ComplianceKeyRotation[];
+  readonly genesisBlock: number | undefined;
+} {
+  const first = rotations[0];
+  if (first === undefined || first.oldVersion !== 0) {
+    return { rotations, genesisBlock };
+  }
+  if (first.newVersion !== COMPLIANCE_INITIAL_VERSION) {
+    throw new ComplianceKeyError(
+      "INVALID_VERSION_SEQUENCE",
+      `the initialization event ComplianceKeyRotated(0, ${first.newVersion}) must set version ${COMPLIANCE_INITIAL_VERSION}`,
+    );
+  }
+  if (first.newX !== genesis[0] || first.newY !== genesis[1]) {
+    throw new ComplianceKeyError(
+      "INVALID_VERSION_SEQUENCE",
+      "the initialization event ComplianceKeyRotated(0, 1) carries a key other than the configured genesis key; the genesis key or the pool address is wrong",
+    );
+  }
+  if (
+    first.blockNumber !== undefined &&
+    genesisBlock !== undefined &&
+    first.blockNumber !== genesisBlock
+  ) {
+    throw new ComplianceKeyError(
+      "INVALID_VERSION_SEQUENCE",
+      `the initialization event is at block ${first.blockNumber}, but the genesis block given is ${genesisBlock}`,
+    );
+  }
+  return {
+    rotations: rotations.slice(1),
+    genesisBlock: genesisBlock ?? first.blockNumber,
+  };
+}
+
+function assertInitializationBlock(block: number | undefined): void {
+  if (block !== undefined && (!Number.isSafeInteger(block) || block < 0)) {
+    throw new ComplianceKeyError(
+      "INVALID_VERSION_SEQUENCE",
+      `compliance initialization block ${block} is not a block number`,
+    );
+  }
+}
+
 /** Trusted application/Raven history, validated for internal sequence and current-key consistency. */
 export interface CompleteComplianceHistory {
   readonly ring: ComplianceKeyRing;
@@ -191,6 +258,32 @@ function assertVersion(value: number, label: string): void {
   }
 }
 
+/**
+ * `rotations` is the pool's `ComplianceKeyRotated` log in order, with or without the leading
+ * initialization event `(0 -> 1)`; when present it must carry `genesisPk`.
+ */
+// The pool checks a rotated key only for being on the curve. A key outside the prime-order subgroup fails
+// every circuit's compliance check: a wallet must never mint to it, and no note can exist under it.
+function assertComplianceKey(pk: Point<bigint>, which: string): void {
+  try {
+    assertBjjSubgroupPoint(pk, `compliance key ${which}`);
+  } catch (e) {
+    throw new ComplianceKeyError(
+      "INVALID_KEY",
+      e instanceof Error ? e.message : String(e),
+    );
+  }
+}
+
+function inComplianceSubgroup(pk: Point<bigint>): boolean {
+  try {
+    assertBjjSubgroupPoint(pk, "compliance key");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function completeComplianceHistory(input: {
   readonly genesisPk: Point<bigint>;
   readonly rotations: readonly ComplianceKeyRotation[];
@@ -198,12 +291,21 @@ export function completeComplianceHistory(input: {
   readonly currentVersion: number;
 }): CompleteComplianceHistory {
   assertVersion(input.currentVersion, "current compliance version");
+  assertComplianceKey(input.currentPk, "current");
+  const init = splitInitialization(input.genesisPk, input.rotations, undefined);
+  assertInitializationBlock(init.genesisBlock);
+  let previousBlock = init.genesisBlock ?? -1;
   const epochs: ComplianceKeyEpoch[] = [
-    { version: COMPLIANCE_INITIAL_VERSION, pk: input.genesisPk },
+    {
+      version: COMPLIANCE_INITIAL_VERSION,
+      pk: input.genesisPk,
+      ...(init.genesisBlock === undefined
+        ? {}
+        : { fromBlock: init.genesisBlock }),
+    },
   ];
   let expectedOld = COMPLIANCE_INITIAL_VERSION;
-  let previousBlock = -1;
-  for (const rotation of input.rotations) {
+  for (const rotation of init.rotations) {
     assertVersion(rotation.oldVersion, "rotation oldVersion");
     assertVersion(rotation.newVersion, "rotation newVersion");
     if (
@@ -250,8 +352,12 @@ export function completeComplianceHistory(input: {
       `compliance history current key does not match chain version ${input.currentVersion}`,
     );
   }
+  // A past version outside the subgroup holds no note, so it is left out of the ring instead of failing
+  // the history: one mistaken rotation, later corrected, must not stop every wallet from syncing and exiting.
   const history = Object.freeze({
-    ring: ComplianceKeyRing.from(epochs),
+    ring: ComplianceKeyRing.from(
+      epochs.filter((e) => inComplianceSubgroup(e.pk)),
+    ),
     currentPk: Object.freeze([
       input.currentPk[0],
       input.currentPk[1],

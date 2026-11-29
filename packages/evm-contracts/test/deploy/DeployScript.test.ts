@@ -1,22 +1,68 @@
 import { expect } from "chai";
-import { ethers, network } from "hardhat";
+import { artifacts, ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
 import { Base8, mulPointEscalar } from "@zk-kit/baby-jubjub";
 import * as os from "os";
+import { proveDeposit } from "@hisoka/prover";
+import {
+  Fr,
+  addressToFr,
+  computePsi,
+  demDecrypt,
+  leaf,
+  recoverEvenY,
+} from "@hisoka/wallets";
+import {
+  assertShareMatches,
+  parseShare,
+  parseTranscript,
+  partialDecrypt,
+  serializeTranscript,
+  thresholdCek,
+  verifyTranscript,
+} from "@hisoka/wallets/threshold";
 import {
   assertNoPriorDeployment,
   deploy,
+  deploymentBaseName,
   governanceDelays,
+  writeNewFile,
   type DeployOptions,
 } from "../../scripts/deploy";
+import {
+  DARK_POOL_LIBRARIES,
+  darkPoolLinkProblems,
+  libraryCodeProblems,
+  type DarkPoolLibraryName,
+} from "../../scripts/darkpool-libraries";
+import {
+  prepareSharesDir,
+  runComplianceCeremony,
+  type CeremonyRunResult,
+} from "../../scripts/compliance-ceremony";
+import {
+  sharedTestCeremony,
+  writeTestCeremony,
+} from "../helpers/complianceCeremony";
+import {
+  evenYEphemeral,
+  mintSelfNote,
+  userSpendScalar,
+} from "../helpers/fixtures";
 
-const DEPLOY_DIR = path.join(__dirname, "../../deployments");
+// Every deploy in this file writes here, so no other run's record, latest pointer or secret can be read back.
+const DEPLOY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-script-"));
+const SHARES_PARENT = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-shares-"));
+after(function () {
+  fs.rmSync(DEPLOY_DIR, { recursive: true, force: true });
+  fs.rmSync(SHARES_PARENT, { recursive: true, force: true });
+});
 const GOV_SAFE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 const GUARDIAN_SAFE = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
 const THIRD_PARTY = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
 const DEFAULT_ADMIN_ROLE = ethers.ZeroHash;
-const FORTY_EIGHT_HOURS = 48n * 60n * 60n;
+const SEVEN_DAYS = 7n * 24n * 60n * 60n;
 
 interface Record {
   meta: {
@@ -32,7 +78,12 @@ interface Record {
     govSafe: string;
     guardianSafe: string;
   };
-  compliance: { publicKeyX: string; publicKeyY: string };
+  compliance: {
+    source: string;
+    publicKeyX: string;
+    publicKeyY: string;
+    ceremony: { transcriptFile: string; transcriptSha256: string } | null;
+  };
   contracts: Record_<string>;
   constructorArgs: Record_<unknown[]>;
   contractCodeHashes: Record_<string>;
@@ -56,8 +107,23 @@ async function runDeploy(
   env: Record_<string>,
   options: DeployOptions = {},
 ): Promise<{ ok: boolean; output: string }> {
+  const sourced = [
+    "COMPLIANCE_CEREMONY_FILE",
+    "COMPLIANCE_PUBLIC_KEY_X",
+    "LOCAL_TEST_COMPLIANCE_SECRET_KEY",
+    "COMPLIANCE_SECRET_KEY",
+  ].some((k) => (env[k] ?? "") !== "");
+  if (!sourced) {
+    env = {
+      ...env,
+      COMPLIANCE_CEREMONY_FILE: (await sharedTestCeremony()).file,
+    };
+  }
   const saved: Record_<string | undefined> = {};
-  for (const [k, v] of Object.entries(env)) {
+  for (const [k, v] of Object.entries({
+    DEPLOYMENTS_DIR: DEPLOY_DIR,
+    ...env,
+  })) {
     saved[k] = process.env[k];
     if (v === "") delete process.env[k];
     else process.env[k] = v;
@@ -112,9 +178,23 @@ describe("deploy script", function () {
 
   let result: { ok: boolean; output: string };
   let record: Record;
+  let ceremony: CeremonyRunResult;
 
   before(async function () {
-    result = await runDeploy({ GOV_SAFE, GUARDIAN_SAFE, STAKING_TOKEN: "" });
+    ceremony = await runComplianceCeremony({
+      chainId: 31337n,
+      networkName: "hardhat",
+      threshold: 3,
+      committeeSize: 5,
+      sharesDir: path.join(SHARES_PARENT, "main"),
+      deploymentsDir: DEPLOY_DIR,
+    });
+    result = await runDeploy({
+      GOV_SAFE,
+      GUARDIAN_SAFE,
+      STAKING_TOKEN: "",
+      COMPLIANCE_CEREMONY_FILE: ceremony.transcriptFile,
+    });
     if (result.ok) record = latestRecord();
   });
 
@@ -164,6 +244,7 @@ describe("deploy script", function () {
       "noxSandboxImplementation",
       "noxEntryPoint",
       "howlPaymentAdapter",
+      "howlMultisigPaymentAdapter",
       "bundleExecutor",
       "complianceRegistry",
       "stakingToken",
@@ -189,6 +270,10 @@ describe("deploy script", function () {
       "HowlPaymentAdapter",
       record.contracts.howlPaymentAdapter,
     );
+    const multisigAdapter = await ethers.getContractAt(
+      "HowlPaymentAdapter",
+      record.contracts.howlMultisigPaymentAdapter,
+    );
     const executor = await ethers.getContractAt(
       "BundleExecutor",
       record.contracts.bundleExecutor,
@@ -204,6 +289,14 @@ describe("deploy script", function () {
     expect(await adapter.ENTRY_POINT()).to.equal(
       record.contracts.noxEntryPoint,
     );
+    expect(await adapter.MULTISIG()).to.equal(false);
+    expect(await multisigAdapter.DARK_POOL()).to.equal(
+      record.contracts.darkPool,
+    );
+    expect(await multisigAdapter.ENTRY_POINT()).to.equal(
+      record.contracts.noxEntryPoint,
+    );
+    expect(await multisigAdapter.MULTISIG()).to.equal(true);
     expect(await executor.DARK_POOL()).to.equal(record.contracts.darkPool);
     expect(
       await pool.hasRole(
@@ -227,6 +320,12 @@ describe("deploy script", function () {
     expect(record.constructorArgs.howlPaymentAdapter).to.deep.equal([
       record.contracts.darkPool,
       record.contracts.noxEntryPoint,
+      false,
+    ]);
+    expect(record.constructorArgs.howlMultisigPaymentAdapter).to.deep.equal([
+      record.contracts.darkPool,
+      record.contracts.noxEntryPoint,
+      true,
     ]);
     expect(record.constructorArgs.bundleExecutor).to.deep.equal([
       record.contracts.darkPool,
@@ -250,6 +349,43 @@ describe("deploy script", function () {
     }
   });
 
+  it("links the DarkPool implementation to exactly the libraries it records", async function () {
+    expect(result.output).to.contain(
+      "[ok] DarkPool implementation links exactly Poseidon2, DarkPoolAdmin and PublicMemoLib as deployed",
+    );
+    const libraries = {
+      Poseidon2: record.contracts.poseidon2,
+      DarkPoolAdmin: record.contracts.darkPoolAdmin,
+      PublicMemoLib: record.contracts.publicMemoLib,
+    };
+    for (const [name, address] of Object.entries(libraries)) {
+      expect(address, name).to.match(/^0x[0-9a-fA-F]{40}$/);
+    }
+    expect(
+      darkPoolLinkProblems(
+        await ethers.provider.getCode(record.proxySlots.darkPool.impl),
+        (await artifacts.readArtifact("DarkPool")).deployedLinkReferences,
+        libraries,
+      ),
+    ).to.deep.equal([]);
+    expect(result.output).to.contain(
+      "[ok] Poseidon2, DarkPoolAdmin and PublicMemoLib run their compiled code, linked as deployed",
+    );
+    for (const [name, source] of Object.entries(DARK_POOL_LIBRARIES)) {
+      const artifact = await artifacts.readArtifact(`${source}:${name}`);
+      expect(
+        libraryCodeProblems(
+          name as DarkPoolLibraryName,
+          await ethers.provider.getCode(libraries[name as DarkPoolLibraryName]),
+          artifact.deployedBytecode,
+          artifact.deployedLinkReferences,
+          libraries,
+        ),
+        name,
+      ).to.deep.equal([]);
+    }
+  });
+
   // Circuit ids are positional in initialize, so "every slot is non-zero" passes under a reorder of
   // verifierPaths, and the record mislabels it identically so it cannot detect the swap either. Binding
   // each slot to the VK_HASH of the circuit it is supposed to hold is what makes a reorder visible.
@@ -264,7 +400,6 @@ describe("deploy script", function () {
     "TransferMultisigVerifier",
     "SplitMultisigVerifier",
     "JoinMultisigVerifier",
-    "KageVerifier",
   ];
 
   it("binds every circuit id to the verifier that circuit's VK_HASH belongs to", async function () {
@@ -291,6 +426,16 @@ describe("deploy script", function () {
         `circuit ${circuitId} should hold ${name} (vkHash ${vkHash})`,
       ).to.equal(true);
     }
+    expect(await darkPool.verifier(EXPECTED_SLOTS.length)).to.equal(
+      ethers.ZeroAddress,
+    );
+  });
+
+  it("deploys the Kage verifier for its settlement module, outside the circuit-id slots", async function () {
+    const code = await ethers.provider.getCode(record.contracts.kageVerifier);
+    const vkHash = record.vkHashes["KageVerifier"];
+    expect(vkHash).to.match(/^0x[0-9a-fA-F]{64}$/);
+    expect(code.includes(vkHash.slice(2).toLowerCase())).to.equal(true);
   });
 
   it("puts every privileged role with its intended holder and nobody else", async function () {
@@ -374,27 +519,25 @@ describe("deploy script", function () {
     }
   });
 
-  it("defaults both governance delays to the 48h production value", async function () {
+  it("defaults both governance delays to the 7-day stage-0 exit window", async function () {
     const timelock = await ethers.getContractAt(
       "TimelockController",
       record.governance.timelock,
     );
-    expect(await timelock.getMinDelay()).to.equal(FORTY_EIGHT_HOURS);
+    expect(await timelock.getMinDelay()).to.equal(SEVEN_DAYS);
     for (const [name, key] of [
       ["DarkPool", "darkPool"],
       ["NoxRegistry", "noxRegistry"],
       ["NoxRewardPool", "noxRewardPool"],
     ] as const) {
       const contract = await ethers.getContractAt(name, record.contracts[key]);
-      expect(await contract.defaultAdminDelay(), name).to.equal(
-        FORTY_EIGHT_HOURS,
-      );
+      expect(await contract.defaultAdminDelay(), name).to.equal(SEVEN_DAYS);
     }
     expect(record.governance.timelockMinDelaySeconds).to.equal(
-      Number(FORTY_EIGHT_HOURS),
+      Number(SEVEN_DAYS),
     );
     expect(record.governance.adminTransferDelaySeconds).to.equal(
-      Number(FORTY_EIGHT_HOURS),
+      Number(SEVEN_DAYS),
     );
     expect(result.output).to.not.contain("below the");
   });
@@ -404,8 +547,7 @@ describe("deploy script", function () {
     for (const [name, hash] of Object.entries(record.circuitHashes)) {
       expect(hash, name).to.not.equal("NOT_FOUND");
     }
-    // Resolved from the loaded config: the record previously hardcoded one optimizer setting for every
-    // contract, which is wrong for each of the overridden ones.
+    // Resolved from the loaded config, so each overridden contract records its own optimizer setting.
     expect(record.versions.solidity)
       .to.be.an("array")
       .with.length.greaterThan(0);
@@ -414,33 +556,242 @@ describe("deploy script", function () {
     ).to.be.greaterThan(0);
   });
 
-  it("persists the compliance secret before any transaction, owner-readable only", async function () {
-    const secrets = fs
-      .readdirSync(DEPLOY_DIR)
-      .filter((f) => f.startsWith("hardhat-") && f.endsWith(".secrets.json"))
-      .sort();
-    const newest = path.join(DEPLOY_DIR, secrets[secrets.length - 1]);
-    const parsed = JSON.parse(fs.readFileSync(newest, "utf8")) as {
-      complianceSecretKey: string;
-    };
-    expect(parsed.complianceSecretKey).to.match(/^[0-9]+$/);
+  it("writes this run's record and ceremony copy under one unique name, and no secret", function () {
+    const deployFile = /Deployment record: (\S+)/.exec(result.output)?.[1];
+    const copied = / copied to (\S+)/.exec(result.output)?.[1];
+    expect(deployFile, "record path").to.be.a("string");
+    expect(copied, "ceremony copy path").to.be.a("string");
+    expect(path.dirname(deployFile as string)).to.equal(DEPLOY_DIR);
+    const base = path.basename(deployFile as string, ".json");
+    expect(base).to.match(
+      /^hardhat-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}-[0-9a-f]{8}$/,
+    );
+    expect(copied).to.equal(
+      path.join(DEPLOY_DIR, `${base}.compliance-ceremony.json`),
+    );
+    expect(fs.readFileSync(copied as string, "utf8")).to.equal(
+      fs.readFileSync(ceremony.transcriptFile, "utf8"),
+    );
+    expect(record.compliance.ceremony?.transcriptSha256).to.equal(
+      ceremony.transcriptSha256,
+    );
+    expect(
+      fs.readdirSync(DEPLOY_DIR).filter((f) => /secret|share/.test(f)),
+    ).to.deep.equal([]);
+    expect(
+      JSON.parse(fs.readFileSync(deployFile as string, "utf8")),
+    ).to.deep.equal(latestRecord());
+  });
 
-    // The point of writing it early is that it can decrypt what the pool was bound to. A 0600 file
-    // holding the wrong scalar is the same permanent-undecryptability disaster, quietly.
-    const derived = mulPointEscalar(Base8, BigInt(parsed.complianceSecretKey));
+  it("binds the pool to the DKG key: t share holders open a deposited note, t-1 cannot", async function () {
+    const transcriptText = fs.readFileSync(ceremony.transcriptFile, "utf8");
+    const verified = await verifyTranscript(parseTranscript(transcriptText), {
+      chainId: 31337n,
+    });
     const darkPool = await ethers.getContractAt(
       "DarkPool",
       record.contracts.darkPool,
     );
     const [onChainX, onChainY] = await darkPool.complianceKey();
-    expect(derived[0].toString()).to.equal(onChainX.toString());
-    expect(derived[1].toString()).to.equal(onChainY.toString());
-    expect(fs.statSync(newest).mode & 0o777).to.equal(0o600);
-    // The log line proves ordering: the secret is on disk before Step 1 deploys anything.
-    const written = result.output.indexOf("Compliance secret written to");
-    const firstDeploy = result.output.indexOf("Step 1: Poseidon2");
-    expect(written).to.be.greaterThan(-1);
-    expect(written).to.be.lessThan(firstDeploy);
+    expect([onChainX, onChainY]).to.deep.equal([...verified.complianceKey]);
+    expect(record.compliance.source).to.equal("ceremony");
+
+    const shares = ceremony.shareFiles.map((file) => {
+      expect(fs.statSync(file).mode & 0o777, file).to.equal(0o600);
+      const share = parseShare(fs.readFileSync(file, "utf8"));
+      assertShareMatches(share, verified, ceremony.transcriptSha256);
+      return share;
+    });
+    expect(shares.map((s) => s.id)).to.deep.equal([1n, 2n, 3n, 4n, 5n]);
+
+    const [, user] = await ethers.getSigners();
+    const amount = 1_234_567n;
+    const token = await ethers.getContractAt(
+      "MockERC20",
+      record.contracts.stakingToken,
+    );
+    await token.mint(user.address, amount);
+    const eph = evenYEphemeral(ethers.toBigInt(ethers.randomBytes(16)));
+    const compliancePk: [bigint, bigint] = [
+      verified.complianceKey[0],
+      verified.complianceKey[1],
+    ];
+    const built = await mintSelfNote(
+      eph,
+      amount,
+      await userSpendScalar(user),
+      addressToFr(record.contracts.stakingToken),
+      undefined,
+      compliancePk,
+    );
+    const proof = await proveDeposit({
+      compliancePk,
+      note: built.note,
+      eph,
+    });
+    await token.connect(user).approve(record.contracts.darkPool, amount);
+    const receipt = await (
+      await darkPool.connect(user).deposit(proof.proof, proof.publicInputs)
+    ).wait();
+    const newNote = receipt?.logs
+      .map((log) => {
+        try {
+          return darkPool.interface.parseLog(log);
+        } catch {
+          return null;
+        }
+      })
+      .find((parsed) => parsed?.name === "NewNote");
+    expect(newNote, "NewNote event").to.not.equal(undefined);
+    const ephPub = recoverEvenY(BigInt(newNote!.args.ephemeralPK_x));
+    const ciphertext = (newNote!.args.packedCiphertext as string[]).map(
+      (c) => new Fr(BigInt(c)),
+    );
+
+    const partials = await Promise.all(
+      [shares[4], shares[0], shares[2]].map((s) =>
+        partialDecrypt(s.id, s.share, ephPub),
+      ),
+    );
+    const cek = await thresholdCek(
+      ephPub,
+      partials,
+      verified.verificationKeys,
+      verified.threshold,
+    );
+    const plaintext = await demDecrypt(cek, ciphertext);
+    const commitment = await leaf({
+      noteVersion: plaintext[0],
+      assetId: plaintext[1],
+      noteType: plaintext[2],
+      conditionsHash: plaintext[3],
+      value: plaintext[4].toBigInt(),
+      owner: plaintext[5],
+      psi: await computePsi(cek),
+      parents: plaintext[6],
+    });
+    expect(ethers.toBeHex(commitment.toBigInt(), 32)).to.equal(
+      newNote!.args.commitment,
+    );
+    expect(plaintext[4].toBigInt()).to.equal(amount);
+
+    let belowThreshold = "";
+    try {
+      await thresholdCek(
+        ephPub,
+        partials.slice(0, 2),
+        verified.verificationKeys,
+        verified.threshold,
+      );
+    } catch (e) {
+      belowThreshold = e instanceof Error ? e.message : String(e);
+    }
+    expect(belowThreshold).to.contain("2 valid partials, need >= 3");
+  });
+});
+
+describe("deploy script file naming", function () {
+  let dir: string;
+
+  beforeEach(function () {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-names-"));
+  });
+
+  afterEach(function () {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("gives two runs in the same millisecond different names", function () {
+    const now = new Date("2026-10-27T12:34:56.789Z");
+    const first = deploymentBaseName("arbitrumSepolia", now);
+    const second = deploymentBaseName("arbitrumSepolia", now);
+    expect(first).to.match(
+      /^arbitrumSepolia-2026-10-27T12-34-56-789-[0-9a-f]{8}$/,
+    );
+    expect(second).to.not.equal(first);
+  });
+
+  it("refuses to overwrite an existing record or share file", function () {
+    const file = path.join(dir, "participant-1.share.json");
+    fs.writeFileSync(file, '{"share":"1"}', { mode: 0o600 });
+    expect(() => writeNewFile(file, "{}", 0o600)).to.throw(
+      "already exists; refusing to overwrite another deployment's file",
+    );
+    expect(fs.readFileSync(file, "utf8")).to.equal('{"share":"1"}');
+    const fresh = path.join(dir, "participant-2.share.json");
+    writeNewFile(fresh, "{}", 0o600);
+    expect(fs.statSync(fresh).mode & 0o777).to.equal(0o600);
+  });
+});
+
+describe("compliance ceremony script", function () {
+  this.timeout(600000);
+
+  it("writes one owner-only share file per participant into a fresh directory, and a transcript that verifies", async function () {
+    const sharesDir = path.join(SHARES_PARENT, "script-run");
+    const r = await runComplianceCeremony({
+      chainId: 421614n,
+      networkName: "arbitrumSepolia",
+      threshold: 2,
+      committeeSize: 3,
+      sharesDir,
+      deploymentsDir: DEPLOY_DIR,
+    });
+    expect(path.dirname(r.transcriptFile)).to.equal(DEPLOY_DIR);
+    expect(path.basename(r.transcriptFile)).to.match(
+      /^arbitrumSepolia-compliance-ceremony-\d{4}-/,
+    );
+    expect(fs.statSync(sharesDir).mode & 0o777).to.equal(0o700);
+    expect(fs.readdirSync(sharesDir).sort()).to.deep.equal([
+      "participant-1.share.json",
+      "participant-2.share.json",
+      "participant-3.share.json",
+    ]);
+    const verified = await verifyTranscript(
+      parseTranscript(fs.readFileSync(r.transcriptFile, "utf8")),
+      { chainId: 421614n },
+    );
+    expect([...verified.complianceKey]).to.deep.equal([...r.complianceKey]);
+    for (const file of r.shareFiles) {
+      expect(fs.statSync(file).mode & 0o777).to.equal(0o600);
+      assertShareMatches(
+        parseShare(fs.readFileSync(file, "utf8")),
+        verified,
+        r.transcriptSha256,
+      );
+    }
+    expect(fs.readFileSync(r.transcriptFile, "utf8")).to.not.match(/"share"/);
+  });
+
+  it("refuses a shares directory inside the deployments directory or one already in use", function () {
+    expect(() =>
+      prepareSharesDir(path.join(DEPLOY_DIR, "shares"), DEPLOY_DIR),
+    ).to.throw("overlaps the deployments directory");
+    expect(() =>
+      prepareSharesDir(path.dirname(DEPLOY_DIR), DEPLOY_DIR),
+    ).to.throw("overlaps the deployments directory");
+    const used = path.join(SHARES_PARENT, "used");
+    fs.mkdirSync(used);
+    fs.writeFileSync(path.join(used, "participant-1.share.json"), "{}");
+    expect(() => prepareSharesDir(used, DEPLOY_DIR)).to.throw("is not empty");
+  });
+
+  it("refuses to run every participant in one process for a launch chain", async function () {
+    let message = "";
+    try {
+      await runComplianceCeremony({
+        chainId: 1n,
+        networkName: "mainnet",
+        threshold: 3,
+        committeeSize: 5,
+        sharesDir: path.join(SHARES_PARENT, "mainnet"),
+        deploymentsDir: DEPLOY_DIR,
+      });
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    expect(message).to.contain("chain id 1 is not a test chain");
+    expect(fs.existsSync(path.join(SHARES_PARENT, "mainnet"))).to.equal(false);
   });
 });
 
@@ -490,29 +841,60 @@ describe("deploy script preconditions", function () {
       { COMPLIANCE_THRESHOLD: "0", COMPLIANCE_COMMITTEE_SIZE: "5" },
       "COMPLIANCE_THRESHOLD must be positive",
     );
+    const pk = mulPointEscalar(Base8, 5n);
     await expectPreTransactionFailure(
-      { COMPLIANCE_THRESHOLD: "6", COMPLIANCE_COMMITTEE_SIZE: "5" },
+      {
+        COMPLIANCE_PUBLIC_KEY_X: pk[0].toString(),
+        COMPLIANCE_PUBLIC_KEY_Y: pk[1].toString(),
+        COMPLIANCE_THRESHOLD: "6",
+        COMPLIANCE_COMMITTEE_SIZE: "5",
+      },
       "COMPLIANCE_THRESHOLD must not exceed COMPLIANCE_COMMITTEE_SIZE",
     );
-  });
-
-  it("rejects a compliance secret that reduces to zero before any transaction", async function () {
     await expectPreTransactionFailure(
-      {
-        COMPLIANCE_SECRET_KEY:
-          "2736030358979909402780800718157159386076813972158567259200215660948447373041",
-      },
-      "COMPLIANCE_SECRET_KEY reduces to zero",
+      { COMPLIANCE_THRESHOLD: "2" },
+      "COMPLIANCE_THRESHOLD=2 disagrees with the ceremony transcript (3)",
     );
   });
 
-  it("rejects ambiguous production and local compliance keys before any transaction", async function () {
+  it("refuses a compliance secret, and a ceremony next to another source, before any transaction", async function () {
+    await expectPreTransactionFailure(
+      { COMPLIANCE_SECRET_KEY: "1" },
+      "COMPLIANCE_SECRET_KEY is not read",
+    );
     await expectPreTransactionFailure(
       {
-        COMPLIANCE_SECRET_KEY: "1",
+        COMPLIANCE_CEREMONY_FILE: (await sharedTestCeremony()).file,
         LOCAL_TEST_COMPLIANCE_SECRET_KEY: "2",
       },
-      "Set only one of COMPLIANCE_SECRET_KEY or LOCAL_TEST_COMPLIANCE_SECRET_KEY",
+      "not both",
+    );
+    await expectPreTransactionFailure(
+      {
+        LOCAL_TEST_COMPLIANCE_SECRET_KEY:
+          "2736030358979909402780800718157159386076813972158567259200215660948447373041",
+      },
+      "LOCAL_TEST_COMPLIANCE_SECRET_KEY reduces to zero",
+    );
+  });
+
+  it("refuses a transcript for another chain or with a substituted key before any transaction", async function () {
+    await expectPreTransactionFailure(
+      { COMPLIANCE_CEREMONY_FILE: (await writeTestCeremony(11155111n)).file },
+      "transcript is bound to chain id 11155111, expected 31337",
+    );
+    const { run } = await sharedTestCeremony();
+    const forged = path.join(SHARES_PARENT, "forged-transcript.json");
+    fs.writeFileSync(
+      forged,
+      serializeTranscript({
+        ...run.transcript,
+        complianceKey: mulPointEscalar(Base8, 77n),
+      }),
+    );
+    await expectPreTransactionFailure(
+      { COMPLIANCE_CEREMONY_FILE: forged },
+      "transcript compliance key is not the sum of the dealers' constant-term commitments",
     );
   });
 });
@@ -620,6 +1002,7 @@ describe("post-renounce re-check", function () {
         STAKING_TOKEN: "",
         TIMELOCK_MIN_DELAY_SECS: "0",
         ADMIN_TRANSFER_DELAY_SECS: "0",
+        ALLOW_SHORT_GOVERNANCE_DELAY: "1",
       },
       {
         beforeRenounce: async ({
@@ -703,6 +1086,7 @@ describe("deploy script governance delays", function () {
       STAKING_TOKEN: "",
       TIMELOCK_MIN_DELAY_SECS: "0",
       ADMIN_TRANSFER_DELAY_SECS: "0",
+      ALLOW_SHORT_GOVERNANCE_DELAY: "1",
     });
     expect(r.ok, r.output.slice(-2000)).to.equal(true);
     expect(r.output).to.contain("WARNING: governance delay below the");
@@ -745,7 +1129,7 @@ describe("deploy script governance delays", function () {
     );
   });
 
-  it("refuses a delay below 48h on a chain that is not a testnet", function () {
+  it("refuses a delay below 7 days on a chain that is not a testnet, and on a testnet without the flag", function () {
     const saved = {
       timelock: process.env.TIMELOCK_MIN_DELAY_SECS,
       admin: process.env.ADMIN_TRANSFER_DELAY_SECS,
@@ -755,25 +1139,38 @@ describe("deploy script governance delays", function () {
       delete process.env.ADMIN_TRANSFER_DELAY_SECS;
       for (const mainnet of [1n, 42161n]) {
         expect(() => governanceDelays(mainnet)).to.throw(
-          "TIMELOCK_MIN_DELAY_SECS=0 is below the 172800s production default",
+          "TIMELOCK_MIN_DELAY_SECS=0 is below the 604800s stage-0 exit window",
         );
       }
+      expect(() => governanceDelays(421614n)).to.throw(
+        "set ALLOW_SHORT_GOVERNANCE_DELAY=1 to accept it on test chain 421614",
+      );
+      process.env.ALLOW_SHORT_GOVERNANCE_DELAY = "1";
       expect(governanceDelays(421614n)).to.deep.equal({
         timelockMinDelay: 0n,
-        adminTransferDelay: FORTY_EIGHT_HOURS,
+        adminTransferDelay: SEVEN_DAYS,
       });
+      expect(() => governanceDelays(1n)).to.throw(
+        "ALLOW_SHORT_GOVERNANCE_DELAY=1 is refused on chain id 1",
+      );
+      process.env.ALLOW_SHORT_GOVERNANCE_DELAY = "yes";
+      expect(() => governanceDelays(421614n)).to.throw(
+        'ALLOW_SHORT_GOVERNANCE_DELAY=yes must be "1" or unset',
+      );
+      delete process.env.ALLOW_SHORT_GOVERNANCE_DELAY;
 
       delete process.env.TIMELOCK_MIN_DELAY_SECS;
       process.env.ADMIN_TRANSFER_DELAY_SECS = "3600";
       expect(() => governanceDelays(42161n)).to.throw(
-        "ADMIN_TRANSFER_DELAY_SECS=3600 is below the 172800s production default",
+        "ADMIN_TRANSFER_DELAY_SECS=3600 is below the 604800s stage-0 exit window",
       );
-      process.env.ADMIN_TRANSFER_DELAY_SECS = "604800";
+      process.env.ADMIN_TRANSFER_DELAY_SECS = "2592000";
       expect(governanceDelays(1n)).to.deep.equal({
-        timelockMinDelay: FORTY_EIGHT_HOURS,
-        adminTransferDelay: 604800n,
+        timelockMinDelay: SEVEN_DAYS,
+        adminTransferDelay: 2592000n,
       });
     } finally {
+      delete process.env.ALLOW_SHORT_GOVERNANCE_DELAY;
       if (saved.timelock === undefined)
         delete process.env.TIMELOCK_MIN_DELAY_SECS;
       else process.env.TIMELOCK_MIN_DELAY_SECS = saved.timelock;

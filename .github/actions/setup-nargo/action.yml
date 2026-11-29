@@ -1,21 +1,44 @@
 name: Setup Nargo
-description: Install the pinned Noir toolchain.
+description: Install the pinned nargo at ~/.nargo/bin/nargo from a checksummed release asset.
 
 # Single-sourced on purpose. This pin was duplicated across five jobs, so bumping it meant five edits and
 # missing one would have left jobs compiling circuits on different compilers with no signal that they had
 # diverged.
+#
+# The release bundle is fetched directly and checked against a pinned sha256 before it is unpacked, so no installer
+# script from a moving branch runs on the runner. The digest is the one GitHub publishes for
+# noir-x86_64-unknown-linux-gnu.tar.gz on the noir-lang/noir v1.0.0 release; only nargo is taken from the bundle.
+# A version bump changes both inputs together. scripts/check-vk-identity.sh reads the version default below.
 inputs:
   version:
     description: nargo version to install
     required: false
-    default: 1.0.0-beta.22
+    default: 1.0.0
+  sha256:
+    description: sha256 of noir-x86_64-unknown-linux-gnu.tar.gz for that version
+    required: false
+    default: a62f5b44a6db8ca8f0c20f841aa788ea56776e5aaf2ebd672c02dcf397901264
 
 runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        NARGO_VERSION: ${{ inputs.version }}
+        NARGO_SHA256: ${{ inputs.sha256 }}
       run: |
-        curl -L https://raw.githubusercontent.com/noir-lang/noirup/main/install | bash
-        export PATH="$HOME/.nargo/bin:$PATH"
-        noirup -v ${{ inputs.version }}
-        echo "$HOME/.nargo/bin" >> $GITHUB_PATH
+        set -euo pipefail
+        test "$(uname -s)-$(uname -m)" = "Linux-x86_64" \
+          || { echo "::error::setup-nargo pins the x86_64-linux asset only, runner is $(uname -s)-$(uname -m)"; exit 1; }
+        asset="noir-x86_64-unknown-linux-gnu.tar.gz"
+        tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/setup-nargo.XXXXXX")"
+        trap 'rm -rf "$tmp"' EXIT
+        curl -fsSL --retry 3 -o "$tmp/$asset" \
+          "https://github.com/noir-lang/noir/releases/download/v${NARGO_VERSION}/${asset}"
+        echo "${NARGO_SHA256}  $tmp/$asset" | sha256sum -c - \
+          || { echo "::error::$asset for nargo ${NARGO_VERSION} does not match the pinned sha256"; exit 1; }
+        mkdir -p "$HOME/.nargo/bin"
+        tar -xzf "$tmp/$asset" -C "$HOME/.nargo/bin" ./nargo
+        got="$("$HOME/.nargo/bin/nargo" --version | sed -nE 's/^nargo version = (.+)$/\1/p')"
+        test "$got" = "${NARGO_VERSION}" || { echo "::error::installed nargo reports '$got', want ${NARGO_VERSION}"; exit 1; }
+        echo "$HOME/.nargo/bin" >> "$GITHUB_PATH"

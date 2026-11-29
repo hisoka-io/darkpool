@@ -1,10 +1,10 @@
-import { packPoint, unpackPoint, Point } from "@zk-kit/baby-jubjub";
+import { packPoint, unpackPoint, Point, r } from "@zk-kit/baby-jubjub";
 import bs58check from "bs58check";
 import { assertBjjSubgroupPoint, isEvenY } from "./note/keys.js";
 
+/** A private payment address: only the receiving point. Its derivation index stays with the wallet. */
 export type HisokaAddress = {
   inPub: Point<bigint>;
-  index: bigint;
 };
 
 /** Owner point of a `DarkPool.publicTransfer` memo: published in calldata, so it is a different key
@@ -14,10 +14,31 @@ export type HisokaPublicAddress = {
   index: bigint;
 };
 
+export type AddressDecodeFailure =
+  | "PREFIX"
+  | "WRONG_KIND"
+  | "CHECKSUM"
+  | "LENGTH"
+  | "POINT"
+  | "NON_CANONICAL";
+
+export class AddressDecodeError extends Error {
+  constructor(
+    readonly reason: AddressDecodeFailure,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AddressDecodeError";
+  }
+}
+
 const ADDRESS_PREFIX = "hiso";
 const PUBLIC_ADDRESS_PREFIX = "hisopub";
 const FIELD_BYTES = 32;
-const PAYLOAD_BYTES = FIELD_BYTES * 2;
+// The older private form appended the derivation index after the point. It still decodes, to the point
+// alone, so an address handed out before the change keeps receiving.
+const LEGACY_INDEXED_BYTES = FIELD_BYTES * 2;
+const PUBLIC_PAYLOAD_BYTES = FIELD_BYTES * 2;
 
 function bigintTo32BufferBE(num: bigint): Buffer {
   if (num < 0n) {
@@ -26,12 +47,7 @@ function bigintTo32BufferBE(num: bigint): Buffer {
   if (num >= 1n << 256n) {
     throw new Error("Value exceeds 32 bytes.");
   }
-  let hex = num.toString(16);
-  if (hex.length % 2 !== 0) {
-    hex = "0" + hex;
-  }
-  const paddedHex = hex.padStart(64, "0");
-  return Buffer.from(paddedHex, "hex");
+  return Buffer.from(num.toString(16).padStart(64, "0"), "hex");
 }
 
 function assertValidPoint(point: Point<bigint>): void {
@@ -41,73 +57,115 @@ function assertValidPoint(point: Point<bigint>): void {
   }
 }
 
-function encodePayload(
-  prefix: string,
-  point: Point<bigint>,
-  index: bigint,
-): string {
-  const payload = Buffer.concat([
-    bigintTo32BufferBE(packPoint(point)),
-    bigintTo32BufferBE(index),
-  ]);
-  return `${prefix}_${bs58check.encode(payload)}`;
+function encodeBody(prefix: string, fields: readonly bigint[]): string {
+  return `${prefix}_${bs58check.encode(Buffer.concat(fields.map(bigintTo32BufferBE)))}`;
 }
 
-function decodePayload(body: string): { point: Point<bigint>; index: bigint } {
-  const payload = bs58check.decode(body);
-  if (payload.length !== PAYLOAD_BYTES) {
-    throw new Error(
-      `Invalid payload length. Expected ${PAYLOAD_BYTES} bytes, got ${payload.length}.`,
+function readFields(
+  body: string,
+  kind: string,
+  lengths: readonly number[],
+): bigint[] {
+  let payload: Uint8Array;
+  try {
+    payload = bs58check.decode(body);
+  } catch (cause) {
+    throw new AddressDecodeError(
+      "CHECKSUM",
+      `${kind} failed its base58check checksum, so it was mistyped or corrupted: ${cause instanceof Error ? cause.message : String(cause)}`,
     );
   }
-
-  const sliceToBigInt = (start: number): bigint => {
+  if (!lengths.includes(payload.length)) {
+    throw new AddressDecodeError(
+      "LENGTH",
+      `Invalid payload length. Expected ${lengths.join(" or ")} bytes, got ${payload.length}.`,
+    );
+  }
+  const fields: bigint[] = [];
+  for (let start = 0; start < payload.length; start += FIELD_BYTES) {
     const slice = Buffer.from(payload.subarray(start, start + FIELD_BYTES));
-    return BigInt("0x" + slice.toString("hex"));
-  };
+    fields.push(BigInt("0x" + slice.toString("hex")));
+  }
+  return fields;
+}
 
-  const point = unpackPoint(sliceToBigInt(0));
+function unpackAddressPoint(packed: bigint, kind: string): Point<bigint> {
+  const point = unpackPoint(packed);
   if (!point) {
-    throw new Error(
-      "Failed to unpack the address point. The address may be corrupted or invalid.",
+    throw new AddressDecodeError(
+      "POINT",
+      `${kind} does not carry a BabyJubJub point; it is corrupted or not a Hisoka address.`,
     );
   }
-  return { point, index: sliceToBigInt(FIELD_BYTES) };
+  return point;
+}
+
+// Several strings can name one point (an unreduced y, a sign bit on x = 0, a decoder that tolerates stray
+// characters), and a wallet that normalised them would accept addresses no honest encoder emits. Only the
+// exact string the encoder produces for the decoded point is accepted.
+function assertCanonical(
+  address: string,
+  prefix: string,
+  point: Point<bigint>,
+  rest: readonly bigint[],
+  kind: string,
+): void {
+  const reduced = point[0] < r && point[1] < r;
+  if (!reduced || encodeBody(prefix, [packPoint(point), ...rest]) !== address) {
+    throw new AddressDecodeError(
+      "NON_CANONICAL",
+      `${kind} is not in canonical form; re-copy it from the wallet that issued it.`,
+    );
+  }
 }
 
 function splitAddress(address: string): { prefix: string; body: string } {
   const parts = address.split("_");
   if (parts.length !== 2) {
-    throw new Error("Invalid Hisoka address format or prefix.");
+    throw new AddressDecodeError(
+      "PREFIX",
+      "Invalid Hisoka address format or prefix.",
+    );
   }
   return { prefix: parts[0], body: parts[1] };
 }
 
 export function encodeHisokaAddress(addr: HisokaAddress): string {
   assertValidPoint(addr.inPub);
-  return encodePayload(ADDRESS_PREFIX, addr.inPub, addr.index);
+  return encodeBody(ADDRESS_PREFIX, [packPoint(addr.inPub)]);
 }
 
+/** Accepts the point-only form and the older point-and-index form; the index is never returned. */
 export function decodeHisokaAddress(address: string): HisokaAddress {
   const { prefix, body } = splitAddress(address);
   if (prefix === PUBLIC_ADDRESS_PREFIX) {
-    throw new Error(
+    throw new AddressDecodeError(
+      "WRONG_KIND",
       `Wrong address kind: '${PUBLIC_ADDRESS_PREFIX}_' is a public receiving address, funded by DarkPool.publicTransfer from any wallet. Decode it with decodeHisokaPublicAddress; a private payment needs a '${ADDRESS_PREFIX}_' address.`,
     );
   }
   if (prefix !== ADDRESS_PREFIX) {
-    throw new Error("Invalid Hisoka address format or prefix.");
+    throw new AddressDecodeError(
+      "PREFIX",
+      "Invalid Hisoka address format or prefix.",
+    );
   }
 
-  const { point, index } = decodePayload(body);
+  const kind = "Payment address";
+  const fields = readFields(body, kind, [FIELD_BYTES, LEGACY_INDEXED_BYTES]);
+  const point = unpackAddressPoint(fields[0], kind);
+  assertCanonical(address, ADDRESS_PREFIX, point, fields.slice(1), kind);
   assertValidPoint(point);
-  return { inPub: point, index };
+  return { inPub: point };
 }
 
 export function encodeHisokaPublicAddress(addr: HisokaPublicAddress): string {
   // No even-y requirement: publicTransfer carries both owner coordinates, so `pub.x` never stands alone.
   assertBjjSubgroupPoint(addr.ownerPub, "Public address point");
-  return encodePayload(PUBLIC_ADDRESS_PREFIX, addr.ownerPub, addr.index);
+  return encodeBody(PUBLIC_ADDRESS_PREFIX, [
+    packPoint(addr.ownerPub),
+    addr.index,
+  ]);
 }
 
 export function decodeHisokaPublicAddress(
@@ -115,15 +173,22 @@ export function decodeHisokaPublicAddress(
 ): HisokaPublicAddress {
   const { prefix, body } = splitAddress(address);
   if (prefix === ADDRESS_PREFIX) {
-    throw new Error(
-      `Wrong address kind: '${ADDRESS_PREFIX}_' is a private payment address whose index belongs to the private discovery family, and publishing it in a public memo would deanonymize every private payment to that index. Use a '${PUBLIC_ADDRESS_PREFIX}_' address for publicTransfer.`,
+    throw new AddressDecodeError(
+      "WRONG_KIND",
+      `Wrong address kind: '${ADDRESS_PREFIX}_' is a private payment address whose point is the discovery tag of every private payment to it, and publishing it in a public memo would deanonymize those payments. Use a '${PUBLIC_ADDRESS_PREFIX}_' address for publicTransfer.`,
     );
   }
   if (prefix !== PUBLIC_ADDRESS_PREFIX) {
-    throw new Error("Invalid Hisoka public address format or prefix.");
+    throw new AddressDecodeError(
+      "PREFIX",
+      "Invalid Hisoka public address format or prefix.",
+    );
   }
 
-  const { point, index } = decodePayload(body);
+  const kind = "Public address";
+  const fields = readFields(body, kind, [PUBLIC_PAYLOAD_BYTES]);
+  const point = unpackAddressPoint(fields[0], kind);
+  assertCanonical(address, PUBLIC_ADDRESS_PREFIX, point, fields.slice(1), kind);
   assertBjjSubgroupPoint(point, "Public address point");
-  return { ownerPub: point, index };
+  return { ownerPub: point, index: fields[1] };
 }

@@ -10,21 +10,27 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 // Keyed by artifact path: every generated verifier declares `contract HonkVerifier`, so the NAME is not a key.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24006,
-  "DarkPool.sol/DarkPool.json": 17610,
+  "DarkPool.sol/DarkPool.json": 20451,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 8168,
+  "libraries/PublicMemoLib.sol/PublicMemoLib.json": 1333,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 8759,
   "verifiers/KageVerifier.sol/HonkVerifier.json": 18185,
-  "verifiers/JoinMultisigVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/TransferMultisigVerifier.sol/HonkVerifier.json": 17066,
-  "verifiers/SplitMultisigVerifier.sol/HonkVerifier.json": 17067,
+  "verifiers/JoinMultisigVerifier.sol/HonkVerifier.json": 17066,
+  "verifiers/TransferMultisigVerifier.sol/HonkVerifier.json": 17067,
+  "verifiers/SplitMultisigVerifier.sol/HonkVerifier.json": 17068,
   "verifiers/JoinVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/SplitVerifier.sol/HonkVerifier.json": 17068,
+  "verifiers/SplitVerifier.sol/HonkVerifier.json": 17066,
   "verifiers/TransferVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 17068,
-  "verifiers/WithdrawMultisigVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/PublicClaimVerifier.sol/HonkVerifier.json": 16857,
+  "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16856,
+  "verifiers/WithdrawMultisigVerifier.sol/HonkVerifier.json": 17068,
+  "verifiers/PublicClaimVerifier.sol/HonkVerifier.json": 16856,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16856,
 };
 
 const WARN_RATIO = 0.95;
+// DarkPool is the contract that grows with each feature; this floor keeps a later re-pin from spending its room silently.
+const DARK_POOL_KEY = "DarkPool.sol/DarkPool.json";
+const DARK_POOL_MIN_HEADROOM = 4096;
 
 interface Deployed {
   key: string;
@@ -70,6 +76,15 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       over.map((d) => `${d.key} = ${d.bytes}`),
       `over the ${EIP_170_LIMIT}-byte limit and therefore undeployable`,
     ).to.deep.equal([]);
+  });
+
+  it(`DarkPool keeps at least ${DARK_POOL_MIN_HEADROOM} bytes of EIP-170 headroom`, function () {
+    const hit = deployed.find((d) => d.key === DARK_POOL_KEY);
+    expect(hit, `no artifact at ${DARK_POOL_KEY}`).to.not.equal(undefined);
+    expect(
+      EIP_170_LIMIT - hit!.bytes,
+      `DarkPool is ${hit!.bytes} bytes; move cold code into a linked library before re-pinning`,
+    ).to.be.at.least(DARK_POOL_MIN_HEADROOM);
   });
 
   it("every budgeted contract is present in the artifacts", function () {

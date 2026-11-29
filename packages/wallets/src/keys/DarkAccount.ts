@@ -1,6 +1,11 @@
 import { Fr } from "@aztec/foundation/fields";
 import type { DerivedEph } from "../types/ephemeral.js";
-import { Mnemonic, Signature } from "ethers";
+import {
+  Mnemonic,
+  Signature,
+  type TypedDataDomain,
+  type TypedDataField,
+} from "ethers";
 import { Point } from "@zk-kit/baby-jubjub";
 import { Kdf } from "../crypto/Kdf.js";
 import { toReducedFr } from "../crypto/fields.js";
@@ -53,6 +58,61 @@ class DerivationError extends Error {
   constructor(msg: string) {
     super(`DarkAccount Derivation: ${msg}`);
   }
+}
+
+export type SignerLoginFailure = "SIGNER_FAILED" | "NON_DETERMINISTIC_SIGNER";
+
+export class SignerLoginError extends Error {
+  constructor(
+    readonly reason: SignerLoginFailure,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "SignerLoginError";
+  }
+}
+
+/** The one method of an EVM signer that signature login needs (an ethers v6 `Signer` satisfies it). */
+export interface TypedDataSigner {
+  signTypedData(
+    domain: TypedDataDomain,
+    types: Record<string, TypedDataField[]>,
+    value: Record<string, string>,
+  ): Promise<string>;
+}
+
+// No chainId or verifyingContract: the account is one identity across every chain and pool deployment,
+// and the named domain is what a wallet shows the user, so a page asking for a plain personal_sign can
+// never obtain this signature.
+export const SIGNER_LOGIN_DOMAIN: TypedDataDomain = {
+  name: "Hisoka",
+  version: "1",
+};
+export const SIGNER_LOGIN_TYPES: Record<string, TypedDataField[]> = {
+  HisokaAccountRoot: [{ name: "action", type: "string" }],
+};
+export const SIGNER_LOGIN_MESSAGE: Record<string, string> = {
+  action:
+    "Derive my Hisoka shielded account. This signature is the account secret: sign it only inside a Hisoka wallet.",
+};
+
+function signatureBytes(signature: string): Uint8Array {
+  const sig = Signature.from(signature);
+  const bytes = new Uint8Array(65);
+  bytes.set(Buffer.from(sig.r.slice(2), "hex"), 0);
+  bytes.set(Buffer.from(sig.s.slice(2), "hex"), 32);
+  bytes[64] = sig.yParity;
+  return bytes;
+}
+
+// The signature is the root secret, so the comparison must not leak where the two first differ.
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
 }
 
 export class DarkAccount implements IDarkAccount {
@@ -112,8 +172,9 @@ export class DarkAccount implements IDarkAccount {
     return publicKey(await this.getSelfSpendKey());
   }
 
-  /** Derived from the root secret, not the view key: state is not viewing material, so handing out the
-   *  view key must not hand out the ability to read or forge state. */
+  /** Derived from the root secret, beside the view key rather than under it, so PSS state keys stay
+   *  domain-separated from the note key tree. The view key is spend material (it derives every incoming
+   *  and self spend key), so it must never be shared. */
   public async getStateKey(): Promise<Fr> {
     if (this.#stateKey === undefined) {
       this.#stateKey = await Kdf.derive(PSS_STATE_LABEL, this.#skRoot);
@@ -155,15 +216,43 @@ export class DarkAccount implements IDarkAccount {
     return new DarkAccount(skRoot);
   }
 
-  // The signature IS the root secret: MUST be deterministic and never exposed (disclosure recovers sk_root).
-  public static async fromSignature(signature: string): Promise<DarkAccount> {
-    const sig = Signature.from(signature);
-    const rHex = sig.r.slice(2);
-    const sHex = sig.s.slice(2);
-    const parityByte = sig.yParity ? "01" : "00";
-    const sigHex = rHex + sHex + parityByte;
-    const sigFr = toReducedFr("0x" + sigHex);
-    const skRoot = await Kdf.derive(ROOT_LABEL, sigFr);
+  /**
+   * Derives the account from an EIP-712 signature over a fixed Hisoka domain. The signer is asked twice and
+   * both signatures must match: an MPC or randomised-nonce signer would otherwise yield a different, empty
+   * account on every login. The signature IS the root secret and is never returned or stored.
+   */
+  public static async fromSigner(
+    signer: TypedDataSigner,
+  ): Promise<DarkAccount> {
+    const sign = async (attempt: number): Promise<Uint8Array> => {
+      try {
+        return signatureBytes(
+          await signer.signTypedData(
+            SIGNER_LOGIN_DOMAIN,
+            SIGNER_LOGIN_TYPES,
+            SIGNER_LOGIN_MESSAGE,
+          ),
+        );
+      } catch (cause) {
+        throw new SignerLoginError(
+          "SIGNER_FAILED",
+          `signature login: the signer refused or returned an invalid EIP-712 signature on request ${attempt} of 2`,
+          cause,
+        );
+      }
+    };
+    const first = await sign(1);
+    const second = await sign(2);
+    if (!constantTimeEqual(first, second)) {
+      throw new SignerLoginError(
+        "NON_DETERMINISTIC_SIGNER",
+        "signature login: the signer returned two different signatures for the same message, so it cannot derive a stable account; log in with the recovery phrase instead",
+      );
+    }
+    const skRoot = await Kdf.derive(
+      ROOT_LABEL,
+      toReducedFr("0x" + Buffer.from(first).toString("hex")),
+    );
     return new DarkAccount(skRoot);
   }
 }

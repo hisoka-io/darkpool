@@ -17,9 +17,9 @@ uint256 constant NUMBER_UNSHIFTED = 37;
 uint256 constant NUMBER_TO_BE_SHIFTED = 5;
 uint256 constant PAIRING_POINTS_SIZE = 8;
 
-uint256 constant VK_HASH = 0x06f59375119e42390f1767a7ded43fced31666a7b6b8f534b73f66501158f88c;
-uint256 constant CIRCUIT_SIZE = 32768;
-uint256 constant LOG_N = 15;
+uint256 constant VK_HASH = 0x0786ba531b1dfff88899c25bec07883b65405e6ec5a22c19d2bdd37a9ec81898;
+uint256 constant CIRCUIT_SIZE = 16384;
+uint256 constant LOG_N = 14;
 uint256 constant NUMBER_PUBLIC_INPUTS = 25;
 uint256 constant REAL_NUMBER_PUBLIC_INPUTS = 17;
 uint256 constant PUBLIC_INPUTS_OFFSET = 5; // NUM_DISABLED_ROWS_IN_SUMCHECK + NUM_ZERO_ROWS = 4 + 1
@@ -311,129 +311,117 @@ uint256 internal constant SUMCHECK_UNIVARIATE_13_5_LOC = 0x2a40;
 uint256 internal constant SUMCHECK_UNIVARIATE_13_6_LOC = 0x2a60;
 uint256 internal constant SUMCHECK_UNIVARIATE_13_7_LOC = 0x2a80;
 uint256 internal constant SUMCHECK_UNIVARIATE_13_8_LOC = 0x2aa0;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_0_LOC = 0x2ac0;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_1_LOC = 0x2ae0;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_2_LOC = 0x2b00;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_3_LOC = 0x2b20;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_4_LOC = 0x2b40;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_5_LOC = 0x2b60;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_6_LOC = 0x2b80;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_7_LOC = 0x2ba0;
-uint256 internal constant SUMCHECK_UNIVARIATE_14_8_LOC = 0x2bc0;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                              PROOF INDICIES - SUMCHECK EVALUATIONS                               */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant GEMINI_MASKING_EVAL_LOC = 0x2be0;
-uint256 internal constant SIGMA1_EVAL_LOC = 0x2c00;
-uint256 internal constant SIGMA2_EVAL_LOC = 0x2c20;
-uint256 internal constant SIGMA3_EVAL_LOC = 0x2c40;
-uint256 internal constant SIGMA4_EVAL_LOC = 0x2c60;
-uint256 internal constant ID1_EVAL_LOC = 0x2c80;
-uint256 internal constant ID2_EVAL_LOC = 0x2ca0;
-uint256 internal constant ID3_EVAL_LOC = 0x2cc0;
-uint256 internal constant ID4_EVAL_LOC = 0x2ce0;
-uint256 internal constant LAGRANGE_FIRST_EVAL_LOC = 0x2d00;
-uint256 internal constant LAGRANGE_LAST_EVAL_LOC = 0x2d20;
-uint256 internal constant QLOOKUP_EVAL_LOC = 0x2d40;
-uint256 internal constant TABLE1_EVAL_LOC = 0x2d60;
-uint256 internal constant TABLE2_EVAL_LOC = 0x2d80;
-uint256 internal constant TABLE3_EVAL_LOC = 0x2da0;
-uint256 internal constant TABLE4_EVAL_LOC = 0x2dc0;
-uint256 internal constant QM_EVAL_LOC = 0x2de0;
-uint256 internal constant QR_EVAL_LOC = 0x2e00;
-uint256 internal constant QO_EVAL_LOC = 0x2e20;
-uint256 internal constant QC_EVAL_LOC = 0x2e40;
-uint256 internal constant QL_EVAL_LOC = 0x2e60;
-uint256 internal constant Q4_EVAL_LOC = 0x2e80;
-uint256 internal constant QARITH_EVAL_LOC = 0x2ea0;
-uint256 internal constant QRANGE_EVAL_LOC = 0x2ec0;
-uint256 internal constant QELLIPTIC_EVAL_LOC = 0x2ee0;
-uint256 internal constant QMEMORY_EVAL_LOC = 0x2f00;
-uint256 internal constant QNNF_EVAL_LOC = 0x2f20;
-uint256 internal constant QPOSEIDON2_EXTERNAL_EVAL_LOC = 0x2f40;
-uint256 internal constant QPOSEIDON2_INTERNAL_EVAL_LOC = 0x2f60;
-uint256 internal constant W1_EVAL_LOC = 0x2f80;
-uint256 internal constant W2_EVAL_LOC = 0x2fa0;
-uint256 internal constant W3_EVAL_LOC = 0x2fc0;
-uint256 internal constant W4_EVAL_LOC = 0x2fe0;
-uint256 internal constant Z_PERM_EVAL_LOC = 0x3000;
-uint256 internal constant LOOKUP_INVERSES_EVAL_LOC = 0x3020;
-uint256 internal constant LOOKUP_READ_COUNTS_EVAL_LOC = 0x3040;
-uint256 internal constant LOOKUP_READ_TAGS_EVAL_LOC = 0x3060;
-uint256 internal constant W1_SHIFT_EVAL_LOC = 0x3080;
-uint256 internal constant W2_SHIFT_EVAL_LOC = 0x30a0;
-uint256 internal constant W3_SHIFT_EVAL_LOC = 0x30c0;
-uint256 internal constant W4_SHIFT_EVAL_LOC = 0x30e0;
-uint256 internal constant Z_PERM_SHIFT_EVAL_LOC = 0x3100;
-uint256 internal constant LIBRA_EVALUATION_LOC = 0x3120;
-uint256 internal constant LIBRA_GRAND_PRODUCT_X_LOC = 0x3140;
-uint256 internal constant LIBRA_GRAND_PRODUCT_Y_LOC = 0x3160;
-uint256 internal constant LIBRA_QUOTIENT_X_LOC = 0x3180;
-uint256 internal constant LIBRA_QUOTIENT_Y_LOC = 0x31a0;
+uint256 internal constant GEMINI_MASKING_EVAL_LOC = 0x2ac0;
+uint256 internal constant SIGMA1_EVAL_LOC = 0x2ae0;
+uint256 internal constant SIGMA2_EVAL_LOC = 0x2b00;
+uint256 internal constant SIGMA3_EVAL_LOC = 0x2b20;
+uint256 internal constant SIGMA4_EVAL_LOC = 0x2b40;
+uint256 internal constant ID1_EVAL_LOC = 0x2b60;
+uint256 internal constant ID2_EVAL_LOC = 0x2b80;
+uint256 internal constant ID3_EVAL_LOC = 0x2ba0;
+uint256 internal constant ID4_EVAL_LOC = 0x2bc0;
+uint256 internal constant LAGRANGE_FIRST_EVAL_LOC = 0x2be0;
+uint256 internal constant LAGRANGE_LAST_EVAL_LOC = 0x2c00;
+uint256 internal constant QLOOKUP_EVAL_LOC = 0x2c20;
+uint256 internal constant TABLE1_EVAL_LOC = 0x2c40;
+uint256 internal constant TABLE2_EVAL_LOC = 0x2c60;
+uint256 internal constant TABLE3_EVAL_LOC = 0x2c80;
+uint256 internal constant TABLE4_EVAL_LOC = 0x2ca0;
+uint256 internal constant QM_EVAL_LOC = 0x2cc0;
+uint256 internal constant QR_EVAL_LOC = 0x2ce0;
+uint256 internal constant QO_EVAL_LOC = 0x2d00;
+uint256 internal constant QC_EVAL_LOC = 0x2d20;
+uint256 internal constant QL_EVAL_LOC = 0x2d40;
+uint256 internal constant Q4_EVAL_LOC = 0x2d60;
+uint256 internal constant QARITH_EVAL_LOC = 0x2d80;
+uint256 internal constant QRANGE_EVAL_LOC = 0x2da0;
+uint256 internal constant QELLIPTIC_EVAL_LOC = 0x2dc0;
+uint256 internal constant QMEMORY_EVAL_LOC = 0x2de0;
+uint256 internal constant QNNF_EVAL_LOC = 0x2e00;
+uint256 internal constant QPOSEIDON2_EXTERNAL_EVAL_LOC = 0x2e20;
+uint256 internal constant QPOSEIDON2_INTERNAL_EVAL_LOC = 0x2e40;
+uint256 internal constant W1_EVAL_LOC = 0x2e60;
+uint256 internal constant W2_EVAL_LOC = 0x2e80;
+uint256 internal constant W3_EVAL_LOC = 0x2ea0;
+uint256 internal constant W4_EVAL_LOC = 0x2ec0;
+uint256 internal constant Z_PERM_EVAL_LOC = 0x2ee0;
+uint256 internal constant LOOKUP_INVERSES_EVAL_LOC = 0x2f00;
+uint256 internal constant LOOKUP_READ_COUNTS_EVAL_LOC = 0x2f20;
+uint256 internal constant LOOKUP_READ_TAGS_EVAL_LOC = 0x2f40;
+uint256 internal constant W1_SHIFT_EVAL_LOC = 0x2f60;
+uint256 internal constant W2_SHIFT_EVAL_LOC = 0x2f80;
+uint256 internal constant W3_SHIFT_EVAL_LOC = 0x2fa0;
+uint256 internal constant W4_SHIFT_EVAL_LOC = 0x2fc0;
+uint256 internal constant Z_PERM_SHIFT_EVAL_LOC = 0x2fe0;
+uint256 internal constant LIBRA_EVALUATION_LOC = 0x3000;
+uint256 internal constant LIBRA_GRAND_PRODUCT_X_LOC = 0x3020;
+uint256 internal constant LIBRA_GRAND_PRODUCT_Y_LOC = 0x3040;
+uint256 internal constant LIBRA_QUOTIENT_X_LOC = 0x3060;
+uint256 internal constant LIBRA_QUOTIENT_Y_LOC = 0x3080;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                              PROOF INDICIES - GEMINI FOLDING COMMS                               */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_0_X_LOC = 0x31c0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_0_Y_LOC = 0x31e0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_1_X_LOC = 0x3200;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_1_Y_LOC = 0x3220;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_2_X_LOC = 0x3240;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_2_Y_LOC = 0x3260;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_3_X_LOC = 0x3280;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_3_Y_LOC = 0x32a0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_4_X_LOC = 0x32c0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_4_Y_LOC = 0x32e0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_5_X_LOC = 0x3300;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_5_Y_LOC = 0x3320;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_6_X_LOC = 0x3340;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_6_Y_LOC = 0x3360;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_7_X_LOC = 0x3380;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_7_Y_LOC = 0x33a0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_8_X_LOC = 0x33c0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_8_Y_LOC = 0x33e0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_9_X_LOC = 0x3400;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_9_Y_LOC = 0x3420;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_10_X_LOC = 0x3440;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_10_Y_LOC = 0x3460;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_11_X_LOC = 0x3480;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_11_Y_LOC = 0x34a0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_12_X_LOC = 0x34c0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_12_Y_LOC = 0x34e0;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_13_X_LOC = 0x3500;
-uint256 internal constant GEMINI_FOLD_UNIVARIATE_13_Y_LOC = 0x3520;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_0_X_LOC = 0x30a0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_0_Y_LOC = 0x30c0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_1_X_LOC = 0x30e0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_1_Y_LOC = 0x3100;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_2_X_LOC = 0x3120;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_2_Y_LOC = 0x3140;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_3_X_LOC = 0x3160;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_3_Y_LOC = 0x3180;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_4_X_LOC = 0x31a0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_4_Y_LOC = 0x31c0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_5_X_LOC = 0x31e0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_5_Y_LOC = 0x3200;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_6_X_LOC = 0x3220;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_6_Y_LOC = 0x3240;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_7_X_LOC = 0x3260;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_7_Y_LOC = 0x3280;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_8_X_LOC = 0x32a0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_8_Y_LOC = 0x32c0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_9_X_LOC = 0x32e0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_9_Y_LOC = 0x3300;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_10_X_LOC = 0x3320;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_10_Y_LOC = 0x3340;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_11_X_LOC = 0x3360;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_11_Y_LOC = 0x3380;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_12_X_LOC = 0x33a0;
+uint256 internal constant GEMINI_FOLD_UNIVARIATE_12_Y_LOC = 0x33c0;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                           PROOF INDICIES - GEMINI FOLDING EVALUATIONS                            */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant GEMINI_A_EVAL_0 = 0x3540;
-uint256 internal constant GEMINI_A_EVAL_1 = 0x3560;
-uint256 internal constant GEMINI_A_EVAL_2 = 0x3580;
-uint256 internal constant GEMINI_A_EVAL_3 = 0x35a0;
-uint256 internal constant GEMINI_A_EVAL_4 = 0x35c0;
-uint256 internal constant GEMINI_A_EVAL_5 = 0x35e0;
-uint256 internal constant GEMINI_A_EVAL_6 = 0x3600;
-uint256 internal constant GEMINI_A_EVAL_7 = 0x3620;
-uint256 internal constant GEMINI_A_EVAL_8 = 0x3640;
-uint256 internal constant GEMINI_A_EVAL_9 = 0x3660;
-uint256 internal constant GEMINI_A_EVAL_10 = 0x3680;
-uint256 internal constant GEMINI_A_EVAL_11 = 0x36a0;
-uint256 internal constant GEMINI_A_EVAL_12 = 0x36c0;
-uint256 internal constant GEMINI_A_EVAL_13 = 0x36e0;
-uint256 internal constant GEMINI_A_EVAL_14 = 0x3700;
+uint256 internal constant GEMINI_A_EVAL_0 = 0x33e0;
+uint256 internal constant GEMINI_A_EVAL_1 = 0x3400;
+uint256 internal constant GEMINI_A_EVAL_2 = 0x3420;
+uint256 internal constant GEMINI_A_EVAL_3 = 0x3440;
+uint256 internal constant GEMINI_A_EVAL_4 = 0x3460;
+uint256 internal constant GEMINI_A_EVAL_5 = 0x3480;
+uint256 internal constant GEMINI_A_EVAL_6 = 0x34a0;
+uint256 internal constant GEMINI_A_EVAL_7 = 0x34c0;
+uint256 internal constant GEMINI_A_EVAL_8 = 0x34e0;
+uint256 internal constant GEMINI_A_EVAL_9 = 0x3500;
+uint256 internal constant GEMINI_A_EVAL_10 = 0x3520;
+uint256 internal constant GEMINI_A_EVAL_11 = 0x3540;
+uint256 internal constant GEMINI_A_EVAL_12 = 0x3560;
+uint256 internal constant GEMINI_A_EVAL_13 = 0x3580;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                             PROOF INDICIES - LIBRA POLY EVALUATIONS                              */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant LIBRA_POLY_EVAL_0_LOC = 0x3720;
-uint256 internal constant LIBRA_POLY_EVAL_1_LOC = 0x3740;
-uint256 internal constant LIBRA_POLY_EVAL_2_LOC = 0x3760;
-uint256 internal constant LIBRA_POLY_EVAL_3_LOC = 0x3780;
-uint256 internal constant SHPLONK_Q_X_LOC = 0x37a0;
-uint256 internal constant SHPLONK_Q_Y_LOC = 0x37c0;
-uint256 internal constant KZG_QUOTIENT_X_LOC = 0x37e0;
-uint256 internal constant KZG_QUOTIENT_Y_LOC = 0x3800;
+uint256 internal constant LIBRA_POLY_EVAL_0_LOC = 0x35a0;
+uint256 internal constant LIBRA_POLY_EVAL_1_LOC = 0x35c0;
+uint256 internal constant LIBRA_POLY_EVAL_2_LOC = 0x35e0;
+uint256 internal constant LIBRA_POLY_EVAL_3_LOC = 0x3600;
+uint256 internal constant SHPLONK_Q_X_LOC = 0x3620;
+uint256 internal constant SHPLONK_Q_Y_LOC = 0x3640;
+uint256 internal constant KZG_QUOTIENT_X_LOC = 0x3660;
+uint256 internal constant KZG_QUOTIENT_Y_LOC = 0x3680;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                                    PROOF INDICIES - COMPLETE                                     */
@@ -442,76 +430,74 @@ uint256 internal constant KZG_QUOTIENT_Y_LOC = 0x3800;
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                                            CHALLENGES                                            */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant ETA_CHALLENGE = 0x3820;
-uint256 internal constant ETA_TWO_CHALLENGE = 0x3840;
-uint256 internal constant ETA_THREE_CHALLENGE = 0x3860;
-uint256 internal constant BETA_CHALLENGE = 0x3880;
-uint256 internal constant GAMMA_CHALLENGE = 0x38a0;
-uint256 internal constant RHO_CHALLENGE = 0x38c0;
-uint256 internal constant GEMINI_R_CHALLENGE = 0x38e0;
-uint256 internal constant SHPLONK_NU_CHALLENGE = 0x3900;
-uint256 internal constant SHPLONK_Z_CHALLENGE = 0x3920;
-uint256 internal constant PUBLIC_INPUTS_DELTA_NUMERATOR_CHALLENGE = 0x3940;
-uint256 internal constant PUBLIC_INPUTS_DELTA_DENOMINATOR_CHALLENGE = 0x3960;
-uint256 internal constant ALPHA_CHALLENGE_0 = 0x3980;
-uint256 internal constant ALPHA_CHALLENGE_1 = 0x39a0;
-uint256 internal constant ALPHA_CHALLENGE_2 = 0x39c0;
-uint256 internal constant ALPHA_CHALLENGE_3 = 0x39e0;
-uint256 internal constant ALPHA_CHALLENGE_4 = 0x3a00;
-uint256 internal constant ALPHA_CHALLENGE_5 = 0x3a20;
-uint256 internal constant ALPHA_CHALLENGE_6 = 0x3a40;
-uint256 internal constant ALPHA_CHALLENGE_7 = 0x3a60;
-uint256 internal constant ALPHA_CHALLENGE_8 = 0x3a80;
-uint256 internal constant ALPHA_CHALLENGE_9 = 0x3aa0;
-uint256 internal constant ALPHA_CHALLENGE_10 = 0x3ac0;
-uint256 internal constant ALPHA_CHALLENGE_11 = 0x3ae0;
-uint256 internal constant ALPHA_CHALLENGE_12 = 0x3b00;
-uint256 internal constant ALPHA_CHALLENGE_13 = 0x3b20;
-uint256 internal constant ALPHA_CHALLENGE_14 = 0x3b40;
-uint256 internal constant ALPHA_CHALLENGE_15 = 0x3b60;
-uint256 internal constant ALPHA_CHALLENGE_16 = 0x3b80;
-uint256 internal constant ALPHA_CHALLENGE_17 = 0x3ba0;
-uint256 internal constant ALPHA_CHALLENGE_18 = 0x3bc0;
-uint256 internal constant ALPHA_CHALLENGE_19 = 0x3be0;
-uint256 internal constant ALPHA_CHALLENGE_20 = 0x3c00;
-uint256 internal constant ALPHA_CHALLENGE_21 = 0x3c20;
-uint256 internal constant ALPHA_CHALLENGE_22 = 0x3c40;
-uint256 internal constant ALPHA_CHALLENGE_23 = 0x3c60;
-uint256 internal constant ALPHA_CHALLENGE_24 = 0x3c80;
-uint256 internal constant ALPHA_CHALLENGE_25 = 0x3ca0;
-uint256 internal constant ALPHA_CHALLENGE_26 = 0x3cc0;
-uint256 internal constant ALPHA_CHALLENGE_27 = 0x3ce0;
-uint256 internal constant GATE_CHALLENGE_0 = 0x3d00;
-uint256 internal constant GATE_CHALLENGE_1 = 0x3d20;
-uint256 internal constant GATE_CHALLENGE_2 = 0x3d40;
-uint256 internal constant GATE_CHALLENGE_3 = 0x3d60;
-uint256 internal constant GATE_CHALLENGE_4 = 0x3d80;
-uint256 internal constant GATE_CHALLENGE_5 = 0x3da0;
-uint256 internal constant GATE_CHALLENGE_6 = 0x3dc0;
-uint256 internal constant GATE_CHALLENGE_7 = 0x3de0;
-uint256 internal constant GATE_CHALLENGE_8 = 0x3e00;
-uint256 internal constant GATE_CHALLENGE_9 = 0x3e20;
-uint256 internal constant GATE_CHALLENGE_10 = 0x3e40;
-uint256 internal constant GATE_CHALLENGE_11 = 0x3e60;
-uint256 internal constant GATE_CHALLENGE_12 = 0x3e80;
-uint256 internal constant GATE_CHALLENGE_13 = 0x3ea0;
-uint256 internal constant GATE_CHALLENGE_14 = 0x3ec0;
-uint256 internal constant LIBRA_CHALLENGE = 0x3ee0;
-uint256 internal constant SUM_U_CHALLENGE_0 = 0x3f00;
-uint256 internal constant SUM_U_CHALLENGE_1 = 0x3f20;
-uint256 internal constant SUM_U_CHALLENGE_2 = 0x3f40;
-uint256 internal constant SUM_U_CHALLENGE_3 = 0x3f60;
-uint256 internal constant SUM_U_CHALLENGE_4 = 0x3f80;
-uint256 internal constant SUM_U_CHALLENGE_5 = 0x3fa0;
-uint256 internal constant SUM_U_CHALLENGE_6 = 0x3fc0;
-uint256 internal constant SUM_U_CHALLENGE_7 = 0x3fe0;
-uint256 internal constant SUM_U_CHALLENGE_8 = 0x4000;
-uint256 internal constant SUM_U_CHALLENGE_9 = 0x4020;
-uint256 internal constant SUM_U_CHALLENGE_10 = 0x4040;
-uint256 internal constant SUM_U_CHALLENGE_11 = 0x4060;
-uint256 internal constant SUM_U_CHALLENGE_12 = 0x4080;
-uint256 internal constant SUM_U_CHALLENGE_13 = 0x40a0;
-uint256 internal constant SUM_U_CHALLENGE_14 = 0x40c0;
+uint256 internal constant ETA_CHALLENGE = 0x36a0;
+uint256 internal constant ETA_TWO_CHALLENGE = 0x36c0;
+uint256 internal constant ETA_THREE_CHALLENGE = 0x36e0;
+uint256 internal constant BETA_CHALLENGE = 0x3700;
+uint256 internal constant GAMMA_CHALLENGE = 0x3720;
+uint256 internal constant RHO_CHALLENGE = 0x3740;
+uint256 internal constant GEMINI_R_CHALLENGE = 0x3760;
+uint256 internal constant SHPLONK_NU_CHALLENGE = 0x3780;
+uint256 internal constant SHPLONK_Z_CHALLENGE = 0x37a0;
+uint256 internal constant PUBLIC_INPUTS_DELTA_NUMERATOR_CHALLENGE = 0x37c0;
+uint256 internal constant PUBLIC_INPUTS_DELTA_DENOMINATOR_CHALLENGE = 0x37e0;
+uint256 internal constant ALPHA_CHALLENGE_0 = 0x3800;
+uint256 internal constant ALPHA_CHALLENGE_1 = 0x3820;
+uint256 internal constant ALPHA_CHALLENGE_2 = 0x3840;
+uint256 internal constant ALPHA_CHALLENGE_3 = 0x3860;
+uint256 internal constant ALPHA_CHALLENGE_4 = 0x3880;
+uint256 internal constant ALPHA_CHALLENGE_5 = 0x38a0;
+uint256 internal constant ALPHA_CHALLENGE_6 = 0x38c0;
+uint256 internal constant ALPHA_CHALLENGE_7 = 0x38e0;
+uint256 internal constant ALPHA_CHALLENGE_8 = 0x3900;
+uint256 internal constant ALPHA_CHALLENGE_9 = 0x3920;
+uint256 internal constant ALPHA_CHALLENGE_10 = 0x3940;
+uint256 internal constant ALPHA_CHALLENGE_11 = 0x3960;
+uint256 internal constant ALPHA_CHALLENGE_12 = 0x3980;
+uint256 internal constant ALPHA_CHALLENGE_13 = 0x39a0;
+uint256 internal constant ALPHA_CHALLENGE_14 = 0x39c0;
+uint256 internal constant ALPHA_CHALLENGE_15 = 0x39e0;
+uint256 internal constant ALPHA_CHALLENGE_16 = 0x3a00;
+uint256 internal constant ALPHA_CHALLENGE_17 = 0x3a20;
+uint256 internal constant ALPHA_CHALLENGE_18 = 0x3a40;
+uint256 internal constant ALPHA_CHALLENGE_19 = 0x3a60;
+uint256 internal constant ALPHA_CHALLENGE_20 = 0x3a80;
+uint256 internal constant ALPHA_CHALLENGE_21 = 0x3aa0;
+uint256 internal constant ALPHA_CHALLENGE_22 = 0x3ac0;
+uint256 internal constant ALPHA_CHALLENGE_23 = 0x3ae0;
+uint256 internal constant ALPHA_CHALLENGE_24 = 0x3b00;
+uint256 internal constant ALPHA_CHALLENGE_25 = 0x3b20;
+uint256 internal constant ALPHA_CHALLENGE_26 = 0x3b40;
+uint256 internal constant ALPHA_CHALLENGE_27 = 0x3b60;
+uint256 internal constant GATE_CHALLENGE_0 = 0x3b80;
+uint256 internal constant GATE_CHALLENGE_1 = 0x3ba0;
+uint256 internal constant GATE_CHALLENGE_2 = 0x3bc0;
+uint256 internal constant GATE_CHALLENGE_3 = 0x3be0;
+uint256 internal constant GATE_CHALLENGE_4 = 0x3c00;
+uint256 internal constant GATE_CHALLENGE_5 = 0x3c20;
+uint256 internal constant GATE_CHALLENGE_6 = 0x3c40;
+uint256 internal constant GATE_CHALLENGE_7 = 0x3c60;
+uint256 internal constant GATE_CHALLENGE_8 = 0x3c80;
+uint256 internal constant GATE_CHALLENGE_9 = 0x3ca0;
+uint256 internal constant GATE_CHALLENGE_10 = 0x3cc0;
+uint256 internal constant GATE_CHALLENGE_11 = 0x3ce0;
+uint256 internal constant GATE_CHALLENGE_12 = 0x3d00;
+uint256 internal constant GATE_CHALLENGE_13 = 0x3d20;
+uint256 internal constant LIBRA_CHALLENGE = 0x3d40;
+uint256 internal constant SUM_U_CHALLENGE_0 = 0x3d60;
+uint256 internal constant SUM_U_CHALLENGE_1 = 0x3d80;
+uint256 internal constant SUM_U_CHALLENGE_2 = 0x3da0;
+uint256 internal constant SUM_U_CHALLENGE_3 = 0x3dc0;
+uint256 internal constant SUM_U_CHALLENGE_4 = 0x3de0;
+uint256 internal constant SUM_U_CHALLENGE_5 = 0x3e00;
+uint256 internal constant SUM_U_CHALLENGE_6 = 0x3e20;
+uint256 internal constant SUM_U_CHALLENGE_7 = 0x3e40;
+uint256 internal constant SUM_U_CHALLENGE_8 = 0x3e60;
+uint256 internal constant SUM_U_CHALLENGE_9 = 0x3e80;
+uint256 internal constant SUM_U_CHALLENGE_10 = 0x3ea0;
+uint256 internal constant SUM_U_CHALLENGE_11 = 0x3ec0;
+uint256 internal constant SUM_U_CHALLENGE_12 = 0x3ee0;
+uint256 internal constant SUM_U_CHALLENGE_13 = 0x3f00;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                                      CHALLENGES - COMPLETE                                       */
@@ -524,150 +510,141 @@ uint256 internal constant SUM_U_CHALLENGE_14 = 0x40c0;
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                             SUMCHECK - RUNTIME MEMORY - BARYCENTRIC                              */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_0_LOC = 0x40e0;
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_1_LOC = 0x4100;
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_2_LOC = 0x4120;
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_3_LOC = 0x4140;
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_4_LOC = 0x4160;
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_5_LOC = 0x4180;
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_6_LOC = 0x41a0;
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_7_LOC = 0x41c0;
-uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_8_LOC = 0x41e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_0_LOC = 0x4200;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_1_LOC = 0x4220;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_2_LOC = 0x4240;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_3_LOC = 0x4260;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_4_LOC = 0x4280;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_5_LOC = 0x42a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_6_LOC = 0x42c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_7_LOC = 0x42e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_8_LOC = 0x4300;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_0_LOC = 0x4320;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_1_LOC = 0x4340;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_2_LOC = 0x4360;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_3_LOC = 0x4380;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_4_LOC = 0x43a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_5_LOC = 0x43c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_6_LOC = 0x43e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_7_LOC = 0x4400;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_8_LOC = 0x4420;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_0_LOC = 0x4440;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_1_LOC = 0x4460;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_2_LOC = 0x4480;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_3_LOC = 0x44a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_4_LOC = 0x44c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_5_LOC = 0x44e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_6_LOC = 0x4500;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_7_LOC = 0x4520;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_8_LOC = 0x4540;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_0_LOC = 0x4560;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_1_LOC = 0x4580;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_2_LOC = 0x45a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_3_LOC = 0x45c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_4_LOC = 0x45e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_5_LOC = 0x4600;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_6_LOC = 0x4620;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_7_LOC = 0x4640;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_8_LOC = 0x4660;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_0_LOC = 0x4680;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_1_LOC = 0x46a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_2_LOC = 0x46c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_3_LOC = 0x46e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_4_LOC = 0x4700;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_5_LOC = 0x4720;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_6_LOC = 0x4740;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_7_LOC = 0x4760;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_8_LOC = 0x4780;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_0_LOC = 0x47a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_1_LOC = 0x47c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_2_LOC = 0x47e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_3_LOC = 0x4800;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_4_LOC = 0x4820;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_5_LOC = 0x4840;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_6_LOC = 0x4860;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_7_LOC = 0x4880;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_8_LOC = 0x48a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_0_LOC = 0x48c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_1_LOC = 0x48e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_2_LOC = 0x4900;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_3_LOC = 0x4920;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_4_LOC = 0x4940;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_5_LOC = 0x4960;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_6_LOC = 0x4980;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_7_LOC = 0x49a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_8_LOC = 0x49c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_0_LOC = 0x49e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_1_LOC = 0x4a00;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_2_LOC = 0x4a20;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_3_LOC = 0x4a40;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_4_LOC = 0x4a60;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_5_LOC = 0x4a80;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_6_LOC = 0x4aa0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_7_LOC = 0x4ac0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_8_LOC = 0x4ae0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_0_LOC = 0x4b00;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_1_LOC = 0x4b20;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_2_LOC = 0x4b40;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_3_LOC = 0x4b60;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_4_LOC = 0x4b80;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_5_LOC = 0x4ba0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_6_LOC = 0x4bc0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_7_LOC = 0x4be0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_8_LOC = 0x4c00;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_0_LOC = 0x4c20;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_1_LOC = 0x4c40;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_2_LOC = 0x4c60;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_3_LOC = 0x4c80;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_4_LOC = 0x4ca0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_5_LOC = 0x4cc0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_6_LOC = 0x4ce0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_7_LOC = 0x4d00;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_8_LOC = 0x4d20;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_0_LOC = 0x4d40;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_1_LOC = 0x4d60;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_2_LOC = 0x4d80;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_3_LOC = 0x4da0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_4_LOC = 0x4dc0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_5_LOC = 0x4de0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_6_LOC = 0x4e00;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_7_LOC = 0x4e20;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_8_LOC = 0x4e40;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_0_LOC = 0x4e60;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_1_LOC = 0x4e80;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_2_LOC = 0x4ea0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_3_LOC = 0x4ec0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_4_LOC = 0x4ee0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_5_LOC = 0x4f00;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_6_LOC = 0x4f20;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_7_LOC = 0x4f40;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_8_LOC = 0x4f60;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_0_LOC = 0x4f80;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_1_LOC = 0x4fa0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_2_LOC = 0x4fc0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_3_LOC = 0x4fe0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_4_LOC = 0x5000;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_5_LOC = 0x5020;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_6_LOC = 0x5040;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_7_LOC = 0x5060;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_8_LOC = 0x5080;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_0_LOC = 0x50a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_1_LOC = 0x50c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_2_LOC = 0x50e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_3_LOC = 0x5100;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_4_LOC = 0x5120;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_5_LOC = 0x5140;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_6_LOC = 0x5160;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_7_LOC = 0x5180;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_8_LOC = 0x51a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_0_LOC = 0x51c0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_1_LOC = 0x51e0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_2_LOC = 0x5200;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_3_LOC = 0x5220;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_4_LOC = 0x5240;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_5_LOC = 0x5260;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_6_LOC = 0x5280;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_7_LOC = 0x52a0;
-uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_8_LOC = 0x52c0;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_0_LOC = 0x3f20;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_1_LOC = 0x3f40;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_2_LOC = 0x3f60;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_3_LOC = 0x3f80;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_4_LOC = 0x3fa0;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_5_LOC = 0x3fc0;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_6_LOC = 0x3fe0;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_7_LOC = 0x4000;
+uint256 internal constant BARYCENTRIC_LAGRANGE_DENOMINATOR_8_LOC = 0x4020;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_0_LOC = 0x4040;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_1_LOC = 0x4060;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_2_LOC = 0x4080;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_3_LOC = 0x40a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_4_LOC = 0x40c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_5_LOC = 0x40e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_6_LOC = 0x4100;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_7_LOC = 0x4120;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_0_8_LOC = 0x4140;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_0_LOC = 0x4160;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_1_LOC = 0x4180;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_2_LOC = 0x41a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_3_LOC = 0x41c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_4_LOC = 0x41e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_5_LOC = 0x4200;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_6_LOC = 0x4220;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_7_LOC = 0x4240;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_1_8_LOC = 0x4260;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_0_LOC = 0x4280;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_1_LOC = 0x42a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_2_LOC = 0x42c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_3_LOC = 0x42e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_4_LOC = 0x4300;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_5_LOC = 0x4320;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_6_LOC = 0x4340;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_7_LOC = 0x4360;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_2_8_LOC = 0x4380;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_0_LOC = 0x43a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_1_LOC = 0x43c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_2_LOC = 0x43e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_3_LOC = 0x4400;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_4_LOC = 0x4420;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_5_LOC = 0x4440;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_6_LOC = 0x4460;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_7_LOC = 0x4480;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_3_8_LOC = 0x44a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_0_LOC = 0x44c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_1_LOC = 0x44e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_2_LOC = 0x4500;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_3_LOC = 0x4520;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_4_LOC = 0x4540;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_5_LOC = 0x4560;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_6_LOC = 0x4580;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_7_LOC = 0x45a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_4_8_LOC = 0x45c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_0_LOC = 0x45e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_1_LOC = 0x4600;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_2_LOC = 0x4620;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_3_LOC = 0x4640;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_4_LOC = 0x4660;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_5_LOC = 0x4680;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_6_LOC = 0x46a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_7_LOC = 0x46c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_5_8_LOC = 0x46e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_0_LOC = 0x4700;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_1_LOC = 0x4720;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_2_LOC = 0x4740;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_3_LOC = 0x4760;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_4_LOC = 0x4780;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_5_LOC = 0x47a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_6_LOC = 0x47c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_7_LOC = 0x47e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_6_8_LOC = 0x4800;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_0_LOC = 0x4820;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_1_LOC = 0x4840;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_2_LOC = 0x4860;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_3_LOC = 0x4880;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_4_LOC = 0x48a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_5_LOC = 0x48c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_6_LOC = 0x48e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_7_LOC = 0x4900;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_7_8_LOC = 0x4920;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_0_LOC = 0x4940;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_1_LOC = 0x4960;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_2_LOC = 0x4980;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_3_LOC = 0x49a0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_4_LOC = 0x49c0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_5_LOC = 0x49e0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_6_LOC = 0x4a00;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_7_LOC = 0x4a20;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_8_8_LOC = 0x4a40;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_0_LOC = 0x4a60;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_1_LOC = 0x4a80;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_2_LOC = 0x4aa0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_3_LOC = 0x4ac0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_4_LOC = 0x4ae0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_5_LOC = 0x4b00;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_6_LOC = 0x4b20;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_7_LOC = 0x4b40;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_9_8_LOC = 0x4b60;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_0_LOC = 0x4b80;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_1_LOC = 0x4ba0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_2_LOC = 0x4bc0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_3_LOC = 0x4be0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_4_LOC = 0x4c00;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_5_LOC = 0x4c20;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_6_LOC = 0x4c40;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_7_LOC = 0x4c60;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_10_8_LOC = 0x4c80;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_0_LOC = 0x4ca0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_1_LOC = 0x4cc0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_2_LOC = 0x4ce0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_3_LOC = 0x4d00;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_4_LOC = 0x4d20;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_5_LOC = 0x4d40;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_6_LOC = 0x4d60;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_7_LOC = 0x4d80;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_11_8_LOC = 0x4da0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_0_LOC = 0x4dc0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_1_LOC = 0x4de0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_2_LOC = 0x4e00;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_3_LOC = 0x4e20;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_4_LOC = 0x4e40;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_5_LOC = 0x4e60;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_6_LOC = 0x4e80;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_7_LOC = 0x4ea0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_12_8_LOC = 0x4ec0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_0_LOC = 0x4ee0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_1_LOC = 0x4f00;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_2_LOC = 0x4f20;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_3_LOC = 0x4f40;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_4_LOC = 0x4f60;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_5_LOC = 0x4f80;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_6_LOC = 0x4fa0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_7_LOC = 0x4fc0;
+uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_13_8_LOC = 0x4fe0;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                         SUMCHECK - RUNTIME MEMORY - BARYCENTRIC COMPLETE                         */
@@ -676,35 +653,35 @@ uint256 internal constant BARYCENTRIC_DENOMINATOR_INVERSES_14_8_LOC = 0x52c0;
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                       SUMCHECK - RUNTIME MEMORY - SUBRELATION EVALUATIONS                        */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant SUBRELATION_EVAL_0_LOC = 0x52e0;
-uint256 internal constant SUBRELATION_EVAL_1_LOC = 0x5300;
-uint256 internal constant SUBRELATION_EVAL_2_LOC = 0x5320;
-uint256 internal constant SUBRELATION_EVAL_3_LOC = 0x5340;
-uint256 internal constant SUBRELATION_EVAL_4_LOC = 0x5360;
-uint256 internal constant SUBRELATION_EVAL_5_LOC = 0x5380;
-uint256 internal constant SUBRELATION_EVAL_6_LOC = 0x53a0;
-uint256 internal constant SUBRELATION_EVAL_7_LOC = 0x53c0;
-uint256 internal constant SUBRELATION_EVAL_8_LOC = 0x53e0;
-uint256 internal constant SUBRELATION_EVAL_9_LOC = 0x5400;
-uint256 internal constant SUBRELATION_EVAL_10_LOC = 0x5420;
-uint256 internal constant SUBRELATION_EVAL_11_LOC = 0x5440;
-uint256 internal constant SUBRELATION_EVAL_12_LOC = 0x5460;
-uint256 internal constant SUBRELATION_EVAL_13_LOC = 0x5480;
-uint256 internal constant SUBRELATION_EVAL_14_LOC = 0x54a0;
-uint256 internal constant SUBRELATION_EVAL_15_LOC = 0x54c0;
-uint256 internal constant SUBRELATION_EVAL_16_LOC = 0x54e0;
-uint256 internal constant SUBRELATION_EVAL_17_LOC = 0x5500;
-uint256 internal constant SUBRELATION_EVAL_18_LOC = 0x5520;
-uint256 internal constant SUBRELATION_EVAL_19_LOC = 0x5540;
-uint256 internal constant SUBRELATION_EVAL_20_LOC = 0x5560;
-uint256 internal constant SUBRELATION_EVAL_21_LOC = 0x5580;
-uint256 internal constant SUBRELATION_EVAL_22_LOC = 0x55a0;
-uint256 internal constant SUBRELATION_EVAL_23_LOC = 0x55c0;
-uint256 internal constant SUBRELATION_EVAL_24_LOC = 0x55e0;
-uint256 internal constant SUBRELATION_EVAL_25_LOC = 0x5600;
-uint256 internal constant SUBRELATION_EVAL_26_LOC = 0x5620;
-uint256 internal constant SUBRELATION_EVAL_27_LOC = 0x5640;
-uint256 internal constant SUBRELATION_EVAL_28_LOC = 0x5660;
+uint256 internal constant SUBRELATION_EVAL_0_LOC = 0x5000;
+uint256 internal constant SUBRELATION_EVAL_1_LOC = 0x5020;
+uint256 internal constant SUBRELATION_EVAL_2_LOC = 0x5040;
+uint256 internal constant SUBRELATION_EVAL_3_LOC = 0x5060;
+uint256 internal constant SUBRELATION_EVAL_4_LOC = 0x5080;
+uint256 internal constant SUBRELATION_EVAL_5_LOC = 0x50a0;
+uint256 internal constant SUBRELATION_EVAL_6_LOC = 0x50c0;
+uint256 internal constant SUBRELATION_EVAL_7_LOC = 0x50e0;
+uint256 internal constant SUBRELATION_EVAL_8_LOC = 0x5100;
+uint256 internal constant SUBRELATION_EVAL_9_LOC = 0x5120;
+uint256 internal constant SUBRELATION_EVAL_10_LOC = 0x5140;
+uint256 internal constant SUBRELATION_EVAL_11_LOC = 0x5160;
+uint256 internal constant SUBRELATION_EVAL_12_LOC = 0x5180;
+uint256 internal constant SUBRELATION_EVAL_13_LOC = 0x51a0;
+uint256 internal constant SUBRELATION_EVAL_14_LOC = 0x51c0;
+uint256 internal constant SUBRELATION_EVAL_15_LOC = 0x51e0;
+uint256 internal constant SUBRELATION_EVAL_16_LOC = 0x5200;
+uint256 internal constant SUBRELATION_EVAL_17_LOC = 0x5220;
+uint256 internal constant SUBRELATION_EVAL_18_LOC = 0x5240;
+uint256 internal constant SUBRELATION_EVAL_19_LOC = 0x5260;
+uint256 internal constant SUBRELATION_EVAL_20_LOC = 0x5280;
+uint256 internal constant SUBRELATION_EVAL_21_LOC = 0x52a0;
+uint256 internal constant SUBRELATION_EVAL_22_LOC = 0x52c0;
+uint256 internal constant SUBRELATION_EVAL_23_LOC = 0x52e0;
+uint256 internal constant SUBRELATION_EVAL_24_LOC = 0x5300;
+uint256 internal constant SUBRELATION_EVAL_25_LOC = 0x5320;
+uint256 internal constant SUBRELATION_EVAL_26_LOC = 0x5340;
+uint256 internal constant SUBRELATION_EVAL_27_LOC = 0x5360;
+uint256 internal constant SUBRELATION_EVAL_28_LOC = 0x5380;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                   SUMCHECK - RUNTIME MEMORY - SUBRELATION EVALUATIONS COMPLETE                   */
@@ -713,13 +690,13 @@ uint256 internal constant SUBRELATION_EVAL_28_LOC = 0x5660;
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                      SUMCHECK - RUNTIME MEMORY - SUBRELATION INTERMEDIATES                       */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant FINAL_ROUND_TARGET_LOC = 0x5680;
-uint256 internal constant POW_PARTIAL_EVALUATION_LOC = 0x56a0;
-uint256 internal constant AUX_NON_NATIVE_FIELD_IDENTITY = 0x56c0;
-uint256 internal constant AUX_LIMB_ACCUMULATOR_IDENTITY = 0x56e0;
-uint256 internal constant AUX_RAM_CONSISTENCY_CHECK_IDENTITY = 0x5700;
-uint256 internal constant AUX_ROM_CONSISTENCY_CHECK_IDENTITY = 0x5720;
-uint256 internal constant AUX_MEMORY_CHECK_IDENTITY = 0x5740;
+uint256 internal constant FINAL_ROUND_TARGET_LOC = 0x53a0;
+uint256 internal constant POW_PARTIAL_EVALUATION_LOC = 0x53c0;
+uint256 internal constant AUX_NON_NATIVE_FIELD_IDENTITY = 0x53e0;
+uint256 internal constant AUX_LIMB_ACCUMULATOR_IDENTITY = 0x5400;
+uint256 internal constant AUX_RAM_CONSISTENCY_CHECK_IDENTITY = 0x5420;
+uint256 internal constant AUX_ROM_CONSISTENCY_CHECK_IDENTITY = 0x5440;
+uint256 internal constant AUX_MEMORY_CHECK_IDENTITY = 0x5460;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                               SUMCHECK - RUNTIME MEMORY - COMPLETE                               */
@@ -733,21 +710,20 @@ uint256 internal constant AUX_MEMORY_CHECK_IDENTITY = 0x5740;
 /*                            SHPLEMINI - POWERS OF EVALUATION CHALLENGE                            */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
 /// {{ UNROLL_SECTION_START POWERS_OF_EVALUATION_CHALLENGE }}
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_0_LOC = 0x5760;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_1_LOC = 0x5780;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_2_LOC = 0x57a0;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_3_LOC = 0x57c0;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_4_LOC = 0x57e0;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_5_LOC = 0x5800;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_6_LOC = 0x5820;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_7_LOC = 0x5840;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_8_LOC = 0x5860;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_9_LOC = 0x5880;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_10_LOC = 0x58a0;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_11_LOC = 0x58c0;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_12_LOC = 0x58e0;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_13_LOC = 0x5900;
-uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_14_LOC = 0x5920;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_0_LOC = 0x5480;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_1_LOC = 0x54a0;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_2_LOC = 0x54c0;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_3_LOC = 0x54e0;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_4_LOC = 0x5500;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_5_LOC = 0x5520;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_6_LOC = 0x5540;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_7_LOC = 0x5560;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_8_LOC = 0x5580;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_9_LOC = 0x55a0;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_10_LOC = 0x55c0;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_11_LOC = 0x55e0;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_12_LOC = 0x5600;
+uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_13_LOC = 0x5620;
 /// {{ UNROLL_SECTION_END POWERS_OF_EVALUATION_CHALLENGE }}
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
@@ -757,74 +733,74 @@ uint256 internal constant POWERS_OF_EVALUATION_CHALLENGE_14_LOC = 0x5920;
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                            SHPLEMINI - RUNTIME MEMORY - BATCH SCALARS                            */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant BATCH_SCALAR_1_LOC = 0x5940;
-uint256 internal constant BATCH_SCALAR_2_LOC = 0x5960;
-uint256 internal constant BATCH_SCALAR_3_LOC = 0x5980;
-uint256 internal constant BATCH_SCALAR_4_LOC = 0x59a0;
-uint256 internal constant BATCH_SCALAR_5_LOC = 0x59c0;
-uint256 internal constant BATCH_SCALAR_6_LOC = 0x59e0;
-uint256 internal constant BATCH_SCALAR_7_LOC = 0x5a00;
-uint256 internal constant BATCH_SCALAR_8_LOC = 0x5a20;
-uint256 internal constant BATCH_SCALAR_9_LOC = 0x5a40;
-uint256 internal constant BATCH_SCALAR_10_LOC = 0x5a60;
-uint256 internal constant BATCH_SCALAR_11_LOC = 0x5a80;
-uint256 internal constant BATCH_SCALAR_12_LOC = 0x5aa0;
-uint256 internal constant BATCH_SCALAR_13_LOC = 0x5ac0;
-uint256 internal constant BATCH_SCALAR_14_LOC = 0x5ae0;
-uint256 internal constant BATCH_SCALAR_15_LOC = 0x5b00;
-uint256 internal constant BATCH_SCALAR_16_LOC = 0x5b20;
-uint256 internal constant BATCH_SCALAR_17_LOC = 0x5b40;
-uint256 internal constant BATCH_SCALAR_18_LOC = 0x5b60;
-uint256 internal constant BATCH_SCALAR_19_LOC = 0x5b80;
-uint256 internal constant BATCH_SCALAR_20_LOC = 0x5ba0;
-uint256 internal constant BATCH_SCALAR_21_LOC = 0x5bc0;
-uint256 internal constant BATCH_SCALAR_22_LOC = 0x5be0;
-uint256 internal constant BATCH_SCALAR_23_LOC = 0x5c00;
-uint256 internal constant BATCH_SCALAR_24_LOC = 0x5c20;
-uint256 internal constant BATCH_SCALAR_25_LOC = 0x5c40;
-uint256 internal constant BATCH_SCALAR_26_LOC = 0x5c60;
-uint256 internal constant BATCH_SCALAR_27_LOC = 0x5c80;
-uint256 internal constant BATCH_SCALAR_28_LOC = 0x5ca0;
-uint256 internal constant BATCH_SCALAR_29_LOC = 0x5cc0;
-uint256 internal constant BATCH_SCALAR_30_LOC = 0x5ce0;
-uint256 internal constant BATCH_SCALAR_31_LOC = 0x5d00;
-uint256 internal constant BATCH_SCALAR_32_LOC = 0x5d20;
-uint256 internal constant BATCH_SCALAR_33_LOC = 0x5d40;
-uint256 internal constant BATCH_SCALAR_34_LOC = 0x5d60;
-uint256 internal constant BATCH_SCALAR_35_LOC = 0x5d80;
-uint256 internal constant BATCH_SCALAR_36_LOC = 0x5da0;
-uint256 internal constant BATCH_SCALAR_37_LOC = 0x5dc0;
-uint256 internal constant BATCH_SCALAR_38_LOC = 0x5de0;
-uint256 internal constant BATCH_SCALAR_39_LOC = 0x5e00;
-uint256 internal constant BATCH_SCALAR_40_LOC = 0x5e20;
-uint256 internal constant BATCH_SCALAR_41_LOC = 0x5e40;
-uint256 internal constant BATCH_SCALAR_42_LOC = 0x5e60;
-uint256 internal constant BATCH_SCALAR_43_LOC = 0x5e80;
-uint256 internal constant BATCH_SCALAR_44_LOC = 0x5ea0;
-uint256 internal constant BATCH_SCALAR_45_LOC = 0x5ec0;
-uint256 internal constant BATCH_SCALAR_46_LOC = 0x5ee0;
-uint256 internal constant BATCH_SCALAR_47_LOC = 0x5f00;
-uint256 internal constant BATCH_SCALAR_48_LOC = 0x5f20;
-uint256 internal constant BATCH_SCALAR_49_LOC = 0x5f40;
-uint256 internal constant BATCH_SCALAR_50_LOC = 0x5f60;
-uint256 internal constant BATCH_SCALAR_51_LOC = 0x5f80;
-uint256 internal constant BATCH_SCALAR_52_LOC = 0x5fa0;
-uint256 internal constant BATCH_SCALAR_53_LOC = 0x5fc0;
-uint256 internal constant BATCH_SCALAR_54_LOC = 0x5fe0;
-uint256 internal constant BATCH_SCALAR_55_LOC = 0x6000;
-uint256 internal constant BATCH_SCALAR_56_LOC = 0x6020;
-uint256 internal constant BATCH_SCALAR_57_LOC = 0x6040;
-uint256 internal constant BATCH_SCALAR_58_LOC = 0x6060;
-uint256 internal constant BATCH_SCALAR_59_LOC = 0x6080;
-uint256 internal constant BATCH_SCALAR_60_LOC = 0x60a0;
-uint256 internal constant BATCH_SCALAR_61_LOC = 0x60c0;
-uint256 internal constant BATCH_SCALAR_62_LOC = 0x60e0;
-uint256 internal constant BATCH_SCALAR_63_LOC = 0x6100;
-uint256 internal constant BATCH_SCALAR_64_LOC = 0x6120;
-uint256 internal constant BATCH_SCALAR_65_LOC = 0x6140;
-uint256 internal constant BATCH_SCALAR_66_LOC = 0x6160;
-uint256 internal constant BATCH_SCALAR_67_LOC = 0x6180;
-uint256 internal constant BATCH_SCALAR_68_LOC = 0x61a0;
+uint256 internal constant BATCH_SCALAR_1_LOC = 0x5640;
+uint256 internal constant BATCH_SCALAR_2_LOC = 0x5660;
+uint256 internal constant BATCH_SCALAR_3_LOC = 0x5680;
+uint256 internal constant BATCH_SCALAR_4_LOC = 0x56a0;
+uint256 internal constant BATCH_SCALAR_5_LOC = 0x56c0;
+uint256 internal constant BATCH_SCALAR_6_LOC = 0x56e0;
+uint256 internal constant BATCH_SCALAR_7_LOC = 0x5700;
+uint256 internal constant BATCH_SCALAR_8_LOC = 0x5720;
+uint256 internal constant BATCH_SCALAR_9_LOC = 0x5740;
+uint256 internal constant BATCH_SCALAR_10_LOC = 0x5760;
+uint256 internal constant BATCH_SCALAR_11_LOC = 0x5780;
+uint256 internal constant BATCH_SCALAR_12_LOC = 0x57a0;
+uint256 internal constant BATCH_SCALAR_13_LOC = 0x57c0;
+uint256 internal constant BATCH_SCALAR_14_LOC = 0x57e0;
+uint256 internal constant BATCH_SCALAR_15_LOC = 0x5800;
+uint256 internal constant BATCH_SCALAR_16_LOC = 0x5820;
+uint256 internal constant BATCH_SCALAR_17_LOC = 0x5840;
+uint256 internal constant BATCH_SCALAR_18_LOC = 0x5860;
+uint256 internal constant BATCH_SCALAR_19_LOC = 0x5880;
+uint256 internal constant BATCH_SCALAR_20_LOC = 0x58a0;
+uint256 internal constant BATCH_SCALAR_21_LOC = 0x58c0;
+uint256 internal constant BATCH_SCALAR_22_LOC = 0x58e0;
+uint256 internal constant BATCH_SCALAR_23_LOC = 0x5900;
+uint256 internal constant BATCH_SCALAR_24_LOC = 0x5920;
+uint256 internal constant BATCH_SCALAR_25_LOC = 0x5940;
+uint256 internal constant BATCH_SCALAR_26_LOC = 0x5960;
+uint256 internal constant BATCH_SCALAR_27_LOC = 0x5980;
+uint256 internal constant BATCH_SCALAR_28_LOC = 0x59a0;
+uint256 internal constant BATCH_SCALAR_29_LOC = 0x59c0;
+uint256 internal constant BATCH_SCALAR_30_LOC = 0x59e0;
+uint256 internal constant BATCH_SCALAR_31_LOC = 0x5a00;
+uint256 internal constant BATCH_SCALAR_32_LOC = 0x5a20;
+uint256 internal constant BATCH_SCALAR_33_LOC = 0x5a40;
+uint256 internal constant BATCH_SCALAR_34_LOC = 0x5a60;
+uint256 internal constant BATCH_SCALAR_35_LOC = 0x5a80;
+uint256 internal constant BATCH_SCALAR_36_LOC = 0x5aa0;
+uint256 internal constant BATCH_SCALAR_37_LOC = 0x5ac0;
+uint256 internal constant BATCH_SCALAR_38_LOC = 0x5ae0;
+uint256 internal constant BATCH_SCALAR_39_LOC = 0x5b00;
+uint256 internal constant BATCH_SCALAR_40_LOC = 0x5b20;
+uint256 internal constant BATCH_SCALAR_41_LOC = 0x5b40;
+uint256 internal constant BATCH_SCALAR_42_LOC = 0x5b60;
+uint256 internal constant BATCH_SCALAR_43_LOC = 0x5b80;
+uint256 internal constant BATCH_SCALAR_44_LOC = 0x5ba0;
+uint256 internal constant BATCH_SCALAR_45_LOC = 0x5bc0;
+uint256 internal constant BATCH_SCALAR_46_LOC = 0x5be0;
+uint256 internal constant BATCH_SCALAR_47_LOC = 0x5c00;
+uint256 internal constant BATCH_SCALAR_48_LOC = 0x5c20;
+uint256 internal constant BATCH_SCALAR_49_LOC = 0x5c40;
+uint256 internal constant BATCH_SCALAR_50_LOC = 0x5c60;
+uint256 internal constant BATCH_SCALAR_51_LOC = 0x5c80;
+uint256 internal constant BATCH_SCALAR_52_LOC = 0x5ca0;
+uint256 internal constant BATCH_SCALAR_53_LOC = 0x5cc0;
+uint256 internal constant BATCH_SCALAR_54_LOC = 0x5ce0;
+uint256 internal constant BATCH_SCALAR_55_LOC = 0x5d00;
+uint256 internal constant BATCH_SCALAR_56_LOC = 0x5d20;
+uint256 internal constant BATCH_SCALAR_57_LOC = 0x5d40;
+uint256 internal constant BATCH_SCALAR_58_LOC = 0x5d60;
+uint256 internal constant BATCH_SCALAR_59_LOC = 0x5d80;
+uint256 internal constant BATCH_SCALAR_60_LOC = 0x5da0;
+uint256 internal constant BATCH_SCALAR_61_LOC = 0x5dc0;
+uint256 internal constant BATCH_SCALAR_62_LOC = 0x5de0;
+uint256 internal constant BATCH_SCALAR_63_LOC = 0x5e00;
+uint256 internal constant BATCH_SCALAR_64_LOC = 0x5e20;
+uint256 internal constant BATCH_SCALAR_65_LOC = 0x5e40;
+uint256 internal constant BATCH_SCALAR_66_LOC = 0x5e60;
+uint256 internal constant BATCH_SCALAR_67_LOC = 0x5e80;
+uint256 internal constant BATCH_SCALAR_68_LOC = 0x5ea0;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                       SHPLEMINI - RUNTIME MEMORY - BATCH SCALARS COMPLETE                        */
@@ -833,95 +809,90 @@ uint256 internal constant BATCH_SCALAR_68_LOC = 0x61a0;
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                             SHPLEMINI - RUNTIME MEMORY - INVERSIONS                              */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant GEMINI_R_INV_LOC = 0x61c0;
-uint256 internal constant LIBRA_SUBGROUP_DENOM_LOC = 0x61e0;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_0_LOC = 0x6200;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_1_LOC = 0x6220;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_2_LOC = 0x6240;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_3_LOC = 0x6260;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_4_LOC = 0x6280;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_5_LOC = 0x62a0;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_6_LOC = 0x62c0;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_7_LOC = 0x62e0;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_8_LOC = 0x6300;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_9_LOC = 0x6320;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_10_LOC = 0x6340;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_11_LOC = 0x6360;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_12_LOC = 0x6380;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_13_LOC = 0x63a0;
-uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_14_LOC = 0x63c0;
+uint256 internal constant GEMINI_R_INV_LOC = 0x5ec0;
+uint256 internal constant LIBRA_SUBGROUP_DENOM_LOC = 0x5ee0;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_0_LOC = 0x5f00;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_1_LOC = 0x5f20;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_2_LOC = 0x5f40;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_3_LOC = 0x5f60;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_4_LOC = 0x5f80;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_5_LOC = 0x5fa0;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_6_LOC = 0x5fc0;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_7_LOC = 0x5fe0;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_8_LOC = 0x6000;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_9_LOC = 0x6020;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_10_LOC = 0x6040;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_11_LOC = 0x6060;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_12_LOC = 0x6080;
+uint256 internal constant BATCH_EVALUATION_ACCUMULATOR_INVERSION_13_LOC = 0x60a0;
 
-uint256 internal constant CONSTANT_TERM_ACCUMULATOR_LOC = 0x63e0;
+uint256 internal constant CONSTANT_TERM_ACCUMULATOR_LOC = 0x60c0;
 
-uint256 internal constant POS_INVERTED_DENOMINATOR = 0x6400;
-uint256 internal constant NEG_INVERTED_DENOMINATOR = 0x6420;
+uint256 internal constant POS_INVERTED_DENOMINATOR = 0x60e0;
+uint256 internal constant NEG_INVERTED_DENOMINATOR = 0x6100;
 
 // LOG_N challenge pow minus u
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_0_LOC = 0x6440;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_1_LOC = 0x6460;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_2_LOC = 0x6480;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_3_LOC = 0x64a0;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_4_LOC = 0x64c0;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_5_LOC = 0x64e0;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_6_LOC = 0x6500;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_7_LOC = 0x6520;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_8_LOC = 0x6540;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_9_LOC = 0x6560;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_10_LOC = 0x6580;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_11_LOC = 0x65a0;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_12_LOC = 0x65c0;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_13_LOC = 0x65e0;
-uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_14_LOC = 0x6600;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_0_LOC = 0x6120;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_1_LOC = 0x6140;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_2_LOC = 0x6160;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_3_LOC = 0x6180;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_4_LOC = 0x61a0;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_5_LOC = 0x61c0;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_6_LOC = 0x61e0;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_7_LOC = 0x6200;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_8_LOC = 0x6220;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_9_LOC = 0x6240;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_10_LOC = 0x6260;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_11_LOC = 0x6280;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_12_LOC = 0x62a0;
+uint256 internal constant INVERTED_CHALLENGE_POW_MINUS_U_13_LOC = 0x62c0;
 
 // LOG_N pos_inverted_off
-uint256 internal constant POS_INVERTED_DENOM_0_LOC = 0x6620;
-uint256 internal constant POS_INVERTED_DENOM_1_LOC = 0x6640;
-uint256 internal constant POS_INVERTED_DENOM_2_LOC = 0x6660;
-uint256 internal constant POS_INVERTED_DENOM_3_LOC = 0x6680;
-uint256 internal constant POS_INVERTED_DENOM_4_LOC = 0x66a0;
-uint256 internal constant POS_INVERTED_DENOM_5_LOC = 0x66c0;
-uint256 internal constant POS_INVERTED_DENOM_6_LOC = 0x66e0;
-uint256 internal constant POS_INVERTED_DENOM_7_LOC = 0x6700;
-uint256 internal constant POS_INVERTED_DENOM_8_LOC = 0x6720;
-uint256 internal constant POS_INVERTED_DENOM_9_LOC = 0x6740;
-uint256 internal constant POS_INVERTED_DENOM_10_LOC = 0x6760;
-uint256 internal constant POS_INVERTED_DENOM_11_LOC = 0x6780;
-uint256 internal constant POS_INVERTED_DENOM_12_LOC = 0x67a0;
-uint256 internal constant POS_INVERTED_DENOM_13_LOC = 0x67c0;
-uint256 internal constant POS_INVERTED_DENOM_14_LOC = 0x67e0;
+uint256 internal constant POS_INVERTED_DENOM_0_LOC = 0x62e0;
+uint256 internal constant POS_INVERTED_DENOM_1_LOC = 0x6300;
+uint256 internal constant POS_INVERTED_DENOM_2_LOC = 0x6320;
+uint256 internal constant POS_INVERTED_DENOM_3_LOC = 0x6340;
+uint256 internal constant POS_INVERTED_DENOM_4_LOC = 0x6360;
+uint256 internal constant POS_INVERTED_DENOM_5_LOC = 0x6380;
+uint256 internal constant POS_INVERTED_DENOM_6_LOC = 0x63a0;
+uint256 internal constant POS_INVERTED_DENOM_7_LOC = 0x63c0;
+uint256 internal constant POS_INVERTED_DENOM_8_LOC = 0x63e0;
+uint256 internal constant POS_INVERTED_DENOM_9_LOC = 0x6400;
+uint256 internal constant POS_INVERTED_DENOM_10_LOC = 0x6420;
+uint256 internal constant POS_INVERTED_DENOM_11_LOC = 0x6440;
+uint256 internal constant POS_INVERTED_DENOM_12_LOC = 0x6460;
+uint256 internal constant POS_INVERTED_DENOM_13_LOC = 0x6480;
 
 // LOG_N neg_inverted_off
-uint256 internal constant NEG_INVERTED_DENOM_0_LOC = 0x6800;
-uint256 internal constant NEG_INVERTED_DENOM_1_LOC = 0x6820;
-uint256 internal constant NEG_INVERTED_DENOM_2_LOC = 0x6840;
-uint256 internal constant NEG_INVERTED_DENOM_3_LOC = 0x6860;
-uint256 internal constant NEG_INVERTED_DENOM_4_LOC = 0x6880;
-uint256 internal constant NEG_INVERTED_DENOM_5_LOC = 0x68a0;
-uint256 internal constant NEG_INVERTED_DENOM_6_LOC = 0x68c0;
-uint256 internal constant NEG_INVERTED_DENOM_7_LOC = 0x68e0;
-uint256 internal constant NEG_INVERTED_DENOM_8_LOC = 0x6900;
-uint256 internal constant NEG_INVERTED_DENOM_9_LOC = 0x6920;
-uint256 internal constant NEG_INVERTED_DENOM_10_LOC = 0x6940;
-uint256 internal constant NEG_INVERTED_DENOM_11_LOC = 0x6960;
-uint256 internal constant NEG_INVERTED_DENOM_12_LOC = 0x6980;
-uint256 internal constant NEG_INVERTED_DENOM_13_LOC = 0x69a0;
-uint256 internal constant NEG_INVERTED_DENOM_14_LOC = 0x69c0;
+uint256 internal constant NEG_INVERTED_DENOM_0_LOC = 0x64a0;
+uint256 internal constant NEG_INVERTED_DENOM_1_LOC = 0x64c0;
+uint256 internal constant NEG_INVERTED_DENOM_2_LOC = 0x64e0;
+uint256 internal constant NEG_INVERTED_DENOM_3_LOC = 0x6500;
+uint256 internal constant NEG_INVERTED_DENOM_4_LOC = 0x6520;
+uint256 internal constant NEG_INVERTED_DENOM_5_LOC = 0x6540;
+uint256 internal constant NEG_INVERTED_DENOM_6_LOC = 0x6560;
+uint256 internal constant NEG_INVERTED_DENOM_7_LOC = 0x6580;
+uint256 internal constant NEG_INVERTED_DENOM_8_LOC = 0x65a0;
+uint256 internal constant NEG_INVERTED_DENOM_9_LOC = 0x65c0;
+uint256 internal constant NEG_INVERTED_DENOM_10_LOC = 0x65e0;
+uint256 internal constant NEG_INVERTED_DENOM_11_LOC = 0x6600;
+uint256 internal constant NEG_INVERTED_DENOM_12_LOC = 0x6620;
+uint256 internal constant NEG_INVERTED_DENOM_13_LOC = 0x6640;
 
-uint256 internal constant FOLD_POS_EVALUATIONS_0_LOC = 0x69e0;
-uint256 internal constant FOLD_POS_EVALUATIONS_1_LOC = 0x6a00;
-uint256 internal constant FOLD_POS_EVALUATIONS_2_LOC = 0x6a20;
-uint256 internal constant FOLD_POS_EVALUATIONS_3_LOC = 0x6a40;
-uint256 internal constant FOLD_POS_EVALUATIONS_4_LOC = 0x6a60;
-uint256 internal constant FOLD_POS_EVALUATIONS_5_LOC = 0x6a80;
-uint256 internal constant FOLD_POS_EVALUATIONS_6_LOC = 0x6aa0;
-uint256 internal constant FOLD_POS_EVALUATIONS_7_LOC = 0x6ac0;
-uint256 internal constant FOLD_POS_EVALUATIONS_8_LOC = 0x6ae0;
-uint256 internal constant FOLD_POS_EVALUATIONS_9_LOC = 0x6b00;
-uint256 internal constant FOLD_POS_EVALUATIONS_10_LOC = 0x6b20;
-uint256 internal constant FOLD_POS_EVALUATIONS_11_LOC = 0x6b40;
-uint256 internal constant FOLD_POS_EVALUATIONS_12_LOC = 0x6b60;
-uint256 internal constant FOLD_POS_EVALUATIONS_13_LOC = 0x6b80;
-uint256 internal constant FOLD_POS_EVALUATIONS_14_LOC = 0x6ba0;
+uint256 internal constant FOLD_POS_EVALUATIONS_0_LOC = 0x6660;
+uint256 internal constant FOLD_POS_EVALUATIONS_1_LOC = 0x6680;
+uint256 internal constant FOLD_POS_EVALUATIONS_2_LOC = 0x66a0;
+uint256 internal constant FOLD_POS_EVALUATIONS_3_LOC = 0x66c0;
+uint256 internal constant FOLD_POS_EVALUATIONS_4_LOC = 0x66e0;
+uint256 internal constant FOLD_POS_EVALUATIONS_5_LOC = 0x6700;
+uint256 internal constant FOLD_POS_EVALUATIONS_6_LOC = 0x6720;
+uint256 internal constant FOLD_POS_EVALUATIONS_7_LOC = 0x6740;
+uint256 internal constant FOLD_POS_EVALUATIONS_8_LOC = 0x6760;
+uint256 internal constant FOLD_POS_EVALUATIONS_9_LOC = 0x6780;
+uint256 internal constant FOLD_POS_EVALUATIONS_10_LOC = 0x67a0;
+uint256 internal constant FOLD_POS_EVALUATIONS_11_LOC = 0x67c0;
+uint256 internal constant FOLD_POS_EVALUATIONS_12_LOC = 0x67e0;
+uint256 internal constant FOLD_POS_EVALUATIONS_13_LOC = 0x6800;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                         SHPLEMINI RUNTIME MEMORY - INVERSIONS - COMPLETE                         */
@@ -931,611 +902,572 @@ uint256 internal constant FOLD_POS_EVALUATIONS_14_LOC = 0x6ba0;
 /*                               SHPLEMINI RUNTIME MEMORY - COMPLETE                                */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
 
-uint256 internal constant BARYCENTRIC_TEMP_0_LOC = 0x6bc0;
-uint256 internal constant BARYCENTRIC_TEMP_1_LOC = 0x6be0;
-uint256 internal constant BARYCENTRIC_TEMP_2_LOC = 0x6c00;
-uint256 internal constant BARYCENTRIC_TEMP_3_LOC = 0x6c20;
-uint256 internal constant BARYCENTRIC_TEMP_4_LOC = 0x6c40;
-uint256 internal constant BARYCENTRIC_TEMP_5_LOC = 0x6c60;
-uint256 internal constant BARYCENTRIC_TEMP_6_LOC = 0x6c80;
-uint256 internal constant BARYCENTRIC_TEMP_7_LOC = 0x6ca0;
-uint256 internal constant BARYCENTRIC_TEMP_8_LOC = 0x6cc0;
-uint256 internal constant BARYCENTRIC_TEMP_9_LOC = 0x6ce0;
-uint256 internal constant BARYCENTRIC_TEMP_10_LOC = 0x6d00;
-uint256 internal constant BARYCENTRIC_TEMP_11_LOC = 0x6d20;
-uint256 internal constant BARYCENTRIC_TEMP_12_LOC = 0x6d40;
-uint256 internal constant BARYCENTRIC_TEMP_13_LOC = 0x6d60;
-uint256 internal constant BARYCENTRIC_TEMP_14_LOC = 0x6d80;
-uint256 internal constant BARYCENTRIC_TEMP_15_LOC = 0x6da0;
-uint256 internal constant BARYCENTRIC_TEMP_16_LOC = 0x6dc0;
-uint256 internal constant BARYCENTRIC_TEMP_17_LOC = 0x6de0;
-uint256 internal constant BARYCENTRIC_TEMP_18_LOC = 0x6e00;
-uint256 internal constant BARYCENTRIC_TEMP_19_LOC = 0x6e20;
-uint256 internal constant BARYCENTRIC_TEMP_20_LOC = 0x6e40;
-uint256 internal constant BARYCENTRIC_TEMP_21_LOC = 0x6e60;
-uint256 internal constant BARYCENTRIC_TEMP_22_LOC = 0x6e80;
-uint256 internal constant BARYCENTRIC_TEMP_23_LOC = 0x6ea0;
-uint256 internal constant BARYCENTRIC_TEMP_24_LOC = 0x6ec0;
-uint256 internal constant BARYCENTRIC_TEMP_25_LOC = 0x6ee0;
-uint256 internal constant BARYCENTRIC_TEMP_26_LOC = 0x6f00;
-uint256 internal constant BARYCENTRIC_TEMP_27_LOC = 0x6f20;
-uint256 internal constant BARYCENTRIC_TEMP_28_LOC = 0x6f40;
-uint256 internal constant BARYCENTRIC_TEMP_29_LOC = 0x6f60;
-uint256 internal constant BARYCENTRIC_TEMP_30_LOC = 0x6f80;
-uint256 internal constant BARYCENTRIC_TEMP_31_LOC = 0x6fa0;
-uint256 internal constant BARYCENTRIC_TEMP_32_LOC = 0x6fc0;
-uint256 internal constant BARYCENTRIC_TEMP_33_LOC = 0x6fe0;
-uint256 internal constant BARYCENTRIC_TEMP_34_LOC = 0x7000;
-uint256 internal constant BARYCENTRIC_TEMP_35_LOC = 0x7020;
-uint256 internal constant BARYCENTRIC_TEMP_36_LOC = 0x7040;
-uint256 internal constant BARYCENTRIC_TEMP_37_LOC = 0x7060;
-uint256 internal constant BARYCENTRIC_TEMP_38_LOC = 0x7080;
-uint256 internal constant BARYCENTRIC_TEMP_39_LOC = 0x70a0;
-uint256 internal constant BARYCENTRIC_TEMP_40_LOC = 0x70c0;
-uint256 internal constant BARYCENTRIC_TEMP_41_LOC = 0x70e0;
-uint256 internal constant BARYCENTRIC_TEMP_42_LOC = 0x7100;
-uint256 internal constant BARYCENTRIC_TEMP_43_LOC = 0x7120;
-uint256 internal constant BARYCENTRIC_TEMP_44_LOC = 0x7140;
-uint256 internal constant BARYCENTRIC_TEMP_45_LOC = 0x7160;
-uint256 internal constant BARYCENTRIC_TEMP_46_LOC = 0x7180;
-uint256 internal constant BARYCENTRIC_TEMP_47_LOC = 0x71a0;
-uint256 internal constant BARYCENTRIC_TEMP_48_LOC = 0x71c0;
-uint256 internal constant BARYCENTRIC_TEMP_49_LOC = 0x71e0;
-uint256 internal constant BARYCENTRIC_TEMP_50_LOC = 0x7200;
-uint256 internal constant BARYCENTRIC_TEMP_51_LOC = 0x7220;
-uint256 internal constant BARYCENTRIC_TEMP_52_LOC = 0x7240;
-uint256 internal constant BARYCENTRIC_TEMP_53_LOC = 0x7260;
-uint256 internal constant BARYCENTRIC_TEMP_54_LOC = 0x7280;
-uint256 internal constant BARYCENTRIC_TEMP_55_LOC = 0x72a0;
-uint256 internal constant BARYCENTRIC_TEMP_56_LOC = 0x72c0;
-uint256 internal constant BARYCENTRIC_TEMP_57_LOC = 0x72e0;
-uint256 internal constant BARYCENTRIC_TEMP_58_LOC = 0x7300;
-uint256 internal constant BARYCENTRIC_TEMP_59_LOC = 0x7320;
-uint256 internal constant BARYCENTRIC_TEMP_60_LOC = 0x7340;
-uint256 internal constant BARYCENTRIC_TEMP_61_LOC = 0x7360;
-uint256 internal constant BARYCENTRIC_TEMP_62_LOC = 0x7380;
-uint256 internal constant BARYCENTRIC_TEMP_63_LOC = 0x73a0;
-uint256 internal constant BARYCENTRIC_TEMP_64_LOC = 0x73c0;
-uint256 internal constant BARYCENTRIC_TEMP_65_LOC = 0x73e0;
-uint256 internal constant BARYCENTRIC_TEMP_66_LOC = 0x7400;
-uint256 internal constant BARYCENTRIC_TEMP_67_LOC = 0x7420;
-uint256 internal constant BARYCENTRIC_TEMP_68_LOC = 0x7440;
-uint256 internal constant BARYCENTRIC_TEMP_69_LOC = 0x7460;
-uint256 internal constant BARYCENTRIC_TEMP_70_LOC = 0x7480;
-uint256 internal constant BARYCENTRIC_TEMP_71_LOC = 0x74a0;
-uint256 internal constant BARYCENTRIC_TEMP_72_LOC = 0x74c0;
-uint256 internal constant BARYCENTRIC_TEMP_73_LOC = 0x74e0;
-uint256 internal constant BARYCENTRIC_TEMP_74_LOC = 0x7500;
-uint256 internal constant BARYCENTRIC_TEMP_75_LOC = 0x7520;
-uint256 internal constant BARYCENTRIC_TEMP_76_LOC = 0x7540;
-uint256 internal constant BARYCENTRIC_TEMP_77_LOC = 0x7560;
-uint256 internal constant BARYCENTRIC_TEMP_78_LOC = 0x7580;
-uint256 internal constant BARYCENTRIC_TEMP_79_LOC = 0x75a0;
-uint256 internal constant BARYCENTRIC_TEMP_80_LOC = 0x75c0;
-uint256 internal constant BARYCENTRIC_TEMP_81_LOC = 0x75e0;
-uint256 internal constant BARYCENTRIC_TEMP_82_LOC = 0x7600;
-uint256 internal constant BARYCENTRIC_TEMP_83_LOC = 0x7620;
-uint256 internal constant BARYCENTRIC_TEMP_84_LOC = 0x7640;
-uint256 internal constant BARYCENTRIC_TEMP_85_LOC = 0x7660;
-uint256 internal constant BARYCENTRIC_TEMP_86_LOC = 0x7680;
-uint256 internal constant BARYCENTRIC_TEMP_87_LOC = 0x76a0;
-uint256 internal constant BARYCENTRIC_TEMP_88_LOC = 0x76c0;
-uint256 internal constant BARYCENTRIC_TEMP_89_LOC = 0x76e0;
-uint256 internal constant BARYCENTRIC_TEMP_90_LOC = 0x7700;
-uint256 internal constant BARYCENTRIC_TEMP_91_LOC = 0x7720;
-uint256 internal constant BARYCENTRIC_TEMP_92_LOC = 0x7740;
-uint256 internal constant BARYCENTRIC_TEMP_93_LOC = 0x7760;
-uint256 internal constant BARYCENTRIC_TEMP_94_LOC = 0x7780;
-uint256 internal constant BARYCENTRIC_TEMP_95_LOC = 0x77a0;
-uint256 internal constant BARYCENTRIC_TEMP_96_LOC = 0x77c0;
-uint256 internal constant BARYCENTRIC_TEMP_97_LOC = 0x77e0;
-uint256 internal constant BARYCENTRIC_TEMP_98_LOC = 0x7800;
-uint256 internal constant BARYCENTRIC_TEMP_99_LOC = 0x7820;
-uint256 internal constant BARYCENTRIC_TEMP_100_LOC = 0x7840;
-uint256 internal constant BARYCENTRIC_TEMP_101_LOC = 0x7860;
-uint256 internal constant BARYCENTRIC_TEMP_102_LOC = 0x7880;
-uint256 internal constant BARYCENTRIC_TEMP_103_LOC = 0x78a0;
-uint256 internal constant BARYCENTRIC_TEMP_104_LOC = 0x78c0;
-uint256 internal constant BARYCENTRIC_TEMP_105_LOC = 0x78e0;
-uint256 internal constant BARYCENTRIC_TEMP_106_LOC = 0x7900;
-uint256 internal constant BARYCENTRIC_TEMP_107_LOC = 0x7920;
-uint256 internal constant BARYCENTRIC_TEMP_108_LOC = 0x7940;
-uint256 internal constant BARYCENTRIC_TEMP_109_LOC = 0x7960;
-uint256 internal constant BARYCENTRIC_TEMP_110_LOC = 0x7980;
-uint256 internal constant BARYCENTRIC_TEMP_111_LOC = 0x79a0;
-uint256 internal constant BARYCENTRIC_TEMP_112_LOC = 0x79c0;
-uint256 internal constant BARYCENTRIC_TEMP_113_LOC = 0x79e0;
-uint256 internal constant BARYCENTRIC_TEMP_114_LOC = 0x7a00;
-uint256 internal constant BARYCENTRIC_TEMP_115_LOC = 0x7a20;
-uint256 internal constant BARYCENTRIC_TEMP_116_LOC = 0x7a40;
-uint256 internal constant BARYCENTRIC_TEMP_117_LOC = 0x7a60;
-uint256 internal constant BARYCENTRIC_TEMP_118_LOC = 0x7a80;
-uint256 internal constant BARYCENTRIC_TEMP_119_LOC = 0x7aa0;
-uint256 internal constant BARYCENTRIC_TEMP_120_LOC = 0x7ac0;
-uint256 internal constant BARYCENTRIC_TEMP_121_LOC = 0x7ae0;
-uint256 internal constant BARYCENTRIC_TEMP_122_LOC = 0x7b00;
-uint256 internal constant BARYCENTRIC_TEMP_123_LOC = 0x7b20;
-uint256 internal constant BARYCENTRIC_TEMP_124_LOC = 0x7b40;
-uint256 internal constant BARYCENTRIC_TEMP_125_LOC = 0x7b60;
-uint256 internal constant BARYCENTRIC_TEMP_126_LOC = 0x7b80;
-uint256 internal constant BARYCENTRIC_TEMP_127_LOC = 0x7ba0;
-uint256 internal constant BARYCENTRIC_TEMP_128_LOC = 0x7bc0;
-uint256 internal constant BARYCENTRIC_TEMP_129_LOC = 0x7be0;
-uint256 internal constant BARYCENTRIC_TEMP_130_LOC = 0x7c00;
-uint256 internal constant BARYCENTRIC_TEMP_131_LOC = 0x7c20;
-uint256 internal constant BARYCENTRIC_TEMP_132_LOC = 0x7c40;
-uint256 internal constant BARYCENTRIC_TEMP_133_LOC = 0x7c60;
-uint256 internal constant BARYCENTRIC_TEMP_134_LOC = 0x7c80;
-uint256 internal constant PUBLIC_INPUTS_DENOM_TEMP_LOC = 0x7ca0;
-uint256 internal constant GEMINI_R_INV_TEMP_LOC = 0x7cc0;
-uint256 internal constant LIBRA_SUBGROUP_DENOM_TEMP_LOC = 0x7ce0;
-uint256 internal constant BATCH_PRODUCT_TEMP_LOC = 0x7d00;
+uint256 internal constant BARYCENTRIC_TEMP_0_LOC = 0x6820;
+uint256 internal constant BARYCENTRIC_TEMP_1_LOC = 0x6840;
+uint256 internal constant BARYCENTRIC_TEMP_2_LOC = 0x6860;
+uint256 internal constant BARYCENTRIC_TEMP_3_LOC = 0x6880;
+uint256 internal constant BARYCENTRIC_TEMP_4_LOC = 0x68a0;
+uint256 internal constant BARYCENTRIC_TEMP_5_LOC = 0x68c0;
+uint256 internal constant BARYCENTRIC_TEMP_6_LOC = 0x68e0;
+uint256 internal constant BARYCENTRIC_TEMP_7_LOC = 0x6900;
+uint256 internal constant BARYCENTRIC_TEMP_8_LOC = 0x6920;
+uint256 internal constant BARYCENTRIC_TEMP_9_LOC = 0x6940;
+uint256 internal constant BARYCENTRIC_TEMP_10_LOC = 0x6960;
+uint256 internal constant BARYCENTRIC_TEMP_11_LOC = 0x6980;
+uint256 internal constant BARYCENTRIC_TEMP_12_LOC = 0x69a0;
+uint256 internal constant BARYCENTRIC_TEMP_13_LOC = 0x69c0;
+uint256 internal constant BARYCENTRIC_TEMP_14_LOC = 0x69e0;
+uint256 internal constant BARYCENTRIC_TEMP_15_LOC = 0x6a00;
+uint256 internal constant BARYCENTRIC_TEMP_16_LOC = 0x6a20;
+uint256 internal constant BARYCENTRIC_TEMP_17_LOC = 0x6a40;
+uint256 internal constant BARYCENTRIC_TEMP_18_LOC = 0x6a60;
+uint256 internal constant BARYCENTRIC_TEMP_19_LOC = 0x6a80;
+uint256 internal constant BARYCENTRIC_TEMP_20_LOC = 0x6aa0;
+uint256 internal constant BARYCENTRIC_TEMP_21_LOC = 0x6ac0;
+uint256 internal constant BARYCENTRIC_TEMP_22_LOC = 0x6ae0;
+uint256 internal constant BARYCENTRIC_TEMP_23_LOC = 0x6b00;
+uint256 internal constant BARYCENTRIC_TEMP_24_LOC = 0x6b20;
+uint256 internal constant BARYCENTRIC_TEMP_25_LOC = 0x6b40;
+uint256 internal constant BARYCENTRIC_TEMP_26_LOC = 0x6b60;
+uint256 internal constant BARYCENTRIC_TEMP_27_LOC = 0x6b80;
+uint256 internal constant BARYCENTRIC_TEMP_28_LOC = 0x6ba0;
+uint256 internal constant BARYCENTRIC_TEMP_29_LOC = 0x6bc0;
+uint256 internal constant BARYCENTRIC_TEMP_30_LOC = 0x6be0;
+uint256 internal constant BARYCENTRIC_TEMP_31_LOC = 0x6c00;
+uint256 internal constant BARYCENTRIC_TEMP_32_LOC = 0x6c20;
+uint256 internal constant BARYCENTRIC_TEMP_33_LOC = 0x6c40;
+uint256 internal constant BARYCENTRIC_TEMP_34_LOC = 0x6c60;
+uint256 internal constant BARYCENTRIC_TEMP_35_LOC = 0x6c80;
+uint256 internal constant BARYCENTRIC_TEMP_36_LOC = 0x6ca0;
+uint256 internal constant BARYCENTRIC_TEMP_37_LOC = 0x6cc0;
+uint256 internal constant BARYCENTRIC_TEMP_38_LOC = 0x6ce0;
+uint256 internal constant BARYCENTRIC_TEMP_39_LOC = 0x6d00;
+uint256 internal constant BARYCENTRIC_TEMP_40_LOC = 0x6d20;
+uint256 internal constant BARYCENTRIC_TEMP_41_LOC = 0x6d40;
+uint256 internal constant BARYCENTRIC_TEMP_42_LOC = 0x6d60;
+uint256 internal constant BARYCENTRIC_TEMP_43_LOC = 0x6d80;
+uint256 internal constant BARYCENTRIC_TEMP_44_LOC = 0x6da0;
+uint256 internal constant BARYCENTRIC_TEMP_45_LOC = 0x6dc0;
+uint256 internal constant BARYCENTRIC_TEMP_46_LOC = 0x6de0;
+uint256 internal constant BARYCENTRIC_TEMP_47_LOC = 0x6e00;
+uint256 internal constant BARYCENTRIC_TEMP_48_LOC = 0x6e20;
+uint256 internal constant BARYCENTRIC_TEMP_49_LOC = 0x6e40;
+uint256 internal constant BARYCENTRIC_TEMP_50_LOC = 0x6e60;
+uint256 internal constant BARYCENTRIC_TEMP_51_LOC = 0x6e80;
+uint256 internal constant BARYCENTRIC_TEMP_52_LOC = 0x6ea0;
+uint256 internal constant BARYCENTRIC_TEMP_53_LOC = 0x6ec0;
+uint256 internal constant BARYCENTRIC_TEMP_54_LOC = 0x6ee0;
+uint256 internal constant BARYCENTRIC_TEMP_55_LOC = 0x6f00;
+uint256 internal constant BARYCENTRIC_TEMP_56_LOC = 0x6f20;
+uint256 internal constant BARYCENTRIC_TEMP_57_LOC = 0x6f40;
+uint256 internal constant BARYCENTRIC_TEMP_58_LOC = 0x6f60;
+uint256 internal constant BARYCENTRIC_TEMP_59_LOC = 0x6f80;
+uint256 internal constant BARYCENTRIC_TEMP_60_LOC = 0x6fa0;
+uint256 internal constant BARYCENTRIC_TEMP_61_LOC = 0x6fc0;
+uint256 internal constant BARYCENTRIC_TEMP_62_LOC = 0x6fe0;
+uint256 internal constant BARYCENTRIC_TEMP_63_LOC = 0x7000;
+uint256 internal constant BARYCENTRIC_TEMP_64_LOC = 0x7020;
+uint256 internal constant BARYCENTRIC_TEMP_65_LOC = 0x7040;
+uint256 internal constant BARYCENTRIC_TEMP_66_LOC = 0x7060;
+uint256 internal constant BARYCENTRIC_TEMP_67_LOC = 0x7080;
+uint256 internal constant BARYCENTRIC_TEMP_68_LOC = 0x70a0;
+uint256 internal constant BARYCENTRIC_TEMP_69_LOC = 0x70c0;
+uint256 internal constant BARYCENTRIC_TEMP_70_LOC = 0x70e0;
+uint256 internal constant BARYCENTRIC_TEMP_71_LOC = 0x7100;
+uint256 internal constant BARYCENTRIC_TEMP_72_LOC = 0x7120;
+uint256 internal constant BARYCENTRIC_TEMP_73_LOC = 0x7140;
+uint256 internal constant BARYCENTRIC_TEMP_74_LOC = 0x7160;
+uint256 internal constant BARYCENTRIC_TEMP_75_LOC = 0x7180;
+uint256 internal constant BARYCENTRIC_TEMP_76_LOC = 0x71a0;
+uint256 internal constant BARYCENTRIC_TEMP_77_LOC = 0x71c0;
+uint256 internal constant BARYCENTRIC_TEMP_78_LOC = 0x71e0;
+uint256 internal constant BARYCENTRIC_TEMP_79_LOC = 0x7200;
+uint256 internal constant BARYCENTRIC_TEMP_80_LOC = 0x7220;
+uint256 internal constant BARYCENTRIC_TEMP_81_LOC = 0x7240;
+uint256 internal constant BARYCENTRIC_TEMP_82_LOC = 0x7260;
+uint256 internal constant BARYCENTRIC_TEMP_83_LOC = 0x7280;
+uint256 internal constant BARYCENTRIC_TEMP_84_LOC = 0x72a0;
+uint256 internal constant BARYCENTRIC_TEMP_85_LOC = 0x72c0;
+uint256 internal constant BARYCENTRIC_TEMP_86_LOC = 0x72e0;
+uint256 internal constant BARYCENTRIC_TEMP_87_LOC = 0x7300;
+uint256 internal constant BARYCENTRIC_TEMP_88_LOC = 0x7320;
+uint256 internal constant BARYCENTRIC_TEMP_89_LOC = 0x7340;
+uint256 internal constant BARYCENTRIC_TEMP_90_LOC = 0x7360;
+uint256 internal constant BARYCENTRIC_TEMP_91_LOC = 0x7380;
+uint256 internal constant BARYCENTRIC_TEMP_92_LOC = 0x73a0;
+uint256 internal constant BARYCENTRIC_TEMP_93_LOC = 0x73c0;
+uint256 internal constant BARYCENTRIC_TEMP_94_LOC = 0x73e0;
+uint256 internal constant BARYCENTRIC_TEMP_95_LOC = 0x7400;
+uint256 internal constant BARYCENTRIC_TEMP_96_LOC = 0x7420;
+uint256 internal constant BARYCENTRIC_TEMP_97_LOC = 0x7440;
+uint256 internal constant BARYCENTRIC_TEMP_98_LOC = 0x7460;
+uint256 internal constant BARYCENTRIC_TEMP_99_LOC = 0x7480;
+uint256 internal constant BARYCENTRIC_TEMP_100_LOC = 0x74a0;
+uint256 internal constant BARYCENTRIC_TEMP_101_LOC = 0x74c0;
+uint256 internal constant BARYCENTRIC_TEMP_102_LOC = 0x74e0;
+uint256 internal constant BARYCENTRIC_TEMP_103_LOC = 0x7500;
+uint256 internal constant BARYCENTRIC_TEMP_104_LOC = 0x7520;
+uint256 internal constant BARYCENTRIC_TEMP_105_LOC = 0x7540;
+uint256 internal constant BARYCENTRIC_TEMP_106_LOC = 0x7560;
+uint256 internal constant BARYCENTRIC_TEMP_107_LOC = 0x7580;
+uint256 internal constant BARYCENTRIC_TEMP_108_LOC = 0x75a0;
+uint256 internal constant BARYCENTRIC_TEMP_109_LOC = 0x75c0;
+uint256 internal constant BARYCENTRIC_TEMP_110_LOC = 0x75e0;
+uint256 internal constant BARYCENTRIC_TEMP_111_LOC = 0x7600;
+uint256 internal constant BARYCENTRIC_TEMP_112_LOC = 0x7620;
+uint256 internal constant BARYCENTRIC_TEMP_113_LOC = 0x7640;
+uint256 internal constant BARYCENTRIC_TEMP_114_LOC = 0x7660;
+uint256 internal constant BARYCENTRIC_TEMP_115_LOC = 0x7680;
+uint256 internal constant BARYCENTRIC_TEMP_116_LOC = 0x76a0;
+uint256 internal constant BARYCENTRIC_TEMP_117_LOC = 0x76c0;
+uint256 internal constant BARYCENTRIC_TEMP_118_LOC = 0x76e0;
+uint256 internal constant BARYCENTRIC_TEMP_119_LOC = 0x7700;
+uint256 internal constant BARYCENTRIC_TEMP_120_LOC = 0x7720;
+uint256 internal constant BARYCENTRIC_TEMP_121_LOC = 0x7740;
+uint256 internal constant BARYCENTRIC_TEMP_122_LOC = 0x7760;
+uint256 internal constant BARYCENTRIC_TEMP_123_LOC = 0x7780;
+uint256 internal constant BARYCENTRIC_TEMP_124_LOC = 0x77a0;
+uint256 internal constant BARYCENTRIC_TEMP_125_LOC = 0x77c0;
+uint256 internal constant PUBLIC_INPUTS_DENOM_TEMP_LOC = 0x77e0;
+uint256 internal constant GEMINI_R_INV_TEMP_LOC = 0x7800;
+uint256 internal constant LIBRA_SUBGROUP_DENOM_TEMP_LOC = 0x7820;
+uint256 internal constant BATCH_PRODUCT_TEMP_LOC = 0x7840;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                                         Temporary space                                          */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
-uint256 internal constant TEMP_0_LOC = 0x7d20;
-uint256 internal constant TEMP_1_LOC = 0x7d40;
-uint256 internal constant TEMP_2_LOC = 0x7d60;
-uint256 internal constant TEMP_3_LOC = 0x7d80;
-uint256 internal constant TEMP_4_LOC = 0x7da0;
-uint256 internal constant TEMP_5_LOC = 0x7dc0;
-uint256 internal constant TEMP_6_LOC = 0x7de0;
-uint256 internal constant TEMP_7_LOC = 0x7e00;
-uint256 internal constant TEMP_8_LOC = 0x7e20;
-uint256 internal constant TEMP_9_LOC = 0x7e40;
-uint256 internal constant TEMP_10_LOC = 0x7e60;
-uint256 internal constant TEMP_11_LOC = 0x7e80;
-uint256 internal constant TEMP_12_LOC = 0x7ea0;
-uint256 internal constant TEMP_13_LOC = 0x7ec0;
-uint256 internal constant TEMP_14_LOC = 0x7ee0;
-uint256 internal constant TEMP_15_LOC = 0x7f00;
-uint256 internal constant TEMP_16_LOC = 0x7f20;
-uint256 internal constant TEMP_17_LOC = 0x7f40;
-uint256 internal constant TEMP_18_LOC = 0x7f60;
-uint256 internal constant TEMP_19_LOC = 0x7f80;
-uint256 internal constant TEMP_20_LOC = 0x7fa0;
-uint256 internal constant TEMP_21_LOC = 0x7fc0;
-uint256 internal constant TEMP_22_LOC = 0x7fe0;
-uint256 internal constant TEMP_23_LOC = 0x8000;
-uint256 internal constant TEMP_24_LOC = 0x8020;
-uint256 internal constant TEMP_25_LOC = 0x8040;
-uint256 internal constant TEMP_26_LOC = 0x8060;
-uint256 internal constant TEMP_27_LOC = 0x8080;
-uint256 internal constant TEMP_28_LOC = 0x80a0;
-uint256 internal constant TEMP_29_LOC = 0x80c0;
-uint256 internal constant TEMP_30_LOC = 0x80e0;
-uint256 internal constant TEMP_31_LOC = 0x8100;
-uint256 internal constant TEMP_32_LOC = 0x8120;
-uint256 internal constant TEMP_33_LOC = 0x8140;
-uint256 internal constant TEMP_34_LOC = 0x8160;
-uint256 internal constant TEMP_35_LOC = 0x8180;
-uint256 internal constant TEMP_36_LOC = 0x81a0;
-uint256 internal constant TEMP_37_LOC = 0x81c0;
-uint256 internal constant TEMP_38_LOC = 0x81e0;
-uint256 internal constant TEMP_39_LOC = 0x8200;
-uint256 internal constant TEMP_40_LOC = 0x8220;
-uint256 internal constant TEMP_41_LOC = 0x8240;
-uint256 internal constant TEMP_42_LOC = 0x8260;
-uint256 internal constant TEMP_43_LOC = 0x8280;
-uint256 internal constant TEMP_44_LOC = 0x82a0;
+uint256 internal constant TEMP_0_LOC = 0x7860;
+uint256 internal constant TEMP_1_LOC = 0x7880;
+uint256 internal constant TEMP_2_LOC = 0x78a0;
+uint256 internal constant TEMP_3_LOC = 0x78c0;
+uint256 internal constant TEMP_4_LOC = 0x78e0;
+uint256 internal constant TEMP_5_LOC = 0x7900;
+uint256 internal constant TEMP_6_LOC = 0x7920;
+uint256 internal constant TEMP_7_LOC = 0x7940;
+uint256 internal constant TEMP_8_LOC = 0x7960;
+uint256 internal constant TEMP_9_LOC = 0x7980;
+uint256 internal constant TEMP_10_LOC = 0x79a0;
+uint256 internal constant TEMP_11_LOC = 0x79c0;
+uint256 internal constant TEMP_12_LOC = 0x79e0;
+uint256 internal constant TEMP_13_LOC = 0x7a00;
+uint256 internal constant TEMP_14_LOC = 0x7a20;
+uint256 internal constant TEMP_15_LOC = 0x7a40;
+uint256 internal constant TEMP_16_LOC = 0x7a60;
+uint256 internal constant TEMP_17_LOC = 0x7a80;
+uint256 internal constant TEMP_18_LOC = 0x7aa0;
+uint256 internal constant TEMP_19_LOC = 0x7ac0;
+uint256 internal constant TEMP_20_LOC = 0x7ae0;
+uint256 internal constant TEMP_21_LOC = 0x7b00;
+uint256 internal constant TEMP_22_LOC = 0x7b20;
+uint256 internal constant TEMP_23_LOC = 0x7b40;
+uint256 internal constant TEMP_24_LOC = 0x7b60;
+uint256 internal constant TEMP_25_LOC = 0x7b80;
+uint256 internal constant TEMP_26_LOC = 0x7ba0;
+uint256 internal constant TEMP_27_LOC = 0x7bc0;
+uint256 internal constant TEMP_28_LOC = 0x7be0;
+uint256 internal constant TEMP_29_LOC = 0x7c00;
+uint256 internal constant TEMP_30_LOC = 0x7c20;
+uint256 internal constant TEMP_31_LOC = 0x7c40;
+uint256 internal constant TEMP_32_LOC = 0x7c60;
+uint256 internal constant TEMP_33_LOC = 0x7c80;
+uint256 internal constant TEMP_34_LOC = 0x7ca0;
+uint256 internal constant TEMP_35_LOC = 0x7cc0;
+uint256 internal constant TEMP_36_LOC = 0x7ce0;
+uint256 internal constant TEMP_37_LOC = 0x7d00;
+uint256 internal constant TEMP_38_LOC = 0x7d20;
+uint256 internal constant TEMP_39_LOC = 0x7d40;
+uint256 internal constant TEMP_40_LOC = 0x7d60;
+uint256 internal constant TEMP_41_LOC = 0x7d80;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                                        Small subgroup IPA                                        */
 /*.•°:°.´+˚.*°.˚:*.´•*.+°.•°:´*.´•*.•°.•°:°.´:•˚°.*°.˚:*.´+°.•*/
 // Allocate only the active challenge-poly prefix and the extra denominator/product slot
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_0 = 0x82c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_1 = 0x82e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_2 = 0x8300;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_3 = 0x8320;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_4 = 0x8340;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_5 = 0x8360;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_6 = 0x8380;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_7 = 0x83a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_8 = 0x83c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_9 = 0x83e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_10 = 0x8400;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_11 = 0x8420;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_12 = 0x8440;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_13 = 0x8460;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_14 = 0x8480;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_15 = 0x84a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_16 = 0x84c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_17 = 0x84e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_18 = 0x8500;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_19 = 0x8520;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_20 = 0x8540;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_21 = 0x8560;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_22 = 0x8580;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_23 = 0x85a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_24 = 0x85c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_25 = 0x85e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_26 = 0x8600;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_27 = 0x8620;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_28 = 0x8640;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_29 = 0x8660;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_30 = 0x8680;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_31 = 0x86a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_32 = 0x86c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_33 = 0x86e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_34 = 0x8700;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_35 = 0x8720;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_36 = 0x8740;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_37 = 0x8760;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_38 = 0x8780;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_39 = 0x87a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_40 = 0x87c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_41 = 0x87e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_42 = 0x8800;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_43 = 0x8820;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_44 = 0x8840;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_45 = 0x8860;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_46 = 0x8880;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_47 = 0x88a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_48 = 0x88c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_49 = 0x88e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_50 = 0x8900;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_51 = 0x8920;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_52 = 0x8940;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_53 = 0x8960;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_54 = 0x8980;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_55 = 0x89a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_56 = 0x89c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_57 = 0x89e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_58 = 0x8a00;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_59 = 0x8a20;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_60 = 0x8a40;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_61 = 0x8a60;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_62 = 0x8a80;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_63 = 0x8aa0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_64 = 0x8ac0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_65 = 0x8ae0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_66 = 0x8b00;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_67 = 0x8b20;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_68 = 0x8b40;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_69 = 0x8b60;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_70 = 0x8b80;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_71 = 0x8ba0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_72 = 0x8bc0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_73 = 0x8be0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_74 = 0x8c00;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_75 = 0x8c20;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_76 = 0x8c40;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_77 = 0x8c60;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_78 = 0x8c80;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_79 = 0x8ca0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_80 = 0x8cc0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_81 = 0x8ce0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_82 = 0x8d00;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_83 = 0x8d20;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_84 = 0x8d40;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_85 = 0x8d60;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_86 = 0x8d80;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_87 = 0x8da0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_88 = 0x8dc0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_89 = 0x8de0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_90 = 0x8e00;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_91 = 0x8e20;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_92 = 0x8e40;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_93 = 0x8e60;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_94 = 0x8e80;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_95 = 0x8ea0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_96 = 0x8ec0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_97 = 0x8ee0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_98 = 0x8f00;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_99 = 0x8f20;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_100 = 0x8f40;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_101 = 0x8f60;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_102 = 0x8f80;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_103 = 0x8fa0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_104 = 0x8fc0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_105 = 0x8fe0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_106 = 0x9000;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_107 = 0x9020;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_108 = 0x9040;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_109 = 0x9060;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_110 = 0x9080;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_111 = 0x90a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_112 = 0x90c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_113 = 0x90e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_114 = 0x9100;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_115 = 0x9120;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_116 = 0x9140;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_117 = 0x9160;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_118 = 0x9180;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_119 = 0x91a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_120 = 0x91c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_121 = 0x91e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_122 = 0x9200;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_123 = 0x9220;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_124 = 0x9240;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_125 = 0x9260;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_126 = 0x9280;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_127 = 0x92a0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_128 = 0x92c0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_129 = 0x92e0;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_130 = 0x9300;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_131 = 0x9320;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_132 = 0x9340;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_133 = 0x9360;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_134 = 0x9380;
-uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_135 = 0x93a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_0 = 0x7da0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_1 = 0x7dc0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_2 = 0x7de0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_3 = 0x7e00;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_4 = 0x7e20;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_5 = 0x7e40;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_6 = 0x7e60;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_7 = 0x7e80;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_8 = 0x7ea0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_9 = 0x7ec0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_10 = 0x7ee0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_11 = 0x7f00;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_12 = 0x7f20;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_13 = 0x7f40;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_14 = 0x7f60;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_15 = 0x7f80;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_16 = 0x7fa0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_17 = 0x7fc0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_18 = 0x7fe0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_19 = 0x8000;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_20 = 0x8020;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_21 = 0x8040;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_22 = 0x8060;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_23 = 0x8080;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_24 = 0x80a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_25 = 0x80c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_26 = 0x80e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_27 = 0x8100;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_28 = 0x8120;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_29 = 0x8140;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_30 = 0x8160;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_31 = 0x8180;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_32 = 0x81a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_33 = 0x81c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_34 = 0x81e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_35 = 0x8200;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_36 = 0x8220;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_37 = 0x8240;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_38 = 0x8260;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_39 = 0x8280;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_40 = 0x82a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_41 = 0x82c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_42 = 0x82e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_43 = 0x8300;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_44 = 0x8320;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_45 = 0x8340;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_46 = 0x8360;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_47 = 0x8380;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_48 = 0x83a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_49 = 0x83c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_50 = 0x83e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_51 = 0x8400;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_52 = 0x8420;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_53 = 0x8440;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_54 = 0x8460;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_55 = 0x8480;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_56 = 0x84a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_57 = 0x84c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_58 = 0x84e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_59 = 0x8500;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_60 = 0x8520;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_61 = 0x8540;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_62 = 0x8560;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_63 = 0x8580;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_64 = 0x85a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_65 = 0x85c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_66 = 0x85e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_67 = 0x8600;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_68 = 0x8620;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_69 = 0x8640;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_70 = 0x8660;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_71 = 0x8680;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_72 = 0x86a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_73 = 0x86c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_74 = 0x86e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_75 = 0x8700;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_76 = 0x8720;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_77 = 0x8740;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_78 = 0x8760;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_79 = 0x8780;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_80 = 0x87a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_81 = 0x87c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_82 = 0x87e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_83 = 0x8800;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_84 = 0x8820;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_85 = 0x8840;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_86 = 0x8860;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_87 = 0x8880;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_88 = 0x88a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_89 = 0x88c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_90 = 0x88e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_91 = 0x8900;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_92 = 0x8920;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_93 = 0x8940;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_94 = 0x8960;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_95 = 0x8980;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_96 = 0x89a0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_97 = 0x89c0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_98 = 0x89e0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_99 = 0x8a00;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_100 = 0x8a20;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_101 = 0x8a40;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_102 = 0x8a60;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_103 = 0x8a80;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_104 = 0x8aa0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_105 = 0x8ac0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_106 = 0x8ae0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_107 = 0x8b00;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_108 = 0x8b20;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_109 = 0x8b40;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_110 = 0x8b60;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_111 = 0x8b80;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_112 = 0x8ba0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_113 = 0x8bc0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_114 = 0x8be0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_115 = 0x8c00;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_116 = 0x8c20;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_117 = 0x8c40;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_118 = 0x8c60;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_119 = 0x8c80;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_120 = 0x8ca0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_121 = 0x8cc0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_122 = 0x8ce0;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_123 = 0x8d00;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_124 = 0x8d20;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_125 = 0x8d40;
+uint256 internal constant CHALLENGE_POLY_LAGRANGE_BASE_126 = 0x8d60;
 
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_0 = 0x93c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_1 = 0x93e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_2 = 0x9400;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_3 = 0x9420;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_4 = 0x9440;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_5 = 0x9460;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_6 = 0x9480;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_7 = 0x94a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_8 = 0x94c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_9 = 0x94e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_10 = 0x9500;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_11 = 0x9520;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_12 = 0x9540;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_13 = 0x9560;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_14 = 0x9580;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_15 = 0x95a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_16 = 0x95c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_17 = 0x95e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_18 = 0x9600;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_19 = 0x9620;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_20 = 0x9640;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_21 = 0x9660;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_22 = 0x9680;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_23 = 0x96a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_24 = 0x96c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_25 = 0x96e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_26 = 0x9700;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_27 = 0x9720;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_28 = 0x9740;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_29 = 0x9760;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_30 = 0x9780;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_31 = 0x97a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_32 = 0x97c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_33 = 0x97e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_34 = 0x9800;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_35 = 0x9820;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_36 = 0x9840;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_37 = 0x9860;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_38 = 0x9880;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_39 = 0x98a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_40 = 0x98c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_41 = 0x98e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_42 = 0x9900;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_43 = 0x9920;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_44 = 0x9940;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_45 = 0x9960;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_46 = 0x9980;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_47 = 0x99a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_48 = 0x99c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_49 = 0x99e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_50 = 0x9a00;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_51 = 0x9a20;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_52 = 0x9a40;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_53 = 0x9a60;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_54 = 0x9a80;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_55 = 0x9aa0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_56 = 0x9ac0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_57 = 0x9ae0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_58 = 0x9b00;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_59 = 0x9b20;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_60 = 0x9b40;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_61 = 0x9b60;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_62 = 0x9b80;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_63 = 0x9ba0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_64 = 0x9bc0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_65 = 0x9be0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_66 = 0x9c00;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_67 = 0x9c20;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_68 = 0x9c40;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_69 = 0x9c60;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_70 = 0x9c80;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_71 = 0x9ca0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_72 = 0x9cc0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_73 = 0x9ce0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_74 = 0x9d00;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_75 = 0x9d20;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_76 = 0x9d40;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_77 = 0x9d60;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_78 = 0x9d80;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_79 = 0x9da0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_80 = 0x9dc0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_81 = 0x9de0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_82 = 0x9e00;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_83 = 0x9e20;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_84 = 0x9e40;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_85 = 0x9e60;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_86 = 0x9e80;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_87 = 0x9ea0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_88 = 0x9ec0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_89 = 0x9ee0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_90 = 0x9f00;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_91 = 0x9f20;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_92 = 0x9f40;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_93 = 0x9f60;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_94 = 0x9f80;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_95 = 0x9fa0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_96 = 0x9fc0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_97 = 0x9fe0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_98 = 0xa000;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_99 = 0xa020;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_100 = 0xa040;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_101 = 0xa060;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_102 = 0xa080;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_103 = 0xa0a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_104 = 0xa0c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_105 = 0xa0e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_106 = 0xa100;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_107 = 0xa120;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_108 = 0xa140;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_109 = 0xa160;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_110 = 0xa180;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_111 = 0xa1a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_112 = 0xa1c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_113 = 0xa1e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_114 = 0xa200;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_115 = 0xa220;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_116 = 0xa240;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_117 = 0xa260;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_118 = 0xa280;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_119 = 0xa2a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_120 = 0xa2c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_121 = 0xa2e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_122 = 0xa300;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_123 = 0xa320;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_124 = 0xa340;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_125 = 0xa360;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_126 = 0xa380;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_127 = 0xa3a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_128 = 0xa3c0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_129 = 0xa3e0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_130 = 0xa400;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_131 = 0xa420;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_132 = 0xa440;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_133 = 0xa460;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_134 = 0xa480;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_135 = 0xa4a0;
-uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_136 = 0xa4c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_0 = 0x8d80;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_1 = 0x8da0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_2 = 0x8dc0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_3 = 0x8de0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_4 = 0x8e00;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_5 = 0x8e20;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_6 = 0x8e40;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_7 = 0x8e60;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_8 = 0x8e80;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_9 = 0x8ea0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_10 = 0x8ec0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_11 = 0x8ee0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_12 = 0x8f00;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_13 = 0x8f20;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_14 = 0x8f40;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_15 = 0x8f60;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_16 = 0x8f80;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_17 = 0x8fa0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_18 = 0x8fc0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_19 = 0x8fe0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_20 = 0x9000;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_21 = 0x9020;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_22 = 0x9040;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_23 = 0x9060;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_24 = 0x9080;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_25 = 0x90a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_26 = 0x90c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_27 = 0x90e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_28 = 0x9100;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_29 = 0x9120;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_30 = 0x9140;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_31 = 0x9160;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_32 = 0x9180;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_33 = 0x91a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_34 = 0x91c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_35 = 0x91e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_36 = 0x9200;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_37 = 0x9220;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_38 = 0x9240;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_39 = 0x9260;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_40 = 0x9280;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_41 = 0x92a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_42 = 0x92c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_43 = 0x92e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_44 = 0x9300;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_45 = 0x9320;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_46 = 0x9340;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_47 = 0x9360;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_48 = 0x9380;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_49 = 0x93a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_50 = 0x93c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_51 = 0x93e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_52 = 0x9400;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_53 = 0x9420;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_54 = 0x9440;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_55 = 0x9460;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_56 = 0x9480;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_57 = 0x94a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_58 = 0x94c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_59 = 0x94e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_60 = 0x9500;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_61 = 0x9520;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_62 = 0x9540;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_63 = 0x9560;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_64 = 0x9580;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_65 = 0x95a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_66 = 0x95c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_67 = 0x95e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_68 = 0x9600;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_69 = 0x9620;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_70 = 0x9640;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_71 = 0x9660;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_72 = 0x9680;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_73 = 0x96a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_74 = 0x96c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_75 = 0x96e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_76 = 0x9700;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_77 = 0x9720;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_78 = 0x9740;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_79 = 0x9760;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_80 = 0x9780;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_81 = 0x97a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_82 = 0x97c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_83 = 0x97e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_84 = 0x9800;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_85 = 0x9820;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_86 = 0x9840;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_87 = 0x9860;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_88 = 0x9880;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_89 = 0x98a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_90 = 0x98c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_91 = 0x98e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_92 = 0x9900;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_93 = 0x9920;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_94 = 0x9940;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_95 = 0x9960;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_96 = 0x9980;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_97 = 0x99a0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_98 = 0x99c0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_99 = 0x99e0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_100 = 0x9a00;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_101 = 0x9a20;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_102 = 0x9a40;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_103 = 0x9a60;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_104 = 0x9a80;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_105 = 0x9aa0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_106 = 0x9ac0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_107 = 0x9ae0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_108 = 0x9b00;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_109 = 0x9b20;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_110 = 0x9b40;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_111 = 0x9b60;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_112 = 0x9b80;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_113 = 0x9ba0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_114 = 0x9bc0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_115 = 0x9be0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_116 = 0x9c00;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_117 = 0x9c20;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_118 = 0x9c40;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_119 = 0x9c60;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_120 = 0x9c80;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_121 = 0x9ca0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_122 = 0x9cc0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_123 = 0x9ce0;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_124 = 0x9d00;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_125 = 0x9d20;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_126 = 0x9d40;
+uint256 internal constant CONSISTENCY_DENOMINATORS_BASE_127 = 0x9d60;
 
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_0 = 0xa4e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_1 = 0xa500;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_2 = 0xa520;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_3 = 0xa540;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_4 = 0xa560;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_5 = 0xa580;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_6 = 0xa5a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_7 = 0xa5c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_8 = 0xa5e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_9 = 0xa600;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_10 = 0xa620;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_11 = 0xa640;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_12 = 0xa660;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_13 = 0xa680;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_14 = 0xa6a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_15 = 0xa6c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_16 = 0xa6e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_17 = 0xa700;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_18 = 0xa720;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_19 = 0xa740;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_20 = 0xa760;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_21 = 0xa780;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_22 = 0xa7a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_23 = 0xa7c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_24 = 0xa7e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_25 = 0xa800;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_26 = 0xa820;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_27 = 0xa840;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_28 = 0xa860;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_29 = 0xa880;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_30 = 0xa8a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_31 = 0xa8c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_32 = 0xa8e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_33 = 0xa900;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_34 = 0xa920;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_35 = 0xa940;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_36 = 0xa960;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_37 = 0xa980;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_38 = 0xa9a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_39 = 0xa9c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_40 = 0xa9e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_41 = 0xaa00;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_42 = 0xaa20;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_43 = 0xaa40;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_44 = 0xaa60;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_45 = 0xaa80;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_46 = 0xaaa0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_47 = 0xaac0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_48 = 0xaae0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_49 = 0xab00;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_50 = 0xab20;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_51 = 0xab40;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_52 = 0xab60;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_53 = 0xab80;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_54 = 0xaba0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_55 = 0xabc0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_56 = 0xabe0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_57 = 0xac00;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_58 = 0xac20;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_59 = 0xac40;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_60 = 0xac60;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_61 = 0xac80;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_62 = 0xaca0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_63 = 0xacc0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_64 = 0xace0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_65 = 0xad00;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_66 = 0xad20;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_67 = 0xad40;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_68 = 0xad60;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_69 = 0xad80;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_70 = 0xada0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_71 = 0xadc0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_72 = 0xade0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_73 = 0xae00;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_74 = 0xae20;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_75 = 0xae40;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_76 = 0xae60;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_77 = 0xae80;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_78 = 0xaea0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_79 = 0xaec0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_80 = 0xaee0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_81 = 0xaf00;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_82 = 0xaf20;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_83 = 0xaf40;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_84 = 0xaf60;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_85 = 0xaf80;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_86 = 0xafa0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_87 = 0xafc0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_88 = 0xafe0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_89 = 0xb000;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_90 = 0xb020;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_91 = 0xb040;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_92 = 0xb060;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_93 = 0xb080;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_94 = 0xb0a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_95 = 0xb0c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_96 = 0xb0e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_97 = 0xb100;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_98 = 0xb120;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_99 = 0xb140;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_100 = 0xb160;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_101 = 0xb180;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_102 = 0xb1a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_103 = 0xb1c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_104 = 0xb1e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_105 = 0xb200;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_106 = 0xb220;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_107 = 0xb240;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_108 = 0xb260;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_109 = 0xb280;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_110 = 0xb2a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_111 = 0xb2c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_112 = 0xb2e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_113 = 0xb300;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_114 = 0xb320;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_115 = 0xb340;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_116 = 0xb360;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_117 = 0xb380;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_118 = 0xb3a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_119 = 0xb3c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_120 = 0xb3e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_121 = 0xb400;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_122 = 0xb420;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_123 = 0xb440;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_124 = 0xb460;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_125 = 0xb480;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_126 = 0xb4a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_127 = 0xb4c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_128 = 0xb4e0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_129 = 0xb500;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_130 = 0xb520;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_131 = 0xb540;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_132 = 0xb560;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_133 = 0xb580;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_134 = 0xb5a0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_135 = 0xb5c0;
-uint256 internal constant CONSISTENCY_PRODUCTS_BASE_136 = 0xb5e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_0 = 0x9d80;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_1 = 0x9da0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_2 = 0x9dc0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_3 = 0x9de0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_4 = 0x9e00;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_5 = 0x9e20;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_6 = 0x9e40;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_7 = 0x9e60;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_8 = 0x9e80;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_9 = 0x9ea0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_10 = 0x9ec0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_11 = 0x9ee0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_12 = 0x9f00;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_13 = 0x9f20;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_14 = 0x9f40;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_15 = 0x9f60;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_16 = 0x9f80;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_17 = 0x9fa0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_18 = 0x9fc0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_19 = 0x9fe0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_20 = 0xa000;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_21 = 0xa020;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_22 = 0xa040;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_23 = 0xa060;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_24 = 0xa080;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_25 = 0xa0a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_26 = 0xa0c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_27 = 0xa0e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_28 = 0xa100;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_29 = 0xa120;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_30 = 0xa140;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_31 = 0xa160;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_32 = 0xa180;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_33 = 0xa1a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_34 = 0xa1c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_35 = 0xa1e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_36 = 0xa200;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_37 = 0xa220;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_38 = 0xa240;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_39 = 0xa260;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_40 = 0xa280;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_41 = 0xa2a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_42 = 0xa2c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_43 = 0xa2e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_44 = 0xa300;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_45 = 0xa320;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_46 = 0xa340;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_47 = 0xa360;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_48 = 0xa380;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_49 = 0xa3a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_50 = 0xa3c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_51 = 0xa3e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_52 = 0xa400;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_53 = 0xa420;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_54 = 0xa440;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_55 = 0xa460;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_56 = 0xa480;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_57 = 0xa4a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_58 = 0xa4c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_59 = 0xa4e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_60 = 0xa500;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_61 = 0xa520;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_62 = 0xa540;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_63 = 0xa560;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_64 = 0xa580;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_65 = 0xa5a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_66 = 0xa5c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_67 = 0xa5e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_68 = 0xa600;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_69 = 0xa620;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_70 = 0xa640;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_71 = 0xa660;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_72 = 0xa680;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_73 = 0xa6a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_74 = 0xa6c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_75 = 0xa6e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_76 = 0xa700;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_77 = 0xa720;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_78 = 0xa740;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_79 = 0xa760;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_80 = 0xa780;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_81 = 0xa7a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_82 = 0xa7c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_83 = 0xa7e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_84 = 0xa800;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_85 = 0xa820;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_86 = 0xa840;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_87 = 0xa860;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_88 = 0xa880;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_89 = 0xa8a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_90 = 0xa8c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_91 = 0xa8e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_92 = 0xa900;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_93 = 0xa920;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_94 = 0xa940;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_95 = 0xa960;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_96 = 0xa980;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_97 = 0xa9a0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_98 = 0xa9c0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_99 = 0xa9e0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_100 = 0xaa00;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_101 = 0xaa20;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_102 = 0xaa40;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_103 = 0xaa60;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_104 = 0xaa80;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_105 = 0xaaa0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_106 = 0xaac0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_107 = 0xaae0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_108 = 0xab00;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_109 = 0xab20;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_110 = 0xab40;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_111 = 0xab60;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_112 = 0xab80;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_113 = 0xaba0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_114 = 0xabc0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_115 = 0xabe0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_116 = 0xac00;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_117 = 0xac20;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_118 = 0xac40;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_119 = 0xac60;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_120 = 0xac80;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_121 = 0xaca0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_122 = 0xacc0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_123 = 0xace0;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_124 = 0xad00;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_125 = 0xad20;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_126 = 0xad40;
+uint256 internal constant CONSISTENCY_PRODUCTS_BASE_127 = 0xad60;
 
 // LIBRA_UNIVARIATES_LENGTH = BATCHED_RELATION_PARTIAL_LENGTH = 9
 uint256 internal constant LIBRA_UNIVARIATES_LENGTH = 0x9;
@@ -1544,7 +1476,7 @@ uint256 internal constant LIBRA_UNIVARIATES_LENGTH_MINUS_ONE = 0x8;
 // 1/256 mod p, computed as pow(256, p-2, p) where p = BN254 scalar field modulus
 // 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 uint256 internal constant INV_SUBGROUP_SIZE = 0x3033ea246e506e898e97f570caffd704cb0bb460313fb720b29e139e5c100001;
-uint256 internal constant LATER_SCRATCH_SPACE = 0xb600;
+uint256 internal constant LATER_SCRATCH_SPACE = 0xad80;
 
 /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
 /*                                    Temporary space - COMPLETE                                    */
@@ -1705,42 +1637,42 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
             //
             // Although defined at the top of the file, it is used towards the end of the algorithm when batching in the commitment scheme.
             function loadVk() {
-                mstore(Q_L_X_LOC, 0x2bf767443573556d83cd24a55462123f6765f3575d2d9e3cd599c787dedf0ffc)
-                mstore(Q_L_Y_LOC, 0x237aba99a70b546cc5af79d4d676a70cd42d9df9788a650d2b462e3666b1926b)
-                mstore(Q_R_X_LOC, 0x01281975d2d1e928070684512f569622e725bcf32e4d563943caab159c092492)
-                mstore(Q_R_Y_LOC, 0x2d8d42508ca8bbb0aef3b8de4ac833603eefc1da98ec9de73b8ebb9bc368f379)
-                mstore(Q_O_X_LOC, 0x2ad4ce8c96195bfcfadaf18a4760a013c04a5771e349374f2a8c340a7c293a93)
-                mstore(Q_O_Y_LOC, 0x2ffa03f21d2b276c08fcbdbfe921c85bc2dd47e7e95433b293d34da73c40e4b8)
-                mstore(Q_4_X_LOC, 0x24715992d63e52ce621511850851832c3630534c6a91455f7a47e2d920cab8a6)
-                mstore(Q_4_Y_LOC, 0x26b04f1ac03926339849919079597bdda311193be6b282186666bcd01290b62e)
-                mstore(Q_M_X_LOC, 0x1ee58ef91b149c08e29f00b43601b563ba6e060a2b39bcd0c14d7a27416ca7e8)
-                mstore(Q_M_Y_LOC, 0x287f8db85dbc13e9f72988dd0204c8394236a7be750bbf2192fbafc7f1898d0f)
-                mstore(Q_C_X_LOC, 0x2d2b6fcd8466d399c947008ce9b6ab593cc24b6bc1ec75f3cdbd7c927d24e879)
-                mstore(Q_C_Y_LOC, 0x2f3f77a1e505d063a3eeb67fd6c928f23f83a92eff9bad0089b3510a010dcbc4)
+                mstore(Q_L_X_LOC, 0x202f1845ca67f8e73eec721e21a4388b7f1d39680d682bf09d04e4ceeb9b802e)
+                mstore(Q_L_Y_LOC, 0x23129fd1348d4c023b29183cc5eef8bdd9f894f3e53228a2c5d564626f1bec90)
+                mstore(Q_R_X_LOC, 0x127ca2e1ee9f3aaa28912d3537c4b7130ff01d3a422deb35afe50ae0206a2bb5)
+                mstore(Q_R_Y_LOC, 0x0b2591dda1ac82a42aa5ce90e86237548a4b552642fc48e71130505217b16edd)
+                mstore(Q_O_X_LOC, 0x2c8647713530771e5a715b0bbdc205d292eec4efcdfffc9c13f5dfcdc0e951ed)
+                mstore(Q_O_Y_LOC, 0x2c23f468c378ad5d6ff1139576ea835d40aaecc3d65b4d3bf2a8a38cf9dc0b63)
+                mstore(Q_4_X_LOC, 0x2924bd481372f1a063623639f195832ff1d5ec789f012bc39fe220bf07244613)
+                mstore(Q_4_Y_LOC, 0x13131728730bc10e849e47a92d289edef7b7ccacdaeeb50199d9634bf97552ba)
+                mstore(Q_M_X_LOC, 0x04b68da0ebc9fd0a413ef05dc3e37821ef81ea3635a8ecfdb635b4a8cb4ab874)
+                mstore(Q_M_Y_LOC, 0x22fb1ffdeadac9122862be44feba7ddcd306dbee848ef4a98a701020ad0a36d5)
+                mstore(Q_C_X_LOC, 0x28997a05113e877c6b206add1b7a9faf4ab27831546675248d43ddd22d0390ea)
+                mstore(Q_C_Y_LOC, 0x11d8445a595dd6c34d83785adbc081fdb64ade3f472ac6e9469e09909cd540af)
                 mstore(Q_LOOKUP_X_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
                 mstore(Q_LOOKUP_Y_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
-                mstore(Q_ARITH_X_LOC, 0x1ea538a5b6b4b2a314d3c723f719980f28c8add8b12ed7d6bda967620a020bc9)
-                mstore(Q_ARITH_Y_LOC, 0x0d372b2a203cd03d5873c3cecdd559ef8f206ea959b9ea2a9d97f8ac5b9eb0a0)
-                mstore(Q_DELTA_RANGE_X_LOC, 0x11c4ba8647c7a793ad3746ba68c28c0ca1ae70ec11ad126f35613d8c957a2c52)
-                mstore(Q_DELTA_RANGE_Y_LOC, 0x16dab29da9fbc5fe1c6a0db326c98bb0ed16299389d6ea0fff828ff499a30b17)
+                mstore(Q_ARITH_X_LOC, 0x2e2da2877f0e5287d85e8e46394cd27cacdc9d36704400bb3fc2798af7dd90ef)
+                mstore(Q_ARITH_Y_LOC, 0x257c54c06485c507a9f2b0c506706c8b610af8098d37b94629f92d6585faea1b)
+                mstore(Q_DELTA_RANGE_X_LOC, 0x0b7be80672e24084a88ee0955fbdae62109a5f02f8403f2e931c718fb9d4b8a0)
+                mstore(Q_DELTA_RANGE_Y_LOC, 0x08d4907d21a9fee1e5011a0a215d315f84dfb5be15e5e0af061d9443be32a050)
                 mstore(Q_ELLIPTIC_X_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
                 mstore(Q_ELLIPTIC_Y_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
-                mstore(Q_MEMORY_X_LOC, 0x2c972c26c25b4f7308b9e7a9b3d8f8f1b956ae4f736019e8e983f6eed9a1c263)
-                mstore(Q_MEMORY_Y_LOC, 0x067bb9b3971ccf3cc83aa1f2afc0a787b5579bbb2eaabda0d974edd9a9be6088)
+                mstore(Q_MEMORY_X_LOC, 0x01c7e5c747fbff71610f8d35f0d9329b74495f711d2fccfe4e8b1d564b644751)
+                mstore(Q_MEMORY_Y_LOC, 0x1cab0b71c0f0e8ad6196ba608895945a3f44f38ffa6d583b1519db5e4e6b5bec)
                 mstore(Q_NNF_X_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
                 mstore(Q_NNF_Y_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
-                mstore(Q_POSEIDON_2_EXTERNAL_X_LOC, 0x1c5f43b8b141597e9ee279e0505249e53762a574c39feef861ed7a87b2847d02)
-                mstore(Q_POSEIDON_2_EXTERNAL_Y_LOC, 0x1a79f10d6e2e848207be70df0e9c439e37f70870ae429fb056bde3f2e36d5643)
-                mstore(Q_POSEIDON_2_INTERNAL_X_LOC, 0x01f1ec39bed16f83673d642e35967cff4db069562bad47ef413e9c837ec17f0d)
-                mstore(Q_POSEIDON_2_INTERNAL_Y_LOC, 0x2f00d1fecc877bc267c2028aba626a253fa5da9776cb47c6cbfe281deb5538c9)
-                mstore(SIGMA_1_X_LOC, 0x2fc29aa296971840c0dd249164f6dd3fd11ee9746f0d860c0bc28fa3d55a9790)
-                mstore(SIGMA_1_Y_LOC, 0x1dc28de4f30c4388c815b40c73100a91acd1bbcc8e020392d8fb12bb02a429cd)
-                mstore(SIGMA_2_X_LOC, 0x3014966ca1f764d93690e368c9339e2fa3ccb50ab5a0f872059152f7cc7178d0)
-                mstore(SIGMA_2_Y_LOC, 0x0de583af72f356f4210c78499137e2bfd047151a337b72ab18b65ebd3fc09455)
-                mstore(SIGMA_3_X_LOC, 0x14951c1531d417f3ef2d18686ad111349696894cb956d9ff2ea7065ae1a405ea)
-                mstore(SIGMA_3_Y_LOC, 0x1fb0c599787e26e63acbcfa4ac1191fc895d2970ed2578ae96b37e58e367375e)
-                mstore(SIGMA_4_X_LOC, 0x14922d14548da88ae8c8d56761e77835c2f4d8585e54e342f2f29ea02a2459ec)
-                mstore(SIGMA_4_Y_LOC, 0x2ed26b7d55552ccfe232e4cd88044b35ce8ec4fce496a48d8df806e3c9942b8c)
+                mstore(Q_POSEIDON_2_EXTERNAL_X_LOC, 0x006d37b65878d483b44ccee29dcd4c84b88de59a9ea3a175b9652728944c9798)
+                mstore(Q_POSEIDON_2_EXTERNAL_Y_LOC, 0x05d7b0582b0e609092dbef66db9066c1f586678ec6e916d6339feb784994996c)
+                mstore(Q_POSEIDON_2_INTERNAL_X_LOC, 0x278a318cf31d6696056a8d7a0fd4bb5d0834bbc2368e9d521a25d97a4bc1cdf7)
+                mstore(Q_POSEIDON_2_INTERNAL_Y_LOC, 0x0679c726ddd60627fdc520bd66253bb39c4e7baed963f8847f2e1c500dab3340)
+                mstore(SIGMA_1_X_LOC, 0x0fb923fd48e35f7f57441924003526e3f8323403dc5627349fb7331386ab47a1)
+                mstore(SIGMA_1_Y_LOC, 0x18534228c2fc62dc954da33396da5e3b0816802d5b96bb767f8ec1026630a9f7)
+                mstore(SIGMA_2_X_LOC, 0x17eefc8215e89ab339fcc202463444004660ba6f796fb661fda8af51d54197e8)
+                mstore(SIGMA_2_Y_LOC, 0x276ea8ebdf253267adcf1e3966366bc077f8fcec3a6ef6ad4b7f3e4f01d17d75)
+                mstore(SIGMA_3_X_LOC, 0x17d3b748092ad0b9b9e26ef0f14ba9138001742c0923d4f1686ecc3d6c80c6fc)
+                mstore(SIGMA_3_Y_LOC, 0x1de71d730bdf18bdc8ea8d219a765a47dcfacabfcc3eac33c1ceb01bc19a6164)
+                mstore(SIGMA_4_X_LOC, 0x29e9ebcb0d388b3bd1c077d44bfead0bdf377d506362299465028ac69f43b2c4)
+                mstore(SIGMA_4_Y_LOC, 0x0a8c94aaf329444e0770233ce229aa73ffa10beb6130cdf9ce1ceb1e83f99350)
                 mstore(TABLE_1_X_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
                 mstore(TABLE_1_Y_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
                 mstore(TABLE_2_X_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
@@ -1749,18 +1681,18 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                 mstore(TABLE_3_Y_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
                 mstore(TABLE_4_X_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
                 mstore(TABLE_4_Y_LOC, 0x0000000000000000000000000000000000000000000000000000000000000000)
-                mstore(ID_1_X_LOC, 0x0192f476b68c2fb59ea2334d2fe6090f24c6780dd8281781b28e66b0ba671b10)
-                mstore(ID_1_Y_LOC, 0x2881cf4960c44cc61ec2895c8fdd3596fa3ab94d350254d34f85f33d2dc18d61)
-                mstore(ID_2_X_LOC, 0x2db5f8b511cbcc8c710e6d26e51dc272459482af0b95d67e828848bdedaf770a)
-                mstore(ID_2_Y_LOC, 0x0e1c8cbc9daee6b3a69dadc463ba55e8718f15592a9adb2c24b7217be803ffcf)
-                mstore(ID_3_X_LOC, 0x15fe5bfb4cb5dae5e7e07e5a3ab05450d123ca1e2cd01e6cf727dcf0cbfaf832)
-                mstore(ID_3_Y_LOC, 0x28ea5c1dd188cd124546b400480d41f0700d6d582126434fbf8cdce7764ed3ca)
-                mstore(ID_4_X_LOC, 0x12402e3e52f4bbdb6b2b7d2e463e82287454a0df516ec0ed04a4969807775a94)
-                mstore(ID_4_Y_LOC, 0x0e0f5abbac25852d599d64b6977de8839a20c0b37957c9b885098e89050eaaa6)
+                mstore(ID_1_X_LOC, 0x0e8dcd19b9a14460ddfd3d14abe255969d6439dcecb93594655945e177f91175)
+                mstore(ID_1_Y_LOC, 0x2e2b6b95ce9a5757e9a8597c9e67f540ebb61372aaa3fb617e594f48d924299b)
+                mstore(ID_2_X_LOC, 0x12e4ef9489cd8674ec6ddc863bfc63986ce608e92feadc42c7b8d244cc366db4)
+                mstore(ID_2_Y_LOC, 0x06eb847979ab83674f86242d7fd3a52092c22a03e01a14272933e064a77238bf)
+                mstore(ID_3_X_LOC, 0x2bc677f9154f9b6d9648b5b7c92b3e6a9ab8dfb9f140cd56ee1f7e3e8a216746)
+                mstore(ID_3_Y_LOC, 0x2865c200c4cb63d0d4882da298e982a2fc6b6ec859235fd87c7297bc557a7b61)
+                mstore(ID_4_X_LOC, 0x1b78c5483335ece4d41015b57a586776c82ba17654fc5ead73ffd69338dc6513)
+                mstore(ID_4_Y_LOC, 0x0d88071330072c2b364937664a8ad863146332642399378567e5ddcbf70806d5)
                 mstore(LAGRANGE_FIRST_X_LOC, 0x2a56ce41f6b0be13b9c26747621b821eee81b23a887f299049b14c11e98460d6)
                 mstore(LAGRANGE_FIRST_Y_LOC, 0x1aa98f2de3ddda547d8f6de4e725ded5827d6338c78656c0d12ca1aea6ef2c7c)
-                mstore(LAGRANGE_LAST_X_LOC, 0x23bb122f09c59413fa14f5a5f39113fa0238e863a4d8033a3b7a80a6707f7b82)
-                mstore(LAGRANGE_LAST_Y_LOC, 0x26f28b664db58a10f411acd01625820a65606eb7e4dbc1e91bc712a6e2a9e49b)
+                mstore(LAGRANGE_LAST_X_LOC, 0x1e8965a2bd261c2e041efd1f846e9cd68630028b9ca1571d873f62f4955d991e)
+                mstore(LAGRANGE_LAST_Y_LOC, 0x2e0178dd67a496e3894cbfad342e2fdb4bbca34d97e977cd9385a52f5fe3cb34)
             }
 
             // Prime field order - placing on the stack
@@ -2109,9 +2041,9 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                 // The format of these commitments are proof points, which are explained above
                 // 0x40 * (logN - 1)
 
-                mcopy(0x20, GEMINI_FOLD_UNIVARIATE_0_X_LOC, 0x380)
+                mcopy(0x20, GEMINI_FOLD_UNIVARIATE_0_X_LOC, 0x340)
 
-                prev_challenge := mod(keccak256(0x00, 0x3a0), p)
+                prev_challenge := mod(keccak256(0x00, 0x360), p)
                 mstore(0x00, prev_challenge)
 
                 let geminiR := and(prev_challenge, LOWER_127_MASK)
@@ -2124,8 +2056,8 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                 // The shplonk nu challenge hashes gemini A evaluations + libra poly evaluations
                 // ZK: 0x20 * (logN + 4) = 0x20 * 19 = 0x260
 
-                mcopy(0x20, GEMINI_A_EVAL_0, 0x260)
-                prev_challenge := mod(keccak256(0x00, 0x280), p)
+                mcopy(0x20, GEMINI_A_EVAL_0, 0x240)
+                prev_challenge := mod(keccak256(0x00, 0x260), p)
                 mstore(0x00, prev_challenge)
 
                 let shplonkNu := and(prev_challenge, LOWER_127_MASK)
@@ -2309,7 +2241,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                     // This requires the barycentric inverses to be computed for each round
                     // Write all of the non inverted barycentric denominators into memory
                     let accumulator := 1
-                    let temp := FOLD_POS_EVALUATIONS_14_LOC // we use fold pos evaluations as we add 0x20 immediately to the pointer to get `BARYCENTRIC_TEMP_0_LOC`
+                    let temp := FOLD_POS_EVALUATIONS_13_LOC // we use fold pos evaluations as we add 0x20 immediately to the pointer to get `BARYCENTRIC_TEMP_0_LOC`
                     let bary_centric_inverses_off := BARYCENTRIC_DENOMINATOR_INVERSES_0_0_LOC
                     {
                         let round_challenge_off := SUM_U_CHALLENGE_0
@@ -2477,8 +2409,6 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                    mstore(POWERS_OF_EVALUATION_CHALLENGE_12_LOC, cache)
                    cache := mulmod(cache, cache, p)
                    mstore(POWERS_OF_EVALUATION_CHALLENGE_13_LOC, cache)
-                   cache := mulmod(cache, cache, p)
-                   mstore(POWERS_OF_EVALUATION_CHALLENGE_14_LOC, cache)
 /// {{ UNROLL_SECTION_END POWERS_OF_EVALUATION_COMPUTATION }}
 
                         // Element 0: gemini_r (seed)
@@ -2630,15 +2560,6 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                            mstore(TEMP_13_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
-                       // INVERTED_CHALLENGE_POW_MINUS_U_14
-                       {
-                           let u := mload(SUM_U_CHALLENGE_14)
-                           let challPow := mload(POWERS_OF_EVALUATION_CHALLENGE_14_LOC)
-                           let val := addmod(mulmod(challPow, addmod(1, sub(p, u), p), p), u, p)
-                           mstore(INVERTED_CHALLENGE_POW_MINUS_U_14_LOC, val)
-                           mstore(TEMP_14_LOC, accumulator)
-                           accumulator := mulmod(accumulator, val, p)
-                       }
 
                      // Accumulate pos inverted denom
                        // Elements LOG_N+1..2*LOG_N: POS_INVERTED_DENOM
@@ -2647,105 +2568,98 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_0_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_0_LOC, val)
-                        mstore(TEMP_15_LOC, accumulator)
+                        mstore(TEMP_14_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_1
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_1_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_1_LOC, val)
-                        mstore(TEMP_16_LOC, accumulator)
+                        mstore(TEMP_15_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_2
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_2_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_2_LOC, val)
-                        mstore(TEMP_17_LOC, accumulator)
+                        mstore(TEMP_16_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_3
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_3_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_3_LOC, val)
-                        mstore(TEMP_18_LOC, accumulator)
+                        mstore(TEMP_17_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_4
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_4_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_4_LOC, val)
-                        mstore(TEMP_19_LOC, accumulator)
+                        mstore(TEMP_18_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_5
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_5_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_5_LOC, val)
-                        mstore(TEMP_20_LOC, accumulator)
+                        mstore(TEMP_19_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_6
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_6_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_6_LOC, val)
-                        mstore(TEMP_21_LOC, accumulator)
+                        mstore(TEMP_20_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_7
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_7_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_7_LOC, val)
-                        mstore(TEMP_22_LOC, accumulator)
+                        mstore(TEMP_21_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_8
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_8_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_8_LOC, val)
-                        mstore(TEMP_23_LOC, accumulator)
+                        mstore(TEMP_22_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_9
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_9_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_9_LOC, val)
-                        mstore(TEMP_24_LOC, accumulator)
+                        mstore(TEMP_23_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_10
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_10_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_10_LOC, val)
-                        mstore(TEMP_25_LOC, accumulator)
+                        mstore(TEMP_24_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_11
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_11_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_11_LOC, val)
-                        mstore(TEMP_26_LOC, accumulator)
+                        mstore(TEMP_25_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_12
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_12_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_12_LOC, val)
-                        mstore(TEMP_27_LOC, accumulator)
+                        mstore(TEMP_26_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
                     // POS_INVERTED_DENOM_13
                     {
                         let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_13_LOC))        , p)
                         mstore(POS_INVERTED_DENOM_13_LOC, val)
-                        mstore(TEMP_28_LOC, accumulator)
-                        accumulator := mulmod(accumulator, val, p)
-                    }
-                    // POS_INVERTED_DENOM_14
-                    {
-                        let val := addmod(eval_challenge, sub(p, mload(POWERS_OF_EVALUATION_CHALLENGE_14_LOC))        , p)
-                        mstore(POS_INVERTED_DENOM_14_LOC, val)
-                        mstore(TEMP_29_LOC, accumulator)
+                        mstore(TEMP_27_LOC, accumulator)
                         accumulator := mulmod(accumulator, val, p)
                     }
 
@@ -2754,91 +2668,85 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_0_LOC), p)
                            mstore(NEG_INVERTED_DENOM_0_LOC, val)
-                           mstore(TEMP_30_LOC, accumulator)
+                           mstore(TEMP_28_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_1_LOC), p)
                            mstore(NEG_INVERTED_DENOM_1_LOC, val)
-                           mstore(TEMP_31_LOC, accumulator)
+                           mstore(TEMP_29_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_2_LOC), p)
                            mstore(NEG_INVERTED_DENOM_2_LOC, val)
-                           mstore(TEMP_32_LOC, accumulator)
+                           mstore(TEMP_30_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_3_LOC), p)
                            mstore(NEG_INVERTED_DENOM_3_LOC, val)
-                           mstore(TEMP_33_LOC, accumulator)
+                           mstore(TEMP_31_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_4_LOC), p)
                            mstore(NEG_INVERTED_DENOM_4_LOC, val)
-                           mstore(TEMP_34_LOC, accumulator)
+                           mstore(TEMP_32_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_5_LOC), p)
                            mstore(NEG_INVERTED_DENOM_5_LOC, val)
-                           mstore(TEMP_35_LOC, accumulator)
+                           mstore(TEMP_33_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_6_LOC), p)
                            mstore(NEG_INVERTED_DENOM_6_LOC, val)
-                           mstore(TEMP_36_LOC, accumulator)
+                           mstore(TEMP_34_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_7_LOC), p)
                            mstore(NEG_INVERTED_DENOM_7_LOC, val)
-                           mstore(TEMP_37_LOC, accumulator)
+                           mstore(TEMP_35_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_8_LOC), p)
                            mstore(NEG_INVERTED_DENOM_8_LOC, val)
-                           mstore(TEMP_38_LOC, accumulator)
+                           mstore(TEMP_36_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_9_LOC), p)
                            mstore(NEG_INVERTED_DENOM_9_LOC, val)
-                           mstore(TEMP_39_LOC, accumulator)
+                           mstore(TEMP_37_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_10_LOC), p)
                            mstore(NEG_INVERTED_DENOM_10_LOC, val)
-                           mstore(TEMP_40_LOC, accumulator)
+                           mstore(TEMP_38_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_11_LOC), p)
                            mstore(NEG_INVERTED_DENOM_11_LOC, val)
-                           mstore(TEMP_41_LOC, accumulator)
+                           mstore(TEMP_39_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_12_LOC), p)
                            mstore(NEG_INVERTED_DENOM_12_LOC, val)
-                           mstore(TEMP_42_LOC, accumulator)
+                           mstore(TEMP_40_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
                        {
                            let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_13_LOC), p)
                            mstore(NEG_INVERTED_DENOM_13_LOC, val)
-                           mstore(TEMP_43_LOC, accumulator)
-                           accumulator := mulmod(accumulator, val, p)
-                       }
-                       {
-                           let val := addmod(eval_challenge, mload(POWERS_OF_EVALUATION_CHALLENGE_14_LOC), p)
-                           mstore(NEG_INVERTED_DENOM_14_LOC, val)
-                           mstore(TEMP_44_LOC, accumulator)
+                           mstore(TEMP_41_LOC, accumulator)
                            accumulator := mulmod(accumulator, val, p)
                        }
 /// {{ UNROLL_SECTION_END ACCUMULATE_INVERSES }}
@@ -2868,196 +2776,178 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                         // Extract shplemini inverses in strict reverse order.
                         {
                         /// {{ UNROLL_SECTION_START COLLECT_INVERSES }}
-                       // i = 15
+                       // i = 14
                        // NEG_INVERTED_DENOM (LOG_N elements, reverse) -- last group appended
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_44_LOC), p)
-                           accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_14_LOC), p)
-                           mstore(NEG_INVERTED_DENOM_14_LOC, tmp)
-                   }
-            // i = 14
-                       {
-                           let tmp := mulmod(accumulator, mload(TEMP_43_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_41_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_13_LOC), p)
                            mstore(NEG_INVERTED_DENOM_13_LOC, tmp)
                    }
             // i = 13
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_42_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_40_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_12_LOC), p)
                            mstore(NEG_INVERTED_DENOM_12_LOC, tmp)
                    }
             // i = 12
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_41_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_39_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_11_LOC), p)
                            mstore(NEG_INVERTED_DENOM_11_LOC, tmp)
                    }
             // i = 11
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_40_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_38_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_10_LOC), p)
                            mstore(NEG_INVERTED_DENOM_10_LOC, tmp)
                    }
             // i = 10
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_39_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_37_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_9_LOC), p)
                            mstore(NEG_INVERTED_DENOM_9_LOC, tmp)
                    }
             // i = 9
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_38_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_36_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_8_LOC), p)
                            mstore(NEG_INVERTED_DENOM_8_LOC, tmp)
                    }
             // i = 8
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_37_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_35_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_7_LOC), p)
                            mstore(NEG_INVERTED_DENOM_7_LOC, tmp)
                    }
             // i = 7
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_36_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_34_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_6_LOC), p)
                            mstore(NEG_INVERTED_DENOM_6_LOC, tmp)
                    }
             // i = 6
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_35_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_33_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_5_LOC), p)
                            mstore(NEG_INVERTED_DENOM_5_LOC, tmp)
                    }
             // i = 5
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_34_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_32_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_4_LOC), p)
                            mstore(NEG_INVERTED_DENOM_4_LOC, tmp)
                    }
             // i = 4
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_33_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_31_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_3_LOC), p)
                            mstore(NEG_INVERTED_DENOM_3_LOC, tmp)
                    }
             // i = 3
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_32_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_30_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_2_LOC), p)
                            mstore(NEG_INVERTED_DENOM_2_LOC, tmp)
                    }
             // i = 2
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_31_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_29_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_1_LOC), p)
                            mstore(NEG_INVERTED_DENOM_1_LOC, tmp)
                    }
             // i = 1
                        {
-                           let tmp := mulmod(accumulator, mload(TEMP_30_LOC), p)
+                           let tmp := mulmod(accumulator, mload(TEMP_28_LOC), p)
                            accumulator := mulmod(accumulator, mload(NEG_INVERTED_DENOM_0_LOC), p)
                            mstore(NEG_INVERTED_DENOM_0_LOC, tmp)
                    }
 
-            // Unrolled for LOG_N = 15
-            // i = 15
-            {
-                let tmp := mulmod(accumulator, mload(TEMP_29_LOC), p)
-                accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_14_LOC), p)
-                mstore(POS_INVERTED_DENOM_14_LOC, tmp)
-            }
+            // Unrolled for LOG_N = 14
             // i = 14
             {
-                let tmp := mulmod(accumulator, mload(TEMP_28_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_27_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_13_LOC), p)
                 mstore(POS_INVERTED_DENOM_13_LOC, tmp)
             }
             // i = 13
             {
-                let tmp := mulmod(accumulator, mload(TEMP_27_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_26_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_12_LOC), p)
                 mstore(POS_INVERTED_DENOM_12_LOC, tmp)
             }
             // i = 12
             {
-                let tmp := mulmod(accumulator, mload(TEMP_26_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_25_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_11_LOC), p)
                 mstore(POS_INVERTED_DENOM_11_LOC, tmp)
             }
             // i = 11
             {
-                let tmp := mulmod(accumulator, mload(TEMP_25_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_24_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_10_LOC), p)
                 mstore(POS_INVERTED_DENOM_10_LOC, tmp)
             }
             // i = 10
             {
-                let tmp := mulmod(accumulator, mload(TEMP_24_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_23_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_9_LOC), p)
                 mstore(POS_INVERTED_DENOM_9_LOC, tmp)
             }
             // i = 9
             {
-                let tmp := mulmod(accumulator, mload(TEMP_23_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_22_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_8_LOC), p)
                 mstore(POS_INVERTED_DENOM_8_LOC, tmp)
             }
             // i = 8
             {
-                let tmp := mulmod(accumulator, mload(TEMP_22_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_21_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_7_LOC), p)
                 mstore(POS_INVERTED_DENOM_7_LOC, tmp)
             }
             // i = 7
             {
-                let tmp := mulmod(accumulator, mload(TEMP_21_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_20_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_6_LOC), p)
                 mstore(POS_INVERTED_DENOM_6_LOC, tmp)
             }
             // i = 6
             {
-                let tmp := mulmod(accumulator, mload(TEMP_20_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_19_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_5_LOC), p)
                 mstore(POS_INVERTED_DENOM_5_LOC, tmp)
             }
             // i = 5
             {
-                let tmp := mulmod(accumulator, mload(TEMP_19_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_18_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_4_LOC), p)
                 mstore(POS_INVERTED_DENOM_4_LOC, tmp)
             }
             // i = 4
             {
-                let tmp := mulmod(accumulator, mload(TEMP_18_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_17_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_3_LOC), p)
                 mstore(POS_INVERTED_DENOM_3_LOC, tmp)
             }
             // i = 3
             {
-                let tmp := mulmod(accumulator, mload(TEMP_17_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_16_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_2_LOC), p)
                 mstore(POS_INVERTED_DENOM_2_LOC, tmp)
             }
             // i = 2
             {
-                let tmp := mulmod(accumulator, mload(TEMP_16_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_15_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_1_LOC), p)
                 mstore(POS_INVERTED_DENOM_1_LOC, tmp)
             }
             // i = 1
             {
-                let tmp := mulmod(accumulator, mload(TEMP_15_LOC), p)
+                let tmp := mulmod(accumulator, mload(TEMP_14_LOC), p)
                 accumulator := mulmod(accumulator, mload(POS_INVERTED_DENOM_0_LOC), p)
                 mstore(POS_INVERTED_DENOM_0_LOC, tmp)
             }
 
-            // i = 15
-            {
-                let tmp := mulmod(accumulator, mload(TEMP_14_LOC), p)
-                accumulator := mulmod(accumulator, mload(INVERTED_CHALLENGE_POW_MINUS_U_14_LOC), p)
-                mstore(INVERTED_CHALLENGE_POW_MINUS_U_14_LOC, tmp)
-            }
             // i = 14
             {
                 let tmp := mulmod(accumulator, mload(TEMP_13_LOC), p)
@@ -4677,13 +4567,13 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
 
             // Compute fold pos evaluations
             {
-                mstore(CHALL_POW_LOC, POWERS_OF_EVALUATION_CHALLENGE_14_LOC)
-                mstore(SUMCHECK_U_LOC, SUM_U_CHALLENGE_14)
-                mstore(GEMINI_A_LOC, GEMINI_A_EVAL_14)
+                mstore(CHALL_POW_LOC, POWERS_OF_EVALUATION_CHALLENGE_13_LOC)
+                mstore(SUMCHECK_U_LOC, SUM_U_CHALLENGE_13)
+                mstore(GEMINI_A_LOC, GEMINI_A_EVAL_13)
 
                 // Inversion of this value was included in batch inversion above
-                let inverted_chall_pow_minus_u_loc := INVERTED_CHALLENGE_POW_MINUS_U_14_LOC
-                let fold_pos_off := FOLD_POS_EVALUATIONS_14_LOC
+                let inverted_chall_pow_minus_u_loc := INVERTED_CHALLENGE_POW_MINUS_U_13_LOC
+                let fold_pos_off := FOLD_POS_EVALUATIONS_13_LOC
 
                 let batchedEvalAcc := batched_evaluation
                 for { let i := LOG_N } gt(i, 0) { i := sub(i, 1) } {
@@ -4822,9 +4712,9 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                 constant_term_acc := addmod(constant_term_acc, mulmod(scaling_factor, mload(LIBRA_POLY_EVAL_3_LOC), p), p)
 
                 // Group scalars by underlying commitment: [G], [A] (sum of three openings), [Q].
-                mstore(BATCH_SCALAR_52_LOC, libra_scalar_0)
-                mstore(BATCH_SCALAR_53_LOC, addmod(addmod(libra_scalar_1, libra_scalar_2, p), libra_scalar_3, p))
-                mstore(BATCH_SCALAR_54_LOC, libra_scalar_4)
+                mstore(BATCH_SCALAR_51_LOC, libra_scalar_0)
+                mstore(BATCH_SCALAR_52_LOC, addmod(addmod(libra_scalar_1, libra_scalar_2, p), libra_scalar_3, p))
+                mstore(BATCH_SCALAR_53_LOC, libra_scalar_4)
             }
 
             /*´:°•.°+.*•´.*:˚.°*.˚•´.°:°•.°•.*•´.*:˚.°*.˚•´.°:°•.°+.*•´.*:*/
@@ -4862,7 +4752,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                     let u_loc := SUM_U_CHALLENGE_0
                     let challenge_base := CHALLENGE_POLY_LAGRANGE_BASE_1
                     // Upper bound of this loop is LIBRA_UNIVARIATES_LENGTH * LOG_N - this is inserted in code templating depending on LOG_N
-                    for { } lt(challenge_base, CHALLENGE_POLY_LAGRANGE_BASE_135) { } {
+                    for { } lt(challenge_base, CHALLENGE_POLY_LAGRANGE_BASE_126) { } {
                         let u_round := mload(u_loc)
 
                         // [currIdx] = 1
@@ -4886,7 +4776,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
 
                 // Step 3: Compute the active challenge-poly denominators and L_|H|(r)'s denominator.
                 {
-                    let challenge_poly_denom_end := add(CONSISTENCY_DENOMINATORS_BASE_135, 0x20)
+                    let challenge_poly_denom_end := add(CONSISTENCY_DENOMINATORS_BASE_126, 0x20)
                     let root_power := 1
                     let consistency_base := CONSISTENCY_DENOMINATORS_BASE_0
                     for { } lt(consistency_base, challenge_poly_denom_end) { } {
@@ -4903,7 +4793,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
 
                 // Step 4: Batch invert the active denominators plus L_|H|(r)'s denominator.
                 {
-                    let final_product_pointer := add(CONSISTENCY_PRODUCTS_BASE_135, 0x20)
+                    let final_product_pointer := add(CONSISTENCY_PRODUCTS_BASE_126, 0x20)
                     let batch_product_end := add(final_product_pointer, 0x20)
 
                     // Forward pass: accumulate products
@@ -4944,8 +4834,8 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                     }
 
                     // Backward pass: compute individual inverses
-                    let products_pointer := CONSISTENCY_PRODUCTS_BASE_135
-                    let denoms_pointer := add(CONSISTENCY_DENOMINATORS_BASE_135, 0x20)
+                    let products_pointer := CONSISTENCY_PRODUCTS_BASE_126
+                    let denoms_pointer := add(CONSISTENCY_DENOMINATORS_BASE_126, 0x20)
                     for { } gt(denoms_pointer, CONSISTENCY_DENOMINATORS_BASE_0) { } {
                         let val := mulmod(
                             accumulator,
@@ -4968,7 +4858,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
 
                 // Step 5: Compute challengePolyEval = sum(lagrange[i] * invDenom[i]) * numerator
                 let challenge_poly_eval := 0
-                let challenge_poly_lagrange_end := add(CHALLENGE_POLY_LAGRANGE_BASE_135, 0x20)
+                let challenge_poly_lagrange_end := add(CHALLENGE_POLY_LAGRANGE_BASE_126, 0x20)
                 let lagrange_pointer := CHALLENGE_POLY_LAGRANGE_BASE_0
                 let denom_pointer := CONSISTENCY_DENOMINATORS_BASE_0
                 for { } lt(lagrange_pointer, challenge_poly_lagrange_end) { } {
@@ -4991,7 +4881,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
 
                 let lagrange_first := mulmod(mload(CONSISTENCY_DENOMINATORS_BASE_0), numerator, p)
                 let lagrange_last := mulmod(
-                    mload(CONSISTENCY_DENOMINATORS_BASE_136),
+                    mload(CONSISTENCY_DENOMINATORS_BASE_127),
                     numerator,
                     p
                 )
@@ -5611,13 +5501,6 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                             and(precomp_success_flag, staticcall(gas(), 7, G1_LOCATION, 0x60, ACCUMULATOR_2, 0x40))
                         precomp_success_flag :=
                             and(precomp_success_flag, staticcall(gas(), 6, ACCUMULATOR, 0x80, ACCUMULATOR, 0x40))
-
-                        mcopy(G1_LOCATION, GEMINI_FOLD_UNIVARIATE_13_X_LOC, 0x40)
-                        mstore(SCALAR_LOCATION, mload(BATCH_SCALAR_51_LOC))
-                        precomp_success_flag :=
-                            and(precomp_success_flag, staticcall(gas(), 7, G1_LOCATION, 0x60, ACCUMULATOR_2, 0x40))
-                        precomp_success_flag :=
-                            and(precomp_success_flag, staticcall(gas(), 6, ACCUMULATOR, 0x80, ACCUMULATOR, 0x40))
 /// {{ UNROLL_SECTION_END ACCUMULATE_GEMINI_FOLD_UNIVARIATE }}
                     }
                 }
@@ -5626,7 +5509,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                 {
                     // scalar[52] * libraConcat (libraCommitments[0])
                     mcopy(G1_LOCATION, LIBRA_CONCAT_X_LOC, 0x40)
-                    mstore(SCALAR_LOCATION, mload(BATCH_SCALAR_52_LOC))
+                    mstore(SCALAR_LOCATION, mload(BATCH_SCALAR_51_LOC))
                     precomp_success_flag := and(
                         precomp_success_flag,
                         staticcall(gas(), 7, G1_LOCATION, 0x60, ACCUMULATOR_2, 0x40)
@@ -5638,7 +5521,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
 
                     // scalar[53] * libraGrandProduct (libraCommitments[1])
                     mcopy(G1_LOCATION, LIBRA_GRAND_PRODUCT_X_LOC, 0x40)
-                    mstore(SCALAR_LOCATION, mload(BATCH_SCALAR_53_LOC))
+                    mstore(SCALAR_LOCATION, mload(BATCH_SCALAR_52_LOC))
                     precomp_success_flag := and(
                         precomp_success_flag,
                         staticcall(gas(), 7, G1_LOCATION, 0x60, ACCUMULATOR_2, 0x40)
@@ -5650,7 +5533,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
 
                     // scalar[54] * libraQuotient (libraCommitments[2])
                     mcopy(G1_LOCATION, LIBRA_QUOTIENT_X_LOC, 0x40)
-                    mstore(SCALAR_LOCATION, mload(BATCH_SCALAR_54_LOC))
+                    mstore(SCALAR_LOCATION, mload(BATCH_SCALAR_53_LOC))
                     precomp_success_flag := and(
                         precomp_success_flag,
                         staticcall(gas(), 7, G1_LOCATION, 0x60, ACCUMULATOR_2, 0x40)

@@ -101,7 +101,7 @@ describe("Semantic public-input index trace", function () {
     await tree.insert(dep.commitment);
     const root = tree.getRoot();
 
-    const spendScalar = await userSpendScalar(alice.address);
+    const spendScalar = await userSpendScalar(alice);
     const change = await mintSelfNote(
       evenYEphemeral(4242n),
       60n,
@@ -162,7 +162,7 @@ describe("Semantic public-input index trace", function () {
       PARENTS_HIDDEN,
     );
 
-    const spendScalar = await userSpendScalar(alice.address);
+    const spendScalar = await userSpendScalar(alice);
     const change = await mintSelfNote(
       evenYEphemeral(7007n),
       70n,
@@ -336,7 +336,7 @@ describe("Semantic public-input index trace", function () {
     const outNote = await mintSelfNote(
       evenYEphemeral(3131n),
       value,
-      await userSpendScalar(alice.address),
+      await userSpendScalar(alice),
       asset,
     );
     const inputs: PublicClaimInputs = {
@@ -644,20 +644,16 @@ describe("Semantic public-input index trace", function () {
       outLeaf: out.commitment.toBigInt(),
       asset: asset.toBigInt(),
     });
-    const sigA = await frostSign(account.gpk, account.shares, quorum, m);
-    const sigB = await frostSign(account.gpk, account.shares, quorum, m);
+    const sig = await frostSign(account.gpk, account.shares, quorum, m);
 
     const proof = await proveJoinMultisig({
       compliancePk: COMPLIANCE_PK,
-      gpkA: account.gpk,
-      frostRA: sigA.R,
-      frostZA: toFr(sigA.z),
+      gpk: account.gpk,
+      frostR: sig.R,
+      frostZ: toFr(sig.z),
       noteA: msA.noteInput,
       indexA: 1,
       pathA: tree.getMerklePath(1),
-      gpkB: account.gpk,
-      frostRB: sigB.R,
-      frostZB: toFr(sigB.z),
       noteB: msB.noteInput,
       indexB: 2,
       pathB: tree.getMerklePath(2),

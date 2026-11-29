@@ -7,6 +7,7 @@ import {
   mintIncomingNote,
   evenYEphemeral,
   newSeededTree,
+  testKeyRepository,
   COMPLIANCE_PK,
   COMPLIANCE_SK,
 } from "../helpers/fixtures";
@@ -16,7 +17,6 @@ import {
   addressToFr,
   packParents,
   PARENTS_HIDDEN,
-  publicKey,
   recoverEvenY,
   deriveCek,
   demDecrypt,
@@ -28,15 +28,20 @@ const ZERO_PATH = () => Array(32).fill(toFr(0n));
 
 describe("DarkPool Behavior: Private Transfer", function () {
   it("should execute a valid transfer from Alice to Bob", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
+    const { darkPool, token, alice, bob } = await loadFixture(
+      deployDarkPoolFixture,
+    );
     const assetFr = addressToFr(await token.getAddress());
 
     const dep = await makeDeposit(darkPool, token, alice, 100n);
     const tree = await newSeededTree();
     await tree.insert(dep.commitment);
 
-    const bobInKey = evenYEphemeral(555n);
-    const bobInPub = publicKey(bobInKey);
+    const bobAddress = await (
+      await testKeyRepository(bob)
+    ).nextIncomingAddress();
+    const bobInKey = bobAddress.inKey;
+    const bobInPub = bobAddress.inPub;
 
     const parents = packParents([{ leafIndex: 1 }, { leafIndex: 0 }]);
     const memo = await mintIncomingNote(
@@ -82,14 +87,19 @@ describe("DarkPool Behavior: Private Transfer", function () {
   });
 
   it("Should prevent Double Transfer", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
+    const { darkPool, token, alice, bob } = await loadFixture(
+      deployDarkPoolFixture,
+    );
     const assetFr = addressToFr(await token.getAddress());
     const dep = await makeDeposit(darkPool, token, alice, 100n);
     const tree = await newSeededTree();
     await tree.insert(dep.commitment);
 
-    const bobInKey = evenYEphemeral(123n);
-    const bobInPub = publicKey(bobInKey);
+    const bobAddress = await (
+      await testKeyRepository(bob)
+    ).nextIncomingAddress();
+    const bobInKey = bobAddress.inKey;
+    const bobInPub = bobAddress.inPub;
 
     const parents = packParents([{ leafIndex: 1 }, { leafIndex: 0 }]);
     const memo = await mintIncomingNote(
@@ -132,17 +142,19 @@ describe("DarkPool Behavior: Private Transfer", function () {
   });
 
   it("PRIV-1: two rotated payments to one recipient share no on-chain linkable field, and compliance still decrypts both", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
+    const { darkPool, token, alice, bob } = await loadFixture(
+      deployDarkPoolFixture,
+    );
     const assetFr = addressToFr(await token.getAddress());
 
     // Unlinkability requires rotating in_pub_j: the on-chain tag is in_pub_j.x, so a reused address links.
+    const bobKeys = await testKeyRepository(bob);
     async function transferToBob(
-      inKeySeed: bigint,
       memoEph: bigint,
       changeEph: bigint,
     ): Promise<string[]> {
-      const bobInKey = evenYEphemeral(inKeySeed);
-      const bobInPub = publicKey(bobInKey);
+      const { inKey: bobInKey, inPub: bobInPub } =
+        await bobKeys.nextIncomingAddress();
       const dep = await makeDeposit(darkPool, token, alice, 100n);
       const memo = await mintIncomingNote(
         evenYEphemeral(memoEph),
@@ -173,8 +185,8 @@ describe("DarkPool Behavior: Private Transfer", function () {
       return (await proveTransfer(inputs)).publicInputs;
     }
 
-    const p1 = await transferToBob(555n, 11111n, 22222n);
-    const p2 = await transferToBob(777n, 33333n, 44444n);
+    const p1 = await transferToBob(11111n, 22222n);
+    const p2 = await transferToBob(33333n, 44444n);
 
     const norm = (x: string): string => toFr(x).toString();
     expect(p1.length).to.equal(24);

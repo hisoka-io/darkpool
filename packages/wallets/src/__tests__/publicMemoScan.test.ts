@@ -6,6 +6,7 @@ import { DarkAccount } from "../keys/DarkAccount";
 import {
   canonicalPublicAddress,
   deriveIncomingKey,
+  derivePublicIncomingKey,
   publicKey,
 } from "../note/keys";
 import { addressToFr } from "../crypto/fields";
@@ -155,7 +156,15 @@ describe("public memo discovery", () => {
     expect(memo.ownerIndex).toBe(3n);
     expect(memo.ownerPub[0]).toBe(mine.pub[0]);
     expect(memo.ownerPub[1]).toBe(mine.pub[1]);
-    expect(publicKey(memo.recipientSk)[0]).toBe(mine.pub[0]);
+    // The record names the key by index; the scalar is re-derived only when the claim is built.
+    expect("recipientSk" in memo).toBe(false);
+    expect(
+      JSON.stringify(memo, (_, v: unknown) =>
+        typeof v === "bigint" ? v.toString() : v,
+      ),
+    ).not.toContain(
+      (await derivePublicIncomingKey(viewKey, 3n)).toBigInt().toString(),
+    );
     expect(memo.value).toBe(500n);
     expect(memo.assetId.equals(addressToFr(ASSET))).toBe(true);
     expect(memo.salt.toBigInt()).toBe(77n);

@@ -5,18 +5,11 @@ import "../libraries/MerkleTreeLib.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
 
-/// @dev Test-only frontier walk that runs every level unconditionally: the differential reference for
-/// MerkleTreeLib.insert. Shares MerkleTreeLib.Tree so the two frontiers are slot-for-slot comparable.
+/// @dev Test-only per-insert walk that runs every level unconditionally and saves a root on every insert, the
+/// way the pool did before checkpoint roots (a root marked known with no time): the differential reference for
+/// MerkleTreeLib. Shares MerkleTreeLib.Tree so the frontiers are slot-for-slot comparable at the live levels.
 library FullWalkMerkleTree {
     using Field for uint256;
-
-    // Mirrors MerkleTreeLib's log output so a gas delta against it is the walk, not the events.
-    event LeafInserted(
-        uint256 indexed leafIndex,
-        bytes32 leaf,
-        bytes32 newRoot
-    );
-    event RootSaved(bytes32 indexed root);
 
     function insert(
         MerkleTreeLib.Tree storage self,
@@ -53,10 +46,8 @@ library FullWalkMerkleTree {
         unchecked {
             self.nextLeafIndex = leafIndex + 1;
         }
-        self.isKnownRoot[node] = true;
+        self.rootStamps[node] = MerkleTreeLib.STAMP_KNOWN;
         self.latestRoot = node;
-        emit RootSaved(node);
-        emit LeafInserted(leafIndex, _leaf, node);
         return leafIndex;
     }
 }
@@ -65,13 +56,6 @@ library FullWalkMerkleTree {
 /// power-of-two crossing. Proves the boundary suite fails when that write is dropped; depend on nothing here.
 library BreakBeforeWriteMerkleTree {
     using Field for uint256;
-
-    event LeafInserted(
-        uint256 indexed leafIndex,
-        bytes32 leaf,
-        bytes32 newRoot
-    );
-    event RootSaved(bytes32 indexed root);
 
     function insert(
         MerkleTreeLib.Tree storage self,
@@ -109,10 +93,8 @@ library BreakBeforeWriteMerkleTree {
         unchecked {
             self.nextLeafIndex = leafIndex + 1;
         }
-        self.isKnownRoot[node] = true;
+        self.rootStamps[node] = MerkleTreeLib.STAMP_KNOWN;
         self.latestRoot = node;
-        emit RootSaved(node);
-        emit LeafInserted(leafIndex, _leaf, node);
         return leafIndex;
     }
 }
@@ -165,12 +147,18 @@ abstract contract MerkleTreeHarnessBase {
     }
 
     function isKnownRoot(bytes32 root) public view returns (bool) {
-        return tree.isKnownRoot[root];
+        return tree.isKnown(root);
     }
 }
 
+/// @dev `insert` checkpoints after every leaf, so its root history is the per-insert history the references
+///      produce; `insertLazy` and `checkpoint` drive the frontier and the checkpoint separately.
 contract MerkleTreeLibHarness is MerkleTreeHarnessBase {
     using MerkleTreeLib for MerkleTreeLib.Tree;
+
+    uint256 internal constant ROOT_EPOCH = 1 hours;
+
+    MerkleTreeLib.Checkpoint internal cp;
 
     constructor(uint32 depth) {
         tree.init(depth);
@@ -178,6 +166,29 @@ contract MerkleTreeLibHarness is MerkleTreeHarnessBase {
 
     function _doInsert(bytes32 leaf) internal override {
         tree.insert(leaf);
+        tree.checkpoint(cp, ROOT_EPOCH);
+    }
+
+    function insertLazy(bytes32 leaf) public {
+        tree.insert(leaf);
+    }
+
+    function checkpoint() public returns (bool saved) {
+        return tree.checkpoint(cp, ROOT_EPOCH);
+    }
+
+    function computeRoot() public view returns (bytes32) {
+        return tree.computeRoot();
+    }
+
+    function checkpointedCount() public view returns (uint256) {
+        return cp.leafCount;
+    }
+
+    function rootStamp(
+        bytes32 root
+    ) public view returns (uint64 savedAt, bool epochAnchor) {
+        return tree.rootStamp(root);
     }
 }
 

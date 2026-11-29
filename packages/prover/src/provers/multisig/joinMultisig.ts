@@ -5,19 +5,18 @@ import { circuit } from "../../generated/join_multisig_circuit.js";
 import { NoteInput, ProofData } from "../../types.js";
 import { marshalNote, pointHex } from "../../marshal.js";
 
+/** Both inputs belong to the one account `gpk`; one quorum signature over msgJoin authorizes the merge. */
 export interface JoinMultisigInputs {
   compliancePk: Point<bigint>;
 
-  gpkA: Point<bigint>;
-  frostRA: Point<bigint>;
-  frostZA: Fr;
+  gpk: Point<bigint>;
+  frostR: Point<bigint>;
+  frostZ: Fr;
+
   noteA: NoteInput;
   indexA: number;
   pathA: Fr[];
 
-  gpkB: Point<bigint>;
-  frostRB: Point<bigint>;
-  frostZB: Fr;
   noteB: NoteInput;
   indexB: number;
   pathB: Fr[];
@@ -33,15 +32,12 @@ export async function proveJoinMultisig(
   return generateProof("join_multisig", circuit, {
     compliance_pubkey_x: c.x,
     compliance_pubkey_y: c.y,
-    gpk_a: pointHex(inputs.gpkA),
-    frost_r_a: pointHex(inputs.frostRA),
-    frost_z_a: inputs.frostZA.toString(),
+    gpk: pointHex(inputs.gpk),
+    frost_r: pointHex(inputs.frostR),
+    frost_z: inputs.frostZ.toString(),
     note_a: marshalNote("join_multisig", inputs.noteA),
     index_a: inputs.indexA.toString(),
     path_a: inputs.pathA.map((p) => p.toString()),
-    gpk_b: pointHex(inputs.gpkB),
-    frost_r_b: pointHex(inputs.frostRB),
-    frost_z_b: inputs.frostZB.toString(),
     note_b: marshalNote("join_multisig", inputs.noteB),
     index_b: inputs.indexB.toString(),
     path_b: inputs.pathB.map((p) => p.toString()),

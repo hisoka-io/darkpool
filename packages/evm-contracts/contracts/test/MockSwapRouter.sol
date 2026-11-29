@@ -19,4 +19,17 @@ contract MockSwapRouter {
         require(amountOut >= params.amountOutMinimum, "insufficient output");
         IERC20(params.tokenOut).transfer(params.recipient, amountOut);
     }
+
+    function exactOutputSingle(
+        ISwapRouter.ExactOutputSingleParams calldata params
+    ) external returns (uint256 amountIn) {
+        amountIn = params.amountOut;
+        require(amountIn <= params.amountInMaximum, "excessive input");
+        IERC20(params.tokenIn).transferFrom(
+            msg.sender,
+            address(this),
+            amountIn
+        );
+        IERC20(params.tokenOut).transfer(params.recipient, params.amountOut);
+    }
 }

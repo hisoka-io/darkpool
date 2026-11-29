@@ -281,7 +281,6 @@ describe("buildPublicTransfer (MetaMask-only sender)", () => {
   it("refuses a private hiso_ address, which would deanonymize its private payments", async () => {
     const priv = encodeHisokaAddress({
       inPub: (await account.canonicalIncomingAddress(0n)).pub,
-      index: 0n,
     });
     await expect(
       buildPublicTransfer({
@@ -360,7 +359,6 @@ describe("public claim assembly", () => {
       memoId: memo.memoId,
       ownerIndex: addressIndex,
       ownerPub: publicKey(await derivePublicIncomingKey(viewKey, addressIndex)),
-      recipientSk: await derivePublicIncomingKey(viewKey, addressIndex),
       asset: TOKEN,
       assetId: memo.assetId,
       value: memo.value,

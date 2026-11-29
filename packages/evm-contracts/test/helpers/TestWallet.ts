@@ -6,8 +6,6 @@ import {
   toFr,
   addressToFr,
   completeComplianceHistory,
-  isEvenY,
-  publicKey,
   pubkeyOwner,
   SelfMintPreflight,
   CIPHERTEXT_KEPT_INDICES,
@@ -24,8 +22,9 @@ import {
   assembleSplit,
   assembleJoin,
   LocalTreeWitnessSource,
+  WitnessSourceError,
 } from "@hisoka/wallets/tx";
-import type { AssemblyContext } from "@hisoka/wallets/tx";
+import type { AssemblyContext, MerkleWitnessSource } from "@hisoka/wallets/tx";
 import {
   KeyRepository,
   InMemoryEphemeralCounterStore,
@@ -50,7 +49,6 @@ import {
   newSeededTree,
   mintSelfNote,
   noteToInput,
-  subgroupScalar,
 } from "./fixtures";
 import { DarkPool, MockERC20 } from "../../typechain-types";
 
@@ -76,6 +74,8 @@ export interface WithdrawOptions {
   intentHash?: Fr;
   /** Nullifier of the note to spend; without it the first unspent note that covers the amount is used. */
   inputNullifier?: Fr;
+  /** Return the proof without submitting it. A proof with a non-zero intent hash is never submitted. */
+  proveOnly?: boolean;
 }
 
 export interface ReceiveAddress {
@@ -95,16 +95,21 @@ export class TestWallet {
   private compliancePk: Point<bigint> = COMPLIANCE_PK;
   private complianceHistory = TEST_COMPLIANCE_HISTORY;
 
+  /** Sends every pool call (and a deposit's approval and funds); the owning signer by default. */
+  public submitter: ethers.ContractRunner & { address: string };
+
   private constructor(
     public readonly signer: ethers.ContractRunner & { address: string },
     public readonly darkPool: DarkPool,
     public readonly token: MockERC20,
-  ) {}
+  ) {
+    this.submitter = signer;
+  }
 
   static async create(
     signer: ethers.ContractRunner & {
       address: string;
-      signMessage: (m: string) => Promise<string>;
+      signTypedData: ethers.Signer["signTypedData"];
     },
     darkPool: DarkPool,
     token: MockERC20,
@@ -122,8 +127,7 @@ export class TestWallet {
         currentVersion: 1,
       });
     }
-    const signature = await signer.signMessage("Hisoka Test Login");
-    wallet.account = await DarkAccount.fromSignature(signature);
+    wallet.account = await DarkAccount.fromSigner(signer);
 
     const provider = signer.provider;
     const chainId = provider
@@ -177,7 +181,34 @@ export class TestWallet {
       complianceVersion: 1,
       complianceHistory: this.complianceHistory,
       ...this.selfMintDomain(),
-      merkle: new LocalTreeWitnessSource(this.tree),
+      merkle: this.checkpointedWitnesses(),
+    };
+  }
+
+  /**
+   * Witnesses at the pool's latest checkpoint. A test pool is quiet, so when a note is not under a checkpoint yet
+   * the spender saves one itself and retries, as the wallet's quiet-pool fallback does.
+   */
+  private checkpointedWitnesses(): MerkleWitnessSource {
+    const local = new LocalTreeWitnessSource(this.tree, {
+      latestCheckpointCount: async () =>
+        Number((await this.darkPool.latestCheckpoint()).leafCount),
+    });
+    return {
+      witnessFor: async (leaf, expectedLeafIndex) => {
+        try {
+          return await local.witnessFor(leaf, expectedLeafIndex);
+        } catch (e) {
+          if (
+            !(e instanceof WitnessSourceError) ||
+            e.reason !== "LEAF_NOT_CHECKPOINTED"
+          ) {
+            throw e;
+          }
+          await (await this.darkPool.connect(this.signer).checkpoint()).wait();
+          return local.witnessFor(leaf, expectedLeafIndex);
+        }
+      },
     };
   }
 
@@ -268,11 +299,11 @@ export class TestWallet {
 
     await (
       await tokenContract
-        .connect(this.signer)
+        .connect(this.submitter)
         .approve(await this.darkPool.getAddress(), amount)
     ).wait();
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .deposit(proof.proof, proof.publicInputs);
     const receipt = await tx.wait();
 
@@ -291,13 +322,13 @@ export class TestWallet {
     const [changeMint] = await this.selfMints(1);
 
     // Delegated to the shipped assembler, so this suite grades @hisoka/wallets rather than a parallel copy.
-    // Change derivation, parents packing and the merkle-index cross-check all live there now.
+    // Change derivation, parents packing and the merkle-index cross-check all live in the assembler.
     const assembled = await assembleWithdraw(this.assemblyCtx(), {
       input: {
         note: noteToInput(input.note),
         leaf: input.commitment,
         leafIndex: Number(input.leafIndex),
-        spendScalar: input.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(input),
       },
       value: amount,
       recipient: addressToFr(recipient),
@@ -307,12 +338,12 @@ export class TestWallet {
     });
     const proof = await proveWithdraw(assembled.inputs);
 
-    if (!intentHash.isZero()) {
+    if (options.proveOnly || !intentHash.isZero()) {
       return proof;
     }
 
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .withdraw(proof.proof, proof.publicInputs);
     await tx.wait();
     return proof;
@@ -326,33 +357,25 @@ export class TestWallet {
     const assetFr = await this.assetFr(asset);
     const input = this.pickNote(assetFr, amount);
 
-    // The emitted memo eph_pub must be even-y so its y is recoverable off-chain; roll until even.
-    let memoEph = subgroupScalar(ethers.toBigInt(ethers.randomBytes(16)));
-    while (!isEvenY(publicKey(memoEph))) {
-      memoEph = subgroupScalar(ethers.toBigInt(ethers.randomBytes(16)));
-    }
-
     const [changeMint] = await this.selfMints(1);
-    // PARENTS_HIDDEN on the memo and the change parents packing are the assembler's job now.
+    // The assembler sets PARENTS_HIDDEN on the memo and packs the change note's parents.
     const assembled = await assembleTransfer(this.assemblyCtx(), {
       input: {
         note: noteToInput(input.note),
         leaf: input.commitment,
         leafIndex: Number(input.leafIndex),
-        spendScalar: input.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(input),
       },
       value: amount,
       recipientInPub,
-      recipientInKey: toFr(0n),
       selfSpendScalar: await this.account.getSelfSpendKey(),
-      memoEph,
       changeMint,
     });
     const memo = assembled.memo;
     const change = assembled.change;
     const proof = await proveTransfer(assembled.inputs);
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .privateTransfer(proof.proof, proof.publicInputs);
     await tx.wait();
 
@@ -375,7 +398,7 @@ export class TestWallet {
         note: noteToInput(input.note),
         leaf: input.commitment,
         leafIndex: Number(input.leafIndex),
-        spendScalar: input.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(input),
       },
       value1: amountA,
       selfSpendScalar: await this.account.getSelfSpendKey(),
@@ -390,7 +413,7 @@ export class TestWallet {
     }
     const proof = await proveSplit(assembled.inputs);
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .split(proof.proof, proof.publicInputs);
     await tx.wait();
 
@@ -414,13 +437,13 @@ export class TestWallet {
         note: noteToInput(noteA.note),
         leaf: noteA.commitment,
         leafIndex: Number(noteA.leafIndex),
-        spendScalar: noteA.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(noteA),
       },
       inputB: {
         note: noteToInput(noteB.note),
         leaf: noteB.commitment,
         leafIndex: Number(noteB.leafIndex),
-        spendScalar: noteB.spendScalar,
+        spendScalar: await this.keyRepo.spendScalarFor(noteB),
       },
       selfSpendScalar: await this.account.getSelfSpendKey(),
       selfMint,
@@ -428,7 +451,7 @@ export class TestWallet {
     const out = assembled.out;
     const proof = await proveJoin(assembled.inputs);
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .join(proof.proof, proof.publicInputs);
     await tx.wait();
 
@@ -469,7 +492,7 @@ export class TestWallet {
 
     const proof = await provePublicClaim(inputs);
     const tx = await this.darkPool
-      .connect(this.signer)
+      .connect(this.submitter)
       .publicClaim(proof.proof, proof.publicInputs);
     await tx.wait();
 

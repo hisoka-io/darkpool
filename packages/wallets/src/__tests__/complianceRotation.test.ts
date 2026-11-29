@@ -3,8 +3,9 @@
  *
  * A note binds its content key to the compliance key current AT MINT TIME, and `rotateComplianceKey`
  * replaces that key without touching any existing note. A scanner holding only the latest key derives the
- * wrong cek for every older note, the leaf check fails, and `process` used to return null with no log: a
- * seed-only reinstall then reported a smaller balance than the wallet actually owned.
+ * wrong cek for every older note and the leaf check fails. A silent null from `process` there would let a
+ * seed-only reinstall report a smaller balance than the wallet actually owns, so the loss must be counted
+ * and logged.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
@@ -38,6 +39,7 @@ import {
 import { deriveCek } from "../crypto/kem";
 import { computePsi } from "../note/nullifier";
 import { leaf as computeLeaf, type Note } from "../note/note";
+import { canonicalSelfEph } from "./canonicalSelfEph";
 
 const KEY_V0: Point<bigint> = mulPointEscalar(Base8, 111111n);
 const KEY_V1: Point<bigint> = mulPointEscalar(Base8, 222222n);
@@ -45,7 +47,7 @@ const KEY_V2: Point<bigint> = mulPointEscalar(Base8, 333333n);
 const SELF_SPEND = new Fr(789n);
 const IN_KEY = new Fr(31n);
 const ASSET = toFr(0x1234567890123456789012345678901234567890n);
-const eph = (n: bigint): DerivedEph => new Fr(n) as DerivedEph;
+const eph = (n: bigint): DerivedEph => canonicalSelfEph(n);
 
 /** A memo event carries only eph_pub.x, so the scanner recovers the EVEN-y point; roll until it is one. */
 function evenYEph(seed: bigint): Fr {
@@ -69,6 +71,15 @@ class Repo implements IKeyRepository {
   }
   async getSelfSpendScalar(): Promise<Fr> {
     return SELF_SPEND;
+  }
+  async spendScalarFor(note: {
+    isIncoming: boolean;
+    derivationIndex: number | bigint;
+  }): Promise<Fr> {
+    if (!note.isIncoming) return SELF_SPEND;
+    for (const { inKey, index } of this.incomingTags.values())
+      if (BigInt(index) === BigInt(note.derivationIndex)) return inKey;
+    throw new Error(`no incoming key at index ${note.derivationIndex}`);
   }
   async getSelfSpendPub(): Promise<Point<bigint>> {
     return publicKey(SELF_SPEND);
@@ -153,7 +164,7 @@ describe("compliance-key rotation", () => {
     const processor = new NoteProcessor(repo, KEY_V1);
     expect(await processor.process(event)).toBeNull();
 
-    // The whole point of the fix: the loss is no longer silent.
+    // The loss is counted and logged, never silent.
     expect(processor.unopenableNoteCount).toBe(1);
     expect(err).toHaveBeenCalledTimes(1);
     expect(String(err.mock.calls[0]![0])).toMatch(/UNDER-reported/);

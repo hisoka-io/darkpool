@@ -17,7 +17,7 @@ import {
   type BundleCall,
   type HowlPaymentSource,
 } from "@hisoka/adaptors";
-import { Fr, toFr } from "@hisoka/wallets";
+import { Fr } from "@hisoka/wallets";
 import { TestWallet } from "../helpers/TestWallet";
 
 interface MeshNodeInfo {
@@ -728,7 +728,7 @@ describe("NOX funded non-benchmark paid mesh", function () {
       deployment.contracts.howlPaymentAdapter,
       paymentProof,
     );
-    expect(payment.paymentId).to.equal(paymentId.toString());
+    expect(payment.nullifier).to.equal(paymentId.toString());
     expect(payment.amount).to.equal(totalFee);
     expect(ethers.dataLength(payment.paymentData)).to.equal(
       HOWL_PAYMENT_DATA_LENGTH,
@@ -863,7 +863,7 @@ describe("NOX funded non-benchmark paid mesh", function () {
       .find((log) => log?.name === "PaidExecutionSettled");
     if (!settlement) throw new Error("PaidExecutionSettled event missing");
     expect(settlement.args.executionId).to.equal(executionId);
-    expect(settlement.args.paymentId).to.equal(payment.paymentId);
+    expect(settlement.args.paymentId).to.equal(paymentId.toString());
     expect(settlement.args.exit).to.equal(
       ethers.getAddress(mesh.selected_exit.address),
     );
@@ -1018,8 +1018,8 @@ describe("NOX funded non-benchmark paid mesh", function () {
 
     const actionProof = await wallet.withdraw(1n, {
       recipient: alice.address,
-      intentHash: toFr(1n),
       inputNullifier: notes[0]!.nullifier,
+      proveOnly: true,
     });
     const actionData = darkPool.interface.encodeFunctionData("withdraw", [
       actionProof.proof,
@@ -1403,6 +1403,7 @@ describe("NOX funded non-benchmark paid mesh", function () {
         action: { ...action, data: ethers.getBytes(action.data) },
         payment: howlPaymentSource({
           adapter: deployment.contracts.howlPaymentAdapter,
+          runner: chainProvider,
           feeAsset: mesh.fee_asset_address,
           feeNoteNullifier: feeNote.nullifier.toString(),
           feeNoteValue: feeNote.note.value,

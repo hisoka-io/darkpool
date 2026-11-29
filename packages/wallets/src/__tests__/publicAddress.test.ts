@@ -110,10 +110,7 @@ describe("public address codec", () => {
 
   it("rejects a private address, naming the decoder to use", async () => {
     const canonical = await canonicalPublicAddress(sk_view, EVEN_Y_INDEX);
-    const privateAddress = encodeHisokaAddress({
-      inPub: canonical.pub,
-      index: canonical.index,
-    });
+    const privateAddress = encodeHisokaAddress({ inPub: canonical.pub });
     expect(() => decodeHisokaPublicAddress(privateAddress)).toThrow(
       /private payment address/,
     );

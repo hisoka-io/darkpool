@@ -557,20 +557,16 @@ async function joinMultisigInputs() {
     outLeaf: outLeaf.toBigInt(),
     asset: ASSET_BIG,
   });
-  const sigA = await frostSign(acct.gpk, acct.shares, acct.qual.slice(0, 3), m);
-  const sigB = await frostSign(acct.gpk, acct.shares, acct.qual.slice(0, 3), m);
+  const sig = await frostSign(acct.gpk, acct.shares, acct.qual.slice(0, 3), m);
   return {
     compliance_pubkey_x: CX,
     compliance_pubkey_y: CY,
-    gpk_a: pointHex(acct.gpk),
-    frost_r_a: pointHex(sigA.R),
-    frost_z_a: sigA.z.toString(),
+    gpk: pointHex(acct.gpk),
+    frost_r: pointHex(sig.R),
+    frost_z: sig.z.toString(),
     note_a: marshalNote(noteA),
     index_a: "0",
     path_a: pathA,
-    gpk_b: pointHex(acct.gpk),
-    frost_r_b: pointHex(sigB.R),
-    frost_z_b: sigB.z.toString(),
     note_b: marshalNote(noteB),
     index_b: "1",
     path_b: pathB,

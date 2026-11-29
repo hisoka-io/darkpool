@@ -11,8 +11,7 @@ import {
   Fr,
   toFr,
   addressToFr,
-  Kdf,
-  toBjjScalar,
+  DarkAccount,
   deriveCek,
   wrapCek,
   computePsi,
@@ -24,12 +23,20 @@ import {
   LeanIMT,
   genesisLeaf as walletsGenesisLeaf,
   newSeededTree as walletsNewSeededTree,
-  mintIncomingNote as walletsMintIncomingNote,
 } from "@hisoka/wallets";
-import { mintSelfNote as walletsMintSelfNote } from "@hisoka/wallets/unsafe-sim";
+import {
+  mintIncomingNote as walletsMintIncomingNote,
+  mintSelfNote as walletsMintSelfNote,
+} from "@hisoka/wallets/unsafe-sim";
+import {
+  KeyRepository,
+  InMemoryEphemeralCounterStore,
+} from "@hisoka/wallets/reference";
 import type { MintedNote } from "@hisoka/wallets";
 import type { DerivedEph } from "@hisoka/wallets";
+import type { TypedDataSigner } from "@hisoka/wallets";
 import { Base8, mulPointEscalar, Point, subOrder } from "@zk-kit/baby-jubjub";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 export const COMPLIANCE_SK = 987654321n;
 export const COMPLIANCE_PK: Point<bigint> = mulPointEscalar(
@@ -87,11 +94,38 @@ export function subgroupScalar(seed: bigint): Fr {
   return new Fr(s) as DerivedEph;
 }
 
-/** Deterministic per-user spend scalar so a test deposit stays spendable: owner == Poseidon2(scalar*Base8). */
-export async function userSpendScalar(address: string): Promise<Fr> {
-  return toBjjScalar(
-    await Kdf.derive("hisoka.test.spend", addressToFr(address)),
+/** An EOA that opens its dark account by signature login (`DarkAccount.fromSigner`). */
+export type AccountSigner = TypedDataSigner & { address: string };
+
+const accounts = new Map<string, Promise<DarkAccount>>();
+
+/** The production key tree of `signer`: `DarkAccount.fromSigner` (EIP-712 login), cached per address. */
+export function testAccount(signer: AccountSigner): Promise<DarkAccount> {
+  const key = signer.address.toLowerCase();
+  let account = accounts.get(key);
+  if (account === undefined) {
+    account = DarkAccount.fromSigner(signer).catch((cause: unknown) => {
+      accounts.delete(key);
+      throw cause;
+    });
+    accounts.set(key, account);
+  }
+  return account;
+}
+
+/** A fresh key repository over `signer`'s production key tree: addresses come from `nextIncomingAddress`. */
+export async function testKeyRepository(
+  signer: AccountSigner,
+): Promise<KeyRepository> {
+  return new KeyRepository(
+    await testAccount(signer),
+    new InMemoryEphemeralCounterStore(),
   );
+}
+
+/** The production self-spend scalar of `signer`, so a test deposit stays spendable: owner == Poseidon2(scalar*Base8). */
+export async function userSpendScalar(signer: AccountSigner): Promise<Fr> {
+  return (await testAccount(signer)).getSelfSpendKey();
 }
 
 /** Test-fixture wrappers: the promoted versions take the compliance key explicitly, tests always use ours. */
@@ -101,13 +135,14 @@ export async function mintSelfNote(
   spendScalar: Fr,
   assetFr: Fr,
   parents: Fr = ZERO,
+  compliancePk: Point<bigint> = COMPLIANCE_PK,
 ): Promise<BuiltNote> {
   return walletsMintSelfNote(
     eph,
     value,
     spendScalar,
     assetFr,
-    COMPLIANCE_PK,
+    compliancePk,
     parents,
   );
 }
@@ -119,14 +154,15 @@ export async function mintIncomingNote(
   inKey: Fr,
   assetFr: Fr,
   parents: Fr = ZERO,
-): Promise<BuiltNote> {
+  compliancePk: Point<bigint> = COMPLIANCE_PK,
+): ReturnType<typeof walletsMintIncomingNote> {
   return walletsMintIncomingNote(
     eph,
     value,
     inPub,
     inKey,
     assetFr,
-    COMPLIANCE_PK,
+    compliancePk,
     parents,
   );
 }
@@ -139,10 +175,11 @@ export async function mintIncomingMultisigNote(
   v: Fr,
   assetFr: Fr,
   parents: Fr = ZERO,
+  compliancePk: Point<bigint> = COMPLIANCE_PK,
 ): Promise<BuiltNote> {
   const viewPub = publicKey(v);
   const owner = await pubkeyOwner(gpk);
-  const cek = deriveCek(eph, COMPLIANCE_PK);
+  const cek = deriveCek(eph, compliancePk);
   const psi = await computePsi(cek);
   const plaintextNote: Note = {
     noteVersion: NOTE_VERSION,
@@ -193,8 +230,16 @@ export function noteToInput(note: Note): NoteInput {
 }
 
 export async function deployDarkPoolFixture() {
-  const [deployer, alice, bob, charlie, attacker, compliance, relayer] =
-    await ethers.getSigners();
+  const [
+    deployer,
+    alice,
+    bob,
+    charlie,
+    attacker,
+    compliance,
+    relayer,
+    hardPauser,
+  ] = await ethers.getSigners();
 
   const Poseidon2Factory = await ethers.getContractFactory("Poseidon2");
   const poseidon2Lib = await Poseidon2Factory.deploy();
@@ -237,9 +282,6 @@ export async function deployDarkPoolFixture() {
   const JoinMultisigVerifier = await deployVerifier(
     "contracts/verifiers/JoinMultisigVerifier.sol",
   );
-  const KageVerifier = await deployVerifier(
-    "contracts/verifiers/KageVerifier.sol",
-  );
 
   const MockRegistryFactory =
     await ethers.getContractFactory("MockNoxRegistry");
@@ -276,7 +318,7 @@ export async function deployDarkPoolFixture() {
   await token.mint(attacker.address, initialBalance);
 
   const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: await poseidon2Lib.getAddress() },
+    libraries: await deployDarkPoolLibraries(await poseidon2Lib.getAddress()),
   });
 
   const darkPool = (await upgrades.deployProxy(
@@ -293,13 +335,14 @@ export async function deployDarkPoolFixture() {
         await TrfMultisigVerifier.getAddress(),
         await SplitMultisigVerifier.getAddress(),
         await JoinMultisigVerifier.getAddress(),
-        await KageVerifier.getAddress(),
         COMPLIANCE_PK[0],
         COMPLIANCE_PK[1],
         0,
         deployer.address,
         deployer.address,
         deployer.address,
+        deployer.address,
+        hardPauser.address,
       ],
     ],
     { kind: "uups", unsafeAllow: ["external-library-linking"] },
@@ -318,18 +361,19 @@ export async function deployDarkPoolFixture() {
     attacker,
     compliance,
     relayer,
+    hardPauser,
   };
 }
 
 export async function makeDeposit(
   darkPool: DarkPool,
   token: MockERC20,
-  user: ContractRunner & { address: string },
+  user: ContractRunner & AccountSigner,
   amount: bigint,
   eph?: DerivedEph,
 ) {
   const assetFr = addressToFr(await token.getAddress());
-  const spendScalar = await userSpendScalar(user.address);
+  const spendScalar = await userSpendScalar(user);
   const ephemeral =
     eph ?? evenYEphemeral(ethers.toBigInt(ethers.randomBytes(16)));
   const built = await mintSelfNote(ephemeral, amount, spendScalar, assetFr);
@@ -341,7 +385,12 @@ export async function makeDeposit(
   });
 
   await token.connect(user).approve(await darkPool.getAddress(), amount);
-  await darkPool.connect(user).deposit(proof.proof, proof.publicInputs);
+  const receipt = await (
+    await darkPool.connect(user).deposit(proof.proof, proof.publicInputs)
+  ).wait();
+  // A test pool is quiet: no later action fires the trigger, so the depositor saves the root its next
+  // proof needs, as a wallet's quiet-pool fallback does.
+  await darkPool.connect(user).checkpoint();
 
-  return { built, commitment: built.commitment, proof, spendScalar };
+  return { built, commitment: built.commitment, proof, spendScalar, receipt };
 }

@@ -74,7 +74,6 @@ describe("Scan robustness", () => {
       commitment: toFr(5n),
       leafIndex: 0,
       nullifier: toFr(42n),
-      spendScalar: toFr(0n),
       isIncoming: false,
       derivationIndex: 0,
       spent: false,

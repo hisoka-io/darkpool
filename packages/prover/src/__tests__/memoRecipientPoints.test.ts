@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
 import { Base8, mulPointEscalar, Point } from "@zk-kit/baby-jubjub";
-import { NOTE_TYPE_MULTISIG, NOTE_TYPE_STANDARD } from "@hisoka/wallets/frost";
+import {
+  NOTE_TYPE_MULTISIG,
+  NOTE_TYPE_STANDARD,
+  verifyMultisigRecipient,
+  type AttestedMultisigRecipient,
+} from "@hisoka/wallets/frost";
+import { attestViewKeyInProcess } from "@hisoka/wallets/unsafe-sim";
 import { memoRecipientPoints } from "../marshal.js";
 import { ProofInputError } from "../errors.js";
 
@@ -9,8 +15,22 @@ const STANDARD = new Fr(NOTE_TYPE_STANDARD);
 const MULTISIG = new Fr(NOTE_TYPE_MULTISIG);
 
 const IN_PUB: Point<bigint> = mulPointEscalar(Base8, 0xbeefn);
-const GPK: Point<bigint> = mulPointEscalar(Base8, 0x5eedn);
+const GPK_SECRET = 0x5eedn;
+const GPK: Point<bigint> = mulPointEscalar(Base8, GPK_SECRET);
 const VIEW_PUB: Point<bigint> = mulPointEscalar(Base8, 0xf00dn);
+
+async function attested(
+  viewPub: Point<bigint>,
+): Promise<AttestedMultisigRecipient> {
+  return verifyMultisigRecipient(
+    await attestViewKeyInProcess(
+      GPK,
+      new Map([[1n, GPK_SECRET]]),
+      [1n],
+      viewPub,
+    ),
+  );
+}
 
 describe("memoRecipientPoints", () => {
   it("collapses spend and view for a STANDARD memo", () => {
@@ -20,13 +40,25 @@ describe("memoRecipientPoints", () => {
     });
   });
 
-  it("decouples spend and view for a MULTISIG memo", () => {
+  it("decouples spend and view for an attested MULTISIG memo", async () => {
     expect(
+      memoRecipientPoints(
+        "transfer_multisig",
+        MULTISIG,
+        undefined,
+        await attested(VIEW_PUB),
+      ),
+    ).toStrictEqual({ spend: GPK, view: VIEW_PUB });
+  });
+
+  it("refuses a MULTISIG recipient the group did not attest", () => {
+    const call = () =>
       memoRecipientPoints("transfer_multisig", MULTISIG, undefined, {
         gpk: GPK,
         viewPub: VIEW_PUB,
-      }),
-    ).toStrictEqual({ spend: GPK, view: VIEW_PUB });
+      });
+    expect(call).toThrow(ProofInputError);
+    expect(call).toThrow(/transfer_multisig.*verifyMultisigRecipient/);
   });
 
   it("rejects both recipient forms at once", () => {
@@ -68,12 +100,10 @@ describe("memoRecipientPoints", () => {
     );
   });
 
-  it("rejects a collapsed multisig pair the circuit biconditional would reject", () => {
+  it("rejects a collapsed multisig pair the circuit biconditional would reject", async () => {
+    const collapsed = await attested(GPK);
     const call = () =>
-      memoRecipientPoints("transfer_multisig", MULTISIG, undefined, {
-        gpk: GPK,
-        viewPub: GPK,
-      });
+      memoRecipientPoints("transfer_multisig", MULTISIG, undefined, collapsed);
     expect(call).toThrow(ProofInputError);
     expect(call).toThrow(/transfer_multisig.*gpk and viewPub must not share x/);
   });

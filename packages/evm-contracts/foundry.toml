@@ -10,14 +10,15 @@ cache_path = "foundry-cache"
 libs = ["node_modules"]
 solc = "0.8.28"
 optimizer = true
-optimizer_runs = 200
+# Matches the runs of the DarkPool override in hardhat.config.ts (DarkPool and the libraries it links).
+optimizer_runs = 100
 evm_version = "cancun"
 skip = [
   "contracts/verifiers/**",
   "contracts/DarkPoolV1.sol",
   "contracts/adaptors/**",
   "contracts/nox/**",
-  "contracts/governance/**",
+  "contracts/governance/GovernanceImports.sol",
   "contracts/compliance/**",
 ]
 remappings = [
@@ -25,7 +26,9 @@ remappings = [
   "@uniswap/=node_modules/@uniswap/",
 ]
 
+# 256 runs of 128 calls per invariant reach multi-note ledger states the old 64 x 32 budget did not; the Merkle
+# root-retention invariant sets its own depth in its file.
 [invariant]
-runs = 64
-depth = 32
+runs = 256
+depth = 128
 fail_on_revert = false

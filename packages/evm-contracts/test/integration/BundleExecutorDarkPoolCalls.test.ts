@@ -80,7 +80,7 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
     const reshieldBuilt = await mintSelfNote(
       reshieldEph,
       VALUE,
-      await userSpendScalar(alice.address),
+      await userSpendScalar(alice),
       addressToFr(tokenAddr),
     );
     const reshield = await proveDeposit({

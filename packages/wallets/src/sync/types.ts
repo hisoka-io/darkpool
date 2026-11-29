@@ -27,7 +27,6 @@ export interface DiscoveredPublicMemo {
   memoId: Fr;
   ownerIndex: bigint;
   ownerPub: Point<bigint>;
-  recipientSk: Fr;
   asset: string;
   assetId: Fr;
   value: bigint;

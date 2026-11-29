@@ -336,6 +336,23 @@ fn m_old_note_version() {
         super::KAT_CHANGE_EPH,
     );
 }
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_old_conditions_hash() {
+    let mut o = oldn();
+    o.conditions_hash = 1;
+    v(
+        gpk(),
+        r(),
+        super::KAT_FROST_Z,
+        rin(),
+        o,
+        0,
+        memon(),
+        super::KAT_MEMO_EPH,
+        chgn(),
+        super::KAT_CHANGE_EPH,
+    );
+}
 #[test(should_fail_with = "memo asset mismatch")]
 fn m_old_asset_mismatch() {
     let mut o = oldn();

@@ -5,7 +5,7 @@ so it does not enter `nargo test` there or the circuit-guard call-site baselines
 
 ## What it closes
 
-`verify_frost_spend` (`packages/circuits/shared/src/multisig/frost.nr:29`) decodes the Schnorr challenge with
+`verify_frost_spend` (`packages/circuits/shared/src/multisig/frost.nr:28`) decodes the Schnorr challenge with
 `ScalarField<63>::from(e)`. The wNAF slices come from an **unconstrained** hint, so a prover picks them
 freely. The width-63 binding `assert(acc - skew == x)` is the only thing forcing them to encode the true `e`.
 
@@ -50,7 +50,7 @@ error: Failed constraint
      2: check_binding at src/main.nr:94:9
 ```
 
-Gold standard for the accept path (bb 5.0.0, UltraHonk):
+Gold standard for the accept path (bb 5.3.0, UltraHonk):
 
 ```
 nargo execute -> Circuit witness successfully solved

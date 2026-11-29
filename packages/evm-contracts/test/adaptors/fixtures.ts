@@ -7,6 +7,7 @@ import {
   mintSelfNote,
   evenYEphemeral,
   userSpendScalar,
+  AccountSigner,
   newSeededTree,
   BuiltNote,
   COMPLIANCE_PK as HELPER_COMPLIANCE_PK,
@@ -18,6 +19,7 @@ import {
   UniswapAdaptor__factory,
   NoxRewardPool,
 } from "../../typechain-types";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 export const WETH_ADDRESS = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
 export const USDC_ADDRESS = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
@@ -81,7 +83,7 @@ export const COMPLIANCE_PK: Point<bigint> = mulPointEscalar(
 // `ephSeed` fixes the ephemeral scalar and through it the CEK, psi, and nullifier: two notes minted under one
 // seed at one leaf index share a nullifier, so a test needing two spendable notes must vary the seed.
 export async function setupAdaptorNote(
-  data: { darkPool: DarkPool; weth: IERC20; alice: { address: string } },
+  data: { darkPool: DarkPool; weth: IERC20; alice: AccountSigner },
   amountEth: string = "10",
   ephSeed: bigint = 1n,
 ): Promise<{
@@ -92,7 +94,7 @@ export async function setupAdaptorNote(
 }> {
   const amount = ethers.parseEther(amountEth);
   const assetFr = addressToFr(WETH_ADDRESS);
-  const spendScalar = await userSpendScalar(data.alice.address);
+  const spendScalar = await userSpendScalar(data.alice);
   const built = await mintSelfNote(
     evenYEphemeral(ephSeed),
     amount,
@@ -111,9 +113,14 @@ export async function setupAdaptorNote(
       .connect(data.alice as never)
       .approve(await data.darkPool.getAddress(), amount)
   ).wait();
-  await data.darkPool
-    .connect(data.alice as never)
-    .deposit(proof.proof, proof.publicInputs);
+  await (
+    await data.darkPool
+      .connect(data.alice as never)
+      .deposit(proof.proof, proof.publicInputs)
+  ).wait();
+  // A test pool is quiet: no later action fires the trigger, so the depositor saves the root its next
+  // proof needs, as a wallet's quiet-pool fallback does.
+  await (await data.darkPool.connect(data.alice as never).checkpoint()).wait();
 
   const { chainId } = await ethers.provider.getNetwork();
   const tree = await newSeededTree(chainId);
@@ -173,7 +180,7 @@ const IWETH_ABI = [
 ];
 
 export async function deployUniswapFixture() {
-  const [deployer, alice, attacker] = await ethers.getSigners();
+  const [deployer, alice, attacker, hardPauser] = await ethers.getSigners();
 
   const fromBlock = await ethers.provider.getBlockNumber();
 
@@ -230,9 +237,6 @@ export async function deployUniswapFixture() {
   const JoinMultisigVerifier = await (
     await getVerifierFactory("contracts/verifiers/JoinMultisigVerifier.sol")
   ).deploy(GAS_OVERRIDES);
-  const KageVerifier = await (
-    await getVerifierFactory("contracts/verifiers/KageVerifier.sol")
-  ).deploy(GAS_OVERRIDES);
 
   const MockRegistryFactory =
     await ethers.getContractFactory("MockNoxRegistry");
@@ -259,7 +263,7 @@ export async function deployUniswapFixture() {
   await rewardPool.setAssetStatus(USDC_ADDRESS, true);
 
   const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: poseidonAddress },
+    libraries: await deployDarkPoolLibraries(poseidonAddress),
   });
 
   const darkPool = (await upgrades.deployProxy(
@@ -276,13 +280,14 @@ export async function deployUniswapFixture() {
         await TrfMultisigVerifier.getAddress(),
         await SplitMultisigVerifier.getAddress(),
         await JoinMultisigVerifier.getAddress(),
-        await KageVerifier.getAddress(),
         COMPLIANCE_PK[0],
         COMPLIANCE_PK[1],
         0,
         deployer.address,
         deployer.address,
         deployer.address,
+        deployer.address,
+        hardPauser.address,
       ],
     ],
     {

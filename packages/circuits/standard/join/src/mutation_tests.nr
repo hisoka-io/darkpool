@@ -262,6 +262,26 @@ fn m_a_version() {
         EPH,
     );
 }
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_a_conditions_hash() {
+    let (pa, pb) = kat_paths();
+    let mut na = note_a();
+    na.conditions_hash = 1;
+    run(
+        super::CX,
+        super::CY,
+        na,
+        SCALAR,
+        0,
+        pa,
+        note_b(),
+        SCALAR,
+        1,
+        pb,
+        note_out(),
+        EPH,
+    );
+}
 #[test(should_fail_with = "inputs must share a root")]
 fn m_a_asset_binds_root() {
     let (pa, pb) = kat_paths();
@@ -400,6 +420,26 @@ fn m_b_version() {
     let (pa, pb) = kat_paths();
     let mut nb = note_b();
     nb.note_version = 2;
+    run(
+        super::CX,
+        super::CY,
+        note_a(),
+        SCALAR,
+        0,
+        pa,
+        nb,
+        SCALAR,
+        1,
+        pb,
+        note_out(),
+        EPH,
+    );
+}
+#[test(should_fail_with = "unexpected note conditions_hash")]
+fn m_b_conditions_hash() {
+    let (pa, pb) = kat_paths();
+    let mut nb = note_b();
+    nb.conditions_hash = 1;
     run(
         super::CX,
         super::CY,

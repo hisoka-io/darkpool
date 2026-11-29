@@ -2,13 +2,20 @@
 # Archive a deployment's complete artifacts for reproducibility
 #
 # Usage: bash scripts/archive-deployment.sh <deployment-name>
-# Example: bash scripts/archive-deployment.sh arbitrumSepolia-2026-03-16T12-00-00
+# Example: bash scripts/archive-deployment.sh arbitrumSepolia-2026-03-16T12-00-00-123-9f3a1c2e
+# Env: DEPLOYMENTS_DIR  where deploy.ts wrote the record (default deployments/); the archive lands in its archives/.
 #
-# Archives: deployment JSON, secrets, circuit artifacts, verifier sources,
-#           ABIs, and version metadata to a local directory, plus the network's
-#           SOKA record (<network>-soka-latest.json), Safe record (<network>-safes.json)
+# Archives: deployment JSON, the compliance ceremony transcript (or an older run's secrets file), circuit artifacts, verifier sources (generated and stub) and their compiled
+#           artifacts, ABIs (incl. the settlement hook interface), the verifier and payment-adapter identity
+#           (identity.json), and version metadata to a local directory, plus the network's
+#           SOKA record (<network>-soka-latest.json), Safe record (<network>-safes.json), the Kage
+#           module (contracts, ABIs, registration call) when the record has one,
 #           and, when REGISTER_RESULT points at one, the register-nodes result.
-#           Optionally pushes to the hisoka-io/nox-deployments private repo.
+# Refuses unless every circuit artifact hashes to the record's circuitHashes, every verifier source carries the
+# record's vkHashes entry, and every deployed verifier's compiled runtime code hashes to the code hash the record
+# took from the chain (verifierSlots[].codeHash, contractCodeHashes.kageVerifier), checked on the working tree and
+# again on the archived copies.
+# Pushing to the private backup repo is a manual step; the script prints the commands.
 
 set -euo pipefail
 
@@ -16,13 +23,17 @@ DEPLOYMENT_NAME="${1:?Usage: archive-deployment.sh <deployment-name>}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONTRACTS_DIR="$(dirname "$SCRIPT_DIR")"
 CIRCUITS_DIR="$(dirname "$CONTRACTS_DIR")/circuits"
-ARCHIVE_BASE="${CONTRACTS_DIR}/deployments/archives"
+DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:-${CONTRACTS_DIR}/deployments}"
+ARCHIVE_BASE="${DEPLOYMENTS_DIR}/archives"
 ARCHIVE_DIR="${ARCHIVE_BASE}/${DEPLOYMENT_NAME}"
-DEPLOYMENT_FILE="${CONTRACTS_DIR}/deployments/${DEPLOYMENT_NAME}.json"
+DEPLOYMENT_FILE="${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.json"
 NETWORK_NAME="${DEPLOYMENT_NAME%%-*}"
 CIRCUITS=(deposit withdraw transfer join split public_claim withdraw_multisig transfer_multisig split_multisig join_multisig swap_intent swap_settle)
 VERIFIERS=(DepositVerifier WithdrawVerifier TransferVerifier JoinVerifier SplitVerifier PublicClaimVerifier WithdrawMultisigVerifier TransferMultisigVerifier SplitMultisigVerifier JoinMultisigVerifier KageVerifier)
-ABIS=(DarkPool NoxRegistry NoxRewardPool NoxExecutionSandbox NoxEntryPoint HowlPaymentAdapter BundleExecutor ComplianceRegistry MockERC20 SokaToken TimelockController)
+STUB_VERIFIERS=(RevertingVerifier)
+ABIS=(DarkPool IDarkPoolSettlement IProofVerifier RevertingVerifier VerifierRegistry KageRegistry KageSettlement IKageRegistry NoxRegistry NoxRewardPool NoxExecutionSandbox NoxEntryPoint HowlPaymentAdapter BundleExecutor ComplianceRegistry MockERC20 SokaToken TimelockController)
+MULTISIG_VERIFIER_NAMES=(WithdrawMultisigVerifier TransferMultisigVerifier SplitMultisigVerifier JoinMultisigVerifier)
+CIRCUIT_SLOTS=10
 
 if [ ! -f "${DEPLOYMENT_FILE}" ]; then
   echo "ERROR: deployment record not found: ${DEPLOYMENT_FILE}" >&2
@@ -46,6 +57,148 @@ for verifier in "${VERIFIERS[@]}"; do
     exit 1
   fi
 done
+for verifier in "${STUB_VERIFIERS[@]}"; do
+  src="${CONTRACTS_DIR}/contracts/verifiers-stub/${verifier}.sol"
+  if [ ! -f "${src}" ]; then
+    echo "ERROR: required stub verifier source not found: ${src}" >&2
+    exit 1
+  fi
+done
+# The Hardhat artifact a verifier compiles to: each generated source holds one HonkVerifier, each stub its own name.
+compiled_verifier() {
+  if [[ " ${STUB_VERIFIERS[*]} " == *" $1 "* ]]; then
+    echo "${CONTRACTS_DIR}/artifacts/contracts/verifiers-stub/$1.sol/$1.json"
+  else
+    echo "${CONTRACTS_DIR}/artifacts/contracts/verifiers/$1.sol/HonkVerifier.json"
+  fi
+}
+for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do
+  if [ ! -f "$(compiled_verifier "${verifier}")" ]; then
+    echo "ERROR: compiled verifier not found: $(compiled_verifier "${verifier}"); run hardhat compile first" >&2
+    exit 1
+  fi
+done
+# The record must name both payment adapters with their constructor arguments, identify every circuit slot by
+# address and runtime code hash, and identify every library the DarkPool implementation links; an archive without
+# them cannot show what governs fees, proofs or the code the pool delegatecalls.
+record_problems=$(jq -r --argjson slots "${CIRCUIT_SLOTS}" '
+  def addr: type == "string" and test("^0x[0-9a-fA-F]{40}$");
+  def hash: type == "string" and test("^0x[0-9a-fA-F]{64}$");
+  [
+    (["howlPaymentAdapter", "howlMultisigPaymentAdapter", "darkPool"][] as $k
+      | select((.contracts[$k] | addr) | not) | "contracts.\($k) missing"),
+    (["howlPaymentAdapter", "howlMultisigPaymentAdapter"][] as $k
+      | select((.constructorArgs[$k] | type) != "array") | "constructorArgs.\($k) missing"),
+    (select((.verifierSlots | type) != "array" or (.verifierSlots | length) != $slots)
+      | "verifierSlots must list \($slots) circuit slots"),
+    ((.verifierSlots // [])[] | select((.address | addr | not) or (.codeHash | hash | not))
+      | "verifierSlots[\(.circuitId)] lacks an address or code hash"),
+    (["poseidon2", "darkPoolAdmin", "publicMemoLib"][] as $k
+      | select((.contracts[$k] | addr | not) or (.contractCodeHashes[$k] | hash | not))
+      | "contracts.\($k) lacks an address or code hash"),
+    (.kage // empty | select((.registry | addr | not) or (.settlement | addr | not)
+      or (.moduleLayout.maxPast != 0) or ((.moduleRegistration.data | type) != "string"))
+      | "kage section lacks its contracts, its registration call, or maxPast 0")
+  ] | .[]' "${DEPLOYMENT_FILE}")
+if [ -n "${record_problems}" ]; then
+  echo "ERROR: deployment record ${DEPLOYMENT_FILE} is incomplete:" >&2
+  echo "${record_problems}" | sed 's/^/  /' >&2
+  exit 1
+fi
+# Prints one line per circuit artifact or verifier source under <circuits dir> and <verifiers dir> that is not the
+# build the record names. A verifier the record does not list is accepted only as a multisig verifier left
+# undeployed behind the stub.
+build_identity_problems() {
+  local circuits_dir="$1" verifiers_dir="$2" circuit verifier actual expected
+  local multisig_stub
+  multisig_stub=$(jq -r '.multisigVerifiers // "real"' "${DEPLOYMENT_FILE}")
+  for circuit in "${CIRCUITS[@]}"; do
+    actual=$(sha256sum "${circuits_dir}/${circuit}.json" | cut -d' ' -f1)
+    expected=$(jq -r --arg c "${circuit}" '.circuitHashes[$c] // "missing"' "${DEPLOYMENT_FILE}")
+    if [ "${actual}" != "${expected}" ]; then
+      echo "${circuit}.json sha256 ${actual}, record circuitHashes.${circuit} ${expected}"
+    fi
+  done
+  for verifier in "${VERIFIERS[@]}"; do
+    actual=$(grep -oE 'uint256 constant VK_HASH = 0x[0-9a-fA-F]{64};' "${verifiers_dir}/${verifier}.sol" \
+      | grep -oE '0x[0-9a-fA-F]{64}' || true)
+    expected=$(jq -r --arg v "${verifier}" '.vkHashes[$v] // "missing"' "${DEPLOYMENT_FILE}")
+    if [ "${expected}" = "missing" ] && [ "${multisig_stub}" = "stub" ] \
+      && [[ " ${MULTISIG_VERIFIER_NAMES[*]} " == *" ${verifier} "* ]]; then
+      continue
+    fi
+    if [ -z "${actual}" ] || [ "$(echo "${actual}" | wc -l)" -ne 1 ] || [ "${actual}" != "${expected}" ]; then
+      echo "${verifier}.sol VK_HASH ${actual:-missing}, record vkHashes.${verifier} ${expected}"
+    fi
+  done
+}
+
+identity_problems=$(build_identity_problems "${CIRCUITS_DIR}/target" "${CONTRACTS_DIR}/contracts/verifiers")
+if [ -n "${identity_problems}" ]; then
+  echo "ERROR: the working tree is not the build ${DEPLOYMENT_FILE} records; rebuild the deployed commit first:" >&2
+  echo "${identity_problems}" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+# keccak256 of each named artifact's deployedBytecode, one line per argument in order; "unreadable" for a file that is
+# missing or holds no plain bytecode. The verifiers have no immutables or linked libraries, so this is the exact
+# runtime code deploy.ts hashed from the chain.
+runtime_code_hashes() {
+  (cd "${CONTRACTS_DIR}" && node -e '
+    const { keccak256 } = require("ethers");
+    const fs = require("fs");
+    for (const file of process.argv.slice(1)) {
+      let hash = "unreadable";
+      try {
+        const code = JSON.parse(fs.readFileSync(file, "utf8")).deployedBytecode;
+        if (typeof code === "string" && /^0x([0-9a-fA-F]{2})+$/.test(code)) hash = keccak256(code);
+      } catch (e) {}
+      console.log(hash);
+    }
+  ' "$@")
+}
+
+# Prints one line per deployed verifier whose compiled runtime code does not hash to the code hash the record holds
+# for it. <compiled dir> is "tree" for the Hardhat artifacts, or a directory of <verifier>.json copies.
+verifier_code_problems() {
+  local compiled_dir="$1" deployed verifier expected where hash i
+  local -a verifiers=() expected_hashes=() sources=() artifacts=() hashes=()
+  if ! deployed=$(jq -r '
+    ((.verifierSlots // [])[] | "\(.verifier) \(.codeHash) verifierSlots[\(.circuitId)]"),
+    "KageVerifier \(.contractCodeHashes.kageVerifier // "missing") contractCodeHashes.kageVerifier"
+  ' "${DEPLOYMENT_FILE}"); then
+    echo "cannot read the deployed verifier code hashes from ${DEPLOYMENT_FILE}"
+    return
+  fi
+  while read -r verifier expected where; do
+    if [[ " ${VERIFIERS[*]} ${STUB_VERIFIERS[*]} " != *" ${verifier} "* ]]; then
+      echo "${where} names ${verifier}, which is not a verifier this archive knows"
+      continue
+    fi
+    verifiers+=("${verifier}")
+    expected_hashes+=("${expected}")
+    sources+=("${where}")
+    if [ "${compiled_dir}" = tree ]; then
+      artifacts+=("$(compiled_verifier "${verifier}")")
+    else
+      artifacts+=("${compiled_dir}/${verifier}.json")
+    fi
+  done <<<"${deployed}"
+  while read -r hash; do hashes+=("${hash}"); done < <(runtime_code_hashes "${artifacts[@]}")
+  for i in "${!verifiers[@]}"; do
+    hash="${hashes[$i]:-unreadable}"
+    if [ "${hash}" != "${expected_hashes[$i]}" ]; then
+      echo "${verifiers[$i]} runtime code keccak256 ${hash}, record ${sources[$i]} ${expected_hashes[$i]}"
+    fi
+  done
+}
+
+code_problems=$(verifier_code_problems tree)
+if [ -n "${code_problems}" ]; then
+  echo "ERROR: the compiled verifiers are not the code ${DEPLOYMENT_FILE} records as deployed; rebuild the deployed commit first:" >&2
+  echo "${code_problems}" | sed 's/^/  /' >&2
+  exit 1
+fi
 for abi in "${ABIS[@]}"; do
   found=$(find "${CONTRACTS_DIR}/artifacts" -name "${abi}.json" -not -name "*.dbg.json" -not -path "*/build-info/*" -print -quit)
   if [ -z "${found}" ]; then
@@ -61,17 +214,24 @@ echo "  Archive dir:   ${ARCHIVE_DIR}"
 echo
 
 mkdir -p "${ARCHIVE_DIR}/circuits" "${ARCHIVE_DIR}/verifiers" "${ARCHIVE_DIR}/abis"
+# A run that stops part-way leaves no archive behind that could be mistaken for a complete one.
+archive_done=0
+trap '[ "${archive_done}" = 1 ] || rm -rf "${ARCHIVE_DIR}"' EXIT
 
 # 1. Copy deployment JSON + secrets
-echo "[1/6] Copying deployment records..."
+echo "[1/7] Copying deployment records..."
 cp "${DEPLOYMENT_FILE}" "${ARCHIVE_DIR}/deployment.json"
-if [ -f "${CONTRACTS_DIR}/deployments/${DEPLOYMENT_NAME}.secrets.json" ]; then
-  cp "${CONTRACTS_DIR}/deployments/${DEPLOYMENT_NAME}.secrets.json" "${ARCHIVE_DIR}/secrets.json"
+if [ -f "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.secrets.json" ]; then
+  cp "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.secrets.json" "${ARCHIVE_DIR}/secrets.json"
   chmod 600 "${ARCHIVE_DIR}/secrets.json"
   echo "  Secrets file copied (chmod 600)"
 fi
+if [ -f "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.compliance-ceremony.json" ]; then
+  cp "${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.compliance-ceremony.json" "${ARCHIVE_DIR}/compliance-ceremony.json"
+  echo "  Compliance ceremony transcript copied"
+fi
 for pair in "soka:${NETWORK_NAME}-soka-latest.json" "safes:${NETWORK_NAME}-safes.json"; do
-  src="${CONTRACTS_DIR}/deployments/${pair#*:}"
+  src="${DEPLOYMENTS_DIR}/${pair#*:}"
   if [ -f "${src}" ]; then
     cp "${src}" "${ARCHIVE_DIR}/${pair%%:*}.json"
     echo "  ${pair%%:*}.json copied from ${pair#*:}"
@@ -83,7 +243,7 @@ if [ -n "${REGISTER_RESULT:-}" ]; then
 fi
 
 # 2. Copy circuit artifacts
-echo "[2/6] Copying circuit artifacts..."
+echo "[2/7] Copying circuit artifacts..."
 for circuit in "${CIRCUITS[@]}"; do
   src="${CIRCUITS_DIR}/target/${circuit}.json"
   cp "$src" "${ARCHIVE_DIR}/circuits/${circuit}.json"
@@ -91,30 +251,70 @@ for circuit in "${CIRCUITS[@]}"; do
 done
 
 # 3. Copy verifier Solidity sources
-echo "[3/6] Copying verifier sources..."
+echo "[3/7] Copying verifier sources..."
 for verifier in "${VERIFIERS[@]}"; do
   src="${CONTRACTS_DIR}/contracts/verifiers/${verifier}.sol"
   cp "$src" "${ARCHIVE_DIR}/verifiers/${verifier}.sol"
   echo "  ${verifier}.sol"
 done
+for verifier in "${STUB_VERIFIERS[@]}"; do
+  src="${CONTRACTS_DIR}/contracts/verifiers-stub/${verifier}.sol"
+  cp "$src" "${ARCHIVE_DIR}/verifiers/${verifier}.sol"
+  echo "  ${verifier}.sol (stub)"
+done
+for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do
+  cp "$(compiled_verifier "${verifier}")" "${ARCHIVE_DIR}/verifiers/${verifier}.json"
+  echo "  ${verifier}.json (compiled)"
+done
+
+identity_problems=$(build_identity_problems "${ARCHIVE_DIR}/circuits" "${ARCHIVE_DIR}/verifiers")
+code_problems=$(verifier_code_problems "${ARCHIVE_DIR}/verifiers")
+if [ -n "${identity_problems}${code_problems}" ]; then
+  echo "ERROR: archived copies differ from the build ${DEPLOYMENT_FILE} records; the files changed during the run:" >&2
+  printf '%s\n' "${identity_problems}" "${code_problems}" | sed '/^$/d; s/^/  /' >&2
+  exit 1
+fi
+echo "  Circuit artifacts and verifier VK hashes match the record"
+echo "  Verifier runtime code hashes match the record"
 
 # 4. Copy ABIs
-echo "[4/6] Copying ABIs..."
+echo "[4/7] Copying ABIs..."
 for abi in "${ABIS[@]}"; do
   found=$(find "${CONTRACTS_DIR}/artifacts" -name "${abi}.json" -not -name "*.dbg.json" -not -path "*/build-info/*" -print -quit)
   cp "$found" "${ARCHIVE_DIR}/abis/${abi}.json"
   echo "  ${abi}.json"
 done
 
-# 5. Record versions
-echo "[5/6] Recording version metadata..."
+# 5. Verifier and adapter identity
+echo "[5/7] Writing identity.json..."
+jq '{
+  darkPool: .contracts.darkPool,
+  settlementHook: {contract: .contracts.darkPool, entrypoint: "settle(bytes,bytes32[])", modules: [.kage // empty | {controller: .settlement, verifier, layout: .moduleLayout, registration: .moduleRegistration}]},
+  kage: (.kage // null),
+  multisigVerifiers: (.multisigVerifiers // "real"),
+  verifierSlots: .verifierSlots,
+  darkPoolLibraries: {
+    Poseidon2: {address: .contracts.poseidon2, codeHash: .contractCodeHashes.poseidon2},
+    DarkPoolAdmin: {address: .contracts.darkPoolAdmin, codeHash: .contractCodeHashes.darkPoolAdmin},
+    PublicMemoLib: {address: .contracts.publicMemoLib, codeHash: .contractCodeHashes.publicMemoLib}
+  },
+  verifierRegistry: {address: .contracts.verifierRegistry, codeHash: .contractCodeHashes.verifierRegistry, constructorArgs: .constructorArgs.verifierRegistry},
+  paymentAdapters: {
+    standard: {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter},
+    multisig: {address: .contracts.howlMultisigPaymentAdapter, codeHash: .contractCodeHashes.howlMultisigPaymentAdapter, constructorArgs: .constructorArgs.howlMultisigPaymentAdapter}
+  }
+}' "${DEPLOYMENT_FILE}" > "${ARCHIVE_DIR}/identity.json"
+echo "  identity.json written"
+
+# 6. Record versions
+echo "[6/7] Recording version metadata..."
 cat > "${ARCHIVE_DIR}/versions.json" << EOF
 {
   "archived_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "solidity": "0.8.28",
   "compiler_settings": "resolved per contract in deployment.json versions.solidity and versions.solidityOverrides",
-  "noir": "1.0.0-beta.22",
-  "bb_js": "5.0.0",
+  "noir": "1.0.0",
+  "bb_js": "5.3.0",
   "hardhat": "$(npx hardhat --version 2>/dev/null || echo 'unknown')",
   "node": "$(node --version 2>/dev/null || echo 'unknown')",
   "archive_name": "${DEPLOYMENT_NAME}"
@@ -122,11 +322,12 @@ cat > "${ARCHIVE_DIR}/versions.json" << EOF
 EOF
 echo "  versions.json written"
 
-# 6. Compute checksums
-echo "[6/6] Computing checksums..."
+# 7. Compute checksums
+echo "[7/7] Computing checksums..."
 (cd "${ARCHIVE_DIR}" && find . -type f -not -name "checksums.sha256" | sort | xargs sha256sum > checksums.sha256)
 echo "  checksums.sha256 written"
 
+archive_done=1
 echo
 echo "Archive complete: ${ARCHIVE_DIR}"
 echo "Contents:"

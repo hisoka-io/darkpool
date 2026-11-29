@@ -63,6 +63,31 @@ describe("DarkPool Behavior: Withdraw", function () {
     );
   });
 
+  it("a zero-value withdraw moves no token, spends the nullifier and inserts the change note", async function () {
+    const ctx = await loadFixture(deployDarkPoolFixture);
+    const { darkPool, alice, token } = ctx;
+    const { proof } = await prepareWithdraw(ctx, 0n, alice.address);
+    const poolAddress = await darkPool.getAddress();
+    const aliceBefore = await token.balanceOf(alice.address);
+    const poolBefore = await token.balanceOf(poolAddress);
+    const nextLeafBefore = await darkPool.getNextLeafIndex();
+    const nullifier = proof.publicInputs[5];
+
+    const tx = darkPool
+      .connect(alice)
+      .withdraw(proof.proof, proof.publicInputs);
+    await expect(tx)
+      .to.emit(darkPool, "Withdrawal")
+      .withArgs(nullifier, alice.address, alice.address);
+    await expect(tx).to.not.emit(token, "Transfer");
+
+    expect(await token.balanceOf(alice.address)).to.equal(aliceBefore);
+    expect(await token.balanceOf(poolAddress)).to.equal(poolBefore);
+    expect(await darkPool.isNullifierSpent(nullifier)).to.equal(true);
+    expect(await darkPool.getNextLeafIndex()).to.equal(nextLeafBefore + 1n);
+    expect(await darkPool.getCurrentRoot()).to.not.equal(ethers.ZeroHash);
+  });
+
   it("Should prevent Double Spend", async function () {
     const ctx = await loadFixture(deployDarkPoolFixture);
     const { darkPool, alice } = ctx;

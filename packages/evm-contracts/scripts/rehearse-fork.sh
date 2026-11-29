@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rehearses the Arbitrum Sepolia cutover from scratch on a local anvil fork:
-#   SOKA -> Gov (3-of-5) and Guardian (2-of-3) Safes -> deploy.ts with zero governance delays ->
+#   SOKA -> Gov (3-of-5) and Guardian (2-of-3) Safes -> deploy.ts with zero governance delays (opted in with
+#   ALLOW_SHORT_GOVERNANCE_DELAY=1, which deploy.ts accepts only on test chains) ->
 #   register-nodes (Gov Safe -> Timelock -> registerPrivileged) -> idempotent re-run ->
 #   guardian freeze/unfreeze -> repeated Timelock action needs a fresh salt -> independent cast checks ->
 #   gas priced for the live chain.
@@ -121,6 +122,7 @@ jq '{gov: {threshold: 3, owners: [.owners[0:5][].address]},
 # Nothing from the operator's shell or .env may steer the rehearsal.
 unset GOV_SAFE GUARDIAN_SAFE STAKING_TOKEN FEE_ASSETS SWAP_ROUTER COMPLIANCE_SECRET_KEY \
   LOCAL_TEST_COMPLIANCE_SECRET_KEY COMPLIANCE_THRESHOLD COMPLIANCE_COMMITTEE_SIZE \
+  COMPLIANCE_CEREMONY_FILE COMPLIANCE_CEREMONY_OUT COMPLIANCE_SHARES_DIR COMPLIANCE_PUBLIC_KEY_X COMPLIANCE_PUBLIC_KEY_Y \
   TIMELOCK_MIN_DELAY_SECS ADMIN_TRANSFER_DELAY_SECS NOX_REGISTRY TIMELOCK TIMELOCK_SALT \
   DEPLOYMENT_FILE REREGISTER_MISMATCHED EXPECT_EXACT_SET DRY_RUN WAIT_FOR_DELAY SAFES_OUT \
   SOKA_TREASURY SOKA_SUPPLY SOKA_OWNER SOKA_REDEPLOY SAFE_SALT_NONCE NODE_OPTIONS ALLOW_ALREADY_EXECUTED
@@ -160,10 +162,14 @@ step_end "safes"
 GOV=$(jq -r '.gov.address' "$WORK/safes.json")
 GUARD=$(jq -r '.guardian.address' "$WORK/safes.json")
 
-echo "[5/9] Deploying the contract set with zero governance delays..."
+echo "[5/9] Compliance key ceremony, then the contract set with zero governance delays..."
+COMPLIANCE_SHARES_DIR="$WORK/compliance-shares" COMPLIANCE_CEREMONY_OUT="$WORK/compliance-ceremony.json" \
+  hh scripts/compliance-ceremony.ts | tee "$WORK/ceremony.log"
+grep -q "Compliance key ceremony complete" "$WORK/ceremony.log" || fail "compliance key ceremony"
 step_begin
+COMPLIANCE_CEREMONY_FILE="$WORK/compliance-ceremony.json" \
 GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" STAKING_TOKEN="$SOKA" FEE_ASSETS="$SOKA" \
-  TIMELOCK_MIN_DELAY_SECS=0 ADMIN_TRANSFER_DELAY_SECS=0 \
+  TIMELOCK_MIN_DELAY_SECS=0 ADMIN_TRANSFER_DELAY_SECS=0 ALLOW_SHORT_GOVERNANCE_DELAY=1 \
   hh scripts/deploy.ts | tee "$WORK/deploy.log"
 step_end "deploy"
 grep -q "Governance topology verified; proceeding to renounce." "$WORK/deploy.log" || fail "deploy preflight"

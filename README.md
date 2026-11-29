@@ -6,16 +6,19 @@ Tokens are locked into shielded UTXO notes and spent with zero-knowledge proofs.
 who owns what: ownership is proven in-circuit, so the on-chain surface only verifies proofs, tracks
 nullifiers, and appends to a Merkle tree. Transactions can be relayed through a
 [mixnet](https://github.com/hisoka-io/nox), swaps settle inside the pool without revealing either side, and
-compliance runs through a threshold-decryption key held by a committee quorum.
+compliance runs through a threshold key produced by a distributed key generation ceremony, with each member
+holding one share.
 
 ## How it works
 
 A note is a commitment to eight plaintext fields, hashed with Poseidon2 into a depth-32 append-only Merkle
 tree. Spending proves, in-circuit, knowledge of the BabyJubJub scalar behind the note's owner field, and
-publishes one nullifier per note so it cannot be spent twice. Note contents are encrypted to the recipient
-with an ECDH-derived key and a Poseidon2 stream, with no AES anywhere in the pipeline. The same ECDH key is
-wrapped to a rotatable threshold compliance key, so a quorum of committee members can decrypt what a
-recipient can, and no single member can.
+publishes one nullifier per note so it cannot be spent twice. Note contents are encrypted field by field with a
+Poseidon2 stream under a content key derived by ECDH with a rotatable compliance key and wrapped to the
+recipient. On launch chains, deployment takes the compliance key only from a verified t-of-n distributed key
+generation transcript (GJKR over BabyJubJub), which publishes the key and the proofs that verify it, and
+decryption combines a quorum of Chaum-Pedersen-checked partial decryptions. The ceremony runs with local
+participants on test chains today; per-member ceremony transport for the launch committee is the next milestone.
 
 Group-owned accounts spend with an in-circuit FROST threshold Schnorr signature over BabyJubJub, so a
 t-of-n group produces one signature and the circuit verifies it like any other spend.
@@ -34,7 +37,7 @@ t-of-n group produces one signature and the circuit verifies it like any other s
 
 - Node 20
 - pnpm 10
-- [Nargo 1.0.0-beta.22](https://noir-lang.org)
+- [Nargo 1.0.0](https://noir-lang.org)
 - [Foundry](https://getfoundry.sh)
 
 ```bash

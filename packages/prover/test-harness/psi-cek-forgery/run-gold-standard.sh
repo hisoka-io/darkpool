@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Gold standard for the ACCEPT path: the ablated-binding forgery must produce a real UltraHonk proof that
-# VERIFIES, which is what rules out "the test interpreter was lenient". Needs native bb (~/.bb/bb, 5.0.0).
+# VERIFIES, which is what rules out "the test interpreter was lenient". Needs native bb (~/.bb/bb, 5.3.0).
 set -euo pipefail
 cd "$(dirname "$0")"
 
 BB="${BB_NATIVE_PATH:-$HOME/.bb/bb}"
-[ -x "$BB" ] || { echo "native bb not found at $BB (obtain via bbup -v 5.0.0)"; exit 1; }
+[ -x "$BB" ] || { echo "native bb not found at $BB (obtain via bbup -v 5.3.0)"; exit 1; }
 
 # Wiped rather than overwritten: a stale vk/proof/public_inputs left by an earlier run would still satisfy
 # `bb verify` even if generation below silently produced nothing, turning the accept control vacuous.

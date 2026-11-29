@@ -552,19 +552,15 @@ describe("thresholdChain: committee reproduces the spend graph over real proofs"
       outLeaf: jLeafExpected.toBigInt(),
       asset: ASSET_ID.toBigInt(),
     });
-    const sigJA = await frostSign(gpk, account.shares, accountQuorum, mJ);
-    const sigJB = await frostSign(gpk, account.shares, accountQuorum, mJ);
+    const sigJ = await frostSign(gpk, account.shares, accountQuorum, mJ);
     const jn = await proveJoinMultisig({
       compliancePk: C,
-      gpkA: gpk,
-      frostRA: sigJA.R,
-      frostZA: new Fr(sigJA.z),
+      gpk: gpk,
+      frostR: sigJ.R,
+      frostZ: new Fr(sigJ.z),
       noteA: s1Note,
       indexA: s1.index,
       pathA,
-      gpkB: gpk,
-      frostRB: sigJB.R,
-      frostZB: new Fr(sigJB.z),
       noteB: s2Note,
       indexB: s2.index,
       pathB,

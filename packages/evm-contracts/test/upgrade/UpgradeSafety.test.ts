@@ -6,6 +6,7 @@ import type {
   DarkPool__factory,
   DarkPoolV2Mock__factory,
 } from "../../typechain-types";
+import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 const abi = AbiCoder.defaultAbiCoder();
 
@@ -28,20 +29,21 @@ const UUPS_OPTS = {
 };
 
 async function deployDistinctRoles() {
-  const [admin, pauser, upgrader, outsider] = await ethers.getSigners();
+  const [admin, pauser, upgrader, outsider, hardPauser] =
+    await ethers.getSigners();
 
   const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
   await pos.waitForDeployment();
-  const posAddr = await pos.getAddress();
+  const libraries = await deployDarkPoolLibraries(await pos.getAddress());
 
   const DarkPoolFactory = (await ethers.getContractFactory("DarkPool", {
-    libraries: { Poseidon2: posAddr },
+    libraries,
   })) as unknown as DarkPool__factory;
 
   const stub = await (await ethers.getContractFactory("StubVerifier")).deploy();
   await stub.waitForDeployment();
   const stubAddr = await stub.getAddress();
-  const verifierAddrs = Array.from({ length: 11 }, () => stubAddr);
+  const verifierAddrs = Array.from({ length: 10 }, () => stubAddr);
   const params: DarkPool.InitParamsStruct = {
     depositVerifier: verifierAddrs[0],
     withdrawVerifier: verifierAddrs[1],
@@ -53,13 +55,14 @@ async function deployDistinctRoles() {
     transferMultisigVerifier: verifierAddrs[7],
     splitMultisigVerifier: verifierAddrs[8],
     joinMultisigVerifier: verifierAddrs[9],
-    kageVerifier: verifierAddrs[10],
     compliancePkX: BASE8_X,
     compliancePkY: BASE8_Y,
     initialAdminDelay: 0,
     initialAdmin: admin.address,
     pauser: pauser.address,
     upgrader: upgrader.address,
+    verifierRegistry: upgrader.address,
+    hardPauser: hardPauser.address,
   };
 
   const proxy = (await upgrades.deployProxy(DarkPoolFactory, [params], {
@@ -70,7 +73,7 @@ async function deployDistinctRoles() {
   const proxyAddr = await proxy.getAddress();
 
   const V2Factory = (await ethers.getContractFactory("DarkPoolV2Mock", {
-    libraries: { Poseidon2: posAddr },
+    libraries,
   })) as unknown as DarkPoolV2Mock__factory;
 
   return {

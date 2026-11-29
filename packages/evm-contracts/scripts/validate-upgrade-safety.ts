@@ -3,26 +3,68 @@
  *
  *   npx hardhat run scripts/validate-upgrade-safety.ts
  *
- * It fails (exit 1) if any of the three UUPS implementations is upgrade-unsafe, if the live
+ * It fails (exit 1) if any of the four UUPS implementations is upgrade-unsafe, if the live
  * DarkPool storage is incompatible with the pinned DarkPoolV1 baseline (namespace-internal
- * reorder/retype included), if an unapproved unsafe flag or source annotation is used, or if the
- * DarkPool external-library link set drifts from the pinned Poseidon2-only record.
+ * reorder/retype included), if an unapproved unsafe flag or source annotation is used, if the
+ * DarkPool external-library link set drifts from the pinned record, or if the source of DarkPoolAdmin,
+ * PublicMemoLib, BabyJubJub or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
  *
  * The ONLY unsafe option permitted anywhere is `external-library-linking`, and only for
- * DarkPool (it links the stateless, bytecode-verified Poseidon2 pure library). Every
- * storage-relaxing / check-skipping flag is banned; the guard below enforces that in code.
+ * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin and
+ * PublicMemoLib, which the plugin does not validate. Their own source reaches the pool's storage only
+ * through the typed storage pointers DarkPool passes, which the scan below enforces. The scan reads
+ * those files only: the assembly they inline from Field (Poseidon2 field casts) and OpenZeppelin
+ * SafeERC20 (return-data checks) is reviewed code that touches no storage, and any new import into
+ * them needs the same review.
+ * Every storage-relaxing / check-skipping flag is banned; the guard below enforces that in code.
  */
 
 import { ethers, upgrades, artifacts } from "hardhat";
 import type { ContractFactory } from "ethers";
 import * as fs from "fs";
 import * as path from "path";
+import {
+  DARK_POOL_LIBRARIES,
+  type DarkPoolLibraries,
+  type DarkPoolLibraryName,
+} from "./darkpool-libraries";
 
-const POSEIDON2_SOURCE = "contracts/Poseidon/Poseidon2.sol";
-const POSEIDON2_LIB = "Poseidon2";
-// Link address is irrelevant to storage-layout validation; a fixed placeholder keeps the
-// script side-effect free (no deploy). The real address is set at deploy time.
-const POSEIDON2_LINK_PLACEHOLDER = "0x0000000000000000000000000000000000000001";
+const POSEIDON2_SOURCE = DARK_POOL_LIBRARIES.Poseidon2;
+// Link addresses are irrelevant to storage-layout validation; fixed placeholders keep the
+// script side-effect free (no deploy). The real addresses are set at deploy time.
+const LINK_PLACEHOLDERS: DarkPoolLibraries = {
+  Poseidon2: "0x0000000000000000000000000000000000000001",
+  DarkPoolAdmin: "0x0000000000000000000000000000000000000002",
+  PublicMemoLib: "0x0000000000000000000000000000000000000003",
+};
+// The storage-writing libraries DarkPool links, and the internal ones they inline, with what each may link itself.
+const SPLIT_LIBRARIES: {
+  name: string;
+  source: string;
+  links: DarkPoolLibraryName[];
+}[] = [
+  {
+    name: "DarkPoolAdmin",
+    source: DARK_POOL_LIBRARIES.DarkPoolAdmin,
+    links: ["Poseidon2"],
+  },
+  {
+    name: "PublicMemoLib",
+    source: DARK_POOL_LIBRARIES.PublicMemoLib,
+    links: ["Poseidon2"],
+  },
+  {
+    name: "BabyJubJub",
+    source: "contracts/libraries/BabyJubJub.sol",
+    links: [],
+  },
+  {
+    name: "MerkleTreeLib",
+    source: "contracts/libraries/MerkleTreeLib.sol",
+    links: [],
+  },
+];
+const BANNED_LIBRARY_TOKENS = ["assembly", "delegatecall", "selfdestruct"];
 
 const PIN_FILE = path.join(
   __dirname,
@@ -51,6 +93,7 @@ const REAL_CONTRACT_SOURCES = [
   "contracts/DarkPool.sol",
   "contracts/nox/NoxRegistry.sol",
   "contracts/nox/NoxRewardPool.sol",
+  "contracts/kage/KageRegistry.sol",
 ];
 
 type ValidateOpts = NonNullable<
@@ -133,28 +176,57 @@ function assertAnnotationScan(): void {
   }
 }
 
-/** Assert DarkPool links exactly Poseidon2 (and nothing else), the Nox contracts link
- *  nothing, and the link set matches the committed pin. Fails on any drift. */
-async function assertLibraryLinkPin(): Promise<void> {
-  const darkpool = await artifacts.readArtifact("DarkPool");
-  const pairs: { source: string; lib: string }[] = [];
-  for (const source of Object.keys(darkpool.linkReferences)) {
-    for (const lib of Object.keys(darkpool.linkReferences[source])) {
-      pairs.push({ source, lib });
+/** An artifact's linked libraries as { library: source }, keyed in sorted order so it serializes stably. */
+function linkSet(
+  linkReferences: Record<string, Record<string, unknown>>,
+): Record<string, string> {
+  const pairs: [string, string][] = [];
+  for (const source of Object.keys(linkReferences)) {
+    for (const lib of Object.keys(linkReferences[source])) {
+      pairs.push([lib, source]);
     }
   }
-  if (pairs.length !== 1) {
+  return Object.fromEntries(pairs.sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function sameLinks(a: Record<string, string>, b: Record<string, string>) {
+  const keys = Object.keys(a).sort();
+  return (
+    JSON.stringify(keys) === JSON.stringify(Object.keys(b).sort()) &&
+    keys.every((k) => a[k] === b[k])
+  );
+}
+
+/** Assert DarkPool links exactly DARK_POOL_LIBRARIES, each split library links only what it is allowed,
+ *  the Nox and Kage registries link nothing, and the link set matches the committed pin. Fails on any drift. */
+async function assertLibraryLinkPin(): Promise<void> {
+  const darkpool = linkSet(
+    (await artifacts.readArtifact("DarkPool")).linkReferences,
+  );
+  if (!sameLinks(darkpool, DARK_POOL_LIBRARIES)) {
     throw new Error(
-      `DarkPool must link exactly one external library, found ${pairs.length}: ${JSON.stringify(pairs)}`,
+      `DarkPool must link exactly ${JSON.stringify(DARK_POOL_LIBRARIES)}, found ${JSON.stringify(darkpool)}`,
     );
   }
-  if (pairs[0].lib !== POSEIDON2_LIB || pairs[0].source !== POSEIDON2_SOURCE) {
-    throw new Error(
-      `DarkPool links an unexpected library ${pairs[0].source}:${pairs[0].lib}; only ${POSEIDON2_SOURCE}:${POSEIDON2_LIB} is pinned`,
+  const current: Record<string, Record<string, string>> = {
+    DarkPool: darkpool,
+  };
+  for (const lib of SPLIT_LIBRARIES) {
+    const links = linkSet(
+      (await artifacts.readArtifact(lib.name)).linkReferences,
     );
+    const allowed = Object.fromEntries(
+      lib.links.map((l) => [l, DARK_POOL_LIBRARIES[l]]),
+    );
+    if (!sameLinks(links, allowed)) {
+      throw new Error(
+        `${lib.name} may link only ${JSON.stringify(allowed)}, found ${JSON.stringify(links)}`,
+      );
+    }
+    current[lib.name] = links;
   }
 
-  for (const name of ["NoxRegistry", "NoxRewardPool"]) {
+  for (const name of ["NoxRegistry", "NoxRewardPool", "KageRegistry"]) {
     const art = await artifacts.readArtifact(name);
     const count = Object.keys(art.linkReferences).length;
     if (count !== 0) {
@@ -164,7 +236,6 @@ async function assertLibraryLinkPin(): Promise<void> {
     }
   }
 
-  const current = { DarkPool: { [POSEIDON2_LIB]: POSEIDON2_SOURCE } };
   const serialized = JSON.stringify(current, null, 2);
   if (fs.existsSync(PIN_FILE)) {
     const pinned = fs.readFileSync(PIN_FILE, "utf8").trim();
@@ -174,11 +245,37 @@ async function assertLibraryLinkPin(): Promise<void> {
           `A change to the DarkPool link set must be reviewed; update the pin intentionally if correct.`,
       );
     }
-    console.log("  [PASS] DarkPool link pin matches (Poseidon2 only)");
+    console.log(
+      "  [PASS] DarkPool link pin matches (Poseidon2, DarkPoolAdmin, PublicMemoLib)",
+    );
   } else {
     fs.mkdirSync(path.dirname(PIN_FILE), { recursive: true });
     fs.writeFileSync(PIN_FILE, serialized + "\n");
     console.log("  [INIT] wrote .storage-layout/linked-libraries.json");
+  }
+}
+
+/** Assert no SPLIT_LIBRARIES source file uses inline assembly (it could write storage outside the typed
+ *  pointers DarkPool passes, where neither the plugin nor the storage snapshot looks), delegatecall or
+ *  selfdestruct (both rejected by the plugin in DarkPool itself). Only these files' own text is scanned,
+ *  comments stripped; imports they inline are not. */
+function assertSplitLibraryScan(): void {
+  for (const lib of SPLIT_LIBRARIES) {
+    const src = fs
+      .readFileSync(path.join(__dirname, "..", lib.source), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    for (const token of BANNED_LIBRARY_TOKENS) {
+      if (new RegExp(`\\b${token}\\b`).test(src)) {
+        throw new Error(
+          `${lib.source} uses ${token}; code DarkPool delegatecalls or inlines must reach storage only through ` +
+            "the typed storage pointers DarkPool passes",
+        );
+      }
+    }
+    console.log(
+      `  [PASS] ${lib.source} (no ${BANNED_LIBRARY_TOKENS.join(", ")})`,
+    );
   }
 }
 
@@ -190,18 +287,27 @@ async function main(): Promise<void> {
   console.log("Step 2: source annotation scan...");
   assertAnnotationScan();
 
+  console.log("Step 2b: split-library scan...");
+  assertSplitLibraryScan();
+
   console.log("Step 3: validateImplementation (UUPS)...");
-  const linkedLibs = {
-    [`${POSEIDON2_SOURCE}:${POSEIDON2_LIB}`]: POSEIDON2_LINK_PLACEHOLDER,
-  };
   const darkPoolFactory = await ethers.getContractFactory("DarkPool", {
-    libraries: linkedLibs,
+    libraries: Object.fromEntries(
+      Object.entries(DARK_POOL_LIBRARIES).map(([lib, source]) => [
+        `${source}:${lib}`,
+        LINK_PLACEHOLDERS[lib as DarkPoolLibraryName],
+      ]),
+    ),
   });
+  // DarkPoolV1 links Poseidon2 only.
   const darkPoolV1Factory = await ethers.getContractFactory("DarkPoolV1", {
-    libraries: linkedLibs,
+    libraries: {
+      [`${POSEIDON2_SOURCE}:Poseidon2`]: LINK_PLACEHOLDERS.Poseidon2,
+    },
   });
   const noxRegistryFactory = await ethers.getContractFactory("NoxRegistry");
   const noxRewardPoolFactory = await ethers.getContractFactory("NoxRewardPool");
+  const kageRegistryFactory = await ethers.getContractFactory("KageRegistry");
 
   const darkPoolOpts: ValidateOpts = {
     kind: "uups",
@@ -212,6 +318,7 @@ async function main(): Promise<void> {
     await validateOne("DarkPool", darkPoolFactory, darkPoolOpts),
     await validateOne("NoxRegistry", noxRegistryFactory, { kind: "uups" }),
     await validateOne("NoxRewardPool", noxRewardPoolFactory, { kind: "uups" }),
+    await validateOne("KageRegistry", kageRegistryFactory, { kind: "uups" }),
   ];
 
   // Storage-compat gate: assertStorageUpgradeSafe(DarkPoolV1 -> DarkPool). With V1 == current this

@@ -366,7 +366,7 @@ contract DarkPoolV1 is
         if (recipient.code.length > 0 && msg.sender != recipient)
             revert OnlyRecipientMayPull();
 
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[7]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[7]))
             revert InvalidRoot();
 
         _verifyProofTimestamp(uint256(_publicInputs[2]));
@@ -395,7 +395,7 @@ contract DarkPoolV1 is
         bytes32[] calldata _publicInputs
     ) external nonReentrant whenNotPaused {
         if (_publicInputs.length != 27) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[4]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[4]))
             revert InvalidRoot();
         _verifyProofTimestamp(uint256(_publicInputs[0]));
         _verifyComplianceKey(_publicInputs[1], _publicInputs[2]);
@@ -413,7 +413,7 @@ contract DarkPoolV1 is
         bytes32[] calldata _publicInputs
     ) external nonReentrant whenNotPaused {
         if (_publicInputs.length != 16) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[5]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[5]))
             revert InvalidRoot();
         _verifyProofTimestamp(uint256(_publicInputs[0]));
         _verifyComplianceKey(_publicInputs[1], _publicInputs[2]);
@@ -431,7 +431,7 @@ contract DarkPoolV1 is
         bytes32[] calldata _publicInputs
     ) external nonReentrant whenNotPaused {
         if (_publicInputs.length != 25) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnownRoot[_publicInputs[4]])
+        if (!_treeStorage().tree.isKnown(_publicInputs[4]))
             revert InvalidRoot();
         _verifyProofTimestamp(uint256(_publicInputs[0]));
         _verifyComplianceKey(_publicInputs[1], _publicInputs[2]);
@@ -609,7 +609,7 @@ contract DarkPoolV1 is
     }
 
     function isKnownRoot(bytes32 _root) external view returns (bool) {
-        return _treeStorage().tree.isKnownRoot[_root];
+        return _treeStorage().tree.isKnown(_root);
     }
 
     function getCurrentRoot() external view returns (bytes32) {

@@ -38,7 +38,7 @@ describe("DarkPool Behavior: Deposit", function () {
 
     const assetFr = addressToFr(await token.getAddress());
     const eph = evenYEphemeral(101n);
-    const spendScalar = await userSpendScalar(alice.address);
+    const spendScalar = await userSpendScalar(alice);
     const built = await mintSelfNote(eph, 0n, spendScalar, assetFr);
 
     const proof = await proveDeposit({

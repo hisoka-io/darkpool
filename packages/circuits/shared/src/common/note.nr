@@ -71,11 +71,18 @@ pub fn unpack_parents(packed: Field) -> [Parent; 2] {
     [Parent { leaf_index: u32_from_le(bytes, 0) }, Parent { leaf_index: u32_from_le(bytes, 4) }]
 }
 
+// Width assert, then cast: an over-wide index fails instead of wrapping mod 2^32, and the compiler drops the
+// cast's full-field decomposition once the range is asserted.
+pub fn leaf_index_u32(index: Field) -> u32 {
+    index.assert_max_bit_size::<32>();
+    index as u32
+}
+
 // indexes MUST be the same witnesses verify_spend feeds the nullifier/membership proof, else parents forge.
 pub fn assert_parents_bound(note: Note, indexes: [Field; 2]) {
     let expected = pack_parents([
-        Parent { leaf_index: indexes[0] as u32 },
-        Parent { leaf_index: indexes[1] as u32 },
+        Parent { leaf_index: leaf_index_u32(indexes[0]) },
+        Parent { leaf_index: leaf_index_u32(indexes[1]) },
     ]);
     assert(note.parents == expected, "output parents not bound to consumed inputs");
 }
@@ -138,4 +145,22 @@ fn kat_max_u32_boundary() {
 #[test(should_fail_with = "packed parents exceeds 2^64")]
 fn audit_unpack_parents_overflow() {
     let _ = unpack_parents(0x10000000000000000);
+}
+
+#[test]
+fn kat_leaf_index_u32_max() {
+    assert(leaf_index_u32(0xffffffff) == 0xffffffff);
+}
+
+#[test(should_fail_with = "call to assert_max_bit_size")]
+fn audit_leaf_index_u32_rejects_over_wide() {
+    let _ = leaf_index_u32(0x100000000);
+}
+
+// A bare `as u32` wraps 2^32 + 1 to 1 and would bind these parents to an index no tree holds.
+#[test(should_fail_with = "call to assert_max_bit_size")]
+fn audit_parents_bound_rejects_over_wide_index() {
+    let mut note = crate::test_fixtures::fixture_note();
+    note.parents = 1;
+    assert_parents_bound(note, [0x100000001, 0]);
 }

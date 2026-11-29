@@ -49,6 +49,15 @@ class FixtureKeyRepo implements IKeyRepository {
   public async getSelfSpendScalar(): Promise<Fr> {
     return this.selfSpend;
   }
+  public async spendScalarFor(note: {
+    isIncoming: boolean;
+    derivationIndex: number | bigint;
+  }): Promise<Fr> {
+    if (!note.isIncoming) return this.selfSpend;
+    for (const { inKey, index } of this.incomingTags.values())
+      if (BigInt(index) === BigInt(note.derivationIndex)) return inKey;
+    throw new Error(`no incoming key at index ${note.derivationIndex}`);
+  }
   public async getSelfSpendPub(): Promise<Point<bigint>> {
     return this.selfSpendPub;
   }
@@ -133,7 +142,10 @@ describe("self-note lifecycle (deposit fixture round-trip)", () => {
     expect(walletNote!.note.value).toBe(100n);
     expect(walletNote!.note.owner.equals(OWNER_SELF)).toBe(true);
     expect(walletNote!.nullifier.equals(NULLIFIER_AT_0)).toBe(true);
-    expect(walletNote!.spendScalar.equals(SELF_SPEND)).toBe(true);
+    expect("spendScalar" in walletNote!).toBe(false);
+    expect((await repo.spendScalarFor(walletNote!)).equals(SELF_SPEND)).toBe(
+      true,
+    );
     expect(walletNote!.isIncoming).toBe(false);
   });
 });
@@ -205,7 +217,10 @@ describe("incoming-memo lifecycle (transfer memo fixture round-trip)", () => {
     expect(walletNote!.commitment.equals(new Fr(BigInt(MEMO_LEAF)))).toBe(true);
     expect(walletNote!.note.value).toBe(40n);
     expect(walletNote!.note.owner.equals(OWNER_MEMO)).toBe(true);
-    expect(walletNote!.spendScalar.equals(IN_KEY_J)).toBe(true);
+    expect("spendScalar" in walletNote!).toBe(false);
+    expect((await repo.spendScalarFor(walletNote!)).equals(IN_KEY_J)).toBe(
+      true,
+    );
     expect(walletNote!.isIncoming).toBe(true);
   });
 });

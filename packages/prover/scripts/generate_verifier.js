@@ -10,7 +10,7 @@ import { execFileSync } from "child_process";
 import { resolve, dirname, join } from "path";
 import { tmpdir, homedir } from "os";
 import { fileURLToPath } from "url";
-import { CIRCUITS, KAGE_CIRCUITS } from "./circuits.js";
+import { CIRCUITS, KAGE_CIRCUITS, KEYSTORE_CIRCUITS } from "./circuits.js";
 
 // --optimized verifiers are CLI-only; bb.js proofs still verify against them (barretenberg#1649). After any
 // .nr change rerun `pnpm build` with native bb on PATH, then re-bless vk-hashes.golden.json.
@@ -18,7 +18,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const BB_PATH = process.env.BB_NATIVE_PATH ?? resolve(homedir(), ".bb", "bb");
-const BB_VERSION = "5.0.0";
+const BB_VERSION = "5.3.0";
 
 const circuitsDir = resolve(__dirname, "../../circuits");
 const contractsDir = resolve(__dirname, "../../evm-contracts/contracts");
@@ -85,7 +85,7 @@ function generateOne(name, verifier) {
 
 function main() {
   console.log(
-    "--- Generating Solidity Verifiers (native bb 5.0 --optimized) ---",
+    `--- Generating Solidity Verifiers (native bb ${BB_VERSION} --optimized) ---`,
   );
   try {
     assertNativeBb();
@@ -97,7 +97,11 @@ function main() {
   if (!existsSync(verifiersDir)) mkdirSync(verifiersDir, { recursive: true });
 
   const vkHashes = {};
-  for (const { name, verifier } of [...CIRCUITS, ...KAGE_CIRCUITS]) {
+  for (const { name, verifier } of [
+    ...CIRCUITS,
+    ...KAGE_CIRCUITS,
+    ...KEYSTORE_CIRCUITS,
+  ]) {
     if (!verifier) continue;
     vkHashes[name] = generateOne(name, verifier);
   }

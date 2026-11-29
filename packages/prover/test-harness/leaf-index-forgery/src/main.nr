@@ -1,11 +1,11 @@
 // leaf_index range-binding regression harness (TEST-ONLY; not a production circuit).
 //
-// WHAT IT PROVES. `assert_parents_bound` (circuits/shared/src/common/note.nr:77-83) narrows the spend indexes
-// with `indexes[i] as u32`. That cast TRUNCATES silently: `3 as u32 == (2^32 + 3) as u32`
-// (`the_parents_cast_aliases` pins it). So `assert_parents_bound` contributes NOTHING to bounding the index.
+// WHAT IT PROVES. `assert_parents_bound` (circuits/shared/src/common/note.nr:82-88) narrows the spend indexes
+// through `leaf_index_u32`, which width-asserts 32 bits before the cast, so it rejects `2^32 + 3` on its own
+// (`the_parents_binding_rejects_an_over_wide_index` pins it). A bare `as u32` would truncate silently.
 //
 // The same `leaf_index` witness also reaches `nullifier(psi, leaf_index)`
-// (circuits/shared/src/spend.nr:18) as a RAW Field. If the index were unbounded, `k` and `2^32 + k` would
+// (circuits/shared/src/spend.nr:20) as a RAW Field. If the index were unbounded, `k` and `2^32 + k` would
 // drive the identical Merkle path -- the path only ever consumes 32 bits -- while producing two DIFFERENT
 // nullifiers for one committed leaf. That is a double-spend of every note in the pool, repeatable.
 //
@@ -40,7 +40,7 @@
 //
 // Read the three load-bearing tests together:
 //   - the real inclusion proof rejects an out-of-range index -> real_inclusion_proof_rejects_out_of_range_index
-//   - nothing else objects to one                            -> the_parents_cast_aliases
+//   - the parents binding rejects one as well                -> the_parents_binding_rejects_an_over_wide_index
 //   - and without it, one leaf yields two nullifiers         -> unbound_index_yields_two_nullifiers_for_one_leaf
 
 use poseidon::poseidon2::Poseidon2;
@@ -134,13 +134,12 @@ fn real_inclusion_proof_rejects_out_of_range_index() {
     let _ = lean_imt_inclusion_proof(LEAF, FORGED_INDEX, siblings());
 }
 
-// DIFFERENTIAL: nothing else objects
+// SECOND GUARD
 
-// `assert_parents_bound` is the other consumer of the index, and it is BLIND to the forgery: the `as u32`
-// narrowing truncates, so an output note whose parents were packed from the honest index is accepted while
-// the spend witness carries the out-of-range one. This is what makes the range check the SOLE guard.
-#[test]
-fn the_parents_cast_aliases() {
+// `assert_parents_bound` is the other consumer of the index. Its 32-bit width assert rejects the out-of-range
+// witness even when the output's parents were packed from the honest index it narrows to.
+#[test(should_fail_with = "call to assert_max_bit_size")]
+fn the_parents_binding_rejects_an_over_wide_index() {
     let packed_from_honest = pack_parents([
         Parent { leaf_index: HONEST_INDEX as u32 },
         Parent { leaf_index: 0 },
@@ -156,13 +155,11 @@ fn the_parents_cast_aliases() {
         parents: packed_from_honest,
     };
 
-    // The forged index is accepted by the parents binding: it narrows to the same u32.
     assert_parents_bound(note, [FORGED_INDEX, 0]);
-    assert(HONEST_INDEX as u32 == FORGED_INDEX as u32, "the narrowing cast must alias");
 }
 
 // THE load-bearing differential. With the index binding modelled away, the forged decomposition drives the
-// SAME Merkle root -- so membership, the parents binding and every other guard accept -- while the raw
+// SAME Merkle root -- so membership accepts -- while the raw
 // `leaf_index` witness feeding the nullifier is different. One committed leaf, two valid nullifiers: the note
 // is spent twice. This is a drain, and the 2N+2 recomposition constraint is what prevents it.
 #[test]
