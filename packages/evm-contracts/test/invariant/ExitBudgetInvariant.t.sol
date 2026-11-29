@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity ^0.8.25;
+
+import {DarkPool} from "../../contracts/DarkPool.sol";
+import {ExitControls} from "../../contracts/exit/ExitControls.sol";
+import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
+import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
+import {RevertingVerifier} from "../../contracts/verifiers-stub/RevertingVerifier.sol";
+import {PinnedProofVerifier} from "../../contracts/test/RegistryTestVerifiers.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+
+interface Vm {
+    function warp(uint256 newTimestamp) external;
+
+    function prank(address sender) external;
+}
+
+uint256 constant BUDGET = 72 hours;
+uint256 constant COOLDOWN = 72 hours;
+uint256 constant MAX_WARP = 100 hours;
+
+/// @dev Gives the registry's governor an address with code; every governor call is pranked from it.
+contract GovernorAccount {}
+
+/**
+ * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit
+ *      circuit) and every way to reopen one (lifts, replacement activations, expiry), each from a role picked at
+ *      random among all role holders and an outsider, between random time warps and warps to each deadline's edge.
+ *      Closure is observed, never computed: after every call the handler sends each exit entrypoint an empty
+ *      statement, which a closed exit refuses in its modifier and an open one refuses in its body.
+ */
+contract ExitBudgetHandler {
+    Vm internal constant vm =
+        Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    uint256 internal constant ROLES = 6;
+    uint256 internal constant EXIT_COUNT = 3;
+
+    DarkPool public immutable pool;
+    VerifierRegistry public immutable registry;
+    address internal immutable hardPauser;
+    address internal immutable guardian;
+    address internal immutable governor;
+    address internal immutable pauser;
+    address internal immutable admin;
+
+    uint256 public episodes;
+    uint256 public episodeStart;
+    uint256 public lastClosedAt;
+    bool public overran;
+    bool public startedInCooldown;
+    uint256 public closingCalls;
+    uint256 public replacements;
+    uint256 internal salt;
+
+    constructor(
+        DarkPool _pool,
+        VerifierRegistry _registry,
+        address _hardPauser,
+        address _guardian,
+        address _governor,
+        address _pauser,
+        address _admin
+    ) {
+        pool = _pool;
+        registry = _registry;
+        hardPauser = _hardPauser;
+        guardian = _guardian;
+        governor = _governor;
+        pauser = _pauser;
+        admin = _admin;
+    }
+
+    function exitCircuit(uint256 i) public pure returns (uint256) {
+        uint256 k = i % EXIT_COUNT;
+        return k == 0 ? 1 : (k == 1 ? 5 : 6);
+    }
+
+    function hardPause(uint8 role) external {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try pool.hardPause() {
+            ++closingCalls;
+        } catch {}
+        _observe(before);
+    }
+
+    function liftHardPause(uint8 role) external {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try pool.liftHardPause() {} catch {}
+        _observe(before);
+    }
+
+    function suspend(uint8 exit, uint8 role) external {
+        bool before = _anyClosed();
+        address live = registry.liveVerifier(exitCircuit(exit));
+        vm.prank(_role(role));
+        try registry.suspend(live) {
+            ++closingCalls;
+        } catch {}
+        _observe(before);
+    }
+
+    function liftSuspension(uint8 exit, uint8 role) external {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try registry.liftSuspension(exitCircuit(exit)) {} catch {}
+        _observe(before);
+    }
+
+    /// @dev The governor registers a fresh verifier for an exit circuit and makes it live.
+    function replace(uint8 exit) external {
+        bool before = _anyClosed();
+        uint256 c = exitCircuit(exit);
+        bytes32[] memory statement = new bytes32[](registry.statementLength(c));
+        for (uint256 i; i < statement.length; ++i) {
+            statement[i] = bytes32(++salt);
+        }
+        bytes memory proof = abi.encode(++salt, salt);
+        PinnedProofVerifier v = new PinnedProofVerifier(
+            keccak256(proof),
+            keccak256(abi.encodePacked(statement))
+        );
+        vm.prank(governor);
+        registry.register(
+            VerifierRegistry.Registration({
+                verifier: address(v),
+                circuitId: uint8(c),
+                statementVersion: 1,
+                proofSystem: keccak256("test.pinned"),
+                keyHash: bytes32(salt)
+            }),
+            proof,
+            statement
+        );
+        vm.prank(governor);
+        registry.activate(address(v));
+        ++replacements;
+        _observe(before);
+    }
+
+    function warp(uint32 dt) external {
+        bool before = _anyClosed();
+        vm.warp(block.timestamp + 1 + (uint256(dt) % MAX_WARP));
+        _observe(before);
+    }
+
+    /// @dev Lands one second either side of a deadline: the episode end, the cooldown end, the hard pause end or a
+    ///      circuit's recorded suspension end.
+    function warpToEdge(uint8 which, uint8 offset) external {
+        bool before = _anyClosed();
+        (
+            uint256 hardPausedUntil,
+            uint256 nextClosureAt,
+            ,
+            ,
+            ,
+            uint256 closureEndsAt,
+
+        ) = pool.exitState();
+        uint256 k = which % 6;
+        uint256 target = k == 0
+            ? closureEndsAt
+            : k == 1
+                ? nextClosureAt
+                : k == 2
+                    ? hardPausedUntil
+                    : registry.suspendedUntil(exitCircuit(k));
+        target = target + (offset % 3);
+        if (target > block.timestamp + 1) vm.warp(target - 1);
+        _observe(before);
+    }
+
+    function _observe(bool closedBefore) internal {
+        if (!_anyClosed()) return;
+        if (!closedBefore) {
+            if (episodes != 0 && block.timestamp < lastClosedAt + COOLDOWN)
+                startedInCooldown = true;
+            episodeStart = block.timestamp;
+            ++episodes;
+        }
+        if (block.timestamp >= episodeStart + BUDGET) overran = true;
+        lastClosedAt = block.timestamp;
+    }
+
+    function _anyClosed() internal returns (bool) {
+        for (uint256 i; i < EXIT_COUNT; ++i) {
+            if (isClosed(exitCircuit(i))) return true;
+        }
+        return false;
+    }
+
+    function isClosed(uint256 c) public returns (bool) {
+        bytes32[] memory empty = new bytes32[](0);
+        bytes memory data = c == 1
+            ? abi.encodeCall(DarkPool.withdraw, ("", empty))
+            : c == 5
+                ? abi.encodeCall(DarkPool.publicClaim, ("", empty))
+                : abi.encodeCall(DarkPool.withdrawMultisig, ("", empty));
+        (bool ok, bytes memory ret) = address(pool).call(data);
+        if (ok || ret.length < 4) return false;
+        bytes4 selector = bytes4(ret);
+        return
+            selector == ExitControls.HardPauseActive.selector ||
+            selector == ExitControls.ExitSuspended.selector;
+    }
+
+    function _role(uint8 role) internal view returns (address) {
+        uint256 r = role % ROLES;
+        if (r == 0) return hardPauser;
+        if (r == 1) return guardian;
+        if (r == 2) return governor;
+        if (r == 3) return pauser;
+        if (r == 4) return admin;
+        return address(0xBAD);
+    }
+}
+
+/**
+ * @dev Decision 026 at the contract layer: one 72 h budget across the hard pause and every exit-verifier
+ *      suspension. No exit is seen closed at or after its episode's start plus 72 h, and no episode starts within
+ *      HARD_PAUSE_COOLDOWN of the last moment an exit was seen closed.
+ */
+contract ExitBudgetInvariant {
+    Vm internal constant vm =
+        Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+
+    ExitBudgetHandler internal handler;
+    DarkPool internal pool;
+    VerifierRegistry internal registry;
+    address internal heldShut;
+
+    address internal constant HARD_PAUSER = address(0xBEEF);
+    address internal constant GUARDIAN = address(0x6A2D);
+    address internal constant PAUSER = address(0x9A05E);
+
+    function setUp() public {
+        address governor = address(new GovernorAccount());
+        heldShut = address(new RevertingVerifier());
+        VerifierRegistry.Registration[]
+            memory genesis = new VerifierRegistry.Registration[](10);
+        address[10] memory v;
+        for (uint256 c; c < 10; ++c) {
+            v[c] = address(new StubVerifier());
+            genesis[c] = VerifierRegistry.Registration({
+                verifier: v[c],
+                circuitId: uint8(c),
+                statementVersion: 1,
+                proofSystem: keccak256("test.stub"),
+                keyHash: bytes32(c + 1)
+            });
+        }
+        registry = new VerifierRegistry(
+            governor,
+            0,
+            GUARDIAN,
+            heldShut,
+            genesis
+        );
+        DarkPool.InitParams memory p = DarkPool.InitParams({
+            depositVerifier: v[0],
+            withdrawVerifier: v[1],
+            transferVerifier: v[2],
+            joinVerifier: v[3],
+            splitVerifier: v[4],
+            publicClaimVerifier: v[5],
+            withdrawMultisigVerifier: v[6],
+            transferMultisigVerifier: v[7],
+            splitMultisigVerifier: v[8],
+            joinMultisigVerifier: v[9],
+            compliancePkX: 5299619240641551281634865583518297030282874472190772894086521144482721001553,
+            compliancePkY: 16950150798460657717958625567821834550301663161624707787222815936182638968203,
+            initialAdminDelay: 0,
+            initialAdmin: address(this),
+            pauser: PAUSER,
+            upgrader: address(this),
+            verifierRegistry: address(registry),
+            hardPauser: HARD_PAUSER
+        });
+        pool = DarkPool(
+            address(
+                new ERC1967Proxy(
+                    address(new DarkPool()),
+                    abi.encodeCall(DarkPool.initialize, (p))
+                )
+            )
+        );
+        registry.bindPool(IVerifierSlots(address(pool)));
+        handler = new ExitBudgetHandler(
+            pool,
+            registry,
+            HARD_PAUSER,
+            GUARDIAN,
+            governor,
+            PAUSER,
+            address(this)
+        );
+        vm.warp(block.timestamp + 1 days);
+    }
+
+    function targetContracts() public view returns (address[] memory targets) {
+        targets = new address[](1);
+        targets[0] = address(handler);
+    }
+
+    function invariant_noExitClosedPastItsEpisodeBudget() public view {
+        require(
+            !handler.overran(),
+            "an exit stayed closed at or after its episode's start plus 72 h"
+        );
+    }
+
+    function invariant_noEpisodeStartsInsideACooldown() public view {
+        require(
+            !handler.startedInCooldown(),
+            "a closure episode started within the cooldown after the last one"
+        );
+    }
+
+    /// @dev A suspension holds an exit shut in the pool's clock, never by swapping its slot.
+    function invariant_exitSlotsAlwaysHoldTheLiveVerifier() public view {
+        for (uint256 i; i < 3; ++i) {
+            uint256 c = handler.exitCircuit(i);
+            address slot = pool.verifier(c);
+            require(
+                slot == registry.liveVerifier(c) && slot != heldShut,
+                "an exit circuit's slot left its live verifier"
+            );
+        }
+    }
+
+    function test_handlerSeesAClosureAndItsEnd() public {
+        handler.suspend(0, 1);
+        require(
+            handler.isClosed(1),
+            "a guardian suspension left withdraw open"
+        );
+        require(
+            handler.episodes() == 1,
+            "the handler missed the episode start"
+        );
+        handler.hardPause(0);
+        require(
+            handler.isClosed(6),
+            "a hard pause left withdraw_multisig open"
+        );
+        vm.warp(handler.episodeStart() + BUDGET - 1);
+        require(handler.isClosed(5), "the hard pause ended early");
+        vm.warp(handler.episodeStart() + BUDGET);
+        for (uint256 i; i < 3; ++i) {
+            require(
+                !handler.isClosed(handler.exitCircuit(i)),
+                "an exit stayed closed at the episode end"
+            );
+        }
+        handler.suspend(1, 2);
+        require(
+            !handler.isClosed(5),
+            "a suspension started inside the cooldown"
+        );
+        require(
+            !handler.overran() && !handler.startedInCooldown(),
+            "the handler flagged a run that kept the budget"
+        );
+    }
+}

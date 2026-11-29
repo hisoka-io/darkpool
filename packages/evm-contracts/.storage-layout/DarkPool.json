@@ -113,6 +113,20 @@
         "slot": "2",
         "offset": 0,
         "type": "t_mapping(t_address,t_struct(HatchFlow)_storage)"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "closureEndsAt",
+        "slot": "3",
+        "offset": 0,
+        "type": "t_uint64"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "suspendedExits",
+        "slot": "3",
+        "offset": 8,
+        "type": "t_uint16"
       }
     ],
     "erc7201:hisoka.darkpool.memos": [
@@ -440,7 +454,7 @@
     },
     "t_struct(ExitStorage)_storage": {
       "label": "struct ExitControls.ExitStorage",
-      "numberOfBytes": "96",
+      "numberOfBytes": "128",
       "members": [
         {
           "label": "hardPausedUntil",
@@ -483,6 +497,18 @@
           "slot": "2",
           "offset": 0,
           "type": "t_mapping(t_address,t_struct(HatchFlow)_storage)"
+        },
+        {
+          "label": "closureEndsAt",
+          "slot": "3",
+          "offset": 0,
+          "type": "t_uint64"
+        },
+        {
+          "label": "suspendedExits",
+          "slot": "3",
+          "offset": 8,
+          "type": "t_uint16"
         }
       ]
     },
@@ -725,6 +751,10 @@
           "type": "t_mapping(t_uint256,t_address)"
         }
       ]
+    },
+    "t_uint16": {
+      "label": "uint16",
+      "numberOfBytes": "2"
     },
     "t_uint256": {
       "label": "uint256",

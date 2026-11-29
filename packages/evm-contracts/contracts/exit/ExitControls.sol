@@ -6,8 +6,9 @@ import {AccessControlDefaultAdminRulesUpgradeable} from "@openzeppelin/contracts
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import {DarkPoolAdmin} from "../libraries/DarkPoolAdmin.sol";
 
+/// @dev The exit-closure budget: every hard pause and exit suspension of an episode ends by its start plus this.
 uint256 constant HARD_PAUSE_DURATION = 72 hours;
-/// @dev At least HARD_PAUSE_DURATION, so the hatch is open at least half of any span of back-to-back hard pauses.
+/// @dev At least HARD_PAUSE_DURATION, so exits are open at least half of any span of back-to-back closure episodes.
 uint256 constant HARD_PAUSE_COOLDOWN = 72 hours;
 uint256 constant HATCH_WINDOW = 1 hours;
 /// @dev Share of a pause episode's opening balance the hatch releases per window: the pool empties in 10 windows.
@@ -16,17 +17,19 @@ uint256 constant BPS = 10_000;
 
 /**
  * @title ExitControls
- * @notice The pool's two pause levels, its withdraw hatch and the kernel freeze switch. Every instant power here only
- *         restricts: none moves, freezes or redirects a note's funds, and none keeps the hatch shut longer than
- *         HARD_PAUSE_DURATION at a time.
+ * @notice The pool's two pause levels, its withdraw hatch, exit-verifier suspensions and the kernel freeze switch.
+ *         Every instant power here only restricts: none moves, freezes or redirects a note's funds, and together they
+ *         keep no exit shut longer than HARD_PAUSE_DURATION per closure episode.
  * @dev Soft pause (PAUSER_ROLE) halts every `whenNotPaused` entrypoint; the hatch (`whenHatchOpen`) stays open, with
  *      each asset's outflow capped per HATCH_WINDOW. Hard pause (HARD_PAUSER_ROLE, a separate higher-threshold holder)
- *      also shuts the hatch, ends by itself after HARD_PAUSE_DURATION, and cannot start again until
- *      HARD_PAUSE_COOLDOWN after it ends. A hard pause started on an unpaused pool ends unpaused: the soft pause it
- *      sets lapses with it unless the pauser adopts it. An entrypoint that must stay outside every pause (a root
- *      checkpoint the hatch depends on, keystore recovery after a key theft) carries neither modifier. The outflow
- *      meter, the hard-pause bookkeeping and the kernel freeze run in the linked DarkPoolAdmin library on this
- *      storage.
+ *      also shuts the hatch. The hard pause and the verifier registry's exit suspensions share one closure episode:
+ *      the first to close an exit starts it, every later one joins it, and all of them end by themselves at its end,
+ *      HARD_PAUSE_DURATION after its start. The episode ends early once nothing in it still runs, and no new one
+ *      starts until HARD_PAUSE_COOLDOWN after it ends. A hard pause started on an unpaused pool ends unpaused: the
+ *      soft pause it sets lapses with it unless the pauser adopts it. An entrypoint that must stay outside every
+ *      pause (a root checkpoint the hatch depends on, keystore recovery after a key theft) carries neither modifier.
+ *      The outflow meter, the closure-episode bookkeeping and the kernel freeze run in the linked DarkPoolAdmin
+ *      library on this storage.
  */
 abstract contract ExitControls is
     AccessControlDefaultAdminRulesUpgradeable,
@@ -44,6 +47,8 @@ abstract contract ExitControls is
     error HardPauseActive(uint256 hardPausedUntil);
     error HardPauseCoolingDown(uint256 nextHardPauseAt);
     error NotHardPaused();
+    error ExitSuspended(uint256 circuitId, uint256 until);
+    error NotExitCircuit(uint256 circuitId);
     error HatchOutflowCapped(
         address asset,
         uint256 remaining,
@@ -55,6 +60,8 @@ abstract contract ExitControls is
     event HardPaused(address indexed by, uint256 until);
     event HardPauseLifted(address indexed by);
     event KernelFrozen(address indexed by);
+    event ExitCircuitSuspended(uint256 indexed circuitId, uint256 until);
+    event ExitCircuitReopened(uint256 indexed circuitId);
 
     /// @dev `base` is the asset's pool balance at the first hatch withdraw of pause episode `epoch`; `used` is what
     ///      left in window `window`.
@@ -65,6 +72,9 @@ abstract contract ExitControls is
         uint64 window;
     }
 
+    /// @dev `nextHardPauseAt` is the earliest start of the next closure episode, by hard pause or suspension alike;
+    ///      `closureEndsAt` is the end of the running or last episode; bit c of `suspendedExits` holds exit circuit c
+    ///      shut until `closureEndsAt`.
     /// @custom:storage-location erc7201:hisoka.darkpool.exit
     struct ExitStorage {
         uint64 hardPausedUntil;
@@ -74,22 +84,22 @@ abstract contract ExitControls is
         bool kernelFrozen;
         bool softPauseLapses;
         mapping(address => HatchFlow) flows;
+        uint64 closureEndsAt;
+        uint16 suspendedExits;
     }
 
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.exit")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant EXIT_LOCATION =
         0xe56f879965d8f3588420e15bd3a69e1f1f7a422f8848a47068e934c2acdd9500;
 
-    function _exitStorage() private pure returns (ExitStorage storage $) {
+    function _exitStorage() internal pure returns (ExitStorage storage $) {
         assembly {
             $.slot := EXIT_LOCATION
         }
     }
 
-    /// @dev A running hard pause implies the soft pause (hardPause sets it, `_unpause` refuses while it runs), so an
-    ///      unpaused pool skips the hard-pause read.
-    modifier whenHatchOpen() {
-        if (paused()) _requireNotHardPaused();
+    modifier whenHatchOpen(uint256 circuitId) {
+        _requireExitOpen(circuitId);
         _;
     }
 
@@ -125,19 +135,17 @@ abstract contract ExitControls is
         _unpause();
     }
 
-    /// @notice Hard pause: also shut withdraw and memo claims, for an exploit in those paths. Ends by itself after
-    ///         HARD_PAUSE_DURATION in the pause state it started from; refused until HARD_PAUSE_COOLDOWN after the
-    ///         last one.
+    /// @notice Hard pause: also shut withdraw and memo claims, for an exploit in those paths. Ends by itself at the end
+    ///         of the closure episode it starts or joins, in the pause state it started from; refused while one runs
+    ///         and until HARD_PAUSE_COOLDOWN after the last episode.
     function hardPause() external onlyRole(HARD_PAUSER_ROLE) {
-        ExitStorage storage $ = _exitStorage();
-        uint256 next = $.nextHardPauseAt;
-        if (block.timestamp < next) revert HardPauseCoolingDown(next);
         bool wasPaused = paused();
         if (!wasPaused) _pause();
-        DarkPoolAdmin.startHardPause($, wasPaused);
+        DarkPoolAdmin.startHardPause(_exitStorage(), wasPaused);
     }
 
-    /// @notice End a running hard pause early; the cooldown restarts from now.
+    /// @notice End a running hard pause early; with no exit suspension left running the episode ends now and the
+    ///         cooldown restarts from now.
     function liftHardPause() external onlyRole(HARD_PAUSER_ROLE) {
         DarkPoolAdmin.liftHardPause(_exitStorage());
     }
@@ -148,8 +156,9 @@ abstract contract ExitControls is
         DarkPoolAdmin.freezeKernel(_exitStorage());
     }
 
-    /// @notice Pause and freeze state: hard pause end, earliest next hard pause, soft-pause episode counter, earliest
-    ///         kernel freeze, and whether the kernel is frozen.
+    /// @notice Pause and freeze state: hard pause end, earliest next closure episode (hard pause or exit suspension),
+    ///         soft-pause episode counter, earliest kernel freeze, whether the kernel is frozen, the end of the running
+    ///         or last closure episode, and the exit circuits suspended in it (bit c is circuit c).
     function exitState()
         external
         view
@@ -158,7 +167,9 @@ abstract contract ExitControls is
             uint256 nextHardPauseAt,
             uint256 pauseEpoch,
             uint256 kernelSunsetAt,
-            bool kernelFrozen
+            bool kernelFrozen,
+            uint256 closureEndsAt,
+            uint256 suspendedExits
         )
     {
         ExitStorage storage $ = _exitStorage();
@@ -167,7 +178,9 @@ abstract contract ExitControls is
             $.nextHardPauseAt,
             $.pauseEpoch,
             $.kernelSunsetAt,
-            $.kernelFrozen
+            $.kernelFrozen,
+            $.closureEndsAt,
+            $.suspendedExits
         );
     }
 
@@ -218,6 +231,16 @@ abstract contract ExitControls is
             (role == PAUSER_ROLE && hasRole(HARD_PAUSER_ROLE, account))
         ) revert HardPauserIsPauser();
         return super._grantRole(role, account);
+    }
+
+    /// @dev A running hard pause implies the soft pause (hardPause sets it, `_unpause` refuses while it runs), so an
+    ///      unpaused pool skips the hard-pause read.
+    function _requireExitOpen(uint256 circuitId) private view {
+        if (paused()) _requireNotHardPaused();
+        ExitStorage storage $ = _exitStorage();
+        uint256 until = $.closureEndsAt;
+        if (($.suspendedExits >> circuitId) & 1 != 0 && block.timestamp < until)
+            revert ExitSuspended(circuitId, until);
     }
 
     function _requireNotHardPaused() private view {

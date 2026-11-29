@@ -18,7 +18,7 @@ skip = [
   "contracts/DarkPoolV1.sol",
   "contracts/adaptors/**",
   "contracts/nox/**",
-  "contracts/governance/**",
+  "contracts/governance/GovernanceImports.sol",
   "contracts/compliance/**",
 ]
 remappings = [

@@ -469,13 +469,23 @@ contract DarkPool is
 
     /// @notice Point a circuit's verifier at a new address; a replacement MUST accept all pre-existing notes. Only
     ///         the verifier registry calls this: it adds after the governance delay and a preflight, and removes by
-    ///         installing a verifier that rejects every proof.
+    ///         installing a verifier that rejects every proof. The zero address suspends an exit circuit instead:
+    ///         its live verifier stays in the slot and the circuit stays shut until the end of the closure episode
+    ///         it shares with the hard pause, when it reopens by itself. Any later write reopens it at once.
     function setVerifier(
         uint256 circuitId,
         address newVerifier
     ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
-        DarkPoolAdmin.setVerifier(_verifierStorage(), circuitId, newVerifier);
+        DarkPoolAdmin.setVerifier(
+            _verifierStorage(),
+            _exitStorage(),
+            circuitId,
+            newVerifier
+        );
     }
+
+    /// @notice Hold exit circuit `circuitId` shut inside the one closure episode it shares with the hard pause;
+    ///         returns the episode end, when the circuit reopens by itself. Only the verifier registry calls this.
 
     /// @notice Register `controller` as a settlement module verified by `moduleVerifier`, with a public-input
     ///         layout of `nullifierCount` spends, `outputCount` notes and `extraCount` module words, and a
@@ -614,7 +624,7 @@ contract DarkPool is
     function withdraw(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenHatchOpen checkpointAfter {
+    ) external nonReentrant whenHatchOpen(CIRCUIT_WITHDRAW) checkpointAfter {
         _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW);
     }
 
@@ -622,7 +632,12 @@ contract DarkPool is
     function withdrawMultisig(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenHatchOpen checkpointAfter {
+    )
+        external
+        nonReentrant
+        whenHatchOpen(CIRCUIT_WITHDRAW_MULTISIG)
+        checkpointAfter
+    {
         _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW_MULTISIG);
     }
 
@@ -877,7 +892,12 @@ contract DarkPool is
     function publicClaim(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
-    ) external nonReentrant whenHatchOpen checkpointAfter {
+    )
+        external
+        nonReentrant
+        whenHatchOpen(CIRCUIT_PUBLIC_CLAIM)
+        checkpointAfter
+    {
         if (_publicInputs.length != 13) revert InvalidInputsLength();
 
         bytes32 memoId = _publicInputs[0];

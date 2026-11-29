@@ -88,12 +88,42 @@ library DarkPoolAdmin {
         emit MerkleTreeLib.CheckpointSaved(latest, n);
     }
 
+    /// @dev The zero address suspends an exit circuit. Any other write to a suspended exit circuit's slot (the
+    ///      registry's lift or a replacement's activation) reopens it, and ends the episode when that was the last
+    ///      closure running in it.
     function setVerifier(
         DarkPool.VerifierStorage storage v,
+        ExitControls.ExitStorage storage $,
         uint256 circuitId,
         address newVerifier
     ) external {
+        if (newVerifier == address(0)) {
+            _suspendExit($, circuitId);
+            return;
+        }
         _setVerifier(v, circuitId, newVerifier);
+        uint256 mask = $.suspendedExits;
+        if ((mask >> circuitId) & 1 == 0 || block.timestamp >= $.closureEndsAt)
+            return;
+        mask &= ~(uint256(1) << circuitId);
+        $.suspendedExits = uint16(mask);
+        emit ExitControls.ExitCircuitReopened(circuitId);
+        if (mask == 0 && block.timestamp >= $.hardPausedUntil) _endClosure($);
+    }
+
+    /// @dev Only the exit circuits: a suspension of any other would spend the closure budget and shut nothing.
+    function _suspendExit(
+        ExitControls.ExitStorage storage $,
+        uint256 circuitId
+    ) private {
+        if (
+            circuitId != CIRCUIT_WITHDRAW &&
+            circuitId != CIRCUIT_PUBLIC_CLAIM &&
+            circuitId != CIRCUIT_WITHDRAW_MULTISIG
+        ) revert ExitControls.NotExitCircuit(circuitId);
+        uint256 until = _openClosure($);
+        $.suspendedExits |= uint16(1 << circuitId);
+        emit ExitControls.ExitCircuitSuspended(circuitId, until);
     }
 
     function registerSettlementModule(
@@ -249,15 +279,16 @@ library DarkPoolAdmin {
         return cap - used;
     }
 
-    /// @dev ExitControls has checked the cooldown and set the soft pause when the pool was not paused.
+    /// @dev ExitControls has set the soft pause when the pool was not paused; a revert here undoes it.
     function startHardPause(
         ExitControls.ExitStorage storage $,
         bool wasPaused
     ) external {
+        if (block.timestamp < $.hardPausedUntil)
+            revert ExitControls.HardPauseCoolingDown($.nextHardPauseAt);
+        uint256 until = _openClosure($);
         $.softPauseLapses = !wasPaused;
-        uint256 until = block.timestamp + HARD_PAUSE_DURATION;
         $.hardPausedUntil = uint64(until);
-        $.nextHardPauseAt = uint64(until + HARD_PAUSE_COOLDOWN);
         emit ExitControls.HardPaused(msg.sender, until);
     }
 
@@ -265,8 +296,30 @@ library DarkPoolAdmin {
         if (block.timestamp >= $.hardPausedUntil)
             revert ExitControls.NotHardPaused();
         $.hardPausedUntil = uint64(block.timestamp);
-        $.nextHardPauseAt = uint64(block.timestamp + HARD_PAUSE_COOLDOWN);
+        if ($.suspendedExits == 0) _endClosure($);
         emit ExitControls.HardPauseLifted(msg.sender);
+    }
+
+    /// @dev Joins the running closure episode, or starts one once the cooldown after the last has passed. The start
+    ///      clears suspension bits left from an earlier episode.
+    function _openClosure(
+        ExitControls.ExitStorage storage $
+    ) private returns (uint256 until) {
+        until = $.closureEndsAt;
+        if (block.timestamp < until) return until;
+        uint256 next = $.nextHardPauseAt;
+        if (block.timestamp < next)
+            revert ExitControls.HardPauseCoolingDown(next);
+        until = block.timestamp + HARD_PAUSE_DURATION;
+        $.closureEndsAt = uint64(until);
+        $.nextHardPauseAt = uint64(until + HARD_PAUSE_COOLDOWN);
+        $.suspendedExits = 0;
+    }
+
+    /// @dev Nothing in the episode runs any more: it ends now and the cooldown restarts from now.
+    function _endClosure(ExitControls.ExitStorage storage $) private {
+        $.closureEndsAt = uint64(block.timestamp);
+        $.nextHardPauseAt = uint64(block.timestamp + HARD_PAUSE_COOLDOWN);
     }
 
     function freezeKernel(ExitControls.ExitStorage storage $) external {

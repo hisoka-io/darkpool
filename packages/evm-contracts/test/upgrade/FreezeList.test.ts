@@ -328,6 +328,25 @@ const FROZEN_EVENTS: Readonly<Record<string, FrozenEvent>> = {
     topics: 2,
     dataBytes: 0,
   },
+  ExitCircuitSuspended: {
+    signature: "ExitCircuitSuspended(uint256,uint256)",
+    topic0:
+      "0x6ae4758ca20c4c7fea89c324a8e95b754eb38c5a76003d22aba3c8a9c24ed237",
+    params: [
+      ["circuitId", "uint256", true],
+      ["until", "uint256", false],
+    ],
+    topics: 2,
+    dataBytes: 32,
+  },
+  ExitCircuitReopened: {
+    signature: "ExitCircuitReopened(uint256)",
+    topic0:
+      "0xdf0d8f6e22158604bb1d034d53f388c942b71e0f573cd1053378160a3a93f24f",
+    params: [["circuitId", "uint256", true]],
+    topics: 2,
+    dataBytes: 0,
+  },
 };
 
 // Inherited OpenZeppelin events; their layouts are OZ's and are not part of the pool's own surface.
@@ -1110,6 +1129,8 @@ describe("Freeze list: values every pool reader depends on", function () {
       await mined(f.pool.connect(f.hardPauser).hardPause());
       await mined(f.pool.connect(f.hardPauser).liftHardPause());
       await time.increase(730 * 24 * 60 * 60);
+      await mined(governance.setVerifier(1, ethers.ZeroAddress));
+      await mined(governance.setVerifier(1, f.stubs[0]));
       await mined(f.pool.connect(f.admin).freezeKernel());
       const logs = await ethers.provider.getLogs({
         fromBlock: f.initReceipt.blockNumber,
