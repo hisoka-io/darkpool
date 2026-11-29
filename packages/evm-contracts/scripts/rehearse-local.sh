@@ -2,13 +2,16 @@
 # Rehearses a fresh deployment end to end on a local anvil chain (chain id 31337, no fork, nothing read from or sent
 # to any public network):
 #   canonical Safe v1.4.1 stack installed at its canonical addresses -> Gov (3-of-5), Guardian (2-of-3) and security
-#   council (3-of-5) Safes from create-safes.ts -> compliance key ceremony -> deploy.ts with zero governance delays ->
-#   scripts/rehearse-local-flows.ts: deposit, private transfer, withdraw, guardian soft pause with a hatch withdraw,
-#   unpause through Gov Safe -> Timelock, council hard pause that lapses after 72 h, cooldown refusal, and the guardian
-#   refused at the hard pause and at an exit-verifier suspension. Real verifiers, real proofs from the prover.
+#   council (3-of-5) Safes from create-safes.ts -> compliance key ceremony -> deploy.ts with the stage-0 governance
+#   delays (7 days) -> scripts/rehearse-local-flows.ts: deposit, private transfer, withdraw, guardian soft pause with a
+#   hatch withdraw, unpause through Gov Safe -> Timelock after its delay, council hard pause that lapses after 72 h,
+#   cooldown refusal, the guardian refused at every exit-closing switch, and a council exit suspension lifted early.
+#   Real verifiers, real proofs from the prover.
 #
 # Every key is derived from the public anvil development mnemonic. The deployment is ephemeral, so deploy.ts asks for
 # no private backup.
+# Every hardhat step runs under `env -i` with an explicit variable list, so nothing from the operator's shell or
+# packages/evm-contracts/.env reaches it.
 #
 # Usage: scripts/rehearse-local.sh <port> <output dir>
 # Env:
@@ -25,11 +28,15 @@ OUT_ARG="${2:?$usage}"
 CHAIN_ID=31337
 NETWORK=localhost
 ANVIL_VERSION="1.3.2"
+# deploy.ts's default Timelock and DEFAULT_ADMIN transfer delays: the stage-0 exit window.
+STAGE0_DELAY=604800
 # Index 0 deploys and submits, 1-5 own the Gov Safe, 6-8 the Guardian Safe, 10-14 the security council Safe;
 # rehearse-local-flows.ts uses 15 and 16 as the two pool users.
 MNEMONIC="test test test test test test test test test test test junk"
 ACCOUNTS=20
 
+mkdir -p "$OUT_ARG"
+OUT_DIR="$(cd "$OUT_ARG" && pwd)"
 cd "$(dirname "$0")/.."
 if [ -n "${NODE_BIN_DIR:-}" ]; then
   export PATH="${NODE_BIN_DIR}:${PATH}"
@@ -42,7 +49,7 @@ fi
 for tool in anvil cast jq npx; do
   command -v "$tool" >/dev/null || { echo "ERROR: $tool not found on PATH" >&2; exit 1; }
 done
-anvil --version | grep -qF "anvil Version: ${ANVIL_VERSION}" ||
+anvil --version | grep -qF "anvil Version: ${ANVIL_VERSION}-" ||
   { echo "ERROR: anvil $(anvil --version | head -1) is not the pinned ${ANVIL_VERSION}" >&2; exit 1; }
 
 RPC="http://127.0.0.1:${PORT}"
@@ -51,8 +58,6 @@ if cast chain-id --rpc-url "$RPC" >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "$OUT_ARG"
-OUT_DIR="$(cd "$OUT_ARG" && pwd)"
 WORK="${OUT_DIR}/work-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$WORK/deployments"
 chmod 700 "$WORK"
@@ -97,19 +102,19 @@ jq '{gov: {threshold: 3, owners: [.owners[0:5][].address]},
      council: {threshold: 3, owners: [.owners[8:13][].address]}}' \
   "$WORK/owner-keys.json" >"$WORK/safe-owners.json"
 
-# Nothing from the operator's shell or .env may steer the rehearsal.
-export SKIP_DOTENV=1
-unset GOV_SAFE GUARDIAN_SAFE SECURITY_COUNCIL_SAFE STAKING_TOKEN FEE_ASSETS SWAP_ROUTER COMPLIANCE_SECRET_KEY \
-  LOCAL_TEST_COMPLIANCE_SECRET_KEY COMPLIANCE_THRESHOLD COMPLIANCE_COMMITTEE_SIZE \
-  COMPLIANCE_CEREMONY_FILE COMPLIANCE_CEREMONY_OUT COMPLIANCE_SHARES_DIR COMPLIANCE_PUBLIC_KEY_X COMPLIANCE_PUBLIC_KEY_Y \
-  TIMELOCK_MIN_DELAY_SECS ADMIN_TRANSFER_DELAY_SECS MULTISIG_VERIFIERS KAGE_MODULE FORCE_LAUNCH_RULES \
-  ALLOW_REDEPLOY DEPLOYMENT_FILE SAFES_OUT SAFE_SALT_NONCE NODE_OPTIONS MIN_STAKE MIN_STAKE_FLOOR
-export LOCALHOST_RPC_URL="$RPC"
-export SKIP_EXPLORER_VERIFY=true
-export DEPLOYMENTS_DIR="$WORK/deployments"
-export DOTENV_CONFIG_QUIET=true
-
-hh() { npx hardhat run --no-compile --network "$NETWORK" "$@"; }
+DEPLOYMENTS_DIR="$WORK/deployments"
+# The only variables a hardhat step sees; each step adds its own inputs as VAR=value arguments.
+RUN_ENV=(
+  "PATH=${PATH}" "HOME=${HOME}" "TMPDIR=${TMPDIR:-/tmp}"
+  SKIP_DOTENV=1 DOTENV_CONFIG_QUIET=true SKIP_EXPLORER_VERIFY=true
+  "LOCALHOST_RPC_URL=${RPC}" "DEPLOYMENTS_DIR=${DEPLOYMENTS_DIR}"
+)
+# hh <script> [VAR=value ...]
+hh() {
+  local script="$1"
+  shift
+  env -i "${RUN_ENV[@]}" "$@" npx hardhat run --no-compile --network "$NETWORK" "$script"
+}
 STEPS='[]'
 STEP_FROM=0
 step_begin() { STEP_FROM=$(($(cast block-number --rpc-url "$RPC") + 1)); }
@@ -121,39 +126,41 @@ step_end() {
 }
 
 echo "[2/8] Compiling..."
-npx hardhat compile >"$WORK/compile.log" 2>&1 || fail "hardhat compile; see $WORK/compile.log"
+env -i "${RUN_ENV[@]}" npx hardhat compile >"$WORK/compile.log" 2>&1 || fail "hardhat compile; see $WORK/compile.log"
 
 echo "[3/8] Installing the canonical Safe v1.4.1 stack..."
-hh scripts/gov/install-safe-stack.ts | tee "$WORK/safe-stack.log"
+hh scripts/gov/install-safe-stack.ts | tee "$WORK/safe-stack.log" ||
+  fail "Safe stack install; see $WORK/safe-stack.log"
 
 echo "[4/8] Creating Gov, Guardian and security council Safes..."
 step_begin
-SAFE_OWNERS_FILE="$WORK/safe-owners.json" SAFES_OUT="$WORK/safes.json" \
-  hh scripts/gov/create-safes.ts | tee "$WORK/safes.log"
+hh scripts/gov/create-safes.ts SAFE_OWNERS_FILE="$WORK/safe-owners.json" SAFES_OUT="$WORK/safes.json" |
+  tee "$WORK/safes.log" || fail "create-safes; see $WORK/safes.log"
 step_end "safes"
 grep -q "WARNING" "$WORK/safes.log" && fail "create-safes warned; see $WORK/safes.log"
 GOV=$(jq -r '.gov.address' "$WORK/safes.json")
 GUARD=$(jq -r '.guardian.address' "$WORK/safes.json")
 COUNCIL=$(jq -r '.council.address' "$WORK/safes.json")
 
-echo "[5/8] Compliance key ceremony, then the contract set with zero governance delays..."
-COMPLIANCE_SHARES_DIR="$WORK/compliance-shares" COMPLIANCE_CEREMONY_OUT="$WORK/compliance-ceremony.json" \
-  hh scripts/compliance-ceremony.ts | tee "$WORK/ceremony.log"
+echo "[5/8] Compliance key ceremony, then the contract set with the stage-0 governance delays..."
+hh scripts/compliance-ceremony.ts COMPLIANCE_SHARES_DIR="$WORK/compliance-shares" \
+  COMPLIANCE_CEREMONY_OUT="$WORK/compliance-ceremony.json" | tee "$WORK/ceremony.log" ||
+  fail "compliance key ceremony; see $WORK/ceremony.log"
 grep -q "Compliance key ceremony complete" "$WORK/ceremony.log" || fail "compliance key ceremony"
 step_begin
-COMPLIANCE_CEREMONY_FILE="$WORK/compliance-ceremony.json" \
-GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" SECURITY_COUNCIL_SAFE="$COUNCIL" \
-  TIMELOCK_MIN_DELAY_SECS=0 ADMIN_TRANSFER_DELAY_SECS=0 ALLOW_SHORT_GOVERNANCE_DELAY=1 \
-  hh scripts/deploy.ts | tee "$WORK/deploy.log"
+hh scripts/deploy.ts COMPLIANCE_CEREMONY_FILE="$WORK/compliance-ceremony.json" \
+  GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" SECURITY_COUNCIL_SAFE="$COUNCIL" | tee "$WORK/deploy.log" ||
+  fail "deploy.ts; see $WORK/deploy.log"
 step_end "deploy"
 grep -q "Governance topology verified; proceeding to renounce." "$WORK/deploy.log" || fail "deploy preflight"
 grep -q "DEPLOYMENT COMPLETE" "$WORK/deploy.log" || fail "deploy did not complete"
 grep -q "Local ephemeral deployment; no private backup is required." "$WORK/deploy.log" ||
   fail "deploy did not classify the chain as local"
 if grep -q "\[FAIL\]" "$WORK/deploy.log"; then fail "deploy preflight reported FAIL"; fi
-# The zero delays are the one warning a rehearsal opts into; any other warning is a wiring finding.
-if grep "WARNING" "$WORK/deploy.log" | grep -v "governance delay below the" | grep -q .; then
-  fail "deploy warned beyond the opted-in zero delays; see $WORK/deploy.log"
+# deploy.ts relaxes the Safe threshold and owner-disjointness rules on a local chain to a WARNING; the rehearsal
+# holds them binding by failing on any warning.
+if grep -q "WARNING" "$WORK/deploy.log"; then
+  fail "deploy warned; see $WORK/deploy.log"
 fi
 RECORD="$DEPLOYMENTS_DIR/${NETWORK}-latest.json"
 [ -f "$RECORD" ] || fail "no deployment record at $RECORD"
@@ -180,6 +187,10 @@ check "registry guardian" "$(cast call "$REGISTRY" "guardian()(address)" --rpc-u
 check "Timelock is pool admin" "$(cast call "$DARKPOOL" "defaultAdmin()(address)" --rpc-url "$RPC")" "$TIMELOCK_ADDR"
 check "council threshold" "$(cast call "$COUNCIL" "getThreshold()(uint256)" --rpc-url "$RPC")" "3"
 check "guardian threshold" "$(cast call "$GUARD" "getThreshold()(uint256)" --rpc-url "$RPC")" "2"
+# cast appends a scientific-notation hint to large integers; the first field is the value.
+uint_call() { cast call "$1" "$2" --rpc-url "$RPC" | awk '{print $1}'; }
+check "Timelock min delay (stage 0)" "$(uint_call "$TIMELOCK_ADDR" "getMinDelay()(uint256)")" "$STAGE0_DELAY"
+check "pool admin transfer delay (stage 0)" "$(uint_call "$DARKPOOL" "defaultAdminDelay()(uint48)")" "$STAGE0_DELAY"
 IMPL_SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
 POOL_IMPL=$(cast parse-bytes32-address "$(cast storage "$DARKPOOL" "$IMPL_SLOT" --rpc-url "$RPC")")
 POOL_CODE=$(cast code "$POOL_IMPL" --rpc-url "$RPC")
@@ -188,8 +199,8 @@ echo "  DarkPool implementation ${POOL_IMPL}: ${POOL_CODE_BYTES} B deployed (EIP
 
 echo "[7/8] User and emergency flows with real proofs..."
 step_begin
-DEPLOYMENT_FILE="$RECORD" OWNER_KEYS_FILE="$WORK/owner-keys.json" FLOWS_OUT="$WORK/flows.json" \
-  hh scripts/rehearse-local-flows.ts | tee "$WORK/flows.log"
+hh scripts/rehearse-local-flows.ts DEPLOYMENT_FILE="$RECORD" OWNER_KEYS_FILE="$WORK/owner-keys.json" \
+  FLOWS_OUT="$WORK/flows.json" | tee "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
 step_end "flows"
 grep -q "FLOWS PASSED" "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
 

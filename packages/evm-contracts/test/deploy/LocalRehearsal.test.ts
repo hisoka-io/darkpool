@@ -47,7 +47,6 @@ describe("Local rehearsal tooling", function () {
         "http://127.0.0.1:18611",
         "http://localhost:9545",
         "http://[::1]:8545",
-        "ws://127.0.0.1:8546",
       ]) {
         expect(localhostRpcUrl(url)).to.equal(url);
       }
@@ -66,11 +65,13 @@ describe("Local rehearsal tooling", function () {
       }
     });
 
-    it("refuses TLS schemes and text that is not a URL", function () {
-      expect(() => localhostRpcUrl("https://127.0.0.1:8545")).to.throw(
-        LocalNetworkEnvError,
-        "must use http or ws",
-      );
+    it("refuses every scheme but http, and text that is not a URL", function () {
+      for (const url of ["https://127.0.0.1:8545", "ws://127.0.0.1:8546"]) {
+        expect(() => localhostRpcUrl(url)).to.throw(
+          LocalNetworkEnvError,
+          "must use http",
+        );
+      }
       expect(() => localhostRpcUrl("127.0.0.1:8545")).to.throw(
         LocalNetworkEnvError,
       );

@@ -1,11 +1,15 @@
 /**
  * The user and emergency flows of a fresh deployment on a local development chain, with real proofs from the prover:
  *   1. deposit, 2. private transfer, 3. withdraw,
- *   4. guardian soft pause, a withdraw through the hatch under its outflow cap, an over-cap withdraw refused, then the
- *      unpause through Gov Safe -> Timelock,
+ *   4. guardian soft pause, a withdraw through the hatch under its outflow cap, an over-cap withdraw refused, the
+ *      guardian refused at the unpause, then the unpause through Gov Safe -> Timelock: scheduled, refused before the
+ *      stage-0 delay, executed after it,
  *   5. council hard pause: withdraw refused, the chain warped past 72 h, the hard pause lapsed by itself, the same
  *      withdraw then paid out, and a new hard pause inside the cooldown refused,
- *   6. the guardian Safe trying the hard pause and an exit-verifier suspension, each refused for its role.
+ *   6. the guardian Safe trying the hard pause, an exit-verifier suspension and the removal of each live exit
+ *      verifier, each refused for its role,
+ *   7. after the cooldown, a council suspension of the withdraw circuit: withdraw refused, the guardian refused at
+ *      lifting it, then the council lifting it early and the same withdraw paying out.
  * Every check compares chain state with the expected value and throws on the first mismatch, so the run exits
  * non-zero. Run by scripts/rehearse-local.sh after deploy.ts.
  *
@@ -20,7 +24,7 @@
 
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
-import type { Interface, Result, TransactionReceipt } from "ethers";
+import { Interface, type Result, type TransactionReceipt } from "ethers";
 import type { ProofData } from "@hisoka/prover";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import type { Point } from "@zk-kit/baby-jubjub";
@@ -38,6 +42,7 @@ import { TestWallet } from "../test/helpers/TestWallet";
 import {
   DarkPool__factory,
   MockERC20__factory,
+  TimelockController__factory,
   VerifierRegistry__factory,
   type DarkPool,
   type MockERC20,
@@ -49,6 +54,12 @@ const HARD_PAUSE_COOLDOWN = 72n * HOUR;
 const HATCH_RATE_BPS = 1_000n;
 const BPS = 10_000n;
 const WITHDRAW_CIRCUIT_ID = 1n;
+// VerifierRegistry.EXIT_CIRCUITS: withdraw, public_claim and withdraw_multisig.
+const EXIT_CIRCUIT_IDS = [1n, 5n, 6n] as const;
+// deploy.ts's default Timelock delay: the stage-0 exit window.
+const STAGE0_DELAY = 7n * 24n * HOUR;
+// Safe v1.4.1 execTransaction with safeTxGas and gasPrice zero reverts with GS013 when the inner call reverts.
+const SAFE_INNER_REVERT = "GS013";
 const TOKEN_DECIMALS = 6;
 const UNIT = 10n ** BigInt(TOKEN_DECIMALS);
 const DEPOSIT = 1_000n * UNIT;
@@ -57,6 +68,7 @@ const WITHDRAW = 100n * UNIT;
 const HATCH_WITHDRAW = 50n * UNIT;
 const OVER_CAP_WITHDRAW = 60n * UNIT;
 const LAPSED_WITHDRAW = 100n * UNIT;
+const SUSPENDED_WITHDRAW = 50n * UNIT;
 // Signer indices on the anvil development mnemonic: 0 deploys and submits, 1-13 own the Safes (scripts/rehearse-local.sh).
 const ALICE_INDEX = 15;
 const BOB_INDEX = 16;
@@ -208,7 +220,22 @@ async function safeCall(
   return { txHash: result.txHash, gasUsed: result.gasUsed };
 }
 
-/** A Safe transaction that must be refused, leaving the Safe nonce where it was. */
+const ERROR_STRING = new Interface(["error Error(string)"]);
+
+/** The Error(string) reason a Safe submission reverted with; anything else (signing, keys, RPC) is a mismatch. */
+function safeRevertReason(label: string, error: unknown): string {
+  const data = (error as { data?: unknown }).data;
+  const parsed =
+    typeof data === "string" ? ERROR_STRING.parseError(data) : null;
+  if (parsed === null) {
+    throw new RehearsalMismatch(
+      `${label}: the Safe submission failed before reaching a revert: ${String(error)}`,
+    );
+  }
+  return String(parsed.args[0]);
+}
+
+/** A Safe transaction that must be refused by its inner call, leaving the Safe nonce where it was. */
 async function refusedSafeCall(
   label: string,
   safe: string,
@@ -224,20 +251,49 @@ async function refusedSafeCall(
       ethers.provider,
     ).nonce() as Promise<bigint>;
   const before = await nonceOf();
-  let refused = false;
+  let reason: string | null = null;
   try {
     await safeCall(label, safe, to, data, keys, submitter);
-  } catch {
-    refused = true;
+  } catch (error) {
+    reason = safeRevertReason(label, error);
   }
-  check(`${label}: Safe transaction refused`, refused, true);
+  check(
+    `${label}: Safe transaction refused by its inner call with`,
+    reason,
+    SAFE_INNER_REVERT,
+  );
   check(`${label}: Safe nonce unchanged`, await nonceOf(), before);
 }
 
 async function exitState(pool: DarkPool) {
-  const [hardPausedUntil, nextHardPauseAt, , , , closureEndsAt] =
-    await pool.exitState();
-  return { hardPausedUntil, nextHardPauseAt, closureEndsAt };
+  const [
+    hardPausedUntil,
+    nextHardPauseAt,
+    ,
+    ,
+    ,
+    closureEndsAt,
+    suspendedExits,
+  ] = await pool.exitState();
+  return { hardPausedUntil, nextHardPauseAt, closureEndsAt, suspendedExits };
+}
+
+async function warpTo(target: bigint): Promise<void> {
+  const delta = target - (await chainNow());
+  if (delta > 0n) {
+    await ethers.provider.send("evm_increaseTime", [Number(delta)]);
+  }
+  await ethers.provider.send("evm_mine", []);
+}
+
+async function blockTime(txHash: string): Promise<bigint> {
+  const receipt = await ethers.provider.getTransactionReceipt(txHash);
+  const block =
+    receipt === null
+      ? null
+      : await ethers.provider.getBlock(receipt.blockNumber);
+  if (block === null) throw new RehearsalMismatch(`no block for ${txHash}`);
+  return BigInt(block.timestamp);
 }
 
 async function main(): Promise<void> {
@@ -266,7 +322,9 @@ async function main(): Promise<void> {
   const registryAddr = ethers.getAddress(
     stringField(record, "contracts", "verifierRegistry"),
   );
-  const timelock = stringField(record, "governance", "timelock");
+  const timelock = ethers.getAddress(
+    stringField(record, "governance", "timelock"),
+  );
   const govSafe = ethers.getAddress(
     stringField(record, "governance", "govSafe"),
   );
@@ -289,6 +347,10 @@ async function main(): Promise<void> {
   const readPool = DarkPool__factory.connect(poolAddr, ethers.provider);
   const readRegistry = VerifierRegistry__factory.connect(
     registryAddr,
+    ethers.provider,
+  );
+  const readTimelock = TimelockController__factory.connect(
+    timelock,
     ethers.provider,
   );
 
@@ -318,6 +380,11 @@ async function main(): Promise<void> {
   );
   check("registry guardian", await registry.guardian(), guardianSafe);
   check("pool paused at start", await pool.paused(), false);
+  check(
+    "Timelock min delay is the stage-0 window",
+    await readTimelock.getMinDelay(),
+    STAGE0_DELAY,
+  );
 
   const token: MockERC20 = await new MockERC20__factory(submitter).deploy(
     "Rehearsal Dollar",
@@ -481,33 +548,115 @@ async function main(): Promise<void> {
     capRefusal.args[1],
     cap - HATCH_WITHDRAW,
   );
-  const unpause = await executeThroughTimelock({
-    safe: govSafe,
-    timelock,
-    batch: {
-      calls: [
-        { to: poolAddr, value: 0n, data: iface.encodeFunctionData("unpause") },
-      ],
-      predecessor: ethers.ZeroHash,
-      salt: ethers.id("local-rehearsal-unpause"),
-    },
+  const guardianUnpause = await revertName(
+    readPool.unpause.staticCall({ from: guardianSafe }),
+    iface,
+  );
+  check(
+    "guardian unpause refused with",
+    guardianUnpause.name,
+    "AccessControlUnauthorizedAccount",
+  );
+  check(
+    "guardian unpause refusal names the role",
+    guardianUnpause.args[1],
+    await pool.DEFAULT_ADMIN_ROLE(),
+  );
+  await refusedSafeCall(
+    "guardian unpause",
+    guardianSafe,
+    poolAddr,
+    iface.encodeFunctionData("unpause"),
     keys,
     submitter,
-    dryRun: false,
-    waitForDelay: true,
-    label: "gov unpause",
-    log: (line) => console.log(line),
-  });
-  check("unpause batch outcome", unpause.outcome, "executed");
-  for (const [i, execution] of unpause.safeExecutions.entries()) {
-    if (execution.txHash === null)
-      throw new RehearsalMismatch("unpause sent nothing");
-    gas.push({
-      step: `unpause (Gov Safe -> Timelock, tx ${i + 1})`,
-      gasUsed: execution.gasUsed.toString(),
-      txHash: execution.txHash,
+  );
+  const unpauseBatch = {
+    calls: [
+      { to: poolAddr, value: 0n, data: iface.encodeFunctionData("unpause") },
+    ],
+    predecessor: ethers.ZeroHash,
+    salt: ethers.id("local-rehearsal-unpause"),
+  };
+  const unpauseRun = (waitForDelay: boolean) =>
+    executeThroughTimelock({
+      safe: govSafe,
+      timelock,
+      batch: unpauseBatch,
+      keys,
+      submitter,
+      dryRun: false,
+      waitForDelay,
+      label: "gov unpause",
+      log: (line) => console.log(line),
     });
+  const scheduled = await unpauseRun(false);
+  check(
+    "unpause batch outcome after scheduling",
+    scheduled.outcome,
+    "scheduled",
+  );
+  const [scheduleTx] = scheduled.safeExecutions;
+  if (scheduleTx === undefined || scheduleTx.txHash === null) {
+    throw new RehearsalMismatch("unpause schedule sent nothing");
   }
+  gas.push({
+    step: "unpause schedule (Gov Safe -> Timelock)",
+    gasUsed: scheduleTx.gasUsed.toString(),
+    txHash: scheduleTx.txHash,
+  });
+  check(
+    "unpause ready one stage-0 delay after scheduling",
+    scheduled.readyAt,
+    (await blockTime(scheduleTx.txHash)) + STAGE0_DELAY,
+  );
+  const executeData = readTimelock.interface.encodeFunctionData(
+    "executeBatch",
+    [
+      unpauseBatch.calls.map((call) => call.to),
+      unpauseBatch.calls.map(() => 0n),
+      unpauseBatch.calls.map((call) => call.data),
+      unpauseBatch.predecessor,
+      unpauseBatch.salt,
+    ],
+  );
+  const earlyExecute = await revertName(
+    ethers.provider.call({ from: govSafe, to: timelock, data: executeData }),
+    readTimelock.interface,
+  );
+  check(
+    "unpause execute before the delay refused with",
+    earlyExecute.name,
+    "TimelockUnexpectedOperationState",
+  );
+  check(
+    "early refusal names the scheduled operation",
+    earlyExecute.args[0],
+    scheduled.operationId,
+  );
+  await refusedSafeCall(
+    "gov unpause execute before the delay",
+    govSafe,
+    timelock,
+    executeData,
+    keys,
+    submitter,
+  );
+  check("pool still paused while the unpause waits", await pool.paused(), true);
+  if (scheduled.readyAt === null) {
+    throw new RehearsalMismatch("scheduled unpause has no ready time");
+  }
+  await warpTo(scheduled.readyAt);
+  const unpause = await unpauseRun(true);
+  check("unpause batch outcome after the delay", unpause.outcome, "executed");
+  const [executeTx] = unpause.safeExecutions;
+  if (executeTx === undefined || executeTx.txHash === null) {
+    throw new RehearsalMismatch("unpause execute sent nothing");
+  }
+  gas.push({
+    step: "unpause execute (Gov Safe -> Timelock)",
+    gasUsed: executeTx.gasUsed.toString(),
+    txHash: executeTx.txHash,
+  });
   check("pool paused after the unpause", await pool.paused(), false);
 
   console.log("5. Council hard pause, lapse after 72 h, cooldown");
@@ -670,7 +819,163 @@ async function main(): Promise<void> {
     await registry.liveVerifier(WITHDRAW_CIRCUIT_ID),
     withdrawVerifier,
   );
-  check("no exit circuit suspended", (await pool.exitState())[6], 0n);
+  for (const circuitId of EXIT_CIRCUIT_IDS) {
+    const live = await registry.liveVerifier(circuitId);
+    const removal = await revertName(
+      readRegistry.remove.staticCall(live, { from: guardianSafe }),
+      registry.interface,
+    );
+    check(
+      `guardian removal of exit circuit ${circuitId}'s live verifier refused with`,
+      removal.name,
+      "ExitVerifierProtected",
+    );
+    check(
+      `removal refusal names exit circuit ${circuitId}`,
+      removal.args[0],
+      circuitId,
+    );
+  }
+  await refusedSafeCall(
+    "guardian removal of the live withdraw verifier",
+    guardianSafe,
+    registryAddr,
+    registry.interface.encodeFunctionData("remove", [withdrawVerifier]),
+    keys,
+    submitter,
+  );
+  check(
+    "withdraw verifier still live after the refused removal",
+    await registry.liveVerifier(WITHDRAW_CIRCUIT_ID),
+    withdrawVerifier,
+  );
+  check(
+    "no exit circuit suspended",
+    (await exitState(pool)).suspendedExits,
+    0n,
+  );
+
+  console.log("7. Council exit suspension after the cooldown, lifted early");
+  await warpTo(closing.nextHardPauseAt);
+  const suspendTx = await safeCall(
+    "council suspension",
+    councilSafe,
+    registryAddr,
+    registry.interface.encodeFunctionData("suspend", [withdrawVerifier]),
+    keys,
+    submitter,
+  );
+  gas.push({ step: "suspend withdraw (council Safe)", ...asRow(suspendTx) });
+  const suspendedAt = await blockTime(suspendTx.txHash);
+  const suspension = await exitState(pool);
+  check(
+    "suspension holds the withdraw circuit shut",
+    suspension.suspendedExits,
+    1n << WITHDRAW_CIRCUIT_ID,
+  );
+  check(
+    "suspension episode ends 72 h after it starts",
+    suspension.closureEndsAt,
+    suspendedAt + HARD_PAUSE_DURATION,
+  );
+  check(
+    "next closure opens a cooldown after the suspension episode",
+    suspension.nextHardPauseAt,
+    suspension.closureEndsAt + HARD_PAUSE_COOLDOWN,
+  );
+  check(
+    "registry records the suspension end",
+    await registry.suspendedUntil(WITHDRAW_CIRCUIT_ID),
+    suspension.closureEndsAt,
+  );
+  check("pool not paused by the suspension", await pool.paused(), false);
+  await bobWallet.sync();
+  const suspendedProof = await bobWallet.withdraw(SUSPENDED_WITHDRAW, {
+    proveOnly: true,
+  });
+  const suspendedRefusal = await revertName(
+    pool
+      .connect(bob)
+      .withdraw.staticCall(suspendedProof.proof, suspendedProof.publicInputs),
+    iface,
+  );
+  check(
+    "withdraw under the suspension refused with",
+    suspendedRefusal.name,
+    "ExitSuspended",
+  );
+  check(
+    "suspension refusal names the episode end",
+    suspendedRefusal.args[1],
+    suspension.closureEndsAt,
+  );
+  const guardianLift = await revertName(
+    readRegistry.liftSuspension.staticCall(WITHDRAW_CIRCUIT_ID, {
+      from: guardianSafe,
+    }),
+    registry.interface,
+  );
+  check(
+    "guardian lift of a running suspension refused with",
+    guardianLift.name,
+    "SuspensionRunning",
+  );
+  const secondSuspend = await revertName(
+    readRegistry.suspend.staticCall(withdrawVerifier, { from: councilSafe }),
+    registry.interface,
+  );
+  check(
+    "second suspension of the same verifier refused with",
+    secondSuspend.name,
+    "SuspensionAlreadyUsed",
+  );
+  const liftTx = await safeCall(
+    "council lift",
+    councilSafe,
+    registryAddr,
+    registry.interface.encodeFunctionData("liftSuspension", [
+      WITHDRAW_CIRCUIT_ID,
+    ]),
+    keys,
+    submitter,
+  );
+  gas.push({ step: "liftSuspension (council Safe)", ...asRow(liftTx) });
+  const liftedAt = await blockTime(liftTx.txHash);
+  const reopened = await exitState(pool);
+  check("lift reopens every exit circuit", reopened.suspendedExits, 0n);
+  check("lift ends the episode at once", reopened.closureEndsAt, liftedAt);
+  check(
+    "cooldown restarts from the lift",
+    reopened.nextHardPauseAt,
+    liftedAt + HARD_PAUSE_COOLDOWN,
+  );
+  check(
+    "registry clears the suspension",
+    await registry.suspendedUntil(WITHDRAW_CIRCUIT_ID),
+    0n,
+  );
+  check(
+    "withdraw verifier live after the lift",
+    await registry.liveVerifier(WITHDRAW_CIRCUIT_ID),
+    withdrawVerifier,
+  );
+  const reopenedReceipt = await sendWithdraw(pool, bob, suspendedProof);
+  gas.push({
+    step: "withdraw after the suspension lifted",
+    gasUsed: reopenedReceipt.gasUsed.toString(),
+    txHash: reopenedReceipt.hash,
+  });
+  poolBalance -= SUSPENDED_WITHDRAW;
+  check(
+    "bob token balance after the reopened withdraw",
+    await balanceOf(bob.address),
+    WITHDRAW + LAPSED_WITHDRAW + SUSPENDED_WITHDRAW,
+  );
+  check(
+    "pool balance after the reopened withdraw",
+    await balanceOf(poolAddr),
+    poolBalance,
+  );
 
   console.log("Final accounting");
   await aliceWallet.sync();
@@ -683,7 +988,7 @@ async function main(): Promise<void> {
   check(
     "bob notes",
     bobWallet.getBalance(),
-    TRANSFER - WITHDRAW - LAPSED_WITHDRAW,
+    TRANSFER - WITHDRAW - LAPSED_WITHDRAW - SUSPENDED_WITHDRAW,
   );
   check(
     "pool holds every unspent note",

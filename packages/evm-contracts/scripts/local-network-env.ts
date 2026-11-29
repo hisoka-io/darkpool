@@ -25,9 +25,9 @@ export function localhostRpcUrl(raw: string | undefined): string {
       `LOCALHOST_RPC_URL=${url} is not a URL; use http://127.0.0.1:<port>.`,
     );
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "ws:") {
+  if (parsed.protocol !== "http:") {
     throw new LocalNetworkEnvError(
-      `LOCALHOST_RPC_URL=${url} must use http or ws; a local node serves no TLS.`,
+      `LOCALHOST_RPC_URL=${url} must use http: the localhost network is an HTTP network and a local node serves no TLS.`,
     );
   }
   if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
