@@ -25,7 +25,7 @@ contract GovernorAccount {}
 /**
  * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit
  *      circuit) and every way to reopen one (lifts, replacement activations, expiry), each from a role picked at
- *      random among all role holders and an outsider, between random time warps and warps to each deadline's edge,
+ *      random among all role holders (security council, guardian, governor, admin) and an outsider, between random time warps and warps to each deadline's edge,
  *      with the soft pause toggled in between. Closure is observed, never read from pool state: after every call the
  *      handler sends each exit entrypoint an empty statement, which a closed exit refuses in its modifier and an
  *      open one refuses in its body. Each successful call also advances a model of the rule kept apart from the pool
@@ -40,7 +40,7 @@ contract ExitBudgetHandler {
 
     DarkPool public immutable pool;
     VerifierRegistry public immutable registry;
-    address internal immutable hardPauser;
+    address internal immutable council;
     address internal immutable guardian;
     address internal immutable governor;
     address internal immutable pauser;
@@ -51,6 +51,7 @@ contract ExitBudgetHandler {
     bool public overran;
     bool public startedInCooldown;
     bool public modelMismatch;
+    bool public closedByNonCouncil;
     uint256 public modelEnd;
     uint256 public modelNext;
     bool internal modelHardPaused;
@@ -62,7 +63,7 @@ contract ExitBudgetHandler {
     constructor(
         DarkPool _pool,
         VerifierRegistry _registry,
-        address _hardPauser,
+        address _council,
         address _guardian,
         address _governor,
         address _pauser,
@@ -70,7 +71,7 @@ contract ExitBudgetHandler {
     ) {
         pool = _pool;
         registry = _registry;
-        hardPauser = _hardPauser;
+        council = _council;
         guardian = _guardian;
         governor = _governor;
         pauser = _pauser;
@@ -84,9 +85,11 @@ contract ExitBudgetHandler {
 
     function hardPause(uint8 role) external {
         bool before = _anyClosed();
-        vm.prank(_role(role));
+        address caller = _role(role);
+        vm.prank(caller);
         try pool.hardPause() {
             ++closingCalls;
+            if (caller != council) closedByNonCouncil = true;
             _modelOpen();
             modelHardPaused = true;
         } catch {}
@@ -106,9 +109,11 @@ contract ExitBudgetHandler {
     function suspend(uint8 exit, uint8 role) external {
         bool before = _anyClosed();
         address live = registry.liveVerifier(exitCircuit(exit));
-        vm.prank(_role(role));
+        address caller = _role(role);
+        vm.prank(caller);
         try registry.suspend(live) {
             ++closingCalls;
+            if (caller != council) closedByNonCouncil = true;
             _modelOpen();
             modelSuspended[exit % EXIT_COUNT] = true;
         } catch {}
@@ -275,7 +280,7 @@ contract ExitBudgetHandler {
 
     function _role(uint8 role) internal view returns (address) {
         uint256 r = role % ROLES;
-        if (r == 0) return hardPauser;
+        if (r == 0) return council;
         if (r == 1) return guardian;
         if (r == 2) return governor;
         if (r == 3) return pauser;
@@ -299,9 +304,8 @@ contract ExitBudgetInvariant {
     VerifierRegistry internal registry;
     address internal heldShut;
 
-    address internal constant HARD_PAUSER = address(0xBEEF);
+    address internal constant COUNCIL = address(0xBEEF);
     address internal constant GUARDIAN = address(0x6A2D);
-    address internal constant PAUSER = address(0x9A05E);
 
     function setUp() public {
         address governor = address(new GovernorAccount());
@@ -323,6 +327,7 @@ contract ExitBudgetInvariant {
             governor,
             0,
             GUARDIAN,
+            COUNCIL,
             heldShut,
             genesis
         );
@@ -341,10 +346,10 @@ contract ExitBudgetInvariant {
             compliancePkY: 16950150798460657717958625567821834550301663161624707787222815936182638968203,
             initialAdminDelay: 0,
             initialAdmin: address(this),
-            pauser: PAUSER,
+            pauser: GUARDIAN,
             upgrader: address(this),
             verifierRegistry: address(registry),
-            hardPauser: HARD_PAUSER
+            hardPauser: COUNCIL
         });
         pool = DarkPool(
             address(
@@ -358,10 +363,10 @@ contract ExitBudgetInvariant {
         handler = new ExitBudgetHandler(
             pool,
             registry,
-            HARD_PAUSER,
+            COUNCIL,
             GUARDIAN,
             governor,
-            PAUSER,
+            GUARDIAN,
             address(this)
         );
         vm.warp(block.timestamp + 1 days);
@@ -386,6 +391,14 @@ contract ExitBudgetInvariant {
         );
     }
 
+    /// @dev The guardian, which also holds the soft pause, the governor and the admin never close an exit.
+    function invariant_onlyTheCouncilClosesAnExit() public view {
+        require(
+            !handler.closedByNonCouncil(),
+            "a caller other than the security council closed an exit"
+        );
+    }
+
     function invariant_exitsMatchTheEpisodeModel() public view {
         require(
             !handler.modelMismatch(),
@@ -407,10 +420,14 @@ contract ExitBudgetInvariant {
 
     function test_handlerSeesAClosureAndItsEnd() public {
         handler.suspend(0, 1);
+        handler.hardPause(1);
+        handler.suspend(0, 2);
         require(
-            handler.isClosed(1),
-            "a guardian suspension left withdraw open"
+            !handler.isClosed(1) && handler.episodes() == 0,
+            "a guardian or governor closed an exit"
         );
+        handler.suspend(0, 0);
+        require(handler.isClosed(1), "a council suspension left withdraw open");
         require(
             handler.episodes() == 1,
             "the handler missed the episode start"
@@ -429,7 +446,7 @@ contract ExitBudgetInvariant {
                 "an exit stayed closed at the episode end"
             );
         }
-        handler.suspend(1, 2);
+        handler.suspend(1, 0);
         require(
             !handler.isClosed(5),
             "a suspension started inside the cooldown"
@@ -437,7 +454,8 @@ contract ExitBudgetInvariant {
         require(
             !handler.overran() &&
                 !handler.startedInCooldown() &&
-                !handler.modelMismatch(),
+                !handler.modelMismatch() &&
+                !handler.closedByNonCouncil(),
             "the handler flagged a run that kept the budget"
         );
     }

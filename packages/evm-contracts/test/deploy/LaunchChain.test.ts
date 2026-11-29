@@ -580,6 +580,20 @@ describe("launch-chain rules: pure checks", function () {
         ),
       ).to.deep.equal([a]);
     });
+
+    it("refuses a security council that shares an owner with the guardian off the test chains", function () {
+      const message = errorOf(() =>
+        assertSafeOwnersDisjoint(
+          ETHEREUM,
+          ownership("SECURITY_COUNCIL_SAFE", [a, b, c, d, e], 3n),
+          ownership("GUARDIAN_SAFE", [c, f, g], 2n),
+        ),
+      );
+      expect(message).to.contain(`GUARDIAN_SAFE`);
+      expect(message).to.contain(
+        `shares owner(s) ${c} with SECURITY_COUNCIL_SAFE`,
+      );
+    });
   });
 
   describe("Safe controls", function () {
@@ -1407,6 +1421,7 @@ interface LaunchRecord {
   }[];
   governance: {
     timelock: string;
+    securityCouncilSafe: string;
     safeOwners: Record<string, { owners: string[]; threshold: number }>;
   };
   kage: {
@@ -1437,6 +1452,9 @@ const COMPLIANCE_SOURCE_VARS = [
   "COMPLIANCE_SECRET_KEY",
 ] as const;
 
+// A local run that names no security council gets this hardhat account, which holds no other role.
+const LOCAL_COUNCIL = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+
 /** A run that names no compliance source deploys against the shared test ceremony. */
 async function quietDeploy(env: Record<string, string>): Promise<{
   ok: boolean;
@@ -1449,6 +1467,9 @@ async function quietDeploy(env: Record<string, string>): Promise<{
       ...env,
       COMPLIANCE_CEREMONY_FILE: (await sharedTestCeremony()).file,
     };
+  }
+  if (!("SECURITY_COUNCIL_SAFE" in env)) {
+    env = { ...env, SECURITY_COUNCIL_SAFE: LOCAL_COUNCIL };
   }
   const lines: string[] = [];
   const realLog = console.log;
@@ -1495,12 +1516,17 @@ describe("launch-shaped deployment on the in-process chain", function () {
   let record: LaunchRecord;
   let govSafe: string;
   let guardianSafe: string;
+  let councilSafe: string;
   const govOwners = Array.from(
     { length: 5 },
     () => ethers.Wallet.createRandom().address,
   );
   const guardianOwners = Array.from(
     { length: 3 },
+    () => ethers.Wallet.createRandom().address,
+  );
+  const councilOwners = Array.from(
+    { length: 5 },
     () => ethers.Wallet.createRandom().address,
   );
 
@@ -1513,12 +1539,14 @@ describe("launch-shaped deployment on the in-process chain", function () {
     ).deploy("Fee Coin", "FEE", 6);
     govSafe = await installSafe(govOwners, 3);
     guardianSafe = await installSafe(guardianOwners, 2);
+    councilSafe = await installSafe(councilOwners, 3);
     ceremony = await writeTestCeremony(HARDHAT, 3, 4);
     run = await quietDeploy({
       ...NO_KEY_ENV,
       DEPLOYMENTS_DIR: deployDir,
       GOV_SAFE: govSafe,
       GUARDIAN_SAFE: guardianSafe,
+      SECURITY_COUNCIL_SAFE: councilSafe,
       STAKING_TOKEN: await usdcLike.getAddress(),
       FEE_ASSETS: await feeToken.getAddress(),
       MIN_STAKE: "1000",
@@ -1584,14 +1612,16 @@ describe("launch-shaped deployment on the in-process chain", function () {
     });
   });
 
-  it("reads both Safes' owners and records them when they are disjoint", function () {
+  it("reads all three Safes' owners and records them when they are disjoint", function () {
     expect(run.output).to.contain(
-      "Safe owners disjoint: Gov 3-of-5, Guardian 2-of-3",
+      "Safe owners disjoint: Gov 3-of-5, Guardian 2-of-3, Security council 3-of-5",
     );
     expect(record.governance.safeOwners).to.deep.equal({
       GOV_SAFE: { owners: govOwners, threshold: 3 },
       GUARDIAN_SAFE: { owners: guardianOwners, threshold: 2 },
+      SECURITY_COUNCIL_SAFE: { owners: councilOwners, threshold: 3 },
     });
+    expect(record.governance.securityCouncilSafe).to.equal(councilSafe);
   });
 
   it("puts the reverting stub in the four multisig slots and real verifiers everywhere else", async function () {
@@ -1633,7 +1663,7 @@ describe("launch-shaped deployment on the in-process chain", function () {
     );
   });
 
-  it("wires the verifier registry: bound, sole self-administered slot writer, Timelock governor, guardian, live slots", async function () {
+  it("wires the verifier registry: bound, sole self-administered slot writer, Timelock governor, council, live slots", async function () {
     const registryAddr = record.contracts.verifierRegistry;
     expect(registryAddr).to.match(/^0x[0-9a-fA-F]{40}$/);
     const registry = await ethers.getContractAt(
@@ -1652,6 +1682,10 @@ describe("launch-shaped deployment on the in-process chain", function () {
       false,
     );
     expect(await registry.governor()).to.equal(record.governance.timelock);
+    expect(await registry.securityCouncil()).to.equal(councilSafe);
+    expect(
+      await darkPool.hasRole(await darkPool.HARD_PAUSER_ROLE(), councilSafe),
+    ).to.equal(true);
     expect(await registry.heldShutVerifier()).to.equal(
       record.contracts.revertingVerifier,
     );
@@ -2778,11 +2812,13 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
     const guardianOwners = randomOwners(3);
     const gov = await installSafe(govOwners, 3);
     const guardian = await installSafe(guardianOwners, 2);
+    const council = await installSafe(randomOwners(5), 3);
     const base: Record<string, string> = {
       ...NO_KEY_ENV,
       FORCE_LAUNCH_RULES: "1",
       GOV_SAFE: gov,
       GUARDIAN_SAFE: guardian,
+      SECURITY_COUNCIL_SAFE: council,
       STAKING_TOKEN: usdcLike,
       FEE_ASSETS: feeToken,
       MIN_STAKE: "1000",
@@ -2869,6 +2905,32 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
         `shares owner(s) ${govOwners[0]}`,
       ],
       [
+        "council as an EOA",
+        { SECURITY_COUNCIL_SAFE: eoa },
+        `SECURITY_COUNCIL_SAFE ${eoa} has no code on network hardhat`,
+      ],
+      [
+        "council that is the Gov Safe",
+        { SECURITY_COUNCIL_SAFE: gov },
+        `SECURITY_COUNCIL_SAFE and GOV_SAFE are the same address (${gov})`,
+      ],
+      [
+        "council threshold not above the guardian's",
+        { SECURITY_COUNCIL_SAFE: await installSafe(randomOwners(5), 2) },
+        "holds the DarkPool hard pause and the exit-verifier suspension and must need more signatures than " +
+          `GUARDIAN_SAFE ${guardian} (2-of-3)`,
+      ],
+      [
+        "council sharing an owner with the guardian",
+        {
+          SECURITY_COUNCIL_SAFE: await installSafe(
+            [guardianOwners[1], ...randomOwners(4)],
+            3,
+          ),
+        },
+        `shares owner(s) ${guardianOwners[1]} with SECURITY_COUNCIL_SAFE`,
+      ],
+      [
         "1-of-N Safe",
         { GUARDIAN_SAFE: await installSafe(randomOwners(3), 1) },
         "threshold 1-of-3 is below 2",
@@ -2931,6 +2993,9 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
     );
     expect(lastOutput).to.contain(
       "GUARDIAN_SAFE: v1.4.1 SafeProxy over singleton v1.4.1 SafeL2 (canonical)",
+    );
+    expect(lastOutput).to.contain(
+      "SECURITY_COUNCIL_SAFE: v1.4.1 SafeProxy over singleton v1.4.1 SafeL2 (canonical)",
     );
   });
 });

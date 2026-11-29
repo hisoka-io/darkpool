@@ -1,6 +1,12 @@
 /**
  * Fresh pre-mainnet deployment of the DarkPool + NOX contract set under governance.
  *
+ * Fresh deploy only: the 72 h exit guarantee (one shared closure budget for the hard pause and every exit-verifier
+ * suspension) holds for a pool deployed by this script together with its VerifierRegistry. Every future pool is
+ * deployed fresh. A live pool is never upgraded in place across the shared exit budget: an upgraded pool keeps its
+ * old registry (VERIFIER_REGISTRY_ROLE administers itself), whose suspensions run outside the budget. See
+ * docs/deploy.md.
+ *
  * DarkPool, NoxRegistry, NoxRewardPool and KageRegistry are UUPS proxies initialized atomically (impl +
  * initialize in one tx); the other contracts are fixed deployments.
  * Governance:
@@ -11,9 +17,11 @@
  *     exhaustively rather than probed address by address.
  *   - Guardian Safe (2-of-3, out-of-band) holds the DarkPool PAUSER role (soft pause: withdraw stays open)
  *     and NOT the Timelock CANCELLER role. The pauser must not be able to veto its own unpause; see the
- *     wiring note at Step 8.
- *   - Governance Safe also holds the DarkPool HARD_PAUSER role directly (hard pause: shuts withdraw for at
- *     most 72h, then a 72h cooldown). Off test chains its threshold must exceed the guardian's.
+ *     wiring note at Step 8. Its VerifierRegistry powers only restrict without closing an exit.
+ *   - Security council Safe (out-of-band) holds every switch that can block an exit: the DarkPool HARD_PAUSER
+ *     role and the VerifierRegistry's exit-verifier suspension. They share one closure episode of at most 72 h,
+ *     then a 72 h cooldown. It holds no Timelock role. Off test chains its threshold must exceed the guardian's
+ *     and the two Safes must have disjoint owners. The governor (Timelock) holds no closing switch.
  *   - The deploying EOA renounces all power before the script exits; every wiring assertion that can be
  *     evaluated beforehand runs in the preflight, so the renounce is the last irreversible act.
  *
@@ -26,10 +34,13 @@
  *   address taken from an earlier record can write an older layout into the new one.
  *
  * Required env:
- *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller, DarkPool hard pauser
+ *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller
  *   GUARDIAN_SAFE  guardian multisig (2-of-3), DarkPool pauser, NoxRegistry and KageRegistry slasher,
- *                  NoxRewardPool admin + distributor. Explicitly NOT a Timelock canceller. Off test chains
- *                  no owner of one Safe may own the other, and each Safe needs a threshold of at least 2, no
+ *                  NoxRewardPool admin + distributor. Explicitly NOT a Timelock canceller.
+ *   SECURITY_COUNCIL_SAFE  security council multisig (e.g. 3-of-5), DarkPool hard pauser and VerifierRegistry
+ *                  security council (exit-verifier suspension); a third address, distinct from both Safes above.
+ *                  Off test chains no owner of the guardian Safe may own the Gov or council Safe, the council's
+ *                  threshold must exceed the guardian's, and each Safe needs a threshold of at least 2, no
  *                  enabled module and no guard (warnings on test chains), and must run the official Safe v1.3.0 or
  *                  v1.4.1 proxy code (SAFE_PROXY_CODE_HASHES) over an official Safe v1.3.0 or v1.4.1
  *                  singleton (SAFE_SINGLETONS).
@@ -76,7 +87,7 @@
  *   DEPLOYMENTS_DIR        where the record, the latest pointer and the ceremony copy land (default deployments/)
  *
  * Usage:
- *   GOV_SAFE=0x.. GUARDIAN_SAFE=0x.. npx hardhat run scripts/deploy.ts --network <net>
+ *   GOV_SAFE=0x.. GUARDIAN_SAFE=0x.. SECURITY_COUNCIL_SAFE=0x.. npx hardhat run scripts/deploy.ts --network <net>
  */
 
 import { artifacts, config, ethers, network, upgrades, run } from "hardhat";
@@ -445,8 +456,9 @@ export interface SafeOwnership {
 }
 
 /**
- * The hard pause shuts withdraw, so it must need more signatures than the soft pause, which never does. Off the test
- * chains the hard pauser's threshold must exceed the pauser's; returns whether it does.
+ * The security council's switches (hard pause, exit-verifier suspension) shut exits, so they must need more
+ * signatures than the soft pause, which never does. Off the test chains the council's threshold must exceed the
+ * pauser's; returns whether it does.
  */
 export function assertPauseSignerSplit(
   chainId: bigint,
@@ -457,7 +469,8 @@ export function assertPauseSignerSplit(
   if (!split && !isTestChain(chainId)) {
     throw new Error(
       `${hardPauser.label} ${hardPauser.address} (${hardPauser.threshold}-of-${hardPauser.owners.length}) holds the ` +
-        `DarkPool hard pause and must need more signatures than ${pauser.label} ${pauser.address} ` +
+        `DarkPool hard pause and the exit-verifier suspension and must need more signatures than ` +
+        `${pauser.label} ${pauser.address} ` +
         `(${pauser.threshold}-of-${pauser.owners.length}), which holds the soft pause.`,
     );
   }
@@ -486,6 +499,28 @@ export function assertSafeOwnersDisjoint(
     );
   }
   return shared;
+}
+
+/**
+ * The security council is a third body: the governance Safe proposes upgrades and the guardian soft-pauses, so
+ * either one holding the council's exit-closing switches would merge the roles the split keeps apart.
+ */
+export function assertCouncilSeparate(
+  govSafe: string,
+  guardianSafe: string,
+  councilSafe: string,
+): void {
+  for (const [name, other] of [
+    ["GOV_SAFE", govSafe],
+    ["GUARDIAN_SAFE", guardianSafe],
+  ] as const) {
+    if (other === councilSafe) {
+      throw new Error(
+        `SECURITY_COUNCIL_SAFE and ${name} are the same address (${councilSafe}); every switch that can block an ` +
+          "exit belongs to the security council alone.",
+      );
+    }
+  }
 }
 
 // Safe v1.x storage: the guard sits at keccak256("guard_manager.guard.address"); modules are a linked list read from
@@ -1491,6 +1526,7 @@ export interface MisWiringContext {
   readonly executorRole: string;
   readonly govSafe: string;
   readonly guardianSafe: string;
+  readonly securityCouncilSafe: string;
   readonly deployer: string;
 }
 
@@ -1539,6 +1575,7 @@ export async function deploy(
 
   const govSafe = requireSafeAddress("GOV_SAFE");
   const guardianSafe = requireSafeAddress("GUARDIAN_SAFE");
+  const councilSafe = requireSafeAddress("SECURITY_COUNCIL_SAFE");
   const stakingToken = optionalAddress("STAKING_TOKEN");
   const swapRouter = optionalAddress("SWAP_ROUTER");
   const explicitFeeAssets = configuredFeeAssets(relaxLocalRules);
@@ -1555,6 +1592,7 @@ export async function deploy(
       `GOV_SAFE and GUARDIAN_SAFE are the same address (${govSafe}); the pauser must not also hold the veto.`,
     );
   }
+  assertCouncilSeparate(govSafe, guardianSafe, councilSafe);
 
   console.log("DarkPool + NOX governed deployment");
   console.log(`  Network:       ${network.name} (chainId: ${chainId})`);
@@ -1567,6 +1605,7 @@ export async function deploy(
   console.log(`  Balance:       ${ethers.formatEther(balance)} ETH`);
   console.log(`  Gov Safe:      ${govSafe}`);
   console.log(`  Guardian Safe: ${guardianSafe}`);
+  console.log(`  Security council Safe: ${councilSafe}`);
   console.log(`  Timelock min delay:    ${timelockMinDelay}s`);
   console.log(`  Admin transfer delay:  ${adminTransferDelay}s`);
   if (
@@ -1582,6 +1621,7 @@ export async function deploy(
   for (const [label, addr] of [
     ["GOV_SAFE", govSafe],
     ["GUARDIAN_SAFE", guardianSafe],
+    ["SECURITY_COUNCIL_SAFE", councilSafe],
   ] as const) {
     const code = await ethers.provider.getCode(addr);
     if (code !== "0x") {
@@ -1613,29 +1653,58 @@ export async function deploy(
       );
     }
   }
-  if (safeOwnerships.length === 2) {
-    const [gov, guardian] = safeOwnerships;
-    if (!assertPauseSignerSplit(rulesChainId, gov, guardian)) {
+  const safeByLabel = new Map(safeOwnerships.map((safe) => [safe.label, safe]));
+  const govOwnership = safeByLabel.get("GOV_SAFE");
+  const guardianOwnership = safeByLabel.get("GUARDIAN_SAFE");
+  const councilOwnership = safeByLabel.get("SECURITY_COUNCIL_SAFE");
+  if (guardianOwnership !== undefined && councilOwnership !== undefined) {
+    if (
+      !assertPauseSignerSplit(rulesChainId, councilOwnership, guardianOwnership)
+    ) {
       console.log(
-        `  WARNING: GOV_SAFE (hard pauser) needs no more signatures than GUARDIAN_SAFE (pauser); accepted only on ` +
-          `test chain ${chainId}.`,
-      );
-    }
-    const shared = assertSafeOwnersDisjoint(rulesChainId, gov, guardian);
-    if (shared.length > 0) {
-      console.log(
-        `  WARNING: GUARDIAN_SAFE shares owner(s) ${shared.join(", ")} with GOV_SAFE; accepted only on test ` +
-          `chain ${chainId}.`,
-      );
-    } else {
-      console.log(
-        `  Safe owners disjoint: Gov ${gov.threshold}-of-${gov.owners.length}, Guardian ` +
-          `${guardian.threshold}-of-${guardian.owners.length}`,
+        `  WARNING: SECURITY_COUNCIL_SAFE (hard pauser, exit suspension) needs no more signatures than ` +
+          `GUARDIAN_SAFE (pauser); accepted only on test chain ${chainId}.`,
       );
     }
   } else {
     console.log(
-      "  WARNING: Safe owner disjointness not checked; both Safes must be deployed contracts to read owners.",
+      "  WARNING: council signer split not checked; GUARDIAN_SAFE and SECURITY_COUNCIL_SAFE must both be " +
+        "deployed contracts to read thresholds.",
+    );
+  }
+  let disjoint = guardianOwnership !== undefined;
+  for (const other of [govOwnership, councilOwnership]) {
+    if (guardianOwnership === undefined || other === undefined) {
+      disjoint = false;
+      continue;
+    }
+    const shared = assertSafeOwnersDisjoint(
+      rulesChainId,
+      other,
+      guardianOwnership,
+    );
+    if (shared.length > 0) {
+      disjoint = false;
+      console.log(
+        `  WARNING: GUARDIAN_SAFE shares owner(s) ${shared.join(", ")} with ${other.label}; accepted only on ` +
+          `test chain ${chainId}.`,
+      );
+    }
+  }
+  if (
+    disjoint &&
+    govOwnership !== undefined &&
+    guardianOwnership !== undefined &&
+    councilOwnership !== undefined
+  ) {
+    console.log(
+      `  Safe owners disjoint: Gov ${govOwnership.threshold}-of-${govOwnership.owners.length}, Guardian ` +
+        `${guardianOwnership.threshold}-of-${guardianOwnership.owners.length}, Security council ` +
+        `${councilOwnership.threshold}-of-${councilOwnership.owners.length}`,
+    );
+  } else if (guardianOwnership === undefined || safeOwnerships.length < 3) {
+    console.log(
+      "  WARNING: Safe owner disjointness not fully checked; every Safe must be a deployed contract to read owners.",
     );
   }
   if (stakingToken === null && !relaxLocalRules) {
@@ -1918,6 +1987,7 @@ export async function deploy(
     timelockAddr,
     timelockMinDelay,
     guardianSafe,
+    councilSafe,
     revertingVerifierAddr,
     registryGenesis,
   );
@@ -1925,7 +1995,7 @@ export async function deploy(
   const verifierRegistryAddr = await verifierRegistry.getAddress();
   console.log(
     `  VerifierRegistry: ${verifierRegistryAddr} (governor Timelock, delay floor ${timelockMinDelay}s, ` +
-      `guardian ${guardianSafe}, ${registryGenesis.length} live verifiers)`,
+      `guardian ${guardianSafe}, security council ${councilSafe}, ${registryGenesis.length} live verifiers)`,
   );
   console.log();
 
@@ -1990,7 +2060,7 @@ export async function deploy(
         guardianSafe, // pauser
         timelockAddr, // upgrader
         verifierRegistryAddr, // verifierRegistry
-        govSafe, // hardPauser
+        councilSafe, // hardPauser
       ],
     ],
     { kind: "uups", unsafeAllow: ["external-library-linking"] },
@@ -2245,8 +2315,9 @@ export async function deploy(
   // that same canceller can cancel the revocation. An entity holding both PAUSER and CANCELLER could therefore
   // keep the soft pause on by cancelling every unpause. Withdraw and memo claims stay open under a soft pause, so
   // that is a halt of new activity rather than a freeze of funds, but the roles stay split so a 2-of-3 minority
-  // cannot impose it. govSafe holds HARD_PAUSER and CANCELLER together: a hard pause ends by itself after 72 h in
-  // the pause state it started from, so CANCELLER adds no way to extend it. Enforced by the verification step.
+  // cannot impose it. The security council holds the hard pause and no Timelock role: a hard pause ends by itself
+  // after 72 h in the pause state it started from, and no governance action extends it. Enforced by the
+  // verification step.
   const CANCELLER_ROLE = await timelock.CANCELLER_ROLE();
   await (await timelock.grantRole(CANCELLER_ROLE, govSafe)).wait();
   console.log(`  Granted Timelock CANCELLER_ROLE to govSafe ${govSafe}`);
@@ -2267,6 +2338,7 @@ export async function deploy(
     executorRole: EXECUTOR_ROLE,
     govSafe,
     guardianSafe,
+    securityCouncilSafe: councilSafe,
     deployer: deployer.address,
   };
   if (options.afterGovernanceWiring !== undefined) {
@@ -2385,10 +2457,13 @@ export async function deploy(
       ok: await darkPool.hasRole(PAUSER_ROLE, guardianSafe),
     },
     {
-      label: "Gov Safe is DarkPool HARD_PAUSER and the guardian is not",
+      label:
+        "Security council is DarkPool HARD_PAUSER; neither the guardian nor the Gov Safe nor the Timelock is",
       ok:
-        (await darkPool.hasRole(HARD_PAUSER_ROLE, govSafe)) &&
-        !(await darkPool.hasRole(HARD_PAUSER_ROLE, guardianSafe)),
+        (await darkPool.hasRole(HARD_PAUSER_ROLE, councilSafe)) &&
+        !(await darkPool.hasRole(HARD_PAUSER_ROLE, guardianSafe)) &&
+        !(await darkPool.hasRole(HARD_PAUSER_ROLE, govSafe)) &&
+        !(await darkPool.hasRole(HARD_PAUSER_ROLE, timelockAddr)),
     },
     // The separation that keeps a soft pause liftable. If one entity ever holds both, it can pause and then cancel
     // every unpause, and the revocation of its own CANCELLER is equally cancellable.
@@ -2461,11 +2536,14 @@ export async function deploy(
         !(await darkPool.hasRole(DP_VERIFIER_REGISTRY, timelockAddr)),
     },
     {
-      label: `VerifierRegistry governor is the Timelock with a ${timelockMinDelay}s delay floor; its guardian is the Guardian Safe`,
+      label:
+        `VerifierRegistry governor is the Timelock with a ${timelockMinDelay}s delay floor; its guardian is the ` +
+        "Guardian Safe and its security council, the only exit suspender, is the DarkPool hard pauser",
       ok:
         (await verifierRegistry.governor()) === timelockAddr &&
         (await verifierRegistry.minGovernorDelay()) === timelockMinDelay &&
         (await verifierRegistry.guardian()) === guardianSafe &&
+        (await verifierRegistry.securityCouncil()) === councilSafe &&
         !(await verifierRegistry.launchControlBurned()) &&
         (await verifierRegistry.cryptographicEmergencySince()) === 0n,
     },
@@ -2584,6 +2662,7 @@ export async function deploy(
     [timelockAddr, "timelock"],
     [govSafe, "govSafe"],
     [guardianSafe, "guardianSafe"],
+    [councilSafe, "securityCouncilSafe"],
     [noxEntryPointAddr, "noxEntryPoint"],
     [verifierRegistryAddr, "verifierRegistry"],
   ]);
@@ -2600,7 +2679,7 @@ export async function deploy(
         {
           name: "HARD_PAUSER_ROLE",
           role: HARD_PAUSER_ROLE,
-          holders: [govSafe],
+          holders: [councilSafe],
         },
         { name: "UPGRADER_ROLE", role: DP_UPGRADER, holders: [timelockAddr] },
         {
@@ -2934,6 +3013,7 @@ export async function deploy(
         adminTransferDelaySeconds: Number(adminTransferDelay),
         govSafe,
         guardianSafe,
+        securityCouncilSafe: councilSafe,
         safeOwners: Object.fromEntries(
           safeOwnerships.map((safe) => [
             safe.label,
@@ -2967,6 +3047,7 @@ export async function deploy(
           timelockAddr,
           timelockMinDelay.toString(),
           guardianSafe,
+          councilSafe,
           revertingVerifierAddr,
           registryGenesis,
         ],
