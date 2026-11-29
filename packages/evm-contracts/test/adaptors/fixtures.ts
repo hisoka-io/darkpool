@@ -7,6 +7,7 @@ import {
   mintSelfNote,
   evenYEphemeral,
   userSpendScalar,
+  AccountSigner,
   newSeededTree,
   BuiltNote,
   COMPLIANCE_PK as HELPER_COMPLIANCE_PK,
@@ -82,7 +83,7 @@ export const COMPLIANCE_PK: Point<bigint> = mulPointEscalar(
 // `ephSeed` fixes the ephemeral scalar and through it the CEK, psi, and nullifier: two notes minted under one
 // seed at one leaf index share a nullifier, so a test needing two spendable notes must vary the seed.
 export async function setupAdaptorNote(
-  data: { darkPool: DarkPool; weth: IERC20; alice: { address: string } },
+  data: { darkPool: DarkPool; weth: IERC20; alice: AccountSigner },
   amountEth: string = "10",
   ephSeed: bigint = 1n,
 ): Promise<{
@@ -93,7 +94,7 @@ export async function setupAdaptorNote(
 }> {
   const amount = ethers.parseEther(amountEth);
   const assetFr = addressToFr(WETH_ADDRESS);
-  const spendScalar = await userSpendScalar(data.alice.address);
+  const spendScalar = await userSpendScalar(data.alice);
   const built = await mintSelfNote(
     evenYEphemeral(ephSeed),
     amount,

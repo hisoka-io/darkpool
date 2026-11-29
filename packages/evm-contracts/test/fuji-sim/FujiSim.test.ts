@@ -1142,7 +1142,7 @@ describe("Fuji simulation: one wave of seven wallets through Raven", function ()
         const tree = await newSeededTree(network.chainId);
         for (let i = 1; i < Number(await darkPool.getNextLeafIndex()); i++)
           await tree.insert(new Fr(BigInt(i) * 7919n));
-        const spend = await userSpendScalar(bob.address);
+        const spend = await userSpendScalar(bob.signer);
         const eph = evenYEphemeral(
           BigInt(ethers.hexlify(ethers.randomBytes(8))),
         );

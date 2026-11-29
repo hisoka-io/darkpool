@@ -101,7 +101,7 @@ describe("Semantic public-input index trace", function () {
     await tree.insert(dep.commitment);
     const root = tree.getRoot();
 
-    const spendScalar = await userSpendScalar(alice.address);
+    const spendScalar = await userSpendScalar(alice);
     const change = await mintSelfNote(
       evenYEphemeral(4242n),
       60n,
@@ -162,7 +162,7 @@ describe("Semantic public-input index trace", function () {
       PARENTS_HIDDEN,
     );
 
-    const spendScalar = await userSpendScalar(alice.address);
+    const spendScalar = await userSpendScalar(alice);
     const change = await mintSelfNote(
       evenYEphemeral(7007n),
       70n,
@@ -336,7 +336,7 @@ describe("Semantic public-input index trace", function () {
     const outNote = await mintSelfNote(
       evenYEphemeral(3131n),
       value,
-      await userSpendScalar(alice.address),
+      await userSpendScalar(alice),
       asset,
     );
     const inputs: PublicClaimInputs = {
