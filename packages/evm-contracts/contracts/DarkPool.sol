@@ -484,9 +484,6 @@ contract DarkPool is
         );
     }
 
-    /// @notice Hold exit circuit `circuitId` shut inside the one closure episode it shares with the hard pause;
-    ///         returns the episode end, when the circuit reopens by itself. Only the verifier registry calls this.
-
     /// @notice Register `controller` as a settlement module verified by `moduleVerifier`, with a public-input
     ///         layout of `nullifierCount` spends, `outputCount` notes and `extraCount` module words, and a
     ///         timestamp rule (`maxPast`, `maxFuture`; NO_BOUND disables a side). A controller registers once.
