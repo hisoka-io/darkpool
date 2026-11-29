@@ -355,6 +355,19 @@ describe("Keystore", function () {
       ).to.be.revertedWithCustomError(ks, "ProofTimeOutOfRange");
     });
 
+    it("accepts a superseded root only for proof times up to NOW_TOLERANCE past its supersession", async function () {
+      const { ks } = await loadFixture(deploy);
+      await registerAt(ks, T0, 0x77n);
+      await registerAt(ks, T0 + 10, 0x78n);
+      await time.increaseTo(T0 + 10 + 2 * TOL);
+      await ks.requireSpendable(word(0x77), T0);
+      await ks.requireSpendable(word(0x77), T0 + 10 + TOL);
+      await expect(ks.requireSpendable(word(0x77), T0 + 10 + TOL + 1))
+        .to.be.revertedWithCustomError(ks, "ProofAfterRootSuperseded")
+        .withArgs(word(0x77), T0 + 10 + TOL + 1, T0 + 10);
+      await ks.requireSpendable(word(0x78), T0 + 10 + 2 * TOL);
+    });
+
     it("never refuses a spend against the current root, however long the keystore sits idle", async function () {
       const { ks } = await loadFixture(deploy);
       await registerAt(ks, T0, 0x77n);

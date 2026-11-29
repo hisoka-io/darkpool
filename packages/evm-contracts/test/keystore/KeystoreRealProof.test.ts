@@ -10,6 +10,7 @@ import {
 import {
   EMPTY_ROOT,
   KeystoreOp,
+  KeystoreTransitionError,
   KeystoreTree,
   actionMessage,
   keyCommit,
@@ -27,6 +28,7 @@ type Point = [bigint, bigint];
 type Proof = { proof: Uint8Array; publicInputs: string[] };
 
 const WINDOW = 6 * 3600;
+const TOL = 15 * 60;
 const BN254_FR =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 // Golden registration shared with Noir keystore_register kat_tests.nr and wallets keystore.test.ts.
@@ -89,7 +91,6 @@ describe("Keystore with real proofs", function () {
   let alice: KeystoreLeaf;
   let bob: KeystoreLeaf;
   let preScheduleRoot: string;
-  let preRecoverRoot: string;
   const verifiers: Record<string, string> = {};
   const sample: Record<string, Proof> = {};
 
@@ -282,15 +283,17 @@ describe("Keystore with real proofs", function () {
     );
   });
 
-  it("keeps the pre-schedule root spendable for the window, then refuses it", async function () {
-    const t = await time.latest();
-    await ks.requireSpendable(preScheduleRoot, t);
+  it("keeps the pre-schedule root spendable for the window, for proofs made while it was current", async function () {
     const at = await ks.supersededAt(preScheduleRoot);
+    await ks.requireSpendable(preScheduleRoot, at);
+    await expect(ks.requireSpendable(preScheduleRoot, at + BigInt(TOL) + 1n))
+      .to.be.revertedWithCustomError(ks, "ProofAfterRootSuperseded")
+      .withArgs(preScheduleRoot, at + BigInt(TOL) + 1n, at);
     await time.increaseTo(at + BigInt(WINDOW) - 1n);
-    await ks.requireSpendable(preScheduleRoot, await time.latest());
+    await ks.requireSpendable(preScheduleRoot, at + BigInt(TOL));
     await time.increaseTo(at + BigInt(WINDOW));
     await expect(
-      ks.requireSpendable(preScheduleRoot, await time.latest()),
+      ks.requireSpendable(preScheduleRoot, at + BigInt(TOL)),
     ).to.be.revertedWithCustomError(ks, "KeystoreRootNotRecent");
     await ks.requireSpendable(await ks.currentRoot(), await time.latest());
   });
@@ -315,7 +318,7 @@ describe("Keystore with real proofs", function () {
     await ethers.provider.send("evm_mine", []);
   });
 
-  it("recovers with a guardian signature that survives another account's mutation", async function () {
+  it("schedules a recovery with a guardian signature that survives another account's mutation", async function () {
     const now = await nextBlockAt();
     const freshC = await keyCommit(alice.accountId, key(792n));
     const first = await rotation({
@@ -342,39 +345,126 @@ describe("Keystore with real proofs", function () {
       ks.rotate(first.proof.proof, first.proof.publicInputs),
     ).to.be.revertedWithCustomError(ks, "StaleKeystoreRoot");
 
-    const later = await nextBlockAt();
+    // The signature binds the recovery's eta, so it re-proves at its signed time, never at another.
+    let failure: unknown;
+    try {
+      await rotation({
+        slot: KAT.slot,
+        leaf: alice,
+        op: KeystoreOp.Recover,
+        signerSk: 791n,
+        newCommit: freshC,
+        now: now + 1n,
+        signature: first.signature,
+      });
+    } catch (err) {
+      failure = err;
+    }
+    expect(failure).to.be.instanceOf(ProofError);
+    expect(String(failure)).to.contain("FROST signature invalid");
+
+    await nextBlockAt();
     const again = await rotation({
       slot: KAT.slot,
       leaf: alice,
       op: KeystoreOp.Recover,
       signerSk: 791n,
       newCommit: freshC,
-      now: later,
+      now,
       signature: first.signature,
     });
-    preRecoverRoot = await ks.currentRoot();
-    await land("rotate recover", KAT.slot, again.next, () =>
-      ks.rotate(again.proof.proof, again.proof.publicInputs),
-    );
+    const tx = await ks.rotate(again.proof.proof, again.proof.publicInputs);
+    await expect(tx)
+      .to.emit(ks, "LeafWritten")
+      .withArgs(
+        KAT.slot,
+        KeystoreOp.Recover,
+        word(await leafHash(again.next)),
+        3,
+        word(alice.spendCommit),
+        word(alice.recoveryCommit),
+        word(freshC),
+        now + 172_800n,
+        word(BigInt(again.proof.publicInputs[5])),
+      );
+    gas["rotate recover"] = (await tx.wait())!.gasUsed;
+    await tree.current.set(KAT.slot, await leafHash(again.next));
+    expect(await ks.currentRoot()).to.equal(word(tree.current.root()));
+    expect(again.next.spendCommit).to.equal(alice.spendCommit);
     alice = again.next;
+  });
+
+  it("refuses the recovered key before the recovery's eta", async function () {
+    const now = await nextBlockAt();
+    let failure: unknown;
+    try {
+      await rotation({
+        slot: KAT.slot,
+        leaf: alice,
+        op: KeystoreOp.Schedule,
+        signerSk: 792n,
+        newCommit: await keyCommit(alice.accountId, key(666n)),
+        now,
+      });
+    } catch (err) {
+      failure = err;
+    }
+    expect(failure).to.be.instanceOf(ProofError);
+    expect(String(failure)).to.contain("signer not authorised for this op");
+    await ethers.provider.send("evm_mine", []);
+  });
+
+  it("lets the spend key cancel the pending recovery, which then never goes live", async function () {
+    const now = await nextBlockAt();
+    const cancel = await rotation({
+      slot: KAT.slot,
+      leaf: alice,
+      op: KeystoreOp.Cancel,
+      signerSk: 789n,
+      newCommit: 0n,
+      now,
+    });
+    const preCancelRoot = await ks.currentRoot();
+    await land("rotate cancel", KAT.slot, cancel.next, () =>
+      ks.rotate(cancel.proof.proof, cancel.proof.publicInputs),
+    );
+    alice = cancel.next;
     expect(alice.pendingCommit).to.equal(0n);
-    expect(alice.spendCommit).to.equal(freshC);
-  });
+    expect(alice.pendingEta).to.equal(0n);
 
-  // The replaced key spends only on the pre-recovery leaf (keystore_lib replaced_key_* tests); this is how long.
-  it("keeps the pre-recovery root spendable for the window after an instant recovery", async function () {
-    const at = await ks.supersededAt(preRecoverRoot);
-    expect(at).to.be.greaterThan(0n);
-    await time.increaseTo(at + BigInt(WINDOW) - 1n);
-    await ks.requireSpendable(preRecoverRoot, await time.latest());
-    await time.increaseTo(at + BigInt(WINDOW));
+    const at = await ks.supersededAt(preCancelRoot);
+    await time.increase(TOL);
+    await ks.requireSpendable(preCancelRoot, at);
     await expect(
-      ks.requireSpendable(preRecoverRoot, await time.latest()),
-    ).to.be.revertedWithCustomError(ks, "KeystoreRootNotRecent");
+      ks.requireSpendable(preCancelRoot, at + BigInt(TOL) + 1n),
+    ).to.be.revertedWithCustomError(ks, "ProofAfterRootSuperseded");
   });
 
-  it("cancels a schedule and replaces the recovery key, after which the old one cannot act", async function () {
+  it("completes a second recovery 48 h after it was scheduled", async function () {
     let now = await nextBlockAt();
+    const freshC = await keyCommit(alice.accountId, key(792n));
+    const rec = await rotation({
+      slot: KAT.slot,
+      leaf: alice,
+      op: KeystoreOp.Recover,
+      signerSk: 791n,
+      newCommit: freshC,
+      now,
+    });
+    await land("rotate recover (second)", KAT.slot, rec.next, () =>
+      ks.rotate(rec.proof.proof, rec.proof.publicInputs),
+    );
+    alice = rec.next;
+    const eta = alice.pendingEta;
+    expect(eta).to.equal(now + 172_800n);
+
+    await time.increaseTo(eta);
+    now = await nextBlockAt();
+    expect(() => nextLeaf(KeystoreOp.Cancel, alice, now, 0n)).to.throw(
+      KeystoreTransitionError,
+      "scheduled key already live",
+    );
+
     const sch = await rotation({
       slot: KAT.slot,
       leaf: alice,
@@ -387,17 +477,20 @@ describe("Keystore with real proofs", function () {
       ks.rotate(sch.proof.proof, sch.proof.publicInputs),
     );
     alice = sch.next;
+    expect(alice.spendCommit).to.equal(freshC);
+  });
 
-    now = await nextBlockAt();
+  it("cancels its own schedule and replaces the recovery key, after which the old one cannot act", async function () {
+    let now = await nextBlockAt();
     const cancel = await rotation({
       slot: KAT.slot,
       leaf: alice,
       op: KeystoreOp.Cancel,
-      signerSk: 791n,
+      signerSk: 792n,
       newCommit: 0n,
       now,
     });
-    await land("rotate cancel", KAT.slot, cancel.next, () =>
+    await land("rotate cancel (second)", KAT.slot, cancel.next, () =>
       ks.rotate(cancel.proof.proof, cancel.proof.publicInputs),
     );
     alice = cancel.next;

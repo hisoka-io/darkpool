@@ -24,6 +24,7 @@ import {
   ROTATION_DELAY,
   accountId,
   actionMessage,
+  authorisedCommit,
   keyCommit,
   leafHash,
   liveSpendCommit,
@@ -63,17 +64,24 @@ const KAT = {
   rootScheduled:
     0x24554d8404ac88480e319771d1c5afbb59b8bcba2bf6057e6c900773af85126en,
   rootRecovered:
-    0x1c7cd3b3f2e1e8c3b92dfaf7bb1125716f500e358d172fe9063e043b867ef843n,
+    0x174af7f31bdc5fc542fb109c130b9b0f7a724ec6e4b8e1fb65cffaac84c8237dn,
+  rootCancelled:
+    0x1998c5e931b5e072e2024f2d41a953c4bb4c27412ed279060a068d1f0e433071n,
   leafRegistered:
     0x0c58da1d8a3418ff17ddc4fd5fe874c706c41dc93b8e986ba5029cf2273280c3n,
   leafScheduled:
     0x23069fcad54dfbae61d6ee554b9e85c1c0b80cf1828d7db5bab40410e64ddae7n,
   leafRecovered:
-    0x10080cfee748bd77682fa4ca47a3869ddba6740a25e413e4d46223f88f495538n,
+    0x2cae7fdd107b4d3e6ab4a4825f8619132f2ca0a416699aaa2b0bbdaf501c9c00n,
+  leafCancelled:
+    0x1f1afa7d2c18d78b2472566157ce987eb6582ebb2d8d963d0656d7937984dc92n,
+  recoveryEta: 1_795_172_860n,
   msgSchedule:
     0x075c981a21928f8bae7596978b81994975ca2ae8f9b1a75c271f5419185628b1n,
   msgRecover:
-    0x194765a64c6e132f608a4acb51c2cecca3ec1410ca278728b7e6c6727e8ee9ben,
+    0x1d2fd6ed5605d574f1907c1c0d116612daa47713941c57e55b5fda3fa90428b7n,
+  msgCancel:
+    0x13b7dd57934267b645b433b48a55c8bb4c1f74e03d64c6d69e96e4bf4860aa83n,
   sigSchedule: {
     r: [
       0x0ecb25d6f1cb4eb689c6df0fe449837a5e82b0d9bbeeee4d2cdf0823e79dc218n,
@@ -83,10 +91,17 @@ const KAT = {
   },
   sigRecover: {
     r: [
-      0x042ce255c8dd15177b5b18791282ae46f77172429883a6e2cda52685dcac18a1n,
-      0x1d464c48e5169179c4ca9ecae8ca060f9e6f1732358bfa2ac2496827f8e404d8n,
+      0x238b7426158de58448bd0ed2e742b0068b975d5be50ee14986e3fda6a9a669c7n,
+      0x13d6b67b251448088102f253a9baef560b78e2e60422c736a71fadb4734f357dn,
     ] as [bigint, bigint],
-    z: 0x041a9a5a94778b08705fc4dfff2b9d9a821f5d227de277b253f131fdbf26781en,
+    z: 0x0374ee3136c1b498ab2ae3b337550d30af3a612a5e0282ee3bbe41619c4173cbn,
+  },
+  sigCancel: {
+    r: [
+      0x25428ad22a984f31211c9623f2e92b50fa5966c54f91ace39f0f72016121c701n,
+      0x1aac29b2f35c293ecd8721e3c5fe1ff659d7bbf3978ef93e6a2abc9ac81a18bdn,
+    ] as [bigint, bigint],
+    z: 0x0006f84046ba265498481021095855c98ec28ce08e01a438c156b3c733891d5en,
   },
 };
 const owner = scalarBaseMul(789n);
@@ -223,7 +238,7 @@ describe("keystore KAT (shared with Noir and Solidity)", () => {
     );
   });
 
-  it("SCHEDULE then RECOVER: leaves, roots, messages and signatures", async () => {
+  it("SCHEDULE, RECOVER, then CANCEL: leaves, roots, messages and signatures", async () => {
     const reg = await registered();
     const nextC = await keyCommit(reg.accountId, next);
     expect(nextC).toBe(KAT.nextCommit);
@@ -245,6 +260,12 @@ describe("keystore KAT (shared with Noir and Solidity)", () => {
     const freshC = await keyCommit(reg.accountId, fresh);
     expect(freshC).toBe(KAT.freshCommit);
     const rec = nextLeaf(KeystoreOp.Recover, sch, KAT.now + 60n, freshC);
+    expect(rec).toEqual({
+      ...sch,
+      version: 3n,
+      pendingCommit: freshC,
+      pendingEta: KAT.recoveryEta,
+    });
     expect(await leafHash(rec)).toBe(KAT.leafRecovered);
     const m2 = await actionMessage({
       chainId: KAT.chainId,
@@ -258,10 +279,24 @@ describe("keystore KAT (shared with Noir and Solidity)", () => {
       true,
     );
 
+    const can = nextLeaf(KeystoreOp.Cancel, rec, KAT.now + 120n, 0n);
+    expect(can).toEqual({ ...reg, version: 4n });
+    expect(await leafHash(can)).toBe(KAT.leafCancelled);
+    const m3 = await actionMessage({
+      chainId: KAT.chainId,
+      op: KeystoreOp.Cancel,
+      slot: KAT.slot,
+      oldLeaf: KAT.leafRecovered,
+      newLeaf: KAT.leafCancelled,
+    });
+    expect(m3).toBe(KAT.msgCancel);
+    expect(await verifyKeystoreSignature(owner, m3, KAT.sigCancel)).toBe(true);
+
     const tree = await KeystoreTree.create();
     await tree.set(KAT.slot, KAT.leafRegistered);
     expect(await tree.set(KAT.slot, KAT.leafScheduled)).toBe(KAT.rootScheduled);
     expect(await tree.set(KAT.slot, KAT.leafRecovered)).toBe(KAT.rootRecovered);
+    expect(await tree.set(KAT.slot, KAT.leafCancelled)).toBe(KAT.rootCancelled);
   });
 
   it("separates key from recovery commitments and binds the account to its slot", async () => {
@@ -299,6 +334,36 @@ describe("keystore mutation rules (mirror of keystore_lib rotate)", () => {
     expect(out.version).toBe(3n);
   });
 
+  it("RECOVER waits the delay like SCHEDULE, folding in a live scheduled key", () => {
+    const l = leaf({ pendingCommit: KAT.nextCommit, pendingEta: 100n });
+    const early = nextLeaf(KeystoreOp.Recover, l, 50n, KAT.freshCommit);
+    expect(early.spendCommit).toBe(KAT.ownerCommit);
+    expect(early.pendingCommit).toBe(KAT.freshCommit);
+    expect(early.pendingEta).toBe(50n + ROTATION_DELAY);
+    const late = nextLeaf(KeystoreOp.Recover, l, 100n, KAT.freshCommit);
+    expect(late.spendCommit).toBe(KAT.nextCommit);
+    expect(liveSpendCommit(early, 50n + ROTATION_DELAY - 1n)).toBe(
+      KAT.ownerCommit,
+    );
+    expect(liveSpendCommit(early, 50n + ROTATION_DELAY)).toBe(KAT.freshCommit);
+  });
+
+  it("CANCEL is signed by the live spend key, RECOVER and SET_RECOVERY by the recovery key", () => {
+    const l = leaf({ pendingCommit: KAT.freshCommit, pendingEta: 100n });
+    expect(authorisedCommit(KeystoreOp.Cancel, l, 99n)).toBe(KAT.ownerCommit);
+    expect(authorisedCommit(KeystoreOp.Cancel, l, 100n)).toBe(KAT.freshCommit);
+    expect(authorisedCommit(KeystoreOp.Recover, l, 99n)).toBe(
+      KAT.recoveryCommit,
+    );
+    expect(authorisedCommit(KeystoreOp.SetRecovery, l, 99n)).toBe(
+      KAT.recoveryCommit,
+    );
+    const noRecovery = leaf({ ...l, recoveryCommit: 0n });
+    expect(nextLeaf(KeystoreOp.Cancel, noRecovery, 99n, 0n).pendingCommit).toBe(
+      0n,
+    );
+  });
+
   it("SET_RECOVERY keeps the schedule and the keys", () => {
     const l = leaf({ pendingCommit: KAT.nextCommit, pendingEta: 100n });
     const out = nextLeaf(KeystoreOp.SetRecovery, l, 50n, 0n);
@@ -326,7 +391,7 @@ describe("keystore mutation rules (mirror of keystore_lib rotate)", () => {
         leaf({}),
         1n,
         0n,
-        "recovered key commitment must be non-zero",
+        "scheduled key commitment must be non-zero",
       ],
       [KeystoreOp.Cancel, leaf({}), 1n, 0n, "no scheduled key to cancel"],
       [
@@ -334,7 +399,7 @@ describe("keystore mutation rules (mirror of keystore_lib rotate)", () => {
         leaf({ pendingCommit: KAT.nextCommit, pendingEta: 10n }),
         10n,
         0n,
-        "scheduled key already live; recover instead",
+        "scheduled key already live",
       ],
     ];
     for (const [op, l, now, c, reason] of cases) {

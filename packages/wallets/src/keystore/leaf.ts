@@ -137,7 +137,8 @@ export function authorisedCommit(
   leaf: KeystoreLeaf,
   now: bigint,
 ): bigint {
-  if (op === KeystoreOp.Schedule) return liveSpendCommit(leaf, now);
+  if (op === KeystoreOp.Schedule || op === KeystoreOp.Cancel)
+    return liveSpendCommit(leaf, now);
   if (leaf.recoveryCommit === 0n)
     throw new KeystoreTransitionError(op, "account has no recovery key");
   return leaf.recoveryCommit;
@@ -155,7 +156,8 @@ export function nextLeaf(
   authorisedCommit(op, old, now);
   const version = old.version + 1n;
   switch (op) {
-    case KeystoreOp.Schedule: {
+    case KeystoreOp.Schedule:
+    case KeystoreOp.Recover: {
       if (newCommit === 0n)
         throw new KeystoreTransitionError(
           op,
@@ -171,27 +173,11 @@ export function nextLeaf(
         pendingEta: eta,
       };
     }
-    case KeystoreOp.Recover:
-      if (newCommit === 0n)
-        throw new KeystoreTransitionError(
-          op,
-          "recovered key commitment must be non-zero",
-        );
-      return {
-        ...old,
-        version,
-        spendCommit: newCommit,
-        pendingCommit: 0n,
-        pendingEta: 0n,
-      };
     case KeystoreOp.Cancel:
       if (old.pendingCommit === 0n)
         throw new KeystoreTransitionError(op, "no scheduled key to cancel");
       if (now >= old.pendingEta)
-        throw new KeystoreTransitionError(
-          op,
-          "scheduled key already live; recover instead",
-        );
+        throw new KeystoreTransitionError(op, "scheduled key already live");
       return { ...old, version, pendingCommit: 0n, pendingEta: 0n };
     case KeystoreOp.SetRecovery:
       return { ...old, version, recoveryCommit: newCommit };

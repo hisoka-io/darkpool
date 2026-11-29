@@ -5,7 +5,7 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=539
+  [wallets]=541
   [adaptors]=77
   [prover]=119
   [howl-e2e]=15
@@ -41,9 +41,9 @@ declare -A NARGO_CRATE_TESTS=(
   [kage_lib]=92
   [swap_intent]=1
   [swap_settle]=1
-  [keystore_lib]=48
+  [keystore_lib]=58
   [keystore_register]=3
-  [keystore_rotate]=4
+  [keystore_rotate]=5
 )
 EDWARDS_TESTS=20
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).

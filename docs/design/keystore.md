@@ -43,8 +43,9 @@ node            = P2([left, right, level])                          empty leaf 0
   makes every signed transition single-use and lets `supersededAt` be written once per root.
 - Key commitments are salted with `account_id`, so one guardian group protecting many accounts, or one key reused
   across accounts, never links those accounts' events.
-- `pending_commit` and `pending_eta` hold a scheduled key, which takes over from `pending_eta`. The hand-over
-  overlaps with the stored key for up to W plus 15 minutes (section 3, time bounds).
+- `pending_commit` and `pending_eta` hold a scheduled key, which takes over from `pending_eta`. A SCHEDULE and a
+  RECOVER both write it, so a recovered key waits the same 48 h. The hand-over overlaps with the stored key for up
+  to W plus 15 minutes (section 3, time bounds).
 - Depth 20 holds 1,048,576 accounts. Because empty subtrees hash with their level, a depth-20 root is the
   leftmost node of a deeper tree; growing the tree is a verifier change, never a migration of leaves.
 
@@ -54,14 +55,15 @@ Every mutation is one proof that rewrites the account's leaf from `old_root` to 
 every one publishes the new leaf's mutable fields (`version`, the three commitments, `pending_eta`). A holder of
 the account statics (`account_id`, `nk_hash`) can therefore always open the current leaf from public data. This
 matters in a theft: after a thief schedules its own key, the owner still opens its leaf (the thief's commitment
-is public), so it can keep spending with the still-valid key until the eta and can overwrite the schedule.
+is public), so it can keep spending with the still-valid key until the eta and can cancel or overwrite the
+schedule. After a RECOVER the owner likewise opens its leaf, keeps spending until the eta and can cancel.
 
 | op           | signer         | effect                                                                |
 | ------------ | -------------- | --------------------------------------------------------------------- |
 | register     | none           | writes the first leaf into an empty slot; recovery key optional       |
 | SCHEDULE     | live spend key | folds in a live scheduled key, schedules `new_commit` at `now + 48 h` |
-| RECOVER      | recovery key   | `new_commit` becomes the spend key now; drops any schedule            |
-| CANCEL       | recovery key   | drops a schedule that is still pending                                |
+| RECOVER      | recovery key   | the same transition as SCHEDULE: `new_commit` takes over in 48 h      |
+| CANCEL       | live spend key | drops a schedule (a recovery or a rotation) that is still pending     |
 | SET_RECOVERY | recovery key   | `new_commit` becomes the recovery commitment                          |
 
 - **One signature per mutation.** The rotate circuit verifies one Schnorr signature with the repository's
@@ -72,20 +74,22 @@ is public), so it can keep spending with the still-valid key until the eta and c
 - **The message binds the transition, not the root:**
   `P2([ACTION_KEYSTORE, chain_id, op, slot, old_leaf, new_leaf])`, with `ACTION_KEYSTORE` in the FROST action
   family. Another account's mutation changes the root, never this account's leaves, so a guardian signature
-  survives contention and only the proof is redone (tested on chain). `chain_id` is a public input the contract
+  survives contention and only the proof is redone at the signed time (tested on chain). `chain_id` is a public input the contract
   compares with `block.chainid`. The message binds the chain, and the leaves bind the instance: two keystores hold
   the same leaf only when one is seeded from the other (section 4), and there re-landing a signed transition on the
   successor is how honest mutations carry over (the retired instance is no longer read by DarkPool). A fresh
   deployment, such as the v2 keystore, has different leaves.
 - **Guardians recover without `acc_secret`.** Rotations read `account_id` from the old leaf; registration alone
   derives it from the slot. Guardians hold `(slot, account_id, nk_hash)` from setup and read the rest from events.
-- **Contest semantics.** A live spend key may replace a schedule that is still pending, so an owner and a thief
-  holding the same key contest each other and the delay restarts each time; the recovery key ends the contest.
-  Once a scheduled key is live, CANCEL refuses ("recover instead"), so a guardian can never entrench a thief by
-  cancelling late.
-- **RECOVER answers theft; CANCEL answers a mistake.** A SCHEDULE the owner did not sign was signed by the stored
-  key, so that key is compromised. RECOVER replaces it and drops the schedule. CANCEL drops only the schedule and
-  keeps the stored key live, so it is for an owner's own mistaken schedule.
+- **Contest semantics.** Every pending key, scheduled or recovered, waits 48 h, and the live spend key may cancel
+  it or replace it with its own schedule until its eta. A RECOVER likewise replaces any schedule that is not yet
+  live. Once a pending key is live, CANCEL refuses ("scheduled key already live"): the pending key is then the live
+  spend key and acts for the account.
+- **RECOVER answers a lost key; CANCEL answers a recovery or rotation the owner did not want.** A lost spend key
+  cannot cancel, so a RECOVER completes after 48 h. A hostile or stolen recovery key gains nothing while the owner
+  watches: the owner cancels each RECOVER within its 48 h. The trade-off is availability against a stolen spend
+  key: whoever holds the live spend key can cancel every recovery, so recovery serves a lost key, and a stolen
+  spend key is answered by a sweep to a fresh account (section 7).
 - **Recovery key changes** only by the current recovery key. A spend key can never add or change a recovery key:
   a thief holding the spend key would otherwise install its own guardian and take the account at once.
 - **Registration carries no signature.** A registration proof lands wherever the keystore's current root equals
@@ -113,16 +117,24 @@ signature carries over, and one mutation lands per block.
   long as its root stays recent. Together they set the hand-over of a rotation scheduled in a block at time `T`,
   with `eta` within 15 minutes of `T + 48 h`: in block time the scheduled key spends from `eta - 15 min` (no
   earlier than `T + 48 h - 30 min`), and the key it replaces spends until `eta + W` (a proof dated before `eta`
-  against the then-current root, landed up to W later). A rotation is a hand-over with that overlap; moving away
-  from a key that may have leaked is a RECOVER or a sweep.
+  against the then-current root, landed up to W later). A superseded root vouches only for the times it was
+  current: `requireSpendable` takes a proof time at most 15 minutes past the root's supersession. A CANCEL (or a
+  replacing SCHEDULE or RECOVER) that lands before `eta - 15 min` therefore stops the pending key for good, even
+  from roots that still hold it. A rotation or a recovery is a hand-over with that overlap; moving away from a key
+  that may have leaked is a sweep.
+- **W at most T.** `rootWindow <= ROTATION_DELAY` keeps the overlap (`eta - 15 min` to `eta + W`) no longer than the
+  delay that announced it, for a rotation and a recovery alike. The owner's cancel window is the full delay up to
+  `eta - 15 min` whatever W is, because of the supersession bound above.
 - **Contention and censorship.** Every mutation advances the one root, so a funded party can make a chosen
   mutation revert by landing another one ahead of it in the same block: a registration into a fresh slot or a
   rotation of its own account, about 805k to 858k gas per block held (section 9), about 5.8 billion gas per day on
   a 12-second chain. Spends and exits stay open throughout: a spend proof against any root stays valid for W after
   that root is superseded and the current root never expires, so the 72 h exit rule holds under censorship. What
-  censorship delays is account control: a guardian CANCEL until the schedule's eta, a RECOVER for as long as the
-  attacker keeps paying. Guardian operations and theft responses therefore go through private submission (Nox or a
-  relayer bundle) with a priority fee (section 8): an attacker then has to outbid them blind in every block. A
+  censorship delays is account control: an owner CANCEL until the pending key's eta, a RECOVER for as long as
+  the attacker keeps paying. Holding back an owner's CANCEL for a recovery's whole 48 h costs the attacker about
+  805k gas in each of those blocks, about 11.6 billion gas on a 12-second chain. Guardian operations and theft responses
+  therefore go through private submission (Nox or a relayer bundle) with a priority fee (section 8): an attacker
+  then has to outbid them blind in every block. A
   contract-stored leaf tree, where a mutation proves against any recent root and the contract rewrites the leaf,
   lifts the one-mutation-per-block bound at about 1.4M gas per mutation [estimate]; it is the next step if
   contention shows on chain.
@@ -130,6 +142,13 @@ signature carries over, and one mutation lands per block.
   uses W = 6 h. The verifiers and the window are immutable.
 - Every public input is checked below the BN254 scalar field before verification, so a reducing verifier cannot
   make one root into two storage keys.
+- **Monitoring signal.** Everything a watcher needs is in `LeafWritten(slot, op, leaf, version, spendCommit,
+recoveryCommit, pendingCommit, pendingEta, newRoot)`. Per account: an event for the wallet's slot with `op = 1`
+  (RECOVER) that the wallet did not request is a pending recovery, and `pendingEta` is when it takes over; the
+  owner answers with a CANCEL (`op = 2`) before `pendingEta - 15 min`. Global: one `LeafWritten` per block from
+  slots the watcher does not recognise, sustained while its own mutation reverts with `StaleKeystoreRoot`, is
+  contention on the single root; its cost to the sender is about 805k to 858k gas per block (section 9), and it
+  delays account control only, since spends and exits keep the current and recent roots.
 
 ## 4. Funds stay spendable, and recovery works through any pause
 
@@ -138,9 +157,8 @@ signature carries over, and one mutation lands per block.
 - The current root never expires (tested after 20 years idle). A wallet holding the account statics rebuilds its
   path from public `LeafWritten` events at any time, so a spend against the current root is always possible.
 - DarkPool's pause covers DarkPool's entrypoints only. Keystore mutations run in their own contract, so a theft
-  response (RECOVER) can land during any DarkPool pause (subject to the contention bound in section 3). The
-  rotation also lands before the pause lifts, and a retired key's roots expire W after the recovery, so a pause
-  longer than W ends with the thief locked out.
+  response (a CANCEL or a RECOVER) can land during any DarkPool pause (subject to the contention bound in
+  section 3), and a recovery's 48 h runs during the pause too.
 - **Exits and the 72 h rule.** An exit of an account-owned note needs a recent keystore root. The keystore adds at
   most one path refresh (a public-data sync) and one re-prove to any exit: an exit never depends on a stale
   keystore root, because the current one is always valid and always derivable from chain data. Under griefing (a
@@ -168,9 +186,10 @@ The two pull apart only for pre-built proofs, and the design keeps them apart:
    about 32 MB for a full rebuild at a million accounts [estimate]). This is a public-data sync; the wallet fetches
    whole block ranges or uses Raven PIR, never a path by slot from a plain server (that reveals the slot).
 3. Signatures never bind a keystore root. A keystore mutation signs its leaves; a v2 spend signs its action, whose
-   message leaves the roots out, so the online prover attaches a fresh path when it submits. A recovery-key
-   signature (RECOVER, CANCEL, SET_RECOVERY) survives any number of re-proves. A SCHEDULE signature binds its
-   `eta`, hence its `now`, so it re-proves only within 15 minutes of that `now`; a later submission signs again.
+   message leaves the roots out, so the online prover attaches a fresh path when it submits. A CANCEL or
+   SET_RECOVERY signature survives any number of re-proves. A SCHEDULE or RECOVER signature binds its `eta`, hence
+   its `now`, so it re-proves only within 15 minutes of that `now`; a later submission signs again (for a guardian
+   group, one more FROST round).
 4. Only proofs built ahead of time live at most W: Kage intents and Nox-relayed or pre-proven
    transactions carrying a keystore root expire within W, or are re-proven. W = 6 h covers relay delays.
 
@@ -230,18 +249,17 @@ leaf.nk_hash   = NK.x
 
 - Recovery key: a cold key (one signer) or a FROST guardian group (t-of-n, the repository's FROST stack). Guardians
   learn `account_id`, never `acc_secret`, `nk` or any blind, so they can neither spend nor recognise notes.
-- What the recovery key holds. RECOVER is instant and the owner has no veto, so a lost spend key is recovered at
-  once. The same power lets the recovery key take spend authority from the owner. It still cannot spend, so a
-  hostile or compromised recovery key can hold an account's notes: the owner then spends them only against the
-  pre-recovery root, for W after the RECOVER (tested in Noir and on chain). The recovery key is trusted for
-  availability exactly as the owner's own keys are. It follows that a recovery key is one the user holds or a
-  guardian group of parties the user chose; Hisoka runs no guardian service, since a live service in that role
-  could hold funds; and a wallet watches `LeafWritten` for its slot and sweeps every account-owned note to a fresh
-  account within W of any RECOVER it did not request. The alternative, a delayed recovery the live spend key can
-  veto, removes that power and lets a thief holding the spend key block recovery for good, so the instant form
-  stays.
-- Timelock: a spend-key rotation takes 48 h. It protects control of the account: a stolen live spend key spends
-  at once, and RECOVER ends its spends at most W after it lands. A wallet that detects a theft sweeps first.
+- What the recovery key holds. RECOVER schedules its key with the same 48 h delay as a rotation, and the live
+  spend key can cancel it until the eta, so a lost spend key is recovered after 48 h and a hostile or compromised
+  recovery key takes nothing from an owner who watches its slot: every RECOVER the owner did not request is
+  cancelled within the 48 h (tested in Noir and on chain, including a cancelled recovery that never goes live from
+  the root that held it). Spending stays with the spend key; guardians hold `account_id` only, never `acc_secret`
+  or `nk`. The consequence: whoever holds the live spend key can cancel every recovery, so a thief holding the
+  spend key is answered by a sweep of every account-owned note to a fresh account, which the owner starts at once,
+  since the owner's copy of the key spends as the stolen one does. A recovery key
+  is one the user holds or a guardian group of parties the user chose; Hisoka runs no guardian service.
+- Timelock: a spend-key rotation and a recovery each take 48 h. It protects control of the account: a stolen live
+  spend key spends at once, so a wallet that detects a theft sweeps first.
 - Viewing keys (`v`, `nk`) are account statics; the keystore rotates spend authority only. A leaked `nk` ends the
   privacy of that account's spends; the answer is a new account and a sweep.
 - Multisig: a FROST group key as the spend key in the leaf; membership changes are one mutation.
@@ -255,15 +273,17 @@ leaf.nk_hash   = NK.x
 ## 8. Wallet rules
 
 - Register and rotate through Nox or a relayer, never from the depositing EOA: the slot of a mutation is public.
-- Guardian operations (RECOVER, CANCEL) and every theft response go through private submission with a priority fee
-  (section 3, contention).
+- Guardian operations (RECOVER), owner cancels and every theft response go through private submission with a
+  priority fee (section 3, contention).
+- Watch `LeafWritten` for the wallet's slot. On a RECOVER the wallet did not request, CANCEL it before
+  `pendingEta - 15 min` (section 3, monitoring signal).
 - Register before handing out any account address, and show an account address only once its `LeafWritten` event
   is final: an address names a slot through its account, and notes sent to an account whose slot someone else took
   first stay unspendable. Filling all 2^20 slots costs about $187k [estimate]; depth 24 multiplies that by 16 for
   about +317 gates per spend [estimate].
 - Use a fresh slot and `acc_secret` per chain and per keystore deployment (section 2, registration).
-- On a RECOVER the wallet did not request, sweep every account-owned note within W (section 7). To move away from a
-  key that may have leaked, RECOVER or sweep; a SCHEDULE leaves the old key spending until `eta + W`.
+- To move away from a key that may have leaked, sweep; a SCHEDULE or RECOVER leaves the old key spending until
+  `eta + W`.
 - Round a spend's public `now` down to about an hour; it shows how long a proof waited. A rotation's `now` stays
   within 15 minutes of the chain.
 - Re-sync keystore paths by full event sync or Raven PIR. `KeystoreTree.fromEvents` checks every event's emitted
