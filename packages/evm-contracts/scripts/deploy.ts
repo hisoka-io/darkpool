@@ -4,8 +4,8 @@
  * Fresh deploy only: the 72 h exit guarantee (one shared closure budget for the hard pause and every exit-verifier
  * suspension) holds for a pool deployed by this script together with its VerifierRegistry. Every future pool is
  * deployed fresh. A live pool is never upgraded in place across the shared exit budget: an upgraded pool keeps its
- * old registry (VERIFIER_REGISTRY_ROLE administers itself), whose suspensions run outside the budget. See
- * docs/deploy.md.
+ * old registry (VERIFIER_REGISTRY_ROLE administers itself), whose held-shut suspension the pool refuses, and records
+ * no bound registry, so it grants the hard pause to no one. See docs/deploy.md.
  *
  * DarkPool, NoxRegistry, NoxRewardPool and KageRegistry are UUPS proxies initialized atomically (impl +
  * initialize in one tx); the other contracts are fixed deployments.
@@ -21,7 +21,8 @@
  *   - Security council Safe (out-of-band) holds every switch that can block an exit: the DarkPool HARD_PAUSER
  *     role and the VerifierRegistry's exit-verifier suspension. They share one closure episode of at most 72 h,
  *     then a 72 h cooldown. It holds no Timelock role. Off test chains its threshold must exceed the guardian's
- *     and the two Safes must have disjoint owners. The governor (Timelock) holds no closing switch.
+ *     and it shares no owner with the guardian Safe or the Gov Safe. The governor (Timelock) holds no closing
+ *     switch.
  *   - The deploying EOA renounces all power before the script exits; every wiring assertion that can be
  *     evaluated beforehand runs in the preflight, so the renounce is the last irreversible act.
  *
@@ -39,7 +40,8 @@
  *                  NoxRewardPool admin + distributor. Explicitly NOT a Timelock canceller.
  *   SECURITY_COUNCIL_SAFE  security council multisig (e.g. 3-of-5), DarkPool hard pauser and VerifierRegistry
  *                  security council (exit-verifier suspension); a third address, distinct from both Safes above.
- *                  Off test chains no owner of the guardian Safe may own the Gov or council Safe, the council's
+ *                  Off test chains no owner of the guardian Safe may own the Gov or council Safe, no owner of the
+ *                  Gov Safe may own the council Safe, the council's
  *                  threshold must exceed the guardian's, and each Safe needs a threshold of at least 2, no
  *                  enabled module and no guard (warnings on test chains), and must run the official Safe v1.3.0 or
  *                  v1.4.1 proxy code (SAFE_PROXY_CODE_HASHES) over an official Safe v1.3.0 or v1.4.1
@@ -85,6 +87,13 @@
  *                          for 31337 itself, which has no token row and so refuses any staking or fee token
  *   ALLOW_REDEPLOY         "true" deploys even though <network>-latest.json exists; refused otherwise off local
  *   DEPLOYMENTS_DIR        where the record, the latest pointer and the ceremony copy land (default deployments/)
+ *
+ * Manual check before a launch deploy (docs/deploy.md): for each of GOV_SAFE, GUARDIAN_SAFE and
+ *   SECURITY_COUNCIL_SAFE, read getOwners() and getThreshold() from the chain by hand and compare them with the
+ *   intended signer list, and confirm the Safe's creation transaction called setup() with `to` the zero address and
+ *   empty `data`. This run hands every role to those three Safes. Its own Safe checks prove the official proxy and
+ *   singleton code and read the getters; setup() wrote the storage those getters read, and its optional delegatecall
+ *   can write owners or modules they do not list.
  *
  * Usage:
  *   GOV_SAFE=0x.. GUARDIAN_SAFE=0x.. SECURITY_COUNCIL_SAFE=0x.. npx hardhat run scripts/deploy.ts --network <net>
@@ -478,24 +487,24 @@ export function assertPauseSignerSplit(
 }
 
 /**
- * Owners that sit on both Safes. One shared owner already lets the guardian side contribute to a governance
- * signature, and enough of them let the guardian alone meet the Gov threshold, so any overlap is refused off the
- * test chains. Returns the shared owners.
+ * Owners that sit on both Safes. One shared owner already lets one body contribute to the other's signature, and
+ * enough of them let it meet the other's threshold alone, so any overlap between the Gov, guardian and council Safes
+ * is refused off the test chains. Returns the shared owners.
  */
 export function assertSafeOwnersDisjoint(
   chainId: bigint,
-  gov: SafeOwnership,
-  guardian: SafeOwnership,
+  first: SafeOwnership,
+  second: SafeOwnership,
 ): string[] {
-  const govOwners = new Set(gov.owners.map((o) => ethers.getAddress(o)));
-  const shared = guardian.owners
+  const firstOwners = new Set(first.owners.map((o) => ethers.getAddress(o)));
+  const shared = second.owners
     .map((o) => ethers.getAddress(o))
-    .filter((o) => govOwners.has(o));
+    .filter((o) => firstOwners.has(o));
   if (shared.length > 0 && !isTestChain(chainId)) {
     throw new Error(
-      `${guardian.label} ${guardian.address} (${guardian.threshold}-of-${guardian.owners.length}) shares owner(s) ` +
-        `${shared.join(", ")} with ${gov.label} ${gov.address} (${gov.threshold}-of-${gov.owners.length}); the two ` +
-        "Safes must have disjoint owners.",
+      `${second.label} ${second.address} (${second.threshold}-of-${second.owners.length}) shares owner(s) ` +
+        `${shared.join(", ")} with ${first.label} ${first.address} (${first.threshold}-of-${first.owners.length}); ` +
+        "the two Safes must have disjoint owners.",
     );
   }
   return shared;
@@ -1672,21 +1681,21 @@ export async function deploy(
         "deployed contracts to read thresholds.",
     );
   }
-  let disjoint = guardianOwnership !== undefined;
-  for (const other of [govOwnership, councilOwnership]) {
-    if (guardianOwnership === undefined || other === undefined) {
+  let disjoint = true;
+  for (const [first, second] of [
+    [govOwnership, guardianOwnership],
+    [councilOwnership, guardianOwnership],
+    [govOwnership, councilOwnership],
+  ] as const) {
+    if (first === undefined || second === undefined) {
       disjoint = false;
       continue;
     }
-    const shared = assertSafeOwnersDisjoint(
-      rulesChainId,
-      other,
-      guardianOwnership,
-    );
+    const shared = assertSafeOwnersDisjoint(rulesChainId, first, second);
     if (shared.length > 0) {
       disjoint = false;
       console.log(
-        `  WARNING: GUARDIAN_SAFE shares owner(s) ${shared.join(", ")} with ${other.label}; accepted only on ` +
+        `  WARNING: ${second.label} shares owner(s) ${shared.join(", ")} with ${first.label}; accepted only on ` +
           `test chain ${chainId}.`,
       );
     }
