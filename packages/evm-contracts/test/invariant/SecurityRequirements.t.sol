@@ -2,6 +2,7 @@
 pragma solidity ^0.8.25;
 
 import {DarkPool} from "../../contracts/DarkPool.sol";
+import {ExitControls} from "../../contracts/exit/ExitControls.sol";
 import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {RevertingVerifier} from "../../contracts/verifiers-stub/RevertingVerifier.sol";
@@ -60,7 +61,7 @@ contract EmptyImplementation is UUPSUpgradeable {
 /**
  * @dev Users deposit and exit in two assets; every role holder (admin, pauser, upgrader in one actor) uses every
  *      power that is not an upgrade (a verifier or implementation swap, pinned by the S7 tripwires) and not a
- *      pause (pinned by the S5 tripwire). Behind an accepting verifier the proof is out of scope, so what is
+ *      pause (pinned by the S5 test). Behind an accepting verifier the proof is out of scope, so what is
  *      measured is what the contract lets a role do to a user who holds a valid proof. Two user paths:
  *      `honestExit` proves and submits in one call (zero proving latency), and `prepareExit` / `submitPreparedExit`
  *      hold a proof across later calls, so any role action can land between proving and submitting.
@@ -166,7 +167,7 @@ contract RoleHolderHandler {
     }
 
     /// @dev Submits the held proof. A root that went historical must still verify; the one role power allowed
-    ///      to retire a held proof is a compliance-key rotation (a pinned gap, see the S4 rotation tripwire).
+    ///      to retire a held proof is a compliance-key rotation once the previous-key overlap has ended (see the S4 rotation test).
     function submitPreparedExit() external {
         uint256 id = prepared.noteId;
         if (id == 0) return;
@@ -308,7 +309,9 @@ contract SecurityRequirementsInvariant {
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
-            upgrader: address(this)
+            upgrader: address(this),
+            verifierRegistry: address(this),
+            hardPauser: address(0xBEEF)
         });
         pool = DarkPool(
             address(
@@ -427,42 +430,42 @@ contract SecurityRequirementsInvariant {
         );
     }
 
-    /// @dev S4 is NOT met against a key rotation: `rotateComplianceKey` retires every exit proved under the old
-    ///      key in the same block (a re-proof under the new key exits). Invert when the contract accepts the
-    ///      previous key version for a grace window.
-    function test_knownGap_S4_rotationRetiresAnExitProvedEarlier() public {
+    /// @dev S4 against a key rotation: the pool keeps accepting the previous key for COMPLIANCE_KEY_OVERLAP, so an
+    ///      exit proved under the old key just before a rotation still lands inside the overlap.
+    function test_S4_heldExitSurvivesARotationInsideTheOverlap() public {
         handler.deposit(41, false, false);
         handler.prepareExit(0);
         pool.rotateComplianceKey(BjjPoints.x(1), BjjPoints.y(1));
         handler.submitPreparedExit();
         require(
-            handler.inFlightExitsRetiredByRotation() == 1,
-            "S4 holds against rotation: invert this test"
+            handler.inFlightExitsRetiredByRotation() == 0 &&
+                !handler.inFlightExitBlocked(),
+            "an exit proved under the previous key was refused inside the overlap"
         );
         require(
-            bytes4(handler.lastBlockedReason()) ==
-                DarkPool.ComplianceKeyStale.selector,
-            "held exit retired by something other than the rotation"
-        );
-        handler.honestExit(0);
-        require(
-            handler.honestExits() == 1 && !handler.honestExitBlocked(),
-            "a re-proof under the rotated key did not exit"
+            handler.honestExits() == 1 &&
+                tokenA.balanceOf(address(0xA11CE)) == 42,
+            "the held exit did not pay out inside the overlap"
         );
     }
 
-    /// @dev S5 is NOT met today: a pause has no time bound and blocks every exit. Invert when an exit stays
-    ///      open (or the pause lapses) within EXIT_BOUND of a pause.
-    function test_knownViolation_S5_pauseBlocksExitsPast72Hours() public {
+    /// @dev S5 under a soft pause: the pause no longer refuses exits (the hatch stays open); a withdraw is bounded
+    ///      only by the hatch outflow meter, so a single exit of the whole pool balance is metered, never paused.
+    function test_S5_softPauseLeavesTheHatchOpenUnderItsOutflowMeter() public {
         handler.deposit(41, false, false);
         pool.pause();
         vm.warp(block.timestamp + EXIT_BOUND + 1 hours);
         handler.honestExit(0);
-        require(handler.honestExitBlocked(), "S5 now holds: invert this test");
         require(
-            bytes4(handler.lastBlockedReason()) ==
+            bytes4(handler.lastBlockedReason()) !=
                 PausableUpgradeable.EnforcedPause.selector,
-            "exit blocked by something other than the pause"
+            "a soft pause refused an exit"
+        );
+        require(
+            handler.honestExits() == 1 ||
+                bytes4(handler.lastBlockedReason()) ==
+                ExitControls.HatchOutflowCapped.selector,
+            "exit under a soft pause blocked by something other than the outflow meter"
         );
     }
 
@@ -476,6 +479,7 @@ contract SecurityRequirementsInvariant {
         for (uint256 i = 0; i < 17; i++) pi[i] = bytes32(i + 1);
         pi[0] = bytes32(held);
         pi[1] = bytes32(uint256(uint160(address(0xBAD))));
+        pi[2] = bytes32(0);
         pi[3] = bytes32(cx);
         pi[4] = bytes32(cy);
         pi[5] = bytes32(uint256(0xdead));

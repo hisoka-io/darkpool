@@ -44,7 +44,7 @@ const VERIFIERS: VerifierSpec[] = [
   {
     circuit: "withdraw",
     source: "WithdrawVerifier",
-    logN: 15,
+    logN: 14,
     publicInputs: 17,
   },
   {
@@ -244,7 +244,6 @@ describe("Adversarial: negative proofs carry their exact error", function () {
     const sameShape: [string, string][] = [
       ["deposit", "public_claim"],
       ["public_claim", "deposit"],
-      ["withdraw", "withdraw_multisig"],
       ["transfer", "transfer_multisig"],
       ["split", "split_multisig"],
       ["join", "join_multisig"],
@@ -321,7 +320,13 @@ describe("Adversarial: negative proofs carry their exact error", function () {
       ];
     }
 
-    it("a withdraw proof sent to withdrawMultisig reverts SumcheckFailed", async function () {
+    // withdraw (LOG_N 14) and withdraw_multisig (LOG_N 15) differ in shape, so the length check refuses first.
+    const WITHDRAW_UNDER_MULTISIG_KEY = expectedForeignRevert(
+      spec("withdraw"),
+      spec("withdraw_multisig"),
+    );
+
+    it("a withdraw proof sent to withdrawMultisig reverts the proof-length error its LOG_N owes", async function () {
       const ctx = await loadFixture(withdrawFixture);
       const before = await snapshot(ctx);
       expect(
@@ -333,7 +338,7 @@ describe("Adversarial: negative proofs carry their exact error", function () {
               ctx.proof.publicInputs,
             ),
         ),
-      ).to.equal(SUMCHECK_FAILED);
+      ).to.equal(WITHDRAW_UNDER_MULTISIG_KEY);
       await expect(
         ctx.darkPool
           .connect(ctx.alice)
@@ -356,7 +361,7 @@ describe("Adversarial: negative proofs carry their exact error", function () {
       expect(await snapshot(ctx)).to.deep.equal(before);
     });
 
-    it("after the withdraw key rotates, a proof under the old key reverts SumcheckFailed until it rotates back", async function () {
+    it("after the withdraw key rotates, a proof under the old key reverts until it rotates back", async function () {
       const ctx = await loadFixture(withdrawFixture);
       const { darkPool, deployer, alice, proof, multisigVerifier } = ctx;
       const oldKey = await darkPool.verifier(CIRCUIT_WITHDRAW);
@@ -370,7 +375,7 @@ describe("Adversarial: negative proofs carry their exact error", function () {
             .connect(alice)
             .withdraw.staticCall(proof.proof, proof.publicInputs),
         ),
-      ).to.equal(SUMCHECK_FAILED);
+      ).to.equal(WITHDRAW_UNDER_MULTISIG_KEY);
       expect(await snapshot(ctx)).to.deep.equal(before);
 
       await darkPool.connect(deployer).setVerifier(CIRCUIT_WITHDRAW, oldKey);

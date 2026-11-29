@@ -14,8 +14,9 @@ import {
 } from "../helpers/settlementFixtures";
 
 // Every entry and exit against the compliance-key check, behind an accept-all verifier so the matrix isolates
-// what the contract enforces. A proof binds the compliance key it minted its outputs to; the pool accepts only
-// the current key, so a rotation retires the old key at EVERY path at once, and none can be skipped.
+// what the contract enforces. A proof binds the compliance key it minted its outputs to; the pool accepts the
+// current key and, until its overlap ends, the previous one, so a rotation retires the old key at EVERY path at
+// once when the overlap ends, and none can be skipped.
 
 const ROTATED: Point<bigint> = mulPointEscalar(Base8, 2n);
 const NEVER_REGISTERED: Point<bigint> = mulPointEscalar(Base8, 5n);
@@ -93,6 +94,8 @@ const SPEND_PATHS = (): Path[] => {
       const pi = withKey(base(17, seed), 3, key);
       pi[0] = b32(1n);
       pi[1] = ethers.zeroPadValue(ctx.user.address, 32);
+      // The recipient is an EOA, so the pool requires a zero intent hash.
+      pi[2] = b32(0n);
       pi[5] = nullifier(seed);
       pi[6] = await root(ctx);
       pi[7] = ethers.zeroPadValue(await ctx.token.getAddress(), 32);
@@ -259,12 +262,14 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
         }
       });
 
-      it("after a rotation rejects the old key and accepts the new one", async function () {
+      it("after a rotation takes the old key until the overlap ends, then rejects it, and accepts the new one", async function () {
         const ctx = await loadFixture(matrixFixture);
         await ctx.darkPool
           .connect(ctx.upgrader)
           .rotateComplianceKey(ROTATED[0], ROTATED[1]);
         const [, , version] = await ctx.darkPool.complianceKey();
+        await path.submit(ctx, await path.build(ctx, COMPLIANCE_PK, 5));
+        await time.increase(await ctx.darkPool.COMPLIANCE_KEY_OVERLAP());
         await expect(path.submit(ctx, await path.build(ctx, COMPLIANCE_PK, 3)))
           .to.be.revertedWithCustomError(ctx.darkPool, "ComplianceKeyStale")
           .withArgs(version, ROTATED[0], ROTATED[1]);
