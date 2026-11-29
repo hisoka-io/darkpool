@@ -296,7 +296,7 @@ async function exitProofs(f: Pool): Promise<Record<ProvenEntry, ProofData>> {
   const claimed = await mintSelfNote(
     evenYEphemeral(71271n),
     claim.value,
-    await userSpendScalar(alice.address),
+    await userSpendScalar(alice),
     assetFr,
   );
   const publicClaim = await provePublicClaim({

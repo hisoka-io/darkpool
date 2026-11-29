@@ -32,6 +32,7 @@ import {
 } from "@hisoka/wallets/reference";
 import type { MintedNote } from "@hisoka/wallets";
 import type { DerivedEph } from "@hisoka/wallets";
+import type { TypedDataSigner } from "@hisoka/wallets";
 import { Base8, mulPointEscalar, Point, subOrder } from "@zk-kit/baby-jubjub";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
@@ -91,28 +92,20 @@ export function subgroupScalar(seed: bigint): Fr {
   return new Fr(s) as DerivedEph;
 }
 
-/** The message an EOA signs to open its dark account; the wallets key-tree golden vectors pin it. */
-export const ACCOUNT_SETUP_MESSAGE = "Hisoka Dark Account Setup";
-
-export type AccountSigner = {
-  address: string;
-  signMessage(message: string): Promise<string>;
-};
+/** An EOA that opens its dark account by signature login (`DarkAccount.fromSigner`). */
+export type AccountSigner = TypedDataSigner & { address: string };
 
 const accounts = new Map<string, Promise<DarkAccount>>();
 
-/** The production key tree of `signer`: `DarkAccount.fromSignature` over its setup signature, cached per address. */
+/** The production key tree of `signer`: `DarkAccount.fromSigner` (EIP-712 login), cached per address. */
 export function testAccount(signer: AccountSigner): Promise<DarkAccount> {
   const key = signer.address.toLowerCase();
   let account = accounts.get(key);
   if (account === undefined) {
-    account = signer
-      .signMessage(ACCOUNT_SETUP_MESSAGE)
-      .then((signature) => DarkAccount.fromSignature(signature))
-      .catch((cause: unknown) => {
-        accounts.delete(key);
-        throw cause;
-      });
+    account = DarkAccount.fromSigner(signer).catch((cause: unknown) => {
+      accounts.delete(key);
+      throw cause;
+    });
     accounts.set(key, account);
   }
   return account;

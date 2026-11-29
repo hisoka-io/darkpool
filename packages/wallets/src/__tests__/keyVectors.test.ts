@@ -2,53 +2,57 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
 import { Signature, Wallet } from "ethers";
 import { Base8, mulPointEscalar, subOrder } from "@zk-kit/baby-jubjub";
-import { DarkAccount } from "../keys/DarkAccount";
+import {
+  DarkAccount,
+  SIGNER_LOGIN_DOMAIN,
+  SIGNER_LOGIN_MESSAGE,
+  SIGNER_LOGIN_TYPES,
+} from "../keys/DarkAccount";
 import { Poseidon } from "../crypto/Poseidon";
 import { stringToFr } from "../crypto/fields";
 
 // Golden vectors for the production key tree, signature path:
-// EOA signature -> sk_root ("hisoka.root") -> sk_view ("hisoka.view") -> in_key_j ("hisoka.inKey", j).
+// EOA EIP-712 login signature -> sk_root ("hisoka.root") -> sk_view ("hisoka.view") -> in_key_j ("hisoka.inKey", j).
 // Any other implementation of the tree (a wallet in another language, a recovery tool) must reproduce them.
 const EOA_PRIVATE_KEY = "0x" + "11".repeat(32);
-const SETUP_MESSAGE = "Hisoka Dark Account Setup";
 const SETUP_SIGNATURE =
-  "0xb9ffe2ba51c3546487f0d5d4eca4edaed412e7427fdd9fe0a003354e2f35f7646c6033b2c18d59f9955c5b630c5478815b4ce6f5d959afe0223e8a35d7b7da031c";
+  "0x08afb7cf4189513d38543375d3e3d7cee13c68bec8c22c65369406d4621c18fc5f66fc88e217b9c8fca83ef39a342ff8e21408a92aedf0ef67688d6caa687c3d1b";
 const SK_VIEW =
-  "0x2cbe75c39048113f452de9d5ec920a326ed255c171b865ea1e3c96b3591a9046";
+  "0x11422083f4905c64b840cccdac3849518e28000a8abeae20f3157524d7730a7e";
 const SELF_SPEND_KEY =
-  "0x044f6acb8c0f076f891d17a22064b0810d6c1c1dd14f6e2ef9c3ae38cb602d65";
+  "0x00ba5376dc0a109d752dbabf7ea918058420a6bf73d69ff020ab747d97ed3bba";
 const IN_KEYS: { j: bigint; key: string; pub: [bigint, bigint] }[] = [
   {
     j: 0n,
-    key: "0x03754ba22a5b02a895950d1b47af346aecb56c6c3d157b10a4c10c25bbf56547",
+    key: "0x0478bd703d12e1aefdde71cfdc5dca32fcb520a65b3d6a0ddc7d5639ce85ef23",
     pub: [
-      0x1c64bd6d3662916d14282aad6b9194d088e333a7eb3924a740ed5712e0d06695n,
-      0x233d35ed1d9b2ce8241d251a14e0e11162d69e8e267dff16d0b24fcf4ad22679n,
+      0x16d2d393e3389e5dc6981b6bde47f2fb5fcc86f2ec1a99f923bd940213393ee8n,
+      0x25979b88a464887f07fa37abb73601dd9f650ae73b8d0c363b536bbf96afae15n,
     ],
   },
   {
     j: 1n,
-    key: "0x03373511f697a4893931ff46ebb2f4b3fe931f8a31b4137aff1f7b2aeaa75699",
+    key: "0x03615409f96405d801e96a403c365ebd2c7287992fe54859dee560139dfae4c4",
     pub: [
-      0x220eb7d4942ac1b6eea95c8b503ab41c07235281894143f6de59ea3e06acae41n,
-      0x07d1ba6a9a0d0a5e6a18d0408e2b0778097491339c2e362e03b1ab706b6d036bn,
+      0x0e71b1d9f7dda303c0e8dec9b2af2282234451f7851cf63c24278ce498fe12b0n,
+      0x15c1fb9f30cb2e6a95ec1aeace81021245356f53d1ef8a9313b431b1eb995bc7n,
     ],
   },
   {
     j: 2n,
-    key: "0x00ee8056c8e343d13afebabea6140db96c7c3d44dabb2a62bb01262a84958211",
+    key: "0x02936c5f8eff6b7e9f20ec4f4811c67f25111ff7d23d03d44b87b2fb1ada1d4a",
     pub: [
-      0x1dc36276083764337c195224b46c555da3c38060940ee833e4bc34549f9f4c5en,
-      0x1289d2c857a05375134877a27bb118b13d4fb11e14c77d7c326b65bcd40998aan,
+      0x2738dad5f65a0a89fd214f8f4d75b0a36795b31aad91b1bce550dbc2218f0461n,
+      0x0c69875cfdf91a11a9e879b78669e8a40ef9106eaeca2a739e8fbcb0ba7d1cb3n,
     ],
   },
 ];
 const PUBLIC_INCOMING_KEY_0 =
-  "0x0450910db50d2643525e4cdab5b620d758823ee1a3732e0d243b85f23efc29e2";
+  "0x055dc8d54027bc4213f7268f45d9b8a7df94cd7203a14555a39d1a9f67e855d5";
 const SELF_EPHEMERAL_0 =
-  "0x03213cce7f428c7cdcbef1c214d643eca4f1eb4187398767a6d4b1e1af7021a9";
+  "0x04dea2b1595bc2dbcf39fe7f439e66bf7d50e49d8e9a72c19710f74cddcc0893";
 const STATE_KEY =
-  "0x0a9039da167e35a71c105375ec097cd1dd8bb96cd54b327e20744ae0014212a4";
+  "0x0b85e3787092bb587709fe5d504b3f2b582e33d8ee0c681c740cf71bd04a90e9";
 
 // Mnemonic path: BIP-39 seed (PBKDF2-SHA512, 2048 rounds) -> sk_root ("hisoka.mnemonic") -> same subtree.
 const MNEMONIC = "test test test test test test test test test test test junk";
@@ -68,12 +72,18 @@ async function specKdf(label: string, master: Fr, index?: bigint): Promise<Fr> {
 describe("production key tree golden vectors", () => {
   let account: DarkAccount;
   beforeAll(async () => {
-    account = await DarkAccount.fromSignature(SETUP_SIGNATURE);
+    account = await DarkAccount.fromSigner(new Wallet(EOA_PRIVATE_KEY));
   });
 
-  it("the setup signature of the fixed EOA is the pinned one (RFC 6979, so deterministic)", async () => {
+  it("the login signature of the fixed EOA is the pinned one (RFC 6979, so deterministic)", async () => {
     const eoa = new Wallet(EOA_PRIVATE_KEY);
-    expect(await eoa.signMessage(SETUP_MESSAGE)).toBe(SETUP_SIGNATURE);
+    expect(
+      await eoa.signTypedData(
+        SIGNER_LOGIN_DOMAIN,
+        SIGNER_LOGIN_TYPES,
+        SIGNER_LOGIN_MESSAGE,
+      ),
+    ).toBe(SETUP_SIGNATURE);
   });
 
   it("the hisoka.root path rebuilt from its spec reproduces sk_view and every in_key_j", async () => {

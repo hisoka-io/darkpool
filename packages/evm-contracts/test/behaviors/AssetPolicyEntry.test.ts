@@ -15,6 +15,7 @@ import {
   makeDeposit,
   mintSelfNote,
   userSpendScalar,
+  type AccountSigner,
 } from "../helpers/fixtures";
 
 const ALLOWLIST = 0;
@@ -61,7 +62,11 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       );
   }
 
-  async function depositProof(assetFr: Fr, owner: string, value: bigint) {
+  async function depositProof(
+    assetFr: Fr,
+    owner: AccountSigner,
+    value: bigint,
+  ) {
     const eph = evenYEphemeral(ethers.toBigInt(ethers.randomBytes(16)));
     const built = await mintSelfNote(
       eph,
@@ -125,7 +130,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       const { darkPool, policy, token, alice } =
         await loadFixture(allowlistPool);
       const asset = await token.getAddress();
-      const proof = await depositProof(addressToFr(asset), alice.address, 9n);
+      const proof = await depositProof(addressToFr(asset), alice, 9n);
       await token.connect(alice).approve(await darkPool.getAddress(), 9n);
       const leavesBefore = await darkPool.getNextLeafIndex();
 
@@ -163,7 +168,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       await policy.allowAsset(asset, 100n);
 
       await memo(darkPool, token, alice, 60n, 3n);
-      const proof = await depositProof(addressToFr(asset), alice.address, 41n);
+      const proof = await depositProof(addressToFr(asset), alice, 41n);
       await token.connect(alice).approve(await darkPool.getAddress(), 41n);
       await expect(
         darkPool.connect(alice).deposit(proof.proof, proof.publicInputs),
@@ -183,7 +188,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       const aliased = new Fr(BigInt(await token.getAddress()) + (1n << 160n));
       let failure = "";
       try {
-        await depositProof(aliased, alice.address, 7n);
+        await depositProof(aliased, alice, 7n);
       } catch (e) {
         failure = e instanceof Error ? e.message : String(e);
       }
@@ -205,7 +210,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       await expect(memo(darkPool, token, alice, 5n, 6n))
         .to.be.revertedWithCustomError(policy, "EntryDenied")
         .withArgs(asset);
-      const proof = await depositProof(addressToFr(asset), alice.address, 3n);
+      const proof = await depositProof(addressToFr(asset), alice, 3n);
       await token.connect(alice).approve(await darkPool.getAddress(), 3n);
       await expect(
         darkPool.connect(alice).deposit(proof.proof, proof.publicInputs),

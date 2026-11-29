@@ -315,7 +315,7 @@ describe("Verifier backward-compat + compliance rotation", function () {
       const built = await buildSelfNoteWithPk(
         eph,
         30n,
-        await userSpendScalar(alice.address),
+        await userSpendScalar(alice),
         addressToFr(await token.getAddress()),
         COMPLIANCE_PK,
         toFr(0n),

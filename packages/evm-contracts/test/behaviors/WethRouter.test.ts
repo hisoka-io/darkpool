@@ -12,6 +12,7 @@ import {
   mintSelfNote,
   newSeededTree,
   userSpendScalar,
+  type AccountSigner,
 } from "../helpers/fixtures";
 
 // Shared with the adaptors unit test, so the TS and Solidity intent hashes are pinned to one literal.
@@ -38,7 +39,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
   }
 
   async function depositProof(
-    owner: string,
+    owner: AccountSigner,
     asset: string,
     value: bigint,
     seed: bigint,
@@ -105,7 +106,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
     const routerAddress = await router.getAddress();
     const wethAddress = await weth.getAddress();
 
-    const dep = await depositProof(alice.address, wethAddress, ONE_ETH, 0x77n);
+    const dep = await depositProof(alice, wethAddress, ONE_ETH, 0x77n);
     const depositGas = gasOf(
       await (
         await router
@@ -121,6 +122,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
     expect(await ethers.provider.getBalance(routerAddress)).to.equal(0n);
 
     const out = ethers.parseEther("0.4");
+    await darkPool.checkpoint();
     const proof = await withdrawProof(
       dep,
       1,
@@ -151,7 +153,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
     const { darkPool, weth, alice, bob } = await loadFixture(routerFixture);
     const pool = await darkPool.getAddress();
     const dep = await depositProof(
-      alice.address,
+      alice,
       await weth.getAddress(),
       ONE_ETH,
       0x7cn,
@@ -167,6 +169,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
           .deposit(dep.proof.proof, dep.proof.publicInputs)
       ).wait(),
     );
+    await darkPool.checkpoint();
     const proof = await withdrawProof(
       dep,
       1,
@@ -188,7 +191,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
     const { darkPool, weth, router, alice, bob, attacker } =
       await loadFixture(routerFixture);
     const dep = await depositProof(
-      alice.address,
+      alice,
       await weth.getAddress(),
       ONE_ETH,
       0x78n,
@@ -197,6 +200,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
       .connect(alice)
       .depositETH(dep.proof.proof, dep.proof.publicInputs, { value: ONE_ETH });
     const routerAddress = await router.getAddress();
+    await darkPool.checkpoint();
     const proof = await withdrawProof(
       dep,
       1,
@@ -219,7 +223,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
   it("rejects a deposit whose ether or asset does not match the proof", async function () {
     const { token, weth, router, alice } = await loadFixture(routerFixture);
     const dep = await depositProof(
-      alice.address,
+      alice,
       await weth.getAddress(),
       ONE_ETH,
       0x79n,
@@ -232,7 +236,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
         }),
     ).to.be.revertedWithCustomError(router, "ValueMismatch");
     const notWeth = await depositProof(
-      alice.address,
+      alice,
       await token.getAddress(),
       ONE_ETH,
       0x7an,
@@ -253,7 +257,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
     ).deploy();
     const refuserAddress = await refuser.getAddress();
     const dep = await depositProof(
-      alice.address,
+      alice,
       await weth.getAddress(),
       ONE_ETH,
       0x7bn,
@@ -261,6 +265,7 @@ describe("WethRouter: native ether in and out of the pool", function () {
     await router
       .connect(alice)
       .depositETH(dep.proof.proof, dep.proof.publicInputs, { value: ONE_ETH });
+    await darkPool.checkpoint();
     const proof = await withdrawProof(
       dep,
       1,

@@ -258,7 +258,7 @@ function depositPair(f: Fixture): Promise<ProofPair> {
     const built = await mintSelfNote(
       eph,
       100n,
-      await userSpendScalar(f.alice.address),
+      await userSpendScalar(f.alice),
       addressToFr(await f.token.getAddress()),
     );
     const p = await proveDeposit({

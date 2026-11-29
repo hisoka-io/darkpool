@@ -619,7 +619,7 @@ describe("deploy script", function () {
     const built = await mintSelfNote(
       eph,
       amount,
-      await userSpendScalar(user.address),
+      await userSpendScalar(user),
       addressToFr(record.contracts.stakingToken),
       undefined,
       compliancePk,
