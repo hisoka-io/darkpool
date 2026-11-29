@@ -1331,6 +1331,7 @@ describe("launch-chain rules: pure checks", function () {
           "caps the range): query exceeds max block range 10",
       );
       for (const size of [0, 2.5, Number.NaN]) {
+        reads = 0;
         expect(
           await rejectionOf(readLogsInRanges(0, 99, size, capped)),
         ).to.contain(
@@ -2562,6 +2563,10 @@ describe("archive-deployment.sh", function () {
         path.join(tree, "circuits"),
       );
       fs.symlinkSync(path.join(root, "contracts"), path.join(pkg, "contracts"));
+      fs.symlinkSync(
+        path.join(root, "node_modules"),
+        path.join(pkg, "node_modules"),
+      );
       const compiled = path.join(pkg, "artifacts/contracts");
       fs.mkdirSync(path.join(compiled, "verifiers"), { recursive: true });
       fs.symlinkSync(
@@ -2658,6 +2663,13 @@ describe("archive-deployment.sh", function () {
           };
         },
         "cannot read the deployed verifier code hashes",
+      ],
+      [
+        "verifier-empty",
+        (r) => {
+          (r.verifierSlots[3] as { verifier: unknown }).verifier = "";
+        },
+        "verifierSlots[3] names missing, which is not a verifier this archive knows",
       ],
     ];
     for (const [label, tamper, message] of cases) {
