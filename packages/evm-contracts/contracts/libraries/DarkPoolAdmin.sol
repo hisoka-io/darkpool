@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
+// solhint-disable-next-line max-line-length
 import {DarkPool, CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_PUBLIC_CLAIM, CIRCUIT_WITHDRAW_MULTISIG, CIRCUIT_TRANSFER_MULTISIG, CIRCUIT_SPLIT_MULTISIG, CIRCUIT_JOIN_MULTISIG} from "../DarkPool.sol";
+// solhint-disable-next-line max-line-length
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION, HATCH_WINDOW, HATCH_RATE_BPS, BPS} from "../exit/ExitControls.sol";
 import {BabyJubJub} from "./BabyJubJub.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";

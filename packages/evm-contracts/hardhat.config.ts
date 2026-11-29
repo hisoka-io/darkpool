@@ -256,8 +256,8 @@ const config: HardhatUserConfig = {
       ...VERIFIER_OVERRIDES,
       // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default, and a
       // runtime-tuned override trims per-action gas within its EIP-170 budget (pinned by BytecodeBudget). runs=100
-      // costs a few hundred gas per action against runs=200 for about 800 bytes; below runs=60 the cost jumps to
-      // about a thousand. The libraries it links run the same settings as DarkPool.
+      // trades a few hundred gas per action against runs=200 for EIP-170 room; much lower runs cost per-action gas
+      // faster than they save bytes. The libraries it links run the same settings as DarkPool.
       "contracts/DarkPool.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/PublicMemoLib.sol": DARK_POOL_SETTINGS,

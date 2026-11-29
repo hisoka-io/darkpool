@@ -28,6 +28,9 @@ const BUDGETS: Record<string, number> = {
 };
 
 const WARN_RATIO = 0.95;
+// DarkPool is the contract that grows with each feature; this floor keeps a later re-pin from spending its room silently.
+const DARK_POOL_KEY = "DarkPool.sol/DarkPool.json";
+const DARK_POOL_MIN_HEADROOM = 4096;
 
 interface Deployed {
   key: string;
@@ -73,6 +76,15 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       over.map((d) => `${d.key} = ${d.bytes}`),
       `over the ${EIP_170_LIMIT}-byte limit and therefore undeployable`,
     ).to.deep.equal([]);
+  });
+
+  it(`DarkPool keeps at least ${DARK_POOL_MIN_HEADROOM} bytes of EIP-170 headroom`, function () {
+    const hit = deployed.find((d) => d.key === DARK_POOL_KEY);
+    expect(hit, `no artifact at ${DARK_POOL_KEY}`).to.not.equal(undefined);
+    expect(
+      EIP_170_LIMIT - hit!.bytes,
+      `DarkPool is ${hit!.bytes} bytes; move cold code into a linked library before re-pinning`,
+    ).to.be.at.least(DARK_POOL_MIN_HEADROOM);
   });
 
   it("every budgeted contract is present in the artifacts", function () {
