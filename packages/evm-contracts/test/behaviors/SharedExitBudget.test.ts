@@ -819,7 +819,7 @@ describe("Signer split: every exit-closing switch belongs to the security counci
     expect(await b.registry.pool()).to.equal(await b.pool.getAddress());
   });
 
-  it("the governor rotates the council only to a hard pauser that is neither guardian nor governor; the old council is then refused", async function () {
+  it("the governor rotates the council only once the old one lost the hard pause, never to the guardian or governor; the old council is then refused", async function () {
     const f = await loadFixture(deployBudgetPool);
     const timelockAddr = await f.timelock.getAddress();
     const rotate = (council: string) =>
@@ -846,20 +846,30 @@ describe("Signer split: every exit-closing switch belongs to the security counci
         .withArgs(council);
     }
     await expect(rotate(f.outsider.address))
-      .to.be.revertedWithCustomError(f.registry, "CouncilNotHardPauser")
-      .withArgs(f.outsider.address);
+      .to.be.revertedWithCustomError(f.registry, "CouncilStillHardPauser")
+      .withArgs(f.council.address);
 
     const hardRole = await f.pool.HARD_PAUSER_ROLE();
+    await expect(
+      f.pool.connect(f.deployer).grantRole(hardRole, f.outsider.address, GAS),
+    )
+      .to.be.revertedWithCustomError(f.pool, "HardPauserNotCouncil")
+      .withArgs(f.outsider.address, f.council.address);
     await (
-      await f.pool.connect(f.deployer).grantRole(hardRole, f.outsider.address)
+      await f.pool.connect(f.deployer).revokeRole(hardRole, f.council.address)
     ).wait();
     await expect(rotate(f.outsider.address))
       .to.emit(f.registry, "SecurityCouncilChanged")
       .withArgs(f.council.address, f.outsider.address);
     await (
-      await f.pool.connect(f.deployer).revokeRole(hardRole, f.council.address)
+      await f.pool.connect(f.deployer).grantRole(hardRole, f.outsider.address)
     ).wait();
     expect(await f.registry.securityCouncil()).to.equal(f.outsider.address);
+    await expect(
+      f.pool.connect(f.deployer).grantRole(hardRole, f.council.address, GAS),
+    )
+      .to.be.revertedWithCustomError(f.pool, "HardPauserNotCouncil")
+      .withArgs(f.council.address, f.outsider.address);
 
     const live = await f.registry.liveVerifier(WITHDRAW);
     await expect(f.registry.connect(f.council).suspend(live, GAS))
@@ -882,17 +892,54 @@ describe("Signer split: every exit-closing switch belongs to the security counci
     await expect(setGuardian(f.council.address))
       .to.be.revertedWithCustomError(f.registry, "CouncilNotSeparate")
       .withArgs(f.council.address);
-    await (
-      await f.pool
-        .connect(f.deployer)
-        .grantRole(await f.pool.HARD_PAUSER_ROLE(), f.outsider.address)
-    ).wait();
-    await expect(setGuardian(f.outsider.address))
-      .to.be.revertedWithCustomError(f.registry, "GuardianIsHardPauser")
-      .withArgs(f.outsider.address);
     await expect(setGuardian(f.user.address))
       .to.emit(f.registry, "GuardianChanged")
       .withArgs(f.guardian.address, f.user.address);
+
+    const [, , guardian, council, , outsider] = await ethers.getSigners();
+    const timelock = await deployContract("TimelockController", [
+      0,
+      [guardian.address],
+      [guardian.address],
+      ethers.ZeroAddress,
+    ]);
+    const timelockAddr = await timelock.getAddress();
+    const heldShut = await (
+      await deployContract("RevertingVerifier")
+    ).getAddress();
+    const registry = (await deployContract("VerifierRegistry", [
+      timelockAddr,
+      0,
+      guardian.address,
+      council.address,
+      heldShut,
+      [],
+    ])) as unknown as VerifierRegistry;
+    const pool = await ethers.getContractAt(
+      "MisreportingExitPool",
+      await (await deployContract("MisreportingExitPool")).getAddress(),
+    );
+    for (let c = 0; c < 10; c++) await pool.seed(c, heldShut);
+    await pool.setHardPauser(council.address, true);
+    await (await registry.bindPool(await pool.getAddress())).wait();
+    await pool.setHardPauser(outsider.address, true);
+    const data = registry.interface.encodeFunctionData("setGuardian", [
+      outsider.address,
+    ]);
+    const salt = ethers.id("guardian is a hard pauser");
+    const registryAddr = await registry.getAddress();
+    await (
+      await (timelock as unknown as TimelockController)
+        .connect(guardian)
+        .schedule(registryAddr, 0, data, ethers.ZeroHash, salt, 0)
+    ).wait();
+    await expect(
+      (timelock as unknown as TimelockController)
+        .connect(guardian)
+        .execute(registryAddr, 0, data, ethers.ZeroHash, salt, GAS),
+    )
+      .to.be.revertedWithCustomError(registry, "GuardianIsHardPauser")
+      .withArgs(outsider.address);
   });
 
   it("burning launch control ends the guardian's powers and leaves the council's bounded suspension", async function () {

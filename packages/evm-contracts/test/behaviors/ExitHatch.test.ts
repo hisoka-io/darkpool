@@ -15,7 +15,7 @@ import {
   deployController,
   deployStubbedPool,
 } from "../helpers/settlementFixtures";
-import { COMPLIANCE_PK } from "../helpers/fixtures";
+import { COMPLIANCE_PK, writeVerifierSlot } from "../helpers/fixtures";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import { HATCH, NEVER_PAUSED, SOFT_GATED } from "../helpers/pauseClasses";
 import {
@@ -366,8 +366,8 @@ describe("Exit hatch: hard pause shuts withdraw for at most 72 hours", function 
     await expect(
       admin.grantRole(pauserRole, f.hardPauser.address, GAS),
     ).to.be.revertedWithCustomError(f.darkPool, "HardPauserIsPauser");
-    await admin.grantRole(hardRole, f.user.address, GAS);
-    expect(await f.darkPool.hasRole(hardRole, f.user.address)).to.equal(true);
+    await admin.grantRole(pauserRole, f.user.address, GAS);
+    expect(await f.darkPool.hasRole(pauserRole, f.user.address)).to.equal(true);
   });
 
   it("the guardian cannot hard pause", async function () {
@@ -662,10 +662,9 @@ describe("Kernel freeze switch", function () {
     await expect(
       f.darkPool.connect(f.admin).freezeKernel(),
     ).to.be.revertedWithCustomError(f.darkPool, "KernelUpgradesFrozen");
-    await expect(f.darkPool.connect(f.upgrader).setVerifier(1, f.stub)).to.emit(
-      f.darkPool,
-      "VerifierUpdated",
-    );
+    await expect(
+      writeVerifierSlot(f.darkPool, f.upgrader, 1, await f.stub.getAddress()),
+    ).to.emit(f.darkPool, "VerifierUpdated");
     await expect(withdraw(f, 10n)).to.emit(f.darkPool, "Withdrawal");
   });
 
@@ -769,7 +768,7 @@ describe("Privileged powers: each is held by one role, moves no balance, and lea
     {
       fn: "setVerifier",
       role: "UPGRADER",
-      send: async (p, f) => p.setVerifier(1, await f.stub.getAddress(), GAS),
+      send: async (p, f) => p.setVerifier(0, await f.stub.getAddress(), GAS),
     },
     {
       fn: "registerSettlementModule",

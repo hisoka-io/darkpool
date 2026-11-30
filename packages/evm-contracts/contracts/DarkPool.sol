@@ -223,9 +223,12 @@ contract DarkPool is
         mapping(bytes32 => bool) isPublicMemoSpent;
     }
 
+    /// @dev `registry` is the verifier registry initialize bound, whose security council alone may receive the
+    ///      hard pause.
     /// @custom:storage-location erc7201:hisoka.darkpool.verifiers
     struct VerifierStorage {
         mapping(uint256 => address) verifiers;
+        address registry;
     }
 
     /// @custom:storage-location erc7201:hisoka.darkpool.compliance
@@ -417,9 +420,6 @@ contract DarkPool is
     /// @notice One-time proxy init. Seeds the genesis leaf at index 0, so real notes start at index 1, and
     ///         announces compliance key version 1 with the same event every later rotation uses.
     function initialize(InitParams calldata p) external initializer {
-        if (p.upgrader == address(0)) revert ZeroUpgrader();
-        if (p.verifierRegistry == address(0)) revert ZeroVerifierRegistry();
-
         __AccessControlDefaultAdminRules_init(
             p.initialAdminDelay,
             p.initialAdmin
@@ -459,6 +459,10 @@ contract DarkPool is
     ///         nothing is pending, and no pause stops it: the exit path needs roots over the newest notes.
     function checkpoint() external nonReentrant {
         _treeStorage().tree.checkpoint(_checkpointStorage(), ROOT_EPOCH);
+    }
+
+    function _requireSecurityCouncil(address account) internal view override {
+        DarkPoolAdmin.requireSecurityCouncil(_verifierStorage(), account);
     }
 
     function _authorizeUpgrade(

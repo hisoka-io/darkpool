@@ -12,6 +12,7 @@ import {
   evenYEphemeral,
   newSeededTree,
   COMPLIANCE_PK,
+  writeVerifierSlot,
 } from "../helpers/fixtures";
 import { revertData } from "../helpers/revertData";
 import { KAGE_PROOF, KAGE_PUBLIC_INPUTS } from "../integration/kageGolden";
@@ -365,9 +366,14 @@ describe("Adversarial: negative proofs carry their exact error", function () {
       const ctx = await loadFixture(withdrawFixture);
       const { darkPool, deployer, alice, proof, multisigVerifier } = ctx;
       const oldKey = await darkPool.verifier(CIRCUIT_WITHDRAW);
-      await darkPool
-        .connect(deployer)
-        .setVerifier(CIRCUIT_WITHDRAW, await multisigVerifier.getAddress());
+      await (
+        await writeVerifierSlot(
+          darkPool,
+          deployer,
+          CIRCUIT_WITHDRAW,
+          await multisigVerifier.getAddress(),
+        )
+      ).wait();
       const before = await snapshot(ctx);
       expect(
         await revertData(
@@ -378,7 +384,9 @@ describe("Adversarial: negative proofs carry their exact error", function () {
       ).to.equal(WITHDRAW_UNDER_MULTISIG_KEY);
       expect(await snapshot(ctx)).to.deep.equal(before);
 
-      await darkPool.connect(deployer).setVerifier(CIRCUIT_WITHDRAW, oldKey);
+      await (
+        await writeVerifierSlot(darkPool, deployer, CIRCUIT_WITHDRAW, oldKey)
+      ).wait();
       await darkPool.connect(alice).withdraw(proof.proof, proof.publicInputs);
       expect(await darkPool.isNullifierSpent(proof.publicInputs[5])).to.equal(
         true,

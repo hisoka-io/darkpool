@@ -9,6 +9,7 @@ import {
   makeDeposit,
   mintSelfNote,
   newSeededTree,
+  writeVerifierSlot,
 } from "../helpers/fixtures";
 import {
   buildMultisigNote,
@@ -1117,7 +1118,14 @@ describe("Howl payment source spend veto against the compiled pool", function ()
       await ethers.getContractFactory("StubVerifier")
     ).deploy();
     for (const spend of SPENDS) {
-      await base.darkPool.setVerifier(spend.circuit, await stub.getAddress());
+      await (
+        await writeVerifierSlot(
+          base.darkPool,
+          base.deployer,
+          spend.circuit,
+          await stub.getAddress(),
+        )
+      ).wait();
     }
     return base;
   }
