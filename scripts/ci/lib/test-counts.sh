@@ -74,3 +74,5 @@ declare -A GAS_BENCH_PASSING=(
   [test/benchmark/FrontierParity.bench.ts]=1
 )
 FORGE_INVARIANT_TESTS=46
+# Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
+REHEARSAL_FLOW_CHECKS=92
