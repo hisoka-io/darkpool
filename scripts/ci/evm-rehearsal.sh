@@ -8,11 +8,21 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 command -v jq >/dev/null || ci_fail "jq not found on PATH; the rehearsal writes and reads JSON with it"
 cd "$REPO_ROOT"
-# An ephemeral port, so a parallel local mirror never collides with another anvil.
+# An ephemeral port, so parallel local runs never collide on one port.
 port="$(node -e 'const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')"
 [[ "$port" =~ ^[0-9]+$ ]] || ci_fail "could not reserve a local port for anvil (got '$port')"
 out="$CI_TMP/rehearsal"
 ci_run bash packages/evm-contracts/scripts/rehearse-local.sh "$port" "$out"
+if [ "$CI_RC" -ne 0 ]; then
+  # The compile and anvil output go only to files under $CI_TMP, which is removed on exit; the other stages stream.
+  # anvil.log opens with the development keys, so only its error lines are shown.
+  for log in "$out"/work-*/compile.log; do
+    [ -f "$log" ] && { echo "--- last 60 lines of $log"; tail -n 60 "$log"; }
+  done
+  for log in "$out"/work-*/anvil.log; do
+    [ -f "$log" ] && { echo "--- error lines of $log"; grep -iE 'error|panic|fatal' "$log" | tail -n 30 || true; }
+  done
+fi
 ci_require_success "local deploy rehearsal"
 passed="$(ci_count '^REHEARSAL PASSED$')"
 [ "$passed" -eq 1 ] || ci_fail "the rehearsal exited 0 and printed 'REHEARSAL PASSED' $passed times, want exactly 1"
