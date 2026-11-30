@@ -40,12 +40,11 @@
  *                  NoxRewardPool admin + distributor. Explicitly NOT a Timelock canceller.
  *   SECURITY_COUNCIL_SAFE  security council multisig (e.g. 3-of-5), DarkPool hard pauser and VerifierRegistry
  *                  security council (exit-verifier suspension); a third address, distinct from both Safes above.
- *                  Off test chains no owner of the guardian Safe may own the Gov or council Safe, no owner of the
- *                  Gov Safe may own the council Safe, the council's
- *                  threshold must exceed the guardian's, and each Safe needs a threshold of at least 2, no
- *                  enabled module and no guard (warnings on test chains), and must run the official Safe v1.3.0 or
- *                  v1.4.1 proxy code (SAFE_PROXY_CODE_HASHES) over an official Safe v1.3.0 or v1.4.1
- *                  singleton (SAFE_SINGLETONS).
+ *                  Off test chains the three Safes have pairwise disjoint owners and none lists another of them
+ *                  as an owner, the council's threshold must exceed the guardian's, and each Safe needs a
+ *                  threshold of at least 2, no enabled module and no guard (warnings on test chains), and must run
+ *                  the official Safe v1.3.0 or v1.4.1 proxy code (SAFE_PROXY_CODE_HASHES) over an official Safe
+ *                  v1.3.0 or v1.4.1 singleton (SAFE_SINGLETONS).
  *   STAKING_TOKEN  ERC20 staking token. Required off local; a dev MockERC20 is deployed only on
  *                  hardhat/localhost, because it has an unpermissioned mint and NoxRegistry writes the
  *                  token once with no update path. Off test chains it must be the chain's WETH or USDC.
@@ -90,10 +89,11 @@
  *
  * Manual check before a launch deploy (docs/deploy.md): for each of GOV_SAFE, GUARDIAN_SAFE and
  *   SECURITY_COUNCIL_SAFE, read getOwners() and getThreshold() from the chain by hand and compare them with the
- *   intended signer list, and confirm the Safe's creation transaction called setup() with `to` the zero address and
- *   empty `data`. This run hands every role to those three Safes. Its own Safe checks prove the official proxy and
- *   singleton code and read the getters; setup() wrote the storage those getters read, and its optional delegatecall
- *   can write owners or modules they do not list.
+ *   intended signer list, confirm the Safe's creation transaction called setup() with `to` the zero address and
+ *   empty `data`, read nonce() (0, or every executed transaction a plain call, never a delegatecall), and check the
+ *   signers of any owner that is a contract. This run hands every role to those three Safes. Its own Safe checks
+ *   prove the official proxy and singleton code and read the getters; setup() and any later delegatecall transaction
+ *   write the storage those getters read and can add owners or modules they do not list.
  *
  * Usage:
  *   GOV_SAFE=0x.. GUARDIAN_SAFE=0x.. SECURITY_COUNCIL_SAFE=0x.. npx hardhat run scripts/deploy.ts --network <net>
@@ -508,6 +508,35 @@ export function assertSafeOwnersDisjoint(
     );
   }
   return shared;
+}
+
+/**
+ * Safes that list one of the three Safes as an owner. Such an owner signs through EIP-1271 with its own signers, so
+ * an owner-address comparison would pass while one body signs for another; refused off the test chains. Returns one
+ * "<owner label> owns <safe label>" line per hit.
+ */
+export function assertNoSafeOwnsAnother(
+  chainId: bigint,
+  safes: readonly SafeOwnership[],
+  safeAddresses: ReadonlyMap<string, string>,
+): string[] {
+  const labelOf = new Map(
+    [...safeAddresses].map(([label, addr]) => [ethers.getAddress(addr), label]),
+  );
+  const hits: string[] = [];
+  for (const safe of safes) {
+    for (const owner of safe.owners) {
+      const ownerLabel = labelOf.get(ethers.getAddress(owner));
+      if (ownerLabel !== undefined)
+        hits.push(`${ownerLabel} owns ${safe.label}`);
+    }
+  }
+  if (hits.length > 0 && !isTestChain(chainId)) {
+    throw new Error(
+      `${hits.join("; ")}: no Safe may list GOV_SAFE, GUARDIAN_SAFE or SECURITY_COUNCIL_SAFE as an owner.`,
+    );
+  }
+  return hits;
 }
 
 /**
@@ -1699,6 +1728,21 @@ export async function deploy(
           `test chain ${chainId}.`,
       );
     }
+  }
+  const nested = assertNoSafeOwnsAnother(
+    rulesChainId,
+    safeOwnerships,
+    new Map([
+      ["GOV_SAFE", govSafe],
+      ["GUARDIAN_SAFE", guardianSafe],
+      ["SECURITY_COUNCIL_SAFE", councilSafe],
+    ]),
+  );
+  if (nested.length > 0) {
+    disjoint = false;
+    console.log(
+      `  WARNING: ${nested.join("; ")}; accepted only on test chain ${chainId}.`,
+    );
   }
   if (
     disjoint &&

@@ -226,8 +226,9 @@ abstract contract ExitControls is
         DarkPoolAdmin.meterHatchOutflow(_exitStorage(), asset, value);
     }
 
-    /// @dev One holder never carries both pause levels, at initialize or through any later grant, and after
-    ///      initialize the hard pause goes only to the bound registry's security council.
+    /// @dev One holder never carries both pause levels, at initialize or through any later grant, and the hard pause
+    ///      goes only to the bound registry's security council: checked here after initialize, and for the initial
+    ///      holder by DarkPoolAdmin.initializePool. A reinitializer skips this check, so it must not grant the role.
     function _grantRole(
         bytes32 role,
         address account

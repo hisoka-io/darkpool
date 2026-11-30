@@ -333,30 +333,61 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
     ]);
   });
 
-  it("initialize grants its hard pauser unchecked, and bindPool then refuses a pool whose hard pauser is not the council", async function () {
-    const f = await deployLockedPool(
-      async (timelock, guardian, council, heldShut, stubs) =>
-        (await deployContract("VerifierRegistry", [
-          timelock,
-          0,
-          guardian,
-          council,
-          heldShut,
-          genesisOf(stubs),
-        ])) as unknown as VerifierRegistry,
-      (_council, outsider) => outsider,
-    );
+  it("initialize refuses a hard pauser other than the council its registry names, so bindPool finds the council alone", async function () {
+    const [deployer, , , council, , outsider] = await ethers.getSigners();
+    const abi = DarkPool__factory.connect(ethers.ZeroAddress, deployer);
+    const current = async (
+      timelock: string,
+      guardian: string,
+      councilAddr: string,
+      heldShut: string,
+      stubs: string[],
+    ) =>
+      (await deployContract("VerifierRegistry", [
+        timelock,
+        0,
+        guardian,
+        councilAddr,
+        heldShut,
+        genesisOf(stubs),
+      ])) as unknown as VerifierRegistry;
+    await expect(deployLockedPool(current, (_council, other) => other))
+      .to.be.revertedWithCustomError(abi, "HardPauserNotCouncil")
+      .withArgs(outsider.address, council.address);
+
+    const f = await loadFixture(deployCurrent);
     const hardRole = await f.pool.HARD_PAUSER_ROLE();
-    expect(await f.pool.hasRole(hardRole, f.outsider.address)).to.equal(true);
-    await expect(f.registry.bindPool(await f.pool.getAddress()))
-      .to.be.revertedWithCustomError(f.registry, "CouncilNotHardPauser")
-      .withArgs(f.council.address);
+    const holders = new Set<string>();
+    const grants = await f.pool.queryFilter(
+      f.pool.filters.RoleGranted(hardRole),
+    );
+    for (const g of grants) holders.add(g.args.account);
+    expect([...holders]).to.deep.equal([f.council.address]);
     await expect(governBatch(f, [await grantHard(f, f.user.address)]))
       .to.be.revertedWithCustomError(f.pool, "HardPauserNotCouncil")
       .withArgs(f.user.address, f.council.address);
   });
 
-  it("fails closed when the bound registry cannot name a council: an EOA, a malformed answer, or none bound", async function () {
+  it("initialize leaves the hard pauser as given when the registry names no council, and every later grant is refused", async function () {
+    const f = await deployLockedPool(
+      async (timelock, guardian, _council, heldShut, stubs) =>
+        (await deployContract("PriorVerifierRegistry", [
+          timelock,
+          0,
+          guardian,
+          heldShut,
+          genesisOf(stubs),
+        ])) as unknown as PriorVerifierRegistry,
+      (_council, outsider) => outsider,
+    );
+    const hardRole = await f.pool.HARD_PAUSER_ROLE();
+    expect(await f.pool.hasRole(hardRole, f.outsider.address)).to.equal(true);
+    await expect(governBatch(f, [await grantHard(f, f.council.address)]))
+      .to.be.revertedWithCustomError(f.pool, "RegistryUnreadable")
+      .withArgs(await f.registry.getAddress());
+  });
+
+  it("fails closed when the bound registry cannot name a council: an EOA, a short or out-of-range answer, or none bound", async function () {
     const plain = await deployDarkPoolFixture();
     const hardRole = await plain.darkPool.HARD_PAUSER_ROLE();
     await expect(
@@ -377,6 +408,15 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
     )
       .to.be.revertedWithCustomError(malformed.pool, "RegistryUnreadable")
       .withArgs(await malformed.registry.getAddress());
+
+    const dirty = await deployLockedPool(async () =>
+      deployContract("DirtyWordRegistry"),
+    );
+    await expect(
+      governBatch(dirty, [await grantHard(dirty, dirty.council.address)]),
+    )
+      .to.be.revertedWithCustomError(dirty.pool, "RegistryUnreadable")
+      .withArgs(await dirty.registry.getAddress());
 
     const [admin, pauser, upgrader, user] = await ethers.getSigners();
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();

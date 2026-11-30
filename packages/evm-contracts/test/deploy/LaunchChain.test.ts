@@ -15,6 +15,7 @@ import {
   assertFeeAssets,
   assertSafeControls,
   assertSafeSingleton,
+  assertNoSafeOwnsAnother,
   assertSafeOwnersDisjoint,
   assertStakingToken,
   ForkedNetworkMetadataError,
@@ -623,6 +624,58 @@ describe("launch-chain rules: pure checks", function () {
           ownership("SECURITY_COUNCIL_SAFE", [b, f, g], 2n),
         ),
       ).to.deep.equal([b]);
+    });
+  });
+
+  describe("Safe listed as an owner of another Safe", function () {
+    const [a, b, c, d, e, f] = Array.from(
+      { length: 6 },
+      () => ethers.Wallet.createRandom().address,
+    );
+    const gov = ownership("GOV_SAFE", [a, b, c], 2n);
+    const guardian = ownership("GUARDIAN_SAFE", [d, e], 2n);
+    const addresses = new Map([
+      ["GOV_SAFE", gov.address],
+      ["GUARDIAN_SAFE", guardian.address],
+      ["SECURITY_COUNCIL_SAFE", ethers.Wallet.createRandom().address],
+    ]);
+
+    it("passes Safes whose owners are none of the three", function () {
+      expect(
+        assertNoSafeOwnsAnother(
+          ETHEREUM,
+          [gov, guardian, ownership("SECURITY_COUNCIL_SAFE", [f, a], 2n)],
+          addresses,
+        ),
+      ).to.deep.equal([]);
+    });
+
+    it("refuses a council that lists the Gov Safe as an owner off the test chains", function () {
+      const council = ownership(
+        "SECURITY_COUNCIL_SAFE",
+        [gov.address.toLowerCase(), e, f],
+        2n,
+      );
+      const message = errorOf(() =>
+        assertNoSafeOwnsAnother(ETHEREUM, [gov, guardian, council], addresses),
+      );
+      expect(message).to.contain("GOV_SAFE owns SECURITY_COUNCIL_SAFE");
+      expect(message).to.contain("no Safe may list");
+    });
+
+    it("reports a nested Safe owner without refusing it on a test chain", function () {
+      const council = ownership(
+        "SECURITY_COUNCIL_SAFE",
+        [guardian.address, f],
+        2n,
+      );
+      expect(
+        assertNoSafeOwnsAnother(
+          ARBITRUM_SEPOLIA,
+          [gov, guardian, council],
+          addresses,
+        ),
+      ).to.deep.equal(["GUARDIAN_SAFE owns SECURITY_COUNCIL_SAFE"]);
     });
   });
 

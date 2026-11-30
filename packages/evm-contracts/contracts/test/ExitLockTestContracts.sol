@@ -56,3 +56,14 @@ contract MalformedRegistry {
         }
     }
 }
+
+/// @notice Test-only registry that answers every read with a 32-byte word above the address range, so the pool must
+///         fail closed instead of truncating it to an address.
+contract DirtyWordRegistry {
+    fallback() external {
+        assembly {
+            mstore(0, not(0))
+            return(0, 32)
+        }
+    }
+}

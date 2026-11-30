@@ -23,8 +23,9 @@ interface IPriorGovernorDelay {
 /**
  * @title PriorVerifierRegistry
  * @notice Test only: the VerifierRegistry as it shipped before the shared exit budget, unchanged but for its names. Its
- *         guardian suspends an exit by writing the held-shut verifier into the pool's slot on its own clock, which the
- *         pool now refuses; the tests drive a deployed copy to show it. As shipped: the only writer of DarkPool's per-circuit verifier slots. Each verifier is an entry (circuit id, proof
+ *         guardian suspends an exit by writing the held-shut verifier into the pool's slot on its own clock, which
+ *         DarkPool refuses with ExitVerifierNotLive; the tests drive a deployed copy to show it.
+ *         As shipped: the only writer of DarkPool's per-circuit verifier slots. Each verifier is an entry (circuit id, proof
  *         system, key hash, statement version, status); a circuit may hold several entries and exactly one of them
  *         is live, the one in the pool's slot. The governor (the Timelock) adds and activates entries, and a new
  *         entry must take its circuit's statement length, accept a valid proof and reject two tampered copies of it.

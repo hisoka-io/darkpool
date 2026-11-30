@@ -72,6 +72,14 @@ library DarkPoolAdmin {
         _setVerifier(v, CIRCUIT_JOIN_MULTISIG, p.joinMultisigVerifier);
 
         v.registry = p.verifierRegistry;
+        // A registry that names a council gets it as the one hard pauser, so bindPool's check that the council holds
+        // the role also proves nobody else does. A registry that cannot answer leaves every later grant refused.
+        (bool named, address council) = _tryReadRegistry(
+            p.verifierRegistry,
+            abi.encodeCall(IExitSwitchRegistry.securityCouncil, ())
+        );
+        if (named && p.hardPauser != council)
+            revert ExitControls.HardPauserNotCouncil(p.hardPauser, council);
         rotateComplianceKey(c, p.compliancePkX, p.compliancePkY, overlap);
 
         tree.init(MERKLE_TREE_DEPTH);
@@ -170,15 +178,25 @@ library DarkPoolAdmin {
             revert ExitControls.HardPauserNotCouncil(account, council);
     }
 
-    /// @dev One address-returning view call; anything but a clean 32-byte answer fails closed.
+    /// @dev One address-returning view call; anything but a clean 32-byte address answer fails closed.
     function _readRegistry(
         address registry,
         bytes memory call
     ) private view returns (address) {
+        (bool ok, address answer) = _tryReadRegistry(registry, call);
+        if (!ok) revert ExitControls.RegistryUnreadable(registry);
+        return answer;
+    }
+
+    function _tryReadRegistry(
+        address registry,
+        bytes memory call
+    ) private view returns (bool, address) {
         (bool ok, bytes memory ret) = registry.staticcall(call);
-        if (!ok || ret.length != 32)
-            revert ExitControls.RegistryUnreadable(registry);
-        return abi.decode(ret, (address));
+        if (!ok || ret.length != 32) return (false, address(0));
+        uint256 word = abi.decode(ret, (uint256));
+        if (word > type(uint160).max) return (false, address(0));
+        return (true, address(uint160(word)));
     }
 
     function registerSettlementModule(
