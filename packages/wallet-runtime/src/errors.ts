@@ -38,6 +38,8 @@ export const RUNTIME_ERROR_CODES = [
   "ADDRESS_ISSUE_FAILED",
   "SELF_SUBMIT_REFUSED",
   "FEE_NOTE_INCOMING",
+  "SWEEP_DESTINATION_INVALID",
+  "SWEEP_ABORTED",
 ] as const;
 
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];

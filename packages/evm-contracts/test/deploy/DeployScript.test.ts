@@ -60,6 +60,7 @@ after(function () {
 });
 const GOV_SAFE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 const GUARDIAN_SAFE = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+const COUNCIL_SAFE = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
 const THIRD_PARTY = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
 const DEFAULT_ADMIN_ROLE = ethers.ZeroHash;
 const SEVEN_DAYS = 7n * 24n * 60n * 60n;
@@ -77,6 +78,7 @@ interface Record {
     adminTransferDelaySeconds: number;
     govSafe: string;
     guardianSafe: string;
+    securityCouncilSafe: string;
   };
   compliance: {
     source: string;
@@ -118,6 +120,9 @@ async function runDeploy(
       ...env,
       COMPLIANCE_CEREMONY_FILE: (await sharedTestCeremony()).file,
     };
+  }
+  if (!("SECURITY_COUNCIL_SAFE" in env)) {
+    env = { ...env, SECURITY_COUNCIL_SAFE: COUNCIL_SAFE };
   }
   const saved: Record_<string | undefined> = {};
   for (const [k, v] of Object.entries({
@@ -464,6 +469,29 @@ describe("deploy script", function () {
     expect(await timelock.hasRole(CANCELLER, GUARDIAN_SAFE)).to.equal(false);
     expect(await darkPool.hasRole(PAUSER, GUARDIAN_SAFE)).to.equal(true);
 
+    // Every switch that can block an exit sits with the security council alone.
+    const HARD_PAUSER = await darkPool.HARD_PAUSER_ROLE();
+    const registry = await ethers.getContractAt(
+      "VerifierRegistry",
+      record.contracts.verifierRegistry,
+    );
+    expect(await darkPool.hasRole(HARD_PAUSER, COUNCIL_SAFE)).to.equal(true);
+    for (const other of [GOV_SAFE, GUARDIAN_SAFE, record.governance.timelock]) {
+      expect(await darkPool.hasRole(HARD_PAUSER, other), other).to.equal(false);
+    }
+    expect(await registry.securityCouncil()).to.equal(COUNCIL_SAFE);
+    expect(await registry.guardian()).to.equal(GUARDIAN_SAFE);
+    for (const role of [PROPOSER, EXECUTOR, CANCELLER, DEFAULT_ADMIN_ROLE]) {
+      expect(await timelock.hasRole(role, COUNCIL_SAFE), role).to.equal(false);
+    }
+    expect(record.governance.securityCouncilSafe).to.equal(COUNCIL_SAFE);
+    expect(record.constructorArgs.verifierRegistry.slice(0, 4)).to.deep.equal([
+      record.governance.timelock,
+      String(record.governance.timelockMinDelaySeconds),
+      GUARDIAN_SAFE,
+      COUNCIL_SAFE,
+    ]);
+
     expect(
       await darkPool.hasRole(DEFAULT_ADMIN_ROLE, record.governance.timelock),
     ).to.equal(true);
@@ -802,6 +830,25 @@ describe("deploy script preconditions", function () {
     const r = await runDeploy({ GOV_SAFE, GUARDIAN_SAFE: GOV_SAFE });
     expect(r.ok).to.equal(false);
     expect(r.output).to.contain("the pauser must not also hold the veto");
+  });
+
+  it("refuses a security council that is the Gov Safe or the guardian, or is missing, before any transaction", async function () {
+    for (const [council, message] of [
+      [
+        GOV_SAFE,
+        `SECURITY_COUNCIL_SAFE and GOV_SAFE are the same address (${GOV_SAFE})`,
+      ],
+      [
+        GUARDIAN_SAFE,
+        `SECURITY_COUNCIL_SAFE and GUARDIAN_SAFE are the same address (${GUARDIAN_SAFE})`,
+      ],
+      ["", "SECURITY_COUNCIL_SAFE is not set"],
+    ] as const) {
+      await expectPreTransactionFailure(
+        { SECURITY_COUNCIL_SAFE: council },
+        message,
+      );
+    }
   });
 
   it("refuses a missing GOV_SAFE", async function () {

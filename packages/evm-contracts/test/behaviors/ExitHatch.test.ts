@@ -1050,7 +1050,7 @@ describe("Pause classes: every entrypoint behaves as its class says (extend paus
   });
 });
 
-describe("Deploy rule: the hard pause needs more signatures than the soft pause", function () {
+describe("Deploy rule: the security council's exit switches need more signatures than the soft pause", function () {
   const safe = (label: string, threshold: bigint): SafeOwnership => ({
     label,
     address: ethers.Wallet.createRandom().address,
@@ -1061,12 +1061,12 @@ describe("Deploy rule: the hard pause needs more signatures than the soft pause"
     threshold,
   });
 
-  it("refuses an equal or lower hard-pauser threshold off the test chains", function () {
+  it("refuses an equal or lower council threshold off the test chains", function () {
     for (const threshold of [1n, 2n]) {
       expect(() =>
         assertPauseSignerSplit(
           1n,
-          safe("GOV_SAFE", threshold),
+          safe("SECURITY_COUNCIL_SAFE", threshold),
           safe("GUARDIAN_SAFE", 2n),
         ),
       ).to.throw("must need more signatures than GUARDIAN_SAFE");
@@ -1074,7 +1074,7 @@ describe("Deploy rule: the hard pause needs more signatures than the soft pause"
     expect(
       assertPauseSignerSplit(
         1n,
-        safe("GOV_SAFE", 3n),
+        safe("SECURITY_COUNCIL_SAFE", 3n),
         safe("GUARDIAN_SAFE", 2n),
       ),
     ).to.equal(true);
@@ -1084,7 +1084,7 @@ describe("Deploy rule: the hard pause needs more signatures than the soft pause"
     expect(
       assertPauseSignerSplit(
         31337n,
-        safe("GOV_SAFE", 2n),
+        safe("SECURITY_COUNCIL_SAFE", 2n),
         safe("GUARDIAN_SAFE", 2n),
       ),
     ).to.equal(false);

@@ -40,17 +40,18 @@ interface IGovernorDelay {
  *         system, key hash, statement version, status); a circuit may hold several entries and exactly one of them
  *         is live, the one in the pool's slot. The governor (the Timelock) adds and activates entries, and a new
  *         entry must take its circuit's statement length, accept a valid proof and reject two tampered copies of it.
- *         The guardian restricts instantly: it removes an entry for good (a removed live entry leaves its circuit
- *         held shut), and it suspends an exit circuit's live verifier, once per verifier, inside the pool's one
- *         closure episode, which it shares with the pool's hard pause: every suspension and hard pause of an episode
- *         ends by itself at the episode's end, at most EXIT_SUSPENSION after its start, and none starts a new episode
- *         during the pool's cooldown. Neither guardian nor governor can remove an exit circuit's live
- *         verifier; the governor replaces it through `activate` and its delay. Circuit id, key hash and statement
+ *         The guardian restricts instantly without closing an exit: it removes an entry for good (a removed live
+ *         entry leaves its circuit held shut, which an exit circuit's live entry refuses). The security council,
+ *         which also holds the pool's hard pause, alone closes an exit: it suspends an exit circuit's live verifier,
+ *         once per verifier, inside the pool's one closure episode, which it shares with the hard pause: every
+ *         suspension and hard pause of an episode ends by itself at the episode's end, at most EXIT_SUSPENSION after
+ *         its start, and none starts a new episode during the pool's cooldown. Nobody can remove an exit circuit's
+ *         live verifier; the governor replaces it through `activate` and its delay. Circuit id, key hash and statement
  *         version are governance's assertion: under the no-allowlist rule the registry pins no expected key per
  *         circuit, so a verifier for another circuit of the same statement length is caught only off chain. The
  *         preflight shows a verifier is not trivial, never that it accepts every honest proof. `burnLaunchControl`
  *         ends the guardian's instant powers and every emergency declaration for good; the governor keeps its
- *         delayed removal, suspension and replacement.
+ *         delayed removal and replacement, and the council its suspension, bounded like the hard pause.
  * @dev Not upgradeable, holds no funds and sits outside the spend path: the pool calls its live verifier directly.
  *      Replay protection stays in the pool, where one tree and one nullifier set serve every verifier and a
  *      nullifier spends once whatever proof bytes carried it.
@@ -107,6 +108,8 @@ contract VerifierRegistry {
     /// @dev Equal to DarkPool.VERIFIER_REGISTRY_ROLE.
     bytes32 public constant VERIFIER_REGISTRY_ROLE =
         keccak256("VERIFIER_REGISTRY_ROLE");
+    /// @dev Equal to DarkPool.HARD_PAUSER_ROLE: the council's other switch.
+    bytes32 public constant HARD_PAUSER_ROLE = keccak256("HARD_PAUSER_ROLE");
     uint256 private constant BN254_FR =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
@@ -119,6 +122,8 @@ contract VerifierRegistry {
 
     IVerifierSlots public pool;
     address public guardian;
+    /// @notice The one holder of every exit-closing switch here; set by the governor, never the guardian.
+    address public securityCouncil;
     bool public launchControlBurned;
     /// @notice When a cryptographic emergency was declared; zero if never. A declaration is never withdrawn.
     uint64 public cryptographicEmergencySince;
@@ -134,6 +139,10 @@ contract VerifierRegistry {
     error NoCode(address account);
     error NotGovernor(address caller);
     error NotGuardianOrGovernor(address caller);
+    error NotSecurityCouncil(address caller);
+    error CouncilNotSeparate(address account);
+    error CouncilNotHardPauser(address council);
+    error GuardianIsHardPauser(address guardian);
     error NotBinder(address caller);
     error PoolAlreadyBound();
     error PoolNotBound();
@@ -200,11 +209,18 @@ contract VerifierRegistry {
         address by
     );
     event GuardianChanged(address previous, address guardian);
+    event SecurityCouncilChanged(address previous, address securityCouncil);
     event LaunchControlBurned(address by);
     event CryptographicEmergencyDeclared(address by);
 
     modifier onlyGovernor() {
         if (msg.sender != governor) revert NotGovernor(msg.sender);
+        _;
+    }
+
+    modifier onlySecurityCouncil() {
+        if (msg.sender != securityCouncil)
+            revert NotSecurityCouncil(msg.sender);
         _;
     }
 
@@ -214,17 +230,24 @@ contract VerifierRegistry {
         _;
     }
 
+    /// @param securityCouncil_ The pool's hard pauser: the same holder for every switch that can close an exit.
     /// @param genesis The verifiers DarkPool.initialize installs, recorded live without a preflight; every circuit
     ///        not listed must hold `heldShut_` in the pool, which `bindPool` checks.
     constructor(
         address governor_,
         uint256 minGovernorDelay_,
         address guardian_,
+        address securityCouncil_,
         address heldShut_,
         Registration[] memory genesis
     ) {
-        if (governor_ == address(0) || guardian_ == address(0))
-            revert ZeroAddress();
+        if (
+            governor_ == address(0) ||
+            guardian_ == address(0) ||
+            securityCouncil_ == address(0)
+        ) revert ZeroAddress();
+        if (securityCouncil_ == guardian_ || securityCouncil_ == governor_)
+            revert CouncilNotSeparate(securityCouncil_);
         _requireCode(governor_);
         _requireCode(heldShut_);
         governor = governor_;
@@ -233,6 +256,8 @@ contract VerifierRegistry {
         binder = msg.sender;
         guardian = guardian_;
         emit GuardianChanged(address(0), guardian_);
+        securityCouncil = securityCouncil_;
+        emit SecurityCouncilChanged(address(0), securityCouncil_);
         _requireGovernorDelay();
 
         for (uint256 i; i < genesis.length; ++i) {
@@ -246,14 +271,19 @@ contract VerifierRegistry {
         }
     }
 
-    /// @notice Bind the pool once, after its initialize granted this registry VERIFIER_REGISTRY_ROLE. Every slot
-    ///         must already hold what the registry records, so the two never start out of step.
+    /// @notice Bind the pool once, after its initialize granted this registry VERIFIER_REGISTRY_ROLE and the
+    ///         council the hard pause. Every slot must already hold what the registry records, so the two never start
+    ///         out of step.
     function bindPool(IVerifierSlots pool_) external {
         if (msg.sender != binder) revert NotBinder(msg.sender);
         if (address(pool) != address(0)) revert PoolAlreadyBound();
         _requireCode(address(pool_));
         if (!pool_.hasRole(VERIFIER_REGISTRY_ROLE, address(this)))
             revert RegistryRoleMissing(address(pool_));
+        if (!pool_.hasRole(HARD_PAUSER_ROLE, securityCouncil))
+            revert CouncilNotHardPauser(securityCouncil);
+        if (pool_.hasRole(HARD_PAUSER_ROLE, guardian))
+            revert GuardianIsHardPauser(guardian);
         for (uint256 c; c < CIRCUIT_COUNT; ++c) {
             address expected = _slotValue(c);
             address actual = pool_.verifier(c);
@@ -321,8 +351,8 @@ contract VerifierRegistry {
 
     /// @notice Hold an exit circuit shut while its live verifier is replaced, until the end of the pool's closure
     ///         episode this starts or joins. The pool refuses during its cooldown, and so does this call. Each verifier
-    ///         can be suspended once.
-    function suspend(address verifier) external onlyGuardianOrGovernor {
+    ///         can be suspended once, by the security council only.
+    function suspend(address verifier) external onlySecurityCouncil {
         Entry storage e = entries[verifier];
         if (e.status != Status.Active) revert NotActive(verifier);
         uint8 c = e.circuitId;
@@ -341,15 +371,18 @@ contract VerifierRegistry {
         emit VerifierSuspended(c, verifier, uint64(until), msg.sender);
     }
 
-    /// @notice Clear a suspension: the governor at any time, which reopens the circuit early, and anyone once it
-    ///         has ended, when the pool has already reopened the circuit by itself.
+    /// @notice Clear a suspension: the governor or the security council at any time, which reopens the circuit
+    ///         early, and anyone once it has ended, when the pool has already reopened the circuit by itself.
     /// @dev The pool reads a zero write as a suspension. A suspended circuit's live verifier is never zero
     ///      (`suspend` needs it live and `remove` refuses an exit circuit's live entry), so this write only reopens.
     function liftSuspension(uint256 circuitId) external {
         uint64 until = suspendedUntil[circuitId];
         if (until == 0) revert NotSuspended(circuitId);
-        if (msg.sender != governor && block.timestamp < until)
-            revert SuspensionRunning(circuitId, until);
+        if (
+            msg.sender != governor &&
+            msg.sender != securityCouncil &&
+            block.timestamp < until
+        ) revert SuspensionRunning(circuitId, until);
         address live = liveVerifier[circuitId];
         suspendedUntil[circuitId] = 0;
         emit SuspensionLifted(uint8(circuitId), live, msg.sender);
@@ -360,12 +393,28 @@ contract VerifierRegistry {
     function setGuardian(address guardian_) external onlyGovernor {
         if (launchControlBurned) revert LaunchControlIsBurned();
         if (guardian_ == address(0)) revert ZeroAddress();
+        if (guardian_ == securityCouncil) revert CouncilNotSeparate(guardian_);
+        IVerifierSlots p = pool;
+        if (address(p) != address(0) && p.hasRole(HARD_PAUSER_ROLE, guardian_))
+            revert GuardianIsHardPauser(guardian_);
         emit GuardianChanged(guardian, guardian_);
         guardian = guardian_;
     }
 
+    /// @notice Hand the exit-closing switch to a new security council, which must already hold the pool's
+    ///         HARD_PAUSER_ROLE (grant it first in the same governance batch). Never the guardian or the governor.
+    function setSecurityCouncil(address council) external onlyGovernor {
+        if (council == address(0)) revert ZeroAddress();
+        if (council == guardian || council == governor)
+            revert CouncilNotSeparate(council);
+        if (!_boundPool().hasRole(HARD_PAUSER_ROLE, council))
+            revert CouncilNotHardPauser(council);
+        emit SecurityCouncilChanged(securityCouncil, council);
+        securityCouncil = council;
+    }
+
     /// @notice End the guardian's instant powers and every emergency declaration for good. After this the governor
-    ///         alone removes, suspends and replaces, through its delay.
+    ///         alone removes and replaces, through its delay; the council's bounded suspension stays.
     function burnLaunchControl() external onlyGuardianOrGovernor {
         if (launchControlBurned) revert LaunchControlIsBurned();
         launchControlBurned = true;

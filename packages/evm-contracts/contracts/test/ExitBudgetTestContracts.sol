@@ -15,8 +15,17 @@ contract MisreportingExitPool {
         reportedEnd = end;
     }
 
-    function hasRole(bytes32, address) external pure returns (bool) {
-        return true;
+    mapping(address => bool) public hardPauser;
+
+    function setHardPauser(address account, bool holds) external {
+        hardPauser[account] = holds;
+    }
+
+    function hasRole(
+        bytes32 role,
+        address account
+    ) external view returns (bool) {
+        return role != keccak256("HARD_PAUSER_ROLE") || hardPauser[account];
     }
 
     function setVerifier(uint256 circuitId, address v) external {

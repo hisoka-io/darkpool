@@ -108,19 +108,22 @@ DEPLOYER=$(address_at 0)
 TREASURY=$(address_at 9)
 jq -n '{owners: []}' >"$WORK/owner-keys.json"
 chmod 600 "$WORK/owner-keys.json"
-for i in 1 2 3 4 5 6 7 8; do
-  label=$([ "$i" -le 5 ] && echo "gov-$i" || echo "guardian-$((i - 5))")
+for i in 1 2 3 4 5 6 7 8 10 11 12 13 14; do
+  if [ "$i" -le 5 ]; then label="gov-$i"
+  elif [ "$i" -le 8 ]; then label="guardian-$((i - 5))"
+  else label="council-$((i - 9))"; fi
   jq --arg l "$label" --arg a "$(address_at "$i")" --arg k "$(key_at "$i")" \
     '.owners += [{label: $l, address: $a, privateKey: $k}]' "$WORK/owner-keys.json" >"$WORK/owner-keys.tmp"
   mv "$WORK/owner-keys.tmp" "$WORK/owner-keys.json"
   chmod 600 "$WORK/owner-keys.json"
 done
 jq '{gov: {threshold: 3, owners: [.owners[0:5][].address]},
-     guardian: {threshold: 2, owners: [.owners[5:8][].address]}}' \
+     guardian: {threshold: 2, owners: [.owners[5:8][].address]},
+     council: {threshold: 3, owners: [.owners[8:13][].address]}}' \
   "$WORK/owner-keys.json" >"$WORK/safe-owners.json"
 
 # Nothing from the operator's shell or .env may steer the rehearsal.
-unset GOV_SAFE GUARDIAN_SAFE STAKING_TOKEN FEE_ASSETS SWAP_ROUTER COMPLIANCE_SECRET_KEY \
+unset GOV_SAFE GUARDIAN_SAFE SECURITY_COUNCIL_SAFE STAKING_TOKEN FEE_ASSETS SWAP_ROUTER COMPLIANCE_SECRET_KEY \
   LOCAL_TEST_COMPLIANCE_SECRET_KEY COMPLIANCE_THRESHOLD COMPLIANCE_COMMITTEE_SIZE \
   COMPLIANCE_CEREMONY_FILE COMPLIANCE_CEREMONY_OUT COMPLIANCE_SHARES_DIR COMPLIANCE_PUBLIC_KEY_X COMPLIANCE_PUBLIC_KEY_Y \
   TIMELOCK_MIN_DELAY_SECS ADMIN_TRANSFER_DELAY_SECS NOX_REGISTRY TIMELOCK TIMELOCK_SALT \
@@ -154,13 +157,14 @@ SOKA_TREASURY="$TREASURY" SOKA_OWNER="$TREASURY" SOKA_SUPPLY=1000000000 SOKA_RED
 step_end "soka"
 SOKA=$(jq -r '.token.address' "$DEPLOYMENTS_DIR/${NETWORK}-soka-latest.json")
 
-echo "[4/9] Creating Gov and Guardian Safes..."
+echo "[4/9] Creating Gov, Guardian and security council Safes..."
 step_begin
 SAFE_OWNERS_FILE="$WORK/safe-owners.json" SAFE_SALT_NONCE="$(date +%s)" \
   SAFES_OUT="$WORK/safes.json" hh scripts/gov/create-safes.ts | tee "$WORK/safes.log"
 step_end "safes"
 GOV=$(jq -r '.gov.address' "$WORK/safes.json")
 GUARD=$(jq -r '.guardian.address' "$WORK/safes.json")
+COUNCIL=$(jq -r '.council.address' "$WORK/safes.json")
 
 echo "[5/9] Compliance key ceremony, then the contract set with zero governance delays..."
 COMPLIANCE_SHARES_DIR="$WORK/compliance-shares" COMPLIANCE_CEREMONY_OUT="$WORK/compliance-ceremony.json" \
@@ -168,7 +172,7 @@ COMPLIANCE_SHARES_DIR="$WORK/compliance-shares" COMPLIANCE_CEREMONY_OUT="$WORK/c
 grep -q "Compliance key ceremony complete" "$WORK/ceremony.log" || fail "compliance key ceremony"
 step_begin
 COMPLIANCE_CEREMONY_FILE="$WORK/compliance-ceremony.json" \
-GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" STAKING_TOKEN="$SOKA" FEE_ASSETS="$SOKA" \
+GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" SECURITY_COUNCIL_SAFE="$COUNCIL" STAKING_TOKEN="$SOKA" FEE_ASSETS="$SOKA" \
   TIMELOCK_MIN_DELAY_SECS=0 ADMIN_TRANSFER_DELAY_SECS=0 ALLOW_SHORT_GOVERNANCE_DELAY=1 \
   hh scripts/deploy.ts | tee "$WORK/deploy.log"
 step_end "deploy"

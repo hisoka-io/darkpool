@@ -1,12 +1,14 @@
 /**
- * Generates fresh Gov and Guardian Safe owner keys: a secret keys file (mode 0600, for OWNER_KEYS_FILE) and
- * a public owners file (for SAFE_OWNERS_FILE). Refuses to overwrite either file. Keys are never printed.
+ * Generates fresh Gov, Guardian and security council Safe owner keys: a secret keys file (mode 0600, for
+ * OWNER_KEYS_FILE) and a public owners file (for SAFE_OWNERS_FILE). Refuses to overwrite either file. Keys are never
+ * printed.
  *
  * Required env:
  *   OWNER_KEYS_OUT   secret output, e.g. a path inside the private secrets repo
  *   SAFE_OWNERS_OUT  public output (addresses and thresholds only)
  * Optional env:
- *   GOV_OWNERS (5), GOV_THRESHOLD (3), GUARDIAN_OWNERS (3), GUARDIAN_THRESHOLD (2)
+ *   GOV_OWNERS (5), GOV_THRESHOLD (3), GUARDIAN_OWNERS (3), GUARDIAN_THRESHOLD (2), COUNCIL_OWNERS (5),
+ *   COUNCIL_THRESHOLD (3); the deploy refuses off the test chains a council threshold not above the guardian's
  *
  * Usage:
  *   OWNER_KEYS_OUT=/secure/owner-keys.json SAFE_OWNERS_OUT=owners.json npx hardhat run scripts/gov/generate-owners.ts
@@ -44,6 +46,11 @@ function main(): void {
       key: "guardian",
       size: count("GUARDIAN_OWNERS", 3),
       threshold: count("GUARDIAN_THRESHOLD", 2),
+    },
+    {
+      key: "council",
+      size: count("COUNCIL_OWNERS", 5),
+      threshold: count("COUNCIL_THRESHOLD", 3),
     },
   ] as const;
 

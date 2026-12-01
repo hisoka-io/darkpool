@@ -34,7 +34,7 @@ async function deployContract(name: string, args: unknown[] = []) {
 
 /** A pool whose ten slots hold distinct accept-all stubs, bound to a registry whose governor is a zero-delay Timelock. */
 async function deployBudgetPool() {
-  const [deployer, gov, guardian, hardPauser, pauser, user, outsider] =
+  const [deployer, gov, guardian, council, user, outsider] =
     await ethers.getSigners();
   const poseidon = await deployContract("Poseidon2");
   const stubs: string[] = [];
@@ -55,6 +55,7 @@ async function deployBudgetPool() {
     timelockAddr,
     0,
     guardian.address,
+    council.address,
     heldShut,
     stubs.map((verifier, circuitId) => ({
       verifier,
@@ -76,10 +77,10 @@ async function deployBudgetPool() {
         COMPLIANCE_PK[1],
         0,
         deployer.address,
-        pauser.address,
+        guardian.address,
         deployer.address,
         await registry.getAddress(),
-        hardPauser.address,
+        council.address,
       ],
     ],
     {
@@ -105,8 +106,8 @@ async function deployBudgetPool() {
     deployer,
     gov,
     guardian,
-    hardPauser,
-    pauser,
+    council,
+    pauser: guardian,
     user,
     outsider,
     timelock,
@@ -150,20 +151,18 @@ const liftCall = (f: Fixture, circuit: number) =>
 const activateCall = (f: Fixture, verifier: string) =>
   f.registry.interface.encodeFunctionData("activate", [verifier]);
 
-type Closer = "hardPauser" | "guardian" | "governor";
+type Closer = "hardPause" | "suspend";
 
-/** Closes exit `circuit` (or the hatch, for the hard pauser) as `who`. */
+/** The security council closes every exit (hard pause) or exit `circuit` alone (suspension). */
 async function close(
   f: Fixture,
-  who: Closer,
+  how: Closer,
   circuit: number = WITHDRAW,
 ): Promise<unknown> {
-  if (who === "hardPauser")
-    return (await f.pool.connect(f.hardPauser).hardPause(GAS)).wait();
+  if (how === "hardPause")
+    return (await f.pool.connect(f.council).hardPause(GAS)).wait();
   const live = await f.registry.liveVerifier(circuit);
-  if (who === "guardian")
-    return (await f.registry.connect(f.guardian).suspend(live, GAS)).wait();
-  return (await govern(f, suspendCall(f, live))).wait();
+  return (await f.registry.connect(f.council).suspend(live, GAS)).wait();
 }
 
 /** The revert a call to each exit entrypoint meets first; closed exits fail in the modifier, open ones in the body. */
@@ -230,7 +229,7 @@ async function payOut(f: Fixture, value: bigint, multisig = false) {
   expect(await f.token.balanceOf(f.user.address)).to.equal(before + value);
 }
 
-/** Every closer, under every role that may hold it, is refused in a block at `at` (default: the next second). */
+/** Every closer the council holds is refused in a block at `at` (default: the next second). */
 async function expectNoCloserUntil(
   f: Fixture,
   nextClosureAt: bigint,
@@ -247,7 +246,7 @@ async function expectNoCloserUntil(
     }
   };
   await attempt(() =>
-    expect(f.pool.connect(f.hardPauser).hardPause(GAS))
+    expect(f.pool.connect(f.council).hardPause(GAS))
       .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
       .withArgs(nextClosureAt),
   );
@@ -255,12 +254,7 @@ async function expectNoCloserUntil(
     const live = await f.registry.liveVerifier(c);
     if (await f.registry.suspensionUsed(live)) continue;
     await attempt(() =>
-      expect(f.registry.connect(f.guardian).suspend(live, GAS))
-        .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
-        .withArgs(nextClosureAt),
-    );
-    await attempt(() =>
-      expect(govern(f, suspendCall(f, live), when + 1n))
+      expect(f.registry.connect(f.council).suspend(live, GAS))
         .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
         .withArgs(nextClosureAt),
     );
@@ -307,7 +301,7 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
   it("a suspension shuts only its circuit, keeps the live verifier in the slot, and reopens it by itself at the episode end", async function () {
     const f = await loadFixture(deployBudgetPool);
     const live = await f.registry.liveVerifier(WITHDRAW);
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     const start = await now();
     const s = await state(f);
     expect(s.closureEndsAt).to.equal(start + BUDGET);
@@ -327,10 +321,10 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
 
   it("hard pause, then an exit suspension one minute before its end: the suspension ends with it", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "hardPauser");
+    await close(f, "hardPause");
     const start = await now();
     await time.increaseTo(start + BUDGET - 60n);
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(start + BUDGET);
     expect((await state(f)).closureEndsAt).to.equal(start + BUDGET);
     expect(await closedExits(f)).to.deep.equal([...EXITS]);
@@ -344,12 +338,12 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
 
   it("withdraw, then withdraw_multisig, then public_claim suspended a day apart all reopen at the first one's start plus 72 h", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     const start = await now();
     await time.increase(24n * HOUR);
-    await close(f, "governor", WITHDRAW_MULTISIG);
+    await close(f, "suspend", WITHDRAW_MULTISIG);
     await time.increase(24n * HOUR);
-    await close(f, "guardian", PUBLIC_CLAIM);
+    await close(f, "suspend", PUBLIC_CLAIM);
     for (const c of EXITS) {
       expect(await f.registry.suspendedUntil(c), `circuit ${c}`).to.equal(
         start + BUDGET,
@@ -363,12 +357,12 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
     expect(await closedExits(f)).to.deep.equal([]);
     await expectNoCloserUntil(f, start + BUDGET + COOLDOWN);
     await time.increaseTo(start + BUDGET + COOLDOWN);
-    await close(f, "hardPauser");
+    await close(f, "hardPause");
   });
 
   it("suspend, early lift, then any other closure inside the cooldown is refused; inside a still-running episode it only joins", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     await time.increase(HOUR);
     await (await govern(f, liftCall(f, WITHDRAW))).wait();
     const liftedAt = await now();
@@ -380,13 +374,13 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
     await expectNoCloserUntil(f, liftedAt + COOLDOWN, liftedAt + COOLDOWN - 2n);
 
     await time.increaseTo(liftedAt + COOLDOWN);
-    await close(f, "guardian", WITHDRAW_MULTISIG);
+    await close(f, "suspend", WITHDRAW_MULTISIG);
     const start = await now();
-    await close(f, "hardPauser");
+    await close(f, "hardPause");
     await (await govern(f, liftCall(f, WITHDRAW_MULTISIG))).wait();
     expect((await state(f)).closureEndsAt).to.equal(start + BUDGET);
     await time.increase(HOUR);
-    await close(f, "governor", PUBLIC_CLAIM);
+    await close(f, "suspend", PUBLIC_CLAIM);
     expect(await f.registry.suspendedUntil(PUBLIC_CLAIM)).to.equal(
       start + BUDGET,
     );
@@ -398,14 +392,14 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
 
   it("hard pause, early lift, then a suspension inside the cooldown is refused", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "hardPauser");
+    await close(f, "hardPause");
     await time.increase(2n * HOUR);
-    await (await f.pool.connect(f.hardPauser).liftHardPause(GAS)).wait();
+    await (await f.pool.connect(f.council).liftHardPause(GAS)).wait();
     const liftedAt = await now();
     expect((await state(f)).nextClosureAt).to.equal(liftedAt + COOLDOWN);
     await expectNoCloserUntil(f, liftedAt + COOLDOWN);
     await time.setNextBlockTimestamp(liftedAt + COOLDOWN);
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(
       liftedAt + COOLDOWN + BUDGET,
     );
@@ -413,14 +407,14 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
 
   it("a suspension left from an expired episode does not carry into the next: lifting that episode's hard pause opens every exit and ends it", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     const first = await now();
     await time.increaseTo(first + BUDGET + COOLDOWN);
-    await close(f, "hardPauser");
+    await close(f, "hardPause");
     const start = await now();
     expect((await state(f)).suspendedExits).to.equal(0n);
     expect(await closedExits(f)).to.deep.equal([...EXITS]);
-    await (await f.pool.connect(f.hardPauser).liftHardPause(GAS)).wait();
+    await (await f.pool.connect(f.council).liftHardPause(GAS)).wait();
     const liftedAt = await now();
     const s = await state(f);
     expect(s.closureEndsAt).to.equal(liftedAt);
@@ -433,15 +427,15 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
 
   it("lifting the hard pause early leaves a running suspension, and the episode, to its own end", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "guardian", PUBLIC_CLAIM);
+    await close(f, "suspend", PUBLIC_CLAIM);
     const start = await now();
-    await close(f, "hardPauser");
-    await (await f.pool.connect(f.hardPauser).liftHardPause(GAS)).wait();
+    await close(f, "hardPause");
+    await (await f.pool.connect(f.council).liftHardPause(GAS)).wait();
     const s = await state(f);
     expect(s.closureEndsAt).to.equal(start + BUDGET);
     expect(s.nextClosureAt).to.equal(start + BUDGET + COOLDOWN);
     expect(await closedExits(f)).to.deep.equal([PUBLIC_CLAIM]);
-    await close(f, "hardPauser");
+    await close(f, "hardPause");
     expect((await state(f)).hardPausedUntil).to.equal(start + BUDGET);
     await time.setNextBlockTimestamp(start + BUDGET);
     await payOut(f, 6n);
@@ -450,16 +444,16 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
 
   it("a replacement activated mid-episode reopens its circuit, and suspending the replacement only rejoins the same episode", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "hardPauser");
+    await close(f, "hardPause");
     const start = await now();
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     await time.increase(10n * HOUR);
     const replacement = await replace(f, WITHDRAW);
     expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(0n);
     expect((await state(f)).suspendedExits).to.equal(0n);
     await time.increase(10n * HOUR);
     await (
-      await f.registry.connect(f.guardian).suspend(replacement, GAS)
+      await f.registry.connect(f.council).suspend(replacement, GAS)
     ).wait();
     expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(start + BUDGET);
     await time.setNextBlockTimestamp(start + BUDGET);
@@ -470,22 +464,22 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
 
   it("a replacement that ends the episode's last closure starts the cooldown, so its own suspension is refused", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     await time.increase(HOUR);
     const replacement = await replace(f, WITHDRAW);
     const endedAt = await now();
     expect((await state(f)).nextClosureAt).to.equal(endedAt + COOLDOWN);
-    await expect(f.registry.connect(f.guardian).suspend(replacement, GAS))
+    await expect(f.registry.connect(f.council).suspend(replacement, GAS))
       .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
       .withArgs(endedAt + COOLDOWN);
     expect(await f.registry.suspensionUsed(replacement)).to.equal(false);
   });
 
   const CLOSERS: readonly { who: Closer; circuit: number }[] = [
-    { who: "hardPauser", circuit: WITHDRAW },
-    { who: "guardian", circuit: WITHDRAW },
-    { who: "governor", circuit: WITHDRAW_MULTISIG },
-    { who: "guardian", circuit: PUBLIC_CLAIM },
+    { who: "hardPause", circuit: WITHDRAW },
+    { who: "suspend", circuit: WITHDRAW },
+    { who: "suspend", circuit: WITHDRAW_MULTISIG },
+    { who: "suspend", circuit: PUBLIC_CLAIM },
   ];
   const permutations = <T>(xs: readonly T[]): T[][] =>
     xs.length <= 1
@@ -532,21 +526,21 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
         start + BUDGET + COOLDOWN - 2n,
       );
       await time.setNextBlockTimestamp(start + BUDGET + COOLDOWN);
-      await close(f, "hardPauser");
+      await close(f, "hardPause");
       expect((await state(f)).closureEndsAt).to.equal(
         start + BUDGET + COOLDOWN + BUDGET,
       );
     }
   });
 
-  it("opening stays free: the governor lifts and activates, and the hard pauser lifts, at any moment of an episode", async function () {
+  it("opening stays free: the governor lifts and activates, and the council lifts, at any moment of an episode", async function () {
     const f = await loadFixture(deployBudgetPool);
-    await close(f, "hardPauser");
-    await close(f, "guardian", WITHDRAW);
-    await close(f, "guardian", PUBLIC_CLAIM);
+    await close(f, "hardPause");
+    await close(f, "suspend", WITHDRAW);
+    await close(f, "suspend", PUBLIC_CLAIM);
     await (await govern(f, liftCall(f, WITHDRAW))).wait();
     await replace(f, PUBLIC_CLAIM);
-    await (await f.pool.connect(f.hardPauser).liftHardPause(GAS)).wait();
+    await (await f.pool.connect(f.council).liftHardPause(GAS)).wait();
     expect(await closedExits(f)).to.deep.equal([]);
     await payOut(f, 8n);
   });
@@ -571,7 +565,7 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
     await ethers.provider.send("hardhat_stopImpersonatingAccount", [
       registryAddr,
     ]);
-    for (const who of [f.deployer, f.guardian, f.hardPauser, f.user]) {
+    for (const who of [f.deployer, f.guardian, f.council, f.user]) {
       await expect(
         f.pool.connect(who).setVerifier(WITHDRAW, ethers.ZeroAddress, GAS),
       ).to.be.revertedWithCustomError(
@@ -581,11 +575,11 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
     }
     expect((await state(f)).closureEndsAt).to.equal(0n);
 
-    await close(f, "hardPauser");
-    await (await f.pool.connect(f.hardPauser).liftHardPause(GAS)).wait();
+    await close(f, "hardPause");
+    await (await f.pool.connect(f.council).liftHardPause(GAS)).wait();
     const live = await f.registry.liveVerifier(WITHDRAW);
     await expect(
-      f.registry.connect(f.guardian).suspend(live, GAS),
+      f.registry.connect(f.council).suspend(live, GAS),
     ).to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown");
     expect(await f.registry.suspensionUsed(live)).to.equal(false);
     expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(0n);
@@ -593,7 +587,7 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
   });
 
   it("the registry refuses a pool that reports a closure end outside now..now + 72 h", async function () {
-    const [, , guardian] = await ethers.getSigners();
+    const [, , guardian, council] = await ethers.getSigners();
     const timelock = await deployContract("TimelockController", [
       0,
       [guardian.address],
@@ -608,6 +602,7 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
       await timelock.getAddress(),
       0,
       guardian.address,
+      council.address,
       heldShut,
       [
         {
@@ -626,31 +621,290 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
     for (let c = 0; c < 10; c++) {
       await pool.seed(c, c === WITHDRAW ? live : heldShut);
     }
+    await pool.setHardPauser(council.address, true);
     await (await registry.bindPool(await pool.getAddress())).wait();
-    const asGuardian = registry.connect(guardian);
+    const asCouncil = registry.connect(council);
     for (const offset of [0n, BUDGET + 1n, -1n]) {
       const t = (await now()) + 10n;
       await pool.setReportedEnd(t + offset);
       await time.setNextBlockTimestamp(t);
-      await expect(asGuardian.suspend(live, GAS))
+      await expect(asCouncil.suspend(live, GAS))
         .to.be.revertedWithCustomError(registry, "SuspensionOutOfBounds")
         .withArgs(WITHDRAW, t + offset);
     }
     const t = (await now()) + 10n;
     await pool.setReportedEnd(t + BUDGET);
     await time.setNextBlockTimestamp(t);
-    await (await asGuardian.suspend(live, GAS)).wait();
+    await (await asCouncil.suspend(live, GAS)).wait();
     expect(await registry.suspendedUntil(WITHDRAW)).to.equal(t + BUDGET);
   });
 
   it("a soft pause under a suspension keeps the other exits on the metered hatch, and the suspended one shut", async function () {
     const f = await loadFixture(deployBudgetPool);
     await (await f.pool.connect(f.pauser).pause(GAS)).wait();
-    await close(f, "guardian", WITHDRAW);
+    await close(f, "suspend", WITHDRAW);
     expect(await closedExits(f)).to.deep.equal([WITHDRAW]);
     await payOut(f, 9n, true);
     const reverts = await exitReverts(f);
     expect(reverts[WITHDRAW]).to.equal("ExitSuspended");
     expect(reverts[WITHDRAW_MULTISIG]).to.equal("InvalidInputsLength");
+  });
+});
+
+describe("Signer split: every exit-closing switch belongs to the security council", function () {
+  this.timeout(300_000);
+
+  /** Every way a guardian could start, join, extend or lift a closure, each with its exact revert. */
+  async function expectGuardianLocked(f: Fixture) {
+    const hardRole = await f.pool.HARD_PAUSER_ROLE();
+    const before = await state(f);
+    const g = f.guardian.address;
+    await expect(f.pool.connect(f.guardian).hardPause(GAS))
+      .to.be.revertedWithCustomError(f.pool, "AccessControlUnauthorizedAccount")
+      .withArgs(g, hardRole);
+    await expect(f.pool.connect(f.guardian).liftHardPause(GAS))
+      .to.be.revertedWithCustomError(f.pool, "AccessControlUnauthorizedAccount")
+      .withArgs(g, hardRole);
+    for (const c of EXITS) {
+      const live = await f.registry.liveVerifier(c);
+      await expect(f.registry.connect(f.guardian).suspend(live, GAS))
+        .to.be.revertedWithCustomError(f.registry, "NotSecurityCouncil")
+        .withArgs(g);
+      await expect(
+        f.registry.connect(f.guardian).remove(live, GAS),
+      ).to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected");
+      const until = await f.registry.suspendedUntil(c);
+      if (until > (await now())) {
+        await expect(f.registry.connect(f.guardian).liftSuspension(c, GAS))
+          .to.be.revertedWithCustomError(f.registry, "SuspensionRunning")
+          .withArgs(c, until);
+      }
+    }
+    expect(await state(f)).to.deep.equal(before);
+  }
+
+  it("a guardian alone can neither start, join, extend nor lift a closure", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    await expectGuardianLocked(f);
+    expect((await state(f)).closureEndsAt).to.equal(0n);
+    expect(await closedExits(f)).to.deep.equal([]);
+
+    await close(f, "suspend", WITHDRAW);
+    const start = await now();
+    await time.increase(HOUR);
+    await expectGuardianLocked(f);
+    expect(await closedExits(f)).to.deep.equal([WITHDRAW]);
+
+    await close(f, "hardPause");
+    await time.increase(HOUR);
+    await expectGuardianLocked(f);
+    expect((await state(f)).closureEndsAt).to.equal(start + BUDGET);
+
+    await time.increaseTo(start + BUDGET);
+    expect(await closedExits(f)).to.deep.equal([]);
+    await expectGuardianLocked(f);
+    await time.increaseTo(start + BUDGET + COOLDOWN);
+    await expectGuardianLocked(f);
+    expect((await state(f)).closureEndsAt).to.equal(start + BUDGET);
+  });
+
+  it("the governor holds no closing switch: its suspension reverts through the Timelock", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    for (const c of EXITS) {
+      const live = await f.registry.liveVerifier(c);
+      await expect(govern(f, suspendCall(f, live)))
+        .to.be.revertedWithCustomError(f.registry, "NotSecurityCouncil")
+        .withArgs(await f.timelock.getAddress());
+    }
+    expect((await state(f)).closureEndsAt).to.equal(0n);
+  });
+
+  it("the council lifts its own suspension early, which ends the episode and starts the cooldown", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    await close(f, "suspend", PUBLIC_CLAIM);
+    await time.increase(HOUR);
+    await (
+      await f.registry.connect(f.council).liftSuspension(PUBLIC_CLAIM, GAS)
+    ).wait();
+    const liftedAt = await now();
+    const s = await state(f);
+    expect(s.closureEndsAt).to.equal(liftedAt);
+    expect(s.nextClosureAt).to.equal(liftedAt + COOLDOWN);
+    expect(await closedExits(f)).to.deep.equal([]);
+  });
+
+  it("the guardian's soft pause never closes an exit and never touches the closure budget", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    await (await f.pool.connect(f.pauser).pause(GAS)).wait();
+    expect(await f.pool.paused()).to.equal(true);
+    expect(await closedExits(f)).to.deep.equal([]);
+    await payOut(f, 11n);
+    await payOut(f, 12n, true);
+    const s = await state(f);
+    expect(s.closureEndsAt).to.equal(0n);
+    expect(s.nextClosureAt).to.equal(0n);
+    await close(f, "hardPause");
+    expect((await state(f)).closureEndsAt).to.equal((await now()) + BUDGET);
+  });
+
+  it("the registry refuses a council that is zero, the guardian or the governor", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    const timelockAddr = await f.timelock.getAddress();
+    const heldShut = await f.registry.heldShutVerifier();
+    const factory = await ethers.getContractFactory("VerifierRegistry");
+    const build = (council: string) =>
+      factory.deploy(
+        timelockAddr,
+        0,
+        f.guardian.address,
+        council,
+        heldShut,
+        [],
+      );
+    await expect(build(ethers.ZeroAddress)).to.be.revertedWithCustomError(
+      factory,
+      "ZeroAddress",
+    );
+    for (const council of [f.guardian.address, timelockAddr]) {
+      await expect(build(council))
+        .to.be.revertedWithCustomError(factory, "CouncilNotSeparate")
+        .withArgs(council);
+    }
+  });
+
+  it("bindPool refuses a pool whose hard pause is not the council's, or is also the guardian's", async function () {
+    const [, , guardian, council] = await ethers.getSigners();
+    const timelock = await deployContract("TimelockController", [
+      0,
+      [guardian.address],
+      [guardian.address],
+      ethers.ZeroAddress,
+    ]);
+    const heldShut = await (
+      await deployContract("RevertingVerifier")
+    ).getAddress();
+    const fresh = async () => {
+      const registry = (await deployContract("VerifierRegistry", [
+        await timelock.getAddress(),
+        0,
+        guardian.address,
+        council.address,
+        heldShut,
+        [],
+      ])) as unknown as VerifierRegistry;
+      const pool = await ethers.getContractAt(
+        "MisreportingExitPool",
+        await (await deployContract("MisreportingExitPool")).getAddress(),
+      );
+      for (let c = 0; c < 10; c++) await pool.seed(c, heldShut);
+      return { registry, pool };
+    };
+    const a = await fresh();
+    await expect(a.registry.bindPool(await a.pool.getAddress()))
+      .to.be.revertedWithCustomError(a.registry, "CouncilNotHardPauser")
+      .withArgs(council.address);
+    await a.pool.setHardPauser(guardian.address, true);
+    await expect(a.registry.bindPool(await a.pool.getAddress()))
+      .to.be.revertedWithCustomError(a.registry, "CouncilNotHardPauser")
+      .withArgs(council.address);
+    await a.pool.setHardPauser(council.address, true);
+    await expect(a.registry.bindPool(await a.pool.getAddress()))
+      .to.be.revertedWithCustomError(a.registry, "GuardianIsHardPauser")
+      .withArgs(guardian.address);
+    expect(await a.registry.pool()).to.equal(ethers.ZeroAddress);
+
+    const b = await fresh();
+    await b.pool.setHardPauser(council.address, true);
+    await (await b.registry.bindPool(await b.pool.getAddress())).wait();
+    expect(await b.registry.pool()).to.equal(await b.pool.getAddress());
+  });
+
+  it("the governor rotates the council only to a hard pauser that is neither guardian nor governor; the old council is then refused", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    const timelockAddr = await f.timelock.getAddress();
+    const rotate = (council: string) =>
+      govern(
+        f,
+        f.registry.interface.encodeFunctionData("setSecurityCouncil", [
+          council,
+        ]),
+      );
+    for (const who of [f.guardian, f.council, f.outsider]) {
+      await expect(
+        f.registry.connect(who).setSecurityCouncil(f.outsider.address, GAS),
+      )
+        .to.be.revertedWithCustomError(f.registry, "NotGovernor")
+        .withArgs(who.address);
+    }
+    await expect(rotate(ethers.ZeroAddress)).to.be.revertedWithCustomError(
+      f.registry,
+      "ZeroAddress",
+    );
+    for (const council of [f.guardian.address, timelockAddr]) {
+      await expect(rotate(council))
+        .to.be.revertedWithCustomError(f.registry, "CouncilNotSeparate")
+        .withArgs(council);
+    }
+    await expect(rotate(f.outsider.address))
+      .to.be.revertedWithCustomError(f.registry, "CouncilNotHardPauser")
+      .withArgs(f.outsider.address);
+
+    const hardRole = await f.pool.HARD_PAUSER_ROLE();
+    await (
+      await f.pool.connect(f.deployer).grantRole(hardRole, f.outsider.address)
+    ).wait();
+    await expect(rotate(f.outsider.address))
+      .to.emit(f.registry, "SecurityCouncilChanged")
+      .withArgs(f.council.address, f.outsider.address);
+    await (
+      await f.pool.connect(f.deployer).revokeRole(hardRole, f.council.address)
+    ).wait();
+    expect(await f.registry.securityCouncil()).to.equal(f.outsider.address);
+
+    const live = await f.registry.liveVerifier(WITHDRAW);
+    await expect(f.registry.connect(f.council).suspend(live, GAS))
+      .to.be.revertedWithCustomError(f.registry, "NotSecurityCouncil")
+      .withArgs(f.council.address);
+    await expect(f.pool.connect(f.council).hardPause(GAS))
+      .to.be.revertedWithCustomError(f.pool, "AccessControlUnauthorizedAccount")
+      .withArgs(f.council.address, hardRole);
+    await (await f.registry.connect(f.outsider).suspend(live, GAS)).wait();
+    expect(await closedExits(f)).to.deep.equal([WITHDRAW]);
+  });
+
+  it("the governor cannot hand the guardian role to the council or to a hard pauser", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    const setGuardian = (guardian: string) =>
+      govern(
+        f,
+        f.registry.interface.encodeFunctionData("setGuardian", [guardian]),
+      );
+    await expect(setGuardian(f.council.address))
+      .to.be.revertedWithCustomError(f.registry, "CouncilNotSeparate")
+      .withArgs(f.council.address);
+    await (
+      await f.pool
+        .connect(f.deployer)
+        .grantRole(await f.pool.HARD_PAUSER_ROLE(), f.outsider.address)
+    ).wait();
+    await expect(setGuardian(f.outsider.address))
+      .to.be.revertedWithCustomError(f.registry, "GuardianIsHardPauser")
+      .withArgs(f.outsider.address);
+    await expect(setGuardian(f.user.address))
+      .to.emit(f.registry, "GuardianChanged")
+      .withArgs(f.guardian.address, f.user.address);
+  });
+
+  it("burning launch control ends the guardian's powers and leaves the council's bounded suspension", async function () {
+    const f = await loadFixture(deployBudgetPool);
+    await (await f.registry.connect(f.guardian).burnLaunchControl(GAS)).wait();
+    expect(await f.registry.guardian()).to.equal(ethers.ZeroAddress);
+    await close(f, "suspend", WITHDRAW_MULTISIG);
+    const start = await now();
+    expect(await f.registry.suspendedUntil(WITHDRAW_MULTISIG)).to.equal(
+      start + BUDGET,
+    );
+    await time.increaseTo(start + BUDGET);
+    expect(await closedExits(f)).to.deep.equal([]);
   });
 });

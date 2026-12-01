@@ -580,6 +580,20 @@ describe("launch-chain rules: pure checks", function () {
         ),
       ).to.deep.equal([a]);
     });
+
+    it("refuses a security council that shares an owner with the guardian off the test chains", function () {
+      const message = errorOf(() =>
+        assertSafeOwnersDisjoint(
+          ETHEREUM,
+          ownership("SECURITY_COUNCIL_SAFE", [a, b, c, d, e], 3n),
+          ownership("GUARDIAN_SAFE", [c, f, g], 2n),
+        ),
+      );
+      expect(message).to.contain(`GUARDIAN_SAFE`);
+      expect(message).to.contain(
+        `shares owner(s) ${c} with SECURITY_COUNCIL_SAFE`,
+      );
+    });
   });
 
   describe("Safe controls", function () {
@@ -1316,7 +1330,11 @@ describe("launch-chain rules: pure checks", function () {
     });
 
     it("names the range a capped provider refuses, and refuses an empty or inverted search", async function () {
+      let reads = 0;
       const capped = async (from: number, to: number): Promise<number[]> => {
+        // A search that never advances would otherwise spin without yielding to the test timeout.
+        reads += 1;
+        if (reads > 100) throw new Error(`read ${reads} times`);
         if (to - from + 1 > 10) {
           throw new Error("query exceeds max block range 10");
         }
@@ -1326,9 +1344,14 @@ describe("launch-chain rules: pure checks", function () {
         "eth_getLogs over blocks 0..49 failed (50 blocks per request; lower LOG_RANGE_BLOCKS if the provider " +
           "caps the range): query exceeds max block range 10",
       );
-      expect(await rejectionOf(readLogsInRanges(0, 99, 0, capped))).to.contain(
-        "log range 0 must be a positive whole number of blocks",
-      );
+      for (const size of [0, 2.5, Number.NaN]) {
+        reads = 0;
+        expect(
+          await rejectionOf(readLogsInRanges(0, 99, size, capped)),
+        ).to.contain(
+          `log range ${size} must be a positive whole number of blocks`,
+        );
+      }
       expect(await rejectionOf(readLogsInRanges(10, 9, 5, capped))).to.contain(
         "log search starts at block 10, above its end block 9",
       );
@@ -1362,6 +1385,18 @@ describe("launch-chain rules: pure checks", function () {
           "KAGE_SCHEDULE_FROM_BLOCK=-1 must be a whole number of at least 0",
         );
       });
+      for (const name of ["KAGE_SCHEDULE_FROM_BLOCK", "LOG_RANGE_BLOCKS"]) {
+        for (const raw of ["1.5", "1e3", "abc", "99999999999999999999"]) {
+          withEnv(
+            { KAGE_SCHEDULE_FROM_BLOCK: "", LOG_RANGE_BLOCKS: "", [name]: raw },
+            () => {
+              expect(errorOf(scheduleScanFromEnv)).to.contain(
+                `${name}=${raw} must be a whole number`,
+              );
+            },
+          );
+        }
+      }
     });
   });
 
@@ -1407,6 +1442,7 @@ interface LaunchRecord {
   }[];
   governance: {
     timelock: string;
+    securityCouncilSafe: string;
     safeOwners: Record<string, { owners: string[]; threshold: number }>;
   };
   kage: {
@@ -1437,6 +1473,9 @@ const COMPLIANCE_SOURCE_VARS = [
   "COMPLIANCE_SECRET_KEY",
 ] as const;
 
+// A local run that names no security council gets this hardhat account, which holds no other role.
+const LOCAL_COUNCIL = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+
 /** A run that names no compliance source deploys against the shared test ceremony. */
 async function quietDeploy(env: Record<string, string>): Promise<{
   ok: boolean;
@@ -1449,6 +1488,9 @@ async function quietDeploy(env: Record<string, string>): Promise<{
       ...env,
       COMPLIANCE_CEREMONY_FILE: (await sharedTestCeremony()).file,
     };
+  }
+  if (!("SECURITY_COUNCIL_SAFE" in env)) {
+    env = { ...env, SECURITY_COUNCIL_SAFE: LOCAL_COUNCIL };
   }
   const lines: string[] = [];
   const realLog = console.log;
@@ -1495,12 +1537,17 @@ describe("launch-shaped deployment on the in-process chain", function () {
   let record: LaunchRecord;
   let govSafe: string;
   let guardianSafe: string;
+  let councilSafe: string;
   const govOwners = Array.from(
     { length: 5 },
     () => ethers.Wallet.createRandom().address,
   );
   const guardianOwners = Array.from(
     { length: 3 },
+    () => ethers.Wallet.createRandom().address,
+  );
+  const councilOwners = Array.from(
+    { length: 5 },
     () => ethers.Wallet.createRandom().address,
   );
 
@@ -1513,12 +1560,14 @@ describe("launch-shaped deployment on the in-process chain", function () {
     ).deploy("Fee Coin", "FEE", 6);
     govSafe = await installSafe(govOwners, 3);
     guardianSafe = await installSafe(guardianOwners, 2);
+    councilSafe = await installSafe(councilOwners, 3);
     ceremony = await writeTestCeremony(HARDHAT, 3, 4);
     run = await quietDeploy({
       ...NO_KEY_ENV,
       DEPLOYMENTS_DIR: deployDir,
       GOV_SAFE: govSafe,
       GUARDIAN_SAFE: guardianSafe,
+      SECURITY_COUNCIL_SAFE: councilSafe,
       STAKING_TOKEN: await usdcLike.getAddress(),
       FEE_ASSETS: await feeToken.getAddress(),
       MIN_STAKE: "1000",
@@ -1584,14 +1633,16 @@ describe("launch-shaped deployment on the in-process chain", function () {
     });
   });
 
-  it("reads both Safes' owners and records them when they are disjoint", function () {
+  it("reads all three Safes' owners and records them when they are disjoint", function () {
     expect(run.output).to.contain(
-      "Safe owners disjoint: Gov 3-of-5, Guardian 2-of-3",
+      "Safe owners disjoint: Gov 3-of-5, Guardian 2-of-3, Security council 3-of-5",
     );
     expect(record.governance.safeOwners).to.deep.equal({
       GOV_SAFE: { owners: govOwners, threshold: 3 },
       GUARDIAN_SAFE: { owners: guardianOwners, threshold: 2 },
+      SECURITY_COUNCIL_SAFE: { owners: councilOwners, threshold: 3 },
     });
+    expect(record.governance.securityCouncilSafe).to.equal(councilSafe);
   });
 
   it("puts the reverting stub in the four multisig slots and real verifiers everywhere else", async function () {
@@ -1633,7 +1684,7 @@ describe("launch-shaped deployment on the in-process chain", function () {
     );
   });
 
-  it("wires the verifier registry: bound, sole self-administered slot writer, Timelock governor, guardian, live slots", async function () {
+  it("wires the verifier registry: bound, sole self-administered slot writer, Timelock governor, council, live slots", async function () {
     const registryAddr = record.contracts.verifierRegistry;
     expect(registryAddr).to.match(/^0x[0-9a-fA-F]{40}$/);
     const registry = await ethers.getContractAt(
@@ -1652,6 +1703,10 @@ describe("launch-shaped deployment on the in-process chain", function () {
       false,
     );
     expect(await registry.governor()).to.equal(record.governance.timelock);
+    expect(await registry.securityCouncil()).to.equal(councilSafe);
+    expect(
+      await darkPool.hasRole(await darkPool.HARD_PAUSER_ROLE(), councilSafe),
+    ).to.equal(true);
     expect(await registry.heldShutVerifier()).to.equal(
       record.contracts.revertingVerifier,
     );
@@ -1990,6 +2045,23 @@ describe("Kage module deployment on the in-process chain", function () {
       ).to.contain(
         `The search start block ${latest + 1000} (KAGE_SCHEDULE_FROM_BLOCK) is above the latest block ${latest}`,
       );
+      const lateRecordFile = path.join(DEPLOY_DIR, "kage-late-start.json");
+      const lateRecord = JSON.parse(fs.readFileSync(recordFile, "utf8")) as {
+        meta: { startBlock: number };
+      };
+      lateRecord.meta.startBlock = latest + 1000;
+      fs.writeFileSync(lateRecordFile, JSON.stringify(lateRecord));
+      expect(
+        await rejectionOf(
+          checkScheduledKageRegistration(lateRecordFile, id, {
+            fromBlock: null,
+            rangeBlocks: 3,
+          }),
+        ),
+      ).to.contain(
+        `The search start block ${latest + 1000} (the record's startBlock in ${lateRecordFile}) is above the ` +
+          `latest block ${latest}`,
+      );
     } finally {
       console.log = realLog;
     }
@@ -2217,19 +2289,19 @@ describe("archive-deployment.sh", function () {
   const deployments = DEPLOY_DIR;
   let name: string;
 
-  function archive(deploymentName: string): {
+  function archive(
+    deploymentName: string,
+    env: Record<string, string> = {},
+    script: string = path.join(root, "scripts/archive-deployment.sh"),
+  ): {
     status: number | null;
     output: string;
   } {
-    const r = spawnSync(
-      "bash",
-      [path.join(root, "scripts/archive-deployment.sh"), deploymentName],
-      {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...process.env, DEPLOYMENTS_DIR: deployments },
-      },
-    );
+    const r = spawnSync("bash", [script, deploymentName], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, DEPLOYMENTS_DIR: deployments, ...env },
+    });
     return { status: r.status, output: `${r.stdout}${r.stderr}` };
   }
 
@@ -2480,6 +2552,14 @@ describe("archive-deployment.sh", function () {
         },
         "verifierSlots[0] names ../DepositVerifier, which is not a verifier this archive knows",
       ],
+      [
+        "spaced-verifier",
+        (r) => {
+          r.verifierSlots[2].verifier = `TransferVerifier ${transfer.codeHash}`;
+          r.verifierSlots[2].codeHash = source.verifierSlots[0].codeHash;
+        },
+        `verifierSlots[2] names TransferVerifier ${transfer.codeHash}, which is not a verifier this archive knows`,
+      ],
     ];
     for (const [label, tamper, message] of cases) {
       const record = JSON.parse(JSON.stringify(source)) as typeof source;
@@ -2494,6 +2574,148 @@ describe("archive-deployment.sh", function () {
       expect(r.output, label).to.contain(
         "the compiled verifiers are not the code",
       );
+      expect(r.output, label).to.contain(message);
+      expect(
+        fs.existsSync(path.join(deployments, "archives", broken)),
+        label,
+      ).to.equal(false);
+    }
+  });
+
+  it("refuses before archiving anything when a compiled verifier artifact is missing", function () {
+    const tree = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "archive-tree-")),
+    );
+    try {
+      // The package as the script sees it, with every input linked from the real one except one compiled verifier.
+      const pkg = path.join(tree, "evm-contracts");
+      fs.mkdirSync(path.join(pkg, "scripts"), { recursive: true });
+      const script = path.join(pkg, "scripts/archive-deployment.sh");
+      fs.copyFileSync(path.join(root, "scripts/archive-deployment.sh"), script);
+      fs.symlinkSync(
+        path.join(root, "../circuits"),
+        path.join(tree, "circuits"),
+      );
+      fs.symlinkSync(path.join(root, "contracts"), path.join(pkg, "contracts"));
+      fs.symlinkSync(
+        path.join(root, "node_modules"),
+        path.join(pkg, "node_modules"),
+      );
+      const compiled = path.join(pkg, "artifacts/contracts");
+      fs.mkdirSync(path.join(compiled, "verifiers"), { recursive: true });
+      fs.symlinkSync(
+        path.join(root, "artifacts/contracts/verifiers-stub"),
+        path.join(compiled, "verifiers-stub"),
+      );
+      const realVerifiers = path.join(root, "artifacts/contracts/verifiers");
+      for (const entry of fs.readdirSync(realVerifiers)) {
+        if (entry === "JoinVerifier.sol") continue;
+        fs.symlinkSync(
+          path.join(realVerifiers, entry),
+          path.join(compiled, "verifiers", entry),
+        );
+      }
+      const copy = `${name}-no-compiled-join`;
+      fs.copyFileSync(
+        path.join(deployments, `${name}.json`),
+        path.join(deployments, `${copy}.json`),
+      );
+      const r = archive(copy, {}, script);
+      expect(r.status, r.output).to.equal(1);
+      expect(r.output).to.contain(
+        `compiled verifier not found: ${path.join(compiled, "verifiers/JoinVerifier.sol/HonkVerifier.json")}; ` +
+          "run hardhat compile first",
+      );
+      expect(fs.existsSync(path.join(deployments, "archives", copy))).to.equal(
+        false,
+      );
+    } finally {
+      fs.rmSync(tree, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses, and leaves no archive, when an archived compiled verifier is not the code it checked", function () {
+    const source = JSON.parse(
+      fs.readFileSync(path.join(deployments, `${name}.json`), "utf8"),
+    ) as { verifierSlots: LaunchRecord["verifierSlots"] };
+    const transfer = source.verifierSlots[2];
+    expect(transfer.verifier).to.equal("TransferVerifier");
+    const shim = fs.mkdtempSync(path.join(os.tmpdir(), "archive-cp-"));
+    try {
+      // A cp that swaps the archived TransferVerifier artifact after copying it, as a change mid-run would.
+      const realCp = spawnSync("bash", ["-c", "command -v cp"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      fs.writeFileSync(
+        path.join(shim, "cp"),
+        [
+          "#!/usr/bin/env bash",
+          `"${realCp}" "$@" || exit`,
+          'dest="${@: -1}"',
+          'case "${dest}" in */verifiers/TransferVerifier.json) printf \'{"deployedBytecode":"0x00"}\' > "${dest}" ;; esac',
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      const copy = `${name}-swapped-copy`;
+      fs.copyFileSync(
+        path.join(deployments, `${name}.json`),
+        path.join(deployments, `${copy}.json`),
+      );
+      const r = archive(copy, { PATH: `${shim}:${process.env.PATH ?? ""}` });
+      expect(r.status, r.output).to.equal(1);
+      expect(r.output).to.contain("archived copies differ from the build");
+      expect(r.output).to.contain(
+        `TransferVerifier runtime code keccak256 ${ethers.keccak256("0x00")}, record verifierSlots[2] ` +
+          transfer.codeHash,
+      );
+      expect(fs.existsSync(path.join(deployments, "archives", copy))).to.equal(
+        false,
+      );
+    } finally {
+      fs.rmSync(shim, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a record whose verifier slot entry or verifier name is not plain data", function () {
+    const source = JSON.parse(
+      fs.readFileSync(path.join(deployments, `${name}.json`), "utf8"),
+    ) as { verifierSlots: unknown[] };
+    const cases: [string, (r: typeof source) => void, string][] = [
+      [
+        "slot-number",
+        (r) => {
+          r.verifierSlots[0] = 5;
+        },
+        "Cannot index number",
+      ],
+      [
+        "verifier-object",
+        (r) => {
+          (r.verifierSlots[1] as { verifier: unknown }).verifier = {
+            name: "WithdrawVerifier",
+          };
+        },
+        "cannot read the deployed verifier code hashes",
+      ],
+      [
+        "verifier-empty",
+        (r) => {
+          (r.verifierSlots[3] as { verifier: unknown }).verifier = "";
+        },
+        "verifierSlots[3] names missing, which is not a verifier this archive knows",
+      ],
+    ];
+    for (const [label, tamper, message] of cases) {
+      const record = JSON.parse(JSON.stringify(source)) as typeof source;
+      tamper(record);
+      const broken = `${name}-${label}`;
+      fs.writeFileSync(
+        path.join(deployments, `${broken}.json`),
+        JSON.stringify(record),
+      );
+      const r = archive(broken);
+      expect(r.status, label).to.not.equal(0);
       expect(r.output, label).to.contain(message);
       expect(
         fs.existsSync(path.join(deployments, "archives", broken)),
@@ -2778,11 +3000,13 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
     const guardianOwners = randomOwners(3);
     const gov = await installSafe(govOwners, 3);
     const guardian = await installSafe(guardianOwners, 2);
+    const council = await installSafe(randomOwners(5), 3);
     const base: Record<string, string> = {
       ...NO_KEY_ENV,
       FORCE_LAUNCH_RULES: "1",
       GOV_SAFE: gov,
       GUARDIAN_SAFE: guardian,
+      SECURITY_COUNCIL_SAFE: council,
       STAKING_TOKEN: usdcLike,
       FEE_ASSETS: feeToken,
       MIN_STAKE: "1000",
@@ -2869,6 +3093,32 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
         `shares owner(s) ${govOwners[0]}`,
       ],
       [
+        "council as an EOA",
+        { SECURITY_COUNCIL_SAFE: eoa },
+        `SECURITY_COUNCIL_SAFE ${eoa} has no code on network hardhat`,
+      ],
+      [
+        "council that is the Gov Safe",
+        { SECURITY_COUNCIL_SAFE: gov },
+        `SECURITY_COUNCIL_SAFE and GOV_SAFE are the same address (${gov})`,
+      ],
+      [
+        "council threshold not above the guardian's",
+        { SECURITY_COUNCIL_SAFE: await installSafe(randomOwners(5), 2) },
+        "holds the DarkPool hard pause and the exit-verifier suspension and must need more signatures than " +
+          `GUARDIAN_SAFE ${guardian} (2-of-3)`,
+      ],
+      [
+        "council sharing an owner with the guardian",
+        {
+          SECURITY_COUNCIL_SAFE: await installSafe(
+            [guardianOwners[1], ...randomOwners(4)],
+            3,
+          ),
+        },
+        `shares owner(s) ${guardianOwners[1]} with SECURITY_COUNCIL_SAFE`,
+      ],
+      [
         "1-of-N Safe",
         { GUARDIAN_SAFE: await installSafe(randomOwners(3), 1) },
         "threshold 1-of-3 is below 2",
@@ -2931,6 +3181,9 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
     );
     expect(lastOutput).to.contain(
       "GUARDIAN_SAFE: v1.4.1 SafeProxy over singleton v1.4.1 SafeL2 (canonical)",
+    );
+    expect(lastOutput).to.contain(
+      "SECURITY_COUNCIL_SAFE: v1.4.1 SafeProxy over singleton v1.4.1 SafeL2 (canonical)",
     );
   });
 });

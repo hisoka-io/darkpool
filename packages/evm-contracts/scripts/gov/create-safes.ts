@@ -1,11 +1,12 @@
 /**
- * Creates the Gov Safe and the Guardian Safe from the canonical Safe v1.4.1 deployments (SafeL2 singleton,
- * SafeProxyFactory, CompatibilityFallbackHandler), or adopts them when they already exist with exactly this
- * configuration. Safe addresses are CREATE2-deterministic in (owners, threshold, SAFE_SALT_NONCE).
+ * Creates the Gov Safe, the Guardian Safe and the security council Safe from the canonical Safe v1.4.1 deployments
+ * (SafeL2 singleton, SafeProxyFactory, CompatibilityFallbackHandler), or adopts them when they already exist with
+ * exactly this configuration. Safe addresses are CREATE2-deterministic in (owners, threshold, SAFE_SALT_NONCE).
  *
  * Required env:
  *   SAFE_OWNERS_FILE  JSON: { "gov": { "threshold": 3, "owners": [5 addresses] },
- *                             "guardian": { "threshold": 2, "owners": [3 addresses] } }
+ *                             "guardian": { "threshold": 2, "owners": [3 addresses] },
+ *                             "council": { "threshold": 3, "owners": [5 addresses] } }
  * Optional env:
  *   SAFE_SALT_NONCE   uint256 salt nonce (default 0)
  *   SAFES_OUT         output path (default <DEPLOYMENTS_DIR or deployments/>/<network>-safes.json)
@@ -30,7 +31,7 @@ import {
 
 function safeConfig(
   owners: Record<string, unknown>,
-  key: "gov" | "guardian",
+  key: "gov" | "guardian" | "council",
 ): SafeConfig {
   const entry = owners[key];
   if (typeof entry !== "object" || entry === null) {
@@ -73,6 +74,7 @@ async function main(): Promise<void> {
   const owners = readJsonObject(ownersFile, "SAFE_OWNERS_FILE");
   const gov = safeConfig(owners, "gov");
   const guardian = safeConfig(owners, "guardian");
+  const council = safeConfig(owners, "council");
   const nonce = saltNonce();
   const out =
     process.env.SAFES_OUT ??
@@ -88,11 +90,20 @@ async function main(): Promise<void> {
   console.log(
     `  Guardian:  ${guardian.threshold}-of-${guardian.owners.length}`,
   );
-  const shared = gov.owners.filter((owner) => guardian.owners.includes(owner));
-  if (shared.length > 0) {
-    console.log(
-      `  WARNING: ${shared.join(", ")} own both Safes; the pauser/veto separation then rests on key custody.`,
+  console.log(`  Council:   ${council.threshold}-of-${council.owners.length}`);
+  for (const [name, other] of [
+    ["Gov", gov],
+    ["Council", council],
+  ] as const) {
+    const shared = other.owners.filter((owner) =>
+      guardian.owners.includes(owner),
     );
+    if (shared.length > 0) {
+      console.log(
+        `  WARNING: ${shared.join(", ")} own both the ${name} and the Guardian Safe; that role split then rests on ` +
+          "key custody.",
+      );
+    }
   }
 
   await assertCanonicalSafeStack(ethers.provider);
@@ -109,8 +120,21 @@ async function main(): Promise<void> {
     "Guardian Safe",
     log,
   );
-  if (govSafe.address === guardianSafe.address) {
-    throw new Error("Gov Safe and Guardian Safe resolved to the same address.");
+  const councilSafe = await ensureSafe(
+    submitter,
+    council,
+    nonce,
+    "Security council Safe",
+    log,
+  );
+  if (
+    new Set([govSafe.address, guardianSafe.address, councilSafe.address])
+      .size !== 3
+  ) {
+    throw new Error(
+      `Gov ${govSafe.address}, Guardian ${guardianSafe.address} and council ${councilSafe.address} Safes are not ` +
+        "three distinct addresses.",
+    );
   }
 
   const record = {
@@ -139,12 +163,21 @@ async function main(): Promise<void> {
       txHash: guardianSafe.txHash,
       gasUsed: guardianSafe.gasUsed.toString(),
     },
+    council: {
+      address: councilSafe.address,
+      threshold: council.threshold,
+      owners: council.owners,
+      created: councilSafe.created,
+      txHash: councilSafe.txHash,
+      gasUsed: councilSafe.gasUsed.toString(),
+    },
   };
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify(record, null, 2));
   console.log();
   console.log(`GOV_SAFE=${govSafe.address}`);
   console.log(`GUARDIAN_SAFE=${guardianSafe.address}`);
+  console.log(`SECURITY_COUNCIL_SAFE=${councilSafe.address}`);
   console.log(`Record: ${out}`);
 }
 

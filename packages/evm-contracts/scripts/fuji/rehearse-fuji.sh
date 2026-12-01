@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Avalanche Fuji pre-freeze test build, as a dry run on a local anvil fork (MODE=fork, the default) or live on
 # Fuji (MODE=live):
-#   test tokens (mUSDC, mWETH, mDAI) -> fresh Gov (3-of-5) and Guardian (2-of-3) Safe owners -> Safes ->
+#   test tokens (mUSDC, mWETH, mDAI) -> fresh Gov (3-of-5), Guardian (2-of-3) and council (3-of-5) Safe owners -> Safes ->
 #   deploy.ts (full stack, Kage module on) -> Kage registration through Gov Safe -> Timelock, checked before and
 #   after execution -> independent cast wiring checks -> gas priced at the live Fuji gas price.
 #
@@ -115,7 +115,7 @@ FORK_BLOCK=$(cast block-number --rpc-url "$RPC")
 echo "  start block ${FORK_BLOCK}"
 
 # Nothing from the operator's shell or .env may steer the rehearsal.
-unset GOV_SAFE GUARDIAN_SAFE STAKING_TOKEN KAGE_STAKING_TOKEN FEE_ASSETS SWAP_ROUTER COMPLIANCE_SECRET_KEY \
+unset GOV_SAFE GUARDIAN_SAFE SECURITY_COUNCIL_SAFE STAKING_TOKEN KAGE_STAKING_TOKEN FEE_ASSETS SWAP_ROUTER COMPLIANCE_SECRET_KEY \
   COMPLIANCE_PUBLIC_KEY_X COMPLIANCE_PUBLIC_KEY_Y LOCAL_TEST_COMPLIANCE_SECRET_KEY MULTISIG_VERIFIERS \
   COMPLIANCE_CEREMONY_FILE COMPLIANCE_CEREMONY_OUT COMPLIANCE_SHARES_DIR COMPLIANCE_THRESHOLD COMPLIANCE_COMMITTEE_SIZE \
   KAGE_MODULE KAGE_EXIT_DELAY_SECS FORCE_LAUNCH_RULES ALLOW_REDEPLOY TIMELOCK_SALT WAIT_FOR_DELAY DRY_RUN \
@@ -164,9 +164,9 @@ MWETH=$(jq -r '.tokens.mWETH.address' "$WORK/tokens.json")
 MDAI=$(jq -r '.tokens.mDAI.address' "$WORK/tokens.json")
 
 if [ "$REUSE" = 1 ]; then
-  echo "[4/8] Reusing the recorded Gov and Guardian Safes"
+  echo "[4/8] Reusing the recorded Gov, Guardian and security council Safes"
 else
-echo "[4/8] Generating Safe owners and creating Gov and Guardian Safes..."
+echo "[4/8] Generating Safe owners and creating Gov, Guardian and security council Safes..."
 OWNER_KEYS_OUT="$OWNER_KEYS" SAFE_OWNERS_OUT="$DEPLOY_DIR/fuji-safe-owners.json" \
   hh scripts/gov/generate-owners.ts | tee "$WORK/owners.log"
 step_begin
@@ -176,6 +176,8 @@ step_end "safes"
 fi
 GOV=$(jq -r '.gov.address' "$DEPLOY_DIR/fuji-safes.json")
 GUARD=$(jq -r '.guardian.address' "$DEPLOY_DIR/fuji-safes.json")
+COUNCIL=$(jq -r '.council.address // empty' "$DEPLOY_DIR/fuji-safes.json")
+[ -n "$COUNCIL" ] || fail "$DEPLOY_DIR/fuji-safes.json records no security council Safe; create the three Safes afresh"
 
 echo "[5/8] Compliance key ceremony (3-of-5, local participants), then the Howl stack (Kage module on, governance delay ${GOV_DELAY_SECS}s)..."
 CEREMONY="$WORK/compliance-ceremony.json"
@@ -185,7 +187,7 @@ COMPLIANCE_SHARES_DIR="$SHARES_DIR" COMPLIANCE_CEREMONY_OUT="$CEREMONY" \
 grep -q "Compliance key ceremony complete" "$WORK/ceremony.log" || fail "compliance key ceremony"
 step_begin
 COMPLIANCE_CEREMONY_FILE="$CEREMONY" \
-GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" STAKING_TOKEN="$MWETH" KAGE_STAKING_TOKEN="$MWETH" \
+GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" SECURITY_COUNCIL_SAFE="$COUNCIL" STAKING_TOKEN="$MWETH" KAGE_STAKING_TOKEN="$MWETH" \
   FEE_ASSETS="$MUSDC,$MWETH,$MDAI" KAGE_MODULE=on \
   TIMELOCK_MIN_DELAY_SECS="$GOV_DELAY_SECS" ADMIN_TRANSFER_DELAY_SECS="$GOV_DELAY_SECS" ALLOW_SHORT_GOVERNANCE_DELAY=1 \
   hh scripts/deploy.ts | tee "$WORK/deploy.log"
@@ -278,14 +280,14 @@ COST_AT_25_NAVAX=$(cast from-wei "$(python3 -c "print($TOTAL_GAS * 25 * 10**9)")
 
 jq -n --argjson chainId "$CHAIN_ID" --arg fork "$FORK_RPC_URL" --argjson forkBlock "$FORK_BLOCK" \
   --arg deployer "$DEPLOYER" --argjson nonceBefore "$NONCE_BEFORE" --argjson nonceAfter "$NONCE_AFTER" \
-  --arg gov "$GOV" --arg guardian "$GUARD" --slurpfile tokens "$WORK/tokens.json" --slurpfile record "$RECORD" \
+  --arg gov "$GOV" --arg guardian "$GUARD" --arg council "$COUNCIL" --slurpfile tokens "$WORK/tokens.json" --slurpfile record "$RECORD" \
   --argjson steps "$STEP_GAS" --argjson totalGas "$TOTAL_GAS" --argjson txs "$TX_COUNT" \
   --arg gasPrice "$LIVE_GAS_PRICE" --arg baseFee "$LIVE_BASE_FEE" --arg cost "$COST_AVAX" --arg cost25 "$COST_AT_25_NAVAX" \
   --arg opId "$OP_ID" --arg startBlock "${START_BLOCK}" --argjson passed "$(grep -c '^PASS' "$CHECKS")" \
   --arg mode "$MODE" --arg spent "$SPENT_AVAX" \
   '{label: (if $mode == "live" then "Avalanche Fuji pre-freeze test build (testnet)" else "Avalanche Fuji pre-freeze test build: dry run on an anvil fork" end), mode: $mode, chainId: $chainId,
     forkSource: $fork, forkBlock: $forkBlock, deployer: $deployer, deployerNonce: {before: $nonceBefore, after: $nonceAfter},
-    safes: {gov: $gov, guardian: $guardian}, tokens: $tokens[0].tokens, contracts: $record[0].contracts,
+    safes: {gov: $gov, guardian: $guardian, council: $council}, tokens: $tokens[0].tokens, contracts: $record[0].contracts,
     governance: $record[0].governance, kage: {registrationOperation: $opId},
     poolStartBlockOnFork: $startBlock, wiringChecksPassed: $passed,
     gas: {steps: $steps, total: $totalGas, transactions: $txs},

@@ -107,7 +107,8 @@ async function deployContract(name: string, args: unknown[] = []) {
 }
 
 async function deployRegistryPool() {
-  const [deployer, gov, guardian, alice, outsider] = await ethers.getSigners();
+  const [deployer, gov, guardian, alice, outsider, council] =
+    await ethers.getSigners();
   const poseidon = await deployContract("Poseidon2");
   const standard: string[] = [];
   for (const name of STANDARD) standard.push(await deployHonk(name));
@@ -126,6 +127,7 @@ async function deployRegistryPool() {
     timelockAddr,
     DELAY,
     guardian.address,
+    council.address,
     heldShut,
     genesis,
   ])) as unknown as VerifierRegistry;
@@ -149,7 +151,7 @@ async function deployRegistryPool() {
         guardian.address,
         timelockAddr,
         registryAddr,
-        gov.address,
+        council.address,
       ],
     ],
     {
@@ -176,6 +178,7 @@ async function deployRegistryPool() {
     guardian,
     alice,
     outsider,
+    council,
     timelock,
     timelockAddr,
     registry,
@@ -470,6 +473,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           f.timelockAddr,
           DELAY,
           f.guardian.address,
+          f.council.address,
           f.heldShut,
           [],
         ),
@@ -724,7 +728,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
   });
 
   describe("an exit circuit's live verifier is suspended, never removed, and for at most 72 h", function () {
-    it("withdraw_multisig's live verifier cannot be removed by the guardian or the governor, only suspended", async function () {
+    it("withdraw_multisig's live verifier cannot be removed by the guardian or the governor, only suspended by the council", async function () {
       const f = await loadFixture(deployRegistryPool);
       const p = await proveWithdraw(await withdrawInputs(f));
       const pair = {
@@ -758,25 +762,25 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       )
         .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
         .withArgs(WITHDRAW_MULTISIG, pinned);
-      await expect(f.registry.connect(f.guardian).suspend(pinned))
+      await expect(f.registry.connect(f.council).suspend(pinned))
         .to.emit(f.pool, "ExitCircuitSuspended")
         .and.not.to.emit(f.pool, "VerifierUpdated");
       expect(await f.pool.verifier(WITHDRAW_MULTISIG)).to.equal(pinned);
     });
 
-    it("the guardian suspends the live withdraw verifier instantly; it reopens by itself 72 h later, anyone then clears the record, and it is suspendable once", async function () {
+    it("the council suspends the live withdraw verifier instantly; it reopens by itself 72 h later, anyone then clears the record, and it is suspendable once", async function () {
       const f = await loadFixture(deployRegistryPool);
       const p = await proveWithdraw(await withdrawInputs(f));
       const w = f.standard[WITHDRAW];
       expect(await f.registry.EXIT_SUSPENSION()).to.equal(EXIT_SUSPENSION);
-      const tx = await f.registry.connect(f.guardian).suspend(w);
+      const tx = await f.registry.connect(f.council).suspend(w);
       const block = await ethers.provider.getBlock(
         (await tx.wait())!.blockNumber,
       );
       const until = BigInt(block!.timestamp) + EXIT_SUSPENSION;
       await expect(tx)
         .to.emit(f.registry, "VerifierSuspended")
-        .withArgs(WITHDRAW, w, until, f.guardian.address)
+        .withArgs(WITHDRAW, w, until, f.council.address)
         .and.to.emit(f.pool, "ExitCircuitSuspended")
         .withArgs(WITHDRAW, until);
       expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(until);
@@ -807,7 +811,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(0n);
       expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
 
-      await expect(f.registry.connect(f.guardian).suspend(w))
+      await expect(f.registry.connect(f.council).suspend(w))
         .to.be.revertedWithCustomError(f.registry, "SuspensionAlreadyUsed")
         .withArgs(w);
       await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
@@ -815,18 +819,20 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .withArgs(WITHDRAW);
     });
 
-    it("only a live exit verifier is suspendable, by the guardian or governor; the governor lifts early and an activation ends a suspension", async function () {
+    it("only a live exit verifier is suspendable, by the council alone; the governor lifts early and an activation ends a suspension", async function () {
       const f = await loadFixture(deployRegistryPool);
       const p = await proveWithdraw(await withdrawInputs(f));
-      await expect(f.registry.connect(f.guardian).suspend(f.standard[DEPOSIT]))
+      await expect(f.registry.connect(f.council).suspend(f.standard[DEPOSIT]))
         .to.be.revertedWithCustomError(f.registry, "NotExitCircuit")
         .withArgs(DEPOSIT);
-      await expect(f.registry.connect(f.guardian).suspend(f.outsider.address))
+      await expect(f.registry.connect(f.council).suspend(f.outsider.address))
         .to.be.revertedWithCustomError(f.registry, "NotActive")
         .withArgs(f.outsider.address);
-      await expect(f.registry.connect(f.outsider).suspend(f.standard[WITHDRAW]))
-        .to.be.revertedWithCustomError(f.registry, "NotGuardianOrGovernor")
-        .withArgs(f.outsider.address);
+      for (const caller of [f.outsider, f.guardian, f.gov]) {
+        await expect(f.registry.connect(caller).suspend(f.standard[WITHDRAW]))
+          .to.be.revertedWithCustomError(f.registry, "NotSecurityCouncil")
+          .withArgs(caller.address);
+      }
 
       const replacement = registration(
         await deployHonk("WithdrawVerifier"),
@@ -840,12 +846,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           statement: p.publicInputs,
         }),
       );
-      await expect(f.registry.connect(f.guardian).suspend(replacement.verifier))
+      await expect(f.registry.connect(f.council).suspend(replacement.verifier))
         .to.be.revertedWithCustomError(f.registry, "NotLive")
         .withArgs(replacement.verifier);
 
       const claim = f.standard[PUBLIC_CLAIM];
-      await (await f.registry.connect(f.guardian).suspend(claim)).wait();
+      await (await f.registry.connect(f.council).suspend(claim)).wait();
       await expect(
         govern(
           f,
@@ -861,12 +867,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       expect(await f.pool.verifier(PUBLIC_CLAIM)).to.equal(claim);
 
       const [, nextClosureAt] = await f.pool.exitState();
-      await expect(f.registry.connect(f.guardian).suspend(f.standard[WITHDRAW]))
+      await expect(f.registry.connect(f.council).suspend(f.standard[WITHDRAW]))
         .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
         .withArgs(nextClosureAt);
       await time.increaseTo(nextClosureAt);
       await (
-        await f.registry.connect(f.guardian).suspend(f.standard[WITHDRAW])
+        await f.registry.connect(f.council).suspend(f.standard[WITHDRAW])
       ).wait();
       await govern(
         f,
@@ -1017,7 +1023,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
   });
 
   describe("launch control burns for good", function () {
-    it("after the guardian burns it, nobody holds instant removal, suspension or the emergency declaration; the governor keeps only its delayed removal", async function () {
+    it("after the guardian burns it, nobody holds instant removal or the emergency declaration; the governor keeps its delayed removal and the council its bounded suspension", async function () {
       const f = await loadFixture(deployRegistryPool);
       await expect(f.registry.connect(f.guardian).burnLaunchControl())
         .to.emit(f.registry, "LaunchControlBurned")
@@ -1037,7 +1043,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           .to.be.revertedWithCustomError(f.registry, "NotGuardianOrGovernor")
           .withArgs(caller.address);
         await expect(f.registry.connect(caller).suspend(f.standard[WITHDRAW]))
-          .to.be.revertedWithCustomError(f.registry, "NotGuardianOrGovernor")
+          .to.be.revertedWithCustomError(f.registry, "NotSecurityCouncil")
           .withArgs(caller.address);
       }
       await expect(
@@ -1134,7 +1140,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .withArgs(since);
     });
 
-    it("every state-changing registry function is classified: governor adds, guardian-or-governor restricts, one bind", function () {
+    it("every state-changing registry function is classified: governor adds, guardian-or-governor restricts, the council closes, one bind", function () {
       const declared: string[] = [];
       VerifierRegistry__factory.createInterface().forEachFunction((fn) => {
         if (fn.stateMutability !== "view" && fn.stateMutability !== "pure")
@@ -1150,6 +1156,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           "register",
           "remove",
           "setGuardian",
+          "setSecurityCouncil",
           "suspend",
         ].sort(),
       );
@@ -1263,6 +1270,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         f.timelockAddr,
         DELAY,
         f.guardian.address,
+        f.council.address,
         f.heldShut,
         f.standard.map((v, i) => registration(v, i, STANDARD[i])),
       ])) as unknown as VerifierRegistry;
@@ -1307,6 +1315,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         await timelock.getAddress(),
         0,
         guardian.address,
+        hardPauser.address,
         heldShut,
         [registration(deposit, DEPOSIT, "DepositVerifier")],
       ])) as unknown as VerifierRegistry;
@@ -1342,7 +1351,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses a genesis that lists one circuit twice or names a zero governor or guardian", async function () {
-      const [deployer, , guardian] = await ethers.getSigners();
+      const [deployer, council, guardian] = await ethers.getSigners();
       const heldShut = await (
         await deployContract("RevertingVerifier")
       ).getAddress();
@@ -1366,18 +1375,46 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       );
       const factory = await ethers.getContractFactory("VerifierRegistry");
       await expect(
-        factory.deploy(timelock, 0, guardian.address, heldShut, [a, b]),
+        factory.deploy(
+          timelock,
+          0,
+          guardian.address,
+          council.address,
+          heldShut,
+          [a, b],
+        ),
       )
         .to.be.revertedWithCustomError(factory, "GenesisCircuitTaken")
         .withArgs(DEPOSIT);
       await expect(
-        factory.deploy(ethers.ZeroAddress, 0, guardian.address, heldShut, []),
+        factory.deploy(
+          ethers.ZeroAddress,
+          0,
+          guardian.address,
+          council.address,
+          heldShut,
+          [],
+        ),
       ).to.be.revertedWithCustomError(factory, "ZeroAddress");
       await expect(
-        factory.deploy(timelock, 0, ethers.ZeroAddress, heldShut, []),
+        factory.deploy(
+          timelock,
+          0,
+          ethers.ZeroAddress,
+          council.address,
+          heldShut,
+          [],
+        ),
       ).to.be.revertedWithCustomError(factory, "ZeroAddress");
       await expect(
-        factory.deploy(timelock, 0, guardian.address, guardian.address, []),
+        factory.deploy(
+          timelock,
+          0,
+          guardian.address,
+          council.address,
+          guardian.address,
+          [],
+        ),
       )
         .to.be.revertedWithCustomError(factory, "NoCode")
         .withArgs(guardian.address);
