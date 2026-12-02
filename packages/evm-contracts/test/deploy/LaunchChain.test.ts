@@ -15,6 +15,7 @@ import {
   assertFeeAssets,
   assertSafeControls,
   assertSafeSingleton,
+  assertNoSafeOwnsAnother,
   assertSafeOwnersDisjoint,
   assertStakingToken,
   ForkedNetworkMetadataError,
@@ -593,6 +594,88 @@ describe("launch-chain rules: pure checks", function () {
       expect(message).to.contain(
         `shares owner(s) ${c} with SECURITY_COUNCIL_SAFE`,
       );
+    });
+
+    it("refuses a security council that shares an owner with the Gov Safe off the test chains", function () {
+      const message = errorOf(() =>
+        assertSafeOwnersDisjoint(
+          ETHEREUM,
+          ownership("GOV_SAFE", [a, b, c, d, e], 3n),
+          ownership("SECURITY_COUNCIL_SAFE", [f, g, d.toLowerCase()], 2n),
+        ),
+      );
+      expect(message).to.contain("SECURITY_COUNCIL_SAFE");
+      expect(message).to.contain(`shares owner(s) ${d} with GOV_SAFE`);
+      expect(message).to.contain("must have disjoint owners");
+    });
+
+    it("passes a security council disjoint from the Gov Safe, and only reports an overlap on a test chain", function () {
+      expect(
+        assertSafeOwnersDisjoint(
+          ARBITRUM_ONE,
+          ownership("GOV_SAFE", [a, b, c, d, e], 3n),
+          ownership("SECURITY_COUNCIL_SAFE", [f, g], 2n),
+        ),
+      ).to.deep.equal([]);
+      expect(
+        assertSafeOwnersDisjoint(
+          ARBITRUM_SEPOLIA,
+          ownership("GOV_SAFE", [a, b, c, d, e], 3n),
+          ownership("SECURITY_COUNCIL_SAFE", [b, f, g], 2n),
+        ),
+      ).to.deep.equal([b]);
+    });
+  });
+
+  describe("Safe listed as an owner of another Safe", function () {
+    const [a, b, c, d, e, f] = Array.from(
+      { length: 6 },
+      () => ethers.Wallet.createRandom().address,
+    );
+    const gov = ownership("GOV_SAFE", [a, b, c], 2n);
+    const guardian = ownership("GUARDIAN_SAFE", [d, e], 2n);
+    const addresses = new Map([
+      ["GOV_SAFE", gov.address],
+      ["GUARDIAN_SAFE", guardian.address],
+      ["SECURITY_COUNCIL_SAFE", ethers.Wallet.createRandom().address],
+    ]);
+
+    it("passes Safes whose owners are none of the three", function () {
+      expect(
+        assertNoSafeOwnsAnother(
+          ETHEREUM,
+          [gov, guardian, ownership("SECURITY_COUNCIL_SAFE", [f, a], 2n)],
+          addresses,
+        ),
+      ).to.deep.equal([]);
+    });
+
+    it("refuses a council that lists the Gov Safe as an owner off the test chains", function () {
+      const council = ownership(
+        "SECURITY_COUNCIL_SAFE",
+        [gov.address.toLowerCase(), e, f],
+        2n,
+      );
+      const message = errorOf(() =>
+        assertNoSafeOwnsAnother(ETHEREUM, [gov, guardian, council], addresses),
+      );
+      expect(message).to.contain("GOV_SAFE owns SECURITY_COUNCIL_SAFE");
+      expect(message).to.contain("no Safe may list");
+    });
+
+    it("reports a nested Safe owner without refusing it on a test chain", function () {
+      const council = ownership(
+        "SECURITY_COUNCIL_SAFE",
+        [guardian.address, f],
+        2n,
+      );
+      expect(
+        assertNoSafeOwnsAnother(
+          ARBITRUM_SEPOLIA,
+          [gov, guardian, council],
+          addresses,
+        ),
+      ).to.deep.equal(["GUARDIAN_SAFE owns SECURITY_COUNCIL_SAFE"]);
     });
   });
 
@@ -2840,6 +2923,45 @@ describe("Safe ownership checks on the in-process chain", function () {
     );
   });
 
+  it("warns, without refusing, when the council shares an owner with the Gov Safe on a test chain", async function () {
+    const shared = ethers.Wallet.createRandom().address;
+    const owners = Array.from(
+      { length: 9 },
+      () => ethers.Wallet.createRandom().address,
+    );
+    const govSafe = ethers.Wallet.createRandom().address;
+    const guardianSafe = ethers.Wallet.createRandom().address;
+    const councilSafe = ethers.Wallet.createRandom().address;
+    await ethers.provider.send("hardhat_setCode", [
+      govSafe,
+      safeCode([shared, ...owners.slice(0, 4)], 3),
+    ]);
+    await ethers.provider.send("hardhat_setCode", [
+      guardianSafe,
+      safeCode(owners.slice(4, 7), 2),
+    ]);
+    await ethers.provider.send("hardhat_setCode", [
+      councilSafe,
+      safeCode([shared, ...owners.slice(7)], 3),
+    ]);
+    const r = await quietDeploy({
+      ...NO_KEY_ENV,
+      GOV_SAFE: govSafe,
+      GUARDIAN_SAFE: guardianSafe,
+      SECURITY_COUNCIL_SAFE: councilSafe,
+      STAKING_TOKEN: "",
+      FEE_ASSETS: "",
+      MIN_STAKE: "",
+      MIN_STAKE_FLOOR: "",
+      MULTISIG_VERIFIERS: "",
+    });
+    expect(r.ok, r.output.slice(-2000)).to.equal(true);
+    expect(r.output).to.contain(
+      `WARNING: SECURITY_COUNCIL_SAFE shares owner(s) ${shared} with GOV_SAFE; accepted only on test chain 31337.`,
+    );
+    expect(r.output).to.not.contain("Safe owners disjoint:");
+  });
+
   it("refuses, before any transaction, a Safe address whose code does not answer as a Safe", async function () {
     const [deployer] = await ethers.getSigners();
     const notASafe = ethers.Wallet.createRandom().address;
@@ -3117,6 +3239,16 @@ describe("Safe controls and forced launch rules on the in-process chain", functi
           ),
         },
         `shares owner(s) ${guardianOwners[1]} with SECURITY_COUNCIL_SAFE`,
+      ],
+      [
+        "council sharing an owner with the Gov Safe",
+        {
+          SECURITY_COUNCIL_SAFE: await installSafe(
+            [govOwners[2], ...randomOwners(4)],
+            3,
+          ),
+        },
+        `shares owner(s) ${govOwners[2]} with GOV_SAFE`,
       ],
       [
         "1-of-N Safe",

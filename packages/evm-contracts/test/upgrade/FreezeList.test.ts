@@ -27,6 +27,7 @@ import {
   mintIncomingNote,
   mintSelfNote,
   newSeededTree,
+  writeVerifierSlot,
 } from "../helpers/fixtures";
 import {
   NO_BOUND,
@@ -1130,7 +1131,7 @@ describe("Freeze list: values every pool reader depends on", function () {
       await mined(f.pool.connect(f.hardPauser).liftHardPause());
       await time.increase(730 * 24 * 60 * 60);
       await mined(governance.setVerifier(1, ethers.ZeroAddress));
-      await mined(governance.setVerifier(1, f.stubs[0]));
+      await mined(writeVerifierSlot(f.pool, f.upgrader, 1, f.stubs[0]));
       await mined(f.pool.connect(f.admin).freezeKernel());
       const logs = await ethers.provider.getLogs({
         fromBlock: f.initReceipt.blockNumber,
@@ -1989,18 +1990,14 @@ describe("Freeze list: values every pool reader depends on", function () {
         }
         for (let id = 0; id < CIRCUIT_COUNT; id++) {
           if (id !== c.id)
-            await mined(
-              f.pool.connect(f.upgrader).setVerifier(id, f.rejecting),
-            );
+            await mined(writeVerifierSlot(f.pool, f.upgrader, id, f.rejecting));
         }
-        await mined(f.pool.connect(f.upgrader).setVerifier(c.id, f.rejecting));
+        await mined(writeVerifierSlot(f.pool, f.upgrader, c.id, f.rejecting));
         await expect(send(f, v)).to.be.revertedWithCustomError(
           f.pool,
           "InvalidProof",
         );
-        await mined(
-          f.pool.connect(f.upgrader).setVerifier(c.id, f.stubs[c.id]),
-        );
+        await mined(writeVerifierSlot(f.pool, f.upgrader, c.id, f.stubs[c.id]));
         await mined(send(f, v));
       });
     }

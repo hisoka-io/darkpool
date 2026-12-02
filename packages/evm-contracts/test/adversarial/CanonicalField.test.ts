@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import type { EventLog } from "ethers";
-import { COMPLIANCE_PK } from "../helpers/fixtures";
+import { COMPLIANCE_PK, writeVerifierSlot } from "../helpers/fixtures";
 import {
   BN254_FR,
   NO_BOUND,
@@ -224,9 +224,14 @@ describe("canonical-field guard on every public-input word", function () {
       const reducing = (await (
         await ethers.getContractFactory("ReducingStubVerifier")
       ).deploy()) as unknown as ReducingStubVerifier;
-      await pool.darkPool
-        .connect(pool.upgrader)
-        .setVerifier(CIRCUIT_WITHDRAW, await reducing.getAddress());
+      await (
+        await writeVerifierSlot(
+          pool.darkPool,
+          pool.upgrader,
+          CIRCUIT_WITHDRAW,
+          await reducing.getAddress(),
+        )
+      ).wait();
       const controller = await deployController(pool.darkPool);
       await pool.darkPool
         .connect(pool.upgrader)

@@ -287,6 +287,8 @@ contract SecurityRequirementsInvariant {
     MockERC20 internal tokenA;
     MockERC20 internal tokenB;
     StubVerifier internal stub;
+    /// @dev This contract is the pool's verifier registry; an exit-slot write must be the one it reports live.
+    mapping(uint256 => address) public liveVerifier;
 
     function setUp() public {
         tokenA = new MockERC20("A", "A", 18);
@@ -497,7 +499,9 @@ contract SecurityRequirementsInvariant {
     ///      delays a swap.
     function test_knownGap_S7_verifierSwapIsInstantInContract() public {
         handler.deposit(41, false, false);
-        pool.setVerifier(CIRCUIT_WITHDRAW, address(new RevertingVerifier()));
+        address reverting = address(new RevertingVerifier());
+        liveVerifier[CIRCUIT_WITHDRAW] = reverting;
+        pool.setVerifier(CIRCUIT_WITHDRAW, reverting);
         handler.honestExit(0);
         require(
             handler.honestExitBlocked(),

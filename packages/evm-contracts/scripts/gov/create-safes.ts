@@ -91,17 +91,16 @@ async function main(): Promise<void> {
     `  Guardian:  ${guardian.threshold}-of-${guardian.owners.length}`,
   );
   console.log(`  Council:   ${council.threshold}-of-${council.owners.length}`);
-  for (const [name, other] of [
-    ["Gov", gov],
-    ["Council", council],
+  for (const [name, safe, otherName, other] of [
+    ["Gov", gov, "Guardian", guardian],
+    ["Council", council, "Guardian", guardian],
+    ["Council", council, "Gov", gov],
   ] as const) {
-    const shared = other.owners.filter((owner) =>
-      guardian.owners.includes(owner),
-    );
+    const shared = safe.owners.filter((owner) => other.owners.includes(owner));
     if (shared.length > 0) {
       console.log(
-        `  WARNING: ${shared.join(", ")} own both the ${name} and the Guardian Safe; that role split then rests on ` +
-          "key custody.",
+        `  WARNING: ${shared.join(", ")} own both the ${name} and the ${otherName} Safe; that role split then rests ` +
+          "on key custody.",
       );
     }
   }

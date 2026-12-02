@@ -18,6 +18,7 @@ interface Vm {
 uint256 constant BUDGET = 72 hours;
 uint256 constant COOLDOWN = 72 hours;
 uint256 constant MAX_WARP = 100 hours;
+address constant NEXT_COUNCIL = address(0xC0C1);
 
 /// @dev Gives the registry's governor an address with code; every governor call is pranked from it.
 contract GovernorAccount {}
@@ -30,13 +31,16 @@ contract GovernorAccount {}
  *      pool state: after every call the handler sends each exit entrypoint an empty statement, which a closed exit
  *      refuses in its modifier and an open one refuses in its body. Each successful call also advances a model of the
  *      rule kept apart from the pool (one episode of 72 h from its first closure, ending early once nothing placed in
- *      it runs, then a 72 h cooldown), and every observation must match it.
+ *      it runs, then a 72 h cooldown), and every observation must match it. The hard pause role itself is granted,
+ *      revoked, renounced and handed to a new council in every order, each step from a random role, and after every
+ *      step no account but the registry's current council may hold it.
  */
 contract ExitBudgetHandler {
     Vm internal constant vm =
         Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-    uint256 internal constant ROLES = 6;
+    uint256 internal constant ROLES = 7;
     uint256 internal constant EXIT_COUNT = 3;
+    bytes32 internal constant HARD_PAUSER_ROLE = keccak256("HARD_PAUSER_ROLE");
 
     DarkPool public immutable pool;
     VerifierRegistry public immutable registry;
@@ -52,6 +56,8 @@ contract ExitBudgetHandler {
     bool public startedInCooldown;
     bool public modelMismatch;
     bool public closedByNonCouncil;
+    bool public heldByNonCouncil;
+    uint256 public rotations;
     uint256 public modelEnd;
     uint256 public modelNext;
     bool internal modelHardPaused;
@@ -86,10 +92,11 @@ contract ExitBudgetHandler {
     function hardPause(uint8 role) external {
         bool before = _anyClosed();
         address caller = _role(role);
+        address current = registry.securityCouncil();
         vm.prank(caller);
         try pool.hardPause() {
             ++closingCalls;
-            if (caller != council) closedByNonCouncil = true;
+            if (caller != current) closedByNonCouncil = true;
             _modelOpen();
             modelHardPaused = true;
         } catch {}
@@ -110,10 +117,11 @@ contract ExitBudgetHandler {
         bool before = _anyClosed();
         address live = registry.liveVerifier(exitCircuit(exit));
         address caller = _role(role);
+        address current = registry.securityCouncil();
         vm.prank(caller);
         try registry.suspend(live) {
             ++closingCalls;
-            if (caller != council) closedByNonCouncil = true;
+            if (caller != current) closedByNonCouncil = true;
             _modelOpen();
             modelSuspended[exit % EXIT_COUNT] = true;
         } catch {}
@@ -172,6 +180,54 @@ contract ExitBudgetHandler {
         registry.activate(address(v));
         ++replacements;
         _modelReopen(exit);
+        _observe(before);
+    }
+
+    function grantHardPause(uint8 role, uint8 account) external {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try pool.grantRole(HARD_PAUSER_ROLE, _role(account)) {} catch {}
+        _observe(before);
+    }
+
+    function revokeHardPause(uint8 role, uint8 account) external {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try pool.revokeRole(HARD_PAUSER_ROLE, _role(account)) {} catch {}
+        _observe(before);
+    }
+
+    function renounceHardPause(uint8 account) external {
+        bool before = _anyClosed();
+        address who = _role(account);
+        vm.prank(who);
+        try pool.renounceRole(HARD_PAUSER_ROLE, who) {} catch {}
+        _observe(before);
+    }
+
+    function setSecurityCouncil(uint8 role, uint8 account) external {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try registry.setSecurityCouncil(_role(account)) {} catch {}
+        _observe(before);
+    }
+
+    /// @dev The documented rotation, one step at a time with the holder set checked between steps: the admin
+    ///      revokes the hard pause from the current council, the governor names `account`, the admin grants it.
+    function rotateCouncil(uint8 account) external {
+        bool before = _anyClosed();
+        address current = registry.securityCouncil();
+        address next = _role(account);
+        vm.prank(admin);
+        try pool.revokeRole(HARD_PAUSER_ROLE, current) {} catch {}
+        _checkHolders();
+        vm.prank(governor);
+        try registry.setSecurityCouncil(next) {
+            vm.prank(admin);
+            try pool.grantRole(HARD_PAUSER_ROLE, next) {
+                ++rotations;
+            } catch {}
+        } catch {}
         _observe(before);
     }
 
@@ -241,7 +297,26 @@ contract ExitBudgetHandler {
             (modelHardPaused || modelSuspended[i % EXIT_COUNT]);
     }
 
+    function _checkHolders() internal {
+        address current = registry.securityCouncil();
+        address[7] memory everyone = [
+            council,
+            NEXT_COUNCIL,
+            guardian,
+            governor,
+            pauser,
+            admin,
+            address(0xBAD)
+        ];
+        for (uint256 i; i < everyone.length; ++i) {
+            address a = everyone[i];
+            if (a != current && pool.hasRole(HARD_PAUSER_ROLE, a))
+                heldByNonCouncil = true;
+        }
+    }
+
     function _observe(bool closedBefore) internal {
+        _checkHolders();
         bool anyClosed;
         for (uint256 i; i < EXIT_COUNT; ++i) {
             bool closed = isClosed(exitCircuit(i));
@@ -278,13 +353,17 @@ contract ExitBudgetHandler {
             selector == ExitControls.ExitSuspended.selector;
     }
 
+    /// @dev Role 0 is whoever the registry names as council now; role 5 is the original council once rotated away.
     function _role(uint8 role) internal view returns (address) {
         uint256 r = role % ROLES;
-        if (r == 0) return council;
+        if (r == 0) return registry.securityCouncil();
         if (r == 1) return guardian;
         if (r == 2) return governor;
         if (r == 3) return pauser;
         if (r == 4) return admin;
+        if (r == 5)
+            return
+                registry.securityCouncil() == council ? NEXT_COUNCIL : council;
         return address(0xBAD);
     }
 }
@@ -399,6 +478,14 @@ contract ExitBudgetInvariant {
         );
     }
 
+    /// @dev Checked after every handler step, including between the steps of a rotation.
+    function invariant_onlyTheCouncilHoldsTheHardPause() public view {
+        require(
+            !handler.heldByNonCouncil(),
+            "an account other than the security council held HARD_PAUSER_ROLE"
+        );
+    }
+
     function invariant_exitsMatchTheEpisodeModel() public view {
         require(
             !handler.modelMismatch(),
@@ -457,6 +544,32 @@ contract ExitBudgetInvariant {
                 !handler.modelMismatch() &&
                 !handler.closedByNonCouncil(),
             "the handler flagged a run that kept the budget"
+        );
+    }
+
+    function test_handlerRotatesTheCouncilAndRefusesOtherHolders() public {
+        handler.grantHardPause(4, 6);
+        handler.grantHardPause(4, 5);
+        handler.setSecurityCouncil(2, 5);
+        require(
+            handler.rotations() == 0,
+            "a refused step counted as a rotation"
+        );
+        handler.rotateCouncil(5);
+        require(handler.rotations() == 1, "the documented rotation failed");
+        require(
+            registry.securityCouncil() == NEXT_COUNCIL &&
+                pool.hasRole(pool.HARD_PAUSER_ROLE(), NEXT_COUNCIL) &&
+                !pool.hasRole(pool.HARD_PAUSER_ROLE(), COUNCIL),
+            "the rotation left the hard pause with the wrong holder"
+        );
+        handler.hardPause(5);
+        require(!handler.isClosed(1), "the old council still closed an exit");
+        handler.hardPause(0);
+        require(handler.isClosed(1), "the new council could not hard pause");
+        require(
+            !handler.heldByNonCouncil() && !handler.closedByNonCouncil(),
+            "the handler flagged a run that kept the holder rule"
         );
     }
 }

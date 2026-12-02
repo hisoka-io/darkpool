@@ -11,6 +11,13 @@ import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
+/// @notice The two registry reads the pool makes before it lets the registry's word decide an exit switch.
+interface IExitSwitchRegistry {
+    function securityCouncil() external view returns (address);
+
+    function liveVerifier(uint256 circuitId) external view returns (address);
+}
+
 /**
  * @title DarkPoolAdmin
  * @notice DarkPool's cold code: initialization and the lazy-root migration, verifier-slot writes, settlement-module
@@ -48,6 +55,11 @@ library DarkPoolAdmin {
             encodedParams,
             (DarkPool.InitParams)
         );
+        if (p.pauser == address(0)) revert ExitControls.ZeroPauser();
+        if (p.hardPauser == address(0)) revert ExitControls.ZeroHardPauser();
+        if (p.upgrader == address(0)) revert DarkPool.ZeroUpgrader();
+        if (p.verifierRegistry == address(0))
+            revert DarkPool.ZeroVerifierRegistry();
         _setVerifier(v, CIRCUIT_DEPOSIT, p.depositVerifier);
         _setVerifier(v, CIRCUIT_WITHDRAW, p.withdrawVerifier);
         _setVerifier(v, CIRCUIT_TRANSFER, p.transferVerifier);
@@ -59,6 +71,15 @@ library DarkPoolAdmin {
         _setVerifier(v, CIRCUIT_SPLIT_MULTISIG, p.splitMultisigVerifier);
         _setVerifier(v, CIRCUIT_JOIN_MULTISIG, p.joinMultisigVerifier);
 
+        v.registry = p.verifierRegistry;
+        // A registry that names a council gets it as the one hard pauser, so bindPool's check that the council holds
+        // the role also proves nobody else does. A registry that cannot answer leaves every later grant refused.
+        (bool named, address council) = _tryReadRegistry(
+            p.verifierRegistry,
+            abi.encodeCall(IExitSwitchRegistry.securityCouncil, ())
+        );
+        if (named && p.hardPauser != council)
+            revert ExitControls.HardPauserNotCouncil(p.hardPauser, council);
         rotateComplianceKey(c, p.compliancePkX, p.compliancePkY, overlap);
 
         tree.init(MERKLE_TREE_DEPTH);
@@ -88,9 +109,10 @@ library DarkPoolAdmin {
         emit MerkleTreeLib.CheckpointSaved(latest, n);
     }
 
-    /// @dev The zero address suspends an exit circuit. Any other write to a suspended exit circuit's slot (the
-    ///      registry's lift or a replacement's activation) reopens it, and ends the episode when that was the last
-    ///      closure running in it.
+    /// @dev The zero address suspends an exit circuit. Any other write to an exit circuit's slot must be the
+    ///      calling registry's live verifier for it, which refuses a registry that holds an exit shut by swapping in
+    ///      a reverting verifier on its own clock. Such a write to a suspended exit circuit (the registry's lift or a
+    ///      replacement's activation) reopens it, and ends the episode when that was the last closure running in it.
     function setVerifier(
         DarkPool.VerifierStorage storage v,
         ExitControls.ExitStorage storage $,
@@ -100,6 +122,18 @@ library DarkPoolAdmin {
         if (newVerifier == address(0)) {
             _suspendExit($, circuitId);
             return;
+        }
+        if (_isExitCircuit(circuitId)) {
+            address live = _readRegistry(
+                msg.sender,
+                abi.encodeCall(IExitSwitchRegistry.liveVerifier, (circuitId))
+            );
+            if (newVerifier != live)
+                revert ExitControls.ExitVerifierNotLive(
+                    circuitId,
+                    newVerifier,
+                    live
+                );
         }
         _setVerifier(v, circuitId, newVerifier);
         uint256 mask = $.suspendedExits;
@@ -116,14 +150,53 @@ library DarkPoolAdmin {
         ExitControls.ExitStorage storage $,
         uint256 circuitId
     ) private {
-        if (
-            circuitId != CIRCUIT_WITHDRAW &&
-            circuitId != CIRCUIT_PUBLIC_CLAIM &&
-            circuitId != CIRCUIT_WITHDRAW_MULTISIG
-        ) revert ExitControls.NotExitCircuit(circuitId);
+        if (!_isExitCircuit(circuitId))
+            revert ExitControls.NotExitCircuit(circuitId);
         uint256 until = _openClosure($);
         $.suspendedExits |= uint16(1 << circuitId);
         emit ExitControls.ExitCircuitSuspended(circuitId, until);
+    }
+
+    function _isExitCircuit(uint256 circuitId) private pure returns (bool) {
+        return
+            circuitId == CIRCUIT_WITHDRAW ||
+            circuitId == CIRCUIT_PUBLIC_CLAIM ||
+            circuitId == CIRCUIT_WITHDRAW_MULTISIG;
+    }
+
+    /// @dev Refuses unless `account` is the bound registry's security council. A registry that is unset (a pool
+    ///      upgraded in place from before the binding) or does not answer refuses every grant.
+    function requireSecurityCouncil(
+        DarkPool.VerifierStorage storage v,
+        address account
+    ) external view {
+        address council = _readRegistry(
+            v.registry,
+            abi.encodeCall(IExitSwitchRegistry.securityCouncil, ())
+        );
+        if (account != council)
+            revert ExitControls.HardPauserNotCouncil(account, council);
+    }
+
+    /// @dev One address-returning view call; anything but a clean 32-byte address answer fails closed.
+    function _readRegistry(
+        address registry,
+        bytes memory call
+    ) private view returns (address) {
+        (bool ok, address answer) = _tryReadRegistry(registry, call);
+        if (!ok) revert ExitControls.RegistryUnreadable(registry);
+        return answer;
+    }
+
+    function _tryReadRegistry(
+        address registry,
+        bytes memory call
+    ) private view returns (bool, address) {
+        (bool ok, bytes memory ret) = registry.staticcall(call);
+        if (!ok || ret.length != 32) return (false, address(0));
+        uint256 word = abi.decode(ret, (uint256));
+        if (word > type(uint160).max) return (false, address(0));
+        return (true, address(uint160(word)));
     }
 
     function registerSettlementModule(
