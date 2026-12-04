@@ -12,29 +12,38 @@ In this repository:
 - Solidity: `contracts/keystore/Keystore.sol` and `contracts/interfaces/IKeystore.sol`, with stateful Foundry
   invariants for the recency window (`test/invariant/KeystoreInvariant.t.sol`).
 - `planKeySweep` in `@hisoka/wallets/tx` for key-owned notes (section 5).
-- The `keystore_register` and `keystore_rotate` circuits, their verifiers, the TypeScript tree and signer and the
-  golden vector pinned in all three languages are built on Grumpkin and the tagged sponge (section 6) as the next
-  step of the note-format work.
+- Noir: the keystore library and the spend rule in `packages/circuits/shared` (`keystore.nr`, `spend.nr`) and the
+  `keystore_register` and `keystore_rotate` circuits (`packages/circuits/keystore/`), on Grumpkin and the note
+  format's tagged sponge.
+- TypeScript: hashes, mutation rules, the tree rebuilt from events and the signer in `@hisoka/wallets/keystore`.
+- Golden vectors (account id, commitments, leaves, roots, the signed message, the empty root and the account owner)
+  pinned in Noir, TypeScript and Solidity.
 
-The next milestone is the spend side: spend circuits that accept account-owned notes (section 6).
+Every spend circuit accepts both owner kinds (section 6). The pool's `requireSpendable` call and the keystore
+verifiers land with the pool wiring.
 
 ## 1. Accounts, leaves and the tree
 
 ```
-account_id      = P2([ACCOUNT_DOMAIN, slot, acc_secret])
-key_commit      = P2([KEY_DOMAIN, account_id, K.x, K.y])           spend key or scheduled key
-recovery_commit = P2([RECOVERY_DOMAIN, account_id, R.x, R.y])      0 = no recovery key
-leaf            = P2([LEAF_DOMAIN, account_id, nk_hash, version, spend_commit, recovery_commit,
-                      pending_commit, pending_eta])
-node            = P2([left, right, level])                          empty leaf 0, depth 20
+account_id      = H_KS_ACCOUNT([slot, acc_secret])
+key_commit      = H_KS_KEY([account_id, K.x, K.y])                 spend key or scheduled key
+recovery_commit = H_KS_RECOVERY([account_id, R.x, R.y])            0 = no recovery key
+leaf            = H_KS_LEAF([account_id, nk_hash, version, spend_commit, recovery_commit,
+                             pending_commit, pending_eta])
+node            = Poseidon2([left, right, level])                  empty leaf 0, depth 20
 ```
 
-`P2(x)` is `Poseidon2::hash(x, x.len())`. Domains are `keccak256(label) % BN254_Fr` with labels
-`hisoka.keystore.{account,key,recovery,leaf}.v1`. The empty-tree root is
-`0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4`, pinned in Noir, TypeScript and Solidity.
+`H_X` is the note format's tagged sponge (`docs/design/note-format.md` section 3: a 64-bit tag in the capacity
+word, the top 8 bytes of `keccak256(label)`), with labels `hisoka.keystore.account`, `hisoka.keystore.key`,
+`hisoka.keystore.recovery`, `hisoka.keystore.leaf` and `hisoka.keystore.msg` (the signed message, section 2). The node
+is the note tree's untagged node: a leaf is a tagged hash, so no leaf equals a node. The empty-tree root
+`0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4` depends on the node alone (every leaf of the
+empty tree is 0) and is pinned in Noir (`keystore.nr`, recomputed by a test), TypeScript (`keystore/constants.ts`,
+recomputed by `KeystoreTree.create`) and Solidity (`Keystore.EMPTY_ROOT`, compared with the TypeScript tree by
+`Keystore.test.ts`).
 
 - `account_id` commits to its slot. It is written once, by `register`, and every mutation copies it and `nk_hash`
-  from the old leaf, so an account has exactly one leaf position and one nullifier-key commitment for life.
+  from the old leaf, so an account has exactly one leaf position and one base nullifier point for life.
   A thief who learns `acc_secret` cannot reach the account's notes from another slot.
 - `version` grows by one per mutation, so a slot never holds the same leaf twice and a root never returns. That
   makes every signed transition single-use and lets `supersededAt` be written once per root.
@@ -64,12 +73,11 @@ schedule. After a RECOVER the owner likewise opens its leaf, keeps spending unti
 | SET_RECOVERY | recovery key   | `new_commit` becomes the recovery commitment                          |
 
 - **One signature per mutation.** The rotate circuit verifies one Schnorr signature with the in-circuit Grumpkin
-  Schnorr check that group spends use (FROST-GRUMPKIN-POSEIDON2-v1). A cold key signs it alone (FROST with one signer, `signKeystoreAction`); a guardian group signs
-  it with FROST. The same holds for the spend key, so a FROST group key can sit in the leaf as the spend key and a
+  Schnorr check every spend uses (FROST-GRUMPKIN-POSEIDON2-v1). A cold key signs it alone (FROST with one signer,
+  `signKeystoreAction`); a guardian group signs it with FROST. The same holds for the spend key, so a FROST group key can sit in the leaf as the spend key and a
   member change is one RECOVER or SCHEDULE.
 - **The message binds the transition, not the root:**
-  `P2([ACTION_KEYSTORE, chain_id, op, slot, old_leaf, new_leaf])`, with `ACTION_KEYSTORE` in the FROST action
-  family. Another account's mutation changes the root, never this account's leaves, so a guardian signature survives
+  `H_KS_MSG([chain_id, op, slot, old_leaf, new_leaf])`; its tag separates it from every spend message. Another account's mutation changes the root, never this account's leaves, so a guardian signature survives
   contention and only the proof is redone at the signed time (tested on chain). `chain_id` is a public input the
   contract compares with `block.chainid`. The message binds the chain, and the leaves bind the instance: two
   keystores hold the same leaf only when one is seeded from the other (section 4), and there re-landing a signed
@@ -200,48 +208,55 @@ place for one 0.86M-gas mutation however many notes the account holds, and recov
 the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new
 identity and keep the sweep for plain-key addresses.
 
-**The self-mint owner pin.** With per-address blinds every change owner differs, so the pin binds
-the account, never the owner hash: a change output of an account-owned note must open to the spender's
-`account_id` and `NK.x` with a free blind (section 6). Cost about two permutations, about 160 gates per pinned
-output [estimate: 79 to 80 gates per Poseidon2 permutation, measured on the keystore path]. Key-owned change keeps
-the plain pin `owner_out == owner_in` (+1 to +2 gates [estimate]).
+**The self-mint owner pin.** A key owner's change, split and join outputs carry the input's own owner
+(`owner_out == owner_in`). An account owner's carry the spender's account under the input's own `NK_d.x` with a free
+blind, `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind_out]), NK_d.x])`, so each change owner differs while the pin
+binds the account; a join's second input opens the same way under its own blind. Measured: 147 gates per pinned
+output over plain owner equality (section 6).
 
 ## 6. Plugging into the note format
 
-The note format (`docs/design/note-format.md`) sets `owner = H_OWNER([AK.x, AK.y, NK.x])` with
-64-bit capacity tags and spends by a Schnorr signature of `AK` over the action. The keystore plugs in as the
-account kind of a typed owner slot, with no further note-format change:
+The note format (`docs/design/note-format.md`) carries the owner in one typed slot with two kinds that no public
+value tells apart:
 
 ```
-key owner      = H_OWNER([AK.x, AK.y, NK.x])                tag hisoka.howl.owner            0x665812e0bacdba9a
-handle         = H_HANDLE([account_id, blind])              tag hisoka.howl.owner.handle     0x4577f17b553a6373
-account owner  = H_OWNER_ACCOUNT([handle, NK.x])            tag hisoka.howl.owner.account    0x1872ffb67dc742d1
-leaf.nk_hash   = NK.x
+key owner      = H_OWNER([AK_d.x, AK_d.y, NK_d.x])          tag hisoka.howl.owner            0x665812e0bacdba9a
+handle_d       = H_HANDLE([account_id, blind_d])            tag hisoka.howl.owner.handle     0x4577f17b553a6373
+account owner  = H_OWNER_ACCOUNT([handle_d, NK_d.x])        tag hisoka.howl.owner.account    0x1872ffb67dc742d1
+NK_d           = NK + rn_d * G                              leaf.nk_hash = NK.x
 ```
 
-- An account address carries `handle`, `NK` and `V`. The payer computes the owner from `handle` and `NK.x`, so the
-  payment output binds ciphertext word 4 (`NK.x`, which compliance needs for `c * NK`) exactly as a key address
-  does, and the payer never sees `account_id`.
-- A spend of an account-owned note proves, privately: the owner opens to `(account_id, blind, NK.x)`; `NK = nk * G`
-  with `NK.x == leaf.nk_hash`, which fixes the nullifier key per account; `account_id` derives from
-  `(slot, acc_secret)`; the leaf is in `ks_root`; `AK` is the key live at `now`
-  (`keystore_lib::authorize_key`); the Schnorr signature of `AK` over the action, as for a key-owned note.
-- The owner kind stays private: every spend carries the public inputs `ks_root` and `now`, and the contract
-  calls `IKeystore.requireSpendable(ks_root, now)` for every spend, so key-owned and account-owned spends look
-  identical on chain. A key-owned spend passes the current root and the circuit leaves it unconstrained.
-- Costs. Circuit: `authorize_key` (keystore leaf, key commitment, account id, the live-key rule and the 20-level
-  path) adds 2,048 gates over a circuit that already pays the u64 range table, as every spend does (4,859 against
-  2,811 for the same inputs without it; measured in a probe crate kept outside this repository, reproduced when the
-  spend side lands). With a depth-20 keystore path added, the note circuits
-  withdraw (12,490 gates) and transfer (15,405) stay at LOG_N 14; join reaches 17,044, 665 gates over LOG_N 14, so the join port is
-  where the keystore saving work goes (the one-permutation tagged key commitment and one shared path for two notes
-  of one account are the first two levers). Chain: `requireSpendable` as one cold external call costs 5,414 gas
-  (current root) or 7,808 (superseded), measured; inlined into DarkPool it would be about 2.2k / 4.5k [estimate] at
-  the price of DarkPool bytecode, close to its EIP-170 budget, and of the structural pause separation in section 4.
-- Curve. Keys are on Grumpkin: the keystore rotate circuit verifies the Grumpkin Schnorr check (one two-point MSM)
-  and hashes with the tagged sponge (the key commitment absorbs in one permutation instead of two). The leaf layout,
-  tree, contract, events and TypeScript tree stay as they are; the keystore is a fresh `Keystore` deployment with its
-  regenerated verifiers.
+- **Addresses.** An account address carries `handle_d`, `NK_d` and `V_d`, each from its own per-address value (a
+  blind, a nullifier tweak, a view tweak), so two addresses of one account share no item: not the handle, not the
+  nullifier point, not the view point (tested in Noir and TypeScript). The keystore leaf keeps the base point `NK`
+  only. A payer computes the owner from `handle_d` and `NK_d.x` and never sees `account_id`; the payment output binds
+  ciphertext word 4 (`NK_d.x`, which compliance needs for `c * NK_d`) as it does for a key address. Payments,
+  deposits and postings take either kind of address.
+- **The spend** (`shared::spend::authorize`), privately: the nullifier scalar `nk` of the input's own address (the
+  wallet's mod-q witness, below) gives `NK_d = nk * G`, whose x enters the owner and whose scalar alone gives the
+  nullifier. For an account owner the circuit also proves: the owner opens to `(account_id, blind_d, NK_d.x)`;
+  `account_id` derives from `(slot, acc_secret)`; `NK_d - rn_d * G` is a valid point whose x is the leaf's `nk_hash`;
+  the key that signs the action is the leaf's key live at `now` (the low word of the time word); the leaf is in
+  `ks_root`. A key owner passes `is_account = false` and an all-zero keystore witness, which nothing binds.
+- **One statement.** Every spend carries `ks_root` beside the time word (`bound, time_word, ks_root, hook_root, C.x,
+C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every spend, so key-owned and
+  account-owned spends look identical on chain; a key owner passes the current root, which its proof leaves
+  unconstrained.
+- **One nullifier per note** (red-team T7). The nullifier reads one scalar, the one whose G-multiple's x is the
+  owner's `NK_d.x`, so every accepted witness is `+-nk_d mod q` with the same nullifier. Tested: the base scalar
+  negated (`q - nk`) and the tweak negated (as `q - rn` and as `p - rn`) fail; both negated give the same nullifier;
+  `nk + rn` reduced mod p instead of mod q fails in both overflow ranges.
+- **The mod-q witness.** The address scalar `s = (nk + rn_d) mod q` is proven as is when below p. When it falls in
+  `[p, q)` (probability about 2^-127) the wallet proves `q - s`, whose point is `-NK_d`, and moves the tweak witness to
+  `-(2nk + rn_d) mod q` (or `-rn_d mod q`), so that `-NK_d - r * G` is `+-NK` (`accountSpendScalars` in
+  `@hisoka/wallets`, tested at each range).
+- **Costs, measured** (bb gates, before any trim): the keystore owner slot with `ks_root` membership adds 2,372
+  (withdraw) to 2,520 (join) gates; the per-address point (`NK_d - rn_d * G` on the curve, x equal to the leaf's)
+  adds 656 more; the account-id pin of self outputs adds 147 per output; the payee kind adds 78 to transfer and the
+  address kind 79 to deposit and posting. Totals: withdraw 13,886 and split 15,937 (LOG_N 14), transfer 16,950 and
+  join 18,658 (LOG_N 15, over the 16,379 ceiling); the join trim works from these numbers. Chain: `requireSpendable`
+  as one cold external call cost 5,414 gas (current root) or 7,808 (superseded) on the earlier keystore build;
+  re-measured with the pool wiring.
 
 ## 7. Recovery model and passkeys (design)
 
@@ -297,13 +312,10 @@ leaf.nk_hash   = NK.x
 
 ## 9. Measured (nargo 1.0.0, bb 5.3.0, solc 0.8.28 cancun, hardhat)
 
-| item                                   | value                                                                             |
-| -------------------------------------- | --------------------------------------------------------------------------------- |
-| `keystore_register`                    | 3,731 gates, LOG_N 12 (247 ACIR opcodes)                                          |
-| `keystore_rotate`                      | 12,095 gates, LOG_N 14 (4,992 ACIR opcodes)                                       |
-| register transaction (real proof)      | 804,364 to 805,048 gas                                                            |
-| rotate transaction (real proof, 4 ops) | 856,657 to 857,545 gas observed across runs (proof bytes vary per run)            |
-| `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded                                          |
-| `Keystore` deployed bytecode           | 2,762 bytes (optimizer runs 1; runs 200 costs 68 bytes and 23 gas more per check) |
-| verifiers                              | 16,305 bytes (register), 16,856 bytes (rotate)                                    |
-| DarkPool                               | untouched by the keystore, 23,646 bytes                                           |
+| item                                   | value                                                                        |
+| -------------------------------------- | ---------------------------------------------------------------------------- |
+| `keystore_register`                    | 3,580 gates, LOG_N 12                                                        |
+| `keystore_rotate`                      | 8,169 gates, LOG_N 13 (one Grumpkin Schnorr check)                           |
+| register and rotate transactions       | re-measured when the keystore verifiers land with the pool wiring            |
+| `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded (contract unchanged by the port)    |
+| `Keystore` deployed bytecode           | 2,762 bytes (optimizer runs 1; runs 200 costs 68 bytes and 23 gas more each) |

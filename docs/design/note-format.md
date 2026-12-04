@@ -48,24 +48,31 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 `(len, tag)` pairs never share an IV, and the tag costs zero gates. A tag value is the top 8 bytes of
 `keccak256(label)`.
 
-| name          | label                       | value                | inputs                         |
-| ------------- | --------------------------- | -------------------- | ------------------------------ |
-| CORE          | `hisoka.howl.core`          | `0xa9d4f7b128b7a98a` | 7                              |
-| LEAF          | `hisoka.howl.leaf`          | `0x450c025ae6a1c343` | 3                              |
-| OWNER         | `hisoka.howl.owner`         | `0x665812e0bacdba9a` | 3                              |
-| NF            | `hisoka.howl.nf`            | `0xf70de79c250c01e8` | 3                              |
-| PSI           | `hisoka.howl.psi`           | `0x210fd2280b370d7e` | 1                              |
-| ENC           | `hisoka.howl.enc`           | `0x92ce6d9c6c1cfd4a` | keystream, leaf seed (s. 8)    |
-| ENC_CORE      | `hisoka.howl.enc.core`      | `0xde4becf84a2bbd78` | keystream, core seed (s. 8)    |
-| OUT           | `hisoka.howl.out`           | `0x72906650fa9146ed` | sender record stream (s. 8)    |
-| WRAP          | `hisoka.howl.wrap`          | `0xca6ffa3c88fc3286` | 1                              |
-| RULE          | `hisoka.howl.rule`          | `0x615ec4df74acccdd` | typed rule struct (section 11) |
-| MSG_WITHDRAW  | `hisoka.howl.msg.withdraw`  | `0x313f6ed0970287c4` | 5                              |
-| MSG_TRANSFER  | `hisoka.howl.msg.transfer`  | `0x27393155388e0b0f` | 7                              |
-| MSG_JOIN      | `hisoka.howl.msg.join`      | `0x8743ab6d1ae821ba` | 4                              |
-| MSG_SPLIT     | `hisoka.howl.msg.split`     | `0xca3ae47ef40f9257` | 4                              |
-| KEYSTORE      | `hisoka.howl.keystore`      | `0x9fa29e27d12b83d3` | reserved                       |
-| TREE_ROLLOVER | `hisoka.howl.tree.rollover` | `0xbfc2872d8c7a7a87` | reserved                       |
+| name          | label                       | value                | inputs                                  |
+| ------------- | --------------------------- | -------------------- | --------------------------------------- |
+| CORE          | `hisoka.howl.core`          | `0xa9d4f7b128b7a98a` | 7                                       |
+| LEAF          | `hisoka.howl.leaf`          | `0x450c025ae6a1c343` | 3                                       |
+| OWNER         | `hisoka.howl.owner`         | `0x665812e0bacdba9a` | 3                                       |
+| HANDLE        | `hisoka.howl.owner.handle`  | `0x4577f17b553a6373` | 2                                       |
+| OWNER_ACCOUNT | `hisoka.howl.owner.account` | `0x1872ffb67dc742d1` | 2                                       |
+| NF            | `hisoka.howl.nf`            | `0xf70de79c250c01e8` | 3                                       |
+| PSI           | `hisoka.howl.psi`           | `0x210fd2280b370d7e` | 1                                       |
+| ENC           | `hisoka.howl.enc`           | `0x92ce6d9c6c1cfd4a` | keystream, leaf seed (s. 8)             |
+| ENC_CORE      | `hisoka.howl.enc.core`      | `0xde4becf84a2bbd78` | keystream, core seed (s. 8)             |
+| OUT           | `hisoka.howl.out`           | `0x72906650fa9146ed` | sender record stream (s. 8)             |
+| WRAP          | `hisoka.howl.wrap`          | `0xca6ffa3c88fc3286` | 1                                       |
+| RULE          | `hisoka.howl.rule`          | `0x615ec4df74acccdd` | typed rule struct (section 11)          |
+| MSG_WITHDRAW  | `hisoka.howl.msg.withdraw`  | `0x313f6ed0970287c4` | 5                                       |
+| MSG_TRANSFER  | `hisoka.howl.msg.transfer`  | `0x27393155388e0b0f` | 7                                       |
+| MSG_JOIN      | `hisoka.howl.msg.join`      | `0x8743ab6d1ae821ba` | 4                                       |
+| MSG_SPLIT     | `hisoka.howl.msg.split`     | `0xca3ae47ef40f9257` | 4                                       |
+| KEYSTORE      | `hisoka.howl.keystore`      | `0x9fa29e27d12b83d3` | reserved                                |
+| TREE_ROLLOVER | `hisoka.howl.tree.rollover` | `0xbfc2872d8c7a7a87` | reserved                                |
+| KS_ACCOUNT    | `hisoka.keystore.account`   | `0xd926b887a7deee12` | 2 (keystore, `docs/design/keystore.md`) |
+| KS_KEY        | `hisoka.keystore.key`       | `0xf84bee3bae687162` | 3 (keystore)                            |
+| KS_RECOVERY   | `hisoka.keystore.recovery`  | `0x8661e8681e71af35` | 3 (keystore)                            |
+| KS_LEAF       | `hisoka.keystore.leaf`      | `0x37b307f3a336d4d7` | 7 (keystore)                            |
+| MSG_KEYSTORE  | `hisoka.keystore.msg`       | `0x1a54c96f63ad84e3` | 5 (keystore)                            |
 
 Two hashes keep their own conventions on purpose: the Merkle node hash (untagged: tagging it would move the on-chain
 tree hash, the lazy roots, the wallet tree and every indexer for no separation gain, since its 3-input IV already
@@ -91,7 +98,7 @@ leaf = H_LEAF([core, asset_id, value])
 | `note_type`       | 0 single key, 1 group                                                                                                     |
 | `conditions_hash` | `H_RULE` of a typed rule struct; 0 = no rule (the only value the circuits accept)                                         |
 | `value`           | `u128`                                                                                                                    |
-| `owner`           | `H_OWNER([AK.x, AK.y, NK.x])`                                                                                             |
+| `owner`           | a key owner `H_OWNER([AK.x, AK.y, NK.x])` or an account owner `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind]), NK.x])`    |
 | `psi`             | `H_PSI([cek])`                                                                                                            |
 | `parents`         | two u32 leaf indexes packed `a + b * 2^32`, or `PARENTS_HIDDEN = 2^64` on payment outputs; values from `2^65` up reserved |
 | `c_mint_x`        | x of the compliance key the note was minted under                                                                         |
@@ -112,8 +119,10 @@ asset. The packed form also leaves the first ciphertext word room for the versio
 nf = H_NF([(nk * C_mint).x, psi, leaf_index])
 ```
 
-- The spender derives `NK = nk * G` inside the circuit and proves `H_OWNER([AK.x, AK.y, NK.x]) == owner`; `nk` is
-  never a free witness beside a free `NK`.
+- The spender derives `NK = nk * G` inside the circuit and proves the owner from `NK.x`: `H_OWNER([AK.x, AK.y, NK.x])`
+  for a key owner, `H_OWNER_ACCOUNT([handle, NK.x])` for a keystore account (`docs/design/keystore.md` section 6);
+  `nk` is never a free witness beside a free `NK`. `NK` is the point of the note's own address; an account spend also
+  proves it is the account's base point plus that address's tweak, and the nullifier still reads `nk` alone.
 - `C_mint` is a witness point, checked on the curve and equal in x to the leaf's `c_mint_x`, so a compliance key
   rotation never gives an old note a second nullifier. The twin `-C_mint` has the same x and gives
   `(nk * -C_mint).x == (nk * C_mint).x`: the same nullifier, so no second one exists. The tests cover even and odd
@@ -177,8 +186,10 @@ No message signs a time: a prover holding a signed witness with `expiry` 0 can p
 word until the note is spent, so a wallet sets a non-zero `expiry` whenever it hands a witness out.
 The root is left out of `m`: authority does not depend on which valid root the proof uses.
 
-A join spends two notes of one owner under one signature; wallets join per key. A deposit and a posting carry no
-signature: each proves the owner hash matches the owner's `AK` and on-curve `NK`, which binds the `NK.x` word.
+A join spends two notes of one spender under one signature: one key owner, or one keystore account under one address
+point (each input under its own handle blind); wallets join per key. For a keystore account the signing key is the
+one its keystore leaf names as live at `now`, not a key in the owner. A deposit and a posting carry no signature: each
+proves the owner hash matches the owner's address (`AK` or handle) and on-curve `NK`, which binds the `NK.x` word.
 
 ## 7. Bound parameters
 
@@ -234,12 +245,15 @@ by every spend statement (section 9):
 
 - the time word `time = now + root_time * 2^64`, both below `2^64`: `now` is the proof time the keystore window
   accepts (up to 6 h back, 15 minutes ahead of the block), `root_time` the pool's stamp of the proof's root. A rule
-  that must never open before `T` reads `root_time`, a stamped past time (`context.nr`);
+  that must never open before `T` reads `root_time`, a stamped past time (`context.nr`). An account spend reads
+  `now` to pick the key its keystore leaf makes live;
+- `ks_root`, the keystore root an account spend proves its leaf under, which the pool checks with
+  `requireSpendable(ks_root, now)` on every spend (a key owner's proof leaves it unconstrained);
 - `hook_root`, compared by the pool against its governance-set value (0 at launch, the previous value accepted for at
   least 6 h after a change);
 - on withdraw, `recipient` as `uint256(uint160(recipient))`, the same value the pool hashes into `action_params`.
 
-The plain circuits take these words and leave them to the pool's checks; their outputs never depend on them.
+The plain circuits take these words and leave them to the pool's checks; a key owner's outputs never depend on them.
 
 ## 8. Encryption
 
@@ -336,16 +350,16 @@ data_hash = keccak256(record[0] || record[1] || rule blob)      no blob: keccak2
 
 ## 9. Public statement
 
-| circuit  | public inputs                                                             | public outputs                                                                                                  |
-| -------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| withdraw | `bound_params_hash, time, hook_root, C.x, C.y, recipient, withdraw_value` | `nf, root, asset_id, change_leaf, change_eph_x, change_ct[5]`                                                   |
-| transfer | `bound_params_hash, time, hook_root, C.x, C.y`                            | `nf, root, memo_leaf, memo_eph_x, memo_tag, memo_cek_wrap, memo_ct[7], change_leaf, change_eph_x, change_ct[5]` |
-| join     | `bound_params_hash, time, hook_root, C.x, C.y`                            | `nf_a, nf_b, root, out_leaf, out_eph_x, out_ct[5]`                                                              |
-| split    | `bound_params_hash, time, hook_root, C.x, C.y`                            | `nf, root, out_1_leaf, out_1_eph_x, out_1_ct[5], out_2_leaf, out_2_eph_x, out_2_ct[5]`                          |
-| deposit  | `bound_params_hash, C.x, C.y`                                             | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
-| posting  | `bound_params_hash, C.x, C.y`                                             | `core, eph_x, ct[5]`                                                                                            |
+| circuit  | public inputs                                                                      | public outputs                                                                                                  |
+| -------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| withdraw | `bound_params_hash, time, ks_root, hook_root, C.x, C.y, recipient, withdraw_value` | `nf, root, asset_id, change_leaf, change_eph_x, change_ct[5]`                                                   |
+| transfer | `bound_params_hash, time, ks_root, hook_root, C.x, C.y`                            | `nf, root, memo_leaf, memo_eph_x, memo_tag, memo_cek_wrap, memo_ct[7], change_leaf, change_eph_x, change_ct[5]` |
+| join     | `bound_params_hash, time, ks_root, hook_root, C.x, C.y`                            | `nf_a, nf_b, root, out_leaf, out_eph_x, out_ct[5]`                                                              |
+| split    | `bound_params_hash, time, ks_root, hook_root, C.x, C.y`                            | `nf, root, out_1_leaf, out_1_eph_x, out_1_ct[5], out_2_leaf, out_2_eph_x, out_2_ct[5]`                          |
+| deposit  | `bound_params_hash, C.x, C.y`                                                      | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
+| posting  | `bound_params_hash, C.x, C.y`                                                      | `core, eph_x, ct[5]`                                                                                            |
 
-Every spend statement starts with the same five words, so a rule circuit for an action decodes the plain statement
+Every spend statement starts with the same six words, so a rule circuit for an action decodes the plain statement
 of that action exactly. Mints (deposit, posting) carry the bound hash only: they read no root and no key time.
 
 The contract checks the compliance key against its registry, decodes `asset_id` with `NoteLib.localToken` at
