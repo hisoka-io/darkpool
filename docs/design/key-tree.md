@@ -296,18 +296,15 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
 
 ## 9. Hardware-wallet signing
 
-Ledger and Trezor sign neither Grumpkin nor BabyJubJub natively. Measured on today's circuits (section 13):
+Ledger and Trezor do not sign Grumpkin natively. Measured (section 13):
 
-| circuit                                                           | bb gates | LOG_N |
-| ----------------------------------------------------------------- | -------: | ----: |
-| ECDSA secp256k1 check, marginal                                   |   37,456 |       |
-| transfer today                                                    |   27,484 |    15 |
-| transfer with its spend proof replaced by a secp256k1 ECDSA check |   64,648 |    16 |
+| circuit                         | bb gates | LOG_N |
+| ------------------------------- | -------: | ----: |
+| ECDSA secp256k1 check, marginal |   37,456 |       |
 
-On today's transfer the ECDSA path is one LOG_N step (measured) and lands 888 gates under the 2^16 edge, so any
-further rule pushes it to LOG_N 17. The v2 transfer measures 13,625 gates at LOG_N 14, and its Grumpkin Schnorr spend
-check costs about 1,026 gates (an earlier measurement on the older toolchain). Replacing that check with ECDSA gives
-about 13,625 - 1,026 + 37,456 = 50,055 gates at LOG_N 16 [estimate], which is two LOG_N steps on v2. Each LOG_N step
+The transfer measures 13,625 gates at LOG_N 14, and its Grumpkin Schnorr spend check costs about 1,026 gates (an
+earlier measurement on the older toolchain). Replacing that check with ECDSA gives about 13,625 - 1,026 + 37,456 =
+50,055 gates at LOG_N 16 [estimate], which is two LOG_N steps. Each LOG_N step
 costs the verifier about 24k more gas [estimate, from earlier verifier measurements] and roughly doubles proving
 time.
 
@@ -321,7 +318,7 @@ Three ways the hardware-signing question can fall:
    and a message, derives `ask_d` and `AK_d` itself, and draws hedged nonces.
 2. **An in-circuit secp256k1 check**, so the stock Ethereum app can sign: +37,456 gates per spend. As an optional
    circuit it shows on every spend and splits the crowd by key type, which breaks a fixed rule. As a universal circuit
-   it charges every user one LOG_N step on today's transfer (measured) or two on v2 [estimate]. This design stops that
+   it charges every user two LOG_N steps on the transfer [estimate]. This design stops that
    mechanism.
 3. **An on-chain ecrecover of the stock app's signature** (a 3,000 gas precompile plus 65 bytes). It is cheap, but the
    recovered address is public on every spend, so spends of one key link. To stay private it needs a fresh device key
@@ -397,15 +394,11 @@ witness (section 4) and the leaf-keyed keystream (section 6), together with the 
 
 ECDSA spend path, `packages/circuits/experimental/secp256k1_spend/measure.sh <out_dir>`:
 
-| circuit                                                                                                                        | bb gates | LOG_N |
-| ------------------------------------------------------------------------------------------------------------------------------ | -------: | ----: |
-| `ecdsa_k1_x1` (one `std::ecdsa_secp256k1::verify_signature`)                                                                   |   42,891 |    16 |
-| `ecdsa_k1_x2` (two)                                                                                                            |   80,347 |    17 |
-| marginal ECDSA secp256k1 check                                                                                                 |   37,456 |       |
-| `transfer` (today)                                                                                                             |   27,484 |    15 |
-| `transfer_ecdsa` (spend proof replaced by ECDSA over a public 2-limb digest, key bound into the owner by Poseidon2 of 4 limbs) |   64,648 |    16 |
-
-The `transfer_ecdsa` circuit keeps every other transfer constraint: membership, nullifier, version and asset checks.
+| circuit                                                      | bb gates | LOG_N |
+| ------------------------------------------------------------ | -------: | ----: |
+| `ecdsa_k1_x1` (one `std::ecdsa_secp256k1::verify_signature`) |   42,891 |    16 |
+| `ecdsa_k1_x2` (two)                                          |   80,347 |    17 |
+| marginal ECDSA secp256k1 check                               |   37,456 |       |
 
 Key tree pieces, `packages/circuits/experimental/keytree_cost/measure.sh <out_dir>`:
 

@@ -36,6 +36,6 @@ upgrade, at a dated sunset. Council size, delays and the sunset date ship with t
 
 ## Cryptography roadmap
 
-Howl's roadmap targets today's elliptic-curve stack: Poseidon2 over BN254, BabyJubJub keys and UltraHonk proofs. If
+Howl's roadmap targets today's elliptic-curve stack: Poseidon2 over BN254, Grumpkin keys and UltraHonk proofs. If
 post-quantum protection becomes urgent, it arrives as a separate pool once post-quantum proving tooling matures, so this
 pool keeps one anonymity set and one kernel.

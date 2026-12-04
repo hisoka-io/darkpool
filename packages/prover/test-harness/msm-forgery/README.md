@@ -5,7 +5,7 @@ Test-only. Not a production circuit, not a workspace member of `packages/circuit
 ## What it pins
 
 Noir's `multi_scalar_mul`, the native Grumpkin scalar multiplication, compiles to one `MULTI_SCALAR_MUL` black
-box. Today's BabyJubJub circuits do not call it; a Grumpkin key path would. Its soundness lives in barretenberg,
+box, and every Grumpkin key operation of the note circuits calls it. Its soundness lives in barretenberg,
 not in Noir source: the scalar arrives as two raw field limbs `(lo, hi)`, and the circuit trusts the backend to
 constrain them and the output. This probe pins three properties on the bb version CI runs, so a bb upgrade that
 drops any of them fails here first:

@@ -7,17 +7,14 @@ rewrites that leaf in place. The shape follows Privacy Pools v2 (`0xbow-io/priva
 window for superseded roots. Howl adds private (proof-driven) mutation, a rotation timelock, a recovery key that
 can be a FROST guardian group, and a recovery-key change.
 
-Live in this repository:
+In this repository:
 
-- Noir: `packages/circuits/keystore/keystore_lib` (hashes, tree, mutation rules, spend-side rule),
-  `keystore_register`, `keystore_rotate`, with their `--optimized` Solidity verifiers.
-- Solidity: `contracts/keystore/Keystore.sol` and `contracts/interfaces/IKeystore.sol`.
-- TypeScript: `@hisoka/wallets/keystore` (hashes, transition rules, tree rebuilt from events, single-key signer)
-  and `proveKeystoreRegister` / `proveKeystoreRotate` in `@hisoka/prover`.
-- One golden vector pinned in all three languages (Noir `kat_tests.nr`, `wallets/src/__tests__/keystore.test.ts`,
-  `evm-contracts/test/keystore/KeystoreRealProof.test.ts`), a real-proof lifecycle on a local chain, and stateful
-  Foundry invariants for the recency window (`test/invariant/KeystoreInvariant.t.sol`).
+- Solidity: `contracts/keystore/Keystore.sol` and `contracts/interfaces/IKeystore.sol`, with stateful Foundry
+  invariants for the recency window (`test/invariant/KeystoreInvariant.t.sol`).
 - `planKeySweep` in `@hisoka/wallets/tx` for key-owned notes (section 5).
+- The `keystore_register` and `keystore_rotate` circuits, their verifiers, the TypeScript tree and signer and the
+  golden vector pinned in all three languages are built on Grumpkin and the tagged sponge (section 6) as the next
+  step of the note-format work.
 
 The next milestone is the spend side: v2 spend circuits that accept account-owned notes (section 6).
 
@@ -66,9 +63,8 @@ schedule. After a RECOVER the owner likewise opens its leaf, keeps spending unti
 | CANCEL       | live spend key | drops a schedule (a recovery or a rotation) that is still pending     |
 | SET_RECOVERY | recovery key   | `new_commit` becomes the recovery commitment                          |
 
-- **One signature per mutation.** The rotate circuit verifies one Schnorr signature with the repository's
-  in-circuit FROST verifier (`shared/src/multisig/frost.nr verify_frost_spend`, the BabyJubJub ciphersuite of the
-  multisig notes). A cold key signs it alone (FROST with one signer, `signKeystoreAction`); a guardian group signs
+- **One signature per mutation.** The rotate circuit verifies one Schnorr signature with the in-circuit Grumpkin
+  Schnorr check that group spends use (FROST-GRUMPKIN-POSEIDON2-v1). A cold key signs it alone (FROST with one signer, `signKeystoreAction`); a guardian group signs
   it with FROST. The same holds for the spend key, so a FROST group key can sit in the leaf as the spend key and a
   member change is one RECOVER or SCHEDULE.
 - **The message binds the transition, not the root:**
@@ -242,10 +238,10 @@ leaf.nk_hash   = NK.x
   of one account are the first two levers). Chain: `requireSpendable` as one cold external call costs 5,414 gas
   (current root) or 7,808 (superseded), measured; inlined into DarkPool it would be about 2.2k / 4.5k [estimate] at
   the price of DarkPool bytecode, close to its EIP-170 budget, and of the structural pause separation in section 4.
-- Curve. v2 moves keys to Grumpkin. The keystore rotate circuit then swaps `verify_frost_spend` (BabyJubJub) for
-  the v2 Grumpkin Schnorr check (one two-point MSM) and its hashes for the v2 tagged sponge (the key commitment
-  then absorbs in one permutation instead of two). The leaf layout, tree, contract, events and TypeScript tree
-  stay as they are; the v2 keystore is a fresh `Keystore` deployment with the v2 verifiers.
+- Curve. Keys are on Grumpkin: the keystore rotate circuit verifies the Grumpkin Schnorr check (one two-point MSM)
+  and hashes with the tagged sponge (the key commitment absorbs in one permutation instead of two). The leaf layout,
+  tree, contract, events and TypeScript tree stay as they are; the keystore is a fresh `Keystore` deployment with its
+  regenerated verifiers.
 
 ## 7. Recovery model and passkeys (design)
 

@@ -11,27 +11,27 @@ holding one share.
 
 ## How it works
 
-A note is a commitment to eight plaintext fields, hashed with Poseidon2 into a depth-32 append-only Merkle
-tree. Spending proves, in-circuit, knowledge of the BabyJubJub scalar behind the note's owner field, and
+A note is a commitment to its plaintext fields, hashed with Poseidon2 into a depth-32 append-only Merkle tree.
+Spending proves, in-circuit, a Grumpkin Schnorr signature by the key behind the note's owner field, and
 publishes one nullifier per note so it cannot be spent twice. Note contents are encrypted field by field with a
 Poseidon2 stream under a content key derived by ECDH with a rotatable compliance key and wrapped to the
 recipient. On launch chains, deployment takes the compliance key only from a verified t-of-n distributed key
-generation transcript (GJKR over BabyJubJub), which publishes the key and the proofs that verify it, and
+generation transcript (GJKR over Grumpkin), which publishes the key and the proofs that verify it, and
 decryption combines a quorum of Chaum-Pedersen-checked partial decryptions. The ceremony runs with local
 participants on test chains today; per-member ceremony transport for the launch committee is the next milestone.
 
-Group-owned accounts spend with an in-circuit FROST threshold Schnorr signature over BabyJubJub, so a
+Group-owned accounts spend with an in-circuit FROST threshold Schnorr signature over Grumpkin, so a
 t-of-n group produces one signature and the circuit verifies it like any other spend.
 
 ## Packages
 
-| Package                                 | What it does                                                                                                       |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| [circuits](packages/circuits)           | 13 Noir crates: 6 standard (deposit, withdraw, transfer, split, join, public claim), 4 FROST-multisig, 3 Kage swap |
-| [wallets](packages/wallets)             | Note format, key derivation, scanning, FROST signing. Poseidon2, BabyJubJub, Poseidon2 stream cipher               |
-| [prover](packages/prover)               | UltraHonk proving via bb.js, plus native bb for the Kage recursive proof                                           |
-| [adaptors](packages/adaptors)           | DeFi intent encoding (Uniswap V3)                                                                                  |
-| [evm-contracts](packages/evm-contracts) | DarkPool (UUPS), ComplianceRegistry, BundleExecutor, MerkleTreeLib, Nox contracts, 11 generated verifiers          |
+| Package                                 | What it does                                                                                   |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [circuits](packages/circuits)           | Noir crates for deposit, withdraw, transfer, split, join and public claim, on a shared library |
+| [wallets](packages/wallets)             | Note format, Grumpkin keys, FROST signing, Poseidon2 sponges and stream cipher                 |
+| [prover](packages/prover)               | UltraHonk proving via bb.js, plus native bb for the Kage recursive proof                       |
+| [adaptors](packages/adaptors)           | DeFi intent encoding (Uniswap V3)                                                              |
+| [evm-contracts](packages/evm-contracts) | DarkPool (UUPS), ComplianceRegistry, BundleExecutor, MerkleTreeLib, Nox contracts              |
 
 ## Quick start
 

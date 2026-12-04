@@ -1,17 +1,16 @@
 # Note format v2
 
 Version 2 of the Howl note changes the key curve, the spend rule, the nullifier, the leaf preimage, the ciphertext
-and the public statement of every spend circuit in one step. Version 1 circuits and verifiers keep running beside it
-in the same pool and the same tree.
+and the public statement of every spend circuit in one step.
 
 Status: the nullifier construction (section 5) is pending an outside cryptographer review, and so is the Grumpkin
 FROST ciphersuite (section 6). Both are marked in the circuit sources.
 
 ## 1. What stays
 
-- One pool, one append-only LeanIMT of depth 32, one nullifier set. v1 and v2 leaves sit in the same tree.
-- Every historical Merkle root stays valid. The node hash is unchanged: `Poseidon2([left, right, level], 3)` with the
-  lean rule (a zero child passes the other through). v2 circuits call the same inclusion proof as v1.
+- One pool, one append-only LeanIMT of depth 32, one nullifier set.
+- Every historical Merkle root stays valid. The node hash is `Poseidon2([left, right, level], 3)` with the lean rule
+  (a zero child passes the other through), and every spend circuit calls the shared inclusion proof.
 - Withdraw is its own circuit. `parents` stays in the leaf. No fee on deposit or withdraw.
 - The leaf commits the plaintext fields; the ciphertext rides only in events and proof outputs, so the cipher can
   change later under a new payload version while the leaf stays frozen.
@@ -19,7 +18,7 @@ FROST ciphersuite (section 6). Both are marked in the circuit sources.
 
 ## 2. Curve and keys
 
-All in-circuit keys move from BabyJubJub to Grumpkin, the curve embedded in BN254 that barretenberg's
+All in-circuit keys are on Grumpkin, the curve embedded in BN254 that barretenberg's
 `multi_scalar_mul` and `fixed_base_scalar_mul` black boxes implement: `y^2 = x^3 - 17` over the BN254 scalar field
 `Fr`, prime order `q` = the BN254 base field modulus, cofactor 1, generator `G = (1, sqrt(-16))`.
 
@@ -45,7 +44,7 @@ through the same circuit; `note_type` (0 single key, 1 group) is a wallet hint w
 
 Every v2 Poseidon2 hash is a sponge with a 64-bit tag in the capacity word, following the domain-separation
 convention of the SAFE sponge API (eprint 2023/522): `IV = len * 2^64 + tag`, state `[0, 0, 0, IV]`, rate 3,
-Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Poseidon2 hash used by v1, so distinct
+Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Poseidon2 hash, so distinct
 `(len, tag)` pairs never share an IV, and the tag costs zero gates. A tag value is the top 8 bytes of
 `keccak256(label)`.
 
@@ -67,8 +66,9 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 | KEYSTORE      | `hisoka.v2.keystore`      | `0x03b7d6d6d31e9da1` | reserved                       |
 | TREE_ROLLOVER | `hisoka.v2.tree.rollover` | `0x50f185f66f42c068` | reserved                       |
 
-Two hashes keep their own conventions on purpose: the Merkle node hash (shared with v1, section 1) and the FROST
-challenge, whose domain is an input word defined by the ciphersuite (section 6). A v2 leaf (9 inputs, tagged) can
+Two hashes keep their own conventions on purpose: the Merkle node hash (untagged: tagging it would move the on-chain
+tree hash, the lazy roots, the wallet tree and every indexer for no separation gain, since its 3-input IV already
+differs from every tagged hash; section 1) and the FROST challenge, whose domain is an input word defined by the ciphersuite (section 6). A v2 leaf (9 inputs, tagged) can
 never equal a node (3 inputs, untagged) because their IVs differ.
 
 A tag versions its hash, so a later construction takes a new tag instead of a reserved zero input; each tagged hash
@@ -92,7 +92,7 @@ leaf = H_LEAF([note_version, asset_id, note_type, conditions_hash, value, owner,
 | `parents`         | two u32 leaf indexes packed `a + b * 2^32`, or `PARENTS_HIDDEN = 2^64` on payment outputs |
 | `c_mint_x`        | x of the compliance key the note was minted under                                         |
 
-Nine inputs fill three rate-3 absorptions, the same cost as v1's eight.
+Nine inputs fill three rate-3 absorptions.
 
 `asset_id` is packed, not hashed. The contract derives it from the token it moves with two shifts, the circuits
 compare it by equality, and the chain id rides inside it, so a proof for one chain never matches another chain's
@@ -278,16 +278,3 @@ prover. The pool marks `memo_id` spent, so a memo is claimed once.
 - Exclusion and ripening hook: `rule_table_root` sits in the bound-params preimage now (0). A later spend circuit
   proves membership of a public transition in that table; the leaf already carries what such rules read (its
   index, `parents`, `conditions_hash`).
-
-## 12. Migration and coexistence
-
-- A v2 circuit asserts `note_version == 2` on every input, so it never debits a v1 note. v1 value moves by a paired
-  migration: a v1 withdraw proof and a v2 deposit proof in one transaction.
-- While both versions are live, each leaf is attributable to the entrypoint that minted it, so a v2 spend hides
-  among the v2 leaves and a v1 spend among the v1 leaves. The tree, roots and nullifier set stay shared; the
-  anonymity set of each version grows to the whole pool as v1 value migrates and v1 retires. The paired-migration
-  plan sets that pace.
-- v1 leaves (8 untagged inputs) and v2 leaves (9 tagged inputs) cannot be opened as each other.
-- The compliance key for v2 notes is a Grumpkin key, held beside the BabyJubJub key that v1 notes use.
-- Nothing about a tag or a slot is exclusive: anyone may mint a note to any tag and no mint occupies a slot, so no
-  slot can be squatted.
