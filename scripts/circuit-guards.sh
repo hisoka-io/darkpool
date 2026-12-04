@@ -6,11 +6,13 @@ CIRCUITS_ABS="$(realpath -m "$CIRCUITS_DIR")"
 # Baselines count tokens in comment-free source (see code_only below), not lines.
 BASELINE_MUL_SITES=44          # guard 4: .mul( / derive_* / assert_subgroup_scalar / check_subgroup /
                                # assert_in_prime_subgroup surface
-BASELINE_POS_SITES=28          # guard 5: Poseidon2::hash( call surface
+BASELINE_POS_SITES=35          # guard 5: Poseidon2::hash( call surface
 BASELINE_SCALARFIELD_SITES=3   # guard 9: ScalarField tokens (alias / generic-propagation tripwire); frost.nr's
                                # `let e_scalar: ScalarField<63> = ScalarField::from(e)` holds two
 BASELINE_HINT_SITES=2          # guard 11: `unconstrained`/`unsafe` sites outside vendor; each must be bound
                                # by a following constraint
+BASELINE_EMBEDDED_CURVE_SITES=4 # guard 12: fixed_base_scalar_mul( / multi_scalar_mul( / embedded_curve_add(
+                               # call surface (Grumpkin black boxes)
 
 fail=0
 red() { echo "FAIL (guard $1): $2"; fail=1; }
@@ -259,7 +261,14 @@ if [ "$HINTS" -ne "$BASELINE_HINT_SITES" ]; then
   red 11 "unconstrained-hint surface changed ($HINTS vs baseline $BASELINE_HINT_SITES); every hint MUST be bound by a following constraint -- prove it, then re-baseline."
 fi
 
+# Guard 12: pins the Grumpkin black-box surface, which guard 4 does not see. The black boxes do not check that a
+# variable base is on the curve, so each new site needs an assert_valid_point (or the fixed generator) on every base.
+ECC=$(surface_count '(^|[^A-Za-z0-9_])(fixed_base_scalar_mul|multi_scalar_mul|embedded_curve_add)[[:space:]]*\(')
+if [ "$ECC" -ne "$BASELINE_EMBEDDED_CURVE_SITES" ]; then
+  red 12 "embedded-curve call surface changed ($ECC vs baseline $BASELINE_EMBEDDED_CURVE_SITES); confirm every variable MSM base is checked by assert_valid_point first, then re-baseline."
+fi
+
 if [ "$fail" -eq 0 ]; then
-  echo "circuit-guards: all 11 guards pass (git-dep=0, deep-toml=$DEEP_TOML, scalarfield64=0, msm=0, hasher=0, vendor-hash=ok, structural=ok, path-escape=0, mul-sites=$MUL, poseidon-sites=$POS, scalarfield-sites=$SFCNT, hint-sites=$HINTS, test-leaves-skipped=$TEST_LEAF_COUNT)."
+  echo "circuit-guards: all 12 guards pass (git-dep=0, deep-toml=$DEEP_TOML, scalarfield64=0, msm=0, hasher=0, vendor-hash=ok, structural=ok, path-escape=0, mul-sites=$MUL, poseidon-sites=$POS, scalarfield-sites=$SFCNT, hint-sites=$HINTS, embedded-curve-sites=$ECC, test-leaves-skipped=$TEST_LEAF_COUNT)."
 fi
 exit "$fail"

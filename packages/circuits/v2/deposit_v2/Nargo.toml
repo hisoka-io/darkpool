@@ -1,0 +1,9 @@
+[package]
+name = "deposit_v2"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+shared = { path = "../../shared" }
+shared_v2 = { path = "../shared_v2" }

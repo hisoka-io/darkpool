@@ -132,6 +132,25 @@ for entry in "${ENTRIES[@]}"; do
   printf '%-18s %-68s %s\n' "$name" "$derived" "$status (evm --optimized, $verifier)"
 done
 
+# name|vkHash pairs for circuits compiled and VK-pinned before any verifier for them is committed.
+mapfile -t PINNED_ONLY < <(tr '\n' ' ' < "$CIRCUIT_LIST" \
+  | grep -oE '\{ *name: *"[a-z0-9_]+", *vkHash: *"0x[0-9a-fA-F]{64}",? *\}' \
+  | sed -nE 's/.*name: *"([a-z0-9_]+)".*vkHash: *"(0x[0-9a-fA-F]{64})".*/\1|\2/p')
+for entry in "${PINNED_ONLY[@]}"; do
+  name="${entry%%|*}"; want="$(norm_hex "${entry#*|}")"
+  SEEN[$name]=1
+  artifact="$TARGET/$name.json"
+  if [ ! -f "$artifact" ]; then drift "$name is listed in circuits.js but the workspace compiled no such program"; continue; fi
+  out="$WORK/out/$name"; mkdir -p "$out"
+  run_bb write_vk -b "$artifact" -o "$out" -t evm
+  run_bb write_solidity_verifier -k "$out/vk" -o "$out/verifier.sol" -t evm --optimized
+  derived="$(norm_hex "$(sed -nE 's/.*uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});.*/\1/p' "$out/verifier.sol")")"
+  DERIVED[$name]="$derived"
+  status="ok"
+  [ "$want" = "$derived" ] || { drift "$name derived $derived != circuits.js vkHash $want"; status="DRIFT"; }
+  printf '%-18s %-68s %s\n' "$name" "$derived" "$status (evm --optimized, pinned, no committed verifier)"
+done
+
 for artifact in "$TARGET"/*.json; do
   name="$(basename "$artifact" .json)"
   [ -n "${SEEN[$name]:-}" ] || drift "compiled program $name has no VK pin (add it to packages/prover/scripts/circuits.js)"

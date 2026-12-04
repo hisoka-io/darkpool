@@ -10,3 +10,15 @@ export {
   FrostMessageError,
 } from "./ciphersuites/bjj.js";
 export * from "./viewAttestation.js";
+export {
+  FROST_TAG,
+  FROST_TAG_LABELS,
+  FrostRangeError,
+  GRUMPKIN_IDENTITY,
+  GrumpkinFrostError,
+  circuitSignature,
+  decodeMessage as decodeGrumpkinMessage,
+  encodeMessage as encodeGrumpkinMessage,
+  grumpkinCiphersuite,
+} from "./ciphersuites/grumpkin.js";
+export * from "./gjkrGrumpkin.js";

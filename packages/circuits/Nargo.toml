@@ -17,4 +17,11 @@ members = [
     "keystore/keystore_lib",
     "keystore/keystore_register",
     "keystore/keystore_rotate",
+    "v2/shared_v2",
+    "v2/withdraw_v2",
+    "v2/transfer_v2",
+    "v2/join_v2",
+    "v2/deposit_v2",
+    "v2/split_v2",
+    "v2/public_claim_v2",
 ]
