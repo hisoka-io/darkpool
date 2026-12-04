@@ -14,7 +14,8 @@
  *
  * Limits: the namespace root is the `@custom:storage-location` annotation, not the assembly constant that
  * code reads; the constants are pinned by raw-slot tests. Before an on-chain upgrade, the deployed
- * network manifest stays the authoritative check (`validate:upgrades` covers DarkPoolV1 -> DarkPool only).
+ * network manifest stays the authoritative check (`validate:upgrades` covers DarkPoolStorageBaseline -> DarkPool
+ * only).
  *
  * To update the snapshot INTENTIONALLY (after an approved append-only layout change):
  *   pnpm storage:snapshot   # regenerate, then commit the .storage-layout/ diff

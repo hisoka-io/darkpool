@@ -4,7 +4,7 @@
  *   npx hardhat run scripts/validate-upgrade-safety.ts
  *
  * It fails (exit 1) if any of the four UUPS implementations is upgrade-unsafe, if the live
- * DarkPool storage is incompatible with the pinned DarkPoolV1 baseline (namespace-internal
+ * DarkPool storage is incompatible with the pinned DarkPoolStorageBaseline (namespace-internal
  * reorder/retype included), if an unapproved unsafe flag or source annotation is used, if the
  * DarkPool external-library link set drifts from the pinned record, or if the source of DarkPoolAdmin,
  * PublicMemoLib, NoteLib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
@@ -299,12 +299,15 @@ async function main(): Promise<void> {
       ]),
     ),
   });
-  // DarkPoolV1 links Poseidon2 only.
-  const darkPoolV1Factory = await ethers.getContractFactory("DarkPoolV1", {
-    libraries: {
-      [`${POSEIDON2_SOURCE}:Poseidon2`]: LINK_PLACEHOLDERS.Poseidon2,
+  // DarkPoolStorageBaseline links Poseidon2 only.
+  const baselineFactory = await ethers.getContractFactory(
+    "DarkPoolStorageBaseline",
+    {
+      libraries: {
+        [`${POSEIDON2_SOURCE}:Poseidon2`]: LINK_PLACEHOLDERS.Poseidon2,
+      },
     },
-  });
+  );
   const noxRegistryFactory = await ethers.getContractFactory("NoxRegistry");
   const noxRewardPoolFactory = await ethers.getContractFactory("NoxRewardPool");
   const kageRegistryFactory = await ethers.getContractFactory("KageRegistry");
@@ -321,22 +324,22 @@ async function main(): Promise<void> {
     await validateOne("KageRegistry", kageRegistryFactory, { kind: "uups" }),
   ];
 
-  // Storage-compat gate: assertStorageUpgradeSafe(DarkPoolV1 -> DarkPool). With V1 == current this
+  // Storage-compat gate: assertStorageUpgradeSafe(DarkPoolStorageBaseline -> DarkPool). With equal storage this
   // passes; it exists to catch a FUTURE storage-incompatible DarkPool change (a namespace-internal
   // reorder/retype the bare-sequential snapshot cannot see). Two blind spots by construction:
-  //   1. A MerkleTreeLib.Tree struct reshape is invisible here: DarkPoolV1 and DarkPool import the
+  //   1. A MerkleTreeLib.Tree struct reshape is invisible here: DarkPoolStorageBaseline and DarkPool import the
   //      SAME library, so both TreeStorage structs move in lockstep and the diff cancels. Guard it
   //      with the raw-slot test on the live Tree members (test/upgrade/Continuity.test.ts), not this pair.
-  //   2. This checks the in-repo V1 baseline, not real proxy storage. Before any on-chain upgrade,
+  //   2. This checks the in-repo baseline, not real proxy storage. Before any on-chain upgrade,
   //      re-run validateUpgrade against the DEPLOYED .openzeppelin/<network>.json manifest on the fork
   //      job -- that anchors to the live layout and is the authoritative pre-upgrade check.
   console.log(
-    "Step 4: validateUpgrade (DarkPoolV1 -> DarkPool storage compat)...",
+    "Step 4: validateUpgrade (DarkPoolStorageBaseline -> DarkPool storage compat)...",
   );
   results.push(
     await validatePair(
-      "DarkPoolV1 -> DarkPool",
-      darkPoolV1Factory,
+      "DarkPoolStorageBaseline -> DarkPool",
+      baselineFactory,
       darkPoolFactory,
       darkPoolOpts,
     ),

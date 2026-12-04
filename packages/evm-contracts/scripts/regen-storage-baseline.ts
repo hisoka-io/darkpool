@@ -1,7 +1,7 @@
 /**
- * DarkPoolV1 storage-surface parity guard: fails (exit 1) if DarkPoolV1's ERC-7201 storage surface
+ * DarkPoolStorageBaseline storage-surface parity guard: fails (exit 1) if the baseline's ERC-7201 storage surface
  * (inheritance, ordered struct members, slot constants) diverges from DarkPool. Source-only.
- *   npx tsx scripts/regen-darkpoolv1.ts
+ *   npx tsx scripts/regen-storage-baseline.ts
  *
  * The baseline is advanced by a reviewed human edit, not an automated rewrite.
  */
@@ -11,7 +11,7 @@ import * as path from "path";
 
 const CONTRACTS = path.join(__dirname, "..", "contracts");
 const DARKPOOL = path.join(CONTRACTS, "DarkPool.sol");
-const DARKPOOL_V1 = path.join(CONTRACTS, "DarkPoolV1.sol");
+const BASELINE = path.join(CONTRACTS, "DarkPoolStorageBaseline.sol");
 
 interface StorageStruct {
   namespace: string;
@@ -118,27 +118,31 @@ function diffSurface(ref: StorageSurface, live: StorageSurface): string[] {
 
 function main(): void {
   const baseline = extractSurface(
-    "DarkPoolV1",
-    fs.readFileSync(DARKPOOL_V1, "utf8"),
+    "DarkPoolStorageBaseline",
+    fs.readFileSync(BASELINE, "utf8"),
   );
   const current = extractSurface("DarkPool", fs.readFileSync(DARKPOOL, "utf8"));
 
-  console.log("DarkPoolV1 storage-surface parity guard");
+  console.log("DarkPoolStorageBaseline storage-surface parity guard");
   console.log(
     `  namespaces: ${current.structs.size}, slot constants: ${current.slots.size}`,
   );
 
   const drift = diffSurface(baseline, current);
   if (drift.length > 0) {
-    console.error("STORAGE-SURFACE DRIFT (DarkPoolV1 baseline vs DarkPool):");
+    console.error(
+      "STORAGE-SURFACE DRIFT (DarkPoolStorageBaseline vs DarkPool):",
+    );
     for (const d of drift) console.error(`  - ${d}`);
     console.error(
-      "DarkPoolV1 is the frozen baseline; reconcile its storage surface with DarkPool (see file header).",
+      "DarkPoolStorageBaseline is frozen; reconcile its storage surface with DarkPool (see file header).",
     );
     process.exit(1);
   }
 
-  console.log("  [PASS] DarkPoolV1 storage surface matches DarkPool");
+  console.log(
+    "  [PASS] DarkPoolStorageBaseline storage surface matches DarkPool",
+  );
 }
 
 main();

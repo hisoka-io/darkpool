@@ -13,7 +13,7 @@ import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/Pau
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
-interface IHonkVerifierV1 {
+interface IBaselineHonkVerifier {
     function verify(
         bytes calldata proof,
         bytes32[] calldata publicInputs
@@ -21,12 +21,13 @@ interface IHonkVerifierV1 {
 }
 
 /**
- * @title DarkPoolV1 (frozen storage baseline)
- * @notice Pinned storage reference for the upgrade-safety gate: validateUpgrade(DarkPoolV1, DarkPool) fails
- *         on any storage-incompatible change to DarkPool. Only STORAGE is load-bearing (same ERC-7201
- *         namespaces + ordered members); entrypoints need not track DarkPool. Checked by regen-darkpoolv1.ts.
+ * @title DarkPoolStorageBaseline (frozen)
+ * @notice Pinned storage reference for the upgrade-safety gate: validateUpgrade(DarkPoolStorageBaseline,
+ *         DarkPool) fails on any storage-incompatible change to DarkPool. Only STORAGE is load-bearing (same
+ *         ERC-7201 namespaces + ordered members); entrypoints need not track DarkPool. Checked by
+ *         regen-storage-baseline.ts.
  */
-contract DarkPoolV1 is
+contract DarkPoolStorageBaseline is
     Initializable,
     UUPSUpgradeable,
     AccessControlDefaultAdminRulesUpgradeable,
@@ -507,8 +508,8 @@ contract DarkPoolV1 is
 
     function _verifier(
         uint256 circuitId
-    ) internal view returns (IHonkVerifierV1) {
-        return IHonkVerifierV1(_verifierStorage().verifiers[circuitId]);
+    ) internal view returns (IBaselineHonkVerifier) {
+        return IBaselineHonkVerifier(_verifierStorage().verifiers[circuitId]);
     }
 
     function _insertNote(

@@ -15,7 +15,7 @@ optimizer_runs = 100
 evm_version = "cancun"
 skip = [
   "contracts/verifiers/**",
-  "contracts/DarkPoolV1.sol",
+  "contracts/DarkPoolStorageBaseline.sol",
   "contracts/adaptors/**",
   "contracts/nox/**",
   "contracts/governance/GovernanceImports.sol",

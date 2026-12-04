@@ -423,8 +423,8 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
     const stub = await (
       await (await ethers.getContractFactory("StubVerifier")).deploy()
     ).getAddress();
-    const v1 = await upgrades.deployProxy(
-      await ethers.getContractFactory("DarkPoolV1", {
+    const baseline = await upgrades.deployProxy(
+      await ethers.getContractFactory("DarkPoolStorageBaseline", {
         libraries: { Poseidon2: await pos.getAddress() },
       }),
       [
@@ -443,7 +443,7 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
     const upgraded = DarkPool__factory.connect(
       await (
         await upgrades.upgradeProxy(
-          v1,
+          baseline,
           await ethers.getContractFactory("DarkPool", {
             libraries: await deployDarkPoolLibraries(await pos.getAddress()),
             signer: upgrader,

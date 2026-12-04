@@ -27,7 +27,7 @@
  *     evaluated beforehand runs in the preflight, so the renounce is the last irreversible act.
  *
  * Upgrade runbook: before any on-chain upgrade, run `validateUpgrade` against the DEPLOYED
- *   .openzeppelin/<network>.json manifest on the fork job. The in-repo DarkPoolV1 baseline anchors the
+ *   .openzeppelin/<network>.json manifest on the fork job. The in-repo DarkPoolStorageBaseline anchors the
  *   CI gate but cannot see a MerkleTreeLib.Tree reshape (shared library); the deployed manifest anchors
  *   to real proxy storage and is the authoritative pre-upgrade storage-compat check.
  *   Every new DarkPool implementation ships with freshly compiled and freshly deployed DarkPoolAdmin and
