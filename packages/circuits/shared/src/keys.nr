@@ -3,8 +3,36 @@ use crate::sponge;
 use crate::tags;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
+// The typed owner slot holds one of two kinds, which no public value tells apart. A key owner commits to its signing
+// key; an account owner commits to a keystore account through a blinded handle, and the account's keystore leaf names
+// the signing key, so the key rotates while the owner stays.
 pub fn owner(ak: EmbeddedCurvePoint, nk_x: Field) -> Field {
     sponge::hash(tags::OWNER, [ak.x, ak.y, nk_x])
+}
+
+pub fn handle(account_id: Field, blind: Field) -> Field {
+    sponge::hash(tags::HANDLE, [account_id, blind])
+}
+
+pub fn account_owner(handle: Field, nk_x: Field) -> Field {
+    sponge::hash(tags::OWNER_ACCOUNT, [handle, nk_x])
+}
+
+// The owner of an address: a key address carries AK, an account address its handle; both carry NK.x.
+pub fn address_owner(
+    is_account: bool,
+    ak: EmbeddedCurvePoint,
+    handle: Field,
+    nk_x: Field,
+) -> Field {
+    let by_key = owner(ak, nk_x);
+    let by_account = account_owner(handle, nk_x);
+    if is_account {
+        by_account
+    } else {
+        grumpkin::assert_valid_point(ak, "address authority key not on Grumpkin");
+        by_key
+    }
 }
 
 pub fn psi(cek: Field) -> Field {
@@ -124,4 +152,29 @@ fn rejects_zero_nk() {
 fn rejects_off_curve_ak() {
     let g = grumpkin::fixed_base(3);
     let _ = owner_of(EmbeddedCurvePoint { x: g.x, y: g.y + 1 }, 8);
+}
+
+// An account owner of the circuit fixtures: account (slot 777, secret 0x0a11ce5ec2e7), blind 0x0b11d, address scalar
+// 42 (base 19 plus tweak 23). The same handle and owner are pinned in wallets keystore.test.ts and evm
+// note-lib.test.ts.
+#[test]
+fn account_owner_known_answer() {
+    let acc = crate::keystore::account_id(777, 0x0a11ce5ec2e7);
+    assert(acc == 0x21b9c44680b6eb7fa9bd25aeafc5636ad23a0ee6173258a93a8581e0b15c0800);
+    let h = handle(acc, 0x0b11d);
+    assert(h == 0x11b602deb9dc0447a72666ea32c80cbaa1f502aa581b7e318c75cbde95984267);
+    let nk_x = grumpkin::fixed_base(42).x;
+    assert(nk_x == 0x1043dd984b697ba6c4861b6e33bd8bad627385a2598c7f669879663d8b521add);
+    assert(
+        account_owner(h, nk_x)
+            == 0x16cf2487c4e373ffd0dda7a020133c45a45b816adb2911c15d0cbe9e4f886ce5,
+    );
+}
+
+// The two owner kinds never collide on the same words: their tags differ.
+#[test]
+fn key_and_account_owners_differ_on_equal_words() {
+    let ak = grumpkin::fixed_base(3);
+    assert(owner(ak, 7) != account_owner(ak.x, 7));
+    assert(handle(1, 2) != account_owner(1, 2));
 }

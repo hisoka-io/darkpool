@@ -1,5 +1,5 @@
 use crate::main;
-use ::shared::{grumpkin, sponge, tags};
+use ::shared::{grumpkin, keys, sponge, tags};
 use ::shared::note::{leaf_of, Note};
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
@@ -11,7 +11,9 @@ struct Witness {
     cx: Field,
     cy: Field,
     note: Note,
+    is_account: bool,
     ak: EmbeddedCurvePoint,
+    handle: Field,
     nk_pub: EmbeddedCurvePoint,
     eph: Field,
 }
@@ -26,14 +28,26 @@ fn honest() -> Witness {
         cx: c.x,
         cy: c.y,
         note,
+        is_account: false,
         ak: fixtures::spender_ak(),
+        handle: 0,
         nk_pub: grumpkin::fixed_base(fixtures::SPENDER_NK),
         eph: EPH,
     }
 }
 
 fn run(w: Witness) -> (Field, Field, [Field; 5]) {
-    main(w.bound, w.cx, w.cy, w.note, w.ak, w.nk_pub, w.eph)
+    main(
+        w.bound,
+        w.cx,
+        w.cy,
+        w.note,
+        w.is_account,
+        w.ak,
+        w.handle,
+        w.nk_pub,
+        w.eph,
+    )
 }
 
 // Same vectors in wallets note.test.ts. Compliance opens the posted core from c, the public eph_x and core, and,
@@ -147,7 +161,7 @@ fn rejects_off_curve_compliance_key() {
     let _ = run(w);
 }
 
-#[test(should_fail_with = "authority key not on Grumpkin")]
+#[test(should_fail_with = "address authority key not on Grumpkin")]
 fn rejects_off_curve_ak() {
     let mut w = honest();
     w.ak.y += 1;
@@ -170,3 +184,35 @@ global KAT_CT: [Field; 5] = [
     0x146387deac87d3e9835d89daddfdba8e41983e9947e2237b87829b713a5bba82,
 ];
 global KAT_DEPOSIT_LEAF: Field = 0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9;
+
+// A posting to one of the depositor's own account addresses: the owner opens to the address handle and NK_d.x, and no
+// AK is involved (an account's signing key lives in its keystore leaf).
+fn to_account(w: Witness) -> Witness {
+    let mut a = w;
+    a.is_account = true;
+    a.handle = keys::handle(fixtures::account_id(), fixtures::ACCOUNT_BLIND);
+    a.ak = EmbeddedCurvePoint { x: 0, y: 0 };
+    a.nk_pub = grumpkin::fixed_base(fixtures::account_nk_d());
+    a.note.owner = fixtures::account_owner();
+    a
+}
+
+#[test]
+fn a_posting_to_an_account_address() {
+    let _ = run(to_account(honest()));
+}
+
+#[test(should_fail_with = "posting owner does not match its keys")]
+fn a_posting_to_an_account_address_refuses_another_handle() {
+    let mut w = to_account(honest());
+    w.handle += 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "posting owner does not match its keys")]
+fn a_key_posting_refuses_an_account_owner() {
+    let mut w = to_account(honest());
+    w.is_account = false;
+    w.ak = fixtures::spender_ak();
+    let _ = run(w);
+}

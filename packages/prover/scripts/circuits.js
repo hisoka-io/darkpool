@@ -13,31 +13,46 @@ export const NOTE_CIRCUITS = [
   {
     name: "deposit",
     vkHash:
-      "0x2064d22bfb1d4a2027a1ae6b8d485ea127e88d9507982ec812b209eee55d4a2b",
+      "0x076cd6dda61ef98b156823ed230fbcb16f11abf543d18bab162c7fbfcad338a1",
   },
   {
     name: "withdraw",
     vkHash:
-      "0x0cd27e30ccd87e4d4805eee4d99331e7581a7e8ee123e89b3cb020ec6abbb94d",
+      "0x17d1970a8f254a1a47655473da52fe99569ac828f9aff7258884f4c7e9e98985",
   },
   {
     name: "transfer",
     vkHash:
-      "0x0ba633510e579e6114d6ff5a274bc47f827f1123b9789de5f1ac2132f6a0a016",
+      "0x1c5e30352c661edbc8947ce931df51c8af8df1b65893a1390f0e8ca9d8378eee",
   },
   {
     name: "split",
     vkHash:
-      "0x128681454cbd4dd5f6d04c7046a78efc35e219ab0fa04a1521822bb2ec4e5b04",
+      "0x11c17c75fc2bcf425487f7902c90b09f748e3e2ac08d58b8de12fe85e8d4fd88",
   },
   {
     name: "join",
     vkHash:
-      "0x23f08e7e424bfd9984fc6796f8a8e0b39fc4889689ca2af1e1e87dd9454355ef",
+      "0x03d64652185eec0bb39adb8599e7f47f171eb61a629cda7346c337bff97fb8b7",
   },
   {
     name: "posting",
     vkHash:
-      "0x2f16ddbbef02461d8fb4c09529e068e7e9e79546b5259bc01587a5b135468243",
+      "0x229182e00181d7f2ce631cfa964ec37a058673ffca3ebafc99c37a6f91da595b",
+  },
+];
+
+// Keystore mutations: compiled and VK-pinned (evm, --optimized VK_HASH); their verifiers land with the Keystore
+// deployment.
+export const KEYSTORE_PINS = [
+  {
+    name: "keystore_register",
+    vkHash:
+      "0x25027a100cfc9681f1d860505b08f82e704cc93752b1db3017f61832167c558b",
+  },
+  {
+    name: "keystore_rotate",
+    vkHash:
+      "0x215fe4b05de240b3ddd7750961d9bd99843dbb59ecfb44abd08ade32d506e80e",
   },
 ];

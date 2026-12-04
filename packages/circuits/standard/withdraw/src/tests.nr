@@ -1,6 +1,7 @@
 use crate::main;
-use ::shared::{grumpkin, keys, message, TREE_DEPTH};
+use ::shared::{grumpkin, keys, keystore, message, TREE_DEPTH};
 use ::shared::note::{Note, pack_parents};
+use ::shared::spend::KeystoreWitness;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
 global BOUND: Field = 0x0b0b;
@@ -10,6 +11,7 @@ global CHANGE_EPH: Field = 0x0e0e;
 global NONCE: Field = 0x0d0d;
 global INPUT_PSI: Field = 0x0a11ce;
 global RECIPIENT: Field = 0xc0;
+global CHANGE_BLIND: Field = 0x0c0b;
 
 struct Witness {
     bound: Field,
@@ -19,6 +21,8 @@ struct Witness {
     old: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    ks: KeystoreWitness,
+    ks_root: Field,
     c_mint: EmbeddedCurvePoint,
     index: Field,
     path: [Field; TREE_DEPTH],
@@ -26,6 +30,7 @@ struct Witness {
     z: Field,
     change: Note,
     eph: Field,
+    blind: Field,
 }
 
 fn unsigned(nk: Field) -> Witness {
@@ -41,6 +46,8 @@ fn unsigned(nk: Field) -> Witness {
         old: fixtures::note(100, owner, INPUT_PSI, 0, c.x),
         ak: fixtures::spender_ak(),
         nk,
+        ks: fixtures::key_keystore(),
+        ks_root: fixtures::ks_root(),
         c_mint: c,
         index: INDEX,
         path,
@@ -48,6 +55,7 @@ fn unsigned(nk: Field) -> Witness {
         z: 0,
         change: fixtures::output_note(60, owner, pack_parents(INDEX, 0), CHANGE_EPH),
         eph: CHANGE_EPH,
+        blind: 0,
     }
 }
 
@@ -66,10 +74,27 @@ fn honest() -> Witness {
     signed(unsigned(fixtures::SPENDER_NK))
 }
 
+// The same withdraw by a keystore account: the input sits at the account's address, the change goes to the account
+// under a fresh blind, and the live key in the account's leaf signs.
+fn account(w: Witness) -> Witness {
+    let mut a = w;
+    a.nk = fixtures::account_nk_d();
+    a.ks = fixtures::account_keystore();
+    a.old.owner = fixtures::account_owner();
+    a.change.owner = fixtures::account_owner_with(CHANGE_BLIND);
+    a.blind = CHANGE_BLIND;
+    a
+}
+
+fn honest_account() -> Witness {
+    signed(account(unsigned(fixtures::SPENDER_NK)))
+}
+
 fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
     main(
         w.bound,
         fixtures::TIME_WORD,
+        w.ks_root,
         fixtures::HOOK_ROOT,
         w.cx,
         w.cy,
@@ -78,6 +103,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
         w.old,
         w.ak,
         w.nk,
+        w.ks,
         w.c_mint,
         w.index,
         w.path,
@@ -85,6 +111,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
         w.z,
         w.change,
         w.eph,
+        w.blind,
     )
 }
 
@@ -112,8 +139,8 @@ fn kat_withdraw() {
     );
 }
 
-// The statement carries the time word, hook root and recipient for the pool to check and for rule circuits to read;
-// this circuit's outputs never depend on them.
+// The statement carries the time word, keystore root, hook root and recipient for the pool to check and for rule
+// circuits to read; a key owner's outputs never depend on them.
 #[test]
 fn context_words_are_left_to_the_pool() {
     let w = honest();
@@ -121,6 +148,7 @@ fn context_words_are_left_to_the_pool() {
     let other = main(
         w.bound,
         fixtures::TIME_WORD + 1,
+        w.ks_root + 1,
         1,
         w.cx,
         w.cy,
@@ -129,6 +157,7 @@ fn context_words_are_left_to_the_pool() {
         w.old,
         w.ak,
         w.nk,
+        w.ks,
         w.c_mint,
         w.index,
         w.path,
@@ -136,6 +165,7 @@ fn context_words_are_left_to_the_pool() {
         w.z,
         w.change,
         w.eph,
+        w.blind,
     );
     assert(other == expected);
 }
@@ -307,3 +337,86 @@ global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f
 global KAT_CHANGE_LEAF: Field = 0x05dbd9f1f3cefa3347499b3af0df0af8e4e751be1deec72ae21fe7e443384e8d;
 global KAT_CT_0: Field = 0x0f2953b92f875f59c203505692261a93d112cba36b158d168c12cb80cab35c6a;
 global KAT_CT_4: Field = 0x0939a738a8768d069e94f6d1409152753dd3fef037e4bfa8b7d97f165d56ed69;
+
+#[test]
+fn an_account_owner_spends_and_compliance_reads_its_address_point() {
+    let w = honest_account();
+    let (nf, _, _, change_leaf, _, ct) = run(w);
+    let nk_d = grumpkin::fixed_base(fixtures::account_nk_d());
+    assert(
+        nf
+            == keys::nullifier_from_compliance(
+                fixtures::COMPLIANCE_SECRET,
+                nk_d.x,
+                nk_d.y,
+                INPUT_PSI,
+                INDEX,
+            ),
+    );
+    let _ = fixtures::assert_compliance_opens(
+        w.change,
+        nk_d.x,
+        fixtures::eph_pub_other_root(CHANGE_EPH),
+        change_leaf,
+        ct,
+    );
+}
+
+// Both owner kinds prove against the same public values: one statement shape, nothing that names the kind.
+#[test]
+fn both_owner_kinds_share_one_statement() {
+    let key = honest();
+    let acct = honest_account();
+    assert(key.bound == acct.bound);
+    assert(key.ks_root == acct.ks_root);
+    assert(key.value == acct.value);
+    assert((key.cx == acct.cx) & (key.cy == acct.cy));
+    let (_, _, asset_key, _, _, _) = run(key);
+    let (_, _, asset_acct, _, _, _) = run(acct);
+    assert(asset_key == asset_acct);
+}
+
+#[test(should_fail_with = "key not authorised by the keystore")]
+fn an_account_key_outside_its_leaf_cannot_spend() {
+    let mut w = account(unsigned(fixtures::SPENDER_NK));
+    w.ks.leaf.spend_commit = keystore::key_commit(fixtures::account_id(), fixtures::payee_ak());
+    w.ks_root = keystore::sparse_root(w.ks.leaf.hash(), fixtures::ACCOUNT_SLOT, w.ks.path);
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "keystore leaf not under the keystore root")]
+fn an_account_spend_refuses_another_keystore_root() {
+    let mut w = honest_account();
+    w.ks_root += 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "change must return to the spender")]
+fn account_change_to_another_account_is_refused() {
+    let mut w = account(unsigned(fixtures::SPENDER_NK));
+    w.change.owner = keys::account_owner(
+        keys::handle(fixtures::account_id() + 1, CHANGE_BLIND),
+        grumpkin::fixed_base(fixtures::account_nk_d()).x,
+    );
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "change must return to the spender")]
+fn account_change_under_another_nullifier_point_is_refused() {
+    let mut w = account(unsigned(fixtures::SPENDER_NK));
+    w.change.owner = keys::account_owner(
+        keys::handle(fixtures::account_id(), CHANGE_BLIND),
+        grumpkin::fixed_base(fixtures::ACCOUNT_NK).x,
+    );
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "change must return to the spender")]
+fn key_change_under_an_account_form_is_refused() {
+    let mut w = unsigned(fixtures::SPENDER_NK);
+    w.change.owner = keys::account_owner(
+        keys::handle(0, 0),
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+    );
+    let _ = run(signed(w));
+}

@@ -8,4 +8,6 @@ members = [
     "standard/deposit",
     "standard/split",
     "standard/posting",
+    "keystore/register",
+    "keystore/rotate",
 ]

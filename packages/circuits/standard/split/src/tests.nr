@@ -1,6 +1,7 @@
 use crate::main;
-use ::shared::{grumpkin, keys, message, TREE_DEPTH};
+use ::shared::{grumpkin, keys, keystore, message, TREE_DEPTH};
 use ::shared::note::{Note, pack_parents};
+use ::shared::spend::KeystoreWitness;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
 global BOUND: Field = 0x0b0b;
@@ -8,6 +9,8 @@ global INDEX: Field = 1;
 global EPH_1: Field = 0x0e0e;
 global EPH_2: Field = 0x0f0f;
 global NONCE: Field = 0x0d0d;
+global BLIND_1: Field = 0x0c01;
+global BLIND_2: Field = 0x0c02;
 
 struct Witness {
     bound: Field,
@@ -16,6 +19,8 @@ struct Witness {
     note_in: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    ks: KeystoreWitness,
+    ks_root: Field,
     c_mint: EmbeddedCurvePoint,
     index: Field,
     path: [Field; TREE_DEPTH],
@@ -23,8 +28,10 @@ struct Witness {
     z: Field,
     out_1: Note,
     eph_1: Field,
+    blind_1: Field,
     out_2: Note,
     eph_2: Field,
+    blind_2: Field,
 }
 
 fn unsigned() -> Witness {
@@ -39,6 +46,8 @@ fn unsigned() -> Witness {
         note_in: fixtures::note(100, owner, 0x0a11ce, 0, c.x),
         ak: fixtures::spender_ak(),
         nk: fixtures::SPENDER_NK,
+        ks: fixtures::key_keystore(),
+        ks_root: fixtures::ks_root(),
         c_mint: c,
         index: INDEX,
         path,
@@ -46,8 +55,10 @@ fn unsigned() -> Witness {
         z: 0,
         out_1: fixtures::output_note(30, owner, pack_parents(INDEX, 0), EPH_1),
         eph_1: EPH_1,
+        blind_1: 0,
         out_2: fixtures::output_note(70, owner, pack_parents(INDEX, 0), EPH_2),
         eph_2: EPH_2,
+        blind_2: 0,
     }
 }
 
@@ -63,16 +74,31 @@ fn signed(w: Witness) -> Witness {
     s
 }
 
+// A keystore account's split: both outputs return to the account, each under its own blind.
+fn account(w: Witness) -> Witness {
+    let mut a = w;
+    a.nk = fixtures::account_nk_d();
+    a.ks = fixtures::account_keystore();
+    a.note_in.owner = fixtures::account_owner();
+    a.out_1.owner = fixtures::account_owner_with(BLIND_1);
+    a.blind_1 = BLIND_1;
+    a.out_2.owner = fixtures::account_owner_with(BLIND_2);
+    a.blind_2 = BLIND_2;
+    a
+}
+
 fn run(w: Witness) -> (Field, Field, Field, Field, [Field; 5], Field, Field, [Field; 5]) {
     main(
         w.bound,
         fixtures::TIME_WORD,
+        w.ks_root,
         fixtures::HOOK_ROOT,
         w.cx,
         w.cy,
         w.note_in,
         w.ak,
         w.nk,
+        w.ks,
         w.c_mint,
         w.index,
         w.path,
@@ -80,8 +106,10 @@ fn run(w: Witness) -> (Field, Field, Field, Field, [Field; 5], Field, Field, [Fi
         w.z,
         w.out_1,
         w.eph_1,
+        w.blind_1,
         w.out_2,
         w.eph_2,
+        w.blind_2,
     )
 }
 
@@ -251,5 +279,65 @@ fn rejects_negated_ephemeral_sharing_a_cek() {
     );
     w.eph_2 = twin;
     w.out_2 = fixtures::output_note(70, fixtures::spender_owner(), pack_parents(INDEX, 0), twin);
+    let _ = run(signed(w));
+}
+
+#[test]
+fn an_account_owner_splits_and_compliance_reads_its_address_point() {
+    let w = signed(account(unsigned()));
+    let (nf, _, leaf_1, _, ct_1, leaf_2, _, ct_2) = run(w);
+    let nk_d = grumpkin::fixed_base(fixtures::account_nk_d());
+    assert(
+        nf
+            == keys::nullifier_from_compliance(
+                fixtures::COMPLIANCE_SECRET,
+                nk_d.x,
+                nk_d.y,
+                0x0a11ce,
+                INDEX,
+            ),
+    );
+    let _ = fixtures::assert_compliance_opens(
+        w.out_1,
+        nk_d.x,
+        fixtures::eph_pub_other_root(EPH_1),
+        leaf_1,
+        ct_1,
+    );
+    let _ = fixtures::assert_compliance_opens(
+        w.out_2,
+        nk_d.x,
+        fixtures::eph_pub_other_root(EPH_2),
+        leaf_2,
+        ct_2,
+    );
+}
+
+// Both owner kinds prove against the same public values.
+#[test]
+fn both_owner_kinds_share_one_statement() {
+    let key = signed(unsigned());
+    let acct = signed(account(unsigned()));
+    assert((key.bound == acct.bound) & (key.ks_root == acct.ks_root));
+    assert((key.cx == acct.cx) & (key.cy == acct.cy));
+    let _ = run(key);
+    let _ = run(acct);
+}
+
+#[test(should_fail_with = "key not authorised by the keystore")]
+fn an_account_key_outside_its_leaf_cannot_spend() {
+    let mut w = account(unsigned());
+    w.ks.leaf.spend_commit = keystore::key_commit(fixtures::account_id(), fixtures::payee_ak());
+    w.ks_root = keystore::sparse_root(w.ks.leaf.hash(), fixtures::ACCOUNT_SLOT, w.ks.path);
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "split outputs must return to the spender")]
+fn an_account_output_to_another_account_is_refused() {
+    let mut w = account(unsigned());
+    w.out_2.owner = keys::account_owner(
+        keys::handle(fixtures::account_id() + 1, BLIND_2),
+        grumpkin::fixed_base(fixtures::account_nk_d()).x,
+    );
     let _ = run(signed(w));
 }

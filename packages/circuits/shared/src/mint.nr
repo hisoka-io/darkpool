@@ -89,19 +89,24 @@ pub fn mint_partial(
     }
 }
 
-// The payee's owner is recomputed from the address keys, which binds word 4 (NK.x) to the owner.
+// The payee's owner is recomputed from the address, which binds word 4 (NK.x) to the owner. A key address carries
+// AK, an account address its handle; the payer proves which one it paid without saying so.
 pub fn mint_payment(
     note: Note,
     eph: Field,
     compliance_pk: EmbeddedCurvePoint,
+    payee_is_account: bool,
     payee_ak: EmbeddedCurvePoint,
+    payee_handle: Field,
     payee_nk_x: Field,
     payee_view: EmbeddedCurvePoint,
     memo: [Field; 2],
 ) -> PaymentMint {
-    grumpkin::assert_valid_point(payee_ak, "payee authority key not on Grumpkin");
     grumpkin::assert_valid_point(payee_view, "payee view key not on Grumpkin");
-    assert(note.owner == keys::owner(payee_ak, payee_nk_x), "payment owner is not the payee's");
+    assert(
+        note.owner == keys::address_owner(payee_is_account, payee_ak, payee_handle, payee_nk_x),
+        "payment owner is not the payee's",
+    );
     assert(note.parents == PARENTS_HIDDEN, "payment parents must be the hidden sentinel");
     let (leaf, eph_x, cek) = mint_common(note, eph, compliance_pk);
     let head = head_words(note, payee_nk_x);
@@ -162,7 +167,9 @@ fn payment_with(value: u128) -> (Note, PaymentMint) {
         note,
         eph,
         c,
+        false,
         payee_ak,
+        0,
         payee_nk_x,
         grumpkin::fixed_base(17),
         [0, 0],

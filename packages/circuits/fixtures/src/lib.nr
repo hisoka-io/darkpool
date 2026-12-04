@@ -2,8 +2,10 @@
 //! same literals; changing any value here moves every KAT.
 use shared::grumpkin;
 use shared::keys;
+use shared::keystore::{self, KS_DEPTH, Leaf};
 use shared::note::{Note, NOTE_VERSION};
 use shared::{rule, sponge, tags};
+use shared::spend::KeystoreWitness;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
 pub global COMPLIANCE_SECRET: Field = 0x0c0ffee;
@@ -17,6 +19,92 @@ pub global ASSET: Field = 0x11234567890123456789012345678901234567890;
 // Spend statement context words: now 1,900,000,000 with a root stamped an hour earlier, and the launch hook root.
 pub global TIME_WORD: Field = 0x713fa4f000000000713fb300;
 pub global HOOK_ROOT: Field = 0;
+
+// A keystore account spender: slot, account secret, the base nullifier scalar the leaf names, one address's tweak and
+// handle blind. The address scalar ACCOUNT_NK + ACCOUNT_RN does not wrap, so it is the spend's nk as is. The live
+// spend key is spender_ak(), so sign_unit signs for the account too.
+pub global ACCOUNT_SLOT: Field = 777;
+pub global ACCOUNT_SECRET: Field = 0x0a11ce5ec2e7;
+pub global ACCOUNT_NK: Field = 19;
+pub global ACCOUNT_RN: Field = 23;
+pub global ACCOUNT_BLIND: Field = 0x0b11d;
+
+pub fn account_nk_d() -> Field {
+    ACCOUNT_NK + ACCOUNT_RN
+}
+
+pub fn account_id() -> Field {
+    keystore::account_id(ACCOUNT_SLOT, ACCOUNT_SECRET)
+}
+
+pub fn account_leaf() -> Leaf {
+    Leaf {
+        account_id: account_id(),
+        nk_hash: grumpkin::fixed_base(ACCOUNT_NK).x,
+        version: 1,
+        spend_commit: keystore::key_commit(account_id(), spender_ak()),
+        recovery_commit: 0,
+        pending_commit: 0,
+        pending_eta: 0,
+    }
+}
+
+pub fn account_path() -> [Field; KS_DEPTH] {
+    let mut p = [0; KS_DEPTH];
+    for i in 0..KS_DEPTH {
+        p[i] = (1000 + i) as Field;
+    }
+    p
+}
+
+// The keystore root of the account leaf; key-owned spends in the tests pass the same root, as the pool's current one.
+pub fn ks_root() -> Field {
+    keystore::sparse_root(account_leaf().hash(), ACCOUNT_SLOT, account_path())
+}
+
+pub fn account_owner_with(blind: Field) -> Field {
+    keys::account_owner(
+        keys::handle(account_id(), blind),
+        grumpkin::fixed_base(account_nk_d()).x,
+    )
+}
+
+pub fn account_owner() -> Field {
+    account_owner_with(ACCOUNT_BLIND)
+}
+
+pub fn account_keystore() -> KeystoreWitness {
+    KeystoreWitness {
+        is_account: true,
+        slot: ACCOUNT_SLOT,
+        acc_secret: ACCOUNT_SECRET,
+        blind: ACCOUNT_BLIND,
+        rn: ACCOUNT_RN,
+        leaf: account_leaf(),
+        path: account_path(),
+    }
+}
+
+// What a key owner passes: every keystore word zero.
+pub fn key_keystore() -> KeystoreWitness {
+    KeystoreWitness {
+        is_account: false,
+        slot: 0,
+        acc_secret: 0,
+        blind: 0,
+        rn: 0,
+        leaf: Leaf {
+            account_id: 0,
+            nk_hash: 0,
+            version: 0,
+            spend_commit: 0,
+            recovery_commit: 0,
+            pending_commit: 0,
+            pending_eta: 0,
+        },
+        path: [0; KS_DEPTH],
+    }
+}
 
 pub fn compliance_pk() -> EmbeddedCurvePoint {
     grumpkin::fixed_base(COMPLIANCE_SECRET)
@@ -108,6 +196,99 @@ pub fn sign_unit(m: Field, k: Field) -> (EmbeddedCurvePoint, Field) {
     let z = k + grumpkin::challenge(r, spender_ak(), m);
     assert(!z.lt(k), "fixture nonce wraps mod p; pick another k");
     (r, z)
+}
+
+// Grumpkin group order q and BN254 Fr modulus p as little-endian 64-bit limbs.
+global Q_LIMBS: [u128; 5] =
+    [0x3c208c16d87cfd47, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029, 0];
+global P_LIMBS: [u128; 5] =
+    [0x43e1f593f0000001, 0x2833e84879b97091, 0xb85045b68181585d, 0x30644e72e131a029, 0];
+global TWO_POW_64_U128: u128 = 0x10000000000000000;
+
+fn limbs(x: Field) -> [u128; 5] {
+    let bytes: [u8; 32] = x.to_le_bytes();
+    let mut out: [u128; 5] = [0; 5];
+    for i in 0..4 {
+        let mut pow: u128 = 1;
+        for j in 0..8 {
+            out[i] += (bytes[i * 8 + j] as u128) * pow;
+            pow *= 256;
+        }
+    }
+    out
+}
+
+fn at_least(a: [u128; 5], b: [u128; 5]) -> bool {
+    let mut decided = false;
+    let mut ge = true;
+    for k in 0..5 {
+        let i = 4 - k;
+        if !decided & (a[i] != b[i]) {
+            decided = true;
+            ge = a[i] > b[i];
+        }
+    }
+    ge
+}
+
+fn minus(a: [u128; 5], b: [u128; 5]) -> [u128; 5] {
+    let mut out: [u128; 5] = [0; 5];
+    let mut borrow: u128 = 0;
+    for i in 0..5 {
+        let sub = b[i] + borrow;
+        if a[i] >= sub {
+            out[i] = a[i] - sub;
+            borrow = 0;
+        } else {
+            out[i] = a[i] + TWO_POW_64_U128 - sub;
+            borrow = 1;
+        }
+    }
+    out
+}
+
+// Signs m under sk * G (sk in 1..=7, so the keystore tests can hold several keys): z = k + sk * e mod q, the mod-q
+// reduction done on 64-bit limbs (k + sk * e < 8q, so eight conditional subtractions reach it). Fails if z lands in
+// [p, q), which a field-element z cannot carry.
+pub fn sign(sk: u8, m: Field, k: Field) -> (EmbeddedCurvePoint, Field) {
+    assert((sk >= 1) & (sk <= 7), "fixture signer takes a key in 1..=7");
+    let r = grumpkin::fixed_base(k);
+    let e = grumpkin::challenge(r, grumpkin::fixed_base(sk as Field), m);
+    let el = limbs(e);
+    let kl = limbs(k);
+    let mut t: [u128; 5] = [0; 5];
+    let mut carry: u128 = 0;
+    for i in 0..4 {
+        let v = kl[i] + (sk as u128) * el[i] + carry;
+        t[i] = v % TWO_POW_64_U128;
+        carry = v / TWO_POW_64_U128;
+    }
+    t[4] = carry;
+    for _ in 0..8 {
+        if at_least(t, Q_LIMBS) {
+            t = minus(t, Q_LIMBS);
+        }
+    }
+    assert(!at_least(t, P_LIMBS), "fixture signature lands in [p, q); pick another k");
+    let mut z: Field = 0;
+    for k2 in 0..4 {
+        z = z * 18446744073709551616 + (t[3 - k2] as Field);
+    }
+    (r, z)
+}
+
+#[test]
+fn small_key_signatures_verify() {
+    for sk in 1..6 {
+        let (r, z) = sign(sk as u8, 0x1234, 0x1234567);
+        grumpkin::assert_schnorr(grumpkin::fixed_base(sk as Field), r, z, 0x1234);
+    }
+}
+
+#[test(should_fail_with = "spend signature invalid")]
+fn small_key_signature_rejects_another_key() {
+    let (r, z) = sign(3, 0x1234, 0x1234567);
+    grumpkin::assert_schnorr(grumpkin::fixed_base(2), r, z, 0x1234);
 }
 
 #[test]

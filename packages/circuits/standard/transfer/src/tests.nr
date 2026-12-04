@@ -1,6 +1,7 @@
 use crate::main;
-use ::shared::{grumpkin, keys, message, mint, sponge, tags, TREE_DEPTH};
+use ::shared::{grumpkin, keys, keystore, message, mint, sponge, tags, TREE_DEPTH};
 use ::shared::note::{Note, pack_parents, PARENTS_HIDDEN};
+use ::shared::spend::KeystoreWitness;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
 global BOUND: Field = 0x0b0b;
@@ -10,6 +11,9 @@ global PAYMENT_EPH: Field = 0x0f0f;
 global CHANGE_EPH: Field = 0x0e0e;
 global NONCE: Field = 0x0d0d;
 global INPUT_PSI: Field = 0x0a11ce;
+global CHANGE_BLIND: Field = 0x0c0b;
+// The handle an account address hands a payer: the payer never sees the account id behind it.
+global PAYEE_HANDLE: Field = 0x4a4d;
 // "hi" as a type-1 (UTF-8 text) memo: byte 0 is the memo type.
 global MEMO: [Field; 2] = [0x1686900000000000000000000000000000000000000000000000000000000, 0];
 
@@ -20,12 +24,16 @@ struct Witness {
     old: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    ks: KeystoreWitness,
+    ks_root: Field,
     c_mint: EmbeddedCurvePoint,
     index: Field,
     path: [Field; TREE_DEPTH],
     r: EmbeddedCurvePoint,
     z: Field,
+    payee_is_account: bool,
     payee_ak: EmbeddedCurvePoint,
+    payee_handle: Field,
     payee_nk_x: Field,
     payee_view: EmbeddedCurvePoint,
     payment: Note,
@@ -33,6 +41,7 @@ struct Witness {
     memo: [Field; 2],
     change: Note,
     change_eph: Field,
+    change_blind: Field,
 }
 
 fn unsigned(payment_value: u128) -> Witness {
@@ -48,12 +57,16 @@ fn unsigned(payment_value: u128) -> Witness {
         old: fixtures::note(100, owner, INPUT_PSI, 0, c.x),
         ak: fixtures::spender_ak(),
         nk: fixtures::SPENDER_NK,
+        ks: fixtures::key_keystore(),
+        ks_root: fixtures::ks_root(),
         c_mint: c,
         index: INDEX,
         path,
         r: c,
         z: 0,
+        payee_is_account: false,
         payee_ak: fixtures::payee_ak(),
+        payee_handle: 0,
         payee_nk_x: fixtures::payee_nk_x(),
         payee_view: fixtures::payee_view(),
         payment: fixtures::output_note(payment_value, payee_owner, PARENTS_HIDDEN, PAYMENT_EPH),
@@ -66,7 +79,29 @@ fn unsigned(payment_value: u128) -> Witness {
             CHANGE_EPH,
         ),
         change_eph: CHANGE_EPH,
+        change_blind: 0,
     }
+}
+
+// The same payment sent by a keystore account: change returns to the account under a fresh blind.
+fn from_account(w: Witness) -> Witness {
+    let mut a = w;
+    a.nk = fixtures::account_nk_d();
+    a.ks = fixtures::account_keystore();
+    a.old.owner = fixtures::account_owner();
+    a.change.owner = fixtures::account_owner_with(CHANGE_BLIND);
+    a.change_blind = CHANGE_BLIND;
+    a
+}
+
+// A payment to an account address: the owner is H_OWNER_ACCOUNT([handle, NK.x]) and no AK is involved.
+fn to_account(w: Witness) -> Witness {
+    let mut a = w;
+    a.payee_is_account = true;
+    a.payee_handle = PAYEE_HANDLE;
+    a.payee_ak = EmbeddedCurvePoint { x: 0, y: 0 };
+    a.payment.owner = keys::account_owner(PAYEE_HANDLE, w.payee_nk_x);
+    a
 }
 
 fn signed(w: Witness) -> Witness {
@@ -96,18 +131,22 @@ fn run(
     main(
         w.bound,
         fixtures::TIME_WORD,
+        w.ks_root,
         fixtures::HOOK_ROOT,
         w.cx,
         w.cy,
         w.old,
         w.ak,
         w.nk,
+        w.ks,
         w.c_mint,
         w.index,
         w.path,
         w.r,
         w.z,
+        w.payee_is_account,
         w.payee_ak,
+        w.payee_handle,
         w.payee_nk_x,
         w.payee_view,
         w.payment,
@@ -115,6 +154,7 @@ fn run(
         w.memo,
         w.change,
         w.change_eph,
+        w.change_blind,
     )
 }
 
@@ -240,7 +280,7 @@ fn rejects_off_curve_view_key() {
     let _ = run(signed(w));
 }
 
-#[test(should_fail_with = "payee authority key not on Grumpkin")]
+#[test(should_fail_with = "address authority key not on Grumpkin")]
 fn rejects_off_curve_payee_key() {
     let mut w = unsigned(40);
     w.payee_ak.y += 1;
@@ -356,5 +396,89 @@ fn rejects_negated_ephemeral_sharing_a_cek() {
     w.payment = fixtures::output_note(40, w.payment.owner, w.payment.parents, BIG_EPH);
     w.change_eph = twin;
     w.change = fixtures::output_note(60, fixtures::spender_owner(), pack_parents(INDEX, 0), twin);
+    let _ = run(signed(w));
+}
+
+#[test]
+fn an_account_owner_pays_and_compliance_reads_its_address_point() {
+    let w = signed(from_account(unsigned(40)));
+    let (nf, _, _, _, _, _, _, c_leaf, _, c_ct) = run(w);
+    let nk_d = grumpkin::fixed_base(fixtures::account_nk_d());
+    assert(
+        nf
+            == keys::nullifier_from_compliance(
+                fixtures::COMPLIANCE_SECRET,
+                nk_d.x,
+                nk_d.y,
+                INPUT_PSI,
+                INDEX,
+            ),
+    );
+    let _ = fixtures::assert_compliance_opens(
+        w.change,
+        nk_d.x,
+        fixtures::eph_pub_other_root(CHANGE_EPH),
+        c_leaf,
+        c_ct,
+    );
+}
+
+// Both owner kinds, as sender and as payee, prove against the same public values.
+#[test]
+fn both_owner_kinds_share_one_statement() {
+    let key = honest();
+    let acct = signed(to_account(from_account(unsigned(40))));
+    assert((key.bound == acct.bound) & (key.ks_root == acct.ks_root));
+    assert((key.cx == acct.cx) & (key.cy == acct.cy));
+    let (_, _, _, _, tag_key, _, _, _, _, _) = run(key);
+    let (_, _, _, _, tag_acct, _, _, _, _, _) = run(acct);
+    assert(tag_key == tag_acct);
+}
+
+#[test]
+fn a_payment_to_an_account_address_opens_to_its_handle() {
+    let w = signed(to_account(unsigned(40)));
+    let (_, _, p_leaf, p_eph_x, _, _, p_ct, _, _, _) = run(w);
+    let eph_y = grumpkin::fixed_base(PAYMENT_EPH).y;
+    let pt = fixtures::assert_compliance_opens(
+        w.payment,
+        fixtures::payee_nk_x(),
+        EmbeddedCurvePoint { x: p_eph_x, y: eph_y },
+        p_leaf,
+        p_ct,
+    );
+    assert(pt[3] == keys::account_owner(PAYEE_HANDLE, fixtures::payee_nk_x()));
+}
+
+#[test(should_fail_with = "payment owner is not the payee's")]
+fn a_payment_to_an_account_address_refuses_a_key_owner() {
+    let mut w = to_account(unsigned(40));
+    w.payment.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "payment owner is not the payee's")]
+fn a_payment_to_a_key_address_refuses_an_account_owner() {
+    let mut w = unsigned(40);
+    w.payee_handle = PAYEE_HANDLE;
+    w.payment.owner = keys::account_owner(PAYEE_HANDLE, fixtures::payee_nk_x());
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "key not authorised by the keystore")]
+fn an_account_key_outside_its_leaf_cannot_spend() {
+    let mut w = from_account(unsigned(40));
+    w.ks.leaf.spend_commit = keystore::key_commit(fixtures::account_id(), fixtures::payee_ak());
+    w.ks_root = keystore::sparse_root(w.ks.leaf.hash(), fixtures::ACCOUNT_SLOT, w.ks.path);
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "change must return to the spender")]
+fn account_change_to_another_account_is_refused() {
+    let mut w = from_account(unsigned(40));
+    w.change.owner = keys::account_owner(
+        keys::handle(fixtures::account_id() + 1, CHANGE_BLIND),
+        grumpkin::fixed_base(fixtures::account_nk_d()).x,
+    );
     let _ = run(signed(w));
 }

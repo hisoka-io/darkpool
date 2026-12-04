@@ -2,6 +2,8 @@
 pub global CORE: Field = 0xa9d4f7b128b7a98a; // "hisoka.howl.core"
 pub global LEAF: Field = 0x450c025ae6a1c343; // "hisoka.howl.leaf"
 pub global OWNER: Field = 0x665812e0bacdba9a; // "hisoka.howl.owner"
+pub global HANDLE: Field = 0x4577f17b553a6373; // "hisoka.howl.owner.handle"
+pub global OWNER_ACCOUNT: Field = 0x1872ffb67dc742d1; // "hisoka.howl.owner.account"
 pub global NF: Field = 0xf70de79c250c01e8; // "hisoka.howl.nf"
 pub global PSI: Field = 0x210fd2280b370d7e; // "hisoka.howl.psi"
 pub global ENC: Field = 0x92ce6d9c6c1cfd4a; // "hisoka.howl.enc"
@@ -15,16 +17,23 @@ pub global MSG_JOIN: Field = 0x8743ab6d1ae821ba; // "hisoka.howl.msg.join"
 pub global MSG_SPLIT: Field = 0xca3ae47ef40f9257; // "hisoka.howl.msg.split"
 pub global KEYSTORE: Field = 0x9fa29e27d12b83d3; // "hisoka.howl.keystore"
 pub global TREE_ROLLOVER: Field = 0xbfc2872d8c7a7a87; // "hisoka.howl.tree.rollover"
+pub global KS_ACCOUNT: Field = 0xd926b887a7deee12; // "hisoka.keystore.account"
+pub global KS_KEY: Field = 0xf84bee3bae687162; // "hisoka.keystore.key"
+pub global KS_RECOVERY: Field = 0x8661e8681e71af35; // "hisoka.keystore.recovery"
+pub global KS_LEAF: Field = 0x37b307f3a336d4d7; // "hisoka.keystore.leaf"
+pub global MSG_KEYSTORE: Field = 0x1a54c96f63ad84e3; // "hisoka.keystore.msg"
 
 // FROST-GRUMPKIN-POSEIDON2-v1 challenge domain, an input word by the ciphersuite's definition:
 // keccak256("hisoka.frost.grumpkin") mod BN254 Fr.
 pub global SCHNORR_DOMAIN: Field =
     0x1aed2865f0df5d7c4317dd156de4b3a2a106b6068226a33f8a762d135fd0e932;
 
-global ALL: [Field; 16] = [
+global ALL: [Field; 23] = [
     CORE,
     LEAF,
     OWNER,
+    HANDLE,
+    OWNER_ACCOUNT,
     NF,
     PSI,
     ENC,
@@ -38,16 +47,23 @@ global ALL: [Field; 16] = [
     MSG_SPLIT,
     KEYSTORE,
     TREE_ROLLOVER,
+    KS_ACCOUNT,
+    KS_KEY,
+    KS_RECOVERY,
+    KS_LEAF,
+    MSG_KEYSTORE,
 ];
 
 // Every Poseidon2 call of the format as (tag, input count); count 0 marks a keyed stream, whose capacity word is the
 // bare tag (OUT keys the wallet's sender record, which no circuit computes). The capacity word count * 2^64 + tag
 // must differ between sites, so no two sites share a permutation input. Rows with tag 0 are the untagged Merkle node
-// and the Schnorr challenge.
-global SITES: [(Field, Field); 16] = [
+// of both trees (notes and keystore) and the Schnorr challenge.
+global SITES: [(Field, Field); 23] = [
     (CORE, 7),
     (LEAF, 3),
     (OWNER, 3),
+    (HANDLE, 2),
+    (OWNER_ACCOUNT, 2),
     (NF, 3),
     (PSI, 1),
     (WRAP, 1),
@@ -59,6 +75,11 @@ global SITES: [(Field, Field); 16] = [
     (ENC_CORE, 0),
     (OUT, 0),
     (RULE, 9),
+    (KS_ACCOUNT, 2),
+    (KS_KEY, 3),
+    (KS_RECOVERY, 3),
+    (KS_LEAF, 7),
+    (MSG_KEYSTORE, 5),
     (0, 3),
     (0, 6),
 ];

@@ -3,6 +3,7 @@ mod index_uniqueness;
 pub mod context;
 pub mod grumpkin;
 pub mod keys;
+pub mod keystore;
 pub mod message;
 pub mod mint;
 pub mod note;

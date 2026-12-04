@@ -3,7 +3,8 @@
 //! validity check for a public key.
 use poseidon::poseidon2::Poseidon2;
 use std::embedded_curve_ops::{
-    EmbeddedCurvePoint, EmbeddedCurveScalar, fixed_base_scalar_mul, multi_scalar_mul,
+    embedded_curve_add, EmbeddedCurvePoint, EmbeddedCurveScalar, fixed_base_scalar_mul,
+    multi_scalar_mul,
 };
 
 pub fn is_on_curve(p: EmbeddedCurvePoint) -> bool {
@@ -17,6 +18,11 @@ pub fn assert_valid_point<let N: u32>(p: EmbeddedCurvePoint, msg: str<N>) {
 // s < p < q, so every non-zero Field is a distinct scalar; callers reject zero.
 pub fn fixed_base(s: Field) -> EmbeddedCurvePoint {
     fixed_base_scalar_mul(EmbeddedCurveScalar::from_field(s))
+}
+
+// p - q. The identity comes out as (0, 0), which is off the curve, so a caller that needs a key checks the result.
+pub fn sub(p: EmbeddedCurvePoint, q: EmbeddedCurvePoint) -> EmbeddedCurvePoint {
+    embedded_curve_add(p, EmbeddedCurvePoint { x: q.x, y: -q.y })
 }
 
 // The caller validates p. (s * -P).x == (s * P).x, so the result does not depend on the sign of p.y.
