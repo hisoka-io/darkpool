@@ -1,0 +1,65 @@
+bound_params_hash = 0
+change_eph = 0
+compliance_pubkey_x = 0
+compliance_pubkey_y = 0
+memo = [0, 0]
+nk = 0
+old_note_index = 0
+old_note_path = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+payee_nk_x = 0
+payment_eph = 0
+return = [0, 0, 0, 0, 0, 0, [0, 0, 0, 0, 0, 0, 0], 0, 0, [0, 0, 0, 0, 0]]
+sig_z = 0
+
+[ak]
+x = 0
+y = 0
+
+[c_mint]
+x = 0
+y = 0
+
+[change_note]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[old_note]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[payee_ak]
+x = 0
+y = 0
+
+[payee_view]
+x = 0
+y = 0
+
+[payment_note]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[sig_r]
+x = 0
+y = 0

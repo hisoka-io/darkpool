@@ -208,7 +208,7 @@ the plain pin `owner_out == owner_in` (+1 to +2 gates [estimate]).
 
 ## 6. Plugging into note format v2
 
-Note format v2 (`docs/design/note-format-v2.md` on the v2 branch) sets `owner = H_OWNER([AK.x, AK.y, NK.x])` with
+Note format v2 (`docs/design/note-format.md` on the v2 branch) sets `owner = H_OWNER([AK.x, AK.y, NK.x])` with
 64-bit capacity tags and spends by a Schnorr signature of `AK` over the action. The keystore plugs in as the
 account kind of a typed owner slot, with no further note-format change:
 

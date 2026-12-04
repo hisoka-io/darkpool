@@ -10,6 +10,6 @@
   "PublicMemoLib": {
     "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
   },
-  "NoteV2Lib": {},
+  "NoteLib": {},
   "MerkleTreeLib": {}
 }

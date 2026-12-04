@@ -1,7 +1,7 @@
-// FROST-GRUMPKIN-POSEIDON2-v1: the RFC 9591 ciphersuite behind every note format v2 spend. The challenge (H2) is
-// notev2 `challenge`, byte-identical to Noir v2/shared_v2 grumpkin::challenge, so a t-of-n group signature verifies
+// FROST-GRUMPKIN-POSEIDON2-v1: the RFC 9591 ciphersuite behind every note spend. The challenge (H2) is
+// note `challenge`, byte-identical to Noir shared grumpkin::challenge, so a t-of-n group signature verifies
 // in-circuit exactly like a single-signer one. Group arithmetic is @noble/curves weierstrassPoints with
-// barretenberg's Grumpkin parameters. Pending outside cryptographer review with the rest of the v2 spend path.
+// barretenberg's Grumpkin parameters. Pending outside cryptographer review with the rest of the spend path.
 
 import { Field } from "@noble/curves/abstract/modular";
 import { weierstrassPoints } from "@noble/curves/abstract/weierstrass";
@@ -13,8 +13,8 @@ import {
   GENERATOR,
   GRUMPKIN_ORDER,
   challenge,
-} from "../../notev2/grumpkin.js";
-import { taggedHash } from "../../notev2/sponge.js";
+} from "../../note/grumpkin.js";
+import { taggedHash } from "../../note/sponge.js";
 
 // Capacity-word tags, the top 8 bytes of keccak256(label). Off-circuit only.
 export const FROST_TAG = {

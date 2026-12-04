@@ -30,7 +30,7 @@ import {
   GRUMPKIN_ORDER,
   isOnCurve,
   schnorrVerify,
-} from "../notev2/index.js";
+} from "../note/index.js";
 
 const CONTEXT = 0x6a6b7cn;
 const PARTICIPANTS = [1n, 2n, 3n];

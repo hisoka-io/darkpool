@@ -3,7 +3,7 @@
 This note designs the keys a Howl wallet holds once note format v2 lands. It covers which key spends, which reads,
 which finds notes and which sees spends; how addresses are made; how a payer tags a payment; how a sender re-reads
 what it sent; how a group view key survives a member leaving; and how a hardware wallet signs. It is written against
-the version 2 note format (`docs/design/note-format-v2.md`): Grumpkin keys, `owner = H_OWNER([AK.x, AK.y, NK.x])`,
+the version 2 note format (`docs/design/note-format.md`): Grumpkin keys, `owner = H_OWNER([AK.x, AK.y, NK.x])`,
 `nf = H_NF([(nk * C_mint).x, psi, leaf_index])`, tagged Poseidon2 sponges. Each place where this design asks that
 format for something is listed in section 11.
 

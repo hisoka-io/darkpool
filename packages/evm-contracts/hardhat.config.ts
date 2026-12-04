@@ -87,7 +87,7 @@ const FAST_TEST_DIRS = [
 ];
 const FAST_TEST_FILES = [
   "test/merkle-tree.test.ts",
-  "test/note-v2-lib.test.ts",
+  "test/note-lib.test.ts",
   "test/poseidon-parity.test.ts",
 ];
 // Every other directory under test/, with the suite that owns it. test:fast refuses to run while a directory is in

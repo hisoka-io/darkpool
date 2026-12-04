@@ -1,0 +1,8 @@
+[package]
+name = "fixtures"
+type = "lib"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+shared = { path = "../shared" }

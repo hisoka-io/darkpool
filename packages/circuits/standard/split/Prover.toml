@@ -1,0 +1,55 @@
+bound_params_hash = 0
+compliance_pubkey_x = 0
+compliance_pubkey_y = 0
+eph_1 = 0
+eph_2 = 0
+index_in = 0
+nk = 0
+path_in = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+return = [0, 0, 0, 0, [0, 0, 0, 0, 0], 0, 0, [0, 0, 0, 0, 0]]
+sig_z = 0
+
+[ak]
+x = 0
+y = 0
+
+[c_mint]
+x = 0
+y = 0
+
+[note_in]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[note_out_1]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[note_out_2]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[sig_r]
+x = 0
+y = 0

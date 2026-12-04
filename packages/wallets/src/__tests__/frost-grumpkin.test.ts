@@ -27,7 +27,7 @@ import {
   fixedBase,
   mul,
   schnorrVerify,
-} from "../notev2/index.js";
+} from "../note/index.js";
 
 const modQ = (k: bigint): bigint =>
   ((k % GRUMPKIN_ORDER) + GRUMPKIN_ORDER) % GRUMPKIN_ORDER;
@@ -108,7 +108,7 @@ const A1 = 0x1d2c3b4a5968778695a4b3c2d1e0f0e1d2c3b4a5968778695a4b3c2d1e0fn;
 const IDS = [1n, 2n, 3n];
 const KAT_MESSAGE = 0x0defn;
 
-// Pinned in Noir v2/shared_v2/src/fixtures.nr verifies_a_ts_frost_2_of_3_group_signature.
+// Pinned in Noir fixtures/src/lib.nr verifies_a_ts_frost_2_of_3_group_signature.
 const KAT_GPK: AffinePoint = {
   x: 0x11c4052a58dbe4163539f0913237fdd157512259717fe84c58d3487f80e3f0e5n,
   y: 0x1bac1d8e57201e1bfd25565d10b123a15303eb1fe932fbc698e65b415eb822b1n,
@@ -339,7 +339,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     );
   });
 
-  it("group arithmetic agrees with the notev2 Grumpkin path and handles zero and q", async () => {
+  it("group arithmetic agrees with the note Grumpkin path and handles zero and q", async () => {
     expect(cs.scalarMul(0n, GENERATOR)).toEqual(GRUMPKIN_IDENTITY);
     expect(cs.scalarMul(GRUMPKIN_ORDER, GENERATOR)).toEqual(GRUMPKIN_IDENTITY);
     expect(cs.scalarMul(GRUMPKIN_ORDER + 2n, GENERATOR)).toEqual(

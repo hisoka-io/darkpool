@@ -1,9 +1,0 @@
-[package]
-name = "shared_v2"
-type = "lib"
-authors = ["hisoka-io"]
-license = "Apache-2.0"
-
-[dependencies]
-poseidon = { path = "../../vendor/poseidon" }
-shared = { path = "../../shared" }

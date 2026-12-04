@@ -1,0 +1,60 @@
+bound_params_hash = 0
+compliance_pubkey_x = 0
+compliance_pubkey_y = 0
+eph_out = 0
+index_a = 0
+index_b = 0
+nk = 0
+path_a = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+path_b = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+return = [0, 0, 0, 0, 0, [0, 0, 0, 0, 0]]
+sig_z = 0
+
+[ak]
+x = 0
+y = 0
+
+[c_mint_a]
+x = 0
+y = 0
+
+[c_mint_b]
+x = 0
+y = 0
+
+[note_a]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[note_b]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[note_out]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0
+
+[sig_r]
+x = 0
+y = 0

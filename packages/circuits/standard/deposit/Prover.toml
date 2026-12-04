@@ -1,0 +1,24 @@
+bound_params_hash = 0
+compliance_pubkey_x = 0
+compliance_pubkey_y = 0
+eph = 0
+return = [0, 0, 0, 0, [0, 0, 0, 0, 0]]
+
+[ak]
+x = 0
+y = 0
+
+[nk_pub]
+x = 0
+y = 0
+
+[note]
+asset_id = 0
+c_mint_x = 0
+conditions_hash = 0
+note_type = 0
+note_version = 0
+owner = 0
+parents = 0
+psi = 0
+value = 0

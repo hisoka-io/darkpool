@@ -1,0 +1,9 @@
+[package]
+name = "split"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+shared = { path = "../../shared" }
+fixtures = { path = "../../fixtures" }

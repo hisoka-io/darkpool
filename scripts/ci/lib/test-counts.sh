@@ -23,14 +23,14 @@ KAGE_NATIVE_TESTS=0
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
-  [shared]=12
-  [shared_v2]=32
-  [withdraw_v2]=22
-  [transfer_v2]=22
-  [join_v2]=13
-  [deposit_v2]=12
-  [split_v2]=13
-  [public_claim_v2]=22
+  [shared]=31
+  [fixtures]=13
+  [withdraw]=22
+  [transfer]=22
+  [join]=13
+  [deposit]=12
+  [split]=13
+  [public_claim]=22
 )
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
 declare -A HARNESS_TESTS=(
