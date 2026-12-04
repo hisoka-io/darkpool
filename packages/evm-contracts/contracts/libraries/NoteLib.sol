@@ -27,6 +27,8 @@ library NoteLib {
     /// share a circuit id can never present one another's parameters.
     bytes32 internal constant ACTION_WITHDRAW =
         0x888d58be6802d494c1a05b5adf2df53714535b44a7f63bdba52f99d4fd0dc6f3;
+    bytes32 internal constant ACTION_FEE =
+        0x3e9390930275558e8d3185ce9d5d0ebd8f3cda6e4885f5feb8248f696afcd0ac;
     bytes32 internal constant ACTION_COMPLETION =
         0xb9d91c9418884068291dbffb489589218ee7a6161fdf03b8aeb47b71b7b4eaae;
     bytes32 internal constant ACTION_POSTING =
@@ -50,6 +52,8 @@ library NoteLib {
     error NonCanonicalField(uint256 value);
     error NoteValueOutOfRange(uint256 value);
     error TimeWordOutOfRange(uint256 word);
+    error CompletionWithoutCores();
+    error SwapValueOutOfRange(uint256 value);
 
     /// @dev A partial note's core with the asset and least value it may be completed with.
     struct CoreBound {
@@ -182,13 +186,23 @@ library NoteLib {
         return (addmod(ct0, id, FR), addmod(ct1, value, FR));
     }
 
-    /// @notice data_hash of the 64-byte sender record an action emits: keccak256 of its two halves exactly as emitted.
-    /// @dev Both halves must be canonical field elements, as every record and filler the wallet writes is, so a
-    /// non-canonical half (which would mark a hand-made record) never binds.
-    function dataHash(uint256 r0, uint256 r1) internal pure returns (bytes32) {
+    /// @notice data_hash of the event data an action emits: keccak256 of its 64-byte sender record followed by its
+    /// rule blob, 32 bytes per word. The record is always exactly 64 bytes, so the split is unambiguous, and with no
+    /// blob this is keccak256(abi.encode(r0, r1)).
+    /// @dev Every word must be canonical, as every record, filler and encrypted rule word the wallet writes is, so a
+    /// non-canonical word (which would mark hand-made event data) never binds.
+    function dataHash(
+        uint256 r0,
+        uint256 r1,
+        uint256[] memory ruleBlob
+    ) internal pure returns (bytes32) {
         if (r0 >= FR) revert NonCanonicalField(r0);
         if (r1 >= FR) revert NonCanonicalField(r1);
-        return keccak256(abi.encode(r0, r1));
+        uint256 n = ruleBlob.length;
+        for (uint256 k; k < n; ++k) {
+            if (ruleBlob[k] >= FR) revert NonCanonicalField(ruleBlob[k]);
+        }
+        return keccak256(abi.encodePacked(r0, r1, ruleBlob));
     }
 
     /// @notice owner = H_OWNER([AK.x, AK.y, NK.x]); both keys must be Grumpkin points.
@@ -267,6 +281,27 @@ library NoteLib {
         return keccak256(abi.encode(ACTION_WITHDRAW, recipient, intentHash));
     }
 
+    /// @notice actionParams of a relayer fee: a withdraw to the payment adapter whose intent is feeIntentHash. Its
+    /// own domain word means a fee proof never verifies where a plain withdraw is expected.
+    function feeActionParams(
+        address adapter,
+        bytes32 intentHash
+    ) internal pure returns (bytes32) {
+        return keccak256(abi.encode(ACTION_FEE, adapter, intentHash));
+    }
+
+    /// @dev Refuses what no posting proof or wallet commits to: a non-canonical core, an asset id above the packed
+    /// head's 232 bits, a minimum of 2^128 or more.
+    function _checkCoreBound(
+        uint256 core,
+        uint256 id,
+        uint256 minValue
+    ) private pure {
+        if (core >= FR) revert NonCanonicalField(core);
+        if (id >> 232 != 0) revert AssetIdOutOfRange(id);
+        if (minValue >> 128 != 0) revert NoteValueOutOfRange(minValue);
+    }
+
     /// @notice actionParams of an adaptor spend that completes partial notes in the same transaction.
     function completionActionParams(
         address target,
@@ -275,6 +310,11 @@ library NoteLib {
         address refund,
         uint64 expiry
     ) internal pure returns (bytes32) {
+        uint256 n = cores.length;
+        if (n == 0) revert CompletionWithoutCores();
+        for (uint256 k; k < n; ++k) {
+            _checkCoreBound(cores[k].core, cores[k].assetId, cores[k].minValue);
+        }
         return
             keccak256(
                 abi.encode(
@@ -296,6 +336,7 @@ library NoteLib {
         address refundTo,
         uint64 expiry
     ) internal pure returns (bytes32) {
+        _checkCoreBound(core, id, minValue);
         return
             keccak256(
                 abi.encode(ACTION_POSTING, core, id, minValue, refundTo, expiry)
@@ -309,6 +350,13 @@ library NoteLib {
         uint256 wantAssetId,
         uint256 minReturn
     ) internal pure returns (bytes32) {
+        if (giveValue == 0 || giveValue >> 128 != 0)
+            revert SwapValueOutOfRange(giveValue);
+        if (minReturn >> 128 != 0) revert SwapValueOutOfRange(minReturn);
+        if (giveAssetId == 0 || giveAssetId >> 232 != 0)
+            revert AssetIdOutOfRange(giveAssetId);
+        if (wantAssetId == 0 || wantAssetId >> 232 != 0)
+            revert AssetIdOutOfRange(wantAssetId);
         return
             keccak256(
                 abi.encode(
@@ -321,8 +369,8 @@ library NoteLib {
             );
     }
 
-    /// @notice intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier, or its first
-    /// output leaf when it spends nothing (a deposit or a posting).
+    /// @notice intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier; for a deposit,
+    /// its output leaf; for a posting, which has no leaf until a payer pays, its posted core.
     function feeIntentHash(
         uint256 pairedBoundHash,
         uint256 pairedKey,

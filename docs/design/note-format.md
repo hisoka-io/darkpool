@@ -173,6 +173,8 @@ Signed messages:
 The leaves fix owner, value, asset, `psi` (hence the CEK and every ciphertext word) and `c_mint_x`; the payment tag
 fixes the recipient's discovery key; the memo words are witnesses, so they are signed directly. A prover that is
 handed the witness therefore cannot redirect an output. It does learn `nk`, so delegated proving stays opt-in.
+No message signs a time: a prover holding a signed witness with `expiry` 0 can prove it again with a fresh time
+word until the note is spent, so a wallet sets a non-zero `expiry` whenever it hands a witness out.
 The root is left out of `m`: authority does not depend on which valid root the proof uses.
 
 A join spends two notes of one owner under one signature; wallets join per key. A deposit and a posting carry no
@@ -193,11 +195,14 @@ The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, byt
 `BOUND_DOMAIN = keccak256("hisoka.howl.bound")` (`NoteLib.boundParamsHash`, wallet `boundParamsHash`).
 
 - `submitter` 0 means anyone may submit; otherwise `msg.sender` must equal it.
-- `expiry` 0 means none; otherwise `block.timestamp <= expiry`. Optional so offline wallets keep working.
+- `expiry` 0 means none; otherwise `block.timestamp <= expiry`. Optional so offline wallets keep working. The
+  keystore window bounds a proof's time word, never the signature, so `expiry` is what bounds a signed witness
+  handed to a prover (section 6).
 - `circuit_id` and `address(pool)` stop replay across circuits and pools; circuit ids are assigned by the verifier
   router.
-- `data_hash` is `keccak256` of the 64-byte sender record the action emits (section 8), so a relayer can neither
-  strip nor swap event data the proof never sees.
+- `data_hash` is `keccak256` of the 64-byte sender record the action emits (section 8) followed by the action's
+  rule blob, 32 bytes per word (no blob today, so the hash covers the 64 bytes alone), so a relayer can neither strip
+  nor swap event data the proof never sees. The record is always exactly 64 bytes, so the split stays unambiguous.
 - `action_params` is zero for transfer, split, join and deposit. Every other action hashes its own fields behind its
   own domain word `keccak256("hisoka.howl.action.<kind>")`, so two actions that share a circuit id (a plain
   withdraw, a fee withdraw, an adaptor spend) can never present one another's parameters:
@@ -205,18 +210,22 @@ The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, byt
 | action                     | `action_params`                                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | withdraw                   | `keccak256(abi.encode(ACTION_WITHDRAW, recipient, intent_hash))`                                             |
+| relayer fee withdraw       | `keccak256(abi.encode(ACTION_FEE, adapter, intent_hash))`                                                    |
 | adaptor spend, completion  | `keccak256(abi.encode(ACTION_COMPLETION, target, call_hash, (core, asset_id, min_value)[], refund, expiry))` |
 | posting of a partial note  | `keccak256(abi.encode(ACTION_POSTING, core, asset_id, min_value, refund_to, expiry))`                        |
 | one side of a private swap | `keccak256(abi.encode(ACTION_SWAP, give_asset_id, give_value, want_asset_id, min_return))`                   |
 
-A relayer fee is a plain withdraw to the payment adapter whose intent names the action it pays for:
+A relayer fee is a withdraw (same circuit and circuit id) to the payment adapter under its own domain word
+`ACTION_FEE`, so a fee proof never verifies where a plain withdraw is expected. Its intent names the action it pays
+for:
 
 ```
 intent_hash = keccak256(abi.encode(FEE_DOMAIN, paired_bound_hash, paired_key, nox_payment_id))
 ```
 
-with `FEE_DOMAIN = keccak256("hisoka.howl.fee")` and `paired_key` the paired action's first input nullifier, or its
-first output leaf when it spends nothing (a deposit or a posting). The bound hash alone is not unique to an action:
+with `FEE_DOMAIN = keccak256("hisoka.howl.fee")` and `paired_key` the paired action's first input nullifier; for a
+deposit, which spends nothing, its output leaf; for a posting, which has no leaf until a payer pays, its posted core
+(the one value the posting proof fixes). The bound hash alone is not unique to an action:
 a relayer's own join with the same context words has the same one. The paired key is, so the pool releases the fee
 only when the action that carries both executes in the same transaction.
 
@@ -244,7 +253,10 @@ The plain circuits take these words and leave them to the pool's checks; their o
     posting and at completion.
     No cycle: the leaf commits the plaintext note, never the ciphertext.
 - `ct_k = pt_k + k_k`; decryption subtracts the same word. Integrity comes from the leaf check, which recomputes
-  the leaf from the decrypted plaintext.
+  the leaf from the decrypted plaintext. The leaf, and for a posted note its core, authenticates words 0 to 3 and
+  `psi`; a core leaves asset and value open, so a row with no leaf opens only with both 0. Word 4 (`NK.x`) and the
+  memo words are covered only by the event they were read from: an owner or payee checks word 4 against its own
+  `NK.x` (`openNote`'s `expectNkX`), and compliance trusts the event source for them.
 - A retry that repeats the ephemeral repeats the CEK, but any change to a field the leaf commits to (the amount
   included) changes the leaf and so the whole stream. The two memo words sit outside the leaf: a retry that changes
   only the memo leaks the memo difference, so the wallet treats a different memo as a different payment with a
@@ -253,12 +265,16 @@ The plain circuits take these words and leave them to the pool's checks; their o
   core excludes asset and value, so the stream does not depend on them, and the cipher only adds: the pool adds
   `asset_id` to word 0 and `value` to word 1 (`NoteLib.completeCiphertextHead`) and the result is the ciphertext of
   the completed note under the same stream.
-- Which seed a decryptor uses: a row with a leaf is tried under the leaf seed first. A completion references the core
-  it completes, so its row also carries the core, and the decryptor tries the core seed next. A row with only a core
-  is a posted partial note. An attempt is accepted only when the decrypted note hashes back to the row's leaf (and,
+- Which seed a decryptor uses: a row with a leaf is tried under the leaf seed first. A completion emits the core of
+  every leaf it completes in its event, so its row also carries the core, and the decryptor tries the core seed next.
+  Compliance cannot rebuild a core (its owner word sits under the core-keyed stream), so without that event field a
+  completed note opens for no one who reads events alone. A row with only a core is a posted partial note. An attempt is accepted only when the decrypted note hashes back to the row's leaf (and,
   under the core seed, to its core), so a wrong seed is refused, never parsed as a note (`openNote` in the wallet).
 - What an observer learns: the `NewNote` layout is the same for a minted and a completed note. Which seed a note
-  uses is visible only through what is already public: a completion is its own transaction, naming its core.
+  uses is visible only through what is already public: a completion names its core in public chain data.
+- Every completion of one core shares its stream and `psi`: the ciphertext deltas are the public completion amounts,
+  and the nullifiers differ by leaf index. Whether a core may be completed more than once is the completion
+  entrypoint's rule.
 
 Plaintext words:
 
@@ -303,11 +319,12 @@ Every action emits one 64-byte sender record, so a wallet restored from its seed
 (s0, s1, _) = perm([ovk, anchor, out_leaf, OUT])
 record = [s0, V_d.x + s1]      a payment: V_d.x is the payee's view key x
 filler = [s0, s1]              no payee to record
-data_hash = keccak256(abi.encode(record[0], record[1]))
+data_hash = keccak256(record[0] || record[1] || rule blob)      no blob: keccak256(abi.encode(record[0], record[1]))
 ```
 
-- `anchor` is the action's first input nullifier, or its first output leaf when it spends nothing; `out_leaf` is the
-  leaf of the payment output the record describes, or the action's first output leaf. A rebuilt payment to another
+- `anchor` is the action's first input nullifier; for a deposit, its output leaf; for a posting, its posted core
+  (the same key as a fee's `paired_key`, section 7). `out_leaf` is the leaf of the payment output the record
+  describes, otherwise the anchor's output (the deposit leaf or the posted core). A rebuilt payment to another
   payee has another leaf, so its record shares nothing with the first attempt's.
 - The record rides as event data outside the proof. `data_hash` is the last word of the signed bound hash
   (section 7), so a relayer can neither strip nor swap it. The pool hashes it with `NoteLib.dataHash`, which refuses
@@ -347,9 +364,12 @@ the same note would insert. The posting's `action_params` (section 7) binds the 
 address and expiry.
 
 No signature: the owner's keys are public, so anyone can prove a core for them, but only under an ephemeral the
-owner's wallet never derives, so a payer pays only a core its payee handed it. A posting costs fewer gates than a
-deposit (4,715 against 4,797: no leaf), and a deposit with a posting flag instead measured 6,649 gates and an extra
-public input on every deposit.
+owner's wallet never derives, so a payer pays only a core its payee handed it. A core a third party proved for the
+payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment request carries the payee's
+authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
+(4,715 against 4,797: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
+gates and an extra public input on every deposit; a shared-path flag was not measured. The separate circuit is
+chosen for its simplicity: no flag branch to get wrong.
 
 ## 10. Who can compute what
 

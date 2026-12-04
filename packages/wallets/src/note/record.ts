@@ -1,6 +1,6 @@
 import { poseidon2Permutation } from "@aztec/foundation/crypto";
 import { Fr } from "@aztec/foundation/fields";
-import { AbiCoder, keccak256 } from "ethers";
+import { concat, keccak256, toBeHex } from "ethers";
 import { FR_MODULUS } from "./grumpkin.js";
 import { TAG } from "./tags.js";
 
@@ -9,9 +9,10 @@ import { TAG } from "./tags.js";
 //   (s0, s1, _) = perm([ovk, anchor, out_leaf, OUT])
 //   record = [s0, V_d.x + s1]          the payee's view key x of the payment output out_leaf
 //   filler = [s0, s1]                  no payee: the same record with payee word 0
-// anchor is the action's first input nullifier, or its first output leaf when it spends nothing; out_leaf is the
-// leaf of the payment output the record describes, or the action's first output leaf. Both halves are stream words or
-// a field sum, so every record is two canonical field elements and, without ovk, a filler reads like a real record.
+// anchor is the action's first input nullifier; for a deposit, its output leaf; for a posting, which has no leaf
+// until a payer pays, its posted core. out_leaf is the leaf of the payment output the record describes, otherwise the
+// anchor's output (the deposit leaf or the posted core). Both halves are stream words or a field sum, so every record
+// is two canonical field elements and, without ovk, a filler reads like a real record.
 export type SenderRecord = [bigint, bigint];
 
 export class SenderRecordError extends Error {
@@ -73,12 +74,16 @@ export async function openSenderRecord(
   return { payeeX: x === 0n ? null : x };
 }
 
-// data_hash = keccak256(abi.encode(r0, r1)): exactly the 64 event bytes, refused unless both halves are canonical.
-export function dataHash(record: SenderRecord): string {
-  const [r0, r1] = record.map((h, i) =>
-    canonical(`sender record half ${i}`, h).toBigInt(),
-  );
-  return keccak256(
-    AbiCoder.defaultAbiCoder().encode(["uint256", "uint256"], [r0, r1]),
-  );
+// data_hash = keccak256 of the 64 record bytes followed by the action's rule blob, 32 bytes per word. The record is
+// always exactly 64 bytes, so the split is unambiguous, and with no blob this is keccak256(abi.encode(r0, r1)). Every
+// word is refused unless canonical, as every record, filler and encrypted rule word the wallet writes is.
+export function dataHash(
+  record: SenderRecord,
+  ruleBlob: readonly bigint[] = [],
+): string {
+  const words = [
+    ...record.map((h, i) => canonical(`sender record half ${i}`, h)),
+    ...ruleBlob.map((w, i) => canonical(`rule blob word ${i}`, w)),
+  ];
+  return keccak256(concat(words.map((w) => toBeHex(w.toBigInt(), 32))));
 }

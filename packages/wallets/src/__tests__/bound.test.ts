@@ -8,6 +8,7 @@ import {
   assetId,
   boundParamsHash,
   completionActionParams,
+  feeActionParams,
   feeIntentHash,
   leafOf,
   postingActionParams,
@@ -53,14 +54,18 @@ const KAT = {
     "0xea5c22bbf126b590b1df352dbd05f575e06fa3c1bb58a838cdee366614dc357e",
   postingActionParams:
     "0x52b62c9ccb5bc5e59544cd4526eb68915ef71b3d2fc0d595534f421f9bf7d8f3",
+  pairedDepositBound:
+    0x2e0d1144bd6b9f0c2da856fef22affb2d0ed87e2804d8d22c65aab219a9a759bn,
+  feeIntentLeaf:
+    "0xd289b8a5a20b3c341e56c69562d989771b9f1ec294e9cfec4c89195905599aeb",
   pairedPostingBound:
     0x2271d28881b6aeaa82a1a96db965a0f764c86a8d023471f239204ceeef106c38n,
-  feeIntentLeaf:
-    "0x2a2c8ba7e302ba5e0b7dfb080decd27d833e036868c32b5242ce9343c4afc27e",
-  feeWithdrawActionParams:
-    "0x46a29fa590425c8b721f862f02de79465b933d5b6dc126f85be636a44bc3129f",
+  feeIntentCore:
+    "0xa3642e87b2fc476b6e299b2c66e5760e49967a0dcc54c7d37a3dd7e1a7e1e44b",
+  feeActionParams:
+    "0x295900c43416fbb8f0735be3d465841f1894b2d6a7b66377d659f02c0a8084da",
   feeWithdrawBound:
-    0x286301c6da6fb0783c18cfdaa86864135925aaf2db2141d70ab6ec51c670e7bbn,
+    0x0ce75ffcdff833d52f95524dd25959c5f155ef84551627253adace11e7875780n,
   completionActionParams:
     "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a",
   swapActionParams:
@@ -91,6 +96,7 @@ describe("bound parameters and the statement context words", () => {
     for (const changed of [
       { circuitId: 8n },
       { chainId: 2n },
+      { pool: ADAPTER },
       { submitter: RECIPIENT },
       { expiry: EXPIRY + 1n },
       { actionParams: withdrawActionParams(REFUND, INTENT) },
@@ -152,6 +158,9 @@ describe("bound parameters and the statement context words", () => {
       ),
     );
     expect(withdrawActionParams(RECIPIENT, INTENT)).not.toBe(bare);
+    expect(feeActionParams(ADAPTER, INTENT)).not.toBe(
+      withdrawActionParams(ADAPTER, INTENT),
+    );
   });
 
   it("binds a fee withdraw to the paired action's bound hash and its first nullifier", () => {
@@ -163,16 +172,22 @@ describe("bound parameters and the statement context words", () => {
     expect(pairedBound).toBe(KAT.pairedTransferBound);
     const intent = feeIntentHash(pairedBound, WITHDRAW_NF, NOX_PAYMENT_ID);
     expect(intent).toBe(KAT.feeIntentNullifier);
-    const feeActionParams = withdrawActionParams(ADAPTER, intent);
-    expect(feeActionParams).toBe(KAT.feeWithdrawActionParams);
+    const feeParams = feeActionParams(ADAPTER, intent);
+    expect(feeParams).toBe(KAT.feeActionParams);
+    const feeBound = {
+      ...context,
+      circuitId: 7n,
+      actionParams: feeParams,
+      dataHash: FILLER_DATA_HASH,
+    };
+    expect(boundParamsHash(feeBound)).toBe(KAT.feeWithdrawBound);
+    // The plain withdraw entrypoint recomputes another bound hash, so a fee proof never verifies there.
     expect(
       boundParamsHash({
-        ...context,
-        circuitId: 7n,
-        actionParams: feeActionParams,
-        dataHash: FILLER_DATA_HASH,
+        ...feeBound,
+        actionParams: withdrawActionParams(ADAPTER, intent),
       }),
-    ).toBe(KAT.feeWithdrawBound);
+    ).not.toBe(KAT.feeWithdrawBound);
     // A relayer's own action with the same context words has the same bound hash but its own first nullifier.
     const relayerNf = WITHDRAW_NF + 1n;
     expect(feeIntentHash(pairedBound, relayerNf, NOX_PAYMENT_ID)).not.toBe(
@@ -183,7 +198,16 @@ describe("bound parameters and the statement context words", () => {
     ).not.toBe(intent);
   });
 
-  it("binds a fee withdraw to a deposit or posting through its first output leaf", () => {
+  it("binds a fee withdraw to a deposit through its leaf and to a posting through its posted core", () => {
+    const pairedDeposit = boundParamsHash({
+      ...context,
+      circuitId: 1n,
+      dataHash: FILLER_DATA_HASH,
+    });
+    expect(pairedDeposit).toBe(KAT.pairedDepositBound);
+    expect(feeIntentHash(pairedDeposit, KAT_LEAF, NOX_PAYMENT_ID)).toBe(
+      KAT.feeIntentLeaf,
+    );
     const postingParams = postingActionParams(
       KAT_CORE,
       ASSET,
@@ -198,9 +222,10 @@ describe("bound parameters and the statement context words", () => {
       dataHash: FILLER_DATA_HASH,
     });
     expect(pairedBound).toBe(KAT.pairedPostingBound);
-    const intent = feeIntentHash(pairedBound, KAT_LEAF, NOX_PAYMENT_ID);
-    expect(intent).toBe(KAT.feeIntentLeaf);
-    expect(feeIntentHash(pairedBound, KAT_LEAF + 1n, NOX_PAYMENT_ID)).not.toBe(
+    // A posting has no leaf until a payer pays; the core it posts is the one value its proof fixes.
+    const intent = feeIntentHash(pairedBound, KAT_CORE, NOX_PAYMENT_ID);
+    expect(intent).toBe(KAT.feeIntentCore);
+    expect(feeIntentHash(pairedBound, KAT_CORE + 1n, NOX_PAYMENT_ID)).not.toBe(
       intent,
     );
   });

@@ -8,6 +8,7 @@ export const BOUND_DOMAIN = keccak256(toUtf8Bytes("hisoka.howl.bound"));
 // withdraw, an adaptor spend) can never present one another's parameters.
 export const ACTION_DOMAIN = {
   WITHDRAW: keccak256(toUtf8Bytes("hisoka.howl.action.withdraw")),
+  FEE: keccak256(toUtf8Bytes("hisoka.howl.action.fee")),
   COMPLETION: keccak256(toUtf8Bytes("hisoka.howl.action.completion")),
   POSTING: keccak256(toUtf8Bytes("hisoka.howl.action.posting")),
   SWAP: keccak256(toUtf8Bytes("hisoka.howl.action.swap")),
@@ -92,6 +93,17 @@ export function withdrawActionParams(
     abi.encode(
       ["bytes32", "address", "bytes32"],
       [ACTION_DOMAIN.WITHDRAW, recipient, intentHash],
+    ),
+  );
+}
+
+// A relayer fee: a withdraw to the payment adapter whose intent is feeIntentHash. Its own domain word means a fee
+// proof never verifies where a plain withdraw is expected, so the fee cannot pay without its paired action.
+export function feeActionParams(adapter: string, intentHash: string): string {
+  return keccak256(
+    abi.encode(
+      ["bytes32", "address", "bytes32"],
+      [ACTION_DOMAIN.FEE, adapter, intentHash],
     ),
   );
 }
@@ -187,9 +199,9 @@ export function swapActionParams(
   );
 }
 
-// intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier, or its first output leaf
-// when it spends nothing (a deposit or a posting): the bound hash alone is shared by any action another prover
-// builds with the same context words, the key is not.
+// intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier; for a deposit, which spends
+// nothing, its output leaf; for a posting, which has no leaf until a payer pays, its posted core. The bound hash
+// alone is shared by any action another prover builds with the same context words, the key is not.
 export function feeIntentHash(
   pairedBoundHash: bigint,
   pairedKey: bigint,

@@ -57,8 +57,12 @@ contract NoteLibHarness {
         return NoteLib.ruleHash(kind, words);
     }
 
-    function dataHash(uint256 r0, uint256 r1) external pure returns (bytes32) {
-        return NoteLib.dataHash(r0, r1);
+    function dataHash(
+        uint256 r0,
+        uint256 r1,
+        uint256[] memory ruleBlob
+    ) external pure returns (bytes32) {
+        return NoteLib.dataHash(r0, r1, ruleBlob);
     }
 
     function owner(
@@ -113,6 +117,13 @@ contract NoteLibHarness {
         bytes32 intentHash
     ) external pure returns (bytes32) {
         return NoteLib.withdrawActionParams(recipient, intentHash);
+    }
+
+    function feeActionParams(
+        address adapter,
+        bytes32 intentHash
+    ) external pure returns (bytes32) {
+        return NoteLib.feeActionParams(adapter, intentHash);
     }
 
     function completionActionParams(

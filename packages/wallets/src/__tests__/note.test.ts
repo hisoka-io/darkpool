@@ -534,6 +534,58 @@ describe("note cipher: keyed by the CEK and the leaf, or the core for a partial 
     ).toBe("core");
   });
 
+  it("refuses a row altered in the words its leaf or core leaves open", async () => {
+    const pay = await payment();
+    const cMintX = pay.n.cMintX;
+    const posted = await encryptWords(
+      pay.cek,
+      { core: pay.core },
+      selfPlaintext(pay.empty, pay.nkX),
+    );
+    const head = (ct: bigint[], asset: bigint, value: bigint) => [
+      (ct[0] + asset) % FR_MODULUS,
+      (ct[1] + value) % FR_MODULUS,
+      ...ct.slice(2),
+    ];
+    for (const [asset, value] of [
+      [0xdeadn, 1_000_000n],
+      [ASSET, 0n],
+      [0n, 1n],
+    ])
+      await expect(
+        openNote(pay.cek, cMintX, {
+          ciphertext: head(posted, asset, value),
+          core: pay.core,
+        }),
+      ).rejects.toThrow("a row with no leaf opens with asset id");
+    const minted = await encryptWords(
+      pay.cek,
+      { leaf: pay.leaf },
+      paymentPlaintext(pay.n, pay.nkX, MEMO),
+    );
+    const shifted = [...minted.slice(0, 4), minted[4] + 1n, ...minted.slice(5)];
+    expect(
+      (await openNote(pay.cek, cMintX, { ciphertext: shifted, leaf: pay.leaf }))
+        .nkX,
+    ).toBe(pay.nkX + 1n);
+    await expect(
+      openNote(
+        pay.cek,
+        cMintX,
+        { ciphertext: shifted, leaf: pay.leaf },
+        pay.nkX,
+      ),
+    ).rejects.toThrow("word 4 NK.x");
+    expect(
+      await openNote(
+        pay.cek,
+        cMintX,
+        { ciphertext: minted, leaf: pay.leaf },
+        pay.nkX,
+      ),
+    ).toEqual({ note: pay.n, nkX: pay.nkX, memo: MEMO, seed: "leaf" });
+  });
+
   it("keeps asset alone in the low bits of word 0 and value in word 1", () => {
     const n = note(100n, 0x11n, 0x22n, 0x400000002n, 0x33n);
     const [w0, w1] = packedHead(n);
@@ -855,6 +907,7 @@ describe("note circuit golden vectors", () => {
       (ct[1] + 100n) % FR_MODULUS,
       ...ct.slice(2),
     ];
+    expect(completed.slice(0, 2)).toEqual(KAT_POSTING_COMPLETED_HEAD);
     expect(
       await openNote(complianceCek, s.c.x, {
         ciphertext: completed,
@@ -881,6 +934,11 @@ const KAT_POSTING_CT = [
   0x050934b5ee49281fad670dbd6be2a9cb25f50f44d137cfbe205aca7dee3bfbe7n,
   0x204a03fb9e9e69a760b4c42a27f585dc597231a1c93620fd57c16b9f36e7f2b3n,
   0x146387deac87d3e9835d89daddfdba8e41983e9947e2237b87829b713a5bba82n,
+];
+// Same literals in evm note-lib.test.ts (NoteLib.completeCiphertextHead with ASSET and 100).
+const KAT_POSTING_COMPLETED_HEAD = [
+  0x141370e76ebc060c951d6368625706f1d2085e6807cecd69f25d5934aebac48cn,
+  0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e5fbn,
 ];
 const KAT_DEPOSIT_LEAF =
   0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n;

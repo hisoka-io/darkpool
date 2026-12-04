@@ -54,14 +54,18 @@ const FEE_INTENT_NULLIFIER =
   "0xea5c22bbf126b590b1df352dbd05f575e06fa3c1bb58a838cdee366614dc357e";
 const POSTING_ACTION_PARAMS =
   "0x52b62c9ccb5bc5e59544cd4526eb68915ef71b3d2fc0d595534f421f9bf7d8f3";
+const PAIRED_DEPOSIT_BOUND =
+  0x2e0d1144bd6b9f0c2da856fef22affb2d0ed87e2804d8d22c65aab219a9a759bn;
+const FEE_INTENT_LEAF =
+  "0xd289b8a5a20b3c341e56c69562d989771b9f1ec294e9cfec4c89195905599aeb";
 const PAIRED_POSTING_BOUND =
   0x2271d28881b6aeaa82a1a96db965a0f764c86a8d023471f239204ceeef106c38n;
-const FEE_INTENT_LEAF =
-  "0x2a2c8ba7e302ba5e0b7dfb080decd27d833e036868c32b5242ce9343c4afc27e";
-const FEE_WITHDRAW_ACTION_PARAMS =
-  "0x46a29fa590425c8b721f862f02de79465b933d5b6dc126f85be636a44bc3129f";
+const FEE_INTENT_CORE =
+  "0xa3642e87b2fc476b6e299b2c66e5760e49967a0dcc54c7d37a3dd7e1a7e1e44b";
+const FEE_ACTION_PARAMS =
+  "0x295900c43416fbb8f0735be3d465841f1894b2d6a7b66377d659f02c0a8084da";
 const FEE_WITHDRAW_BOUND =
-  0x286301c6da6fb0783c18cfdaa86864135925aaf2db2141d70ab6ec51c670e7bbn;
+  0x0ce75ffcdff833d52f95524dd25959c5f155ef84551627253adace11e7875780n;
 const COMPLETION_ACTION_PARAMS =
   "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a";
 const SWAP_ACTION_PARAMS =
@@ -212,6 +216,22 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(1n << 232n);
   });
 
+  it("completes the ciphertext head a posting proof outputs", async () => {
+    // Words 0 and 1 of the posting fixture's ciphertext (Noir posting tests.nr), completed with ASSET and 100 into
+    // the deposit fixture's note; wallets note.test.ts opens the same completed words.
+    expect(
+      await lib.completeCiphertextHead(
+        0x141370e76ebc060c951d63675022b07941f62a118f3ebb359be4c9227a644bfcn,
+        0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e597n,
+        ASSET,
+        100n,
+      ),
+    ).to.deep.equal([
+      0x141370e76ebc060c951d6368625706f1d2085e6807cecd69f25d5934aebac48cn,
+      0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e5fbn,
+    ]);
+  });
+
   it("hashes a rule slot the circuits and the wallet compute", async () => {
     // A timelock until 1,900,000,000 and an HTLC (Noir rule.nr, wallets rule.test.ts).
     const pad = (w: bigint[]) => [
@@ -245,18 +265,32 @@ describe("NoteLib (note format, contract side)", () => {
       record[0],
       0x27ad5f3c87ce4859d40e798dca3a760d9eea0cdcdec28887c58c48f04a5419a6n,
     ] as const;
-    expect(await lib.dataHash(record[0], record[1])).to.equal(
+    expect(await lib.dataHash(record[0], record[1], [])).to.equal(
       "0x6710460ea6891edb14f1c81acbc2a36bbbb50ea4d816210e461bb5a9a2aad9d2",
     );
-    expect(await lib.dataHash(filler[0], filler[1])).to.equal(
+    expect(await lib.dataHash(filler[0], filler[1], [])).to.equal(
       "0x437966bd3eda9fe780888822265ad27c89e69905411eef85ee63178ef984790f",
     );
-    await expect(lib.dataHash(FR, record[1]))
+    await expect(lib.dataHash(FR, record[1], []))
       .to.be.revertedWithCustomError(lib, "NonCanonicalField")
       .withArgs(FR);
-    await expect(lib.dataHash(record[0], FR + record[1]))
+    await expect(lib.dataHash(record[0], FR + record[1], []))
       .to.be.revertedWithCustomError(lib, "NonCanonicalField")
       .withArgs(FR + record[1]);
+    // A rule blob follows the 64 record bytes (wallets record.test.ts): the timelock rule hash and 7.
+    const blob = [
+      0x1403beee5af1d04509a9463e56d956a64b11b420d52cff8e062410828d6ccc29n,
+      7n,
+    ];
+    expect(await lib.dataHash(record[0], record[1], blob)).to.equal(
+      "0xdb02d3febab33bccd1897e92a7cc7c446ad87226934852fd91c82bc917e8db9b",
+    );
+    expect(await lib.dataHash(record[0], record[1], [0n])).to.not.equal(
+      "0x6710460ea6891edb14f1c81acbc2a36bbbb50ea4d816210e461bb5a9a2aad9d2",
+    );
+    await expect(lib.dataHash(record[0], record[1], [7n, FR]))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
   });
 
   it("hashes the nullifier the circuits and the wallet derive", async () => {
@@ -346,6 +380,9 @@ describe("NoteLib (note format, contract side)", () => {
     expect(
       await lib.boundParamsHash(8n, args[1], args[2], args[3], args[4]),
     ).to.not.equal(await lib.boundParamsHash(...args));
+    expect(await lib.boundParamsHashFor(1n, ADAPTER, ...args)).to.not.equal(
+      BOUND_PARAMS,
+    );
   });
 
   it("hashes every action's parameters under its own domain word", async () => {
@@ -367,9 +404,93 @@ describe("NoteLib (note format, contract side)", () => {
     expect(
       await lib.swapActionParams(ASSET, 100n, VAULT_SHARE_ASSET, 95n),
     ).to.equal(SWAP_ACTION_PARAMS);
+    expect(await lib.feeActionParams(ADAPTER, INTENT)).to.not.equal(
+      await lib.withdrawActionParams(ADAPTER, INTENT),
+    );
   });
 
-  it("binds a fee withdraw to its paired action's bound hash and first nullifier or first output leaf", async () => {
+  it("refuses action parameters the wallet refuses", async () => {
+    const core = (c: bigint, assetId: bigint, minValue: bigint) => [
+      { core: c, assetId, minValue },
+    ];
+    await expect(
+      lib.completionActionParams(TARGET, INTENT, [], REFUND, EXPIRY),
+    ).to.be.revertedWithCustomError(lib, "CompletionWithoutCores");
+    await expect(
+      lib.completionActionParams(
+        TARGET,
+        INTENT,
+        core(FR, ASSET, 1n),
+        REFUND,
+        EXPIRY,
+      ),
+    )
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
+    await expect(
+      lib.completionActionParams(
+        TARGET,
+        INTENT,
+        core(KAT_CORE, 1n << 232n, 1n),
+        REFUND,
+        EXPIRY,
+      ),
+    )
+      .to.be.revertedWithCustomError(lib, "AssetIdOutOfRange")
+      .withArgs(1n << 232n);
+    await expect(
+      lib.completionActionParams(
+        TARGET,
+        INTENT,
+        core(KAT_CORE, ASSET, 1n << 128n),
+        REFUND,
+        EXPIRY,
+      ),
+    )
+      .to.be.revertedWithCustomError(lib, "NoteValueOutOfRange")
+      .withArgs(1n << 128n);
+    await expect(lib.postingActionParams(FR, ASSET, 1n, REFUND, EXPIRY))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
+    await expect(
+      lib.postingActionParams(KAT_CORE, 1n << 232n, 1n, REFUND, EXPIRY),
+    )
+      .to.be.revertedWithCustomError(lib, "AssetIdOutOfRange")
+      .withArgs(1n << 232n);
+    await expect(
+      lib.postingActionParams(KAT_CORE, ASSET, 1n << 128n, REFUND, EXPIRY),
+    )
+      .to.be.revertedWithCustomError(lib, "NoteValueOutOfRange")
+      .withArgs(1n << 128n);
+    for (const [give, value, want, min, error, arg] of [
+      [ASSET, 0n, VAULT_SHARE_ASSET, 1n, "SwapValueOutOfRange", 0n],
+      [
+        ASSET,
+        1n << 128n,
+        VAULT_SHARE_ASSET,
+        1n,
+        "SwapValueOutOfRange",
+        1n << 128n,
+      ],
+      [
+        ASSET,
+        1n,
+        VAULT_SHARE_ASSET,
+        1n << 128n,
+        "SwapValueOutOfRange",
+        1n << 128n,
+      ],
+      [0n, 1n, VAULT_SHARE_ASSET, 1n, "AssetIdOutOfRange", 0n],
+      [ASSET, 1n, 0n, 1n, "AssetIdOutOfRange", 0n],
+      [1n << 232n, 1n, VAULT_SHARE_ASSET, 1n, "AssetIdOutOfRange", 1n << 232n],
+      [ASSET, 1n, 1n << 232n, 1n, "AssetIdOutOfRange", 1n << 232n],
+    ] as const)
+      await expect(lib.swapActionParams(give, value, want, min))
+        .to.be.revertedWithCustomError(lib, error)
+        .withArgs(arg);
+  });
+
+  it("binds a fee withdraw to its paired action's bound hash and its first nullifier, deposit leaf or posted core", async () => {
     expect(
       await lib.boundParamsHashFor(
         1n,
@@ -387,8 +508,8 @@ describe("NoteLib (note format, contract side)", () => {
       NOX_PAYMENT_ID,
     );
     expect(intent).to.equal(FEE_INTENT_NULLIFIER);
-    const feeAction = await lib.withdrawActionParams(ADAPTER, intent);
-    expect(feeAction).to.equal(FEE_WITHDRAW_ACTION_PARAMS);
+    const feeAction = await lib.feeActionParams(ADAPTER, intent);
+    expect(feeAction).to.equal(FEE_ACTION_PARAMS);
     expect(
       await lib.boundParamsHashFor(
         1n,
@@ -400,6 +521,18 @@ describe("NoteLib (note format, contract side)", () => {
         FILLER_DATA_HASH,
       ),
     ).to.equal(FEE_WITHDRAW_BOUND);
+    // The plain withdraw entrypoint recomputes another bound hash, so a fee proof never verifies there.
+    expect(
+      await lib.boundParamsHashFor(
+        1n,
+        POOL,
+        7n,
+        SUBMITTER,
+        EXPIRY,
+        await lib.withdrawActionParams(ADAPTER, intent),
+        FILLER_DATA_HASH,
+      ),
+    ).to.not.equal(FEE_WITHDRAW_BOUND);
     expect(
       await lib.feeIntentHash(
         PAIRED_TRANSFER_BOUND,
@@ -407,6 +540,20 @@ describe("NoteLib (note format, contract side)", () => {
         NOX_PAYMENT_ID,
       ),
     ).to.not.equal(intent);
+    expect(
+      await lib.boundParamsHashFor(
+        1n,
+        POOL,
+        1n,
+        SUBMITTER,
+        EXPIRY,
+        ZERO,
+        FILLER_DATA_HASH,
+      ),
+    ).to.equal(PAIRED_DEPOSIT_BOUND);
+    expect(
+      await lib.feeIntentHash(PAIRED_DEPOSIT_BOUND, KAT_LEAF, NOX_PAYMENT_ID),
+    ).to.equal(FEE_INTENT_LEAF);
     expect(
       await lib.boundParamsHashFor(
         1n,
@@ -419,8 +566,8 @@ describe("NoteLib (note format, contract side)", () => {
       ),
     ).to.equal(PAIRED_POSTING_BOUND);
     expect(
-      await lib.feeIntentHash(PAIRED_POSTING_BOUND, KAT_LEAF, NOX_PAYMENT_ID),
-    ).to.equal(FEE_INTENT_LEAF);
+      await lib.feeIntentHash(PAIRED_POSTING_BOUND, KAT_CORE, NOX_PAYMENT_ID),
+    ).to.equal(FEE_INTENT_CORE);
     await expect(lib.feeIntentHash(FR, WITHDRAW_NF, NOX_PAYMENT_ID))
       .to.be.revertedWithCustomError(lib, "NonCanonicalField")
       .withArgs(FR);

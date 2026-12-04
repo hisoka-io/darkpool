@@ -127,10 +127,14 @@ function noteFromPlaintext(
 // decrypted note hashes back to the row's leaf and, under the core seed, to its core. A wrong seed decrypts to
 // field noise, so it fails that check and is never returned. cMintX is the x of the compliance key the note was
 // minted under.
+// The leaf and core authenticate words 0 to 3 and psi. A core does not cover asset and value, so a row with no leaf
+// opens only with both 0, as every posting proves them. Word 4 (NK.x) and the memo words are covered only by the
+// event they were read from; an owner or payee passes its own NK.x as expectNkX to refuse an altered word 4.
 export async function openNote(
   cek: bigint,
   cMintX: bigint,
   row: NoteRow,
+  expectNkX?: bigint,
 ): Promise<OpenedNote> {
   const n = row.ciphertext.length;
   if (n !== SELF_WORDS && n !== PAYMENT_WORDS)
@@ -154,6 +158,14 @@ export async function openNote(
       (await leafOf(core, note.assetId, note.value)) !== row.leaf
     )
       continue;
+    if (row.leaf === undefined && (note.assetId !== 0n || note.value !== 0n))
+      throw new NoteDecryptError(
+        `a row with no leaf opens with asset id 0x${note.assetId.toString(16)} and value ${note.value}; a posting carries neither, so the row was altered`,
+      );
+    if (expectNkX !== undefined && pt[4] !== expectNkX)
+      throw new NoteDecryptError(
+        `word 4 NK.x 0x${pt[4].toString(16)} is not the expected 0x${expectNkX.toString(16)}, so the row was altered`,
+      );
     return {
       note,
       nkX: pt[4],

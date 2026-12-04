@@ -9,13 +9,13 @@ initial capacity word is the message length. The circuits use the vendored `pose
 One set of known-answer vectors is checked in all three languages, so a changed round constant, matrix or IV
 fails a test in each:
 
-| What                                                | Noir                                                                        | TypeScript                                      | Solidity                                     |
-| --------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------- |
-| Arity 1, 2, 3 and 8 digests                         | `circuits/shared/src/sponge.nr` (1 to 9 inputs, equal to the vendored hash) | `wallets/src/__tests__/Poseidon2Arity.test.ts`  | `evm-contracts/test/poseidon-parity.test.ts` |
-| The raw permutation of `[1, 2, 0, 0]`               | through the digests above                                                   | `wallets/src/__tests__/Poseidon2Arity.test.ts`  | through the digests above                    |
-| Tagged sponge, note core and leaf, rule slot        | `circuits/shared/src/sponge.nr`, `note.nr`, `rule.nr`                       | `wallets/src/__tests__/note.test.ts`            | `evm-contracts/test/note-lib.test.ts`        |
-| Keystreams and the sender record stream             | `circuits/shared/src/sponge.nr`, `mint.nr`                                  | `wallets/src/__tests__/record.test.ts`          | `evm-contracts/test/note-lib.test.ts`        |
-| Depth-32 LeanIMT roots for 16, 17, 33 and 40 leaves | `circuits/shared/src/lib.nr`                                                | `wallets/src/merkle/LeanIMT.ts` (vector source) | `evm-contracts/test/merkle-tree.test.ts`     |
+| What                                                | Noir                                                                                      | TypeScript                                                                          | Solidity                                                                                                                                           |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arity 1, 2, 3 and 8 digests                         | `circuits/shared/src/sponge.nr` (lengths 1, 2, 3, 4, 7 and 9, equal to the vendored hash) | `wallets/src/__tests__/Poseidon2Arity.test.ts`                                      | `evm-contracts/test/poseidon-parity.test.ts`                                                                                                       |
+| The raw permutation of `[1, 2, 0, 0]`               | through the digests above                                                                 | `wallets/src/__tests__/Poseidon2Arity.test.ts`                                      | through the digests above                                                                                                                          |
+| Tagged sponge, note core and leaf, rule slot        | `circuits/shared/src/sponge.nr`, `note.nr`, `rule.nr`                                     | `wallets/src/__tests__/note.test.ts`                                                | `evm-contracts/test/note-lib.test.ts`                                                                                                              |
+| Keystreams and the sender record stream             | `circuits/shared/src/sponge.nr`, `mint.nr`                                                | `wallets/src/__tests__/note.test.ts` (keystreams), `record.test.ts` (record stream) | none: no contract computes either stream; `evm-contracts/test/note-lib.test.ts` checks the completion addition and the record's keccak `data_hash` |
+| Depth-32 LeanIMT roots for 16, 17, 33 and 40 leaves | `circuits/shared/src/lib.nr`                                                              | `wallets/src/merkle/LeanIMT.ts` (vector source)                                     | `evm-contracts/test/merkle-tree.test.ts`                                                                                                           |
 
 ## Where it carries soundness
 
@@ -34,7 +34,7 @@ when two sites share a capacity word `count * 2^64 + tag`. The sites, by what a 
 | keystream, cek wrap pad | -, 1   | `ENC`, `ENC_CORE`, `WRAP` | read note contents                            |
 | sender record stream    | -      | `OUT`                     | read whom a wallet paid                       |
 | rule hash               | 9      | `RULE`                    | swap one rule for another                     |
-| spend messages          | 3 to 7 | `MSG_*`                   | reuse a signature for another action          |
+| spend messages          | 4 to 7 | `MSG_*`                   | reuse a signature for another action          |
 | FROST challenge         | 6      | none; input 0 is domain   | reuse a group signature                       |
 
 ## When a weakening is published

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { keccak256, toUtf8Bytes } from "ethers";
+import { AbiCoder, keccak256, toUtf8Bytes } from "ethers";
 import {
   FR_MODULUS,
   SenderRecord,
@@ -25,6 +25,14 @@ const KAT_FILLER: SenderRecord = [
   KAT_RECORD[0],
   0x27ad5f3c87ce4859d40e798dca3a760d9eea0cdcdec28887c58c48f04a5419a6n,
 ];
+
+// A rule blob of two words: the timelock rule hash of rule.test.ts and 7 (same vector in evm note-lib.test.ts).
+const KAT_RULE_BLOB = [
+  0x1403beee5af1d04509a9463e56d956a64b11b420d52cff8e062410828d6ccc29n,
+  7n,
+];
+const KAT_BLOB_DATA_HASH =
+  "0xdb02d3febab33bccd1897e92a7cc7c446ad87226934852fd91c82bc917e8db9b";
 
 const field = (label: string): bigint =>
   BigInt(keccak256(toUtf8Bytes(label))) % FR_MODULUS;
@@ -116,5 +124,25 @@ describe("sender record", () => {
     await expect(
       senderRecord(FR_MODULUS, ANCHOR, OUT_LEAF, null),
     ).rejects.toThrow("ovk");
+  });
+
+  it("extends data_hash with a rule blob after the 64 record bytes and keeps the record-only hash", () => {
+    expect(dataHash(KAT_RECORD, [])).toBe(dataHash(KAT_RECORD));
+    expect(dataHash(KAT_RECORD, KAT_RULE_BLOB)).toBe(KAT_BLOB_DATA_HASH);
+    expect(
+      keccak256(
+        AbiCoder.defaultAbiCoder().encode(Array(4).fill("uint256"), [
+          ...KAT_RECORD,
+          ...KAT_RULE_BLOB,
+        ]),
+      ),
+    ).toBe(KAT_BLOB_DATA_HASH);
+    expect(dataHash(KAT_RECORD, [0n])).not.toBe(dataHash(KAT_RECORD));
+    expect(dataHash(KAT_RECORD, KAT_RULE_BLOB.slice(0, 1))).not.toBe(
+      KAT_BLOB_DATA_HASH,
+    );
+    expect(() => dataHash(KAT_RECORD, [7n, FR_MODULUS])).toThrow(
+      "rule blob word 1",
+    );
   });
 });
