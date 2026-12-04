@@ -196,14 +196,14 @@ fn rejects_output_asset_swap() {
 }
 
 #[test(should_fail_with = "input note version unsupported")]
-fn rejects_v1_second_input() {
+fn rejects_an_unsupported_second_input_version() {
     let mut w = unsigned();
-    w.b.note_version = 1;
+    w.b.note_version = 2;
     let _ = run(signed(w));
 }
 
-global KAT_NF_A: Field = 0x1df4c7bc037057166022f22678c89547349fe47f8a8eed45f5e79c38aad3c7c6;
-global KAT_NF_B: Field = 0x10f989cc25cd64e327c0f75d7993074c2d9aa091df52ca26e79c250d43b57ff3;
-global KAT_ROOT: Field = 0x1225149f98dfe13d5b5c2f2b2134b1189bb605abf458cb7d10a3fb65d516ec02;
-global KAT_OUT_LEAF: Field = 0x2fa82b703ab138cd8f079a04a5e2c550a6ed70b849e9f89599f8e05de5381aa0;
+global KAT_NF_A: Field = 0x0b28012017b0de9ad700c4b92752ea7c92f3b010fae56aa61b6d3deccd21e7ad;
+global KAT_NF_B: Field = 0x0090adae1941ac0605a397aad74e032f8a6f81ddcf72890b4bbd07fa706ba2a4;
+global KAT_ROOT: Field = 0x236e33c3c780178db081f61e4311f9c77021f8b4deebc4bf53d705014379a384;
+global KAT_OUT_LEAF: Field = 0x0b1e3908322873379aa97220ca2cacbc3b617d0396561dbbdddd0c390785cc7d;
 global KAT_CEK: Field = 0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2;

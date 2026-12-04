@@ -211,7 +211,7 @@ export function howlPaymentIntent(executionId: string): Fr {
     );
   }
   const digest = keccak256(
-    concat([toUtf8Bytes("hisoka.nox.howl-payment.v1"), getBytes(executionId)]),
+    concat([toUtf8Bytes("hisoka.nox.howl-payment"), getBytes(executionId)]),
   );
   return new Fr(BigInt(digest) % Fr.MODULUS);
 }

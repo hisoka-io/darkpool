@@ -54,7 +54,7 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
         return
             uint256(
                 keccak256(
-                    abi.encodePacked("hisoka.nox.howl-payment.v1", executionId)
+                    abi.encodePacked("hisoka.nox.howl-payment", executionId)
                 )
             ) % BN254_P;
     }

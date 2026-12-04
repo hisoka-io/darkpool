@@ -18,7 +18,6 @@ import {
   kdf,
   KEY_LABELS,
   NOTE_FORMAT_TAGS,
-  V1_LABELS,
 } from "../../experimental/keytree/labels";
 import {
   addressGenerationKey,
@@ -55,58 +54,58 @@ const GROUP_SECRET =
   0x2b0b5ec2e7000000000000000000000000000000000000000000000000000007n;
 
 const GOLDEN = {
-  ask: 0x1332b9371f7a94e4b8cd3799dc4a669971f79f77fd1b7dbb3ddd65e6431c901dn,
-  nk: 0x1484382dd5c7e7d0ea79458499a85626aa6e53c898858c07567e5d032c8c02bbn,
-  v: 0x143f7cbf4481139c3298f1db7817727ecd21ab374adfa2217df57f11ed352ff0n,
-  dk: 0x2104de1d5bf6f50716f3099c316dfa8c4e156ff05b2962b4d1ad4464dd57934bn,
-  int: 0x09f88d806a7890d2da49ce56f93704f51536d0fbd1f4a448a4903833f1872883n,
-  ovk: 0x05c21728de42a1fbaf6d230ef263e2f79faf1bc73ed8e8d37e33e29897ea68d3n,
+  ask: 0x076a61387fbc165515d35f6f177f16c98b0c4d07e3ea04a5c19a6be279d761f9n,
+  nk: 0x14ab938bd709b91cbb068e5f427788c5ca8e0dd43b477ac201777f751ac13a1fn,
+  v: 0x151bccb9eedb051d15e441a5296dc775e8bdd33a7163daafe410a64d30a2323bn,
+  dk: 0x10c8a347a365d6694df7979bf2043e41b5da4cc0c0e515f454067b661e205044n,
+  int: 0x24750f5b478c5361ee7496f761a2054667a8ac65ada0e5e1704276722dad96fcn,
+  ovk: 0x2ded93110cd733430fcb56b073fb0b28f9a540ebd3803d4d7eca506f395521e4n,
   AK: {
-    x: 0x25525222df42bfe66b4dd16e40b0e003e14446876cdef90810f074a7669da47an,
-    y: 0x29e63f55919fe64a6a28bd19ec2df2698bf9f78fb6f0fce7f6d83d0e6cd4c164n,
+    x: 0x2f1d484869521a62a69a250b678e90dabaf67b1211ed85a51332f36b54b9a025n,
+    y: 0x16e54ffc50a50ec99ea764a9ad8696ebd9f16086da33b08c12ed2869283fc4ccn,
   },
   NK: {
-    x: 0x26583620244388f9c8b8023273b80f9c986824bcbd4c9b4ef0176f2b311ad171n,
-    y: 0x194b7c3adb6e68ae65f09fdca2410d3ee60d6f660d69bedce4d604c2cd20ed4bn,
+    x: 0x1a2bd7dbc1bd2ada792281ccec88d6bab04cbcf0e094ae29e58acbd4f466480bn,
+    y: 0x1b7be72ca6562ec4fbcadc1ef00a4f92e6f5d81d2c2170038291bfdd31006b3dn,
   },
   V: {
-    x: 0x151ad23fbc466cdc108eef176b2969b107db3a74b7b502bb983763d74ec57f1dn,
-    y: 0x045ed5962663c04260110b48687c1e0af27b50833fd129764cbeb76d847976dfn,
+    x: 0x2399ae7aa2d86dda0311d6f9087df4bc6dcdbe8e7d6b93a7f671f0cca38f43cen,
+    y: 0x11831becc89833c8f7a64c343fc19cc3c85a3a27236a2dbfa63f0cb612d1a39bn,
   },
-  rn0: 0x1182c3cf81a4ffcff993e233de1d92fcb5287184ba22831e0383c2f7ed5989c1n,
-  nk0: 0x2606fbfd576ce7a0e40d27b877c5e9235f96c54d52a80f255a021ffb19e58c7cn,
-  nk1: 0x0fcd561afdb36d2cac2502b1b2cceaab3a306c76c8036d4392111e0e664864d6n,
+  rn0: 0x1a05d0084f86615deb400192dde59ad8975be963332e52815024169b422c3e84n,
+  nk0: 0x2eb1639426901a7aa6468ff2205d239e61e9f7376e75cd43519b96105ced78a3n,
+  nk1: 0x11df38ef271bcab2204631643a6926a0fc0e1a1f0a7cfc0a250098f8fb76961dn,
   address0: {
     AK: {
-      x: 0x280e617a621f91ba824860a1ded84f05e234ed6b8d252251a4cf9363ae895d0en,
-      y: 0x20332156d5b369e9c72a1cdbde6a3ba70d0ca64d751895307bb9d54ae60ecc8dn,
+      x: 0x22024684cd32c8d9bd2be411494992fdce1e6913676e40eef1e93b1e73e226acn,
+      y: 0x253038e8d37eaa67a457868ef0304c8880aa2cf9cf28257bbc6c5303647c170dn,
     },
     NK: {
-      x: 0x0a41e1a912c15a3795cf99867caf04a4033a84aaa391196f94091384f63e1856n,
-      y: 0x0412f68c611f28de1471bd690d3c798d1d4d2f504215b95fad833e165d603839n,
+      x: 0x17f8cce36c9fedef79beb1f7f7648bf4186a75ce54f7d26a7d3b37c2e6a67ae1n,
+      y: 0x111d459aedaa8fa56ecb98936e843d23ca0ffd5bef09297110eea58e7a97dec7n,
     },
     V: {
-      x: 0x08fb82833560ecf641a31eac118eaa322c24973f56f8aef3961414a4b6fd8f0fn,
-      y: 0x17e4a02262e495d4205135a4f9ae63e50c067f8e2c964a66e0da1999d183bb9dn,
+      x: 0x0907c93548ed54ec82ea512e005fe72c7929198936c5e8e648fa430263102e86n,
+      y: 0x09a052316e9e6ba5f6c39ab02a29d6f33232aa2bd56b3c4053d2f1fe6209bbe6n,
     },
-    owner: 0x273f284012ccfbbebfea8f609ed90006cce23cb63984f5fd77450f56310ed953n,
+    owner: 0x03e9e07cb0755fc30813d45cf36912a706e9205f94743f342f1931bba1729b20n,
   },
   address1Owner:
-    0x1c6bf917fc1a5153a006652eca2e09857f262fba374eaf3e22cf3dcfde700f23n,
+    0x022e6fa659ae81ce7f1ac13dd6dad790f50e58e494979df871b4e1dcaf7fe52en,
   tagFirstContact:
-    0x28944fbfbb061c553d0f4633956405931f98fb8e76d769947207a0dd8118f05an,
-  tagLane0: 0x28fb2f82ddc0c6ec36e82cd8ad0398ddf28d6d27320a0defa588e4020721e499n,
-  tagLane1: 0x2eff3cdaa18636768a0d1739d9068ddd8398eaa072e94f6d684c7669a66fa1edn,
-  txOut: 0x1ee3d2166bb6126659b8aca294c50ffa3ef5ce3ca3728f03c137b2893a8572fen,
-  txInt: 0x0c20e88b008c1164dda2c04e5b379fc349a78a4d3c9a078013291cf2e759d413n,
+    0x257a80312b12f330da4f0719f25678f61e8e995f4b136c94367ad2763a5641b2n,
+  tagLane0: 0x21ba2862eb8b395a8b9a943e976082f9cf342ad5f79f309e2cdf56b37692fd62n,
+  tagLane1: 0x117cc536d0757b6103c7f23882f1187bd3578acb127d5d5755906273b47dc87cn,
+  txOut: 0x2fe384911426685c63921292a704259c477f3bd96d99225e5cf9f1259fcd1f4dn,
+  txInt: 0x16ba27123cff5554d5c59df0243a9b0aca46961a16cdc8d231f2db3917564f9an,
   paymentEph:
-    0x1def2785f2db5b3467e1313918553bd983808ee9a144c560a3d990dfd93282fcn,
+    0x161f6ffa432e9a1c55032400d1fe89cea0c92fd65a030edef9bba29b71d6a569n,
   changeEph:
-    0x1502b8f852c42dde73642a61731acdb6a6b0b21d2480abc0f2a17aa7b59b6bc6n,
+    0x2807a4be2f59c64b72a5a3a53fc0cde3b46ed8dcc9ae03cb4dcf6a85fa6df93fn,
   depositEph:
-    0x0a882fa86d6dd4b59e3b70fb16145599e86b4a4c71555f36474015a51ec8d4f5n,
-  groupNk: 0x1051100ab31313355eb080a706ed3d1eb1874e97784489d94127d9858e89c130n,
-  groupV: 0x05b62173a08c2835776522423d324f8bafa8ea228bcbdd22fbaec1b59bb6b978n,
+    0x0d4332c50c4287dd49e04df72cdc7d441c3863a35ad1a72a435b1136e23c2876n,
+  groupNk: 0x22ce469feefbf0cc6f1dfbaf616048b1b00c05673eb704febff18405b161ebban,
+  groupV: 0x1ecfad3f4ed63c12c60e35483fa49ea4687ae380d62642062ecf08453d0864fan,
 };
 
 function powMod(base: bigint, exp: bigint, m: bigint): bigint {
@@ -124,7 +123,7 @@ const modQ = (x: bigint): bigint =>
   ((x % GRUMPKIN_Q) + GRUMPKIN_Q) % GRUMPKIN_Q;
 
 const SCHNORR_DOMAIN =
-  BigInt(keccak256(toUtf8Bytes("hisoka.frost.grumpkin.v1"))) % GRUMPKIN_P;
+  BigInt(keccak256(toUtf8Bytes("hisoka.frost.grumpkin"))) % GRUMPKIN_P;
 
 async function challengeOf(
   R: GrumpkinPoint,
@@ -211,14 +210,13 @@ describe("experimental key tree", () => {
       expect(e.tag).toBe(tagOf(e.label));
       expect(e.tag).not.toBe(0n);
       expect(e.arity).toBeGreaterThanOrEqual(1);
-      expect(e.label.startsWith("hisoka.v2.")).toBe(true);
+      expect(e.label.startsWith("hisoka.howl.")).toBe(true);
     }
     for (const reserved of NOTE_FORMAT_TAGS) {
       expect(tagOf(reserved.label)).toBe(reserved.tag);
       expect(labels).not.toContain(reserved.label);
       expect(tags).not.toContain(reserved.tag);
     }
-    for (const v1 of V1_LABELS) expect(labels).not.toContain(v1);
   });
 
   it("a KDF refuses a call with the wrong number of words", async () => {

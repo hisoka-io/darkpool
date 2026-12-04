@@ -114,11 +114,11 @@ const KAT_GPK: AffinePoint = {
   y: 0x1bac1d8e57201e1bfd25565d10b123a15303eb1fe932fbc698e65b415eb822b1n,
 };
 const KAT_R: AffinePoint = {
-  x: 0x2d988bfca466113c599fb1939ce7631b79b19de8746eb2f19c782cab30af05f3n,
-  y: 0x2c8ad8aa47ede9335ea6a939f52105956d2ffec2984d9044c4216c254bb63306n,
+  x: 0x0227ead0656cc461aaf60cc8975e06aa89f49efa4bd4f2c7ef137e281bf81a40n,
+  y: 0x0e5e66b658f1356d4f71cb612174453d10c2ffb2b648750244d1d1e370bb08f8n,
 };
 const KAT_Z =
-  0x1a0dc899f9dc379f693e6bfac1e6e639a02fbfbbfc7fbb4f665867318037331cn;
+  0x0f015915a8f9dacce1ae2d620b3a99f5f0b83a483f6e7cfa4faa41e251bf2e96n;
 
 describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
   it("derives every FROST tag from its keccak label", () => {

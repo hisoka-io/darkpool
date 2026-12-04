@@ -14,13 +14,13 @@ const PAYEE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 describe("WETH router intent and calldata", () => {
   it("pins the unwrap domain to its label", () => {
     expect(WETH_UNWRAP_DOMAIN).toBe(
-      BigInt(keccak256(toUtf8Bytes("hisoka.router.weth.unwrap.v1"))) % BN254_FR,
+      BigInt(keccak256(toUtf8Bytes("hisoka.router.weth.unwrap"))) % BN254_FR,
     );
   });
 
   it("binds the payee into a golden intent hash, shared with WethRouter.unwrapIntent", async () => {
     expect((await wethUnwrapIntent(PAYEE)).toString()).toBe(
-      "0x20a4ca2985fd30455e2d212f86de38e182b37a527876f4753d7066c30b6213e5",
+      "0x2474cf98f2880cc785279e4fe687d93e42127098409ab3bf1979b53061807b48",
     );
   });
 

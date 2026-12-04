@@ -214,9 +214,9 @@ fn rejects_a_stale_c_mint() {
 }
 
 #[test(should_fail_with = "output note version unsupported")]
-fn rejects_a_v1_output() {
+fn rejects_an_unsupported_output_version() {
     let mut w = honest();
-    w.note.note_version = 1;
+    w.note.note_version = 2;
     let _ = run(signed(w));
 }
 
@@ -250,10 +250,10 @@ fn rejects_an_unsigned_claim() {
     let _ = run(unsigned(VALUE, TIMELOCK, TIMELOCK + 1));
 }
 
-global KAT_MEMO_ID: Field = 0x1b0d33a94552f1f24a31c45c9c1d70801d4fc91f4142e6f1d29b1d06c0bd290e;
-global KAT_LEAF: Field = 0x07a79e94e532f1b97d39dd61d115c4055970ac24b29ceafc08d4dfed2a7357d6;
-global KAT_CT_0: Field = 0x1058a0ffef07c0cce4abd4460b2a03993d695fb5e45d071fe484e7d5564e5be9;
-global KAT_CT_4: Field = 0x1da9113450c1a7be1c3d7145f7a4580058b6b7f7f6bc3f5c33d956dbbd5d05ae;
+global KAT_MEMO_ID: Field = 0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9b;
+global KAT_LEAF: Field = 0x18c31197312b12442bebe1136e046f4bcdf5742399c90450d01772b72159ba24;
+global KAT_CT_0: Field = 0x0efcd63636f003a38857107a79f5a6250f202d45a71927abefea88cc71063163;
+global KAT_CT_4: Field = 0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2;
 // Computed by wallets note claimMessage.
 global KAT_CLAIM_MESSAGE: Field =
-    0x2cf1a225e35c15837654220fd6f30cec97a34231ba64eeaf68a995c1395df9f9;
+    0x0238e7f2b7d799fa13dfaa8677afaa28c6a14ea8010f4a88b0eed200dda861d7;

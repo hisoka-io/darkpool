@@ -14,12 +14,12 @@ library NoteLib {
     uint256 internal constant FR =
         0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001;
 
-    uint256 internal constant TAG_OWNER = 0x4d3bcac56a0adbe2;
-    uint256 internal constant TAG_CLAIM = 0xa7291477578bf31a;
+    uint256 internal constant TAG_OWNER = 0x665812e0bacdba9a;
+    uint256 internal constant TAG_CLAIM = 0xad636316b5a4802e;
 
-    /// @dev keccak256("hisoka.v2.bound")
+    /// @dev keccak256("hisoka.howl.bound")
     bytes32 internal constant BOUND_DOMAIN =
-        0x554b9ebd3eebc21c15503f77a3f51d5edb58faa280df7a1da01ac7942f826c26;
+        0x80e1c7f7a3f67e8a0022726373a2a914ef0ea9df25b518cba2132d455506c55c;
 
     uint256 internal constant ASSET_KIND_ERC20 = 0;
 

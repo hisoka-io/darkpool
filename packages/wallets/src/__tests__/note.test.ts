@@ -76,7 +76,7 @@ function note(
   cMintX: bigint,
 ): Note {
   return {
-    noteVersion: 2n,
+    noteVersion: 1n,
     assetId: ASSET,
     noteType: 0n,
     conditionsHash: 0n,
@@ -101,7 +101,7 @@ describe("note sponge and tags", () => {
       expect(TAG[name]).toBe(top8);
     }
     expect(SCHNORR_DOMAIN).toBe(
-      BigInt(keccak256(toUtf8Bytes("hisoka.frost.grumpkin.v1"))) % FR_MODULUS,
+      BigInt(keccak256(toUtf8Bytes("hisoka.frost.grumpkin"))) % FR_MODULUS,
     );
     expect(new Set(Object.values(TAG)).size).toBe(Object.keys(TAG).length);
   });
@@ -121,23 +121,23 @@ describe("note sponge and tags", () => {
   it("reproduces the Noir tagged-hash and keystream KATs", async () => {
     expect(
       (await taggedHash(TAG.OWNER, [fr(1n), fr(2n), fr(3n)])).toBigInt(),
-    ).toBe(0x1d5cc9df8f0eb76dec6b4b09134ee4763273ba9ed061e80b0b363f2bd8bd8cf3n);
+    ).toBe(0x2723b1593a32d96db4717f1dc00dce386bb20f0becaaa3c59d14c360663cdae3n);
     const nine = Array.from({ length: 9 }, (_, i) => fr(BigInt(i + 1)));
     expect((await taggedHash(TAG.LEAF, nine)).toBigInt()).toBe(
-      0x0f3dd2e185516f9082f4ef34391f900741ad3c0c693170af1e84c767bf1f599dn,
+      0x169bc29474b1ae36ab4361da8cd70d66d9afa93ce2466cb08685f2feac2273b1n,
     );
     expect((await taggedHash(TAG.PSI, [fr(7n)])).toBigInt()).toBe(
-      0x0e4523bb805a431974862bbc93cd2e453538be7d116349742c6206cb0417e149n,
+      0x20c32287e7d68992157f9888eaaed4939a6a3a2198f2bac95f5c30c04ba2837cn,
     );
     const ks = (await keystream(fr(0x1234n), 7)).map((k) => k.toBigInt());
     expect(ks[0]).toBe(
-      0x14e0740d76a89a56c34ab3af4bef7aeceb4e8477daa5d4e9b0088cde22eac196n,
+      0x01671908a114ba7271bf194d5497d4cca943db382e0e72e84e1126c9e234fcccn,
     );
     expect(ks[3]).toBe(
-      0x055462a731d5ea53591229881b7ec7f1bf448912b780ac9ef8bf38b32d3ef5f1n,
+      0x2c4b555e0a7a8e2849094c3b7065387b9ae37a80772251ac41b691edc7bf1c4an,
     );
     expect(ks[6]).toBe(
-      0x0ae3d11be045b97614b1b38588971dd6dca638e5639cb2fc591eaacba9a9c040n,
+      0x262852c25cb1fc552aad043e1c296607b81b91a9e7f046f0aa3d1c2805bbbd68n,
     );
   });
 
@@ -160,10 +160,10 @@ describe("note leaf and packing", () => {
 
   it("reproduces the Noir leaf and head KATs", async () => {
     expect(await noteLeaf(kat)).toBe(
-      0x2d36196d70caa0a257a542a15cc0643ff5af79417662a7ae9f1d948ada516661n,
+      0x1ebcadfe47accb04733a55c9c4dcbae32eb14d6aa57884eba3542bcb5f51e401n,
     );
     expect(packedHead(kat)).toEqual([
-      0x2000000000000000000011234567890123456789012345678901234567890n,
+      0x1000000000000000000011234567890123456789012345678901234567890n,
       0x40000000200000000000000000000000000000064n,
     ]);
   });
@@ -177,18 +177,18 @@ describe("note leaf and packing", () => {
         value: (1n << 128n) - 1n,
       });
       expect(unpackHead(w0, w1)).toEqual({
-        noteVersion: 2n,
+        noteVersion: 1n,
         noteType: 1n,
         assetId: ASSET,
         value: (1n << 128n) - 1n,
         parents,
       });
     }
-    expect(() => unpackHead(1n << 240n, 0n)).toThrow(
-      "unsupported note version 1 (expected 2)",
+    expect(() => unpackHead(2n << 240n, 0n)).toThrow(
+      "unsupported note version 2 (expected 1)",
     );
     expect(() => packParents(1n << 32n, 0n)).toThrow("u32");
-    expect(() => unpackHead(2n << 240n, (PARENTS_HIDDEN + 1n) << 128n)).toThrow(
+    expect(() => unpackHead(1n << 240n, (PARENTS_HIDDEN + 1n) << 128n)).toThrow(
       "packed parents exceed 2^64",
     );
   });
@@ -274,7 +274,7 @@ const TS_SIGNATURE = {
     x: 0x22e54a7c1a5efb19e67dcdff2f7ba984022d228207b79572804432a58dab1a6n,
     y: 0x2eb8db9a3b266a86023434a0a2bb5c83d727138a8f22a0082f8e8c867795932an,
   },
-  z: 0x48b2f83500626f7b1ee0657a47b7021524f329d56c2dc1badf882eb0d86c685n,
+  z: 0x10f685bbf0362095eeecd6b563e294c962648d8fd741c6eb055d959a9c3c10ebn,
 };
 
 describe("note circuit golden vectors", () => {
@@ -301,10 +301,10 @@ describe("note circuit golden vectors", () => {
     const old = note(100n, s.owner, INPUT_PSI, 0n, s.c.x);
     const nf = await nullifier(SPENDER_NK, s.c, INPUT_PSI, 1n);
     expect(nf).toBe(
-      0x0b2e7b379a4da49516d39bc1249903a589459231e88b0f088075046e903fa27cn,
+      0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n,
     );
     expect(await node3(SIBLING, await noteLeaf(old), 0n)).toBe(
-      0x264c2ab3ec70764c8e4f9722fb31700b7dc9321fa8ca41ec6e5419d7f9e6f87cn,
+      0x0fdad2be9f3399247e365939c1b606cb746a88b4292101c69670c3fc64f32746n,
     );
     const change = await changeNote(
       60n,
@@ -314,15 +314,15 @@ describe("note circuit golden vectors", () => {
     );
     const changeLeaf = await noteLeaf(change);
     expect(changeLeaf).toBe(
-      0x14b5ad4c1b6f58cb35780fa544692d3d1eee10d2e7a798580dbf7f7c1180885an,
+      0x2e0682897f1269eec467e302203b27824cf2520bf333e567a384e92f5c35bb19n,
     );
     const cek = await ecdhX(CHANGE_EPH, s.c);
     const ct = await encryptWords(cek, selfPlaintext(change, s.nkX));
     expect(ct[0]).toBe(
-      0x1058a0ffef07c0cce4abd4460b2a03993d695fb5e45d071fe484e7d5564e5be9n,
+      0x0efcd63636f003a38857107a79f5a6250f202d45a71927abefea88cc71063163n,
     );
     expect(ct[4]).toBe(
-      0x1da9113450c1a7be1c3d7145f7a4580058b6b7f7f6bc3f5c33d956dbbd5d05aen,
+      0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2n,
     );
     const m = await withdrawMessage(nf, changeLeaf, 40n, ASSET, BOUND);
     const sig = await schnorrSign(SPENDER_ASK, NONCE, m);
@@ -342,22 +342,22 @@ describe("note circuit golden vectors", () => {
     );
     const paymentLeaf = await noteLeaf(payment);
     expect(paymentLeaf).toBe(
-      0x086b326b331eb30ff7059f7190454a020d290a95c980804352d9c8ee4c83b282n,
+      0x228e63529839687aa354bb70f7ad0958d1639f3de8c7b5d3d3eb0d7ddebec976n,
     );
     const cek = await ecdhX(PAYMENT_EPH, s.c);
     const wrap = await wrapCek(cek, PAYMENT_EPH, view);
     expect(wrap).toBe(
-      0x03ccd1bafc8f6821b9cf803795b0409fda4d4a8d64aabbb24cba01aa8011bb6dn,
+      0x06968438cfa3b83f544af27f20bd8b27fe1d68e3b2a5a0c197cd4af19117b576n,
     );
     const ct = await encryptWords(
       cek,
       paymentPlaintext(payment, payeeNk.x, MEMO),
     );
     expect(ct[0]).toBe(
-      0x0f1762d7b1aae1801f3cd903e1d261b4f2fffd2a15bfc7ac250d75544d9de9bfn,
+      0x1bda650e1f02491dc0cda09641d7ce09a5e030fb585ffdd66d98d9388acf1ad0n,
     );
     expect(ct[6]).toBe(
-      0x01feef1a8fef39a633f8fd33bfb0c51a287bccaa0faf5406b13d7904aa031788n,
+      0x1739ba408b79485fd1b6dc6c6a3e0486dbdaee7fcb3cd8290ea845cefa41f1efn,
     );
     const ephX = (await fixedBase(PAYMENT_EPH)).x;
     const recovered = await unwrapCek(wrap, PAYEE_VIEW, ephX);
@@ -400,14 +400,14 @@ describe("note circuit golden vectors", () => {
     const nfA = await nullifier(SPENDER_NK, cOld, a.psi, 1n);
     const nfB = await nullifier(SPENDER_NK, s.c, b.psi, 2n);
     expect(nfA).toBe(
-      0x1df4c7bc037057166022f22678c89547349fe47f8a8eed45f5e79c38aad3c7c6n,
+      0x0b28012017b0de9ad700c4b92752ea7c92f3b010fae56aa61b6d3deccd21e7adn,
     );
     expect(nfB).toBe(
-      0x10f989cc25cd64e327c0f75d7993074c2d9aa091df52ca26e79c250d43b57ff3n,
+      0x0090adae1941ac0605a397aad74e032f8a6f81ddcf72890b4bbd07fa706ba2a4n,
     );
     const n0 = await node3(SIBLING, await noteLeaf(a), 0n);
     expect(await node3(n0, await noteLeaf(b), 1n)).toBe(
-      0x1225149f98dfe13d5b5c2f2b2134b1189bb605abf458cb7d10a3fb65d516ec02n,
+      0x236e33c3c780178db081f61e4311f9c77021f8b4deebc4bf53d705014379a384n,
     );
     const out = await changeNote(
       100n,
@@ -416,7 +416,7 @@ describe("note circuit golden vectors", () => {
       CHANGE_EPH,
     );
     expect(await noteLeaf(out)).toBe(
-      0x2fa82b703ab138cd8f079a04a5e2c550a6ed70b849e9f89599f8e05de5381aa0n,
+      0x0b1e3908322873379aa97220ca2cacbc3b617d0396561dbbdddd0c390785cc7dn,
     );
     expect(await ecdhX(CHANGE_EPH, s.c)).toBe(
       0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2n,
@@ -431,7 +431,7 @@ describe("note circuit golden vectors", () => {
     const s = await spender();
     const deposit = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
     expect(await noteLeaf(deposit)).toBe(
-      0x07a79e94e532f1b97d39dd61d115c4055970ac24b29ceafc08d4dfed2a7357d6n,
+      0x18c31197312b12442bebe1136e046f4bcdf5742399c90450d01772b72159ba24n,
     );
     const out1 = await changeNote(
       30n,
@@ -446,10 +446,10 @@ describe("note circuit golden vectors", () => {
       PAYMENT_EPH,
     );
     expect(await noteLeaf(out1)).toBe(
-      0x2db3a9f27e9a344cc4da19c5ad55c17ca7e59f56ba797a08d16da4bc806d86a7n,
+      0x1cdde99f4f9785d1ebea69643da7c493930ecd91c71f143c68c31c3655d0798bn,
     );
     expect(await noteLeaf(out2)).toBe(
-      0x0dc2829e27c0da3009814200764592c17fe307ba81fe762529857e64e9508a99n,
+      0x1d8a586273f07734aeb6ab92a8a522b1707f87055c5f864ab22147590d17bef3n,
     );
     const nf = await nullifier(SPENDER_NK, s.c, INPUT_PSI, 1n);
     const m = await splitMessage(
@@ -468,11 +468,11 @@ describe("note circuit golden vectors", () => {
     expect(memoId).toBe(KAT_CLAIM_MEMO_ID);
     const out = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
     expect(await noteLeaf(out)).toBe(
-      0x07a79e94e532f1b97d39dd61d115c4055970ac24b29ceafc08d4dfed2a7357d6n,
+      0x18c31197312b12442bebe1136e046f4bcdf5742399c90450d01772b72159ba24n,
     );
     const m = await claimMessage(memoId, await noteLeaf(out), BOUND);
     expect(m).toBe(
-      0x2cf1a225e35c15837654220fd6f30cec97a34231ba64eeaf68a995c1395df9f9n,
+      0x0238e7f2b7d799fa13dfaa8677afaa28c6a14ea8010f4a88b0eed200dda861d7n,
     );
     expect(
       await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
@@ -508,8 +508,8 @@ describe("note circuit golden vectors", () => {
 });
 
 const KAT_CLAIM_MEMO_ID =
-  0x1b0d33a94552f1f24a31c45c9c1d70801d4fc91f4142e6f1d29b1d06c0bd290en;
+  0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9bn;
 const KAT_SPENDER_OWNER =
-  0x08af366e1ff05462383d42fb3ade098c10c1440a6fd0e61259e269320b9019bfn;
+  0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;
 const KAT_BOUND_PARAMS =
-  0x085152bd0b483594cab59b2ec0a9dd0ae7006120f8729d622574db6baec691f1n;
+  0x1bafd00cd2e4b42f0a3c447a2ba02a49a4e16d4eb312a73471191950b0cbee1cn;

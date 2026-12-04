@@ -8,7 +8,7 @@ export interface PssStore {
   remove(key: string): Promise<void>;
 }
 
-const NAMESPACE = "hisoka.pss.v1";
+const NAMESPACE = "hisoka.pss";
 
 export function floorKey(accountId: string, collection: Collection): string {
   return `${NAMESPACE}.floor.${accountId}.${collection}`;

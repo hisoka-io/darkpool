@@ -1,7 +1,7 @@
-# Note format v2
+# Note format
 
-Version 2 of the Howl note changes the key curve, the spend rule, the nullifier, the leaf preimage, the ciphertext
-and the public statement of every spend circuit in one step.
+This note specifies the Howl note: the key curve, the spend rule, the nullifier, the leaf preimage, the ciphertext
+and the public statement of every spend circuit.
 
 Status: the nullifier construction (section 5) is pending an outside cryptographer review, and so is the Grumpkin
 FROST ciphersuite (section 6). Both are marked in the circuit sources.
@@ -37,38 +37,38 @@ All in-circuit keys are on Grumpkin, the curve embedded in BN254 that barretenbe
 | `v`   | owner's viewing key                        | `V = v * G`    | discovery tag and CEK unwrap                      |
 | `c`   | compliance key (rotatable, threshold)      | `C = c * G`    | CEK derivation, per-note nullifier for compliance |
 
-A v2 address carries `AK`, `NK` and `V`. A single signer is a 1-of-1 group, so standard and multisig notes spend
+An address carries `AK`, `NK` and `V`. A single signer is a 1-of-1 group, so single-key and group notes spend
 through the same circuit; `note_type` (0 single key, 1 group) is a wallet hint with no spend semantics.
 
 ## 3. Domain tags
 
-Every v2 Poseidon2 hash is a sponge with a 64-bit tag in the capacity word, following the domain-separation
+Every Poseidon2 hash of the note format is a sponge with a 64-bit tag in the capacity word, following the domain-separation
 convention of the SAFE sponge API (eprint 2023/522): `IV = len * 2^64 + tag`, state `[0, 0, 0, IV]`, rate 3,
 Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Poseidon2 hash, so distinct
 `(len, tag)` pairs never share an IV, and the tag costs zero gates. A tag value is the top 8 bytes of
 `keccak256(label)`.
 
-| name          | label                     | value                | inputs                         |
-| ------------- | ------------------------- | -------------------- | ------------------------------ |
-| LEAF          | `hisoka.v2.leaf`          | `0xddaee50636190e9d` | 9                              |
-| OWNER         | `hisoka.v2.owner`         | `0x4d3bcac56a0adbe2` | 3                              |
-| NF            | `hisoka.v2.nf`            | `0x22c86df82a7a0cee` | 3                              |
-| PSI           | `hisoka.v2.psi`           | `0xc7496539f1eda418` | 1                              |
-| ENC           | `hisoka.v2.enc`           | `0x88d76369f45c8f3c` | keystream (section 8)          |
-| WRAP          | `hisoka.v2.wrap`          | `0xdd0202ce10b5cce7` | 1                              |
-| RULE          | `hisoka.v2.rule`          | `0x67f772f8047896c2` | typed rule struct (section 11) |
-| MSG_WITHDRAW  | `hisoka.v2.msg.withdraw`  | `0x4cb1956973735754` | 5                              |
-| MSG_TRANSFER  | `hisoka.v2.msg.transfer`  | `0x3e3b36879d5da013` | 7                              |
-| MSG_JOIN      | `hisoka.v2.msg.join`      | `0xd8f9b548f113319b` | 4                              |
-| MSG_SPLIT     | `hisoka.v2.msg.split`     | `0xb14cb2f2166af0ca` | 4                              |
-| CLAIM         | `hisoka.v2.claim`         | `0xa7291477578bf31a` | 5                              |
-| MSG_CLAIM     | `hisoka.v2.msg.claim`     | `0xa20459023e28d8fc` | 3                              |
-| KEYSTORE      | `hisoka.v2.keystore`      | `0x03b7d6d6d31e9da1` | reserved                       |
-| TREE_ROLLOVER | `hisoka.v2.tree.rollover` | `0x50f185f66f42c068` | reserved                       |
+| name          | label                       | value                | inputs                         |
+| ------------- | --------------------------- | -------------------- | ------------------------------ |
+| LEAF          | `hisoka.howl.leaf`          | `0x450c025ae6a1c343` | 9                              |
+| OWNER         | `hisoka.howl.owner`         | `0x665812e0bacdba9a` | 3                              |
+| NF            | `hisoka.howl.nf`            | `0xf70de79c250c01e8` | 3                              |
+| PSI           | `hisoka.howl.psi`           | `0x210fd2280b370d7e` | 1                              |
+| ENC           | `hisoka.howl.enc`           | `0x92ce6d9c6c1cfd4a` | keystream (section 8)          |
+| WRAP          | `hisoka.howl.wrap`          | `0xca6ffa3c88fc3286` | 1                              |
+| RULE          | `hisoka.howl.rule`          | `0x615ec4df74acccdd` | typed rule struct (section 11) |
+| MSG_WITHDRAW  | `hisoka.howl.msg.withdraw`  | `0x313f6ed0970287c4` | 5                              |
+| MSG_TRANSFER  | `hisoka.howl.msg.transfer`  | `0x27393155388e0b0f` | 7                              |
+| MSG_JOIN      | `hisoka.howl.msg.join`      | `0x8743ab6d1ae821ba` | 4                              |
+| MSG_SPLIT     | `hisoka.howl.msg.split`     | `0xca3ae47ef40f9257` | 4                              |
+| CLAIM         | `hisoka.howl.claim`         | `0xad636316b5a4802e` | 5                              |
+| MSG_CLAIM     | `hisoka.howl.msg.claim`     | `0x99bc4cca9a8226bf` | 3                              |
+| KEYSTORE      | `hisoka.howl.keystore`      | `0x9fa29e27d12b83d3` | reserved                       |
+| TREE_ROLLOVER | `hisoka.howl.tree.rollover` | `0xbfc2872d8c7a7a87` | reserved                       |
 
 Two hashes keep their own conventions on purpose: the Merkle node hash (untagged: tagging it would move the on-chain
 tree hash, the lazy roots, the wallet tree and every indexer for no separation gain, since its 3-input IV already
-differs from every tagged hash; section 1) and the FROST challenge, whose domain is an input word defined by the ciphersuite (section 6). A v2 leaf (9 inputs, tagged) can
+differs from every tagged hash; section 1) and the FROST challenge, whose domain is an input word defined by the ciphersuite (section 6). A leaf (9 inputs, tagged) can
 never equal a node (3 inputs, untagged) because their IVs differ.
 
 A tag versions its hash, so a later construction takes a new tag instead of a reserved zero input; each tagged hash
@@ -80,12 +80,12 @@ is terminal under its tag.
 leaf = H_LEAF([note_version, asset_id, note_type, conditions_hash, value, owner, psi, parents, c_mint_x])
 ```
 
-| field             | v2 meaning                                                                                |
+| field             | meaning                                                                                   |
 | ----------------- | ----------------------------------------------------------------------------------------- |
-| `note_version`    | 2                                                                                         |
+| `note_version`    | 1                                                                                         |
 | `asset_id`        | `token + chain_id * 2^160 + asset_kind * 2^224`; `asset_kind` 0 = ERC-20                  |
 | `note_type`       | 0 single key, 1 group                                                                     |
-| `conditions_hash` | `H_RULE` of a typed rule struct; 0 = no rule (the only value v2 circuits accept today)    |
+| `conditions_hash` | `H_RULE` of a typed rule struct; 0 = no rule (the only value the circuits accept)         |
 | `value`           | `u128`                                                                                    |
 | `owner`           | `H_OWNER([AK.x, AK.y, NK.x])`                                                             |
 | `psi`             | `H_PSI([cek])`                                                                            |
@@ -112,7 +112,7 @@ nf = H_NF([(nk * C_mint).x, psi, leaf_index])
   `nk`, the twin, `q - nk` (which yields `-NK` with the same x and the same nullifier) and a stale `C_mint`.
 - Compliance computes `(c * NK).x`, which equals `(nk * C).x`, from the `NK.x` word every ciphertext carries
   (section 8). A payer knows neither `nk` nor `c`, so a payer cannot compute the payee's nullifier.
-- The nullifier formula is fixed by `note_version`; v2 circuits only open v2 leaves.
+- The nullifier formula is fixed by `note_version`; the circuits open only leaves of version 1.
 
 Review status: pending outside cryptographer review (soundness, one nullifier per note under rotation, what `NK`
 reveals, prior art).
@@ -121,7 +121,7 @@ reveals, prior art).
 
 Every spend verifies one Schnorr signature over the action inside the circuit:
 `z * G - e * AK == R` with `e = Poseidon2([SCHNORR_DOMAIN, R.x, R.y, AK.x, AK.y, m], 6)` and
-`SCHNORR_DOMAIN = keccak256("hisoka.frost.grumpkin.v1") mod p`. This is the challenge `H2` of the ciphersuite
+`SCHNORR_DOMAIN = keccak256("hisoka.frost.grumpkin") mod p`. This is the challenge `H2` of the ciphersuite
 FROST-GRUMPKIN-POSEIDON2-v1, an RFC 9591 FROST instantiation on Grumpkin with Poseidon2 hashes. The full challenge is
 below `p < q`, so it needs no truncation, and the check is one two-point MSM. `AK` and `R` are checked on the curve.
 `z` is a field element; a signer whose `z` falls in `[p, q)` (probability about 2^-127) signs again with fresh
@@ -133,20 +133,20 @@ message encoding) and the GJKR second-generator derivation.
 The off-circuit hashes of the ciphersuite (wallets `frost/ciphersuites/grumpkin.ts`) use capacity-word tags
 (section 3), with hash-to-scalar as a wide reduction `(H(x || 0) * 2^254 + H(x || 1)) mod q`:
 
-| RFC 9591 hash           | form                                                                               | tag label               |
-| ----------------------- | ---------------------------------------------------------------------------------- | ----------------------- |
-| H1 binding factor       | `to_scalar(H_RHO([GPK.x, GPK.y, H4(m), H5(commitments), id]))`                     | `hisoka.v2.frost.rho`   |
-| H3 nonce                | `to_scalar(H_NONCE([r_hi, r_lo, s_hi, s_lo]))` over 32 random bytes and the secret | `hisoka.v2.frost.nonce` |
-| H4 message              | `H_MSG([m])`                                                                       | `hisoka.v2.frost.msg`   |
-| H5 commitment list      | `H_COM([id, D.x, D.y, E.x, E.y, ...])`, sorted by id                               | `hisoka.v2.frost.com`   |
-| DKG proof of possession | `H_POP([id, context, A_0.x, A_0.y, R.x, R.y]) mod q`                               | `hisoka.v2.frost.pop`   |
+| RFC 9591 hash           | form                                                                               | tag label                 |
+| ----------------------- | ---------------------------------------------------------------------------------- | ------------------------- |
+| H1 binding factor       | `to_scalar(H_RHO([GPK.x, GPK.y, H4(m), H5(commitments), id]))`                     | `hisoka.howl.frost.rho`   |
+| H3 nonce                | `to_scalar(H_NONCE([r_hi, r_lo, s_hi, s_lo]))` over 32 random bytes and the secret | `hisoka.howl.frost.nonce` |
+| H4 message              | `H_MSG([m])`                                                                       | `hisoka.howl.frost.msg`   |
+| H5 commitment list      | `H_COM([id, D.x, D.y, E.x, E.y, ...])`, sorted by id                               | `hisoka.howl.frost.com`   |
+| DKG proof of possession | `H_POP([id, context, A_0.x, A_0.y, R.x, R.y]) mod q`                               | `hisoka.howl.frost.pop`   |
 
 The secret is split around `p` (`s_hi = s / p`, `s_lo = s mod p`) because shares live mod `q > p`. The coordinator
 rejects identity or off-curve commitments and repeated identifiers before hashing.
 
 Group keys come from a GJKR DKG (Gennaro, Jarecki, Krawczyk, Rabin, J. Cryptology 2007, Fig. 2; wallets
 `frost/gjkrGrumpkin.ts`). Phase 1 is Pedersen VSS with the second generator
-`H = std::hash::derive_generators("hisoka.v2.gjkr.h", 0)` (barretenberg hash-to-curve, so `log_G H` is unknown);
+`H = std::hash::derive_generators("hisoka.howl.gjkr.h", 0)` (barretenberg hash-to-curve, so `log_G H` is unknown);
 a dealer with `t` or more distinct complaints, or one that cannot answer a complaint with a pair that verifies,
 leaves QUAL. Phase 2 reveals `A_k = a_k * G` with a proof of possession bound to the group context. A phase-2
 failure aborts the run and names the dealer, which the group restarts without: no secret is ever reconstructed.
@@ -173,7 +173,7 @@ it proves the owner hash matches the depositor's `AK` and on-curve `NK`, which b
 
 ## 7. Bound parameters
 
-Every v2 circuit takes one public input `bound_params_hash`, carried into the signed message. The contract
+Every circuit takes one public input `bound_params_hash`, carried into the signed message. The contract
 recomputes it and compares:
 
 ```
@@ -183,7 +183,7 @@ bound_params_hash = uint256(keccak256(abi.encode(
 ```
 
 The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, bytes32` (eight words) and
-`BOUND_DOMAIN = keccak256("hisoka.v2.bound")`.
+`BOUND_DOMAIN = keccak256("hisoka.howl.bound")`.
 
 - `submitter` 0 means anyone may submit; otherwise `msg.sender` must equal it.
 - `expiry` 0 means none; otherwise `block.timestamp <= expiry`. Optional so offline wallets keep working.
@@ -214,7 +214,7 @@ Plaintext words:
 | 6    |                                                       | memo word 1        |
 
 The top bytes of word 0 are the payload version and kind: a decoder reads them before it parses the rest.
-`asset_id < 2^232`, `value < 2^128` and `parents <= 2^64` hold for every note a v2 circuit mints (deposits take
+`asset_id < 2^232`, `value < 2^128` and `parents <= 2^64` hold for every note a circuit mints (deposits take
 `asset_id` from the contract; every other mint copies an input's), so the packing is injective.
 
 Payment outputs always carry the two memo words, zero when unused, so memo use never shows. Each memo word holds 31
@@ -240,19 +240,19 @@ Discovery:
 | deposit  | `bound_params_hash, C.x, C.y`                 | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
 | claim    | `memo_id, bound_params_hash, C.x, C.y, now`   | `leaf, eph_x, ct[5]`                                                                                            |
 
-The contract checks the compliance key against its registry, decodes `asset_id` with `NoteV2Lib.localToken` at
+The contract checks the compliance key against its registry, decodes `asset_id` with `NoteLib.localToken` at
 withdraw (bits 232 and up zero, kind ERC-20, chain id equal to `block.chainid`, token non-zero), recomputes `bound_params_hash`, checks the root against root history and the nullifiers against the set,
 then inserts the output leaves. A Grumpkin key check on chain is the on-curve equation.
 
 ### Public claim
 
-A public memo moves public value to a v2 owner: the poster sends the token with `AK`, `NK` (both checked on the
+A public memo moves public value to an owner: the poster sends the token with `AK`, `NK` (both checked on the
 curve on chain), `timelock` and `salt`, and the pool stores
 `memo_id = H_CLAIM([value, asset_id, timelock, owner, salt])` with `owner = H_OWNER([AK.x, AK.y, NK.x])`. The pool
-computes it with `NoteV2Lib.claimMemoId`, which derives `asset_id` from the token and `block.chainid` and accepts
-only `0 < value < 2^128` and `timelock < 2^64`, the ranges `public_claim_v2` can open, so no escrow sits under a
+computes it with `NoteLib.claimMemoId`, which derives `asset_id` from the token and `block.chainid` and accepts
+only `0 < value < 2^128` and `timelock < 2^64`, the ranges `public_claim` can open, so no escrow sits under a
 memo that can never be claimed.
-`public_claim_v2` opens the memo and mints one self note of the same value and asset to that owner, after
+`public_claim` opens the memo and mints one self note of the same value and asset to that owner, after
 `now >= timelock` (both range-checked to 64 bits; the pool requires `now <= block.timestamp`, so a claim never lands before its
 timelock). The owner's `AK`
 signs `H_MSG_CLAIM([memo_id, out_leaf, bound_params_hash])`: the poster knows the memo preimage, and without the
@@ -273,7 +273,7 @@ prover. The pool marks `memo_id` spent, so a memo is claimed once.
 ## 11. Reserved for later, with no note migration
 
 - Typed rules: `conditions_hash = H_RULE([kind, params...])`. Kinds reserved: TIMELOCK, POLICY, CIRCLE, HTLC,
-  ESCROW, VESTING, RIPEN, EXCLUDE. v2 circuits assert `conditions_hash == 0` at mint and at spend, so a note with a
+  ESCROW, VESTING, RIPEN, EXCLUDE. The circuits assert `conditions_hash == 0` at mint and at spend, so a note with a
   rule can only appear once a circuit that enforces that rule exists.
 - Exclusion and ripening hook: `rule_table_root` sits in the bound-params preimage now (0). A later spend circuit
   proves membership of a public transition in that table; the leaf already carries what such rules read (its

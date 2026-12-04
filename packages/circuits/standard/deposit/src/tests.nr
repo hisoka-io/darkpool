@@ -89,9 +89,9 @@ fn rejects_psi_not_from_eph() {
 }
 
 #[test(should_fail_with = "output note version unsupported")]
-fn rejects_v1_output() {
+fn rejects_an_unsupported_output_version() {
     let mut w = honest();
-    w.note.note_version = 1;
+    w.note.note_version = 2;
     let _ = run(w);
 }
 
@@ -123,4 +123,4 @@ fn deposit_owner_derives_the_same_owner_as_a_spend() {
     assert(nk_x == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
 }
 
-global KAT_LEAF: Field = 0x07a79e94e532f1b97d39dd61d115c4055970ac24b29ceafc08d4dfed2a7357d6;
+global KAT_LEAF: Field = 0x18c31197312b12442bebe1136e046f4bcdf5742399c90450d01772b72159ba24;

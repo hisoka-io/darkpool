@@ -149,7 +149,7 @@ describe("HowlPaymentAdapter", function () {
       BigInt(
         ethers.keccak256(
           ethers.concat([
-            ethers.toUtf8Bytes("hisoka.nox.howl-payment.v1"),
+            ethers.toUtf8Bytes("hisoka.nox.howl-payment"),
             executionId,
           ]),
         ),

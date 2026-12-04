@@ -13,7 +13,7 @@ import type { RuntimeStore } from "../store/runtimeStore.js";
 import { MemoryStore } from "./fixtures/store.js";
 import { note } from "./fixtures/tree.js";
 
-const KEY = "hisoka.runtime.v1.test.notes";
+const KEY = "hisoka.runtime.test.notes";
 
 function block(n: number, fork = 0): { number: number; hash: string } {
   return {

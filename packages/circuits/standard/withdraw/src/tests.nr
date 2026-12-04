@@ -163,9 +163,9 @@ fn rejects_value_moved_after_signing() {
 }
 
 #[test(should_fail_with = "input note version unsupported")]
-fn rejects_v1_input() {
+fn rejects_an_unsupported_input_version() {
     let mut w = unsigned(fixtures::SPENDER_NK);
-    w.old.note_version = 1;
+    w.old.note_version = 2;
     let _ = run(signed(w));
 }
 
@@ -274,8 +274,8 @@ fn rejects_change_rule() {
     let _ = run(signed(w));
 }
 
-global KAT_NF: Field = 0x0b2e7b379a4da49516d39bc1249903a589459231e88b0f088075046e903fa27c;
-global KAT_ROOT: Field = 0x264c2ab3ec70764c8e4f9722fb31700b7dc9321fa8ca41ec6e5419d7f9e6f87c;
-global KAT_CHANGE_LEAF: Field = 0x14b5ad4c1b6f58cb35780fa544692d3d1eee10d2e7a798580dbf7f7c1180885a;
-global KAT_CT_0: Field = 0x1058a0ffef07c0cce4abd4460b2a03993d695fb5e45d071fe484e7d5564e5be9;
-global KAT_CT_4: Field = 0x1da9113450c1a7be1c3d7145f7a4580058b6b7f7f6bc3f5c33d956dbbd5d05ae;
+global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
+global KAT_ROOT: Field = 0x0fdad2be9f3399247e365939c1b606cb746a88b4292101c69670c3fc64f32746;
+global KAT_CHANGE_LEAF: Field = 0x2e0682897f1269eec467e302203b27824cf2520bf333e567a384e92f5c35bb19;
+global KAT_CT_0: Field = 0x0efcd63636f003a38857107a79f5a6250f202d45a71927abefea88cc71063163;
+global KAT_CT_4: Field = 0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2;

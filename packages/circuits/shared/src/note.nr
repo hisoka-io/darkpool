@@ -1,7 +1,7 @@
 use crate::sponge;
 use crate::tags;
 
-pub global NOTE_VERSION: Field = 2;
+pub global NOTE_VERSION: Field = 1;
 pub global NOTE_TYPE_SINGLE: Field = 0;
 pub global NOTE_TYPE_GROUP: Field = 1;
 
@@ -69,7 +69,7 @@ pub fn pack_parents(a: Field, b: Field) -> Field {
 #[test]
 fn kat_leaf_and_head() {
     let note = Note {
-        note_version: 2,
+        note_version: 1,
         asset_id: 0x11234567890123456789012345678901234567890,
         note_type: 0,
         conditions_hash: 0,
@@ -81,8 +81,8 @@ fn kat_leaf_and_head() {
     };
     assert(note.leaf() == KAT_LEAF);
     let head = note.packed_head();
-    assert(head[0] == 0x2000000000000000000011234567890123456789012345678901234567890);
+    assert(head[0] == 0x1000000000000000000011234567890123456789012345678901234567890);
     assert(head[1] == 0x40000000200000000000000000000000000000064);
 }
 
-global KAT_LEAF: Field = 0x2d36196d70caa0a257a542a15cc0643ff5af79417662a7ae9f1d948ada516661;
+global KAT_LEAF: Field = 0x1ebcadfe47accb04733a55c9c4dcbae32eb14d6aa57884eba3542bcb5f51e401;

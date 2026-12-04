@@ -14,9 +14,9 @@ const TOP_BYTE_MASK = 0x3f;
 const MAX_SAMPLE_ATTEMPTS = 64;
 const MAX_SIGN_ATTEMPTS = 64n;
 
-/** The version 2 spend signature's challenge domain (FROST-GRUMPKIN-POSEIDON2-v1, an RFC 9591 instantiation). */
+/** The spend signature's challenge domain (FROST-GRUMPKIN-POSEIDON2-v1, an RFC 9591 instantiation). */
 export const SCHNORR_DOMAIN =
-  BigInt(keccak256(toUtf8Bytes("hisoka.frost.grumpkin.v1"))) % GRUMPKIN_P;
+  BigInt(keccak256(toUtf8Bytes("hisoka.frost.grumpkin"))) % GRUMPKIN_P;
 
 export class KeyTreeError extends Error {
   constructor(message: string) {
@@ -153,7 +153,7 @@ export async function addressTweaks(
   };
 }
 
-/** `owner` is the version 2 note format's `H_OWNER([AK.x, AK.y, NK.x])` over the address's own points. */
+/** `owner` is the note format's `H_OWNER([AK.x, AK.y, NK.x])` over the address's own points. */
 export async function deriveAddress(
   gen: AddressGenerationKey,
   d: bigint,
@@ -195,7 +195,7 @@ export async function addressViewingKey(
   return { address, vd: (ivk.v + rv) % GRUMPKIN_Q };
 }
 
-/** The version 2 spend challenge `e = Poseidon2([SCHNORR_DOMAIN, R.x, R.y, AK.x, AK.y, m])`. */
+/** The spend challenge `e = Poseidon2([SCHNORR_DOMAIN, R.x, R.y, AK.x, AK.y, m])`. */
 export function spendChallenge(
   R: GrumpkinPoint,
   AK: GrumpkinPoint,

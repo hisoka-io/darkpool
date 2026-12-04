@@ -51,5 +51,5 @@ export function parseDeploymentRef(value: unknown): DeploymentRef {
 }
 
 export function deploymentKey(ref: DeploymentRef): DeploymentKey {
-  return `hisoka.howl.deployment.v1:${ref.chain_id}:${ref.dark_pool}:${ref.deployment_block}` as DeploymentKey;
+  return `hisoka.howl.deployment:${ref.chain_id}:${ref.dark_pool}:${ref.deployment_block}` as DeploymentKey;
 }

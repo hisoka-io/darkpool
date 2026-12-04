@@ -15,5 +15,5 @@ export function runtimeKey(
   deployment: DeploymentRef,
   ...parts: readonly string[]
 ): string {
-  return ["hisoka.runtime.v1", deploymentKey(deployment), ...parts].join(".");
+  return ["hisoka.runtime", deploymentKey(deployment), ...parts].join(".");
 }

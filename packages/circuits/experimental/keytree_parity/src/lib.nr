@@ -11,19 +11,19 @@ global TWO_POW_64: Field = 18446744073709551616;
 global RATE: u32 = 3;
 
 // Tags: the top 8 bytes of keccak256(label).
-pub global ACCOUNT: Field = 0x705b90c20ddaaa16;
-pub global ASK: Field = 0x570d3cdfb60e10e1;
-pub global NK: Field = 0xb3e63b4a461d509a;
-pub global IVK: Field = 0x5be9160fecb639e6;
-pub global DK: Field = 0xc05be9d8f821434c;
-pub global DIV_AK: Field = 0xeeff102ba0cc898d;
-pub global DIV_NK: Field = 0x82a20e5edd104116;
-pub global DIV_V: Field = 0x8a9b17c9f0f499dc;
-pub global PAY_TAG: Field = 0xd4fe6702de932482;
-pub global OWNER: Field = 0x4d3bcac56a0adbe2;
+pub global ACCOUNT: Field = 0x26ca3e6f383e2003;
+pub global ASK: Field = 0xf2a17de18ba53596;
+pub global NK: Field = 0xbc1e99fe742e615e;
+pub global IVK: Field = 0xf056c823a014ea65;
+pub global DK: Field = 0x4c9ac68515aa89b3;
+pub global DIV_AK: Field = 0x65c1ad176933e1d2;
+pub global DIV_NK: Field = 0x5bb2b659c72c748a;
+pub global DIV_V: Field = 0x5496670f470f29c4;
+pub global PAY_TAG: Field = 0x5c0717178328bf30;
+pub global OWNER: Field = 0x665812e0bacdba9a;
 
 // Poseidon2 (eprint 2023/323, t = 4, rate 3) with the domain tag in the capacity word (SAFE, eprint 2023/522):
-// IV = len * 2^64 + tag. The version 2 note format's sponge, restated so this crate builds on its own.
+// IV = len * 2^64 + tag. The note format's sponge, restated so this crate builds on its own.
 pub fn tagged_hash<let N: u32>(tag: Field, input: [Field; N]) -> Field {
     let mut state: [Field; 4] = [0, 0, 0, (N as Field) * TWO_POW_64 + tag];
     for chunk in 0..(N / RATE) {
@@ -52,10 +52,10 @@ pub fn owner(ak: EmbeddedCurvePoint, nk_point: EmbeddedCurvePoint) -> Field {
     tagged_hash(OWNER, [ak.x, ak.y, nk_point.x])
 }
 
-// The version 2 keystream (S_0 = perm([cek, 0, 0, ENC])) and a variant that also absorbs the note's leaf commitment,
+// The note keystream (S_0 = perm([cek, 0, 0, ENC])) and a variant that also absorbs the note's leaf commitment,
 // so two notes that share a CEK share a keystream only if they share every field the leaf commits to (the memo
 // words are outside it). Both exist here only to price the variant with `bb gates`.
-global ENC: Field = 0x88d76369f45c8f3c;
+global ENC: Field = 0x92ce6d9c6c1cfd4a;
 
 pub fn keystream<let N: u32>(cek: Field) -> [Field; N] {
     keystream_from([cek, 0, 0, ENC])
@@ -104,19 +104,19 @@ fn account_secrets_match_typescript() {
     let root = tagged_hash(ACCOUNT, [SK_ROOT, 0]);
     assert(
         tagged_hash(ASK, [root])
-            == 0x1332b9371f7a94e4b8cd3799dc4a669971f79f77fd1b7dbb3ddd65e6431c901d,
+            == 0x076a61387fbc165515d35f6f177f16c98b0c4d07e3ea04a5c19a6be279d761f9,
     );
     assert(
         tagged_hash(NK, [root])
-            == 0x1484382dd5c7e7d0ea79458499a85626aa6e53c898858c07567e5d032c8c02bb,
+            == 0x14ab938bd709b91cbb068e5f427788c5ca8e0dd43b477ac201777f751ac13a1f,
     );
     assert(
         tagged_hash(IVK, [root])
-            == 0x143f7cbf4481139c3298f1db7817727ecd21ab374adfa2217df57f11ed352ff0,
+            == 0x151bccb9eedb051d15e441a5296dc775e8bdd33a7163daafe410a64d30a2323b,
     );
     assert(
         tagged_hash(DK, [root])
-            == 0x2104de1d5bf6f50716f3099c316dfa8c4e156ff05b2962b4d1ad4464dd57934b,
+            == 0x10c8a347a365d6694df7979bf2043e41b5da4cc0c0e515f454067b661e205044,
     );
 }
 
@@ -130,37 +130,37 @@ fn address_points_match_typescript_and_the_circuit_derivation() {
     let ra = tagged_hash(DIV_AK, [dk, 0]);
     let rn = tagged_hash(DIV_NK, [dk, 0]);
     let rv = tagged_hash(DIV_V, [dk, 0]);
-    assert(rn == 0x1182c3cf81a4ffcff993e233de1d92fcb5287184ba22831e0383c2f7ed5989c1);
+    assert(rn == 0x1a05d0084f86615deb400192dde59ad8975be963332e52815024169b422c3e84);
 
     let ak_d = embedded_curve_add(base_mul(ask), base_mul(ra));
     let nk_server = embedded_curve_add(base_mul(nk), base_mul(rn));
     let v_d = embedded_curve_add(base_mul(v), base_mul(rv));
-    let nk_d = 0x2606fbfd576ce7a0e40d27b877c5e9235f96c54d52a80f255a021ffb19e58c7c;
+    let nk_d = 0x2eb1639426901a7aa6468ff2205d239e61e9f7376e75cd43519b96105ced78a3;
     assert(nk + rn == nk_d);
     assert(base_mul(nk_d) == nk_server);
     assert(base_mul(nk_d - 1) != nk_server);
 
-    assert(ak_d.x == 0x280e617a621f91ba824860a1ded84f05e234ed6b8d252251a4cf9363ae895d0e);
-    assert(ak_d.y == 0x20332156d5b369e9c72a1cdbde6a3ba70d0ca64d751895307bb9d54ae60ecc8d);
-    assert(nk_server.x == 0x0a41e1a912c15a3795cf99867caf04a4033a84aaa391196f94091384f63e1856);
-    assert(nk_server.y == 0x0412f68c611f28de1471bd690d3c798d1d4d2f504215b95fad833e165d603839);
-    assert(v_d.x == 0x08fb82833560ecf641a31eac118eaa322c24973f56f8aef3961414a4b6fd8f0f);
-    assert(v_d.y == 0x17e4a02262e495d4205135a4f9ae63e50c067f8e2c964a66e0da1999d183bb9d);
+    assert(ak_d.x == 0x22024684cd32c8d9bd2be411494992fdce1e6913676e40eef1e93b1e73e226ac);
+    assert(ak_d.y == 0x253038e8d37eaa67a457868ef0304c8880aa2cf9cf28257bbc6c5303647c170d);
+    assert(nk_server.x == 0x17f8cce36c9fedef79beb1f7f7648bf4186a75ce54f7d26a7d3b37c2e6a67ae1);
+    assert(nk_server.y == 0x111d459aedaa8fa56ecb98936e843d23ca0ffd5bef09297110eea58e7a97dec7);
+    assert(v_d.x == 0x0907c93548ed54ec82ea512e005fe72c7929198936c5e8e648fa430263102e86);
+    assert(v_d.y == 0x09a052316e9e6ba5f6c39ab02a29d6f33232aa2bd56b3c4053d2f1fe6209bbe6);
     assert(
         owner(ak_d, nk_server)
-            == 0x273f284012ccfbbebfea8f609ed90006cce23cb63984f5fd77450f56310ed953,
+            == 0x03e9e07cb0755fc30813d45cf36912a706e9205f94743f342f1931bba1729b20,
     );
     assert(
         tagged_hash(PAY_TAG, [v_d.x, 0, 0])
-            == 0x28944fbfbb061c553d0f4633956405931f98fb8e76d769947207a0dd8118f05a,
+            == 0x257a80312b12f330da4f0719f25678f61e8e995f4b136c94367ad2763a5641b2,
     );
     assert(
         tagged_hash(PAY_TAG, [v_d.x, LANE, 0])
-            == 0x28fb2f82ddc0c6ec36e82cd8ad0398ddf28d6d27320a0defa588e4020721e499,
+            == 0x21ba2862eb8b395a8b9a943e976082f9cf342ad5f79f309e2cdf56b37692fd62,
     );
     assert(
         tagged_hash(PAY_TAG, [v_d.x, LANE, 1])
-            == 0x2eff3cdaa18636768a0d1739d9068ddd8398eaa072e94f6d684c7669a66fa1ed,
+            == 0x117cc536d0757b6103c7f23882f1187bd3578acb127d5d5755906273b47dc87c,
     );
 }
 
@@ -175,13 +175,13 @@ fn wrapped_nullifier_key_is_reduced_mod_q() {
     let ra = tagged_hash(DIV_AK, [dk, 1]);
     let rn = tagged_hash(DIV_NK, [dk, 1]);
     let nk_server = embedded_curve_add(base_mul(nk), base_mul(rn));
-    let witness = 0x0fcd561afdb36d2cac2502b1b2cceaab3a306c76c8036d4392111e0e664864d6;
+    let witness = 0x11df38ef271bcab2204631643a6926a0fc0e1a1f0a7cfc0a250098f8fb76961d;
     assert(base_mul(witness) == nk_server);
     assert(base_mul(nk + rn).x != nk_server.x);
     let ak_d = embedded_curve_add(base_mul(ask), base_mul(ra));
     assert(
         owner(ak_d, base_mul(witness))
-            == 0x1c6bf917fc1a5153a006652eca2e09857f262fba374eaf3e22cf3dcfde700f23,
+            == 0x022e6fa659ae81ce7f1ac13dd6dad790f50e58e494979df871b4e1dcaf7fe52e,
     );
 }
 

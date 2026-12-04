@@ -22,7 +22,7 @@ describe("parseDeploymentRef", () => {
       deployment,
     );
     expect(deploymentKey(deployment)).toBe(
-      "hisoka.howl.deployment.v1:43114:0x1111111111111111111111111111111111111111:7",
+      "hisoka.howl.deployment:43114:0x1111111111111111111111111111111111111111:7",
     );
   });
 

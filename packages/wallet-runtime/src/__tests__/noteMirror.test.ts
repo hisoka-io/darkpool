@@ -18,7 +18,7 @@ import { FakePss, INSTALL } from "./fixtures/pss.js";
 import { MemoryStore } from "./fixtures/store.js";
 import { note } from "./fixtures/tree.js";
 
-const KEY = "hisoka.runtime.v1.test.notes";
+const KEY = "hisoka.runtime.test.notes";
 
 function at(n: number): SyncPoint {
   return { head: block(n), maxReorgBlocks: 16 };

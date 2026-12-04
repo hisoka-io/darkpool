@@ -237,9 +237,9 @@ fn rejects_off_curve_payee_key() {
 }
 
 #[test(should_fail_with = "input note version unsupported")]
-fn rejects_v1_input() {
+fn rejects_an_unsupported_input_version() {
     let mut w = unsigned(40);
-    w.old.note_version = 1;
+    w.old.note_version = 2;
     let _ = run(signed(w));
 }
 
@@ -299,14 +299,14 @@ fn rejects_z_plus_one() {
     let _ = run(w);
 }
 
-global KAT_NF: Field = 0x0b2e7b379a4da49516d39bc1249903a589459231e88b0f088075046e903fa27c;
-global KAT_ROOT: Field = 0x264c2ab3ec70764c8e4f9722fb31700b7dc9321fa8ca41ec6e5419d7f9e6f87c;
-global KAT_PAYMENT_LEAF: Field = 0x086b326b331eb30ff7059f7190454a020d290a95c980804352d9c8ee4c83b282;
-global KAT_WRAP: Field = 0x03ccd1bafc8f6821b9cf803795b0409fda4d4a8d64aabbb24cba01aa8011bb6d;
-global KAT_PAYMENT_CT_0: Field = 0x0f1762d7b1aae1801f3cd903e1d261b4f2fffd2a15bfc7ac250d75544d9de9bf;
-global KAT_PAYMENT_CT_6: Field = 0x01feef1a8fef39a633f8fd33bfb0c51a287bccaa0faf5406b13d7904aa031788;
-global KAT_CHANGE_LEAF: Field = 0x14b5ad4c1b6f58cb35780fa544692d3d1eee10d2e7a798580dbf7f7c1180885a;
-global KAT_CHANGE_CT_4: Field = 0x1da9113450c1a7be1c3d7145f7a4580058b6b7f7f6bc3f5c33d956dbbd5d05ae;
+global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
+global KAT_ROOT: Field = 0x0fdad2be9f3399247e365939c1b606cb746a88b4292101c69670c3fc64f32746;
+global KAT_PAYMENT_LEAF: Field = 0x228e63529839687aa354bb70f7ad0958d1639f3de8c7b5d3d3eb0d7ddebec976;
+global KAT_WRAP: Field = 0x06968438cfa3b83f544af27f20bd8b27fe1d68e3b2a5a0c197cd4af19117b576;
+global KAT_PAYMENT_CT_0: Field = 0x1bda650e1f02491dc0cda09641d7ce09a5e030fb585ffdd66d98d9388acf1ad0;
+global KAT_PAYMENT_CT_6: Field = 0x1739ba408b79485fd1b6dc6c6a3e0486dbdaee7fcb3cd8290ea845cefa41f1ef;
+global KAT_CHANGE_LEAF: Field = 0x2e0682897f1269eec467e302203b27824cf2520bf333e567a384e92f5c35bb19;
+global KAT_CHANGE_CT_4: Field = 0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2;
 
 global BIG_EPH: Field = 0x2000000000000000000000000000000000000000000000000000000000000000;
 global Q_MINUS_P: Field = 147946756881789318990833708069417712966;

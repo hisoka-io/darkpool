@@ -18,11 +18,11 @@ import {
   grumpkinCiphersuite as cs,
 } from "./ciphersuites/grumpkin.js";
 
-// Noir std::hash::derive_generators("hisoka.v2.gjkr.h".as_bytes(), 0): barretenberg hash-to-curve, so nobody
+// Noir std::hash::derive_generators("hisoka.howl.gjkr.h".as_bytes(), 0): barretenberg hash-to-curve, so nobody
 // knows log_G(H). Pinned by Noir fixtures gjkr_h_is_the_derived_generator.
 export const GJKR_H: AffinePoint = {
-  x: 0x101c32a2dbf5f6a2d57721d8976ec06fd558e38527ed9a422e7c249d191456een,
-  y: 0x01dc0fd40e16ad8a01642d118d02d32cc77d4a6b0e941c97a640fc66de70f814n,
+  x: 0x212853690fd6e477555fa74ff8f9a4bd55b8cb134af1748c0ccab9baf530e125n,
+  y: 0x0b40d25aa1a7f4278c4417cd5b47f9c98246756c42d46a403600008ca2668787n,
 };
 
 export class GjkrError extends Error {

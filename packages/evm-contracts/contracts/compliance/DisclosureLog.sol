@@ -23,8 +23,7 @@ contract DisclosureLog {
     /// @notice Longest seal a commitment may declare, so every logged disclosure has a reveal date.
     uint64 public constant MAX_SEAL = 730 days;
 
-    bytes32 public constant COMMITMENT_DOMAIN =
-        keccak256("hisoka.disclosure.v1");
+    bytes32 public constant COMMITMENT_DOMAIN = keccak256("hisoka.disclosure");
 
     struct Partial {
         uint256 memberId;

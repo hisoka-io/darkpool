@@ -2,7 +2,7 @@ import { AbiCoder, keccak256, toUtf8Bytes } from "ethers";
 import { FR_MODULUS } from "./grumpkin.js";
 
 // bound_params_hash of the note format. MUST match evm-contracts NoteLib.boundParamsHashFor.
-export const BOUND_DOMAIN = keccak256(toUtf8Bytes("hisoka.v2.bound"));
+export const BOUND_DOMAIN = keccak256(toUtf8Bytes("hisoka.howl.bound"));
 const ZERO_WORD = `0x${"00".repeat(32)}`;
 
 export interface BoundParams {

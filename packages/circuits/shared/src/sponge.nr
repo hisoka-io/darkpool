@@ -108,9 +108,9 @@ fn keystream_blocks_differ_from_hash_outputs() {
     assert(ks[0] != hash(0, [7]));
 }
 
-global KAT_OWNER_123: Field = 0x1d5cc9df8f0eb76dec6b4b09134ee4763273ba9ed061e80b0b363f2bd8bd8cf3;
-global KAT_LEAF_1_9: Field = 0x0f3dd2e185516f9082f4ef34391f900741ad3c0c693170af1e84c767bf1f599d;
-global KAT_PSI_7: Field = 0x0e4523bb805a431974862bbc93cd2e453538be7d116349742c6206cb0417e149;
-global KAT_KS_0: Field = 0x14e0740d76a89a56c34ab3af4bef7aeceb4e8477daa5d4e9b0088cde22eac196;
-global KAT_KS_3: Field = 0x055462a731d5ea53591229881b7ec7f1bf448912b780ac9ef8bf38b32d3ef5f1;
-global KAT_KS_6: Field = 0x0ae3d11be045b97614b1b38588971dd6dca638e5639cb2fc591eaacba9a9c040;
+global KAT_OWNER_123: Field = 0x2723b1593a32d96db4717f1dc00dce386bb20f0becaaa3c59d14c360663cdae3;
+global KAT_LEAF_1_9: Field = 0x169bc29474b1ae36ab4361da8cd70d66d9afa93ce2466cb08685f2feac2273b1;
+global KAT_PSI_7: Field = 0x20c32287e7d68992157f9888eaaed4939a6a3a2198f2bac95f5c30c04ba2837c;
+global KAT_KS_0: Field = 0x01671908a114ba7271bf194d5497d4cca943db382e0e72e84e1126c9e234fccc;
+global KAT_KS_3: Field = 0x2c4b555e0a7a8e2849094c3b7065387b9ae37a80772251ac41b691edc7bf1c4a;
+global KAT_KS_6: Field = 0x262852c25cb1fc552aad043e1c296607b81b91a9e7f046f0aa3d1c2805bbbd68;

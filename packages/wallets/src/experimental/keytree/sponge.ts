@@ -14,7 +14,7 @@ export class SpongeError extends Error {
   }
 }
 
-/** The top 8 bytes of keccak256(label), the tag convention of the version 2 note format. */
+/** The top 8 bytes of keccak256(label), the tag convention of the note format. */
 export function tagOf(label: string): bigint {
   return BigInt(keccak256(toUtf8Bytes(label)).slice(0, 18));
 }

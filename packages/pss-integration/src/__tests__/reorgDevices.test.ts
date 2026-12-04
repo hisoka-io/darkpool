@@ -44,7 +44,7 @@ import {
 const MNEMONIC = "test test test test test test test test test test test junk";
 const OTHER_MNEMONIC =
   "legal winner thank year wave sausage worth useful legal winner thank yellow";
-const NOTES_KEY = "hisoka.runtime.v1.test.notes";
+const NOTES_KEY = "hisoka.runtime.test.notes";
 const LEAF = 7;
 
 class MemoryPssStore implements PssStore {

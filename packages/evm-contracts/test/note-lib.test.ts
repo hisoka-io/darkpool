@@ -15,20 +15,20 @@ const NK8 = {
   y: 0x2e9519702bc81432441f53c82cf1dc3971cbdab9e0734ac87e7470dfbd03acb4n,
 };
 const TAG = {
-  OWNER: 0x4d3bcac56a0adbe2n,
-  LEAF: 0xddaee50636190e9dn,
-  PSI: 0xc7496539f1eda418n,
+  OWNER: 0x665812e0bacdba9an,
+  LEAF: 0x450c025ae6a1c343n,
+  PSI: 0x210fd2280b370d7en,
 };
 const TOKEN = "0x1234567890123456789012345678901234567890";
 const ASSET = 0x11234567890123456789012345678901234567890n;
 const SPENDER_OWNER =
-  0x08af366e1ff05462383d42fb3ade098c10c1440a6fd0e61259e269320b9019bfn;
+  0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;
 const CLAIM_MEMO_ID =
-  0x1b0d33a94552f1f24a31c45c9c1d70801d4fc91f4142e6f1d29b1d06c0bd290en;
+  0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9bn;
 const WITHDRAW_ACTION_PARAMS =
   "0x47208e102a07584417353b3add0bd05864ac302ecd63ba24d0df464c63b17b6b";
 const BOUND_PARAMS =
-  0x085152bd0b483594cab59b2ec0a9dd0ae7006120f8729d622574db6baec691f1n;
+  0x1bafd00cd2e4b42f0a3c447a2ba02a49a4e16d4eb312a73471191950b0cbee1cn;
 const ZERO = ethers.ZeroHash;
 
 describe("NoteLib (note format, contract side)", () => {
@@ -71,7 +71,7 @@ describe("NoteLib (note format, contract side)", () => {
 
   it("reproduces the Noir and TS tagged-hash KATs", async () => {
     expect(await lib.taggedHash(TAG.OWNER, [1n, 2n, 3n])).to.equal(
-      0x1d5cc9df8f0eb76dec6b4b09134ee4763273ba9ed061e80b0b363f2bd8bd8cf3n,
+      0x2723b1593a32d96db4717f1dc00dce386bb20f0becaaa3c59d14c360663cdae3n,
     );
     expect(
       await lib.taggedHash(
@@ -79,10 +79,10 @@ describe("NoteLib (note format, contract side)", () => {
         Array.from({ length: 9 }, (_, i) => BigInt(i + 1)),
       ),
     ).to.equal(
-      0x0f3dd2e185516f9082f4ef34391f900741ad3c0c693170af1e84c767bf1f599dn,
+      0x169bc29474b1ae36ab4361da8cd70d66d9afa93ce2466cb08685f2feac2273b1n,
     );
     expect(await lib.taggedHash(TAG.PSI, [7n])).to.equal(
-      0x0e4523bb805a431974862bbc93cd2e453538be7d116349742c6206cb0417e149n,
+      0x20c32287e7d68992157f9888eaaed4939a6a3a2198f2bac95f5c30c04ba2837cn,
     );
   });
 

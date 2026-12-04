@@ -1,43 +1,43 @@
 // Capacity-word domain tags of the note format: the top 8 bytes of keccak256(label). MUST match Noir
 // circuits/shared/src/tags.nr.
 export const TAG = {
-  LEAF: 0xddaee50636190e9dn, // "hisoka.v2.leaf"
-  OWNER: 0x4d3bcac56a0adbe2n, // "hisoka.v2.owner"
-  NF: 0x22c86df82a7a0ceen, // "hisoka.v2.nf"
-  PSI: 0xc7496539f1eda418n, // "hisoka.v2.psi"
-  ENC: 0x88d76369f45c8f3cn, // "hisoka.v2.enc"
-  WRAP: 0xdd0202ce10b5cce7n, // "hisoka.v2.wrap"
-  RULE: 0x67f772f8047896c2n, // "hisoka.v2.rule"
-  MSG_WITHDRAW: 0x4cb1956973735754n, // "hisoka.v2.msg.withdraw"
-  MSG_TRANSFER: 0x3e3b36879d5da013n, // "hisoka.v2.msg.transfer"
-  MSG_JOIN: 0xd8f9b548f113319bn, // "hisoka.v2.msg.join"
-  MSG_SPLIT: 0xb14cb2f2166af0can, // "hisoka.v2.msg.split"
-  CLAIM: 0xa7291477578bf31an, // "hisoka.v2.claim"
-  MSG_CLAIM: 0xa20459023e28d8fcn, // "hisoka.v2.msg.claim"
-  KEYSTORE: 0x03b7d6d6d31e9da1n, // "hisoka.v2.keystore"
-  TREE_ROLLOVER: 0x50f185f66f42c068n, // "hisoka.v2.tree.rollover"
+  LEAF: 0x450c025ae6a1c343n, // "hisoka.howl.leaf"
+  OWNER: 0x665812e0bacdba9an, // "hisoka.howl.owner"
+  NF: 0xf70de79c250c01e8n, // "hisoka.howl.nf"
+  PSI: 0x210fd2280b370d7en, // "hisoka.howl.psi"
+  ENC: 0x92ce6d9c6c1cfd4an, // "hisoka.howl.enc"
+  WRAP: 0xca6ffa3c88fc3286n, // "hisoka.howl.wrap"
+  RULE: 0x615ec4df74acccddn, // "hisoka.howl.rule"
+  MSG_WITHDRAW: 0x313f6ed0970287c4n, // "hisoka.howl.msg.withdraw"
+  MSG_TRANSFER: 0x27393155388e0b0fn, // "hisoka.howl.msg.transfer"
+  MSG_JOIN: 0x8743ab6d1ae821ban, // "hisoka.howl.msg.join"
+  MSG_SPLIT: 0xca3ae47ef40f9257n, // "hisoka.howl.msg.split"
+  CLAIM: 0xad636316b5a4802en, // "hisoka.howl.claim"
+  MSG_CLAIM: 0x99bc4cca9a8226bfn, // "hisoka.howl.msg.claim"
+  KEYSTORE: 0x9fa29e27d12b83d3n, // "hisoka.howl.keystore"
+  TREE_ROLLOVER: 0xbfc2872d8c7a7a87n, // "hisoka.howl.tree.rollover"
 } as const;
 
 export type TagName = keyof typeof TAG;
 
 export const TAG_LABELS: Record<TagName, string> = {
-  LEAF: "hisoka.v2.leaf",
-  OWNER: "hisoka.v2.owner",
-  NF: "hisoka.v2.nf",
-  PSI: "hisoka.v2.psi",
-  ENC: "hisoka.v2.enc",
-  WRAP: "hisoka.v2.wrap",
-  RULE: "hisoka.v2.rule",
-  MSG_WITHDRAW: "hisoka.v2.msg.withdraw",
-  MSG_TRANSFER: "hisoka.v2.msg.transfer",
-  MSG_JOIN: "hisoka.v2.msg.join",
-  MSG_SPLIT: "hisoka.v2.msg.split",
-  CLAIM: "hisoka.v2.claim",
-  MSG_CLAIM: "hisoka.v2.msg.claim",
-  KEYSTORE: "hisoka.v2.keystore",
-  TREE_ROLLOVER: "hisoka.v2.tree.rollover",
+  LEAF: "hisoka.howl.leaf",
+  OWNER: "hisoka.howl.owner",
+  NF: "hisoka.howl.nf",
+  PSI: "hisoka.howl.psi",
+  ENC: "hisoka.howl.enc",
+  WRAP: "hisoka.howl.wrap",
+  RULE: "hisoka.howl.rule",
+  MSG_WITHDRAW: "hisoka.howl.msg.withdraw",
+  MSG_TRANSFER: "hisoka.howl.msg.transfer",
+  MSG_JOIN: "hisoka.howl.msg.join",
+  MSG_SPLIT: "hisoka.howl.msg.split",
+  CLAIM: "hisoka.howl.claim",
+  MSG_CLAIM: "hisoka.howl.msg.claim",
+  KEYSTORE: "hisoka.howl.keystore",
+  TREE_ROLLOVER: "hisoka.howl.tree.rollover",
 };
 
-// FROST-GRUMPKIN-POSEIDON2-v1 challenge domain: keccak256("hisoka.frost.grumpkin.v1") mod BN254 Fr.
+// FROST-GRUMPKIN-POSEIDON2-v1 challenge domain: keccak256("hisoka.frost.grumpkin") mod BN254 Fr.
 export const SCHNORR_DOMAIN =
-  0x139e8d498ce9b957f9d6934dac8fd33d1a1d034092cd901442a6245269f014f2n;
+  0x1aed2865f0df5d7c4317dd156de4b3a2a106b6068226a33f8a762d135fd0e932n;

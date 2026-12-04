@@ -136,7 +136,7 @@ fn verifies_a_ts_signature_under_a_general_key() {
     grumpkin::assert_schnorr(
         ak,
         r,
-        0x48b2f83500626f7b1ee0657a47b7021524f329d56c2dc1badf882eb0d86c685,
+        0x10f685bbf0362095eeecd6b563e294c962648d8fd741c6eb055d959a9c3c10eb,
         0x0abc,
     );
 }
@@ -153,9 +153,9 @@ fn frost_group_key() -> EmbeddedCurvePoint {
 fn frost_group_signature() -> (EmbeddedCurvePoint, Field) {
     (
         EmbeddedCurvePoint {
-            x: 0x2d988bfca466113c599fb1939ce7631b79b19de8746eb2f19c782cab30af05f3,
-            y: 0x2c8ad8aa47ede9335ea6a939f52105956d2ffec2984d9044c4216c254bb63306,
-        }, 0x1a0dc899f9dc379f693e6bfac1e6e639a02fbfbbfc7fbb4f665867318037331c,
+            x: 0x0227ead0656cc461aaf60cc8975e06aa89f49efa4bd4f2c7ef137e281bf81a40,
+            y: 0x0e5e66b658f1356d4f71cb612174453d10c2ffb2b648750244d1d1e370bb08f8,
+        }, 0x0f015915a8f9dacce1ae2d620b3a99f5f0b83a483f6e7cfa4faa41e251bf2e96,
     )
 }
 
@@ -189,8 +189,9 @@ fn frost_group_signature_rejects_a_single_signer_key() {
 // The GJKR Pedersen generator the TS DKG pins (wallets frost/gjkrGrumpkin.ts GJKR_H).
 #[test]
 fn gjkr_h_is_the_derived_generator() {
-    let h: [EmbeddedCurvePoint; 1] = std::hash::derive_generators("hisoka.v2.gjkr.h".as_bytes(), 0);
-    assert(h[0].x == 0x101c32a2dbf5f6a2d57721d8976ec06fd558e38527ed9a422e7c249d191456ee);
-    assert(h[0].y == 0x01dc0fd40e16ad8a01642d118d02d32cc77d4a6b0e941c97a640fc66de70f814);
+    let h: [EmbeddedCurvePoint; 1] =
+        std::hash::derive_generators("hisoka.howl.gjkr.h".as_bytes(), 0);
+    assert(h[0].x == 0x212853690fd6e477555fa74ff8f9a4bd55b8cb134af1748c0ccab9baf530e125);
+    assert(h[0].y == 0x0b40d25aa1a7f4278c4417cd5b47f9c98246756c42d46a403600008ca2668787);
     assert(h[0] != EmbeddedCurvePoint::generator());
 }

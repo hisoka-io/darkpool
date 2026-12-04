@@ -163,7 +163,7 @@ describe("Howl Nox payment builder", () => {
     const expected =
       BigInt(
         keccak256(
-          concat([toUtf8Bytes("hisoka.nox.howl-payment.v1"), EXECUTION_ID]),
+          concat([toUtf8Bytes("hisoka.nox.howl-payment"), EXECUTION_ID]),
         ),
       ) % Fr.MODULUS;
     expect(howlPaymentIntent(EXECUTION_ID).toBigInt()).toBe(expected);

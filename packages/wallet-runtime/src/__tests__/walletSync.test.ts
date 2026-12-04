@@ -294,7 +294,7 @@ describe("wallet sync", () => {
     expect(real.block).toBe(12);
 
     // A second device of the account, whose counters lag, takes over as the writer.
-    const lagging = await NoteStore.open(env.store, "hisoka.runtime.v1.test.b");
+    const lagging = await NoteStore.open(env.store, "hisoka.runtime.test.b");
     const report = await syncWallet({
       ...syncDeps(env, pss),
       notes: lagging,

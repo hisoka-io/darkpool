@@ -16,7 +16,7 @@ In this repository:
   golden vector pinned in all three languages are built on Grumpkin and the tagged sponge (section 6) as the next
   step of the note-format work.
 
-The next milestone is the spend side: v2 spend circuits that accept account-owned notes (section 6).
+The next milestone is the spend side: spend circuits that accept account-owned notes (section 6).
 
 ## 1. Accounts, leaves and the tree
 
@@ -74,7 +74,7 @@ schedule. After a RECOVER the owner likewise opens its leaf, keeps spending unti
   contract compares with `block.chainid`. The message binds the chain, and the leaves bind the instance: two
   keystores hold the same leaf only when one is seeded from the other (section 4), and there re-landing a signed
   transition on the successor is how honest mutations carry over (the retired instance is no longer read by
-  DarkPool). A fresh deployment, such as the v2 keystore, has different leaves.
+  DarkPool). A fresh deployment of the keystore has different leaves.
 - **Guardians recover without `acc_secret`.** Rotations read `account_id` from the old leaf; registration alone
   derives it from the slot. Guardians hold `(slot, account_id, nk_hash)` from setup and read the rest from events.
 - **Contest semantics.** Every pending key, scheduled or recovered, waits 48 h, and the live spend key may cancel
@@ -184,7 +184,7 @@ apart:
 2. A returning wallet refreshes its keystore path from `LeafWritten` events (32-byte leaf plus slot per mutation;
    about 32 MB for a full rebuild at a million accounts [estimate]). This is a public-data sync; the wallet fetches
    whole block ranges or uses Raven PIR, never a path by slot from a plain server (that reveals the slot).
-3. Signatures never bind a keystore root. A keystore mutation signs its leaves; a v2 spend signs its action, whose
+3. Signatures never bind a keystore root. A keystore mutation signs its leaves; a spend signs its action, whose
    message leaves the roots out, so the online prover attaches a fresh path when it submits. A CANCEL or
    SET_RECOVERY signature survives any number of re-proves. A SCHEDULE or RECOVER signature binds its `eta`, hence
    its `now`, so it re-proves only within 15 minutes of that `now`; a later submission signs again (for a guardian
@@ -192,13 +192,13 @@ apart:
 4. Only proofs built ahead of time live at most W: Kage intents and Nox-relayed or pre-proven
    transactions carrying a keystore root expire within W, or are re-proven. W = 6 h covers relay delays.
 
-**Keystore versus batch sweep.** The typed owner slot keeps both. Key-owned notes (all v1 notes, and
-v2 notes minted to a plain key address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new
+**Keystore versus batch sweep.** The typed owner slot keeps both. Key-owned notes (notes minted to a plain
+key address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new
 key's address, largest first, about 1M gas each [estimate], racing anyone else who holds the old key. Joining first costs the
 same number of transactions and secures nothing until the last one lands. Account-owned notes rotate in
 place for one 0.86M-gas mutation however many notes the account holds, and recover lost or stolen keys through
-the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new v2
-identity and keep the sweep for v1 notes and plain-key addresses.
+the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new
+identity and keep the sweep for plain-key addresses.
 
 **The self-mint owner pin.** With per-address blinds every change owner differs, so the pin binds
 the account, never the owner hash: a change output of an account-owned note must open to the spender's
@@ -206,16 +206,16 @@ the account, never the owner hash: a change output of an account-owned note must
 output [estimate: 79 to 80 gates per Poseidon2 permutation, measured on the keystore path]. Key-owned change keeps
 the plain pin `owner_out == owner_in` (+1 to +2 gates [estimate]).
 
-## 6. Plugging into note format v2
+## 6. Plugging into the note format
 
-Note format v2 (`docs/design/note-format.md` on the v2 branch) sets `owner = H_OWNER([AK.x, AK.y, NK.x])` with
+The note format (`docs/design/note-format.md`) sets `owner = H_OWNER([AK.x, AK.y, NK.x])` with
 64-bit capacity tags and spends by a Schnorr signature of `AK` over the action. The keystore plugs in as the
 account kind of a typed owner slot, with no further note-format change:
 
 ```
-key owner      = H_OWNER([AK.x, AK.y, NK.x])                tag hisoka.v2.owner          0x4d3bcac56a0adbe2
-handle         = H_HANDLE([account_id, blind])              tag hisoka.v2.owner.handle   0x1de3a7bbfaa8ad1c
-account owner  = H_OWNER_ACCOUNT([handle, NK.x])            tag hisoka.v2.owner.account  0x33d8ffe11c91006e
+key owner      = H_OWNER([AK.x, AK.y, NK.x])                tag hisoka.howl.owner            0x665812e0bacdba9a
+handle         = H_HANDLE([account_id, blind])              tag hisoka.howl.owner.handle     0x4577f17b553a6373
+account owner  = H_OWNER_ACCOUNT([handle, NK.x])            tag hisoka.howl.owner.account    0x1872ffb67dc742d1
 leaf.nk_hash   = NK.x
 ```
 
@@ -226,14 +226,14 @@ leaf.nk_hash   = NK.x
   with `NK.x == leaf.nk_hash`, which fixes the nullifier key per account; `account_id` derives from
   `(slot, acc_secret)`; the leaf is in `ks_root`; `AK` is the key live at `now`
   (`keystore_lib::authorize_key`); the Schnorr signature of `AK` over the action, as for a key-owned note.
-- The owner kind stays private: every v2 spend carries the public inputs `ks_root` and `now`, and the contract
+- The owner kind stays private: every spend carries the public inputs `ks_root` and `now`, and the contract
   calls `IKeystore.requireSpendable(ks_root, now)` for every spend, so key-owned and account-owned spends look
   identical on chain. A key-owned spend passes the current root and the circuit leaves it unconstrained.
 - Costs. Circuit: `authorize_key` (keystore leaf, key commitment, account id, the live-key rule and the 20-level
   path) adds 2,048 gates over a circuit that already pays the u64 range table, as every spend does (4,859 against
   2,811 for the same inputs without it; measured in a probe crate kept outside this repository, reproduced when the
-  spend side lands). The v2 circuits with a depth-20 keystore path added, measured on the v2 branch: withdraw 12,490
-  and transfer 15,405 gates stay at LOG_N 14; join reaches 17,044, 665 gates over LOG_N 14, so the join port is
+  spend side lands). With a depth-20 keystore path added, the note circuits
+  withdraw (12,490 gates) and transfer (15,405) stay at LOG_N 14; join reaches 17,044, 665 gates over LOG_N 14, so the join port is
   where the keystore saving work goes (the one-permutation tagged key commitment and one shared path for two notes
   of one account are the first two levers). Chain: `requireSpendable` as one cold external call costs 5,414 gas
   (current root) or 7,808 (superseded), measured; inlined into DarkPool it would be about 2.2k / 4.5k [estimate] at
@@ -262,7 +262,7 @@ leaf.nk_hash   = NK.x
 - Timelock: a spend-key rotation and a recovery each take 48 h. It protects control of the account: a stolen live
   spend key spends at once, so a wallet that detects a theft sweeps first (`sweepAccount` in
   `@hisoka/wallet-runtime` moves every note the wallet holds in one action; account-owned notes join it with the
-  v2 spend circuits).
+  spend circuits).
 - Viewing keys (`v`, `nk`) are account statics; the keystore rotates spend authority only. A leaked `nk` ends the
   privacy of that account's spends; the answer is a new account and a sweep.
 - Multisig: a FROST group key as the spend key in the leaf; membership changes are one mutation.

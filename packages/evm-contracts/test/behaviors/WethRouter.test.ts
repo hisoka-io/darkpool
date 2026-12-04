@@ -18,7 +18,7 @@ import {
 // Shared with the adaptors unit test, so the TS and Solidity intent hashes are pinned to one literal.
 const PAYEE_GOLDEN = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 const INTENT_GOLDEN =
-  0x20a4ca2985fd30455e2d212f86de38e182b37a527876f4753d7066c30b6213e5n;
+  0x2474cf98f2880cc785279e4fe687d93e42127098409ab3bf1979b53061807b48n;
 const ONE_ETH = ethers.parseEther("1");
 
 function gasOf(receipt: TransactionReceipt | null): bigint {

@@ -18,19 +18,19 @@ import { taggedHash } from "../../note/sponge.js";
 
 // Capacity-word tags, the top 8 bytes of keccak256(label). Off-circuit only.
 export const FROST_TAG = {
-  NONCE: 0x2b2b01e4bcf5e040n, // "hisoka.v2.frost.nonce"
-  RHO: 0x0940c33a5f6c77bcn, // "hisoka.v2.frost.rho"
-  MSG: 0x2dec86ed73030c2an, // "hisoka.v2.frost.msg"
-  COM: 0xf642b3c034858485n, // "hisoka.v2.frost.com"
-  POP: 0xc4790c6a8420084cn, // "hisoka.v2.frost.pop"
+  NONCE: 0x497366633a57b30dn, // "hisoka.howl.frost.nonce"
+  RHO: 0x85195ce9d1aef10cn, // "hisoka.howl.frost.rho"
+  MSG: 0x82f5ae6727f0f892n, // "hisoka.howl.frost.msg"
+  COM: 0x10d705afaba0c2cen, // "hisoka.howl.frost.com"
+  POP: 0xa82d188437456c62n, // "hisoka.howl.frost.pop"
 } as const;
 
 export const FROST_TAG_LABELS: Record<keyof typeof FROST_TAG, string> = {
-  NONCE: "hisoka.v2.frost.nonce",
-  RHO: "hisoka.v2.frost.rho",
-  MSG: "hisoka.v2.frost.msg",
-  COM: "hisoka.v2.frost.com",
-  POP: "hisoka.v2.frost.pop",
+  NONCE: "hisoka.howl.frost.nonce",
+  RHO: "hisoka.howl.frost.rho",
+  MSG: "hisoka.howl.frost.msg",
+  COM: "hisoka.howl.frost.com",
+  POP: "hisoka.howl.frost.pop",
 };
 
 export class GrumpkinFrostError extends Error {

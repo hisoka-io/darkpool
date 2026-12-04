@@ -185,7 +185,7 @@ export async function runtimeEnv(
   const chain = RpcChainReader.over(pool.chain.rpc, config);
   const logs = RpcLogSource.over(pool.chain.rpc, config);
   const index = await SelfIndexDiscovery.open({ config, chain, logs, store });
-  const notes = await NoteStore.open(store, "hisoka.runtime.v1.test.notes");
+  const notes = await NoteStore.open(store, "hisoka.runtime.test.notes");
   const pss = new FakePss();
   const counter = new PssEphemeralCounterStore(pss);
   const prover = new ReferenceProver();

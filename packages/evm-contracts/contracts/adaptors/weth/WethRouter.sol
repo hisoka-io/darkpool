@@ -37,7 +37,7 @@ contract WethRouter is ReentrancyGuard, IWithdrawRecipient {
 
     /// @notice Domain of the unwrap intent; mirrored by wethUnwrapIntent in @hisoka/adaptors.
     uint256 public constant UNWRAP_DOMAIN =
-        uint256(keccak256("hisoka.router.weth.unwrap.v1")) % PRIME;
+        uint256(keccak256("hisoka.router.weth.unwrap")) % PRIME;
 
     uint256 private constant DEPOSIT_INPUTS = 13;
     uint256 private constant DEPOSIT_VALUE = 4;
