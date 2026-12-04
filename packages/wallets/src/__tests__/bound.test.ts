@@ -75,7 +75,7 @@ const context = {
   expiry: EXPIRY,
 };
 
-describe("bound parameters, layout B", () => {
+describe("bound parameters and the statement context words", () => {
   it("hashes the bound params of a withdraw as NoteLib does, with data_hash as the last word", () => {
     const actionParams = withdrawActionParams(RECIPIENT, INTENT);
     expect(actionParams).toBe(KAT.withdrawActionParams);

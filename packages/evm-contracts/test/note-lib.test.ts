@@ -25,7 +25,7 @@ const TOKEN = "0x1234567890123456789012345678901234567890";
 const ASSET = 0x11234567890123456789012345678901234567890n;
 const SPENDER_OWNER =
   0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;
-// Layout B vectors, the same literals as wallets bound.test.ts.
+// Bound params vectors, the same literals as wallets bound.test.ts.
 const POOL = "0x000000000000000000000000000000000000dEaD";
 const SUBMITTER = "0x00000000000000000000000000000000000000b0";
 const RECIPIENT = "0x00000000000000000000000000000000000000c0";
@@ -320,7 +320,7 @@ describe("NoteLib (note format, contract side)", () => {
     );
   });
 
-  it("recomputes the layout B bound params hash the TS wallet signs", async () => {
+  it("recomputes the bound params hash the TS wallet signs", async () => {
     const action = await lib.withdrawActionParams(RECIPIENT, INTENT);
     expect(action).to.equal(WITHDRAW_ACTION_PARAMS);
     const args = [7n, SUBMITTER, EXPIRY, action, RECORD_DATA_HASH] as const;

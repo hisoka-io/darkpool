@@ -41,15 +41,14 @@ pub fn split(nf: Field, out_1_leaf: Field, out_2_leaf: Field, bound_params_hash:
     )
 }
 
-// The layout B bound hash of wallets bound.test.ts and evm note-lib.test.ts (a withdraw to 0xc0 with the sender
+// The bound hash KAT of wallets bound.test.ts and evm note-lib.test.ts (a withdraw to 0xc0 with the sender
 // record's data_hash), signed under small stand-in words; the wallet test pins the same message.
-global KAT_LAYOUT_B_BOUND: Field =
-    0x27c5fd43c302737322583231620351ed5fe3eb4a54e9e93beec29ab4b93c172c;
+global KAT_BOUND_PARAMS: Field = 0x27c5fd43c302737322583231620351ed5fe3eb4a54e9e93beec29ab4b93c172c;
 
 #[test]
-fn signs_the_layout_b_bound_hash() {
+fn signs_the_bound_params_hash() {
     assert(
-        withdraw(1, 2, 3, 4, KAT_LAYOUT_B_BOUND)
+        withdraw(1, 2, 3, 4, KAT_BOUND_PARAMS)
             == 0x236523010ce244b10479a2a600ede5c2e42edee1351ae3b2329ceafabe976e4d,
     );
 }
