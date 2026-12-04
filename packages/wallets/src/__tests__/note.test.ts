@@ -13,6 +13,7 @@ import {
   NoteFormatError,
   NoteRow,
   PARENTS_HIDDEN,
+  PARENTS_RESERVED,
   SCHNORR_DOMAIN,
   SpongeTagError,
   TAG,
@@ -286,7 +287,21 @@ describe("note leaf and packing", () => {
     );
     expect(() => packParents(1n << 32n, 0n)).toThrow("u32");
     expect(() => unpackHead(1n << 240n, (PARENTS_HIDDEN + 1n) << 128n)).toThrow(
-      "packed parents exceed 2^64",
+      "is unassigned",
+    );
+  });
+
+  it("refuses parents at and above 2^65, reserved for a later payload version", () => {
+    expect(PARENTS_RESERVED).toBe(2n * PARENTS_HIDDEN);
+    const head = (parents: bigint) => () =>
+      unpackHead(1n << 240n, (parents << 128n) + 7n);
+    expect(head(PARENTS_HIDDEN)()).toMatchObject({ parents: PARENTS_HIDDEN });
+    expect(head(PARENTS_RESERVED - 1n)).toThrow("is unassigned");
+    expect(head(PARENTS_RESERVED)).toThrow(
+      "is reserved for a later payload version",
+    );
+    expect(head((FR_MODULUS - 1n) >> 128n)).toThrow(
+      "is reserved for a later payload version",
     );
   });
 

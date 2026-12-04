@@ -84,17 +84,17 @@ core = H_CORE([note_version, note_type, conditions_hash, owner, psi, parents, c_
 leaf = H_LEAF([core, asset_id, value])
 ```
 
-| field             | meaning                                                                                   |
-| ----------------- | ----------------------------------------------------------------------------------------- |
-| `note_version`    | 1                                                                                         |
-| `asset_id`        | `token + chain_id * 2^160 + asset_kind * 2^224`; `asset_kind` 0 = ERC-20                  |
-| `note_type`       | 0 single key, 1 group                                                                     |
-| `conditions_hash` | `H_RULE` of a typed rule struct; 0 = no rule (the only value the circuits accept)         |
-| `value`           | `u128`                                                                                    |
-| `owner`           | `H_OWNER([AK.x, AK.y, NK.x])`                                                             |
-| `psi`             | `H_PSI([cek])`                                                                            |
-| `parents`         | two u32 leaf indexes packed `a + b * 2^32`, or `PARENTS_HIDDEN = 2^64` on payment outputs |
-| `c_mint_x`        | x of the compliance key the note was minted under                                         |
+| field             | meaning                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `note_version`    | 1                                                                                                                         |
+| `asset_id`        | `token + chain_id * 2^160 + asset_kind * 2^224`; `asset_kind` 0 = ERC-20, a vault share included                          |
+| `note_type`       | 0 single key, 1 group                                                                                                     |
+| `conditions_hash` | `H_RULE` of a typed rule struct; 0 = no rule (the only value the circuits accept)                                         |
+| `value`           | `u128`                                                                                                                    |
+| `owner`           | `H_OWNER([AK.x, AK.y, NK.x])`                                                                                             |
+| `psi`             | `H_PSI([cek])`                                                                                                            |
+| `parents`         | two u32 leaf indexes packed `a + b * 2^32`, or `PARENTS_HIDDEN = 2^64` on payment outputs; values from `2^65` up reserved |
+| `c_mint_x`        | x of the compliance key the note was minted under                                                                         |
 
 The core is seven words (three absorptions) and the leaf three (one). Asset and value sit outside the core, so a
 note's core can be fixed by a proof before the contract knows what it will hold: the pool then computes the leaf from
@@ -277,6 +277,11 @@ what makes the completion above exact. The top bytes of word 0 are the payload v
 before it parses the rest.
 `asset_id < 2^232`, `value < 2^128` and `parents <= 2^64` hold for every note a circuit mints (deposits take
 `asset_id` from the contract; every other mint copies an input's), so the packing is injective.
+
+`parents` values from `2^65` up are reserved for a later commitment to a list of input indexes. Word 1 holds
+`parents` only below about `2^126` (value takes its low 128 bits), so such a commitment takes a new payload version:
+the core keeps `parents` as a full field, so the leaf and every root stay as they are, and only the ciphertext
+layout moves. A decoder refuses a reserved value and every value between `2^64` and `2^65` (`unpackHead`).
 
 Payment outputs always carry the two memo words, zero when unused, so memo use never shows. Each memo word holds 31
 bytes; byte 0 of the 62 is the memo type (0 empty, 1 UTF-8 text, 2 payment request id, others reserved). A longer

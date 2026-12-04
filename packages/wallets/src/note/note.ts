@@ -8,6 +8,9 @@ export const NOTE_VERSION = 1n;
 export const NOTE_TYPE_SINGLE = 0n;
 export const NOTE_TYPE_GROUP = 1n;
 export const PARENTS_HIDDEN = 1n << 64n;
+// parents at or above 2^65 are reserved for a later commitment to a list of input indexes, which takes a new
+// payload version (it does not fit word 1 of the packed head); a decoder refuses them and every unassigned value.
+export const PARENTS_RESERVED = 1n << 65n;
 const TWO_POW_32 = 1n << 32n;
 const TWO_POW_128 = 1n << 128n;
 const TWO_POW_160 = 1n << 160n;
@@ -125,8 +128,14 @@ export function unpackHead(w0: bigint, w1: bigint): DecodedHead {
     );
   }
   const parents = w1 >> 128n;
+  if (parents >= PARENTS_RESERVED)
+    throw new NoteFormatError(
+      `parents 0x${parents.toString(16)} is reserved for a later payload version`,
+    );
   if (parents > PARENTS_HIDDEN)
-    throw new NoteFormatError("packed parents exceed 2^64");
+    throw new NoteFormatError(
+      `parents 0x${parents.toString(16)} is unassigned`,
+    );
   return {
     noteVersion,
     noteType,

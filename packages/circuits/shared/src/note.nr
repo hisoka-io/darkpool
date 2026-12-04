@@ -8,6 +8,10 @@ pub global NOTE_TYPE_GROUP: Field = 1;
 // Payment-output parents: the first value pack_parents cannot produce, and it keeps word 1 of the packed
 // ciphertext below 2^193.
 pub global PARENTS_HIDDEN: Field = 18446744073709551616;
+// parents at or above 2^65 are reserved for a later commitment to a list of input indexes. Word 1 of the packed
+// head holds parents only below 2^126 (value takes its low 128 bits), so that commitment takes a new payload
+// version: the core keeps parents as a full field and the leaf does not move.
+pub global PARENTS_RESERVED: Field = 36893488147419103232;
 
 pub global TWO_POW_32: Field = 4294967296;
 pub global TWO_POW_128: Field = 0x100000000000000000000000000000000;
@@ -55,7 +59,7 @@ impl Note {
     }
 
     // Words 0 and 1 of the ciphertext plaintext. Injective because asset_id < 2^232, value < 2^128 and
-    // parents <= 2^64 for every note a circuit mints.
+    // parents <= 2^64 for every note a circuit mints (PARENTS_RESERVED above).
     pub fn packed_head(self) -> [Field; 2] {
         [
             self.asset_id + self.note_type * TWO_POW_232 + self.note_version * TWO_POW_240,
@@ -157,6 +161,35 @@ fn leaf_never_equals_a_node_or_a_core() {
     }
     assert(note.leaf() != core);
     assert(leaf_of(1, 2, 3) != sponge::hash(0, [1, 2, 3]));
+}
+
+// Every parents value a circuit mints (two u32 indexes, the hidden sentinel, 0) sits below the reserved range, and a
+// head packed with any of them stays inside one field word.
+#[test]
+fn parents_minted_by_a_circuit_sit_below_the_reserved_range() {
+    let max_packed = pack_parents(TWO_POW_32 - 1, TWO_POW_32 - 1);
+    assert(max_packed.lt(PARENTS_HIDDEN));
+    assert(PARENTS_HIDDEN.lt(PARENTS_RESERVED));
+    assert(PARENTS_RESERVED == 2 * PARENTS_HIDDEN);
+    let mut note = kat_note();
+    note.value = 0xffffffffffffffffffffffffffffffff;
+    note.parents = PARENTS_RESERVED - 1;
+    let head = note.packed_head();
+    head[1].assert_max_bit_size::<193>();
+    assert(head[1] == (PARENTS_RESERVED - 1) * TWO_POW_128 + (TWO_POW_128 - 1));
+}
+
+// A vault share is a plain ERC-20 asset id (kind 0, no sub id): the same packing and leaf as any token. Same
+// literals in wallets bound.test.ts and evm note-lib.test.ts.
+#[test]
+fn a_vault_share_commits_like_any_erc20() {
+    let token: Field = 0x5a1e000000000000000000000000000000005a1e;
+    let vault_share = token + 1 * 0x10000000000000000000000000000000000000000;
+    assert(vault_share == 0x0000000000000000000000015a1e000000000000000000000000000000005a1e);
+    assert(
+        leaf_of(KAT_CORE, vault_share, 100)
+            == 0x21b3675fd1aafc18ff36fa8bcb8fd616d5916d417c5a38929b21555b0c02e848,
+    );
 }
 
 global KAT_CORE: Field = 0x15a902478071f70c9d4a62584831a0c955e50d6abc2570830179d8a5f4227ad4;
