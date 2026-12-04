@@ -18,6 +18,8 @@ library NoteLib {
     uint256 internal constant TAG_CORE = 0xa9d4f7b128b7a98a;
     uint256 internal constant TAG_LEAF = 0x450c025ae6a1c343;
     uint256 internal constant TAG_OWNER = 0x665812e0bacdba9a;
+    uint256 internal constant TAG_HANDLE = 0x4577f17b553a6373;
+    uint256 internal constant TAG_OWNER_ACCOUNT = 0x1872ffb67dc742d1;
     uint256 internal constant TAG_RULE = 0x615ec4df74acccdd;
 
     /// @dev keccak256("hisoka.howl.bound")
@@ -219,6 +221,30 @@ library NoteLib {
         input[1] = akY;
         input[2] = nkX;
         return taggedHash(TAG_OWNER, input);
+    }
+
+    /// @notice handle = H_HANDLE([account_id, blind]): what an account address carries in place of AK.
+    function handle(
+        uint256 accountId,
+        uint256 blind
+    ) internal pure returns (uint256) {
+        uint256[] memory input = new uint256[](2);
+        input[0] = accountId;
+        input[1] = blind;
+        return taggedHash(TAG_HANDLE, input);
+    }
+
+    /// @notice An account owner, H_OWNER_ACCOUNT([handle, NK.x]); NK must be a Grumpkin point.
+    function accountOwner(
+        uint256 handle_,
+        uint256 nkX,
+        uint256 nkY
+    ) internal pure returns (uint256) {
+        requireGrumpkinPoint(nkX, nkY);
+        uint256[] memory input = new uint256[](2);
+        input[0] = handle_;
+        input[1] = nkX;
+        return taggedHash(TAG_OWNER_ACCOUNT, input);
     }
 
     /// @notice The bound_params_hash public input every circuit signs, as this pool recomputes it.

@@ -20,12 +20,13 @@ import {IKeystore} from "../interfaces/IKeystore.sol";
  *      control only, since spends and exits accept the current root and recent ones.
  */
 contract Keystore is IKeystore {
-    /// @notice Root of the empty tree, keystore_lib EMPTY_ROOT.
+    /// @notice Root of the all-zero depth-20 tree under the untagged node Poseidon2([left, right, level]); the same
+    ///         constant is pinned in circuits shared/src/keystore.nr and wallets keystore/constants.ts.
     bytes32 public constant EMPTY_ROOT =
         0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4;
     /// @notice A rotation proof's time may differ from the chain by this much either way; a spend proof's only ahead.
     uint256 public constant NOW_TOLERANCE = 15 minutes;
-    /// @notice keystore_lib ROTATION_DELAY, the wait of every SCHEDULE and RECOVER and the ceiling of `rootWindow`:
+    /// @notice The rotate circuit's ROTATION_DELAY (shared/src/keystore.nr), the wait of every SCHEDULE and RECOVER and the ceiling of `rootWindow`:
     ///         W <= T keeps the hand-over overlap (eta - NOW_TOLERANCE to eta + W) no longer than the delay itself.
     uint256 public constant ROTATION_DELAY = 48 hours;
     /// @notice LeafWritten op for a registration; 0 to 3 are the rotate circuit's SCHEDULE, RECOVER, CANCEL and

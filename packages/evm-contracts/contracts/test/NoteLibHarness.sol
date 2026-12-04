@@ -74,6 +74,21 @@ contract NoteLibHarness {
         return NoteLib.owner(akX, akY, nkX, nkY);
     }
 
+    function handle(
+        uint256 accountId,
+        uint256 blind
+    ) external pure returns (uint256) {
+        return NoteLib.handle(accountId, blind);
+    }
+
+    function accountOwner(
+        uint256 handle_,
+        uint256 nkX,
+        uint256 nkY
+    ) external pure returns (uint256) {
+        return NoteLib.accountOwner(handle_, nkX, nkY);
+    }
+
     function boundParamsHash(
         uint256 circuitId,
         address submitter,

@@ -322,6 +322,33 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(NK8.x, NK8.y + 1n);
   });
 
+  // The circuit fixtures' account owner (Noir keys.nr account_owner_known_answer, wallets keystore.test.ts):
+  // account id of slot 777 and secret 0x0a11ce5ec2e7, blind 0x0b11d, address point 42 * G.
+  it("computes the account owner both other languages compute", async () => {
+    const account =
+      0x21b9c44680b6eb7fa9bd25aeafc5636ad23a0ee6173258a93a8581e0b15c0800n;
+    const NK42 = {
+      x: 0x1043dd984b697ba6c4861b6e33bd8bad627385a2598c7f669879663d8b521addn,
+      y: 0x127804e7e5bfe71f1bcee05d237daa28340c90e1bd439dc978fe2b84cc127d8bn,
+    };
+    const handle = await lib.handle(account, 0x0b11dn);
+    expect(handle).to.equal(
+      0x11b602deb9dc0447a72666ea32c80cbaa1f502aa581b7e318c75cbde95984267n,
+    );
+    const expected =
+      0x16cf2487c4e373ffd0dda7a020133c45a45b816adb2911c15d0cbe9e4f886ce5n;
+    expect(await lib.accountOwner(handle, NK42.x, NK42.y)).to.equal(expected);
+    expect(await lib.accountOwner(handle, NK42.x, FR - NK42.y)).to.equal(
+      expected,
+    );
+    expect(await lib.accountOwner(handle, NK42.x, NK42.y)).to.not.equal(
+      await lib.owner(G.x, G.y, NK42.x, NK42.y),
+    );
+    await expect(lib.accountOwner(handle, NK42.x, NK42.y + 1n))
+      .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
+      .withArgs(NK42.x, NK42.y + 1n);
+  });
+
   it("packs the asset id and rejects a zero token or an out-of-range chain id", async () => {
     expect(await lib.assetId(TOKEN, 1n)).to.equal(ASSET);
     await expect(
