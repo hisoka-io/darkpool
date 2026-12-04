@@ -154,11 +154,13 @@ describe("note sponge and tags", () => {
 
   it("gives every Poseidon2 call site its own capacity word", () => {
     // [tag, input count] as in Noir tags.nr SITES; count 0 is a keyed stream (capacity = the bare tag); tag 0 rows
-    // are the untagged Merkle node and the Schnorr challenge.
+    // are the untagged Merkle node of both trees and the Schnorr challenge.
     const sites: [bigint, bigint][] = [
       [TAG.CORE, 7n],
       [TAG.LEAF, 3n],
       [TAG.OWNER, 3n],
+      [TAG.HANDLE, 2n],
+      [TAG.OWNER_ACCOUNT, 2n],
       [TAG.NF, 3n],
       [TAG.PSI, 1n],
       [TAG.WRAP, 1n],
@@ -170,6 +172,11 @@ describe("note sponge and tags", () => {
       [TAG.ENC_CORE, 0n],
       [TAG.OUT, 0n],
       [TAG.RULE, 9n],
+      [TAG.KS_ACCOUNT, 2n],
+      [TAG.KS_KEY, 3n],
+      [TAG.KS_RECOVERY, 3n],
+      [TAG.KS_LEAF, 7n],
+      [TAG.MSG_KEYSTORE, 5n],
       [0n, 3n],
       [0n, 6n],
     ];

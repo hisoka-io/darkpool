@@ -1,0 +1,20 @@
+// MUST match Noir circuits/shared/src/keystore.nr; the hashes use the note format's tagged sponge (note/tags.ts).
+
+export const KS_DEPTH = 20;
+
+/** Seconds from a SCHEDULE or RECOVER to the moment the scheduled key becomes the only spend key (48 h). */
+export const ROTATION_DELAY = 172_800n;
+
+export const KeystoreOp = {
+  Schedule: 0,
+  Recover: 1,
+  Cancel: 2,
+  SetRecovery: 3,
+} as const;
+export type KeystoreOp = (typeof KeystoreOp)[keyof typeof KeystoreOp];
+
+/** Root of the empty tree: z_0 = 0, z_(i+1) = Poseidon2([z_i, z_i, i]) (the note tree's untagged node), z_20. */
+export const EMPTY_ROOT =
+  0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4n;
+
+export const U64_MAX = (1n << 64n) - 1n;

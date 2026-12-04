@@ -22,6 +22,11 @@
       "types": "./dist/tx/index.d.ts",
       "import": "./dist/tx/index.js",
       "require": "./dist/tx/index.cjs"
+    },
+    "./keystore": {
+      "types": "./dist/keystore/index.d.ts",
+      "import": "./dist/keystore/index.js",
+      "require": "./dist/keystore/index.cjs"
     }
   },
   "scripts": {
