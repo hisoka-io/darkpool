@@ -32,9 +32,6 @@ another purpose already uses. Today's sites, by what a weakness would expose:
 | public memo id                      | 6       | none                                      | claim one public memo as another              |
 | FROST challenge and action messages | 6, 7, 8 | `SCHNORR_DOMAIN`, `ACTION_*`              | reuse a group signature                       |
 
-Note version 2 is planned to add a first-slot domain tag to each site; the registry's shared-arity list shrinks
-with it.
-
 ## When a weakening is published
 
 1. Classify the result: collision, second preimage, preimage, or an algebraic attack on the permutation, and the
