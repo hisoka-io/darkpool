@@ -92,6 +92,21 @@ fn owner_known_answer() {
     assert(o == 0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8);
 }
 
+// nk = 8, C = 0x0c0ffee * G, psi 0x0a11ce, leaf index 1: the withdraw fixture's input. The same shared x and
+// nullifier are pinned in wallets note.test.ts and evm note-lib.test.ts.
+#[test]
+fn nullifier_known_answer() {
+    let c_pub = grumpkin::fixed_base(0x0c0ffee);
+    assert(
+        grumpkin::ecdh_x(8, c_pub)
+            == 0x0e6e4bcbb2eb51b119313ed5b8f81c0d22b1a67c915b50bb23a4170dc04732c2,
+    );
+    assert(
+        nullifier(8, c_pub, 0x0a11ce, 1)
+            == 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4,
+    );
+}
+
 #[test]
 fn distinct_nk_gives_distinct_owner() {
     let ak = grumpkin::fixed_base(3);

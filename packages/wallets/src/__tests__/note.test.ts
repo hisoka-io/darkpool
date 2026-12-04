@@ -386,6 +386,9 @@ describe("note circuit golden vectors", () => {
   it("withdraw: nullifier, root, change leaf and ciphertext", async () => {
     const s = await spender();
     const old = note(100n, s.owner, INPUT_PSI, 0n, s.c.x);
+    expect(await ecdhX(SPENDER_NK, s.c)).toBe(
+      0x0e6e4bcbb2eb51b119313ed5b8f81c0d22b1a67c915b50bb23a4170dc04732c2n,
+    );
     const nf = await nullifier(SPENDER_NK, s.c, INPUT_PSI, 1n);
     expect(nf).toBe(
       0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n,

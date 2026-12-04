@@ -18,6 +18,7 @@ const TAG = {
   CORE: 0xa9d4f7b128b7a98an,
   OWNER: 0x665812e0bacdba9an,
   LEAF: 0x450c025ae6a1c343n,
+  NF: 0xf70de79c250c01e8n,
   PSI: 0x210fd2280b370d7en,
 };
 const TOKEN = "0x1234567890123456789012345678901234567890";
@@ -138,6 +139,16 @@ describe("NoteLib (note format, contract side)", () => {
     await expect(lib.noteLeaf(FR, ASSET, 1n))
       .to.be.revertedWithCustomError(lib, "NonCanonicalField")
       .withArgs(FR);
+  });
+
+  it("hashes the nullifier the circuits and the wallet derive", async () => {
+    // nf = H_NF([(nk * C_mint).x, psi, leaf_index]) for nk = 8, C = 0x0c0ffee * G, psi 0x0a11ce, index 1; the
+    // shared x comes from the Grumpkin multiplication the contract never performs.
+    const sharedX =
+      0x0e6e4bcbb2eb51b119313ed5b8f81c0d22b1a67c915b50bb23a4170dc04732c2n;
+    expect(await lib.taggedHash(TAG.NF, [sharedX, 0x0a11cen, 1n])).to.equal(
+      0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n,
+    );
   });
 
   it("rejects a non-canonical sponge input", async () => {
