@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fails when the text or the path of a tracked file carries a name of the removed note design (its curve and key
-# code, the multisig circuit family, versioned note and label names). Lockfiles (third-party package names) and the
-# generated verifier contracts are not scanned. Every allowed hit is listed below with its count and its reason, so a
-# new hit in an allowed file fails, and so does an entry whose hits are gone.
+# code, the multisig circuit family, versioned note and label names). The text of lockfiles (third-party package
+# names) and of the bb-generated verifier contracts is not scanned; every path is. Every allowed hit is listed below
+# with its count and its reason, so a new hit in an allowed file fails, and so does an entry whose hits are gone.
 set -euo pipefail
 # shellcheck source=scripts/ci/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -13,12 +13,14 @@ PHRASES='ol[d][ _-]?format|legac[y][ _-]?format|v[1][ _-]?circuit'
 NAMES='note[v]2|Note[V]2|_v[2]\b|\bv[2]_|V[2]Lib|Hash[V]2|Id[V]2|hisoka\.v[2]|hisoka\.[a-z.]+\.v[1]\b|hiso[v]2|bab[y].?jub|\bbj[j]\b|noir-edward[s]|zk-kit/bab[y]|multisi[g](Note|Scan)|_multisi[g]\b|\bts[s]/'
 PATTERN="$PHRASES|$NAMES"
 
-SCOPE=(
+TEXT_SCOPE=(
   -- .
   ':(exclude,glob)**/pnpm-lock.yaml'
   ':(exclude,glob)**/package-lock.json'
-  ':(exclude,glob)**/*.lock'
-  ':(exclude,glob)packages/evm-contracts/contracts/verifiers/*.sol'
+  ':(exclude,glob)**/yarn.lock'
+  ':(exclude,glob)**/Cargo.lock'
+  ':(exclude,glob)**/Nargo.lock'
+  ':(exclude,glob)packages/evm-contracts/contracts/verifiers/*Verifier.sol'
 )
 
 # <path> <matched text as a full ERE, lower case> <exact count> <reason>
@@ -49,7 +51,7 @@ hits="$CI_TMP/hits"
 printf '%s\n' "$ALLOWLIST" > "$allow"
 
 set +e
-git grep -I -i -n -o -E "$PATTERN" "${SCOPE[@]}" > "$CI_TMP/text-hits"
+git grep -I -i -n -o -E "$PATTERN" "${TEXT_SCOPE[@]}" > "$CI_TMP/text-hits"
 rc=$?
 set -e
 [ "$rc" -le 1 ] || ci_fail "git grep exited $rc while scanning tracked files"
@@ -61,7 +63,7 @@ set -e
     while IFS= read -r name; do
       printf '%s\t0\t%s\n' "$path" "$name"
     done < <(grep -o -i -E "$PATTERN" <<< "$path")
-  done < <(git -c core.quotePath=false ls-files "${SCOPE[@]}" | grep -i -E "$PATTERN" || true)
+  done < <(git -c core.quotePath=false ls-files | grep -i -E "$PATTERN" || true)
 } > "$hits"
 
 problems=$(awk -F'\t' -v allow="$allow" '
@@ -97,4 +99,4 @@ if [ -n "$problems" ]; then
   printf '%s\n' "$problems"
   ci_fail "naming guard: $(grep -c . <<< "$problems") problem(s) above. Rename a hit to the plain name of the current design; allowlist it in scripts/ci/naming-guard.sh only for a third-party, generated or still-waiting name, with its count and its reason"
 fi
-echo "naming guard: $(git ls-files "${SCOPE[@]}" | wc -l) tracked files scanned, $(grep -c . "$hits" || true) allowed hits in $(grep -c . "$allow") allowlist entries, nothing else matches"
+echo "naming guard: $(git ls-files | wc -l) tracked paths and $(git ls-files "${TEXT_SCOPE[@]}" | wc -l) file texts scanned, $(grep -c . "$hits" || true) allowed hits in $(grep -c . "$allow") allowlist entries, nothing else matches"
