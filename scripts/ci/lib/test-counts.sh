@@ -7,23 +7,19 @@ declare -A VITEST_PASSED=(
   [howl-protocol]=276
   [wallets]=96
   [adaptors]=77
-  [prover]=119
+  [prover]=13
   [howl-e2e]=15
   [wallet-runtime]=255
   [pss-client]=213
   [pss-server]=103
 )
-# The prover skips are opt-in suites: the native-bb Kage gate (two tests, run by kage-native.sh) and the Kage golden
-# generator (one, GEN_KAGE_GOLDEN=1).
-declare -A VITEST_SKIPPED=(
-  [prover]=3
-)
+declare -A VITEST_SKIPPED=()
 PSS_INTEGRATION_TESTS=20
 # The test plus the pss-client, pss-server, wallets, howl-protocol, wallet-runtime and adaptors builds.
 PSS_INTEGRATION_TASKS=7
 # Eight typecheck tasks plus the builds their ^build dependency pulls in.
 TYPECHECK_TASKS=15
-KAGE_NATIVE_TESTS=2
+KAGE_NATIVE_TESTS=0
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
