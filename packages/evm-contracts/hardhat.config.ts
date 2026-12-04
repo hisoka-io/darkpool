@@ -264,6 +264,10 @@ const config: HardhatUserConfig = {
       "contracts/DarkPool.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/PublicMemoLib.sol": DARK_POOL_SETTINGS,
+      // The completion harness is measured against DarkPool, so it runs DarkPool's settings, and its leaf hash
+      // library runs Poseidon2's.
+      "contracts/test/PartialCompletionHarness.sol": DARK_POOL_SETTINGS,
+      "contracts/test/PartialNoteHash.sol": solc(RUNTIME_TUNED_RUNS),
       "contracts/Poseidon/Poseidon2.sol": {
         version: "0.8.28",
         settings: {

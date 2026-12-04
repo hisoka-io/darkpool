@@ -285,7 +285,7 @@ contract DarkPool is
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;
 
-    function _treeStorage() private pure returns (TreeStorage storage $) {
+    function _treeStorage() internal pure returns (TreeStorage storage $) {
         assembly {
             $.slot := TREE_LOCATION
         }
@@ -350,7 +350,7 @@ contract DarkPool is
     }
 
     function _assetPolicyStorage()
-        private
+        internal
         pure
         returns (AssetPolicyStorage storage $)
     {
