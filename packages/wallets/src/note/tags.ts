@@ -15,8 +15,6 @@ export const TAG = {
   MSG_TRANSFER: 0x27393155388e0b0fn, // "hisoka.howl.msg.transfer"
   MSG_JOIN: 0x8743ab6d1ae821ban, // "hisoka.howl.msg.join"
   MSG_SPLIT: 0xca3ae47ef40f9257n, // "hisoka.howl.msg.split"
-  CLAIM: 0xad636316b5a4802en, // "hisoka.howl.claim"
-  MSG_CLAIM: 0x99bc4cca9a8226bfn, // "hisoka.howl.msg.claim"
   KEYSTORE: 0x9fa29e27d12b83d3n, // "hisoka.howl.keystore"
   TREE_ROLLOVER: 0xbfc2872d8c7a7a87n, // "hisoka.howl.tree.rollover"
 } as const;
@@ -38,8 +36,6 @@ export const TAG_LABELS: Record<TagName, string> = {
   MSG_TRANSFER: "hisoka.howl.msg.transfer",
   MSG_JOIN: "hisoka.howl.msg.join",
   MSG_SPLIT: "hisoka.howl.msg.split",
-  CLAIM: "hisoka.howl.claim",
-  MSG_CLAIM: "hisoka.howl.msg.claim",
   KEYSTORE: "hisoka.howl.keystore",
   TREE_ROLLOVER: "hisoka.howl.tree.rollover",
 };

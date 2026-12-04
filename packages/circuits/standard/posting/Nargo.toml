@@ -1,5 +1,5 @@
 [package]
-name = "public_claim"
+name = "posting"
 type = "bin"
 authors = ["hisoka-io"]
 license = "Apache-2.0"

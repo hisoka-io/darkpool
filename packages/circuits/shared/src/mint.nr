@@ -17,6 +17,12 @@ pub struct SelfMint {
     pub ciphertext: [Field; SELF_WORDS],
 }
 
+pub struct PartialMint {
+    pub core: Field,
+    pub eph_x: Field,
+    pub ciphertext: [Field; SELF_WORDS],
+}
+
 pub struct PaymentMint {
     pub leaf: Field,
     pub eph_x: Field,
@@ -25,8 +31,8 @@ pub struct PaymentMint {
     pub ciphertext: [Field; PAYMENT_WORDS],
 }
 
-// compliance_pk is validated once by the circuit entry point.
-fn mint_common(note: Note, eph: Field, compliance_pk: EmbeddedCurvePoint) -> (Field, Field, Field) {
+// compliance_pk is validated once by the circuit entry point. Returns (eph_x, cek).
+fn mint_checks(note: Note, eph: Field, compliance_pk: EmbeddedCurvePoint) -> (Field, Field) {
     assert(eph != 0, "ephemeral scalar must be non-zero");
     assert(note.note_version == NOTE_VERSION, "output note version unsupported");
     assert_valid_note_type(note.note_type);
@@ -36,6 +42,11 @@ fn mint_common(note: Note, eph: Field, compliance_pk: EmbeddedCurvePoint) -> (Fi
     let cek = grumpkin::ecdh_x(eph, compliance_pk);
     assert(note.psi == keys::psi(cek), "psi not bound to CEK");
     let eph_x = grumpkin::fixed_base(eph).x;
+    (eph_x, cek)
+}
+
+fn mint_common(note: Note, eph: Field, compliance_pk: EmbeddedCurvePoint) -> (Field, Field, Field) {
+    let (eph_x, cek) = mint_checks(note, eph, compliance_pk);
     (note.leaf(), eph_x, cek)
 }
 
@@ -56,6 +67,25 @@ pub fn mint_self(
         leaf,
         eph_x,
         ciphertext: sponge::encrypt(tags::ENC, cek, leaf, head_words(note, nk_x)),
+    }
+}
+
+// A partial note: every mint check, asset and value left at zero for the pool to supply, and the stream keyed by the
+// core, the one commitment the proof can publish. The pool's completion adds asset to word 0 and value to word 1.
+pub fn mint_partial(
+    note: Note,
+    eph: Field,
+    compliance_pk: EmbeddedCurvePoint,
+    nk_x: Field,
+) -> PartialMint {
+    assert(note.asset_id == 0, "a partial note leaves its asset to the pool");
+    assert(note.value == 0, "a partial note leaves its value to the pool");
+    let (eph_x, cek) = mint_checks(note, eph, compliance_pk);
+    let core = note.core();
+    PartialMint {
+        core,
+        eph_x,
+        ciphertext: sponge::encrypt(tags::ENC_CORE, cek, core, head_words(note, nk_x)),
     }
 }
 

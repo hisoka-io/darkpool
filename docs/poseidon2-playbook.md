@@ -13,7 +13,8 @@ fails a test in each:
 | --------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------- |
 | Arity 1, 2, 3 and 8 digests                         | `circuits/shared/src/sponge.nr` (1 to 9 inputs, equal to the vendored hash) | `wallets/src/__tests__/Poseidon2Arity.test.ts`  | `evm-contracts/test/poseidon-parity.test.ts` |
 | The raw permutation of `[1, 2, 0, 0]`               | through the digests above                                                   | `wallets/src/__tests__/Poseidon2Arity.test.ts`  | through the digests above                    |
-| Tagged sponge, note core and leaf                   | `circuits/shared/src/sponge.nr`, `note.nr`                                  | `wallets/src/__tests__/note.test.ts`            | `evm-contracts/test/note-lib.test.ts`        |
+| Tagged sponge, note core and leaf, rule slot        | `circuits/shared/src/sponge.nr`, `note.nr`, `rule.nr`                       | `wallets/src/__tests__/note.test.ts`            | `evm-contracts/test/note-lib.test.ts`        |
+| Keystreams and the sender record stream             | `circuits/shared/src/sponge.nr`, `mint.nr`                                  | `wallets/src/__tests__/record.test.ts`          | `evm-contracts/test/note-lib.test.ts`        |
 | Depth-32 LeanIMT roots for 16, 17, 33 and 40 leaves | `circuits/shared/src/lib.nr`                                                | `wallets/src/merkle/LeanIMT.ts` (vector source) | `evm-contracts/test/merkle-tree.test.ts`     |
 
 ## Where it carries soundness
@@ -31,8 +32,8 @@ when two sites share a capacity word `count * 2^64 + tag`. The sites, by what a 
 | psi                     | 1      | `PSI`                     | link or forge the per-note secret             |
 | owner                   | 3      | `OWNER`                   | spend a note under another key                |
 | keystream, cek wrap pad | -, 1   | `ENC`, `ENC_CORE`, `WRAP` | read note contents                            |
+| sender record stream    | -      | `OUT`                     | read whom a wallet paid                       |
 | rule hash               | 9      | `RULE`                    | swap one rule for another                     |
-| public memo id          | 5      | `CLAIM`                   | claim one public memo as another              |
 | spend messages          | 3 to 7 | `MSG_*`                   | reuse a signature for another action          |
 | FROST challenge         | 6      | none; input 0 is domain   | reuse a group signature                       |
 

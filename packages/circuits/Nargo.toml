@@ -7,5 +7,5 @@ members = [
     "standard/join",
     "standard/deposit",
     "standard/split",
-    "standard/public_claim",
+    "standard/posting",
 ]

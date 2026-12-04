@@ -25,8 +25,6 @@ const TOKEN = "0x1234567890123456789012345678901234567890";
 const ASSET = 0x11234567890123456789012345678901234567890n;
 const SPENDER_OWNER =
   0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;
-const CLAIM_MEMO_ID =
-  0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9bn;
 // Layout B vectors, the same literals as wallets bound.test.ts.
 const POOL = "0x000000000000000000000000000000000000dEaD";
 const SUBMITTER = "0x00000000000000000000000000000000000000b0";
@@ -290,49 +288,6 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(NK8.x, NK8.y + 1n);
   });
 
-  it("recomputes the public_claim memo id", async () => {
-    expect(
-      await lib.claimMemoIdFor(TOKEN, 1n, 100n, 1000n, SPENDER_OWNER, 0x5a17n),
-    ).to.equal(CLAIM_MEMO_ID);
-    expect(
-      await lib.claimMemoIdFor(TOKEN, 1n, 100n, 1000n, SPENDER_OWNER, 0x5a18n),
-    ).to.not.equal(CLAIM_MEMO_ID);
-    const chainId = (await ethers.provider.getNetwork()).chainId;
-    expect(
-      await lib.claimMemoId(TOKEN, 100n, 1000n, SPENDER_OWNER, 0x5a17n),
-    ).to.equal(
-      await lib.claimMemoIdFor(
-        TOKEN,
-        chainId,
-        100n,
-        1000n,
-        SPENDER_OWNER,
-        0x5a17n,
-      ),
-    );
-  });
-
-  it("rejects a claim memo public_claim could never open", async () => {
-    const max128 = (1n << 128n) - 1n;
-    const max64 = (1n << 64n) - 1n;
-    await lib.claimMemoId(TOKEN, max128, max64, SPENDER_OWNER, 1n);
-    await expect(lib.claimMemoId(TOKEN, 0n, 1000n, SPENDER_OWNER, 1n))
-      .to.be.revertedWithCustomError(lib, "ClaimValueOutOfRange")
-      .withArgs(0n);
-    await expect(lib.claimMemoId(TOKEN, max128 + 1n, 1000n, SPENDER_OWNER, 1n))
-      .to.be.revertedWithCustomError(lib, "ClaimValueOutOfRange")
-      .withArgs(max128 + 1n);
-    await expect(lib.claimMemoId(TOKEN, 100n, max64 + 1n, SPENDER_OWNER, 1n))
-      .to.be.revertedWithCustomError(lib, "ClaimTimelockOutOfRange")
-      .withArgs(max64 + 1n);
-    await expect(
-      lib.claimMemoId(ethers.ZeroAddress, 100n, 1000n, SPENDER_OWNER, 1n),
-    ).to.be.revertedWithCustomError(lib, "TokenZero");
-    await expect(lib.claimMemoId(TOKEN, 100n, 1000n, FR, 1n))
-      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
-      .withArgs(FR);
-  });
-
   it("packs the asset id and rejects a zero token or an out-of-range chain id", async () => {
     expect(await lib.assetId(TOKEN, 1n)).to.equal(ASSET);
     await expect(
@@ -516,13 +471,6 @@ describe("NoteLib (note format, contract side)", () => {
     const gas = {
       isOnGrumpkin: await lib.isOnGrumpkin.estimateGas(G.x, G.y),
       owner: await lib.owner.estimateGas(G.x, G.y, NK8.x, NK8.y),
-      claimMemoId: await lib.claimMemoId.estimateGas(
-        TOKEN,
-        100n,
-        1000n,
-        SPENDER_OWNER,
-        0x5a17n,
-      ),
       localToken: await lib.localToken.estimateGas(
         await lib.assetId(TOKEN, (await ethers.provider.getNetwork()).chainId),
       ),

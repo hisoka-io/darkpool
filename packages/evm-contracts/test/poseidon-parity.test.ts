@@ -134,8 +134,8 @@ describe("Poseidon2 parity (Yul-backed) vs TypeScript reference", () => {
     expect(fixed).to.not.equal(variable);
   });
 
-  // Golden KAT: memoId = Poseidon2(value, asset, timelock, ownerX, ownerY, salt), byte-identical to DarkPool.publicTransfer and the public_claim circuit.
-  it("memoId matches the public_claim fixture (6-field Poseidon2)", async () => {
+  // Golden KAT: memoId = Poseidon2(value, asset, timelock, ownerX, ownerY, salt), byte-identical to DarkPool.publicTransfer.
+  it("memoId matches the publicTransfer memo id (6-field Poseidon2)", async () => {
     const value = 100n;
     const asset = 0x1234567890123456789012345678901234567890n;
     const timelock = 0n;

@@ -173,22 +173,3 @@ export async function nullifierFromCompliance(
     await taggedHash(TAG.NF, [fr(await ecdhX(c, nk)), fr(psi), fr(leafIndex)])
   ).toBigInt();
 }
-
-// Public memo id, recomputed by the pool when the memo is posted. MUST match Noir public_claim.
-export async function claimMemoId(
-  value: bigint,
-  assetId: bigint,
-  timelock: bigint,
-  owner: bigint,
-  salt: bigint,
-): Promise<bigint> {
-  return (
-    await taggedHash(TAG.CLAIM, [
-      fr(value),
-      fr(assetId),
-      fr(timelock),
-      fr(owner),
-      fr(salt),
-    ])
-  ).toBigInt();
-}

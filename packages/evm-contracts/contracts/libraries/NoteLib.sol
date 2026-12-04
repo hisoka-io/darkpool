@@ -6,8 +6,9 @@ import {LibPoseidon2Yul} from "../Poseidon/LibPoseidon2Yul.sol";
 /**
  * @title NoteLib
  * @notice Contract side of the note format (docs/design/note-format.md): Grumpkin key checks, the packed
- * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the rule slot hash, the public memo id,
- * the sender record's data hash and the bound-parameters hash. Every value here MUST match circuits/shared and wallets/src/note.
+ * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the rule slot hash, the sender record's
+ * data hash, the bound-parameters hash with each action's parameters, and the time word. Every value here MUST
+ * match circuits/shared and wallets/src/note.
  */
 library NoteLib {
     /// @dev BN254 scalar field: Grumpkin's base field.
@@ -17,7 +18,6 @@ library NoteLib {
     uint256 internal constant TAG_CORE = 0xa9d4f7b128b7a98a;
     uint256 internal constant TAG_LEAF = 0x450c025ae6a1c343;
     uint256 internal constant TAG_OWNER = 0x665812e0bacdba9a;
-    uint256 internal constant TAG_CLAIM = 0xad636316b5a4802e;
     uint256 internal constant TAG_RULE = 0x615ec4df74acccdd;
 
     /// @dev keccak256("hisoka.howl.bound")
@@ -49,8 +49,6 @@ library NoteLib {
     error BoundParamsExpired(uint64 expiry, uint256 nowTimestamp);
     error NonCanonicalField(uint256 value);
     error NoteValueOutOfRange(uint256 value);
-    error ClaimValueOutOfRange(uint256 value);
-    error ClaimTimelockOutOfRange(uint256 timelock);
     error TimeWordOutOfRange(uint256 word);
 
     /// @dev A partial note's core with the asset and least value it may be completed with.
@@ -209,59 +207,18 @@ library NoteLib {
         return taggedHash(TAG_OWNER, input);
     }
 
-    /// @notice memo_id = H_CLAIM([value, asset_id, timelock, owner, salt]) for an ERC-20 of this chain, as
-    /// public_claim recomputes it.
-    /// @dev Rejects every memo the claim circuit cannot open (value 0 or >= 2^128, timelock >= 2^64, a foreign or
-    /// raw asset id), so escrowed tokens can never sit under an unclaimable memo.
-    function claimMemoId(
-        address token,
-        uint256 value,
-        uint256 timelock,
-        uint256 ownerHash,
-        uint256 salt
-    ) internal view returns (uint256) {
-        return
-            claimMemoIdFor(
-                token,
-                block.chainid,
-                value,
-                timelock,
-                ownerHash,
-                salt
-            );
-    }
-
-    function claimMemoIdFor(
-        address token,
-        uint256 chainId,
-        uint256 value,
-        uint256 timelock,
-        uint256 ownerHash,
-        uint256 salt
-    ) internal pure returns (uint256) {
-        if (value == 0 || value >> 128 != 0) revert ClaimValueOutOfRange(value);
-        if (timelock >> 64 != 0) revert ClaimTimelockOutOfRange(timelock);
-        uint256[] memory input = new uint256[](5);
-        input[0] = value;
-        input[1] = assetId(token, chainId);
-        input[2] = timelock;
-        input[3] = ownerHash;
-        input[4] = salt;
-        return taggedHash(TAG_CLAIM, input);
-    }
-
     /// @notice The bound_params_hash public input every circuit signs, as this pool recomputes it.
     /// @param circuitId the verifier slot the proof is checked against
     /// @param submitter the only allowed msg.sender, or zero for anyone
     /// @param expiry the last valid block timestamp, or zero for none
     /// @param actionParams the action's own parameters (the *ActionParams functions below), or zero
-    /// @param dataHash dataHash of the 64-byte sender record the action emits
+    /// @param recordHash dataHash of the 64-byte sender record the action emits
     function boundParamsHash(
         uint256 circuitId,
         address submitter,
         uint64 expiry,
         bytes32 actionParams,
-        bytes32 dataHash
+        bytes32 recordHash
     ) internal view returns (uint256) {
         return
             boundParamsHashFor(
@@ -271,7 +228,7 @@ library NoteLib {
                 submitter,
                 expiry,
                 actionParams,
-                dataHash
+                recordHash
             );
     }
 
@@ -282,7 +239,7 @@ library NoteLib {
         address submitter,
         uint64 expiry,
         bytes32 actionParams,
-        bytes32 dataHash
+        bytes32 recordHash
     ) internal pure returns (uint256) {
         return
             uint256(
@@ -295,7 +252,7 @@ library NoteLib {
                         submitter,
                         expiry,
                         actionParams,
-                        dataHash
+                        recordHash
                     )
                 )
             ) % FR;

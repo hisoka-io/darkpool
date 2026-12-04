@@ -64,8 +64,6 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 | MSG_TRANSFER  | `hisoka.howl.msg.transfer`  | `0x27393155388e0b0f` | 7                              |
 | MSG_JOIN      | `hisoka.howl.msg.join`      | `0x8743ab6d1ae821ba` | 4                              |
 | MSG_SPLIT     | `hisoka.howl.msg.split`     | `0xca3ae47ef40f9257` | 4                              |
-| CLAIM         | `hisoka.howl.claim`         | `0xad636316b5a4802e` | 5                              |
-| MSG_CLAIM     | `hisoka.howl.msg.claim`     | `0x99bc4cca9a8226bf` | 3                              |
 | KEYSTORE      | `hisoka.howl.keystore`      | `0x9fa29e27d12b83d3` | reserved                       |
 | TREE_ROLLOVER | `hisoka.howl.tree.rollover` | `0xbfc2872d8c7a7a87` | reserved                       |
 
@@ -171,15 +169,14 @@ Signed messages:
 | transfer | `H_MSG_TRANSFER([nf, memo_leaf, memo_tag, memo_word_0, memo_word_1, change_leaf, bound_params_hash])` |
 | join     | `H_MSG_JOIN([nf_a, nf_b, out_leaf, bound_params_hash])`                                               |
 | split    | `H_MSG_SPLIT([nf, out_1_leaf, out_2_leaf, bound_params_hash])`                                        |
-| claim    | `H_MSG_CLAIM([memo_id, out_leaf, bound_params_hash])`                                                 |
 
 The leaves fix owner, value, asset, `psi` (hence the CEK and every ciphertext word) and `c_mint_x`; the payment tag
 fixes the recipient's discovery key; the memo words are witnesses, so they are signed directly. A prover that is
 handed the witness therefore cannot redirect an output. It does learn `nk`, so delegated proving stays opt-in.
 The root is left out of `m`: authority does not depend on which valid root the proof uses.
 
-A join spends two notes of one owner under one signature; wallets join per key. A deposit carries no signature:
-it proves the owner hash matches the depositor's `AK` and on-curve `NK`, which binds the `NK.x` word.
+A join spends two notes of one owner under one signature; wallets join per key. A deposit and a posting carry no
+signature: each proves the owner hash matches the owner's `AK` and on-curve `NK`, which binds the `NK.x` word.
 
 ## 7. Bound parameters
 
@@ -324,30 +321,30 @@ data_hash = keccak256(abi.encode(record[0], record[1]))
 | join     | `bound_params_hash, time, hook_root, C.x, C.y`                            | `nf_a, nf_b, root, out_leaf, out_eph_x, out_ct[5]`                                                              |
 | split    | `bound_params_hash, time, hook_root, C.x, C.y`                            | `nf, root, out_1_leaf, out_1_eph_x, out_1_ct[5], out_2_leaf, out_2_eph_x, out_2_ct[5]`                          |
 | deposit  | `bound_params_hash, C.x, C.y`                                             | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
-| claim    | `memo_id, bound_params_hash, C.x, C.y, now`                               | `leaf, eph_x, ct[5]`                                                                                            |
+| posting  | `bound_params_hash, C.x, C.y`                                             | `core, eph_x, ct[5]`                                                                                            |
 
 Every spend statement starts with the same five words, so a rule circuit for an action decodes the plain statement
-of that action exactly. Mints (deposit) carry the bound hash only: they read no root and no key time.
+of that action exactly. Mints (deposit, posting) carry the bound hash only: they read no root and no key time.
 
 The contract checks the compliance key against its registry, decodes `asset_id` with `NoteLib.localToken` at
 withdraw (bits 232 and up zero, kind ERC-20, chain id equal to `block.chainid`, token non-zero), recomputes `bound_params_hash`, checks the root against root history and the nullifiers against the set,
 then inserts the output leaves. A Grumpkin key check on chain is the on-curve equation.
 
-### Public claim
+### Posting
 
-A public memo moves public value to an owner: the poster sends the token with `AK`, `NK` (both checked on the
-curve on chain), `timelock` and `salt`, and the pool stores
-`memo_id = H_CLAIM([value, asset_id, timelock, owner, salt])` with `owner = H_OWNER([AK.x, AK.y, NK.x])`. The pool
-computes it with `NoteLib.claimMemoId`, which derives `asset_id` from the token and `block.chainid` and accepts
-only `0 < value < 2^128` and `timelock < 2^64`, the ranges `public_claim` can open, so no escrow sits under a
-memo that can never be claimed.
-`public_claim` opens the memo and mints one self note of the same value and asset to that owner, after
-`now >= timelock` (both range-checked to 64 bits; the pool requires `now <= block.timestamp`, so a claim never lands before its
-timelock). The owner's `AK`
-signs `H_MSG_CLAIM([memo_id, out_leaf, bound_params_hash])`: the poster knows the memo preimage, and without the
-signature it could claim the memo under an ephemeral the owner's wallet never derives, leaving the note
-undiscoverable. Like a deposit, the claim needs no `nk`, so a hardware signer claims without handing `nk` to a
-prover. The pool marks `memo_id` spent, so a memo is claimed once.
+A public payer pays into a partial note its payee proved. The payee's wallet proves a `posting` the way it proves a
+deposit: the core of a note it owns (`owner` matched to its `AK` and on-curve `NK`, `parents = 0`, no rule, the
+current compliance key) with asset and value at zero, and that note's compliance ciphertext under the core seed
+(section 8). The proof publishes the core, `eph_x` and the five words. The pool takes the asset and value it measures
+from the payer, inserts `leaf = H_LEAF([core, asset_id, value])` with `NoteLib.noteLeaf` and completes the ciphertext
+with `NoteLib.completeCiphertextHead`, so the resulting note is a normal note: its leaf equals the leaf a deposit of
+the same note would insert. The posting's `action_params` (section 7) binds the core, asset, minimum value, refund
+address and expiry.
+
+No signature: the owner's keys are public, so anyone can prove a core for them, but only under an ephemeral the
+owner's wallet never derives, so a payer pays only a core its payee handed it. A posting costs fewer gates than a
+deposit (4,715 against 4,797: no leaf), and a deposit with a posting flag instead measured 6,649 gates and an extra
+public input on every deposit.
 
 ## 10. Who can compute what
 

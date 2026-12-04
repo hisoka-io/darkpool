@@ -41,10 +41,6 @@ pub fn split(nf: Field, out_1_leaf: Field, out_2_leaf: Field, bound_params_hash:
     )
 }
 
-pub fn claim(memo_id: Field, out_leaf: Field, bound_params_hash: Field) -> Field {
-    sponge::hash(tags::MSG_CLAIM, [memo_id, out_leaf, bound_params_hash])
-}
-
 // The layout B bound hash of wallets bound.test.ts and evm note-lib.test.ts (a withdraw to 0xc0 with the sender
 // record's data_hash), signed under small stand-in words; the wallet test pins the same message.
 global KAT_LAYOUT_B_BOUND: Field =

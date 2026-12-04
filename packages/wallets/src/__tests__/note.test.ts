@@ -20,8 +20,6 @@ import {
   TagName,
   assetId,
   challenge,
-  claimMemoId,
-  claimMessage,
   corePreimage,
   decryptWords,
   ecdhX,
@@ -167,8 +165,6 @@ describe("note sponge and tags", () => {
       [TAG.MSG_TRANSFER, 7n],
       [TAG.MSG_JOIN, 4n],
       [TAG.MSG_SPLIT, 4n],
-      [TAG.CLAIM, 5n],
-      [TAG.MSG_CLAIM, 3n],
       [TAG.ENC, 0n],
       [TAG.ENC_CORE, 0n],
       [TAG.OUT, 0n],
@@ -819,24 +815,38 @@ describe("note circuit golden vectors", () => {
       await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
     ).toBe(true);
   });
-  it("public claim: memo id, output leaf and the owner's claim signature", async () => {
+  it("posting: the posted core, its compliance ciphertext and its completion", async () => {
     const s = await spender();
-    const memoId = await claimMemoId(100n, ASSET, 1000n, s.owner, 0x5a17n);
-    expect(memoId).toBe(KAT_CLAIM_MEMO_ID);
-    const out = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
-    expect(await noteLeaf(out)).toBe(
-      0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n,
-    );
-    const m = await claimMessage(memoId, await noteLeaf(out), BOUND);
-    expect(m).toBe(
-      0x1ef3bb99f16fcc9fbe55d90a9f3813b7d2a00417a3f883303e1bbcd1abf4c8b1n,
+    const posted = await changeNote(0n, s.owner, 0n, CHANGE_EPH);
+    const empty: Note = { ...posted, assetId: 0n };
+    const core = await noteCore(empty);
+    expect(core).toBe(KAT_POSTING_CORE);
+    const cek = await ecdhX(CHANGE_EPH, s.c);
+    const ct = await encryptWords(cek, { core }, selfPlaintext(empty, s.nkX));
+    expect(ct).toEqual(KAT_POSTING_CT);
+    const full: Note = { ...empty, assetId: ASSET, value: 100n };
+    const leaf = await leafOf(core, ASSET, 100n);
+    expect(leaf).toBe(await noteLeaf(full));
+    expect(leaf).toBe(KAT_DEPOSIT_LEAF);
+    const complianceCek = await ecdhX(
+      COMPLIANCE_SECRET,
+      await pointFromX((await fixedBase(CHANGE_EPH)).x),
     );
     expect(
-      await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
-    ).toBe(true);
+      await openNote(complianceCek, s.c.x, { ciphertext: ct, core }),
+    ).toEqual({ note: empty, nkX: s.nkX, memo: null, seed: "core" });
+    const completed = [
+      (ct[0] + ASSET) % FR_MODULUS,
+      (ct[1] + 100n) % FR_MODULUS,
+      ...ct.slice(2),
+    ];
     expect(
-      await claimMessage(memoId, await noteLeaf(out), BOUND + 1n),
-    ).not.toBe(m);
+      await openNote(complianceCek, s.c.x, {
+        ciphertext: completed,
+        leaf,
+        core,
+      }),
+    ).toEqual({ note: full, nkX: s.nkX, memo: null, seed: "core" });
   });
 
   it("contract vectors: the owner matches NoteLib", async () => {
@@ -847,7 +857,17 @@ describe("note circuit golden vectors", () => {
 
 const KAT_CORE =
   0x15a902478071f70c9d4a62584831a0c955e50d6abc2570830179d8a5f4227ad4n;
-const KAT_CLAIM_MEMO_ID =
-  0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9bn;
+// Noir posting tests.nr: the deposit fixture's note with asset and value left to the pool.
+const KAT_POSTING_CORE =
+  0x2caf6420e90465891cb9a618b10f56da97243085e42dd0e2795e2af516a0bc64n;
+const KAT_POSTING_CT = [
+  0x141370e76ebc060c951d63675022b07941f62a118f3ebb359be4c9227a644bfcn,
+  0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e597n,
+  0x050934b5ee49281fad670dbd6be2a9cb25f50f44d137cfbe205aca7dee3bfbe7n,
+  0x204a03fb9e9e69a760b4c42a27f585dc597231a1c93620fd57c16b9f36e7f2b3n,
+  0x146387deac87d3e9835d89daddfdba8e41983e9947e2237b87829b713a5bba82n,
+];
+const KAT_DEPOSIT_LEAF =
+  0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n;
 const KAT_SPENDER_OWNER =
   0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;

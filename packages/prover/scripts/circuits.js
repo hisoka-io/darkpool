@@ -36,8 +36,8 @@ export const NOTE_CIRCUITS = [
       "0x23f08e7e424bfd9984fc6796f8a8e0b39fc4889689ca2af1e1e87dd9454355ef",
   },
   {
-    name: "public_claim",
+    name: "posting",
     vkHash:
-      "0x28b6210e8e760dc2a40b44a85f7252c6da67de4542de93fe8facea08b4ade714",
+      "0x2f16ddbbef02461d8fb4c09529e068e7e9e79546b5259bc01587a5b135468243",
   },
 ];

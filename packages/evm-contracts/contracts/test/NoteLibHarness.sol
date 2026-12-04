@@ -70,41 +70,12 @@ contract NoteLibHarness {
         return NoteLib.owner(akX, akY, nkX, nkY);
     }
 
-    function claimMemoId(
-        address token,
-        uint256 value,
-        uint256 timelock,
-        uint256 ownerHash,
-        uint256 salt
-    ) external view returns (uint256) {
-        return NoteLib.claimMemoId(token, value, timelock, ownerHash, salt);
-    }
-
-    function claimMemoIdFor(
-        address token,
-        uint256 chainId,
-        uint256 value,
-        uint256 timelock,
-        uint256 ownerHash,
-        uint256 salt
-    ) external pure returns (uint256) {
-        return
-            NoteLib.claimMemoIdFor(
-                token,
-                chainId,
-                value,
-                timelock,
-                ownerHash,
-                salt
-            );
-    }
-
     function boundParamsHash(
         uint256 circuitId,
         address submitter,
         uint64 expiry,
         bytes32 actionParams,
-        bytes32 dataHash
+        bytes32 recordHash
     ) external view returns (uint256) {
         return
             NoteLib.boundParamsHash(
@@ -112,7 +83,7 @@ contract NoteLibHarness {
                 submitter,
                 expiry,
                 actionParams,
-                dataHash
+                recordHash
             );
     }
 
@@ -123,7 +94,7 @@ contract NoteLibHarness {
         address submitter,
         uint64 expiry,
         bytes32 actionParams,
-        bytes32 dataHash
+        bytes32 recordHash
     ) external pure returns (uint256) {
         return
             NoteLib.boundParamsHashFor(
@@ -133,7 +104,7 @@ contract NoteLibHarness {
                 submitter,
                 expiry,
                 actionParams,
-                dataHash
+                recordHash
             );
     }
 

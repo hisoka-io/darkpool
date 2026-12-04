@@ -46,7 +46,6 @@ contract DarkPool is
     bytes32 private constant VERIFIER_REGISTRY_ROLE =
         keccak256("VERIFIER_REGISTRY_ROLE");
 
-    uint256 private constant PROOF_TIMESTAMP_TOLERANCE = 5 minutes;
     /// @notice How long the pool keeps accepting the previous compliance key after a rotation, counted in wall-clock
     ///         time including any pause. It leaves an unpaused exit window only while every pause is shorter than it.
     uint64 public constant COMPLIANCE_KEY_OVERLAP = 7 days;
@@ -80,8 +79,6 @@ contract DarkPool is
     error ValueTooLarge();
     error TimelockTooLarge();
     error MemoCollision();
-    error MemoSpent();
-    error MemoInvalid();
     error FeeOnTransferUnsupported();
     error RecipientRejectedWithdraw(address recipient);
     error RecipientCannotAcceptWithdraw(address recipient);
@@ -153,7 +150,6 @@ contract DarkPool is
         address relayer
     );
     event NullifierSpent(bytes32 indexed nullifierHash);
-    event PublicMemoSpent(bytes32 indexed memoId);
     event VerifierUpdated(
         uint256 indexed circuitId,
         address previousVerifier,
@@ -822,8 +818,9 @@ contract DarkPool is
         _insertNote(_publicInputs, 13, 14, 15);
     }
 
-    /// @notice Post a public memo redeemable by a designated key into the shielded pool.
-    /// @dev memoId = Poseidon2(value, asset, timelock, ownerX, ownerY, salt) matches the public_claim circuit.
+    /// @notice Escrow a public memo. No circuit of the note format opens one: the posting circuit and same-transaction
+    ///         completion replace this entrypoint together with the adaptor return path that calls it.
+    /// @dev memoId = Poseidon2(value, asset, timelock, ownerX, ownerY, salt).
     function publicTransfer(
         uint256 _ownerX,
         uint256 _ownerY,
@@ -846,37 +843,6 @@ contract DarkPool is
         m.isValidPublicMemo[memoId] = true;
 
         emit NewPublicMemo(memoId, _asset, _value, _timelock, _salt);
-    }
-
-    /// @notice Claim a public memo into a shielded self note. Open under a soft pause, so escrow is never held longer
-    ///         than a hard pause.
-    /// @dev Layout: [0] memoId; [1,2] compliance; [3] current_timestamp; [4] leaf; [5] eph_pub.x;
-    ///      [6..12] ciphertext.
-    function publicClaim(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    )
-        external
-        nonReentrant
-        whenHatchOpen(CIRCUIT_PUBLIC_CLAIM)
-        checkpointAfter
-    {
-        if (_publicInputs.length != 13) revert InvalidInputsLength();
-
-        bytes32 memoId = _publicInputs[0];
-        MemoStorage storage m = _memoStorage();
-        if (!m.isValidPublicMemo[memoId]) revert MemoInvalid();
-        if (m.isPublicMemoSpent[memoId]) revert MemoSpent();
-
-        _verifyComplianceKey(_publicInputs[1], _publicInputs[2]);
-        _verifyProofTimestamp(uint256(_publicInputs[3]));
-
-        _verifyProof(_verifier(CIRCUIT_PUBLIC_CLAIM), _proof, _publicInputs);
-
-        m.isPublicMemoSpent[memoId] = true;
-        emit PublicMemoSpent(memoId);
-
-        _insertNote(_publicInputs, 4, 5, 6);
     }
 
     /// @dev The one token-entry path: the asset policy, then an exact pull. A policy revert, out-of-gas included,
@@ -996,12 +962,6 @@ contract DarkPool is
         revert ComplianceKeyStale(c.version, c.pkX, c.pkY);
     }
 
-    /// @dev Ceilings a prover timestamp near now so a claimer cannot forge a future one to clear the timelock.
-    function _verifyProofTimestamp(uint256 timestamp) internal view {
-        if (timestamp > block.timestamp + PROOF_TIMESTAMP_TOLERANCE)
-            revert TimestampInvalid();
-    }
-
     /// @dev `ts` is unverified at this point and may be near 2^256, so the bounds use subtraction only.
     function _checkModuleTimestamp(
         uint256 ts,
@@ -1041,15 +1001,9 @@ contract DarkPool is
         return _nullifierStorage().isNullifierSpent[nullifierHash];
     }
 
-    /// @notice Whether a public memo was ever posted; stays true after a claim, so claimability is this
-    /// AND NOT isPublicMemoSpent.
+    /// @notice Whether a public memo was ever posted.
     function isValidPublicMemo(bytes32 memoId) external view returns (bool) {
         return _memoStorage().isValidPublicMemo[memoId];
-    }
-
-    /// @notice Whether a public memo has already been claimed.
-    function isPublicMemoSpent(bytes32 memoId) external view returns (bool) {
-        return _memoStorage().isPublicMemoSpent[memoId];
     }
 
     /// @notice Whether a root was ever current; any historical root is spendable.

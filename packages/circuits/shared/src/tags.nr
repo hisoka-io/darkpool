@@ -13,8 +13,6 @@ pub global MSG_WITHDRAW: Field = 0x313f6ed0970287c4; // "hisoka.howl.msg.withdra
 pub global MSG_TRANSFER: Field = 0x27393155388e0b0f; // "hisoka.howl.msg.transfer"
 pub global MSG_JOIN: Field = 0x8743ab6d1ae821ba; // "hisoka.howl.msg.join"
 pub global MSG_SPLIT: Field = 0xca3ae47ef40f9257; // "hisoka.howl.msg.split"
-pub global CLAIM: Field = 0xad636316b5a4802e; // "hisoka.howl.claim"
-pub global MSG_CLAIM: Field = 0x99bc4cca9a8226bf; // "hisoka.howl.msg.claim"
 pub global KEYSTORE: Field = 0x9fa29e27d12b83d3; // "hisoka.howl.keystore"
 pub global TREE_ROLLOVER: Field = 0xbfc2872d8c7a7a87; // "hisoka.howl.tree.rollover"
 
@@ -23,7 +21,7 @@ pub global TREE_ROLLOVER: Field = 0xbfc2872d8c7a7a87; // "hisoka.howl.tree.rollo
 pub global SCHNORR_DOMAIN: Field =
     0x1aed2865f0df5d7c4317dd156de4b3a2a106b6068226a33f8a762d135fd0e932;
 
-global ALL: [Field; 18] = [
+global ALL: [Field; 16] = [
     CORE,
     LEAF,
     OWNER,
@@ -38,8 +36,6 @@ global ALL: [Field; 18] = [
     MSG_TRANSFER,
     MSG_JOIN,
     MSG_SPLIT,
-    CLAIM,
-    MSG_CLAIM,
     KEYSTORE,
     TREE_ROLLOVER,
 ];
@@ -48,7 +44,7 @@ global ALL: [Field; 18] = [
 // bare tag (OUT keys the wallet's sender record, which no circuit computes). The capacity word count * 2^64 + tag
 // must differ between sites, so no two sites share a permutation input. Rows with tag 0 are the untagged Merkle node
 // and the Schnorr challenge.
-global SITES: [(Field, Field); 18] = [
+global SITES: [(Field, Field); 16] = [
     (CORE, 7),
     (LEAF, 3),
     (OWNER, 3),
@@ -59,8 +55,6 @@ global SITES: [(Field, Field); 18] = [
     (MSG_TRANSFER, 7),
     (MSG_JOIN, 4),
     (MSG_SPLIT, 4),
-    (CLAIM, 5),
-    (MSG_CLAIM, 3),
     (ENC, 0),
     (ENC_CORE, 0),
     (OUT, 0),

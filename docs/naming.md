@@ -11,8 +11,8 @@ The terms below are fixed. Code comments, user-facing strings and documentation 
 | disclosure log       | The on-chain record of each disclosure step the compliance committee takes.                                                                                                                                     | `ComplianceRegistry` and its `ComplianceAction` event                                 |
 | guardian chamber     | The second, independent body in the compliance design, alongside the compliance committee.                                                                                                                      | Named in the compliance design                                                        |
 
-Say "compliance key", never "escrow key". The word "escrow" in this codebase refers only to the funds a
-`publicTransfer` holds for its `publicClaim`.
+Say "compliance key", never "escrow key". The word "escrow" in this codebase refers only to funds the pool holds
+for a public payer: a `publicTransfer` memo, and the posting of a partial note that replaces it.
 
 The guardian chamber is a compliance body. It is a different body from the guardian Safe in
 `packages/evm-contracts/scripts/deploy.ts`, the 2-of-3 Safe that holds the emergency pause role.
