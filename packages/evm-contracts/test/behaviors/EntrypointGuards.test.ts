@@ -28,11 +28,11 @@ describe("DarkPool: entrypoint input + access guards", function () {
   });
 
   // An off-curve or identity destination is unclaimable by anyone, so the escrow burns with no recovery.
-  it("publicTransfer rejects an owner point that is not on the BabyJubJub curve", async function () {
+  it("publicTransfer rejects an owner point that is not on the Grumpkin curve", async function () {
     const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
     const asset = await token.getAddress();
 
-    // (1,2) satisfies neither a*x^2 + y^2 == 1 + d*x^2*y^2 nor the identity.
+    // (1,2) does not satisfy y^2 == x^3 - 17.
     await expect(
       darkPool.connect(alice).publicTransfer(1n, 2n, asset, 100n, 0n, 0n),
     ).to.be.revertedWithCustomError(darkPool, "InvalidMemoOwnerPoint");

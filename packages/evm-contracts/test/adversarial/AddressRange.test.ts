@@ -71,7 +71,7 @@ describe("address words above 160 bits are refused, never truncated", function (
     await expect(darkPool.deposit("0x", base)).to.not.be.reverted;
   });
 
-  for (const entry of ["withdraw", "withdrawMultisig"] as const) {
+  for (const entry of ["withdraw"] as const) {
     it(`${entry}: a recipient word with a high bit set reverts NonCanonicalRecipient, an asset word NonCanonicalAddress`, async function () {
       const { darkPool, token, user } = await loadFixture(fixture);
       const base = await withdrawVector(

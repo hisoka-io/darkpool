@@ -227,16 +227,15 @@ describe("settle (generic settlement hook)", function () {
         controller.settle("0x", wrong),
       ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
 
-      const BASE8_X =
-        5299619240641551281634865583518297030282874472190772894086521144482721001553n;
-      const BASE8_Y =
-        16950150798460657717958625567821834550301663161624707787222815936182638968203n;
-      await darkPool.connect(upgrader).rotateComplianceKey(BASE8_X, BASE8_Y);
+      const GEN_X = 1n;
+      const GEN_Y =
+        17631683881184975370165255887551781615748388533673675138860n;
+      await darkPool.connect(upgrader).rotateComplianceKey(GEN_X, GEN_Y);
       await time.increase(await darkPool.COMPLIANCE_KEY_OVERLAP());
       const stale = await moduleVector(darkPool, KAGE);
       await expect(controller.settle("0x", stale))
         .to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale")
-        .withArgs(2n, BASE8_X, BASE8_Y);
+        .withArgs(2n, GEN_X, GEN_Y);
     });
 
     it("rejects with InvalidProof when the module verifier returns false", async function () {

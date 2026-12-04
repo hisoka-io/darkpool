@@ -53,8 +53,6 @@ contract DarkPoolV1 is
     uint256 private constant NOT_ENTERED = 1;
     uint256 private constant ENTERED = 2;
 
-    uint256 private constant BJJ_A = 168700;
-    uint256 private constant BJJ_D = 168696;
     uint256 private constant BN254_FR =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
@@ -566,16 +564,12 @@ contract DarkPoolV1 is
 
     function _requireValidComplianceKey(uint256 x, uint256 y) private pure {
         if (x >= BN254_FR || y >= BN254_FR) revert InvalidComplianceKeyPoint();
-        if (x == 0 && y == 1) revert InvalidComplianceKeyPoint();
-        uint256 x2 = mulmod(x, x, BN254_FR);
-        uint256 y2 = mulmod(y, y, BN254_FR);
-        uint256 lhs = addmod(mulmod(BJJ_A, x2, BN254_FR), y2, BN254_FR);
         uint256 rhs = addmod(
-            1,
-            mulmod(mulmod(BJJ_D, x2, BN254_FR), y2, BN254_FR),
+            mulmod(mulmod(x, x, BN254_FR), x, BN254_FR),
+            BN254_FR - 17,
             BN254_FR
         );
-        if (lhs != rhs) revert InvalidComplianceKeyPoint();
+        if (mulmod(y, y, BN254_FR) != rhs) revert InvalidComplianceKeyPoint();
     }
 
     function _verifyProofTimestamp(uint256 timestamp) internal view {

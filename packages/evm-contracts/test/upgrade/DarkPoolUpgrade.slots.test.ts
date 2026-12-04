@@ -21,11 +21,9 @@ function erc7201(id: string): string {
   return toBeHex(slot, 32);
 }
 
-// Canonical BabyJubJub Base8 subgroup point (EIP-2494 / circomlib); on-curve so initialize accepts it.
-const BASE8_X =
-  5299619240641551281634865583518297030282874472190772894086521144482721001553n;
-const BASE8_Y =
-  16950150798460657717958625567821834550301663161624707787222815936182638968203n;
+// The Grumpkin generator; on-curve so initialize accepts it.
+const GEN_X = 1n;
+const GEN_Y = 17631683881184975370165255887551781615748388533673675138860n;
 
 const NS = {
   tree: "hisoka.darkpool.tree",
@@ -113,8 +111,8 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       transferMultisigVerifier: stubAddr,
       splitMultisigVerifier: stubAddr,
       joinMultisigVerifier: stubAddr,
-      compliancePkX: BASE8_X,
-      compliancePkY: BASE8_Y,
+      compliancePkX: GEN_X,
+      compliancePkY: GEN_Y,
       initialAdminDelay: 172800,
       initialAdmin: adminS.address,
       pauser: pauserS.address,
@@ -173,10 +171,10 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     expect(await slotValue(proxyAddr, EXPECTED.tree)).to.equal(32n);
 
     // compliance {pkX, pkY, version} at base+0/+1/+2
-    expect(await slotValue(proxyAddr, EXPECTED.compliance)).to.equal(BASE8_X);
+    expect(await slotValue(proxyAddr, EXPECTED.compliance)).to.equal(GEN_X);
     expect(
       await slotValue(proxyAddr, addSlot(EXPECTED.compliance, 1n)),
-    ).to.equal(BASE8_Y);
+    ).to.equal(GEN_Y);
     expect(
       await slotValue(proxyAddr, addSlot(EXPECTED.compliance, 2n)),
     ).to.equal(1n);
@@ -243,8 +241,8 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     expect(rotations.length).to.equal(1);
     expect(rotations[0]!.args.oldVersion).to.equal(0n);
     expect(rotations[0]!.args.newVersion).to.equal(1n);
-    expect(rotations[0]!.args.newX).to.equal(BASE8_X);
-    expect(rotations[0]!.args.newY).to.equal(BASE8_Y);
+    expect(rotations[0]!.args.newX).to.equal(GEN_X);
+    expect(rotations[0]!.args.newY).to.equal(GEN_Y);
   });
 
   it("initialize records each verifier with a zero previous address; ids past the last circuit read as zero", async function () {
@@ -308,8 +306,8 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
 
   it("initialize set compliance key at version 1 and all 10 verifiers (init-path)", async function () {
     const [x, y, version] = await darkpool.complianceKey();
-    expect(x).to.equal(BASE8_X);
-    expect(y).to.equal(BASE8_Y);
+    expect(x).to.equal(GEN_X);
+    expect(y).to.equal(GEN_Y);
     expect(version).to.equal(1n);
 
     for (let i = 0; i < VERIFIER_COUNT; i++) {

@@ -57,8 +57,6 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
         );
     bytes4 internal constant SEL_WITHDRAW =
         bytes4(keccak256("withdraw(bytes,bytes32[])"));
-    bytes4 internal constant SEL_WITHDRAW_MULTISIG =
-        bytes4(keccak256("withdrawMultisig(bytes,bytes32[])"));
 
     /// @dev Allowance grants are reachable only through `approveToken`, which is revoked after each call;
     ///      a bound call issuing its own grant would outlive `execute`.
@@ -341,7 +339,7 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
 
         if (target != DARK_POOL) return;
         if (selector == SEL_DEPOSIT || selector == SEL_PUBLIC_TRANSFER) return;
-        if (selector != SEL_WITHDRAW && selector != SEL_WITHDRAW_MULTISIG)
+        if (selector != SEL_WITHDRAW)
             revert UnsupportedDarkPoolCall(index, selector);
 
         (, bytes32[] memory nestedInputs) = abi.decode(

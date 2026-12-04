@@ -24,11 +24,10 @@ contract DarkPoolHandler {
     uint256 internal constant FIELD =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
-    /// @dev Canonical BabyJubJub Base8; the only point initialize() and _verifyComplianceKey() will accept here.
-    uint256 internal constant BASE8_X =
-        5299619240641551281634865583518297030282874472190772894086521144482721001553;
-    uint256 internal constant BASE8_Y =
-        16950150798460657717958625567821834550301663161624707787222815936182638968203;
+    /// @dev The Grumpkin generator; the only point initialize() and _verifyComplianceKey() will accept here.
+    uint256 internal constant GEN_X = 1;
+    uint256 internal constant GEN_Y =
+        17631683881184975370165255887551781615748388533673675138860;
 
     // Nullifiers and memo salts are drawn from deliberately tiny spaces so the fuzzer collides inside a single
     // run; a wide space would make a replay attempt statistically unreachable and the double-spend invariants
@@ -88,8 +87,8 @@ contract DarkPoolHandler {
         token.approve(address(pool), value);
 
         bytes32[] memory pi = _base(13);
-        pi[0] = bytes32(BASE8_X);
-        pi[1] = bytes32(BASE8_Y);
+        pi[0] = bytes32(GEN_X);
+        pi[1] = bytes32(GEN_Y);
         pi[2] = _leaf(leafSeed);
         pi[3] = _leaf(leafSeed + 1);
         pi[4] = bytes32(value);
@@ -113,8 +112,8 @@ contract DarkPoolHandler {
         feeToken.approve(address(pool), value);
 
         bytes32[] memory pi = _base(13);
-        pi[0] = bytes32(BASE8_X);
-        pi[1] = bytes32(BASE8_Y);
+        pi[0] = bytes32(GEN_X);
+        pi[1] = bytes32(GEN_Y);
         pi[2] = _leaf(leafSeed);
         pi[3] = _leaf(leafSeed + 1);
         pi[4] = bytes32(value);
@@ -133,8 +132,7 @@ contract DarkPoolHandler {
         uint256 nullifierSeed,
         uint256 leafSeed,
         uint256 recipientSeed,
-        bool useTokenB,
-        bool multisig
+        bool useTokenB
     ) external {
         MockERC20 token = useTokenB ? tokenB : tokenA;
         uint256 held = token.balanceOf(address(pool));
@@ -146,37 +144,26 @@ contract DarkPoolHandler {
         pi[0] = bytes32(value);
         pi[1] = bytes32(uint256(uint160(_recipient(recipientSeed))));
         pi[2] = _leaf(leafSeed + 2);
-        pi[3] = bytes32(BASE8_X);
-        pi[4] = bytes32(BASE8_Y);
+        pi[3] = bytes32(GEN_X);
+        pi[4] = bytes32(GEN_Y);
         pi[5] = nullifier;
         pi[6] = pool.getCurrentRoot();
         pi[7] = bytes32(uint256(uint160(address(token))));
         pi[8] = _leaf(leafSeed);
         pi[9] = _leaf(leafSeed + 1);
 
-        if (multisig) {
-            try pool.withdrawMultisig("", pi) {
-                valueOut[address(token)] += value;
-                _recordNullifier(nullifier);
-            } catch {} // solhint-disable-line no-empty-blocks
-        } else {
-            try pool.withdraw("", pi) {
-                valueOut[address(token)] += value;
-                _recordNullifier(nullifier);
-            } catch {} // solhint-disable-line no-empty-blocks
-        }
+        try pool.withdraw("", pi) {
+            valueOut[address(token)] += value;
+            _recordNullifier(nullifier);
+        } catch {} // solhint-disable-line no-empty-blocks
     }
 
-    function privateTransfer(
-        uint256 nullifierSeed,
-        uint256 leafSeed,
-        bool multisig
-    ) external {
+    function privateTransfer(uint256 nullifierSeed, uint256 leafSeed) external {
         bytes32 nullifier = _nullifier(nullifierSeed);
 
         bytes32[] memory pi = _base(24);
-        pi[0] = bytes32(BASE8_X);
-        pi[1] = bytes32(BASE8_Y);
+        pi[0] = bytes32(GEN_X);
+        pi[1] = bytes32(GEN_Y);
         pi[2] = nullifier;
         pi[3] = pool.getCurrentRoot();
         pi[4] = _leaf(leafSeed);
@@ -184,27 +171,17 @@ contract DarkPoolHandler {
         pi[15] = _leaf(leafSeed + 2);
         pi[16] = _leaf(leafSeed + 3);
 
-        if (multisig) {
-            try pool.transferMultisig("", pi) {
-                _recordNullifier(nullifier);
-            } catch {} // solhint-disable-line no-empty-blocks
-        } else {
-            try pool.privateTransfer("", pi) {
-                _recordNullifier(nullifier);
-            } catch {} // solhint-disable-line no-empty-blocks
-        }
+        try pool.privateTransfer("", pi) {
+            _recordNullifier(nullifier);
+        } catch {} // solhint-disable-line no-empty-blocks
     }
 
-    function split(
-        uint256 nullifierSeed,
-        uint256 leafSeed,
-        bool multisig
-    ) external {
+    function split(uint256 nullifierSeed, uint256 leafSeed) external {
         bytes32 nullifier = _nullifier(nullifierSeed);
 
         bytes32[] memory pi = _base(22);
-        pi[0] = bytes32(BASE8_X);
-        pi[1] = bytes32(BASE8_Y);
+        pi[0] = bytes32(GEN_X);
+        pi[1] = bytes32(GEN_Y);
         pi[2] = nullifier;
         pi[3] = pool.getCurrentRoot();
         pi[4] = _leaf(leafSeed);
@@ -212,46 +189,32 @@ contract DarkPoolHandler {
         pi[13] = _leaf(leafSeed + 2);
         pi[14] = _leaf(leafSeed + 3);
 
-        if (multisig) {
-            try pool.splitMultisig("", pi) {
-                _recordNullifier(nullifier);
-            } catch {} // solhint-disable-line no-empty-blocks
-        } else {
-            try pool.split("", pi) {
-                _recordNullifier(nullifier);
-            } catch {} // solhint-disable-line no-empty-blocks
-        }
+        try pool.split("", pi) {
+            _recordNullifier(nullifier);
+        } catch {} // solhint-disable-line no-empty-blocks
     }
 
     function join(
         uint256 nullifierSeedA,
         uint256 nullifierSeedB,
-        uint256 leafSeed,
-        bool multisig
+        uint256 leafSeed
     ) external {
         bytes32 nullifierA = _nullifier(nullifierSeedA);
         bytes32 nullifierB = _nullifier(nullifierSeedB);
 
         bytes32[] memory pi = _base(14);
-        pi[0] = bytes32(BASE8_X);
-        pi[1] = bytes32(BASE8_Y);
+        pi[0] = bytes32(GEN_X);
+        pi[1] = bytes32(GEN_Y);
         pi[2] = nullifierA;
         pi[3] = nullifierB;
         pi[4] = pool.getCurrentRoot();
         pi[5] = _leaf(leafSeed);
         pi[6] = _leaf(leafSeed + 1);
 
-        if (multisig) {
-            try pool.joinMultisig("", pi) {
-                _recordNullifier(nullifierA);
-                _recordNullifier(nullifierB);
-            } catch {} // solhint-disable-line no-empty-blocks
-        } else {
-            try pool.join("", pi) {
-                _recordNullifier(nullifierA);
-                _recordNullifier(nullifierB);
-            } catch {} // solhint-disable-line no-empty-blocks
-        }
+        try pool.join("", pi) {
+            _recordNullifier(nullifierA);
+            _recordNullifier(nullifierB);
+        } catch {} // solhint-disable-line no-empty-blocks
     }
 
     /// @dev A registered two-in, four-out module (the Kage layout) settling through the hook.
@@ -264,8 +227,8 @@ contract DarkPoolHandler {
         bytes32 makerNullifier = _nullifier(nullifierSeedB);
 
         bytes32[] memory pi = _base(42);
-        pi[0] = bytes32(BASE8_X);
-        pi[1] = bytes32(BASE8_Y);
+        pi[0] = bytes32(GEN_X);
+        pi[1] = bytes32(GEN_Y);
         pi[2] = bytes32(block.timestamp);
         pi[3] = takerNullifier;
         pi[4] = makerNullifier;
@@ -301,8 +264,8 @@ contract DarkPoolHandler {
 
         try
             pool.publicTransfer(
-                BASE8_X,
-                BASE8_Y,
+                GEN_X,
+                GEN_Y,
                 address(token),
                 value,
                 timelock,
@@ -322,8 +285,8 @@ contract DarkPoolHandler {
 
         bytes32[] memory pi = _base(13);
         pi[0] = memoId;
-        pi[1] = bytes32(BASE8_X);
-        pi[2] = bytes32(BASE8_Y);
+        pi[1] = bytes32(GEN_X);
+        pi[2] = bytes32(GEN_Y);
         pi[3] = bytes32(block.timestamp);
         pi[4] = _leaf(leafSeed);
         pi[5] = _leaf(leafSeed + 1);
@@ -390,18 +353,17 @@ contract DarkPoolHandler {
         inputs[0] = Field.toField(value);
         inputs[1] = Field.toField(uint256(uint160(asset)));
         inputs[2] = Field.toField(timelock);
-        inputs[3] = Field.toField(BASE8_X);
-        inputs[4] = Field.toField(BASE8_Y);
+        inputs[3] = Field.toField(GEN_X);
+        inputs[4] = Field.toField(GEN_Y);
         inputs[5] = Field.toField(salt);
         return Field.toBytes32(Poseidon2.hash(inputs));
     }
 }
 
 contract DarkPoolInvariant {
-    uint256 internal constant BASE8_X =
-        5299619240641551281634865583518297030282874472190772894086521144482721001553;
-    uint256 internal constant BASE8_Y =
-        16950150798460657717958625567821834550301663161624707787222815936182638968203;
+    uint256 internal constant GEN_X = 1;
+    uint256 internal constant GEN_Y =
+        17631683881184975370165255887551781615748388533673675138860;
 
     DarkPoolHandler internal handler;
     DarkPool internal pool;
@@ -426,8 +388,8 @@ contract DarkPoolInvariant {
             transferMultisigVerifier: stub,
             splitMultisigVerifier: stub,
             joinMultisigVerifier: stub,
-            compliancePkX: BASE8_X,
-            compliancePkY: BASE8_Y,
+            compliancePkX: GEN_X,
+            compliancePkY: GEN_Y,
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),

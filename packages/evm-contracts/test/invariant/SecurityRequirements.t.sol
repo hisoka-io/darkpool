@@ -21,34 +21,31 @@ uint256 constant CIRCUIT_WITHDRAW = 1;
 uint256 constant EXIT_BOUND = 72 hours;
 uint256 constant ASSETS = 2;
 
-/// @dev Multiples of BabyJubJub Base8 (k = 1, 2, 3, 5): valid compliance keys a role holder may rotate between.
-library BjjPoints {
+/// @dev Multiples of the Grumpkin generator (k = 1, 2, 3, 5): valid compliance keys a role holder may rotate between.
+library GrumpkinPoints {
     function x(uint256 i) internal pure returns (uint256) {
-        if (i == 0)
-            return
-                5299619240641551281634865583518297030282874472190772894086521144482721001553;
+        if (i == 0) return 1;
         if (i == 1)
             return
-                10031262171927540148667355526369034398030886437092045105752248699557385197826;
+                3078034153852398078128400807926804309327113743808504829582559963737223069694;
         if (i == 2)
             return
-                2763488322167937039616325905516046217694264098671987087929565332380420898366;
+                18660890509582237958343981571981920822503400000196279471655180441138020044621;
         return
-            11480966271046430430613841218147196773252373073876138147006741179837832100836;
+            12229279139087521908560794489267966517139449915173592433539394009359081620359;
     }
 
     function y(uint256 i) internal pure returns (uint256) {
         if (i == 0)
-            return
-                16950150798460657717958625567821834550301663161624707787222815936182638968203;
+            return 17631683881184975370165255887551781615748388533673675138860;
         if (i == 1)
             return
-                633281375905621697187330766174974863687049529291089048651929454608812697683;
+                12696890884641142049456609402511852099066095483298083855939691685001536962732;
         if (i == 2)
             return
-                15305195750036305661220525648961313310481046260814497672243197092298550508693;
+                8902249110305491597038405103722863701255802573786510474664632793109847672620;
         return
-            15148236048131954717802795400425086368006776860859772698778589175317365693546;
+            12096995292699515952722386974733884667125946823386040531322131902193094989869;
     }
 }
 
@@ -194,7 +191,7 @@ contract RoleHolderHandler {
 
     function rotateComplianceKey(uint256 seed) external {
         uint256 i = seed % 4;
-        pool.rotateComplianceKey(BjjPoints.x(i), BjjPoints.y(i));
+        pool.rotateComplianceKey(GrumpkinPoints.x(i), GrumpkinPoints.y(i));
     }
 
     function toggleModule() external {
@@ -306,8 +303,8 @@ contract SecurityRequirementsInvariant {
             transferMultisigVerifier: s,
             splitMultisigVerifier: s,
             joinMultisigVerifier: s,
-            compliancePkX: BjjPoints.x(0),
-            compliancePkY: BjjPoints.y(0),
+            compliancePkX: GrumpkinPoints.x(0),
+            compliancePkY: GrumpkinPoints.y(0),
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
@@ -437,7 +434,7 @@ contract SecurityRequirementsInvariant {
     function test_S4_heldExitSurvivesARotationInsideTheOverlap() public {
         handler.deposit(41, false, false);
         handler.prepareExit(0);
-        pool.rotateComplianceKey(BjjPoints.x(1), BjjPoints.y(1));
+        pool.rotateComplianceKey(GrumpkinPoints.x(1), GrumpkinPoints.y(1));
         handler.submitPreparedExit();
         require(
             handler.inFlightExitsRetiredByRotation() == 0 &&

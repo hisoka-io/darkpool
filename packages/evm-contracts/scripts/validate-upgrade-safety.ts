@@ -7,7 +7,7 @@
  * DarkPool storage is incompatible with the pinned DarkPoolV1 baseline (namespace-internal
  * reorder/retype included), if an unapproved unsafe flag or source annotation is used, if the
  * DarkPool external-library link set drifts from the pinned record, or if the source of DarkPoolAdmin,
- * PublicMemoLib, BabyJubJub or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
+ * PublicMemoLib, NoteV2Lib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
  *
  * The ONLY unsafe option permitted anywhere is `external-library-linking`, and only for
  * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin and
@@ -54,8 +54,8 @@ const SPLIT_LIBRARIES: {
     links: ["Poseidon2"],
   },
   {
-    name: "BabyJubJub",
-    source: "contracts/libraries/BabyJubJub.sol",
+    name: "NoteV2Lib",
+    source: "contracts/libraries/NoteV2Lib.sol",
     links: [],
   },
   {

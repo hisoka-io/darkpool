@@ -30,9 +30,8 @@ uint256 constant CIRCUIT_COUNT = 10;
 /**
  * @title Hisoka DarkPool
  * @notice Verifies ZK spend proofs and manages the note tree, nullifiers, and compliance key.
- * @dev A standard spend and its FROST-multisig twin share one public-input layout, hence one helper per
- *      op-family, parameterized by circuitId. Registered settlement modules spend and mint through `settle`,
- *      verified by a verifier DarkPool holds per module.
+ * @dev One helper per op-family, parameterized by circuitId. Registered settlement modules spend and mint through
+ *      `settle`, verified by a verifier DarkPool holds per module.
  */
 contract DarkPool is
     IDarkPoolSettlement,
@@ -599,7 +598,7 @@ contract DarkPool is
         return (c.previousX, c.previousY, c.version - 1, c.previousExpiresAt);
     }
 
-    /// @notice Deposit public assets into the shielded pool (funds a STANDARD or MULTISIG account).
+    /// @notice Deposit public assets into the shielded pool.
     /// @dev Layout: [0,1] compliance; [2] leaf; [3] eph_pub.x; [4] value; [5] asset; [6..12] ciphertext.
     function deposit(
         bytes calldata _proof,
@@ -629,33 +628,12 @@ contract DarkPool is
         _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW);
     }
 
-    /// @notice FROST-multisig withdraw, authorized by a group signature; the same hatch rules as withdraw.
-    function withdrawMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    )
-        external
-        nonReentrant
-        whenHatchOpen(CIRCUIT_WITHDRAW_MULTISIG)
-        checkpointAfter
-    {
-        _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW_MULTISIG);
-    }
-
     /// @notice Spend one note into a private memo to a recipient plus self change.
     function privateTransfer(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
     ) external nonReentrant whenNotPaused checkpointAfter {
         _transfer(_proof, _publicInputs, CIRCUIT_TRANSFER);
-    }
-
-    /// @notice FROST-multisig private transfer, authorized by a group signature.
-    function transferMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused checkpointAfter {
-        _transfer(_proof, _publicInputs, CIRCUIT_TRANSFER_MULTISIG);
     }
 
     /// @notice Join two notes into one.
@@ -666,28 +644,12 @@ contract DarkPool is
         _join(_proof, _publicInputs, CIRCUIT_JOIN);
     }
 
-    /// @notice FROST-multisig join, authorized by a group signature per input.
-    function joinMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused checkpointAfter {
-        _join(_proof, _publicInputs, CIRCUIT_JOIN_MULTISIG);
-    }
-
     /// @notice Split one note into two.
     function split(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
     ) external nonReentrant whenNotPaused checkpointAfter {
         _split(_proof, _publicInputs, CIRCUIT_SPLIT);
-    }
-
-    /// @notice FROST-multisig split, authorized by a group signature.
-    function splitMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused checkpointAfter {
-        _split(_proof, _publicInputs, CIRCUIT_SPLIT_MULTISIG);
     }
 
     /// @inheritdoc IDarkPoolSettlement

@@ -7,19 +7,10 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
 import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
 
-interface IMultisigWithdraw {
-    function withdrawMultisig(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external;
-}
-
 /**
  * @title HowlPaymentAdapter
  * @notice Acquires one exact Nox fee from an independently authorized Howl withdraw.
- * @dev One instance pulls through `withdraw` (standard notes), another through `withdrawMultisig` (FROST
- *      notes). Both entrypoints share the 17-word public-input layout, and the FROST message signs
- *      `recipient` and `intent`, so every binding checked here applies unchanged to either source.
+ * @dev Pulls through `withdraw`; every binding checked here reads the 17-word withdraw public-input layout.
  */
 contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -30,8 +21,6 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
 
     address public immutable DARK_POOL;
     address public immutable ENTRY_POINT;
-    /// @notice True when fees are pulled through `withdrawMultisig`, false for `withdraw`.
-    bool public immutable MULTISIG;
 
     bytes32 public expectedNullifier;
     uint256 public expectedIntent;
@@ -51,14 +40,13 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
     error IncorrectWithdrawalAmount(uint256 expected, uint256 received);
     error ResidualBalance();
 
-    constructor(address darkPool, address entryPoint, bool multisig) {
+    constructor(address darkPool, address entryPoint) {
         if (darkPool == address(0) || entryPoint == address(0))
             revert ZeroAddress();
         if (darkPool.code.length == 0) revert DependencyHasNoCode(darkPool);
         if (entryPoint.code.length == 0) revert DependencyHasNoCode(entryPoint);
         DARK_POOL = darkPool;
         ENTRY_POINT = entryPoint;
-        MULTISIG = multisig;
     }
 
     /// @notice Domain-separated reduction carried by withdraw public input 2.
@@ -71,7 +59,7 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
             ) % BN254_P;
     }
 
-    /// @notice Pull the exact quoted fee from a withdraw of this instance's kind and forward it to EntryPoint.
+    /// @notice Pull the exact quoted fee from a withdraw and forward it to EntryPoint.
     /// @dev The payment id is the client's fresh random id, not the fee note's nullifier, so a quote names no note:
     ///      a quote that never executes reveals nothing, and an executed one reveals the nullifier only in
     ///      `paymentData` at settlement. It is bound through `executionId`: the quote's EIP-712 hash covers it,
@@ -104,11 +92,7 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
         pulling = true;
         expectedNullifier = publicInputs[5];
         expectedIntent = intent;
-        if (MULTISIG) {
-            IMultisigWithdraw(DARK_POOL).withdrawMultisig(proof, publicInputs);
-        } else {
-            IDarkPool(DARK_POOL).withdraw(proof, publicInputs);
-        }
+        IDarkPool(DARK_POOL).withdraw(proof, publicInputs);
         pulling = false;
         expectedNullifier = bytes32(0);
         expectedIntent = 0;

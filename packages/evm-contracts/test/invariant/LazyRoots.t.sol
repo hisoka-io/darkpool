@@ -10,8 +10,8 @@ import {Field} from "../../contracts/Poseidon/Field.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 uint256 constant FR = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
-uint256 constant BASE8_X = 5299619240641551281634865583518297030282874472190772894086521144482721001553;
-uint256 constant BASE8_Y = 16950150798460657717958625567821834550301663161624707787222815936182638968203;
+uint256 constant GEN_X = 1;
+uint256 constant GEN_Y = 17631683881184975370165255887551781615748388533673675138860;
 
 interface Vm {
     function warp(uint256) external;
@@ -178,8 +178,8 @@ contract LazyPool {
             transferMultisigVerifier: stub,
             splitMultisigVerifier: stub,
             joinMultisigVerifier: stub,
-            compliancePkX: BASE8_X,
-            compliancePkY: BASE8_Y,
+            compliancePkX: GEN_X,
+            compliancePkY: GEN_Y,
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
@@ -212,8 +212,8 @@ contract LazyPool {
     function mint() public returns (uint256 idx) {
         bytes32 leaf = leafAt(777, seed++);
         bytes32[] memory pi = new bytes32[](13);
-        pi[0] = bytes32(BASE8_X);
-        pi[1] = bytes32(BASE8_Y);
+        pi[0] = bytes32(GEN_X);
+        pi[1] = bytes32(GEN_Y);
         pi[2] = leaf;
         pi[4] = bytes32(uint256(1));
         pi[5] = bytes32(uint256(uint160(address(token))));
@@ -238,8 +238,8 @@ contract LazyPool {
         bytes32 root;
         (proof, root) = proofFor(idx, n);
         pi = new bytes32[](22);
-        pi[0] = bytes32(BASE8_X);
-        pi[1] = bytes32(BASE8_Y);
+        pi[0] = bytes32(GEN_X);
+        pi[1] = bytes32(GEN_Y);
         pi[2] = nullifierOf(leaves[idx], idx);
         pi[3] = root;
         pi[4] = leafAt(888, seed++);
@@ -262,8 +262,8 @@ contract LazyPool {
         (bytes memory proof, bytes32 root) = proofFor(idx, n);
         bytes32[] memory pi = new bytes32[](17);
         pi[1] = bytes32(uint256(uint160(to)));
-        pi[3] = bytes32(BASE8_X);
-        pi[4] = bytes32(BASE8_Y);
+        pi[3] = bytes32(GEN_X);
+        pi[4] = bytes32(GEN_Y);
         pi[5] = nullifierOf(leaves[idx], idx);
         pi[6] = root;
         pi[7] = bytes32(uint256(uint160(address(token))));

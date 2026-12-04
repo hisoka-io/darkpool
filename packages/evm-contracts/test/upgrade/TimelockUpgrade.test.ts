@@ -11,11 +11,9 @@ import type {
 } from "../../typechain-types";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
-// Canonical BabyJubJub Base8 subgroup point; on-curve so initialize accepts it.
-const BASE8_X =
-  5299619240641551281634865583518297030282874472190772894086521144482721001553n;
-const BASE8_Y =
-  16950150798460657717958625567821834550301663161624707787222815936182638968203n;
+// The Grumpkin generator; on-curve so initialize accepts it.
+const GEN_X = 1n;
+const GEN_Y = 17631683881184975370165255887551781615748388533673675138860n;
 
 const TIMELOCK_DELAY = 48n * 60n * 60n;
 const UUPS_OPTS = {
@@ -59,8 +57,8 @@ async function deployWithTimelock() {
     transferMultisigVerifier: verifierAddrs[7],
     splitMultisigVerifier: verifierAddrs[8],
     joinMultisigVerifier: verifierAddrs[9],
-    compliancePkX: BASE8_X,
-    compliancePkY: BASE8_Y,
+    compliancePkX: GEN_X,
+    compliancePkY: GEN_Y,
     initialAdminDelay: 0,
     initialAdmin: timelockAddr,
     pauser: guardian.address,

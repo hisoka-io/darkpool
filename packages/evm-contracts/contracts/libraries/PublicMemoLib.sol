@@ -2,7 +2,7 @@
 pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
-import {BabyJubJub} from "./BabyJubJub.sol";
+import {NoteV2Lib} from "./NoteV2Lib.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
 
@@ -29,7 +29,7 @@ library PublicMemoLib {
         // public_claim compares the timelock `as u64`; an unbounded value truncates in-circuit and voids the lock.
         if (_timelock > type(uint64).max) revert DarkPool.TimelockTooLarge();
         // The memo stores no depositor, so an off-curve/identity owner burns the escrow unrecoverably.
-        if (!BabyJubJub.isValidPoint(_ownerX, _ownerY))
+        if (!NoteV2Lib.isOnGrumpkin(_ownerX, _ownerY))
             revert DarkPool.InvalidMemoOwnerPoint();
 
         Field.Type[] memory inputs = new Field.Type[](6);

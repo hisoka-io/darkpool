@@ -16,8 +16,9 @@ pragma solidity ^0.8.25;
 contract DisclosureLog {
     uint256 private constant BN254_FR =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
-    uint256 private constant BJJ_SUBGROUP_ORDER =
-        2736030358979909402780800718157159386076813972158567259200215660948447373041;
+    /// @dev Grumpkin's group order, the BN254 base field: the range of a proof's response scalar.
+    uint256 private constant GRUMPKIN_ORDER =
+        21888242871839275222246405745257275088696311157297823662689037894645226208583;
 
     /// @notice Longest seal a commitment may declare, so every logged disclosure has a reveal date.
     uint64 public constant MAX_SEAL = 730 days;
@@ -142,7 +143,7 @@ contract DisclosureLog {
                     p.aY >= BN254_FR ||
                     p.bX >= BN254_FR ||
                     p.bY >= BN254_FR ||
-                    p.z >= BJJ_SUBGROUP_ORDER
+                    p.z >= GRUMPKIN_ORDER
                 ) revert NonCanonicalCoordinate(n, p.memberId);
             }
         }

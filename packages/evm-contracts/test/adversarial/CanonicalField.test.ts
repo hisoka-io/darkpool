@@ -16,21 +16,15 @@ import type { DarkPool, ReducingStubVerifier } from "../../typechain-types";
 // reduce instead. DarkPool must then refuse the word itself, before verify, on every entrypoint.
 
 const CIRCUIT_WITHDRAW = 1;
-const BASE8_X =
-  5299619240641551281634865583518297030282874472190772894086521144482721001553n;
-const BASE8_Y =
-  16950150798460657717958625567821834550301663161624707787222815936182638968203n;
+const GEN_X = 1n;
+const GEN_Y = 17631683881184975370165255887551781615748388533673675138860n;
 
 type Entrypoint =
   | "deposit"
   | "withdraw"
-  | "withdrawMultisig"
   | "privateTransfer"
-  | "transferMultisig"
   | "join"
-  | "joinMultisig"
   | "split"
-  | "splitMultisig"
   | "publicClaim";
 
 interface Shape {
@@ -45,18 +39,9 @@ const SHAPES: Record<Entrypoint, Shape> = {
   deposit: { length: 13, compliance: [0, 1], preChecked: [] },
   // [1] recipient must fit 160 bits before verify.
   withdraw: { length: 17, compliance: [3, 4], root: 6, preChecked: [1] },
-  withdrawMultisig: {
-    length: 17,
-    compliance: [3, 4],
-    root: 6,
-    preChecked: [1],
-  },
   privateTransfer: { length: 24, compliance: [0, 1], root: 3, preChecked: [] },
-  transferMultisig: { length: 24, compliance: [0, 1], root: 3, preChecked: [] },
   join: { length: 14, compliance: [0, 1], root: 4, preChecked: [] },
-  joinMultisig: { length: 14, compliance: [0, 1], root: 4, preChecked: [] },
   split: { length: 22, compliance: [0, 1], root: 3, preChecked: [] },
-  splitMultisig: { length: 22, compliance: [0, 1], root: 3, preChecked: [] },
   // [0] memoId must be a posted memo; [3] timestamp is ceilinged before verify.
   publicClaim: { length: 13, compliance: [1, 2], preChecked: [0, 3] },
 };
@@ -65,8 +50,8 @@ async function fixture() {
   const pool = await deployStubbedPool();
   const { darkPool, token } = pool;
   const tx = await darkPool.publicTransfer(
-    BASE8_X,
-    BASE8_Y,
+    GEN_X,
+    GEN_Y,
     await token.getAddress(),
     5n,
     0n,
@@ -143,7 +128,7 @@ describe("canonical-field guard on every public-input word", function () {
     });
   }
 
-  for (const entry of ["withdraw", "withdrawMultisig"] as const) {
+  for (const entry of ["withdraw"] as const) {
     it(`${entry}: a recipient word with any bit above 160 reverts NonCanonicalRecipient before verify`, async function () {
       const { darkPool, token, memoId } = await loadFixture(fixture);
       const base = await validVector(
@@ -167,7 +152,7 @@ describe("canonical-field guard on every public-input word", function () {
     });
   }
 
-  for (const entry of ["withdraw", "withdrawMultisig"] as const) {
+  for (const entry of ["withdraw"] as const) {
     it(`${entry}: a nonzero intent_hash to a recipient without code reverts UnusedIntentHash`, async function () {
       const { darkPool, token, memoId } = await loadFixture(fixture);
       const base = await validVector(
@@ -314,13 +299,9 @@ describe("canonical-field guard on every public-input word", function () {
 const OUTPUT_LEAVES: Record<Entrypoint, number[]> = {
   deposit: [2],
   withdraw: [8],
-  withdrawMultisig: [8],
   privateTransfer: [4, 15],
-  transferMultisig: [4, 15],
   join: [5],
-  joinMultisig: [5],
   split: [4, 13],
-  splitMultisig: [4, 13],
   publicClaim: [4],
 };
 

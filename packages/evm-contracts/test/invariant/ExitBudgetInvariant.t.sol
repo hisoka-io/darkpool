@@ -39,7 +39,7 @@ contract ExitBudgetHandler {
     Vm internal constant vm =
         Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     uint256 internal constant ROLES = 7;
-    uint256 internal constant EXIT_COUNT = 3;
+    uint256 internal constant EXIT_COUNT = 2;
     bytes32 internal constant HARD_PAUSER_ROLE = keccak256("HARD_PAUSER_ROLE");
 
     DarkPool public immutable pool;
@@ -61,7 +61,7 @@ contract ExitBudgetHandler {
     uint256 public modelEnd;
     uint256 public modelNext;
     bool internal modelHardPaused;
-    bool[3] internal modelSuspended;
+    bool[EXIT_COUNT] internal modelSuspended;
     uint256 public closingCalls;
     uint256 public replacements;
     uint256 internal salt;
@@ -86,7 +86,7 @@ contract ExitBudgetHandler {
 
     function exitCircuit(uint256 i) public pure returns (uint256) {
         uint256 k = i % EXIT_COUNT;
-        return k == 0 ? 1 : (k == 1 ? 5 : 6);
+        return k == 0 ? 1 : 5;
     }
 
     function hardPause(uint8 role) external {
@@ -342,9 +342,7 @@ contract ExitBudgetHandler {
         bytes32[] memory empty = new bytes32[](0);
         bytes memory data = c == 1
             ? abi.encodeCall(DarkPool.withdraw, ("", empty))
-            : c == 5
-                ? abi.encodeCall(DarkPool.publicClaim, ("", empty))
-                : abi.encodeCall(DarkPool.withdrawMultisig, ("", empty));
+            : abi.encodeCall(DarkPool.publicClaim, ("", empty));
         (bool ok, bytes memory ret) = address(pool).call(data);
         if (ok || ret.length < 4) return false;
         bytes4 selector = bytes4(ret);
@@ -421,8 +419,8 @@ contract ExitBudgetInvariant {
             transferMultisigVerifier: v[7],
             splitMultisigVerifier: v[8],
             joinMultisigVerifier: v[9],
-            compliancePkX: 5299619240641551281634865583518297030282874472190772894086521144482721001553,
-            compliancePkY: 16950150798460657717958625567821834550301663161624707787222815936182638968203,
+            compliancePkX: 1,
+            compliancePkY: 17631683881184975370165255887551781615748388533673675138860,
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: GUARDIAN,
@@ -495,7 +493,7 @@ contract ExitBudgetInvariant {
 
     /// @dev A suspension holds an exit shut in the pool's clock, never by swapping its slot.
     function invariant_exitSlotsAlwaysHoldTheLiveVerifier() public view {
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i; i < 2; ++i) {
             uint256 c = handler.exitCircuit(i);
             address slot = pool.verifier(c);
             require(
@@ -520,14 +518,11 @@ contract ExitBudgetInvariant {
             "the handler missed the episode start"
         );
         handler.hardPause(0);
-        require(
-            handler.isClosed(6),
-            "a hard pause left withdraw_multisig open"
-        );
+        require(handler.isClosed(5), "a hard pause left public claim open");
         vm.warp(handler.episodeStart() + BUDGET - 1);
         require(handler.isClosed(5), "the hard pause ended early");
         vm.warp(handler.episodeStart() + BUDGET);
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i; i < 2; ++i) {
             require(
                 !handler.isClosed(handler.exitCircuit(i)),
                 "an exit stayed closed at the episode end"

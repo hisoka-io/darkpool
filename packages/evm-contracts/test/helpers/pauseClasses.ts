@@ -7,11 +7,8 @@
 export const SOFT_GATED = [
   "deposit",
   "privateTransfer",
-  "transferMultisig",
   "join",
-  "joinMultisig",
   "split",
-  "splitMultisig",
   "publicTransfer",
   "settle",
 ] as const;
@@ -20,6 +17,6 @@ export const SOFT_GATED = [
  * Open under a soft pause, shut only by a hard pause of at most 72 hours. Withdraws are outflow-capped; publicClaim
  * moves no token and turns escrowed memo value into a note that leaves through the capped withdraw.
  */
-export const HATCH = ["withdraw", "withdrawMultisig", "publicClaim"] as const;
+export const HATCH = ["withdraw", "publicClaim"] as const;
 
 export const NEVER_PAUSED: readonly string[] = ["checkpoint"];
