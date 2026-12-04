@@ -30,7 +30,6 @@
     "@hisoka/howl-protocol": "workspace:*",
     "@hisoka/pss-client": "workspace:*",
     "@hisoka/wallets": "workspace:*",
-    "@zk-kit/baby-jubjub": "1.0.3",
     "ethers": "6.16.0"
   },
   "devDependencies": {

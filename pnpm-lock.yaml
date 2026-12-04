@@ -145,9 +145,6 @@ importers:
       '@types/node':
         specifier: ^24.10.0
         version: 24.12.2
-      '@zk-kit/baby-jubjub':
-        specifier: ^1.0.3
-        version: 1.0.3
       chai:
         specifier: ^4.2.0
         version: 4.5.0
@@ -199,9 +196,6 @@ importers:
       '@types/node':
         specifier: ^24.10.0
         version: 24.12.2
-      '@zk-kit/baby-jubjub':
-        specifier: ^1.0.3
-        version: 1.0.3
       tsup:
         specifier: ^8.5.1
         version: 8.5.1(postcss@8.5.10)(tsx@4.21.0)(typescript@5.9.2)(yaml@2.8.3)
@@ -244,9 +238,6 @@ importers:
       '@noir-lang/noir_js':
         specifier: 1.0.0
         version: 1.0.0
-      '@zk-kit/baby-jubjub':
-        specifier: ^1.0.3
-        version: 1.0.3
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -355,9 +346,6 @@ importers:
       '@hisoka/wallets':
         specifier: workspace:*
         version: link:../wallets
-      '@zk-kit/baby-jubjub':
-        specifier: 1.0.3
-        version: 1.0.3
       ethers:
         specifier: 6.16.0
         version: 6.16.0
@@ -383,9 +371,6 @@ importers:
       '@hisoka/howl-protocol':
         specifier: workspace:*
         version: link:../howl-protocol
-      '@zk-kit/baby-jubjub':
-        specifier: ^1.0.3
-        version: 1.0.3
       '@zk-kit/utils':
         specifier: ^1.4.1
         version: 1.4.1
@@ -1703,12 +1688,6 @@ packages:
 
   '@vitest/utils@1.6.1':
     resolution: {integrity: sha512-jOrrUvXM4Av9ZWiG1EajNto0u96kWAhJ1LmPmJhXXQx/32MecEKd10pOLYgS2BQx1TgkGhloPU1ArDW2vvaY6g==}
-
-  '@zk-kit/baby-jubjub@1.0.3':
-    resolution: {integrity: sha512-Wl+QfV6XGOMk1yU2JTqHXeKWfJVXp83is0+dtqfj9wx4wsAPpb+qzYvwAxW5PBx5/Nu71Bh7jp/5vM+6QgHSwA==}
-
-  '@zk-kit/utils@1.2.1':
-    resolution: {integrity: sha512-H2nTsyWdicVOyvqC5AjgU7tsTgmR6PDrruFJNmlmdhKp7RxEia/E1B1swMZjaasYa2QMp4Zc6oB7cWchty7B2Q==}
 
   '@zk-kit/utils@1.4.1':
     resolution: {integrity: sha512-IoXzy3ElfkvRfC/s6uk3eFQO8uxkCdAOVxKlJlaEjM7pgckX5AK46Q+7n5yMQD/v/o6OL0mMtet065o5EpUocA==}
@@ -6093,14 +6072,6 @@ snapshots:
       estree-walker: 3.0.3
       loupe: 2.3.7
       pretty-format: 29.7.0
-
-  '@zk-kit/baby-jubjub@1.0.3':
-    dependencies:
-      '@zk-kit/utils': 1.2.1
-
-  '@zk-kit/utils@1.2.1':
-    dependencies:
-      buffer: 6.0.3
 
   '@zk-kit/utils@1.4.1':
     dependencies:

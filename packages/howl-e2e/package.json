@@ -20,7 +20,6 @@
     "@hisoka/pss-client": "workspace:*",
     "@hisoka/wallets": "workspace:*",
     "@types/node": "^24.10.0",
-    "@zk-kit/baby-jubjub": "^1.0.3",
     "tsup": "^8.5.1",
     "typescript": "5.9.2",
     "vitest": "^1.6.0"

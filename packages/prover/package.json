@@ -28,8 +28,7 @@
     "@aztec/foundation": "2.1.11",
     "@hisoka/howl-protocol": "workspace:*",
     "@hisoka/wallets": "workspace:*",
-    "@noir-lang/noir_js": "1.0.0",
-    "@zk-kit/baby-jubjub": "^1.0.3"
+    "@noir-lang/noir_js": "1.0.0"
   },
   "author": "hisoka-io",
   "license": "Apache-2.0",

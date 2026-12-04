@@ -48,7 +48,6 @@
   "dependencies": {
     "@hisoka/howl-protocol": "workspace:*",
     "@aztec/foundation": "2.1.11",
-    "@zk-kit/baby-jubjub": "^1.0.3",
     "@zk-kit/utils": "^1.4.1",
     "bs58check": "^4.0.0",
     "ethers": "^6.15.0"

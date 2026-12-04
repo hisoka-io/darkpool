@@ -39,7 +39,6 @@
     "@types/chai": "^4.2.0",
     "@types/mocha": ">=9.1.0",
     "@types/node": "^24.10.0",
-    "@zk-kit/baby-jubjub": "^1.0.3",
     "chai": "^4.2.0",
     "dotenv": "^17.2.3",
     "ethers": "^6.15.0",
