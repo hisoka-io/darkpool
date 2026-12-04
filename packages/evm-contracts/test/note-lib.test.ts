@@ -176,6 +176,31 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(1n << 232n);
   });
 
+  it("hashes the sender record the wallet writes into data_hash", async () => {
+    // ovk 0x0a0b, anchor = the withdraw fixture's nullifier, out_leaf = the transfer fixture's payment leaf, payee
+    // V = 17 * G (Noir sponge.nr, wallets record.test.ts).
+    const record = [
+      0x2f53708a143c4188d3e0a0ff9d55120e0de25a48ba1557408df7d093a55406aen,
+      0x05d0beb4eb1a7ad5df0bab8df7ff66a7ac27763d5a7157bcb13f5abe596e0c52n,
+    ] as const;
+    const filler = [
+      record[0],
+      0x27ad5f3c87ce4859d40e798dca3a760d9eea0cdcdec28887c58c48f04a5419a6n,
+    ] as const;
+    expect(await lib.dataHash(record[0], record[1])).to.equal(
+      "0x6710460ea6891edb14f1c81acbc2a36bbbb50ea4d816210e461bb5a9a2aad9d2",
+    );
+    expect(await lib.dataHash(filler[0], filler[1])).to.equal(
+      "0x437966bd3eda9fe780888822265ad27c89e69905411eef85ee63178ef984790f",
+    );
+    await expect(lib.dataHash(FR, record[1]))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
+    await expect(lib.dataHash(record[0], FR + record[1]))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR + record[1]);
+  });
+
   it("hashes the nullifier the circuits and the wallet derive", async () => {
     // nf = H_NF([(nk * C_mint).x, psi, leaf_index]) for nk = 8, C = 0x0c0ffee * G, psi 0x0a11ce, index 1; the
     // shared x comes from the Grumpkin multiplication the contract never performs.

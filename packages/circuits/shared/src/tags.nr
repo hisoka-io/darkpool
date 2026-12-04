@@ -6,6 +6,7 @@ pub global NF: Field = 0xf70de79c250c01e8; // "hisoka.howl.nf"
 pub global PSI: Field = 0x210fd2280b370d7e; // "hisoka.howl.psi"
 pub global ENC: Field = 0x92ce6d9c6c1cfd4a; // "hisoka.howl.enc"
 pub global ENC_CORE: Field = 0xde4becf84a2bbd78; // "hisoka.howl.enc.core"
+pub global OUT: Field = 0x72906650fa9146ed; // "hisoka.howl.out"
 pub global WRAP: Field = 0xca6ffa3c88fc3286; // "hisoka.howl.wrap"
 pub global RULE: Field = 0x615ec4df74acccdd; // "hisoka.howl.rule"
 pub global MSG_WITHDRAW: Field = 0x313f6ed0970287c4; // "hisoka.howl.msg.withdraw"
@@ -22,7 +23,7 @@ pub global TREE_ROLLOVER: Field = 0xbfc2872d8c7a7a87; // "hisoka.howl.tree.rollo
 pub global SCHNORR_DOMAIN: Field =
     0x1aed2865f0df5d7c4317dd156de4b3a2a106b6068226a33f8a762d135fd0e932;
 
-global ALL: [Field; 17] = [
+global ALL: [Field; 18] = [
     CORE,
     LEAF,
     OWNER,
@@ -30,6 +31,7 @@ global ALL: [Field; 17] = [
     PSI,
     ENC,
     ENC_CORE,
+    OUT,
     WRAP,
     RULE,
     MSG_WITHDRAW,
@@ -43,9 +45,10 @@ global ALL: [Field; 17] = [
 ];
 
 // Every Poseidon2 call of the format as (tag, input count); count 0 marks a keyed stream, whose capacity word is the
-// bare tag. The capacity word count * 2^64 + tag must differ between sites, so no two sites share a permutation
-// input. Rows with tag 0 are the untagged Merkle node and the Schnorr challenge.
-global SITES: [(Field, Field); 17] = [
+// bare tag (OUT keys the wallet's sender record, which no circuit computes). The capacity word count * 2^64 + tag
+// must differ between sites, so no two sites share a permutation input. Rows with tag 0 are the untagged Merkle node
+// and the Schnorr challenge.
+global SITES: [(Field, Field); 18] = [
     (CORE, 7),
     (LEAF, 3),
     (OWNER, 3),
@@ -60,6 +63,7 @@ global SITES: [(Field, Field); 17] = [
     (MSG_CLAIM, 3),
     (ENC, 0),
     (ENC_CORE, 0),
+    (OUT, 0),
     (RULE, 9),
     (0, 3),
     (0, 6),

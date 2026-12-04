@@ -174,6 +174,7 @@ describe("note sponge and tags", () => {
       [TAG.MSG_CLAIM, 3n],
       [TAG.ENC, 0n],
       [TAG.ENC_CORE, 0n],
+      [TAG.OUT, 0n],
       [TAG.RULE, 9n],
       [0n, 3n],
       [0n, 6n],

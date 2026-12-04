@@ -258,8 +258,8 @@ to another payee gets another CEK` checks both cases.
   hash in the leaf (section 11). The decryptor cannot absorb the memo itself, because it learns the memo only by
   decrypting.
 - **An outgoing record** is the fallback for sent history without the nullifier index or the contact book: an
-  event-only 64-byte record `[H_OUT_TAG(ovk, nf_0, j), V_d.x + pad]`, present on every payment output (random when
-  unused) so that it never marks a tier. It costs about 1.5k gas per payment output [estimate: 64 bytes at 16 gas per
+  event-only 64-byte record `[s0, V_d.x + s1]` with `(s0, s1) = perm([ovk, nf_0, out_leaf, OUT])`, present on every
+  action (`[s0, s1]` when there is no payee to record) so that it never marks a tier (note-format section 8). It costs about 1.5k gas per payment output [estimate: 64 bytes at 16 gas per
   calldata byte plus 8 gas per log byte].
 
 The full viewing key holds both `ovk` and `nk`, so the sent-history tier is the full viewing key. An `ovk`-only tier

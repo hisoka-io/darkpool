@@ -138,6 +138,24 @@ fn keystream_blocks_differ_from_hash_outputs() {
     assert(ks[0] != hash(0, [7, 0]));
 }
 
+// The wallet's 64-byte sender record (wallets note record.ts, evm NoteLib.dataHash): (s0, s1) = perm([ovk, anchor,
+// out_leaf, OUT]); a record is [s0, V.x + s1] and a filler [s0, s1]. No circuit computes it; this pins the layout.
+#[test]
+fn sender_record_known_answer() {
+    let s = poseidon2_permutation([
+        0x0a0b,
+        0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4,
+        0x19d577e4b52c55ff4b6a781d516651e69fd8370dcbca9c505ecb53d9016e1ef8,
+        crate::tags::OUT,
+    ]);
+    assert(s[0] == KAT_RECORD_0);
+    assert(s[1] == KAT_FILLER_1);
+    assert(s[1] + crate::grumpkin::fixed_base(17).x == KAT_RECORD_1);
+}
+
+global KAT_RECORD_0: Field = 0x2f53708a143c4188d3e0a0ff9d55120e0de25a48ba1557408df7d093a55406ae;
+global KAT_RECORD_1: Field = 0x05d0beb4eb1a7ad5df0bab8df7ff66a7ac27763d5a7157bcb13f5abe596e0c52;
+global KAT_FILLER_1: Field = 0x27ad5f3c87ce4859d40e798dca3a760d9eea0cdcdec28887c58c48f04a5419a6;
 global KAT_OWNER_123: Field = 0x2723b1593a32d96db4717f1dc00dce386bb20f0becaaa3c59d14c360663cdae3;
 global KAT_LEAF_1_9: Field = 0x169bc29474b1ae36ab4361da8cd70d66d9afa93ce2466cb08685f2feac2273b1;
 global KAT_PSI_7: Field = 0x20c32287e7d68992157f9888eaaed4939a6a3a2198f2bac95f5c30c04ba2837c;

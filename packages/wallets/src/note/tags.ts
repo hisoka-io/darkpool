@@ -8,6 +8,7 @@ export const TAG = {
   PSI: 0x210fd2280b370d7en, // "hisoka.howl.psi"
   ENC: 0x92ce6d9c6c1cfd4an, // "hisoka.howl.enc"
   ENC_CORE: 0xde4becf84a2bbd78n, // "hisoka.howl.enc.core"
+  OUT: 0x72906650fa9146edn, // "hisoka.howl.out"
   WRAP: 0xca6ffa3c88fc3286n, // "hisoka.howl.wrap"
   RULE: 0x615ec4df74acccddn, // "hisoka.howl.rule"
   MSG_WITHDRAW: 0x313f6ed0970287c4n, // "hisoka.howl.msg.withdraw"
@@ -30,6 +31,7 @@ export const TAG_LABELS: Record<TagName, string> = {
   PSI: "hisoka.howl.psi",
   ENC: "hisoka.howl.enc",
   ENC_CORE: "hisoka.howl.enc.core",
+  OUT: "hisoka.howl.out",
   WRAP: "hisoka.howl.wrap",
   RULE: "hisoka.howl.rule",
   MSG_WITHDRAW: "hisoka.howl.msg.withdraw",

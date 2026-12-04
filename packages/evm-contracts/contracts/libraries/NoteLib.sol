@@ -6,8 +6,8 @@ import {LibPoseidon2Yul} from "../Poseidon/LibPoseidon2Yul.sol";
 /**
  * @title NoteLib
  * @notice Contract side of the note format (docs/design/note-format.md): Grumpkin key checks, the packed
- * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the public memo id and the
- * bound-parameters hash. Every value here MUST match circuits/shared and wallets/src/note.
+ * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the public memo id, the sender record's
+ * data hash and the bound-parameters hash. Every value here MUST match circuits/shared and wallets/src/note.
  */
 library NoteLib {
     /// @dev BN254 scalar field: Grumpkin's base field.
@@ -148,6 +148,15 @@ library NoteLib {
         if (value >> 128 != 0) revert NoteValueOutOfRange(value);
         if (id >> 232 != 0) revert AssetIdOutOfRange(id);
         return (addmod(ct0, id, FR), addmod(ct1, value, FR));
+    }
+
+    /// @notice data_hash of the 64-byte sender record an action emits: keccak256 of its two halves exactly as emitted.
+    /// @dev Both halves must be canonical field elements, as every record and filler the wallet writes is, so a
+    /// non-canonical half (which would mark a hand-made record) never binds.
+    function dataHash(uint256 r0, uint256 r1) internal pure returns (bytes32) {
+        if (r0 >= FR) revert NonCanonicalField(r0);
+        if (r1 >= FR) revert NonCanonicalField(r1);
+        return keccak256(abi.encode(r0, r1));
     }
 
     /// @notice owner = H_OWNER([AK.x, AK.y, NK.x]); both keys must be Grumpkin points.

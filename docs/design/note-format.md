@@ -57,6 +57,7 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 | PSI           | `hisoka.howl.psi`           | `0x210fd2280b370d7e` | 1                              |
 | ENC           | `hisoka.howl.enc`           | `0x92ce6d9c6c1cfd4a` | keystream, leaf seed (s. 8)    |
 | ENC_CORE      | `hisoka.howl.enc.core`      | `0xde4becf84a2bbd78` | keystream, core seed (s. 8)    |
+| OUT           | `hisoka.howl.out`           | `0x72906650fa9146ed` | sender record stream (s. 8)    |
 | WRAP          | `hisoka.howl.wrap`          | `0xca6ffa3c88fc3286` | 1                              |
 | RULE          | `hisoka.howl.rule`          | `0x615ec4df74acccdd` | typed rule struct (section 11) |
 | MSG_WITHDRAW  | `hisoka.howl.msg.withdraw`  | `0x313f6ed0970287c4` | 5                              |
@@ -258,6 +259,28 @@ Discovery:
 - Self output: `tag = eph_pub.x` from the owner's own ephemeral sequence.
 - `NK.x` (word 4) is what lets compliance compute the nullifier. In a self output the circuit binds it to the
   spender's derived `NK`; in a payment output it is bound to the payee's owner hash.
+
+### Sender record
+
+Every action emits one 64-byte sender record, so a wallet restored from its seed alone finds whom it paid:
+
+```
+(s0, s1, _) = perm([ovk, anchor, out_leaf, OUT])
+record = [s0, V_d.x + s1]      a payment: V_d.x is the payee's view key x
+filler = [s0, s1]              no payee to record
+data_hash = keccak256(abi.encode(record[0], record[1]))
+```
+
+- `anchor` is the action's first input nullifier, or its first output leaf when it spends nothing; `out_leaf` is the
+  leaf of the payment output the record describes, or the action's first output leaf. A rebuilt payment to another
+  payee has another leaf, so its record shares nothing with the first attempt's.
+- The record rides as event data outside the proof. `data_hash` joins the signed bound hash when layout B replaces
+  the `rule_table_root` word of section 7, so a relayer can neither strip nor swap it. The pool hashes it with
+  `NoteLib.dataHash`, which refuses a half of `p` or more.
+- Both halves are field elements drawn from the `ovk` stream (or a field sum with one), so without `ovk` a filler and
+  a real record have the same distribution and the field never marks which wallets keep sent history.
+- With `ovk`, the owner recomputes `s0` for its anchor and output: a match is its own record, and `r1 - s1` is the
+  payee's `V_d.x`, or 0 for a filler (`openSenderRecord` in the wallet). No circuit computes the record.
 
 ## 9. Public statement
 
