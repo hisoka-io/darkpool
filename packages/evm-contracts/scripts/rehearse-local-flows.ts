@@ -27,7 +27,7 @@ import * as fs from "fs";
 import { Interface, type Result, type TransactionReceipt } from "ethers";
 import type { ProofData } from "@hisoka/prover";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
-import type { Point } from "@zk-kit/baby-jubjub";
+import type { CompliancePoint } from "./deploy";
 import {
   Operation,
   execSafeTransaction,
@@ -335,7 +335,7 @@ async function main(): Promise<void> {
     stringField(record, "governance", "securityCouncilSafe"),
   );
   const startBlock = Number(stringField(record, "meta", "startBlock"));
-  const compliancePk: Point<bigint> = [
+  const compliancePk: CompliancePoint = [
     BigInt(stringField(record, "compliance", "publicKeyX")),
     BigInt(stringField(record, "compliance", "publicKeyY")),
   ];

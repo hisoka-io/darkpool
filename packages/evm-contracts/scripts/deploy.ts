@@ -103,13 +103,8 @@ import { artifacts, config, ethers, network, upgrades, run } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
-import {
-  Base8,
-  inCurve,
-  mulPointEscalar,
-  Point,
-  r as BN254_FR,
-} from "@zk-kit/baby-jubjub";
+import { Grumpkin } from "@aztec/foundation/crypto";
+import { Fq, Fr } from "@aztec/foundation/fields";
 import { Manifest } from "@openzeppelin/upgrades-core";
 import {
   parseTranscript,
@@ -126,8 +121,9 @@ import {
   type DarkPoolLibraryName,
 } from "./darkpool-libraries";
 
-const BJJ_SUBGROUP_ORDER =
-  2736030358979909402780800718157159386076813972158567259200215660948447373041n;
+const BN254_FR = Fr.MODULUS;
+/** A compliance key: an affine Grumpkin point (x, y) over BN254 Fr. */
+export type CompliancePoint = [bigint, bigint];
 
 const DAY = 24n * 60n * 60n;
 /**
@@ -765,7 +761,7 @@ export function multisigVerifierMode(chainId: bigint): MultisigVerifierMode {
   return "stub";
 }
 
-function bjjCoordinate(name: string, raw: string): bigint {
+function fieldCoordinate(name: string, raw: string): bigint {
   let value: bigint;
   try {
     value = BigInt(raw.trim());
@@ -886,19 +882,17 @@ export async function kageModuleProblems(
   return problems;
 }
 
-/** On-curve, not the identity, and in the prime-order subgroup: the checks the circuits apply to the key. */
-export function assertCompliancePublicKey(pk: Point<bigint>): void {
-  if (!inCurve(pk)) {
-    throw new Error("compliance public key is not on the BabyJubJub curve.");
+/**
+ * Canonical coordinates on Grumpkin (y^2 = x^3 - 17 over BN254 Fr): the check DarkPool applies to the key. Grumpkin
+ * has prime order, so every point on it is in the group, and (0, 0) is off the curve.
+ */
+export function assertCompliancePublicKey(pk: CompliancePoint): void {
+  const [x, y] = pk;
+  if (x >= BN254_FR || y >= BN254_FR) {
+    throw new Error("compliance public key has a coordinate outside BN254 Fr.");
   }
-  if (pk[0] === 0n && pk[1] === 1n) {
-    throw new Error("compliance public key is the identity point.");
-  }
-  const cofactorCleared = mulPointEscalar(pk, BJJ_SUBGROUP_ORDER);
-  if (cofactorCleared[0] !== 0n || cofactorCleared[1] !== 1n) {
-    throw new Error(
-      "compliance public key is not in the BabyJubJub prime-order subgroup.",
-    );
+  if ((y * y - (x * x * x - 17n)) % BN254_FR !== 0n) {
+    throw new Error("compliance public key is not on the Grumpkin curve.");
   }
 }
 
@@ -913,7 +907,7 @@ export interface ComplianceCeremony {
 
 export interface ComplianceKey {
   readonly source: ComplianceKeySource;
-  readonly pk: Point<bigint>;
+  readonly pk: CompliancePoint;
   /** Present for the ceremony source; deploy() verifies it against the deploying chain before any transaction. */
   readonly ceremony: ComplianceCeremony | null;
 }
@@ -949,10 +943,10 @@ function readCeremony(file: string): ComplianceCeremony {
  * Resolves the compliance key from exactly one source. Off the test chains only a DKG ceremony transcript is
  * accepted: the key is the committee's, and no single secret for it exists anywhere.
  */
-export function resolveComplianceKey(
+export async function resolveComplianceKey(
   chainId: bigint,
   isLocal: boolean,
-): ComplianceKey {
+): Promise<ComplianceKey> {
   const env = (name: string): string | undefined => {
     const raw = process.env[name];
     return raw === undefined || raw.trim() === "" ? undefined : raw;
@@ -988,7 +982,7 @@ export function resolveComplianceKey(
   }
   if (ceremonyFile !== undefined) {
     const ceremony = readCeremony(ceremonyFile);
-    const pk: Point<bigint> = [
+    const pk: CompliancePoint = [
       ceremony.transcript.complianceKey[0],
       ceremony.transcript.complianceKey[1],
     ];
@@ -1002,9 +996,9 @@ export function resolveComplianceKey(
     );
   }
   if (pkX !== undefined && pkY !== undefined) {
-    const pk: Point<bigint> = [
-      bjjCoordinate("COMPLIANCE_PUBLIC_KEY_X", pkX),
-      bjjCoordinate("COMPLIANCE_PUBLIC_KEY_Y", pkY),
+    const pk: CompliancePoint = [
+      fieldCoordinate("COMPLIANCE_PUBLIC_KEY_X", pkX),
+      fieldCoordinate("COMPLIANCE_PUBLIC_KEY_Y", pkY),
     ];
     assertCompliancePublicKey(pk);
     return { source: "public-key", pk, ceremony: null };
@@ -1026,13 +1020,14 @@ export function resolveComplianceKey(
   if (rawSk <= 0n) {
     throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY must be positive.");
   }
-  const sk = rawSk % BJJ_SUBGROUP_ORDER;
+  const sk = rawSk % Fq.MODULUS;
   if (sk === 0n) {
     throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY reduces to zero.");
   }
+  const pk = await new Grumpkin().mul(Grumpkin.generator, new Fq(sk));
   return {
     source: "local-fixture",
-    pk: mulPointEscalar(Base8, sk),
+    pk: [pk.x.toBigInt(), pk.y.toBigInt()],
     ceremony: null,
   };
 }
@@ -1617,7 +1612,7 @@ export async function deploy(
   const stakingToken = optionalAddress("STAKING_TOKEN");
   const swapRouter = optionalAddress("SWAP_ROUTER");
   const explicitFeeAssets = configuredFeeAssets(relaxLocalRules);
-  const compliance = resolveComplianceKey(rulesChainId, relaxLocalRules);
+  const compliance = await resolveComplianceKey(rulesChainId, relaxLocalRules);
   const { threshold: committeeThreshold, committeeSize } =
     committeeShape(compliance);
   await verifyComplianceCeremony(compliance, chainId);
