@@ -290,7 +290,15 @@ if [ "$ECC" -ne "$BASELINE_EMBEDDED_CURVE_SITES" ]; then
   red 12 "embedded-curve call surface changed ($ECC vs baseline $BASELINE_EMBEDDED_CURVE_SITES); confirm every variable MSM base is checked by assert_valid_point first, then re-baseline."
 fi
 
+# Guard 13: the fixtures crate holds test witness builders and is a plain dependency of every circuit crate (Noir has
+# no dev-dependencies), so only sealed test leaves may name it; a circuit body that reached it would compile.
+FIX=$({ grep -rlE '(^|[^A-Za-z0-9_])fixtures([^A-Za-z0-9_]|$)' "$CODE_DIR/code" --include='*.nr' || true; } \
+  | grep -vE "^$CODE_DIR/code/fixtures/" || true)
+if [ -n "$FIX" ]; then
+  red 13 "fixtures named outside a sealed test leaf: $(printf '%s' "$FIX" | sed "s|^$CODE_DIR/code/||" | tr '\n' ' '); keep every use in a sealed test leaf (the crate's tests.nr, with no pub, mod or impl)."
+fi
+
 if [ "$fail" -eq 0 ]; then
-  echo "circuit-guards: all 12 guards pass (git-dep=0, deep-toml=$DEEP_TOML, scalarfield64=0, msm=0, hasher=0, vendor-hash=ok, structural=ok, path-escape=0, mul-sites=$MUL, poseidon-sites=$POS, scalarfield-sites=$SFCNT, hint-sites=$HINTS, embedded-curve-sites=$ECC, test-leaves-skipped=$TEST_LEAF_COUNT)."
+  echo "circuit-guards: all 13 guards pass (git-dep=0, deep-toml=$DEEP_TOML, scalarfield64=0, msm=0, hasher=0, vendor-hash=ok, structural=ok, path-escape=0, mul-sites=$MUL, poseidon-sites=$POS, scalarfield-sites=$SFCNT, hint-sites=$HINTS, embedded-curve-sites=$ECC, fixtures-outside-tests=0, test-leaves-skipped=$TEST_LEAF_COUNT)."
 fi
 exit "$fail"
