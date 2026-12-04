@@ -3,13 +3,11 @@
 # Usage: measure.sh <out_dir>   (nargo and bb on PATH, or BB=/path/to/bb)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-circuits=$(cd "$here/../.." && pwd)
 out=$(mkdir -p "${1:?usage: measure.sh <out_dir>}" && cd "$1" && pwd)
 bb=${BB:-bb}
 nargo --version | head -1
 "$bb" --version
 "$here/../run-isolated.sh" secp256k1_spend nargo compile --workspace --force
-(cd "$circuits" && nargo compile --force --package transfer)
 measure() {
   local name=$1 artifact=$2
   local gates vkdir logn
@@ -22,7 +20,6 @@ measure() {
   printf '%s\t%s\t%s\n' "$name" "$gates" "$logn" | tee -a "$out/gates.tsv"
 }
 : > "$out/gates.tsv"
-for c in ecdsa_k1_x1 ecdsa_k1_x2 transfer_ecdsa; do
+for c in ecdsa_k1_x1 ecdsa_k1_x2; do
   measure "$c" "$here/target/$c.json"
 done
-measure transfer "$circuits/target/transfer.json"

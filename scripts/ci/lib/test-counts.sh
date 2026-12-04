@@ -5,7 +5,7 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=96
+  [wallets]=93
   [adaptors]=77
   [prover]=13
   [howl-e2e]=13
@@ -23,23 +23,7 @@ KAGE_NATIVE_TESTS=0
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
-  [shared]=73
-  [deposit]=21
-  [withdraw]=31
-  [transfer]=51
-  [split]=41
-  [join]=45
-  [public_claim]=36
-  [withdraw_multisig]=39
-  [transfer_multisig]=56
-  [split_multisig]=49
-  [join_multisig]=50
-  [kage_lib]=92
-  [swap_intent]=1
-  [swap_settle]=1
-  [keystore_lib]=58
-  [keystore_register]=3
-  [keystore_rotate]=5
+  [shared]=12
   [shared_v2]=32
   [withdraw_v2]=22
   [transfer_v2]=22
@@ -58,7 +42,7 @@ FORGERY_VERIFIED_PROOFS=2
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=629
+  [test:fast]=600
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).

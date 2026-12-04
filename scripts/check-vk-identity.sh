@@ -40,7 +40,7 @@ while [ $# -gt 0 ]; do
 done
 KAGE_LIB="$CIRCUITS_DIR/kage/kage_lib/src/lib.nr"
 
-for f in "$MANIFEST" "$GOLDEN" "$CIRCUIT_LIST" "$GENERATOR" "$PROVER_CONFIG" "$NARGO_ACTION" "$KAGE_LIB" \
+for f in "$MANIFEST" "$GOLDEN" "$CIRCUIT_LIST" "$GENERATOR" "$PROVER_CONFIG" "$NARGO_ACTION" \
   "$CIRCUITS_DIR/Nargo.toml"; do
   [ -f "$f" ] || die "required file missing: $f"
 done
@@ -71,7 +71,6 @@ manifest_get() { jq -er --arg k "$1" '.[$k] // empty' "$2" 2>/dev/null || true; 
 
 # name|verifier pairs from the prover's circuit list; "null" marks a circuit verified only in-circuit.
 mapfile -t ENTRIES < <(sed -nE 's/.*\{ *name: *"([a-z0-9_]+)", *verifier: *("([A-Za-z0-9_]+\.sol)"|null) *\}.*/\1|\3/p' "$CIRCUIT_LIST")
-[ "${#ENTRIES[@]}" -gt 0 ] || die "no circuit entries parsed from $CIRCUIT_LIST"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -99,6 +98,7 @@ for entry in "${ENTRIES[@]}"; do
   out="$WORK/out/$name"; mkdir -p "$out"
 
   if [ -z "$verifier" ]; then
+    [ -f "$KAGE_LIB" ] || die "required file missing: $KAGE_LIB (it pins INTENT_VK_HASH for $name)"
     run_bb write_vk -b "$artifact" -o "$out" -t noir-recursive
     derived="$(norm_hex "$(od -An -tx1 -v "$out/vk_hash" | tr -d ' \n')")"
     DERIVED[$name]="$derived"
@@ -136,6 +136,7 @@ done
 mapfile -t PINNED_ONLY < <(tr '\n' ' ' < "$CIRCUIT_LIST" \
   | grep -oE '\{ *name: *"[a-z0-9_]+", *vkHash: *"0x[0-9a-fA-F]{64}",? *\}' \
   | sed -nE 's/.*name: *"([a-z0-9_]+)".*vkHash: *"(0x[0-9a-fA-F]{64})".*/\1|\2/p')
+[ $(( ${#ENTRIES[@]} + ${#PINNED_ONLY[@]} )) -gt 0 ] || die "no circuit entries parsed from $CIRCUIT_LIST"
 for entry in "${PINNED_ONLY[@]}"; do
   name="${entry%%|*}"; want="$(norm_hex "${entry#*|}")"
   SEEN[$name]=1
@@ -155,7 +156,8 @@ for artifact in "$TARGET"/*.json; do
   name="$(basename "$artifact" .json)"
   [ -n "${SEEN[$name]:-}" ] || drift "compiled program $name has no VK pin (add it to packages/prover/scripts/circuits.js)"
 done
-want_keys="$(printf '%s\n' "${evm_names[@]}" | sort | tr '\n' ' ')"
+want_keys=""
+[ "${#evm_names[@]}" -eq 0 ] || want_keys="$(printf '%s\n' "${evm_names[@]}" | sort | tr '\n' ' ')"
 for file in "$MANIFEST" "$GOLDEN"; do
   keys="$(jq -r 'keys[]' "$file" | sort | tr '\n' ' ')"
   [ "$keys" = "$want_keys" ] || drift "${file#"$ROOT"/} covers [$keys], want exactly [$want_keys]"

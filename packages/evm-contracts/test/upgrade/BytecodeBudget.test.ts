@@ -14,17 +14,6 @@ const BUDGETS: Record<string, number> = {
   "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 9082,
   "libraries/PublicMemoLib.sol/PublicMemoLib.json": 1306,
   "governance/VerifierRegistry.sol/VerifierRegistry.json": 9901,
-  "verifiers/KageVerifier.sol/HonkVerifier.json": 18185,
-  "verifiers/JoinMultisigVerifier.sol/HonkVerifier.json": 17066,
-  "verifiers/TransferMultisigVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/SplitMultisigVerifier.sol/HonkVerifier.json": 17068,
-  "verifiers/JoinVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/SplitVerifier.sol/HonkVerifier.json": 17066,
-  "verifiers/TransferVerifier.sol/HonkVerifier.json": 17067,
-  "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16856,
-  "verifiers/WithdrawMultisigVerifier.sol/HonkVerifier.json": 17068,
-  "verifiers/PublicClaimVerifier.sol/HonkVerifier.json": 16856,
-  "verifiers/DepositVerifier.sol/HonkVerifier.json": 16856,
 };
 
 const WARN_RATIO = 0.95;

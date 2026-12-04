@@ -211,21 +211,7 @@ const solc = (runs: number) => ({
 // `--optimized` output they are ~16KB with ~8.4KB of EIP-170 headroom, so the runtime tuning that would have
 // overflowed the pre-5.0 non-optimized verifiers now fits comfortably. Sizes are pinned by BytecodeBudget.
 const VERIFIER_OVERRIDES = Object.fromEntries(
-  [
-    "DepositVerifier",
-    "WithdrawVerifier",
-    "TransferVerifier",
-    "JoinVerifier",
-    "SplitVerifier",
-    "PublicClaimVerifier",
-    "WithdrawMultisigVerifier",
-    "TransferMultisigVerifier",
-    "SplitMultisigVerifier",
-    "JoinMultisigVerifier",
-    "KageVerifier",
-    "KeystoreRegisterVerifier",
-    "KeystoreRotateVerifier",
-  ].map((name) => [
+  ([] as string[]).map((name) => [
     `contracts/verifiers/${name}.sol`,
     solc(RUNTIME_TUNED_RUNS),
   ]),

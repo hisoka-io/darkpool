@@ -1,29 +1,11 @@
 mod common;
-mod multisig;
-mod spend;
-mod harness;
 mod index_uniqueness;
-mod poseidon2_arity;
-pub mod mint;
-pub mod mutation;
 
-pub use common::{conservation, note, test_fixtures};
-use common::{dem, domains, even_y, kem, note_nullifier, owner, subgroup};
-pub use multisig::frost;
-pub use spend::{open_multisig_note, verify_spend};
+pub use common::conservation;
 
 use poseidon::poseidon2::Poseidon2;
 
 pub global TREE_DEPTH: u32 = 32;
-
-// BabyJubJub prime-order subgroup order: https://docs.iden3.io/publications/pdfs/Baby-Jubjub.pdf
-pub global SUBORDER: Field =
-    2736030358979909402780800718157159386076813972158567259200215660948447373041;
-
-pub fn assert_subgroup_scalar(x: Field) {
-    assert(x != 0, "scalar must be non-zero");
-    assert(x.lt(SUBORDER), "scalar not in BabyJubJub prime-order subgroup");
-}
 
 pub fn lean_imt_inclusion_proof<let MAX_DEPTH: u32>(
     leaf: Field,
@@ -64,16 +46,6 @@ pub fn test_lean_imt_inclusion_proof() {
     ];
     let root = lean_imt_inclusion_proof(leaf, leaf_index, siblings);
     assert(root == 0x0738cba9a9f3e94b55b9a591c0f0dbd3567358ec0c204e21f565c9d3a744fc3c);
-}
-
-#[test]
-fn test_subgroup_scalar_accepts_max() {
-    assert_subgroup_scalar(SUBORDER - 1);
-}
-
-#[test(should_fail_with = "scalar not in BabyJubJub prime-order subgroup")]
-fn test_subgroup_scalar_rejects_over() {
-    assert_subgroup_scalar(SUBORDER + 1);
 }
 
 // Depth 32 is frozen: it must match the on-chain MERKLE_TREE_DEPTH and the TS LeanIMT default.
