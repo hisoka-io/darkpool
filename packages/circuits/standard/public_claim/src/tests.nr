@@ -94,11 +94,14 @@ fn kat_public_claim() {
     assert(ct[0] == KAT_CT_0);
     assert(ct[4] == KAT_CT_4);
     assert(eph_x == grumpkin::fixed_base(EPH).x);
-    let pt = sponge::decrypt(grumpkin::ecdh_x(EPH, fixtures::compliance_pk()), ct);
-    assert(pt[0] == w.note.packed_head()[0]);
+    let pt = fixtures::assert_compliance_opens(
+        w.note,
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::eph_pub_other_root(EPH),
+        leaf,
+        ct,
+    );
     assert(pt[1] == VALUE as Field);
-    assert(pt[3] == fixtures::spender_owner());
-    assert(pt[4] == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
 }
 
 #[test]
@@ -252,8 +255,8 @@ fn rejects_an_unsigned_claim() {
 
 global KAT_MEMO_ID: Field = 0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9b;
 global KAT_LEAF: Field = 0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9;
-global KAT_CT_0: Field = 0x0efcd63636f003a38857107a79f5a6250f202d45a71927abefea88cc71063163;
-global KAT_CT_4: Field = 0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2;
+global KAT_CT_0: Field = 0x1833e5427fc1a1dd29ec61f5fcdd694ec3eb415da049cadde4e1cd3fe49b18af;
+global KAT_CT_4: Field = 0x2163a7e4e29b514870485bfe3ea17f0ab6b12ad0759ff1bf5b0ef619e6f83044;
 // Computed by wallets note claimMessage.
 global KAT_CLAIM_MESSAGE: Field =
     0x1ef3bb99f16fcc9fbe55d90a9f3813b7d2a00417a3f883303e1bbcd1abf4c8b1;

@@ -1,5 +1,5 @@
 use crate::main;
-use ::shared::{grumpkin, keys, message, mint, sponge, TREE_DEPTH};
+use ::shared::{grumpkin, keys, message, mint, sponge, tags, TREE_DEPTH};
 use ::shared::note::{Note, pack_parents, PARENTS_HIDDEN};
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
@@ -133,23 +133,32 @@ fn kat_transfer() {
 }
 
 #[test]
-fn payee_reads_the_memo_and_compliance_reads_the_payee_nk() {
+fn payee_reads_the_payment_and_compliance_opens_both_outputs() {
     let w = honest();
-    let (_, _, p_leaf, p_eph_x, _, wrap, p_ct, _, _, _) = run(w);
+    let (_, _, p_leaf, p_eph_x, _, wrap, p_ct, c_leaf, _, c_ct) = run(w);
     let eph_y = grumpkin::fixed_base(PAYMENT_EPH).y;
     let cek = mint::unwrap_cek(wrap, fixtures::PAYEE_VIEW, p_eph_x, -eph_y);
-    let pt = sponge::decrypt(cek, p_ct);
+    let pt = sponge::decrypt(tags::ENC, cek, p_leaf, p_ct);
     assert(pt[5] == MEMO[0]);
     assert(pt[6] == MEMO[1]);
     assert(pt[3] == w.payment.owner);
     assert(keys::psi(cek) == w.payment.psi);
     assert(w.payment.leaf() == p_leaf);
-    let cek_c = grumpkin::ecdh_x(
-        fixtures::COMPLIANCE_SECRET,
+    let by_compliance = fixtures::assert_compliance_opens(
+        w.payment,
+        fixtures::payee_nk_x(),
         EmbeddedCurvePoint { x: p_eph_x, y: eph_y },
+        p_leaf,
+        p_ct,
     );
-    assert(cek_c == cek);
-    assert(sponge::decrypt(cek_c, p_ct)[4] == fixtures::payee_nk_x());
+    assert(by_compliance == pt);
+    let _ = fixtures::assert_compliance_opens(
+        w.change,
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::eph_pub_other_root(CHANGE_EPH),
+        c_leaf,
+        c_ct,
+    );
     let payee_nk = grumpkin::fixed_base(fixtures::PAYEE_NK);
     let c = fixtures::compliance_pk();
     assert(
@@ -303,10 +312,10 @@ global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1
 global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fd;
 global KAT_PAYMENT_LEAF: Field = 0x19d577e4b52c55ff4b6a781d516651e69fd8370dcbca9c505ecb53d9016e1ef8;
 global KAT_WRAP: Field = 0x06968438cfa3b83f544af27f20bd8b27fe1d68e3b2a5a0c197cd4af19117b576;
-global KAT_PAYMENT_CT_0: Field = 0x1bda650e1f02491dc0cda09641d7ce09a5e030fb585ffdd66d98d9388acf1ad0;
-global KAT_PAYMENT_CT_6: Field = 0x1739ba408b79485fd1b6dc6c6a3e0486dbdaee7fcb3cd8290ea845cefa41f1ef;
+global KAT_PAYMENT_CT_0: Field = 0x0c13d2487fe66eb3ee1cb1bdf0404e58c28ebf9466ff35c6d02d9b1e7df50082;
+global KAT_PAYMENT_CT_6: Field = 0x19e3209b86c95b1026d73f933dd2bf84c02faf9840aa7d8336279d987b6694e1;
 global KAT_CHANGE_LEAF: Field = 0x05dbd9f1f3cefa3347499b3af0df0af8e4e751be1deec72ae21fe7e443384e8d;
-global KAT_CHANGE_CT_4: Field = 0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2;
+global KAT_CHANGE_CT_4: Field = 0x0939a738a8768d069e94f6d1409152753dd3fef037e4bfa8b7d97f165d56ed69;
 
 global BIG_EPH: Field = 0x2000000000000000000000000000000000000000000000000000000000000000;
 global Q_MINUS_P: Field = 147946756881789318990833708069417712966;

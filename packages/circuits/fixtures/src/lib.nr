@@ -3,6 +3,7 @@
 use shared::grumpkin;
 use shared::keys;
 use shared::note::{Note, NOTE_VERSION};
+use shared::{sponge, tags};
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
 pub global COMPLIANCE_SECRET: Field = 0x0c0ffee;
@@ -62,6 +63,35 @@ pub fn output_note(value: u128, owner: Field, parents: Field, eph: Field) -> Not
         parents,
         c.x,
     )
+}
+
+// Compliance opens an output from public data and c alone: the output's eph_pub (either y root, since the shared x
+// ignores its sign), leaf and ciphertext. The keystream is keyed by the CEK and the leaf; every plaintext word must
+// match the note, and the note must hash to the public leaf.
+pub fn assert_compliance_opens<let N: u32>(
+    note: Note,
+    nk_x: Field,
+    eph_pub: EmbeddedCurvePoint,
+    leaf: Field,
+    ct: [Field; N],
+) -> [Field; N] {
+    let cek = grumpkin::ecdh_x(COMPLIANCE_SECRET, eph_pub);
+    let pt = sponge::decrypt(tags::ENC, cek, leaf, ct);
+    let head = note.packed_head();
+    assert(pt[0] == head[0], "compliance read a wrong head word 0");
+    assert(pt[1] == head[1], "compliance read a wrong head word 1");
+    assert(pt[2] == note.conditions_hash, "compliance read a wrong rule word");
+    assert(pt[3] == note.owner, "compliance read a wrong owner");
+    assert(pt[4] == nk_x, "compliance read a wrong NK.x");
+    assert(keys::psi(cek) == note.psi, "compliance CEK does not give the note's psi");
+    assert(note.leaf() == leaf, "the opened note does not hash to the public leaf");
+    pt
+}
+
+// The negated ephemeral point: what a decryptor recovers from eph_x when it picks the other square root.
+pub fn eph_pub_other_root(eph: Field) -> EmbeddedCurvePoint {
+    let p = grumpkin::fixed_base(eph);
+    EmbeddedCurvePoint { x: p.x, y: -p.y }
 }
 
 // Signs m under AK = G with nonce k; fails if k + e wraps mod p, where the Field sum would not be the mod-q z.

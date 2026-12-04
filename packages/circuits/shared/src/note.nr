@@ -105,6 +105,22 @@ fn kat_core_leaf_and_head() {
     assert(head[1] == 0x40000000200000000000000000000000000000064);
 }
 
+// Asset fills the low 232 bits of word 0 and value the low 128 bits of word 1, with nothing else below them, so
+// adding them to a head packed with both at zero gives the full head.
+#[test]
+fn asset_and_value_sit_alone_in_the_low_bits_of_words_0_and_1() {
+    let note = kat_note();
+    let mut empty = kat_note();
+    empty.asset_id = 0;
+    empty.value = 0;
+    let full = note.packed_head();
+    let head = empty.packed_head();
+    assert(full[0] == head[0] + note.asset_id);
+    assert(full[1] == head[1] + 100);
+    assert(head[0] == TWO_POW_240);
+    assert(head[1] == 0x400000002 * TWO_POW_128);
+}
+
 // The KAT core is the hash of exactly these seven words and the leaf of exactly these three: a field added to
 // either preimage changes a width or a digest here.
 #[test]

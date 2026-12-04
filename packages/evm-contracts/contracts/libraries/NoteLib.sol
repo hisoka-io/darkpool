@@ -133,6 +133,23 @@ library NoteLib {
         return taggedHash(TAG_LEAF, input);
     }
 
+    /// @notice Completes words 0 and 1 of a partial note's ciphertext, which the proof encrypted with asset and value
+    /// at zero. The cipher only adds, and a partial note's stream is keyed by its content key and core, which excludes
+    /// asset and value, so the result is the ciphertext of the completed note under that same stream.
+    /// @dev Same ranges as noteLeaf; both words must be canonical, as the proof outputs them.
+    function completeCiphertextHead(
+        uint256 ct0,
+        uint256 ct1,
+        uint256 id,
+        uint256 value
+    ) internal pure returns (uint256, uint256) {
+        if (ct0 >= FR) revert NonCanonicalField(ct0);
+        if (ct1 >= FR) revert NonCanonicalField(ct1);
+        if (value >> 128 != 0) revert NoteValueOutOfRange(value);
+        if (id >> 232 != 0) revert AssetIdOutOfRange(id);
+        return (addmod(ct0, id, FR), addmod(ct1, value, FR));
+    }
+
     /// @notice owner = H_OWNER([AK.x, AK.y, NK.x]); both keys must be Grumpkin points.
     function owner(
         uint256 akX,

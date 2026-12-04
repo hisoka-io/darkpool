@@ -1,5 +1,5 @@
 use crate::main;
-use ::shared::{grumpkin, keys, sponge};
+use ::shared::{grumpkin, keys};
 use ::shared::note::Note;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
@@ -35,15 +35,20 @@ fn run(w: Witness) -> (Field, Field, Field, Field, [Field; 5]) {
 
 #[test]
 fn kat_deposit() {
-    let (leaf, eph_x, value, asset, ct) = run(honest());
+    let w = honest();
+    let (leaf, eph_x, value, asset, ct) = run(w);
     assert(leaf == KAT_LEAF);
     assert(eph_x == grumpkin::fixed_base(EPH).x);
     assert(value == 100);
     assert(asset == fixtures::ASSET);
-    let cek = grumpkin::ecdh_x(EPH, fixtures::compliance_pk());
-    let pt = sponge::decrypt(cek, ct);
-    assert(pt[4] == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
-    assert(pt[3] == fixtures::spender_owner());
+    assert(ct[0] == KAT_CT_0);
+    let _ = fixtures::assert_compliance_opens(
+        w.note,
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::eph_pub_other_root(EPH),
+        leaf,
+        ct,
+    );
 }
 
 #[test(should_fail_with = "deposit owner does not match its keys")]
@@ -124,3 +129,4 @@ fn deposit_owner_derives_the_same_owner_as_a_spend() {
 }
 
 global KAT_LEAF: Field = 0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9;
+global KAT_CT_0: Field = 0x1833e5427fc1a1dd29ec61f5fcdd694ec3eb415da049cadde4e1cd3fe49b18af;

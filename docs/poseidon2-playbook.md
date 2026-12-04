@@ -22,19 +22,19 @@ fails a test in each:
 `wallets/src/__tests__/note.test.ts`, list every Poseidon2 call of the note format as (tag, input count) and fail
 when two sites share a capacity word `count * 2^64 + tag`. The sites, by what a weakness would expose:
 
-| Purpose                 | Inputs | Tag                     | A collision or preimage would let an attacker |
-| ----------------------- | ------ | ----------------------- | --------------------------------------------- |
-| note core               | 7      | `CORE`                  | open one leaf as two notes                    |
-| note leaf               | 3      | `LEAF`                  | open one leaf as two notes                    |
-| tree node               | 3      | none; input 2 is level  | prove membership of an absent leaf            |
-| nullifier               | 3      | `NF`                    | spend one note under two nullifiers           |
-| psi                     | 1      | `PSI`                   | link or forge the per-note secret             |
-| owner                   | 3      | `OWNER`                 | spend a note under another key                |
-| keystream, cek wrap pad | -, 1   | `ENC`, `WRAP`           | read note contents                            |
-| rule hash               | 9      | `RULE`                  | swap one rule for another                     |
-| public memo id          | 5      | `CLAIM`                 | claim one public memo as another              |
-| spend messages          | 3 to 7 | `MSG_*`                 | reuse a signature for another action          |
-| FROST challenge         | 6      | none; input 0 is domain | reuse a group signature                       |
+| Purpose                 | Inputs | Tag                       | A collision or preimage would let an attacker |
+| ----------------------- | ------ | ------------------------- | --------------------------------------------- |
+| note core               | 7      | `CORE`                    | open one leaf as two notes                    |
+| note leaf               | 3      | `LEAF`                    | open one leaf as two notes                    |
+| tree node               | 3      | none; input 2 is level    | prove membership of an absent leaf            |
+| nullifier               | 3      | `NF`                      | spend one note under two nullifiers           |
+| psi                     | 1      | `PSI`                     | link or forge the per-note secret             |
+| owner                   | 3      | `OWNER`                   | spend a note under another key                |
+| keystream, cek wrap pad | -, 1   | `ENC`, `ENC_CORE`, `WRAP` | read note contents                            |
+| rule hash               | 9      | `RULE`                    | swap one rule for another                     |
+| public memo id          | 5      | `CLAIM`                   | claim one public memo as another              |
+| spend messages          | 3 to 7 | `MSG_*`                   | reuse a signature for another action          |
+| FROST challenge         | 6      | none; input 0 is domain   | reuse a group signature                       |
 
 ## When a weakening is published
 

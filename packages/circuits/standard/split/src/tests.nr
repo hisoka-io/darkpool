@@ -85,13 +85,36 @@ fn run(w: Witness) -> (Field, Field, Field, Field, [Field; 5], Field, Field, [Fi
 
 #[test]
 fn kat_split() {
-    let (nf, root, leaf_1, eph_x_1, _, leaf_2, eph_x_2, _) = run(signed(unsigned()));
+    let (nf, root, leaf_1, eph_x_1, ct_1, leaf_2, eph_x_2, ct_2) = run(signed(unsigned()));
     assert(nf == KAT_NF);
     assert(root == KAT_ROOT);
     assert(leaf_1 == KAT_LEAF_1);
     assert(leaf_2 == KAT_LEAF_2);
     assert(eph_x_1 == grumpkin::fixed_base(EPH_1).x);
     assert(eph_x_2 == grumpkin::fixed_base(EPH_2).x);
+    assert(ct_1[0] == KAT_CT_1_0);
+    assert(ct_2[0] == KAT_CT_2_0);
+}
+
+#[test]
+fn compliance_opens_both_outputs() {
+    let w = signed(unsigned());
+    let (_, _, leaf_1, _, ct_1, leaf_2, _, ct_2) = run(w);
+    let nk_x = grumpkin::fixed_base(fixtures::SPENDER_NK).x;
+    let _ = fixtures::assert_compliance_opens(
+        w.out_1,
+        nk_x,
+        fixtures::eph_pub_other_root(EPH_1),
+        leaf_1,
+        ct_1,
+    );
+    let _ = fixtures::assert_compliance_opens(
+        w.out_2,
+        nk_x,
+        fixtures::eph_pub_other_root(EPH_2),
+        leaf_2,
+        ct_2,
+    );
 }
 
 #[test(should_fail_with = "spend signature invalid")]
@@ -181,6 +204,8 @@ global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1
 global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fd;
 global KAT_LEAF_1: Field = 0x2f6a7f6684d8f71ea0a39d6688f6a901fabd0d13f73e9b847a0d7fc04bd25f84;
 global KAT_LEAF_2: Field = 0x2c758595db801b8a0c40d24a427239ed4f1c8e8948649db336b419cb4c20d253;
+global KAT_CT_1_0: Field = 0x2fe8ab50cac589b5450ce14bd2158c41c8533d5eb4c908c8718ceffb69e585ed;
+global KAT_CT_2_0: Field = 0x223872b4da185404fbe74fd8797b95e7e0dcaa1fc6ac86c77e8c0df174595113;
 
 global BIG_EPH: Field = 0x2000000000000000000000000000000000000000000000000000000000000000;
 global Q_MINUS_P: Field = 147946756881789318990833708069417712966;

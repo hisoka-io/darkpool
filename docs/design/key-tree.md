@@ -246,12 +246,13 @@ to another payee gets another CEK` checks both cases.
   a small lane index once through PSS. It then deposits on its own lane offline, and a restore scans lanes and counters
   up to a gap limit. Two devices that share a lane and reuse a counter publish the same self tag (`eph_pub.x`) on two
   deposits, which links those two deposits for every observer. Lane enrolment is what prevents it.
-- **Retries and the keystream.** A retry that repeats an ephemeral repeats the CEK. In that case the format's keystream
-  `perm([cek, 0, 0, ENC])` repeats too, and an observer of both ciphertexts gets the difference of the plaintexts.
-  Keying the keystream by the note's leaf commitment as well, `perm([cek, leaf, 0, ENC])`, means two notes that share
-  a CEK share a keystream only if they share every field the leaf commits to. In that case those ciphertext words are
-  equal and reveal nothing. Cost: **0 gates** (252 against 252, section 13). The leaf commitment is already public, so
-  the decryptor has it before decrypting. The two memo words of a payment are outside the leaf commitment, so a retry
+- **Retries and the keystream.** A retry that repeats an ephemeral repeats the CEK. A stream keyed by the CEK alone,
+  `perm([cek, 0, 0, ENC])`, would repeat too, and an observer of both ciphertexts would get the difference of the
+  plaintexts. The note format therefore keys a minted note's stream by its leaf commitment as well,
+  `perm([cek, leaf, 0, ENC])` (note-format section 8), so two notes that share a CEK share a keystream only if they
+  share every field the leaf commits to. In that case those ciphertext words are equal and reveal nothing. Cost:
+  **0 gates** (252 against 252, section 13). The leaf commitment is already public, so the decryptor has it before
+  decrypting. A partial note is keyed by its public core instead, since its circuit never sees asset or value. The two memo words of a payment are outside the leaf commitment, so a retry
   that changes only the memo leaks the memo difference. The wallet rule is that the memo is part of the persisted
   payment: a different memo means a different first input. The alternative is for the note format to commit a memo
   hash in the leaf (section 11). The decryptor cannot absorb the memo itself, because it learns the memo only by
@@ -363,7 +364,7 @@ compliance sees `NK_d.x` exactly as the note format lets it see `NK.x`.
 | nullifier witness       | the wallet reduces `nk + rn_d` mod Q and negates in `[P, Q)`; no circuit change                    | note format (spend wallet) |
 | per-payment tag         | mint computes `H_PAY_TAG([V_d.x, lane, k])` instead of `V.x` (+75 gates)                           | note format (mint)         |
 | reply-lane memo type    | register a memo type that carries a payer's lane in its first contact                              | note format (memo types)   |
-| leaf-keyed keystream    | `perm([cek, leaf, 0, ENC])` (0 gates); optionally commit a memo hash in the leaf                   | note format (cipher, leaf) |
+| leaf-keyed keystream    | `perm([cek, leaf, 0, ENC])` (0 gates, built); optionally commit a memo hash in the leaf            | note format (cipher, leaf) |
 | nullifier index         | serve outputs of the transaction that spent `nf`                                                   | Raven                      |
 | tag window              | the first-contact tag with a since-leaf cursor plus `W` tags per known lane                        | Raven                      |
 | lanes, contacts, groups | per-lane counters, contact book, issued `d` set, device lanes, group secrets per member            | PSS                        |

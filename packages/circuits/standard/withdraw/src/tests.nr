@@ -1,5 +1,5 @@
 use crate::main;
-use ::shared::{grumpkin, keys, message, sponge, TREE_DEPTH};
+use ::shared::{grumpkin, keys, message, TREE_DEPTH};
 use ::shared::note::{Note, pack_parents};
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
@@ -111,19 +111,15 @@ fn kat_withdraw() {
 #[test]
 fn compliance_decrypts_the_change_and_reads_nk() {
     let w = honest();
-    let (_, _, _, _, eph_x, ct) = run(w);
-    let eph_y = grumpkin::fixed_base(CHANGE_EPH).y;
-    let cek = grumpkin::ecdh_x(
-        fixtures::COMPLIANCE_SECRET,
-        EmbeddedCurvePoint { x: eph_x, y: -eph_y },
+    let (_, _, _, change_leaf, eph_x, ct) = run(w);
+    assert(eph_x == fixtures::eph_pub_other_root(CHANGE_EPH).x);
+    let _ = fixtures::assert_compliance_opens(
+        w.change,
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::eph_pub_other_root(CHANGE_EPH),
+        change_leaf,
+        ct,
     );
-    let pt = sponge::decrypt(cek, ct);
-    let head = w.change.packed_head();
-    assert(pt[0] == head[0]);
-    assert(pt[1] == head[1]);
-    assert(pt[3] == w.change.owner);
-    assert(pt[4] == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
-    assert(keys::psi(cek) == w.change.psi);
 }
 
 #[test]
@@ -277,5 +273,5 @@ fn rejects_change_rule() {
 global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
 global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fd;
 global KAT_CHANGE_LEAF: Field = 0x05dbd9f1f3cefa3347499b3af0df0af8e4e751be1deec72ae21fe7e443384e8d;
-global KAT_CT_0: Field = 0x0efcd63636f003a38857107a79f5a6250f202d45a71927abefea88cc71063163;
-global KAT_CT_4: Field = 0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2;
+global KAT_CT_0: Field = 0x0f2953b92f875f59c203505692261a93d112cba36b158d168c12cb80cab35c6a;
+global KAT_CT_4: Field = 0x0939a738a8768d069e94f6d1409152753dd3fef037e4bfa8b7d97f165d56ed69;

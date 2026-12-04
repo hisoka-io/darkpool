@@ -141,6 +141,41 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(FR);
   });
 
+  it("completes a partial ciphertext head into the completed note's", async () => {
+    // The transfer fixture's payment output as a partial note: encrypted under its core with asset and value at
+    // zero (Noir mint.nr, wallets note.test.ts).
+    const partial = [
+      0x1a5fd6b1a71fb784d0eafc9ea61e76e6b3fb062e3c197901f230adff36b3e476n,
+      0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741cfn,
+    ] as const;
+    const full = [
+      0x1a5fd6b1a71fb784d0eafc9fb852cd5f440d3a84b4a98b3648a93e116b0a5d06n,
+      0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741f7n,
+    ];
+    expect(
+      await lib.completeCiphertextHead(partial[0], partial[1], ASSET, 40n),
+    ).to.deep.equal(full);
+    expect(
+      await lib.completeCiphertextHead(FR - 1n, FR - 2n, 1n, 3n),
+    ).to.deep.equal([0n, 1n]);
+    await expect(lib.completeCiphertextHead(FR, partial[1], ASSET, 40n))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
+    await expect(lib.completeCiphertextHead(partial[0], FR, ASSET, 40n))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
+    await expect(
+      lib.completeCiphertextHead(partial[0], partial[1], ASSET, 1n << 128n),
+    )
+      .to.be.revertedWithCustomError(lib, "NoteValueOutOfRange")
+      .withArgs(1n << 128n);
+    await expect(
+      lib.completeCiphertextHead(partial[0], partial[1], 1n << 232n, 40n),
+    )
+      .to.be.revertedWithCustomError(lib, "AssetIdOutOfRange")
+      .withArgs(1n << 232n);
+  });
+
   it("hashes the nullifier the circuits and the wallet derive", async () => {
     // nf = H_NF([(nk * C_mint).x, psi, leaf_index]) for nk = 8, C = 0x0c0ffee * G, psi 0x0a11ce, index 1; the
     // shared x comes from the Grumpkin multiplication the contract never performs.

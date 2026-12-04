@@ -10,7 +10,9 @@ import {
   FR_MODULUS,
   LEAF_WIDTH,
   Note,
+  NoteDecryptError,
   NoteFormatError,
+  NoteRow,
   PARENTS_HIDDEN,
   SCHNORR_DOMAIN,
   SpongeTagError,
@@ -38,6 +40,8 @@ import {
   nullifier,
   nullifierFromCompliance,
   keyOwner,
+  openNote,
+  pointFromX,
   packParents,
   packedHead,
   paymentPlaintext,
@@ -135,16 +139,21 @@ describe("note sponge and tags", () => {
     expect((await taggedHash(TAG.PSI, [fr(7n)])).toBigInt()).toBe(
       0x20c32287e7d68992157f9888eaaed4939a6a3a2198f2bac95f5c30c04ba2837cn,
     );
-    const ks = (await keystream(fr(0x1234n), 7)).map((k) => k.toBigInt());
-    expect(ks[0]).toBe(
-      0x01671908a114ba7271bf194d5497d4cca943db382e0e72e84e1126c9e234fcccn,
+    const ks = (await keystream(TAG.ENC, fr(0x1234n), fr(0x5678n), 7)).map(
+      (k) => k.toBigInt(),
     );
-    expect(ks[3]).toBe(
-      0x2c4b555e0a7a8e2849094c3b7065387b9ae37a80772251ac41b691edc7bf1c4an,
-    );
-    expect(ks[6]).toBe(
-      0x262852c25cb1fc552aad043e1c296607b81b91a9e7f046f0aa3d1c2805bbbd68n,
-    );
+    expect([ks[0], ks[3], ks[6]]).toEqual([
+      0x240839361ed919639c510b0d03079755f06e139dfb2aed736d54df85a7810961n,
+      0x070cd56652aa849ad96cafbec1d0c0c3d676fd1f27a65b639101d9f92c2f1a26n,
+      0x1d08578cd3fa7d8302934ca1b570e51bff62d59a9e65cf094fb54cf1eb8621bfn,
+    ]);
+    const core = (
+      await keystream(TAG.ENC_CORE, fr(0x1234n), fr(0x5678n), 7)
+    ).map((k) => k.toBigInt());
+    expect([core[0], core[6]]).toEqual([
+      0x29a691c705e295e590eabb4402064fafbf63574d3e482d4c8cdae5602780a79fn,
+      0x0978953440adfa11f8076a4f35d2374c8dcb9daf8203f1f64870e45f8a35f4e1n,
+    ]);
   });
 
   it("gives every Poseidon2 call site its own capacity word", () => {
@@ -164,6 +173,7 @@ describe("note sponge and tags", () => {
       [TAG.CLAIM, 5n],
       [TAG.MSG_CLAIM, 3n],
       [TAG.ENC, 0n],
+      [TAG.ENC_CORE, 0n],
       [TAG.RULE, 9n],
       [0n, 3n],
       [0n, 6n],
@@ -178,11 +188,17 @@ describe("note sponge and tags", () => {
     );
   });
 
-  it("round-trips the cipher and garbles under a wrong key", async () => {
+  it("round-trips the cipher and garbles under a wrong key or seed", async () => {
     const pt = [1n, 2n, 3n, 4n, 5n, 6n, 7n];
-    const ct = await encryptWords(0x1234n, pt);
-    expect(await decryptWords(0x1234n, ct)).toEqual(pt);
-    expect((await decryptWords(0x1235n, ct))[0]).not.toBe(1n);
+    const ct = await encryptWords(0x1234n, { leaf: 0x5678n }, pt);
+    expect(await decryptWords(0x1234n, { leaf: 0x5678n }, ct)).toEqual(pt);
+    for (const [cek, seed] of [
+      [0x1235n, { leaf: 0x5678n }],
+      [0x1234n, { leaf: 0x5679n }],
+      [0x1234n, { core: 0x5678n }],
+    ] as const) {
+      expect((await decryptWords(cek, seed, ct))[0]).not.toBe(1n);
+    }
   });
 });
 
@@ -289,6 +305,234 @@ describe("note leaf and packing", () => {
     expect(() => assetId(token, 1n << 64n)).toThrow(
       "chain id must be in [1, 2^64)",
     );
+  });
+});
+
+describe("note cipher: keyed by the CEK and the leaf, or the core for a partial note", () => {
+  async function minted(
+    value: bigint,
+    owner: bigint,
+    parents: bigint,
+    eph: bigint,
+  ) {
+    const c = await fixedBase(COMPLIANCE_SECRET);
+    const { leafPsi, cek, ephX } = await mintPsi(eph, c);
+    const n = note(value, owner, leafPsi, parents, c.x);
+    return { n, cek, ephX, leaf: await noteLeaf(n) };
+  }
+
+  const spenderOwner = async () =>
+    keyOwner(await fixedBase(SPENDER_ASK), (await fixedBase(SPENDER_NK)).x);
+  const payeeOwner = async () =>
+    keyOwner(await fixedBase(PAYEE_ASK), (await fixedBase(PAYEE_NK)).x);
+
+  // The payment output of the transfer fixture, and its partial form under the core seed.
+  async function payment() {
+    const pay = await minted(
+      40n,
+      await payeeOwner(),
+      PARENTS_HIDDEN,
+      PAYMENT_EPH,
+    );
+    const nkX = (await fixedBase(PAYEE_NK)).x;
+    const core = await noteCore(pay.n);
+    const empty: Note = { ...pay.n, assetId: 0n, value: 0n };
+    return { ...pay, nkX, core, empty };
+  }
+
+  // Compliance holds c and reads eph_x, the leaf or the posted core, and the ciphertext from the chain.
+  async function complianceOpens(ephX: bigint, row: NoteRow) {
+    const c = await fixedBase(COMPLIANCE_SECRET);
+    const cek = await ecdhX(COMPLIANCE_SECRET, await pointFromX(ephX));
+    return openNote(cek, c.x, row);
+  }
+
+  it("lets compliance open every output kind from public data and c", async () => {
+    const spender = await spenderOwner();
+    const spenderNkX = (await fixedBase(SPENDER_NK)).x;
+    const selfOutputs = [
+      await minted(100n, spender, 0n, CHANGE_EPH),
+      await minted(60n, spender, packParents(1n, 0n), CHANGE_EPH),
+      await minted(30n, spender, packParents(1n, 0n), CHANGE_EPH),
+      await minted(70n, spender, packParents(1n, 0n), PAYMENT_EPH),
+      await minted(100n, spender, packParents(1n, 2n), CHANGE_EPH),
+    ];
+    for (const o of selfOutputs) {
+      const ciphertext = await encryptWords(
+        o.cek,
+        { leaf: o.leaf },
+        selfPlaintext(o.n, spenderNkX),
+      );
+      expect(
+        await complianceOpens(o.ephX, { ciphertext, leaf: o.leaf }),
+      ).toEqual({ note: o.n, nkX: spenderNkX, memo: null, seed: "leaf" });
+    }
+
+    const pay = await payment();
+    const payCt = await encryptWords(
+      pay.cek,
+      { leaf: pay.leaf },
+      paymentPlaintext(pay.n, pay.nkX, MEMO),
+    );
+    expect(
+      await complianceOpens(pay.ephX, { ciphertext: payCt, leaf: pay.leaf }),
+    ).toEqual({ note: pay.n, nkX: pay.nkX, memo: MEMO, seed: "leaf" });
+
+    const posted = await encryptWords(
+      pay.cek,
+      { core: pay.core },
+      selfPlaintext(pay.empty, pay.nkX),
+    );
+    expect(
+      await complianceOpens(pay.ephX, { ciphertext: posted, core: pay.core }),
+    ).toEqual({ note: pay.empty, nkX: pay.nkX, memo: null, seed: "core" });
+    const completed = [
+      (posted[0] + ASSET) % FR_MODULUS,
+      (posted[1] + 40n) % FR_MODULUS,
+      ...posted.slice(2),
+    ];
+    expect(
+      await complianceOpens(pay.ephX, {
+        ciphertext: completed,
+        leaf: pay.leaf,
+        core: pay.core,
+      }),
+    ).toEqual({ note: pay.n, nkX: pay.nkX, memo: null, seed: "core" });
+  });
+
+  it("lets the payee open its payment through the wrapped CEK", async () => {
+    const pay = await payment();
+    const ciphertext = await encryptWords(
+      pay.cek,
+      { leaf: pay.leaf },
+      paymentPlaintext(pay.n, pay.nkX, MEMO),
+    );
+    const wrap = await wrapCek(
+      pay.cek,
+      PAYMENT_EPH,
+      await fixedBase(PAYEE_VIEW),
+    );
+    const cek = await unwrapCek(wrap, PAYEE_VIEW, pay.ephX);
+    expect(
+      await openNote(cek, pay.n.cMintX, { ciphertext, leaf: pay.leaf }),
+    ).toEqual({ note: pay.n, nkX: pay.nkX, memo: MEMO, seed: "leaf" });
+  });
+
+  it("gives a retry that changes only the amount a new stream in every word", async () => {
+    const owner = await payeeOwner();
+    const nkX = (await fixedBase(PAYEE_NK)).x;
+    const a = await minted(40n, owner, PARENTS_HIDDEN, PAYMENT_EPH);
+    const b = await minted(41n, owner, PARENTS_HIDDEN, PAYMENT_EPH);
+    expect(a.cek).toBe(b.cek);
+    const ctA = await encryptWords(
+      a.cek,
+      { leaf: a.leaf },
+      paymentPlaintext(a.n, nkX, MEMO),
+    );
+    const ctB = await encryptWords(
+      b.cek,
+      { leaf: b.leaf },
+      paymentPlaintext(b.n, nkX, MEMO),
+    );
+    for (let i = 0; i < ctA.length; i++) expect(ctA[i]).not.toBe(ctB[i]);
+  });
+
+  it("completes a partial note by adding asset and value to its core-keyed ciphertext", async () => {
+    const pay = await payment();
+    expect(await noteCore(pay.empty)).toBe(pay.core);
+    const partial = await encryptWords(
+      pay.cek,
+      { core: pay.core },
+      selfPlaintext(pay.empty, pay.nkX),
+    );
+    const full = await encryptWords(
+      pay.cek,
+      { core: pay.core },
+      selfPlaintext(pay.n, pay.nkX),
+    );
+    expect(partial.slice(0, 2)).toEqual([
+      0x1a5fd6b1a71fb784d0eafc9ea61e76e6b3fb062e3c197901f230adff36b3e476n,
+      0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741cfn,
+    ]);
+    expect(full.slice(0, 2)).toEqual([
+      0x1a5fd6b1a71fb784d0eafc9fb852cd5f440d3a84b4a98b3648a93e116b0a5d06n,
+      0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741f7n,
+    ]);
+    expect((partial[0] + ASSET) % FR_MODULUS).toBe(full[0]);
+    expect((partial[1] + 40n) % FR_MODULUS).toBe(full[1]);
+    expect(partial.slice(2)).toEqual(full.slice(2));
+  });
+
+  it("refuses every wrong seed through the leaf check and never returns noise", async () => {
+    const pay = await payment();
+    const cMintX = pay.n.cMintX;
+    const pt = selfPlaintext(pay.n, pay.nkX);
+    const leafKeyed = await encryptWords(pay.cek, { leaf: pay.leaf }, pt);
+    const coreKeyed = await encryptWords(pay.cek, { core: pay.core }, pt);
+    const refused: [bigint, bigint, NoteRow][] = [
+      [pay.cek, cMintX, { ciphertext: coreKeyed, leaf: pay.leaf }],
+      [pay.cek, cMintX, { ciphertext: leafKeyed, core: pay.core }],
+      [
+        pay.cek,
+        cMintX,
+        { ciphertext: coreKeyed, leaf: pay.leaf, core: pay.core + 1n },
+      ],
+      [pay.cek, cMintX + 1n, { ciphertext: leafKeyed, leaf: pay.leaf }],
+      [pay.cek + 1n, cMintX, { ciphertext: leafKeyed, leaf: pay.leaf }],
+      [
+        pay.cek,
+        cMintX,
+        {
+          ciphertext: [leafKeyed[0], leafKeyed[1] + 1n, ...leafKeyed.slice(2)],
+          leaf: pay.leaf,
+        },
+      ],
+      [
+        pay.cek,
+        cMintX,
+        {
+          ciphertext: [
+            ...coreKeyed.slice(0, 2),
+            coreKeyed[2] + 1n,
+            ...coreKeyed.slice(3),
+          ],
+          core: pay.core,
+        },
+      ],
+    ];
+    for (const [cek, x, row] of refused) {
+      await expect(openNote(cek, x, row)).rejects.toBeInstanceOf(
+        NoteDecryptError,
+      );
+    }
+    await expect(
+      openNote(pay.cek, cMintX, {
+        ciphertext: leafKeyed.slice(1),
+        leaf: pay.leaf,
+      }),
+    ).rejects.toThrow("a note has 5 or 7");
+    await expect(
+      openNote(pay.cek, cMintX, { ciphertext: leafKeyed }),
+    ).rejects.toThrow("needs its leaf, its core or both");
+    const both = { leaf: pay.leaf, core: pay.core };
+    expect(
+      (await openNote(pay.cek, cMintX, { ciphertext: leafKeyed, ...both }))
+        .seed,
+    ).toBe("leaf");
+    expect(
+      (await openNote(pay.cek, cMintX, { ciphertext: coreKeyed, ...both }))
+        .seed,
+    ).toBe("core");
+  });
+
+  it("keeps asset alone in the low bits of word 0 and value in word 1", () => {
+    const n = note(100n, 0x11n, 0x22n, 0x400000002n, 0x33n);
+    const [w0, w1] = packedHead(n);
+    const [e0, e1] = packedHead({ ...n, assetId: 0n, value: 0n });
+    expect(w0 - e0).toBe(ASSET);
+    expect(w1 - e1).toBe(100n);
+    expect(e0).toBe(1n << 240n);
+    expect(e1).toBe(0x400000002n << 128n);
   });
 });
 
@@ -407,13 +651,15 @@ describe("note circuit golden vectors", () => {
       0x05dbd9f1f3cefa3347499b3af0df0af8e4e751be1deec72ae21fe7e443384e8dn,
     );
     const cek = await ecdhX(CHANGE_EPH, s.c);
-    const ct = await encryptWords(cek, selfPlaintext(change, s.nkX));
-    expect(ct[0]).toBe(
-      0x0efcd63636f003a38857107a79f5a6250f202d45a71927abefea88cc71063163n,
+    const ct = await encryptWords(
+      cek,
+      { leaf: changeLeaf },
+      selfPlaintext(change, s.nkX),
     );
-    expect(ct[4]).toBe(
-      0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2n,
-    );
+    expect([ct[0], ct[4]]).toEqual([
+      0x0f2953b92f875f59c203505692261a93d112cba36b158d168c12cb80cab35c6an,
+      0x0939a738a8768d069e94f6d1409152753dd3fef037e4bfa8b7d97f165d56ed69n,
+    ]);
     const m = await withdrawMessage(nf, changeLeaf, 40n, ASSET, BOUND);
     const sig = await schnorrSign(SPENDER_ASK, NONCE, m);
     expect(await schnorrVerify(s.ak, sig, m)).toBe(true);
@@ -441,18 +687,17 @@ describe("note circuit golden vectors", () => {
     );
     const ct = await encryptWords(
       cek,
+      { leaf: paymentLeaf },
       paymentPlaintext(payment, payeeNk.x, MEMO),
     );
-    expect(ct[0]).toBe(
-      0x1bda650e1f02491dc0cda09641d7ce09a5e030fb585ffdd66d98d9388acf1ad0n,
-    );
-    expect(ct[6]).toBe(
-      0x1739ba408b79485fd1b6dc6c6a3e0486dbdaee7fcb3cd8290ea845cefa41f1efn,
-    );
+    expect([ct[0], ct[6]]).toEqual([
+      0x0c13d2487fe66eb3ee1cb1bdf0404e58c28ebf9466ff35c6d02d9b1e7df50082n,
+      0x19e3209b86c95b1026d73f933dd2bf84c02faf9840aa7d8336279d987b6694e1n,
+    ]);
     const ephX = (await fixedBase(PAYMENT_EPH)).x;
     const recovered = await unwrapCek(wrap, PAYEE_VIEW, ephX);
     expect(recovered).toBe(cek);
-    const pt = await decryptWords(recovered, ct);
+    const pt = await decryptWords(recovered, { leaf: paymentLeaf }, ct);
     expect(pt.slice(5)).toEqual(MEMO);
     expect(pt[4]).toBe(payeeNk.x);
     expect(
@@ -505,20 +750,33 @@ describe("note circuit golden vectors", () => {
       packParents(1n, 2n),
       CHANGE_EPH,
     );
-    expect(await noteLeaf(out)).toBe(
+    const outLeaf = await noteLeaf(out);
+    expect(outLeaf).toBe(
       0x2fdd5b69e09afa3cb4357a7c4d424235f6c75c8e50756c37600a58b84abd94b5n,
     );
-    expect(await ecdhX(CHANGE_EPH, s.c)).toBe(
+    const cek = await ecdhX(CHANGE_EPH, s.c);
+    expect(cek).toBe(
       0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2n,
     );
+    expect(
+      (
+        await encryptWords(cek, { leaf: outLeaf }, selfPlaintext(out, s.nkX))
+      )[4],
+    ).toBe(0x0c4aedb3acdc8a4e2a89128a7d3bdde7483cee6d4c796e5183ec320aff4ae197n);
     const m = await joinMessage(nfA, nfB, await noteLeaf(out), BOUND);
     expect(
       await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
     ).toBe(true);
   });
 
-  it("deposit and split: leaves match the Noir KATs", async () => {
+  it("deposit and split: leaves and ciphertexts match the Noir KATs", async () => {
     const s = await spender();
+    const self = async (n: Note, eph: bigint) =>
+      encryptWords(
+        await ecdhX(eph, s.c),
+        { leaf: await noteLeaf(n) },
+        selfPlaintext(n, s.nkX),
+      );
     const deposit = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
     expect(await noteLeaf(deposit)).toBe(
       0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n,
@@ -540,6 +798,17 @@ describe("note circuit golden vectors", () => {
     );
     expect(await noteLeaf(out2)).toBe(
       0x2c758595db801b8a0c40d24a427239ed4f1c8e8948649db336b419cb4c20d253n,
+    );
+    const depositCt = await self(deposit, CHANGE_EPH);
+    expect([depositCt[0], depositCt[4]]).toEqual([
+      0x1833e5427fc1a1dd29ec61f5fcdd694ec3eb415da049cadde4e1cd3fe49b18afn,
+      0x2163a7e4e29b514870485bfe3ea17f0ab6b12ad0759ff1bf5b0ef619e6f83044n,
+    ]);
+    expect((await self(out1, CHANGE_EPH))[0]).toBe(
+      0x2fe8ab50cac589b5450ce14bd2158c41c8533d5eb4c908c8718ceffb69e585edn,
+    );
+    expect((await self(out2, PAYMENT_EPH))[0]).toBe(
+      0x223872b4da185404fbe74fd8797b95e7e0dcaa1fc6ac86c77e8c0df174595113n,
     );
     const nf = await nullifier(SPENDER_NK, s.c, INPUT_PSI, 1n);
     const m = await splitMessage(

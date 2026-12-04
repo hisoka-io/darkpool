@@ -26,10 +26,11 @@ pub fn hash<let N: u32>(tag: Field, input: [Field; N]) -> Field {
     state[0]
 }
 
-// Keyed squeeze: S_0 = perm([cek, 0, 0, ENC]), S_(i+1) = perm(S_i), three words per block. ENC < 2^64 sits below
-// every hash IV (>= 2^64), so no keystream block equals a tagged hash.
-pub fn keystream<let N: u32>(cek: Field) -> [Field; N] {
-    let mut state: [Field; 4] = [cek, 0, 0, crate::tags::ENC];
+// Keyed squeeze: S_0 = perm([cek, seed, 0, tag]), S_(i+1) = perm(S_i), three words per block. tag is ENC (seed = the
+// note's leaf) or ENC_CORE (seed = a partial note's core). Both tags are below 2^64 and every hash IV is at least
+// 2^64, so no keystream block equals a tagged hash.
+pub fn keystream<let N: u32>(tag: Field, cek: Field, seed: Field) -> [Field; N] {
+    let mut state: [Field; 4] = [cek, seed, 0, tag];
     let mut out: [Field; N] = [0; N];
     for i in 0..N {
         if i % RATE == 0 {
@@ -40,8 +41,13 @@ pub fn keystream<let N: u32>(cek: Field) -> [Field; N] {
     out
 }
 
-pub fn encrypt<let N: u32>(cek: Field, plaintext: [Field; N]) -> [Field; N] {
-    let ks: [Field; N] = keystream(cek);
+pub fn encrypt<let N: u32>(
+    tag: Field,
+    cek: Field,
+    seed: Field,
+    plaintext: [Field; N],
+) -> [Field; N] {
+    let ks: [Field; N] = keystream(tag, cek, seed);
     let mut ct: [Field; N] = [0; N];
     for i in 0..N {
         ct[i] = plaintext[i] + ks[i];
@@ -49,8 +55,13 @@ pub fn encrypt<let N: u32>(cek: Field, plaintext: [Field; N]) -> [Field; N] {
     ct
 }
 
-pub fn decrypt<let N: u32>(cek: Field, ciphertext: [Field; N]) -> [Field; N] {
-    let ks: [Field; N] = keystream(cek);
+pub fn decrypt<let N: u32>(
+    tag: Field,
+    cek: Field,
+    seed: Field,
+    ciphertext: [Field; N],
+) -> [Field; N] {
+    let ks: [Field; N] = keystream(tag, cek, seed);
     let mut pt: [Field; N] = [0; N];
     for i in 0..N {
         pt[i] = ciphertext[i] - ks[i];
@@ -91,26 +102,47 @@ fn kat_tagged_hashes() {
 
 #[test]
 fn kat_keystream_and_roundtrip() {
-    let ks: [Field; 7] = keystream(0x1234);
+    let ks: [Field; 7] = keystream(crate::tags::ENC, 0x1234, 0x5678);
     assert(ks[0] == KAT_KS_0);
     assert(ks[3] == KAT_KS_3);
     assert(ks[6] == KAT_KS_6);
+    let core_ks: [Field; 7] = keystream(crate::tags::ENC_CORE, 0x1234, 0x5678);
+    assert(core_ks[0] == KAT_CORE_KS_0);
+    assert(core_ks[6] == KAT_CORE_KS_6);
     let pt: [Field; 7] = [1, 2, 3, 4, 5, 6, 7];
-    let ct = encrypt(0x1234, pt);
-    assert(decrypt(0x1234, ct) == pt);
-    assert(decrypt(0x1235, ct)[0] != 1);
+    let ct = encrypt(crate::tags::ENC, 0x1234, 0x5678, pt);
+    assert(decrypt(crate::tags::ENC, 0x1234, 0x5678, ct) == pt);
+    assert(decrypt(crate::tags::ENC, 0x1235, 0x5678, ct)[0] != 1);
+    assert(decrypt(crate::tags::ENC, 0x1234, 0x5679, ct)[0] != 1);
+    assert(decrypt(crate::tags::ENC_CORE, 0x1234, 0x5678, ct)[0] != 1);
+}
+
+// The seed and the tag each change every block: a stream never ignores the leaf or the core it is keyed by, and a
+// leaf-keyed stream never equals a core-keyed one for the same words.
+#[test]
+fn keystream_depends_on_seed_and_tag() {
+    let a: [Field; 4] = keystream(crate::tags::ENC, 5, 100);
+    let b: [Field; 4] = keystream(crate::tags::ENC, 5, 101);
+    let c: [Field; 4] = keystream(crate::tags::ENC_CORE, 5, 100);
+    for i in 0..4 {
+        assert(a[i] != b[i]);
+        assert(a[i] != c[i]);
+    }
 }
 
 #[test]
 fn keystream_blocks_differ_from_hash_outputs() {
-    let ks: [Field; 3] = keystream(7);
+    let ks: [Field; 3] = keystream(crate::tags::ENC, 7, 0);
     assert(ks[0] != hash(crate::tags::PSI, [7]));
     assert(ks[0] != hash(0, [7]));
+    assert(ks[0] != hash(0, [7, 0]));
 }
 
 global KAT_OWNER_123: Field = 0x2723b1593a32d96db4717f1dc00dce386bb20f0becaaa3c59d14c360663cdae3;
 global KAT_LEAF_1_9: Field = 0x169bc29474b1ae36ab4361da8cd70d66d9afa93ce2466cb08685f2feac2273b1;
 global KAT_PSI_7: Field = 0x20c32287e7d68992157f9888eaaed4939a6a3a2198f2bac95f5c30c04ba2837c;
-global KAT_KS_0: Field = 0x01671908a114ba7271bf194d5497d4cca943db382e0e72e84e1126c9e234fccc;
-global KAT_KS_3: Field = 0x2c4b555e0a7a8e2849094c3b7065387b9ae37a80772251ac41b691edc7bf1c4a;
-global KAT_KS_6: Field = 0x262852c25cb1fc552aad043e1c296607b81b91a9e7f046f0aa3d1c2805bbbd68;
+global KAT_KS_0: Field = 0x240839361ed919639c510b0d03079755f06e139dfb2aed736d54df85a7810961;
+global KAT_KS_3: Field = 0x070cd56652aa849ad96cafbec1d0c0c3d676fd1f27a65b639101d9f92c2f1a26;
+global KAT_KS_6: Field = 0x1d08578cd3fa7d8302934ca1b570e51bff62d59a9e65cf094fb54cf1eb8621bf;
+global KAT_CORE_KS_0: Field = 0x29a691c705e295e590eabb4402064fafbf63574d3e482d4c8cdae5602780a79f;
+global KAT_CORE_KS_6: Field = 0x0978953440adfa11f8076a4f35d2374c8dcb9daf8203f1f64870e45f8a35f4e1;

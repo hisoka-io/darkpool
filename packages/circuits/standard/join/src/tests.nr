@@ -96,14 +96,21 @@ fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
 
 #[test]
 fn kat_join_across_a_key_rotation() {
-    let (nf_a, nf_b, root, out_leaf, eph_x, ct) = run(signed(unsigned()));
+    let w = signed(unsigned());
+    let (nf_a, nf_b, root, out_leaf, eph_x, ct) = run(w);
     assert(nf_a == KAT_NF_A);
     assert(nf_b == KAT_NF_B);
     assert(root == KAT_ROOT);
     assert(out_leaf == KAT_OUT_LEAF);
     assert(eph_x == grumpkin::fixed_base(OUT_EPH).x);
-    assert(
-        ct[4] == grumpkin::fixed_base(fixtures::SPENDER_NK).x + sponge::keystream::<5>(KAT_CEK)[4],
+    assert(grumpkin::ecdh_x(OUT_EPH, fixtures::compliance_pk()) == KAT_CEK);
+    assert(ct[4] == KAT_OUT_CT_4);
+    let _ = fixtures::assert_compliance_opens(
+        w.out,
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::eph_pub_other_root(OUT_EPH),
+        out_leaf,
+        ct,
     );
 }
 
@@ -207,3 +214,4 @@ global KAT_NF_B: Field = 0x0090adae1941ac0605a397aad74e032f8a6f81ddcf72890b4bbd0
 global KAT_ROOT: Field = 0x3053ced297e9574210c1a04254ec6bab8162945f1753712af86f9b6d5fde0280;
 global KAT_OUT_LEAF: Field = 0x2fdd5b69e09afa3cb4357a7c4d424235f6c75c8e50756c37600a58b84abd94b5;
 global KAT_CEK: Field = 0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2;
+global KAT_OUT_CT_4: Field = 0x0c4aedb3acdc8a4e2a89128a7d3bdde7483cee6d4c796e5183ec320aff4ae197;

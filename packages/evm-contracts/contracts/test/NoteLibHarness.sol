@@ -41,6 +41,15 @@ contract NoteLibHarness {
         return NoteLib.noteLeaf(core, id, value);
     }
 
+    function completeCiphertextHead(
+        uint256 ct0,
+        uint256 ct1,
+        uint256 id,
+        uint256 value
+    ) external pure returns (uint256, uint256) {
+        return NoteLib.completeCiphertextHead(ct0, ct1, id, value);
+    }
+
     function owner(
         uint256 akX,
         uint256 akY,

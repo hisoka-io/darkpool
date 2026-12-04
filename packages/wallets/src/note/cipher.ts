@@ -6,7 +6,15 @@ import {
   ecdhX,
   fixedBase,
 } from "./grumpkin.js";
-import { Note, packedHead, psiFromCek } from "./note.js";
+import {
+  Note,
+  NoteFormatError,
+  leafOf,
+  noteCore,
+  packedHead,
+  psiFromCek,
+  unpackHead,
+} from "./note.js";
 import { decrypt, encrypt, taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 
@@ -36,18 +44,130 @@ export async function cekFor(
   return ecdhX(eph, compliancePk);
 }
 
+// The keystream seed: a minted note's public leaf, or a partial note's public core (its circuit never sees asset or
+// value, and the pool adds both at completion). MUST match Noir mint.nr.
+export type KeystreamSeed = { leaf: bigint } | { core: bigint };
+
+function seedOf(seed: KeystreamSeed): [bigint, Fr] {
+  return "leaf" in seed
+    ? [TAG.ENC, fr(seed.leaf)]
+    : [TAG.ENC_CORE, fr(seed.core)];
+}
+
 export async function encryptWords(
   cek: bigint,
+  seed: KeystreamSeed,
   words: bigint[],
 ): Promise<bigint[]> {
-  return (await encrypt(fr(cek), words.map(fr))).map((w) => w.toBigInt());
+  const [tag, word] = seedOf(seed);
+  return (await encrypt(tag, fr(cek), word, words.map(fr))).map((w) =>
+    w.toBigInt(),
+  );
 }
 
 export async function decryptWords(
   cek: bigint,
+  seed: KeystreamSeed,
   words: bigint[],
 ): Promise<bigint[]> {
-  return (await decrypt(fr(cek), words.map(fr))).map((w) => w.toBigInt());
+  const [tag, word] = seedOf(seed);
+  return (await decrypt(tag, fr(cek), word, words.map(fr))).map((w) =>
+    w.toBigInt(),
+  );
+}
+
+export class NoteDecryptError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NoteDecryptError";
+  }
+}
+
+// One on-chain output as a decryptor sees it. A minted note carries its leaf. A posted partial note carries its
+// core and no leaf yet. A completed partial note carries its leaf and the core its completion references.
+export interface NoteRow {
+  ciphertext: bigint[];
+  leaf?: bigint;
+  core?: bigint;
+}
+
+export interface OpenedNote {
+  note: Note;
+  nkX: bigint;
+  memo: [bigint, bigint] | null;
+  seed: "leaf" | "core";
+}
+
+function noteFromPlaintext(
+  pt: bigint[],
+  psi: bigint,
+  cMintX: bigint,
+): Note | null {
+  try {
+    const head = unpackHead(pt[0], pt[1]);
+    return {
+      noteVersion: head.noteVersion,
+      assetId: head.assetId,
+      noteType: head.noteType,
+      conditionsHash: pt[2],
+      value: head.value,
+      owner: pt[3],
+      psi,
+      parents: head.parents,
+      cMintX,
+    };
+  } catch (err) {
+    if (err instanceof NoteFormatError) return null;
+    throw err;
+  }
+}
+
+// Seed selection: a row with a leaf is tried under the leaf seed first, then under the core seed when the row also
+// carries a core; a row with only a core is tried under the core seed. An attempt is accepted only when the
+// decrypted note hashes back to the row's leaf and, under the core seed, to its core. A wrong seed decrypts to
+// field noise, so it fails that check and is never returned. cMintX is the x of the compliance key the note was
+// minted under.
+export async function openNote(
+  cek: bigint,
+  cMintX: bigint,
+  row: NoteRow,
+): Promise<OpenedNote> {
+  const n = row.ciphertext.length;
+  if (n !== SELF_WORDS && n !== PAYMENT_WORDS)
+    throw new NoteDecryptError(
+      `ciphertext has ${n} words; a note has ${SELF_WORDS} or ${PAYMENT_WORDS}`,
+    );
+  if (row.leaf === undefined && row.core === undefined)
+    throw new NoteDecryptError("a row needs its leaf, its core or both");
+  const psi = await psiFromCek(cek);
+  const seeds: KeystreamSeed[] = [];
+  if (row.leaf !== undefined) seeds.push({ leaf: row.leaf });
+  if (row.core !== undefined) seeds.push({ core: row.core });
+  for (const seed of seeds) {
+    const pt = await decryptWords(cek, seed, row.ciphertext);
+    const note = noteFromPlaintext(pt, psi, cMintX);
+    if (note === null) continue;
+    const core = await noteCore(note);
+    if ("core" in seed && core !== seed.core) continue;
+    if (
+      row.leaf !== undefined &&
+      (await leafOf(core, note.assetId, note.value)) !== row.leaf
+    )
+      continue;
+    return {
+      note,
+      nkX: pt[4],
+      memo: n === PAYMENT_WORDS ? [pt[5], pt[6]] : null,
+      seed: "leaf" in seed ? "leaf" : "core",
+    };
+  }
+  throw new NoteDecryptError(
+    `ciphertext does not open to ${
+      row.leaf !== undefined ? `leaf 0x${row.leaf.toString(16)}` : ""
+    }${row.leaf !== undefined && row.core !== undefined ? " or " : ""}${
+      row.core !== undefined ? `core 0x${row.core.toString(16)}` : ""
+    } under this content key and C_mint.x 0x${cMintX.toString(16)}`,
+  );
 }
 
 async function wrapPad(shared: bigint): Promise<bigint> {

@@ -1,4 +1,6 @@
-//! psi == H_PSI(cek) is asserted against the leaf, so the leaf fixes the CEK and every ciphertext word.
+//! psi == H_PSI(cek) is asserted against the leaf, so the leaf fixes the CEK and every ciphertext word. A minted note's
+//! keystream is keyed by the CEK and its public leaf; only a partial note, whose circuit never sees asset or value,
+//! is keyed by the CEK and its public core (tag ENC_CORE).
 use crate::grumpkin;
 use crate::keys;
 use crate::note::{assert_valid_note_type, Note, NOTE_VERSION, PARENTS_HIDDEN};
@@ -50,7 +52,11 @@ pub fn mint_self(
     nk_x: Field,
 ) -> SelfMint {
     let (leaf, eph_x, cek) = mint_common(note, eph, compliance_pk);
-    SelfMint { leaf, eph_x, ciphertext: sponge::encrypt(cek, head_words(note, nk_x)) }
+    SelfMint {
+        leaf,
+        eph_x,
+        ciphertext: sponge::encrypt(tags::ENC, cek, leaf, head_words(note, nk_x)),
+    }
 }
 
 // The payee's owner is recomputed from the address keys, which binds word 4 (NK.x) to the owner.
@@ -70,7 +76,9 @@ pub fn mint_payment(
     let (leaf, eph_x, cek) = mint_common(note, eph, compliance_pk);
     let head = head_words(note, payee_nk_x);
     let ciphertext = sponge::encrypt(
+        tags::ENC,
         cek,
+        leaf,
         [head[0], head[1], head[2], head[3], head[4], memo[0], memo[1]],
     );
     let cek_wrap = cek + sponge::hash(tags::WRAP, [grumpkin::ecdh_x(eph, payee_view)]);
@@ -103,3 +111,112 @@ fn rejects_zero_owner() {
     };
     let _ = mint_self(note, eph, c, grumpkin::fixed_base(8).x);
 }
+
+fn payment_with(value: u128) -> (Note, PaymentMint) {
+    let eph: Field = 0x0f0f;
+    let c = grumpkin::fixed_base(0x0c0ffee);
+    let payee_ak = grumpkin::fixed_base(11);
+    let payee_nk_x = grumpkin::fixed_base(13).x;
+    let note = Note {
+        note_version: NOTE_VERSION,
+        asset_id: KAT_ASSET,
+        note_type: 0,
+        conditions_hash: 0,
+        value,
+        owner: keys::owner(payee_ak, payee_nk_x),
+        psi: keys::psi(grumpkin::ecdh_x(eph, c)),
+        parents: PARENTS_HIDDEN,
+        c_mint_x: c.x,
+    };
+    let minted = mint_payment(
+        note,
+        eph,
+        c,
+        payee_ak,
+        payee_nk_x,
+        grumpkin::fixed_base(17),
+        [0, 0],
+    );
+    (note, minted)
+}
+
+// A wallet that rebuilds a payment with the same ephemeral (hence the same CEK) and only a new amount gets a new
+// leaf, so a new stream: the two ciphertexts differ in every word, including the words whose plaintext is equal.
+#[test]
+fn a_retry_that_changes_only_the_amount_gets_a_new_stream() {
+    let (_, a) = payment_with(40);
+    let (_, b) = payment_with(41);
+    assert(a.cek_wrap == b.cek_wrap);
+    assert(a.leaf != b.leaf);
+    for i in 0..PAYMENT_WORDS {
+        assert(a.ciphertext[i] != b.ciphertext[i]);
+    }
+}
+
+// A partial note is encrypted with asset and value zero under its core, which excludes asset and value. The cipher
+// only adds, so adding asset_id to word 0 and value to word 1 gives the ciphertext of the completed note under the
+// same core stream: what the pool does at completion (NoteLib.completeCiphertextHead). Compliance, holding c and
+// the public eph_x and core, opens it before and after. Same vectors in wallets note.test.ts and evm note-lib.test.ts.
+#[test]
+fn a_partial_note_completes_by_adding_asset_and_value() {
+    let (full, _) = payment_with(40);
+    let mut empty = full;
+    empty.asset_id = 0;
+    empty.value = 0;
+    let core = full.core();
+    assert(empty.core() == core);
+    let c = grumpkin::fixed_base(0x0c0ffee);
+    let cek = grumpkin::ecdh_x(0x0f0f, c);
+    let payee_nk_x = grumpkin::fixed_base(13).x;
+    let pt_full = head_words(full, payee_nk_x);
+    let pt_empty = head_words(empty, payee_nk_x);
+    let partial = sponge::encrypt(tags::ENC_CORE, cek, core, pt_empty);
+    assert(partial[0] == KAT_PARTIAL_CT_0);
+    assert(partial[1] == KAT_PARTIAL_CT_1);
+    let mut completed = partial;
+    completed[0] += KAT_ASSET;
+    completed[1] += 40;
+    assert(completed[0] == KAT_COMPLETED_CT_0);
+    assert(completed[1] == KAT_COMPLETED_CT_1);
+    assert(completed == sponge::encrypt(tags::ENC_CORE, cek, core, pt_full));
+
+    let eph = grumpkin::fixed_base(0x0f0f);
+    let cek_c = grumpkin::ecdh_x(0x0c0ffee, EmbeddedCurvePoint { x: eph.x, y: -eph.y });
+    assert(sponge::decrypt(tags::ENC_CORE, cek_c, core, partial) == pt_empty);
+    assert(sponge::decrypt(tags::ENC_CORE, cek_c, core, completed) == pt_full);
+    assert(keys::psi(cek_c) == full.psi);
+    assert(crate::note::leaf_of(core, KAT_ASSET, 40) == full.leaf());
+}
+
+// The completed note is keyed by its core and a minted one by its leaf: same layout, different stream, and a
+// decryptor that tries the wrong seed reads neither the version byte nor the owner.
+#[test]
+fn a_minted_note_and_a_completed_one_use_different_streams() {
+    let (full, minted) = payment_with(40);
+    let cek = grumpkin::ecdh_x(0x0f0f, grumpkin::fixed_base(0x0c0ffee));
+    let payee_nk_x = grumpkin::fixed_base(13).x;
+    let pt = head_words(full, payee_nk_x);
+    let completed: [Field; SELF_WORDS] = sponge::encrypt(tags::ENC_CORE, cek, full.core(), pt);
+    let wrong = sponge::decrypt(tags::ENC, cek, full.leaf(), completed);
+    assert(wrong[0] != pt[0]);
+    assert(wrong[3] != pt[3]);
+    let minted_head: [Field; SELF_WORDS] = [
+        minted.ciphertext[0],
+        minted.ciphertext[1],
+        minted.ciphertext[2],
+        minted.ciphertext[3],
+        minted.ciphertext[4],
+    ];
+    let wrong_minted = sponge::decrypt(tags::ENC_CORE, cek, full.core(), minted_head);
+    assert(wrong_minted[0] != pt[0]);
+    assert(wrong_minted[3] != pt[3]);
+    assert(sponge::decrypt(tags::ENC, cek, full.leaf(), minted_head) == pt);
+}
+
+global KAT_ASSET: Field = 0x11234567890123456789012345678901234567890;
+global KAT_PARTIAL_CT_0: Field = 0x1a5fd6b1a71fb784d0eafc9ea61e76e6b3fb062e3c197901f230adff36b3e476;
+global KAT_PARTIAL_CT_1: Field = 0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741cf;
+global KAT_COMPLETED_CT_0: Field =
+    0x1a5fd6b1a71fb784d0eafc9fb852cd5f440d3a84b4a98b3648a93e116b0a5d06;
+global KAT_COMPLETED_CT_1: Field =
+    0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741f7;

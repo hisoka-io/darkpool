@@ -55,7 +55,8 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 | OWNER         | `hisoka.howl.owner`         | `0x665812e0bacdba9a` | 3                              |
 | NF            | `hisoka.howl.nf`            | `0xf70de79c250c01e8` | 3                              |
 | PSI           | `hisoka.howl.psi`           | `0x210fd2280b370d7e` | 1                              |
-| ENC           | `hisoka.howl.enc`           | `0x92ce6d9c6c1cfd4a` | keystream (section 8)          |
+| ENC           | `hisoka.howl.enc`           | `0x92ce6d9c6c1cfd4a` | keystream, leaf seed (s. 8)    |
+| ENC_CORE      | `hisoka.howl.enc.core`      | `0xde4becf84a2bbd78` | keystream, core seed (s. 8)    |
 | WRAP          | `hisoka.howl.wrap`          | `0xca6ffa3c88fc3286` | 1                              |
 | RULE          | `hisoka.howl.rule`          | `0x615ec4df74acccdd` | typed rule struct (section 11) |
 | MSG_WITHDRAW  | `hisoka.howl.msg.withdraw`  | `0x313f6ed0970287c4` | 5                              |
@@ -203,11 +204,30 @@ The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, byt
 ## 8. Encryption
 
 - `cek = (eph * C).x`; the note binds it through `psi = H_PSI([cek])`.
-- Keystream: a Poseidon2 sponge keyed by `cek` in the rate, ENC in the capacity: `S_0 = perm([cek, 0, 0, ENC])`,
-  `S_(i+1) = perm(S_i)`, words `k_(3i+j) = S_i[j]`. Three words per permutation. `ENC < 2^64` while every tagged
-  hash IV is at least `2^64`, so no keystream block equals a hash output.
+- Keystream: a Poseidon2 sponge keyed in the rate by `cek` and a public seed, with a tag in the capacity:
+  `S_0 = perm([cek, seed, 0, tag])`, `S_(i+1) = perm(S_i)`, words `k_(3i+j) = S_i[j]`. Three words per permutation.
+  Both tags are below `2^64` while every tagged hash IV is at least `2^64`, so no keystream block equals a hash output.
+- The seed is public, so every party that holds the CEK can decrypt:
+  - a minted note (every output a circuit inserts as a leaf): `seed = leaf`, `tag = ENC`;
+  - a partial note, whose circuit never sees asset or value: `seed = core`, `tag = ENC_CORE`. Its core is public at
+    posting and at completion.
+    No cycle: the leaf commits the plaintext note, never the ciphertext.
 - `ct_k = pt_k + k_k`; decryption subtracts the same word. Integrity comes from the leaf check, which recomputes
   the leaf from the decrypted plaintext.
+- A retry that repeats the ephemeral repeats the CEK, but any change to a field the leaf commits to (the amount
+  included) changes the leaf and so the whole stream. The two memo words sit outside the leaf: a retry that changes
+  only the memo leaks the memo difference, so the wallet treats a different memo as a different payment with a
+  different first input. Within one action every output has its own `psi`, hence its own CEK (the circuits assert it).
+- Partial completion: a partial note's ciphertext is made with asset and value at zero under its core seed. The
+  core excludes asset and value, so the stream does not depend on them, and the cipher only adds: the pool adds
+  `asset_id` to word 0 and `value` to word 1 (`NoteLib.completeCiphertextHead`) and the result is the ciphertext of
+  the completed note under the same stream.
+- Which seed a decryptor uses: a row with a leaf is tried under the leaf seed first. A completion references the core
+  it completes, so its row also carries the core, and the decryptor tries the core seed next. A row with only a core
+  is a posted partial note. An attempt is accepted only when the decrypted note hashes back to the row's leaf (and,
+  under the core seed, to its core), so a wrong seed is refused, never parsed as a note (`openNote` in the wallet).
+- What an observer learns: the `NewNote` layout is the same for a minted and a completed note. Which seed a note
+  uses is visible only through what is already public: a completion is its own transaction, naming its core.
 
 Plaintext words:
 
@@ -221,7 +241,9 @@ Plaintext words:
 | 5    |                                                       | memo word 0        |
 | 6    |                                                       | memo word 1        |
 
-The top bytes of word 0 are the payload version and kind: a decoder reads them before it parses the rest.
+Asset fills the low 232 bits of word 0 and value the low 128 bits of word 1, with nothing else below them; that is
+what makes the completion above exact. The top bytes of word 0 are the payload version and kind: a decoder reads them
+before it parses the rest.
 `asset_id < 2^232`, `value < 2^128` and `parents <= 2^64` hold for every note a circuit mints (deposits take
 `asset_id` from the contract; every other mint copies an input's), so the packing is injective.
 
