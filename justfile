@@ -61,10 +61,7 @@ circular:
     packages/howl-protocol/src/index.ts \
     packages/howl-protocol/src/proving/index.ts \
     packages/wallets/src/index.ts \
-    packages/wallets/src/reference.ts \
     packages/wallets/src/frost/index.ts \
-    packages/wallets/src/threshold/index.ts \
-    packages/wallets/src/unsafe-sim/index.ts \
     packages/wallets/src/tx/index.ts \
     packages/adaptors/src/index.ts \
     packages/prover/src/index.ts \

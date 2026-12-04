@@ -50,9 +50,8 @@ describe("MerkleTreeLib", function () {
     }
   });
 
-  // The same roots as circuits shared/src/lib.nr kat_leanimt_tri_parity and
-  // wallets/src/__tests__/LeanImtParity.test.ts: leaves 1..n at depth 32.
-  it("reproduces the pinned depth-32 roots shared with Noir and TypeScript", async function () {
+  // The same roots as circuits shared/src/lib.nr kat_leanimt_tri_parity: leaves 1..n at depth 32.
+  it("reproduces the pinned depth-32 roots shared with Noir", async function () {
     const deep = await (
       (await ethers.getContractFactory("MerkleTreeLibHarness", {
         libraries: { Poseidon2: await poseidon2Lib.getAddress() },
