@@ -176,6 +176,28 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(1n << 232n);
   });
 
+  it("hashes a rule slot the circuits and the wallet compute", async () => {
+    // A timelock until 1,900,000,000 and an HTLC (Noir rule.nr, wallets rule.test.ts).
+    const pad = (w: bigint[]) => [
+      ...w,
+      ...Array<bigint>(8 - w.length).fill(0n),
+    ];
+    expect(await lib.ruleHash(1n, pad([1_900_000_000n]))).to.equal(
+      0x1403beee5af1d04509a9463e56d956a64b11b420d52cff8e062410828d6ccc29n,
+    );
+    expect(
+      await lib.ruleHash(2n, pad([0x0an, 0x0bn, 1_900_000_000n])),
+    ).to.equal(
+      0x2f25c6e44f5f27a145c49a310c0bec9db620a0502bb332716b11f9c5375811e7n,
+    );
+    expect(await lib.ruleHash(8n, [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n])).to.equal(
+      0x266d1d0f3e6f9cb0c7d9c32a2504ea7b38a9d9690d73953a5570bd0ca557eae0n,
+    );
+    await expect(lib.ruleHash(1n, pad([FR])))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
+  });
+
   it("hashes the sender record the wallet writes into data_hash", async () => {
     // ovk 0x0a0b, anchor = the withdraw fixture's nullifier, out_leaf = the transfer fixture's payment leaf, payee
     // V = 17 * G (Noir sponge.nr, wallets record.test.ts).

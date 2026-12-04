@@ -6,8 +6,8 @@ import {LibPoseidon2Yul} from "../Poseidon/LibPoseidon2Yul.sol";
 /**
  * @title NoteLib
  * @notice Contract side of the note format (docs/design/note-format.md): Grumpkin key checks, the packed
- * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the public memo id, the sender record's
- * data hash and the bound-parameters hash. Every value here MUST match circuits/shared and wallets/src/note.
+ * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the rule slot hash, the public memo id,
+ * the sender record's data hash and the bound-parameters hash. Every value here MUST match circuits/shared and wallets/src/note.
  */
 library NoteLib {
     /// @dev BN254 scalar field: Grumpkin's base field.
@@ -18,6 +18,7 @@ library NoteLib {
     uint256 internal constant TAG_LEAF = 0x450c025ae6a1c343;
     uint256 internal constant TAG_OWNER = 0x665812e0bacdba9a;
     uint256 internal constant TAG_CLAIM = 0xad636316b5a4802e;
+    uint256 internal constant TAG_RULE = 0x615ec4df74acccdd;
 
     /// @dev keccak256("hisoka.howl.bound")
     bytes32 internal constant BOUND_DOMAIN =
@@ -131,6 +132,18 @@ library NoteLib {
         input[1] = id;
         input[2] = value;
         return taggedHash(TAG_LEAF, input);
+    }
+
+    /// @notice conditions_hash = H_RULE([kind, w0, ..., w7]), unused words 0. Kind numbers are provisional until the
+    /// first rule circuit ships; no circuit accepts a non-zero conditions_hash yet.
+    function ruleHash(
+        uint256 kind,
+        uint256[8] memory words
+    ) internal pure returns (uint256) {
+        uint256[] memory input = new uint256[](9);
+        input[0] = kind;
+        for (uint256 k; k < 8; ++k) input[k + 1] = words[k];
+        return taggedHash(TAG_RULE, input);
     }
 
     /// @notice Completes words 0 and 1 of a partial note's ciphertext, which the proof encrypted with asset and value

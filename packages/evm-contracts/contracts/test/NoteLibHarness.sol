@@ -50,6 +50,13 @@ contract NoteLibHarness {
         return NoteLib.completeCiphertextHead(ct0, ct1, id, value);
     }
 
+    function ruleHash(
+        uint256 kind,
+        uint256[8] memory words
+    ) external pure returns (uint256) {
+        return NoteLib.ruleHash(kind, words);
+    }
+
     function dataHash(uint256 r0, uint256 r1) external pure returns (bytes32) {
         return NoteLib.dataHash(r0, r1);
     }

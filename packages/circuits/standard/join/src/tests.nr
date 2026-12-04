@@ -209,6 +209,27 @@ fn rejects_an_unsupported_second_input_version() {
     let _ = run(signed(w));
 }
 
+#[test(should_fail_with = "input carries a rule this circuit does not enforce")]
+fn rejects_a_rule_on_the_first_input() {
+    let mut w = signed(unsigned());
+    w.a.conditions_hash = fixtures::timelock_rule();
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "input carries a rule this circuit does not enforce")]
+fn rejects_a_rule_on_the_second_input() {
+    let mut w = signed(unsigned());
+    w.b.conditions_hash = fixtures::timelock_rule();
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "output rule slot must be zero")]
+fn rejects_a_rule_on_the_output() {
+    let mut w = unsigned();
+    w.out.conditions_hash = fixtures::timelock_rule();
+    let _ = run(signed(w));
+}
+
 global KAT_NF_A: Field = 0x0b28012017b0de9ad700c4b92752ea7c92f3b010fae56aa61b6d3deccd21e7ad;
 global KAT_NF_B: Field = 0x0090adae1941ac0605a397aad74e032f8a6f81ddcf72890b4bbd07fa706ba2a4;
 global KAT_ROOT: Field = 0x3053ced297e9574210c1a04254ec6bab8162945f1753712af86f9b6d5fde0280;

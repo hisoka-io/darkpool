@@ -325,9 +325,13 @@ prover. The pool marks `memo_id` spent, so a memo is claimed once.
 
 ## 11. Reserved for later, with no note migration
 
-- Typed rules: `conditions_hash = H_RULE([kind, params...])`. Kinds reserved: TIMELOCK, POLICY, CIRCLE, HTLC,
-  ESCROW, VESTING, RIPEN, EXCLUDE. The circuits assert `conditions_hash == 0` at mint and at spend, so a note with a
-  rule can only appear once a circuit that enforces that rule exists.
+- Typed rules: `conditions_hash = H_RULE([kind, w0, ..., w7])`, the RULE tag in the capacity word and unused words
+  0, so one rule has one hash (nine inputs, three permutations). Kind numbers, provisional until the first rule
+  circuit ships and never reused: 1 TIMELOCK, 2 HTLC, 3 INHERIT, 4 CLAWBACK, 5 VESTING, 6 POLICY, 7 CIRCLE, 8 ESCROW,
+  9 ORDER, 12 ALL_OF; 10 and 11 are held for parked kinds and named nowhere in code. `rule.nr`, `ruleHash` (wallet)
+  and `NoteLib.ruleHash` compute it. The circuits assert `conditions_hash == 0` at mint and at spend, and every kind
+  hashes to a non-zero slot, so a note with a rule can only appear once a circuit that enforces that kind exists;
+  each circuit has a test that refuses a timelock rule on every input and output.
 - Exclusion and ripening hook: `rule_table_root` sits in the bound-params preimage now (0). A later spend circuit
   proves membership of a public transition in that table; the leaf already carries what such rules read (its
   index, `parents`, `conditions_hash`).

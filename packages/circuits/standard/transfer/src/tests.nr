@@ -308,6 +308,27 @@ fn rejects_z_plus_one() {
     let _ = run(w);
 }
 
+#[test(should_fail_with = "input carries a rule this circuit does not enforce")]
+fn rejects_a_rule_on_the_input() {
+    let mut w = honest();
+    w.old.conditions_hash = fixtures::timelock_rule();
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "output rule slot must be zero")]
+fn rejects_a_rule_on_the_payment() {
+    let mut w = honest();
+    w.payment.conditions_hash = fixtures::timelock_rule();
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "output rule slot must be zero")]
+fn rejects_a_rule_on_the_change() {
+    let mut w = honest();
+    w.change.conditions_hash = fixtures::timelock_rule();
+    let _ = run(signed(w));
+}
+
 global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
 global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fd;
 global KAT_PAYMENT_LEAF: Field = 0x19d577e4b52c55ff4b6a781d516651e69fd8370dcbca9c505ecb53d9016e1ef8;

@@ -5,6 +5,7 @@ pub mod keys;
 pub mod message;
 pub mod mint;
 pub mod note;
+pub mod rule;
 pub mod sponge;
 pub mod spend;
 pub mod tags;

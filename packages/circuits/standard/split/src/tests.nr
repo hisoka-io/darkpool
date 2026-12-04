@@ -200,6 +200,27 @@ fn rejects_wrong_nk() {
     let _ = run(signed(w));
 }
 
+#[test(should_fail_with = "input carries a rule this circuit does not enforce")]
+fn rejects_a_rule_on_the_input() {
+    let mut w = signed(unsigned());
+    w.note_in.conditions_hash = fixtures::timelock_rule();
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "output rule slot must be zero")]
+fn rejects_a_rule_on_the_first_output() {
+    let mut w = unsigned();
+    w.out_1.conditions_hash = fixtures::timelock_rule();
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "output rule slot must be zero")]
+fn rejects_a_rule_on_the_second_output() {
+    let mut w = unsigned();
+    w.out_2.conditions_hash = fixtures::timelock_rule();
+    let _ = run(signed(w));
+}
+
 global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
 global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fd;
 global KAT_LEAF_1: Field = 0x2f6a7f6684d8f71ea0a39d6688f6a901fabd0d13f73e9b847a0d7fc04bd25f84;

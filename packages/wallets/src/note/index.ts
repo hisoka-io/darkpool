@@ -6,3 +6,4 @@ export * from "./message.js";
 export * from "./cipher.js";
 export * from "./bound.js";
 export * from "./record.js";
+export * from "./rule.js";

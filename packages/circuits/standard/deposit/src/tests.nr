@@ -128,5 +128,12 @@ fn deposit_owner_derives_the_same_owner_as_a_spend() {
     assert(nk_x == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
 }
 
+#[test(should_fail_with = "output rule slot must be zero")]
+fn rejects_a_rule_on_the_deposit() {
+    let mut w = honest();
+    w.note.conditions_hash = fixtures::timelock_rule();
+    let _ = run(w);
+}
+
 global KAT_LEAF: Field = 0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9;
 global KAT_CT_0: Field = 0x1833e5427fc1a1dd29ec61f5fcdd694ec3eb415da049cadde4e1cd3fe49b18af;

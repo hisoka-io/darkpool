@@ -205,7 +205,7 @@ fn rejects_off_curve_c_mint() {
 #[test(should_fail_with = "input carries a rule this circuit does not enforce")]
 fn rejects_input_rule() {
     let mut w = unsigned(fixtures::SPENDER_NK);
-    w.old.conditions_hash = 1;
+    w.old.conditions_hash = fixtures::timelock_rule();
     let _ = run(signed(w));
 }
 
@@ -266,7 +266,7 @@ fn rejects_change_psi_not_from_eph() {
 #[test(should_fail_with = "output rule slot must be zero")]
 fn rejects_change_rule() {
     let mut w = unsigned(fixtures::SPENDER_NK);
-    w.change.conditions_hash = 1;
+    w.change.conditions_hash = fixtures::timelock_rule();
     let _ = run(signed(w));
 }
 

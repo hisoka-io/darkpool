@@ -3,7 +3,7 @@
 use shared::grumpkin;
 use shared::keys;
 use shared::note::{Note, NOTE_VERSION};
-use shared::{sponge, tags};
+use shared::{rule, sponge, tags};
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
 pub global COMPLIANCE_SECRET: Field = 0x0c0ffee;
@@ -86,6 +86,11 @@ pub fn assert_compliance_opens<let N: u32>(
     assert(keys::psi(cek) == note.psi, "compliance CEK does not give the note's psi");
     assert(note.leaf() == leaf, "the opened note does not hash to the public leaf");
     pt
+}
+
+// A real rule (a timelock until 1,900,000,000) for the tests that every plain circuit refuses a rule note.
+pub fn timelock_rule() -> Field {
+    rule::rule_hash(rule::KIND_TIMELOCK, [1900000000, 0, 0, 0, 0, 0, 0, 0])
 }
 
 // The negated ephemeral point: what a decryptor recovers from eph_x when it picks the other square root.
