@@ -84,6 +84,14 @@ fn negated_nk_has_the_same_owner_and_nullifier() {
     assert(nullifier(nk, c_pub, 0x77, 5) == nullifier(nk_neg, c_pub, 0x77, 5));
 }
 
+// AK = G and nk = 8: the same owner and NK.x are pinned in wallets note.test.ts and evm note-lib.test.ts.
+#[test]
+fn owner_known_answer() {
+    let (o, nk_x) = owner_of(grumpkin::fixed_base(1), 8);
+    assert(nk_x == 0x259a6ddd9348fb5332b09c7bc0b9b840d7f6669f143c2f6c1ee17278f3e2a139);
+    assert(o == 0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8);
+}
+
 #[test]
 fn distinct_nk_gives_distinct_owner() {
     let ak = grumpkin::fixed_base(3);
