@@ -103,16 +103,16 @@ contract NoteLibHarness {
         uint256 circuitId,
         address submitter,
         uint64 expiry,
-        bytes32 ruleTableRoot,
-        bytes32 actionParams
+        bytes32 actionParams,
+        bytes32 dataHash
     ) external view returns (uint256) {
         return
             NoteLib.boundParamsHash(
                 circuitId,
                 submitter,
                 expiry,
-                ruleTableRoot,
-                actionParams
+                actionParams,
+                dataHash
             );
     }
 
@@ -122,8 +122,8 @@ contract NoteLibHarness {
         uint256 circuitId,
         address submitter,
         uint64 expiry,
-        bytes32 ruleTableRoot,
-        bytes32 actionParams
+        bytes32 actionParams,
+        bytes32 dataHash
     ) external pure returns (uint256) {
         return
             NoteLib.boundParamsHashFor(
@@ -132,8 +132,8 @@ contract NoteLibHarness {
                 circuitId,
                 submitter,
                 expiry,
-                ruleTableRoot,
-                actionParams
+                actionParams,
+                dataHash
             );
     }
 
@@ -142,6 +142,70 @@ contract NoteLibHarness {
         bytes32 intentHash
     ) external pure returns (bytes32) {
         return NoteLib.withdrawActionParams(recipient, intentHash);
+    }
+
+    function completionActionParams(
+        address target,
+        bytes32 callHash,
+        NoteLib.CoreBound[] memory cores,
+        address refund,
+        uint64 expiry
+    ) external pure returns (bytes32) {
+        return
+            NoteLib.completionActionParams(
+                target,
+                callHash,
+                cores,
+                refund,
+                expiry
+            );
+    }
+
+    function postingActionParams(
+        uint256 core,
+        uint256 id,
+        uint256 minValue,
+        address refundTo,
+        uint64 expiry
+    ) external pure returns (bytes32) {
+        return
+            NoteLib.postingActionParams(core, id, minValue, refundTo, expiry);
+    }
+
+    function swapActionParams(
+        uint256 giveAssetId,
+        uint256 giveValue,
+        uint256 wantAssetId,
+        uint256 minReturn
+    ) external pure returns (bytes32) {
+        return
+            NoteLib.swapActionParams(
+                giveAssetId,
+                giveValue,
+                wantAssetId,
+                minReturn
+            );
+    }
+
+    function feeIntentHash(
+        uint256 pairedBoundHash,
+        uint256 pairedKey,
+        bytes32 noxPaymentId
+    ) external pure returns (bytes32) {
+        return NoteLib.feeIntentHash(pairedBoundHash, pairedKey, noxPaymentId);
+    }
+
+    function timeWord(
+        uint64 proofNow,
+        uint64 rootTime
+    ) external pure returns (uint256) {
+        return NoteLib.timeWord(proofNow, rootTime);
+    }
+
+    function splitTimeWord(
+        uint256 word
+    ) external pure returns (uint64, uint64) {
+        return NoteLib.splitTimeWord(word);
     }
 
     function requireBoundContext(

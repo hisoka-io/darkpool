@@ -9,6 +9,7 @@ global SIBLING: Field = 0x5151;
 global CHANGE_EPH: Field = 0x0e0e;
 global NONCE: Field = 0x0d0d;
 global INPUT_PSI: Field = 0x0a11ce;
+global RECIPIENT: Field = 0xc0;
 
 struct Witness {
     bound: Field,
@@ -68,8 +69,11 @@ fn honest() -> Witness {
 fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
     main(
         w.bound,
+        fixtures::TIME_WORD,
+        fixtures::HOOK_ROOT,
         w.cx,
         w.cy,
+        RECIPIENT,
         w.value,
         w.old,
         w.ak,
@@ -106,6 +110,34 @@ fn kat_withdraw() {
                 INDEX,
             ),
     );
+}
+
+// The statement carries the time word, hook root and recipient for the pool to check and for rule circuits to read;
+// this circuit's outputs never depend on them.
+#[test]
+fn context_words_are_left_to_the_pool() {
+    let w = honest();
+    let expected = run(w);
+    let other = main(
+        w.bound,
+        fixtures::TIME_WORD + 1,
+        1,
+        w.cx,
+        w.cy,
+        RECIPIENT + 1,
+        w.value,
+        w.old,
+        w.ak,
+        w.nk,
+        w.c_mint,
+        w.index,
+        w.path,
+        w.r,
+        w.z,
+        w.change,
+        w.eph,
+    );
+    assert(other == expected);
 }
 
 #[test]

@@ -18,22 +18,22 @@ export const NOTE_CIRCUITS = [
   {
     name: "withdraw",
     vkHash:
-      "0x28a0539568092c7e2109b10b5c3a00b5eaa2adba4b134bb9fda5a933b6f345de",
+      "0x0cd27e30ccd87e4d4805eee4d99331e7581a7e8ee123e89b3cb020ec6abbb94d",
   },
   {
     name: "transfer",
     vkHash:
-      "0x2b3e39171e922f43824dce4b0b7648236785e3f3038e6bc99ec5a9659767134f",
+      "0x0ba633510e579e6114d6ff5a274bc47f827f1123b9789de5f1ac2132f6a0a016",
   },
   {
     name: "split",
     vkHash:
-      "0x0aad000da3cdef83d338275a4e76f8c0250da766adae0443ac5db508782ff69e",
+      "0x128681454cbd4dd5f6d04c7046a78efc35e219ab0fa04a1521822bb2ec4e5b04",
   },
   {
     name: "join",
     vkHash:
-      "0x0379f93aab7275ecc58c28e9201832e7538e7cc041c77ee7cf7c15b243e130e0",
+      "0x23f08e7e424bfd9984fc6796f8a8e0b39fc4889689ca2af1e1e87dd9454355ef",
   },
   {
     name: "public_claim",

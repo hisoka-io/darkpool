@@ -95,6 +95,8 @@ fn run(
 ) -> (Field, Field, Field, Field, Field, Field, [Field; 7], Field, Field, [Field; 5]) {
     main(
         w.bound,
+        fixtures::TIME_WORD,
+        fixtures::HOOK_ROOT,
         w.cx,
         w.cy,
         w.old,

@@ -183,24 +183,57 @@ it proves the owner hash matches the depositor's `AK` and on-curve `NK`, which b
 
 ## 7. Bound parameters
 
-Every circuit takes one public input `bound_params_hash`, carried into the signed message. The contract
-recomputes it and compares:
+Every circuit takes one public input `bound_params_hash`; every spend carries it into the signed message. The
+contract recomputes it and compares:
 
 ```
 bound_params_hash = uint256(keccak256(abi.encode(
-    BOUND_DOMAIN, block.chainid, address(pool), circuit_id, submitter, expiry, rule_table_root, action_params
+    BOUND_DOMAIN, block.chainid, address(pool), circuit_id, submitter, expiry, action_params, data_hash
 ))) mod p
 ```
 
 The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, bytes32` (eight words) and
-`BOUND_DOMAIN = keccak256("hisoka.howl.bound")`.
+`BOUND_DOMAIN = keccak256("hisoka.howl.bound")` (`NoteLib.boundParamsHash`, wallet `boundParamsHash`).
 
 - `submitter` 0 means anyone may submit; otherwise `msg.sender` must equal it.
 - `expiry` 0 means none; otherwise `block.timestamp <= expiry`. Optional so offline wallets keep working.
-- `circuit_id` and `address(pool)` stop replay across circuits and pools.
-- `rule_table_root` is 0 until a rule table exists (section 11).
-- `action_params` is a `bytes32`: zero for an action without parameters; withdraw carries
-  `keccak256(abi.encode(recipient, intent_hash))`, so neither is a separate public input.
+- `circuit_id` and `address(pool)` stop replay across circuits and pools; circuit ids are assigned by the verifier
+  router.
+- `data_hash` is `keccak256` of the 64-byte sender record the action emits (section 8), so a relayer can neither
+  strip nor swap event data the proof never sees.
+- `action_params` is zero for transfer, split, join and deposit. Every other action hashes its own fields behind its
+  own domain word `keccak256("hisoka.howl.action.<kind>")`, so two actions that share a circuit id (a plain
+  withdraw, a fee withdraw, an adaptor spend) can never present one another's parameters:
+
+| action                     | `action_params`                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| withdraw                   | `keccak256(abi.encode(ACTION_WITHDRAW, recipient, intent_hash))`                                             |
+| adaptor spend, completion  | `keccak256(abi.encode(ACTION_COMPLETION, target, call_hash, (core, asset_id, min_value)[], refund, expiry))` |
+| posting of a partial note  | `keccak256(abi.encode(ACTION_POSTING, core, asset_id, min_value, refund_to, expiry))`                        |
+| one side of a private swap | `keccak256(abi.encode(ACTION_SWAP, give_asset_id, give_value, want_asset_id, min_return))`                   |
+
+A relayer fee is a plain withdraw to the payment adapter whose intent names the action it pays for:
+
+```
+intent_hash = keccak256(abi.encode(FEE_DOMAIN, paired_bound_hash, paired_key, nox_payment_id))
+```
+
+with `FEE_DOMAIN = keccak256("hisoka.howl.fee")` and `paired_key` the paired action's first input nullifier, or its
+first output leaf when it spends nothing (a deposit or a posting). The bound hash alone is not unique to an action:
+a relayer's own join with the same context words has the same one. The paired key is, so the pool releases the fee
+only when the action that carries both executes in the same transaction.
+
+No circuit can open the keccak, so what a rule circuit may need to read is a field public input outside it, carried
+by every spend statement (section 9):
+
+- the time word `time = now + root_time * 2^64`, both below `2^64`: `now` is the proof time the keystore window
+  accepts (up to 6 h back, 15 minutes ahead of the block), `root_time` the pool's stamp of the proof's root. A rule
+  that must never open before `T` reads `root_time`, a stamped past time (`context.nr`);
+- `hook_root`, compared by the pool against its governance-set value (0 at launch, the previous value accepted for at
+  least 6 h after a change);
+- on withdraw, `recipient` as `uint256(uint160(recipient))`, the same value the pool hashes into `action_params`.
+
+The plain circuits take these words and leave them to the pool's checks; their outputs never depend on them.
 
 ## 8. Encryption
 
@@ -274,9 +307,9 @@ data_hash = keccak256(abi.encode(record[0], record[1]))
 - `anchor` is the action's first input nullifier, or its first output leaf when it spends nothing; `out_leaf` is the
   leaf of the payment output the record describes, or the action's first output leaf. A rebuilt payment to another
   payee has another leaf, so its record shares nothing with the first attempt's.
-- The record rides as event data outside the proof. `data_hash` joins the signed bound hash when layout B replaces
-  the `rule_table_root` word of section 7, so a relayer can neither strip nor swap it. The pool hashes it with
-  `NoteLib.dataHash`, which refuses a half of `p` or more.
+- The record rides as event data outside the proof. `data_hash` is the last word of the signed bound hash
+  (section 7), so a relayer can neither strip nor swap it. The pool hashes it with `NoteLib.dataHash`, which refuses
+  a half of `p` or more.
 - Both halves are field elements drawn from the `ovk` stream (or a field sum with one), so without `ovk` a filler and
   a real record have the same distribution and the field never marks which wallets keep sent history.
 - With `ovk`, the owner recomputes `s0` for its anchor and output: a match is its own record, and `r1 - s1` is the
@@ -284,14 +317,17 @@ data_hash = keccak256(abi.encode(record[0], record[1]))
 
 ## 9. Public statement
 
-| circuit  | public inputs                                 | public outputs                                                                                                  |
-| -------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| withdraw | `bound_params_hash, C.x, C.y, withdraw_value` | `nf, root, asset_id, change_leaf, change_eph_x, change_ct[5]`                                                   |
-| transfer | `bound_params_hash, C.x, C.y`                 | `nf, root, memo_leaf, memo_eph_x, memo_tag, memo_cek_wrap, memo_ct[7], change_leaf, change_eph_x, change_ct[5]` |
-| join     | `bound_params_hash, C.x, C.y`                 | `nf_a, nf_b, root, out_leaf, out_eph_x, out_ct[5]`                                                              |
-| split    | `bound_params_hash, C.x, C.y`                 | `nf, root, out_1_leaf, out_1_eph_x, out_1_ct[5], out_2_leaf, out_2_eph_x, out_2_ct[5]`                          |
-| deposit  | `bound_params_hash, C.x, C.y`                 | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
-| claim    | `memo_id, bound_params_hash, C.x, C.y, now`   | `leaf, eph_x, ct[5]`                                                                                            |
+| circuit  | public inputs                                                             | public outputs                                                                                                  |
+| -------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| withdraw | `bound_params_hash, time, hook_root, C.x, C.y, recipient, withdraw_value` | `nf, root, asset_id, change_leaf, change_eph_x, change_ct[5]`                                                   |
+| transfer | `bound_params_hash, time, hook_root, C.x, C.y`                            | `nf, root, memo_leaf, memo_eph_x, memo_tag, memo_cek_wrap, memo_ct[7], change_leaf, change_eph_x, change_ct[5]` |
+| join     | `bound_params_hash, time, hook_root, C.x, C.y`                            | `nf_a, nf_b, root, out_leaf, out_eph_x, out_ct[5]`                                                              |
+| split    | `bound_params_hash, time, hook_root, C.x, C.y`                            | `nf, root, out_1_leaf, out_1_eph_x, out_1_ct[5], out_2_leaf, out_2_eph_x, out_2_ct[5]`                          |
+| deposit  | `bound_params_hash, C.x, C.y`                                             | `leaf, eph_x, value, asset_id, ct[5]`                                                                           |
+| claim    | `memo_id, bound_params_hash, C.x, C.y, now`                               | `leaf, eph_x, ct[5]`                                                                                            |
+
+Every spend statement starts with the same five words, so a rule circuit for an action decodes the plain statement
+of that action exactly. Mints (deposit) carry the bound hash only: they read no root and no key time.
 
 The contract checks the compliance key against its registry, decodes `asset_id` with `NoteLib.localToken` at
 withdraw (bits 232 and up zero, kind ERC-20, chain id equal to `block.chainid`, token non-zero), recomputes `bound_params_hash`, checks the root against root history and the nullifiers against the set,
@@ -332,6 +368,6 @@ prover. The pool marks `memo_id` spent, so a memo is claimed once.
   and `NoteLib.ruleHash` compute it. The circuits assert `conditions_hash == 0` at mint and at spend, and every kind
   hashes to a non-zero slot, so a note with a rule can only appear once a circuit that enforces that kind exists;
   each circuit has a test that refuses a timelock rule on every input and output.
-- Exclusion and ripening hook: `rule_table_root` sits in the bound-params preimage now (0). A later spend circuit
-  proves membership of a public transition in that table; the leaf already carries what such rules read (its
-  index, `parents`, `conditions_hash`).
+- Exclusion and ripening hook: every spend statement carries `hook_root` (section 7), 0 until a transition table
+  exists. A later spend circuit proves membership of a public transition in that table; the leaf already carries what
+  such rules read (its index, `parents`, `conditions_hash`).

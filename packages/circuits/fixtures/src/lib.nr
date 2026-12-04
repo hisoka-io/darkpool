@@ -14,6 +14,9 @@ pub global PAYEE_ASK: Field = 11;
 pub global PAYEE_NK: Field = 13;
 pub global PAYEE_VIEW: Field = 17;
 pub global ASSET: Field = 0x11234567890123456789012345678901234567890;
+// Spend statement context words: now 1,900,000,000 with a root stamped an hour earlier, and the launch hook root.
+pub global TIME_WORD: Field = 0x713fa4f000000000713fb300;
+pub global HOOK_ROOT: Field = 0;
 
 pub fn compliance_pk() -> EmbeddedCurvePoint {
     grumpkin::fixed_base(COMPLIANCE_SECRET)

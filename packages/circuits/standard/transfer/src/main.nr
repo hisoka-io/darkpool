@@ -7,6 +7,8 @@ use std::embedded_curve_ops::EmbeddedCurvePoint;
 
 fn main(
     bound_params_hash: pub Field,
+    time_word: pub Field,
+    hook_root: pub Field,
     compliance_pubkey_x: pub Field,
     compliance_pubkey_y: pub Field,
     old_note: Note,
@@ -26,6 +28,7 @@ fn main(
     change_note: Note,
     change_eph: Field,
 ) -> pub (Field, Field, Field, Field, Field, Field, [Field; 7], Field, Field, [Field; 5]) {
+    let _ = (time_word, hook_root);
     let compliance_pk = EmbeddedCurvePoint { x: compliance_pubkey_x, y: compliance_pubkey_y };
     grumpkin::assert_valid_point(compliance_pk, "compliance key not on Grumpkin");
 

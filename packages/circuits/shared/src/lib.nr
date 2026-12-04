@@ -1,5 +1,6 @@
 mod common;
 mod index_uniqueness;
+pub mod context;
 pub mod grumpkin;
 pub mod keys;
 pub mod message;

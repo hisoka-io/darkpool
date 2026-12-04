@@ -23,6 +23,19 @@ library NoteLib {
     /// @dev keccak256("hisoka.howl.bound")
     bytes32 internal constant BOUND_DOMAIN =
         0x80e1c7f7a3f67e8a0022726373a2a914ef0ea9df25b518cba2132d455506c55c;
+    /// @dev First word of every actionParams preimage, keccak256("hisoka.howl.action.<kind>"), so two actions that
+    /// share a circuit id can never present one another's parameters.
+    bytes32 internal constant ACTION_WITHDRAW =
+        0x888d58be6802d494c1a05b5adf2df53714535b44a7f63bdba52f99d4fd0dc6f3;
+    bytes32 internal constant ACTION_COMPLETION =
+        0xb9d91c9418884068291dbffb489589218ee7a6161fdf03b8aeb47b71b7b4eaae;
+    bytes32 internal constant ACTION_POSTING =
+        0xdf0526a3463e486fed5ee580b24136c725955fc1829b614ab00470aa51744689;
+    bytes32 internal constant ACTION_SWAP =
+        0x73a3a2a51ae18cc9bd9bb9172cc543f6f448c162ec036a522dd1eaf3db6a82bb;
+    /// @dev keccak256("hisoka.howl.fee"): first word of a fee withdraw's intent hash.
+    bytes32 internal constant FEE_DOMAIN =
+        0xa6cc05215bda9de192169497400a03cde0ba0454220672171fc58d1b4968edc3;
 
     uint256 internal constant ASSET_KIND_ERC20 = 0;
 
@@ -38,6 +51,14 @@ library NoteLib {
     error NoteValueOutOfRange(uint256 value);
     error ClaimValueOutOfRange(uint256 value);
     error ClaimTimelockOutOfRange(uint256 timelock);
+    error TimeWordOutOfRange(uint256 word);
+
+    /// @dev A partial note's core with the asset and least value it may be completed with.
+    struct CoreBound {
+        uint256 core;
+        uint256 assetId;
+        uint256 minValue;
+    }
 
     /// @notice True when (x, y) is a canonical affine point of y^2 = x^3 - 17 over Fr. Grumpkin has prime order
     /// and cofactor 1, and its identity has no affine encoding, so this is the whole validity check.
@@ -233,15 +254,14 @@ library NoteLib {
     /// @param circuitId the verifier slot the proof is checked against
     /// @param submitter the only allowed msg.sender, or zero for anyone
     /// @param expiry the last valid block timestamp, or zero for none
-    /// @param ruleTableRoot zero until a rule table exists
-    /// @param actionParams keccak256 of the action's own parameters (withdraw: abi.encode(recipient, intentHash)),
-    /// or zero
+    /// @param actionParams the action's own parameters (the *ActionParams functions below), or zero
+    /// @param dataHash dataHash of the 64-byte sender record the action emits
     function boundParamsHash(
         uint256 circuitId,
         address submitter,
         uint64 expiry,
-        bytes32 ruleTableRoot,
-        bytes32 actionParams
+        bytes32 actionParams,
+        bytes32 dataHash
     ) internal view returns (uint256) {
         return
             boundParamsHashFor(
@@ -250,8 +270,8 @@ library NoteLib {
                 circuitId,
                 submitter,
                 expiry,
-                ruleTableRoot,
-                actionParams
+                actionParams,
+                dataHash
             );
     }
 
@@ -261,8 +281,8 @@ library NoteLib {
         uint256 circuitId,
         address submitter,
         uint64 expiry,
-        bytes32 ruleTableRoot,
-        bytes32 actionParams
+        bytes32 actionParams,
+        bytes32 dataHash
     ) internal pure returns (uint256) {
         return
             uint256(
@@ -274,19 +294,104 @@ library NoteLib {
                         circuitId,
                         submitter,
                         expiry,
-                        ruleTableRoot,
-                        actionParams
+                        actionParams,
+                        dataHash
                     )
                 )
             ) % FR;
     }
 
-    /// @notice actionParams of a withdraw: the recipient and the intent hash ride here, not as public inputs.
+    /// @notice actionParams of a withdraw. The recipient is also the statement's field input
+    /// uint256(uint160(recipient)); the pool hashes that same value here.
     function withdrawActionParams(
         address recipient,
         bytes32 intentHash
     ) internal pure returns (bytes32) {
-        return keccak256(abi.encode(recipient, intentHash));
+        return keccak256(abi.encode(ACTION_WITHDRAW, recipient, intentHash));
+    }
+
+    /// @notice actionParams of an adaptor spend that completes partial notes in the same transaction.
+    function completionActionParams(
+        address target,
+        bytes32 callHash,
+        CoreBound[] memory cores,
+        address refund,
+        uint64 expiry
+    ) internal pure returns (bytes32) {
+        return
+            keccak256(
+                abi.encode(
+                    ACTION_COMPLETION,
+                    target,
+                    callHash,
+                    cores,
+                    refund,
+                    expiry
+                )
+            );
+    }
+
+    /// @notice actionParams of a public payer's posting of a partial note.
+    function postingActionParams(
+        uint256 core,
+        uint256 id,
+        uint256 minValue,
+        address refundTo,
+        uint64 expiry
+    ) internal pure returns (bytes32) {
+        return
+            keccak256(
+                abi.encode(ACTION_POSTING, core, id, minValue, refundTo, expiry)
+            );
+    }
+
+    /// @notice actionParams of one party's side of a private swap.
+    function swapActionParams(
+        uint256 giveAssetId,
+        uint256 giveValue,
+        uint256 wantAssetId,
+        uint256 minReturn
+    ) internal pure returns (bytes32) {
+        return
+            keccak256(
+                abi.encode(
+                    ACTION_SWAP,
+                    giveAssetId,
+                    giveValue,
+                    wantAssetId,
+                    minReturn
+                )
+            );
+    }
+
+    /// @notice intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier, or its first
+    /// output leaf when it spends nothing (a deposit or a posting).
+    function feeIntentHash(
+        uint256 pairedBoundHash,
+        uint256 pairedKey,
+        bytes32 noxPaymentId
+    ) internal pure returns (bytes32) {
+        if (pairedBoundHash >= FR) revert NonCanonicalField(pairedBoundHash);
+        if (pairedKey >= FR) revert NonCanonicalField(pairedKey);
+        return
+            keccak256(
+                abi.encode(FEE_DOMAIN, pairedBoundHash, pairedKey, noxPaymentId)
+            );
+    }
+
+    /// @notice The time word of every spend statement: proofNow + rootTime * 2^64.
+    function timeWord(
+        uint64 proofNow,
+        uint64 rootTime
+    ) internal pure returns (uint256) {
+        return uint256(proofNow) | (uint256(rootTime) << 64);
+    }
+
+    function splitTimeWord(
+        uint256 word
+    ) internal pure returns (uint64 proofNow, uint64 rootTime) {
+        if (word >> 128 != 0) revert TimeWordOutOfRange(word);
+        return (uint64(word), uint64(word >> 64));
     }
 
     /// @notice Enforces the submitter and expiry a bound_params_hash committed to.

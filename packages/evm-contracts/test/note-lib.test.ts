@@ -27,10 +27,48 @@ const SPENDER_OWNER =
   0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;
 const CLAIM_MEMO_ID =
   0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9bn;
+// Layout B vectors, the same literals as wallets bound.test.ts.
+const POOL = "0x000000000000000000000000000000000000dEaD";
+const SUBMITTER = "0x00000000000000000000000000000000000000b0";
+const RECIPIENT = "0x00000000000000000000000000000000000000c0";
+const REFUND = "0x00000000000000000000000000000000000000d0";
+const TARGET = "0x00000000000000000000000000000000000000a0";
+const ADAPTER = "0x00000000000000000000000000000000000000e0";
+const EXPIRY = 1_900_000_000n;
+const INTENT = `0x${"11".repeat(32)}`;
+const NOX_PAYMENT_ID = `0x${"22".repeat(32)}`;
+const RECORD_DATA_HASH =
+  "0x6710460ea6891edb14f1c81acbc2a36bbbb50ea4d816210e461bb5a9a2aad9d2";
+const FILLER_DATA_HASH =
+  "0x437966bd3eda9fe780888822265ad27c89e69905411eef85ee63178ef984790f";
+const WITHDRAW_NF =
+  0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n;
+const VAULT_SHARE_TOKEN = "0x5a1e000000000000000000000000000000005a1e";
+const VAULT_SHARE_ASSET =
+  0x0000000000000000000000015a1e000000000000000000000000000000005a1en;
 const WITHDRAW_ACTION_PARAMS =
-  "0x47208e102a07584417353b3add0bd05864ac302ecd63ba24d0df464c63b17b6b";
+  "0x23eb7642fdcf05c35d80e5f55ade2ff24b70e89cc6d79bfba116eb3a646a11cd";
 const BOUND_PARAMS =
-  0x1bafd00cd2e4b42f0a3c447a2ba02a49a4e16d4eb312a73471191950b0cbee1cn;
+  0x27c5fd43c302737322583231620351ed5fe3eb4a54e9e93beec29ab4b93c172cn;
+const PAIRED_TRANSFER_BOUND =
+  0x2d9e2c5747c44f68e12d5fb242a1698d8d5b411bc0bbbf99af5826bfca5533cbn;
+const FEE_INTENT_NULLIFIER =
+  "0xea5c22bbf126b590b1df352dbd05f575e06fa3c1bb58a838cdee366614dc357e";
+const POSTING_ACTION_PARAMS =
+  "0x52b62c9ccb5bc5e59544cd4526eb68915ef71b3d2fc0d595534f421f9bf7d8f3";
+const PAIRED_POSTING_BOUND =
+  0x2271d28881b6aeaa82a1a96db965a0f764c86a8d023471f239204ceeef106c38n;
+const FEE_INTENT_LEAF =
+  "0x2a2c8ba7e302ba5e0b7dfb080decd27d833e036868c32b5242ce9343c4afc27e";
+const FEE_WITHDRAW_ACTION_PARAMS =
+  "0x46a29fa590425c8b721f862f02de79465b933d5b6dc126f85be636a44bc3129f";
+const FEE_WITHDRAW_BOUND =
+  0x286301c6da6fb0783c18cfdaa86864135925aaf2db2141d70ab6ec51c670e7bbn;
+const COMPLETION_ACTION_PARAMS =
+  "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a";
+const SWAP_ACTION_PARAMS =
+  "0x8f14f8acb684dc6e76135986298414b552820dd2905679c28c33048f0829d76d";
+const TIME_WORD = 0x713fa4f000000000713fb300n;
 const ZERO = ethers.ZeroHash;
 // The Noir note.nr KAT note: version 1, type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.
 const KAT_CORE_PREIMAGE = [
@@ -327,34 +365,136 @@ describe("NoteLib (note format, contract side)", () => {
     );
   });
 
-  it("recomputes the bound params hash the TS wallet signs", async () => {
-    const action = await lib.withdrawActionParams(
-      "0x00000000000000000000000000000000000000c0",
-      `0x${"11".repeat(32)}`,
-    );
+  it("recomputes the layout B bound params hash the TS wallet signs", async () => {
+    const action = await lib.withdrawActionParams(RECIPIENT, INTENT);
     expect(action).to.equal(WITHDRAW_ACTION_PARAMS);
-    const args = [
-      7n,
-      "0x00000000000000000000000000000000000000b0",
-      1_900_000_000n,
-      ZERO,
-      action,
-    ] as const;
-    expect(
-      await lib.boundParamsHashFor(
-        1n,
-        "0x000000000000000000000000000000000000dEaD",
-        ...args,
-      ),
-    ).to.equal(BOUND_PARAMS);
+    const args = [7n, SUBMITTER, EXPIRY, action, RECORD_DATA_HASH] as const;
+    expect(await lib.boundParamsHashFor(1n, POOL, ...args)).to.equal(
+      BOUND_PARAMS,
+    );
     const chainId = (await ethers.provider.getNetwork()).chainId;
     const pool = await lib.getAddress();
     expect(await lib.boundParamsHash(...args)).to.equal(
       await lib.boundParamsHashFor(chainId, pool, ...args),
     );
     expect(
+      await lib.boundParamsHashFor(
+        1n,
+        POOL,
+        7n,
+        SUBMITTER,
+        EXPIRY,
+        action,
+        FILLER_DATA_HASH,
+      ),
+    ).to.not.equal(BOUND_PARAMS);
+    expect(
       await lib.boundParamsHash(8n, args[1], args[2], args[3], args[4]),
     ).to.not.equal(await lib.boundParamsHash(...args));
+  });
+
+  it("hashes every action's parameters under its own domain word", async () => {
+    expect(
+      await lib.completionActionParams(
+        TARGET,
+        `0x${"33".repeat(32)}`,
+        [
+          { core: KAT_CORE, assetId: ASSET, minValue: 40n },
+          { core: 0x1406cae8n, assetId: VAULT_SHARE_ASSET, minValue: 1n },
+        ],
+        REFUND,
+        EXPIRY,
+      ),
+    ).to.equal(COMPLETION_ACTION_PARAMS);
+    expect(
+      await lib.postingActionParams(KAT_CORE, ASSET, 100n, REFUND, EXPIRY),
+    ).to.equal(POSTING_ACTION_PARAMS);
+    expect(
+      await lib.swapActionParams(ASSET, 100n, VAULT_SHARE_ASSET, 95n),
+    ).to.equal(SWAP_ACTION_PARAMS);
+  });
+
+  it("binds a fee withdraw to its paired action's bound hash and first nullifier or first output leaf", async () => {
+    expect(
+      await lib.boundParamsHashFor(
+        1n,
+        POOL,
+        3n,
+        SUBMITTER,
+        EXPIRY,
+        ZERO,
+        RECORD_DATA_HASH,
+      ),
+    ).to.equal(PAIRED_TRANSFER_BOUND);
+    const intent = await lib.feeIntentHash(
+      PAIRED_TRANSFER_BOUND,
+      WITHDRAW_NF,
+      NOX_PAYMENT_ID,
+    );
+    expect(intent).to.equal(FEE_INTENT_NULLIFIER);
+    const feeAction = await lib.withdrawActionParams(ADAPTER, intent);
+    expect(feeAction).to.equal(FEE_WITHDRAW_ACTION_PARAMS);
+    expect(
+      await lib.boundParamsHashFor(
+        1n,
+        POOL,
+        7n,
+        SUBMITTER,
+        EXPIRY,
+        feeAction,
+        FILLER_DATA_HASH,
+      ),
+    ).to.equal(FEE_WITHDRAW_BOUND);
+    expect(
+      await lib.feeIntentHash(
+        PAIRED_TRANSFER_BOUND,
+        WITHDRAW_NF + 1n,
+        NOX_PAYMENT_ID,
+      ),
+    ).to.not.equal(intent);
+    expect(
+      await lib.boundParamsHashFor(
+        1n,
+        POOL,
+        6n,
+        SUBMITTER,
+        EXPIRY,
+        POSTING_ACTION_PARAMS,
+        FILLER_DATA_HASH,
+      ),
+    ).to.equal(PAIRED_POSTING_BOUND);
+    expect(
+      await lib.feeIntentHash(PAIRED_POSTING_BOUND, KAT_LEAF, NOX_PAYMENT_ID),
+    ).to.equal(FEE_INTENT_LEAF);
+    await expect(lib.feeIntentHash(FR, WITHDRAW_NF, NOX_PAYMENT_ID))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
+    await expect(lib.feeIntentHash(PAIRED_TRANSFER_BOUND, FR, NOX_PAYMENT_ID))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
+  });
+
+  it("packs and splits the time word the spend statements carry", async () => {
+    expect(await lib.timeWord(EXPIRY, EXPIRY - 3600n)).to.equal(TIME_WORD);
+    const [proofNow, rootTime] = await lib.splitTimeWord(TIME_WORD);
+    expect([proofNow, rootTime]).to.deep.equal([EXPIRY, EXPIRY - 3600n]);
+    const max = (1n << 64n) - 1n;
+    expect(await lib.splitTimeWord((1n << 128n) - 1n)).to.deep.equal([
+      max,
+      max,
+    ]);
+    await expect(lib.splitTimeWord(1n << 128n))
+      .to.be.revertedWithCustomError(lib, "TimeWordOutOfRange")
+      .withArgs(1n << 128n);
+  });
+
+  it("encodes a vault share as a plain ERC-20 asset id and commits it like any asset", async () => {
+    expect(await lib.assetId(VAULT_SHARE_TOKEN, 1n)).to.equal(
+      VAULT_SHARE_ASSET,
+    );
+    expect(await lib.noteLeaf(KAT_CORE, VAULT_SHARE_ASSET, 100n)).to.equal(
+      0x21b3675fd1aafc18ff36fa8bcb8fd616d5916d417c5a38929b21555b0c02e848n,
+    );
   });
 
   it("enforces the bound submitter and expiry", async () => {
@@ -391,7 +531,7 @@ describe("NoteLib (note format, contract side)", () => {
         ethers.ZeroAddress,
         0n,
         ZERO,
-        ZERO,
+        RECORD_DATA_HASH,
       ),
     };
     console.log("NoteLib call gas (incl. 21k base and calldata):", gas);

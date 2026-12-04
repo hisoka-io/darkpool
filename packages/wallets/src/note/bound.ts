@@ -1,9 +1,26 @@
 import { AbiCoder, keccak256, toUtf8Bytes } from "ethers";
 import { FR_MODULUS } from "./grumpkin.js";
 
-// bound_params_hash of the note format. MUST match evm-contracts NoteLib.boundParamsHashFor.
+// bound_params_hash and the context words of every statement. MUST match evm-contracts NoteLib.
 export const BOUND_DOMAIN = keccak256(toUtf8Bytes("hisoka.howl.bound"));
+
+// First word of every action_params preimage, so two actions that share a circuit id (a plain withdraw, a fee
+// withdraw, an adaptor spend) can never present one another's parameters.
+export const ACTION_DOMAIN = {
+  WITHDRAW: keccak256(toUtf8Bytes("hisoka.howl.action.withdraw")),
+  COMPLETION: keccak256(toUtf8Bytes("hisoka.howl.action.completion")),
+  POSTING: keccak256(toUtf8Bytes("hisoka.howl.action.posting")),
+  SWAP: keccak256(toUtf8Bytes("hisoka.howl.action.swap")),
+} as const;
+
+// First word of a fee withdraw's intent hash.
+export const FEE_DOMAIN = keccak256(toUtf8Bytes("hisoka.howl.fee"));
+
 const ZERO_WORD = `0x${"00".repeat(32)}`;
+const TWO_POW_64 = 1n << 64n;
+const TWO_POW_128 = 1n << 128n;
+const TWO_POW_232 = 1n << 232n;
+const abi = AbiCoder.defaultAbiCoder();
 
 export interface BoundParams {
   chainId: bigint;
@@ -11,8 +28,10 @@ export interface BoundParams {
   circuitId: bigint;
   submitter: string;
   expiry: bigint;
-  ruleTableRoot?: string;
+  // zero for transfer, split, join and deposit
   actionParams?: string;
+  // keccak256 of the action's 64-byte sender record (record.ts dataHash); every action emits one
+  dataHash: string;
 }
 
 export class BoundParamsError extends Error {
@@ -22,11 +41,23 @@ export class BoundParamsError extends Error {
   }
 }
 
+function u64(name: string, v: bigint): bigint {
+  if (v < 0n || v >= TWO_POW_64)
+    throw new BoundParamsError(`${name} ${v} must fit uint64`);
+  return v;
+}
+
+function field(name: string, v: bigint): bigint {
+  if (v < 0n || v >= FR_MODULUS)
+    throw new BoundParamsError(
+      `${name} 0x${v.toString(16)} is not a canonical field element`,
+    );
+  return v;
+}
+
+// keccak256(abi.encode(BOUND_DOMAIN, chainid, pool, circuit_id, submitter, expiry, action_params, data_hash)) mod p
 export function boundParamsHash(p: BoundParams): bigint {
-  if (p.expiry < 0n || p.expiry >= 1n << 64n) {
-    throw new BoundParamsError(`expiry ${p.expiry} must fit uint64`);
-  }
-  const encoded = AbiCoder.defaultAbiCoder().encode(
+  const encoded = abi.encode(
     [
       "bytes32",
       "uint256",
@@ -43,22 +74,150 @@ export function boundParamsHash(p: BoundParams): bigint {
       p.pool,
       p.circuitId,
       p.submitter,
-      p.expiry,
-      p.ruleTableRoot ?? ZERO_WORD,
+      u64("expiry", p.expiry),
       p.actionParams ?? ZERO_WORD,
+      p.dataHash,
     ],
   );
   return BigInt(keccak256(encoded)) % FR_MODULUS;
 }
 
+// The recipient also rides as a field public input of the withdraw statement, uint256(uint160(recipient)); the
+// pool computes this hash from that same input.
 export function withdrawActionParams(
   recipient: string,
   intentHash: string,
 ): string {
   return keccak256(
-    AbiCoder.defaultAbiCoder().encode(
-      ["address", "bytes32"],
-      [recipient, intentHash],
+    abi.encode(
+      ["bytes32", "address", "bytes32"],
+      [ACTION_DOMAIN.WITHDRAW, recipient, intentHash],
     ),
   );
+}
+
+export interface CoreBound {
+  core: bigint;
+  assetId: bigint;
+  minValue: bigint;
+}
+
+function coreBound(c: CoreBound, i: number): [bigint, bigint, bigint] {
+  field(`core ${i}`, c.core);
+  if (c.assetId < 0n || c.assetId >= TWO_POW_232)
+    throw new BoundParamsError(`core ${i} asset id must be below 2^232`);
+  if (c.minValue < 0n || c.minValue >= TWO_POW_128)
+    throw new BoundParamsError(`core ${i} minimum value must be below 2^128`);
+  return [c.core, c.assetId, c.minValue];
+}
+
+// An adaptor spend that completes partial notes in the same transaction: the target and call it makes, each core
+// with the asset and minimum value it may be completed with, where a refused output goes, and until when.
+export function completionActionParams(
+  target: string,
+  callHash: string,
+  cores: CoreBound[],
+  refund: string,
+  expiry: bigint,
+): string {
+  if (cores.length === 0)
+    throw new BoundParamsError("a completion binds at least one core");
+  return keccak256(
+    abi.encode(
+      [
+        "bytes32",
+        "address",
+        "bytes32",
+        "tuple(uint256,uint256,uint256)[]",
+        "address",
+        "uint64",
+      ],
+      [
+        ACTION_DOMAIN.COMPLETION,
+        target,
+        callHash,
+        cores.map(coreBound),
+        refund,
+        u64("completion expiry", expiry),
+      ],
+    ),
+  );
+}
+
+// A public payer's posting of a partial note: its core, the asset and minimum value it accepts, and who is refunded
+// after the posting's expiry.
+export function postingActionParams(
+  core: bigint,
+  assetId: bigint,
+  minValue: bigint,
+  refundTo: string,
+  expiry: bigint,
+): string {
+  const [c, a, m] = coreBound({ core, assetId, minValue }, 0);
+  return keccak256(
+    abi.encode(
+      ["bytes32", "uint256", "uint256", "uint256", "address", "uint64"],
+      [ACTION_DOMAIN.POSTING, c, a, m, refundTo, u64("posting expiry", expiry)],
+    ),
+  );
+}
+
+// One party's side of a private swap: what it gives and the least it accepts in return.
+export function swapActionParams(
+  giveAssetId: bigint,
+  giveValue: bigint,
+  wantAssetId: bigint,
+  minReturn: bigint,
+): string {
+  if (giveValue <= 0n || giveValue >= TWO_POW_128)
+    throw new BoundParamsError("swap give value must be in [1, 2^128)");
+  if (minReturn < 0n || minReturn >= TWO_POW_128)
+    throw new BoundParamsError("swap minimum return must be below 2^128");
+  for (const [name, id] of [
+    ["give", giveAssetId],
+    ["want", wantAssetId],
+  ] as const)
+    if (id <= 0n || id >= TWO_POW_232)
+      throw new BoundParamsError(`swap ${name} asset id must be in [1, 2^232)`);
+  return keccak256(
+    abi.encode(
+      ["bytes32", "uint256", "uint256", "uint256", "uint256"],
+      [ACTION_DOMAIN.SWAP, giveAssetId, giveValue, wantAssetId, minReturn],
+    ),
+  );
+}
+
+// intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier, or its first output leaf
+// when it spends nothing (a deposit or a posting): the bound hash alone is shared by any action another prover
+// builds with the same context words, the key is not.
+export function feeIntentHash(
+  pairedBoundHash: bigint,
+  pairedKey: bigint,
+  noxPaymentId: string,
+): string {
+  return keccak256(
+    abi.encode(
+      ["bytes32", "uint256", "uint256", "bytes32"],
+      [
+        FEE_DOMAIN,
+        field("paired bound hash", pairedBoundHash),
+        field("paired key", pairedKey),
+        noxPaymentId,
+      ],
+    ),
+  );
+}
+
+// The time word of every spend statement: now + root_time * 2^64, both below 2^64. now is the proof time the
+// keystore window accepts; root_time is the stamp of the proof's Merkle root, filled in by the pool.
+export function timeWord(now: bigint, rootTime: bigint): bigint {
+  return u64("now", now) + u64("root time", rootTime) * TWO_POW_64;
+}
+
+export function splitTimeWord(word: bigint): { now: bigint; rootTime: bigint } {
+  if (word < 0n || word >= TWO_POW_128)
+    throw new BoundParamsError(
+      `time word 0x${word.toString(16)} must be below 2^128`,
+    );
+  return { now: word % TWO_POW_64, rootTime: word / TWO_POW_64 };
 }

@@ -3,7 +3,6 @@ import { poseidon2Hash } from "@aztec/foundation/crypto";
 import { Fr } from "@aztec/foundation/fields";
 import { keccak256, toUtf8Bytes } from "ethers";
 import {
-  BoundParamsError,
   CORE_WIDTH,
   GENERATOR,
   GRUMPKIN_ORDER,
@@ -20,7 +19,6 @@ import {
   TAG_LABELS,
   TagName,
   assetId,
-  boundParamsHash,
   challenge,
   claimMemoId,
   claimMessage,
@@ -53,7 +51,6 @@ import {
   transferMessage,
   unpackHead,
   unwrapCek,
-  withdrawActionParams,
   withdrawMessage,
   wrapCek,
 } from "../note/index.js";
@@ -842,28 +839,9 @@ describe("note circuit golden vectors", () => {
     ).not.toBe(m);
   });
 
-  it("contract vectors: owner and bound params match NoteLib", async () => {
+  it("contract vectors: the owner matches NoteLib", async () => {
     const s = await spender();
     expect(s.owner).toBe(KAT_SPENDER_OWNER);
-    const params = {
-      chainId: 1n,
-      pool: "0x000000000000000000000000000000000000dEaD",
-      circuitId: 7n,
-      submitter: "0x00000000000000000000000000000000000000b0",
-      expiry: 1_900_000_000n,
-      actionParams: withdrawActionParams(
-        "0x00000000000000000000000000000000000000c0",
-        `0x${"11".repeat(32)}`,
-      ),
-    };
-    const h = boundParamsHash(params);
-    expect(h).toBe(KAT_BOUND_PARAMS);
-    expect(h < FR_MODULUS).toBe(true);
-    expect(boundParamsHash({ ...params, circuitId: 8n })).not.toBe(h);
-    expect(boundParamsHash({ ...params, chainId: 2n })).not.toBe(h);
-    expect(() => boundParamsHash({ ...params, expiry: 1n << 64n })).toThrow(
-      BoundParamsError,
-    );
   });
 });
 
@@ -873,5 +851,3 @@ const KAT_CLAIM_MEMO_ID =
   0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9bn;
 const KAT_SPENDER_OWNER =
   0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;
-const KAT_BOUND_PARAMS =
-  0x1bafd00cd2e4b42f0a3c447a2ba02a49a4e16d4eb312a73471191950b0cbee1cn;
