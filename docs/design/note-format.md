@@ -50,7 +50,8 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 
 | name          | label                       | value                | inputs                         |
 | ------------- | --------------------------- | -------------------- | ------------------------------ |
-| LEAF          | `hisoka.howl.leaf`          | `0x450c025ae6a1c343` | 9                              |
+| CORE          | `hisoka.howl.core`          | `0xa9d4f7b128b7a98a` | 7                              |
+| LEAF          | `hisoka.howl.leaf`          | `0x450c025ae6a1c343` | 3                              |
 | OWNER         | `hisoka.howl.owner`         | `0x665812e0bacdba9a` | 3                              |
 | NF            | `hisoka.howl.nf`            | `0xf70de79c250c01e8` | 3                              |
 | PSI           | `hisoka.howl.psi`           | `0x210fd2280b370d7e` | 1                              |
@@ -68,8 +69,10 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 
 Two hashes keep their own conventions on purpose: the Merkle node hash (untagged: tagging it would move the on-chain
 tree hash, the lazy roots, the wallet tree and every indexer for no separation gain, since its 3-input IV already
-differs from every tagged hash; section 1) and the FROST challenge, whose domain is an input word defined by the ciphersuite (section 6). A leaf (9 inputs, tagged) can
-never equal a node (3 inputs, untagged) because their IVs differ.
+differs from every tagged hash; section 1) and the FROST challenge, whose domain is an input word defined by the
+ciphersuite (section 6). A leaf (`3 * 2^64 + LEAF`) can never equal a node (`3 * 2^64`, untagged) or a core
+(`7 * 2^64 + CORE`) because their IVs differ; `call_sites_have_distinct_capacity_words` in `tags.nr` and its TS twin
+list every call site and fail when two share a capacity word.
 
 A tag versions its hash, so a later construction takes a new tag instead of a reserved zero input; each tagged hash
 is terminal under its tag.
@@ -77,7 +80,8 @@ is terminal under its tag.
 ## 4. The leaf
 
 ```
-leaf = H_LEAF([note_version, asset_id, note_type, conditions_hash, value, owner, psi, parents, c_mint_x])
+core = H_CORE([note_version, note_type, conditions_hash, owner, psi, parents, c_mint_x])
+leaf = H_LEAF([core, asset_id, value])
 ```
 
 | field             | meaning                                                                                   |
@@ -92,7 +96,11 @@ leaf = H_LEAF([note_version, asset_id, note_type, conditions_hash, value, owner,
 | `parents`         | two u32 leaf indexes packed `a + b * 2^32`, or `PARENTS_HIDDEN = 2^64` on payment outputs |
 | `c_mint_x`        | x of the compliance key the note was minted under                                         |
 
-Nine inputs fill three rate-3 absorptions.
+The core is seven words (three absorptions) and the leaf three (one). Asset and value sit outside the core, so a
+note's core can be fixed by a proof before the contract knows what it will hold: the pool then computes the leaf from
+the core and the asset and value it measured (`NoteLib.noteLeaf`, which refuses a value of `2^128` or more and an
+asset id of `2^232` or more, since no circuit could spend such a leaf). The widths are pinned by tests in all three
+languages, so a field added to either preimage fails them.
 
 `asset_id` is packed, not hashed. The contract derives it from the token it moves with two shifts, the circuits
 compare it by equality, and the chain id rides inside it, so a proof for one chain never matches another chain's

@@ -251,9 +251,9 @@ fn rejects_an_unsigned_claim() {
 }
 
 global KAT_MEMO_ID: Field = 0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9b;
-global KAT_LEAF: Field = 0x18c31197312b12442bebe1136e046f4bcdf5742399c90450d01772b72159ba24;
+global KAT_LEAF: Field = 0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9;
 global KAT_CT_0: Field = 0x0efcd63636f003a38857107a79f5a6250f202d45a71927abefea88cc71063163;
 global KAT_CT_4: Field = 0x175cc1065e6471c55146124b65c9e2fae5edee8ec0135573ec6573843c1b55b2;
 // Computed by wallets note claimMessage.
 global KAT_CLAIM_MESSAGE: Field =
-    0x0238e7f2b7d799fa13dfaa8677afaa28c6a14ea8010f4a88b0eed200dda861d7;
+    0x1ef3bb99f16fcc9fbe55d90a9f3813b7d2a00417a3f883303e1bbcd1abf4c8b1;

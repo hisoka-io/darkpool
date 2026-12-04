@@ -204,6 +204,6 @@ fn rejects_an_unsupported_second_input_version() {
 
 global KAT_NF_A: Field = 0x0b28012017b0de9ad700c4b92752ea7c92f3b010fae56aa61b6d3deccd21e7ad;
 global KAT_NF_B: Field = 0x0090adae1941ac0605a397aad74e032f8a6f81ddcf72890b4bbd07fa706ba2a4;
-global KAT_ROOT: Field = 0x236e33c3c780178db081f61e4311f9c77021f8b4deebc4bf53d705014379a384;
-global KAT_OUT_LEAF: Field = 0x0b1e3908322873379aa97220ca2cacbc3b617d0396561dbbdddd0c390785cc7d;
+global KAT_ROOT: Field = 0x3053ced297e9574210c1a04254ec6bab8162945f1753712af86f9b6d5fde0280;
+global KAT_OUT_LEAF: Field = 0x2fdd5b69e09afa3cb4357a7c4d424235f6c75c8e50756c37600a58b84abd94b5;
 global KAT_CEK: Field = 0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2;

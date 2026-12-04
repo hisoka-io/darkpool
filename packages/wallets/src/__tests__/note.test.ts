@@ -4,10 +4,13 @@ import { Fr } from "@aztec/foundation/fields";
 import { keccak256, toUtf8Bytes } from "ethers";
 import {
   BoundParamsError,
+  CORE_WIDTH,
   GENERATOR,
   GRUMPKIN_ORDER,
   FR_MODULUS,
+  LEAF_WIDTH,
   Note,
+  NoteFormatError,
   PARENTS_HIDDEN,
   SCHNORR_DOMAIN,
   SpongeTagError,
@@ -19,6 +22,7 @@ import {
   challenge,
   claimMemoId,
   claimMessage,
+  corePreimage,
   decryptWords,
   ecdhX,
   encryptWords,
@@ -26,6 +30,8 @@ import {
   isOnCurve,
   joinMessage,
   keystream,
+  leafOf,
+  noteCore,
   noteLeaf,
   mintPsi,
   negate,
@@ -141,6 +147,31 @@ describe("note sponge and tags", () => {
     );
   });
 
+  it("gives every Poseidon2 call site its own capacity word", () => {
+    // [tag, input count] as in Noir tags.nr SITES; count 0 is a keyed stream (capacity = the bare tag); tag 0 rows
+    // are the untagged Merkle node and the Schnorr challenge.
+    const sites: [bigint, bigint][] = [
+      [TAG.CORE, 7n],
+      [TAG.LEAF, 3n],
+      [TAG.OWNER, 3n],
+      [TAG.NF, 3n],
+      [TAG.PSI, 1n],
+      [TAG.WRAP, 1n],
+      [TAG.MSG_WITHDRAW, 5n],
+      [TAG.MSG_TRANSFER, 7n],
+      [TAG.MSG_JOIN, 4n],
+      [TAG.MSG_SPLIT, 4n],
+      [TAG.CLAIM, 5n],
+      [TAG.MSG_CLAIM, 3n],
+      [TAG.ENC, 0n],
+      [TAG.RULE, 9n],
+      [0n, 3n],
+      [0n, 6n],
+    ];
+    const ivs = sites.map(([tag, n]) => n * (1n << 64n) + tag);
+    expect(new Set(ivs).size).toBe(sites.length);
+  });
+
   it("refuses a tag at or above 2^64", async () => {
     await expect(taggedHash(1n << 64n, [fr(1n)])).rejects.toBeInstanceOf(
       SpongeTagError,
@@ -158,14 +189,70 @@ describe("note sponge and tags", () => {
 describe("note leaf and packing", () => {
   const kat = note(100n, 0x11n, 0x22n, 0x400000002n, 0x33n);
 
-  it("reproduces the Noir leaf and head KATs", async () => {
+  it("reproduces the Noir core, leaf and head KATs", async () => {
+    expect(await noteCore(kat)).toBe(KAT_CORE);
     expect(await noteLeaf(kat)).toBe(
-      0x1ebcadfe47accb04733a55c9c4dcbae32eb14d6aa57884eba3542bcb5f51e401n,
+      0x17eef6ad7d0372bddde44726362c8d7200746a5a3c3b38d52bae26eb8a65aaben,
     );
     expect(packedHead(kat)).toEqual([
       0x1000000000000000000011234567890123456789012345678901234567890n,
       0x40000000200000000000000000000000000000064n,
     ]);
+  });
+
+  it("pins the core at seven fields and the leaf at three", async () => {
+    expect(CORE_WIDTH).toBe(7);
+    expect(LEAF_WIDTH).toBe(3);
+    expect(corePreimage(kat)).toEqual([
+      1n,
+      0n,
+      0n,
+      0x11n,
+      0x22n,
+      0x400000002n,
+      0x33n,
+    ]);
+    expect(
+      (
+        await taggedHash(
+          TAG.CORE,
+          [1n, 0n, 0n, 0x11n, 0x22n, 0x400000002n, 0x33n].map(fr),
+        )
+      ).toBigInt(),
+    ).toBe(KAT_CORE);
+    expect(
+      (await taggedHash(TAG.LEAF, [KAT_CORE, ASSET, 100n].map(fr))).toBigInt(),
+    ).toBe(await noteLeaf(kat));
+  });
+
+  it("never gives a leaf equal to a Merkle node or a core", async () => {
+    const core = await noteCore(kat);
+    for (let level = 0n; level < 4n; level++) {
+      const leaf = await leafOf(core, ASSET, level);
+      expect(leaf).not.toBe(await node3(core, ASSET, level));
+      expect(leaf).not.toBe(
+        (
+          await taggedHash(
+            TAG.CORE,
+            [core, ASSET, level, 0n, 0n, 0n, 0n].map(fr),
+          )
+        ).toBigInt(),
+      );
+    }
+    expect(await noteLeaf(kat)).not.toBe(core);
+    expect(await leafOf(1n, 2n, 3n)).not.toBe(await node3(1n, 2n, 3n));
+  });
+
+  it("refuses a leaf over a value or asset id no circuit can carry", async () => {
+    const core = await noteCore(kat);
+    await leafOf(core, (1n << 232n) - 1n, (1n << 128n) - 1n);
+    await expect(leafOf(core, ASSET, 1n << 128n)).rejects.toThrow(
+      NoteFormatError,
+    );
+    await expect(leafOf(core, ASSET, -1n)).rejects.toThrow(NoteFormatError);
+    await expect(leafOf(core, 1n << 232n, 1n)).rejects.toThrow(
+      "must be below 2^232",
+    );
   });
 
   it("unpacks what it packs, including the hidden-parents sentinel", () => {
@@ -304,7 +391,7 @@ describe("note circuit golden vectors", () => {
       0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n,
     );
     expect(await node3(SIBLING, await noteLeaf(old), 0n)).toBe(
-      0x0fdad2be9f3399247e365939c1b606cb746a88b4292101c69670c3fc64f32746n,
+      0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fdn,
     );
     const change = await changeNote(
       60n,
@@ -314,7 +401,7 @@ describe("note circuit golden vectors", () => {
     );
     const changeLeaf = await noteLeaf(change);
     expect(changeLeaf).toBe(
-      0x2e0682897f1269eec467e302203b27824cf2520bf333e567a384e92f5c35bb19n,
+      0x05dbd9f1f3cefa3347499b3af0df0af8e4e751be1deec72ae21fe7e443384e8dn,
     );
     const cek = await ecdhX(CHANGE_EPH, s.c);
     const ct = await encryptWords(cek, selfPlaintext(change, s.nkX));
@@ -342,7 +429,7 @@ describe("note circuit golden vectors", () => {
     );
     const paymentLeaf = await noteLeaf(payment);
     expect(paymentLeaf).toBe(
-      0x228e63529839687aa354bb70f7ad0958d1639f3de8c7b5d3d3eb0d7ddebec976n,
+      0x19d577e4b52c55ff4b6a781d516651e69fd8370dcbca9c505ecb53d9016e1ef8n,
     );
     const cek = await ecdhX(PAYMENT_EPH, s.c);
     const wrap = await wrapCek(cek, PAYMENT_EPH, view);
@@ -407,7 +494,7 @@ describe("note circuit golden vectors", () => {
     );
     const n0 = await node3(SIBLING, await noteLeaf(a), 0n);
     expect(await node3(n0, await noteLeaf(b), 1n)).toBe(
-      0x236e33c3c780178db081f61e4311f9c77021f8b4deebc4bf53d705014379a384n,
+      0x3053ced297e9574210c1a04254ec6bab8162945f1753712af86f9b6d5fde0280n,
     );
     const out = await changeNote(
       100n,
@@ -416,7 +503,7 @@ describe("note circuit golden vectors", () => {
       CHANGE_EPH,
     );
     expect(await noteLeaf(out)).toBe(
-      0x0b1e3908322873379aa97220ca2cacbc3b617d0396561dbbdddd0c390785cc7dn,
+      0x2fdd5b69e09afa3cb4357a7c4d424235f6c75c8e50756c37600a58b84abd94b5n,
     );
     expect(await ecdhX(CHANGE_EPH, s.c)).toBe(
       0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2n,
@@ -431,7 +518,7 @@ describe("note circuit golden vectors", () => {
     const s = await spender();
     const deposit = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
     expect(await noteLeaf(deposit)).toBe(
-      0x18c31197312b12442bebe1136e046f4bcdf5742399c90450d01772b72159ba24n,
+      0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n,
     );
     const out1 = await changeNote(
       30n,
@@ -446,10 +533,10 @@ describe("note circuit golden vectors", () => {
       PAYMENT_EPH,
     );
     expect(await noteLeaf(out1)).toBe(
-      0x1cdde99f4f9785d1ebea69643da7c493930ecd91c71f143c68c31c3655d0798bn,
+      0x2f6a7f6684d8f71ea0a39d6688f6a901fabd0d13f73e9b847a0d7fc04bd25f84n,
     );
     expect(await noteLeaf(out2)).toBe(
-      0x1d8a586273f07734aeb6ab92a8a522b1707f87055c5f864ab22147590d17bef3n,
+      0x2c758595db801b8a0c40d24a427239ed4f1c8e8948649db336b419cb4c20d253n,
     );
     const nf = await nullifier(SPENDER_NK, s.c, INPUT_PSI, 1n);
     const m = await splitMessage(
@@ -468,11 +555,11 @@ describe("note circuit golden vectors", () => {
     expect(memoId).toBe(KAT_CLAIM_MEMO_ID);
     const out = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
     expect(await noteLeaf(out)).toBe(
-      0x18c31197312b12442bebe1136e046f4bcdf5742399c90450d01772b72159ba24n,
+      0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n,
     );
     const m = await claimMessage(memoId, await noteLeaf(out), BOUND);
     expect(m).toBe(
-      0x0238e7f2b7d799fa13dfaa8677afaa28c6a14ea8010f4a88b0eed200dda861d7n,
+      0x1ef3bb99f16fcc9fbe55d90a9f3813b7d2a00417a3f883303e1bbcd1abf4c8b1n,
     );
     expect(
       await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
@@ -507,6 +594,8 @@ describe("note circuit golden vectors", () => {
   });
 });
 
+const KAT_CORE =
+  0x15a902478071f70c9d4a62584831a0c955e50d6abc2570830179d8a5f4227ad4n;
 const KAT_CLAIM_MEMO_ID =
   0x043134f11eafc9ec95c329419ceec2250f5b094d9c8c4bbb2290ef4ebc6c8f9bn;
 const KAT_SPENDER_OWNER =

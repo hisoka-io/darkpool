@@ -58,19 +58,47 @@ export function packParents(a: bigint, b: bigint): bigint {
   return a + b * TWO_POW_32;
 }
 
+// FROZEN widths and order, as Noir note.nr: asset and value stay outside the core, so a partial note's core is fixed
+// before the pool supplies them.
+export const CORE_WIDTH = 7;
+export const LEAF_WIDTH = 3;
+
+export function corePreimage(n: Note): bigint[] {
+  return [
+    n.noteVersion,
+    n.noteType,
+    n.conditionsHash,
+    n.owner,
+    n.psi,
+    n.parents,
+    n.cMintX,
+  ];
+}
+
+export async function noteCore(n: Note): Promise<bigint> {
+  return (await taggedHash(TAG.CORE, corePreimage(n).map(fr))).toBigInt();
+}
+
+// leaf = H_LEAF([core, asset_id, value]). Refuses what no circuit can mint or spend: a value of 2^128 or more, or
+// an asset id outside the packed head.
+export async function leafOf(
+  core: bigint,
+  assetId: bigint,
+  value: bigint,
+): Promise<bigint> {
+  if (value < 0n || value >= TWO_POW_128)
+    throw new NoteFormatError(`note value ${value} must be in [0, 2^128)`);
+  if (assetId < 0n || assetId >= TWO_POW_232)
+    throw new NoteFormatError(
+      `asset id 0x${assetId.toString(16)} must be below 2^232`,
+    );
+  return (
+    await taggedHash(TAG.LEAF, [fr(core), fr(assetId), fr(value)])
+  ).toBigInt();
+}
+
 export async function noteLeaf(n: Note): Promise<bigint> {
-  const h = await taggedHash(TAG.LEAF, [
-    fr(n.noteVersion),
-    fr(n.assetId),
-    fr(n.noteType),
-    fr(n.conditionsHash),
-    fr(n.value),
-    fr(n.owner),
-    fr(n.psi),
-    fr(n.parents),
-    fr(n.cMintX),
-  ]);
-  return h.toBigInt();
+  return leafOf(await noteCore(n), n.assetId, n.value);
 }
 
 export function packedHead(n: Note): [bigint, bigint] {

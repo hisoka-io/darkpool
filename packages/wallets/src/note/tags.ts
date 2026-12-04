@@ -1,6 +1,7 @@
 // Capacity-word domain tags of the note format: the top 8 bytes of keccak256(label). MUST match Noir
 // circuits/shared/src/tags.nr.
 export const TAG = {
+  CORE: 0xa9d4f7b128b7a98an, // "hisoka.howl.core"
   LEAF: 0x450c025ae6a1c343n, // "hisoka.howl.leaf"
   OWNER: 0x665812e0bacdba9an, // "hisoka.howl.owner"
   NF: 0xf70de79c250c01e8n, // "hisoka.howl.nf"
@@ -21,6 +22,7 @@ export const TAG = {
 export type TagName = keyof typeof TAG;
 
 export const TAG_LABELS: Record<TagName, string> = {
+  CORE: "hisoka.howl.core",
   LEAF: "hisoka.howl.leaf",
   OWNER: "hisoka.howl.owner",
   NF: "hisoka.howl.nf",

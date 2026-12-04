@@ -123,4 +123,4 @@ fn deposit_owner_derives_the_same_owner_as_a_spend() {
     assert(nk_x == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
 }
 
-global KAT_LEAF: Field = 0x18c31197312b12442bebe1136e046f4bcdf5742399c90450d01772b72159ba24;
+global KAT_LEAF: Field = 0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9;

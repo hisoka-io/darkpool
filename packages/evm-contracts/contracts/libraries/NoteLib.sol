@@ -6,14 +6,16 @@ import {LibPoseidon2Yul} from "../Poseidon/LibPoseidon2Yul.sol";
 /**
  * @title NoteLib
  * @notice Contract side of the note format (docs/design/note-format.md): Grumpkin key checks, the packed
- * asset id, the capacity-tagged Poseidon2 sponge, the public memo id and the bound-parameters hash. Every value
- * here MUST match circuits/shared and wallets/src/note.
+ * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the public memo id and the
+ * bound-parameters hash. Every value here MUST match circuits/shared and wallets/src/note.
  */
 library NoteLib {
     /// @dev BN254 scalar field: Grumpkin's base field.
     uint256 internal constant FR =
         0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001;
 
+    uint256 internal constant TAG_CORE = 0xa9d4f7b128b7a98a;
+    uint256 internal constant TAG_LEAF = 0x450c025ae6a1c343;
     uint256 internal constant TAG_OWNER = 0x665812e0bacdba9a;
     uint256 internal constant TAG_CLAIM = 0xad636316b5a4802e;
 
@@ -32,6 +34,7 @@ library NoteLib {
     error SubmitterMismatch(address expected, address actual);
     error BoundParamsExpired(uint64 expiry, uint256 nowTimestamp);
     error NonCanonicalField(uint256 value);
+    error NoteValueOutOfRange(uint256 value);
     error ClaimValueOutOfRange(uint256 value);
     error ClaimTimelockOutOfRange(uint256 timelock);
 
@@ -102,6 +105,32 @@ library NoteLib {
             (s0, , , ) = LibPoseidon2Yul.permutation(s0, s1, s2, s3);
         }
         return s0;
+    }
+
+    /// @notice core = H_CORE([version, note_type, conditions_hash, owner, psi, parents, c_mint_x]), in that order.
+    function noteCore(
+        uint256[7] memory preimage
+    ) internal pure returns (uint256) {
+        uint256[] memory input = new uint256[](7);
+        for (uint256 k; k < 7; ++k) input[k] = preimage[k];
+        return taggedHash(TAG_CORE, input);
+    }
+
+    /// @notice leaf = H_LEAF([core, asset_id, value]): what the pool inserts when it supplies asset and value.
+    /// @dev Refuses what no circuit can spend: a value of 2^128 or more, or an asset id above the packed head's
+    /// 232 bits.
+    function noteLeaf(
+        uint256 core,
+        uint256 id,
+        uint256 value
+    ) internal pure returns (uint256) {
+        if (value >> 128 != 0) revert NoteValueOutOfRange(value);
+        if (id >> 232 != 0) revert AssetIdOutOfRange(id);
+        uint256[] memory input = new uint256[](3);
+        input[0] = core;
+        input[1] = id;
+        input[2] = value;
+        return taggedHash(TAG_LEAF, input);
     }
 
     /// @notice owner = H_OWNER([AK.x, AK.y, NK.x]); both keys must be Grumpkin points.

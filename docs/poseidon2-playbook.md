@@ -9,28 +9,32 @@ initial capacity word is the message length. The circuits use the vendored `pose
 One set of known-answer vectors is checked in all three languages, so a changed round constant, matrix or IV
 fails a test in each:
 
-| What                                                | Noir                                     | TypeScript                                     | Solidity                                     |
-| --------------------------------------------------- | ---------------------------------------- | ---------------------------------------------- | -------------------------------------------- |
-| Arity 1, 2, 3 and 8 digests                         | `circuits/shared/src/poseidon2_arity.nr` | `wallets/src/__tests__/Poseidon2Arity.test.ts` | `evm-contracts/test/poseidon-parity.test.ts` |
-| The raw permutation of `[1, 2, 0, 0]`               | `circuits/shared/src/poseidon2_arity.nr` | `wallets/src/__tests__/Poseidon2Arity.test.ts` | through the digests above                    |
-| Depth-32 LeanIMT roots for 16, 17, 33 and 40 leaves | `circuits/shared/src/lib.nr`             | `wallets/src/__tests__/LeanImtParity.test.ts`  | `evm-contracts/test/merkle-tree.test.ts`     |
+| What                                                | Noir                                                                        | TypeScript                                      | Solidity                                     |
+| --------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------- |
+| Arity 1, 2, 3 and 8 digests                         | `circuits/shared/src/sponge.nr` (1 to 9 inputs, equal to the vendored hash) | `wallets/src/__tests__/Poseidon2Arity.test.ts`  | `evm-contracts/test/poseidon-parity.test.ts` |
+| The raw permutation of `[1, 2, 0, 0]`               | through the digests above                                                   | `wallets/src/__tests__/Poseidon2Arity.test.ts`  | through the digests above                    |
+| Tagged sponge, note core and leaf                   | `circuits/shared/src/sponge.nr`, `note.nr`                                  | `wallets/src/__tests__/note.test.ts`            | `evm-contracts/test/note-lib.test.ts`        |
+| Depth-32 LeanIMT roots for 16, 17, 33 and 40 leaves | `circuits/shared/src/lib.nr`                                                | `wallets/src/merkle/LeanIMT.ts` (vector source) | `evm-contracts/test/merkle-tree.test.ts`     |
 
 ## Where it carries soundness
 
-`wallets/src/__tests__/poseidon2Registry.test.ts` lists every Poseidon2 call in the circuits with its arity and
-domain tag, and fails when a site appears, disappears, reuses a tag for a second purpose, or joins an arity that
-another purpose already uses. Today's sites, by what a weakness would expose:
+`call_sites_have_distinct_capacity_words` in `circuits/shared/src/tags.nr`, and the matching test in
+`wallets/src/__tests__/note.test.ts`, list every Poseidon2 call of the note format as (tag, input count) and fail
+when two sites share a capacity word `count * 2^64 + tag`. The sites, by what a weakness would expose:
 
-| Purpose                             | Arity   | Tag                                       | A collision or preimage would let an attacker |
-| ----------------------------------- | ------- | ----------------------------------------- | --------------------------------------------- |
-| note leaf                           | 8       | none; slot 0 is the asserted note version | open one leaf as two notes                    |
-| tree node                           | 3       | none; slot 2 is the level                 | prove membership of an absent leaf            |
-| nullifier                           | 2       | none                                      | spend one note under two nullifiers           |
-| psi                                 | 2       | `PSI_DOMAIN`                              | link or forge the per-note secret             |
-| owner                               | 2       | none                                      | spend a note under another key                |
-| dem keystream, cek wrap pad         | 3, 1    | `ENC_DOMAIN`, none                        | read note contents                            |
-| public memo id                      | 6       | none                                      | claim one public memo as another              |
-| FROST challenge and action messages | 6, 7, 8 | `SCHNORR_DOMAIN`, `ACTION_*`              | reuse a group signature                       |
+| Purpose                 | Inputs | Tag                     | A collision or preimage would let an attacker |
+| ----------------------- | ------ | ----------------------- | --------------------------------------------- |
+| note core               | 7      | `CORE`                  | open one leaf as two notes                    |
+| note leaf               | 3      | `LEAF`                  | open one leaf as two notes                    |
+| tree node               | 3      | none; input 2 is level  | prove membership of an absent leaf            |
+| nullifier               | 3      | `NF`                    | spend one note under two nullifiers           |
+| psi                     | 1      | `PSI`                   | link or forge the per-note secret             |
+| owner                   | 3      | `OWNER`                 | spend a note under another key                |
+| keystream, cek wrap pad | -, 1   | `ENC`, `WRAP`           | read note contents                            |
+| rule hash               | 9      | `RULE`                  | swap one rule for another                     |
+| public memo id          | 5      | `CLAIM`                 | claim one public memo as another              |
+| spend messages          | 3 to 7 | `MSG_*`                 | reuse a signature for another action          |
+| FROST challenge         | 6      | none; input 0 is domain | reuse a group signature                       |
 
 ## When a weakening is published
 

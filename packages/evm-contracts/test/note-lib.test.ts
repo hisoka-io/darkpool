@@ -15,6 +15,7 @@ const NK8 = {
   y: 0x2e9519702bc81432441f53c82cf1dc3971cbdab9e0734ac87e7470dfbd03acb4n,
 };
 const TAG = {
+  CORE: 0xa9d4f7b128b7a98an,
   OWNER: 0x665812e0bacdba9an,
   LEAF: 0x450c025ae6a1c343n,
   PSI: 0x210fd2280b370d7en,
@@ -30,6 +31,20 @@ const WITHDRAW_ACTION_PARAMS =
 const BOUND_PARAMS =
   0x1bafd00cd2e4b42f0a3c447a2ba02a49a4e16d4eb312a73471191950b0cbee1cn;
 const ZERO = ethers.ZeroHash;
+// The Noir note.nr KAT note: version 1, type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.
+const KAT_CORE_PREIMAGE = [
+  1n,
+  0n,
+  0n,
+  0x11n,
+  0x22n,
+  0x400000002n,
+  0x33n,
+] as const;
+const KAT_CORE =
+  0x15a902478071f70c9d4a62584831a0c955e50d6abc2570830179d8a5f4227ad4n;
+const KAT_LEAF =
+  0x17eef6ad7d0372bddde44726362c8d7200746a5a3c3b38d52bae26eb8a65aaben;
 
 describe("NoteLib (note format, contract side)", () => {
   let lib: NoteLibHarness;
@@ -84,6 +99,45 @@ describe("NoteLib (note format, contract side)", () => {
     expect(await lib.taggedHash(TAG.PSI, [7n])).to.equal(
       0x20c32287e7d68992157f9888eaaed4939a6a3a2198f2bac95f5c30c04ba2837cn,
     );
+  });
+
+  it("computes the note core and leaf the circuits and the wallet commit", async () => {
+    expect(await lib.noteCore([...KAT_CORE_PREIMAGE])).to.equal(KAT_CORE);
+    expect(await lib.taggedHash(TAG.CORE, [...KAT_CORE_PREIMAGE])).to.equal(
+      KAT_CORE,
+    );
+    expect(await lib.noteLeaf(KAT_CORE, ASSET, 100n)).to.equal(KAT_LEAF);
+    expect(await lib.taggedHash(TAG.LEAF, [KAT_CORE, ASSET, 100n])).to.equal(
+      KAT_LEAF,
+    );
+  });
+
+  it("never gives a leaf equal to a Merkle node or a core", async () => {
+    for (let level = 0n; level < 4n; level++) {
+      const leaf = await lib.noteLeaf(KAT_CORE, ASSET, level);
+      expect(leaf).to.not.equal(
+        await poseidon.hashArray([KAT_CORE, ASSET, level]),
+      );
+      expect(leaf).to.not.equal(
+        await lib.noteCore([KAT_CORE, ASSET, level, 0n, 0n, 0n, 0n]),
+      );
+    }
+    expect(KAT_LEAF).to.not.equal(KAT_CORE);
+  });
+
+  it("refuses a leaf over a value or asset id no circuit can carry", async () => {
+    const max128 = (1n << 128n) - 1n;
+    const max232 = (1n << 232n) - 1n;
+    await lib.noteLeaf(KAT_CORE, max232, max128);
+    await expect(lib.noteLeaf(KAT_CORE, ASSET, max128 + 1n))
+      .to.be.revertedWithCustomError(lib, "NoteValueOutOfRange")
+      .withArgs(max128 + 1n);
+    await expect(lib.noteLeaf(KAT_CORE, max232 + 1n, 1n))
+      .to.be.revertedWithCustomError(lib, "AssetIdOutOfRange")
+      .withArgs(max232 + 1n);
+    await expect(lib.noteLeaf(FR, ASSET, 1n))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
   });
 
   it("rejects a non-canonical sponge input", async () => {

@@ -13,31 +13,31 @@ export const NOTE_CIRCUITS = [
   {
     name: "deposit",
     vkHash:
-      "0x2c3b79fbfd8ac7f545c8030666b5eedad283e2ed4a0dd8a739ea51288d5b4977",
+      "0x2d9d71a5e4716293f24ff86c6941b1bfa431550b1217dbf33779f1236bbe2f35",
   },
   {
     name: "withdraw",
     vkHash:
-      "0x00f9d855ddf2bc9a4bb18f1a60e0dec36b70a4a8e201f557cee78aa50bc28bdb",
+      "0x271d6ab3349a58a225e9a550f24396fa47ff3d638319d266f18bd1569bbe4507",
   },
   {
     name: "transfer",
     vkHash:
-      "0x0995f663bec335949fd29603db612bffd1544ff995b5bc9b27e2b5fe06ab4dab",
+      "0x2a2403405db0799ba758f2e1e8dd2a39d056d9fe7c9e73167ff05ac1af2f018a",
   },
   {
     name: "split",
     vkHash:
-      "0x113be80477d38ed11242cb24d85507f7237df5f8724fa8eb6df1fca9f8c626a6",
+      "0x2fafce37ba81f7ef4d9087b54b21fc5f7c1e237b0b26ef9d905996d1874be356",
   },
   {
     name: "join",
     vkHash:
-      "0x0250bc7fe3131ff6a8fa4fc9d1a436108df15e0fefbc69b6000ceb3b8c8a2107",
+      "0x0b86826302f96e58a6bf315317c2c914fd6c6874a93176b160e35103d5f7adee",
   },
   {
     name: "public_claim",
     vkHash:
-      "0x2e102919f46f967aa04516ac6b9c13b853bf2298d424ecd1f1ad547722e0de98",
+      "0x0f2a0f9d657127a9779b74c58a643d7a0e77d704198a6f82059a457178a0a96e",
   },
 ];

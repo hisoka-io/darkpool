@@ -27,6 +27,20 @@ contract NoteLibHarness {
         return NoteLib.taggedHash(tag, input);
     }
 
+    function noteCore(
+        uint256[7] calldata preimage
+    ) external pure returns (uint256) {
+        return NoteLib.noteCore(preimage);
+    }
+
+    function noteLeaf(
+        uint256 core,
+        uint256 id,
+        uint256 value
+    ) external pure returns (uint256) {
+        return NoteLib.noteLeaf(core, id, value);
+    }
+
     function owner(
         uint256 akX,
         uint256 akY,
