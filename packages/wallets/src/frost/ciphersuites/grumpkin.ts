@@ -225,7 +225,7 @@ export const grumpkinCiphersuite: Ciphersuite<AffinePoint> = {
     return hashToScalar(FROST_TAG.RHO, [gpk.x, gpk.y, h4, h5, id]);
   },
 
-  // Poseidon2 output < p < q is already a canonical scalar: no truncation, unlike the BabyJubJub suite.
+  // Poseidon2 output < p < q is already a canonical scalar, so no truncation.
   async challenge(
     R: AffinePoint,
     gpk: AffinePoint,

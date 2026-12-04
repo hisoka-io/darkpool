@@ -22,26 +22,6 @@
       "types": "./dist/tx/index.d.ts",
       "import": "./dist/tx/index.js",
       "require": "./dist/tx/index.cjs"
-    },
-    "./threshold": {
-      "types": "./dist/threshold/index.d.ts",
-      "import": "./dist/threshold/index.js",
-      "require": "./dist/threshold/index.cjs"
-    },
-    "./unsafe-sim": {
-      "types": "./dist/unsafe-sim/index.d.ts",
-      "import": "./dist/unsafe-sim/index.js",
-      "require": "./dist/unsafe-sim/index.cjs"
-    },
-    "./keystore": {
-      "types": "./dist/keystore/index.d.ts",
-      "import": "./dist/keystore/index.js",
-      "require": "./dist/keystore/index.cjs"
-    },
-    "./reference": {
-      "types": "./dist/reference.d.ts",
-      "import": "./dist/reference.js",
-      "require": "./dist/reference.cjs"
     }
   },
   "scripts": {
