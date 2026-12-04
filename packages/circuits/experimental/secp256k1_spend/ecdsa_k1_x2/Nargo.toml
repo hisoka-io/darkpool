@@ -1,0 +1,7 @@
+[package]
+name = "ecdsa_k1_x2"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]

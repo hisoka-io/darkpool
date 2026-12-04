@@ -1,0 +1,7 @@
+[package]
+name = "keytree_parity"
+type = "lib"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
