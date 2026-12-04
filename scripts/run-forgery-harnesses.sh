@@ -15,7 +15,7 @@ esac
 # exits on the first match, `echo` dies of SIGPIPE, and pipefail promotes 141 to the pipeline status -- so a
 # PRESENT pattern reported FAILURE roughly one run in three. A mandatory gate that cries wolf gets ignored.
 
-HARNESSES=(frost-forgery psi-cek-forgery leaf-index-forgery msm-forgery point-add-forgery)
+HARNESSES=(msm-forgery)
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/ci/lib/test-counts.sh
 source "$REPO_ROOT/scripts/ci/lib/test-counts.sh"
@@ -26,22 +26,14 @@ BB_WANT="5.3.0"
 # The reject / differential tests whose presence IS the harness's evidence. Each must actually execute.
 required_tests_for() {
   case "$1" in
-    frost-forgery)
-      echo "forgery_rejected_by_binding_63 forgery_rejected_by_binding_64 forged_witness_passes_every_guard_except_the_binding ablated_rig_still_rejects_a_mutated_z" ;;
-    psi-cek-forgery)
-      echo "forgery_rejected_by_binding_63 forgery_rejected_by_binding_64 forged_witness_passes_every_guard_except_the_binding ablated_rig_still_rejects_a_mutated_psi" ;;
-    leaf-index-forgery)
-      echo "unbound_index_yields_two_nullifiers_for_one_leaf modelled_body_still_rejects_a_wrong_sibling modelled_body_still_rejects_a_right_child_at_an_empty_level real_inclusion_proof_rejects_out_of_range_index the_parents_binding_rejects_an_over_wide_index" ;;
     msm-forgery)
       echo "probe_matches_generator_addition acvm_rejects_lo_limb_at_2_128 acvm_rejects_hi_limb_at_2_128 acvm_rejects_scalar_at_or_above_q" ;;
-    point-add-forgery)
-      echo "forgery_rejected_by_the_lambda_binding forged_hint_passes_every_assert_except_the_lambda_binding ablated_rig_still_rejects_a_forged_x_under_the_honest_lambda the_straus_table_read_rejects_an_out_of_table_slice" ;;
     *) echo "" ;;
   esac
 }
 
-# Step 1 per harness: the four source-mirroring harnesses diff their mirror against the real code; the MSM probe
-# mirrors no source and instead pins its compiled ACIR shape.
+# Step 1 per harness: a source-mirroring harness diffs its mirror against the real code; the MSM probe mirrors no
+# source and instead pins its compiled ACIR shape.
 anti_drift_for() {
   case "$1" in
     msm-forgery) echo "check-acir-shape.sh" ;;

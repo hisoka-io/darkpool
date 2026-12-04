@@ -10,8 +10,9 @@ ci_require_native_bb
 cd "$REPO_ROOT"
 ci_run env BB_NATIVE_PATH="$CI_BB" bash scripts/run-forgery-harnesses.sh
 ci_require_success "forgery harness runner"
-[ "$(ci_count '^run-forgery-harnesses: all 5 harnesses PASS \(anti-drift \+ asserted reject battery \+ accept-path\)$')" -eq 1 ] \
-  || ci_fail "the forgery harness runner did not reach its all-5-pass assertion"
+harnesses="${#HARNESS_TESTS[@]}"
+[ "$(ci_count "^run-forgery-harnesses: all $harnesses harnesses PASS \\(anti-drift \\+ asserted reject battery \\+ accept-path\\)\$")" -eq 1 ] \
+  || ci_fail "the forgery harness runner did not reach its all-$harnesses-pass assertion"
 verified="$(ci_count 'Proof verified successfully')"
 [ "$verified" -eq "$FORGERY_VERIFIED_PROOFS" ] \
   || ci_fail "$verified accept paths reported a verified proof, pinned $FORGERY_VERIFIED_PROOFS"

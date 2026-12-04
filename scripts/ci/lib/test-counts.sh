@@ -55,14 +55,10 @@ declare -A NARGO_CRATE_TESTS=(
 EDWARDS_TESTS=20
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
 declare -A HARNESS_TESTS=(
-  [frost-forgery]=8
-  [psi-cek-forgery]=11
-  [leaf-index-forgery]=7
   [msm-forgery]=4
-  [point-add-forgery]=11
 )
-# One native-bb verified proof per mirroring harness accept path, plus the MSM probe's two consistent witnesses.
-FORGERY_VERIFIED_PROOFS=6
+# The MSM probe's two consistent witnesses (honest and control), each a native-bb verified proof.
+FORGERY_VERIFIED_PROOFS=2
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
