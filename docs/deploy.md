@@ -13,7 +13,7 @@ cooldown.
 - Any future pool is a fresh deployment.
 - A live pool is never upgraded in place across the shared exit budget. An upgraded pool keeps the registry it was
   deployed with, because `VERIFIER_REGISTRY_ROLE` administers itself. DarkPool writes an exit circuit's slot
-  (withdraw, withdraw multisig, public claim) only with the calling registry's `liveVerifier` for that circuit, so it
+  (withdraw, public claim) only with the calling registry's `liveVerifier` for that circuit, so it
   refuses an older registry's suspension, which swaps in a reverting verifier on its own clock
   (`ExitVerifierNotLive`). An upgraded pool also records no bound registry, so it grants `HARD_PAUSER_ROLE` to no
   one (`RegistryUnreadable`).

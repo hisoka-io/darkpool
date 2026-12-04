@@ -15,7 +15,7 @@ Say "compliance key", never "escrow key". The word "escrow" in this codebase ref
 `publicTransfer` holds for its `publicClaim`.
 
 The guardian chamber is a compliance body. It is a different body from the guardian Safe in
-`packages/evm-contracts/scripts/deploy.ts`, the 2-of-3 multisig that holds the emergency pause role.
+`packages/evm-contracts/scripts/deploy.ts`, the 2-of-3 Safe that holds the emergency pause role.
 
 ## Proposal: rename `conditions_hash`
 

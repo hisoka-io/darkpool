@@ -265,7 +265,7 @@ leaf.nk_hash   = NK.x
   spend circuits).
 - Viewing keys (`v`, `nk`) are account statics; the keystore rotates spend authority only. A leaked `nk` ends the
   privacy of that account's spends; the answer is a new account and a sweep.
-- Multisig: a FROST group key as the spend key in the leaf; membership changes are one mutation.
+- Groups: a FROST group key as the spend key in the leaf; membership changes are one mutation.
 - Passkeys (P-256): recommended as recovery or scheduling authority, never as the spend key, so spend circuits and
   the note format stay as they are. Two forms: an in-circuit secp256r1 check in a dedicated rotate circuit (about
   42,300 gates for the check alone, measured outside this repository, and LOG_N 16 [estimate], paid only on the

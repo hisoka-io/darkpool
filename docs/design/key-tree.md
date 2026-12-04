@@ -290,7 +290,7 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
   neither `s_g'` nor any secret that derives the new account, even if it created the group. The test
   `after a re-key the removed creator derives none of the new group's secrets` checks this. Resharing that keeps `gpk`
   is a later milestone.
-- One FROST key serves every multisig address through the AK tweak (section 3).
+- One FROST key serves every group address through the AK tweak (section 3).
 
 ## 9. Hardware-wallet signing
 
@@ -332,7 +332,7 @@ gate.
 **hiso address.** The string is a version byte, a chain id and a checksum, then typed items `(type, length, value)`.
 The items are `AK_d, NK_d, V_d` (required), optional items for expiry, a reply address, the spend-rule kind and a
 published-address flag, and a must-understand range (the ZIP 316 shape) so that an old wallet refuses an address it
-cannot honour. A multisig address is the same string with `AK_d` taken from `gpk`. `hisopub_` stays a separate prefix.
+cannot honour. A group address is the same string with `AK_d` taken from `gpk`. `hisopub_` stays a separate prefix.
 Three compressed points come to 96 bytes plus a few bytes of framing.
 
 **ERC-6538 registry (parked).** A Howl scheme id in the ERC-6538 stealth meta-address registry would let an ENS name
