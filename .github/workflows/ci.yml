@@ -41,8 +41,6 @@ jobs:
         run: bash scripts/ci/circuits-test.sh
       - name: Circuit regression guards
         run: bash scripts/circuit-guards.sh
-      - name: Vendored noir-edwards tests
-        run: bash scripts/ci/edwards-vendored.sh
       - name: VK byte-identity (recompile, re-derive every VK, compare to the committed pins)
         run: bash scripts/check-vk-identity.sh
       - name: Check soundness harness formatting

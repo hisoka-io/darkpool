@@ -198,16 +198,15 @@ else
   echo "NOTE: python3+tomllib unavailable; guards 0/8 deep TOML parse skipped (grep + realpath layers still ran)."
 fi
 
-# Guard 1: no ScalarField<64>. No circuit uses that width, and any width change moves the VKs, so adopting one
-# stays a reviewed change.
+# Guard 1: no ScalarField<64>. Any width change moves the VKs, so adopting one stays a reviewed change.
 if src_grep 'ScalarField[[:space:]]*(::)?[[:space:]]*<[[:space:]]*64[[:space:]]*>' | decomment | grep .; then
-  red 1 "ScalarField<64> in circuit code; every circuit uses <63> and a width change moves the VKs, so use <63> or land the width change as a reviewed VK re-pin that updates this guard."
+  red 1 "ScalarField<64> in circuit code; a width change moves the VKs, so land it as a reviewed VK re-pin that updates this guard."
 fi
 
-# Guard 2: no msm(). The vendored msm asserts its points on-curve, but guard 4 counts only `.mul(` sites,
-# so an msm call would skip the review that a subgroup gate dominates every scalar mul.
+# Guard 2: no msm() library call. Curve arithmetic goes through the Grumpkin black boxes that guard 12 pins, so a
+# library msm would add a curve site that no guard reviews.
 if src_grep '(^|[^A-Za-z0-9_])msm[[:space:]]*(::[^(]*)?\(' | decomment | grep .; then
-  red 2 "msm() call site; use mul() so guard 4 counts it and its subgroup gate gets reviewed."
+  red 2 "msm() call site; use the std embedded-curve black boxes so guard 12 counts the site and its base check gets reviewed."
 fi
 
 # Guard 3: no Poseidon2 streaming/Hasher API (diverges from the array API); force Poseidon2::hash.
@@ -216,10 +215,11 @@ if src_grep 'Poseidon2Hasher|std::hash::Hasher|perform_duplex|\.absorb[[:space:]
   red 3 "Poseidon2 streaming/Hasher API (can diverge from the array API); use Poseidon2::hash."
 fi
 
-# Guard 4: pins the scalar-mul surface; a deviation forces manual bounds review.
+# Guard 4: pins the Noir-source scalar-mul surface at zero. Every curve operation is a Grumpkin black box (guard 12);
+# a Noir-source multiplication brings back decomposition hints that guard 12 does not see.
 MUL=$(surface_count '\.mul[[:space:]]*\(|derive_public_key|derive_shared_key|assert_subgroup_scalar|check_subgroup|assert_in_prime_subgroup')
 if [ "$MUL" -ne "$BASELINE_MUL_SITES" ]; then
-  red 4 "scalar-mul/subgroup-gate surface changed ($MUL vs baseline $BASELINE_MUL_SITES); confirm every non-BASE8 mul/derive is dominated by assert_subgroup_scalar/check_subgroup, then re-baseline."
+  red 4 "Noir-source scalar-mul surface changed ($MUL vs baseline $BASELINE_MUL_SITES); curve operations go through the black boxes guard 12 pins; bound every new site's scalar and point, then re-baseline."
 fi
 
 # Guard 5: pins the Poseidon2::hash surface; a deviation forces manual array-length review.

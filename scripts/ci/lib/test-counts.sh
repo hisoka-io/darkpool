@@ -32,7 +32,6 @@ declare -A NARGO_CRATE_TESTS=(
   [split_v2]=13
   [public_claim_v2]=22
 )
-EDWARDS_TESTS=20
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
 declare -A HARNESS_TESTS=(
   [msm-forgery]=4
