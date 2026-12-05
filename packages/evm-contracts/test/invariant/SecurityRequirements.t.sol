@@ -8,6 +8,11 @@ import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {RevertingVerifier} from "../../contracts/verifiers-stub/RevertingVerifier.sol";
 import {SettlementControllerHarness} from "../../contracts/test/SettlementHarness.sol";
 import {NO_BOUND} from "../../contracts/interfaces/IDarkPoolSettlement.sol";
+import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
+import {Keystore} from "../../contracts/keystore/Keystore.sol";
+import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW} from "../../contracts/libraries/CircuitIds.sol";
+import {StubStatements} from "./StubStatements.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
@@ -17,7 +22,6 @@ interface Vm {
 }
 
 uint256 constant FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
-uint256 constant CIRCUIT_WITHDRAW = 1;
 uint256 constant EXIT_BOUND = 72 hours;
 uint256 constant ASSETS = 2;
 
@@ -98,6 +102,9 @@ contract RoleHolderHandler {
     bool public honestExitBlocked;
     bool public inFlightExitBlocked;
     uint256 public inFlightExitsRetiredByRotation;
+    /// @dev Held exits refused because their proof time left the keystore window: every spend proof lives about
+    ///      6 h, and the honest wallet re-proves against the current keystore root, which never expires.
+    uint256 public inFlightExitsRetiredByProofLife;
     bytes public lastBlockedReason;
 
     constructor(
@@ -121,15 +128,13 @@ contract RoleHolderHandler {
         uint256 value = (valueSeed % MAX_VALUE) + 1;
         token(asset).mint(address(this), value);
         token(asset).approve(address(pool), value);
-        (uint256 cx, uint256 cy, ) = pool.complianceKey();
-        bytes32[] memory pi = _base(13);
-        pi[0] = bytes32(cx);
-        pi[1] = bytes32(cy);
-        pi[2] = _leaf(valueSeed);
-        pi[3] = _leaf(valueSeed + 1);
-        pi[4] = bytes32(value);
-        pi[5] = bytes32(uint256(uint160(address(token(asset)))));
-        pool.deposit("", pi);
+        bytes32[] memory pi = _base(12);
+        StubStatements.mint(pool, pi, CIRCUIT_DEPOSIT);
+        pi[3] = _leaf(valueSeed);
+        pi[4] = _leaf(valueSeed + 1);
+        pi[5] = bytes32(value);
+        pi[6] = StubStatements.assetId(address(token(asset)));
+        pool.deposit("", pi, StubStatements.openContext());
         deposited[asset] += value;
         open.push(
             OpenNote(
@@ -147,7 +152,7 @@ contract RoleHolderHandler {
         if (open.length == 0) return;
         uint256 i = which % open.length;
         bytes32[] memory pi = _exitInputs(open[i], which);
-        try pool.withdraw("", pi) {
+        try pool.withdraw("", pi, StubStatements.openContext(), bytes32(0)) {
             _settle(i);
         } catch (bytes memory reason) {
             honestExitBlocked = true;
@@ -172,12 +177,14 @@ contract RoleHolderHandler {
         delete prepared;
         uint256 i = _indexOf(id);
         if (i == type(uint256).max) return;
-        try pool.withdraw("", pi) {
+        try pool.withdraw("", pi, StubStatements.openContext(), bytes32(0)) {
             _settle(i);
         } catch (bytes memory reason) {
             lastBlockedReason = reason;
             if (_retiredByRotation(reason, pi)) {
                 inFlightExitsRetiredByRotation++;
+            } else if (_retiredByProofLife(reason)) {
+                inFlightExitsRetiredByProofLife++;
             } else {
                 inFlightExitBlocked = true;
             }
@@ -211,18 +218,20 @@ contract RoleHolderHandler {
         OpenNote memory n,
         uint256 which
     ) internal returns (bytes32[] memory pi) {
-        (uint256 cx, uint256 cy, ) = pool.complianceKey();
-        pi = _base(17);
-        pi[0] = bytes32(n.value);
-        pi[1] = bytes32(uint256(uint160(n.recipient)));
-        pi[2] = bytes32(0);
-        pi[3] = bytes32(cx);
-        pi[4] = bytes32(cy);
-        pi[5] = bytes32(nextNullifier++);
-        pi[6] = pool.getCurrentRoot();
-        pi[7] = bytes32(uint256(uint160(address(token(n.asset)))));
-        pi[8] = _leaf(which + 7);
-        pi[9] = _leaf(which + 8);
+        pi = _base(18);
+        StubStatements.spend(
+            pool,
+            pi,
+            CIRCUIT_WITHDRAW,
+            NoteLib.withdrawActionParams(n.recipient, bytes32(0)),
+            9
+        );
+        pi[6] = bytes32(uint256(uint160(n.recipient)));
+        pi[7] = bytes32(n.value);
+        pi[8] = bytes32(nextNullifier++);
+        pi[10] = StubStatements.assetId(address(token(n.asset)));
+        pi[11] = _leaf(which + 7);
+        pi[12] = _leaf(which + 8);
     }
 
     function _settle(uint256 i) internal {
@@ -243,7 +252,17 @@ contract RoleHolderHandler {
             bytes4(reason) != DarkPool.ComplianceKeyStale.selector
         ) return false;
         (uint256 cx, uint256 cy, ) = pool.complianceKey();
-        return uint256(pi[3]) != cx || uint256(pi[4]) != cy;
+        return uint256(pi[4]) != cx || uint256(pi[5]) != cy;
+    }
+
+    function _retiredByProofLife(
+        bytes memory reason
+    ) internal pure returns (bool) {
+        if (reason.length < 4) return false;
+        bytes4 selector = bytes4(reason);
+        return
+            selector == Keystore.ProofTimeOutOfRange.selector ||
+            selector == Keystore.KeystoreRootNotRecent.selector;
     }
 
     function _indexOf(uint256 id) internal view returns (uint256) {
@@ -298,11 +317,9 @@ contract SecurityRequirementsInvariant {
             transferVerifier: s,
             joinVerifier: s,
             splitVerifier: s,
-            publicClaimVerifier: s,
-            withdrawMultisigVerifier: s,
-            transferMultisigVerifier: s,
-            splitMultisigVerifier: s,
-            joinMultisigVerifier: s,
+            keystore: address(
+                new Keystore(IProofVerifier(s), IProofVerifier(s), 6 hours)
+            ),
             compliancePkX: GrumpkinPoints.x(0),
             compliancePkY: GrumpkinPoints.y(0),
             initialAdminDelay: 0,
@@ -473,18 +490,20 @@ contract SecurityRequirementsInvariant {
     function test_knownGap_S6_oneAcceptingVerifierDrainsThePool() public {
         handler.deposit(999, false, false);
         uint256 held = tokenA.balanceOf(address(pool));
-        (uint256 cx, uint256 cy, ) = pool.complianceKey();
-        bytes32[] memory pi = new bytes32[](17);
-        for (uint256 i = 0; i < 17; i++) pi[i] = bytes32(i + 1);
-        pi[0] = bytes32(held);
-        pi[1] = bytes32(uint256(uint160(address(0xBAD))));
-        pi[2] = bytes32(0);
-        pi[3] = bytes32(cx);
-        pi[4] = bytes32(cy);
-        pi[5] = bytes32(uint256(0xdead));
-        pi[6] = pool.getCurrentRoot();
-        pi[7] = bytes32(uint256(uint160(address(tokenA))));
-        pool.withdraw("", pi);
+        bytes32[] memory pi = new bytes32[](18);
+        for (uint256 i = 0; i < 18; i++) pi[i] = bytes32(i + 1);
+        StubStatements.spend(
+            pool,
+            pi,
+            CIRCUIT_WITHDRAW,
+            NoteLib.withdrawActionParams(address(0xBAD), bytes32(0)),
+            9
+        );
+        pi[6] = bytes32(uint256(uint160(address(0xBAD))));
+        pi[7] = bytes32(held);
+        pi[8] = bytes32(uint256(0xdead));
+        pi[10] = StubStatements.assetId(address(tokenA));
+        pool.withdraw("", pi, StubStatements.openContext(), bytes32(0));
         require(
             tokenA.balanceOf(address(pool)) == 0,
             "S6 now holds: invert this test"

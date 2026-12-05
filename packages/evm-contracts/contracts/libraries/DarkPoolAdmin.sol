@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
+import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {DarkPool, CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_PUBLIC_CLAIM, CIRCUIT_WITHDRAW_MULTISIG, CIRCUIT_TRANSFER_MULTISIG, CIRCUIT_SPLIT_MULTISIG, CIRCUIT_JOIN_MULTISIG} from "../DarkPool.sol";
+import {CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, isExitCircuit, pairingKeyWord} from "./CircuitIds.sol";
 // solhint-disable-next-line max-line-length
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION, HATCH_WINDOW, HATCH_RATE_BPS, BPS} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
+import {IDarkPool} from "../interfaces/IDarkPool.sol";
+import {IKeystore} from "../interfaces/IKeystore.sol";
+import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
+import {NO_BOUND} from "../interfaces/IDarkPoolSettlement.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
@@ -21,8 +26,10 @@ interface IExitSwitchRegistry {
 /**
  * @title DarkPoolAdmin
  * @notice DarkPool's cold code: initialization and the lazy-root migration, verifier-slot writes, settlement-module
- *         and asset-policy administration, compliance-key rotation and revocation, the exit hatch's outflow meter, the
- *         hard-pause bookkeeping and the kernel freeze. Kept out of the pool's runtime code for EIP-170 room.
+ *         and asset-policy administration, compliance-key and hook-root rotation, the exit hatch's outflow meter, the
+ *         hard-pause bookkeeping and the kernel freeze; and the per-action statement checks every entrypoint shares
+ *         (bound parameters, root time, keystore root, hook root). Kept out of the pool's runtime code for EIP-170
+ *         room.
  * @dev A linked public library: DarkPool delegatecalls it from entrypoints that have already checked the caller's
  *      role, so it writes the pool's own namespaced storage, keeps the caller's msg.sender, and its events and
  *      errors come from the pool's address with the pool's declarations. It holds no state and no owner; a change
@@ -39,13 +46,14 @@ library DarkPoolAdmin {
     bytes32 private constant GENESIS_DOMAIN_TAG =
         keccak256("hisoka.darkpool.genesis");
 
-    /// @dev `encodedParams` is the ABI encoding of DarkPool.InitParams. Wires the ten circuit verifiers, seeds
-    ///      compliance key version 1, then initializes the tree, seeds the genesis leaf at index 0 and saves the
-    ///      first checkpoint.
+    /// @dev `encodedParams` is the ABI encoding of DarkPool.InitParams. Wires the five circuit verifiers and the
+    ///      keystore, seeds compliance key version 1, then initializes the tree, seeds the genesis leaf at index 0 and
+    ///      saves the first checkpoint. The hook root starts at zero.
     function initializePool(
         bytes calldata encodedParams,
         DarkPool.VerifierStorage storage v,
         DarkPool.ComplianceStorage storage c,
+        DarkPool.ContextStorage storage ctx,
         MerkleTreeLib.Tree storage tree,
         MerkleTreeLib.Checkpoint storage cp,
         uint64 overlap,
@@ -65,11 +73,9 @@ library DarkPoolAdmin {
         _setVerifier(v, CIRCUIT_TRANSFER, p.transferVerifier);
         _setVerifier(v, CIRCUIT_JOIN, p.joinVerifier);
         _setVerifier(v, CIRCUIT_SPLIT, p.splitVerifier);
-        _setVerifier(v, CIRCUIT_PUBLIC_CLAIM, p.publicClaimVerifier);
-        _setVerifier(v, CIRCUIT_WITHDRAW_MULTISIG, p.withdrawMultisigVerifier);
-        _setVerifier(v, CIRCUIT_TRANSFER_MULTISIG, p.transferMultisigVerifier);
-        _setVerifier(v, CIRCUIT_SPLIT_MULTISIG, p.splitMultisigVerifier);
-        _setVerifier(v, CIRCUIT_JOIN_MULTISIG, p.joinMultisigVerifier);
+        if (p.keystore == address(0)) revert DarkPool.ZeroAddress();
+        if (p.keystore.code.length == 0) revert DarkPool.KeystoreHasNoCode();
+        ctx.keystore = p.keystore;
 
         v.registry = p.verifierRegistry;
         // A registry that names a council gets it as the one hard pauser, so bindPool's check that the council holds
@@ -123,7 +129,7 @@ library DarkPoolAdmin {
             _suspendExit($, circuitId);
             return;
         }
-        if (_isExitCircuit(circuitId)) {
+        if (isExitCircuit(circuitId)) {
             address live = _readRegistry(
                 msg.sender,
                 abi.encodeCall(IExitSwitchRegistry.liveVerifier, (circuitId))
@@ -142,7 +148,11 @@ library DarkPoolAdmin {
         mask &= ~(uint256(1) << circuitId);
         $.suspendedExits = uint16(mask);
         emit ExitControls.ExitCircuitReopened(circuitId);
-        if (mask == 0 && block.timestamp >= $.hardPausedUntil) _endClosure($);
+        if (
+            mask == 0 &&
+            block.timestamp >= $.hardPausedUntil &&
+            $.failoverKeystore == address(0)
+        ) _endClosure($);
     }
 
     /// @dev Only the exit circuits: a suspension of any other would spend the closure budget and shut nothing.
@@ -150,18 +160,180 @@ library DarkPoolAdmin {
         ExitControls.ExitStorage storage $,
         uint256 circuitId
     ) private {
-        if (!_isExitCircuit(circuitId))
+        if (!isExitCircuit(circuitId))
             revert ExitControls.NotExitCircuit(circuitId);
         uint256 until = _openClosure($);
         $.suspendedExits |= uint16(1 << circuitId);
         emit ExitControls.ExitCircuitSuspended(circuitId, until);
     }
 
-    function _isExitCircuit(uint256 circuitId) private pure returns (bool) {
-        return
-            circuitId == CIRCUIT_WITHDRAW ||
-            circuitId == CIRCUIT_PUBLIC_CLAIM ||
-            circuitId == CIRCUIT_WITHDRAW_MULTISIG;
+    /// @dev Rebuilds bound_params_hash from this chain, the pool (address(this) under delegatecall), `circuitId`, the
+    ///      context the submitter sent and the action's parameters; enforces its submitter and expiry; emits its
+    ///      sender record. data_hash is NoteLib.dataHash with no rule blob, which no action carries yet.
+    function _requireBound(
+        bytes32 proven,
+        uint256 circuitId,
+        IDarkPool.BoundContext calldata ctx,
+        bytes32 actionParams
+    ) private {
+        uint256 r0 = ctx.record[0];
+        uint256 r1 = ctx.record[1];
+        if (r0 >= NoteLib.FR || r1 >= NoteLib.FR)
+            revert DarkPool.NonCanonicalField();
+        uint256 expected = NoteLib.boundParamsHash(
+            circuitId,
+            ctx.submitter,
+            ctx.expiry,
+            actionParams,
+            keccak256(abi.encode(r0, r1))
+        );
+        if (expected != uint256(proven))
+            revert DarkPool.BoundParamsMismatch(expected, uint256(proven));
+        NoteLib.requireBoundContext(ctx.submitter, ctx.expiry);
+        emit DarkPool.SenderRecord(r0, r1);
+    }
+
+    /// @dev A statement's context words and compliance key against this pool's state. Word [0] is always
+    ///      bound_params_hash. A mint statement (`rootIndex` 0: it reads no root) continues [1,2] the compliance key.
+    ///      A spend statement continues [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key, and its
+    ///      note root sits at `rootIndex`. The time word is proofNow + root_time * 2^64: root_time must be the stamp
+    ///      of that root (so a rule reading it reads a time this pool vouched for), and the keystore checks proofNow
+    ///      against its window and `ks_root` at `keystore` (the pool's spend keystore). The hook root is the current
+    ///      one, or the previous one inside its overlap. Returns the bound hash and the fee pairing key, which the pool
+    ///      holds in transient storage until its next action, so a relayer fee can pay only right after the action it
+    ///      names.
+    function requireContext(
+        bytes32[] calldata pi,
+        uint256 circuitId,
+        IDarkPool.BoundContext calldata ctx,
+        bytes32 actionParams,
+        uint256 rootIndex,
+        MerkleTreeLib.Tree storage tree,
+        DarkPool.ContextStorage storage c,
+        DarkPool.ComplianceStorage storage cs,
+        address keystore
+    ) external returns (uint256, uint256) {
+        _requireBound(pi[0], circuitId, ctx, actionParams);
+        uint256 key = 1;
+        if (rootIndex != 0) {
+            _requireSpendWords(pi, rootIndex, tree, c, keystore);
+            key = 4;
+        }
+        requireComplianceKey(cs, pi[key], pi[key + 1]);
+        return (uint256(pi[0]), uint256(pi[pairingKeyWord(circuitId)]));
+    }
+
+    function _requireSpendWords(
+        bytes32[] calldata pi,
+        uint256 rootIndex,
+        MerkleTreeLib.Tree storage tree,
+        DarkPool.ContextStorage storage c,
+        address keystore
+    ) private view {
+        bytes32 root = pi[rootIndex];
+        uint256 stamp = tree.rootStamps[root];
+        if (stamp == 0) revert DarkPool.InvalidRoot();
+        uint256 timeWord = uint256(pi[1]);
+        if (
+            timeWord >> 128 != 0 ||
+            timeWord >> 64 != stamp >> MerkleTreeLib.STAMP_TIME_SHIFT
+        ) revert DarkPool.RootTimeMismatch(root, timeWord);
+
+        IKeystore(keystore).requireSpendable(pi[2], uint64(timeWord));
+
+        uint256 hook = uint256(pi[3]);
+        if (
+            hook != c.hookRoot &&
+            (hook != c.previousHookRoot ||
+                block.timestamp >= c.previousHookRootExpiresAt)
+        ) revert DarkPool.HookRootStale(c.hookRoot);
+    }
+
+    /// @dev The intent a fee proof must commit to: the fee intent over the pool's last action in this transaction.
+    function feeIntent(
+        uint256 lastBoundHash,
+        uint256 lastPairingKey,
+        bytes32 paymentId
+    ) external pure returns (bytes32) {
+        if (lastBoundHash == 0) revert DarkPool.FeeNotPaired();
+        return NoteLib.feeIntentHash(lastBoundHash, lastPairingKey, paymentId);
+    }
+
+    /// @dev The current compliance key, or the previous one inside its overlap.
+    function requireComplianceKey(
+        DarkPool.ComplianceStorage storage c,
+        bytes32 px,
+        bytes32 py
+    ) public view {
+        if (uint256(px) == c.pkX && uint256(py) == c.pkY) return;
+        if (
+            block.timestamp < c.previousExpiresAt &&
+            uint256(px) == c.previousX &&
+            uint256(py) == c.previousY
+        ) return;
+        revert DarkPool.ComplianceKeyStale(c.version, c.pkX, c.pkY);
+    }
+
+    /// @dev A module statement's compliance key ([0,1]) and its timestamp ([2]) against the module's rule. The
+    ///      timestamp is unverified here and may be near 2^256, so the bounds use subtraction only.
+    function requireModuleContext(
+        DarkPool.ComplianceStorage storage c,
+        bytes32[] calldata pi,
+        uint32 maxPast,
+        uint32 maxFuture
+    ) external view {
+        requireComplianceKey(c, pi[0], pi[1]);
+        uint256 ts = uint256(pi[2]);
+        if (
+            maxPast != NO_BOUND &&
+            ts < block.timestamp &&
+            block.timestamp - ts > maxPast
+        ) revert DarkPool.TimestampInvalid();
+        if (
+            maxFuture != NO_BOUND &&
+            ts > block.timestamp &&
+            ts - block.timestamp > maxFuture
+        ) revert DarkPool.TimestampInvalid();
+    }
+
+    /// @dev A contract recipient must affirm THIS pull. Proving it is merely the caller is not enough: an adaptor
+    ///      induced to call the pool with attacker calldata satisfies that weaker test while pulling a withdraw it
+    ///      never asked for. Failing to implement the interface is a rejection, by design. A recipient without code
+    ///      takes only a zero intent.
+    function requireRecipientAccepts(
+        address recipient,
+        bytes32 nullifierHash,
+        bytes32 intentHash
+    ) external {
+        if (recipient.code.length == 0) {
+            if (intentHash != bytes32(0)) revert DarkPool.UnusedIntentHash();
+            return;
+        }
+        try
+            IWithdrawRecipient(recipient).acceptWithdraw(
+                nullifierHash,
+                uint256(intentHash)
+            )
+        returns (bytes4 magic) {
+            if (magic != IWithdrawRecipient.acceptWithdraw.selector)
+                revert DarkPool.RecipientRejectedWithdraw(recipient);
+        } catch {
+            revert DarkPool.RecipientCannotAcceptWithdraw(recipient);
+        }
+    }
+
+    /// @dev Opens or joins the closure episode, so the failover counts in the shared exit budget with every hard pause
+    ///      and suspension of that episode, and lapses with it. The registry passes only its governor-set standby; a
+    ///      later call in the same episode replaces the successor. The keystore set at initialize changes only through
+    ///      an implementation upgrade.
+    function failoverKeystore(
+        ExitControls.ExitStorage storage $,
+        address successor
+    ) external {
+        if (successor.code.length == 0) revert DarkPool.KeystoreHasNoCode();
+        uint256 until = _openClosure($);
+        $.failoverKeystore = successor;
+        emit ExitControls.KeystoreFailover(successor, until);
     }
 
     /// @dev Refuses unless `account` is the bound registry's security council. A registry that is unset (a pool
@@ -199,16 +371,23 @@ library DarkPoolAdmin {
         return (true, address(uint160(word)));
     }
 
+    /// @dev `encodedArgs` is the ABI encoding of DarkPool.registerSettlementModule's arguments.
     function registerSettlementModule(
         DarkPool.SettlementStorage storage s,
-        address controller,
-        address moduleVerifier,
-        uint8 nullifierCount,
-        uint8 outputCount,
-        uint8 extraCount,
-        uint32 maxPast,
-        uint32 maxFuture
+        bytes calldata encodedArgs
     ) external {
+        (
+            address controller,
+            address moduleVerifier,
+            uint8 nullifierCount,
+            uint8 outputCount,
+            uint8 extraCount,
+            uint32 maxPast,
+            uint32 maxFuture
+        ) = abi.decode(
+                encodedArgs,
+                (address, address, uint8, uint8, uint8, uint32, uint32)
+            );
         if (controller == address(0)) revert DarkPool.ZeroAddress();
         // An EOA controller would reduce the module gate to whoever holds that key.
         if (controller.code.length == 0) revert DarkPool.ControllerHasNoCode();
@@ -301,6 +480,26 @@ library DarkPoolAdmin {
         emit DarkPool.ComplianceKeyRotated(oldVersion, newVersion, newX, newY);
     }
 
+    /// @dev The previous root stays accepted for `overlap`; a change while an overlap runs is refused, so two roots
+    ///      are the most a spend ever has to choose between.
+    function setHookRoot(
+        DarkPool.ContextStorage storage ctx,
+        uint256 newRoot,
+        uint64 overlap
+    ) external {
+        if (newRoot >= NoteLib.FR) revert DarkPool.NonCanonicalField();
+        uint256 current = ctx.hookRoot;
+        if (newRoot == current) revert DarkPool.HookRootUnchanged();
+        uint64 expiresAt = ctx.previousHookRootExpiresAt;
+        if (block.timestamp < expiresAt)
+            revert DarkPool.HookRootOverlapActive(expiresAt);
+        expiresAt = uint64(block.timestamp) + overlap;
+        ctx.previousHookRoot = current;
+        ctx.previousHookRootExpiresAt = expiresAt;
+        ctx.hookRoot = newRoot;
+        emit DarkPool.HookRootChanged(current, newRoot, expiresAt);
+    }
+
     function revokePreviousComplianceKey(
         DarkPool.ComplianceStorage storage c
     ) external {
@@ -369,12 +568,13 @@ library DarkPoolAdmin {
         if (block.timestamp >= $.hardPausedUntil)
             revert ExitControls.NotHardPaused();
         $.hardPausedUntil = uint64(block.timestamp);
-        if ($.suspendedExits == 0) _endClosure($);
+        if ($.suspendedExits == 0 && $.failoverKeystore == address(0))
+            _endClosure($);
         emit ExitControls.HardPauseLifted(msg.sender);
     }
 
     /// @dev Joins the running closure episode, or starts one once the cooldown after the last has passed. The start
-    ///      clears suspension bits left from an earlier episode.
+    ///      clears suspension bits and a failover keystore left from an earlier episode.
     function _openClosure(
         ExitControls.ExitStorage storage $
     ) private returns (uint256 until) {
@@ -387,6 +587,7 @@ library DarkPoolAdmin {
         $.closureEndsAt = uint64(until);
         $.nextHardPauseAt = uint64(until + HARD_PAUSE_COOLDOWN);
         $.suspendedExits = 0;
+        $.failoverKeystore = address(0);
     }
 
     /// @dev Nothing in the episode runs any more: it ends now and the cooldown restarts from now.

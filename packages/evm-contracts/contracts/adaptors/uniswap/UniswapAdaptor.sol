@@ -7,6 +7,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {ISwapRouter} from "@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol";
 import {IDarkPool} from "../../interfaces/IDarkPool.sol";
 import {IWithdrawRecipient} from "../../interfaces/IWithdrawRecipient.sol";
+import {NoteLib} from "../../libraries/NoteLib.sol";
 import {Poseidon2} from "../../Poseidon/Poseidon2.sol";
 import {Field} from "../../Poseidon/Field.sol";
 
@@ -105,9 +106,11 @@ contract UniswapAdaptor is ReentrancyGuard, IWithdrawRecipient {
         return IWithdrawRecipient.acceptWithdraw.selector;
     }
 
+    /// @dev Withdraw layout as `DarkPool.withdraw`: [6] recipient; [7] value; [10] asset_id.
     function executeSwap(
         bytes calldata proof,
-        bytes32[] memory publicInputs,
+        bytes32[] calldata publicInputs,
+        IDarkPool.BoundContext calldata ctx,
         SwapType swapType,
         bytes calldata encodedParams,
         uint256 deadline
@@ -121,20 +124,19 @@ contract UniswapAdaptor is ReentrancyGuard, IWithdrawRecipient {
             deadline
         );
 
-        address proofRecipient = _toAddress(publicInputs[1]);
+        address proofRecipient = _toAddress(publicInputs[6]);
         if (proofRecipient != address(this)) revert InvalidProofRecipient();
 
-        // Binds the swap to the proof: a tampered swap yields a different hash and fails verification.
-        publicInputs[2] = intentHash;
-
+        // The proof's bound parameters carry the intent hash: a tampered swap yields another hash and the pool
+        // refuses the proof.
         _pulling = true;
         _pullIntent = uint256(intentHash);
-        IDarkPool(DARK_POOL).withdraw(proof, publicInputs);
+        IDarkPool(DARK_POOL).withdraw(proof, publicInputs, ctx, intentHash);
         _pulling = false;
         _pullIntent = 0;
 
-        uint256 withdrawnAmount = uint256(publicInputs[0]);
-        address withdrawnAsset = _toAddress(publicInputs[7]);
+        uint256 withdrawnAmount = uint256(publicInputs[7]);
+        address withdrawnAsset = NoteLib.localToken(uint256(publicInputs[10]));
         uint256 balPreSwap = IERC20(withdrawnAsset).balanceOf(address(this));
 
         address outAsset;

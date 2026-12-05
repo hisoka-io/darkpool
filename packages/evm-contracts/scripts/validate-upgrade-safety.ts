@@ -29,7 +29,6 @@ import {
   type DarkPoolLibraryName,
 } from "./darkpool-libraries";
 
-const POSEIDON2_SOURCE = DARK_POOL_LIBRARIES.Poseidon2;
 // Link addresses are irrelevant to storage-layout validation; fixed placeholders keep the
 // script side-effect free (no deploy). The real addresses are set at deploy time.
 const LINK_PLACEHOLDERS: DarkPoolLibraries = {
@@ -299,12 +298,13 @@ async function main(): Promise<void> {
       ]),
     ),
   });
-  // DarkPoolStorageBaseline links Poseidon2 only.
+  // DarkPoolStorageBaseline links DarkPoolAdmin only, through the ExitControls base it shares with DarkPool.
   const baselineFactory = await ethers.getContractFactory(
     "DarkPoolStorageBaseline",
     {
       libraries: {
-        [`${POSEIDON2_SOURCE}:Poseidon2`]: LINK_PLACEHOLDERS.Poseidon2,
+        [`${DARK_POOL_LIBRARIES.DarkPoolAdmin}:DarkPoolAdmin`]:
+          LINK_PLACEHOLDERS.DarkPoolAdmin,
       },
     },
   );
@@ -340,6 +340,20 @@ async function main(): Promise<void> {
     await validatePair(
       "DarkPoolStorageBaseline -> DarkPool",
       baselineFactory,
+      darkPoolFactory,
+      darkPoolOpts,
+    ),
+  );
+
+  // DarkPoolStorageBaseline inherits the live ExitControls, so its exit namespace moves with DarkPool's; this pair
+  // pins that namespace to its frozen launch copy.
+  console.log(
+    "Step 4b: validateUpgrade (ExitStorageBaseline -> DarkPool exit namespace compat)...",
+  );
+  results.push(
+    await validatePair(
+      "ExitStorageBaseline -> DarkPool",
+      await ethers.getContractFactory("ExitStorageBaseline"),
       darkPoolFactory,
       darkPoolOpts,
     ),

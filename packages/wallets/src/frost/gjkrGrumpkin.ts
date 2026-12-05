@@ -96,8 +96,11 @@ function polyEval(coeffs: bigint[], x: bigint): bigint {
   return acc;
 }
 
-// sum_k x^k * C_k
-function evalInExponent(commitments: AffinePoint[], x: bigint): AffinePoint {
+/** sum_k x^k * C_k: a committed polynomial evaluated in the exponent. */
+export function evalInExponent(
+  commitments: readonly AffinePoint[],
+  x: bigint,
+): AffinePoint {
   let acc = GRUMPKIN_IDENTITY;
   let xpow = 1n;
   for (const c of commitments) {
@@ -216,22 +219,14 @@ export async function gjkrReveal(
   };
 }
 
-/** Phase 2, recipient j: s*G == sum j^k A_k and the PoP holds. */
-export async function gjkrVerifyReveal(
-  recipient: bigint,
-  s: bigint,
+/** Anyone: the reveal is well formed and its proof of possession of a_0 holds for `context`. */
+export async function gjkrVerifyPop(
   reveal: FeldmanReveal,
   t: number,
   context: bigint,
 ): Promise<boolean> {
   if (!wellFormed(reveal.feldman, t) || !isOnCurve(reveal.pop.R)) return false;
-  if (
-    !cs.eq(
-      cs.scalarMul(s, GENERATOR),
-      evalInExponent(reveal.feldman, recipient),
-    )
-  )
-    return false;
+  if (reveal.pop.z < 0n || reveal.pop.z >= GRUMPKIN_ORDER) return false;
   const e = await popChallenge(
     reveal.dealer,
     context,
@@ -242,6 +237,25 @@ export async function gjkrVerifyReveal(
     cs.scalarMul(reveal.pop.z, GENERATOR),
     cs.add(reveal.pop.R, cs.scalarMul(e, reveal.feldman[0])),
   );
+}
+
+/** Phase 2, recipient j: s*G == sum j^k A_k and the PoP holds. */
+export async function gjkrVerifyReveal(
+  recipient: bigint,
+  s: bigint,
+  reveal: FeldmanReveal,
+  t: number,
+  context: bigint,
+): Promise<boolean> {
+  if (!wellFormed(reveal.feldman, t)) return false;
+  if (
+    !cs.eq(
+      cs.scalarMul(s, GENERATOR),
+      evalInExponent(reveal.feldman, recipient),
+    )
+  )
+    return false;
+  return gjkrVerifyPop(reveal, t, context);
 }
 
 /**

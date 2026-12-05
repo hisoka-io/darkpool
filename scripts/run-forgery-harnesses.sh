@@ -15,7 +15,7 @@ esac
 # exits on the first match, `echo` dies of SIGPIPE, and pipefail promotes 141 to the pipeline status -- so a
 # PRESENT pattern reported FAILURE roughly one run in three. A mandatory gate that cries wolf gets ignored.
 
-HARNESSES=(msm-forgery)
+HARNESSES=(frost-forgery psi-cek-forgery leaf-index-forgery msm-forgery)
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/ci/lib/test-counts.sh
 source "$REPO_ROOT/scripts/ci/lib/test-counts.sh"
@@ -26,6 +26,12 @@ BB_WANT="5.3.0"
 # The reject / differential tests whose presence IS the harness's evidence. Each must actually execute.
 required_tests_for() {
   case "$1" in
+    frost-forgery)
+      echo "tests::a_ts_2_of_3_group_signature_verifies tests::a_forged_z_and_e_pair_is_refused tests::the_forged_pair_passes_when_the_challenge_is_free" ;;
+    psi-cek-forgery)
+      echo "tests::production_mint_refuses_psi_keyed_to_a_second_ephemeral tests::compliance_recovers_the_honest_psi_and_nullifier tests::the_forged_note_mints_without_the_binding_and_escapes_compliance" ;;
+    leaf-index-forgery)
+      echo "tests::real_inclusion_rejects_an_index_at_2_pow_32_plus_k tests::spend_open_input_rejects_the_over_wide_index tests::ablated_fold_gives_one_root_and_two_nullifiers" ;;
     msm-forgery)
       echo "probe_matches_generator_addition acvm_rejects_lo_limb_at_2_128 acvm_rejects_hi_limb_at_2_128 acvm_rejects_scalar_at_or_above_q" ;;
     *) echo "" ;;

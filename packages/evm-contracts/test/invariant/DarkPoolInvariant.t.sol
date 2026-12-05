@@ -7,8 +7,12 @@ import {MockFeeOnTransferERC20} from "../../contracts/mocks/MockFeeOnTransferERC
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {SettlementControllerHarness} from "../../contracts/test/SettlementHarness.sol";
 import {NO_BOUND} from "../../contracts/interfaces/IDarkPoolSettlement.sol";
-import {Poseidon2} from "../../contracts/Poseidon/Poseidon2.sol";
-import {Field} from "../../contracts/Poseidon/Field.sol";
+import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
+import {Keystore} from "../../contracts/keystore/Keystore.sol";
+import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
+// solhint-disable-next-line max-line-length
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT} from "../../contracts/libraries/CircuitIds.sol";
+import {StubStatements} from "./StubStatements.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 uint256 constant FEE_TOKEN_BPS = 50;
@@ -54,13 +58,10 @@ contract DarkPoolHandler {
     mapping(bytes32 => bool) internal nullifierRecorded;
     bool public doubleSpendObserved;
 
-    bytes32[] public claimedMemos;
-    mapping(bytes32 => bool) internal memoClaimRecorded;
-    bool public doubleClaimObserved;
-
-    bytes32[] internal openMemos;
     uint256 public feeTokenDepositsAccepted;
     uint256 public settlesAccepted;
+    /// @dev Accepted calls per circuit id, so a test can show each handler vector lands.
+    mapping(uint256 => uint256) public accepted;
 
     constructor(
         DarkPool _pool,
@@ -86,15 +87,14 @@ contract DarkPoolHandler {
         token.mint(address(this), value);
         token.approve(address(pool), value);
 
-        bytes32[] memory pi = _base(13);
-        pi[0] = bytes32(GEN_X);
-        pi[1] = bytes32(GEN_Y);
-        pi[2] = _leaf(leafSeed);
-        pi[3] = _leaf(leafSeed + 1);
-        pi[4] = bytes32(value);
-        pi[5] = bytes32(uint256(uint160(address(token))));
+        bytes32[] memory pi = _depositStatement(
+            address(token),
+            value,
+            leafSeed
+        );
 
-        try pool.deposit("", pi) {
+        try pool.deposit("", pi, StubStatements.openContext()) {
+            accepted[CIRCUIT_DEPOSIT] += 1;
             valueIn[address(token)] += value;
         } catch {
             token.approve(address(pool), 0);
@@ -111,15 +111,13 @@ contract DarkPoolHandler {
         feeToken.mint(address(this), value);
         feeToken.approve(address(pool), value);
 
-        bytes32[] memory pi = _base(13);
-        pi[0] = bytes32(GEN_X);
-        pi[1] = bytes32(GEN_Y);
-        pi[2] = _leaf(leafSeed);
-        pi[3] = _leaf(leafSeed + 1);
-        pi[4] = bytes32(value);
-        pi[5] = bytes32(uint256(uint160(address(feeToken))));
+        bytes32[] memory pi = _depositStatement(
+            address(feeToken),
+            value,
+            leafSeed
+        );
 
-        try pool.deposit("", pi) {
+        try pool.deposit("", pi, StubStatements.openContext()) {
             feeTokenDepositsAccepted += 1;
             valueIn[address(feeToken)] += value;
         } catch {
@@ -140,19 +138,24 @@ contract DarkPoolHandler {
         uint256 value = valueSeed % (held * 2 + 1);
         bytes32 nullifier = _nullifier(nullifierSeed);
 
-        bytes32[] memory pi = _base(17);
-        pi[0] = bytes32(value);
-        pi[1] = bytes32(uint256(uint160(_recipient(recipientSeed))));
-        pi[2] = _leaf(leafSeed + 2);
-        pi[3] = bytes32(GEN_X);
-        pi[4] = bytes32(GEN_Y);
-        pi[5] = nullifier;
-        pi[6] = pool.getCurrentRoot();
-        pi[7] = bytes32(uint256(uint160(address(token))));
-        pi[8] = _leaf(leafSeed);
-        pi[9] = _leaf(leafSeed + 1);
+        address recipient = _recipient(recipientSeed);
+        bytes32[] memory pi = _base(18);
+        StubStatements.spend(
+            pool,
+            pi,
+            CIRCUIT_WITHDRAW,
+            NoteLib.withdrawActionParams(recipient, bytes32(0)),
+            9
+        );
+        pi[6] = bytes32(uint256(uint160(recipient)));
+        pi[7] = bytes32(value);
+        pi[8] = nullifier;
+        pi[10] = StubStatements.assetId(address(token));
+        pi[11] = _leaf(leafSeed);
+        pi[12] = _leaf(leafSeed + 1);
 
-        try pool.withdraw("", pi) {
+        try pool.withdraw("", pi, StubStatements.openContext(), bytes32(0)) {
+            accepted[CIRCUIT_WITHDRAW] += 1;
             valueOut[address(token)] += value;
             _recordNullifier(nullifier);
         } catch {} // solhint-disable-line no-empty-blocks
@@ -161,17 +164,16 @@ contract DarkPoolHandler {
     function privateTransfer(uint256 nullifierSeed, uint256 leafSeed) external {
         bytes32 nullifier = _nullifier(nullifierSeed);
 
-        bytes32[] memory pi = _base(24);
-        pi[0] = bytes32(GEN_X);
-        pi[1] = bytes32(GEN_Y);
-        pi[2] = nullifier;
-        pi[3] = pool.getCurrentRoot();
-        pi[4] = _leaf(leafSeed);
-        pi[5] = _leaf(leafSeed + 1);
-        pi[15] = _leaf(leafSeed + 2);
-        pi[16] = _leaf(leafSeed + 3);
+        bytes32[] memory pi = _base(26);
+        StubStatements.spend(pool, pi, CIRCUIT_TRANSFER, bytes32(0), 7);
+        pi[6] = nullifier;
+        pi[8] = _leaf(leafSeed);
+        pi[9] = _leaf(leafSeed + 1);
+        pi[19] = _leaf(leafSeed + 2);
+        pi[20] = _leaf(leafSeed + 3);
 
-        try pool.privateTransfer("", pi) {
+        try pool.privateTransfer("", pi, StubStatements.openContext()) {
+            accepted[CIRCUIT_TRANSFER] += 1;
             _recordNullifier(nullifier);
         } catch {} // solhint-disable-line no-empty-blocks
     }
@@ -180,16 +182,15 @@ contract DarkPoolHandler {
         bytes32 nullifier = _nullifier(nullifierSeed);
 
         bytes32[] memory pi = _base(22);
-        pi[0] = bytes32(GEN_X);
-        pi[1] = bytes32(GEN_Y);
-        pi[2] = nullifier;
-        pi[3] = pool.getCurrentRoot();
-        pi[4] = _leaf(leafSeed);
-        pi[5] = _leaf(leafSeed + 1);
-        pi[13] = _leaf(leafSeed + 2);
-        pi[14] = _leaf(leafSeed + 3);
+        StubStatements.spend(pool, pi, CIRCUIT_SPLIT, bytes32(0), 7);
+        pi[6] = nullifier;
+        pi[8] = _leaf(leafSeed);
+        pi[9] = _leaf(leafSeed + 1);
+        pi[15] = _leaf(leafSeed + 2);
+        pi[16] = _leaf(leafSeed + 3);
 
-        try pool.split("", pi) {
+        try pool.split("", pi, StubStatements.openContext()) {
+            accepted[CIRCUIT_SPLIT] += 1;
             _recordNullifier(nullifier);
         } catch {} // solhint-disable-line no-empty-blocks
     }
@@ -202,16 +203,15 @@ contract DarkPoolHandler {
         bytes32 nullifierA = _nullifier(nullifierSeedA);
         bytes32 nullifierB = _nullifier(nullifierSeedB);
 
-        bytes32[] memory pi = _base(14);
-        pi[0] = bytes32(GEN_X);
-        pi[1] = bytes32(GEN_Y);
-        pi[2] = nullifierA;
-        pi[3] = nullifierB;
-        pi[4] = pool.getCurrentRoot();
-        pi[5] = _leaf(leafSeed);
-        pi[6] = _leaf(leafSeed + 1);
+        bytes32[] memory pi = _base(16);
+        StubStatements.spend(pool, pi, CIRCUIT_JOIN, bytes32(0), 8);
+        pi[6] = nullifierA;
+        pi[7] = nullifierB;
+        pi[9] = _leaf(leafSeed);
+        pi[10] = _leaf(leafSeed + 1);
 
-        try pool.join("", pi) {
+        try pool.join("", pi, StubStatements.openContext()) {
+            accepted[CIRCUIT_JOIN] += 1;
             _recordNullifier(nullifierA);
             _recordNullifier(nullifierB);
         } catch {} // solhint-disable-line no-empty-blocks
@@ -226,7 +226,7 @@ contract DarkPoolHandler {
         bytes32 takerNullifier = _nullifier(nullifierSeedA);
         bytes32 makerNullifier = _nullifier(nullifierSeedB);
 
-        bytes32[] memory pi = _base(42);
+        bytes32[] memory pi = _base(34);
         pi[0] = bytes32(GEN_X);
         pi[1] = bytes32(GEN_Y);
         pi[2] = bytes32(block.timestamp);
@@ -235,12 +235,12 @@ contract DarkPoolHandler {
         pi[5] = pool.getCurrentRoot();
         pi[6] = _leaf(leafSeed);
         pi[7] = _leaf(leafSeed + 1);
-        pi[15] = _leaf(leafSeed + 2);
-        pi[16] = _leaf(leafSeed + 3);
-        pi[24] = _leaf(leafSeed + 4);
-        pi[25] = _leaf(leafSeed + 5);
-        pi[33] = _leaf(leafSeed + 6);
-        pi[34] = _leaf(leafSeed + 7);
+        pi[13] = _leaf(leafSeed + 2);
+        pi[14] = _leaf(leafSeed + 3);
+        pi[20] = _leaf(leafSeed + 4);
+        pi[21] = _leaf(leafSeed + 5);
+        pi[27] = _leaf(leafSeed + 6);
+        pi[28] = _leaf(leafSeed + 7);
 
         try settlementModule.settle("", pi) {
             settlesAccepted += 1;
@@ -273,40 +273,13 @@ contract DarkPoolHandler {
             )
         {
             valueIn[address(token)] += value;
-            openMemos.push(_memoId(value, address(token), timelock, salt));
         } catch {
             token.approve(address(pool), 0);
         }
     }
 
-    function publicClaim(uint256 memoSeed, uint256 leafSeed) external {
-        if (openMemos.length == 0) return;
-        bytes32 memoId = openMemos[memoSeed % openMemos.length];
-
-        bytes32[] memory pi = _base(13);
-        pi[0] = memoId;
-        pi[1] = bytes32(GEN_X);
-        pi[2] = bytes32(GEN_Y);
-        pi[3] = bytes32(block.timestamp);
-        pi[4] = _leaf(leafSeed);
-        pi[5] = _leaf(leafSeed + 1);
-
-        try pool.publicClaim("", pi) {
-            if (memoClaimRecorded[memoId]) {
-                doubleClaimObserved = true;
-            } else {
-                memoClaimRecorded[memoId] = true;
-                claimedMemos.push(memoId);
-            }
-        } catch {} // solhint-disable-line no-empty-blocks
-    }
-
     function spentNullifierCount() external view returns (uint256) {
         return spentNullifiers.length;
-    }
-
-    function claimedMemoCount() external view returns (uint256) {
-        return claimedMemos.length;
     }
 
     function _recordNullifier(bytes32 nullifier) internal {
@@ -336,27 +309,24 @@ contract DarkPoolHandler {
         return RECIPIENT_C;
     }
 
+    function _depositStatement(
+        address token,
+        uint256 value,
+        uint256 leafSeed
+    ) internal view returns (bytes32[] memory pi) {
+        pi = _base(12);
+        StubStatements.mint(pool, pi, CIRCUIT_DEPOSIT);
+        pi[3] = _leaf(leafSeed);
+        pi[4] = _leaf(leafSeed + 1);
+        pi[5] = bytes32(value);
+        pi[6] = StubStatements.assetId(token);
+    }
+
     function _base(uint256 length) internal pure returns (bytes32[] memory pi) {
         pi = new bytes32[](length);
         for (uint256 i = 0; i < length; i++) {
             pi[i] = bytes32(uint256(i) + 1);
         }
-    }
-
-    function _memoId(
-        uint256 value,
-        address asset,
-        uint256 timelock,
-        uint256 salt
-    ) internal pure returns (bytes32) {
-        Field.Type[] memory inputs = new Field.Type[](6);
-        inputs[0] = Field.toField(value);
-        inputs[1] = Field.toField(uint256(uint160(asset)));
-        inputs[2] = Field.toField(timelock);
-        inputs[3] = Field.toField(GEN_X);
-        inputs[4] = Field.toField(GEN_Y);
-        inputs[5] = Field.toField(salt);
-        return Field.toBytes32(Poseidon2.hash(inputs));
     }
 }
 
@@ -383,11 +353,13 @@ contract DarkPoolInvariant {
             transferVerifier: stub,
             joinVerifier: stub,
             splitVerifier: stub,
-            publicClaimVerifier: stub,
-            withdrawMultisigVerifier: stub,
-            transferMultisigVerifier: stub,
-            splitMultisigVerifier: stub,
-            joinMultisigVerifier: stub,
+            keystore: address(
+                new Keystore(
+                    IProofVerifier(stub),
+                    IProofVerifier(stub),
+                    6 hours
+                )
+            ),
             compliancePkX: GEN_X,
             compliancePkY: GEN_Y,
             initialAdminDelay: 0,
@@ -464,24 +436,28 @@ contract DarkPoolInvariant {
         }
     }
 
-    function invariant_noPublicMemoDoubleClaim() public view {
-        require(
-            !handler.doubleClaimObserved(),
-            "a public memo was claimed twice"
-        );
-        uint256 n = handler.claimedMemoCount();
-        for (uint256 i = 0; i < n; i++) {
-            require(
-                pool.isPublicMemoSpent(handler.claimedMemos(i)),
-                "a claimed public memo was un-marked"
-            );
-        }
-    }
-
     function invariant_feeOnTransferNeverCredited() public view {
         require(
             handler.feeTokenDepositsAccepted() == 0,
             "fee-on-transfer deposit was credited"
+        );
+    }
+
+    /// @dev The handler swallows every revert, so the ledger invariants hold vacuously if a guard starts rejecting
+    ///      the handler's statements. One deterministic call per entrypoint proves each statement lands.
+    function test_handlerStatementsLand() public {
+        handler.deposit(1e18, 3, false);
+        handler.withdraw(5, 9, 11, 0, false);
+        handler.privateTransfer(12, 13);
+        handler.split(14, 15);
+        handler.join(16, 17, 18);
+        require(
+            handler.accepted(CIRCUIT_DEPOSIT) == 1 &&
+                handler.accepted(CIRCUIT_WITHDRAW) == 1 &&
+                handler.accepted(CIRCUIT_TRANSFER) == 1 &&
+                handler.accepted(CIRCUIT_SPLIT) == 1 &&
+                handler.accepted(CIRCUIT_JOIN) == 1,
+            "a handler statement was rejected"
         );
     }
 

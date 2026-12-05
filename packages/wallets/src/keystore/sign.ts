@@ -5,22 +5,10 @@ import {
   AffinePoint,
   FR_MODULUS,
   SchnorrSignature,
-  SignatureRangeError,
-  schnorrSign,
+  schnorrSignHedged,
   schnorrVerify,
 } from "../note/grumpkin.js";
 import { KeystoreInputError } from "./errors.js";
-
-const NONCE_ATTEMPTS = 8;
-
-// 64 fresh random bytes reduced into [1, p): a repeated or predictable nonce reveals the signing key.
-function freshNonce(): bigint {
-  const bytes = new Uint8Array(64);
-  globalThis.crypto.getRandomValues(bytes);
-  let v = 0n;
-  for (const b of bytes) v = (v << 8n) | BigInt(b);
-  return (v % (FR_MODULUS - 1n)) + 1n;
-}
 
 export async function signKeystoreAction(
   sk: bigint,
@@ -31,17 +19,7 @@ export async function signKeystoreAction(
       "sk",
       "signing key is not a non-zero element of BN254 Fr",
     );
-  for (let attempt = 0; attempt < NONCE_ATTEMPTS; attempt++) {
-    try {
-      return await schnorrSign(sk, freshNonce(), message);
-    } catch (e) {
-      if (!(e instanceof SignatureRangeError)) throw e;
-    }
-  }
-  throw new KeystoreInputError(
-    "nonce",
-    `${NONCE_ATTEMPTS} fresh nonces each gave z in [p, q); sign again`,
-  );
+  return schnorrSignHedged(sk, message);
 }
 
 export async function verifyKeystoreSignature(

@@ -69,6 +69,7 @@ abstract contract ExitControls is
     event KernelFrozen(address indexed by);
     event ExitCircuitSuspended(uint256 indexed circuitId, uint256 until);
     event ExitCircuitReopened(uint256 indexed circuitId);
+    event KeystoreFailover(address successor, uint256 until);
 
     /// @dev `base` is the asset's pool balance at the first hatch withdraw of pause episode `epoch`; `used` is what
     ///      left in window `window`.
@@ -81,7 +82,8 @@ abstract contract ExitControls is
 
     /// @dev `nextHardPauseAt` is the earliest start of the next closure episode, by hard pause or suspension alike;
     ///      `closureEndsAt` is the end of the running or last episode; bit c of `suspendedExits` holds exit circuit c
-    ///      shut until `closureEndsAt`.
+    ///      shut until `closureEndsAt`; `failoverKeystore`, when set, answers every spend's keystore check until then
+    ///      (DarkPool.failoverKeystore, driven by the verifier registry).
     /// @custom:storage-location erc7201:hisoka.darkpool.exit
     struct ExitStorage {
         uint64 hardPausedUntil;
@@ -93,6 +95,7 @@ abstract contract ExitControls is
         mapping(address => HatchFlow) flows;
         uint64 closureEndsAt;
         uint16 suspendedExits;
+        address failoverKeystore;
     }
 
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.exit")) - 1)) & ~bytes32(uint256(0xff))
@@ -123,8 +126,8 @@ abstract contract ExitControls is
         );
     }
 
-    /// @notice Soft pause: halt deposits, transfers, splits, joins, public memo posting and settlement. Withdraw and
-    ///         memo claims stay open. During a hard pause it adopts the soft pause, which then outlives the hard pause.
+    /// @notice Soft pause: halt deposits, transfers, splits, joins, public memo posting and settlement. Withdraw stays
+    ///         open. During a hard pause it adopts the soft pause, which then outlives the hard pause.
     function pause() external onlyRole(PAUSER_ROLE) {
         ExitStorage storage $ = _exitStorage();
         if ($.softPauseLapses && block.timestamp < $.hardPausedUntil) {
@@ -140,7 +143,7 @@ abstract contract ExitControls is
         _unpause();
     }
 
-    /// @notice Hard pause: also shut withdraw and memo claims, for an exploit in those paths. Ends by itself at the end
+    /// @notice Hard pause: also shut withdraw, for an exploit in that path. Ends by itself at the end
     ///         of the closure episode it starts or joins, in the pause state it started from; refused while one runs
     ///         and until HARD_PAUSE_COOLDOWN after the last episode.
     function hardPause() external onlyRole(HARD_PAUSER_ROLE) {

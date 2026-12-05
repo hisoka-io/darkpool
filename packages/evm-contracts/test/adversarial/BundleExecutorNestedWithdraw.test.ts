@@ -1,265 +1,190 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
+import type { BundleExecutor } from "../../typechain-types";
 import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import { toFr, addressToFr, packParents, Fr } from "@hisoka/wallets";
-import { proveWithdraw, WithdrawInputs } from "@hisoka/prover";
-import { BundleExecutor__factory } from "../../typechain-types";
-import type { LeanIMT } from "@hisoka/wallets";
+  deployStubbedPool,
+  type StubbedPool,
+} from "../helpers/settlementFixtures";
+import {
+  CIRCUIT,
+  OPEN_CONTEXT,
+  assetId,
+  b32,
+  currentSpendWords,
+  depositStatement,
+  spendStatement,
+} from "../helpers/statement";
 
-const ZERO = "0x0000000000000000000000000000000000000000";
+// The pool runs accept-all verifiers here: the screen and the affirmation, not a proof, are what stop each bundle.
+
+const ZERO = ethers.ZeroAddress;
 
 async function deployExecutorFixture() {
-  const base = await deployDarkPoolFixture();
-  const executor = await (
-    (await ethers.getContractFactory(
-      "BundleExecutor",
-    )) as unknown as BundleExecutor__factory
-  ).deploy(await base.darkPool.getAddress());
-  return { ...base, executor };
+  const f = await deployStubbedPool();
+  const signers = await ethers.getSigners();
+  const executor = (await (
+    await ethers.getContractFactory("BundleExecutor")
+  ).deploy(await f.darkPool.getAddress())) as unknown as BundleExecutor;
+  const token = await f.token.getAddress();
+  await f.darkPool.deposit(
+    "0x",
+    await depositStatement(f.darkPool, token, 10_000n),
+    OPEN_CONTEXT,
+  );
+  await f.darkPool.checkpoint();
+  return {
+    ...f,
+    executor,
+    asset: assetId(token, (await ethers.provider.getNetwork()).chainId),
+    victim: signers[5],
+    attacker: signers[6],
+  };
 }
 
-async function proveToExecutor(
-  ctx: Awaited<ReturnType<typeof deployExecutorFixture>>,
-  tree: LeanIMT,
-  leafIndex: number,
-  spendScalar: Fr,
-  note: Awaited<ReturnType<typeof makeDeposit>>["built"]["note"],
-  depositAmount: bigint,
-  withdrawAmount: bigint,
-  intentHash: Fr,
-  changeEphSeed: bigint,
-) {
-  const { token, executor } = ctx;
-  const assetFr = addressToFr(await token.getAddress());
-  const changeEph = evenYEphemeral(changeEphSeed);
-  const change = await mintSelfNote(
-    changeEph,
-    depositAmount - withdrawAmount,
-    spendScalar,
-    assetFr,
-    packParents([{ leafIndex }, { leafIndex: 0 }]),
+type Fixture = StubbedPool & Awaited<ReturnType<typeof deployExecutorFixture>>;
+
+/** A withdraw statement paying `value` to the executor, bound to the bundle `intent`. */
+async function withdrawToExecutor(
+  f: Fixture,
+  value: bigint,
+  intent: bigint,
+): Promise<string[]> {
+  return spendStatement(
+    CIRCUIT.WITHDRAW,
+    await currentSpendWords(f.darkPool, f.keystore),
+    {
+      recipient: await f.executor.getAddress(),
+      value,
+      asset: f.asset,
+      intent: b32(intent),
+    },
   );
-  const inputs: WithdrawInputs = {
-    withdrawValue: toFr(withdrawAmount),
-    recipient: addressToFr(await executor.getAddress()),
-    intentHash,
-    compliancePk: COMPLIANCE_PK,
-    oldNote: note,
-    spendScalar,
-    oldNoteIndex: leafIndex,
-    oldNotePath: tree.getMerklePath(leafIndex),
-    changeNote: change.note,
-    changeEph,
-  };
-  return proveWithdraw(inputs);
 }
+
+const call = (target: string, data: string, gasLimit = 200_000n) => ({
+  target,
+  data,
+  value: 0n,
+  requireSuccess: true,
+  approveToken: ZERO,
+  approveAmount: 0n,
+  gasLimit,
+  returnDataLimit: 256n,
+});
 
 describe("Adversarial: BundleExecutor nested-withdraw confused deputy", function () {
   it("refuses a bound call that re-enters DarkPool.withdraw with a victim's note", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
-    const { darkPool, token, executor, alice, attacker, rewardPool } = ctx;
-    const executorAddr = await executor.getAddress();
-    const darkPoolAddr = await darkPool.getAddress();
+    const f = await loadFixture(deployExecutorFixture);
+    const { darkPool, token, executor, victim, attacker } = f;
     const tokenAddr = await token.getAddress();
-
     const VICTIM_VALUE = 1000n;
     const DUST = 1n;
-
-    const vDep = await makeDeposit(darkPool, token, alice, VICTIM_VALUE);
-    const treeAfterVictim = await newSeededTree();
-    await treeAfterVictim.insert(vDep.commitment);
-
     const deadline = BigInt((await time.latest()) + 3600);
+    const tracked = [tokenAddr];
+
     const victimCalls = [
-      {
-        target: await rewardPool.getAddress(),
-        data: rewardPool.interface.encodeFunctionData("depositRewards", [
-          tokenAddr,
+      call(
+        tokenAddr,
+        token.interface.encodeFunctionData("transfer", [
+          victim.address,
           VICTIM_VALUE,
         ]),
-        value: 0n,
-        requireSuccess: true,
-        approveToken: tokenAddr,
-        approveAmount: VICTIM_VALUE,
-        gasLimit: 200_000n,
-        returnDataLimit: 0n,
-      },
+      ),
     ];
-    const trackedAssets = [tokenAddr];
     const victimIntent = await executor.intentHashOf(
       victimCalls,
       deadline,
-      trackedAssets,
-      [],
+      tracked,
+      [victim.address],
     );
-    const victimProof = await proveToExecutor(
-      ctx,
-      treeAfterVictim,
-      1,
-      vDep.spendScalar,
-      vDep.built.note,
-      VICTIM_VALUE,
-      VICTIM_VALUE,
-      toFr(victimIntent),
-      4242n,
-    );
+    const victimPi = await withdrawToExecutor(f, VICTIM_VALUE, victimIntent);
 
-    const aDep = await makeDeposit(darkPool, token, attacker, DUST);
-    const treeAfterAttacker = await newSeededTree();
-    await treeAfterAttacker.insert(vDep.commitment);
-    await treeAfterAttacker.insert(aDep.commitment);
-
-    // Bound call 0 re-enters the pool with the victim's UNMODIFIED proof, so nothing upstream of the screen
-    // rejects it on its contents.
+    // Bound call 0 re-enters the pool with the victim's unmodified statement, so nothing upstream of the screen
+    // refuses it on its contents.
     const attackerCalls = [
-      {
-        target: darkPoolAddr,
-        data: darkPool.interface.encodeFunctionData("withdraw", [
-          victimProof.proof,
-          victimProof.publicInputs,
+      call(
+        await darkPool.getAddress(),
+        darkPool.interface.encodeFunctionData("withdraw", [
+          "0x",
+          victimPi,
+          OPEN_CONTEXT,
+          b32(victimIntent),
         ]),
-        value: 0n,
-        requireSuccess: true,
-        approveToken: ZERO,
-        approveAmount: 0n,
-        gasLimit: 3_000_000n,
-        returnDataLimit: 256n,
-      },
-      {
-        target: tokenAddr,
-        data: token.interface.encodeFunctionData("transfer", [
+        3_000_000n,
+      ),
+      call(
+        tokenAddr,
+        token.interface.encodeFunctionData("transfer", [
           attacker.address,
           VICTIM_VALUE + DUST,
         ]),
-        value: 0n,
-        requireSuccess: true,
-        approveToken: ZERO,
-        approveAmount: 0n,
-        gasLimit: 200_000n,
-        returnDataLimit: 32n,
-      },
+      ),
     ];
     const attackerIntent = await executor.intentHashOf(
       attackerCalls,
       deadline,
-      trackedAssets,
+      tracked,
       [attacker.address],
     );
-    const attackerProof = await proveToExecutor(
-      ctx,
-      treeAfterAttacker,
-      2,
-      aDep.spendScalar,
-      aDep.built.note,
-      DUST,
-      DUST,
-      toFr(attackerIntent),
-      777n,
-    );
+    const attackerPi = await withdrawToExecutor(f, DUST, attackerIntent);
+    const attackerBefore = await token.balanceOf(attacker.address);
 
-    const attackerBalBefore = await token.balanceOf(attacker.address);
-
-    // The attacker's own proof is valid and verifies; the screen is what stops the theft, not an earlier revert.
     await expect(
       executor
         .connect(attacker)
         .execute(
-          attackerProof.proof,
-          attackerProof.publicInputs,
+          "0x",
+          attackerPi,
+          OPEN_CONTEXT,
           attackerCalls,
           deadline,
-          trackedAssets,
+          tracked,
           [attacker.address],
         ),
     )
       .to.be.revertedWithCustomError(executor, "NestedWithdrawToSelf")
       .withArgs(0);
-
-    expect(await token.balanceOf(attacker.address)).to.equal(attackerBalBefore);
-    expect(await token.balanceOf(executorAddr)).to.equal(0n);
-    expect(
-      await darkPool.isNullifierSpent(victimProof.publicInputs[5]),
-    ).to.equal(false);
+    expect(await token.balanceOf(attacker.address)).to.equal(attackerBefore);
+    expect(await darkPool.isNullifierSpent(victimPi[8])).to.equal(false);
 
     // The victim's note survives the attempt and their own bundle still executes.
+    const victimBefore = await token.balanceOf(victim.address);
     await executor
-      .connect(alice)
-      .execute(
-        victimProof.proof,
-        victimProof.publicInputs,
-        victimCalls,
-        deadline,
-        trackedAssets,
-        [],
-      );
-    expect(await token.balanceOf(executorAddr)).to.equal(0n);
-    expect(
-      await darkPool.isNullifierSpent(victimProof.publicInputs[5]),
-    ).to.equal(true);
+      .connect(victim)
+      .execute("0x", victimPi, OPEN_CONTEXT, victimCalls, deadline, tracked, [
+        victim.address,
+      ]);
+    expect(await token.balanceOf(victim.address)).to.equal(
+      victimBefore + VICTIM_VALUE,
+    );
+    expect(await token.balanceOf(await executor.getAddress())).to.equal(0n);
+    expect(await darkPool.isNullifierSpent(victimPi[8])).to.equal(true);
   });
 
   it("refuses an unlisted DarkPool selector in a bound call", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
-    const { darkPool, token, executor, attacker } = ctx;
-    const darkPoolAddr = await darkPool.getAddress();
-
-    const aDep = await makeDeposit(darkPool, token, attacker, 5n);
-    const tree = await newSeededTree();
-    await tree.insert(aDep.commitment);
-
+    const f = await loadFixture(deployExecutorFixture);
+    const { darkPool, token, executor, attacker } = f;
     const deadline = BigInt((await time.latest()) + 3600);
     const joinData = darkPool.interface.encodeFunctionData("join", [
       "0x",
-      new Array(24).fill(ethers.ZeroHash),
+      new Array(16).fill(ethers.ZeroHash),
+      OPEN_CONTEXT,
     ]);
-    const calls = [
-      {
-        target: darkPoolAddr,
-        data: joinData,
-        value: 0n,
-        requireSuccess: true,
-        approveToken: ZERO,
-        approveAmount: 0n,
-        gasLimit: 200_000n,
-        returnDataLimit: 256n,
-      },
-    ];
-    const trackedAssets = [await token.getAddress()];
-    const intent = await executor.intentHashOf(
-      calls,
-      deadline,
-      trackedAssets,
-      [],
-    );
-    const proof = await proveToExecutor(
-      ctx,
-      tree,
-      1,
-      aDep.spendScalar,
-      aDep.built.note,
-      5n,
-      5n,
-      toFr(intent),
-      888n,
-    );
+    const calls = [call(await darkPool.getAddress(), joinData)];
+    const tracked = [await token.getAddress()];
+    const intent = await executor.intentHashOf(calls, deadline, tracked, []);
 
     await expect(
       executor
         .connect(attacker)
         .execute(
-          proof.proof,
-          proof.publicInputs,
+          "0x",
+          await withdrawToExecutor(f, 5n, intent),
+          OPEN_CONTEXT,
           calls,
           deadline,
-          trackedAssets,
+          tracked,
           [],
         ),
     )
@@ -268,61 +193,39 @@ describe("Adversarial: BundleExecutor nested-withdraw confused deputy", function
   });
 
   it("refuses a bound call that grants its own ERC20 allowance", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
-    const { darkPool, token, executor, attacker } = ctx;
+    const f = await loadFixture(deployExecutorFixture);
+    const { token, executor, attacker } = f;
     const tokenAddr = await token.getAddress();
-
-    const aDep = await makeDeposit(darkPool, token, attacker, 5n);
-    const tree = await newSeededTree();
-    await tree.insert(aDep.commitment);
-
     const deadline = BigInt((await time.latest()) + 3600);
     const calls = [
-      {
-        target: tokenAddr,
-        data: token.interface.encodeFunctionData("approve", [
+      call(
+        tokenAddr,
+        token.interface.encodeFunctionData("approve", [
           attacker.address,
           ethers.MaxUint256,
         ]),
-        value: 0n,
-        requireSuccess: true,
-        approveToken: ZERO,
-        approveAmount: 0n,
-        gasLimit: 200_000n,
-        returnDataLimit: 32n,
-      },
+      ),
     ];
-    const trackedAssets = [tokenAddr];
-    const intent = await executor.intentHashOf(calls, deadline, trackedAssets, [
+    const tracked = [tokenAddr];
+    const intent = await executor.intentHashOf(calls, deadline, tracked, [
       attacker.address,
     ]);
-    const proof = await proveToExecutor(
-      ctx,
-      tree,
-      1,
-      aDep.spendScalar,
-      aDep.built.note,
-      5n,
-      5n,
-      toFr(intent),
-      999n,
-    );
 
     await expect(
       executor
         .connect(attacker)
         .execute(
-          proof.proof,
-          proof.publicInputs,
+          "0x",
+          await withdrawToExecutor(f, 5n, intent),
+          OPEN_CONTEXT,
           calls,
           deadline,
-          trackedAssets,
+          tracked,
           [attacker.address],
         ),
     )
       .to.be.revertedWithCustomError(executor, "AllowanceCallForbidden")
       .withArgs(0);
-
     expect(
       await token.allowance(await executor.getAddress(), attacker.address),
     ).to.equal(0n);

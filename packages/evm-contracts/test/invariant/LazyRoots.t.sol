@@ -2,6 +2,12 @@
 pragma solidity ^0.8.25;
 
 import {DarkPool} from "../../contracts/DarkPool.sol";
+import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
+import {Keystore} from "../../contracts/keystore/Keystore.sol";
+import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
+// solhint-disable-next-line max-line-length
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_SPLIT} from "../../contracts/libraries/CircuitIds.sol";
+import {StubStatements} from "./StubStatements.sol";
 import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {FullWalkMerkleTreeHarness, MerkleTreeLibHarness} from "../../contracts/test/MerkleTreeLibHarness.sol";
@@ -165,19 +171,21 @@ contract LazyPool {
 
     constructor() {
         address stub = address(new StubVerifier());
-        address splitV = address(new MembershipVerifier(3, 2));
-        address withdrawV = address(new MembershipVerifier(6, 5));
+        address splitV = address(new MembershipVerifier(7, 6));
+        address withdrawV = address(new MembershipVerifier(9, 8));
         DarkPool.InitParams memory p = DarkPool.InitParams({
             depositVerifier: stub,
             withdrawVerifier: withdrawV,
             transferVerifier: stub,
             joinVerifier: stub,
             splitVerifier: splitV,
-            publicClaimVerifier: stub,
-            withdrawMultisigVerifier: stub,
-            transferMultisigVerifier: stub,
-            splitMultisigVerifier: stub,
-            joinMultisigVerifier: stub,
+            keystore: address(
+                new Keystore(
+                    IProofVerifier(stub),
+                    IProofVerifier(stub),
+                    6 hours
+                )
+            ),
             compliancePkX: GEN_X,
             compliancePkY: GEN_Y,
             initialAdminDelay: 0,
@@ -211,13 +219,12 @@ contract LazyPool {
 
     function mint() public returns (uint256 idx) {
         bytes32 leaf = leafAt(777, seed++);
-        bytes32[] memory pi = new bytes32[](13);
-        pi[0] = bytes32(GEN_X);
-        pi[1] = bytes32(GEN_Y);
-        pi[2] = leaf;
-        pi[4] = bytes32(uint256(1));
-        pi[5] = bytes32(uint256(uint160(address(token))));
-        pool.deposit(hex"01", pi);
+        bytes32[] memory pi = new bytes32[](12);
+        StubStatements.mint(pool, pi, CIRCUIT_DEPOSIT);
+        pi[3] = leaf;
+        pi[5] = bytes32(uint256(1));
+        pi[6] = StubStatements.assetId(address(token));
+        pool.deposit(hex"01", pi, StubStatements.openContext());
         idx = leaves.length;
         leaves.push(leaf);
     }
@@ -238,20 +245,18 @@ contract LazyPool {
         bytes32 root;
         (proof, root) = proofFor(idx, n);
         pi = new bytes32[](22);
-        pi[0] = bytes32(GEN_X);
-        pi[1] = bytes32(GEN_Y);
-        pi[2] = nullifierOf(leaves[idx], idx);
-        pi[3] = root;
-        pi[4] = leafAt(888, seed++);
-        pi[13] = leafAt(888, seed++);
+        StubStatements.spendAt(pool, pi, CIRCUIT_SPLIT, bytes32(0), 7, root);
+        pi[6] = nullifierOf(leaves[idx], idx);
+        pi[8] = leafAt(888, seed++);
+        pi[15] = leafAt(888, seed++);
     }
 
     /// @dev Spends `idx` proven at tree size `n`; returns false on any revert.
     function trySplit(uint256 idx, uint256 n) public returns (bool ok) {
         (bytes memory proof, bytes32[] memory pi) = splitInputs(idx, n);
-        try pool.split(proof, pi) {
-            leaves.push(pi[4]);
-            leaves.push(pi[13]);
+        try pool.split(proof, pi, StubStatements.openContext()) {
+            leaves.push(pi[8]);
+            leaves.push(pi[15]);
             ok = true;
         } catch {
             ok = false;
@@ -260,16 +265,21 @@ contract LazyPool {
 
     function withdrawTo(address to, uint256 idx, uint256 n) external {
         (bytes memory proof, bytes32 root) = proofFor(idx, n);
-        bytes32[] memory pi = new bytes32[](17);
-        pi[1] = bytes32(uint256(uint160(to)));
-        pi[3] = bytes32(GEN_X);
-        pi[4] = bytes32(GEN_Y);
-        pi[5] = nullifierOf(leaves[idx], idx);
-        pi[6] = root;
-        pi[7] = bytes32(uint256(uint160(address(token))));
-        pi[8] = leafAt(999, seed++);
-        pool.withdraw(proof, pi);
-        leaves.push(pi[8]);
+        bytes32[] memory pi = new bytes32[](18);
+        StubStatements.spendAt(
+            pool,
+            pi,
+            CIRCUIT_WITHDRAW,
+            NoteLib.withdrawActionParams(to, bytes32(0)),
+            9,
+            root
+        );
+        pi[6] = bytes32(uint256(uint160(to)));
+        pi[8] = nullifierOf(leaves[idx], idx);
+        pi[10] = StubStatements.assetId(address(token));
+        pi[11] = leafAt(999, seed++);
+        pool.withdraw(proof, pi, StubStatements.openContext(), bytes32(0));
+        leaves.push(pi[11]);
     }
 
     function pause() external {
