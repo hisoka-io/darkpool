@@ -73,11 +73,13 @@ export interface AddressTweaks {
   readonly rv: bigint;
 }
 
-/** An address the wallet issued: its index and, for an account address, the blind its handle opens with. */
+/** An address the wallet issued: its index and, for an account address, the account and the blind its handle opens
+ *  with. */
 export interface IssuedAddress {
   readonly d: bigint;
   readonly address: PaymentAddress;
   readonly owner: bigint;
+  readonly account: KeystoreAccountRef | null;
   readonly blind: bigint | null;
 }
 
@@ -126,7 +128,13 @@ export async function deriveAddress(
     expiry: null,
     ignoredItems: [],
   };
-  return { d, address, owner: await addressOwner(address), blind };
+  return {
+    d,
+    address,
+    owner: await addressOwner(address),
+    account: account ?? null,
+    blind,
+  };
 }
 
 /** The nullifier scalar a spend of a note at address `d` proves: `nk + rn_d mod q`, below p (`accountNullifierScalar`,
