@@ -345,6 +345,20 @@ async function main(): Promise<void> {
     ),
   );
 
+  // DarkPoolStorageBaseline inherits the live ExitControls, so its exit namespace moves with DarkPool's; this pair
+  // pins that namespace to its frozen launch copy.
+  console.log(
+    "Step 4b: validateUpgrade (ExitStorageBaseline -> DarkPool exit namespace compat)...",
+  );
+  results.push(
+    await validatePair(
+      "ExitStorageBaseline -> DarkPool",
+      await ethers.getContractFactory("ExitStorageBaseline"),
+      darkPoolFactory,
+      darkPoolOpts,
+    ),
+  );
+
   if (results.some((ok) => !ok)) {
     console.error("UPGRADE-SAFETY VALIDATION FAILED");
     process.exit(1);

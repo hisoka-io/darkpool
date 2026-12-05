@@ -721,9 +721,10 @@ contract DarkPool is
 
     /// @notice Pay a relayer fee: a withdraw proven under the fee action domain, whose intent commits to the action it
     ///         pays for by that action's bound hash and its first input nullifier (a deposit: its leaf). It pays only
-    ///         when that action is the last one this pool ran in the same transaction, so a relayer cannot take the
-    ///         fee and drop the action, and the fee's own action replaces it, so one action pays at most one fee. Same
-    ///         circuit, layout and hatch rules as withdraw.
+    ///         when that action is the last deposit, withdraw, transfer, join, split or fee this pool ran in the same
+    ///         transaction (a module settle or publicTransfer in between leaves that record as it is), so a relayer
+    ///         cannot take the fee and drop the action, and the fee's own action replaces it, so one action pays at
+    ///         most one fee. Same circuit, layout and hatch rules as withdraw.
     function withdrawFee(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
