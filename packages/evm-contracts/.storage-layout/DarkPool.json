@@ -64,6 +64,36 @@
         "type": "t_uint64"
       }
     ],
+    "erc7201:hisoka.darkpool.context": [
+      {
+        "contract": "DarkPool",
+        "label": "keystore",
+        "slot": "0",
+        "offset": 0,
+        "type": "t_address"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "previousHookRootExpiresAt",
+        "slot": "0",
+        "offset": 20,
+        "type": "t_uint64"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "hookRoot",
+        "slot": "1",
+        "offset": 0,
+        "type": "t_uint256"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "previousHookRoot",
+        "slot": "2",
+        "offset": 0,
+        "type": "t_uint256"
+      }
+    ],
     "erc7201:hisoka.darkpool.exit": [
       {
         "contract": "ExitControls",
@@ -127,6 +157,13 @@
         "slot": "3",
         "offset": 8,
         "type": "t_uint16"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "failoverKeystore",
+        "slot": "3",
+        "offset": 10,
+        "type": "t_address"
       }
     ],
     "erc7201:hisoka.darkpool.memos": [
@@ -459,6 +496,36 @@
         }
       ]
     },
+    "t_struct(ContextStorage)_storage": {
+      "label": "struct DarkPool.ContextStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "label": "keystore",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_address"
+        },
+        {
+          "label": "previousHookRootExpiresAt",
+          "slot": "0",
+          "offset": 20,
+          "type": "t_uint64"
+        },
+        {
+          "label": "hookRoot",
+          "slot": "1",
+          "offset": 0,
+          "type": "t_uint256"
+        },
+        {
+          "label": "previousHookRoot",
+          "slot": "2",
+          "offset": 0,
+          "type": "t_uint256"
+        }
+      ]
+    },
     "t_struct(ExitStorage)_storage": {
       "label": "struct ExitControls.ExitStorage",
       "numberOfBytes": "128",
@@ -516,6 +583,12 @@
           "slot": "3",
           "offset": 8,
           "type": "t_uint16"
+        },
+        {
+          "label": "failoverKeystore",
+          "slot": "3",
+          "offset": 10,
+          "type": "t_address"
         }
       ]
     },

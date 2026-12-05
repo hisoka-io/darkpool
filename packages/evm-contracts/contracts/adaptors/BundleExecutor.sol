@@ -6,15 +6,16 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
 import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
+import {NoteLib} from "../libraries/NoteLib.sol";
 
 /**
  * @title BundleExecutor
  * @notice Permissionless atomic executor: pulls one shielded withdraw to itself, runs a caller-bound call
  *         bundle, and restores every declared token balance on return. Grants
  *         no standing allowances.
- * @dev The bundle is bound to the proof through the withdraw layout's free public input [2] (intent hash):
+ * @dev The bundle is bound to the proof through the withdraw's intent hash, a word of its bound parameters:
  *      `execute` recomputes the domain-bound hash from the exact calls, deadline, tracked assets, and recipients,
- *      so a relayer that alters any call makes the proof fail verification. That binding covers only the one
+ *      so a relayer that alters any call makes the pool refuse the proof. That binding covers only the one
  *      proof passed to `execute`, so a bound call reaching the pool is screened separately and may never pull
  *      a withdraw naming this contract: by then the pool's affirmation callback finds no pull in progress, and
  *      the screen is the defence in depth in front of it.
@@ -27,7 +28,7 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
     uint256 private _pullIntent;
     bool private _pulling;
 
-    /// @dev BN254 scalar field modulus; the intent hash is reduced into it to land in a Field input.
+    /// @dev BN254 scalar field modulus; the intent hash is reduced into it, as the wallet computes it.
     uint256 internal constant BN254_P =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
     uint256 public constant BUNDLE_VERSION = 2;
@@ -37,18 +38,19 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
     uint256 public constant MAX_RETURN_PREFIX_BYTES = 4096;
     uint256 public constant POST_CALL_RESERVE_GAS = 60_000;
 
-    /// @dev Withdraw public-input layout: [0] value, [1] recipient, [2] intent hash, [7] asset. See DarkPool.
-    uint256 internal constant WITHDRAW_INPUTS = 17;
-    uint256 internal constant RECIPIENT_IDX = 1;
-    uint256 internal constant INTENT_IDX = 2;
-    uint256 internal constant NULLIFIER_IDX = 5;
-    uint256 internal constant ASSET_IDX = 7;
+    /// @dev Withdraw public-input layout: [6] recipient, [8] nullifier, [10] asset_id. See DarkPool.
+    uint256 internal constant WITHDRAW_INPUTS = 18;
+    uint256 internal constant RECIPIENT_IDX = 6;
+    uint256 internal constant NULLIFIER_IDX = 8;
+    uint256 internal constant ASSET_IDX = 10;
 
     /// @dev Pool entrypoints a bound call may reach. Allowlisted rather than denylisted because the pool is
     ///      upgradeable behind an immutable address here: an entrypoint added later must revert, not be
     ///      assumed harmless. Both listed non-withdraw calls only pull tokens in from msg.sender.
     bytes4 internal constant SEL_DEPOSIT =
-        bytes4(keccak256("deposit(bytes,bytes32[])"));
+        bytes4(
+            keccak256("deposit(bytes,bytes32[],(address,uint64,uint256[2]))")
+        );
     bytes4 internal constant SEL_PUBLIC_TRANSFER =
         bytes4(
             keccak256(
@@ -56,7 +58,11 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
             )
         );
     bytes4 internal constant SEL_WITHDRAW =
-        bytes4(keccak256("withdraw(bytes,bytes32[])"));
+        bytes4(
+            keccak256(
+                "withdraw(bytes,bytes32[],(address,uint64,uint256[2]),bytes32)"
+            )
+        );
 
     /// @dev Allowance grants are reachable only through `approveToken`, which is revoked after each call;
     ///      a bound call issuing its own grant would outlive `execute`.
@@ -188,14 +194,16 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
 
     /// @notice Atomically withdraw one shielded note to this contract and run the bound call bundle.
     /// @param proof The withdraw proof.
-    /// @param publicInputs The withdraw public inputs; index [2] is overwritten with the bundle intent hash.
+    /// @param publicInputs The withdraw public inputs.
+    /// @param ctx The withdraw's bound context; its proof binds the bundle intent hash.
     /// @param boundCalls The calls to run after the withdraw, in order.
     /// @param deadline Unix seconds after which `execute` reverts.
     /// @param trackedAssets ERC20s whose balances must return to their pre-execution values.
     /// @param recipients Explicit action recipients bound into the intent for user review.
     function execute(
         bytes calldata proof,
-        bytes32[] memory publicInputs,
+        bytes32[] calldata publicInputs,
+        IDarkPool.BoundContext calldata ctx,
         BundleCall[] calldata boundCalls,
         uint256 deadline,
         address[] calldata trackedAssets,
@@ -215,24 +223,17 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
             trackedAssets,
             recipients
         );
-        publicInputs[INTENT_IDX] = bytes32(intentHash);
-
         if (_toAddress(publicInputs[RECIPIENT_IDX]) != address(this))
             revert RecipientNotExecutor();
 
-        address withdrawnAsset = _toAddress(publicInputs[ASSET_IDX]);
         uint256[] memory startingBalances = _validateAndSnapshot(
-            withdrawnAsset,
+            NoteLib.localToken(uint256(publicInputs[ASSET_IDX])),
             boundCalls,
             trackedAssets,
             recipients
         );
 
-        _pulling = true;
-        _pullIntent = intentHash;
-        IDarkPool(DARK_POOL).withdraw(proof, publicInputs);
-        _pulling = false;
-        _pullIntent = 0;
+        _pull(proof, publicInputs, ctx, intentHash);
 
         for (uint256 i; i < boundCalls.length; ++i) {
             BundleCall calldata c = boundCalls[i];
@@ -291,6 +292,24 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
         );
     }
 
+    function _pull(
+        bytes calldata proof,
+        bytes32[] calldata publicInputs,
+        IDarkPool.BoundContext calldata ctx,
+        uint256 intentHash
+    ) private {
+        _pulling = true;
+        _pullIntent = intentHash;
+        IDarkPool(DARK_POOL).withdraw(
+            proof,
+            publicInputs,
+            ctx,
+            bytes32(intentHash)
+        );
+        _pulling = false;
+        _pullIntent = 0;
+    }
+
     /// @dev `execute` binds exactly one pull, so a second withdraw naming this contract is unbound by
     ///      construction. The nested arguments are read with `abi.decode` over the forwarded slice, never a
     ///      fixed offset: the caller controls the argument-region head pointers, so a peek at the canonical
@@ -342,9 +361,9 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
         if (selector != SEL_WITHDRAW)
             revert UnsupportedDarkPoolCall(index, selector);
 
-        (, bytes32[] memory nestedInputs) = abi.decode(
+        (, bytes32[] memory nestedInputs, , ) = abi.decode(
             data[4:],
-            (bytes, bytes32[])
+            (bytes, bytes32[], IDarkPool.BoundContext, bytes32)
         );
         if (nestedInputs.length != WITHDRAW_INPUTS)
             revert InvalidInputsLength();

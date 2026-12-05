@@ -2,6 +2,7 @@
 pragma solidity ^0.8.25;
 
 import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
+import {IDarkPool} from "../interfaces/IDarkPool.sol";
 
 // Test-only: implements the interface but answers with a value that is not the magic selector.
 contract WrongMagicRecipient is IWithdrawRecipient {
@@ -34,7 +35,12 @@ contract PullProbeDarkPool {
         probeIntent = intentHash;
     }
 
-    function withdraw(bytes calldata, bytes32[] calldata) external {
+    function withdraw(
+        bytes calldata,
+        bytes32[] calldata,
+        IDarkPool.BoundContext calldata,
+        bytes32
+    ) external {
         IWithdrawRecipient(msg.sender).acceptWithdraw(
             probeNullifier,
             probeIntent

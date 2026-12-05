@@ -11,7 +11,9 @@ const BN254_FR =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 const WINDOW = 6 * 3600;
 const TOL = 15 * 60;
-const T0 = 1_900_000_000;
+// Every test time is an offset from T0, set past the chain's clock when the suite starts, so suites that run before this
+// one and move time forward (a kernel freeze is two years) cannot put T0 in the past.
+let T0 = 0;
 
 const word = (v: bigint | number): string => ethers.toBeHex(BigInt(v), 32);
 
@@ -68,6 +70,10 @@ async function registerAt(ks: Ks, t: number, newRoot: bigint) {
 }
 
 describe("Keystore", function () {
+  before(async function () {
+    T0 = (await time.latest()) + 1_000_000;
+  });
+
   describe("deployment", function () {
     it("starts at the empty-tree root the wallet computes", async function () {
       const { ks } = await loadFixture(deploy);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Anti-drift guard: the probe's compiled ACIR must equal expected-acir.txt, which is one MULTI_SCALAR_MUL over the
-# raw (lo, hi) parameters and nothing else. Any added opcode could refuse the forgeries itself, so the probe would
-# stop testing barretenberg's constraints; a deliberate change re-reviews and re-blesses the file.
+# Anti-drift guard: the probe's compiled ACIR must equal expected-acir.txt, which is one two-term MULTI_SCALAR_MUL
+# over the raw limb and base parameters and nothing else. Any added opcode could refuse the forgeries itself, so the
+# probe would stop testing barretenberg's constraints; a deliberate change re-reviews and re-blesses the file.
 set -euo pipefail
 cd "$(dirname "$0")"
 

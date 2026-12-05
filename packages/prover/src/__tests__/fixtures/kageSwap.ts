@@ -27,9 +27,9 @@ import {
   rootFromPath,
 } from "@hisoka/wallets/keystore";
 import { Fr } from "@aztec/foundation/fields";
+import type { SpendContext } from "../../notes.js";
 import type {
   KeystoreWitness,
-  SpendContext,
   SwapIntentInputs,
   SwapIntentProof,
   SwapOutput,

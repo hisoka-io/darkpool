@@ -1,7 +1,7 @@
 func 0
-private parameters: [w0, w1]
+private parameters: [w0, w1, w2, w3, w4, w5]
 public parameters: []
-return values: [w2, w3]
-BLACKBOX::MULTI_SCALAR_MUL points: [1, 17631683881184975370165255887551781615748388533673675138860], scalars: [w0, w1], predicate: 1, outputs: [w4, w5]
-ASSERT w2 = w4
-ASSERT w3 = w5
+return values: [w6, w7]
+BLACKBOX::MULTI_SCALAR_MUL points: [1, 17631683881184975370165255887551781615748388533673675138860, w4, w5], scalars: [w0, w1, w2, w3], predicate: 1, outputs: [w8, w9]
+ASSERT w6 = w8
+ASSERT w7 = w9

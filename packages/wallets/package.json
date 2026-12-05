@@ -32,6 +32,16 @@
       "types": "./dist/note/index.d.ts",
       "import": "./dist/note/index.js",
       "require": "./dist/note/index.cjs"
+    },
+    "./threshold": {
+      "types": "./dist/threshold/index.d.ts",
+      "import": "./dist/threshold/index.js",
+      "require": "./dist/threshold/index.cjs"
+    },
+    "./unsafe-sim": {
+      "types": "./dist/unsafe-sim/index.d.ts",
+      "import": "./dist/unsafe-sim/index.js",
+      "require": "./dist/unsafe-sim/index.cjs"
     }
   },
   "scripts": {

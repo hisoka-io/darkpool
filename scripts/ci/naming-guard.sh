@@ -52,17 +52,10 @@ packages/evm-contracts/test/upgrade/NoxUpgrade.slots.test.ts [a-z0-9]v[2]m 2 con
 packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts [a-z0-9]v[2]m 5 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts [a-z0-9]v[2]m 3 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 scripts/ci/naming-guard.sh [a-z0-9]v[2]m 3 this file's own allowlist entries for the three upgrade mock file names above
-packages/evm-contracts/contracts/DarkPool.sol _?multisi[g](note)? 8 the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/contracts/libraries/DarkPoolAdmin.sol _?multisi[g](note)? 13 sets and reads the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/contracts/governance/VerifierRegistry.sol _?multisi[g](note)? 3 documents the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/contracts/test/PriorVerifierRegistry.sol _?multisi[g](note)? 3 frozen copy of the deployed registry for the upgrade test, documents the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/scripts/deploy.ts _?multisi[g](note)? 68 deploy script for the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/scripts/archive-deployment.sh _?multisi[g](note)? 27 archives the verifiers of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
+packages/evm-contracts/scripts/deploy.ts _?multisi[g](note)? 49 deploy script for the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
+packages/evm-contracts/scripts/archive-deployment.sh _?multisi[g](note)? 21 archives the verifiers of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/scripts/rehearse-local-flows.ts _?multisi[g](note)? 1 local rehearsal of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/invariant/DarkPoolInvariant.t.sol _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/invariant/ExitBudgetInvariant.t.sol _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/invariant/LazyRoots.t.sol _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/invariant/SecurityRequirements.t.sol _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/test/upgrade/DarkPoolUpgrade.slots.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
@@ -71,8 +64,6 @@ packages/evm-contracts/test/upgrade/VerifierRegistry.test.ts _?multisi[g](note)?
 packages/evm-contracts/test/adversarial/NegativeProofs.test.ts _?multisi[g](note)? 24 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/evm-contracts/test/behaviors/ExitLocks.test.ts _?multisi[g](note)? 3 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/evm-contracts/test/behaviors/PauseHalt.test.ts _?multisi[g](note)? 4 contract suite that waits for the pool on the current note format and is rewritten with it
-packages/evm-contracts/test/behaviors/SharedExitBudget.test.ts _?multisi[g](note)? 15 contract suite that waits for the pool on the current note format and is rewritten with it
-packages/evm-contracts/test/nox/HowlPaymentAdapter.test.ts _?multisi[g](note)? 125 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/adaptors/src/executor/howl-payment.ts _?multisi[g](note)? 36 payment adapter client for the adapter's removed second instance, rewritten with the adapter port
 packages/adaptors/src/executor/howl-payment.test.ts _?multisi[g](note)? 55 tests the same payment adapter client, rewritten with it
 packages/howl-protocol/src/internal/circuits.ts _?multisi[g](note)? 8 circuit id table of the deployment reference, rewritten with the verifier router

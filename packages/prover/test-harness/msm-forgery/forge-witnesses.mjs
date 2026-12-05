@@ -1,4 +1,4 @@
-// Writes MSM-probe witnesses the ACVM solver refuses to produce, so only barretenberg's own MULTI_SCALAR_MUL
+// Writes two-term MSM-probe witnesses the ACVM solver refuses to produce, so only barretenberg's own MULTI_SCALAR_MUL
 // constraints stand between each forgery and a verifying proof. Two witnesses are consistent (honest, and an
 // honest witness re-patched to another scalar): they must verify, which shows the patching itself is sound and
 // the four rejections are load-bearing.
@@ -16,6 +16,13 @@ const GRUMPKIN_ORDER =
 const LO = 0x1d2c3b4a5968778695a4b3c2d1e0f0e1n;
 const HI = 0x0f1e2d3c4b5a69788796a5b4c3d2e1f0n;
 const SCALAR = LO + HI * TWO_POW_128;
+// The honest second term: a fixed scalar on 3G, the signature check's variable base.
+const E_LO = 0x2a3b4c5d6e7f8091a2b3c4d5e6f70819n;
+const E_HI = 0x0102030405060708090a0b0c0d0e0f10n;
+const BASE = {
+  x: 0x2941b0928df1b9480273773b36397da3e495430a2a7a3857661bc7a446c94f4dn,
+  y: 0x13ae7e938c892308bef0f45ee7386daa2d3b447349a7d0a11b5aa4cfbe69072cn,
+};
 
 const [circuitPath, outDir] = process.argv.slice(2);
 if (!circuitPath || !outDir) {
@@ -39,6 +46,9 @@ async function honest(s) {
   const { witness, returnValue } = await noir.execute({
     lo: hex(limbs.lo),
     hi: hex(limbs.hi),
+    e_lo: hex(E_LO),
+    e_hi: hex(E_HI),
+    base: { x: hex(BASE.x), y: hex(BASE.y) },
   });
   if (!Array.isArray(returnValue) || returnValue.length !== 2) {
     throw new Error(
@@ -88,7 +98,7 @@ const cases = {
   "control-repatched": patched(base, next, next),
   // lo >= 2^128 with hi lowered by one: the same integer, so an unranged limb would alias the true product.
   "forged-lo-limb": patched(base, { lo: LO + TWO_POW_128, hi: HI - 1n }, base),
-  // hi >= 2^128: the point an unranged limb would yield, s + 2^256 reduced mod q.
+  // hi >= 2^128: the point an unranged limb would yield, (s + 2^256 mod q) * G plus the honest second term.
   "forged-hi-limb": patched(base, { lo: LO, hi: HI + TWO_POW_128 }, wrapped),
   // Both limbs below 2^128 but the scalar is s + q, which is s again on the curve.
   "forged-scalar-ge-q": patched(
@@ -96,7 +106,7 @@ const cases = {
     { lo: aboveQ % TWO_POW_128, hi: aboveQ / TWO_POW_128 },
     base,
   ),
-  // Honest limbs, but the claimed output is (s + 1) * G.
+  // Honest limbs, but the claimed output is (s + 1) * G plus the honest second term.
   "forged-output": patched(base, base, next),
 };
 

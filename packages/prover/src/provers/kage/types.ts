@@ -1,5 +1,6 @@
 import type { AffinePoint, Note, SchnorrSignature } from "@hisoka/wallets/note";
 import type { KeystoreLeaf } from "@hisoka/wallets/keystore";
+import type { SpendContext } from "../../notes.js";
 
 /** The keystore half of a spend witness. A key owner passes `isAccount: false` with every other word zero. */
 export interface KeystoreWitness {
@@ -29,15 +30,6 @@ export interface SwapOutput {
   note: Note;
   eph: bigint;
   blind: bigint;
-}
-
-/** The spend statement prefix every spend carries. */
-export interface SpendContext {
-  boundParamsHash: bigint;
-  timeWord: bigint;
-  ksRoot: bigint;
-  hookRoot: bigint;
-  compliancePk: AffinePoint;
 }
 
 export interface SwapIntentInputs {

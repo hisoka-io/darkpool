@@ -6,6 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IDarkPool} from "../../interfaces/IDarkPool.sol";
 import {IWithdrawRecipient} from "../../interfaces/IWithdrawRecipient.sol";
+import {NoteLib} from "../../libraries/NoteLib.sol";
 import {Poseidon2Lib} from "../../Poseidon/Poseidon2Lib.sol";
 import {Field} from "../../Poseidon/Field.sol";
 import {IWETH9} from "./IWETH9.sol";
@@ -16,7 +17,7 @@ import {IWETH9} from "./IWETH9.sol";
  *         ever holds WETH and needs no native-asset path. Takes no fee and holds nothing between calls; a
  *         user can always deposit or withdraw WETH directly instead.
  * @dev An unwrap is a withdraw whose proof names this contract as recipient and binds the ether payee through
- *      the withdraw intent hash, so a copied proof cannot be redirected to another payee.
+ *      the withdraw intent hash in its bound parameters, so a copied proof cannot be redirected to another payee.
  */
 contract WethRouter is ReentrancyGuard, IWithdrawRecipient {
     using SafeERC20 for IERC20;
@@ -39,13 +40,12 @@ contract WethRouter is ReentrancyGuard, IWithdrawRecipient {
     uint256 public constant UNWRAP_DOMAIN =
         uint256(keccak256("hisoka.router.weth.unwrap")) % PRIME;
 
-    uint256 private constant DEPOSIT_INPUTS = 13;
-    uint256 private constant DEPOSIT_VALUE = 4;
-    uint256 private constant DEPOSIT_ASSET = 5;
-    uint256 private constant WITHDRAW_INPUTS = 17;
-    uint256 private constant WITHDRAW_RECIPIENT = 1;
-    uint256 private constant WITHDRAW_INTENT = 2;
-    uint256 private constant WITHDRAW_ASSET = 7;
+    uint256 private constant DEPOSIT_INPUTS = 12;
+    uint256 private constant DEPOSIT_VALUE = 5;
+    uint256 private constant DEPOSIT_ASSET = 6;
+    uint256 private constant WITHDRAW_INPUTS = 18;
+    uint256 private constant WITHDRAW_RECIPIENT = 6;
+    uint256 private constant WITHDRAW_ASSET = 10;
 
     address public immutable DARK_POOL;
     IWETH9 public immutable WETH;
@@ -77,14 +77,16 @@ contract WethRouter is ReentrancyGuard, IWithdrawRecipient {
     }
 
     /// @notice Wraps `msg.value` and deposits it; the proof's value and asset must be exactly that ether as WETH.
-    /// @dev Layout as `DarkPool.deposit`: [4] value; [5] asset.
+    /// @dev Layout as `DarkPool.deposit`: [5] value; [6] asset_id. The bound context names this router or anyone
+    ///      as submitter, since the pool sees this router as the caller.
     function depositETH(
         bytes calldata proof,
-        bytes32[] calldata publicInputs
+        bytes32[] calldata publicInputs,
+        IDarkPool.BoundContext calldata ctx
     ) external payable nonReentrant {
         if (publicInputs.length != DEPOSIT_INPUTS) revert InvalidInputsLength();
         if (
-            address(uint160(uint256(publicInputs[DEPOSIT_ASSET]))) !=
+            NoteLib.localToken(uint256(publicInputs[DEPOSIT_ASSET])) !=
             address(WETH)
         ) revert AssetNotWeth();
         uint256 value = uint256(publicInputs[DEPOSIT_VALUE]);
@@ -92,14 +94,16 @@ contract WethRouter is ReentrancyGuard, IWithdrawRecipient {
 
         WETH.deposit{value: value}();
         IERC20(address(WETH)).forceApprove(DARK_POOL, value);
-        IDarkPool(DARK_POOL).deposit(proof, publicInputs);
+        IDarkPool(DARK_POOL).deposit(proof, publicInputs, ctx);
     }
 
     /// @notice Withdraws WETH to this router and pays it out to `payee` as ether.
-    /// @dev Layout as `DarkPool.withdraw`: [0] value; [1] recipient; [2] intent hash; [7] asset.
+    /// @dev Layout as `DarkPool.withdraw`: [6] recipient; [10] asset_id. The proof binds `unwrapIntent(payee)` as its
+    ///      intent hash, so another payee fails the pool's bound-parameters check.
     function withdrawETH(
         bytes calldata proof,
         bytes32[] calldata publicInputs,
+        IDarkPool.BoundContext calldata ctx,
         address payable payee
     ) external nonReentrant {
         if (payee == address(0)) revert ZeroAddress();
@@ -110,17 +114,20 @@ contract WethRouter is ReentrancyGuard, IWithdrawRecipient {
             address(this)
         ) revert InvalidProofRecipient();
         if (
-            address(uint160(uint256(publicInputs[WITHDRAW_ASSET]))) !=
+            NoteLib.localToken(uint256(publicInputs[WITHDRAW_ASSET])) !=
             address(WETH)
         ) revert AssetNotWeth();
         uint256 intent = unwrapIntent(payee);
-        if (uint256(publicInputs[WITHDRAW_INTENT]) != intent)
-            revert IntentMismatch();
 
         uint256 before = WETH.balanceOf(address(this));
         _pulling = true;
         _pullIntent = intent;
-        IDarkPool(DARK_POOL).withdraw(proof, publicInputs);
+        IDarkPool(DARK_POOL).withdraw(
+            proof,
+            publicInputs,
+            ctx,
+            bytes32(intent)
+        );
         _pulling = false;
         _pullIntent = 0;
         uint256 received = WETH.balanceOf(address(this)) - before;

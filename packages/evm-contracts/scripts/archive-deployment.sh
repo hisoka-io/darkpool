@@ -78,16 +78,16 @@ for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do
     exit 1
   fi
 done
-# The record must name both payment adapters with their constructor arguments, identify every circuit slot by
+# The record must name the payment adapter with its constructor arguments, identify every circuit slot by
 # address and runtime code hash, and identify every library the DarkPool implementation links; an archive without
 # them cannot show what governs fees, proofs or the code the pool delegatecalls.
 record_problems=$(jq -r --argjson slots "${CIRCUIT_SLOTS}" '
   def addr: type == "string" and test("^0x[0-9a-fA-F]{40}$");
   def hash: type == "string" and test("^0x[0-9a-fA-F]{64}$");
   [
-    (["howlPaymentAdapter", "howlMultisigPaymentAdapter", "darkPool"][] as $k
+    (["howlPaymentAdapter", "darkPool"][] as $k
       | select((.contracts[$k] | addr) | not) | "contracts.\($k) missing"),
-    (["howlPaymentAdapter", "howlMultisigPaymentAdapter"][] as $k
+    (["howlPaymentAdapter"][] as $k
       | select((.constructorArgs[$k] | type) != "array") | "constructorArgs.\($k) missing"),
     (select((.verifierSlots | type) != "array" or (.verifierSlots | length) != $slots)
       | "verifierSlots must list \($slots) circuit slots"),
@@ -303,10 +303,7 @@ jq '{
     PublicMemoLib: {address: .contracts.publicMemoLib, codeHash: .contractCodeHashes.publicMemoLib}
   },
   verifierRegistry: {address: .contracts.verifierRegistry, codeHash: .contractCodeHashes.verifierRegistry, constructorArgs: .constructorArgs.verifierRegistry},
-  paymentAdapters: {
-    standard: {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter},
-    multisig: {address: .contracts.howlMultisigPaymentAdapter, codeHash: .contractCodeHashes.howlMultisigPaymentAdapter, constructorArgs: .constructorArgs.howlMultisigPaymentAdapter}
-  }
+  paymentAdapter: {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter}
 }' "${DEPLOYMENT_FILE}" > "${ARCHIVE_DIR}/identity.json"
 echo "  identity.json written"
 

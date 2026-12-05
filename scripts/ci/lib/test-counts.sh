@@ -5,9 +5,9 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=143
+  [wallets]=170
   [adaptors]=77
-  [prover]=27
+  [prover]=31
   [howl-e2e]=13
   [wallet-runtime]=179
   [pss-client]=213
@@ -42,22 +42,29 @@ declare -A NARGO_CRATE_TESTS=(
 )
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
 declare -A HARNESS_TESTS=(
+  [frost-forgery]=9
+  [psi-cek-forgery]=7
+  [leaf-index-forgery]=6
   [msm-forgery]=4
 )
-# The MSM probe's two consistent witnesses (honest and control), each a native-bb verified proof.
-FORGERY_VERIFIED_PROOFS=2
+# Native-bb verified proofs: the MSM probe's honest and control witnesses (2), the ablated leaf-index fold at the
+# honest and the over-wide index (2), the ablated mint of the honest and the forged psi (2), the share-free forged
+# signature under the ablated check (1).
+FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=661
+  [test:fast]=792
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
 GAS_BENCHES=(
+  test/benchmark/Gas.bench.ts
   test/kage/KageSettlementGas.bench.ts
   test/benchmark/FrontierParity.bench.ts
 )
 declare -A GAS_BENCH_PASSING=(
+  [test/benchmark/Gas.bench.ts]=6
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )

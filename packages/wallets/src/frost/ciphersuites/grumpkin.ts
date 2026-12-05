@@ -13,6 +13,7 @@ import {
   GENERATOR,
   GRUMPKIN_ORDER,
   challenge,
+  hashToGrumpkinScalar,
 } from "../../note/grumpkin.js";
 import { taggedHash } from "../../note/sponge.js";
 
@@ -110,15 +111,6 @@ export function decodeMessage(msg: Uint8Array): bigint {
 }
 
 const TWO_POW_128 = 1n << 128n;
-const TWO_POW_254 = 1n << 254n;
-
-// Wide reduction (two 254-bit outputs, then mod q) keeps the scalar bias below 2^-250.
-async function hashToScalar(tag: bigint, inputs: bigint[]): Promise<bigint> {
-  const words = inputs.map((v) => new Fr(v));
-  const high = (await taggedHash(tag, [...words, new Fr(0n)])).toBigInt();
-  const low = (await taggedHash(tag, [...words, new Fr(1n)])).toBigInt();
-  return (high * TWO_POW_254 + low) % GRUMPKIN_ORDER;
-}
 
 function assertCommitmentPoint(p: AffinePoint, id: bigint, role: string): void {
   if (isIdentity(p))
@@ -197,7 +189,7 @@ export const grumpkinCiphersuite: Ciphersuite<AffinePoint> = {
     let r = 0n;
     for (const b of random32) r = (r << 8n) | BigInt(b);
     const s = modQ(secret);
-    const k = await hashToScalar(FROST_TAG.NONCE, [
+    const k = await hashToGrumpkinScalar(FROST_TAG.NONCE, [
       r / TWO_POW_128,
       r % TWO_POW_128,
       s / FR_MODULUS,
@@ -222,7 +214,7 @@ export const grumpkinCiphersuite: Ciphersuite<AffinePoint> = {
       await taggedHash(FROST_TAG.MSG, [new Fr(decodeMessage(msg))])
     ).toBigInt();
     const h5 = await hashCommitmentList(commitments);
-    return hashToScalar(FROST_TAG.RHO, [gpk.x, gpk.y, h4, h5, id]);
+    return hashToGrumpkinScalar(FROST_TAG.RHO, [gpk.x, gpk.y, h4, h5, id]);
   },
 
   // Poseidon2 output < p < q is already a canonical scalar, so no truncation.

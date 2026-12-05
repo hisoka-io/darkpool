@@ -2,12 +2,8 @@ import type { InputMap } from "@noir-lang/noir_js";
 import { FR_MODULUS, type AffinePoint, type Note } from "@hisoka/wallets/note";
 import { KS_DEPTH } from "@hisoka/wallets/keystore";
 import { ProofInputError } from "../../errors.js";
-import type {
-  KeystoreWitness,
-  SpendContext,
-  SwapOutput,
-  SwapSpend,
-} from "./types.js";
+import type { SpendContext } from "../../notes.js";
+import type { KeystoreWitness, SwapOutput, SwapSpend } from "./types.js";
 
 export const TREE_DEPTH = 32;
 const TWO_POW_64 = 1n << 64n;
