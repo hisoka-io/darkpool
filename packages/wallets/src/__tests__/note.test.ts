@@ -175,7 +175,7 @@ describe("note sponge and tags", () => {
       [TAG.KS_ACCOUNT, 2n],
       [TAG.KS_KEY, 3n],
       [TAG.KS_RECOVERY, 3n],
-      [TAG.KS_LEAF, 7n],
+      [TAG.KS_LEAF, 6n],
       [TAG.MSG_KEYSTORE, 5n],
       [0n, 3n],
       [0n, 6n],

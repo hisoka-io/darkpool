@@ -349,6 +349,102 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(NK42.x, NK42.y + 1n);
   });
 
+  // The keystore KAT of the Noir keystore crates and wallets keystore.test.ts: slot 777, secret 0x0a11ce5ec2e7,
+  // spend key 2 * G, recovery key 5 * G, then a SCHEDULE of 3 * G at now 1,795,000,000 on chain 31337.
+  it("computes the keystore account, commitments, leaves, roots and message the circuits compute", async () => {
+    const KS = {
+      ACCOUNT: 0xd926b887a7deee12n,
+      KEY: 0xf84bee3bae687162n,
+      RECOVERY: 0x8661e8681e71af35n,
+      LEAF: 0x37b307f3a336d4d7n,
+      MSG: 0x1a54c96f63ad84e3n,
+    };
+    const G2 = {
+      x: 0x06ce1b0827aafa85ddeb49cdaa36306d19a74caa311e13d46d8bc688cdbffffen,
+      y: 0x1c122f81a3a14964909ede0ba2a6855fc93faf6fa1a788bf467be7e7a43f80acn,
+    };
+    const G3 = {
+      x: 0x2941b0928df1b9480273773b36397da3e495430a2a7a3857661bc7a446c94f4dn,
+      y: 0x13ae7e938c892308bef0f45ee7386daa2d3b447349a7d0a11b5aa4cfbe69072cn,
+    };
+    const G5 = {
+      x: 0x1b0986d603033be6321c1804f6f8b4b14aef014e65a64d9544a6430582694387n,
+      y: 0x1abea81d71f73426f65a8c459264a01ac86750c6d8f6f4eae608fe0c8e2d982dn,
+    };
+    const slot = 777n;
+    const now = 1_795_000_000n;
+    const account = await lib.taggedHash(KS.ACCOUNT, [slot, 0x0a11ce5ec2e7n]);
+    expect(account).to.equal(
+      0x21b9c44680b6eb7fa9bd25aeafc5636ad23a0ee6173258a93a8581e0b15c0800n,
+    );
+    const spend = await lib.taggedHash(KS.KEY, [account, G2.x, G2.y]);
+    expect(spend).to.equal(
+      0x1a6831f03ec9cc96834ec1f3e8871b5912487c97acaaa7254c4be3343f660b7en,
+    );
+    const recovery = await lib.taggedHash(KS.RECOVERY, [account, G5.x, G5.y]);
+    expect(recovery).to.equal(
+      0x211ee7eeaf15d3d146fb9f766685c6bc0e1162cf91bba78380acfcff5a0bcc11n,
+    );
+    const next = await lib.taggedHash(KS.KEY, [account, G3.x, G3.y]);
+    expect(next).to.equal(
+      0x22b2f922731b03c283d3fa0dc3b748650b6213fd1a70560be7d8e51f9138e32bn,
+    );
+    const registered = await lib.taggedHash(KS.LEAF, [
+      account,
+      1n,
+      spend,
+      recovery,
+      0n,
+      0n,
+    ]);
+    expect(registered).to.equal(
+      0x277a98efba272d91abc4fea100bce63c9202026916820f700728aa57ef41e90fn,
+    );
+    const scheduled = await lib.taggedHash(KS.LEAF, [
+      account,
+      2n,
+      spend,
+      recovery,
+      next,
+      now + 172_800n,
+    ]);
+    expect(scheduled).to.equal(
+      0x1c9e295d8942f1ba06c8f4a0e34499acc36155ab80ed56b5f37c3df40f37c569n,
+    );
+    expect(
+      await lib.taggedHash(KS.MSG, [31337n, 0n, slot, registered, scheduled]),
+    ).to.equal(
+      0x0c53e2688f38e10ec5a20ae34b274b3d4e95fba802546fd17525fce08f630a7bn,
+    );
+
+    // The sparse tree's node is untagged Poseidon2([left, right, level]); a lone leaf's siblings are empty subtrees.
+    const empty: bigint[] = [0n];
+    for (let i = 0n; i < 20n; i++) {
+      const z = empty[empty.length - 1];
+      empty.push(await lib.taggedHash(0n, [z, z, i]));
+    }
+    expect(empty[20]).to.equal(
+      0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4n,
+    );
+    const rootOf = async (leaf: bigint): Promise<bigint> => {
+      let node = leaf;
+      for (let i = 0n; i < 20n; i++) {
+        const sibling = empty[Number(i)];
+        node =
+          (slot >> i) & 1n
+            ? await lib.taggedHash(0n, [sibling, node, i])
+            : await lib.taggedHash(0n, [node, sibling, i]);
+      }
+      return node;
+    };
+    expect(await rootOf(registered)).to.equal(
+      0x0413f75f596aa8e0794d90fb8342c085b75132569bf0fc4af3c35598d36a880dn,
+    );
+    expect(await rootOf(scheduled)).to.equal(
+      0x2981e7a9ccf9e2b2fdf1c345823b57f9acc2dc311d9b97123ec42e2a301a76cen,
+    );
+  });
+
   it("packs the asset id and rejects a zero token or an out-of-range chain id", async () => {
     expect(await lib.assetId(TOKEN, 1n)).to.equal(ASSET);
     await expect(

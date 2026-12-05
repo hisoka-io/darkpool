@@ -71,7 +71,7 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 | KS_ACCOUNT    | `hisoka.keystore.account`   | `0xd926b887a7deee12` | 2 (keystore, `docs/design/keystore.md`) |
 | KS_KEY        | `hisoka.keystore.key`       | `0xf84bee3bae687162` | 3 (keystore)                            |
 | KS_RECOVERY   | `hisoka.keystore.recovery`  | `0x8661e8681e71af35` | 3 (keystore)                            |
-| KS_LEAF       | `hisoka.keystore.leaf`      | `0x37b307f3a336d4d7` | 7 (keystore)                            |
+| KS_LEAF       | `hisoka.keystore.leaf`      | `0x37b307f3a336d4d7` | 6 (keystore)                            |
 | MSG_KEYSTORE  | `hisoka.keystore.msg`       | `0x1a54c96f63ad84e3` | 5 (keystore)                            |
 
 Two hashes keep their own conventions on purpose: the Merkle node hash (untagged: tagging it would move the on-chain

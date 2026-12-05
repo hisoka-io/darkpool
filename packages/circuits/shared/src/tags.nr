@@ -78,7 +78,7 @@ global SITES: [(Field, Field); 23] = [
     (KS_ACCOUNT, 2),
     (KS_KEY, 3),
     (KS_RECOVERY, 3),
-    (KS_LEAF, 7),
+    (KS_LEAF, 6),
     (MSG_KEYSTORE, 5),
     (0, 3),
     (0, 6),

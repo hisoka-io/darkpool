@@ -92,3 +92,14 @@ fn relocation_is_blocked_at_the_production_depth() {
         }
     }
 }
+
+// The join's strict index order reads both indexes as below 2^32 because this fold decomposes the index into
+// TREE_DEPTH bits. Pin that: an index of 2^32 opens nothing, so widening the fold turns this test red first.
+#[test(should_fail_with = "Field failed to decompose into specified 32 limbs")]
+fn an_index_of_2_pow_32_opens_nothing() {
+    let mut path: [Field; TREE_DEPTH] = [0; TREE_DEPTH];
+    for level in 0..TREE_DEPTH {
+        path[level] = S + level as Field;
+    }
+    let _ = lean_imt_inclusion_proof(4, 0x100000000, path);
+}
