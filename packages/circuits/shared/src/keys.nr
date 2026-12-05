@@ -173,6 +173,30 @@ fn account_owner_known_answer() {
     );
 }
 
+// address_owner computes either kind with one permutation and returns exactly the owner_known_answer and
+// account_owner_known_answer values.
+#[test]
+fn address_owner_gives_both_known_owners() {
+    let nk_x = grumpkin::fixed_base(8).x;
+    assert(
+        address_owner(false, grumpkin::fixed_base(1), 0x5eed, nk_x)
+            == 0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8,
+    );
+    let h = handle(crate::keystore::account_id(777, 0x0a11ce5ec2e7), 0x0b11d);
+    let ak = grumpkin::fixed_base(3);
+    assert(
+        address_owner(true, ak, h, grumpkin::fixed_base(42).x)
+            == 0x16cf2487c4e373ffd0dda7a020133c45a45b816adb2911c15d0cbe9e4f886ce5,
+    );
+}
+
+// An account address carries no AK, so the account form never checks one.
+#[test]
+fn address_owner_of_an_account_ignores_the_authority_key() {
+    let off_curve = EmbeddedCurvePoint { x: 1, y: 1 };
+    assert(address_owner(true, off_curve, 0x11, 0x22) == account_owner(0x11, 0x22));
+}
+
 // The two owner kinds never collide on the same words: their tags differ.
 #[test]
 fn key_and_account_owners_differ_on_equal_words() {
