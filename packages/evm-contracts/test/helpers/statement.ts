@@ -40,6 +40,7 @@ const abi = ethers.AbiCoder.defaultAbiCoder();
 export const BOUND_DOMAIN = ethers.id("hisoka.howl.bound");
 export const ACTION_WITHDRAW = ethers.id("hisoka.howl.action.withdraw");
 export const ACTION_FEE = ethers.id("hisoka.howl.action.fee");
+export const FEE_DOMAIN = ethers.id("hisoka.howl.fee");
 
 export interface BoundContext {
   submitter: string;
@@ -113,6 +114,20 @@ export function feeActionParams(adapter: string, intent: string): string {
     abi.encode(
       ["bytes32", "address", "bytes32"],
       [ACTION_FEE, adapter, intent],
+    ),
+  );
+}
+
+/** intent_hash of a fee withdraw: the paired action's bound hash and pairing key, and the payment id. */
+export function feeIntentHash(
+  pairedBoundHash: bigint,
+  pairedKey: bigint,
+  paymentId: string,
+): string {
+  return ethers.keccak256(
+    abi.encode(
+      ["bytes32", "uint256", "uint256", "bytes32"],
+      [FEE_DOMAIN, pairedBoundHash, pairedKey, paymentId],
     ),
   );
 }

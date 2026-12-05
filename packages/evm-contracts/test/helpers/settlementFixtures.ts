@@ -34,9 +34,11 @@ export interface StubbedPool {
 
 /**
  * DarkPool with every circuit on an accept-all StubVerifier, a fresh Keystore (its two verifiers stubbed too) and the
- * three roles on distinct signers.
+ * three roles on distinct signers. `spendKeystore`, when given, is the keystore the pool reads instead of that one.
  */
-export async function deployStubbedPool(): Promise<StubbedPool> {
+export async function deployStubbedPool(
+  spendKeystore?: string,
+): Promise<StubbedPool> {
   const [admin, pauser, upgrader, user, hardPauser] = await ethers.getSigners();
   const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
   const stub = (await (
@@ -54,7 +56,7 @@ export async function deployStubbedPool(): Promise<StubbedPool> {
     [
       [
         ...Array<string>(5).fill(stubAddr),
-        await keystore.getAddress(),
+        spendKeystore ?? (await keystore.getAddress()),
         COMPLIANCE_PK[0],
         COMPLIANCE_PK[1],
         0,

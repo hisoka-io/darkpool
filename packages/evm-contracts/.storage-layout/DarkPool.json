@@ -157,6 +157,13 @@
         "slot": "3",
         "offset": 8,
         "type": "t_uint16"
+      },
+      {
+        "contract": "ExitControls",
+        "label": "failoverKeystore",
+        "slot": "3",
+        "offset": 10,
+        "type": "t_address"
       }
     ],
     "erc7201:hisoka.darkpool.memos": [
@@ -576,6 +583,12 @@
           "slot": "3",
           "offset": 8,
           "type": "t_uint16"
+        },
+        {
+          "label": "failoverKeystore",
+          "slot": "3",
+          "offset": 10,
+          "type": "t_address"
         }
       ]
     },

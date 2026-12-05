@@ -6,13 +6,11 @@ import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
 import {PublicMemoLib} from "./libraries/PublicMemoLib.sol";
 import {NoteLib} from "./libraries/NoteLib.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, statementLength} from "./libraries/CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, MODULE_OUTPUT_WORDS, moduleStatementLength, statementLength} from "./libraries/CircuitIds.sol";
 import {IDarkPool} from "./interfaces/IDarkPool.sol";
-import {IKeystore} from "./interfaces/IKeystore.sol";
-import {IWithdrawRecipient} from "./interfaces/IWithdrawRecipient.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IAssetPolicy} from "./interfaces/IAssetPolicy.sol";
-import {IDarkPoolSettlement, NO_BOUND} from "./interfaces/IDarkPoolSettlement.sol";
+import {IDarkPoolSettlement} from "./interfaces/IDarkPoolSettlement.sol";
 import {ExitControls} from "./exit/ExitControls.sol";
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -46,15 +44,17 @@ contract DarkPool is
     /// @notice How long spends still accept the previous hook root after a change, so proofs in flight still land.
     uint64 public constant HOOK_ROOT_OVERLAP = 6 hours;
 
-    /// @dev Words per module output: leaf, eph_pub.x, 5-word ciphertext.
-    uint256 private constant MODULE_OUTPUT_WORDS = 7;
-
     /// @dev An action that leaves this many leaves pending, or any pending leaf this long after the last
     ///      checkpoint, saves a root before it returns.
     uint256 public constant CHECKPOINT_EVERY = 16;
     uint256 public constant CHECKPOINT_MAX_AGE = 10 minutes;
     /// @dev The first root saved in each epoch of this length is flagged as an epoch anchor.
     uint256 public constant ROOT_EPOCH = 1 hours;
+
+    /// @dev The bound hash and pairing key (first input nullifier, or a deposit's leaf) of the last action this pool
+    ///      ran in the current transaction: what a relayer fee submitted next pays for.
+    uint256 private transient _lastBoundHash;
+    uint256 private transient _lastPairingKey;
 
     uint256 private constant NOT_ENTERED = 1;
     uint256 private constant ENTERED = 2;
@@ -113,6 +113,7 @@ contract DarkPool is
     error HookRootUnchanged();
     error HookRootOverlapActive(uint64 previousHookRootExpiresAt);
     error KeystoreHasNoCode();
+    error FeeNotPaired();
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -376,7 +377,11 @@ contract DarkPool is
         }
     }
 
-    function _contextStorage() private pure returns (ContextStorage storage $) {
+    function _contextStorage()
+        internal
+        pure
+        returns (ContextStorage storage $)
+    {
         assembly {
             $.slot := CONTEXT_LOCATION
         }
@@ -395,19 +400,27 @@ contract DarkPool is
     modifier nonReentrant() {
         _nonReentrantBefore();
         _;
-        _reentrancyStorage().status = NOT_ENTERED;
+        _nonReentrantAfter();
     }
 
-    /// @dev Out of the modifier body so every guarded entrypoint shares one copy of the check.
+    /// @dev Out of the modifier body so every guarded entrypoint shares one copy of the check and the reset.
     function _nonReentrantBefore() private {
         ReentrancyStorage storage $ = _reentrancyStorage();
         if ($.status == ENTERED) revert ReentrancyGuardReentrantCall();
         $.status = ENTERED;
     }
 
+    function _nonReentrantAfter() private {
+        _reentrancyStorage().status = NOT_ENTERED;
+    }
+
     /// @dev Runs after the action body, inside nonReentrant, so the action's own outputs are under the root.
     modifier checkpointAfter() {
         _;
+        _checkpointIfDue();
+    }
+
+    function _checkpointIfDue() private {
         MerkleTreeLib.Tree storage tree = _treeStorage().tree;
         MerkleTreeLib.Checkpoint storage cp = _checkpointStorage();
         if (tree.isDue(cp, CHECKPOINT_EVERY, CHECKPOINT_MAX_AGE))
@@ -512,31 +525,28 @@ contract DarkPool is
     ///         layout of `nullifierCount` spends, `outputCount` notes and `extraCount` module words, and a
     ///         timestamp rule (`maxPast`, `maxFuture`; NO_BOUND disables a side). A controller registers once.
     function registerSettlementModule(
-        address controller,
-        address moduleVerifier,
-        uint8 nullifierCount,
-        uint8 outputCount,
-        uint8 extraCount,
-        uint32 maxPast,
-        uint32 maxFuture
-    ) external onlyRole(UPGRADER_ROLE) {
+        address,
+        address,
+        uint8,
+        uint8,
+        uint8,
+        uint32,
+        uint32
+    ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
+        // The arguments are the call's whole payload, so the library decodes msg.data[4:] itself.
         DarkPoolAdmin.registerSettlementModule(
             _settlementStorage(),
-            controller,
-            moduleVerifier,
-            nullifierCount,
-            outputCount,
-            extraCount,
-            maxPast,
-            maxFuture
+            msg.data[4:]
         );
     }
 
-    /// @notice Point a module at a new verifier; it must accept the module's registered public-input layout.
+    /// @notice Point a module at a new verifier; it must accept the module's registered public-input layout. Only the
+    ///         verifier registry calls this and registerSettlementModule, after the governor's delay floors and a
+    ///         preflight, so a module never arrives or changes instantly.
     function setModuleVerifier(
         address controller,
         address newVerifier
-    ) external onlyRole(UPGRADER_ROLE) {
+    ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
         DarkPoolAdmin.setModuleVerifier(
             _settlementStorage(),
             controller,
@@ -631,8 +641,9 @@ contract DarkPool is
     }
 
     /// @notice What a spend statement is checked against beside its proof: the keystore whose roots its `ks_root`
-    ///         must pass, the hook root it must carry, and the previous hook root with the time spends stop accepting
-    ///         it (unix seconds; zero before the first change).
+    ///         must pass now (the council's failover keystore while its closure episode runs), the hook root it must
+    ///         carry, and the previous hook root with the time spends stop accepting it (unix seconds; zero before the
+    ///         first change).
     function spendContext()
         external
         view
@@ -645,11 +656,20 @@ contract DarkPool is
     {
         ContextStorage storage c = _contextStorage();
         return (
-            c.keystore,
+            _spendKeystore(),
             c.hookRoot,
             c.previousHookRoot,
             c.previousHookRootExpiresAt
         );
+    }
+
+    /// @dev The council's failover keystore while the closure episode it opened or joined runs, otherwise the keystore
+    ///      set at initialize (changed only by an implementation upgrade).
+    function _spendKeystore() private view returns (address keystore) {
+        ExitStorage storage $ = _exitStorage();
+        keystore = $.failoverKeystore;
+        if (keystore == address(0) || block.timestamp >= $.closureEndsAt)
+            keystore = _contextStorage().keystore;
     }
 
     /// @notice Deposit public assets into the shielded pool.
@@ -685,6 +705,40 @@ contract DarkPool is
         IDarkPool.BoundContext calldata _ctx,
         bytes32 _intentHash
     ) external nonReentrant whenHatchOpen(CIRCUIT_WITHDRAW) checkpointAfter {
+        _withdraw(_proof, _publicInputs, _ctx, _intentHash, false);
+    }
+
+    /// @notice Pay a relayer fee: a withdraw proven under the fee action domain, whose intent commits to the action it
+    ///         pays for by that action's bound hash and its first input nullifier (a deposit: its leaf). It pays only
+    ///         when that action is the last one this pool ran in the same transaction, so a relayer cannot take the
+    ///         fee and drop the action, and the fee's own action replaces it, so one action pays at most one fee. Same
+    ///         circuit, layout and hatch rules as withdraw.
+    function withdrawFee(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs,
+        IDarkPool.BoundContext calldata _ctx,
+        bytes32 _paymentId
+    ) external nonReentrant whenHatchOpen(CIRCUIT_WITHDRAW) checkpointAfter {
+        _withdraw(
+            _proof,
+            _publicInputs,
+            _ctx,
+            DarkPoolAdmin.feeIntent(
+                _lastBoundHash,
+                _lastPairingKey,
+                _paymentId
+            ),
+            true
+        );
+    }
+
+    function _withdraw(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs,
+        IDarkPool.BoundContext calldata _ctx,
+        bytes32 _intentHash,
+        bool _fee
+    ) private {
         _requireLength(_publicInputs, CIRCUIT_WITHDRAW);
         if (uint256(_publicInputs[6]) >> 160 != 0)
             revert NonCanonicalRecipient();
@@ -694,7 +748,9 @@ contract DarkPool is
             _publicInputs,
             CIRCUIT_WITHDRAW,
             _ctx,
-            NoteLib.withdrawActionParams(recipient, _intentHash),
+            _fee
+                ? NoteLib.feeActionParams(recipient, _intentHash)
+                : NoteLib.withdrawActionParams(recipient, _intentHash),
             9
         );
 
@@ -703,15 +759,11 @@ contract DarkPool is
 
         // After the proof verifies and the nullifier is spent, so a recipient that reenters cannot double spend, and
         // before any token moves, so a rejection costs nothing.
-        if (recipient.code.length > 0) {
-            _requireRecipientAccepts(
-                recipient,
-                nullifierHash,
-                uint256(_intentHash)
-            );
-        } else if (_intentHash != bytes32(0)) {
-            revert UnusedIntentHash();
-        }
+        DarkPoolAdmin.requireRecipientAccepts(
+            recipient,
+            nullifierHash,
+            _intentHash
+        );
 
         _insertNote(_publicInputs, 11);
 
@@ -785,13 +837,13 @@ contract DarkPool is
         uint256 rootIndex = 3 + m.nullifierCount;
         if (
             _publicInputs.length !=
-            rootIndex + 1 + MODULE_OUTPUT_WORDS * m.outputCount + m.extraCount
+            moduleStatementLength(m.nullifierCount, m.outputCount, m.extraCount)
         ) revert InvalidInputsLength();
         if (!_treeStorage().tree.isKnown(_publicInputs[rootIndex]))
             revert InvalidRoot();
-        _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
-        _checkModuleTimestamp(
-            uint256(_publicInputs[2]),
+        DarkPoolAdmin.requireModuleContext(
+            _complianceStorage(),
+            _publicInputs,
             m.maxPast,
             m.maxFuture
         );
@@ -809,27 +861,6 @@ contract DarkPool is
         emit ModuleSettled(msg.sender, firstLeafIndex, m.outputCount);
     }
 
-    /// @dev A contract recipient must affirm THIS pull. Proving it is merely the caller is not enough: an
-    ///      adaptor induced to call the pool with attacker calldata satisfies that weaker test while pulling
-    ///      a withdraw it never asked for. Failing to implement the interface is a rejection, by design.
-    function _requireRecipientAccepts(
-        address recipient,
-        bytes32 nullifierHash,
-        uint256 intentHash
-    ) private {
-        try
-            IWithdrawRecipient(recipient).acceptWithdraw(
-                nullifierHash,
-                intentHash
-            )
-        returns (bytes4 magic) {
-            if (magic != IWithdrawRecipient.acceptWithdraw.selector)
-                revert RecipientRejectedWithdraw(recipient);
-        } catch {
-            revert RecipientCannotAcceptWithdraw(recipient);
-        }
-    }
-
     function _requireLength(
         bytes32[] calldata _publicInputs,
         uint256 circuitId
@@ -838,7 +869,7 @@ contract DarkPool is
             revert InvalidInputsLength();
     }
 
-    /// @dev Checks a statement's context words (DarkPoolAdmin.requireContext), its compliance key and its proof. A
+    /// @dev Checks a statement's context words and compliance key (DarkPoolAdmin.requireContext), then its proof. A
     ///      mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend statement
     ///      opens [0] bound_params_hash, [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key, and its
     ///      note root sits at `rootIndex`.
@@ -850,17 +881,17 @@ contract DarkPool is
         bytes32 actionParams,
         uint256 rootIndex
     ) private {
-        DarkPoolAdmin.requireContext(
+        (_lastBoundHash, _lastPairingKey) = DarkPoolAdmin.requireContext(
             _publicInputs,
             circuitId,
             _ctx,
             actionParams,
             rootIndex,
             _treeStorage().tree,
-            _contextStorage()
+            _contextStorage(),
+            _complianceStorage(),
+            rootIndex == 0 ? address(0) : _spendKeystore()
         );
-        uint256 key = rootIndex == 0 ? 1 : 4;
-        _verifyComplianceKey(_publicInputs[key], _publicInputs[key + 1]);
         _verifyProof(_verifier(circuitId), _proof, _publicInputs);
     }
 
@@ -988,35 +1019,6 @@ contract DarkPool is
             uint256(_publicInputs[leafIndex + 3]),
             ct
         );
-    }
-
-    function _verifyComplianceKey(bytes32 px, bytes32 py) internal view {
-        ComplianceStorage storage c = _complianceStorage();
-        if (uint256(px) == c.pkX && uint256(py) == c.pkY) return;
-        if (
-            block.timestamp < c.previousExpiresAt &&
-            uint256(px) == c.previousX &&
-            uint256(py) == c.previousY
-        ) return;
-        revert ComplianceKeyStale(c.version, c.pkX, c.pkY);
-    }
-
-    /// @dev `ts` is unverified at this point and may be near 2^256, so the bounds use subtraction only.
-    function _checkModuleTimestamp(
-        uint256 ts,
-        uint32 maxPast,
-        uint32 maxFuture
-    ) private view {
-        if (
-            maxPast != NO_BOUND &&
-            ts < block.timestamp &&
-            block.timestamp - ts > maxPast
-        ) revert TimestampInvalid();
-        if (
-            maxFuture != NO_BOUND &&
-            ts > block.timestamp &&
-            ts - block.timestamp > maxFuture
-        ) revert TimestampInvalid();
     }
 
     function _spendNullifier(bytes32 _nullifierHash) internal {

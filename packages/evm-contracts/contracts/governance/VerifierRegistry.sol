@@ -3,9 +3,20 @@ pragma solidity ^0.8.25;
 
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
+import {CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
 
-/// @notice The pool surface the registry drives: one live verifier slot per circuit.
+/// @dev DarkPool.SettlementModule, as the pool returns it.
+struct SettlementModuleView {
+    address verifier;
+    uint8 nullifierCount;
+    uint8 outputCount;
+    uint8 extraCount;
+    uint32 maxPast;
+    uint32 maxFuture;
+    bool active;
+}
+
+/// @notice The pool surface the registry drives: one live verifier slot per circuit, and the settlement modules.
 interface IVerifierSlots {
     /// @dev The zero address suspends an exit circuit until the end of the pool's closure episode.
     function setVerifier(uint256 circuitId, address newVerifier) external;
@@ -16,6 +27,25 @@ interface IVerifierSlots {
         bytes32 role,
         address account
     ) external view returns (bool);
+
+    function registerSettlementModule(
+        address controller,
+        address moduleVerifier,
+        uint8 nullifierCount,
+        uint8 outputCount,
+        uint8 extraCount,
+        uint32 maxPast,
+        uint32 maxFuture
+    ) external;
+
+    function setModuleVerifier(
+        address controller,
+        address newVerifier
+    ) external;
+
+    function settlementModule(
+        address controller
+    ) external view returns (SettlementModuleView memory);
 
     function exitState()
         external
@@ -53,7 +83,9 @@ interface IGovernorDelay {
  *         circuit, so a verifier for another circuit of the same statement length is caught only off chain. The
  *         preflight shows a verifier is not trivial, never that it accepts every honest proof. `burnLaunchControl`
  *         ends the guardian's instant powers and every emergency declaration for good; the governor keeps its
- *         delayed removal and replacement, and the council its suspension, bounded like the hard pause.
+ *         delayed removal and replacement, and the council its suspension, bounded like the hard pause. Settlement
+ *         modules arrive and change only here too, under the same delay floors and preflight. Once the pool's kernel
+ *         is frozen, every addition waits at least POST_FREEZE_MIN_DELAY in the governor.
  * @dev Not upgradeable, holds no funds and sits outside the spend path: the pool calls its live verifier directly.
  *      Replay protection stays in the pool, where one tree and one nullifier set serve every verifier and a
  *      nullifier spends once whatever proof bytes carried it.
@@ -92,6 +124,9 @@ contract VerifierRegistry {
     uint16 public constant POOL_STATEMENT_VERSION = 1;
     /// @dev Byte c is the public-input count DarkPool requires of circuit c (its InvalidInputsLength checks).
     uint256 public constant STATEMENT_LENGTHS = POOL_STATEMENT_LENGTHS;
+    /// @notice The governor's minimum delay every addition (a verifier entry, its activation, a settlement module or a
+    ///         module verifier) needs once the pool's kernel is frozen.
+    uint256 public constant POST_FREEZE_MIN_DELAY = 30 days;
     /// @notice The longest an exit circuit stays suspended: the pool's closure budget, shared with its hard pause.
     uint256 public constant EXIT_SUSPENSION = 72 hours;
     /// @dev Equal to DarkPool.VERIFIER_REGISTRY_ROLE.
@@ -154,6 +189,7 @@ contract VerifierRegistry {
         uint256 expected
     );
     error NotExitCircuit(uint256 circuitId);
+    error ModuleStatementLengthMismatch(uint256 length, uint256 expected);
     error NotLive(address verifier);
     error SuspensionAlreadyUsed(address verifier);
     error NotSuspended(uint256 circuitId);
@@ -202,6 +238,14 @@ contract VerifierRegistry {
     event SecurityCouncilChanged(address previous, address securityCouncil);
     event LaunchControlBurned(address by);
     event CryptographicEmergencyDeclared(address by);
+    event SettlementModuleRegistered(
+        address indexed controller,
+        address indexed verifier
+    );
+    event SettlementModuleVerifierReplaced(
+        address indexed controller,
+        address indexed verifier
+    );
 
     modifier onlyGovernor() {
         if (msg.sender != governor) revert NotGovernor(msg.sender);
@@ -337,6 +381,81 @@ contract VerifierRegistry {
             liveVerifier[c] = address(0);
             p.setVerifier(c, heldShutVerifier);
         }
+    }
+
+    /// @notice Register `controller` as a settlement module on the pool, verified by `moduleVerifier` with the given
+    ///         layout and timestamp rule. `validStatement` must have the layout's length, and the verifier must pass
+    ///         the same preflight as a circuit verifier.
+    function registerSettlementModule(
+        address controller,
+        address moduleVerifier,
+        uint8 nullifierCount,
+        uint8 outputCount,
+        uint8 extraCount,
+        uint32 maxPast,
+        uint32 maxFuture,
+        bytes calldata validProof,
+        bytes32[] calldata validStatement
+    ) external onlyGovernor {
+        _requireGovernorDelay();
+        IVerifierSlots p = _boundPool();
+        _requireModuleStatement(
+            moduleVerifier,
+            moduleStatementLength(nullifierCount, outputCount, extraCount),
+            validProof,
+            validStatement
+        );
+        emit SettlementModuleRegistered(controller, moduleVerifier);
+        p.registerSettlementModule(
+            controller,
+            moduleVerifier,
+            nullifierCount,
+            outputCount,
+            extraCount,
+            maxPast,
+            maxFuture
+        );
+    }
+
+    /// @notice Point a registered module at a new verifier, which must pass the preflight on the module's layout.
+    function replaceSettlementModuleVerifier(
+        address controller,
+        address newVerifier,
+        bytes calldata validProof,
+        bytes32[] calldata validStatement
+    ) external onlyGovernor {
+        _requireGovernorDelay();
+        IVerifierSlots p = _boundPool();
+        SettlementModuleView memory m = p.settlementModule(controller);
+        _requireModuleStatement(
+            newVerifier,
+            moduleStatementLength(
+                m.nullifierCount,
+                m.outputCount,
+                m.extraCount
+            ),
+            validProof,
+            validStatement
+        );
+        emit SettlementModuleVerifierReplaced(controller, newVerifier);
+        p.setModuleVerifier(controller, newVerifier);
+    }
+
+    function _requireModuleStatement(
+        address moduleVerifier,
+        uint256 expected,
+        bytes calldata validProof,
+        bytes32[] calldata validStatement
+    ) private view {
+        if (moduleVerifier == heldShutVerifier)
+            revert HeldShutVerifierNotRegistrable();
+        _requireCode(moduleVerifier);
+        if (validStatement.length != expected)
+            revert ModuleStatementLengthMismatch(
+                validStatement.length,
+                expected
+            );
+        _preflight(moduleVerifier, validProof, validStatement);
     }
 
     /// @notice Hold an exit circuit shut while its live verifier is replaced, until the end of the pool's closure
@@ -534,11 +653,17 @@ contract VerifierRegistry {
         }
     }
 
+    /// @dev The floor is minGovernorDelay, raised to POST_FREEZE_MIN_DELAY once the bound pool's kernel is frozen.
     function _requireGovernorDelay() private view {
-        if (minGovernorDelay == 0) return;
+        uint256 floor = minGovernorDelay;
+        IVerifierSlots p = pool;
+        if (address(p) != address(0) && floor < POST_FREEZE_MIN_DELAY) {
+            (, , , , bool frozen, , ) = p.exitState();
+            if (frozen) floor = POST_FREEZE_MIN_DELAY;
+        }
+        if (floor == 0) return;
         uint256 delay = IGovernorDelay(governor).getMinDelay();
-        if (delay < minGovernorDelay)
-            revert GovernorDelayTooShort(delay, minGovernorDelay);
+        if (delay < floor) revert GovernorDelayTooShort(delay, floor);
     }
 
     function _boundPool() private view returns (IVerifierSlots p) {

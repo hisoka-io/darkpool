@@ -22,10 +22,35 @@ uint256 constant STATEMENT_LENGTHS = 12 |
     (16 << 24) |
     (22 << 32);
 
+/// @dev Byte c is the statement word that keys a relayer fee's pairing with an action of circuit c: a deposit's output
+///      leaf (word 3), otherwise the first input nullifier (withdraw word 8; transfer, join and split word 6).
+uint256 constant PAIRING_KEY_WORDS = 3 |
+    (8 << 8) |
+    (6 << 16) |
+    (6 << 24) |
+    (6 << 32);
+
+/// @dev Words per settlement-module output note: leaf, eph_pub.x, 5-word ciphertext.
+uint256 constant MODULE_OUTPUT_WORDS = 7;
+
 function isExitCircuit(uint256 circuitId) pure returns (bool) {
     return circuitId < CIRCUIT_COUNT && (EXIT_CIRCUITS >> circuitId) & 1 == 1;
 }
 
 function statementLength(uint256 circuitId) pure returns (uint256) {
     return (STATEMENT_LENGTHS >> (8 * circuitId)) & 0xff;
+}
+
+function pairingKeyWord(uint256 circuitId) pure returns (uint256) {
+    return (PAIRING_KEY_WORDS >> (8 * circuitId)) & 0xff;
+}
+
+/// @dev A settlement module's statement length: [0,1] compliance key, [2] timestamp, `nullifierCount` nullifiers, the
+///      root, `outputCount` output notes, then `extraCount` module words.
+function moduleStatementLength(
+    uint256 nullifierCount,
+    uint256 outputCount,
+    uint256 extraCount
+) pure returns (uint256) {
+    return 4 + nullifierCount + MODULE_OUTPUT_WORDS * outputCount + extraCount;
 }
