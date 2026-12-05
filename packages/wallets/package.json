@@ -37,6 +37,11 @@
       "types": "./dist/note/index.d.ts",
       "import": "./dist/note/index.js",
       "require": "./dist/note/index.cjs"
+    },
+    "./state": {
+      "types": "./dist/state/index.d.ts",
+      "import": "./dist/state/index.js",
+      "require": "./dist/state/index.cjs"
     }
   },
   "scripts": {
