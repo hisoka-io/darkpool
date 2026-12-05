@@ -64,7 +64,6 @@ packages/evm-contracts/test/upgrade/VerifierRegistry.test.ts _?multisi[g](note)?
 packages/evm-contracts/test/adversarial/NegativeProofs.test.ts _?multisi[g](note)? 24 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/evm-contracts/test/behaviors/ExitLocks.test.ts _?multisi[g](note)? 3 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/evm-contracts/test/behaviors/PauseHalt.test.ts _?multisi[g](note)? 4 contract suite that waits for the pool on the current note format and is rewritten with it
-packages/evm-contracts/test/behaviors/SharedExitBudget.test.ts _?multisi[g](note)? 15 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/adaptors/src/executor/howl-payment.ts _?multisi[g](note)? 36 payment adapter client for the adapter's removed second instance, rewritten with the adapter port
 packages/adaptors/src/executor/howl-payment.test.ts _?multisi[g](note)? 55 tests the same payment adapter client, rewritten with it
 packages/howl-protocol/src/internal/circuits.ts _?multisi[g](note)? 8 circuit id table of the deployment reference, rewritten with the verifier router
