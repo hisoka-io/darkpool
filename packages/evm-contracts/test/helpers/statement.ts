@@ -257,3 +257,62 @@ export async function depositStatement(
   pi[6] = b32(assetId(token, chainId));
   return pi;
 }
+
+/** A settlement module's registered layout: spent notes, output notes, module words. */
+export interface ModuleLayout {
+  k: number;
+  m: number;
+  e: number;
+}
+
+/** CircuitIds.moduleStatementLength: a spend context per spent note, the module words, nullifiers, root, outputs. */
+export function moduleStatementLength({ k, m, e }: ModuleLayout): number {
+  return 3 + 5 * k + e + 7 * m;
+}
+
+/** Where party p's spend words start: the six-word prefix for the first party, four words for each other. */
+export function moduleContextIndex(party: number): number {
+  return party === 0 ? 0 : 2 + 4 * party;
+}
+
+export function moduleNullifierIndex(layout: ModuleLayout): number {
+  return moduleContextIndex(layout.k) + layout.e;
+}
+
+export function moduleRootIndex(layout: ModuleLayout): number {
+  return moduleNullifierIndex(layout) + layout.k;
+}
+
+/** Party p's spend words where they differ from the shared `SpendWords`. */
+export interface PartyWords {
+  timeWord?: bigint;
+  ksRoot?: string;
+  hookRoot?: bigint;
+}
+
+/**
+ * A module statement over `w` that passes every check the pool makes before verifying: every party's time word,
+ * keystore root and hook root from `w` unless `parties` overrides them, the compliance key and root from `w`, and
+ * fresh bound hashes, module words, nullifiers and outputs.
+ */
+export function moduleStatement(
+  layout: ModuleLayout,
+  w: SpendWords,
+  parties: readonly PartyWords[] = [],
+): string[] {
+  const pi: string[] = Array.from(
+    { length: moduleStatementLength(layout) },
+    () => b32(freshWord()),
+  );
+  for (let p = 0; p < layout.k; p++) {
+    const at = moduleContextIndex(p);
+    const own = parties[p] ?? {};
+    pi[at + 1] = b32(own.timeWord ?? w.timeWord);
+    pi[at + 2] = own.ksRoot ?? w.ksRoot;
+    pi[at + 3] = b32(own.hookRoot ?? w.hookRoot);
+  }
+  pi[4] = b32(w.compliance[0]);
+  pi[5] = b32(w.compliance[1]);
+  pi[moduleRootIndex(layout)] = w.root;
+  return pi;
+}

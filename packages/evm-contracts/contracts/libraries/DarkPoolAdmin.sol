@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, isExitCircuit, pairingKeyWord} from "./CircuitIds.sol";
+import {CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, isExitCircuit, moduleContextIndex, moduleStatementLength, pairingKeyWord} from "./CircuitIds.sol";
 // solhint-disable-next-line max-line-length
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION, HATCH_WINDOW, HATCH_RATE_BPS, BPS} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
@@ -230,18 +230,29 @@ library DarkPoolAdmin {
         DarkPool.ContextStorage storage c,
         address keystore
     ) private view {
-        bytes32 root = pi[rootIndex];
+        _requirePartyWords(pi, 0, pi[rootIndex], tree, c, keystore);
+    }
+
+    /// @dev One party's time word, ks_root and hook_root, at `at + 1`, `at + 2` and `at + 3`, over `root`.
+    function _requirePartyWords(
+        bytes32[] calldata pi,
+        uint256 at,
+        bytes32 root,
+        MerkleTreeLib.Tree storage tree,
+        DarkPool.ContextStorage storage c,
+        address keystore
+    ) private view {
         uint256 stamp = tree.rootStamps[root];
         if (stamp == 0) revert DarkPool.InvalidRoot();
-        uint256 timeWord = uint256(pi[1]);
+        uint256 timeWord = uint256(pi[at + 1]);
         if (
             timeWord >> 128 != 0 ||
             timeWord >> 64 != stamp >> MerkleTreeLib.STAMP_TIME_SHIFT
         ) revert DarkPool.RootTimeMismatch(root, timeWord);
 
-        IKeystore(keystore).requireSpendable(pi[2], uint64(timeWord));
+        IKeystore(keystore).requireSpendable(pi[at + 2], uint64(timeWord));
 
-        uint256 hook = uint256(pi[3]);
+        uint256 hook = uint256(pi[at + 3]);
         if (
             hook != c.hookRoot &&
             (hook != c.previousHookRoot ||
@@ -274,26 +285,41 @@ library DarkPoolAdmin {
         revert DarkPool.ComplianceKeyStale(c.version, c.pkX, c.pkY);
     }
 
-    /// @dev A module statement's compliance key ([0,1]) and its timestamp ([2]) against the module's rule. The
-    ///      timestamp is unverified here and may be near 2^256, so the bounds use subtraction only.
-    function requireModuleContext(
-        DarkPool.ComplianceStorage storage c,
+    /// @dev A module statement against this pool's state (layout: CircuitIds.moduleStatementLength): its length, then
+    ///      for every party the spend words a spend statement carries (root time, keystore root and hook root over
+    ///      the one note root) and the module's rule on that party's proof time, and the compliance key at [4,5].
+    ///      The bound hashes are the module's to check: it alone knows the actions they commit to. Returns where the
+    ///      nullifiers start. The proof times come from the prover and may be near 2^64, so the bounds use
+    ///      subtraction only.
+    function requireModuleStatement(
         bytes32[] calldata pi,
-        uint32 maxPast,
-        uint32 maxFuture
-    ) external view {
-        requireComplianceKey(c, pi[0], pi[1]);
-        uint256 ts = uint256(pi[2]);
-        if (
-            maxPast != NO_BOUND &&
-            ts < block.timestamp &&
-            block.timestamp - ts > maxPast
-        ) revert DarkPool.TimestampInvalid();
-        if (
-            maxFuture != NO_BOUND &&
-            ts > block.timestamp &&
-            ts - block.timestamp > maxFuture
-        ) revert DarkPool.TimestampInvalid();
+        DarkPool.SettlementModule calldata m,
+        MerkleTreeLib.Tree storage tree,
+        DarkPool.ContextStorage storage c,
+        DarkPool.ComplianceStorage storage cs,
+        address keystore
+    ) external view returns (uint256 nullifiers) {
+        uint256 k = m.nullifierCount;
+        if (pi.length != moduleStatementLength(k, m.outputCount, m.extraCount))
+            revert DarkPool.InvalidInputsLength();
+        nullifiers = moduleContextIndex(k) + m.extraCount;
+        bytes32 root = pi[nullifiers + k];
+        for (uint256 p; p < k; ++p) {
+            uint256 at = moduleContextIndex(p);
+            _requirePartyWords(pi, at, root, tree, c, keystore);
+            uint256 ts = uint64(uint256(pi[at + 1]));
+            if (
+                m.maxPast != NO_BOUND &&
+                ts < block.timestamp &&
+                block.timestamp - ts > m.maxPast
+            ) revert DarkPool.TimestampInvalid();
+            if (
+                m.maxFuture != NO_BOUND &&
+                ts > block.timestamp &&
+                ts - block.timestamp > m.maxFuture
+            ) revert DarkPool.TimestampInvalid();
+        }
+        requireComplianceKey(cs, pi[4], pi[5]);
     }
 
     /// @dev A contract recipient must affirm THIS pull. Proving it is merely the caller is not enough: an adaptor

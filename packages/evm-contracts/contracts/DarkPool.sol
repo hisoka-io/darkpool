@@ -6,7 +6,7 @@ import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
 import {PublicMemoLib} from "./libraries/PublicMemoLib.sol";
 import {NoteLib} from "./libraries/NoteLib.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, MODULE_OUTPUT_WORDS, moduleStatementLength, statementLength} from "./libraries/CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, MODULE_OUTPUT_WORDS, statementLength} from "./libraries/CircuitIds.sol";
 import {IDarkPool} from "./interfaces/IDarkPool.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IAssetPolicy} from "./interfaces/IAssetPolicy.sol";
@@ -194,9 +194,10 @@ contract DarkPool is
     );
 
     /// @notice A settlement module, keyed by its controller contract. Fits one storage slot.
-    /// @dev Public-input layout fixed at registration: [0,1] compliance; [2] timestamp; [3..3+k-1]
-    ///      nullifiers; [3+k] root; then `outputCount` x (leaf, eph_pub.x, ciphertext[5]); then `extraCount`
-    ///      module words that DarkPool verifies but never reads.
+    /// @dev Public-input layout fixed at registration (CircuitIds.moduleStatementLength): a spend context per spent
+    ///      note, `extraCount` module words that DarkPool verifies but never reads, the nullifiers, the root, then
+    ///      `outputCount` x (leaf, eph_pub.x, ciphertext[5]). `maxPast` and `maxFuture` bound every party's proof
+    ///      time against the block time, inside the keystore's own window; NO_BOUND leaves that side to the keystore.
     struct SettlementModule {
         address verifier;
         uint8 nullifierCount;
@@ -720,9 +721,10 @@ contract DarkPool is
     }
 
     /// @notice Pay a relayer fee: a withdraw proven under the fee action domain, whose intent commits to the action it
-    ///         pays for by that action's bound hash and its first input nullifier (a deposit: its leaf). It pays only
-    ///         when that action is the last deposit, withdraw, transfer, join, split or fee this pool ran in the same
-    ///         transaction (a module settle or publicTransfer in between leaves that record as it is), so a relayer
+    ///         pays for by that action's bound hash and its first input nullifier (a deposit: its leaf; a module
+    ///         settlement: its first party's bound hash and first nullifier). It pays only when that action is the last
+    ///         deposit, withdraw, transfer, join, split, module settlement or fee this pool ran in the same transaction
+    ///         (a publicTransfer in between leaves that record as it is), so a relayer
     ///         cannot take the fee and drop the action, and the fee's own action replaces it, so one action pays at
     ///         most one fee. Same circuit, layout and hatch rules as withdraw.
     function withdrawFee(
@@ -833,8 +835,9 @@ contract DarkPool is
     }
 
     /// @inheritdoc IDarkPoolSettlement
-    /// @dev Effects follow the proof check: nullifiers in vector order, then outputs in vector order. No
-    ///      token moves, so a module can only re-shape value its verifier proved conserved.
+    /// @dev Effects follow the proof check: nullifiers in vector order, then outputs in vector order. No token moves,
+    ///      so a module can only re-shape value its verifier proved conserved. Like every other action, a settlement
+    ///      becomes the record a relayer fee pairs with: the first party's bound hash and the first nullifier.
     function settle(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
@@ -843,23 +846,22 @@ contract DarkPool is
         if (m.verifier == address(0)) revert UnknownModule(msg.sender);
         if (!m.active) revert ModuleNotActive(msg.sender);
 
-        uint256 rootIndex = 3 + m.nullifierCount;
-        if (
-            _publicInputs.length !=
-            moduleStatementLength(m.nullifierCount, m.outputCount, m.extraCount)
-        ) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnown(_publicInputs[rootIndex]))
-            revert InvalidRoot();
-        DarkPoolAdmin.requireModuleContext(
-            _complianceStorage(),
+        uint256 first = DarkPoolAdmin.requireModuleStatement(
             _publicInputs,
-            m.maxPast,
-            m.maxFuture
+            m,
+            _treeStorage().tree,
+            _contextStorage(),
+            _complianceStorage(),
+            _spendKeystore()
+        );
+        _verifyProof(m.verifier, _proof, _publicInputs);
+        (_lastBoundHash, _lastPairingKey) = (
+            uint256(_publicInputs[0]),
+            uint256(_publicInputs[first])
         );
 
-        _verifyProof(m.verifier, _proof, _publicInputs);
-
-        for (uint256 i = 3; i < rootIndex; ++i) {
+        uint256 rootIndex = first + m.nullifierCount;
+        for (uint256 i = first; i < rootIndex; ++i) {
             _spendNullifier(_publicInputs[i]);
         }
         uint256 firstLeafIndex = _treeStorage().tree.nextLeafIndex;
