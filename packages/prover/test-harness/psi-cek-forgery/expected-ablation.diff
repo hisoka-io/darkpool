@@ -1,0 +1,2 @@
+9d8
+<     assert(note.psi == keys::psi(cek), "psi not bound to CEK");

@@ -36,10 +36,15 @@ declare -A NARGO_CRATE_TESTS=(
 )
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
 declare -A HARNESS_TESTS=(
+  [frost-forgery]=9
+  [psi-cek-forgery]=7
+  [leaf-index-forgery]=6
   [msm-forgery]=4
 )
-# The MSM probe's two consistent witnesses (honest and control), each a native-bb verified proof.
-FORGERY_VERIFIED_PROOFS=2
+# Native-bb verified proofs: the MSM probe's honest and control witnesses (2), the ablated leaf-index fold at the
+# honest and the over-wide index (2), the ablated mint of the honest and the forged psi (2), the share-free forged
+# signature under the ablated check (1).
+FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(

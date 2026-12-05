@@ -1,0 +1,8 @@
+1c1
+< fn assert_schnorr(ak: EmbeddedCurvePoint, r: EmbeddedCurvePoint, z: Field, m: Field) {
+---
+> fn assert_schnorr(ak: EmbeddedCurvePoint, r: EmbeddedCurvePoint, z: Field, m: Field, e: Field) {
+4c4
+<     let e = challenge(r, ak, m);
+---
+>     let _ = m;

@@ -1,0 +1,5 @@
+2c2,3
+<     let path_bits: [bool; MAX_DEPTH] = leaf_index.to_le_bits();
+---
+>     // Safety: this is the ablation under test; nothing binds the hint to leaf_index.
+>     let path_bits: [bool; MAX_DEPTH] = unsafe { low_bits_hint(leaf_index) };
