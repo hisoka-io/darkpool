@@ -2,18 +2,20 @@ import { ethers, upgrades } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import {
   DarkPool,
+  Keystore,
   MockERC20,
   SettlementControllerHarness,
   StubVerifier,
 } from "../../typechain-types";
 import { COMPLIANCE_PK } from "./fixtures";
+import { KEYSTORE_WINDOW, OPEN_CONTEXT, depositStatement } from "./statement";
 import { KAGE_LEAF_A, KAGE_LEAF_B } from "../integration/kageGolden";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 export const NO_BOUND = 2n ** 32n - 1n;
 export const BN254_FR =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-export const OUTPUT_WORDS = 9;
+export const OUTPUT_WORDS = 7;
 
 export const b32 = (v: bigint): string =>
   ethers.zeroPadValue(ethers.toBeHex(v), 32);
@@ -21,6 +23,7 @@ export const b32 = (v: bigint): string =>
 export interface StubbedPool {
   darkPool: DarkPool;
   stub: StubVerifier;
+  keystore: Keystore;
   token: MockERC20;
   admin: HardhatEthersSigner;
   pauser: HardhatEthersSigner;
@@ -29,7 +32,10 @@ export interface StubbedPool {
   hardPauser: HardhatEthersSigner;
 }
 
-/** DarkPool with every circuit on an accept-all StubVerifier and the three roles on distinct signers. */
+/**
+ * DarkPool with every circuit on an accept-all StubVerifier, a fresh Keystore (its two verifiers stubbed too) and the
+ * three roles on distinct signers.
+ */
 export async function deployStubbedPool(): Promise<StubbedPool> {
   const [admin, pauser, upgrader, user, hardPauser] = await ethers.getSigners();
   const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
@@ -37,6 +43,9 @@ export async function deployStubbedPool(): Promise<StubbedPool> {
     await ethers.getContractFactory("StubVerifier")
   ).deploy()) as unknown as StubVerifier;
   const stubAddr = await stub.getAddress();
+  const keystore = (await (
+    await ethers.getContractFactory("Keystore")
+  ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)) as unknown as Keystore;
   const Factory = await ethers.getContractFactory("DarkPool", {
     libraries: await deployDarkPoolLibraries(await pos.getAddress()),
   });
@@ -44,7 +53,8 @@ export async function deployStubbedPool(): Promise<StubbedPool> {
     Factory,
     [
       [
-        ...Array<string>(10).fill(stubAddr),
+        ...Array<string>(5).fill(stubAddr),
+        await keystore.getAddress(),
         COMPLIANCE_PK[0],
         COMPLIANCE_PK[1],
         0,
@@ -66,7 +76,17 @@ export async function deployStubbedPool(): Promise<StubbedPool> {
   ).deploy("Seed", "SEED", 18)) as unknown as MockERC20;
   await token.mint(admin.address, 10n ** 24n);
   await token.approve(await darkPool.getAddress(), ethers.MaxUint256);
-  return { darkPool, stub, token, admin, pauser, upgrader, user, hardPauser };
+  return {
+    darkPool,
+    stub,
+    keystore,
+    token,
+    admin,
+    pauser,
+    upgrader,
+    user,
+    hardPauser,
+  };
 }
 
 export async function deployController(
@@ -85,13 +105,13 @@ export async function stubDeposit(
   token: MockERC20,
   leafHex: string,
 ): Promise<void> {
-  const pi = new Array<string>(13).fill(b32(0n));
-  pi[0] = b32(COMPLIANCE_PK[0]);
-  pi[1] = b32(COMPLIANCE_PK[1]);
-  pi[2] = leafHex;
-  pi[4] = b32(1n);
-  pi[5] = ethers.zeroPadValue(await token.getAddress(), 32);
-  await darkPool.deposit("0x", pi);
+  const pi = await depositStatement(
+    darkPool,
+    await token.getAddress(),
+    1n,
+    leafHex,
+  );
+  await darkPool.deposit("0x", pi, OPEN_CONTEXT);
   await darkPool.checkpoint();
 }
 

@@ -52,9 +52,6 @@ packages/evm-contracts/test/upgrade/NoxUpgrade.slots.test.ts [a-z0-9]v[2]m 2 con
 packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts [a-z0-9]v[2]m 5 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts [a-z0-9]v[2]m 3 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 scripts/ci/naming-guard.sh [a-z0-9]v[2]m 3 this file's own allowlist entries for the three upgrade mock file names above
-packages/evm-contracts/contracts/DarkPool.sol _?multisi[g](note)? 8 the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/contracts/libraries/DarkPoolAdmin.sol _?multisi[g](note)? 13 sets and reads the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/contracts/governance/VerifierRegistry.sol _?multisi[g](note)? 3 documents the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/contracts/test/PriorVerifierRegistry.sol _?multisi[g](note)? 3 frozen copy of the deployed registry for the upgrade test, documents the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/scripts/deploy.ts _?multisi[g](note)? 68 deploy script for the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/scripts/archive-deployment.sh _?multisi[g](note)? 27 archives the verifiers of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it

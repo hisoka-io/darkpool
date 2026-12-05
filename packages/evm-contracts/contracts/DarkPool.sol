@@ -4,6 +4,11 @@ pragma solidity ^0.8.25;
 import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
 import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
 import {PublicMemoLib} from "./libraries/PublicMemoLib.sol";
+import {NoteLib} from "./libraries/NoteLib.sol";
+// solhint-disable-next-line max-line-length
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, statementLength} from "./libraries/CircuitIds.sol";
+import {IDarkPool} from "./interfaces/IDarkPool.sol";
+import {IKeystore} from "./interfaces/IKeystore.sol";
 import {IWithdrawRecipient} from "./interfaces/IWithdrawRecipient.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IAssetPolicy} from "./interfaces/IAssetPolicy.sol";
@@ -14,18 +19,6 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-
-uint256 constant CIRCUIT_DEPOSIT = 0;
-uint256 constant CIRCUIT_WITHDRAW = 1;
-uint256 constant CIRCUIT_TRANSFER = 2;
-uint256 constant CIRCUIT_JOIN = 3;
-uint256 constant CIRCUIT_SPLIT = 4;
-uint256 constant CIRCUIT_PUBLIC_CLAIM = 5;
-uint256 constant CIRCUIT_WITHDRAW_MULTISIG = 6;
-uint256 constant CIRCUIT_TRANSFER_MULTISIG = 7;
-uint256 constant CIRCUIT_SPLIT_MULTISIG = 8;
-uint256 constant CIRCUIT_JOIN_MULTISIG = 9;
-uint256 constant CIRCUIT_COUNT = 10;
 
 /**
  * @title Hisoka DarkPool
@@ -50,8 +43,11 @@ contract DarkPool is
     ///         time including any pause. It leaves an unpaused exit window only while every pause is shorter than it.
     uint64 public constant COMPLIANCE_KEY_OVERLAP = 7 days;
 
-    /// @dev Words per module output: leaf, eph_pub.x, 7-word ciphertext.
-    uint256 private constant MODULE_OUTPUT_WORDS = 9;
+    /// @notice How long spends still accept the previous hook root after a change, so proofs in flight still land.
+    uint64 public constant HOOK_ROOT_OVERLAP = 6 hours;
+
+    /// @dev Words per module output: leaf, eph_pub.x, 5-word ciphertext.
+    uint256 private constant MODULE_OUTPUT_WORDS = 7;
 
     /// @dev An action that leaves this many leaves pending, or any pending leaf this long after the last
     ///      checkpoint, saves a root before it returns.
@@ -98,7 +94,6 @@ contract DarkPool is
     error NonCanonicalField();
     error NonCanonicalRecipient();
     error UnusedIntentHash();
-    error NonCanonicalAddress();
     error UnknownModule(address controller);
     error ModuleNotActive(address controller);
     error ModuleAlreadyRegistered(address controller);
@@ -112,12 +107,26 @@ contract DarkPool is
     /// @dev MerkleTreeLib.init's errors, raised from this address by DarkPoolAdmin.initializePool.
     error AlreadyInitialized();
     error InvalidDepth();
+    error BoundParamsMismatch(uint256 expected, uint256 proven);
+    error RootTimeMismatch(bytes32 root, uint256 timeWord);
+    error HookRootStale(uint256 currentHookRoot);
+    error HookRootUnchanged();
+    error HookRootOverlapActive(uint64 previousHookRootExpiresAt);
+    error KeystoreHasNoCode();
 
     event NewNote(
         uint256 indexed leafIndex,
         bytes32 indexed commitment,
         uint256 ephemeralPK_x,
-        bytes32[7] packedCiphertext
+        bytes32[5] packedCiphertext
+    );
+
+    /// @dev Every action's 64-byte sender record, bound into its proof through data_hash.
+    event SenderRecord(uint256 record0, uint256 record1);
+    event HookRootChanged(
+        uint256 previousHookRoot,
+        uint256 hookRoot,
+        uint64 previousExpiresAt
     );
 
     /// @dev `tag` is the recipient discovery key (view key .x).
@@ -185,7 +194,7 @@ contract DarkPool is
 
     /// @notice A settlement module, keyed by its controller contract. Fits one storage slot.
     /// @dev Public-input layout fixed at registration: [0,1] compliance; [2] timestamp; [3..3+k-1]
-    ///      nullifiers; [3+k] root; then `outputCount` x (leaf, eph_pub.x, ciphertext[7]); then `extraCount`
+    ///      nullifiers; [3+k] root; then `outputCount` x (leaf, eph_pub.x, ciphertext[5]); then `extraCount`
     ///      module words that DarkPool verifies but never reads.
     struct SettlementModule {
         address verifier;
@@ -246,6 +255,16 @@ contract DarkPool is
         address policy;
     }
 
+    /// @dev What every spend reads beside its proof: the keystore that vouches for `ks_root`, fixed at initialize and
+    ///      changed only by an upgrade, and the governance-set hook root with the previous one and when it lapses.
+    /// @custom:storage-location erc7201:hisoka.darkpool.context
+    struct ContextStorage {
+        address keystore;
+        uint64 previousHookRootExpiresAt;
+        uint256 hookRoot;
+        uint256 previousHookRoot;
+    }
+
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
     /// @custom:storage-location erc7201:openzeppelin.storage.ReentrancyGuard
     struct ReentrancyStorage {
@@ -276,6 +295,9 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.assetpolicy")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant ASSET_POLICY_LOCATION =
         0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.context")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant CONTEXT_LOCATION =
+        0xd777158ad33e2ceaf6661c7edba2dcca45fac87c84c9317860176be52cd12600;
     // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;
@@ -354,6 +376,12 @@ contract DarkPool is
         }
     }
 
+    function _contextStorage() private pure returns (ContextStorage storage $) {
+        assembly {
+            $.slot := CONTEXT_LOCATION
+        }
+    }
+
     function _reentrancyStorage()
         private
         pure
@@ -392,11 +420,7 @@ contract DarkPool is
         address transferVerifier;
         address joinVerifier;
         address splitVerifier;
-        address publicClaimVerifier;
-        address withdrawMultisigVerifier;
-        address transferMultisigVerifier;
-        address splitMultisigVerifier;
-        address joinMultisigVerifier;
+        address keystore;
         uint256 compliancePkX;
         uint256 compliancePkY;
         uint48 initialAdminDelay;
@@ -427,11 +451,12 @@ contract DarkPool is
         _setRoleAdmin(VERIFIER_REGISTRY_ROLE, VERIFIER_REGISTRY_ROLE);
 
         // `p` is the call's only argument, so msg.data[4:] is its ABI encoding; forwarding it whole avoids
-        // re-encoding eighteen fields here.
+        // re-encoding fourteen fields here.
         DarkPoolAdmin.initializePool(
             msg.data[4:],
             _verifierStorage(),
             _complianceStorage(),
+            _contextStorage(),
             _treeStorage().tree,
             _checkpointStorage(),
             COMPLIANCE_KEY_OVERLAP,
@@ -594,58 +619,156 @@ contract DarkPool is
         return (c.previousX, c.previousY, c.version - 1, c.previousExpiresAt);
     }
 
+    /// @notice Set the hook root every spend statement must carry. Spends keep accepting the previous root for
+    ///         HOOK_ROOT_OVERLAP, so proofs in flight still land and no change can hold an exit. Refused while an
+    ///         overlap runs. Only the timelocked governance path holds this role; no pause or kernel freeze stops it.
+    function setHookRoot(uint256 newRoot) external onlyRole(UPGRADER_ROLE) {
+        DarkPoolAdmin.setHookRoot(
+            _contextStorage(),
+            newRoot,
+            HOOK_ROOT_OVERLAP
+        );
+    }
+
+    /// @notice What a spend statement is checked against beside its proof: the keystore whose roots its `ks_root`
+    ///         must pass, the hook root it must carry, and the previous hook root with the time spends stop accepting
+    ///         it (unix seconds; zero before the first change).
+    function spendContext()
+        external
+        view
+        returns (
+            address keystore,
+            uint256 hookRoot,
+            uint256 previousHookRoot,
+            uint64 previousHookRootExpiresAt
+        )
+    {
+        ContextStorage storage c = _contextStorage();
+        return (
+            c.keystore,
+            c.hookRoot,
+            c.previousHookRoot,
+            c.previousHookRootExpiresAt
+        );
+    }
+
     /// @notice Deposit public assets into the shielded pool.
-    /// @dev Layout: [0,1] compliance; [2] leaf; [3] eph_pub.x; [4] value; [5] asset; [6..12] ciphertext.
+    /// @dev Layout: [0] bound_params_hash; [1,2] compliance; [3] leaf; [4] eph_pub.x; [5] value; [6] asset_id;
+    ///      [7..11] ciphertext.
     function deposit(
         bytes calldata _proof,
-        bytes32[] calldata _publicInputs
+        bytes32[] calldata _publicInputs,
+        IDarkPool.BoundContext calldata _ctx
     ) external nonReentrant whenNotPaused checkpointAfter {
-        if (_publicInputs.length != 13) revert InvalidInputsLength();
-        _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
+        _requireLength(_publicInputs, CIRCUIT_DEPOSIT);
+        _requireStatement(_proof, _publicInputs, CIRCUIT_DEPOSIT, _ctx, 0, 0);
 
-        _verifyProof(_verifier(CIRCUIT_DEPOSIT), _proof, _publicInputs);
-
-        uint256 value = uint256(_publicInputs[4]);
-        address asset = _toAddress(_publicInputs[5]);
+        uint256 value = uint256(_publicInputs[5]);
         if (value == 0) revert ValueZero();
+        address asset = NoteLib.localToken(uint256(_publicInputs[6]));
 
         _pullEntry(asset, value);
         emit Deposited(msg.sender, asset, value);
 
-        _insertNote(_publicInputs, 2, 3, 6);
+        _insertNote(_publicInputs, 3);
     }
 
     /// @notice Withdraw private assets to a public address. The exit hatch: open under a soft pause (outflow-capped),
     ///         shut only by a hard pause.
+    /// @dev Layout: spend prefix [0..5]; [6] recipient; [7] value; [8] nullifier; [9] root; [10] asset_id;
+    ///      [11] change leaf; [12] change eph_pub.x; [13..17] change ciphertext. Bits of [6] above 160 revert, and a
+    ///      recipient without code takes only a zero intent, which it never reads. The code-gate covers
+    ///      EIP-7702-delegated EOAs, not just contracts.
     function withdraw(
         bytes calldata _proof,
-        bytes32[] calldata _publicInputs
+        bytes32[] calldata _publicInputs,
+        IDarkPool.BoundContext calldata _ctx,
+        bytes32 _intentHash
     ) external nonReentrant whenHatchOpen(CIRCUIT_WITHDRAW) checkpointAfter {
-        _withdraw(_proof, _publicInputs, CIRCUIT_WITHDRAW);
+        _requireLength(_publicInputs, CIRCUIT_WITHDRAW);
+        if (uint256(_publicInputs[6]) >> 160 != 0)
+            revert NonCanonicalRecipient();
+        address recipient = address(uint160(uint256(_publicInputs[6])));
+        _requireStatement(
+            _proof,
+            _publicInputs,
+            CIRCUIT_WITHDRAW,
+            _ctx,
+            NoteLib.withdrawActionParams(recipient, _intentHash),
+            9
+        );
+
+        bytes32 nullifierHash = _publicInputs[8];
+        _spendNullifier(nullifierHash);
+
+        // After the proof verifies and the nullifier is spent, so a recipient that reenters cannot double spend, and
+        // before any token moves, so a rejection costs nothing.
+        if (recipient.code.length > 0) {
+            _requireRecipientAccepts(
+                recipient,
+                nullifierHash,
+                uint256(_intentHash)
+            );
+        } else if (_intentHash != bytes32(0)) {
+            revert UnusedIntentHash();
+        }
+
+        _insertNote(_publicInputs, 11);
+
+        uint256 withdrawValue = uint256(_publicInputs[7]);
+        address asset = NoteLib.localToken(uint256(_publicInputs[10]));
+        if (withdrawValue > 0) {
+            _meterHatchOutflow(asset, withdrawValue);
+            IERC20(asset).safeTransfer(recipient, withdrawValue);
+        }
+
+        emit Withdrawal(nullifierHash, recipient, msg.sender);
     }
 
     /// @notice Spend one note into a private memo to a recipient plus self change.
+    /// @dev Layout: spend prefix [0..5]; [6] nullifier; [7] root; [8] memo leaf; [9] memo eph_pub.x; [10] tag;
+    ///      [11] cek_wrap; [12..18] memo ciphertext; [19] change leaf; [20] change eph_pub.x;
+    ///      [21..25] change ciphertext.
     function privateTransfer(
         bytes calldata _proof,
-        bytes32[] calldata _publicInputs
+        bytes32[] calldata _publicInputs,
+        IDarkPool.BoundContext calldata _ctx
     ) external nonReentrant whenNotPaused checkpointAfter {
-        _transfer(_proof, _publicInputs, CIRCUIT_TRANSFER);
+        _requireLength(_publicInputs, CIRCUIT_TRANSFER);
+        _requireStatement(_proof, _publicInputs, CIRCUIT_TRANSFER, _ctx, 0, 7);
+        _spendNullifier(_publicInputs[6]);
+        _insertMemoAt(_publicInputs, 8);
+        _insertNote(_publicInputs, 19);
     }
 
     /// @notice Join two notes into one.
+    /// @dev Layout: spend prefix [0..5]; [6] nullifier_a; [7] nullifier_b; [8] root; [9] out leaf;
+    ///      [10] out eph_pub.x; [11..15] out ciphertext.
     function join(
         bytes calldata _proof,
-        bytes32[] calldata _publicInputs
+        bytes32[] calldata _publicInputs,
+        IDarkPool.BoundContext calldata _ctx
     ) external nonReentrant whenNotPaused checkpointAfter {
-        _join(_proof, _publicInputs, CIRCUIT_JOIN);
+        _requireLength(_publicInputs, CIRCUIT_JOIN);
+        _requireStatement(_proof, _publicInputs, CIRCUIT_JOIN, _ctx, 0, 8);
+        _spendNullifier(_publicInputs[6]);
+        _spendNullifier(_publicInputs[7]);
+        _insertNote(_publicInputs, 9);
     }
 
     /// @notice Split one note into two.
+    /// @dev Layout: spend prefix [0..5]; [6] nullifier; [7] root; [8] out1 leaf; [9] out1 eph_pub.x;
+    ///      [10..14] out1 ciphertext; [15] out2 leaf; [16] out2 eph_pub.x; [17..21] out2 ciphertext.
     function split(
         bytes calldata _proof,
-        bytes32[] calldata _publicInputs
+        bytes32[] calldata _publicInputs,
+        IDarkPool.BoundContext calldata _ctx
     ) external nonReentrant whenNotPaused checkpointAfter {
-        _split(_proof, _publicInputs, CIRCUIT_SPLIT);
+        _requireLength(_publicInputs, CIRCUIT_SPLIT);
+        _requireStatement(_proof, _publicInputs, CIRCUIT_SPLIT, _ctx, 0, 7);
+        _spendNullifier(_publicInputs[6]);
+        _insertNote(_publicInputs, 8);
+        _insertNote(_publicInputs, 15);
     }
 
     /// @inheritdoc IDarkPoolSettlement
@@ -681,7 +804,7 @@ contract DarkPool is
         uint256 firstLeafIndex = _treeStorage().tree.nextLeafIndex;
         uint256 end = rootIndex + 1 + MODULE_OUTPUT_WORDS * m.outputCount;
         for (uint256 b = rootIndex + 1; b < end; b += MODULE_OUTPUT_WORDS) {
-            _insertNote(_publicInputs, b, b + 1, b + 2);
+            _insertNote(_publicInputs, b);
         }
         emit ModuleSettled(msg.sender, firstLeafIndex, m.outputCount);
     }
@@ -707,115 +830,38 @@ contract DarkPool is
         }
     }
 
-    /// @dev Layout: [0] value; [1] recipient; [2] intent_hash; [3,4] compliance; [5] nullifier; [6] root;
-    ///      [7] asset; [8] change leaf; [9] change eph_pub.x; [10..16] change ciphertext.
-    ///      The circuits leave [1] and [2] free fields, so bits of [1] above 160 revert here and [2] must be
-    ///      zero for a recipient without code, which never reads it: no payload rides in either word.
-    ///      The code-gate covers EIP-7702-delegated EOAs, not just contracts. No root-freshness bound by
-    ///      design: any historical known root is spendable, and the nullifier set is the double-spend guard.
-    function _withdraw(
-        bytes calldata _proof,
+    function _requireLength(
         bytes32[] calldata _publicInputs,
         uint256 circuitId
-    ) internal {
-        if (_publicInputs.length != 17) revert InvalidInputsLength();
-
-        if (!_treeStorage().tree.isKnown(_publicInputs[6]))
-            revert InvalidRoot();
-
-        _verifyComplianceKey(_publicInputs[3], _publicInputs[4]);
-        if (uint256(_publicInputs[1]) >> 160 != 0)
-            revert NonCanonicalRecipient();
-
-        _verifyProof(_verifier(circuitId), _proof, _publicInputs);
-
-        address recipient = _toAddress(_publicInputs[1]);
-
-        bytes32 nullifierHash = _publicInputs[5];
-        _spendNullifier(nullifierHash);
-
-        // After the proof verifies and the nullifier is spent, so a recipient that reenters cannot double
-        // spend, and before any token moves, so a rejection costs nothing. The code check also covers
-        // EIP-7702-delegated EOAs, which is why it is a code-length test rather than a registry lookup.
-        if (recipient.code.length > 0) {
-            _requireRecipientAccepts(
-                recipient,
-                nullifierHash,
-                uint256(_publicInputs[2])
-            );
-        } else if (_publicInputs[2] != bytes32(0)) {
-            revert UnusedIntentHash();
-        }
-
-        _insertNote(_publicInputs, 8, 9, 10);
-
-        uint256 withdrawValue = uint256(_publicInputs[0]);
-        address asset = _toAddress(_publicInputs[7]);
-
-        if (withdrawValue > 0) {
-            _meterHatchOutflow(asset, withdrawValue);
-            IERC20(asset).safeTransfer(recipient, withdrawValue);
-        }
-
-        emit Withdrawal(nullifierHash, recipient, msg.sender);
+    ) private pure {
+        if (_publicInputs.length != statementLength(circuitId))
+            revert InvalidInputsLength();
     }
 
-    /// @dev Layout: [0,1] compliance; [2] nullifier; [3] root; [4] memo leaf; [5] memo eph_pub.x; [6] tag;
-    ///      [7] cek_wrap; [8..14] memo ciphertext; [15] change leaf; [16] change eph_pub.x;
-    ///      [17..23] change ciphertext.
-    function _transfer(
+    /// @dev Checks a statement's context words (DarkPoolAdmin.requireContext), its compliance key and its proof. A
+    ///      mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend statement
+    ///      opens [0] bound_params_hash, [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key, and its
+    ///      note root sits at `rootIndex`.
+    function _requireStatement(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
-        uint256 circuitId
-    ) internal {
-        if (_publicInputs.length != 24) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnown(_publicInputs[3]))
-            revert InvalidRoot();
-        _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
-
+        uint256 circuitId,
+        IDarkPool.BoundContext calldata _ctx,
+        bytes32 actionParams,
+        uint256 rootIndex
+    ) private {
+        DarkPoolAdmin.requireContext(
+            _publicInputs,
+            circuitId,
+            _ctx,
+            actionParams,
+            rootIndex,
+            _treeStorage().tree,
+            _contextStorage()
+        );
+        uint256 key = rootIndex == 0 ? 1 : 4;
+        _verifyComplianceKey(_publicInputs[key], _publicInputs[key + 1]);
         _verifyProof(_verifier(circuitId), _proof, _publicInputs);
-
-        _spendNullifier(_publicInputs[2]);
-        _insertMemoAt(_publicInputs, 4);
-        _insertNote(_publicInputs, 15, 16, 17);
-    }
-
-    /// @dev Layout: [0,1] compliance; [2] nullifier_a; [3] nullifier_b; [4] root; [5] out leaf;
-    ///      [6] out eph_pub.x; [7..13] out ciphertext.
-    function _join(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs,
-        uint256 circuitId
-    ) internal {
-        if (_publicInputs.length != 14) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnown(_publicInputs[4]))
-            revert InvalidRoot();
-        _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
-
-        _verifyProof(_verifier(circuitId), _proof, _publicInputs);
-
-        _spendNullifier(_publicInputs[2]);
-        _spendNullifier(_publicInputs[3]);
-        _insertNote(_publicInputs, 5, 6, 7);
-    }
-
-    /// @dev Layout: [0,1] compliance; [2] nullifier; [3] root; [4] out1 leaf; [5] out1 eph_pub.x;
-    ///      [6..12] out1 ciphertext; [13] out2 leaf; [14] out2 eph_pub.x; [15..21] out2 ciphertext.
-    function _split(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs,
-        uint256 circuitId
-    ) internal {
-        if (_publicInputs.length != 22) revert InvalidInputsLength();
-        if (!_treeStorage().tree.isKnown(_publicInputs[3]))
-            revert InvalidRoot();
-        _verifyComplianceKey(_publicInputs[0], _publicInputs[1]);
-
-        _verifyProof(_verifier(circuitId), _proof, _publicInputs);
-
-        _spendNullifier(_publicInputs[2]);
-        _insertNote(_publicInputs, 4, 5, 6);
-        _insertNote(_publicInputs, 13, 14, 15);
     }
 
     /// @notice Escrow a public memo. No circuit of the note format opens one: the posting circuit and same-transaction
@@ -890,29 +936,28 @@ contract DarkPool is
             revert InvalidProof();
     }
 
+    /// @dev Note inputs are contiguous from `leafIndex`: leaf, eph_x, 5-word ciphertext. The caller's length check
+    ///      keeps the unchecked copy in range.
     function _insertNote(
         bytes32[] calldata _publicInputs,
-        uint256 leafIndex,
-        uint256 epkXIndex,
-        uint256 ctStartIndex
+        uint256 leafIndex
     ) internal {
         bytes32 commitment = _publicInputs[leafIndex];
         uint256 insertedAt = _treeStorage().tree.insert(commitment);
 
-        // The caller's length check keeps this unchecked copy in range.
-        bytes32[7] memory ct;
+        bytes32[5] memory ct;
         assembly {
             calldatacopy(
                 ct,
-                add(_publicInputs.offset, mul(ctStartIndex, 0x20)),
-                0xe0
+                add(_publicInputs.offset, mul(add(leafIndex, 2), 0x20)),
+                0xa0
             )
         }
 
         emit NewNote(
             insertedAt,
             commitment,
-            uint256(_publicInputs[epkXIndex]),
+            uint256(_publicInputs[leafIndex + 1]),
             ct
         );
     }
@@ -943,12 +988,6 @@ contract DarkPool is
             uint256(_publicInputs[leafIndex + 3]),
             ct
         );
-    }
-
-    /// @dev A word above 160 bits would otherwise truncate to an address the proof never named.
-    function _toAddress(bytes32 word) private pure returns (address) {
-        if (uint256(word) >> 160 != 0) revert NonCanonicalAddress();
-        return address(uint160(uint256(word)));
     }
 
     function _verifyComplianceKey(bytes32 px, bytes32 py) internal view {

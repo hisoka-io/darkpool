@@ -123,8 +123,8 @@ abstract contract ExitControls is
         );
     }
 
-    /// @notice Soft pause: halt deposits, transfers, splits, joins, public memo posting and settlement. Withdraw and
-    ///         memo claims stay open. During a hard pause it adopts the soft pause, which then outlives the hard pause.
+    /// @notice Soft pause: halt deposits, transfers, splits, joins, public memo posting and settlement. Withdraw stays
+    ///         open. During a hard pause it adopts the soft pause, which then outlives the hard pause.
     function pause() external onlyRole(PAUSER_ROLE) {
         ExitStorage storage $ = _exitStorage();
         if ($.softPauseLapses && block.timestamp < $.hardPausedUntil) {
@@ -140,7 +140,7 @@ abstract contract ExitControls is
         _unpause();
     }
 
-    /// @notice Hard pause: also shut withdraw and memo claims, for an exploit in those paths. Ends by itself at the end
+    /// @notice Hard pause: also shut withdraw, for an exploit in that path. Ends by itself at the end
     ///         of the closure episode it starts or joins, in the pause state it started from; refused while one runs
     ///         and until HARD_PAUSE_COOLDOWN after the last episode.
     function hardPause() external onlyRole(HARD_PAUSER_ROLE) {

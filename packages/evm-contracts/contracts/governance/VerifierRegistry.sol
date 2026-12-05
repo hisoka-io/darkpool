@@ -2,6 +2,8 @@
 pragma solidity ^0.8.25;
 
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
+// solhint-disable-next-line max-line-length
+import {CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
 
 /// @notice The pool surface the registry drives: one live verifier slot per circuit.
 interface IVerifierSlots {
@@ -81,28 +83,15 @@ contract VerifierRegistry {
         bytes32 keyHash;
     }
 
-    /// @dev DarkPool circuit ids run from deposit (0) to join_multisig (9).
-    uint256 public constant CIRCUIT_COUNT = 10;
-    /// @dev The circuits funds leave through, whose live verifier no removal may take away: withdraw (1) and
-    ///      withdraw_multisig (6) for notes, public_claim (5) for a posted public memo, which has no other way out.
-    uint256 public constant EXIT_CIRCUITS = (1 << 1) | (1 << 5) | (1 << 6);
+    /// @dev DarkPool's circuit ids (libraries/CircuitIds.sol), the one source the pool reads too.
+    uint256 public constant CIRCUIT_COUNT = POOL_CIRCUIT_COUNT;
+    /// @dev The circuits funds leave through, whose live verifier no removal may take away: withdraw (1).
+    uint256 public constant EXIT_CIRCUITS = POOL_EXIT_CIRCUITS;
     /// @dev The public-input layout version DarkPool's entrypoints parse. Declared by the registration, so it guards
     ///      against a governance mistake, never against a verifier that lies about its layout.
     uint16 public constant POOL_STATEMENT_VERSION = 1;
-    /// @dev Byte c is the public-input count DarkPool requires of circuit c (its InvalidInputsLength checks):
-    ///      deposit 13, withdraw 17, transfer 24, join 14, split 22, public_claim 13, and the multisig four as their
-    ///      single-owner twins.
-    uint256 public constant STATEMENT_LENGTHS =
-        13 |
-            (17 << 8) |
-            (24 << 16) |
-            (14 << 24) |
-            (22 << 32) |
-            (13 << 40) |
-            (17 << 48) |
-            (24 << 56) |
-            (22 << 64) |
-            (14 << 72);
+    /// @dev Byte c is the public-input count DarkPool requires of circuit c (its InvalidInputsLength checks).
+    uint256 public constant STATEMENT_LENGTHS = POOL_STATEMENT_LENGTHS;
     /// @notice The longest an exit circuit stays suspended: the pool's closure budget, shared with its hard pause.
     uint256 public constant EXIT_SUSPENSION = 72 hours;
     /// @dev Equal to DarkPool.VERIFIER_REGISTRY_ROLE.
@@ -457,12 +446,11 @@ contract VerifierRegistry {
     /// @notice The public-input count DarkPool requires of `circuitId`.
     function statementLength(uint256 circuitId) public pure returns (uint256) {
         if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(circuitId);
-        return (STATEMENT_LENGTHS >> (8 * circuitId)) & 0xff;
+        return poolStatementLength(circuitId);
     }
 
     function isExitCircuit(uint256 circuitId) public pure returns (bool) {
-        return
-            circuitId < CIRCUIT_COUNT && (EXIT_CIRCUITS >> circuitId) & 1 == 1;
+        return poolExitCircuit(circuitId);
     }
 
     function _record(Registration memory r) private {

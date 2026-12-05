@@ -2,6 +2,7 @@
 pragma solidity ^0.8.25;
 
 import {BundleExecutor} from "../adaptors/BundleExecutor.sol";
+import {IDarkPool} from "../interfaces/IDarkPool.sol";
 
 // Test-only: proves the nonReentrant guard blocks reentrancy through the arbitrary-call surface.
 contract ReentrantBundleAttacker {
@@ -19,9 +20,11 @@ contract ReentrantBundleAttacker {
             memory calls = new BundleExecutor.BundleCall[](0);
         address[] memory trackedAssets = new address[](0);
         address[] memory recipients = new address[](0);
+        IDarkPool.BoundContext memory ctx;
         executor.execute(
             proof,
             publicInputs,
+            ctx,
             calls,
             type(uint256).max,
             trackedAssets,

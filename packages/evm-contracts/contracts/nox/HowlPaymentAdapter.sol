@@ -6,18 +6,20 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
 import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
+import {NoteLib} from "../libraries/NoteLib.sol";
 
 /**
  * @title HowlPaymentAdapter
  * @notice Acquires one exact Nox fee from an independently authorized Howl withdraw.
- * @dev Pulls through `withdraw`; every binding checked here reads the 17-word withdraw public-input layout.
+ * @dev Pulls through `withdraw`; every binding checked here reads the 18-word withdraw public-input layout:
+ *      [6] recipient, [7] value, [8] nullifier, [10] asset_id.
  */
 contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 public constant BN254_P =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
-    uint256 public constant WITHDRAW_INPUTS = 17;
+    uint256 public constant WITHDRAW_INPUTS = 18;
 
     address public immutable DARK_POOL;
     address public immutable ENTRY_POINT;
@@ -49,7 +51,7 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
         ENTRY_POINT = entryPoint;
     }
 
-    /// @notice Domain-separated reduction carried by withdraw public input 2.
+    /// @notice Domain-separated reduction the fee withdraw binds as its intent hash.
     function paymentIntent(bytes32 executionId) public pure returns (uint256) {
         return
             uint256(
@@ -72,27 +74,32 @@ contract HowlPaymentAdapter is IWithdrawRecipient, ReentrancyGuard {
         bytes calldata paymentData
     ) external nonReentrant {
         if (msg.sender != ENTRY_POINT) revert NotEntryPoint();
-        (bytes memory proof, bytes32[] memory publicInputs) = abi.decode(
-            paymentData,
-            (bytes, bytes32[])
-        );
+        (
+            bytes memory proof,
+            bytes32[] memory publicInputs,
+            IDarkPool.BoundContext memory ctx
+        ) = abi.decode(paymentData, (bytes, bytes32[], IDarkPool.BoundContext));
         if (publicInputs.length != WITHDRAW_INPUTS)
             revert InvalidInputsLength();
-        if (uint256(publicInputs[1]) != uint256(uint160(address(this))))
+        if (uint256(publicInputs[6]) != uint256(uint160(address(this))))
             revert RecipientMismatch();
 
         uint256 intent = paymentIntent(executionId);
-        if (uint256(publicInputs[2]) != intent) revert IntentMismatch();
-        if (uint256(publicInputs[7]) != uint256(uint160(feeAsset)))
+        if (NoteLib.localToken(uint256(publicInputs[10])) != feeAsset)
             revert FeeAssetMismatch();
-        if (uint256(publicInputs[0]) != amount) revert FeeAmountMismatch();
+        if (uint256(publicInputs[7]) != amount) revert FeeAmountMismatch();
 
         IERC20 token = IERC20(feeAsset);
         uint256 startingBalance = token.balanceOf(address(this));
         pulling = true;
-        expectedNullifier = publicInputs[5];
+        expectedNullifier = publicInputs[8];
         expectedIntent = intent;
-        IDarkPool(DARK_POOL).withdraw(proof, publicInputs);
+        IDarkPool(DARK_POOL).withdraw(
+            proof,
+            publicInputs,
+            ctx,
+            bytes32(intent)
+        );
         pulling = false;
         expectedNullifier = bytes32(0);
         expectedIntent = 0;
