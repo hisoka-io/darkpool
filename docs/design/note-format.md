@@ -187,7 +187,9 @@ word until the note is spent, so a wallet sets a non-zero `expiry` whenever it h
 The root is left out of `m`: authority does not depend on which valid root the proof uses.
 
 A join spends two notes of one spender under one signature: one key owner, or one keystore account under one address
-point (each input under its own handle blind); wallets join per key. For a keystore account the signing key is the
+point (each input under its own handle blind); wallets join per key. Both inputs carry the same `c_mint_x`, so the
+circuit computes `(nk * C_mint).x` once for both nullifiers; a note minted before a compliance key rotation joins a
+newer one after a split or transfer to self, which mints under the current key. For a keystore account the signing key is the
 one its keystore leaf names as live at `now`, not a key in the owner. A deposit and a posting carry no signature: each
 proves the owner hash matches the owner's address (`AK` or handle) and on-curve `NK`, which binds the `NK.x` word.
 
@@ -381,7 +383,7 @@ No signature: the owner's keys are public, so anyone can prove a core for them, 
 owner's wallet never derives, so a payer pays only a core its payee handed it. A core a third party proved for the
 payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment request carries the payee's
 authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
-(4,715 against 4,797: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
+(4,724 against 4,806: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
 gates and an extra public input on every deposit; a shared-path flag was not measured. The separate circuit is
 chosen for its simplicity: no flag branch to get wrong.
 

@@ -795,22 +795,21 @@ describe("note circuit golden vectors", () => {
     ).toBe(true);
   });
 
-  it("join across a compliance key rotation", async () => {
+  it("join under one compliance key", async () => {
     const s = await spender();
-    const cOld = await fixedBase(0x0c0ffefn);
-    const a = note(30n, s.owner, 0x0a11cen, 0n, cOld.x);
+    const a = note(30n, s.owner, 0x0a11cen, 0n, s.c.x);
     const b = note(70n, s.owner, 0x0b0b1en, 0n, s.c.x);
-    const nfA = await nullifier(SPENDER_NK, cOld, a.psi, 1n);
+    const nfA = await nullifier(SPENDER_NK, s.c, a.psi, 1n);
     const nfB = await nullifier(SPENDER_NK, s.c, b.psi, 2n);
     expect(nfA).toBe(
-      0x0b28012017b0de9ad700c4b92752ea7c92f3b010fae56aa61b6d3deccd21e7adn,
+      0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n,
     );
     expect(nfB).toBe(
       0x0090adae1941ac0605a397aad74e032f8a6f81ddcf72890b4bbd07fa706ba2a4n,
     );
     const n0 = await node3(SIBLING, await noteLeaf(a), 0n);
     expect(await node3(n0, await noteLeaf(b), 1n)).toBe(
-      0x3053ced297e9574210c1a04254ec6bab8162945f1753712af86f9b6d5fde0280n,
+      0x11fb865471ce29f736620f382c482b74797b8a0559d18e2f4d40ca3538703a5en,
     );
     const out = await changeNote(
       100n,

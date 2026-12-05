@@ -26,6 +26,23 @@ pub fn hash<let N: u32>(tag: Field, input: [Field; N]) -> Field {
     state[0]
 }
 
+// hash(tag_a, a) when pick_b is false, else hash(tag_b, b), for one permutation: each is a single block, so selecting
+// the block and its IV selects the hash.
+pub fn hash_3_or_2(
+    pick_b: bool,
+    tag_a: Field,
+    a: [Field; 3],
+    tag_b: Field,
+    b: [Field; 2],
+) -> Field {
+    let state = if pick_b {
+        [b[0], b[1], 0, 2 * TWO_POW_64 + tag_b]
+    } else {
+        [a[0], a[1], a[2], 3 * TWO_POW_64 + tag_a]
+    };
+    poseidon2_permutation(state)[0]
+}
+
 // Keyed squeeze: S_0 = perm([cek, seed, 0, tag]), S_(i+1) = perm(S_i), three words per block. tag is ENC (seed = the
 // note's leaf) or ENC_CORE (seed = a partial note's core). Both tags are below 2^64 and every hash IV is at least
 // 2^64, so no keystream block equals a tagged hash.
@@ -83,6 +100,17 @@ fn tag_zero_equals_plain_poseidon2() {
     assert(
         hash(0, [1, 2, 3]) == 0x23864adb160dddf590f1d3303683ebcb914f828e2635f6e85a32f0a1aecd3dd8,
     );
+}
+
+#[test]
+fn hash_3_or_2_equals_the_hash_it_picks() {
+    let a: [Field; 3] = [11, 12, 13];
+    let b: [Field; 2] = [21, 22];
+    let ta = crate::tags::OWNER;
+    let tb = crate::tags::OWNER_ACCOUNT;
+    assert(hash_3_or_2(false, ta, a, tb, b) == hash(ta, a));
+    assert(hash_3_or_2(true, ta, a, tb, b) == hash(tb, b));
+    assert(hash_3_or_2(false, ta, a, tb, b) != hash_3_or_2(true, ta, a, tb, b));
 }
 
 #[test]

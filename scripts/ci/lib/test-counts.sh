@@ -23,11 +23,11 @@ KAGE_NATIVE_TESTS=0
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
-  [shared]=73
+  [shared]=74
   [fixtures]=15
   [withdraw]=30
   [transfer]=32
-  [join]=21
+  [join]=25
   [deposit]=16
   [split]=21
   [posting]=17

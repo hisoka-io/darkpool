@@ -254,13 +254,18 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 - **The mod-q witness.** The address scalar `s = (nk + rn_d) mod q` is proven as is when below p. When it falls in
   `[p, q)` (probability about 2^-127) the wallet proves `q - s`, whose point is `-NK_d` with the same x
   (`accountNullifierScalar` in `@hisoka/wallets`, tested at each range).
-- **Costs, measured** (bb gates, before any trim): the keystore owner slot with `ks_root` membership adds 2,372
-  (withdraw) to 2,520 (join) gates; the per-address point (`NK_d - rn_d * G` on the curve, x equal to the leaf's)
-  adds 656 more; the account-id pin of self outputs adds 147 per output; the payee kind adds 78 to transfer and the
-  address kind 79 to deposit and posting. Totals: withdraw 13,886 and split 15,937 (LOG_N 14), transfer 16,950 and
-  join 18,658 (LOG_N 15, over the 16,379 ceiling); the join trim works from these numbers. Chain: `requireSpendable`
-  as one cold external call cost 5,414 gas (current root) or 7,808 (superseded) on the earlier keystore build;
-  re-measured with the pool wiring.
+- **Costs, measured** (bb gates). The keystore owner slot (both owner kinds, depth-20 `ks_root` membership, the
+  account-id pin of self outputs) adds 2,291 (withdraw), 2,369 (transfer, with 78 for the payee kind), 2,438 (split)
+  and 2,439 (join) gates to the key-only circuits; the address kind adds 79 to deposit and posting. The account-id
+  pin costs 147 per self output over plain owner equality. Join trim levers, each measured alone on join at 17,922:
+  both inputs under one compliance key -777; the strict index order checked on the 32-bit indexes the inclusion
+  proofs already bound, instead of two u32 casts, -745; one permutation for both owner forms -66 (on every spend,
+  -132 on transfer, -70 on deposit and posting); owner equality for self outputs -295 (not taken: join fits
+  without it; it stays in reserve). The key commitment `H_KS_KEY([account_id, K.x, K.y])` is one permutation already.
+  Totals: withdraw 13,085, transfer 16,081, split 15,134 and join 16,361 (LOG_N 14, join 18 under the 16,379
+  ceiling); deposit 4,806 and posting 4,724 (LOG_N 13). A per-address base-point relation would add 656 to every
+  spend. Chain: `requireSpendable` as one cold external call cost 5,414 gas (current root) or 7,808 (superseded) on
+  the earlier keystore build; re-measured with the pool wiring.
 
 ## 7. Recovery model and passkeys (design)
 

@@ -54,10 +54,8 @@ pub fn authorize(
     assert(nk != 0, "nullifier key must be non-zero");
     grumpkin::assert_valid_point(ak, "authority key not on Grumpkin");
     let nk_pub = grumpkin::fixed_base(nk);
-    let by_key = keys::owner(ak, nk_pub.x);
-
     let account = keystore::account_id(ks.slot, ks.acc_secret);
-    let by_account = keys::account_owner(keys::handle(account, ks.blind), nk_pub.x);
+    let owner = keys::address_owner(ks.is_account, ak, keys::handle(account, ks.blind), nk_pub.x);
     let (now, _) = context::split_time_word(time_word);
     let key_ok = keystore::key_commit(account, ak) == ks.leaf.live_spend_commit(now);
     let root = keystore::sparse_root(ks.leaf.hash(), ks.slot, ks.path);
@@ -66,12 +64,38 @@ pub fn authorize(
         assert(key_ok, "key not authorised by the keystore");
         assert(root == ks_root, "keystore leaf not under the keystore root");
     }
-    let owner = if ks.is_account { by_account } else { by_key };
     Spender { owner, nk_x: nk_pub.x, is_account: ks.is_account, account_id: account }
+}
+
+// The spender's nullifier secret under one compliance key: C_mint checked on the curve and (nk * C_mint).x computed
+// once, for every input minted under that key.
+pub struct InputKey {
+    c_mint_x: Field,
+    shared_x: Field,
+}
+
+pub fn input_key(nk: Field, c_mint: EmbeddedCurvePoint) -> InputKey {
+    grumpkin::assert_valid_point(c_mint, "C_mint not on Grumpkin");
+    InputKey { c_mint_x: c_mint.x, shared_x: grumpkin::ecdh_x(nk, c_mint) }
 }
 
 // Opens one input already shown to belong to the caller's owner: version, rule slot, C_mint binding,
 // membership (the LeanIMT fold) and the nullifier. Returns (nullifier, root).
+pub fn open_input_with(
+    note: Note,
+    owner: Field,
+    key: InputKey,
+    leaf_index: Field,
+    path: [Field; TREE_DEPTH],
+) -> (Field, Field) {
+    assert(note.note_version == NOTE_VERSION, "input note version unsupported");
+    assert(note.owner == owner, "spender does not own this note");
+    assert(note.conditions_hash == 0, "input carries a rule this circuit does not enforce");
+    assert(key.c_mint_x == note.c_mint_x, "C_mint is not the key the note committed");
+    let root = lean_imt_inclusion_proof(note.leaf(), leaf_index, path);
+    (keys::nullifier_from_shared(key.shared_x, note.psi, leaf_index), root)
+}
+
 pub fn open_input(
     note: Note,
     owner: Field,
@@ -80,13 +104,7 @@ pub fn open_input(
     leaf_index: Field,
     path: [Field; TREE_DEPTH],
 ) -> (Field, Field) {
-    assert(note.note_version == NOTE_VERSION, "input note version unsupported");
-    assert(note.owner == owner, "spender does not own this note");
-    assert(note.conditions_hash == 0, "input carries a rule this circuit does not enforce");
-    grumpkin::assert_valid_point(c_mint, "C_mint not on Grumpkin");
-    assert(c_mint.x == note.c_mint_x, "C_mint is not the key the note committed");
-    let root = lean_imt_inclusion_proof(note.leaf(), leaf_index, path);
-    (keys::nullifier(nk, c_mint, note.psi, leaf_index), root)
+    open_input_with(note, owner, input_key(nk, c_mint), leaf_index, path)
 }
 
 mod tests;

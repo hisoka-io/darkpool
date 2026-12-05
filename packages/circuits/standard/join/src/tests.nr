@@ -20,13 +20,12 @@ struct Witness {
     nk: Field,
     ks: KeystoreWitness,
     ks_root: Field,
+    c_mint: EmbeddedCurvePoint,
     a: Note,
-    c_mint_a: EmbeddedCurvePoint,
     index_a: Field,
     path_a: [Field; TREE_DEPTH],
     b: Note,
     blind_b: Field,
-    c_mint_b: EmbeddedCurvePoint,
     index_b: Field,
     path_b: [Field; TREE_DEPTH],
     r: EmbeddedCurvePoint,
@@ -36,41 +35,57 @@ struct Witness {
     blind_out: Field,
 }
 
-// Tree [LEAF_0, a, b]: a at index 1 under the rotated (older) compliance key, b at index 2 under the current one.
+// Tree [LEAF_0, a, b]: a at index 1 and b at index 2, both minted under the current compliance key.
 fn unsigned() -> Witness {
     let c = fixtures::compliance_pk();
-    let c_old = grumpkin::fixed_base(ROTATED_COMPLIANCE_SECRET);
     let owner = fixtures::spender_owner();
-    let a = fixtures::note(30, owner, 0x0a11ce, 0, c_old.x);
+    let a = fixtures::note(30, owner, 0x0a11ce, 0, c.x);
     let b = fixtures::note(70, owner, 0x0b0b1e, 0, c.x);
-    let mut path_a: [Field; TREE_DEPTH] = [0; TREE_DEPTH];
-    path_a[0] = LEAF_0;
-    path_a[1] = b.leaf();
-    let mut path_b: [Field; TREE_DEPTH] = [0; TREE_DEPTH];
-    path_b[1] = sponge::hash(0, [LEAF_0, a.leaf(), 0]);
-    Witness {
-        bound: BOUND,
-        cx: c.x,
-        cy: c.y,
-        ak: fixtures::spender_ak(),
-        nk: fixtures::SPENDER_NK,
-        ks: fixtures::key_keystore(),
-        ks_root: fixtures::ks_root(),
-        a,
-        c_mint_a: c_old,
-        index_a: 1,
-        path_a,
-        b,
-        blind_b: 0,
-        c_mint_b: c,
-        index_b: 2,
-        path_b,
-        r: c,
-        z: 0,
-        out: fixtures::output_note(100, owner, pack_parents(1, 2), OUT_EPH),
-        eph: OUT_EPH,
-        blind_out: 0,
-    }
+    with_paths(
+        Witness {
+            bound: BOUND,
+            cx: c.x,
+            cy: c.y,
+            ak: fixtures::spender_ak(),
+            nk: fixtures::SPENDER_NK,
+            ks: fixtures::key_keystore(),
+            ks_root: fixtures::ks_root(),
+            c_mint: c,
+            a,
+            index_a: 1,
+            path_a: [0; TREE_DEPTH],
+            b,
+            blind_b: 0,
+            index_b: 2,
+            path_b: [0; TREE_DEPTH],
+            r: c,
+            z: 0,
+            out: fixtures::output_note(100, owner, pack_parents(1, 2), OUT_EPH),
+            eph: OUT_EPH,
+            blind_out: 0,
+        },
+    )
+}
+
+// The paths of tree [LEAF_0, a, b] for the witness's current inputs.
+fn with_paths(w: Witness) -> Witness {
+    let mut v = w;
+    v.path_a = [0; TREE_DEPTH];
+    v.path_a[0] = LEAF_0;
+    v.path_a[1] = w.b.leaf();
+    v.path_b = [0; TREE_DEPTH];
+    v.path_b[1] = sponge::hash(0, [LEAF_0, w.a.leaf(), 0]);
+    v
+}
+
+// Both inputs minted under the rotated (older) compliance key.
+fn rotated(w: Witness) -> Witness {
+    let mut v = w;
+    let c_old = grumpkin::fixed_base(ROTATED_COMPLIANCE_SECRET);
+    v.a.c_mint_x = c_old.x;
+    v.b.c_mint_x = c_old.x;
+    v.c_mint = c_old;
+    with_paths(v)
 }
 
 // A keystore account's join: the inputs sit at the account's address under two blinds (a payment and an earlier
@@ -84,15 +99,13 @@ fn account(w: Witness) -> Witness {
     a.blind_b = BLIND_B;
     a.out.owner = fixtures::account_owner_with(BLIND_OUT);
     a.blind_out = BLIND_OUT;
-    a.path_a[1] = a.b.leaf();
-    a.path_b[1] = sponge::hash(0, [LEAF_0, a.a.leaf(), 0]);
-    a
+    with_paths(a)
 }
 
 fn signed(w: Witness) -> Witness {
     let mut s = w;
-    let nf_a = keys::nullifier(w.nk, w.c_mint_a, w.a.psi, w.index_a);
-    let nf_b = keys::nullifier(w.nk, w.c_mint_b, w.b.psi, w.index_b);
+    let nf_a = keys::nullifier(w.nk, w.c_mint, w.a.psi, w.index_a);
+    let nf_b = keys::nullifier(w.nk, w.c_mint, w.b.psi, w.index_b);
     let (r, z) = fixtures::sign_unit(message::join(nf_a, nf_b, w.out.leaf(), w.bound), NONCE);
     s.r = r;
     s.z = z;
@@ -110,13 +123,12 @@ fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
         w.ak,
         w.nk,
         w.ks,
+        w.c_mint,
         w.a,
-        w.c_mint_a,
         w.index_a,
         w.path_a,
         w.b,
         w.blind_b,
-        w.c_mint_b,
         w.index_b,
         w.path_b,
         w.r,
@@ -128,7 +140,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
 }
 
 #[test]
-fn kat_join_across_a_key_rotation() {
+fn kat_join_under_one_compliance_key() {
     let w = signed(unsigned());
     let (nf_a, nf_b, root, out_leaf, eph_x, ct) = run(w);
     assert(nf_a == KAT_NF_A);
@@ -174,11 +186,9 @@ fn rejects_reversed_inputs() {
     let w = unsigned();
     let mut s = w;
     s.a = w.b;
-    s.c_mint_a = w.c_mint_b;
     s.index_a = w.index_b;
     s.path_a = w.path_b;
     s.b = w.a;
-    s.c_mint_b = w.c_mint_a;
     s.index_b = w.index_a;
     s.path_b = w.path_a;
     s.out.parents = pack_parents(2, 1);
@@ -192,10 +202,65 @@ fn rejects_split_roots() {
     let _ = run(signed(w));
 }
 
-#[test(should_fail_with = "C_mint is not the key the note committed")]
-fn rejects_current_key_for_a_rotated_note() {
+// One index on both sides: the gap index_b - index_a - 1 wraps to p - 1.
+#[test(should_fail_with = "join inputs must be strictly index-ordered")]
+fn rejects_one_index_twice() {
     let mut w = unsigned();
-    w.c_mint_a = w.c_mint_b;
+    w.b = w.a;
+    w.index_b = w.index_a;
+    w.path_b = w.path_a;
+    w.out.parents = pack_parents(1, 1);
+    let _ = run(signed(w));
+}
+
+// The largest honest gap: index 0 and index 2^32 - 1, which meet only at the root.
+#[test]
+fn joins_the_first_and_the_last_index() {
+    let w = unsigned();
+    let last: Field = 0xffffffff;
+    let mut s = w;
+    s.index_a = 0;
+    s.index_b = last;
+    let mut node_a = w.a.leaf();
+    let mut node_b = w.b.leaf();
+    for i in 0..TREE_DEPTH - 1 {
+        s.path_a[i] = (0x100 + i) as Field;
+        s.path_b[i] = (0x200 + i) as Field;
+        node_a = sponge::hash(0, [node_a, s.path_a[i], i as Field]);
+        node_b = sponge::hash(0, [s.path_b[i], node_b, i as Field]);
+    }
+    s.path_a[TREE_DEPTH - 1] = node_b;
+    s.path_b[TREE_DEPTH - 1] = node_a;
+    s.out.parents = pack_parents(0, last);
+    let (_, _, root, _, _, _) = run(signed(s));
+    assert(root == sponge::hash(0, [node_a, node_b, (TREE_DEPTH - 1) as Field]));
+}
+
+#[test]
+fn joins_two_notes_minted_under_a_rotated_key() {
+    let w = signed(rotated(unsigned()));
+    let (nf_a, nf_b, _, _, _, _) = run(w);
+    let nk = grumpkin::fixed_base(fixtures::SPENDER_NK);
+    assert(
+        nf_a == keys::nullifier_from_compliance(ROTATED_COMPLIANCE_SECRET, nk.x, nk.y, 0x0a11ce, 1),
+    );
+    assert(
+        nf_b == keys::nullifier_from_compliance(ROTATED_COMPLIANCE_SECRET, nk.x, nk.y, 0x0b0b1e, 2),
+    );
+}
+
+// A note minted before a compliance key rotation joins a newer one only after a self-mint under the current key.
+#[test(should_fail_with = "C_mint is not the key the note committed")]
+fn rejects_inputs_minted_under_two_compliance_keys() {
+    let mut w = unsigned();
+    w.a.c_mint_x = grumpkin::fixed_base(ROTATED_COMPLIANCE_SECRET).x;
+    let _ = run(signed(with_paths(w)));
+}
+
+#[test(should_fail_with = "C_mint is not the key the note committed")]
+fn rejects_the_current_key_for_rotated_notes() {
+    let mut w = rotated(unsigned());
+    w.c_mint = fixtures::compliance_pk();
     let _ = run(signed(w));
 }
 
@@ -263,9 +328,9 @@ fn rejects_a_rule_on_the_output() {
     let _ = run(signed(w));
 }
 
-global KAT_NF_A: Field = 0x0b28012017b0de9ad700c4b92752ea7c92f3b010fae56aa61b6d3deccd21e7ad;
+global KAT_NF_A: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
 global KAT_NF_B: Field = 0x0090adae1941ac0605a397aad74e032f8a6f81ddcf72890b4bbd07fa706ba2a4;
-global KAT_ROOT: Field = 0x3053ced297e9574210c1a04254ec6bab8162945f1753712af86f9b6d5fde0280;
+global KAT_ROOT: Field = 0x11fb865471ce29f736620f382c482b74797b8a0559d18e2f4d40ca3538703a5e;
 global KAT_OUT_LEAF: Field = 0x2fdd5b69e09afa3cb4357a7c4d424235f6c75c8e50756c37600a58b84abd94b5;
 global KAT_CEK: Field = 0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2;
 global KAT_OUT_CT_4: Field = 0x0c4aedb3acdc8a4e2a89128a7d3bdde7483cee6d4c796e5183ec320aff4ae197;
@@ -278,7 +343,7 @@ fn an_account_owner_joins_inputs_under_two_blinds() {
     assert(
         nf_a
             == keys::nullifier_from_compliance(
-                ROTATED_COMPLIANCE_SECRET,
+                fixtures::COMPLIANCE_SECRET,
                 nk_d.x,
                 nk_d.y,
                 0x0a11ce,

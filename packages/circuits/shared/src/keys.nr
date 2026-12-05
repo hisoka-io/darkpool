@@ -18,21 +18,24 @@ pub fn account_owner(handle: Field, nk_x: Field) -> Field {
     sponge::hash(tags::OWNER_ACCOUNT, [handle, nk_x])
 }
 
-// The owner of an address: a key address carries AK, an account address its handle; both carry NK.x.
+// The owner of an address: a key address carries AK, an account address its handle; both carry NK.x. Equal to
+// owner() or account_owner(), computed with one permutation.
 pub fn address_owner(
     is_account: bool,
     ak: EmbeddedCurvePoint,
     handle: Field,
     nk_x: Field,
 ) -> Field {
-    let by_key = owner(ak, nk_x);
-    let by_account = account_owner(handle, nk_x);
-    if is_account {
-        by_account
-    } else {
+    if !is_account {
         grumpkin::assert_valid_point(ak, "address authority key not on Grumpkin");
-        by_key
     }
+    sponge::hash_3_or_2(
+        is_account,
+        tags::OWNER,
+        [ak.x, ak.y, nk_x],
+        tags::OWNER_ACCOUNT,
+        [handle, nk_x],
+    )
 }
 
 pub fn psi(cek: Field) -> Field {
@@ -47,10 +50,12 @@ pub fn nullifier(
     note_psi: Field,
     leaf_index: Field,
 ) -> Field {
-    sponge::hash(
-        tags::NF,
-        [grumpkin::ecdh_x(nk, c_mint), note_psi, leaf_index],
-    )
+    nullifier_from_shared(grumpkin::ecdh_x(nk, c_mint), note_psi, leaf_index)
+}
+
+// shared_x = (nk * C_mint).x = (c * NK).x.
+pub fn nullifier_from_shared(shared_x: Field, note_psi: Field, leaf_index: Field) -> Field {
+    sponge::hash(tags::NF, [shared_x, note_psi, leaf_index])
 }
 
 // Compliance side of the same value: (c * NK).x == (nk * C).x.
@@ -62,10 +67,7 @@ pub fn nullifier_from_compliance(
     leaf_index: Field,
 ) -> Field {
     let nk_pub = EmbeddedCurvePoint { x: nk_x, y: nk_y };
-    sponge::hash(
-        tags::NF,
-        [grumpkin::ecdh_x(c, nk_pub), note_psi, leaf_index],
-    )
+    nullifier_from_shared(grumpkin::ecdh_x(c, nk_pub), note_psi, leaf_index)
 }
 
 // Derives NK in circuit and returns (owner, NK.x): nk is never a free witness beside a free NK.

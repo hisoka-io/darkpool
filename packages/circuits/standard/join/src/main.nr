@@ -6,8 +6,9 @@ use ::shared::note::{Note, pack_parents};
 use ::shared::spend::KeystoreWitness;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
-// Both inputs belong to one spender (one key owner, or one account under one NK_d) and one signature covers them; a
-// two-key join is two joins.
+// Both inputs belong to one spender (one key owner, or one account under one NK_d), were minted under one compliance
+// key, and one signature covers them; a two-key join is two joins, and a note minted before a compliance key rotation
+// joins a newer one after a self-mint (split or transfer) under the current key.
 fn main(
     bound_params_hash: pub Field,
     time_word: pub Field,
@@ -18,13 +19,12 @@ fn main(
     ak: EmbeddedCurvePoint,
     nk: Field,
     keystore: KeystoreWitness,
+    c_mint: EmbeddedCurvePoint,
     note_a: Note,
-    c_mint_a: EmbeddedCurvePoint,
     index_a: Field,
     path_a: [Field; TREE_DEPTH],
     note_b: Note,
     blind_b: Field,
-    c_mint_b: EmbeddedCurvePoint,
     index_b: Field,
     path_b: [Field; TREE_DEPTH],
     sig_r: EmbeddedCurvePoint,
@@ -38,19 +38,16 @@ fn main(
     grumpkin::assert_valid_point(compliance_pk, "compliance key not on Grumpkin");
 
     let spender = spend::authorize(ak, nk, keystore, ks_root, time_word);
-    let (nullifier_a, root_a) =
-        spend::open_input(note_a, spender.owner, nk, c_mint_a, index_a, path_a);
-    let (nullifier_b, root_b) = spend::open_input(
-        note_b,
-        spender.self_owner(blind_b),
-        nk,
-        c_mint_b,
-        index_b,
-        path_b,
-    );
+    let key = spend::input_key(nk, c_mint);
+    let (nullifier_a, root_a) = spend::open_input_with(note_a, spender.owner, key, index_a, path_a);
+    let (nullifier_b, root_b) =
+        spend::open_input_with(note_b, spender.self_owner(blind_b), key, index_b, path_b);
     assert(root_a == root_b, "inputs must share a root");
-    // Strict order pins one canonical parents packing; the inclusion proof already bound both indexes to 32 bits.
-    assert((index_a as u32) < (index_b as u32), "join inputs must be strictly index-ordered");
+    // Strict order pins one canonical parents packing. The inclusion proofs bound both indexes below 2^32, so
+    // index_b - index_a - 1 is below 2^64 exactly when index_a < index_b (otherwise it wraps to about p); a u32 cast
+    // of each index would re-derive a 222-bit quotient instead.
+    let gap = index_b - index_a - 1;
+    assert((gap as u64) as Field == gap, "join inputs must be strictly index-ordered");
 
     assert(note_b.asset_id == note_a.asset_id, "input asset mismatch");
     assert(note_out.asset_id == note_a.asset_id, "output asset mismatch");
