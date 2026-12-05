@@ -462,6 +462,20 @@ fn settle_refuses_maker_change_to_a_third_owner() {
     let _ = run_settle(maker_signed(mk));
 }
 
+#[test(should_fail_with = "received parents not bound to input")]
+fn settle_refuses_unbound_maker_received_parents() {
+    let mut mk = maker_unsigned();
+    mk.out_a.parents = 0x99;
+    let _ = run_settle(maker_signed(mk));
+}
+
+#[test(should_fail_with = "change parents not bound to input")]
+fn settle_refuses_unbound_maker_change_parents() {
+    let mut mk = maker_unsigned();
+    mk.out_b.parents = 0x99;
+    let _ = run_settle(maker_signed(mk));
+}
+
 #[test(should_fail_with = "maker input is not the taker's want asset")]
 fn settle_refuses_a_maker_input_in_another_asset() {
     let mut mk = maker_unsigned();
