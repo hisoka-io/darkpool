@@ -5,12 +5,12 @@ import {
   GRUMPKIN_ORDER,
   TAG,
   TAG_LABELS,
+  accountNullifierScalar,
   accountOwner,
-  accountSpendScalars,
   add,
   addressHandle,
   fixedBase,
-  negate,
+  NoteFormatError,
 } from "../note/index.js";
 import {
   EMPTY_ROOT,
@@ -40,7 +40,7 @@ const P = FR_MODULUS;
 const Q = GRUMPKIN_ORDER;
 
 // Golden vector shared with Noir keystore_register and keystore_rotate tests.nr and evm Keystore.test.ts. Keys are
-// k * G for small k: spend key 2, next 3, guardian 5, fresh 1; the leaf names the base point 19 * G.
+// k * G for small k: spend key 2, next 3, guardian 5, fresh 1.
 const KAT = {
   chainId: 31337n,
   slot: 777n,
@@ -56,33 +56,33 @@ const KAT = {
   freshCommit:
     0x0c100fa2f637bb6af76fe5885bd35f791597a5def43e36fb7e9750f169cf4779n,
   rootRegistered:
-    0x093cd97a3a24292ce3b4db1cc797279cc7b8d4648271b4778538c093b36a6a19n,
+    0x0413f75f596aa8e0794d90fb8342c085b75132569bf0fc4af3c35598d36a880dn,
   rootScheduled:
-    0x265c5c08e3f833879a69751189d3aa2d9f59c05369135bf7bcaf12ec5ee32e39n,
+    0x2981e7a9ccf9e2b2fdf1c345823b57f9acc2dc311d9b97123ec42e2a301a76cen,
   rootRecovered:
-    0x0e0230e7ee6ba887cabe4f2a6a5a386cf77e4cc46ed1de2c86e2a8dec391836dn,
+    0x096cf99671a73673aedffb0ebbbc76793db90744ea99fce6b99966386d2a8bcdn,
   rootCancelled:
-    0x0a999fc7a43ce8b413cdaba9edaa426d596f8292bda8cd27e748aa2caf82c9f5n,
+    0x23b16605dc1154df27d0e8e00bdd20edfb0986bd9f4ab6cd8784c7803d8e5163n,
   leafRegistered:
-    0x202277be00eea697094911c0a88b727f8fc69c4795b737590449d24307578c2en,
+    0x277a98efba272d91abc4fea100bce63c9202026916820f700728aa57ef41e90fn,
   leafScheduled:
-    0x1cdd2f3b4a31ae340359f702cd17370c4236f735f75207ce157d014621ba2d1an,
+    0x1c9e295d8942f1ba06c8f4a0e34499acc36155ab80ed56b5f37c3df40f37c569n,
   leafRecovered:
-    0x05bec33eeb8c623dc743911f8b1fafd1323f104851db74422c1f272ffcb332d8n,
+    0x086c3a9bbce5c01c6ba1b4152acdae47b4ab3dfbd05c8dc2cd2c155753c141d1n,
   leafCancelled:
-    0x2914286991014bbe9ecc347153466d80b8cc1be39f943ad98140350bd3b2622an,
+    0x1e7aa70b03d1e14ef822e6e3a9e7e117179f195a6bc3196d8956989b12074322n,
   recoveryEta: 1_795_172_860n,
   msgSchedule:
-    0x05afc2083acb392812ce11e2607881a6392bfa77dac22f5001a66ad8e3d53685n,
+    0x0c53e2688f38e10ec5a20ae34b274b3d4e95fba802546fd17525fce08f630a7bn,
   // fixtures::sign(2, msgSchedule, 0x1234567) in Noir.
   sigSchedule: {
     r: {
       x: 0x018e8c4570ca96d7f6da120d441dd6f76886e7c981ee5f0e8afac37cbedd4af3n,
       y: 0x0eddda774026e91fa1d3e0e6f154bef3beba1330490c588fb640ebff60690bd6n,
     },
-    z: 0x048e8cd363c50e6cc66ae84b12aba654a2c1990893ac4040ad4d8dec918c56d3n,
+    z: 0x11c17c2aa745098a38f16e46871ed2d7f0125d4f15fa3b461403c0695043289dn,
   },
-  // The circuit fixtures' account address: blind 0x0b11d, address scalar 42 (base 19 plus tweak 23).
+  // The circuit fixtures' account address: blind 0x0b11d, address nullifier scalar 42.
   handle: 0x11b602deb9dc0447a72666ea32c80cbaa1f502aa581b7e318c75cbde95984267n,
   addressNkX:
     0x1043dd984b697ba6c4861b6e33bd8bad627385a2598c7f669879663d8b521addn,
@@ -107,7 +107,6 @@ async function registered(): Promise<KeystoreLeaf> {
   return registrationLeaf({
     slot: KAT.slot,
     accSecret: KAT.accSecret,
-    nkHash: (await fixedBase(19n)).x,
     spendKey: k.owner,
     recoveryKey: k.guardian,
   });
@@ -279,7 +278,6 @@ describe("keystore KAT (shared with Noir and Solidity)", () => {
 describe("keystore mutation rules (mirror of the rotate circuit)", () => {
   const leaf = (over: Partial<KeystoreLeaf>): KeystoreLeaf => ({
     accountId: KAT.account,
-    nkHash: 0x3333n,
     version: 2n,
     spendCommit: KAT.ownerCommit,
     recoveryCommit: KAT.recoveryCommit,
@@ -457,27 +455,33 @@ describe("account owners and address points", () => {
     for (const a of items) expect(a).not.toContain(base.x);
   });
 
-  // Red-team T7, wallet side: the pair the spend circuit takes for every range of nk + rn.
-  it("picks the spend scalars whose points the circuit accepts", async () => {
+  // Red-team T7, wallet side: the one scalar the spend circuit takes for every range of nk + rn.
+  it("picks the nullifier scalar whose point is the address point up to sign", async () => {
     const check = async (nk: bigint, rn: bigint) => {
-      const w = accountSpendScalars(nk, rn);
-      expect(w.nk).toBeLessThan(P);
-      expect(w.rn).toBeLessThan(P);
+      const s = accountNullifierScalar(nk, rn);
+      expect(s).toBeLessThan(P);
       const address = await add(await fixedBase(nk), await fixedBase(rn));
-      const nkD = await fixedBase(w.nk);
-      expect(nkD.x).toBe(address.x);
-      const base = await add(nkD, negate(await fixedBase(w.rn)));
-      expect(base.x).toBe((await fixedBase(nk)).x);
-      return w;
+      expect((await fixedBase(s)).x).toBe(address.x);
+      return s;
     };
     // below p: the sum as is
-    expect(await check(19n, 23n)).toEqual({ nk: 42n, rn: 23n });
+    expect(await check(19n, 23n)).toBe(42n);
     // at or above q: the sum less q
-    const above = await check((1n << 253n) + 1n, 1n << 253n);
-    expect(above.nk).toBe((1n << 254n) + 1n - Q);
-    // in [p, q): q minus the sum, with the moved tweak
-    const between = await check(1n << 253n, P - (1n << 253n) + 3n);
-    expect(between.nk).toBe(Q - P - 3n);
-    expect(between.rn).not.toBe(P - (1n << 253n) + 3n);
+    expect(await check((1n << 253n) + 1n, 1n << 253n)).toBe(
+      (1n << 254n) + 1n - Q,
+    );
+    // in [p, q): q minus the sum, whose point is the negated address point
+    expect(await check(1n << 253n, P - (1n << 253n) + 3n)).toBe(Q - P - 3n);
+    // the mod-p reduction names another point
+    const wrong = await fixedBase(((1n << 253n) + (1n << 253n) + 1n) % P);
+    const address = await add(
+      await fixedBase((1n << 253n) + 1n),
+      await fixedBase(1n << 253n),
+    );
+    expect(wrong.x).not.toBe(address.x);
+  });
+
+  it("refuses an address scalar that is zero mod q", () => {
+    expect(() => accountNullifierScalar(Q - 5n, 5n)).toThrow(NoteFormatError);
   });
 });

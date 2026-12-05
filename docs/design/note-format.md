@@ -121,8 +121,8 @@ nf = H_NF([(nk * C_mint).x, psi, leaf_index])
 
 - The spender derives `NK = nk * G` inside the circuit and proves the owner from `NK.x`: `H_OWNER([AK.x, AK.y, NK.x])`
   for a key owner, `H_OWNER_ACCOUNT([handle, NK.x])` for a keystore account (`docs/design/keystore.md` section 6);
-  `nk` is never a free witness beside a free `NK`. `NK` is the point of the note's own address; an account spend also
-  proves it is the account's base point plus that address's tweak, and the nullifier still reads `nk` alone.
+  `nk` is never a free witness beside a free `NK`. `NK` is the point of the note's own address, for both owner kinds,
+  and the nullifier reads `nk` alone.
 - `C_mint` is a witness point, checked on the curve and equal in x to the leaf's `c_mint_x`, so a compliance key
   rotation never gives an old note a second nullifier. The twin `-C_mint` has the same x and gives
   `(nk * -C_mint).x == (nk * C_mint).x`: the same nullifier, so no second one exists. The tests cover even and odd

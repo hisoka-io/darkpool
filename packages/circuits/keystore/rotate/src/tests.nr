@@ -12,9 +12,8 @@ global SLOT: Field = 777;
 global ACC_SECRET: Field = 0x0a11ce5ec2e7;
 global NOW: u64 = 1795000000;
 global NONCE: Field = 0x1234567;
-// The account's base nullifier scalar and one address tweak; the leaf holds (NK_BASE * G).x.
-global NK_BASE: Field = 19;
-global RN: Field = 23;
+// One address's nullifier scalar; the keystore leaf names no nullifier point.
+global NK_D: Field = 42;
 
 // Small secret keys, so the fixture signer can reduce each signature exactly.
 global OWNER_SK: u8 = 2;
@@ -60,7 +59,6 @@ fn zero_path() -> [Field; KS_DEPTH] {
 fn leaf(version: Field, spend: Field, recovery: Field, pending: Field, eta: u64) -> Leaf {
     Leaf {
         account_id: acc(),
-        nk_hash: grumpkin::fixed_base(NK_BASE).x,
         version,
         spend_commit: spend,
         recovery_commit: recovery,
@@ -109,12 +107,11 @@ fn spend(sk: u8, now: u64, l: Leaf) -> Field {
         slot: SLOT,
         acc_secret: ACC_SECRET,
         blind: 0x0b11d,
-        rn: RN,
         leaf: l,
         path: path(),
     };
     let root = sparse_root(l.hash(), SLOT, path());
-    let _ = authorize(key(sk), NK_BASE + RN, ks, root, now as Field);
+    let _ = authorize(key(sk), NK_D, ks, root, now as Field);
     root
 }
 
@@ -143,21 +140,21 @@ global KAT_RECOVERY_COMMIT: Field =
 global KAT_NEXT_COMMIT: Field = 0x22b2f922731b03c283d3fa0dc3b748650b6213fd1a70560be7d8e51f9138e32b;
 global KAT_FRESH_COMMIT: Field = 0x0c100fa2f637bb6af76fe5885bd35f791597a5def43e36fb7e9750f169cf4779;
 global KAT_ROOT_REGISTERED: Field =
-    0x093cd97a3a24292ce3b4db1cc797279cc7b8d4648271b4778538c093b36a6a19;
+    0x0413f75f596aa8e0794d90fb8342c085b75132569bf0fc4af3c35598d36a880d;
 global KAT_ROOT_SCHEDULED: Field =
-    0x265c5c08e3f833879a69751189d3aa2d9f59c05369135bf7bcaf12ec5ee32e39;
+    0x2981e7a9ccf9e2b2fdf1c345823b57f9acc2dc311d9b97123ec42e2a301a76ce;
 global KAT_ROOT_RECOVERED: Field =
-    0x0e0230e7ee6ba887cabe4f2a6a5a386cf77e4cc46ed1de2c86e2a8dec391836d;
+    0x096cf99671a73673aedffb0ebbbc76793db90744ea99fce6b99966386d2a8bcd;
 global KAT_ROOT_CANCELLED: Field =
-    0x0a999fc7a43ce8b413cdaba9edaa426d596f8292bda8cd27e748aa2caf82c9f5;
+    0x23b16605dc1154df27d0e8e00bdd20edfb0986bd9f4ab6cd8784c7803d8e5163;
 global KAT_LEAF_SCHEDULED: Field =
-    0x1cdd2f3b4a31ae340359f702cd17370c4236f735f75207ce157d014621ba2d1a;
+    0x1c9e295d8942f1ba06c8f4a0e34499acc36155ab80ed56b5f37c3df40f37c569;
 global KAT_LEAF_RECOVERED: Field =
-    0x05bec33eeb8c623dc743911f8b1fafd1323f104851db74422c1f272ffcb332d8;
+    0x086c3a9bbce5c01c6ba1b4152acdae47b4ab3dfbd05c8dc2cd2c155753c141d1;
 global KAT_LEAF_CANCELLED: Field =
-    0x2914286991014bbe9ecc347153466d80b8cc1be39f943ad98140350bd3b2622a;
+    0x1e7aa70b03d1e14ef822e6e3a9e7e117179f195a6bc3196d8956989b12074322;
 global KAT_SCHEDULE_MESSAGE: Field =
-    0x05afc2083acb392812ce11e2607881a6392bfa77dac22f5001a66ad8e3d53685;
+    0x0c53e2688f38e10ec5a20ae34b274b3d4e95fba802546fd17525fce08f630a7b;
 
 fn kat_run(
     op: u8,
@@ -362,7 +359,6 @@ fn schedule_by_the_spend_key() {
     );
     assert(out.leaf.pending_eta == NOW + 172800);
     assert(out.leaf.account_id == old.account_id);
-    assert(out.leaf.nk_hash == old.nk_hash);
     assert(out.leaf.version == 2);
 }
 
@@ -1004,7 +1000,6 @@ fn every_op_increments_the_version_and_keeps_the_statics() {
         let out = run(ops[i], NOW, fresh(), signers[i], kc(NEXT_SK), expected[i]);
         assert(out.leaf.version == fresh().version + 1);
         assert(out.leaf.account_id == acc());
-        assert(out.leaf.nk_hash == grumpkin::fixed_base(NK_BASE).x);
         assert(out.new_root != out.old_root);
     }
 }
@@ -1016,6 +1011,6 @@ fn kat_schedule_signature() {
     let (r, z) = fixtures::sign(OWNER_SK, KAT_SCHEDULE_MESSAGE, NONCE);
     assert(r.x == 0x018e8c4570ca96d7f6da120d441dd6f76886e7c981ee5f0e8afac37cbedd4af3);
     assert(r.y == 0x0eddda774026e91fa1d3e0e6f154bef3beba1330490c588fb640ebff60690bd6);
-    assert(z == 0x048e8cd363c50e6cc66ae84b12aba654a2c1990893ac4040ad4d8dec918c56d3);
+    assert(z == 0x11c17c2aa745098a38f16e46871ed2d7f0125d4f15fa3b461403c0695043289d);
     grumpkin::assert_schnorr(key(OWNER_SK), r, z, KAT_SCHEDULE_MESSAGE);
 }

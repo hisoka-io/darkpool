@@ -7,10 +7,9 @@ use ::shared::keystore::{
 
 global SLOT: Field = 777;
 global ACC_SECRET: Field = 0x0a11ce5ec2e7;
-global NK_BASE: Field = 19;
 
-global ROOT_AFTER: Field = 0x093cd97a3a24292ce3b4db1cc797279cc7b8d4648271b4778538c093b36a6a19;
-global LEAF: Field = 0x202277be00eea697094911c0a88b727f8fc69c4795b737590449d24307578c2e;
+global ROOT_AFTER: Field = 0x0413f75f596aa8e0794d90fb8342c085b75132569bf0fc4af3c35598d36a880d;
+global LEAF: Field = 0x277a98efba272d91abc4fea100bce63c9202026916820f700728aa57ef41e90f;
 global SPEND_COMMIT: Field = 0x1a6831f03ec9cc96834ec1f3e8871b5912487c97acaaa7254c4be3343f660b7e;
 global RECOVERY_COMMIT: Field = 0x211ee7eeaf15d3d146fb9f766685c6bc0e1162cf91bba78380acfcff5a0bcc11;
 
@@ -24,17 +23,12 @@ fn zero_path() -> [Field; KS_DEPTH] {
     z
 }
 
-fn nk_hash() -> Field {
-    grumpkin::fixed_base(NK_BASE).x
-}
-
 #[test]
 fn kat_register_into_the_empty_tree() {
     let (old_root, new_root, leaf, spend, recovery) = main(
         SLOT,
         zero_path(),
         ACC_SECRET,
-        nk_hash(),
         grumpkin::fixed_base(2),
         true,
         grumpkin::fixed_base(5),
@@ -54,7 +48,6 @@ fn kat_second_registration_of_a_taken_slot_proves_a_stale_root() {
         SLOT,
         zero_path(),
         ACC_SECRET,
-        nk_hash(),
         grumpkin::fixed_base(2),
         true,
         grumpkin::fixed_base(5),
@@ -72,7 +65,6 @@ fn kat_neighbour_slot_registration_proves_the_current_root() {
         SLOT - 1,
         path,
         0x5eed,
-        nk_hash(),
         grumpkin::fixed_base(2),
         false,
         grumpkin::fixed_base(5),
@@ -101,7 +93,6 @@ fn register_writes_the_first_leaf_into_an_empty_slot() {
         SLOT,
         zero_path(),
         ACC_SECRET,
-        nk_hash(),
         grumpkin::fixed_base(2),
         true,
         grumpkin::fixed_base(5),
@@ -109,7 +100,6 @@ fn register_writes_the_first_leaf_into_an_empty_slot() {
     let account = account_id(SLOT, ACC_SECRET);
     let expected = Leaf {
         account_id: account,
-        nk_hash: nk_hash(),
         version: 1,
         spend_commit: key_commit(account, grumpkin::fixed_base(2)),
         recovery_commit: recovery_commit(account, grumpkin::fixed_base(5)),
@@ -127,7 +117,6 @@ fn register_without_recovery_key_leaves_it_zero() {
         SLOT,
         zero_path(),
         ACC_SECRET,
-        nk_hash(),
         grumpkin::fixed_base(2),
         false,
         grumpkin::fixed_base(5),
@@ -142,7 +131,6 @@ fn register_binds_the_account_to_its_slot() {
         5,
         zero_path(),
         ACC_SECRET,
-        nk_hash(),
         grumpkin::fixed_base(2),
         false,
         grumpkin::fixed_base(5),
@@ -151,7 +139,6 @@ fn register_binds_the_account_to_its_slot() {
         6,
         zero_path(),
         ACC_SECRET,
-        nk_hash(),
         grumpkin::fixed_base(2),
         false,
         grumpkin::fixed_base(5),

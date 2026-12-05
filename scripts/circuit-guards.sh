@@ -10,9 +10,8 @@ BASELINE_POS_SITES=8           # guard 5: Poseidon2::hash( call surface
 BASELINE_SCALARFIELD_SITES=0   # guard 9: ScalarField tokens (alias / generic-propagation tripwire)
 BASELINE_HINT_SITES=0          # guard 11: `unconstrained`/`unsafe` sites outside vendor; each must be bound
                                # by a following constraint
-BASELINE_EMBEDDED_CURVE_SITES=5 # guard 12: fixed_base_scalar_mul( / multi_scalar_mul( / embedded_curve_add(
-                               # call surface (Grumpkin black boxes); the add site is grumpkin::sub, whose
-                               # callers pass fixed-base outputs only and check the result on the curve
+BASELINE_EMBEDDED_CURVE_SITES=4 # guard 12: fixed_base_scalar_mul( / multi_scalar_mul( / embedded_curve_add(
+                               # call surface (Grumpkin black boxes)
 
 fail=0
 red() { echo "FAIL (guard $1): $2"; fail=1; }

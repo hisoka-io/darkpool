@@ -9,8 +9,6 @@ import { KeystoreInputError, KeystoreTransitionError } from "./errors.js";
 
 export interface KeystoreLeaf {
   readonly accountId: bigint;
-  /** x of the account's base nullifier point NK; an address of the account carries NK + rn * G. */
-  readonly nkHash: bigint;
   readonly version: bigint;
   readonly spendCommit: bigint;
   readonly recoveryCommit: bigint;
@@ -74,7 +72,6 @@ export async function leafHash(leaf: KeystoreLeaf): Promise<bigint> {
   assertU64("pendingEta", leaf.pendingEta);
   return hash(TAG.KS_LEAF, [
     leaf.accountId,
-    leaf.nkHash,
     leaf.version,
     leaf.spendCommit,
     leaf.recoveryCommit,
@@ -114,15 +111,12 @@ export function liveSpendCommit(leaf: KeystoreLeaf, now: bigint): bigint {
 export async function registrationLeaf(args: {
   slot: bigint;
   accSecret: bigint;
-  nkHash: bigint;
   spendKey: AffinePoint;
   recoveryKey?: AffinePoint;
 }): Promise<KeystoreLeaf> {
-  assertField("nkHash", args.nkHash);
   const account = await accountId(args.slot, args.accSecret);
   return {
     accountId: account,
-    nkHash: args.nkHash,
     version: 1n,
     spendCommit: await keyCommit(account, args.spendKey),
     recoveryCommit:

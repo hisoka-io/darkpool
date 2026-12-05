@@ -169,41 +169,18 @@ export async function accountOwner(
   ).toBigInt();
 }
 
-export interface AccountSpendScalars {
-  // the spend circuit's nk: the address scalar (nk + rn) mod q, negated when it lands in [p, q)
-  readonly nk: bigint;
-  // the spend circuit's rn: chosen so that nk * G - rn * G is +-NK, the base point the keystore leaf names
-  readonly rn: bigint;
-}
-
 function modQ(v: bigint): bigint {
   const r = v % GRUMPKIN_ORDER;
   return r < 0n ? r + GRUMPKIN_ORDER : r;
 }
 
-// The witness pair an account spend proves for the address with tweak rn. The address scalar s = (nk + rn) mod q is
-// proven as is when below p; otherwise as q - s, whose point is -NK_d, and then the tweak moves to r = -(2nk + rn)
-// mod q so that -NK_d - r * G = NK (or to r = -rn, giving -NK, if that one is below p). Reducing nk + rn mod p
-// instead names another point, which the circuit refuses.
-export function accountSpendScalars(
-  nk: bigint,
-  rn: bigint,
-): AccountSpendScalars {
+// The nullifier scalar an account spend proves for the address with base scalar nk and tweak rn: s = (nk + rn) mod q,
+// or q - s when s lands in [p, q) (same x, so the same owner and nullifier). Reducing nk + rn mod p instead names
+// another point, which the circuit refuses.
+export function accountNullifierScalar(nk: bigint, rn: bigint): bigint {
   const s = modQ(nk + rn);
   if (s === 0n) throw new NoteFormatError("address scalar is zero mod q");
-  if (rn <= 0n || rn >= FR_MODULUS)
-    throw new NoteFormatError(
-      "address tweak must be a non-zero element of BN254 Fr",
-    );
-  if (s < FR_MODULUS) return { nk: s, rn };
-  return { nk: GRUMPKIN_ORDER - s, rn: moveTweak(nk, rn) };
-}
-
-function moveTweak(nk: bigint, rn: bigint): bigint {
-  for (const candidate of [modQ(-(2n * nk + rn)), modQ(-rn)]) {
-    if (candidate < FR_MODULUS) return candidate;
-  }
-  throw new NoteFormatError("no tweak witness below p for this address");
+  return s < FR_MODULUS ? s : GRUMPKIN_ORDER - s;
 }
 
 export async function psiFromCek(cek: bigint): Promise<bigint> {

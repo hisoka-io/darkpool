@@ -20,17 +20,15 @@ pub global ASSET: Field = 0x11234567890123456789012345678901234567890;
 pub global TIME_WORD: Field = 0x713fa4f000000000713fb300;
 pub global HOOK_ROOT: Field = 0;
 
-// A keystore account spender: slot, account secret, the base nullifier scalar the leaf names, one address's tweak and
-// handle blind. The address scalar ACCOUNT_NK + ACCOUNT_RN does not wrap, so it is the spend's nk as is. The live
-// spend key is spender_ak(), so sign_unit signs for the account too.
+// A keystore account spender: slot, account secret, one address's nullifier scalar and handle blind. The live spend
+// key is spender_ak(), so sign_unit signs for the account too.
 pub global ACCOUNT_SLOT: Field = 777;
 pub global ACCOUNT_SECRET: Field = 0x0a11ce5ec2e7;
-pub global ACCOUNT_NK: Field = 19;
-pub global ACCOUNT_RN: Field = 23;
+pub global ACCOUNT_NK_D: Field = 42;
 pub global ACCOUNT_BLIND: Field = 0x0b11d;
 
 pub fn account_nk_d() -> Field {
-    ACCOUNT_NK + ACCOUNT_RN
+    ACCOUNT_NK_D
 }
 
 pub fn account_id() -> Field {
@@ -40,7 +38,6 @@ pub fn account_id() -> Field {
 pub fn account_leaf() -> Leaf {
     Leaf {
         account_id: account_id(),
-        nk_hash: grumpkin::fixed_base(ACCOUNT_NK).x,
         version: 1,
         spend_commit: keystore::key_commit(account_id(), spender_ak()),
         recovery_commit: 0,
@@ -79,7 +76,6 @@ pub fn account_keystore() -> KeystoreWitness {
         slot: ACCOUNT_SLOT,
         acc_secret: ACCOUNT_SECRET,
         blind: ACCOUNT_BLIND,
-        rn: ACCOUNT_RN,
         leaf: account_leaf(),
         path: account_path(),
     }
@@ -92,10 +88,8 @@ pub fn key_keystore() -> KeystoreWitness {
         slot: 0,
         acc_secret: 0,
         blind: 0,
-        rn: 0,
         leaf: Leaf {
             account_id: 0,
-            nk_hash: 0,
             version: 0,
             spend_commit: 0,
             recovery_commit: 0,

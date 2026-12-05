@@ -18,22 +18,22 @@ export const NOTE_CIRCUITS = [
   {
     name: "withdraw",
     vkHash:
-      "0x17d1970a8f254a1a47655473da52fe99569ac828f9aff7258884f4c7e9e98985",
+      "0x06fc59badbc4879803416f1be503432b44cb5af1021c525f7b0c929d30213298",
   },
   {
     name: "transfer",
     vkHash:
-      "0x1c5e30352c661edbc8947ce931df51c8af8df1b65893a1390f0e8ca9d8378eee",
+      "0x10c94d4fac6f07fca9316750cfc125e47b2080fc1cd4337c15c0464664928797",
   },
   {
     name: "split",
     vkHash:
-      "0x11c17c75fc2bcf425487f7902c90b09f748e3e2ac08d58b8de12fe85e8d4fd88",
+      "0x1a2454687ddafba0d79c1b479effb1be71d53e2eeb41550793c4de7e2fb5234e",
   },
   {
     name: "join",
     vkHash:
-      "0x03d64652185eec0bb39adb8599e7f47f171eb61a629cda7346c337bff97fb8b7",
+      "0x035236ef0553c15a10b7a3610be5bed399c4f0875278ba9b43b9aecc8a45a200",
   },
   {
     name: "posting",
@@ -48,11 +48,11 @@ export const KEYSTORE_PINS = [
   {
     name: "keystore_register",
     vkHash:
-      "0x25027a100cfc9681f1d860505b08f82e704cc93752b1db3017f61832167c558b",
+      "0x1ab743392592614a8c73727b46c909166643cd77a54abd87d69f184ead1a472d",
   },
   {
     name: "keystore_rotate",
     vkHash:
-      "0x215fe4b05de240b3ddd7750961d9bd99843dbb59ecfb44abd08ade32d506e80e",
+      "0x0579e383840ff339aed427b595db2dd512475df924959caddf4174dadb8ae97b",
   },
 ];

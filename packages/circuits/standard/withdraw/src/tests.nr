@@ -406,7 +406,7 @@ fn account_change_under_another_nullifier_point_is_refused() {
     let mut w = account(unsigned(fixtures::SPENDER_NK));
     w.change.owner = keys::account_owner(
         keys::handle(fixtures::account_id(), CHANGE_BLIND),
-        grumpkin::fixed_base(fixtures::ACCOUNT_NK).x,
+        grumpkin::fixed_base(fixtures::ACCOUNT_NK_D + 1).x,
     );
     let _ = run(signed(w));
 }

@@ -13,8 +13,6 @@ pub struct KeystoreWitness {
     pub acc_secret: Field,
     // blind of the input's handle, H_HANDLE([account_id, blind])
     pub blind: Field,
-    // the address tweak: the input's NK_d = NK + rn * G, NK the account's base point in its keystore leaf
-    pub rn: Field,
     pub leaf: Leaf,
     pub path: [Field; KS_DEPTH],
 }
@@ -43,7 +41,9 @@ impl Spender {
 
 // Both owner kinds run the same constraints and read the same public inputs (ks_root, time_word); is_account selects
 // which owner the input carries and whether the keystore leaf binds. nk is the nullifier scalar of the input's own
-// address, and the nullifier comes from it alone: any accepted nk has nk * G = +-NK_d, the same x and nullifier.
+// address, and the nullifier comes from it alone: any accepted nk has nk * G = +-NK_d, the same x and nullifier. The
+// keystore leaf names no nullifier point: the owner already fixes NK_d.x, so a relation to an account-wide point would
+// add no spend property.
 pub fn authorize(
     ak: EmbeddedCurvePoint,
     nk: Field,
@@ -58,14 +58,11 @@ pub fn authorize(
 
     let account = keystore::account_id(ks.slot, ks.acc_secret);
     let by_account = keys::account_owner(keys::handle(account, ks.blind), nk_pub.x);
-    let base = grumpkin::sub(nk_pub, grumpkin::fixed_base(ks.rn));
     let (now, _) = context::split_time_word(time_word);
     let key_ok = keystore::key_commit(account, ak) == ks.leaf.live_spend_commit(now);
     let root = keystore::sparse_root(ks.leaf.hash(), ks.slot, ks.path);
     if ks.is_account {
-        assert(grumpkin::is_on_curve(base), "account nullifier point is the identity");
         assert(ks.leaf.account_id == account, "keystore leaf belongs to another account");
-        assert(ks.leaf.nk_hash == base.x, "nullifier key is not the account's");
         assert(key_ok, "key not authorised by the keystore");
         assert(root == ks_root, "keystore leaf not under the keystore root");
     }

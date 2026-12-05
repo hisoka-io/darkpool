@@ -28,7 +28,7 @@ verifiers land with the pool wiring.
 account_id      = H_KS_ACCOUNT([slot, acc_secret])
 key_commit      = H_KS_KEY([account_id, K.x, K.y])                 spend key or scheduled key
 recovery_commit = H_KS_RECOVERY([account_id, R.x, R.y])            0 = no recovery key
-leaf            = H_KS_LEAF([account_id, nk_hash, version, spend_commit, recovery_commit,
+leaf            = H_KS_LEAF([account_id, version, spend_commit, recovery_commit,
                              pending_commit, pending_eta])
 node            = Poseidon2([left, right, level])                  empty leaf 0, depth 20
 ```
@@ -42,8 +42,8 @@ empty tree is 0) and is pinned in Noir (`keystore.nr`, recomputed by a test), Ty
 recomputed by `KeystoreTree.create`) and Solidity (`Keystore.EMPTY_ROOT`, compared with the TypeScript tree by
 `Keystore.test.ts`).
 
-- `account_id` commits to its slot. It is written once, by `register`, and every mutation copies it and `nk_hash`
-  from the old leaf, so an account has exactly one leaf position and one base nullifier point for life.
+- `account_id` commits to its slot. It is written once, by `register`, and every mutation copies it from the old
+  leaf, so an account has exactly one leaf position for life. The leaf names no nullifier point (section 6).
   A thief who learns `acc_secret` cannot reach the account's notes from another slot.
 - `version` grows by one per mutation, so a slot never holds the same leaf twice and a root never returns. That
   makes every signed transition single-use and lets `supersededAt` be written once per root.
@@ -59,7 +59,7 @@ recomputed by `KeystoreTree.create`) and Solidity (`Keystore.EMPTY_ROOT`, compar
 
 Every mutation is one proof that rewrites the account's leaf from `old_root` to `new_root` at a public slot, and
 every one publishes the new leaf's mutable fields (`version`, the three commitments, `pending_eta`). A holder of
-the account statics (`account_id`, `nk_hash`) can therefore always open the current leaf from public data. This
+the account's slot and `account_id` can therefore always open the current leaf from public data. This
 matters in a theft: after a thief schedules its own key, the owner still opens its leaf (the thief's commitment
 is public), so it can keep spending with the still-valid key until the eta and can cancel or overwrite the
 schedule. After a RECOVER the owner likewise opens its leaf, keeps spending until the eta and can cancel.
@@ -84,7 +84,7 @@ schedule. After a RECOVER the owner likewise opens its leaf, keeps spending unti
   transition on the successor is how honest mutations carry over (the retired instance is no longer read by
   DarkPool). A fresh deployment of the keystore has different leaves.
 - **Guardians recover without `acc_secret`.** Rotations read `account_id` from the old leaf; registration alone
-  derives it from the slot. Guardians hold `(slot, account_id, nk_hash)` from setup and read the rest from events.
+  derives it from the slot. Guardians hold `(slot, account_id)` from setup and read the rest from events.
 - **Contest semantics.** Every pending key, scheduled or recovered, waits 48 h, and the live spend key may cancel
   it or replace it with its own schedule until its eta. A RECOVER likewise replaces any schedule that is not yet
   live. Once a pending key is live, CANCEL refuses ("scheduled key already live"): the pending key is then the live
@@ -223,33 +223,37 @@ value tells apart:
 key owner      = H_OWNER([AK_d.x, AK_d.y, NK_d.x])          tag hisoka.howl.owner            0x665812e0bacdba9a
 handle_d       = H_HANDLE([account_id, blind_d])            tag hisoka.howl.owner.handle     0x4577f17b553a6373
 account owner  = H_OWNER_ACCOUNT([handle_d, NK_d.x])        tag hisoka.howl.owner.account    0x1872ffb67dc742d1
-NK_d           = NK + rn_d * G                              leaf.nk_hash = NK.x
+NK_d           = NK + rn_d * G                              wallet-side; no circuit proves it
 ```
 
 - **Addresses.** An account address carries `handle_d`, `NK_d` and `V_d`, each from its own per-address value (a
   blind, a nullifier tweak, a view tweak), so two addresses of one account share no item: not the handle, not the
-  nullifier point, not the view point (tested in Noir and TypeScript). The keystore leaf keeps the base point `NK`
-  only. A payer computes the owner from `handle_d` and `NK_d.x` and never sees `account_id`; the payment output binds
+  nullifier point, not the view point (tested in Noir and TypeScript). The wallet derives `NK_d` from an account-wide
+  `NK` and a per-address tweak; the keystore leaf names neither. A payer computes the owner from `handle_d` and `NK_d.x` and never sees `account_id`; the payment output binds
   ciphertext word 4 (`NK_d.x`, which compliance needs for `c * NK_d`) as it does for a key address. Payments,
   deposits and postings take either kind of address.
 - **The spend** (`shared::spend::authorize`), privately: the nullifier scalar `nk` of the input's own address (the
   wallet's mod-q witness, below) gives `NK_d = nk * G`, whose x enters the owner and whose scalar alone gives the
   nullifier. For an account owner the circuit also proves: the owner opens to `(account_id, blind_d, NK_d.x)`;
-  `account_id` derives from `(slot, acc_secret)`; `NK_d - rn_d * G` is a valid point whose x is the leaf's `nk_hash`;
-  the key that signs the action is the leaf's key live at `now` (the low word of the time word); the leaf is in
+  `account_id` derives from `(slot, acc_secret)`; the key that signs the action is the leaf's key live at `now` (the low word of the time word); the leaf is in
   `ks_root`. A key owner passes `is_account = false` and an all-zero keystore witness, which nothing binds.
 - **One statement.** Every spend carries `ks_root` beside the time word (`bound, time_word, ks_root, hook_root, C.x,
 C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every spend, so key-owned and
   account-owned spends look identical on chain; a key owner passes the current root, which its proof leaves
   unconstrained.
+- **No base-point relation.** The spend does not prove `NK_d = NK + rn_d * G` against an account-wide point in the
+  leaf. The owner already fixes `NK_d.x` and the nullifier reads only the scalar behind it, so the relation would add
+  no spend property; it would only pin one base nullifier point per account, at 656 gates on every spend. Spend
+  authority is the handle opening (`account_id`, bound to its slot), the leaf's live key and the knowledge of
+  `nk_d`. The relation is on the outside review list with the rest of the nullifier design.
 - **One nullifier per note** (red-team T7). The nullifier reads one scalar, the one whose G-multiple's x is the
-  owner's `NK_d.x`, so every accepted witness is `+-nk_d mod q` with the same nullifier. Tested: the base scalar
-  negated (`q - nk`) and the tweak negated (as `q - rn` and as `p - rn`) fail; both negated give the same nullifier;
-  `nk + rn` reduced mod p instead of mod q fails in both overflow ranges.
+  owner's `NK_d.x`, so every accepted witness is `+-nk_d mod q` with the same nullifier. Tested: a wallet that
+  combines the base scalar negated (`q - nk`) or the tweak negated (as `q - rn` and as `p - rn`) names another point
+  and fails; both negated give the same nullifier; `nk + rn` reduced mod p instead of mod q fails in both overflow
+  ranges.
 - **The mod-q witness.** The address scalar `s = (nk + rn_d) mod q` is proven as is when below p. When it falls in
-  `[p, q)` (probability about 2^-127) the wallet proves `q - s`, whose point is `-NK_d`, and moves the tweak witness to
-  `-(2nk + rn_d) mod q` (or `-rn_d mod q`), so that `-NK_d - r * G` is `+-NK` (`accountSpendScalars` in
-  `@hisoka/wallets`, tested at each range).
+  `[p, q)` (probability about 2^-127) the wallet proves `q - s`, whose point is `-NK_d` with the same x
+  (`accountNullifierScalar` in `@hisoka/wallets`, tested at each range).
 - **Costs, measured** (bb gates, before any trim): the keystore owner slot with `ks_root` membership adds 2,372
   (withdraw) to 2,520 (join) gates; the per-address point (`NK_d - rn_d * G` on the curve, x equal to the leaf's)
   adds 656 more; the account-id pin of self outputs adds 147 per output; the payee kind adds 78 to transfer and the

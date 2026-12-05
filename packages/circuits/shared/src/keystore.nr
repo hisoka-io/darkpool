@@ -5,11 +5,11 @@
 //! (private) mutation are additions.
 //!
 //! Invariants the circuits rely on:
-//! - account_id commits to its slot (written once, by `register`) and every mutation copies account_id and nk_hash
-//!   from the old leaf, so an account has one leaf position and one base nullifier point forever.
+//! - account_id commits to its slot (written once, by `register`) and every mutation copies it from the old leaf, so
+//!   an account has one leaf position forever.
 //! - version grows by one per mutation, so a slot never holds the same leaf twice and a root never repeats.
-//! - every mutation publishes the leaf's mutable fields, so whoever holds the account statics (account_id, nk_hash)
-//!   can open the current leaf without knowing a key someone else scheduled.
+//! - every mutation publishes the leaf's mutable fields, so whoever holds the account's slot and account_id can open
+//!   the current leaf without knowing a key someone else scheduled.
 use crate::grumpkin;
 use crate::sponge;
 use crate::tags;
@@ -33,8 +33,6 @@ pub global EMPTY_ROOT: Field = 0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2
 
 pub struct Leaf {
     pub account_id: Field,
-    // x of the account's base nullifier point NK; an address of the account carries NK + rn_d * G.
-    pub nk_hash: Field,
     pub version: Field,
     pub spend_commit: Field,
     pub recovery_commit: Field,
@@ -49,7 +47,6 @@ impl Leaf {
             tags::KS_LEAF,
             [
                 self.account_id,
-                self.nk_hash,
                 self.version,
                 self.spend_commit,
                 self.recovery_commit,
@@ -128,7 +125,6 @@ pub fn register(
     slot: Field,
     path: [Field; KS_DEPTH],
     acc_secret: Field,
-    nk_hash: Field,
     spend_key: EmbeddedCurvePoint,
     has_recovery: bool,
     recovery_key: EmbeddedCurvePoint,
@@ -141,7 +137,6 @@ pub fn register(
     };
     let leaf = Leaf {
         account_id: account,
-        nk_hash,
         version: 1,
         spend_commit: key_commit(account, spend_key),
         recovery_commit: recovery,
