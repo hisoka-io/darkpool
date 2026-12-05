@@ -33,6 +33,9 @@ declare -A NARGO_CRATE_TESTS=(
   [posting]=17
   [keystore_register]=9
   [keystore_rotate]=51
+  [kage_lib]=43
+  [swap_intent]=3
+  [swap_settle]=2
 )
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
 declare -A HARNESS_TESTS=(
