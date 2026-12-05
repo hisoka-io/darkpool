@@ -2,6 +2,11 @@
 pragma solidity ^0.8.25;
 
 import {DarkPool} from "../../contracts/DarkPool.sol";
+import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
+import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
+import {Keystore} from "../../contracts/keystore/Keystore.sol";
+// solhint-disable-next-line max-line-length
+import {CIRCUIT_COUNT, CIRCUIT_WITHDRAW, EXIT_CIRCUITS} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
@@ -23,6 +28,9 @@ address constant NEXT_COUNCIL = address(0xC0C1);
 /// @dev Gives the registry's governor an address with code; every governor call is pranked from it.
 contract GovernorAccount {}
 
+/// @dev The exit circuits the model tracks: withdraw alone (CircuitIds.EXIT_CIRCUITS).
+uint256 constant EXIT_COUNT = 1;
+
 /**
  * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit circuit)
  *      and every way to reopen one (lifts, replacement activations, expiry), each from a role picked at random among
@@ -39,7 +47,6 @@ contract ExitBudgetHandler {
     Vm internal constant vm =
         Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     uint256 internal constant ROLES = 7;
-    uint256 internal constant EXIT_COUNT = 2;
     bytes32 internal constant HARD_PAUSER_ROLE = keccak256("HARD_PAUSER_ROLE");
 
     DarkPool public immutable pool;
@@ -84,9 +91,9 @@ contract ExitBudgetHandler {
         admin = _admin;
     }
 
-    function exitCircuit(uint256 i) public pure returns (uint256) {
-        uint256 k = i % EXIT_COUNT;
-        return k == 0 ? 1 : 5;
+    /// @dev Withdraw is the one exit circuit; the index stays so the handler's model reads as a set.
+    function exitCircuit(uint256) public pure returns (uint256) {
+        return CIRCUIT_WITHDRAW;
     }
 
     function hardPause(uint8 role) external {
@@ -338,11 +345,14 @@ contract ExitBudgetHandler {
         return false;
     }
 
-    function isClosed(uint256 c) public returns (bool) {
+    /// @dev Probes the one exit entrypoint; `c` names the circuit for the model.
+    function isClosed(uint256) public returns (bool) {
         bytes32[] memory empty = new bytes32[](0);
-        bytes memory data = c == 1
-            ? abi.encodeCall(DarkPool.withdraw, ("", empty))
-            : abi.encodeCall(DarkPool.publicClaim, ("", empty));
+        IDarkPool.BoundContext memory ctx;
+        bytes memory data = abi.encodeCall(
+            DarkPool.withdraw,
+            ("", empty, ctx, bytes32(0))
+        );
         (bool ok, bytes memory ret) = address(pool).call(data);
         if (ok || ret.length < 4) return false;
         bytes4 selector = bytes4(ret);
@@ -388,9 +398,9 @@ contract ExitBudgetInvariant {
         address governor = address(new GovernorAccount());
         heldShut = address(new RevertingVerifier());
         VerifierRegistry.Registration[]
-            memory genesis = new VerifierRegistry.Registration[](10);
-        address[10] memory v;
-        for (uint256 c; c < 10; ++c) {
+            memory genesis = new VerifierRegistry.Registration[](CIRCUIT_COUNT);
+        address[CIRCUIT_COUNT] memory v;
+        for (uint256 c; c < CIRCUIT_COUNT; ++c) {
             v[c] = address(new StubVerifier());
             genesis[c] = VerifierRegistry.Registration({
                 verifier: v[c],
@@ -414,11 +424,13 @@ contract ExitBudgetInvariant {
             transferVerifier: v[2],
             joinVerifier: v[3],
             splitVerifier: v[4],
-            publicClaimVerifier: v[5],
-            withdrawMultisigVerifier: v[6],
-            transferMultisigVerifier: v[7],
-            splitMultisigVerifier: v[8],
-            joinMultisigVerifier: v[9],
+            keystore: address(
+                new Keystore(
+                    IProofVerifier(v[0]),
+                    IProofVerifier(v[0]),
+                    6 hours
+                )
+            ),
             compliancePkX: 1,
             compliancePkY: 17631683881184975370165255887551781615748388533673675138860,
             initialAdminDelay: 0,
@@ -493,7 +505,8 @@ contract ExitBudgetInvariant {
 
     /// @dev A suspension holds an exit shut in the pool's clock, never by swapping its slot.
     function invariant_exitSlotsAlwaysHoldTheLiveVerifier() public view {
-        for (uint256 i; i < 2; ++i) {
+        require(EXIT_CIRCUITS == 1 << CIRCUIT_WITHDRAW, "exit set moved");
+        for (uint256 i; i < EXIT_COUNT; ++i) {
             uint256 c = handler.exitCircuit(i);
             address slot = pool.verifier(c);
             require(
@@ -518,19 +531,21 @@ contract ExitBudgetInvariant {
             "the handler missed the episode start"
         );
         handler.hardPause(0);
-        require(handler.isClosed(5), "a hard pause left public claim open");
+        require(handler.isClosed(1), "a hard pause left withdraw open");
         vm.warp(handler.episodeStart() + BUDGET - 1);
-        require(handler.isClosed(5), "the hard pause ended early");
+        require(handler.isClosed(1), "the hard pause ended early");
         vm.warp(handler.episodeStart() + BUDGET);
-        for (uint256 i; i < 2; ++i) {
+        for (uint256 i; i < EXIT_COUNT; ++i) {
             require(
                 !handler.isClosed(handler.exitCircuit(i)),
                 "an exit stayed closed at the episode end"
             );
         }
-        handler.suspend(1, 0);
+        // A fresh live verifier has its one suspension unused, so only the cooldown refuses the next one.
+        handler.replace(0);
+        handler.suspend(0, 0);
         require(
-            !handler.isClosed(5),
+            !handler.isClosed(1),
             "a suspension started inside the cooldown"
         );
         require(
