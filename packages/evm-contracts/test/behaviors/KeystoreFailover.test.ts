@@ -53,7 +53,9 @@ async function switchableFixture(): Promise<Fixture> {
   const switchable = (await (
     await ethers.getContractFactory("SwitchableKeystore")
   ).deploy()) as unknown as SwitchableKeystore;
-  const f = await deployStubbedPool(await switchable.getAddress());
+  const f = await deployStubbedPool({
+    spendKeystore: await switchable.getAddress(),
+  });
   const asset = await withDeposit(f);
   return { ...f, switchable, successor: await deploySuccessor(), asset };
 }

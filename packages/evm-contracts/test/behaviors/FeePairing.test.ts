@@ -89,14 +89,15 @@ async function actionCall(
           OPEN_CONTEXT,
           ethers.ZeroHash,
         ])
-      : pool(f).encodeFunctionData(
-          circuitId === CIRCUIT.TRANSFER
-            ? "privateTransfer"
-            : circuitId === CIRCUIT.JOIN
-              ? "join"
-              : "split",
-          ["0x", pi, OPEN_CONTEXT],
-        );
+      : circuitId === CIRCUIT.TRANSFER
+        ? pool(f).encodeFunctionData("privateTransfer", [
+            "0x",
+            pi,
+            OPEN_CONTEXT,
+          ])
+        : circuitId === CIRCUIT.JOIN
+          ? pool(f).encodeFunctionData("join", ["0x", pi, OPEN_CONTEXT])
+          : pool(f).encodeFunctionData("split", ["0x", pi, OPEN_CONTEXT]);
   return { call: { target, data }, pi };
 }
 

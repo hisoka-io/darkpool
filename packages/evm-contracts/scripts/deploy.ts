@@ -983,8 +983,8 @@ export async function resolveComplianceKey(
   if (ceremonyFile !== undefined) {
     const ceremony = readCeremony(ceremonyFile);
     const pk: CompliancePoint = [
-      ceremony.transcript.complianceKey[0],
-      ceremony.transcript.complianceKey[1],
+      ceremony.transcript.complianceKey.x,
+      ceremony.transcript.complianceKey.y,
     ];
     assertCompliancePublicKey(pk);
     return { source: "ceremony", pk, ceremony };
@@ -1072,7 +1072,7 @@ export async function verifyComplianceCeremony(
   chainId: bigint,
 ): Promise<void> {
   if (compliance.ceremony === null) return;
-  let verifiedKey: readonly [bigint, bigint];
+  let verifiedKey: { readonly x: bigint; readonly y: bigint };
   try {
     const verified = await verifyTranscript(compliance.ceremony.transcript, {
       chainId,
@@ -1085,8 +1085,8 @@ export async function verifyComplianceCeremony(
     );
   }
   if (
-    verifiedKey[0] !== compliance.pk[0] ||
-    verifiedKey[1] !== compliance.pk[1]
+    verifiedKey.x !== compliance.pk[0] ||
+    verifiedKey.y !== compliance.pk[1]
   ) {
     throw new Error(
       `COMPLIANCE_CEREMONY_FILE ${compliance.ceremony.file} verified to a different key than it records.`,
@@ -2152,18 +2152,9 @@ export async function deploy(
   const howlPaymentAdapter = await howlPaymentAdapterFactory.deploy(
     darkPoolAddr,
     noxEntryPointAddr,
-    false,
   );
   await howlPaymentAdapter.waitForDeployment();
   const howlPaymentAdapterAddr = await howlPaymentAdapter.getAddress();
-  const howlMultisigPaymentAdapter = await howlPaymentAdapterFactory.deploy(
-    darkPoolAddr,
-    noxEntryPointAddr,
-    true,
-  );
-  await howlMultisigPaymentAdapter.waitForDeployment();
-  const howlMultisigPaymentAdapterAddr =
-    await howlMultisigPaymentAdapter.getAddress();
 
   const bundleExecutor = await (
     await ethers.getContractFactory("BundleExecutor")
@@ -2186,9 +2177,6 @@ export async function deploy(
   );
   console.log(`  NoxEntryPoint: ${noxEntryPointAddr}`);
   console.log(`  HowlPaymentAdapter: ${howlPaymentAdapterAddr}`);
-  console.log(
-    `  HowlPaymentAdapter (multisig): ${howlMultisigPaymentAdapterAddr}`,
-  );
   console.log(`  BundleExecutor: ${bundleExecutorAddr}`);
   console.log(`  Classified fee assets: ${feeAssets.join(", ")}`);
   console.log();
@@ -2271,7 +2259,6 @@ export async function deploy(
     noxSandboxImplementation: sandboxImplementationAddr,
     noxEntryPoint: noxEntryPointAddr,
     howlPaymentAdapter: howlPaymentAdapterAddr,
-    howlMultisigPaymentAdapter: howlMultisigPaymentAdapterAddr,
     bundleExecutor: bundleExecutorAddr,
     darkPool: darkPoolAddr,
     stakingToken: stakingTokenAddr,
@@ -2550,17 +2537,7 @@ export async function deploy(
       label: "HowlPaymentAdapter is linked to DarkPool and NoxEntryPoint",
       ok:
         (await howlPaymentAdapter.DARK_POOL()) === darkPoolAddr &&
-        (await howlPaymentAdapter.ENTRY_POINT()) === noxEntryPointAddr &&
-        !(await howlPaymentAdapter.MULTISIG()),
-    },
-    {
-      label:
-        "Multisig HowlPaymentAdapter is linked to DarkPool and NoxEntryPoint and pulls through withdrawMultisig",
-      ok:
-        (await howlMultisigPaymentAdapter.DARK_POOL()) === darkPoolAddr &&
-        (await howlMultisigPaymentAdapter.ENTRY_POINT()) ===
-          noxEntryPointAddr &&
-        (await howlMultisigPaymentAdapter.MULTISIG()),
+        (await howlPaymentAdapter.ENTRY_POINT()) === noxEntryPointAddr,
     },
     {
       label: `Every circuit slot holds its intended verifier (multisig slots: ${multisigVerifiers})`,
@@ -3016,16 +2993,7 @@ export async function deploy(
       rewardPoolAddr,
       sandboxImplementationAddr,
     ]);
-    await tryVerify(howlPaymentAdapterAddr, [
-      darkPoolAddr,
-      noxEntryPointAddr,
-      false,
-    ]);
-    await tryVerify(howlMultisigPaymentAdapterAddr, [
-      darkPoolAddr,
-      noxEntryPointAddr,
-      true,
-    ]);
+    await tryVerify(howlPaymentAdapterAddr, [darkPoolAddr, noxEntryPointAddr]);
     await tryVerify(bundleExecutorAddr, [darkPoolAddr]);
     if (kage !== null) {
       await tryVerify(kage.settlement, [darkPoolAddr, kage.registry]);
@@ -3088,8 +3056,7 @@ export async function deploy(
       constructorArgs: {
         noxSandboxImplementation: [],
         noxEntryPoint: [rewardPoolAddr, sandboxImplementationAddr],
-        howlPaymentAdapter: [darkPoolAddr, noxEntryPointAddr, false],
-        howlMultisigPaymentAdapter: [darkPoolAddr, noxEntryPointAddr, true],
+        howlPaymentAdapter: [darkPoolAddr, noxEntryPointAddr],
         bundleExecutor: [darkPoolAddr],
         verifierRegistry: [
           timelockAddr,
@@ -3168,7 +3135,6 @@ export async function deploy(
   console.log(`  NoxRewardPool: ${rewardPoolAddr}`);
   console.log(`  NoxEntryPoint: ${noxEntryPointAddr}`);
   console.log(`  Howl Adapter:  ${howlPaymentAdapterAddr}`);
-  console.log(`  Howl Multisig Adapter: ${howlMultisigPaymentAdapterAddr}`);
   console.log(`  BundleExecutor:${bundleExecutorAddr}`);
   console.log(`  Staking Token: ${stakingTokenAddr}`);
   if (adaptorAddr) console.log(`  UniswapAdaptor:${adaptorAddr}`);
