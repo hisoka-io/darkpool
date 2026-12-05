@@ -1,24 +1,34 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
+import type { BundleExecutor } from "../../typechain-types";
 import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import { toFr, addressToFr, packParents } from "@hisoka/wallets";
-import { proveWithdraw, WithdrawInputs } from "@hisoka/prover";
-import { BundleExecutor__factory } from "../../typechain-types";
+  deployStubbedPool,
+  type StubbedPool,
+} from "../helpers/settlementFixtures";
+import {
+  CIRCUIT,
+  OPEN_CONTEXT,
+  assetId,
+  b32,
+  currentSpendWords,
+  depositStatement,
+  spendStatement,
+} from "../helpers/statement";
 
-const DEPOSIT = 100n;
+// The pool runs accept-all verifiers here: the recipient's affirmation, not a proof, decides each pull.
+
 const WITHDRAW = 40n;
 
 async function deployRecipientsFixture() {
-  const base = await deployDarkPoolFixture();
-
+  const f = await deployStubbedPool();
+  const token = await f.token.getAddress();
+  await f.darkPool.deposit(
+    "0x",
+    await depositStatement(f.darkPool, token, 10_000n),
+    OPEN_CONTEXT,
+  );
+  await f.darkPool.checkpoint();
   // Holds no acceptWithdraw and no fallback, so the pool's callback finds nothing to call.
   const silent = await (await ethers.getContractFactory("MockTarget")).deploy();
   const wrongMagic = await (
@@ -27,112 +37,73 @@ async function deployRecipientsFixture() {
   const rejecting = await (
     await ethers.getContractFactory("RejectingRecipient")
   ).deploy();
-
-  const dep = await makeDeposit(base.darkPool, base.token, base.alice, DEPOSIT);
-  const tree = await newSeededTree();
-  await tree.insert(dep.commitment);
-
-  return { ...base, silent, wrongMagic, rejecting, dep, tree };
-}
-
-async function proveWithdrawTo(
-  ctx: Awaited<ReturnType<typeof deployRecipientsFixture>>,
-  recipient: string,
-  changeEphSeed: bigint,
-) {
-  const assetFr = addressToFr(await ctx.token.getAddress());
-  const changeEph = evenYEphemeral(changeEphSeed);
-  const change = await mintSelfNote(
-    changeEph,
-    DEPOSIT - WITHDRAW,
-    ctx.dep.spendScalar,
-    assetFr,
-    packParents([{ leafIndex: 1 }, { leafIndex: 0 }]),
-  );
-  const inputs: WithdrawInputs = {
-    withdrawValue: toFr(WITHDRAW),
-    recipient: addressToFr(recipient),
-    intentHash: toFr(0n),
-    compliancePk: COMPLIANCE_PK,
-    oldNote: ctx.dep.built.note,
-    spendScalar: ctx.dep.spendScalar,
-    oldNoteIndex: 1,
-    oldNotePath: ctx.tree.getMerklePath(1),
-    changeNote: change.note,
-    changeEph,
+  return {
+    ...f,
+    silent,
+    wrongMagic,
+    rejecting,
+    asset: assetId(token, (await ethers.provider.getNetwork()).chainId),
   };
-  return proveWithdraw(inputs);
 }
+
+type Fixture = StubbedPool &
+  Awaited<ReturnType<typeof deployRecipientsFixture>>;
+
+async function withdrawTo(f: Fixture, recipient: string): Promise<string[]> {
+  return spendStatement(
+    CIRCUIT.WITHDRAW,
+    await currentSpendWords(f.darkPool, f.keystore),
+    { recipient, value: WITHDRAW, asset: f.asset, intent: ethers.ZeroHash },
+  );
+}
+
+const exit = (f: Fixture, pi: string[]) =>
+  f.darkPool.connect(f.user).withdraw("0x", pi, OPEN_CONTEXT, ethers.ZeroHash);
 
 describe("Adversarial: contract recipients must affirm their own withdraw", function () {
-  this.timeout(600_000);
-
   it("refuses a recipient that does not implement the interface", async function () {
-    const ctx = await loadFixture(deployRecipientsFixture);
-    const { darkPool, alice, silent } = ctx;
-    const silentAddr = await silent.getAddress();
-
-    const proof = await proveWithdrawTo(ctx, silentAddr, 0xa101n);
-
-    await expect(
-      darkPool.connect(alice).withdraw(proof.proof, proof.publicInputs),
-    )
-      .to.be.revertedWithCustomError(darkPool, "RecipientCannotAcceptWithdraw")
-      .withArgs(silentAddr);
-
-    expect(await darkPool.isNullifierSpent(proof.publicInputs[5])).to.equal(
-      false,
-    );
-    expect(await ctx.token.balanceOf(silentAddr)).to.equal(0n);
+    const f = await loadFixture(deployRecipientsFixture);
+    const silent = await f.silent.getAddress();
+    const pi = await withdrawTo(f, silent);
+    await expect(exit(f, pi))
+      .to.be.revertedWithCustomError(
+        f.darkPool,
+        "RecipientCannotAcceptWithdraw",
+      )
+      .withArgs(silent);
+    expect(await f.darkPool.isNullifierSpent(pi[8])).to.equal(false);
+    expect(await f.token.balanceOf(silent)).to.equal(0n);
   });
 
   it("refuses a recipient that answers with the wrong magic value", async function () {
-    const ctx = await loadFixture(deployRecipientsFixture);
-    const { darkPool, alice, wrongMagic } = ctx;
-    const wrongMagicAddr = await wrongMagic.getAddress();
-
-    const proof = await proveWithdrawTo(ctx, wrongMagicAddr, 0xa102n);
-
-    await expect(
-      darkPool.connect(alice).withdraw(proof.proof, proof.publicInputs),
-    )
-      .to.be.revertedWithCustomError(darkPool, "RecipientRejectedWithdraw")
-      .withArgs(wrongMagicAddr);
-
-    expect(await darkPool.isNullifierSpent(proof.publicInputs[5])).to.equal(
-      false,
-    );
-    expect(await ctx.token.balanceOf(wrongMagicAddr)).to.equal(0n);
+    const f = await loadFixture(deployRecipientsFixture);
+    const wrongMagic = await f.wrongMagic.getAddress();
+    const pi = await withdrawTo(f, wrongMagic);
+    await expect(exit(f, pi))
+      .to.be.revertedWithCustomError(f.darkPool, "RecipientRejectedWithdraw")
+      .withArgs(wrongMagic);
+    expect(await f.darkPool.isNullifierSpent(pi[8])).to.equal(false);
+    expect(await f.token.balanceOf(wrongMagic)).to.equal(0n);
   });
 
   it("refuses a recipient that reverts the affirmation", async function () {
-    const ctx = await loadFixture(deployRecipientsFixture);
-    const { darkPool, alice, rejecting } = ctx;
-    const rejectingAddr = await rejecting.getAddress();
-
-    const proof = await proveWithdrawTo(ctx, rejectingAddr, 0xa103n);
-
-    await expect(
-      darkPool.connect(alice).withdraw(proof.proof, proof.publicInputs),
-    )
-      .to.be.revertedWithCustomError(darkPool, "RecipientCannotAcceptWithdraw")
-      .withArgs(rejectingAddr);
-
-    expect(await darkPool.isNullifierSpent(proof.publicInputs[5])).to.equal(
-      false,
-    );
+    const f = await loadFixture(deployRecipientsFixture);
+    const rejecting = await f.rejecting.getAddress();
+    const pi = await withdrawTo(f, rejecting);
+    await expect(exit(f, pi))
+      .to.be.revertedWithCustomError(
+        f.darkPool,
+        "RecipientCannotAcceptWithdraw",
+      )
+      .withArgs(rejecting);
+    expect(await f.darkPool.isNullifierSpent(pi[8])).to.equal(false);
   });
 
   it("pays an EOA recipient without asking anything", async function () {
-    const ctx = await loadFixture(deployRecipientsFixture);
-    const { darkPool, token, alice, bob } = ctx;
-
-    const proof = await proveWithdrawTo(ctx, bob.address, 0xa104n);
-    const before = await token.balanceOf(bob.address);
-
-    await darkPool.connect(alice).withdraw(proof.proof, proof.publicInputs);
-
-    expect(await token.balanceOf(bob.address)).to.equal(before + WITHDRAW);
+    const f = await loadFixture(deployRecipientsFixture);
+    const recipient = ethers.Wallet.createRandom().address;
+    await exit(f, await withdrawTo(f, recipient));
+    expect(await f.token.balanceOf(recipient)).to.equal(WITHDRAW);
   });
 });
 
@@ -141,11 +112,9 @@ describe("Adversarial: BundleExecutor affirmation window", function () {
     const probe = await (
       await ethers.getContractFactory("PullProbeDarkPool")
     ).deploy();
-    const executor = await (
-      (await ethers.getContractFactory(
-        "BundleExecutor",
-      )) as unknown as BundleExecutor__factory
-    ).deploy(await probe.getAddress());
+    const executor = (await (
+      await ethers.getContractFactory("BundleExecutor")
+    ).deploy(await probe.getAddress())) as unknown as BundleExecutor;
     const token = await (
       await ethers.getContractFactory("MockERC20")
     ).deploy("Probe", "PRB", 18);
@@ -153,15 +122,16 @@ describe("Adversarial: BundleExecutor affirmation window", function () {
   }
 
   async function pullArgs(
-    executor: Awaited<ReturnType<typeof deployProbeFixture>>["executor"],
+    executor: BundleExecutor,
     token: Awaited<ReturnType<typeof deployProbeFixture>>["token"],
   ) {
     const deadline = BigInt((await time.latest()) + 3600);
     const tokenAddr = await token.getAddress();
     const intent = await executor.intentHashOf([], deadline, [tokenAddr], []);
-    const publicInputs = Array(17).fill(ethers.ZeroHash);
-    publicInputs[1] = ethers.zeroPadValue(await executor.getAddress(), 32);
-    publicInputs[7] = ethers.zeroPadValue(tokenAddr, 32);
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+    const publicInputs: string[] = Array(18).fill(ethers.ZeroHash);
+    publicInputs[6] = ethers.zeroPadValue(await executor.getAddress(), 32);
+    publicInputs[10] = b32(assetId(tokenAddr, chainId));
     return { deadline, intent, publicInputs, tokenAddr };
   }
 
@@ -171,11 +141,17 @@ describe("Adversarial: BundleExecutor affirmation window", function () {
       executor,
       token,
     );
-
     await probe.setProbe(ethers.ZeroHash, intent);
-
     await expect(
-      executor.execute("0x", publicInputs, [], deadline, [tokenAddr], []),
+      executor.execute(
+        "0x",
+        publicInputs,
+        OPEN_CONTEXT,
+        [],
+        deadline,
+        [tokenAddr],
+        [],
+      ),
     ).to.emit(executor, "BundleExecuted");
   });
 
@@ -185,17 +161,22 @@ describe("Adversarial: BundleExecutor affirmation window", function () {
       executor,
       token,
     );
-
     await probe.setProbe(ethers.ZeroHash, intent + 1n);
-
     await expect(
-      executor.execute("0x", publicInputs, [], deadline, [tokenAddr], []),
+      executor.execute(
+        "0x",
+        publicInputs,
+        OPEN_CONTEXT,
+        [],
+        deadline,
+        [tokenAddr],
+        [],
+      ),
     ).to.be.revertedWithCustomError(executor, "IntentMismatch");
   });
 
   it("refuses an affirmation asked for outside any pull", async function () {
     const { executor } = await loadFixture(deployProbeFixture);
-
     await expect(
       executor.acceptWithdraw(ethers.ZeroHash, 0n),
     ).to.be.revertedWithCustomError(executor, "NotTheDarkPool");

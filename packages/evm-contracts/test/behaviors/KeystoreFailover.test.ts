@@ -181,6 +181,26 @@ describe("Keystore failover and repoint", function () {
     ).to.be.revertedWithCustomError(f.darkPool, "KeystoreHasNoCode");
   });
 
+  it("keeps the hatch open under the soft pause while the keystore root changes every block", async function () {
+    const f = await loadFixture(movedKeystoreFixture);
+    await f.darkPool.connect(f.pauser).pause();
+    for (let i = 0n; i < 6n; i++) {
+      const root = await f.keystore.currentRoot();
+      const pi = await exitStatement(f, root);
+      // A mutation lands between the proof and its exit, so every exit spends a root superseded a block earlier.
+      await f.keystore.register("0x", [
+        b32(100n + i),
+        root,
+        b32(freshWord()),
+        b32(freshWord()),
+        b32(freshWord()),
+        b32(freshWord()),
+      ]);
+      expect(await f.keystore.currentRoot()).to.not.equal(root);
+      await expect(exit(f, pi)).to.emit(f.darkPool, "Withdrawal");
+    }
+  });
+
   it("ends in-flight proofs on the old keystore's roots at a failover: no overlap", async function () {
     const f = await loadFixture(movedKeystoreFixture);
     const oldRoot = await f.keystore.currentRoot();
