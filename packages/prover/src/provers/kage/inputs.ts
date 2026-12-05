@@ -2,8 +2,8 @@ import type { InputMap } from "@noir-lang/noir_js";
 import { FR_MODULUS, type AffinePoint, type Note } from "@hisoka/wallets/note";
 import { KS_DEPTH } from "@hisoka/wallets/keystore";
 import { ProofInputError } from "../../errors.js";
-import type { SpendContext } from "../../notes.js";
-import type { KeystoreWitness, SwapOutput, SwapSpend } from "./types.js";
+import type { SpendContext, SpendKeystore } from "../../notes.js";
+import type { SwapOutput, SwapSpend } from "./types.js";
 
 export const TREE_DEPTH = 32;
 const TWO_POW_64 = 1n << 64n;
@@ -42,7 +42,7 @@ function point(circuit: string, name: string, p: AffinePoint): InputMap {
 function path(
   circuit: string,
   name: string,
-  words: bigint[],
+  words: readonly bigint[],
   depth: number,
 ): string[] {
   if (words.length !== depth)
@@ -67,7 +67,7 @@ export function noteInput(circuit: string, name: string, n: Note): InputMap {
   };
 }
 
-function keystoreInput(circuit: string, k: KeystoreWitness): InputMap {
+function keystoreInput(circuit: string, k: SpendKeystore): InputMap {
   return {
     is_account: k.isAccount,
     slot: field(circuit, "keystore.slot", k.slot),

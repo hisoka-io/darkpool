@@ -9,7 +9,8 @@ Code:
   `kage/swap_intent` and `kage/swap_settle` (thin entry points), test witnesses in `packages/circuits/fixtures`.
 - TypeScript: `packages/prover/src/provers/kage/` (provers, input checks, the bound hash of one side, the settle
   layout), the terms commitment and the swap messages in `packages/wallets/src/note/` (`bound.ts`, `message.ts`).
-- Solidity: `NoteLib.swapActionParams`.
+- Solidity: `kage/KageSettlement.sol` (the module), `verifiers/KageVerifier.sol` (generated), the generic module
+  path in `DarkPool.settle` and `DarkPoolAdmin.requireModuleStatement`, `NoteLib.swapActionParams`.
 
 ## 1. Shape
 
@@ -43,7 +44,8 @@ can only reach the maker.
 
 Each party signs its own bound hash (note-format section 7), with:
 
-- `circuit_id` the settle circuit's router id (the intent never reaches the chain on its own);
+- `circuit_id` the settle statement's id, 32 (`CIRCUIT_SWAP_SETTLE`; module statement ids start past the pool's
+  per-circuit tables, and the intent never reaches the chain on its own);
 - `submitter` the settlement module;
 - `expiry` the side's own, after its proof time and at most the keystore window (`Keystore.rootWindow`, 6 h) after
   it. A side can never settle later than that window anyway, since the pool refuses an older proof time, so a
@@ -76,12 +78,33 @@ Both inputs open under one root (any historical root), so one root word serves b
 its stamp. The two compliance keys must match. The maker's two outputs and the taker's two must use four distinct
 ephemerals.
 
-## 5. What the settlement module checks
+## 5. On chain: the settlement module and the pool
 
-The module is built with the pool wiring. Per side: the bound hash it recomputes equals the side's bound word; `expiry` is not past and at most
-`rootWindow` after the side's `now`; `requireSpendable(ks_root, now)`; the hook root is the current or the previous
-one; the root is a known root whose stamp equals the time word's `root_time`. Then both nullifiers, the four leaves
-and their events, as for every spend.
+`KageSettlement` is a settlement module: DarkPool verifies its proofs with the verifier it holds for the module
+(`KageVerifier`, generated from `swap_settle` like every other verifier). A module arrives, changes verifier or resumes
+after a guardian halt only through `VerifierRegistry`, under the governor's delay floors and, after the kernel freeze,
+its 30-day notice; the registry preflights the verifier on a valid settle proof (accepted, and refused once with a
+statement word changed and once with a proof bit flipped). It registers with two spent notes, four outputs and two
+module words (the terms commitments), and no proof-time rule of its own (the keystore window bounds both proof times).
+
+Anyone may submit a settlement: each side's bound hash already names the module as the only submitter, the settle
+statement id, its expiry and its salted terms, and each side signs its own leaves, so a submitter can neither redirect
+nor reshape a swap.
+
+The module, per side: rebuilds the bound hash with `NoteLib.boundParamsHashFor` from this chain, the pool, the settle
+id, itself as submitter, the side's expiry and record (calldata) and its terms word (the statement), and refuses a
+mismatch; refuses an expiry in the past, or more than the keystore window (`Keystore.rootWindow`, read through the
+pool's spend keystore) after the side's proof time; emits the side's sender record, maker first. It refuses a note
+already spent before the pool verifies anything.
+
+The pool (`DarkPool.settle`, generic for every module): the statement length; per party, the checks every spend
+statement gets, over the one root: the time word's root time equals that root's stamp, `requireSpendable(ks_root,
+now)` on the pool's spend keystore, the hook root is the current one or the previous one inside its overlap; the
+compliance key; then the proof, both nullifiers and the four leaves with their events. A settlement is the record a
+relayer fee pairs with, like every other action: the maker's bound hash and the first nullifier (the taker's).
+
+Module statement layout (`CircuitIds.moduleStatementLength`): the first party's six spend words, four for each further
+party, the module words, the nullifiers, the root, the outputs. `swap_settle` is that layout with the maker first.
 
 ## 6. Numbers (bb 5.3.0, nargo 1.0.0, `bb gates -t evm`)
 

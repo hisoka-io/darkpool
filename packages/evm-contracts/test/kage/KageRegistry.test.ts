@@ -1,21 +1,15 @@
 import { expect } from "chai";
 import { ethers, upgrades } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import { KAGE_PROOF, KAGE_PUBLIC_INPUTS } from "../integration/kageGolden";
 import {
   EXIT_DELAY,
   HOT_KEY,
   MIN_STAKE,
   MIN_STAKE_FLOOR,
   ROTATED_KEY,
-  SETTLE_WINDOW,
   STAKE_DECIMALS,
-  deployKageFixture,
   deployKageRegistry,
-  messageFor,
   registerSolver,
-  signSettlement,
-  type KageDeployment,
 } from "./kageFixtures";
 import type {
   KageRegistry,
@@ -23,26 +17,12 @@ import type {
   MockFeeOnTransferERC20,
 } from "../../typechain-types";
 
-const PI = KAGE_PUBLIC_INPUTS;
 const ACTIVE = 1n;
 const EXITING = 2n;
 const EXITED = 3n;
 const REGISTRY_LOCATION =
   "0x102b9fa007d4c73faa68f63651f6c057c7e7cb4c5454c9575e84d8c78e4a1b00";
 const MAX_EXIT_DELAY = 30n * 24n * 3600n;
-
-async function settleWith(
-  d: KageDeployment,
-  key: typeof HOT_KEY,
-  solverId: bigint = d.solverId,
-) {
-  const deadline = BigInt(await time.latest()) + SETTLE_WINDOW;
-  const sig = await signSettlement(
-    key,
-    await messageFor(d, PI, deadline, solverId),
-  );
-  return d.settlement.settleSwap(solverId, deadline, sig, KAGE_PROOF, PI);
-}
 
 async function registryFixture() {
   const r = await deployKageRegistry();
@@ -53,6 +33,11 @@ async function registryFixture() {
     HOT_KEY.address,
   );
   return { ...r, id };
+}
+
+/** The key the registry names for the solver now, which is what any reader of its approvals trusts. */
+async function signerOf(d: Awaited<ReturnType<typeof registryFixture>>) {
+  return d.registry.settlementSigner(d.id);
 }
 
 describe("KageRegistry", function () {
@@ -223,238 +208,193 @@ describe("KageRegistry", function () {
     });
   });
 
-  describe("lifecycle against real settlements", function () {
-    it("rotation: the old key's approval fails from that block, the new key's settles the same proof", async function () {
-      const d = await loadFixture(deployKageFixture);
+  describe("lifecycle through the settlement signer", function () {
+    it("rotation: the registry names the new key from that block and never the old one", async function () {
+      const d = await loadFixture(registryFixture);
       await expect(
         d.registry
           .connect(d.solverOwner)
-          .rotateSigner(d.solverId, ROTATED_KEY.address),
+          .rotateSigner(d.id, ROTATED_KEY.address),
       )
         .to.emit(d.registry, "SignerRotated")
-        .withArgs(d.solverId, HOT_KEY.address, ROTATED_KEY.address);
-      await expect(settleWith(d, HOT_KEY))
-        .to.be.revertedWithCustomError(d.settlement, "InvalidSolverSignature")
-        .withArgs(d.solverId);
-      await expect(settleWith(d, ROTATED_KEY)).to.emit(
-        d.settlement,
-        "KageSwapSettled",
-      );
+        .withArgs(d.id, HOT_KEY.address, ROTATED_KEY.address);
+      expect(await signerOf(d)).to.equal(ROTATED_KEY.address);
     });
 
     it("rotation rules: owner only, non-zero, changed, refused once exited", async function () {
-      const d = await loadFixture(deployKageFixture);
+      const d = await loadFixture(registryFixture);
       await expect(
-        d.registry
-          .connect(d.stranger)
-          .rotateSigner(d.solverId, ROTATED_KEY.address),
+        d.registry.connect(d.stranger).rotateSigner(d.id, ROTATED_KEY.address),
       )
         .to.be.revertedWithCustomError(d.registry, "NotSolverOwner")
-        .withArgs(d.solverId);
+        .withArgs(d.id);
       await expect(
         d.registry
           .connect(d.solverOwner)
-          .rotateSigner(d.solverId, ethers.ZeroAddress),
+          .rotateSigner(d.id, ethers.ZeroAddress),
       ).to.be.revertedWithCustomError(d.registry, "ZeroAddress");
       await expect(
-        d.registry
-          .connect(d.solverOwner)
-          .rotateSigner(d.solverId, HOT_KEY.address),
+        d.registry.connect(d.solverOwner).rotateSigner(d.id, HOT_KEY.address),
       ).to.be.revertedWithCustomError(d.registry, "SignerUnchanged");
-      await d.registry.connect(d.solverOwner).requestExit(d.solverId);
+      await d.registry.connect(d.solverOwner).requestExit(d.id);
       await d.registry
         .connect(d.solverOwner)
-        .rotateSigner(d.solverId, ROTATED_KEY.address);
+        .rotateSigner(d.id, ROTATED_KEY.address);
       await time.increase(EXIT_DELAY);
-      await d.registry.withdrawStake(d.solverId);
+      await d.registry.withdrawStake(d.id);
       await expect(
-        d.registry
-          .connect(d.solverOwner)
-          .rotateSigner(d.solverId, HOT_KEY.address),
+        d.registry.connect(d.solverOwner).rotateSigner(d.id, HOT_KEY.address),
       )
         .to.be.revertedWithCustomError(d.registry, "SolverNotRegistered")
-        .withArgs(d.solverId);
+        .withArgs(d.id);
     });
 
-    it("requestExit stops settling; cancelExit restores it", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const tx = d.registry.connect(d.solverOwner).requestExit(d.solverId);
+    it("requestExit withdraws the signer; cancelExit restores it", async function () {
+      const d = await loadFixture(registryFixture);
+      const tx = d.registry.connect(d.solverOwner).requestExit(d.id);
       await expect(tx).to.emit(d.registry, "ExitRequested");
-      expect((await d.registry.solver(d.solverId)).status).to.equal(EXITING);
-      expect(await d.registry.settlementSigner(d.solverId)).to.equal(
-        ethers.ZeroAddress,
-      );
-      await expect(settleWith(d, HOT_KEY))
-        .to.be.revertedWithCustomError(d.settlement, "SolverNotActive")
-        .withArgs(d.solverId);
+      expect((await d.registry.solver(d.id)).status).to.equal(EXITING);
+      expect(await signerOf(d)).to.equal(ethers.ZeroAddress);
 
-      await expect(d.registry.connect(d.solverOwner).cancelExit(d.solverId))
+      await expect(d.registry.connect(d.solverOwner).cancelExit(d.id))
         .to.emit(d.registry, "ExitCancelled")
-        .withArgs(d.solverId);
-      await expect(settleWith(d, HOT_KEY)).to.emit(
-        d.settlement,
-        "KageSwapSettled",
-      );
+        .withArgs(d.id);
+      expect(await signerOf(d)).to.equal(HOT_KEY.address);
     });
 
     it("withdrawStake: refused before the exit delay, then pays the owner whoever calls, once", async function () {
-      const d = await loadFixture(deployKageFixture);
-      await d.registry.connect(d.solverOwner).requestExit(d.solverId);
-      const unlock = (await d.registry.solver(d.solverId)).unlockTime;
+      const d = await loadFixture(registryFixture);
+      await d.registry.connect(d.solverOwner).requestExit(d.id);
+      const unlock = (await d.registry.solver(d.id)).unlockTime;
       expect(unlock).to.equal(BigInt(await time.latest()) + EXIT_DELAY);
       await time.setNextBlockTimestamp(unlock - 1n);
-      await expect(d.registry.connect(d.stranger).withdrawStake(d.solverId))
+      await expect(d.registry.connect(d.stranger).withdrawStake(d.id))
         .to.be.revertedWithCustomError(d.registry, "ExitTooEarly")
         .withArgs(unlock);
 
       await time.setNextBlockTimestamp(unlock);
       const before = await d.stakeToken.balanceOf(d.solverOwner.address);
-      await expect(d.registry.connect(d.stranger).withdrawStake(d.solverId))
+      await expect(d.registry.connect(d.stranger).withdrawStake(d.id))
         .to.emit(d.registry, "Unstaked")
-        .withArgs(d.solverId, d.solverOwner.address, MIN_STAKE);
+        .withArgs(d.id, d.solverOwner.address, MIN_STAKE);
       expect(await d.stakeToken.balanceOf(d.solverOwner.address)).to.equal(
         before + MIN_STAKE,
       );
-      const s = await d.registry.solver(d.solverId);
+      const s = await d.registry.solver(d.id);
       expect(s.status).to.equal(EXITED);
       expect(s.stake).to.equal(0n);
       await expect(
-        d.registry.withdrawStake(d.solverId),
+        d.registry.withdrawStake(d.id),
       ).to.be.revertedWithCustomError(d.registry, "SolverNotExiting");
-      await expect(settleWith(d, HOT_KEY)).to.be.revertedWithCustomError(
-        d.settlement,
-        "SolverNotActive",
-      );
+      expect(await signerOf(d)).to.equal(ethers.ZeroAddress);
     });
 
-    it("freeze blocks settling, exit, cancel, withdrawal and top-up; unfreeze restores settling", async function () {
-      const d = await loadFixture(deployKageFixture);
+    it("freeze withdraws the signer and blocks exit, cancel, withdrawal and top-up; unfreeze restores the signer", async function () {
+      const d = await loadFixture(registryFixture);
       const owner = d.registry.connect(d.solverOwner);
-      await expect(d.registry.connect(d.slasher).freeze(d.solverId))
+      await expect(d.registry.connect(d.slasher).freeze(d.id))
         .to.emit(d.registry, "SolverFrozen")
-        .withArgs(d.solverId, d.slasher.address);
-      expect(await d.registry.settlementSigner(d.solverId)).to.equal(
-        ethers.ZeroAddress,
+        .withArgs(d.id, d.slasher.address);
+      expect(await signerOf(d)).to.equal(ethers.ZeroAddress);
+      await expect(owner.requestExit(d.id)).to.be.revertedWithCustomError(
+        d.registry,
+        "SolverIsFrozen",
       );
-      await expect(settleWith(d, HOT_KEY)).to.be.revertedWithCustomError(
-        d.settlement,
-        "SolverNotActive",
-      );
-      await expect(owner.requestExit(d.solverId)).to.be.revertedWithCustomError(
+      await expect(owner.addStake(d.id, 1n)).to.be.revertedWithCustomError(
         d.registry,
         "SolverIsFrozen",
       );
       await expect(
-        owner.addStake(d.solverId, 1n),
-      ).to.be.revertedWithCustomError(d.registry, "SolverIsFrozen");
-      await expect(
-        d.registry.connect(d.slasher).freeze(d.solverId),
+        d.registry.connect(d.slasher).freeze(d.id),
       ).to.be.revertedWithCustomError(d.registry, "SolverIsFrozen");
 
-      await d.registry.connect(d.slasher).unfreeze(d.solverId);
-      await owner.requestExit(d.solverId);
-      await d.registry.connect(d.slasher).freeze(d.solverId);
-      await expect(owner.cancelExit(d.solverId)).to.be.revertedWithCustomError(
+      await d.registry.connect(d.slasher).unfreeze(d.id);
+      await owner.requestExit(d.id);
+      await d.registry.connect(d.slasher).freeze(d.id);
+      await expect(owner.cancelExit(d.id)).to.be.revertedWithCustomError(
         d.registry,
         "SolverIsFrozen",
       );
       await time.increase(EXIT_DELAY);
       await expect(
-        d.registry.withdrawStake(d.solverId),
+        d.registry.withdrawStake(d.id),
       ).to.be.revertedWithCustomError(d.registry, "SolverIsFrozen");
-      await expect(d.registry.connect(d.slasher).unfreeze(d.solverId))
+      await expect(d.registry.connect(d.slasher).unfreeze(d.id))
         .to.emit(d.registry, "SolverUnfrozen")
-        .withArgs(d.solverId, d.slasher.address);
+        .withArgs(d.id, d.slasher.address);
       await expect(
-        d.registry.connect(d.slasher).unfreeze(d.solverId),
+        d.registry.connect(d.slasher).unfreeze(d.id),
       ).to.be.revertedWithCustomError(d.registry, "SolverNotFrozen");
-      await owner.cancelExit(d.solverId);
-      await expect(settleWith(d, HOT_KEY)).to.emit(
-        d.settlement,
-        "KageSwapSettled",
-      );
+      await owner.cancelExit(d.id);
+      expect(await signerOf(d)).to.equal(HOT_KEY.address);
     });
 
-    it("slash below the minimum stops settling until addStake; the slasher receives min(amount, stake)", async function () {
-      const d = await loadFixture(deployKageFixture);
+    it("slash below the minimum withdraws the signer until addStake; the slasher receives min(amount, stake)", async function () {
+      const d = await loadFixture(registryFixture);
       const cut = 1n;
-      await expect(d.registry.connect(d.slasher).slash(d.solverId, cut))
+      await expect(d.registry.connect(d.slasher).slash(d.id, cut))
         .to.emit(d.registry, "Slashed")
-        .withArgs(d.solverId, cut, d.slasher.address);
+        .withArgs(d.id, cut, d.slasher.address);
       expect(await d.stakeToken.balanceOf(d.slasher.address)).to.equal(cut);
-      expect(await d.registry.settlementSigner(d.solverId)).to.equal(
-        ethers.ZeroAddress,
-      );
-      await expect(settleWith(d, HOT_KEY)).to.be.revertedWithCustomError(
-        d.settlement,
-        "SolverNotActive",
-      );
+      expect(await signerOf(d)).to.equal(ethers.ZeroAddress);
 
       await d.stakeToken.mint(d.solverOwner.address, cut);
       await d.stakeToken
         .connect(d.solverOwner)
         .approve(await d.registry.getAddress(), cut);
-      await expect(d.registry.connect(d.solverOwner).addStake(d.solverId, cut))
+      await expect(d.registry.connect(d.solverOwner).addStake(d.id, cut))
         .to.emit(d.registry, "StakeAdded")
-        .withArgs(d.solverId, cut);
-      await expect(settleWith(d, HOT_KEY)).to.emit(
-        d.settlement,
-        "KageSwapSettled",
-      );
+        .withArgs(d.id, cut);
+      expect(await signerOf(d)).to.equal(HOT_KEY.address);
 
-      await d.registry.connect(d.slasher).slash(d.solverId, MIN_STAKE * 10n);
-      expect((await d.registry.solver(d.solverId)).stake).to.equal(0n);
+      await d.registry.connect(d.slasher).slash(d.id, MIN_STAKE * 10n);
+      expect((await d.registry.solver(d.id)).stake).to.equal(0n);
       expect(await d.stakeToken.balanceOf(d.slasher.address)).to.equal(
         MIN_STAKE + cut,
       );
       await expect(
-        d.registry.connect(d.slasher).slash(d.solverId, 1n),
+        d.registry.connect(d.slasher).slash(d.id, 1n),
       ).to.be.revertedWithCustomError(d.registry, "NothingToSlash");
     });
 
     it("slashing an exiting solver restarts its exit delay", async function () {
-      const d = await loadFixture(deployKageFixture);
-      await d.registry.connect(d.solverOwner).requestExit(d.solverId);
+      const d = await loadFixture(registryFixture);
+      await d.registry.connect(d.solverOwner).requestExit(d.id);
       await time.increase(EXIT_DELAY - 10n);
-      await d.registry.connect(d.slasher).slash(d.solverId, 5n);
-      const unlock = (await d.registry.solver(d.solverId)).unlockTime;
+      await d.registry.connect(d.slasher).slash(d.id, 5n);
+      const unlock = (await d.registry.solver(d.id)).unlockTime;
       expect(unlock).to.equal(BigInt(await time.latest()) + EXIT_DELAY);
       await time.increase(20n);
       await expect(
-        d.registry.withdrawStake(d.solverId),
+        d.registry.withdrawStake(d.id),
       ).to.be.revertedWithCustomError(d.registry, "ExitTooEarly");
     });
 
     it("an exited solver cannot be slashed or frozen", async function () {
-      const d = await loadFixture(deployKageFixture);
-      await d.registry.connect(d.solverOwner).requestExit(d.solverId);
+      const d = await loadFixture(registryFixture);
+      await d.registry.connect(d.solverOwner).requestExit(d.id);
       await time.increase(EXIT_DELAY);
-      await d.registry.withdrawStake(d.solverId);
-      await expect(d.registry.connect(d.slasher).slash(d.solverId, 1n))
+      await d.registry.withdrawStake(d.id);
+      await expect(d.registry.connect(d.slasher).slash(d.id, 1n))
         .to.be.revertedWithCustomError(d.registry, "SolverNotRegistered")
-        .withArgs(d.solverId);
+        .withArgs(d.id);
       await expect(
-        d.registry.connect(d.slasher).freeze(d.solverId),
+        d.registry.connect(d.slasher).freeze(d.id),
       ).to.be.revertedWithCustomError(d.registry, "SolverNotRegistered");
     });
 
-    it("updateConfig raising the minimum stops an under-staked solver; floors are enforced", async function () {
-      const d = await loadFixture(deployKageFixture);
+    it("updateConfig raising the minimum withdraws an under-staked solver's signer; floors are enforced", async function () {
+      const d = await loadFixture(registryFixture);
       const raised = MIN_STAKE * 2n;
       await expect(
         d.registry.connect(d.config).updateConfig(raised, EXIT_DELAY),
       )
         .to.emit(d.registry, "ConfigUpdated")
         .withArgs(raised, EXIT_DELAY);
-      expect((await d.registry.solver(d.solverId)).stake).to.equal(MIN_STAKE);
-      await expect(settleWith(d, HOT_KEY)).to.be.revertedWithCustomError(
-        d.settlement,
-        "SolverNotActive",
-      );
+      expect((await d.registry.solver(d.id)).stake).to.equal(MIN_STAKE);
+      expect(await signerOf(d)).to.equal(ethers.ZeroAddress);
       await d.registry.connect(d.config).updateConfig(MIN_STAKE, EXIT_DELAY);
-      expect(await d.registry.settlementSigner(d.solverId)).to.equal(
-        HOT_KEY.address,
-      );
+      expect(await signerOf(d)).to.equal(HOT_KEY.address);
       await expect(
         d.registry
           .connect(d.config)
@@ -471,7 +411,7 @@ describe("KageRegistry", function () {
     });
 
     it("the maximum exit delay is accepted at initialize and updateConfig, and exit, slash and withdrawal run at it", async function () {
-      const d = await loadFixture(deployKageFixture);
+      const d = await loadFixture(registryFixture);
       expect(await d.registry.MAX_EXIT_DELAY()).to.equal(MAX_EXIT_DELAY);
 
       const [admin] = await ethers.getSigners();
@@ -499,43 +439,43 @@ describe("KageRegistry", function () {
       )
         .to.emit(d.registry, "ConfigUpdated")
         .withArgs(MIN_STAKE, MAX_EXIT_DELAY);
-      await d.registry.connect(d.solverOwner).requestExit(d.solverId);
-      expect((await d.registry.solver(d.solverId)).unlockTime).to.equal(
+      await d.registry.connect(d.solverOwner).requestExit(d.id);
+      expect((await d.registry.solver(d.id)).unlockTime).to.equal(
         BigInt(await time.latest()) + MAX_EXIT_DELAY,
       );
       await time.increase(MAX_EXIT_DELAY - 10n);
-      await d.registry.connect(d.slasher).slash(d.solverId, 5n);
-      const unlock = (await d.registry.solver(d.solverId)).unlockTime;
+      await d.registry.connect(d.slasher).slash(d.id, 5n);
+      const unlock = (await d.registry.solver(d.id)).unlockTime;
       expect(unlock).to.equal(BigInt(await time.latest()) + MAX_EXIT_DELAY);
       await time.increaseTo(unlock);
-      await expect(d.registry.withdrawStake(d.solverId))
+      await expect(d.registry.withdrawStake(d.id))
         .to.emit(d.registry, "Unstaked")
-        .withArgs(d.solverId, d.solverOwner.address, MIN_STAKE - 5n);
+        .withArgs(d.id, d.solverOwner.address, MIN_STAKE - 5n);
     });
 
     it("owner-only calls reject everyone else, and addStake requires an active solver", async function () {
-      const d = await loadFixture(deployKageFixture);
+      const d = await loadFixture(registryFixture);
       const s = d.registry.connect(d.stranger);
       for (const call of [
-        () => s.addStake(d.solverId, 1n),
-        () => s.requestExit(d.solverId),
-        () => s.cancelExit(d.solverId),
-        () => s.rotateSigner(d.solverId, ROTATED_KEY.address),
+        () => s.addStake(d.id, 1n),
+        () => s.requestExit(d.id),
+        () => s.cancelExit(d.id),
+        () => s.rotateSigner(d.id, ROTATED_KEY.address),
       ]) {
         await expect(call())
           .to.be.revertedWithCustomError(d.registry, "NotSolverOwner")
-          .withArgs(d.solverId);
+          .withArgs(d.id);
       }
       const owner = d.registry.connect(d.solverOwner);
-      await expect(owner.cancelExit(d.solverId)).to.be.revertedWithCustomError(
+      await expect(owner.cancelExit(d.id)).to.be.revertedWithCustomError(
         d.registry,
         "SolverNotExiting",
       );
-      await owner.requestExit(d.solverId);
-      await expect(owner.addStake(d.solverId, 1n))
+      await owner.requestExit(d.id);
+      await expect(owner.addStake(d.id, 1n))
         .to.be.revertedWithCustomError(d.registry, "SolverNotActive")
-        .withArgs(d.solverId);
-      await expect(owner.requestExit(d.solverId)).to.be.revertedWithCustomError(
+        .withArgs(d.id);
+      await expect(owner.requestExit(d.id)).to.be.revertedWithCustomError(
         d.registry,
         "SolverNotActive",
       );

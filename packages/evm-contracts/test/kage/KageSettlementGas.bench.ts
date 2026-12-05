@@ -1,51 +1,38 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import type { ContractTransactionResponse } from "ethers";
-import { COMPLIANCE_PK } from "../helpers/fixtures";
+import type {
+  SettlementControllerHarness,
+  VerifierGasProbe,
+} from "../../typechain-types";
+import { keySpender } from "../helpers/noteActions";
 import {
-  BN254_FR,
-  NO_BOUND,
-  b32,
-  deployController,
-  deployGoldenSettlementFixture,
-} from "../helpers/settlementFixtures";
-import { KAGE_PROOF, KAGE_PUBLIC_INPUTS } from "../integration/kageGolden";
-import {
-  HOT_KEY,
-  SETTLE_WINDOW,
-  deployKageFixture,
-  messageFor,
-  signSettlement,
-  type KageDeployment,
-} from "./kageFixtures";
-import type { KageSettlement } from "../../typechain-types";
+  deployKageChain,
+  govern,
+  proveSwap,
+  registerKageCall,
+} from "./kageChain";
+import { NO_BOUND } from "../helpers/settlementFixtures";
 
-// Standalone and env-gated: GAS_BENCH=1 npx hardhat test test/kage/KageSettlementGas.bench.ts
+// Standalone and env-gated: GAS_BENCH=1 npx hardhat test test/kage/KageSettlementGas.bench.ts (needs native bb for
+// the settle proof).
 const run = process.env.GAS_BENCH ? describe : describe.skip;
 
 const INTRINSIC = 21_000n;
-// keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.tree")) - 1)) & ~bytes32(uint256(0xff)); Tree members:
-// +0 TREE_DEPTH, +1 sideNodes, +2 nextLeafIndex, +3 latestRoot, +4 isKnownRoot.
-const TREE_LOCATION =
-  0xbdd00c81e71bd165e3ff2099ca204334ffd58a8d7225a33b4761542b7a86e200n;
-// Bits 10..19 set: 10 hashing levels for the first insert, near 2^20 leaves.
-const MATURE_INDEX = 0b11111111110000000000n;
-// Ceilings, not targets: measured on this tree plus 3%, rounded up to the next thousand. The proof and the synthetic
-// vectors are fixed bytes; only the solver signature and deadline vary, by a few tens of gas between runs. A breach
-// is a regression to explain and re-pin deliberately, never a budget to widen.
+// Ceilings, not targets: one real swap on a fresh pool (the two inputs at leaves 1 and 2, the outputs at 3 to 6),
+// measured plus 1%, rounded up to the next thousand. Proof bytes differ per run and calldata prices zero and nonzero
+// bytes differently, so a figure moves by a few hundred gas. A breach is a regression to explain and re-pin
+// deliberately, never a budget to widen.
 const GAS_CEILING = {
-  settleSwap: 1_487_000,
-  solverGuard: 30_000,
-  verify: 823_000,
-  hookBody: 425_000,
-  matureSettleSwap: 1_503_000,
+  settleSwap: 1_346_000,
+  moduleChecks: 18_000,
+  verify: 814_000,
+  poolSettle: 308_000,
 };
 
 function calldataGas(data: string): bigint {
-  const bytes = ethers.getBytes(data);
   let gas = 0n;
-  for (const b of bytes) gas += b === 0 ? 4n : 16n;
+  for (const b of ethers.getBytes(data)) gas += b === 0 ? 4n : 16n;
   return gas;
 }
 
@@ -57,167 +44,86 @@ async function measure(tx: Promise<ContractTransactionResponse>) {
   return { total, calldata, execution: total - INTRINSIC - calldata };
 }
 
-const mappingSlot = (key: bigint, base: bigint): string =>
-  ethers.keccak256(
-    ethers.AbiCoder.defaultAbiCoder().encode(
-      ["uint256", "uint256"],
-      [key, base],
-    ),
-  );
-
-async function setWord(addr: string, slot: string | bigint, value: bigint) {
-  await ethers.provider.send("hardhat_setStorageAt", [
-    addr,
-    typeof slot === "bigint" ? ethers.toBeHex(slot, 32) : slot,
-    ethers.toBeHex(value, 32),
-  ]);
-}
-
-/** A 42-word vector the stub verifier accepts: live compliance key, far-future ts, synthetic root and notes. */
-function syntheticVector(root: bigint, salt: bigint): string[] {
-  const pi = new Array<string>(42);
-  pi[0] = b32(COMPLIANCE_PK[0]);
-  pi[1] = b32(COMPLIANCE_PK[1]);
-  pi[2] = KAGE_PUBLIC_INPUTS[2];
-  pi[3] = b32((salt * 1_000_003n + 11n) % BN254_FR);
-  pi[4] = b32((salt * 1_000_003n + 13n) % BN254_FR);
-  pi[5] = b32(root);
-  for (let i = 6; i < 42; i++) pi[i] = b32((salt << 8n) + BigInt(i));
-  return pi;
-}
-
-/** A second KageSettlement on the same pool and registry, registered as Kage registers but with StubVerifier. */
-async function stubKageModule(d: KageDeployment): Promise<KageSettlement> {
-  const settlement = (await (
-    await ethers.getContractFactory("KageSettlement")
-  ).deploy(
-    await d.darkPool.getAddress(),
-    await d.registry.getAddress(),
-  )) as unknown as KageSettlement;
-  await d.darkPool
-    .connect(d.upgrader)
-    .registerSettlementModule(
-      await settlement.getAddress(),
-      await d.stub.getAddress(),
-      2,
-      4,
-      0,
-      0,
-      NO_BOUND,
-    );
-  return settlement;
-}
-
-async function settleSwapVia(
-  d: KageDeployment,
-  settlement: KageSettlement,
-  pi: string[],
-) {
-  const deadline = BigInt(await time.latest()) + SETTLE_WINDOW;
-  const m = await messageFor(d, pi, deadline);
-  m.verifyingContract = await settlement.getAddress();
-  const sig = await signSettlement(HOT_KEY, m);
-  return measure(
-    settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, pi),
-  );
-}
-
-async function markRootKnown(pool: string, root: bigint) {
-  await setWord(pool, mappingSlot(root, TREE_LOCATION + 4n), 1n);
-}
-
 run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
-  this.timeout(600_000);
+  this.timeout(1_800_000);
 
-  it("splits settleSwap into calldata, solver guard, hook body and verify, and measures a mature tree", async function () {
-    const d = await loadFixture(deployKageFixture);
-    const real = await settleSwapVia(d, d.settlement, KAGE_PUBLIC_INPUTS);
-
-    const golden = await loadFixture(deployGoldenSettlementFixture);
-    const harnessReal = await measure(
-      golden.controller.settle(KAGE_PROOF, KAGE_PUBLIC_INPUTS),
-    );
-
-    const stubbed = await loadFixture(deployGoldenSettlementFixture);
-    const stubController = await deployController(stubbed.darkPool);
-    await stubbed.darkPool
-      .connect(stubbed.upgrader)
-      .registerSettlementModule(
-        await stubController.getAddress(),
-        await stubbed.stub.getAddress(),
+  it("splits a real settleSwap into calldata, the module's checks, the pool's settle and the verifier", async function () {
+    const chain = await deployKageChain(0x6b6167n);
+    const taker = await keySpender(0x7a6e6n, 0x87a6e6n);
+    const maker = await keySpender(0x6d616b8n, 0x86d616b8n);
+    const swap = await proveSwap(chain, {
+      taker: await chain.rp.landDeposit("taker", taker, 100n),
+      maker: await chain.rp.landDeposit("maker", maker, 80n, chain.assetB),
+      giveValue: 60n,
+      receivedValue: 50n,
+      takerMinReturn: 45n,
+      makerMinReturn: 55n,
+    });
+    await govern(chain, await registerKageCall(chain, swap));
+    const harness = (await (
+      await ethers.getContractFactory("SettlementControllerHarness")
+    ).deploy(
+      chain.rp.addresses.pool,
+    )) as unknown as SettlementControllerHarness;
+    await govern(
+      chain,
+      chain.registry.interface.encodeFunctionData("registerSettlementModule", [
+        await harness.getAddress(),
+        chain.kageVerifier,
         2,
         4,
-        0,
-        0,
+        2,
         NO_BOUND,
-      );
-    const harnessStub = await measure(
-      stubController.settle(KAGE_PROOF, KAGE_PUBLIC_INPUTS),
+        NO_BOUND,
+        swap.proof,
+        swap.publicInputs,
+      ]),
+    );
+    const probe = (await (
+      await ethers.getContractFactory("VerifierGasProbe")
+    ).deploy()) as unknown as VerifierGasProbe;
+    const verify = await probe.measure(
+      chain.kageVerifier,
+      swap.proof,
+      swap.publicInputs,
     );
 
-    // Mature tree: the same stub-verified settleSwap on a pool whose frontier sits at MATURE_INDEX.
-    const fresh = await loadFixture(deployKageFixture);
-    const nearModule = await stubKageModule(fresh);
-    const pool = await fresh.darkPool.getAddress();
-    const nearRoot = 0x1234n;
-    await markRootKnown(pool, nearRoot);
-    const near = await settleSwapVia(
-      fresh,
-      nearModule,
-      syntheticVector(nearRoot, 1n),
+    const snapshot = await ethers.provider.send("evm_snapshot", []);
+    const pool = await measure(harness.settle(swap.proof, swap.publicInputs));
+    await ethers.provider.send("evm_revert", [snapshot]);
+    const real = await measure(
+      chain.settlement.settleSwap(
+        swap.proof,
+        swap.publicInputs,
+        swap.maker,
+        swap.taker,
+      ),
     );
+    expect(await chain.rp.pool.getNextLeafIndex()).to.equal(7n);
 
-    const deep = await loadFixture(deployKageFixture);
-    const deepModule = await stubKageModule(deep);
-    const deepPool = await deep.darkPool.getAddress();
-    await setWord(deepPool, TREE_LOCATION + 2n, MATURE_INDEX);
-    for (let level = 0n; level < 32n; level++) {
-      await setWord(
-        deepPool,
-        mappingSlot(level, TREE_LOCATION + 1n),
-        0x5000n + level,
-      );
-    }
-    const deepRoot = 0x5678n;
-    await markRootKnown(deepPool, deepRoot);
-    const mature = await settleSwapVia(
-      deep,
-      deepModule,
-      syntheticVector(deepRoot, 2n),
-    );
-    expect(await deep.darkPool.getNextLeafIndex()).to.equal(MATURE_INDEX + 4n);
-
-    const guard = real.execution - harnessReal.execution;
-    const verify = harnessReal.total - harnessStub.total;
-    const hookBody = harnessStub.execution;
-    const matureDelta = mature.total - near.total;
+    const moduleChecks = real.execution - pool.execution;
+    const poolSettle = pool.execution - verify;
     const rows: [string, bigint][] = [
-      ["settleSwap total (golden proof, 3-leaf tree)", real.total],
+      ["settleSwap total (real proof, outputs at leaves 3..6)", real.total],
       ["  intrinsic", INTRINSIC],
-      ["  calldata (proof, 42 PI, id, deadline, sig)", real.calldata],
+      ["  calldata (proof, 43 public words, two sides)", real.calldata],
       ["  execution", real.execution],
-      ["harness settle total (same proof)", harnessReal.total],
-      ["  harness calldata", harnessReal.calldata],
-      ["solver guard (settleSwap exec - harness exec)", guard],
-      ["verify (real minus stub verifier, same calldata)", verify],
-      ["hook body + forward, stub verify (harness exec)", hookBody],
-      ["stub settleSwap, near-empty tree", near.total],
-      [`stub settleSwap, frontier at ${MATURE_INDEX}`, mature.total],
-      ["mature-tree delta (4 inserts at depth)", matureDelta],
+      ["module checks (settleSwap exec - bare settle exec)", moduleChecks],
+      ["verify (KageVerifier, measured in a probe)", verify],
+      ["pool settle without verify (bare settle exec - verify)", poolSettle],
     ];
     console.log(
       "\n" +
         rows
-          .map(([k, v]) => `| ${k.padEnd(50)} | ${v.toString().padStart(9)} |`)
+          .map(([k, v]) => `| ${k.padEnd(56)} | ${v.toString().padStart(9)} |`)
           .join("\n"),
     );
-    expect(guard > 0n && verify > 0n && hookBody > 0n).to.equal(true);
+    expect(moduleChecks > 0n && verify > 0n && poolSettle > 0n).to.equal(true);
     const ceilings: [string, bigint, number][] = [
       ["settleSwap total", real.total, GAS_CEILING.settleSwap],
-      ["solver guard", guard, GAS_CEILING.solverGuard],
+      ["module checks", moduleChecks, GAS_CEILING.moduleChecks],
       ["verify", verify, GAS_CEILING.verify],
-      ["hook body + forward", hookBody, GAS_CEILING.hookBody],
-      ["mature-tree settleSwap", mature.total, GAS_CEILING.matureSettleSwap],
+      ["pool settle without verify", poolSettle, GAS_CEILING.poolSettle],
     ];
     for (const [label, used, ceiling] of ceilings) {
       expect(Number(used)).to.be.at.most(
@@ -225,7 +131,6 @@ run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
         `${label} gas regressed past its pinned ceiling`,
       );
     }
-    expect(matureDelta > 0n).to.equal(true);
     expect(real.total).to.equal(INTRINSIC + real.calldata + real.execution);
   });
 });

@@ -1,3 +1,6 @@
+/** The settle statement's id in both parties' bound hashes (CircuitIds.sol CIRCUIT_SWAP_SETTLE). */
+export const SWAP_SETTLE_CIRCUIT_ID = 32n;
+
 /** Where the settlement module reads each word of a swap_settle public-input vector (kage_lib settle). */
 const output = (at: number) => ({ leaf: at, ephX: at + 1, ciphertext: at + 2 });
 

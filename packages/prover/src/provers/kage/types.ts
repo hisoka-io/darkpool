@@ -1,27 +1,15 @@
 import type { AffinePoint, Note, SchnorrSignature } from "@hisoka/wallets/note";
-import type { KeystoreLeaf } from "@hisoka/wallets/keystore";
-import type { SpendContext } from "../../notes.js";
-
-/** The keystore half of a spend witness. A key owner passes `isAccount: false` with every other word zero. */
-export interface KeystoreWitness {
-  isAccount: boolean;
-  slot: bigint;
-  accSecret: bigint;
-  /** blind of the input's handle */
-  blind: bigint;
-  leaf: KeystoreLeaf;
-  path: bigint[];
-}
+import type { SpendContext, SpendKeystore } from "../../notes.js";
 
 /** One party's input and its spend authority, signed over that party's side of the swap. */
 export interface SwapSpend {
   noteIn: Note;
   ak: AffinePoint;
   nk: bigint;
-  keystore: KeystoreWitness;
+  keystore: SpendKeystore;
   cMint: AffinePoint;
   index: bigint;
-  path: bigint[];
+  path: readonly bigint[];
   signature: SchnorrSignature;
 }
 

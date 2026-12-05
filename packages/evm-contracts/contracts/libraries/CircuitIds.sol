@@ -45,6 +45,10 @@ function pairingKeyWord(uint256 circuitId) pure returns (uint256) {
     return (PAIRING_KEY_WORDS >> (8 * circuitId)) & 0xff;
 }
 
+/// @dev The bound hash id of the Kage settle statement. Module statement ids start at 32, past every per-circuit table
+///      of the pool (one byte per circuit in a word), so a module's bound hash never names a pool circuit.
+uint256 constant CIRCUIT_SWAP_SETTLE = 32;
+
 /// @dev A settlement module's statement length. Every spent note carries its own spend context, so party p of k opens
 ///      the spend words of every spend statement: [0..5] bound_params_hash, time word, ks_root, hook_root and the
 ///      compliance key for the first party, then (bound_params_hash, time word, ks_root, hook_root) for each other

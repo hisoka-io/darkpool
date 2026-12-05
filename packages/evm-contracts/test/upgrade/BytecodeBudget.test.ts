@@ -20,6 +20,8 @@ const BUDGETS: Record<string, number> = {
   "verifiers/JoinVerifier.sol/HonkVerifier.json": 16920,
   "verifiers/SplitVerifier.sol/HonkVerifier.json": 16919,
   "verifiers/PostingVerifier.sol/HonkVerifier.json": 16709,
+  "verifiers/KageVerifier.sol/HonkVerifier.json": 18248,
+  "kage/KageSettlement.sol/KageSettlement.json": 2932,
   "verifiers/KeystoreRegisterVerifier.sol/HonkVerifier.json": 16305,
   "verifiers/KeystoreRotateVerifier.sol/HonkVerifier.json": 16709,
 };
