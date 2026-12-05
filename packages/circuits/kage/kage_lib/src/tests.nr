@@ -532,6 +532,14 @@ fn settle_refuses_a_maker_output_on_a_taker_ephemeral() {
     let _ = run_settle(maker_signed(mk));
 }
 
+#[test(should_fail_with = "output ephemerals must be distinct")]
+fn settle_refuses_maker_change_on_a_taker_ephemeral() {
+    let mut mk = maker_unsigned();
+    mk.out_b = output(WANT, 30, maker_owner(), MAKER_INDEX, EPH_TC);
+    mk.eph_b = EPH_TC;
+    let _ = run_settle(maker_signed(mk));
+}
+
 #[test(should_fail_with = "outputs must use distinct CEKs")]
 fn settle_refuses_a_shared_maker_ephemeral() {
     let mut mk = maker_unsigned();

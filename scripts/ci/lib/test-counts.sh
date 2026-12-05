@@ -36,7 +36,7 @@ declare -A NARGO_CRATE_TESTS=(
   [posting]=17
   [keystore_register]=9
   [keystore_rotate]=51
-  [kage_lib]=45
+  [kage_lib]=46
   [swap_intent]=3
   [swap_settle]=2
 )
