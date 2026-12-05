@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 /**
  * @title IKeystore
- * @notice What a spend of an account-owned note asks of the keystore: is the keystore root its proof used recent,
+ * @notice What every spend, of either owner kind, asks of the keystore: is the keystore root its proof used recent,
  *         and is the proof's public time inside the window.
  */
 interface IKeystore {

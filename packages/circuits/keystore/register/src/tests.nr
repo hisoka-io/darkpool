@@ -1,4 +1,4 @@
-// Golden vector shared with wallets keystore.test.ts and evm Keystore.test.ts.
+// Golden vector shared with wallets keystore.test.ts and evm note-lib.test.ts.
 use crate::main;
 use ::shared::{grumpkin, sponge};
 use ::shared::keystore::{

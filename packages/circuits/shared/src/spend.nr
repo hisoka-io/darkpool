@@ -6,7 +6,8 @@ use crate::{lean_imt_inclusion_proof, TREE_DEPTH};
 use crate::note::{Note, NOTE_VERSION};
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
-// The keystore half of a spend witness. A key owner passes is_account = false and zeros: nothing below binds them.
+// The keystore half of a spend witness. A key owner passes is_account = false and zeros; the asserts below skip it,
+// and only the slot range (below 2^20) and the u64 pending eta still bind its witness.
 pub struct KeystoreWitness {
     pub is_account: bool,
     pub slot: Field,

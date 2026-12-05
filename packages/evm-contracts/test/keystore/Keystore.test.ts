@@ -485,7 +485,7 @@ describe("Keystore", function () {
       ).to.be.revertedWithCustomError(ks, "ProofTimeOutOfRange");
     });
 
-    it("a hatch exit never needs a root newer than the chain head", async function () {
+    it("the head root an exit reads stays spendable while a mutation races it", async function () {
       const { ks, chainId } = await loadFixture(deploy);
       await registerAt(ks, T0, 0x77n);
       await time.increaseTo(T0 + 3 * 86400);

@@ -130,7 +130,8 @@ fn recovered() -> Leaf {
     )
 }
 
-// Golden vectors shared with wallets keystore.test.ts (evm Keystore tests pin the registered root): from the
+// Golden vectors shared with wallets keystore.test.ts (evm note-lib.test.ts recomputes the commitments, the
+// registered and scheduled leaves and roots and the SCHEDULE message): from the
 // registered leaf on the empty tree, a SCHEDULE signed by OWNER_SK, a RECOVER signed by GUARDIAN_SK (which replaces
 // the pending key and waits the delay), then a CANCEL of that recovery signed by OWNER_SK.
 global KAT_ACCOUNT: Field = 0x21b9c44680b6eb7fa9bd25aeafc5636ad23a0ee6173258a93a8581e0b15c0800;

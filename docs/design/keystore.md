@@ -16,8 +16,10 @@ In this repository:
   `keystore_register` and `keystore_rotate` circuits (`packages/circuits/keystore/`), on Grumpkin and the note
   format's tagged sponge.
 - TypeScript: hashes, mutation rules, the tree rebuilt from events and the signer in `@hisoka/wallets/keystore`.
-- Golden vectors (account id, commitments, leaves, roots, the signed message, the empty root and the account owner)
-  pinned in Noir, TypeScript and Solidity.
+- Golden vectors pinned in Noir, TypeScript and Solidity: the account id, the key and recovery commitments, the
+  registered and scheduled leaves and roots, the signed message, the empty root and the account owner (Solidity
+  recomputes them with `NoteLib.taggedHash` in `test/note-lib.test.ts`). The recovered and cancelled leaves and
+  roots are pinned in Noir and TypeScript.
 
 Every spend circuit accepts both owner kinds (section 6). The pool's `requireSpendable` call and the keystore
 verifiers land with the pool wiring.
@@ -133,14 +135,22 @@ signature carries over, and one mutation lands per block.
   `eta - 15 min` whatever W is, because of the supersession bound above.
 - **Contention and censorship.** Every mutation advances the one root, so a funded party can make a chosen mutation
   revert by landing another one ahead of it in the same block: a registration into a fresh slot or a rotation of its
-  own account, about 805k to 858k gas per block held (section 9), about 5.8 billion gas per day on a 12-second
-  chain. Spends and exits stay open throughout: a spend proof dated while its root was current stays valid for W
+  own account, about 805k to 858k gas per block held on the earlier keystore build (section 9; re-measured with
+  the new verifiers). The cost scales with the target chain: that gas at its gas price in every block, so a chain
+  with 2-second blocks takes six times the blocks of a 12-second chain for the same hold. Spends and exits stay open
+  throughout: a spend proof dated while its root was current stays valid for W
   after that root is superseded and the current root never expires, so the 72 h exit rule holds under censorship.
   What censorship delays is account control: an owner CANCEL until the pending key's eta, a RECOVER for as long as
-  the attacker keeps paying. Holding back an owner's CANCEL for a recovery's whole 48 h costs the attacker about
-  805k gas in each of those blocks, about 11.6 billion gas on a 12-second chain. Guardian operations and theft
-  responses therefore go through private submission (Nox or a relayer bundle) with a priority fee (section 8): an
-  attacker then has to outbid them blind in every block. A contract-stored leaf tree, where a mutation proves
+  the attacker keeps paying. Holding back an owner's CANCEL for a recovery's whole 48 h costs the attacker that gas
+  in each of those blocks: 14,400 blocks on a 12-second chain, 86,400 on a 2-second chain. The attacker can pre-prove
+  a chain of mutations of its own account, so the owner wins a block only with a proof against that block's head:
+  the CANCEL signature binds leaves, not the root, so after one signature any prover re-proves it per block (the
+  rotate circuit proves in about 0.3 s natively on a 16-thread desktop, bb 5.3.0), and a client prover slower than
+  one block hands the race to the attacker. Guardian operations and theft responses therefore go through private
+  submission (Nox or a relayer bundle) with a priority fee and a prover that keeps up with the block time (section
+  8): an attacker then has to outbid them blind in every block. If the CANCEL has still not landed close to the
+  eta, the wallet sweeps account-owned notes to a key-owned address or to an account registered beforehand
+  (section 8), which keeps the funds safe whatever the contention. A contract-stored leaf tree, where a mutation proves
   against any recent root and the contract rewrites the leaf, lifts the one-mutation-per-block bound at about 1.4M
   gas per mutation [estimate]; it is the next step if contention shows on chain.
 - **Parameters.** `rootWindow` is set at deployment within `[15 min, 48 h]` (W at most T); the first deployment
@@ -153,7 +163,8 @@ signature carries over, and one mutation lands per block.
   recovery, and `pendingEta` is when it takes over; the owner answers with a CANCEL (`op = 2`) before
   `pendingEta - 15 min`. Global: one `LeafWritten` per block from slots the watcher does not recognise, sustained
   while its own mutation reverts with `StaleKeystoreRoot`, is contention on the single root; its cost to the sender
-  is about 805k to 858k gas per block (section 9), and it delays account control only, since spends and exits keep
+  is about 805k to 858k gas per block (earlier build, section 9), and it delays account control only, since spends
+  and exits keep
   the current and recent roots.
 
 ## 4. Funds stay spendable, and recovery works through any pause
@@ -161,17 +172,23 @@ signature carries over, and one mutation lands per block.
 - The keystore is ownerless, unpausable and immutable. Its ABI is pinned by a test
   (`exposes no admin, pause or upgrade surface`), so adding an owner, a pause or an upgrade hook fails CI.
 - The current root never expires (tested after 20 years idle). A wallet holding the account statics rebuilds its
-  path from public `LeafWritten` events at any time, so a spend against the current root is always possible.
+  path from public `LeafWritten` events, so a spend against the current root is always possible. The keystore keeps
+  its leaves in the event log, so the rebuild reads a node or archive that serves the log back to the keystore's
+  deployment, or Raven PIR over the same data; a checkpointed path sync, which resumes from a recent published
+  checkpoint, is the next wallet milestone for wallets away longer than their provider's log retention.
 - DarkPool's pause covers DarkPool's entrypoints only. Keystore mutations run in their own contract, so a theft
   response (a CANCEL or a RECOVER) can land during any DarkPool pause (subject to the contention bound in
   section 3), and a recovery's 48 h runs during the pause too.
-- **Exits and the 72 h rule.** Every exit carries a keystore root and the pool checks it, for both owner kinds; a key
-  owner passes the current root, which its proof leaves unconstrained. The keystore adds at most one path refresh (a
-  public-data sync, account owners only) and one re-prove to any exit: an exit never needs a root newer than the
-  chain head, because the current one is always valid, always readable from chain and never expires, and a root the
-  chain has not written is never accepted (tested: `a hatch exit never needs a root newer than the chain head`). Under griefing (a mutation
-  every block) a proof dated while root R was current stays valid for W after R is superseded. Pointing DarkPool at
-  a different keystore is a governance upgrade under the 48 h timelock.
+- **Exits and the 72 h rule.** Every exit carries a keystore root and the pool checks it, for both owner kinds; both
+  kinds pass the root of the wallet's last keystore sync (section 8), which a key owner's proof leaves
+  unconstrained. The keystore adds at most one path refresh (a public-data sync, account owners only) and one
+  re-prove to any exit: an exit never needs a root newer than the chain head, because the current one is always
+  valid, always readable from chain and never expires, and a root the chain has not written is never accepted
+  (tested at the keystore: `the head root an exit reads stays spendable while a mutation races it`; the pool's
+  hatch test lands with the pool wiring). Under griefing (a mutation every block) a proof dated while root R was
+  current stays valid for W after R is superseded. Pointing DarkPool at a different keystore is a governance
+  upgrade under the 48 h timelock; the pool wiring decides whether the previous keystore's recent roots stay
+  accepted for W after the repoint, or the timelock announces that in-flight proofs re-prove.
 - **Verifier replacement.** The keystore is immutable and its root cannot be frozen, so a soundness bug in a
   keystore verifier is answered by a successor. Key-owned notes are unaffected throughout. For account-owned notes,
   a forged mutation can supersede the root every block, and the last honest root R* stays spendable for W after its
@@ -181,8 +198,9 @@ signature carries over, and one mutation lands per block.
   verifiers; (3) repoint DarkPool under the 48 h timelock; (4) re-land the honest mutations after R* on the
   successor with their original signatures, which bind leaves, not roots. A forged root cannot take funds (spending
   also needs `acc_secret`, `nk` and the note blind), only hold account-owned spends, from W after the first forged
-  root until the repoint. That hold stays within 72 h when detection and deployment take at most 24 h + W (30 h at W
-  = 6 h). The seeded constructor lands with this runbook as the next keystore milestone.
+  root until the repoint. That hold counts against the shared 72 h exit budget, in the same closure episode as any
+  hard pause, and the pool wiring enforces the shared count. The seeded constructor lands with this runbook as the
+  next keystore milestone, before any deployment that holds funds.
 
 ## 5. Design tensions resolved
 
@@ -199,21 +217,24 @@ apart:
    SET_RECOVERY signature survives any number of re-proves. A SCHEDULE or RECOVER signature binds its `eta`, hence
    its `now`, so it re-proves only within 15 minutes of that `now`; a later submission signs again (for a guardian
    group, one more FROST round).
-4. **Every spend proof lives about 6 h.** Every spend statement carries `ks_root` and the time word, and the pool
-   calls `requireSpendable(ks_root, now)` for every spend of either owner kind. A proof is therefore accepted from
-   15 minutes before its `now` until W = 6 h after it, and against a superseded root only if dated while that root
-   was current. Tested in `Keystore.test.ts` ("proof life"): a proof against the current root stays valid for W from
-   its time however old the root is; a superseded root expires W after its supersession; a hatch exit never needs a
-   root newer than the chain head. This narrows the forever-valid roots rule for proofs, not for roots: every note
-   root stays valid forever, so an offline or long-cached wallet can still prove from any root it holds, and it
-   reads one fresh value (the keystore head) and submits within 6 h. Pre-built proofs (Kage intents, Nox-relayed
-   or pre-proven transactions) re-prove when they wait longer. W = 6 h covers relay delays.
+4. **Every spend proof lives at most W = 6 h.** Every spend statement carries `ks_root` and the time word, and the
+   pool calls `requireSpendable(ks_root, now)` for every spend of either owner kind. A proof is therefore accepted
+   from 15 minutes before its `now` until W after it, and no longer than its circuit's router window; against a
+   superseded root, only when dated no later than 15 minutes after that root was superseded. Tested in
+   `Keystore.test.ts` ("proof life"): a proof against the current root stays valid for W from its time however old
+   the root is; a superseded root expires W after its supersession; the head root an exit reads stays spendable
+   while a mutation races it. This narrows the forever-valid roots rule for proofs, and every note root stays valid
+   forever, so an offline or long-cached wallet still proves from any note root it holds. What it reads first
+   depends on the owner kind: a key owner reads one public value (the keystore head); an account owner also
+   refreshes its keystore path when a mutation landed since its last sync (item 2, or Raven PIR), and with a
+   recovery key set it checks its slot at least once per 48 h (section 7). Pre-built proofs (Kage intents,
+   Nox-relayed or pre-proven transactions) re-prove when they wait longer than W. W = 6 h covers relay delays.
 
 **Keystore versus batch sweep.** The typed owner slot keeps both. Key-owned notes (notes minted to a plain
 key address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new
 key's address, largest first, about 1M gas each [estimate], racing anyone else who holds the old key. Joining first costs the
 same number of transactions and secures nothing until the last one lands. Account-owned notes rotate in
-place for one 0.86M-gas mutation however many notes the account holds, and recover lost or stolen keys through
+place for one mutation (about 0.86M gas on the earlier build) however many notes the account holds, and recover lost or stolen keys through
 the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new
 identity and keep the sweep for plain-key addresses.
 
@@ -232,7 +253,7 @@ value tells apart:
 key owner      = H_OWNER([AK_d.x, AK_d.y, NK_d.x])          tag hisoka.howl.owner            0x665812e0bacdba9a
 handle_d       = H_HANDLE([account_id, blind_d])            tag hisoka.howl.owner.handle     0x4577f17b553a6373
 account owner  = H_OWNER_ACCOUNT([handle_d, NK_d.x])        tag hisoka.howl.owner.account    0x1872ffb67dc742d1
-NK_d           = NK + rn_d * G                              wallet-side; no circuit proves it
+NK_d           = NK + rn_d * G                              derived in the wallet (per-address nullifier point)
 ```
 
 - **Addresses.** An account address carries `handle_d`, `NK_d` and `V_d`, each from its own per-address value (a
@@ -245,16 +266,19 @@ NK_d           = NK + rn_d * G                              wallet-side; no circ
   wallet's mod-q witness, below) gives `NK_d = nk * G`, whose x enters the owner and whose scalar alone gives the
   nullifier. For an account owner the circuit also proves: the owner opens to `(account_id, blind_d, NK_d.x)`;
   `account_id` derives from `(slot, acc_secret)`; the key that signs the action is the leaf's key live at `now` (the low word of the time word); the leaf is in
-  `ks_root`. A key owner passes `is_account = false` and an all-zero keystore witness, which nothing binds.
+  `ks_root`. A key owner passes `is_account = false` and an all-zero keystore witness; the keystore asserts apply to
+  account owners, so any key-owner witness with a slot below 2^20 proves.
 - **One statement.** Every spend carries `ks_root` beside the time word (`bound, time_word, ks_root, hook_root, C.x,
 C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every spend, so key-owned and
-  account-owned spends look identical on chain; a key owner passes the current root, which its proof leaves
-  unconstrained.
-- **No base-point relation.** The spend does not prove `NK_d = NK + rn_d * G` against an account-wide point in the
-  leaf. The owner already fixes `NK_d.x` and the nullifier reads only the scalar behind it, so the relation would add
-  no spend property; it would only pin one base nullifier point per account, at 656 gates on every spend. Spend
-  authority is the handle opening (`account_id`, bound to its slot), the leaf's live key and the knowledge of
-  `nk_d`. The relation is on the outside review list with the rest of the nullifier design.
+  account-owned spends look identical on chain; both kinds pass the root of the wallet's last keystore sync (section
+  8), which a key owner's proof leaves unconstrained. The circuit binds `ks_root` and checks an account's leaf under
+  it; whether the keystore wrote that root is the pool's check: a proof under a self-made root verifies, and
+  `requireSpendable` refuses it at every spend entrypoint.
+- **Per-address nullifier point.** The owner fixes `NK_d.x` and the nullifier reads only the scalar behind it, so
+  the spend proves knowledge of `nk_d` directly. A relation `NK_d = NK + rn_d * G` to an account-wide point would
+  add one base nullifier point per account and no spend property, at 656 gates on every spend. Spend authority is
+  the handle opening (`account_id`, bound to its slot), the leaf's live key and the knowledge of `nk_d`. The
+  relation is on the outside review list with the rest of the nullifier design.
 - **One nullifier per note.** The nullifier reads one scalar, the one whose G-multiple's x is the
   owner's `NK_d.x`, so every accepted witness is `+-nk_d mod q` with the same nullifier. Tested: a wallet that
   combines the base scalar negated (`q - nk`) or the tweak negated (as `q - rn` and as `p - rn`) names another point
@@ -262,7 +286,7 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   ranges.
 - **The mod-q witness.** The address scalar `s = (nk + rn_d) mod q` is proven as is when below p. When it falls in
   `[p, q)` (probability about 2^-127) the wallet proves `q - s`, whose point is `-NK_d` with the same x
-  (`accountNullifierScalar` in `@hisoka/wallets`, tested at each range).
+  (`accountNullifierScalar` in `packages/wallets/src/note/note.ts`, tested at each range).
 - **Costs, measured** (bb gates). The keystore owner slot (both owner kinds, depth-20 `ks_root` membership, the
   account-id pin of self outputs) adds 2,291 (withdraw), 2,369 (transfer, with 78 for the payee kind), 2,438 (split)
   and 2,439 (join) gates to the key-only circuits; the address kind adds 79 to deposit and posting. The account-id
@@ -286,16 +310,25 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   the 48 h (tested in Noir and on chain, including a cancelled recovery that never goes live from the root that held
   it). It can still hold the owner's own rotations back: a RECOVER replaces any pending key that is not yet live, so
   a hostile recovery key can answer every owner SCHEDULE with a RECOVER, which the owner then cancels, as often as
-  it pays for. Only the recovery key changes the recovery key, so the owner's way out of that loop is a fresh
-  account and a sweep. Spending stays with the spend key; guardians hold `account_id` only, never `acc_secret` or
-  `nk`. The consequence: whoever holds the live spend key can cancel every recovery, so a thief holding the spend
-  key is answered by a sweep of every account-owned note to a fresh account, which the owner starts at once, since
-  the owner's copy of the key spends as the stolen one does. A recovery key is one the user holds or a guardian
+  it pays for. Only the recovery key changes the recovery key, so the owner's way out of that loop is a sweep to a
+  key-owned address or to an account registered beforehand. Spending stays with the spend key; guardians hold
+  `account_id` only, never `acc_secret` or `nk`. The consequence: whoever holds the live spend key can cancel every
+  recovery, so a thief holding the spend key is answered by the same sweep, which the owner starts at once, since
+  the owner's copy of the key signs as the stolen one does. A recovery key is one the user holds or a guardian
   group of parties the user chose; Hisoka runs no guardian service.
-- Timelock: a spend-key rotation and a recovery each take 48 h. It protects control of the account: a stolen live
-  spend key spends at once, so a wallet that detects a theft sweeps first (`sweepAccount` in
-  `@hisoka/wallet-runtime` moves every note the wallet holds in one action; account-owned notes join it with the
-  spend circuits).
+- The owner's watch is what keeps a hostile recovery key harmless. An owner away longer than 48 h while a hostile
+  recovery key acts loses control of the account: the recovered key cannot spend account-owned notes (spending also
+  needs `acc_secret`, `nk` and the note blind), and the owner's key is no longer live, so those notes stay frozen
+  until the holder of the recovered key schedules the owner's key back, a ransom position. The CANCEL signs the
+  transition out of the hostile leaf, so the owner signs it after the RECOVER lands; once signed, any prover can
+  re-prove it every block. Hence the wallet rule (section 8): with a recovery key set, the owner checks its slot
+  more often than every 48 h, or keeps the spend key in a FROST group whose members can sign the CANCEL. This case is
+  on the outside review list with the recovery delay.
+- Timelock: a spend-key rotation and a recovery each take 48 h. It protects control of the account. A stolen spend
+  key alone cannot spend account-owned notes (spending also needs `acc_secret`, `nk` and the note blind), and it can
+  contest control: it can schedule its own key and cancel the owner's schedules. A wallet that detects a theft
+  therefore sweeps every account-owned note to a key-owned address or to an account registered beforehand, one
+  spend per note through the spend circuits (`planKeySweep` in `@hisoka/wallets/tx` plans the key-owned case).
 - Viewing keys (`v`, `nk`) are account statics; the keystore rotates spend authority only. A leaked `nk` ends the
   privacy of that account's spends; the answer is a new account and a sweep.
 - Groups: a FROST group key as the spend key in the leaf; membership changes are one mutation.
@@ -312,21 +345,34 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 - Guardian operations (RECOVER), owner cancels and every theft response go through private submission with a
   priority fee (section 3, contention).
 - Watch `LeafWritten` for the wallet's slot. On a RECOVER the wallet did not request, CANCEL it before
-  `pendingEta - 15 min` (section 3, monitoring signal).
+  `pendingEta - 15 min` (section 3, monitoring signal). With a recovery key set, check the slot more often than every
+  48 h, or keep the spend key in a FROST group whose members can sign the CANCEL (section 7).
+- Prove a CANCEL with a prover that keeps up with the target chain's block time, or hand the signed CANCEL to a
+  prover service that re-proves it per block (the signature binds leaves, not the root). If the CANCEL has not
+  landed by `pendingEta - 1 h`, sweep every account-owned note to a key-owned address or to an account registered
+  beforehand: a fresh registration competes for the same root as the CANCEL.
 - Register before handing out any account address, and show an account address only once its `LeafWritten` event
   is final: an address names a slot through its account, and notes sent to an account whose slot someone else took
-  first stay unspendable. Filling all 2^20 slots costs about $187k [estimate]; depth 24 multiplies that by 16 for
-  about +317 gates per spend [estimate].
+  first stay unspendable. Filling all 2^20 slots takes 2^20 registrations, about $187k at Ethereum L1 prices
+  [estimate] and proportionally less on a cheaper chain; depth 24 multiplies that by 16 for about +317 gates per
+  spend [estimate]. A filled keystore leaves exits and existing accounts as they are; new accounts then register on
+  a seeded successor of greater depth, the same seeded constructor as the verifier-replacement runbook (section 4).
 - Use a fresh slot and `acc_secret` per chain and per keystore deployment (section 2, registration).
 - To move away from a key that may have leaked, sweep; a SCHEDULE or RECOVER leaves the old key spending until
   `eta + W`.
-- Date a spend no later than the block time at which the wallet last saw its keystore root current (the synced
-  root's block time, or the time the root was superseded): `requireSpendable` takes a superseded root only for a
-  `now` at most 15 minutes past its supersession. Then round that `now` down to about an hour; it shows how long a
-  proof waited, and rounding down keeps it inside the root's life. A rotation's `now` stays within 15 minutes of the
-  chain.
+- Both owner kinds choose `ks_root` and `now` by one rule, on one sync schedule, with no input from the owner kind:
+  the root of the wallet's last keystore sync, and a `now` no later than the block time at which the wallet last
+  saw that root current (the synced root's block time, or the time the root was superseded): `requireSpendable`
+  takes a superseded root only for a `now` at most 15 minutes past its supersession. Then round that `now` down to
+  the hour grid; it shows how long a proof waited, and rounding down keeps it inside the root's life. A rotation's
+  `now` stays within 15 minutes of the chain.
+- A scheduled or recovered key with eta E spends with a grid `now` at or after E, so from the first hour boundary
+  after E; until then the key it replaces, where the wallet holds it, spends with a grid `now` below E. Every wallet
+  keeps to the grid: a `now` off the grid within an hour of a public `pendingEta` would link the spend to that
+  slot.
 - Re-sync keystore paths by full event sync or Raven PIR. `KeystoreTree.fromEvents` checks every event's emitted
-  root and the final root against `currentRoot()`, so a dropped or reordered event fails before proving.
+  root and the final root against `currentRoot()`, so a dropped or reordered event fails before proving. A full
+  rebuild needs the event log back to the keystore's deployment (section 4).
 
 ## 9. Measured (nargo 1.0.0, bb 5.3.0, solc 0.8.28 cancun, hardhat)
 
@@ -335,5 +381,7 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 | `keystore_register`                    | 3,506 gates, LOG_N 12                                                        |
 | `keystore_rotate`                      | 8,020 gates, LOG_N 13 (one Grumpkin Schnorr check)                           |
 | register and rotate transactions       | re-measured when the keystore verifiers land with the pool wiring            |
+| earlier build, real proofs             | register 804,364 to 805,048 gas; rotate 856,657 to 857,545 (rotate LOG_N 14) |
+| `keystore_rotate` native prove         | about 0.3 s (bb 5.3.0, 16 threads, evm target)                               |
 | `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded (contract unchanged by the port)    |
 | `Keystore` deployed bytecode           | 2,762 bytes (optimizer runs 1; runs 200 costs 68 bytes and 23 gas more each) |

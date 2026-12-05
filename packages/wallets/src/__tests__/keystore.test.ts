@@ -39,7 +39,7 @@ import {
 const P = FR_MODULUS;
 const Q = GRUMPKIN_ORDER;
 
-// Golden vector shared with Noir keystore_register and keystore_rotate tests.nr and evm Keystore.test.ts. Keys are
+// Golden vector shared with Noir keystore_register and keystore_rotate tests.nr and evm note-lib.test.ts. Keys are
 // k * G for small k: spend key 2, next 3, guardian 5, fresh 1.
 const KAT = {
   chainId: 31337n,
