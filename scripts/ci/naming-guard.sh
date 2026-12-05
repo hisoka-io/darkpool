@@ -56,10 +56,6 @@ packages/evm-contracts/contracts/test/PriorVerifierRegistry.sol _?multisi[g](not
 packages/evm-contracts/scripts/deploy.ts _?multisi[g](note)? 68 deploy script for the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/scripts/archive-deployment.sh _?multisi[g](note)? 27 archives the verifiers of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/scripts/rehearse-local-flows.ts _?multisi[g](note)? 1 local rehearsal of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/invariant/DarkPoolInvariant.t.sol _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/invariant/ExitBudgetInvariant.t.sol _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/invariant/LazyRoots.t.sol _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/invariant/SecurityRequirements.t.sol _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/test/upgrade/DarkPoolUpgrade.slots.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
