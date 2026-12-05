@@ -135,8 +135,7 @@ signature carries over, and one mutation lands per block.
   `eta - 15 min` whatever W is, because of the supersession bound above.
 - **Contention and censorship.** Every mutation advances the one root, so a funded party can make a chosen mutation
   revert by landing another one ahead of it in the same block: a registration into a fresh slot or a rotation of its
-  own account, about 805k to 858k gas per block held on the earlier keystore build (section 9; re-measured with
-  the new verifiers). The cost scales with the target chain: that gas at its gas price in every block, so a chain
+  own account, about 805k to 834k gas per block held (section 9). The cost scales with the target chain: that gas at its gas price in every block, so a chain
   with 2-second blocks takes six times the blocks of a 12-second chain for the same hold. Spends and exits stay open
   throughout: a spend proof dated while its root was current stays valid for W
   after that root is superseded and the current root never expires, so the 72 h exit rule holds under censorship.
@@ -163,7 +162,7 @@ signature carries over, and one mutation lands per block.
   recovery, and `pendingEta` is when it takes over; the owner answers with a CANCEL (`op = 2`) before
   `pendingEta - 15 min`. Global: one `LeafWritten` per block from slots the watcher does not recognise, sustained
   while its own mutation reverts with `StaleKeystoreRoot`, is contention on the single root; its cost to the sender
-  is about 805k to 858k gas per block (earlier build, section 9), and it delays account control only, since spends
+  is about 805k to 834k gas per block (section 9), and it delays account control only, since spends
   and exits keep
   the current and recent roots.
 
@@ -234,7 +233,7 @@ apart:
 key address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new
 key's address, largest first, about 1M gas each [estimate], racing anyone else who holds the old key. Joining first costs the
 same number of transactions and secures nothing until the last one lands. Account-owned notes rotate in
-place for one mutation (about 0.86M gas on the earlier build) however many notes the account holds, and recover lost or stolen keys through
+place for one mutation (about 0.83M gas) however many notes the account holds, and recover lost or stolen keys through
 the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new
 identity and keep the sweep for plain-key addresses.
 
@@ -380,7 +379,8 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 | -------------------------------------- | ---------------------------------------------------------------------------- |
 | `keystore_register`                    | 3,506 gates, LOG_N 12                                                        |
 | `keystore_rotate`                      | 8,020 gates, LOG_N 13 (one Grumpkin Schnorr check)                           |
-| register and rotate transactions       | re-measured when the keystore verifiers land with the pool wiring            |
+| register and rotate transactions       | real proofs: register 804,568 to 804,916 gas; rotate 832,954 to 833,674      |
+| one verification, cold call            | register 639,344 gas; rotate 658,652                                         |
 | earlier build, real proofs             | register 804,364 to 805,048 gas; rotate 856,657 to 857,545 (rotate LOG_N 14) |
 | `keystore_rotate` native prove         | about 0.3 s (bb 5.3.0, 16 threads, evm target)                               |
 | `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded (contract unchanged by the port)    |
