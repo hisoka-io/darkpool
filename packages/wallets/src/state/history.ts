@@ -239,7 +239,7 @@ export function poolHistoryToJson(history: PoolHistory): string {
       })),
     },
   };
-  return `${JSON.stringify(out, null, 1)}\n`;
+  return `${JSON.stringify(out, null, 2)}\n`;
 }
 
 export function poolHistoryFromJson(text: string): PoolHistory {
