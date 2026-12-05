@@ -5,7 +5,7 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=142
+  [wallets]=143
   [adaptors]=77
   [prover]=13
   [howl-e2e]=13
@@ -23,7 +23,7 @@ KAGE_NATIVE_TESTS=0
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
-  [shared]=77
+  [shared]=78
   [fixtures]=15
   [withdraw]=30
   [transfer]=32

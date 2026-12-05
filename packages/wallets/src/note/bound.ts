@@ -1,5 +1,8 @@
+import { Fr } from "@aztec/foundation/fields";
 import { AbiCoder, keccak256, toUtf8Bytes } from "ethers";
 import { FR_MODULUS } from "./grumpkin.js";
+import { taggedHash } from "./sponge.js";
+import { TAG } from "./tags.js";
 
 // bound_params_hash and the context words of every statement. MUST match evm-contracts NoteLib.
 export const BOUND_DOMAIN = keccak256(toUtf8Bytes("hisoka.howl.bound"));
@@ -174,27 +177,49 @@ export function postingActionParams(
   );
 }
 
-// One party's side of a private swap: what it gives and the least it accepts in return.
-export function swapActionParams(
-  giveAssetId: bigint,
-  giveValue: bigint,
-  wantAssetId: bigint,
-  minReturn: bigint,
-): string {
-  if (giveValue <= 0n || giveValue >= TWO_POW_128)
+// One party's side of a private swap: what it gives, what it wants and the least it accepts in return. The salt hides
+// the terms from everyone who only sees the commitment (the chain, through action_params).
+export interface SwapTerms {
+  giveAssetId: bigint;
+  giveValue: bigint;
+  wantAssetId: bigint;
+  minReturn: bigint;
+  salt: bigint;
+}
+
+// H_SWAP_TERMS([give_asset, give_value, want_asset, min_return, salt]). MUST match Noir kage_lib terms; the settle
+// circuit recomputes it for both parties from the values it enforces.
+export async function swapTerms(t: SwapTerms): Promise<bigint> {
+  if (t.giveValue <= 0n || t.giveValue >= TWO_POW_128)
     throw new BoundParamsError("swap give value must be in [1, 2^128)");
-  if (minReturn < 0n || minReturn >= TWO_POW_128)
+  if (t.minReturn < 0n || t.minReturn >= TWO_POW_128)
     throw new BoundParamsError("swap minimum return must be below 2^128");
   for (const [name, id] of [
-    ["give", giveAssetId],
-    ["want", wantAssetId],
+    ["give", t.giveAssetId],
+    ["want", t.wantAssetId],
   ] as const)
     if (id <= 0n || id >= TWO_POW_232)
       throw new BoundParamsError(`swap ${name} asset id must be in [1, 2^232)`);
+  if (t.giveAssetId === t.wantAssetId)
+    throw new BoundParamsError("swap give and want assets must differ");
+  field("swap salt", t.salt);
+  return (
+    await taggedHash(TAG.SWAP_TERMS, [
+      new Fr(t.giveAssetId),
+      new Fr(t.giveValue),
+      new Fr(t.wantAssetId),
+      new Fr(t.minReturn),
+      new Fr(t.salt),
+    ])
+  ).toBigInt();
+}
+
+// action_params of one party's side of a private swap: its salted terms commitment (swapTerms).
+export function swapActionParams(termsCommitment: bigint): string {
   return keccak256(
     abi.encode(
-      ["bytes32", "uint256", "uint256", "uint256", "uint256"],
-      [ACTION_DOMAIN.SWAP, giveAssetId, giveValue, wantAssetId, minReturn],
+      ["bytes32", "uint256"],
+      [ACTION_DOMAIN.SWAP, field("swap terms commitment", termsCommitment)],
     ),
   );
 }

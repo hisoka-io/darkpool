@@ -75,3 +75,36 @@ export async function splitMessage(
     ])
   ).toBigInt();
 }
+
+// One side of a private swap: the taker signs in swap_intent, the maker in swap_settle.
+export async function swapIntentMessage(
+  nf: bigint,
+  changeLeaf: bigint,
+  receivedLeaf: bigint,
+  boundParamsHash: bigint,
+): Promise<bigint> {
+  return (
+    await taggedHash(TAG.MSG_SWAP_INTENT, [
+      fr(nf),
+      fr(changeLeaf),
+      fr(receivedLeaf),
+      fr(boundParamsHash),
+    ])
+  ).toBigInt();
+}
+
+export async function swapSettleMessage(
+  nf: bigint,
+  receivedLeaf: bigint,
+  changeLeaf: bigint,
+  boundParamsHash: bigint,
+): Promise<bigint> {
+  return (
+    await taggedHash(TAG.MSG_SWAP_SETTLE, [
+      fr(nf),
+      fr(receivedLeaf),
+      fr(changeLeaf),
+      fr(boundParamsHash),
+    ])
+  ).toBigInt();
+}

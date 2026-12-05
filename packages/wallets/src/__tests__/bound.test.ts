@@ -14,6 +14,7 @@ import {
   postingActionParams,
   splitTimeWord,
   swapActionParams,
+  swapTerms,
   timeWord,
   withdrawActionParams,
   withdrawMessage,
@@ -41,6 +42,14 @@ const KAT_CORE =
 const KAT_LEAF =
   0x17eef6ad7d0372bddde44726362c8d7200746a5a3c3b38d52bae26eb8a65aaben;
 const ASSET = 0x11234567890123456789012345678901234567890n;
+// One side of the Kage fixture swap (Noir kage_lib tests): give 60 of ASSET, want at least 45 of SWAP_WANT.
+const SWAP_TERMS = {
+  giveAssetId: ASSET,
+  giveValue: 60n,
+  wantAssetId: 0x2bcdefabcdefabcdefabcdefabcdefabcdefabcdn,
+  minReturn: 45n,
+  salt: 0x5a17an,
+};
 const VAULT_SHARE_ASSET =
   0x0000000000000000000000015a1e000000000000000000000000000000005a1en;
 
@@ -68,8 +77,10 @@ const KAT = {
     0x0ce75ffcdff833d52f95524dd25959c5f155ef84551627253adace11e7875780n,
   completionActionParams:
     "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a",
+  swapTerms:
+    0x164fafd1bd02ad8e055fe24c94a59147dcf3d2f19fdce00d69f038b03c478460n,
   swapActionParams:
-    "0x8f14f8acb684dc6e76135986298414b552820dd2905679c28c33048f0829d76d",
+    "0x4dfeab12824b8e1ec2e3810283b1e380ee7341ad6da9b3c7e8e0f4884d139ac2",
   timeWord: 0x713fa4f000000000713fb300n,
 };
 
@@ -130,7 +141,7 @@ describe("bound parameters and the statement context words", () => {
     expect(() => splitTimeWord(1n << 128n)).toThrow(BoundParamsError);
   });
 
-  it("starts every action's parameters with its own domain word", () => {
+  it("starts every action's parameters with its own domain word", async () => {
     const domains = Object.values(ACTION_DOMAIN);
     expect(new Set([...domains, FEE_DOMAIN]).size).toBe(domains.length + 1);
     expect(
@@ -148,9 +159,8 @@ describe("bound parameters and the statement context words", () => {
     expect(postingActionParams(KAT_CORE, ASSET, 100n, REFUND, EXPIRY)).toBe(
       KAT.postingActionParams,
     );
-    expect(swapActionParams(ASSET, 100n, VAULT_SHARE_ASSET, 95n)).toBe(
-      KAT.swapActionParams,
-    );
+    expect(await swapTerms(SWAP_TERMS)).toBe(KAT.swapTerms);
+    expect(swapActionParams(KAT.swapTerms)).toBe(KAT.swapActionParams);
     const bare = keccak256(
       AbiCoder.defaultAbiCoder().encode(
         ["address", "bytes32"],
@@ -230,7 +240,7 @@ describe("bound parameters and the statement context words", () => {
     );
   });
 
-  it("refuses action parameters no pool or circuit accepts", () => {
+  it("refuses action parameters no pool or circuit accepts", async () => {
     expect(() =>
       completionActionParams(TARGET, INTENT, [], REFUND, EXPIRY),
     ).toThrow("a completion binds at least one core");
@@ -246,10 +256,19 @@ describe("bound parameters and the statement context words", () => {
     expect(() =>
       postingActionParams(KAT_CORE, ASSET, 1n, REFUND, 1n << 64n),
     ).toThrow(BoundParamsError);
-    expect(() => swapActionParams(ASSET, 0n, VAULT_SHARE_ASSET, 1n)).toThrow(
-      BoundParamsError,
-    );
-    expect(() => swapActionParams(ASSET, 1n, 0n, 1n)).toThrow(BoundParamsError);
+    for (const bad of [
+      { giveValue: 0n },
+      { giveValue: 1n << 128n },
+      { minReturn: 1n << 128n },
+      { giveAssetId: 0n },
+      { wantAssetId: 1n << 232n },
+      { wantAssetId: ASSET },
+      { salt: FR_MODULUS },
+    ])
+      await expect(swapTerms({ ...SWAP_TERMS, ...bad })).rejects.toThrow(
+        BoundParamsError,
+      );
+    expect(() => swapActionParams(FR_MODULUS)).toThrow(BoundParamsError);
     expect(() =>
       feeIntentHash(FR_MODULUS, WITHDRAW_NF, NOX_PAYMENT_ID),
     ).toThrow(BoundParamsError);

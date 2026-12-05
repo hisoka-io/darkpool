@@ -55,7 +55,6 @@ library NoteLib {
     error NoteValueOutOfRange(uint256 value);
     error TimeWordOutOfRange(uint256 word);
     error CompletionWithoutCores();
-    error SwapValueOutOfRange(uint256 value);
 
     /// @dev A partial note's core with the asset and least value it may be completed with.
     struct CoreBound {
@@ -369,30 +368,13 @@ library NoteLib {
             );
     }
 
-    /// @notice actionParams of one party's side of a private swap.
+    /// @notice actionParams of one party's side of a private swap: its salted terms commitment, which the settle
+    ///         circuit recomputes from the values it enforces, so the terms never reach the chain.
     function swapActionParams(
-        uint256 giveAssetId,
-        uint256 giveValue,
-        uint256 wantAssetId,
-        uint256 minReturn
+        uint256 termsCommitment
     ) internal pure returns (bytes32) {
-        if (giveValue == 0 || giveValue >> 128 != 0)
-            revert SwapValueOutOfRange(giveValue);
-        if (minReturn >> 128 != 0) revert SwapValueOutOfRange(minReturn);
-        if (giveAssetId == 0 || giveAssetId >> 232 != 0)
-            revert AssetIdOutOfRange(giveAssetId);
-        if (wantAssetId == 0 || wantAssetId >> 232 != 0)
-            revert AssetIdOutOfRange(wantAssetId);
-        return
-            keccak256(
-                abi.encode(
-                    ACTION_SWAP,
-                    giveAssetId,
-                    giveValue,
-                    wantAssetId,
-                    minReturn
-                )
-            );
+        if (termsCommitment >= FR) revert NonCanonicalField(termsCommitment);
+        return keccak256(abi.encode(ACTION_SWAP, termsCommitment));
     }
 
     /// @notice intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier; for a deposit,

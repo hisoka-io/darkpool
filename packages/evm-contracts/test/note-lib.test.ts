@@ -68,8 +68,11 @@ const FEE_WITHDRAW_BOUND =
   0x0ce75ffcdff833d52f95524dd25959c5f155ef84551627253adace11e7875780n;
 const COMPLETION_ACTION_PARAMS =
   "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a";
+// The Kage fixture taker's salted terms (Noir kage_lib terms, wallets swapTerms).
+const SWAP_TERMS =
+  0x164fafd1bd02ad8e055fe24c94a59147dcf3d2f19fdce00d69f038b03c478460n;
 const SWAP_ACTION_PARAMS =
-  "0x8f14f8acb684dc6e76135986298414b552820dd2905679c28c33048f0829d76d";
+  "0x4dfeab12824b8e1ec2e3810283b1e380ee7341ad6da9b3c7e8e0f4884d139ac2";
 const TIME_WORD = 0x713fa4f000000000713fb300n;
 const ZERO = ethers.ZeroHash;
 // The Noir note.nr KAT note: version 1, type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.
@@ -524,9 +527,7 @@ describe("NoteLib (note format, contract side)", () => {
     expect(
       await lib.postingActionParams(KAT_CORE, ASSET, 100n, REFUND, EXPIRY),
     ).to.equal(POSTING_ACTION_PARAMS);
-    expect(
-      await lib.swapActionParams(ASSET, 100n, VAULT_SHARE_ASSET, 95n),
-    ).to.equal(SWAP_ACTION_PARAMS);
+    expect(await lib.swapActionParams(SWAP_TERMS)).to.equal(SWAP_ACTION_PARAMS);
     expect(await lib.feeActionParams(ADAPTER, INTENT)).to.not.equal(
       await lib.withdrawActionParams(ADAPTER, INTENT),
     );
@@ -585,32 +586,9 @@ describe("NoteLib (note format, contract side)", () => {
     )
       .to.be.revertedWithCustomError(lib, "NoteValueOutOfRange")
       .withArgs(1n << 128n);
-    for (const [give, value, want, min, error, arg] of [
-      [ASSET, 0n, VAULT_SHARE_ASSET, 1n, "SwapValueOutOfRange", 0n],
-      [
-        ASSET,
-        1n << 128n,
-        VAULT_SHARE_ASSET,
-        1n,
-        "SwapValueOutOfRange",
-        1n << 128n,
-      ],
-      [
-        ASSET,
-        1n,
-        VAULT_SHARE_ASSET,
-        1n << 128n,
-        "SwapValueOutOfRange",
-        1n << 128n,
-      ],
-      [0n, 1n, VAULT_SHARE_ASSET, 1n, "AssetIdOutOfRange", 0n],
-      [ASSET, 1n, 0n, 1n, "AssetIdOutOfRange", 0n],
-      [1n << 232n, 1n, VAULT_SHARE_ASSET, 1n, "AssetIdOutOfRange", 1n << 232n],
-      [ASSET, 1n, 1n << 232n, 1n, "AssetIdOutOfRange", 1n << 232n],
-    ] as const)
-      await expect(lib.swapActionParams(give, value, want, min))
-        .to.be.revertedWithCustomError(lib, error)
-        .withArgs(arg);
+    await expect(lib.swapActionParams(FR))
+      .to.be.revertedWithCustomError(lib, "NonCanonicalField")
+      .withArgs(FR);
   });
 
   it("binds a fee withdraw to its paired action's bound hash and its first nullifier, deposit leaf or posted core", async () => {
