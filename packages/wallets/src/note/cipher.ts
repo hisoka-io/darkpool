@@ -2,9 +2,9 @@ import { Fr } from "@aztec/foundation/fields";
 import {
   AffinePoint,
   FR_MODULUS,
-  GrumpkinError,
   ecdhX,
   fixedBase,
+  pointFromX,
 } from "./grumpkin.js";
 import {
   Note,
@@ -192,17 +192,6 @@ export async function wrapCek(
   payeeView: AffinePoint,
 ): Promise<bigint> {
   return (cek + (await wrapPad(await ecdhX(eph, payeeView)))) % FR_MODULUS;
-}
-
-// Either square root works: the shared x does not depend on the sign of eph_pub.y.
-export async function pointFromX(x: bigint): Promise<AffinePoint> {
-  const rhs = (((x * x * x - 17n) % FR_MODULUS) + FR_MODULUS) % FR_MODULUS;
-  const y = await new Fr(rhs).sqrt();
-  if (y === null)
-    throw new GrumpkinError(
-      `x = 0x${x.toString(16)} is not the x of a Grumpkin point`,
-    );
-  return { x, y: y.toBigInt() };
 }
 
 export async function unwrapCek(

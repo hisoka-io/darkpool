@@ -1,5 +1,12 @@
 import { Fr } from "@aztec/foundation/fields";
-import { AffinePoint, ecdhX, FR_MODULUS, GRUMPKIN_ORDER } from "./grumpkin.js";
+import {
+  AffinePoint,
+  assertValidPoint,
+  ecdhX,
+  FR_MODULUS,
+  GRUMPKIN_ORDER,
+  pointFromX,
+} from "./grumpkin.js";
 import { taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 
@@ -147,7 +154,11 @@ export function unpackHead(w0: bigint, w1: bigint): DecodedHead {
 
 // The typed owner slot holds one of two kinds no public value tells apart: a key owner commits to its signing key; an
 // account owner commits to a keystore account through a blinded handle, and the account's keystore leaf names the key.
+// Both owner forms refuse a key that names no point: AK off Grumpkin, or an NK.x that is the x of no point. Notes owned
+// that way could never be spent, since a spend derives NK from its scalar in circuit.
 export async function keyOwner(ak: AffinePoint, nkX: bigint): Promise<bigint> {
+  assertValidPoint(ak, "owner authority key AK");
+  await pointFromX(nkX);
   return (
     await taggedHash(TAG.OWNER, [fr(ak.x), fr(ak.y), fr(nkX)])
   ).toBigInt();
@@ -164,6 +175,7 @@ export async function accountOwner(
   handle: bigint,
   nkX: bigint,
 ): Promise<bigint> {
+  await pointFromX(nkX);
   return (
     await taggedHash(TAG.OWNER_ACCOUNT, [fr(handle), fr(nkX)])
   ).toBigInt();

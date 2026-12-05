@@ -1,4 +1,4 @@
-// The in-circuit half of the experimental key tree (packages/wallets/src/experimental/keytree): the tagged sponge
+// The in-circuit half of the key tree (packages/wallets/src/keys): the tagged sponge
 // every derivation uses, and the per-address points a spend circuit recomputes. The tests pin the TypeScript golden
 // vectors. CI runs only the TypeScript side; after changing either side run
 // `packages/circuits/experimental/run-isolated.sh keytree_parity nargo test`.
