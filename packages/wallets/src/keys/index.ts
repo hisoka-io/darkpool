@@ -9,3 +9,4 @@ export * from "./sent.js";
 export * from "./receive.js";
 export * from "./request.js";
 export * from "./keystoreAccount.js";
+export * from "./scan.js";
