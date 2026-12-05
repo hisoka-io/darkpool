@@ -255,7 +255,7 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   no spend property; it would only pin one base nullifier point per account, at 656 gates on every spend. Spend
   authority is the handle opening (`account_id`, bound to its slot), the leaf's live key and the knowledge of
   `nk_d`. The relation is on the outside review list with the rest of the nullifier design.
-- **One nullifier per note** (red-team T7). The nullifier reads one scalar, the one whose G-multiple's x is the
+- **One nullifier per note.** The nullifier reads one scalar, the one whose G-multiple's x is the
   owner's `NK_d.x`, so every accepted witness is `+-nk_d mod q` with the same nullifier. Tested: a wallet that
   combines the base scalar negated (`q - nk`) or the tweak negated (as `q - rn` and as `p - rn`) names another point
   and fails; both negated give the same nullifier; `nk + rn` reduced mod p instead of mod q fails in both overflow

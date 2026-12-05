@@ -434,7 +434,7 @@ describe("account owners and address points", () => {
     expect(await accountOwner(handle, nkD.x)).toBe(KAT.accountOwner);
   });
 
-  // Red-team T6: each address carries its own handle, NK_d and V_d, so two addresses of one account share no item.
+  // Each address carries its own handle, NK_d and V_d, so two addresses of one account share no item.
   it("two addresses of one account share no item", async () => {
     const acc = await accountId(KAT.slot, KAT.accSecret);
     const nk = 19n;
@@ -455,7 +455,7 @@ describe("account owners and address points", () => {
     for (const a of items) expect(a).not.toContain(base.x);
   });
 
-  // Red-team T7, wallet side: the one scalar the spend circuit takes for every range of nk + rn.
+  // Wallet side of one nullifier per note: the one scalar the spend circuit takes for every range of nk + rn.
   it("picks the nullifier scalar whose point is the address point up to sign", async () => {
     const check = async (nk: bigint, rn: bigint) => {
       const s = accountNullifierScalar(nk, rn);

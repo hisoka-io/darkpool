@@ -120,36 +120,36 @@ fn an_account_spends_with_its_address_scalar() {
     assert(honest_nf() == keys::nullifier_from_compliance(C_SECRET, p.x, p.y, 0x77, 0));
 }
 
-// T7: the nullifier comes from the one scalar, up to sign, whose G-multiple has the owner's NK_d.x. A wallet that
+// The nullifier comes from the one scalar, up to sign, whose G-multiple has the owner's NK_d.x. A wallet that
 // combines a negated base scalar (q - nk) with the tweak names another point, so the owner does not open.
 #[test(should_fail_with = "spender does not own this note")]
-fn t7_negated_base_scalar_cannot_spend() {
+fn negated_base_scalar_cannot_spend() {
     let _ = nullifier_of(account_note(NK_D), (Q_MINUS_P - NK_BASE) + RN);
 }
 
-// T7: a negated tweak (q - rn) with the base scalar names NK - rn*G.
+// A negated tweak (q - rn) with the base scalar names NK - rn*G.
 #[test(should_fail_with = "spender does not own this note")]
-fn t7_negated_tweak_cannot_spend() {
+fn negated_tweak_cannot_spend() {
     let _ = nullifier_of(account_note(NK_D), NK_BASE + (Q_MINUS_P - RN));
 }
 
 // The same with the field negation p - rn, which is not a group negation.
 #[test(should_fail_with = "spender does not own this note")]
-fn t7_field_negated_tweak_cannot_spend() {
+fn field_negated_tweak_cannot_spend() {
     let _ = nullifier_of(account_note(NK_D), NK_BASE - RN);
 }
 
-// T7: both negated, (q - nk) + (q - rn) = q - nk_d mod q, names -NK_d: the same x, owner and nullifier.
+// Both negated, (q - nk) + (q - rn) = q - nk_d mod q, names -NK_d: the same x, owner and nullifier.
 #[test]
-fn t7_both_negated_give_the_same_nullifier() {
+fn both_negated_give_the_same_nullifier() {
     let nf = nullifier_of(account_note(NK_D), Q_MINUS_P - NK_D);
     assert(nf == honest_nf());
 }
 
-// T7: nk + rn at or above q. The wallet's scalar is nk + rn - q; reducing mod p instead (the field sum) names another
+// nk + rn at or above q. The wallet's scalar is nk + rn - q; reducing mod p instead (the field sum) names another
 // point, so the spend fails. Here nk + rn = 2^254 + 1 > q.
 #[test]
-fn t7_sum_above_q_spends_with_the_mod_q_scalar() {
+fn sum_above_q_spends_with_the_mod_q_scalar() {
     let nk_d = (TWO_POW_253 + 1) + TWO_POW_253 - Q_MINUS_P;
     let nf = nullifier_of(account_note(nk_d), nk_d);
     let p = key(nk_d);
@@ -157,15 +157,15 @@ fn t7_sum_above_q_spends_with_the_mod_q_scalar() {
 }
 
 #[test(should_fail_with = "spender does not own this note")]
-fn t7_sum_above_q_reduced_mod_p_cannot_spend() {
+fn sum_above_q_reduced_mod_p_cannot_spend() {
     let note = account_note((TWO_POW_253 + 1) + TWO_POW_253 - Q_MINUS_P);
     let _ = nullifier_of(note, (TWO_POW_253 + 1) + TWO_POW_253);
 }
 
-// T7: p <= nk + rn < q. The scalar s = p + 3 is not a field element, so the wallet proves q - s, whose point is -NK_d
+// p <= nk + rn < q. The scalar s = p + 3 is not a field element, so the wallet proves q - s, whose point is -NK_d
 // with the same x. The field sum (3) names another point and fails.
 #[test]
-fn t7_sum_between_p_and_q_spends_with_the_negated_scalar() {
+fn sum_between_p_and_q_spends_with_the_negated_scalar() {
     let honest = Q_MINUS_P - 3;
     let nf = nullifier_of(account_note(honest), honest);
     let p = key(honest);
@@ -173,16 +173,16 @@ fn t7_sum_between_p_and_q_spends_with_the_negated_scalar() {
 }
 
 #[test(should_fail_with = "spender does not own this note")]
-fn t7_sum_between_p_and_q_reduced_mod_p_cannot_spend() {
+fn sum_between_p_and_q_reduced_mod_p_cannot_spend() {
     let base = TWO_POW_253;
     let rn = 0 - TWO_POW_253 + 3;
     let _ = nullifier_of(account_note(Q_MINUS_P - 3), base + rn);
 }
 
-// T6 / F10: two addresses of one account share no item. Each carries its own handle (blind), NK_d and V_d (wallet-side
+// Two addresses of one account share no item. Each carries its own handle (blind), NK_d and V_d (wallet-side
 // tweaks of account-wide points); the keystore leaf names neither, and both spend under that one leaf.
 #[test]
-fn t6_two_addresses_of_one_account_share_no_item() {
+fn two_addresses_of_one_account_share_no_item() {
     let nk_base: Field = 19;
     let v_base: Field = 31;
     let blinds: [Field; 2] = [0xb1, 0xb2];
