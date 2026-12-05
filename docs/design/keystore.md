@@ -332,8 +332,8 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 
 | item                                   | value                                                                        |
 | -------------------------------------- | ---------------------------------------------------------------------------- |
-| `keystore_register`                    | 3,580 gates, LOG_N 12                                                        |
-| `keystore_rotate`                      | 8,169 gates, LOG_N 13 (one Grumpkin Schnorr check)                           |
+| `keystore_register`                    | 3,506 gates, LOG_N 12                                                        |
+| `keystore_rotate`                      | 8,020 gates, LOG_N 13 (one Grumpkin Schnorr check)                           |
 | register and rotate transactions       | re-measured when the keystore verifiers land with the pool wiring            |
 | `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded (contract unchanged by the port)    |
 | `Keystore` deployed bytecode           | 2,762 bytes (optimizer runs 1; runs 200 costs 68 bytes and 23 gas more each) |
