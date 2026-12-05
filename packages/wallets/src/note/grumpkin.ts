@@ -1,6 +1,7 @@
 import { Grumpkin, poseidon2Hash } from "@aztec/foundation/crypto";
 import { Fq, Fr, Point } from "@aztec/foundation/fields";
 import { SCHNORR_DOMAIN } from "./tags.js";
+import { taggedHash } from "./sponge.js";
 
 // Grumpkin, barretenberg's curve embedded in BN254: y^2 = x^3 - 17 over Fr, prime order q = BN254 Fq.
 export const FR_MODULUS = Fr.MODULUS;
@@ -147,4 +148,67 @@ export async function schnorrVerify(
     if (err instanceof GrumpkinError) return false;
     throw err;
   }
+}
+
+// Capacity-word tag of the hedged nonce, the top 8 bytes of keccak256("hisoka.howl.schnorr.nonce"). Off-circuit only.
+export const SCHNORR_NONCE_TAG = 0xa0e56e83f9b58007n;
+const NONCE_ATTEMPTS = 8;
+const TWO_POW_128 = 1n << 128n;
+const TWO_POW_254 = 1n << 254n;
+
+// Hedged nonce, after BIP-340's nonce derivation: k = H(rand, ask, m) mod q with 32 fresh random bytes. With a sound
+// RNG k is uniform; with a failed or repeated RNG k is still a secret function of the key and the message, so two
+// messages never share a nonce and the signing key is never solved from two signatures. Wide reduction (two 254-bit
+// outputs, then mod q) keeps the bias below 2^-250.
+export async function hedgedNonce(
+  ask: bigint,
+  m: bigint,
+  random32: Uint8Array,
+): Promise<bigint> {
+  assertScalar(ask, "authority secret");
+  if (m < 0n || m >= FR_MODULUS)
+    throw new GrumpkinError("signed message must be an element of BN254 Fr");
+  if (random32.length !== 32)
+    throw new GrumpkinError(
+      `nonce randomness is ${random32.length} bytes, expected 32`,
+    );
+  let r = 0n;
+  for (const b of random32) r = (r << 8n) | BigInt(b);
+  const words = [r / TWO_POW_128, r % TWO_POW_128, ask, m].map(
+    (v) => new Fr(v),
+  );
+  const high = (
+    await taggedHash(SCHNORR_NONCE_TAG, [...words, new Fr(0n)])
+  ).toBigInt();
+  const low = (
+    await taggedHash(SCHNORR_NONCE_TAG, [...words, new Fr(1n)])
+  ).toBigInt();
+  const k = (high * TWO_POW_254 + low) % GRUMPKIN_ORDER;
+  if (k === 0n)
+    throw new GrumpkinError("nonce derivation reached zero; sign again");
+  return k;
+}
+
+function freshRandom32(): Uint8Array {
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+// The signer every spend and keystore mutation uses: a hedged nonce per attempt, a new draw when z lands in [p, q).
+export async function schnorrSignHedged(
+  ask: bigint,
+  m: bigint,
+  random: () => Uint8Array = freshRandom32,
+): Promise<SchnorrSignature> {
+  for (let attempt = 0; attempt < NONCE_ATTEMPTS; attempt++) {
+    try {
+      return await schnorrSign(ask, await hedgedNonce(ask, m, random()), m);
+    } catch (e) {
+      if (!(e instanceof SignatureRangeError)) throw e;
+    }
+  }
+  throw new GrumpkinError(
+    `${NONCE_ATTEMPTS} hedged nonces each gave z in [p, q); sign again`,
+  );
 }
