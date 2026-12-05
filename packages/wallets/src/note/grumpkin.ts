@@ -156,10 +156,21 @@ const NONCE_ATTEMPTS = 8;
 const TWO_POW_128 = 1n << 128n;
 const TWO_POW_254 = 1n << 254n;
 
+// A tagged hash reduced to a Grumpkin scalar. Wide reduction (two 254-bit outputs, then mod q) keeps the bias below
+// 2^-250. Every input must be an element of BN254 Fr.
+export async function hashToGrumpkinScalar(
+  tag: bigint,
+  inputs: readonly bigint[],
+): Promise<bigint> {
+  const words = inputs.map((v) => new Fr(v));
+  const high = (await taggedHash(tag, [...words, new Fr(0n)])).toBigInt();
+  const low = (await taggedHash(tag, [...words, new Fr(1n)])).toBigInt();
+  return (high * TWO_POW_254 + low) % GRUMPKIN_ORDER;
+}
+
 // Hedged nonce, after BIP-340's nonce derivation: k = H(rand, ask, m) mod q with 32 fresh random bytes. With a sound
 // RNG k is uniform; with a failed or repeated RNG k is still a secret function of the key and the message, so two
-// messages never share a nonce and the signing key is never solved from two signatures. Wide reduction (two 254-bit
-// outputs, then mod q) keeps the bias below 2^-250.
+// messages never share a nonce and the signing key is never solved from two signatures.
 export async function hedgedNonce(
   ask: bigint,
   m: bigint,
@@ -174,16 +185,12 @@ export async function hedgedNonce(
     );
   let r = 0n;
   for (const b of random32) r = (r << 8n) | BigInt(b);
-  const words = [r / TWO_POW_128, r % TWO_POW_128, ask, m].map(
-    (v) => new Fr(v),
-  );
-  const high = (
-    await taggedHash(SCHNORR_NONCE_TAG, [...words, new Fr(0n)])
-  ).toBigInt();
-  const low = (
-    await taggedHash(SCHNORR_NONCE_TAG, [...words, new Fr(1n)])
-  ).toBigInt();
-  const k = (high * TWO_POW_254 + low) % GRUMPKIN_ORDER;
+  const k = await hashToGrumpkinScalar(SCHNORR_NONCE_TAG, [
+    r / TWO_POW_128,
+    r % TWO_POW_128,
+    ask,
+    m,
+  ]);
   if (k === 0n)
     throw new GrumpkinError("nonce derivation reached zero; sign again");
   return k;
