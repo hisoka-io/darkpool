@@ -7,10 +7,14 @@ the note format (`docs/design/note-format.md`): Grumpkin keys, `owner = H_OWNER(
 `nf = H_NF([(nk * C_mint).x, psi, leaf_index])`, tagged Poseidon2 sponges. Each place where this design asks that
 format for something is listed in section 11.
 
-A prototype sits beside this note:
+In this repository:
 
-- `packages/wallets/src/experimental/keytree/`: the tree in TypeScript (Grumpkin through noble-curves, checked
-  against barretenberg), the label registry, golden vectors and 20 tests.
+- `@hisoka/wallets/keys` (`packages/wallets/src/keys/`): the tree, the label registry, the tiers, form A addresses
+  and their string, ephemerals, the sender record writer and reader, payment requests and keystore registration.
+  Golden vectors and tests in `keyTree.test.ts`, `address.test.ts`, `seed.test.ts`, `payments.test.ts`,
+  `request.test.ts` and `keystoreWallet.test.ts`.
+- `@hisoka/wallets/note`: the note format helpers a wallet calls directly (owners, the nullifier witness rule,
+  the cipher, the sender record).
 - `packages/circuits/experimental/keytree_parity/`: the in-circuit half in Noir. It pins the same golden vectors.
   CI runs the TypeScript side only; run the Noir side with `run-isolated.sh keytree_parity nargo test`.
 - `packages/circuits/experimental/keytree_cost/` and `secp256k1_spend/`: gate measurements (section 13).
@@ -41,34 +45,41 @@ A key can carry four powers:
 ## 2. The tree
 
 ```
-sk_root                                   from the seed (BIP-39, KDF "hisoka.mnemonic")
- |- k_state                               PSS storage, outside every viewing key
+sk_root = KDF_SEED(BIP-39 seed)           or KDF_SIGNER(a deterministic EIP-712 signature), as 31-byte words
+ |- k_state = KDF_STATE(sk_root)          PSS storage, outside every viewing key
+ |- gck_i   = KDF_GROUP_COPY(sk_root, i)  group copy key i, outside every viewing key (section 8)
  '- account_k = KDF_ACCOUNT(sk_root, k)   one hardened account per k; the auditor unit
      |- ask  = KDF_ASK(account_k)         AK = ask * G        spend authority (device, FROST group)
      |- nk   = KDF_NK(account_k)          NK = nk * G         nullifier key
      |- v    = KDF_IVK(account_k)         V  = v * G          incoming view base
-     |- dk   = KDF_DK(account_k)                              address tweaks (section 3)
+     |- dk   = KDF_DK(account_k)                              address tweaks and blinds (section 3)
      |- int  = KDF_INT(account_k)                             own notes: change and deposits
-     '- ovk  = KDF_OVK(account_k)                             sent payments
+     |- ovk  = KDF_OVK(account_k)                             sent payments
+     '- acc_secret = KDF_KEYSTORE(account_k, chain_id, keystore, n)   keystore account n on one deployment
 ```
 
 Each branch is a keyed hash of its parent under its own label, and nothing below a node can recover the node. Group
-viewing keys live outside this tree (section 8). The labels sit in one registry (`labels.ts`). A derivation takes a
-registry entry, never a string. The registry test checks that every label, name and 64-bit tag is distinct and
-non-zero, clear of the 13 tags the note format owns, and under the `hisoka.howl.` prefix. The tagged sponge puts the
-input length in the IV, so index 0 needs no special case: `KDF_ACCOUNT(sk_root, 0)` can never equal a one-word hash.
+viewing keys live outside this tree (section 8). The labels sit in one registry (`keys/labels.ts`). A derivation
+takes a registry entry, never a string. The registry test checks that every label, name and 64-bit tag is distinct
+and non-zero, clear of every tag the note format owns (`note/tags.ts`), and under the `hisoka.howl.` prefix. The
+tagged sponge puts the input length in the IV, so index 0 needs no special case: `KDF_ACCOUNT(sk_root, 0)` can never
+equal a one-word hash.
+
+`SeedRoot` holds `sk_root` and `SpendingKey` holds `account_k` and `ask`, each in `#private` fields that spreading,
+`structuredClone` and JSON never reach (both refuse `toJSON`). Signature login asks the signer twice and refuses a
+signer whose two signatures differ, since it could never derive a stable account.
 
 ### Key tiers
 
-| key handed out             | contents                                     | spend | view                                     | find            | nullify | sent history     |
-| -------------------------- | -------------------------------------------- | ----- | ---------------------------------------- | --------------- | ------- | ---------------- |
-| spending key               | `sk_root` or `ask` plus the full viewing key | yes   | all                                      | all             | all     | yes              |
-| full viewing key           | `AK, nk, v, dk, int, ovk`                    | no    | all                                      | all             | all     | yes              |
-| incoming viewing key       | `AK, NK, V, v, dk`                           | no    | payments to every address of the account | yes             | no      | no               |
-| address viewing key        | `v_d` and address `d`                        | no    | payments to address `d` only             | yes (its lanes) | no      | no               |
-| address generation key     | `AK, NK, V, dk`                              | no    | no                                       | no              | no      | no               |
-| per-transaction disclosure | `tau_out, tau_int` of one transaction        | no    | that transaction's outputs               | no              | no      | that transaction |
-| per-note disclosure        | the note's CEK and leaf index                | no    | that note                                | no              | no      | no               |
+| key handed out             | contents                                                    | spend | view                                     | find          | nullify | sent history     |
+| -------------------------- | ----------------------------------------------------------- | ----- | ---------------------------------------- | ------------- | ------- | ---------------- |
+| spending key               | `account_k` (`ask`, `acc_secret`) plus the full viewing key | yes   | all                                      | all           | all     | yes              |
+| full viewing key           | `AK, nk, v, dk, int, ovk`                                   | no    | all                                      | all           | all     | yes              |
+| incoming viewing key       | `AK, NK, V, v, dk`                                          | no    | payments to every address of the account | yes           | no      | no               |
+| address viewing key        | `v_d` and address `d`                                       | no    | payments to address `d` only             | yes (its tag) | no      | no               |
+| address generation key     | `AK, NK, V, dk`                                             | no    | no                                       | no            | no      | no               |
+| per-transaction disclosure | `tau_out, tau_int` of one transaction                       | no    | that transaction's outputs               | no            | no      | that transaction |
+| per-note disclosure        | the note's CEK and leaf index                               | no    | that note                                | no            | no      | no               |
 
 - The full viewing key matches Orchard's full viewing key and Monero Carrot's View-All tier. It reads everything and
   sees spent status (it holds `nk`), but it cannot sign. This tier costs zero bytes on chain.
@@ -79,8 +90,10 @@ input length in the IV, so index 0 needs no special case: `KDF_ACCOUNT(sk_root, 
   and cannot read, nullify or spend.
 - Change and deposits use `int`, which only the full viewing key carries, so an incoming-viewing auditor never sees
   change (Orchard's internal keys).
-- The test `each key tier carries exactly its listed secrets` checks that no tier object carries a secret that is not
-  in its row.
+- `acc_secret` (a keystore account's secret) derives from `account_k` per chain, keystore deployment and registration
+  number, so it sits in the spending key alone: no viewing tier, address tier or guardian record holds it.
+- The test `each tier holds exactly its listed fields, and none holds ask, acc_secret or an account root` checks every
+  tier object, and `no view tier can sign` checks that no scalar a viewing tier holds is a signing key.
 
 ## 3. Diversified addresses
 
@@ -93,15 +106,17 @@ rv_d = KDF_DIV_V(dk, d)           V_d  = V  + rv_d * G
 owner_d = H_OWNER([AK_d.x, AK_d.y, NK_d.x])                   the format's owner formula, unchanged
 ```
 
-The address string carries `AK_d, NK_d, V_d`. The note format already says an address carries AK, NK and V; this design
-makes all three per address. The owner computes `v_d = v + rv_d mod Q` and the nullifier witness of section 4. The
+The address string carries `AK_d`, `NK_d.x` and `V_d.x`. The note format already says an address carries AK, NK and V;
+this design makes all three per address. An account address (a keystore owner, `docs/design/keystore.md` section 6)
+also carries `handle_d = H_HANDLE([account_id, blind_d])` with `blind_d = KDF_DIV_BLIND(dk, d)`, and its owner
+commits to the handle instead of `AK_d`; its `AK_d` is the key its payment requests are signed with (section 10). The owner computes `v_d = v + rv_d mod Q` and the nullifier witness of section 4. The
 spend circuit sees the witness and `AK_d` exactly as it sees an undiversified key, so **diversification costs zero
 gates**.
 
 **Why three independent tweaks.** With one shared tweak `r_d`, `AK_d - NK_d = AK - NK` for every address, so two payers
-comparing addresses could link them with one subtraction. The test `addresses use independent tweaks` checks that no
-two addresses share a point, an owner or an `AK_d - NK_d` gap, and that the per-address differences of AK, NK and V
-never coincide.
+comparing addresses could link them with one subtraction. The test `two addresses share no item` checks, over key and
+account addresses, that no two addresses share a point, a handle, a blind, an owner or an `AK_d - NK_d` gap, and that
+the per-address differences of AK, NK and V never coincide.
 
 Why this beats the alternatives:
 
@@ -117,16 +132,16 @@ on an owner change.
 **Signing under a tweaked key.** The spend rule checks `z * G - e * AK_d == R` with
 `e = Poseidon2([SCHNORR_DOMAIN, R.x, R.y, AK_d.x, AK_d.y, m])`. Two signers exist, and each needs its own rule:
 
-- **A single-key signer (a hardware device) signs for an address index, never for a public key.** The host sends `d`
-  and `m`. The device holds the seed, so it derives `ra_d` from `dk`, computes `ask_d = ask + ra_d mod Q` and
+- **A single-key signer (a hardware device, and `SpendingKey.sign` in the wallet) signs for an address index, never
+  for a public key.** The host sends `d` and `m`. The device holds the seed, so it derives `ra_d` from `dk`, computes `ask_d = ask + ra_d mod Q` and
   `AK_d = ask_d * G` itself, and returns `(AK_d, R, z)`. Its nonce is
   `KDF_SIGN_NONCE([ask_d, AK_d.x, AK_d.y, m, aux_rand, attempt])`: hedged in the BIP 340 sense, since it absorbs the
   secret, every challenge input and fresh randomness. This closes a real attack. If a device accepted a host-supplied
   `AK_d` and derived its nonce from `(ask, m)` alone, two requests for one `m` under two `AK_d` values would give
   `z1 - z2 = (e1 - e2) * ask`, and the host would learn `ask`. This is the Ed25519 double-public-key oracle class
   (2022, catalogued in `MystenLabs/ed25519-unsafe-libs`). The test
-  `device nonces never repeat across addresses, messages or randomness` runs that attack against the old composition
-  (it recovers `ask`). It then checks that the device's responses for two addresses never yield `ask`, even to a
+  `nonces never repeat across addresses, messages or randomness` runs that attack against the refused composition
+  (it recovers `ask`). It then checks that the signer's responses for two addresses never yield `ask`, even to a
   party holding `dk`.
 - **A FROST quorum** answers for the group key `gpk` with the challenge computed over `AK_d`, and the aggregator adds
   the public tweak: `z_d = z + e * ra_d mod Q` (the taproot tweak of BIP 341 applied to RFC 9591 FROST). This is
@@ -146,13 +161,17 @@ viewing key `v_d` recovers `v = v_d - rv_d`, the account's incoming viewing key.
 controls, and never give an auditor scoped to one address `dk` as well.
 
 **Janus check.** A note found under address `d`'s tag counts as a payment to `d` only if its decrypted owner equals
-`owner_d` (`assertNoteMatchesAddress`). This stops a payer from crossing one address's tag with another address's
+`owner_d` and its word 4 equals `NK_d.x` (`openPayment`, which raises `AddressMismatchError`). This stops a payer from crossing one address's tag with another address's
 owner to learn that both belong to one wallet (Monero Carrot's Janus defence). The wallet holds a mismatched note
 apart: it stays spendable on the user's explicit action, and the wallet never acknowledges it, so the payer learns
 nothing. In form A the mint does not bind the owner to `V_d` in circuit, so this check is wallet-side only.
 
 **Address index.** The address carries no index. The wallet records issued `d` values in PSS and restores the rest
 with a gap-limit scan over `d`.
+
+**What an address viewing key holds.** `v_d = v + rv_d mod q` as the scalar below p with the same x
+(`xOnlyScalar`): the CEK unwrap reads only x, so the negation proves the same. `addressViewingKey` refuses an issued
+address whose `V_d.x` its key does not produce.
 
 ## 4. The nullifier witness
 
@@ -169,48 +188,21 @@ nullifier exists. `nk`, `rn_d` and every other secret are full-width field eleme
 rejection sampling. The one trap is reducing `nk + rn_d` mod P instead of mod Q. For about half of all addresses that
 gives a different point, and those notes could not be spent. The tests `the per-address nullifier witness is below P
 and opens the address server's NK_d.x` (24 addresses, several of which wrap past Q) and
-`a scalar in [P, Q) is proven by its negation` pin both cases. The Noir crate recomputes the wrapped case and the
+`a scalar in [p, q) is proven by its negation` pin both cases; the wallet computes it with `addressNullifierScalar`,
+which is the note library's one witness rule `accountNullifierScalar` for both owner kinds. The Noir crate recomputes the wrapped case and the
 negation and gets the same points.
 
-## 5. Per-payment tags in lanes
+## 5. Discovery tags: one static tag per address
 
-In the note format as written, a payment is tagged with `V.x` of the address. Anyone holding the address string, and
-any observer at all, sees N payments land under one repeated tag. This design tags payment `k` in lane `lane` of
-address `d` as
+A payment is tagged with the payee address's `V_d.x` (`addressTag`), the value the mint circuit already publishes. A
+private address, given to one payer, gives that payer's payments one tag nobody else holds; observers without the
+string see unrelated tags across addresses. A published address (a tip jar) stays countable: anyone holding the
+string counts and times the payments under its tag.
 
-```
-tag = H_PAY_TAG([V_d.x, lane, k])     computed in the mint circuit: +75 gates (measured, section 13)
-```
-
-A lane is a random value that exactly one payer and the recipient share:
-
-- **Private address** (given to one payer through a payment request): the request carries the lane, so even the first
-  payment sits in a private lane. Observers without the address string see unrelated tags, and the one payer who
-  holds the string already knows the payments are its own.
-- **Published address** (a tip jar, an invoice footer, an ERC-6538 entry): payers are unknown in advance. A new payer's
-  first payment goes to the **first-contact lane** `lane = 0, k = 0` and carries a lane it has drawn at random. Every
-  later payment from that payer uses its own lane. Observers can therefore count how many first contacts a published
-  address received, because those share one tag, but they cannot link any later payment. Anyone holding the published
-  string can compute the first-contact tag, as today.
-
-Without lanes, per-payment tags would repeat across payers who share one address: every payer's k-th payment would
-carry the same tag, and the repeated-tag leak would come back. The test
-`two payers on one published address share only the first-contact tag` checks that the lanes of two payers never
-collide.
-
-The recipient's query per active address (`tagWindow`) is the first-contact tag, read with a since-leaf cursor, plus
-`next .. next + W - 1` for each known lane. W = 4 is a starting value [estimate]. A new payer is always found, however
-far other lanes have moved, because the first-contact tag is in every window. The cost is one read plus W reads per
-known lane per sync.
-
-The payer and the recipient each keep a counter per lane (PSS). Two payer devices that pick the same `k` in one lane
-put two payments under one tag. That links the two payments to each other and reveals nothing of their contents.
-
-Computing the tag in circuit from the same `V_d` the wrap uses binds tag and wrap to one address: the payer cannot tag
-one address and wrap to another. The wallet's Janus check covers the owner.
-
-The first contact must carry its lane. The design asks the note format to register a memo type "reply lane" (the
-memo type byte already reserves values for this). Until that is decided, the lane takes memo word 1.
+Per-payment tags in lanes were measured as the alternative: `tag = H_PAY_TAG([V_d.x, lane, k])` in the mint circuit,
++75 gates per payment output (section 13), with a first-contact lane for published addresses, per-lane counters in
+PSS, a reply-lane memo type and `1 + W` Raven reads per known lane. Static tags stand; lanes are the measured path if
+published addresses need to stop being countable, and they change only the mint's tag, never the leaf.
 
 ## 6. Ephemerals, change and sent history
 
@@ -220,23 +212,29 @@ unique among landed transactions. The tree keys each transaction's ephemerals of
 ```
 tau_out = KDF_TX_OUT(ovk, nf_0)        payment output j: eph = KDF_OUT_EPH(tau_out, j, V_d.x of its payee)
 tau_int = KDF_TX_INT(int, nf_0)        change output j:  eph = KDF_INT_EPH(tau_int, j)
+                                       account change j: blind = KDF_INT_BLIND(tau_int, j)
 deposit (no input):                    eph = KDF_DEPOSIT_EPH(int, device_lane, counter)
 ```
+
+`j` is the output's position in its circuit's statement (transfer: payment 0, change 1; split: 0 and 1; withdraw and
+join: 0). An account-owned change keeps `NK_d.x` and takes a fresh handle under `blind`; the owner hash hides the
+blind, so it derives from the seed and the chain, never from fresh randomness, or a restored wallet could not spend
+its change. `assertDistinctCeks` refuses two outputs whose ephemerals are equal or sum to q (one CEK), before the
+circuits would.
 
 - **The payee is bound into the payment ephemeral.** A transaction can fail and still be seen: dropped by a relayer,
   reverted, or read from a public mempool by its payee. If the wallet then rebuilds it from the same first input to a
   different payee, an ephemeral keyed by `nf_0` alone would repeat. The CEK `(eph * C_mint).x` would repeat with it,
   and the first payee, who unwrapped that CEK from the failed attempt, could open the landed payment to the second
   payee. Absorbing `V_d.x` gives every payee its own ephemeral and its own CEK. A retry to the same payee repeats the
-  ephemeral, and that payee is the recipient of both attempts. The test `a payment rebuilt from the same first input
-to another payee gets another CEK` checks both cases.
+  ephemeral, and that payee is the recipient of both attempts. The test `ephemerals are keyed by the first nullifier
+and the payee` checks both cases.
 - **Sent history.** A wallet restored from the seed finds its own notes, computes their nullifiers with `nk`, and for
   each spent note recomputes `tau_out` and `tau_int`. Raven serves the outputs of the transaction that spent `nf_0`
   through a public index keyed by the nullifier, so a phone fetches them privately like any other row. Change outputs
-  open from the seed alone. Payment outputs open by trial over the PSS contact book (`recoverPaymentEphemeral`): for
-  each contact address, derive the ephemeral and compare `eph * G` with the published `eph_pub.x`. That costs one
-  base multiplication per contact per payment output, and no decryption. A payee missing from the contact book stays
-  unrecovered unless the outgoing record below is used.
+  open from the seed alone. Payment outputs open through the action's sender record (below): it gives the payee's
+  `V_d.x`, which with `nf_0` rebuilds the payment ephemeral, its CEK and the note (`recoverSentPayment`), with no
+  contact book.
 - **Per-transaction disclosure.** Handing over `tau_out`, `tau_int` and the payees' addresses opens every output of
   that one transaction and nothing else.
 - **Two devices on one seed.** Two devices derive the same payment ephemeral only if they spend the same `nf_0` to the
@@ -256,11 +254,14 @@ to another payee gets another CEK` checks both cases.
   that changes only the memo leaks the memo difference. The wallet rule is that the memo is part of the persisted
   payment: a different memo means a different first input. The alternative is for the note format to commit a memo
   hash in the leaf (section 11). The decryptor cannot absorb the memo itself, because it learns the memo only by
-  decrypting.
-- **An outgoing record** is the fallback for sent history without the nullifier index or the contact book: an
-  event-only 64-byte record `[s0, V_d.x + s1]` with `(s0, s1) = perm([ovk, nf_0, out_leaf, OUT])`, present on every
-  action (`[s0, s1]` when there is no payee to record) so that it never marks a tier (note-format section 8). It costs about 1.5k gas per payment output [estimate: 64 bytes at 16 gas per
-  calldata byte plus 8 gas per log byte].
+  decrypting. `PaymentAttemptLog` enforces the rule: a payment from one first input, at one output index, to one
+  payee is recorded with its memo, and a later attempt with another memo is refused.
+- **The sender record** (note-format section 8) is an event-only 64-byte record `[s0, V_d.x + s1]` with
+  `(s0, s1) = perm([ovk, anchor, out_leaf, OUT])`, present on every action (`[s0, s1]` when there is no payee) so
+  that it never marks a tier. `writeSenderRecord` keys it by the action's anchor: a spend's first input nullifier
+  with the payment leaf, or its first output leaf when it pays no one; a deposit's leaf; a posting's core.
+  `readSenderRecord` refuses a half of p or more. It costs about 1.5k gas per action [estimate: 64 bytes at 16 gas
+  per calldata byte plus 8 gas per log byte].
 
 The full viewing key holds both `ovk` and `nk`, so the sent-history tier is the full viewing key. An `ovk`-only tier
 would need a counter, or trial decryption of the whole pool. This design does not offer one.
@@ -284,7 +285,11 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
 
 - The group secret derives from no one's seed. Handing out a personal viewing key never opens a group. A group's secrets also never depend only on public data plus one member's seed, which
   would let that member read the group for ever.
-- Each member stores `s_g` encrypted in its own PSS, so any member can restore it from its own seed.
+- Each member stores `s_g` encrypted in its own PSS, and the group's creation posts one copy on chain encrypted to
+  each member's group copy key `gck_i = KDF_GROUP_COPY(sk_root, i)` (`SeedRoot.groupCopyKey`), so any member restores
+  it from its own seed, through PSS or from the chain alone. `gck_i` sits beside the accounts, under no viewing tier,
+  so a viewing key never opens a group's copy. A member uses a fresh index per group, so its copies share no static
+  key or tag; a restore scans indexes to a gap limit and tries each against the chain's copies.
 - **Removal:** the remaining members run a new DKG for a new `gpk'`, and a member who stays draws a fresh `s_g'` and
   sends it to the remaining members only. The old quorum then sweeps the notes to the new group owner. The departing
   member keeps reading history up to the sweep and sees the sweep's nullifiers, as in any shared-key system. It holds
@@ -330,16 +335,37 @@ gate.
 
 ## 10. Addresses, registries and inboxes
 
-**hiso address.** The string is a version byte, a chain id and a checksum, then typed items `(type, length, value)`.
-The items are `AK_d, NK_d, V_d` (required), optional items for expiry, a reply address, the spend-rule kind and a
-published-address flag, and a must-understand range (the ZIP 316 shape) so that an old wallet refuses an address it
-cannot honour. A group address is the same string with `AK_d` taken from `gpk`. `hisopub_` stays a separate prefix.
-Three compressed points come to 96 bytes plus a few bytes of framing.
+**hiso address.** `hiso1` followed by bech32m (BIP 350, without BIP 173's length limit, as ZIP 316 does) over
+`version || chain_id || items`: version 1 in one byte, the chain id in 8 bytes, then items `type (1 byte) ||
+length (1 byte) || value` with types strictly ascending (`encodeAddress`, `decodeAddress`):
+
+| type   | item                                            | bytes |
+| ------ | ----------------------------------------------- | ----: |
+| `0x01` | `AK_d.x`, the parity of `AK_d.y` in the top bit |    32 |
+| `0x02` | `NK_d.x`                                        |    32 |
+| `0x03` | `V_d.x`                                         |    32 |
+| `0x04` | `handle_d` (account addresses only)             |    32 |
+| `0x80` | expiry, seconds (optional)                      |     8 |
+
+Types `0x80` to `0xff` are must-understand (the ZIP 316 shape): a wallet that meets one it does not know refuses the
+address, so an address that asks for a behaviour such as an expiry is never paid by a wallet that would ignore it.
+Unknown types below `0x80` are skipped and kept, so the string re-encodes exactly. The decoder accepts only the
+string its encoder writes: a wrong prefix, a bad checksum, mixed case, another version, an `NK.x` or `V.x` that is the
+x of no Grumpkin point (for both owner kinds), an authority x of p or more, a zero field or chain id, or items out of
+order are refused with a typed reason. A string of the removed `hiso_` and `hisopub_` formats is refused by its prefix
+before any parse. A payer also refuses an address for another chain or past its expiry (`assertPayable`). A key
+address is 111 bytes, an account address 145.
+
+**Payment requests.** A payee that hands a payer a posted core signs the core and the posting's terms (asset,
+minimum value, refund address, expiry) with a request id and the chain under `AK_d` (`signPaymentRequest`); the
+message has its own tag (`hisoka.howl.request`), so a request signature is never a spend signature. The payer
+verifies it against the address string before completing the core (`verifyPaymentRequest`): a core the payee did not
+issue would strand the payment, since only the payee's wallet knows that core's `psi`.
 
 **ERC-6538 registry (parked).** A Howl scheme id in the ERC-6538 stealth meta-address registry would let an ENS name
-resolve to a hiso address. A registered address is a published address, so its payers start in the first-contact
-lane (section 5). The recommended use is to register a first-contact address and answer each new payer with a payment
-request carrying a fresh private address and lane. This stays parked until payment requests ship.
+resolve to a hiso address. A registered address is a published address, so its payments share its static tag
+(section 5). The recommended use is to register a first-contact address and answer each new payer with a payment
+request carrying a fresh private address. This stays parked until the registry entry is specified.
 
 **Receive inboxes and ghost deposit addresses (parked).** A ghost deposit address is a per-user EVM address that anyone
 can fund, swept into the pool for its owner. It derives naturally from an address generation key, so this tree leaves
@@ -350,7 +376,7 @@ room for it. It stays parked behind the nullifier review. Receive inboxes add no
 The fixed rules hold:
 
 - One shared crowd: no key type, tier or address kind shows on chain. Options 2 and 3 of section 9 are stopped for
-  that reason, and lanes and first-contact tags look like every other tag.
+  that reason, and an address's tag is an x coordinate like every other tag.
 - Compliance stays inside the proof. Compliance computes `(c * NK_d).x` from ciphertext word 4, as the note format specifies.
 - No new service can stop a spend: the address server, PSS and Raven's nullifier index only help find notes.
 - Roots, exits and fees are untouched.
@@ -358,18 +384,17 @@ The fixed rules hold:
 Per-address `NK_d` carried in the ciphertext is not a nullifier-key escrow. No `nk` or `nk_d` leaves the wallet, and
 compliance sees `NK_d.x` exactly as the note format lets it see `NK.x`.
 
-| item                    | what it asks                                                                                       | of whom                    |
-| ----------------------- | -------------------------------------------------------------------------------------------------- | -------------------------- |
-| per-address points      | the address carries `AK_d, NK_d, V_d`; no circuit change                                           | note format (address)      |
-| nullifier witness       | the wallet reduces `nk + rn_d` mod Q and negates in `[P, Q)`; no circuit change                    | note format (spend wallet) |
-| per-payment tag         | mint computes `H_PAY_TAG([V_d.x, lane, k])` instead of `V.x` (+75 gates)                           | note format (mint)         |
-| reply-lane memo type    | register a memo type that carries a payer's lane in its first contact                              | note format (memo types)   |
-| leaf-keyed keystream    | `perm([cek, leaf, 0, ENC])` (0 gates, built); optionally commit a memo hash in the leaf            | note format (cipher, leaf) |
-| nullifier index         | serve outputs of the transaction that spent `nf`                                                   | Raven                      |
-| tag window              | the first-contact tag with a since-leaf cursor plus `W` tags per known lane                        | Raven                      |
-| lanes, contacts, groups | per-lane counters, contact book, issued `d` set, device lanes, group secrets per member            | PSS                        |
-| owner pin               | change keeps its input's `owner_d`, so the pin `owner_out == owner_in` holds in its hash form      | version turnstile          |
-| keystore owners         | the typed owner slot takes an account id; the tree's `nk` per account is the keystore's fixed `nk` | keystore accounts          |
+| item                 | what it asks                                                                                       | of whom                    |
+| -------------------- | -------------------------------------------------------------------------------------------------- | -------------------------- |
+| per-address points   | the address carries `AK_d, NK_d, V_d`; no circuit change                                           | note format (address)      |
+| nullifier witness    | the wallet reduces `nk + rn_d` mod Q and negates in `[P, Q)`; no circuit change                    | note format (spend wallet) |
+| discovery tag        | static per address: the mint's `V_d.x` tag, unchanged (lanes measured at +75 gates, section 5)     | note format (mint)         |
+| leaf-keyed keystream | `perm([cek, leaf, 0, ENC])` (0 gates, built); optionally commit a memo hash in the leaf            | note format (cipher, leaf) |
+| nullifier index      | serve outputs of the transaction that spent `nf`                                                   | Raven                      |
+| tag reads            | one tag per issued address, with a since-leaf cursor                                               | Raven                      |
+| addresses, groups    | issued `d` set, device lanes, group secrets per member                                             | PSS                        |
+| owner pin            | change keeps its input's `owner_d`, so the pin `owner_out == owner_in` holds in its hash form      | version turnstile          |
+| keystore owners      | the typed owner slot takes an account id; the tree's `nk` per account is the keystore's fixed `nk` | keystore accounts          |
 
 A reserved keys hash in the owner is not needed: the format gives a later construction a new tag, and outgoing or tagging keys
 never enter the owner.
@@ -380,12 +405,12 @@ Adopt the tree of section 2 with:
 
 - diversified addresses in form A;
 - the mod-Q nullifier witness;
-- per-payment tags in lanes;
+- one static discovery tag per address (lanes measured, section 5);
 - payee-bound, nullifier-keyed ephemerals with the leaf-keyed keystream;
 - randomly rooted group accounts;
 - a Grumpkin device app with address-index signing and hedged nonces for hardware signing.
 
-The in-circuit cost over the note format as written is **+75 gates per payment output** (the tag) and nothing else. Before freeze,
+The in-circuit cost over the note format as written is **zero**. Before freeze,
 an outside cryptographer should review the additive tweaks and the device signing rule (section 3), the nullifier
 witness (section 4) and the leaf-keyed keystream (section 6), together with the nullifier review.
 
