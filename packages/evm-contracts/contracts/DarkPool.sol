@@ -680,7 +680,6 @@ contract DarkPool is
         bytes32[] calldata _publicInputs,
         IDarkPool.BoundContext calldata _ctx
     ) external nonReentrant whenNotPaused checkpointAfter {
-        _requireLength(_publicInputs, CIRCUIT_DEPOSIT);
         _requireStatement(_proof, _publicInputs, CIRCUIT_DEPOSIT, _ctx, 0, 0);
 
         uint256 value = uint256(_publicInputs[5]);
@@ -690,7 +689,7 @@ contract DarkPool is
         _pullEntry(asset, value);
         emit Deposited(msg.sender, asset, value);
 
-        _insertNote(_publicInputs, 3);
+        _insertNote(_publicInputs, 3, 7);
     }
 
     /// @notice Withdraw private assets to a public address. The exit hatch: open under a soft pause (outflow-capped),
@@ -765,7 +764,7 @@ contract DarkPool is
             _intentHash
         );
 
-        _insertNote(_publicInputs, 11);
+        _insertNote(_publicInputs, 11, 13);
 
         uint256 withdrawValue = uint256(_publicInputs[7]);
         address asset = NoteLib.localToken(uint256(_publicInputs[10]));
@@ -786,11 +785,10 @@ contract DarkPool is
         bytes32[] calldata _publicInputs,
         IDarkPool.BoundContext calldata _ctx
     ) external nonReentrant whenNotPaused checkpointAfter {
-        _requireLength(_publicInputs, CIRCUIT_TRANSFER);
         _requireStatement(_proof, _publicInputs, CIRCUIT_TRANSFER, _ctx, 0, 7);
         _spendNullifier(_publicInputs[6]);
         _insertMemoAt(_publicInputs, 8);
-        _insertNote(_publicInputs, 19);
+        _insertNote(_publicInputs, 19, 21);
     }
 
     /// @notice Join two notes into one.
@@ -801,11 +799,10 @@ contract DarkPool is
         bytes32[] calldata _publicInputs,
         IDarkPool.BoundContext calldata _ctx
     ) external nonReentrant whenNotPaused checkpointAfter {
-        _requireLength(_publicInputs, CIRCUIT_JOIN);
         _requireStatement(_proof, _publicInputs, CIRCUIT_JOIN, _ctx, 0, 8);
         _spendNullifier(_publicInputs[6]);
         _spendNullifier(_publicInputs[7]);
-        _insertNote(_publicInputs, 9);
+        _insertNote(_publicInputs, 9, 11);
     }
 
     /// @notice Split one note into two.
@@ -816,11 +813,10 @@ contract DarkPool is
         bytes32[] calldata _publicInputs,
         IDarkPool.BoundContext calldata _ctx
     ) external nonReentrant whenNotPaused checkpointAfter {
-        _requireLength(_publicInputs, CIRCUIT_SPLIT);
         _requireStatement(_proof, _publicInputs, CIRCUIT_SPLIT, _ctx, 0, 7);
         _spendNullifier(_publicInputs[6]);
-        _insertNote(_publicInputs, 8);
-        _insertNote(_publicInputs, 15);
+        _insertNote(_publicInputs, 8, 10);
+        _insertNote(_publicInputs, 15, 17);
     }
 
     /// @inheritdoc IDarkPoolSettlement
@@ -856,7 +852,7 @@ contract DarkPool is
         uint256 firstLeafIndex = _treeStorage().tree.nextLeafIndex;
         uint256 end = rootIndex + 1 + MODULE_OUTPUT_WORDS * m.outputCount;
         for (uint256 b = rootIndex + 1; b < end; b += MODULE_OUTPUT_WORDS) {
-            _insertNote(_publicInputs, b);
+            _insertNote(_publicInputs, b, b + 2);
         }
         emit ModuleSettled(msg.sender, firstLeafIndex, m.outputCount);
     }
@@ -869,10 +865,10 @@ contract DarkPool is
             revert InvalidInputsLength();
     }
 
-    /// @dev Checks a statement's context words and compliance key (DarkPoolAdmin.requireContext), then its proof. A
-    ///      mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend statement
-    ///      opens [0] bound_params_hash, [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key, and its
-    ///      note root sits at `rootIndex`.
+    /// @dev Checks a statement's length, context words and compliance key (DarkPoolAdmin.requireContext), then its
+    ///      proof. A mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend
+    ///      statement opens [0] bound_params_hash, [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key,
+    ///      and its note root sits at `rootIndex`.
     function _requireStatement(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
@@ -881,6 +877,7 @@ contract DarkPool is
         bytes32 actionParams,
         uint256 rootIndex
     ) private {
+        _requireLength(_publicInputs, circuitId);
         (_lastBoundHash, _lastPairingKey) = DarkPoolAdmin.requireContext(
             _publicInputs,
             circuitId,
@@ -967,11 +964,13 @@ contract DarkPool is
             revert InvalidProof();
     }
 
-    /// @dev Note inputs are contiguous from `leafIndex`: leaf, eph_x, 5-word ciphertext. The caller's length check
-    ///      keeps the unchecked copy in range.
+    /// @dev A note's leaf at `leafIndex`, its eph_x next, and its 5-word ciphertext from `ctIndex` (a deposit puts
+    ///      value and asset between them; every other statement has `ctIndex == leafIndex + 2`). The caller's length
+    ///      check keeps the unchecked copy in range.
     function _insertNote(
         bytes32[] calldata _publicInputs,
-        uint256 leafIndex
+        uint256 leafIndex,
+        uint256 ctIndex
     ) internal {
         bytes32 commitment = _publicInputs[leafIndex];
         uint256 insertedAt = _treeStorage().tree.insert(commitment);
@@ -980,7 +979,7 @@ contract DarkPool is
         assembly {
             calldatacopy(
                 ct,
-                add(_publicInputs.offset, mul(add(leafIndex, 2), 0x20)),
+                add(_publicInputs.offset, mul(ctIndex, 0x20)),
                 0xa0
             )
         }
