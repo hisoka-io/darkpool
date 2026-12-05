@@ -165,9 +165,11 @@ signature carries over, and one mutation lands per block.
 - DarkPool's pause covers DarkPool's entrypoints only. Keystore mutations run in their own contract, so a theft
   response (a CANCEL or a RECOVER) can land during any DarkPool pause (subject to the contention bound in
   section 3), and a recovery's 48 h runs during the pause too.
-- **Exits and the 72 h rule.** An exit of an account-owned note needs a recent keystore root. The keystore adds at
-  most one path refresh (a public-data sync) and one re-prove to any exit: an exit never depends on a stale keystore
-  root, because the current one is always valid and always derivable from chain data. Under griefing (a mutation
+- **Exits and the 72 h rule.** Every exit carries a keystore root and the pool checks it, for both owner kinds; a key
+  owner passes the current root, which its proof leaves unconstrained. The keystore adds at most one path refresh (a
+  public-data sync, account owners only) and one re-prove to any exit: an exit never needs a root newer than the
+  chain head, because the current one is always valid, always readable from chain and never expires, and a root the
+  chain has not written is never accepted (tested: `a hatch exit never needs a root newer than the chain head`). Under griefing (a mutation
   every block) a proof dated while root R was current stays valid for W after R is superseded. Pointing DarkPool at
   a different keystore is a governance upgrade under the 48 h timelock.
 - **Verifier replacement.** The keystore is immutable and its root cannot be frozen, so a soundness bug in a
@@ -197,8 +199,15 @@ apart:
    SET_RECOVERY signature survives any number of re-proves. A SCHEDULE or RECOVER signature binds its `eta`, hence
    its `now`, so it re-proves only within 15 minutes of that `now`; a later submission signs again (for a guardian
    group, one more FROST round).
-4. Only proofs built ahead of time live at most W: Kage intents and Nox-relayed or pre-proven
-   transactions carrying a keystore root expire within W, or are re-proven. W = 6 h covers relay delays.
+4. **Every spend proof lives about 6 h.** Every spend statement carries `ks_root` and the time word, and the pool
+   calls `requireSpendable(ks_root, now)` for every spend of either owner kind. A proof is therefore accepted from
+   15 minutes before its `now` until W = 6 h after it, and against a superseded root only if dated while that root
+   was current. Tested in `Keystore.test.ts` ("proof life"): a proof against the current root stays valid for W from
+   its time however old the root is; a superseded root expires W after its supersession; a hatch exit never needs a
+   root newer than the chain head. This narrows the forever-valid roots rule for proofs, not for roots: every note
+   root stays valid forever, so an offline or long-cached wallet can still prove from any root it holds, and it
+   reads one fresh value (the keystore head) and submits within 6 h. Pre-built proofs (Kage intents, Nox-relayed
+   or pre-proven transactions) re-prove when they wait longer. W = 6 h covers relay delays.
 
 **Keystore versus batch sweep.** The typed owner slot keeps both. Key-owned notes (notes minted to a plain
 key address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new

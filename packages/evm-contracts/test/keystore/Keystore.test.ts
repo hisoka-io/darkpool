@@ -450,4 +450,66 @@ describe("Keystore", function () {
       );
     });
   });
+
+  // Every spend proof, key-owned or account-owned, carries ks_root and its time word, and the pool checks both here,
+  // so a proof lives W = 6 h from its time word whatever root it used.
+  describe("proof life", function () {
+    it("a proof against the current root stays valid for W from its time, however old the root", async function () {
+      const { ks } = await loadFixture(deploy);
+      await registerAt(ks, T0, 0x77n);
+      await time.increase(365 * 86400);
+      const proofNow = await time.latest();
+      await ks.requireSpendable(word(0x77), proofNow);
+      await time.increaseTo(proofNow + WINDOW);
+      await ks.requireSpendable(word(0x77), proofNow);
+      await time.increaseTo(proofNow + WINDOW + 1);
+      await expect(ks.requireSpendable(word(0x77), proofNow))
+        .to.be.revertedWithCustomError(ks, "ProofTimeOutOfRange")
+        .withArgs(proofNow, proofNow + WINDOW + 1);
+      expect(await ks.currentRoot()).to.equal(word(0x77));
+    });
+
+    it("a superseded root expires W after it is superseded", async function () {
+      const { ks } = await loadFixture(deploy);
+      await registerAt(ks, T0, 0x77n);
+      const proofNow = T0 + 50;
+      await registerAt(ks, T0 + 100, 0x78n);
+      await time.increaseTo(T0 + 100 + WINDOW - 1);
+      await ks.requireSpendable(word(0x77), T0 + 100);
+      await time.increaseTo(T0 + 100 + WINDOW);
+      await expect(ks.requireSpendable(word(0x77), T0 + 100))
+        .to.be.revertedWithCustomError(ks, "KeystoreRootNotRecent")
+        .withArgs(word(0x77));
+      await expect(
+        ks.requireSpendable(word(0x77), proofNow),
+      ).to.be.revertedWithCustomError(ks, "ProofTimeOutOfRange");
+    });
+
+    it("a hatch exit never needs a root newer than the chain head", async function () {
+      const { ks, chainId } = await loadFixture(deploy);
+      await registerAt(ks, T0, 0x77n);
+      await time.increaseTo(T0 + 3 * 86400);
+      const head = await ks.currentRoot();
+      const proofNow = await time.latest();
+      await ks.requireSpendable(head, proofNow);
+      // A mutation lands between proving and inclusion: the head the exit read stays valid for its proof.
+      await time.setNextBlockTimestamp(proofNow + 60);
+      await ks.rotate(
+        "0x",
+        rotateInputs({
+          chainId,
+          now: proofNow + 60,
+          oldRoot: head,
+          newRoot: 0x78n,
+        }),
+      );
+      await time.increaseTo(proofNow + WINDOW - 1);
+      await ks.requireSpendable(head, proofNow);
+      // A root the chain has not written yet is never accepted, so no exit can depend on one.
+      await expect(ks.requireSpendable(word(0x79), proofNow))
+        .to.be.revertedWithCustomError(ks, "KeystoreRootNotRecent")
+        .withArgs(word(0x79));
+      expect(await ks.isRecentRoot(await ks.currentRoot())).to.equal(true);
+    });
+  });
 });
