@@ -43,6 +43,10 @@ interface IVerifierSlots {
         address newVerifier
     ) external;
 
+    function enableModule(address controller) external;
+
+    function failoverKeystore(address successor) external;
+
     function settlementModule(
         address controller
     ) external view returns (SettlementModuleView memory);
@@ -84,8 +88,11 @@ interface IGovernorDelay {
  *         preflight shows a verifier is not trivial, never that it accepts every honest proof. `burnLaunchControl`
  *         ends the guardian's instant powers and every emergency declaration for good; the governor keeps its
  *         delayed removal and replacement, and the council its suspension, bounded like the hard pause. Settlement
- *         modules arrive and change only here too, under the same delay floors and preflight. Once the pool's kernel
- *         is frozen, every addition waits at least POST_FREEZE_MIN_DELAY in the governor.
+ *         modules arrive, change and resume only here too, under the same delay floors and preflight. Once the pool's
+ *         kernel is frozen, every addition must have been announced here at least POST_FREEZE_MIN_DELAY earlier, on
+ *         this contract's clock, so raising the governor's delay in the same batch cannot shorten the notice. The
+ *         council's keystore failover switches the pool only to the standby keystore the governor set here under the
+ *         same rules, never to a contract of the council's choosing.
  * @dev Not upgradeable, holds no funds and sits outside the spend path: the pool calls its live verifier directly.
  *      Replay protection stays in the pool, where one tree and one nullifier set serve every verifier and a
  *      nullifier spends once whatever proof bytes carried it.
@@ -124,8 +131,9 @@ contract VerifierRegistry {
     uint16 public constant POOL_STATEMENT_VERSION = 1;
     /// @dev Byte c is the public-input count DarkPool requires of circuit c (its InvalidInputsLength checks).
     uint256 public constant STATEMENT_LENGTHS = POOL_STATEMENT_LENGTHS;
-    /// @notice The governor's minimum delay every addition (a verifier entry, its activation, a settlement module or a
-    ///         module verifier) needs once the pool's kernel is frozen.
+    /// @notice The notice every addition (a verifier entry, its activation, a settlement module, a module verifier, a
+    ///         module's re-enable or the standby keystore) needs once the pool's kernel is frozen: it executes at least
+    ///         this long after its announcement.
     uint256 public constant POST_FREEZE_MIN_DELAY = 30 days;
     /// @notice The longest an exit circuit stays suspended: the pool's closure budget, shared with its hard pause.
     uint256 public constant EXIT_SUSPENSION = 72 hours;
@@ -158,6 +166,10 @@ contract VerifierRegistry {
     mapping(uint256 => uint64) public suspendedUntil;
     /// @notice Whether a verifier has used its one suspension.
     mapping(address => bool) public suspensionUsed;
+    /// @notice The keystore the security council may switch the pool's spends to for one closure episode; zero if none.
+    address public standbyKeystore;
+    /// @notice When the governor announced an addition, keyed by keccak256 of the addition's calldata; zero if not.
+    mapping(bytes32 => uint256) public announcedAt;
 
     error ZeroAddress();
     error NoCode(address account);
@@ -203,6 +215,9 @@ contract VerifierRegistry {
     error PreflightAcceptedTamperedStatement(address verifier);
     error PreflightAcceptedTamperedProof(address verifier);
     error PreflightOutOfGas(address verifier);
+    error NoStandbyKeystore();
+    error AdditionNotAnnounced(bytes32 operation);
+    error AdditionNotReady(bytes32 operation, uint256 readyAt);
 
     event PoolBound(address indexed pool);
     event VerifierRegistered(
@@ -246,6 +261,9 @@ contract VerifierRegistry {
         address indexed controller,
         address indexed verifier
     );
+    event SettlementModuleEnabled(address indexed controller);
+    event StandbyKeystoreSet(address keystore);
+    event AdditionAnnounced(bytes32 indexed operation, uint256 readyAt);
 
     modifier onlyGovernor() {
         if (msg.sender != governor) revert NotGovernor(msg.sender);
@@ -439,6 +457,41 @@ contract VerifierRegistry {
         );
         emit SettlementModuleVerifierReplaced(controller, newVerifier);
         p.setModuleVerifier(controller, newVerifier);
+    }
+
+    /// @notice Resume a module the guardian disabled; a re-enable is an addition, under the same floors.
+    function enableSettlementModule(address controller) external onlyGovernor {
+        _requireGovernorDelay();
+        IVerifierSlots p = _boundPool();
+        emit SettlementModuleEnabled(controller);
+        p.enableModule(controller);
+    }
+
+    /// @notice Set the keystore the security council may fail the pool over to. An addition: it waits the delay
+    ///         floors, and after the kernel freeze its announcement. The zero address withdraws the standby.
+    function setStandbyKeystore(address keystore) external onlyGovernor {
+        _requireGovernorDelay();
+        if (keystore != address(0)) _requireCode(keystore);
+        standbyKeystore = keystore;
+        emit StandbyKeystoreSet(keystore);
+    }
+
+    /// @notice Switch the pool's spends to the standby keystore until the end of the closure episode this starts or
+    ///         joins, inside the shared exit budget. The council's alone.
+    function failoverKeystore() external onlySecurityCouncil {
+        address standby = standbyKeystore;
+        if (standby == address(0)) revert NoStandbyKeystore();
+        _boundPool().failoverKeystore(standby);
+    }
+
+    /// @notice Start the post-freeze notice of an addition. `operation` is keccak256 of the calldata the governor will
+    ///         send this registry; it executes no earlier than POST_FREEZE_MIN_DELAY from now, once.
+    function announce(bytes32 operation) external onlyGovernor {
+        announcedAt[operation] = block.timestamp;
+        emit AdditionAnnounced(
+            operation,
+            block.timestamp + POST_FREEZE_MIN_DELAY
+        );
     }
 
     function _requireModuleStatement(
@@ -653,17 +706,26 @@ contract VerifierRegistry {
         }
     }
 
-    /// @dev The floor is minGovernorDelay, raised to POST_FREEZE_MIN_DELAY once the bound pool's kernel is frozen.
-    function _requireGovernorDelay() private view {
+    /// @dev The governor's delay must be at least minGovernorDelay. Once the bound pool's kernel is frozen, this call's
+    ///      own calldata must also have been announced at least POST_FREEZE_MIN_DELAY ago; the announcement is used up.
+    ///      The clock is this contract's, because a timelock checks its delay only when an operation is scheduled.
+    function _requireGovernorDelay() private {
         uint256 floor = minGovernorDelay;
-        IVerifierSlots p = pool;
-        if (address(p) != address(0) && floor < POST_FREEZE_MIN_DELAY) {
-            (, , , , bool frozen, , ) = p.exitState();
-            if (frozen) floor = POST_FREEZE_MIN_DELAY;
+        if (floor != 0) {
+            uint256 delay = IGovernorDelay(governor).getMinDelay();
+            if (delay < floor) revert GovernorDelayTooShort(delay, floor);
         }
-        if (floor == 0) return;
-        uint256 delay = IGovernorDelay(governor).getMinDelay();
-        if (delay < floor) revert GovernorDelayTooShort(delay, floor);
+        IVerifierSlots p = pool;
+        if (address(p) == address(0)) return;
+        (, , , , bool frozen, , ) = p.exitState();
+        if (!frozen) return;
+        bytes32 operation = keccak256(msg.data);
+        uint256 at = announcedAt[operation];
+        if (at == 0) revert AdditionNotAnnounced(operation);
+        uint256 readyAt = at + POST_FREEZE_MIN_DELAY;
+        if (block.timestamp < readyAt)
+            revert AdditionNotReady(operation, readyAt);
+        delete announcedAt[operation];
     }
 
     function _boundPool() private view returns (IVerifierSlots p) {

@@ -185,9 +185,11 @@ signature carries over, and one mutation lands per block.
   valid, always readable from chain and never expires, and a root the chain has not written is never accepted
   (tested at the keystore: `the head root an exit reads stays spendable while a mutation races it`; the pool's
   hatch test lands with the pool wiring). Under griefing (a mutation every block) a proof dated while root R was
-  current stays valid for W after R is superseded. Pointing DarkPool at a different keystore is a governance
-  upgrade under the 48 h timelock; the pool wiring decides whether the previous keystore's recent roots stay
-  accepted for W after the repoint, or the timelock announces that in-flight proofs re-prove.
+  current stays valid for W after R is superseded. Pointing DarkPool at a different keystore for good is a
+  governance upgrade under the 48 h timelock, and in-flight proofs re-prove against the new keystore's current root
+  (the timelock announcement is the notice). For one closure episode the security council can switch spends to the
+  standby keystore that governance set in the verifier registry under the addition delay floors (after the kernel
+  freeze, an announcement 30 days ahead); the council chooses when, never which keystore.
 - **Verifier replacement.** The keystore is immutable and its root cannot be frozen, so a soundness bug in a
   keystore verifier is answered by a successor. Key-owned notes are unaffected throughout. For account-owned notes,
   a forged mutation can supersede the root every block, and the last honest root R* stays spendable for W after its
@@ -195,11 +197,14 @@ signature carries over, and one mutation lands per block.
   Runbook: (1) find the first `LeafWritten` the honest circuits could not have produced; R* is the `newRoot` of the
   event before it, a replay of public data anyone can check; (2) deploy a successor seeded with R* and fixed
   verifiers; (3) repoint DarkPool under the 48 h timelock; (4) re-land the honest mutations after R* on the
-  successor with their original signatures, which bind leaves, not roots. A forged root cannot take funds (spending
-  also needs `acc_secret`, `nk` and the note blind), only hold account-owned spends, from W after the first forged
-  root until the repoint. That hold counts against the shared 72 h exit budget, in the same closure episode as any
-  hard pause, and the pool wiring enforces the shared count. The seeded constructor lands with this runbook as the
-  next keystore milestone, before any deployment that holds funds.
+  successor with their original signatures, which bind leaves, not roots. A root the pool trusts is half of an
+  account's spend authority: under a forged root, whoever holds `acc_secret`, `nk` and the note blind spends without
+  the spend key. That is why only governance, under its delay floors, chooses the keystore the pool trusts, and the
+  council's failover reaches only the standby governance announced. The hold from W after the first forged root until
+  the repoint counts against the shared 72 h exit budget, in the same closure episode as any hard pause, and the pool
+  wiring enforces the shared count. The seeded constructor lands with this runbook as the next keystore milestone,
+  before any deployment that holds funds; until then a successor starts at the empty root, so every account
+  re-registers on it and the first registration of a slot wins.
 
 ## 5. Design tensions resolved
 

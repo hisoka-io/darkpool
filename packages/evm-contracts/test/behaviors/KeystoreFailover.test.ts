@@ -109,7 +109,7 @@ describe("Keystore failover and repoint", function () {
     ).to.be.revertedWithCustomError(f.switchable, "KeystoreDown");
 
     const successor = await f.successor.getAddress();
-    const tx = f.darkPool.connect(f.hardPauser).failoverKeystore(successor);
+    const tx = f.darkPool.connect(f.upgrader).failoverKeystore(successor);
     const start = (await time.latest()) + 1;
     await expect(tx)
       .to.emit(f.darkPool, "KeystoreFailover")
@@ -124,7 +124,7 @@ describe("Keystore failover and repoint", function () {
     const f = await loadFixture(switchableFixture);
     await f.switchable.setDown(true);
     await f.darkPool
-      .connect(f.hardPauser)
+      .connect(f.upgrader)
       .failoverKeystore(await f.successor.getAddress());
     const [, , , , , closureEndsAt] = await f.darkPool.exitState();
     await time.increaseTo(closureEndsAt - 1n);
@@ -136,7 +136,7 @@ describe("Keystore failover and repoint", function () {
     ).to.be.revertedWithCustomError(f.switchable, "KeystoreDown");
     await expect(
       f.darkPool
-        .connect(f.hardPauser)
+        .connect(f.upgrader)
         .failoverKeystore(await f.successor.getAddress()),
     ).to.be.revertedWithCustomError(f.darkPool, "HardPauseCoolingDown");
   });
@@ -148,7 +148,7 @@ describe("Keystore failover and repoint", function () {
     await time.increase(10 * HOUR);
     await expect(
       f.darkPool
-        .connect(f.hardPauser)
+        .connect(f.upgrader)
         .failoverKeystore(await f.successor.getAddress()),
     )
       .to.emit(f.darkPool, "KeystoreFailover")
@@ -162,10 +162,10 @@ describe("Keystore failover and repoint", function () {
     expect(await spendKeystore(f)).to.equal(await f.switchable.getAddress());
   });
 
-  it("is the security council's alone, and only to a contract", async function () {
+  it("is the verifier registry's alone (the council cannot name a successor), and only to a contract", async function () {
     const f = await loadFixture(switchableFixture);
     const successor = await f.successor.getAddress();
-    for (const who of [f.admin, f.pauser, f.upgrader, f.user]) {
+    for (const who of [f.admin, f.pauser, f.hardPauser, f.user]) {
       await expect(
         f.darkPool.connect(who).failoverKeystore(successor),
       ).to.be.revertedWithCustomError(
@@ -174,10 +174,10 @@ describe("Keystore failover and repoint", function () {
       );
     }
     await expect(
-      f.darkPool.connect(f.hardPauser).failoverKeystore(f.user.address),
+      f.darkPool.connect(f.upgrader).failoverKeystore(f.user.address),
     ).to.be.revertedWithCustomError(f.darkPool, "KeystoreHasNoCode");
     await expect(
-      f.darkPool.connect(f.hardPauser).failoverKeystore(ethers.ZeroAddress),
+      f.darkPool.connect(f.upgrader).failoverKeystore(ethers.ZeroAddress),
     ).to.be.revertedWithCustomError(f.darkPool, "KeystoreHasNoCode");
   });
 
@@ -189,7 +189,7 @@ describe("Keystore failover and repoint", function () {
     await expect(exit(f, landed)).to.not.be.reverted;
 
     await f.darkPool
-      .connect(f.hardPauser)
+      .connect(f.upgrader)
       .failoverKeystore(await f.successor.getAddress());
     await expect(exit(f, inFlight))
       .to.be.revertedWithCustomError(f.successor, "KeystoreRootNotRecent")
@@ -242,7 +242,7 @@ describe("Keystore failover and repoint", function () {
     ).to.be.revertedWithCustomError(f.darkPool, "KernelUpgradesFrozen");
     await expect(
       f.darkPool
-        .connect(f.hardPauser)
+        .connect(f.upgrader)
         .failoverKeystore(await f.keystore.getAddress()),
     ).to.emit(f.darkPool, "KeystoreFailover");
   });

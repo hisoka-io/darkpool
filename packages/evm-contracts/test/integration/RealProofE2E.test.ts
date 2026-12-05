@@ -1,28 +1,13 @@
 import { expect } from "chai";
-import { ethers, upgrades } from "hardhat";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { ethers } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import type { ContractTransactionResponse } from "ethers";
-import {
-  proveDeposit,
-  proveJoin,
-  proveKeystoreRegister,
-  proveSplit,
-  proveTransfer,
-  proveWithdraw,
-  type ProofData,
-} from "@hisoka/prover";
-import {
-  addressHandle,
-  fixedBase,
-  type AffinePoint,
-} from "@hisoka/wallets/note";
+import { proveKeystoreRegister, type ProofData } from "@hisoka/prover";
+import { fixedBase, type AffinePoint } from "@hisoka/wallets/note";
 import {
   KeystoreTree,
   leafHash,
   registrationLeaf,
-  type KeystoreLeaf,
 } from "@hisoka/wallets/keystore";
 import {
   backwardTrace,
@@ -32,78 +17,40 @@ import {
   type ComplianceView,
 } from "@hisoka/wallets/threshold";
 import type {
+  AcceptingRecipient,
+  ActionBatcher,
   DarkPool,
   Keystore,
   MockERC20,
   VerifierGasProbe,
 } from "../../typechain-types";
-import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import {
   CIRCUIT,
   OPEN_CONTEXT,
-  assetId as assetIdOf,
   b32,
   boundParamsHash,
-  withdrawActionParams,
+  feeActionParams,
+  feeIntentHash,
   type BoundContext,
 } from "../helpers/statement";
 import {
-  PARENTS_HIDDEN,
   PoolMirror,
   accountSpender,
   diversified,
-  freshEph,
   keySpender,
-  keystoreOf,
-  messages,
-  noteLeaf,
-  outputNote,
-  packParents,
-  selfOutput,
-  sign,
-  spendContext,
-  spendNullifier,
   type Owned,
   type Spender,
 } from "../helpers/noteActions";
+import {
+  RealProofPool,
+  type WithdrawProofArgs,
+} from "../helpers/realProofPool";
 
 // Every note circuit end to end with real proofs on one pool: deposit, transfer, split, join, withdraw, a keystore
-// account's spend, a diversified address's spend and a hatch exit under a soft pause, then the context refusals and
-// the compliance trace in both directions over the chain they built.
+// account's spend, a diversified address's spend and a hatch exit under a soft pause, then the context refusals, a
+// relayer fee paired with its action, and the compliance trace in both directions over the chain they built.
 
 const C_SECRET = 0x0c0ffee5eedn;
-const KS_WINDOW = 6n * 60n * 60n;
-
-// Proofs come from the prover's bundled bytecode, so a circuit edited without a rebuild would prove stale bytecode.
-function newestSourceMs(dir: string): { path: string; ms: number } {
-  let best = { path: "", ms: 0 };
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (["target", "node_modules", "experimental"].includes(entry.name))
-        continue;
-      const inner = newestSourceMs(p);
-      if (inner.ms > best.ms) best = inner;
-    } else if (entry.name.endsWith(".nr") || entry.name === "Nargo.toml") {
-      const ms = statSync(p).mtimeMs;
-      if (ms > best.ms) best = { path: p, ms };
-    }
-  }
-  return best;
-}
-
-function assertProverFresh(): void {
-  const dist = resolve(process.cwd(), "../prover/dist/index.js");
-  if (!existsSync(dist))
-    throw new Error(
-      `prover bundle missing at ${dist}: run the prover build before this suite`,
-    );
-  const src = newestSourceMs(resolve(process.cwd(), "../circuits"));
-  if (statSync(dist).mtimeMs < src.ms)
-    throw new Error(
-      `prover bundle is older than ${src.path}: rebuild the prover, or this suite proves old circuits`,
-    );
-}
 
 function corruptProof(proof: Uint8Array): string {
   const bytes = ethers.getBytesCopy(proof);
@@ -128,6 +75,7 @@ async function assertEveryInputBound(submit: Submit, p: ProofData) {
 describe("Real proofs end to end on the note circuits", function () {
   this.timeout(1_800_000);
 
+  let rp: RealProofPool;
   let pool: DarkPool;
   let keystore: Keystore;
   let token: MockERC20;
@@ -138,148 +86,32 @@ describe("Real proofs end to end on the note circuits", function () {
   let hardPauser: HardhatEthersSigner;
   let C: AffinePoint;
   let chainId: bigint;
-  let asset: bigint;
   let mirror: PoolMirror;
-  const ksTree = { tree: undefined as KeystoreTree | undefined };
+  let ksTree: KeystoreTree;
   const verifiers: Record<string, string> = {};
   const samples: Record<string, ProofData> = {};
-  const gas: Record<string, bigint> = {};
+  let gas: Record<string, bigint>;
 
   let alice: Spender;
   let bob: Spender;
   let aliceD: Spender;
   let account: Spender;
-  let accountLeaf: KeystoreLeaf;
   const notes: Record<string, Owned> = {};
 
-  async function land(
-    label: string,
-    tx: Promise<ContractTransactionResponse>,
-  ): Promise<number[]> {
-    const receipt = await (await tx).wait();
-    if (receipt === null) throw new Error(`${label}: no receipt`);
-    gas[label] = receipt.gasUsed;
-    return mirror.follow(receipt);
-  }
+  const land = (label: string, tx: Promise<ContractTransactionResponse>) =>
+    rp.land(label, tx);
 
-  function bound(circuitId: number, actionParams?: string, ctx = OPEN_CONTEXT) {
-    return boundParamsHash({
-      chainId,
-      pool: verifiers.pool,
-      circuitId,
-      ctx,
-      actionParams,
-    });
-  }
-
-  async function ksWitness(s: Spender) {
-    if (s.account === undefined) return keystoreOf(s);
-    const tree = ksTree.tree;
-    if (tree === undefined) throw new Error("keystore tree not built");
-    return keystoreOf(s, accountLeaf, tree.path(s.account.slot));
-  }
-
-  async function deposit(
+  const deposit = (
     owner: Spender,
     value: bigint,
     ctx: BoundContext = OPEN_CONTEXT,
     boundOverride?: bigint,
-  ): Promise<{ proof: ProofData; note: Owned["note"] }> {
-    const eph = freshEph();
-    const note = await outputNote({
-      c: C,
-      eph,
-      owner: owner.owner,
-      assetId: asset,
-      value,
-      parents: 0n,
-    });
-    const handle =
-      owner.account === undefined
-        ? 0n
-        : await addressHandle(owner.account.accountId, owner.account.blind);
-    const proof = await proveDeposit({
-      boundParamsHash: boundOverride ?? bound(CIRCUIT.DEPOSIT, undefined, ctx),
-      compliancePk: C,
-      note,
-      isAccount: owner.account !== undefined,
-      ak: owner.ak,
-      handle,
-      nkPub: owner.nkPub,
-      eph,
-    });
-    return { proof, note };
-  }
+  ) => rp.depositProof(owner, value, ctx, boundOverride);
 
-  async function landDeposit(label: string, owner: Spender, value: bigint) {
-    const { proof, note } = await deposit(owner, value);
-    const [index] = await land(
-      label,
-      pool.deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
-    );
-    samples.deposit ??= proof;
-    return { note, index: BigInt(index), owner };
-  }
+  const landDeposit = (label: string, owner: Spender, value: bigint) =>
+    rp.landDeposit(label, owner, value);
 
-  async function withdrawProof(args: {
-    input: Owned;
-    value: bigint;
-    recipient: string;
-    ctx?: BoundContext;
-    circuitId?: number;
-    chainOffset?: bigint;
-    poolAddress?: string;
-    hookRoot?: bigint;
-    ksRoot?: string;
-  }) {
-    const ctx = args.ctx ?? OPEN_CONTEXT;
-    const s = args.input.owner;
-    const b = boundParamsHash({
-      chainId: chainId + (args.chainOffset ?? 0n),
-      pool: args.poolAddress ?? verifiers.pool,
-      circuitId: args.circuitId ?? CIRCUIT.WITHDRAW,
-      ctx,
-      actionParams: withdrawActionParams(args.recipient, ethers.ZeroHash),
-    });
-    const { context } = await spendContext({
-      pool,
-      mirror,
-      keystoreRoot: args.ksRoot ?? (await keystore.currentRoot()),
-      bound: b,
-      c: C,
-      hookRoot: args.hookRoot,
-    });
-    const change = await selfOutput(
-      s,
-      C,
-      asset,
-      args.input.note.value - args.value,
-      packParents(args.input.index, 0n),
-    );
-    const nf = await spendNullifier(args.input, C);
-    const m = await messages.withdraw(
-      nf,
-      await noteLeaf(change.note),
-      args.value,
-      asset,
-      b,
-    );
-    const proof = await proveWithdraw({
-      context,
-      recipient: BigInt(args.recipient),
-      withdrawValue: args.value,
-      spender: {
-        ak: s.ak,
-        nk: s.nk,
-        keystore: await ksWitness(s),
-        cMint: C,
-        signature: await sign(s, m),
-      },
-      input: mirror.input(args.input),
-      change,
-    });
-    return { proof, change };
-  }
+  const withdrawProof = (args: WithdrawProofArgs) => rp.withdrawProof(args);
 
   async function landWithdraw(
     label: string,
@@ -305,66 +137,8 @@ describe("Real proofs end to end on the note circuits", function () {
     return { note: change.note, index: BigInt(index), owner: input.owner };
   }
 
-  async function transferProof(input: Owned, payee: Spender, value: bigint) {
-    const s = input.owner;
-    const b = bound(CIRCUIT.TRANSFER);
-    const { context } = await spendContext({
-      pool,
-      mirror,
-      keystoreRoot: await keystore.currentRoot(),
-      bound: b,
-      c: C,
-    });
-    const viewKey = await fixedBase(0x71e3n + payee.nk);
-    const payEph = freshEph();
-    const payNote = await outputNote({
-      c: C,
-      eph: payEph,
-      owner: payee.owner,
-      assetId: asset,
-      value,
-      parents: PARENTS_HIDDEN,
-    });
-    const change = await selfOutput(
-      s,
-      C,
-      asset,
-      input.note.value - value,
-      packParents(input.index, 0n),
-    );
-    const memo: [bigint, bigint] = [0x6d656d6fn, 0n];
-    const m = await messages.transfer(
-      await spendNullifier(input, C),
-      await noteLeaf(payNote),
-      viewKey.x,
-      memo,
-      await noteLeaf(change.note),
-      b,
-    );
-    const proof = await proveTransfer({
-      context,
-      spender: {
-        ak: s.ak,
-        nk: s.nk,
-        keystore: await ksWitness(s),
-        cMint: C,
-        signature: await sign(s, m),
-      },
-      input: mirror.input(input),
-      payment: {
-        note: payNote,
-        eph: payEph,
-        payeeIsAccount: false,
-        payeeAk: payee.ak,
-        payeeHandle: 0n,
-        payeeNkX: payee.nkPub.x,
-        payeeView: viewKey,
-        memo,
-      },
-      change,
-    });
-    return { proof, payNote, change };
-  }
+  const transferProof = (input: Owned, payee: Spender, value: bigint) =>
+    rp.transferProof(input, payee, value);
 
   async function transfer(
     label: string,
@@ -394,66 +168,17 @@ describe("Real proofs end to end on the note circuits", function () {
   }
 
   before(async function () {
-    assertProverFresh();
     [admin, pauser, upgrader, relayer, hardPauser] = await ethers.getSigners();
-    chainId = (await ethers.provider.getNetwork()).chainId;
-    C = await fixedBase(C_SECRET);
-    const v = async (name: string) =>
-      (
-        await (
-          await ethers.getContractFactory(
-            `contracts/verifiers/${name}.sol:HonkVerifier`,
-          )
-        ).deploy()
-      ).getAddress();
-    for (const n of ["Deposit", "Withdraw", "Transfer", "Join", "Split"])
-      verifiers[n] = await v(`${n}Verifier`);
-    keystore = (await (
-      await ethers.getContractFactory("Keystore")
-    ).deploy(
-      await v("KeystoreRegisterVerifier"),
-      await v("KeystoreRotateVerifier"),
-      KS_WINDOW,
-    )) as unknown as Keystore;
-    const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
-    const Factory = await ethers.getContractFactory("DarkPool", {
-      libraries: await deployDarkPoolLibraries(await pos.getAddress()),
+    rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
     });
-    pool = (await upgrades.deployProxy(
-      Factory,
-      [
-        [
-          verifiers.Deposit,
-          verifiers.Withdraw,
-          verifiers.Transfer,
-          verifiers.Join,
-          verifiers.Split,
-          await keystore.getAddress(),
-          C.x,
-          C.y,
-          0,
-          admin.address,
-          pauser.address,
-          upgrader.address,
-          upgrader.address,
-          hardPauser.address,
-        ],
-      ],
-      {
-        kind: "uups",
-        initializer: "initialize",
-        unsafeAllow: ["external-library-linking"],
-      },
-    )) as unknown as DarkPool;
-    verifiers.pool = await pool.getAddress();
-    token = (await (
-      await ethers.getContractFactory("MockERC20")
-    ).deploy("Real", "REAL", 18)) as unknown as MockERC20;
-    await token.mint(admin.address, 10n ** 24n);
-    await token.approve(verifiers.pool, 10n ** 24n);
-    asset = assetIdOf(await token.getAddress(), chainId);
-    mirror = await PoolMirror.create(pool, chainId);
-    ksTree.tree = await KeystoreTree.create();
+    ({ pool, keystore, token, chainId, mirror, ksTree, gas } = rp);
+    C = rp.c;
+    Object.assign(verifiers, rp.addresses);
 
     alice = await keySpender(0xa11cen, 0x8a11cen);
     bob = await keySpender(0xb0bn, 0x8b0bn);
@@ -515,36 +240,10 @@ describe("Real proofs end to end on the note circuits", function () {
 
   it("split: alice's 70 becomes 40 and 30 under her own owner", async function () {
     const s = alice;
-    const input = notes.aliceChange;
-    const b = bound(CIRCUIT.SPLIT);
-    const { context } = await spendContext({
-      pool,
-      mirror,
-      keystoreRoot: await keystore.currentRoot(),
-      bound: b,
-      c: C,
-    });
-    const parents = packParents(input.index, 0n);
-    const o1 = await selfOutput(s, C, asset, 40n, parents);
-    const o2 = await selfOutput(s, C, asset, 30n, parents);
-    const m = await messages.split(
-      await spendNullifier(input, C),
-      await noteLeaf(o1.note),
-      await noteLeaf(o2.note),
-      b,
-    );
-    const proof = await proveSplit({
-      context,
-      spender: {
-        ak: s.ak,
-        nk: s.nk,
-        keystore: await ksWitness(s),
-        cMint: C,
-        signature: await sign(s, m),
-      },
-      input: mirror.input(input),
-      outputs: [o1, o2],
-    });
+    const { proof, outputs } = await rp.splitProof(notes.aliceChange, [
+      40n,
+      30n,
+    ]);
     samples.split = proof;
     await assertEveryInputBound(
       (p, pi) => pool.connect(relayer).split.staticCall(p, pi, OPEN_CONTEXT),
@@ -556,47 +255,12 @@ describe("Real proofs end to end on the note circuits", function () {
         .connect(relayer)
         .split(proof.proof, proof.publicInputs, OPEN_CONTEXT),
     );
-    notes.split40 = { note: o1.note, index: BigInt(i1), owner: s };
-    notes.split30 = { note: o2.note, index: BigInt(i2), owner: s };
+    notes.split40 = { note: outputs[0].note, index: BigInt(i1), owner: s };
+    notes.split30 = { note: outputs[1].note, index: BigInt(i2), owner: s };
   });
 
   it("join: alice's 40 and 30 become one note of 70", async function () {
-    const s = alice;
-    const [a, bIn] = [notes.split40, notes.split30];
-    const b = bound(CIRCUIT.JOIN);
-    const { context } = await spendContext({
-      pool,
-      mirror,
-      keystoreRoot: await keystore.currentRoot(),
-      bound: b,
-      c: C,
-    });
-    const out = await selfOutput(
-      s,
-      C,
-      asset,
-      70n,
-      packParents(a.index, bIn.index),
-    );
-    const m = await messages.join(
-      await spendNullifier(a, C),
-      await spendNullifier(bIn, C),
-      await noteLeaf(out.note),
-      b,
-    );
-    const proof = await proveJoin({
-      context,
-      spender: {
-        ak: s.ak,
-        nk: s.nk,
-        keystore: await ksWitness(s),
-        cMint: C,
-        signature: await sign(s, m),
-      },
-      inputs: [mirror.input(a), mirror.input(bIn)],
-      blindB: 0n,
-      output: out,
-    });
+    const { proof, output } = await rp.joinProof(notes.split40, notes.split30);
     samples.join = proof;
     await assertEveryInputBound(
       (p, pi) => pool.connect(relayer).join.staticCall(p, pi, OPEN_CONTEXT),
@@ -606,7 +270,8 @@ describe("Real proofs end to end on the note circuits", function () {
       "join",
       pool.connect(relayer).join(proof.proof, proof.publicInputs, OPEN_CONTEXT),
     );
-    notes.joined = { note: out.note, index: BigInt(i), owner: s };
+    expect(output.note.value).to.equal(70n);
+    notes.joined = { note: output.note, index: BigInt(i), owner: alice };
   });
 
   it("withdraw: alice takes 50 of the joined 70 to a recipient and keeps 20; every public input is bound", async function () {
@@ -641,11 +306,11 @@ describe("Real proofs end to end on the note circuits", function () {
   });
 
   it("keystore account: registers with a real proof, receives a deposit and spends it under the keystore root", async function () {
-    const tree = ksTree.tree;
-    if (tree === undefined || account.account === undefined)
+    const tree = ksTree;
+    if (account.account === undefined)
       throw new Error("keystore fixture missing");
     const slot = account.account.slot;
-    accountLeaf = await registrationLeaf({
+    const accountLeaf = await registrationLeaf({
       slot,
       accSecret: account.account.accSecret,
       spendKey: account.ak,
@@ -658,6 +323,7 @@ describe("Real proofs end to end on the note circuits", function () {
     });
     await (await keystore.register(reg.proof, reg.publicInputs)).wait();
     await tree.set(slot, await leafHash(accountLeaf));
+    rp.accountLeaf = accountLeaf;
     expect(await keystore.currentRoot()).to.equal(b32(tree.root()));
 
     const dep = await landDeposit("deposit to account", account, 60n);
@@ -780,19 +446,38 @@ describe("Real proofs end to end on the note circuits", function () {
       }
     });
 
-    it("a deposit proof locked to one submitter is refused from another, and past its expiry from anyone", async function () {
+    it("a spend proof locked to one submitter lands only from it, and a deposit past its expiry from nobody", async function () {
       const locked: BoundContext = {
         submitter: admin.address,
         expiry: 0n,
         record: [0n, 0n],
       };
-      const { proof } = await deposit(alice, 4n, locked);
+      // A withdraw moves no token from its submitter, so the lock is the only thing between the relayer and success.
+      const { proof } = await withdrawProof({
+        input: notes.aliceRest,
+        value: 1n,
+        recipient: ethers.Wallet.createRandom().address,
+        ctx: locked,
+      });
       const noteLib = await noteLibErr();
       await expect(
         pool
           .connect(relayer)
-          .deposit.staticCall(proof.proof, proof.publicInputs, locked),
+          .withdraw.staticCall(
+            proof.proof,
+            proof.publicInputs,
+            locked,
+            ethers.ZeroHash,
+          ),
       ).to.be.revertedWithCustomError(noteLib, "SubmitterMismatch");
+      await pool
+        .connect(admin)
+        .withdraw.staticCall(
+          proof.proof,
+          proof.publicInputs,
+          locked,
+          ethers.ZeroHash,
+        );
       const now = BigInt(
         (await ethers.provider.getBlock("latest"))?.timestamp ?? 0,
       );
@@ -1041,6 +726,96 @@ describe("Real proofs end to end on the note circuits", function () {
       keyXs: [C.x],
     };
     expect((await backwardTrace(i, mirror, view)).truncated).to.deep.equal([]);
+  });
+
+  it("a relayer fee lands with a real proof only right after the action it pays for, in one transaction", async function () {
+    const actionNote = await landDeposit(
+      "deposit for a paid transfer",
+      bob,
+      40n,
+    );
+    const feeNote = await landDeposit("deposit for a fee", bob, 9n);
+    const action = await transferProof(actionNote, alice, 10n);
+    const pairedBound = BigInt(action.proof.publicInputs[0]);
+    const pairedKey = BigInt(action.proof.publicInputs[6]);
+    const paymentId = ethers.id("relayer execution 1");
+    const adapter = (await (
+      await ethers.getContractFactory("AcceptingRecipient")
+    ).deploy()) as unknown as AcceptingRecipient;
+    const adapterAddr = await adapter.getAddress();
+    const intent = feeIntentHash(pairedBound, pairedKey, paymentId);
+    const fee = await withdrawProof({
+      input: feeNote,
+      value: 2n,
+      recipient: adapterAddr,
+      actionParams: feeActionParams(adapterAddr, intent),
+    });
+    const poolAddr = verifiers.pool;
+
+    // At the plain withdraw entrypoint the same proof carries the wrong action domain.
+    await expect(
+      pool
+        .connect(relayer)
+        .withdraw.staticCall(
+          fee.proof.proof,
+          fee.proof.publicInputs,
+          OPEN_CONTEXT,
+          intent,
+        ),
+    ).to.be.revertedWithCustomError(pool, "BoundParamsMismatch");
+    // With no action before it in the transaction it pays nothing.
+    await expect(
+      pool
+        .connect(relayer)
+        .withdrawFee.staticCall(
+          fee.proof.proof,
+          fee.proof.publicInputs,
+          OPEN_CONTEXT,
+          paymentId,
+        ),
+    ).to.be.revertedWithCustomError(pool, "FeeNotPaired");
+
+    const batcher = (await (
+      await ethers.getContractFactory("ActionBatcher")
+    ).deploy()) as unknown as ActionBatcher;
+    const actionCall = pool.interface.encodeFunctionData("privateTransfer", [
+      action.proof.proof,
+      action.proof.publicInputs,
+      OPEN_CONTEXT,
+    ]);
+    const feeCall = (id: string) =>
+      pool.interface.encodeFunctionData("withdrawFee", [
+        fee.proof.proof,
+        fee.proof.publicInputs,
+        OPEN_CONTEXT,
+        id,
+      ]);
+    // Paired with the right action but named for another execution, it is refused.
+    await expect(
+      batcher
+        .connect(relayer)
+        .run.staticCall(
+          [poolAddr, poolAddr],
+          [actionCall, feeCall(ethers.id("relayer execution 2"))],
+        ),
+    ).to.be.revertedWithCustomError(pool, "BoundParamsMismatch");
+
+    const before = await token.balanceOf(adapterAddr);
+    const leaves = await land(
+      "transfer + relayer fee (one transaction)",
+      batcher
+        .connect(relayer)
+        .run([poolAddr, poolAddr], [actionCall, feeCall(paymentId)]),
+    );
+    expect(leaves).to.have.length(3);
+    expect((await token.balanceOf(adapterAddr)) - before).to.equal(2n);
+    expect(await adapter.lastIntent()).to.equal(BigInt(intent));
+    expect(await pool.isNullifierSpent(action.proof.publicInputs[6])).to.equal(
+      true,
+    );
+    expect(await pool.isNullifierSpent(fee.proof.publicInputs[8])).to.equal(
+      true,
+    );
   });
 
   it("prices publicTransfer beside the actions (escrow path, removed with the completion path)", async function () {

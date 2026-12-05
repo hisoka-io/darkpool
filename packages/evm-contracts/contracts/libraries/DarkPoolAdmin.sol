@@ -323,8 +323,9 @@ library DarkPoolAdmin {
     }
 
     /// @dev Opens or joins the closure episode, so the failover counts in the shared exit budget with every hard pause
-    ///      and suspension of that episode, and lapses with it. A later call in the same episode replaces the
-    ///      successor; the governance keystore changes only through an implementation upgrade.
+    ///      and suspension of that episode, and lapses with it. The registry passes only its governor-set standby; a
+    ///      later call in the same episode replaces the successor. The keystore set at initialize changes only through
+    ///      an implementation upgrade.
     function failoverKeystore(
         ExitControls.ExitStorage storage $,
         address successor

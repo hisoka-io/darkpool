@@ -82,7 +82,8 @@ abstract contract ExitControls is
 
     /// @dev `nextHardPauseAt` is the earliest start of the next closure episode, by hard pause or suspension alike;
     ///      `closureEndsAt` is the end of the running or last episode; bit c of `suspendedExits` holds exit circuit c
-    ///      shut until `closureEndsAt`; `failoverKeystore`, when set, answers every spend's keystore check until then.
+    ///      shut until `closureEndsAt`; `failoverKeystore`, when set, answers every spend's keystore check until then
+    ///      (DarkPool.failoverKeystore, driven by the verifier registry).
     /// @custom:storage-location erc7201:hisoka.darkpool.exit
     struct ExitStorage {
         uint64 hardPausedUntil;
@@ -155,17 +156,6 @@ abstract contract ExitControls is
     ///         cooldown restarts from now.
     function liftHardPause() external onlyRole(HARD_PAUSER_ROLE) {
         DarkPoolAdmin.liftHardPause(_exitStorage());
-    }
-
-    /// @notice Keystore failover: spends read `successor` instead of the keystore set at initialize until the end of
-    ///         the closure episode this starts or joins, so a keystore that holds spends (a reverting or forged
-    ///         instance) is answered inside the shared exit budget, never past it. The successor cannot authorize a
-    ///         spend on its own: every spend still needs the owner's keys. A permanent repoint is an implementation
-    ///         upgrade, which the timelock announces before the episode ends. Not stopped by any pause or the freeze.
-    function failoverKeystore(
-        address successor
-    ) external onlyRole(HARD_PAUSER_ROLE) {
-        DarkPoolAdmin.failoverKeystore(_exitStorage(), successor);
     }
 
     /// @notice Freeze the kernel: no implementation upgrade is ever authorized again. Only after kernelSunsetAt, and

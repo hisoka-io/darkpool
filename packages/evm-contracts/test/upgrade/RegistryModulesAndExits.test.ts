@@ -318,7 +318,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     );
   });
 
-  it("after the kernel freeze, every addition waits the post-freeze delay floor", async function () {
+  it("after the kernel freeze, every addition lands only POST_FREEZE_MIN_DELAY after its announcement", async function () {
     const f = await loadFixture(deployFixture);
     await freezeKernel(f);
     const p = pair(80, MODULE_LENGTH);
@@ -336,15 +336,187 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       c.proof,
       c.statement,
     ]);
-    // Statement length 3 is not the transfer layout, so the floor must refuse before the length check runs.
-    for (const data of [registerModuleCall(f, verifier, p), register]) {
+    const keystore = await (
+      await ethers.getContractFactory("SwitchableKeystore")
+    ).deploy();
+    const standbyKeystore = f.registry.interface.encodeFunctionData(
+      "setStandbyKeystore",
+      [await keystore.getAddress()],
+    );
+    // Statement length 3 is not the transfer layout, so the notice must refuse before the length check runs.
+    for (const data of [
+      registerModuleCall(f, verifier, p),
+      register,
+      standbyKeystore,
+    ]) {
       await expect(govern(f, data))
-        .to.be.revertedWithCustomError(f.registry, "GovernorDelayTooShort")
-        .withArgs(DELAY, POST_FREEZE_MIN_DELAY);
+        .to.be.revertedWithCustomError(f.registry, "AdditionNotAnnounced")
+        .withArgs(ethers.keccak256(data));
     }
+    // A longer governor delay is no substitute for the registry's own notice.
     await raiseDelay(f, POST_FREEZE_MIN_DELAY);
+    const data = registerModuleCall(f, verifier, p);
     await expect(
-      govern(f, registerModuleCall(f, verifier, p), POST_FREEZE_MIN_DELAY),
-    ).to.emit(f.registry, "SettlementModuleRegistered");
+      govern(f, data, POST_FREEZE_MIN_DELAY),
+    ).to.be.revertedWithCustomError(f.registry, "AdditionNotAnnounced");
+
+    const op = ethers.keccak256(data);
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("announce", [op]),
+      POST_FREEZE_MIN_DELAY,
+    );
+    expect(await f.registry.announcedAt(op)).to.equal(await time.latest());
+    await expect(govern(f, data, POST_FREEZE_MIN_DELAY))
+      .to.emit(f.registry, "SettlementModuleRegistered")
+      .withArgs(f.controller, verifier);
+    expect(await f.registry.announcedAt(op)).to.equal(0n);
+  });
+
+  it("after the kernel freeze, raising the governor's delay in the same batch does not shorten the notice", async function () {
+    const f = await loadFixture(deployFixture);
+    await freezeKernel(f);
+    const p = pair(90, MODULE_LENGTH);
+    const verifier = await deployPinned(p);
+    const target = await f.registry.getAddress();
+    const data = registerModuleCall(f, verifier, p);
+    const raise = f.timelock.interface.encodeFunctionData("updateDelay", [
+      POST_FREEZE_MIN_DELAY,
+    ]);
+    const announce = f.registry.interface.encodeFunctionData("announce", [
+      ethers.keccak256(data),
+    ]);
+    const salts = [
+      ethers.id("raise"),
+      ethers.id("announce"),
+      ethers.id("module"),
+    ];
+    await f.timelock
+      .connect(f.gov)
+      .schedule(f.timelockAddr, 0, raise, ethers.ZeroHash, salts[0], DELAY);
+    await f.timelock
+      .connect(f.gov)
+      .schedule(target, 0, announce, ethers.ZeroHash, salts[1], DELAY);
+    await f.timelock
+      .connect(f.gov)
+      .schedule(target, 0, data, ethers.ZeroHash, salts[2], DELAY);
+    await time.increase(DELAY);
+    await f.timelock
+      .connect(f.gov)
+      .execute(f.timelockAddr, 0, raise, ethers.ZeroHash, salts[0]);
+    await f.timelock
+      .connect(f.gov)
+      .execute(target, 0, announce, ethers.ZeroHash, salts[1]);
+    const readyAt =
+      (await f.registry.announcedAt(ethers.keccak256(data))) +
+      BigInt(POST_FREEZE_MIN_DELAY);
+    await expect(
+      f.timelock
+        .connect(f.gov)
+        .execute(target, 0, data, ethers.ZeroHash, salts[2]),
+    )
+      .to.be.revertedWithCustomError(f.registry, "AdditionNotReady")
+      .withArgs(ethers.keccak256(data), readyAt);
+  });
+
+  it("resumes a module the guardian disabled only through the registry, and after the freeze only after its notice", async function () {
+    const f = await loadFixture(deployFixture);
+    const p = pair(95, MODULE_LENGTH);
+    await govern(f, registerModuleCall(f, await deployPinned(p), p));
+    const pool = await f.pool.getAddress();
+    const enable = f.registry.interface.encodeFunctionData(
+      "enableSettlementModule",
+      [f.controller],
+    );
+    await f.pool.connect(f.guardian).disableModule(f.controller);
+    await expect(
+      scheduleOn(
+        f,
+        pool,
+        f.pool.interface.encodeFunctionData("enableModule", [f.controller]),
+        DELAY,
+      ),
+    ).to.be.revertedWithCustomError(f.pool, "AccessControlUnauthorizedAccount");
+    for (const who of [f.guardian, f.council, f.outsider]) {
+      await expect(
+        f.registry.connect(who).enableSettlementModule(f.controller),
+      ).to.be.revertedWithCustomError(f.registry, "NotGovernor");
+    }
+    await expect(govern(f, enable))
+      .to.emit(f.registry, "SettlementModuleEnabled")
+      .withArgs(f.controller)
+      .and.to.emit(f.pool, "ModuleEnabled");
+    expect((await f.pool.settlementModule(f.controller)).active).to.equal(true);
+
+    await f.pool.connect(f.guardian).disableModule(f.controller);
+    await freezeKernel(f);
+    await expect(govern(f, enable))
+      .to.be.revertedWithCustomError(f.registry, "AdditionNotAnnounced")
+      .withArgs(ethers.keccak256(enable));
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("announce", [
+        ethers.keccak256(enable),
+      ]),
+    );
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await expect(govern(f, enable)).to.emit(f.pool, "ModuleEnabled");
+  });
+
+  it("the council fails the pool over only to the standby keystore the governor set, never to one it picks", async function () {
+    const f = await loadFixture(deployFixture);
+    const permissive = await (
+      await ethers.getContractFactory("SwitchableKeystore")
+    ).deploy();
+    const permissiveAddr = await permissive.getAddress();
+    await expect(
+      f.registry.connect(f.council).failoverKeystore(),
+    ).to.be.revertedWithCustomError(f.registry, "NoStandbyKeystore");
+    // The council holds the pool's hard pause, not the registry role the failover takes.
+    await expect(
+      f.pool.connect(f.council).failoverKeystore(permissiveAddr),
+    ).to.be.revertedWithCustomError(f.pool, "AccessControlUnauthorizedAccount");
+    for (const who of [f.gov, f.guardian, f.outsider]) {
+      await expect(
+        f.registry.connect(who).setStandbyKeystore(permissiveAddr),
+      ).to.be.revertedWithCustomError(f.registry, "NotGovernor");
+    }
+    await expect(
+      govern(
+        f,
+        f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+          f.outsider.address,
+        ]),
+      ),
+    )
+      .to.be.revertedWithCustomError(f.registry, "NoCode")
+      .withArgs(f.outsider.address);
+
+    const standby = await (
+      await ethers.getContractFactory("Keystore")
+    ).deploy(f.stub, f.stub, KEYSTORE_WINDOW);
+    const standbyAddr = await standby.getAddress();
+    await expect(
+      govern(
+        f,
+        f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+          standbyAddr,
+        ]),
+      ),
+    )
+      .to.emit(f.registry, "StandbyKeystoreSet")
+      .withArgs(standbyAddr);
+    for (const who of [f.gov, f.guardian, f.outsider]) {
+      await expect(
+        f.registry.connect(who).failoverKeystore(),
+      ).to.be.revertedWithCustomError(f.registry, "NotSecurityCouncil");
+    }
+    const tx = f.registry.connect(f.council).failoverKeystore();
+    await expect(tx).to.emit(f.pool, "KeystoreFailover");
+    const [spendKeystore] = await f.pool.spendContext();
+    expect(spendKeystore).to.equal(standbyAddr);
+    expect(spendKeystore).to.not.equal(permissiveAddr);
+    const [, , , , , closureEndsAt] = await f.pool.exitState();
+    expect(closureEndsAt).to.be.greaterThan(BigInt(await time.latest()));
   });
 });

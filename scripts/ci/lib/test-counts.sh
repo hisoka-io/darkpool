@@ -48,15 +48,17 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=788
+  [test:fast]=792
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
 GAS_BENCHES=(
+  test/benchmark/Gas.bench.ts
   test/kage/KageSettlementGas.bench.ts
   test/benchmark/FrontierParity.bench.ts
 )
 declare -A GAS_BENCH_PASSING=(
+  [test/benchmark/Gas.bench.ts]=6
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )

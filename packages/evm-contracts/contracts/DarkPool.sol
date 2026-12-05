@@ -521,6 +521,17 @@ contract DarkPool is
         );
     }
 
+    /// @notice Keystore failover: spends read `successor` instead of the keystore set at initialize until the end of
+    ///         the closure episode this starts or joins, so a keystore that holds spends (a reverting or forged
+    ///         instance) is answered inside the shared exit budget. Only the verifier registry calls this, when the
+    ///         security council switches to the standby keystore the governor announced there under the addition
+    ///         delay floors; the council cannot pick the successor. Not stopped by any pause or the freeze.
+    function failoverKeystore(
+        address successor
+    ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
+        DarkPoolAdmin.failoverKeystore(_exitStorage(), successor);
+    }
+
     /// @notice Register `controller` as a settlement module verified by `moduleVerifier`, with a public-input
     ///         layout of `nullifierCount` spends, `outputCount` notes and `extraCount` module words, and a
     ///         timestamp rule (`maxPast`, `maxFuture`; NO_BOUND disables a side). A controller registers once.
@@ -559,10 +570,11 @@ contract DarkPool is
         DarkPoolAdmin.disableModule(_settlementStorage(), controller);
     }
 
-    /// @notice Resume a disabled module.
+    /// @notice Resume a disabled module. Only the verifier registry calls this, after the governor's delay floors, so
+    ///         a re-enable waits like a new module.
     function enableModule(
         address controller
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
         DarkPoolAdmin.enableModule(_settlementStorage(), controller);
     }
 
@@ -641,7 +653,7 @@ contract DarkPool is
     }
 
     /// @notice What a spend statement is checked against beside its proof: the keystore whose roots its `ks_root`
-    ///         must pass now (the council's failover keystore while its closure episode runs), the hook root it must
+    ///         must pass now (the failover keystore while its closure episode runs), the hook root it must
     ///         carry, and the previous hook root with the time spends stop accepting it (unix seconds; zero before the
     ///         first change).
     function spendContext()
@@ -663,7 +675,7 @@ contract DarkPool is
         );
     }
 
-    /// @dev The council's failover keystore while the closure episode it opened or joined runs, otherwise the keystore
+    /// @dev The failover keystore while the closure episode it opened or joined runs, otherwise the keystore
     ///      set at initialize (changed only by an implementation upgrade).
     function _spendKeystore() private view returns (address keystore) {
         ExitStorage storage $ = _exitStorage();
