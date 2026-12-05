@@ -1,5 +1,5 @@
-// Keep in step with circuits/Nargo.toml members and the circuit ids in contracts/libraries/CircuitIds.sol. Each
-// verifier is generated with native bb --optimized; its VK_HASH is pinned in vk-hashes.json and the golden copy.
+// Keep in step with circuits/Nargo.toml members and the circuit ids in contracts/libraries/CircuitIds.sol. Native bb
+// --optimized writes each verifier; its VK_HASH is pinned in vk-hashes.json and the golden copy.
 export const CIRCUITS = [
   { name: "deposit", verifier: "DepositVerifier.sol" },
   { name: "withdraw", verifier: "WithdrawVerifier.sol" },
