@@ -37,7 +37,9 @@ describe("note tree", () => {
     expect((await foldPath(fr(4n), 3n, siblings)).toBigInt()).toBe(
       0x0738cba9a9f3e94b55b9a591c0f0dbd3567358ec0c204e21f565c9d3a744fc3cn,
     );
-    await expect(foldPath(fr(4n), 8n, siblings)).rejects.toThrow(NoteTreeError);
+    await expect(foldPath(fr(4n), 3n + 256n, siblings)).rejects.toThrow(
+      NoteTreeError,
+    );
     await expect(foldPath(fr(4n), 3n + (1n << 4n), siblings)).rejects.toThrow(
       /right of empty level 4/,
     );
