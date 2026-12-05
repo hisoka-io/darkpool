@@ -30,6 +30,7 @@ import {
   kdf,
   modOrder,
   mulBaseModOrder,
+  newGroupSecret,
   SpendingKey,
   subPoints,
   tagOf,
@@ -465,6 +466,28 @@ describe("key tree", () => {
     await expect(deriveGroupViewing(0n, await fixedBase(42n))).rejects.toThrow(
       /group secret derived to zero/,
     );
+  });
+
+  it("after a re-key the removed creator derives none of the new group's secrets", async () => {
+    const oldSecret = newGroupSecret();
+    const newSecret = newGroupSecret();
+    for (const s of [oldSecret, newSecret])
+      expect(s > 0n && s < FR_MODULUS).toBe(true);
+    expect(newSecret).not.toBe(oldSecret);
+    const oldGpk = await fixedBase(42n);
+    const newGpk = await fixedBase(43n);
+    const fresh = await deriveGroupViewing(newSecret, newGpk);
+    const reachable = [
+      await deriveGroupViewing(oldSecret, newGpk),
+      await deriveGroupViewing(oldSecret, oldGpk),
+      (await SpendingKey.derive(SK_ROOT, 0n)).fullViewingKey,
+      (await SpendingKey.derive(SK_ROOT, 1n)).fullViewingKey,
+    ].flatMap((g) => [g.nk, g.v, g.dk, g.int, g.ovk]);
+    for (const s of [fresh.nk, fresh.v, fresh.dk, fresh.int, fresh.ovk])
+      expect(reachable).not.toContain(s);
+    const draws = Array.from({ length: 64 }, () => newGroupSecret());
+    expect(new Set(draws).size).toBe(draws.length);
+    expect(draws.some((d) => d >> 250n !== 0n)).toBe(true);
   });
 
   it("the Janus check refuses a note found under an address's tag with another address's owner", async () => {

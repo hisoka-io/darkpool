@@ -336,6 +336,27 @@ export function tweakResponse(z: bigint, e: bigint, ra: bigint): bigint | null {
   return zd !== 0n && zd < FR_MODULUS ? zd : null;
 }
 
+const FIELD_BYTES = 32;
+const TOP_BYTE_MASK = 0x3f;
+const MAX_SAMPLE_ATTEMPTS = 64;
+
+/** A fresh uniform group secret below p, by rejection sampling. Each group, and each re-key after a member leaves,
+ *  starts from one drawn by a member who stays; it never derives from anyone's seed. */
+export function newGroupSecret(): bigint {
+  for (let attempt = 0; attempt < MAX_SAMPLE_ATTEMPTS; attempt++) {
+    const bytes = globalThis.crypto.getRandomValues(
+      new Uint8Array(FIELD_BYTES),
+    );
+    bytes[0] &= TOP_BYTE_MASK;
+    let candidate = 0n;
+    for (const b of bytes) candidate = (candidate << 8n) | BigInt(b);
+    if (candidate !== 0n && candidate < FR_MODULUS) return candidate;
+  }
+  throw new KeyTreeError(
+    `no group secret below p in ${MAX_SAMPLE_ATTEMPTS} draws; the random source is broken`,
+  );
+}
+
 /** A group's viewing secrets: keyed by the group's fresh random secret and bound to its key `gpk`, never derived from
  *  a member's seed, so no personal viewing key opens a group. */
 export async function deriveGroupViewing(
