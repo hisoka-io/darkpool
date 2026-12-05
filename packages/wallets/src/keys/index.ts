@@ -4,3 +4,7 @@ export * from "./bech32m.js";
 export * from "./address.js";
 export * from "./account.js";
 export * from "./seed.js";
+export * from "./ephemeral.js";
+export * from "./sent.js";
+export * from "./receive.js";
+export * from "./request.js";
