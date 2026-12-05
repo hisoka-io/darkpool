@@ -10,20 +10,24 @@ import {
 
 const A = "0xaaaa";
 const B = "0xbbbb";
+const C = 0xc0n;
 const note = (
   leafIndex: number,
   value: bigint,
   assetId = A,
+  cMintX = C,
 ): PlannableNote => ({
   leafIndex,
   assetId,
   value,
+  cMintX,
 });
 
 describe("planSpend", () => {
   it("uses one note when one suffices", () => {
     const plan = planSpend([note(1, 100n), note(2, 500n)], {
       op: "WITHDRAW",
+      currentCMintX: C,
       assetId: A,
       target: 80n,
     });
@@ -37,6 +41,7 @@ describe("planSpend", () => {
     // 500 comes first in insertion order and 1000 is largest; 100 is the tightest cover.
     const plan = planSpend([note(1, 500n), note(2, 1000n), note(3, 100n)], {
       op: "WITHDRAW",
+      currentCMintX: C,
       assetId: A,
       target: 90n,
     });
@@ -48,6 +53,7 @@ describe("planSpend", () => {
   it("plans joins when NO single note covers the target but the balance does", () => {
     const plan = planSpend([note(1, 40n), note(2, 40n), note(3, 40n)], {
       op: "WITHDRAW",
+      currentCMintX: C,
       assetId: A,
       target: 100n,
     });
@@ -60,6 +66,7 @@ describe("planSpend", () => {
   it("orders every join pair ascending by leaf index, as the circuit asserts", () => {
     const plan = planSpend([note(9, 40n), note(2, 40n), note(5, 40n)], {
       op: "WITHDRAW",
+      currentCMintX: C,
       assetId: A,
       target: 100n,
     });
@@ -74,7 +81,7 @@ describe("planSpend", () => {
   it("avoids leaving dust when a non-dusty candidate exists", () => {
     const plan = planSpend(
       [note(1, 101n), note(2, 200n)],
-      { op: "WITHDRAW", assetId: A, target: 100n },
+      { op: "WITHDRAW", currentCMintX: C, assetId: A, target: 100n },
       { ...DEFAULT_PLAN_POLICY, dustFloor: 10n },
     );
     // Best fit alone would take note 1 and strand 1 unit; the dust guard prefers note 2.
@@ -85,7 +92,7 @@ describe("planSpend", () => {
   it("still uses a dusty note when it is the only cover", () => {
     const plan = planSpend(
       [note(1, 101n)],
-      { op: "WITHDRAW", assetId: A, target: 100n },
+      { op: "WITHDRAW", currentCMintX: C, assetId: A, target: 100n },
       { ...DEFAULT_PLAN_POLICY, dustFloor: 10n },
     );
     expect(plan.steps[0]!.inputs).toEqual([1]);
@@ -95,6 +102,7 @@ describe("planSpend", () => {
     expect(() =>
       planSpend([note(1, 1000n, B)], {
         op: "WITHDRAW",
+        currentCMintX: C,
         assetId: A,
         target: 10n,
       }),
@@ -105,6 +113,7 @@ describe("planSpend", () => {
     try {
       planSpend([note(1, 10n), note(2, 20n)], {
         op: "WITHDRAW",
+        currentCMintX: C,
         assetId: A,
         target: 100n,
       });
@@ -123,7 +132,7 @@ describe("planSpend", () => {
     try {
       planSpend(
         many,
-        { op: "WITHDRAW", assetId: A, target: 195n },
+        { op: "WITHDRAW", currentCMintX: C, assetId: A, target: 195n },
         { dustFloor: 0n, maxSteps: 3 },
       );
       expect.unreachable("should have thrown");
@@ -134,15 +143,26 @@ describe("planSpend", () => {
 
   it("rejects a non-positive target", () => {
     expect(() =>
-      planSpend([note(1, 10n)], { op: "WITHDRAW", assetId: A, target: 0n }),
+      planSpend([note(1, 10n)], {
+        op: "WITHDRAW",
+        currentCMintX: C,
+        assetId: A,
+        target: 0n,
+      }),
     ).toThrow(PlanError);
   });
 
   it("is deterministic: the same snapshot plans identically every time", () => {
     const notes = [note(3, 70n), note(1, 40n), note(2, 55n)];
-    const a = planSpend(notes, { op: "TRANSFER", assetId: A, target: 90n });
+    const a = planSpend(notes, {
+      op: "TRANSFER",
+      currentCMintX: C,
+      assetId: A,
+      target: 90n,
+    });
     const b = planSpend([...notes].reverse(), {
       op: "TRANSFER",
+      currentCMintX: C,
       assetId: A,
       target: 90n,
     });
@@ -154,9 +174,77 @@ describe("planSpend", () => {
   });
 });
 
+describe("one compliance key per join", () => {
+  const OLD = 0x01dn;
+  it("joins only notes under the current key and spends an earlier-key note alone", () => {
+    const notes = [
+      note(1, 40n),
+      note(2, 40n, A, OLD),
+      note(3, 40n),
+      note(4, 100n, A, OLD),
+    ];
+    const single = planSpend(notes, {
+      op: "TRANSFER",
+      currentCMintX: C,
+      assetId: A,
+      target: 90n,
+    });
+    expect(single.steps).toHaveLength(1);
+    expect(single.steps[0]!.inputs).toEqual([4]);
+    const two = planSpend([note(1, 40n), note(2, 40n, A, OLD), note(3, 40n)], {
+      op: "WITHDRAW",
+      currentCMintX: C,
+      assetId: A,
+      target: 70n,
+    });
+    expect(two.steps[0]!.op).toBe("JOIN");
+    expect(two.steps[0]!.inputs).toEqual([1, 3]);
+  });
+
+  it("fails CLOSED when only a join across compliance keys would cover the target", () => {
+    try {
+      planSpend([note(1, 40n), note(2, 40n, A, OLD)], {
+        op: "WITHDRAW",
+        currentCMintX: C,
+        assetId: A,
+        target: 70n,
+      });
+      expect.unreachable("should have thrown");
+    } catch (e) {
+      expect((e as PlanError).reason).toBe("STALE_COMPLIANCE_KEY");
+      expect((e as PlanError).detail["stale"]).toBe("1");
+    }
+    expect(() =>
+      planSpend([note(1, 40n, A, OLD), note(2, 40n, A, OLD)], {
+        op: "WITHDRAW",
+        currentCMintX: C,
+        assetId: A,
+        target: 70n,
+      }),
+    ).toThrow(/re-mint them with a split or a self-transfer first/);
+  });
+
+  it("counts only current-key notes as foldable", () => {
+    const bal = spendableBalance(
+      [note(1, 40n), note(2, 40n, A, OLD), note(3, 30n)],
+      A,
+      C,
+    );
+    expect(bal.total).toBe(110n);
+    expect(bal.inOneTx).toBe(40n);
+    expect(bal.withPlan).toBe(70n);
+    const stale = spendableBalance([note(1, 10n), note(2, 50n, A, OLD)], A, C);
+    expect(stale.withPlan).toBe(50n);
+  });
+});
+
 describe("spendableBalance", () => {
   it("separates total from what one transaction can actually move", () => {
-    const bal = spendableBalance([note(1, 40n), note(2, 40n), note(3, 40n)], A);
+    const bal = spendableBalance(
+      [note(1, 40n), note(2, 40n), note(3, 40n)],
+      A,
+      C,
+    );
     expect(bal.total).toBe(120n);
     // Arity caps a single transaction at the largest single note, which is the number a naive wallet hides.
     expect(bal.inOneTx).toBe(40n);
@@ -164,7 +252,7 @@ describe("spendableBalance", () => {
   });
 
   it("reports zero for an asset it does not hold", () => {
-    const bal = spendableBalance([note(1, 40n)], B);
+    const bal = spendableBalance([note(1, 40n)], B, C);
     expect(bal.total).toBe(0n);
     expect(bal.inOneTx).toBe(0n);
   });

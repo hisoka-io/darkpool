@@ -16,6 +16,8 @@ export interface PlannableNote {
   readonly leafIndex: number;
   readonly assetId: string;
   readonly value: bigint;
+  /** x of the compliance key the note was minted under. */
+  readonly cMintX: bigint;
 }
 
 export type PlanOp = "JOIN" | "WITHDRAW" | "TRANSFER" | "SPLIT";
@@ -57,7 +59,8 @@ export type PlanFailureReason =
   | "NO_NOTES_FOR_ASSET"
   | "INSUFFICIENT_TOTAL"
   | "EXCEEDS_MAX_STEPS"
-  | "NON_POSITIVE_TARGET";
+  | "NON_POSITIVE_TARGET"
+  | "STALE_COMPLIANCE_KEY";
 
 export class PlanError extends Error {
   constructor(
@@ -162,6 +165,11 @@ function minimalCover(
  *
  * Returns the ordered steps. When one note suffices the plan is a single step; otherwise it is `k-1` joins
  * followed by the spend, because that is the only shape the circuits permit.
+ *
+ * A join takes both inputs under one compliance key, and its output is minted under the current one, so a chain of
+ * joins folds only notes under `currentCMintX`. A note under an earlier key spends alone (any single-input spend) or
+ * is re-minted first by a split or a self-transfer; when only such notes would cover the target the planner fails
+ * with STALE_COMPLIANCE_KEY rather than propose a join the circuit refuses.
  */
 export function planSpend(
   notes: readonly PlannableNote[],
@@ -169,6 +177,7 @@ export function planSpend(
     readonly op: "WITHDRAW" | "TRANSFER";
     readonly assetId: string;
     readonly target: bigint;
+    readonly currentCMintX: bigint;
   },
   policy: PlanPolicy = DEFAULT_PLAN_POLICY,
 ): ActionPlan {
@@ -205,9 +214,18 @@ export function planSpend(
     };
   }
 
-  const cover = minimalCover(candidates, intent.target);
+  const joinable = candidates.filter((n) => n.cMintX === intent.currentCMintX);
+  const cover = minimalCover(joinable, intent.target);
   if (cover === null) {
     const total = candidates.reduce((a, n) => a + n.value, 0n);
+    if (total >= intent.target) {
+      const stale = candidates.length - joinable.length;
+      throw new PlanError(
+        "STALE_COMPLIANCE_KEY",
+        `${stale} notes of asset ${intent.assetId} were minted under an earlier compliance key and cannot be joined; re-mint them with a split or a self-transfer first`,
+        { stale: String(stale), needed: intent.target.toString() },
+      );
+    }
     throw new PlanError(
       "INSUFFICIENT_TOTAL",
       `holding ${total} of asset ${intent.assetId}, need ${intent.target}`,
@@ -225,7 +243,12 @@ export function planSpend(
     steps.push(step);
     // The merged output is a NEW leaf whose index is not known until the join lands, so downstream steps
     // reference it positionally. `-1` marks "the output of the previous step", resolved at assembly time.
-    merged = { leafIndex: -1, assetId: intent.assetId, value: step.change };
+    merged = {
+      leafIndex: -1,
+      assetId: intent.assetId,
+      value: step.change,
+      cMintX: intent.currentCMintX,
+    };
   }
 
   const totalSelected = cover.reduce((a, n) => a + n.value, 0n);
@@ -256,17 +279,20 @@ export function planSpend(
 export function spendableBalance(
   notes: readonly PlannableNote[],
   assetId: string,
+  currentCMintX: bigint,
   policy: PlanPolicy = DEFAULT_PLAN_POLICY,
 ): { total: bigint; inOneTx: bigint; withPlan: bigint } {
   const candidates = forAsset(notes, assetId);
   const total = candidates.reduce((a, n) => a + n.value, 0n);
   const inOneTx = candidates.reduce((a, n) => (n.value > a ? n.value : a), 0n);
-  // Each join consumes two notes and yields one, so `maxSteps` steps can fold at most `maxSteps` notes.
-  const foldable = [...candidates]
+  // Each join consumes two notes and yields one, so `maxSteps` steps can fold at most `maxSteps` notes, all under the
+  // current compliance key; a larger single note under an earlier key still spends alone.
+  const foldable = candidates
+    .filter((n) => n.cMintX === currentCMintX)
     .reverse()
     .slice(0, Math.max(1, policy.maxSteps))
     .reduce((a, n) => a + n.value, 0n);
-  return { total, inOneTx, withPlan: foldable };
+  return { total, inOneTx, withPlan: foldable > inOneTx ? foldable : inOneTx };
 }
 
 /**
