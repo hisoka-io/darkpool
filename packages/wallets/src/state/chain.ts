@@ -2,10 +2,13 @@
  * The pool's history read from chain logs: DarkPool's rows and compliance key announcements and the Keystore's leaf
  * events, over a block range, in log order. Every action emits its `SenderRecord` first, then its nullifiers, then
  * its outputs in statement order, so a record opens an action and the rows after it belong to that action until the
- * next record. The result passes `assertPoolHistory`, so a missing or reordered log fails here.
+ * next record. The result passes `assertPoolHistory`, and the keystore's events replay from the empty root to the
+ * keystore's root at the last block read, so a missing or reordered log fails here.
  */
 import { getAddress, Interface } from "ethers";
 import { genesisLeaf } from "../merkle/genesis.js";
+import { KeystoreInputError } from "../keystore/errors.js";
+import { KeystoreTree } from "../keystore/tree.js";
 import type { ComplianceKeyEpoch } from "./complianceKeys.js";
 import {
   assertPoolHistory,
@@ -58,7 +61,12 @@ export interface PoolChainRange {
   readonly keystore: string;
   /** The pool's deployment block: its `GenesisSeeded` and first compliance key are inside the range. */
   readonly fromBlock: number;
+  /** The keystore's deployment block. The keystore exists before the pool and takes registrations from then, so its
+   *  events are read from here. */
+  readonly keystoreFromBlock: number;
   readonly toBlock: number;
+  /** The keystore's `currentRoot` at `toBlock`: the replay of its events must end there, or an event is missing. */
+  readonly keystoreRoot: bigint;
   /** The widest block range one `getLogs` call may ask for (providers cap it). */
   readonly maxBlockSpan: number;
 }
@@ -118,10 +126,14 @@ export async function readPoolHistory(
     throw new PoolHistoryError(
       `toBlock ${range.toBlock} is before fromBlock ${range.fromBlock}`,
     );
+  if (range.keystoreFromBlock > range.fromBlock)
+    throw new PoolHistoryError(
+      `keystoreFromBlock ${range.keystoreFromBlock} is after the pool's deployment block ${range.fromBlock}; the pool cannot initialise before its keystore exists`,
+    );
   const pool = getAddress(range.pool);
   const keystore = getAddress(range.keystore);
   const logs: ChainLog[] = [];
-  for (let from = range.fromBlock; from <= range.toBlock; ) {
+  for (let from = range.keystoreFromBlock; from <= range.toBlock; ) {
     const to = Math.min(from + range.maxBlockSpan - 1, range.toBlock);
     logs.push(
       ...(await source.getLogs({
@@ -234,10 +246,12 @@ export async function readPoolHistory(
           ciphertext: words(a.packedCiphertext),
         });
         break;
-      case "ModuleSettled":
       case "NewPublicMemo":
+        // An escrow anyone may post: it writes no leaf and spends no note, so it is no part of any wallet's notes.
+        break;
+      case "ModuleSettled":
         throw new PoolHistoryError(
-          `a ${parsed.name} at ${where(log)}: settlement modules and public memos are not note-circuit actions, and this reader does not restore them`,
+          `a ModuleSettled at ${where(log)}: a settlement module's nullifiers and notes carry no SenderRecord, and this reader cannot place them in an action`,
         );
       default:
         break;
@@ -248,6 +262,14 @@ export async function readPoolHistory(
     throw new PoolHistoryError(
       `no GenesisSeeded from ${pool} in blocks ${range.fromBlock}..${range.toBlock}; start the range at the pool's deployment`,
     );
+  try {
+    await KeystoreTree.fromEvents(keystoreEvents, range.keystoreRoot);
+  } catch (err) {
+    if (!(err instanceof KeystoreInputError)) throw err;
+    throw new PoolHistoryError(
+      `keystore ${keystore} from block ${range.keystoreFromBlock}: ${err.message}`,
+    );
+  }
   const history: PoolHistory = {
     chainId: range.chainId,
     complianceKeys,

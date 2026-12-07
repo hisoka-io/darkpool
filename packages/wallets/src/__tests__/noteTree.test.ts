@@ -2,7 +2,8 @@ import { Fr } from "@aztec/foundation/fields";
 import { describe, expect, it } from "vitest";
 import { LeanIMT } from "../merkle/LeanIMT";
 import { genesisLeaf } from "../merkle/genesis";
-import { deriveAddress, SeedRoot } from "../keys";
+import { deriveAddress } from "../keys/account";
+import { SeedRoot } from "../keys";
 import {
   foldPath,
   NoteTreeError,
@@ -67,7 +68,7 @@ describe("note tree", () => {
         await SeedRoot.fromMnemonic(
           "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         )
-      ).account(0n),
+      ).account(0n, null),
     );
     const a0 = await deriveAddress(w.gen, CHAIN, 0n);
     const n = await pool.deposit(w, a0, 0n, 50n, ASSET);

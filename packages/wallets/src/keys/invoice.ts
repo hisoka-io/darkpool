@@ -4,7 +4,12 @@ import {
   GrumpkinError,
   schnorrVerify,
 } from "../note/grumpkin.js";
-import type { IssuedAddress, SpendingKey } from "./account.js";
+import {
+  indexOf,
+  type IssuedAddress,
+  newRequestId,
+  type SpendingKey,
+} from "./account.js";
 import {
   AddressDecodeError,
   ADDRESS_PREFIX,
@@ -104,15 +109,19 @@ export async function invoiceMessage(inv: Invoice): Promise<bigint> {
   ]);
 }
 
-/** Signs an invoice for an address this spending key issued. */
+/** Signs an invoice for an address this spending key issued, under an invoice id the signer draws. */
 export async function signInvoice(
   spending: SpendingKey,
   issued: IssuedAddress,
-  terms: Omit<Invoice, "address">,
+  terms: Omit<Invoice, "address" | "id">,
 ): Promise<SignedInvoice> {
-  const invoice: Invoice = { address: issued.address, ...terms };
+  const invoice: Invoice = {
+    address: issued.address,
+    ...terms,
+    id: newRequestId(),
+  };
   const signature = await spending.sign(await invoiceMessage(invoice), {
-    d: issued.d,
+    at: indexOf(issued),
   });
   if (
     signature.AK.x !== issued.address.authority.x ||

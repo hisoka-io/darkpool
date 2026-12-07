@@ -9,7 +9,15 @@ import {
   PoolHistoryError,
   readPoolHistory,
 } from "../state";
-import { historyLogs, logSource, POOL } from "./helpers/chainLogs";
+import {
+  historyLogs,
+  KEYSTORE_BLOCK,
+  keystoreRootOf,
+  logSource,
+  POOL,
+  POOL_BLOCK,
+} from "./helpers/chainLogs";
+import { KEYSTORE_EVENTS } from "../state";
 
 const recorded = poolHistoryFromJson(
   readFileSync(join(__dirname, "vectors", "restore-history.json"), "utf8"),
@@ -20,8 +28,10 @@ function range(history: PoolHistory, toBlock: number, maxBlockSpan = 4) {
     chainId: history.chainId,
     pool: POOL,
     keystore: history.keystore.address,
-    fromBlock: 1,
+    fromBlock: POOL_BLOCK,
+    keystoreFromBlock: KEYSTORE_BLOCK,
     toBlock,
+    keystoreRoot: keystoreRootOf(history),
     maxBlockSpan,
   };
 }
@@ -95,7 +105,7 @@ describe("pool history from chain logs", () => {
     ).rejects.toThrow(/a nullifier at .* comes before any SenderRecord/);
   });
 
-  it("refuses a dropped output, a missing genesis seed, a removed log, a module settlement and a public memo", async () => {
+  it("refuses a dropped output, a missing genesis seed, a removed log and a module settlement; skips a public memo", async () => {
     const at = (name: string) =>
       logs.findIndex((l) => POOL_EVENTS.parseLog(l)?.name === name);
     const all = range(recorded, lastBlock(logs), 1_000);
@@ -127,7 +137,7 @@ describe("pool history from chain logs", () => {
           ...settle,
         },
       ]),
-    ).rejects.toThrow(/a ModuleSettled at .*settlement modules/);
+    ).rejects.toThrow(/a ModuleSettled at .*settlement module/);
     const memo = POOL_EVENTS.encodeEventLog("NewPublicMemo", [
       `0x${"33".repeat(32)}`,
       POOL,
@@ -135,8 +145,9 @@ describe("pool history from chain logs", () => {
       0n,
       0n,
     ]);
-    await expect(
-      read([
+    // Anyone may post a public memo; it writes no leaf and spends no note, so it never stops a restore.
+    expect(
+      await read([
         ...logs,
         {
           address: POOL,
@@ -146,7 +157,7 @@ describe("pool history from chain logs", () => {
           ...memo,
         },
       ]),
-    ).rejects.toThrow(/a NewPublicMemo at .*public memos/);
+    ).toEqual(recorded);
     await expect(
       readPoolHistory(logSource(logs, 1_000), {
         ...all,
@@ -214,6 +225,44 @@ describe("pool history from chain logs", () => {
     await expect(
       readPoolHistory(logSource(logs, 1_000), { ...all, toBlock: 0 }),
     ).rejects.toThrow(/is before fromBlock/);
+    await expect(
+      readPoolHistory(logSource(logs, 1_000), {
+        ...all,
+        keystoreFromBlock: POOL_BLOCK + 1,
+      }),
+    ).rejects.toThrow(/cannot initialise before its keystore exists/);
+  });
+
+  it("reads the keystore from its own deployment and refuses keystore events that do not replay to its root", async () => {
+    const all = range(recorded, lastBlock(logs), 1_000);
+    expect(recorded.keystore.events.length).toBeGreaterThan(2);
+    await expect(
+      readPoolHistory(logSource(logs, 1_000), {
+        ...all,
+        keystoreFromBlock: POOL_BLOCK,
+      }),
+    ).rejects.toThrow(/events are missing/);
+    const leafEvents = logs
+      .map((l, i) =>
+        KEYSTORE_EVENTS.parseLog(l)?.name === "LeafWritten" ? i : -1,
+      )
+      .filter((i) => i >= 0);
+    for (const dropped of [leafEvents[0], leafEvents[1], leafEvents.at(-1)])
+      await expect(
+        readPoolHistory(
+          logSource(
+            logs.filter((_, i) => i !== dropped),
+            1_000,
+          ),
+          all,
+        ),
+      ).rejects.toThrow(/emitted root|events are missing/);
+    await expect(
+      readPoolHistory(logSource(logs, 1_000), {
+        ...all,
+        keystoreRoot: all.keystoreRoot + 1n,
+      }),
+    ).rejects.toThrow(/events are missing/);
   });
 
   it("ignores logs another contract emits, even when a provider returns them", async () => {

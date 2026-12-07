@@ -1,15 +1,17 @@
 /**
  * Spend assembly: the witness of each note circuit, its sender record and its bound context, built from the wallet's
  * keys, the notes it owns and the chain's current words. Every check the circuit makes on the wallet's side (owner
- * against the address, path against the root, live keystore key, distinct CEKs) runs here first, so a wallet never
- * proves an action the pool would refuse for a reason it could have seen. The witness shapes are the prover's inputs
- * (`@hisoka/prover` `proveDeposit` .. `proveJoin`).
+ * against the address, path against the root, keystore account id, path and live key, distinct CEKs) runs here first,
+ * so a wallet never proves an action the pool would refuse for a reason it could have seen. The witness shapes are the
+ * prover's inputs (`@hisoka/prover` `proveDeposit` .. `proveJoin`).
  */
 import { Fr } from "@aztec/foundation/fields";
 import { getAddress, ZeroAddress } from "ethers";
 import {
+  assertDelegable,
+  BoundParamsError,
   boundParamsHash,
-  splitTimeWord,
+  timeWord,
   withdrawActionParams,
 } from "../note/bound.js";
 import { type AffinePoint, FR_MODULUS, pointFromX } from "../note/grumpkin.js";
@@ -29,20 +31,33 @@ import {
 import { dataHash, type SenderRecord } from "../note/record.js";
 import { KS_DEPTH } from "../keystore/constants.js";
 import {
+  accountId,
   keyCommit,
   type KeystoreLeaf,
   leafHash,
-  liveSpendCommit,
 } from "../keystore/leaf.js";
 import { rootFromPath } from "../keystore/tree.js";
 import {
+  keystoreContext,
+  type KeystoreSyncPoint,
+  signingKeyAt,
+} from "../keystore/wallet.js";
+import {
+  type AddressIndex,
   addressAuthority,
+  addressGenerationKey,
   addressNullifierScalar,
+  deriveAddress,
+  incomingViewingKey,
   type IssuedAddress,
   KeyTreeError,
   type SpendingKey,
 } from "../keys/account.js";
-import type { PaymentAddress } from "../keys/address.js";
+import {
+  AddressDecodeError,
+  assertPayable,
+  type PaymentAddress,
+} from "../keys/address.js";
 import { mulBaseModOrder } from "../keys/curve.js";
 import {
   assertDistinctCeks,
@@ -51,12 +66,14 @@ import {
 import { writeSenderRecord } from "../keys/sent.js";
 import { foldPath } from "../state/noteTree.js";
 import type { ComplianceKeyRing } from "../state/complianceKeys.js";
+import type { DepositReservation } from "../state/depositLanes.js";
 import {
   depositOutput,
   type MintedOutput,
   type MintedPayment,
   type NoteHolder,
   type OwnedNote,
+  ownedIndex,
   ownedNullifier,
   paymentOutputOf,
   selfOutputOf,
@@ -99,14 +116,17 @@ export interface BoundContextWords {
 }
 
 /**
- * The chain's words a spend proves against: the checkpointed note root with the time word `now + root_time * 2^64`,
- * the keystore root, the hook root, the current compliance key every output is minted under, and the pool's key
- * history that names each input's `C_mint`.
+ * The chain's words a spend proves against: the checkpointed note root and its stamp time `root_time`, the keystore
+ * root the wallet last synced with the latest block time it saw that root current, the hook root, the current
+ * compliance key every output is minted under, and the pool's key history that names each input's `C_mint`. The
+ * assembly picks `ks_root` and `now` from the sync point by one rule that reads no owner kind (`keystoreContext`:
+ * the synced root, and the time it was current rounded down to the hour grid), so a spend's time word shows only how
+ * long its proof waited and never a time near a keystore account's public eta.
  */
 export interface SpendChainView {
   readonly root: bigint;
-  readonly timeWord: bigint;
-  readonly ksRoot: bigint;
+  readonly rootTime: bigint;
+  readonly keystore: KeystoreSyncPoint;
   readonly hookRoot: bigint;
   readonly compliance: AffinePoint;
   readonly ring: ComplianceKeyRing;
@@ -114,9 +134,14 @@ export interface SpendChainView {
   path(leafIndex: bigint): readonly bigint[];
 }
 
-/** A keystore account as the wallet holds it: the registration number its secret derives from, its slot, its
- *  current leaf and that leaf's path under the view's `ksRoot`. */
+/**
+ * A keystore account as the wallet holds it: the keystore deployment it registered on and its registration number
+ * there (its `acc_secret` derives from both), its slot, its current leaf and that leaf's path under the view's synced
+ * keystore root. The registration deployment stays the same when the pool moves its spends to a standby or successor
+ * keystore seeded with the same leaves; only the root and path come from the keystore the pool reads.
+ */
 export interface HeldKeystoreAccount {
+  readonly registeredAt: string;
   readonly n: bigint;
   readonly slot: bigint;
   readonly leaf: KeystoreLeaf;
@@ -124,7 +149,6 @@ export interface HeldKeystoreAccount {
 }
 
 export interface KeystoreView {
-  readonly address: string;
   account(accountId: bigint): HeldKeystoreAccount;
 }
 
@@ -289,14 +313,27 @@ function bound(
   };
 }
 
+/** The `ks_root` and grid `now` of one action, and its time word. */
+interface SpendTime {
+  readonly ksRoot: bigint;
+  readonly now: bigint;
+  readonly timeWord: bigint;
+}
+
+function spendTime(view: SpendChainView): SpendTime {
+  const { ksRoot, now } = keystoreContext(view.keystore);
+  return { ksRoot, now, timeWord: timeWord(now, view.rootTime) };
+}
+
 function contextWitness(
   view: SpendChainView,
+  time: SpendTime,
   boundHash: bigint,
 ): SpendContextWitness {
   return {
     boundParamsHash: boundHash,
-    timeWord: view.timeWord,
-    ksRoot: view.ksRoot,
+    timeWord: time.timeWord,
+    ksRoot: time.ksRoot,
     hookRoot: view.hookRoot,
     compliancePk: view.compliance,
   };
@@ -341,24 +378,26 @@ async function inputWitness(
 /**
  * The spender of `owned`: the nullifier scalar of its address (`nk + rn_d mod q`, below p), the address's `AK_d` for a
  * key owner or the account's live keystore key for an account owner, and the owner both give, checked against the
- * note before anything is signed. Returns the key that signs and the keystore witness.
+ * note before anything is signed. For an account owner `acc_secret` derives from the registration deployment and must
+ * open the leaf's account id, as the circuit checks. Returns the key that signs and the keystore witness.
  */
 async function spenderParts(
   circuit: keyof typeof CIRCUIT_ID,
   spending: SpendingKey,
   owned: OwnedNote,
-  view: SpendChainView,
+  time: SpendTime,
   keystore: KeystoreView | null,
   chainId: bigint,
 ): Promise<{
   nk: bigint;
-  /** The address index whose `AK_d` signs, or undefined for the account's base key. */
-  signWith: bigint | undefined;
+  /** The address whose `AK_d` signs, or undefined for the account's base key. */
+  signWith: AddressIndex | undefined;
   ak: AffinePoint;
   keystore: SpendKeystoreWitness;
 }> {
   const fvk = spending.fullViewingKey;
-  const nk = await addressNullifierScalar(fvk, owned.d);
+  const at = ownedIndex(chainId, owned);
+  const nk = await addressNullifierScalar(fvk, at);
   const NK = await mulBaseModOrder(nk, "address nullifier scalar");
   if (NK.x !== owned.nkX)
     throw new AssemblyError(
@@ -366,13 +405,13 @@ async function spenderParts(
       `address ${owned.d} gives NK_d.x 0x${NK.x.toString(16)}, the note carries 0x${owned.nkX.toString(16)}`,
     );
   if (owned.holder.kind === "key") {
-    const ak = await addressAuthority(fvk, owned.d);
+    const ak = await addressAuthority(fvk, at);
     if ((await keyOwner(ak, NK.x)) !== owned.note.owner)
       throw new AssemblyError(
         circuit,
         `leaf ${owned.leafIndex} is not owned by the key form of address ${owned.d}`,
       );
-    return { nk, signWith: owned.d, ak, keystore: KEY_OWNER_KEYSTORE };
+    return { nk, signWith: at, ak, keystore: KEY_OWNER_KEYSTORE };
   }
   if (keystore === null)
     throw new AssemblyError(
@@ -394,6 +433,16 @@ async function spenderParts(
       circuit,
       `keystore slot ${held.slot} holds account 0x${held.leaf.accountId.toString(16)}, not the note's`,
     );
+  const accSecret = await spending.keystoreSecret(
+    chainId,
+    held.registeredAt,
+    held.n,
+  );
+  if ((await accountId(held.slot, accSecret)) !== held.leaf.accountId)
+    throw new AssemblyError(
+      circuit,
+      `registration ${held.n} on keystore ${held.registeredAt} at slot ${held.slot} does not open account 0x${held.leaf.accountId.toString(16)}: check the registration deployment and number`,
+    );
   if (held.path.length !== KS_DEPTH)
     throw new AssemblyError(
       circuit,
@@ -404,19 +453,19 @@ async function spenderParts(
     held.slot,
     held.path,
   );
-  if (ksRoot !== view.ksRoot)
+  if (ksRoot !== time.ksRoot)
     throw new AssemblyError(
       circuit,
-      `keystore leaf of slot ${held.slot} does not fold to ks_root 0x${view.ksRoot.toString(16)}: resync the keystore`,
+      `keystore leaf of slot ${held.slot} does not fold to ks_root 0x${time.ksRoot.toString(16)}: resync the keystore`,
     );
-  const { now } = splitTimeWord(view.timeWord);
-  if (
-    (await keyCommit(held.leaf.accountId, fvk.AK)) !==
-    liveSpendCommit(held.leaf, now)
-  )
+  const live =
+    signingKeyAt(held.leaf, time.now) === "scheduled"
+      ? held.leaf.pendingCommit
+      : held.leaf.spendCommit;
+  if ((await keyCommit(held.leaf.accountId, fvk.AK)) !== live)
     throw new AssemblyError(
       circuit,
-      `the account's live keystore key at ${now} is not this wallet's spending key`,
+      `the account's live keystore key at ${time.now} is not this wallet's spending key`,
     );
   return {
     nk,
@@ -425,11 +474,7 @@ async function spenderParts(
     keystore: {
       isAccount: true,
       slot: held.slot,
-      accSecret: await spending.keystoreSecret(
-        chainId,
-        keystore.address,
-        held.n,
-      ),
+      accSecret,
       blind: owned.holder.blind,
       leaf: held.leaf,
       path: held.path,
@@ -445,7 +490,7 @@ async function spenderWitness(
 ): Promise<SpenderWitness> {
   const sig = await spending.sign(
     message,
-    parts.signWith === undefined ? {} : { d: parts.signWith },
+    parts.signWith === undefined ? {} : { at: parts.signWith },
   );
   if (sig.AK.x !== parts.ak.x || sig.AK.y !== parts.ak.y)
     throw new KeyTreeError(
@@ -470,14 +515,18 @@ function amount(
   return v;
 }
 
-/** A deposit of `value` to the wallet's own address `to`, on a lane counter the caller reserved. */
+/**
+ * A deposit of `value` to the wallet's own address `to`, under a counter its device's deposit lane reserved
+ * (`DepositLane.reserve`), so the deposit sits where a seed-only restore looks. `to` is re-derived from this spending
+ * key first: a deposit to an address the key did not issue (another account of the seed, or a stranger's) would mint
+ * a self note no restore of either side finds.
+ */
 export async function assembleDeposit(args: {
   spending: SpendingKey;
   at: PoolBinding;
   compliance: AffinePoint;
   to: IssuedAddress;
-  lane: bigint;
-  counter: bigint;
+  reservation: DepositReservation;
   assetId: bigint;
   value: bigint;
 }): Promise<Assembled<DepositWitness> & { output: AssembledSelfOutput }> {
@@ -485,11 +534,29 @@ export async function assembleDeposit(args: {
   if (args.value === 0n)
     throw new AssemblyError("deposit", "a deposit value must be non-zero");
   amount("deposit", "value", args.value);
+  const ours = await deriveAddress(
+    addressGenerationKey(await incomingViewingKey(fvk)),
+    args.at.chainId,
+    args.to.d,
+    args.to.account ?? undefined,
+  );
+  const same = (x: PaymentAddress, y: PaymentAddress) =>
+    x.chainId === y.chainId &&
+    x.authority.x === y.authority.x &&
+    x.authority.y === y.authority.y &&
+    x.nkX === y.nkX &&
+    x.viewX === y.viewX &&
+    x.handle === y.handle;
+  if (!same(ours.address, args.to.address))
+    throw new AssemblyError(
+      "deposit",
+      `address ${args.to.d} on chain ${args.at.chainId} was not issued by this spending key; deposit only to the wallet's own addresses`,
+    );
   const output = await depositOutput(
     fvk,
-    args.lane,
-    args.counter,
-    args.to,
+    args.reservation.lane,
+    args.reservation.counter,
+    ours,
     args.compliance,
     { assetId: args.assetId, value: args.value },
   );
@@ -504,10 +571,10 @@ export async function assembleDeposit(args: {
       boundParamsHash: b.hash,
       compliancePk: args.compliance,
       note: output.output.note,
-      isAccount: args.to.address.handle !== null,
-      ak: args.to.address.authority,
-      handle: args.to.address.handle ?? 0n,
-      nkPub: await pointFromX(args.to.address.nkX),
+      isAccount: ours.address.handle !== null,
+      ak: ours.address.authority,
+      handle: ours.address.handle ?? 0n,
+      nkPub: await pointFromX(ours.address.nkX),
       eph: output.output.eph,
     },
     context: b.context,
@@ -546,16 +613,17 @@ export async function assembleWithdraw(
   if (recipient === ZeroAddress)
     throw new AssemblyError(circuit, "the recipient must be non-zero");
   const cMint = view.ring.byX(input.note.cMintX);
+  const time = spendTime(view);
   const parts = await spenderParts(
     circuit,
     spending,
     input,
-    view,
+    time,
     args.keystore,
     args.at.chainId,
   );
   const inWitness = await inputWitness(circuit, view, input);
-  const nf = await ownedNullifier(fvk, input, cMint);
+  const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
   const change = await selfOutputOf(
     fvk,
     nf,
@@ -585,7 +653,7 @@ export async function assembleWithdraw(
   );
   return {
     witness: {
-      context: contextWitness(view, b.hash),
+      context: contextWitness(view, time, b.hash),
       recipient: BigInt(recipient),
       withdrawValue: args.value,
       spender: await spenderWitness(spending, parts, cMint, message),
@@ -622,10 +690,24 @@ export async function assembleTransfer(
       circuit,
       `payment value ${args.value} must be in [1, ${input.note.value}]`,
     );
-  if (payee.chainId !== args.at.chainId)
+  const time = spendTime(view);
+  try {
+    assertPayable(payee, args.at.chainId, time.now);
+  } catch (err) {
+    if (err instanceof AddressDecodeError)
+      throw new AssemblyError(
+        circuit,
+        `payee refused (${err.reason}): ${err.message}`,
+      );
+    throw err;
+  }
+  if (
+    payee.expiry !== null &&
+    (args.at.expiry === 0n || args.at.expiry > payee.expiry)
+  )
     throw new AssemblyError(
       circuit,
-      `the payee address is for chain ${payee.chainId}, the action for ${args.at.chainId}`,
+      `the payee address expires at ${payee.expiry}; bind the action to an expiry at or before it (got ${args.at.expiry})`,
     );
   for (const m of args.memo)
     if (m < 0n || m >= FR_MODULUS)
@@ -635,14 +717,15 @@ export async function assembleTransfer(
     circuit,
     spending,
     input,
-    view,
+    time,
     args.keystore,
     args.at.chainId,
   );
   const inWitness = await inputWitness(circuit, view, input);
-  const nf = await ownedNullifier(fvk, input, cMint);
-  args.attempts.record({
+  const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
+  await args.attempts.record({
     firstNullifier: nf,
+    firstInputLeaf: input.leafIndex,
     output: 0n,
     payeeViewX: payee.viewX,
     memo: args.memo,
@@ -682,7 +765,7 @@ export async function assembleTransfer(
   );
   return {
     witness: {
-      context: contextWitness(view, b.hash),
+      context: contextWitness(view, time, b.hash),
       spender: await spenderWitness(spending, parts, cMint, message),
       input: inWitness,
       payment: {
@@ -722,16 +805,17 @@ export async function assembleSplit(
       `first output ${args.first} must be in [0, ${input.note.value}]`,
     );
   const cMint = view.ring.byX(input.note.cMintX);
+  const time = spendTime(view);
   const parts = await spenderParts(
     circuit,
     spending,
     input,
-    view,
+    time,
     args.keystore,
     args.at.chainId,
   );
   const inWitness = await inputWitness(circuit, view, input);
-  const nf = await ownedNullifier(fvk, input, cMint);
+  const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
   const parents = packParents(input.leafIndex, 0n);
   const assetId = input.note.assetId;
   const o1 = await selfOutputOf(fvk, nf, 0n, input, view.compliance, parents, {
@@ -757,7 +841,7 @@ export async function assembleSplit(
   );
   return {
     witness: {
-      context: contextWitness(view, b.hash),
+      context: contextWitness(view, time, b.hash),
       spender: await spenderWitness(spending, parts, cMint, message),
       input: inWitness,
       outputs: [selfWitness(o1), selfWitness(o2)],
@@ -807,11 +891,12 @@ export async function assembleJoin(
     );
   const sum = amount(circuit, "joined value", a.note.value + b.note.value);
   const cMint = view.ring.byX(a.note.cMintX);
+  const time = spendTime(view);
   const parts = await spenderParts(
     circuit,
     spending,
     a,
-    view,
+    time,
     args.keystore,
     args.at.chainId,
   );
@@ -819,14 +904,14 @@ export async function assembleJoin(
     circuit,
     spending,
     b,
-    view,
+    time,
     args.keystore,
     args.at.chainId,
   );
   const inA = await inputWitness(circuit, view, a);
   const inB = await inputWitness(circuit, view, b);
-  const nfA = await ownedNullifier(fvk, a, cMint);
-  const nfB = await ownedNullifier(fvk, b, cMint);
+  const nfA = await ownedNullifier(fvk, args.at.chainId, a, cMint);
+  const nfB = await ownedNullifier(fvk, args.at.chainId, b, cMint);
   const output = await selfOutputOf(
     fvk,
     nfA,
@@ -845,7 +930,7 @@ export async function assembleJoin(
   const message = await joinMessage(nfA, nfB, output.output.leaf, bd.hash);
   return {
     witness: {
-      context: contextWitness(view, bd.hash),
+      context: contextWitness(view, time, bd.hash),
       spender: await spenderWitness(spending, parts, cMint, message),
       inputs: [inA, inB],
       blindB: holderBlind(b.holder),
@@ -856,4 +941,49 @@ export async function assembleJoin(
     nullifiers: [nfA, nfB],
     output,
   };
+}
+
+export class DelegationError extends Error {
+  constructor(message: string) {
+    super(`delegated proving: ${message}`);
+    this.name = "DelegationError";
+  }
+}
+
+/**
+ * The check before a witness leaves the wallet for a prover it does not run (a remote prover, a hardware wallet's
+ * host). Every spend witness gives that prover the input address's nullifier scalar `w_d` (with `dk`, which the
+ * incoming viewing and address generation keys hold, `w_d` yields the account's `nk`) and the handle and self-output
+ * blinds; an account-held input also gives it `acc_secret`, which with the account's live keystore key spends every
+ * note of that account, so a stolen spend key or a hostile recovery that goes live no longer waits out the 48 h
+ * window against that prover. The action must carry a non-zero expiry within `maxLifetime` of `now`, and an
+ * account-held witness leaves only when the caller passes `revealAccountSecret: true`.
+ */
+export function assertWitnessDelegable(
+  assembled: Assembled<
+    | DepositWitness
+    | WithdrawWitness
+    | TransferWitness
+    | SplitWitness
+    | JoinWitness
+  >,
+  now: bigint,
+  maxLifetime: bigint,
+  consent: { readonly revealAccountSecret?: boolean } = {},
+): void {
+  try {
+    assertDelegable({ expiry: assembled.context.expiry }, now, maxLifetime);
+  } catch (err) {
+    if (err instanceof BoundParamsError) throw new DelegationError(err.message);
+    throw err;
+  }
+  const w = assembled.witness;
+  if (
+    "spender" in w &&
+    w.spender.keystore.isAccount &&
+    consent.revealAccountSecret !== true
+  )
+    throw new DelegationError(
+      `the witness spends a note of keystore account 0x${w.spender.keystore.leaf.accountId.toString(16)} and carries its acc_secret; prove it on the wallet's own device, or pass revealAccountSecret to accept that the prover can spend the account's notes with its live key`,
+    );
 }

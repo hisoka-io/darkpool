@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { newSeededTree } from "../merkle/genesis";
 import type { LeanIMT } from "../merkle/LeanIMT";
 import { boundParamsHash, timeWord, withdrawActionParams } from "../note/bound";
+import { NOW_GRID } from "../keystore/constants";
 import {
   fixedBase,
   FR_MODULUS,
@@ -23,15 +24,17 @@ import {
 } from "../note/note";
 import { dataHash } from "../note/record";
 import { KeystoreTree } from "../keystore/tree";
-import { keyCommit, leafHash } from "../keystore/leaf";
+import { keyCommit, leafHash, nextLeaf } from "../keystore/leaf";
+import { KeystoreOp } from "../keystore/constants";
+import { deriveAddress } from "../keys/account";
 import {
   addressGenerationKey,
   addressTweaks,
   addressViewingKey,
   decodeInvoice,
-  deriveAddress,
   encodeInvoice,
   incomingViewingKey,
+  InMemoryPaymentAttempts,
   invoiceMemo,
   type IssuedAddress,
   matchInvoice,
@@ -45,7 +48,11 @@ import {
   type SpendingKey,
   verifyInvoice,
 } from "../keys";
-import { ComplianceKeyRing } from "../state";
+import {
+  ComplianceKeyRing,
+  DepositLane,
+  InMemoryDepositCounters,
+} from "../state";
 import {
   assembleDeposit,
   assembleJoin,
@@ -53,7 +60,9 @@ import {
   assembleTransfer,
   assembleWithdraw,
   AssemblyError,
+  assertWitnessDelegable,
   CIRCUIT_ID,
+  DelegationError,
   type KeystoreView,
   type OwnedNote,
   type PoolBinding,
@@ -67,7 +76,9 @@ const BOB =
 const CHAIN = 31337n;
 const POOL = "0x00000000000000000000000000000000000000b1";
 const KEYSTORE = "0x00000000000000000000000000000000000000a5";
+const STANDBY = "0x00000000000000000000000000000000000000a6";
 const ASSET = 0xa11cen + CHAIN * (1n << 160n);
+// On the hour grid, so the assembly's now is NOW itself.
 const NOW = 1_800_000_000n;
 const AT: PoolBinding = {
   chainId: CHAIN,
@@ -79,7 +90,11 @@ const AT: PoolBinding = {
 /** The first address index whose nullifier scalar nk + rn_d passes q, so the witness is its reduction mod q. */
 async function wrappedIndex(s: SpendingKey): Promise<bigint> {
   for (let d = 0n; d < 64n; d++) {
-    const { rn } = await addressTweaks(s.fullViewingKey.dk, d);
+    const { rn } = await addressTweaks(s.fullViewingKey.dk, {
+      chainId: CHAIN,
+      d,
+      account: null,
+    });
     if (s.fullViewingKey.nk + rn >= GRUMPKIN_ORDER) return d;
   }
   throw new Error("no wrapping address in the first 64 indexes");
@@ -103,11 +118,11 @@ class Chain {
     await this.tree.insert(new Fr(leaf));
     return index;
   }
-  view(): SpendChainView {
+  view(currentAt = NOW): SpendChainView {
     return {
       root: this.tree.getRoot().toBigInt(),
-      timeWord: timeWord(NOW, NOW - 60n),
-      ksRoot: this.ks.root(),
+      rootTime: NOW - 60n,
+      keystore: { root: this.ks.root(), currentAt },
       hookRoot: 0n,
       compliance: this.ring.current().key,
       ring: this.ring,
@@ -124,23 +139,31 @@ describe("spend assembly", () => {
   let bWrap: IssuedAddress;
   let deposited: OwnedNote;
 
+  const lanes = new Map<SpendingKey, DepositLane>();
+  const laneOf = (s: SpendingKey): DepositLane => {
+    const lane =
+      lanes.get(s) ?? DepositLane.open(new InMemoryDepositCounters(), 0n, null);
+    lanes.set(s, lane);
+    return lane;
+  };
+
   async function depositTo(
     s: SpendingKey,
     to: IssuedAddress,
-    counter: bigint,
     value: bigint,
   ): Promise<OwnedNote> {
+    const reservation = await laneOf(s).reserve();
     const dep = await assembleDeposit({
       spending: s,
       at: AT,
       compliance: chain.ring.current().key,
       to,
-      lane: 0n,
-      counter,
+      reservation,
       assetId: ASSET,
       value,
     });
     const index = await chain.insert(dep.output.output.leaf);
+    await laneOf(s).landed(reservation);
     return {
       note: dep.output.output.note,
       leaf: dep.output.output.leaf,
@@ -152,14 +175,14 @@ describe("spend assembly", () => {
   }
 
   beforeAll(async () => {
-    alice = await (await SeedRoot.fromMnemonic(ALICE)).account(0n);
-    bob = await (await SeedRoot.fromMnemonic(BOB)).account(0n);
+    alice = await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null);
+    bob = await (await SeedRoot.fromMnemonic(BOB)).account(0n, null);
     chain = await Chain.create(0xc0ffeen);
     const gen = async (s: SpendingKey) =>
       addressGenerationKey(await incomingViewingKey(s.fullViewingKey));
     a0 = await deriveAddress(await gen(alice), CHAIN, 0n);
     bWrap = await deriveAddress(await gen(bob), CHAIN, await wrappedIndex(bob));
-    deposited = await depositTo(alice, a0, 0n, 1_000n);
+    deposited = await depositTo(alice, a0, 1_000n);
   }, 60_000);
 
   it("a deposit witness mints the note the circuit mints, bound to its own sender record", async () => {
@@ -168,8 +191,7 @@ describe("spend assembly", () => {
       at: AT,
       compliance: chain.ring.current().key,
       to: a0,
-      lane: 0n,
-      counter: 7n,
+      reservation: await laneOf(alice).reserve(),
       assetId: ASSET,
       value: 5n,
     });
@@ -205,7 +227,7 @@ describe("spend assembly", () => {
       payee: bWrap.address,
       value: 300n,
       memo,
-      attempts: new PaymentAttemptLog(),
+      attempts: new PaymentAttemptLog(new InMemoryPaymentAttempts()),
     });
     const w = t.witness;
     const nf = t.nullifiers[0];
@@ -256,7 +278,11 @@ describe("spend assembly", () => {
       holder: { kind: "key" },
     };
 
-    const { rn } = await addressTweaks(bob.fullViewingKey.dk, bWrap.d);
+    const { rn } = await addressTweaks(bob.fullViewingKey.dk, {
+      chainId: CHAIN,
+      d: bWrap.d,
+      account: null,
+    });
     const sum = bob.fullViewingKey.nk + rn;
     expect(sum >= GRUMPKIN_ORDER).toBe(true);
     const out = await assembleWithdraw({
@@ -308,12 +334,11 @@ describe("spend assembly", () => {
   });
 
   it("pays a verified invoice with its id in the memo, and the payee's opened payment matches it", async () => {
-    const note = await depositTo(alice, a0, 9n, 70n);
+    const note = await depositTo(alice, a0, 70n);
     const text = await encodeInvoice(
       await signInvoice(bob, bWrap, {
         assetId: ASSET,
         value: 40n,
-        id: 0x1d5n,
         expiry: NOW + 3_600n,
       }),
     );
@@ -328,7 +353,7 @@ describe("spend assembly", () => {
       payee: invoice.address,
       value: invoice.value,
       memo: invoiceMemo(invoice, 3n),
-      attempts: new PaymentAttemptLog(),
+      attempts: new PaymentAttemptLog(new InMemoryPaymentAttempts()),
     });
     const avk = await addressViewingKey(
       await incomingViewingKey(bob.fullViewingKey),
@@ -340,7 +365,7 @@ describe("spend assembly", () => {
       bWrap.d,
     );
     if (opened.memo === null) throw new Error("a payment carries a memo");
-    expect(opened.memo).toEqual([0x1d5n, 3n]);
+    expect(opened.memo).toEqual([invoice.id, 3n]);
     expect(
       await matchInvoice(invoice, {
         owner: opened.note.owner,
@@ -353,7 +378,7 @@ describe("spend assembly", () => {
   });
 
   it("splits and joins under the spender's own owner, signing what the circuits check", async () => {
-    const note = await depositTo(alice, a0, 1n, 90n);
+    const note = await depositTo(alice, a0, 90n);
     const s = await assembleSplit({
       spending: alice,
       at: AT,
@@ -416,12 +441,11 @@ describe("spend assembly", () => {
   });
 
   it("an account-held note spends with the keystore leaf, the seed's acc_secret and its handle blind", async () => {
-    const reg = await registerKeystoreAccount(alice, {
-      chainId: CHAIN,
-      keystore: KEYSTORE,
-      n: 0n,
-      slot: 17n,
-    });
+    const reg = await registerKeystoreAccount(
+      alice,
+      { chainId: CHAIN, keystore: KEYSTORE, n: 0n, slot: 17n },
+      null,
+    );
     await chain.ks.set(17n, await leafHash(reg.leaf));
     const gen = addressGenerationKey(
       await incomingViewingKey(alice.fullViewingKey),
@@ -432,17 +456,16 @@ describe("spend assembly", () => {
       at: AT,
       compliance: chain.ring.current().key,
       to: onAccount,
-      lane: 1n,
-      counter: 0n,
+      reservation: await laneOf(alice).reserve(),
       assetId: ASSET,
       value: 1n,
     });
     expect(dep.witness.isAccount).toBe(true);
     expect(dep.witness.handle).toBe(onAccount.address.handle);
-    const note = await depositTo(alice, onAccount, 2n, 60n);
+    const note = await depositTo(alice, onAccount, 60n);
     const held: KeystoreView = {
-      address: KEYSTORE,
       account: () => ({
+        registeredAt: KEYSTORE,
         n: 0n,
         slot: 17n,
         leaf: reg.leaf,
@@ -493,11 +516,17 @@ describe("spend assembly", () => {
       slot: bigint,
       leaf: typeof reg.leaf,
       n = 0n,
+      registeredAt = KEYSTORE,
     ): KeystoreView => ({
-      address: KEYSTORE,
-      account: () => ({ n, slot, leaf, path: chain.ks.path(slot) }),
+      account: () => ({
+        registeredAt,
+        n,
+        slot,
+        leaf,
+        path: chain.ks.path(slot),
+      }),
     });
-    const spendAt = (keystore: KeystoreView, input: OwnedNote) =>
+    const spendAt = (keystore: KeystoreView | null, input: OwnedNote) =>
       assembleWithdraw({
         spending: alice,
         at: AT,
@@ -508,9 +537,16 @@ describe("spend assembly", () => {
         recipient: "0x00000000000000000000000000000000000000c3",
         intentHash: `0x${"00".repeat(32)}`,
       });
+    // The key form of an index is another address: its NK_d.x differs from the account form's.
     await expect(
       spendAt(withLeaf(17n, reg.leaf), { ...note, holder: { kind: "key" } }),
-    ).rejects.toThrow(/not owned by the key form of address 3/);
+    ).rejects.toThrow(/address 3 gives NK_d.x/);
+    await expect(
+      spendAt(null, {
+        ...deposited,
+        note: { ...deposited.note, owner: deposited.note.owner + 1n },
+      }),
+    ).rejects.toThrow(/not owned by the key form of address 0/);
     if (note.holder.kind !== "account") throw new Error("not account-held");
     await expect(
       spendAt(withLeaf(17n, reg.leaf), {
@@ -525,8 +561,8 @@ describe("spend assembly", () => {
     await expect(
       spendAt(
         {
-          address: KEYSTORE,
           account: () => ({
+            registeredAt: KEYSTORE,
             n: 0n,
             slot: 17n,
             leaf: reg.leaf,
@@ -543,16 +579,26 @@ describe("spend assembly", () => {
       ),
     ).rejects.toThrow(/does not fold to ks_root/);
 
+    // acc_secret derives from the registration deployment and number; the circuit opens the leaf's account id with it.
+    await expect(
+      spendAt(withLeaf(17n, reg.leaf, 0n, STANDBY), note),
+    ).rejects.toThrow(
+      /registration 0 on keystore .* at slot 17 does not open account/,
+    );
+    await expect(spendAt(withLeaf(17n, reg.leaf, 1n), note)).rejects.toThrow(
+      /registration 1 on keystore .* does not open account/,
+    );
+
     const device = await registerKeystoreAccount(
       alice,
       { chainId: CHAIN, keystore: KEYSTORE, n: 1n, slot: 18n },
+      0n,
       { spendKey: await fixedBase(0xde71cen) },
     );
     await chain.ks.set(18n, await leafHash(device.leaf));
     const onDevice = await depositTo(
       alice,
       await deriveAddress(gen, CHAIN, 4n, device.ref),
-      5n,
       30n,
     );
     await expect(
@@ -560,8 +606,235 @@ describe("spend assembly", () => {
     ).rejects.toThrow(/live keystore key .* is not this wallet's spending key/);
   });
 
+  it("after a failover to a keystore seeded with the same leaves, an account spends with the secret of its registration deployment", async () => {
+    const reg = await registerKeystoreAccount(
+      alice,
+      { chainId: CHAIN, keystore: KEYSTORE, n: 2n, slot: 21n },
+      1n,
+    );
+    await chain.ks.set(21n, await leafHash(reg.leaf));
+    const gen = addressGenerationKey(
+      await incomingViewingKey(alice.fullViewingKey),
+    );
+    const note = await depositTo(
+      alice,
+      await deriveAddress(gen, CHAIN, 6n, reg.ref),
+      40n,
+    );
+    const standby = await KeystoreTree.fromCheckpoint(chain.ks.checkpoint(0n));
+    const view = chain.view();
+    const out = await assembleWithdraw({
+      spending: alice,
+      at: AT,
+      view: { ...view, keystore: { root: standby.root(), currentAt: NOW } },
+      keystore: {
+        account: () => ({
+          registeredAt: KEYSTORE,
+          n: 2n,
+          slot: 21n,
+          leaf: reg.leaf,
+          path: standby.path(21n),
+        }),
+      },
+      input: note,
+      value: 1n,
+      recipient: "0x00000000000000000000000000000000000000c3",
+      intentHash: `0x${"00".repeat(32)}`,
+    });
+    expect(out.witness.spender.keystore.accSecret).toBe(
+      await alice.keystoreSecret(CHAIN, KEYSTORE, 2n),
+    );
+    expect(out.witness.spender.keystore.accSecret).not.toBe(
+      await alice.keystoreSecret(CHAIN, STANDBY, 2n),
+    );
+  });
+
+  it("one ks_root and grid now for both owner kinds, from the synced root; a scheduled key spends only from the grid time at or after its eta", async () => {
+    const reg = await registerKeystoreAccount(
+      alice,
+      { chainId: CHAIN, keystore: KEYSTORE, n: 3n, slot: 22n },
+      2n,
+    );
+    await chain.ks.set(22n, await leafHash(reg.leaf));
+    const gen = addressGenerationKey(
+      await incomingViewingKey(alice.fullViewingKey),
+    );
+    const onAccount = await depositTo(
+      alice,
+      await deriveAddress(gen, CHAIN, 7n, reg.ref),
+      30n,
+    );
+    const keyOwned = await depositTo(alice, a0, 30n);
+    const held = (leaf: typeof reg.leaf): KeystoreView => ({
+      account: () => ({
+        registeredAt: KEYSTORE,
+        n: 3n,
+        slot: 22n,
+        leaf,
+        path: chain.ks.path(22n),
+      }),
+    });
+    const spend = (
+      input: OwnedNote,
+      currentAt: bigint,
+      k: KeystoreView | null,
+    ) =>
+      assembleSplit({
+        spending: alice,
+        at: AT,
+        view: chain.view(currentAt),
+        keystore: k,
+        input,
+        first: 10n,
+      });
+    const offGrid = NOW + 1_234n;
+    const a = await spend(onAccount, offGrid, held(reg.leaf));
+    const k = await spend(keyOwned, offGrid, null);
+    expect(a.witness.context.timeWord).toBe(k.witness.context.timeWord);
+    expect(a.witness.context.ksRoot).toBe(k.witness.context.ksRoot);
+    expect(a.witness.context.timeWord).toBe(timeWord(NOW, NOW - 60n));
+    expect((a.witness.context.timeWord % (1n << 64n)) % NOW_GRID).toBe(0n);
+
+    // A key scheduled with an eta inside the hour does not spend before the next grid time.
+    const eta = NOW + 600n;
+    const scheduled = nextLeaf(
+      KeystoreOp.Schedule,
+      reg.leaf,
+      eta - 172_800n,
+      await keyCommit(reg.leaf.accountId, await fixedBase(0x5eedn)),
+    );
+    await chain.ks.set(22n, await leafHash(scheduled));
+    await spend(onAccount, eta + 60n, held(scheduled));
+    await expect(
+      spend(onAccount, NOW + NOW_GRID, held(scheduled)),
+    ).rejects.toThrow(/live keystore key .* is not this wallet's spending key/);
+    await chain.ks.set(22n, await leafHash(reg.leaf));
+  });
+
+  it("deposits only to an address its spending key issued", async () => {
+    const seed = await SeedRoot.fromMnemonic(ALICE);
+    const second = await seed.account(1n, 0n);
+    const toOther = await deriveAddress(
+      addressGenerationKey(await incomingViewingKey(second.fullViewingKey)),
+      CHAIN,
+      0n,
+    );
+    const toBob = await deriveAddress(
+      addressGenerationKey(await incomingViewingKey(bob.fullViewingKey)),
+      CHAIN,
+      0n,
+    );
+    for (const to of [toOther, toBob, { ...a0, d: 1n }])
+      await expect(
+        assembleDeposit({
+          spending: alice,
+          at: AT,
+          compliance: chain.ring.current().key,
+          to,
+          reservation: await laneOf(alice).reserve(),
+          assetId: ASSET,
+          value: 5n,
+        }),
+      ).rejects.toThrow(/was not issued by this spending key/);
+    await expect(
+      assembleDeposit({
+        spending: alice,
+        at: { ...AT, chainId: CHAIN + 1n },
+        compliance: chain.ring.current().key,
+        to: a0,
+        reservation: await laneOf(alice).reserve(),
+        assetId: ASSET,
+        value: 5n,
+      }),
+    ).rejects.toThrow(/was not issued by this spending key/);
+  });
+
+  it("refuses to pay an expired address, and binds a payment to an expiring address to land before it", async () => {
+    const note = await depositTo(alice, a0, 20n);
+    const pay = (expiry: bigint | null, landBy: bigint) =>
+      assembleTransfer({
+        spending: alice,
+        at: { ...AT, expiry: landBy },
+        view: chain.view(),
+        keystore: null,
+        input: note,
+        payee: { ...bWrap.address, expiry },
+        value: 1n,
+        memo: [0n, 0n],
+        attempts: new PaymentAttemptLog(new InMemoryPaymentAttempts()),
+      });
+    await expect(pay(NOW, NOW)).rejects.toThrow(
+      /payee refused \(EXPIRED\): payment address: address expired/,
+    );
+    await expect(pay(NOW + 600n, 0n)).rejects.toThrow(
+      /expires at .*; bind the action to an expiry at or before it/,
+    );
+    await expect(pay(NOW + 600n, NOW + 601n)).rejects.toThrow(
+      /bind the action to an expiry at or before it/,
+    );
+    await pay(NOW + 600n, NOW + 600n);
+    await pay(null, 0n);
+  });
+
+  it("a witness leaves for another prover only with a bounded expiry, and an account-held one only with explicit consent", async () => {
+    const reg = await registerKeystoreAccount(
+      alice,
+      { chainId: CHAIN, keystore: KEYSTORE, n: 4n, slot: 23n },
+      3n,
+    );
+    await chain.ks.set(23n, await leafHash(reg.leaf));
+    const gen = addressGenerationKey(
+      await incomingViewingKey(alice.fullViewingKey),
+    );
+    const onAccount = await depositTo(
+      alice,
+      await deriveAddress(gen, CHAIN, 8n, reg.ref),
+      30n,
+    );
+    const keyOwned = await depositTo(alice, a0, 30n);
+    const view: KeystoreView = {
+      account: () => ({
+        registeredAt: KEYSTORE,
+        n: 4n,
+        slot: 23n,
+        leaf: reg.leaf,
+        path: chain.ks.path(23n),
+      }),
+    };
+    const window = 21_600n;
+    const split = (input: OwnedNote, expiry: bigint) =>
+      assembleSplit({
+        spending: alice,
+        at: { ...AT, expiry },
+        view: chain.view(),
+        keystore: view,
+        input,
+        first: 10n,
+      });
+    const unbounded = await split(keyOwned, 0n);
+    expect(() => assertWitnessDelegable(unbounded, NOW, window)).toThrow(
+      /non-zero expiry/,
+    );
+    const late = await split(keyOwned, NOW + window + 1n);
+    expect(() => assertWitnessDelegable(late, NOW, window)).toThrow(
+      DelegationError,
+    );
+    const keyHeld = await split(keyOwned, NOW + 600n);
+    expect(() => assertWitnessDelegable(keyHeld, NOW, window)).not.toThrow();
+    const accountHeld = await split(onAccount, NOW + 600n);
+    expect(accountHeld.witness.spender.keystore.accSecret).not.toBe(0n);
+    expect(() => assertWitnessDelegable(accountHeld, NOW, window)).toThrow(
+      /carries its acc_secret/,
+    );
+    expect(() =>
+      assertWitnessDelegable(accountHeld, NOW, window, {
+        revealAccountSecret: true,
+      }),
+    ).not.toThrow();
+  });
+
   it("refuses a stale root, a foreign note, a memo change, and joins across addresses, keys or holders", async () => {
-    const note = await depositTo(alice, a0, 3n, 20n);
+    const note = await depositTo(alice, a0, 20n);
     const base = {
       spending: alice,
       at: AT,
@@ -602,7 +875,7 @@ describe("spend assembly", () => {
       }),
     ).rejects.toThrow(/^withdraw assembly: expiry \d+ must fit uint64$/);
 
-    const attempts = new PaymentAttemptLog();
+    const attempts = new PaymentAttemptLog(new InMemoryPaymentAttempts());
     const pay = (memo: [bigint, bigint]) =>
       assembleTransfer({
         spending: alice,
@@ -629,7 +902,9 @@ describe("spend assembly", () => {
         memo: [1n, 2n],
         attempts,
       }),
-    ).rejects.toThrow(/for chain 31338, the action for 31337/);
+    ).rejects.toThrow(
+      /payee refused \(WRONG_CHAIN\): payment address: address is for chain 31338, the pool is on chain 31337/,
+    );
     await expect(pay([1n, 3n])).rejects.toThrow(MemoChangeError);
 
     const other = await depositTo(
@@ -639,7 +914,6 @@ describe("spend assembly", () => {
         CHAIN,
         1n,
       ),
-      4n,
       5n,
     );
     const join = (inputs: [OwnedNote, OwnedNote]) =>
@@ -675,7 +949,7 @@ describe("spend assembly", () => {
   });
 
   it("refuses amounts, paths, memos and join inputs the circuits would refuse", async () => {
-    const note = await depositTo(alice, a0, 6n, 50n);
+    const note = await depositTo(alice, a0, 50n);
     const spend = {
       spending: alice,
       at: AT,
@@ -688,8 +962,7 @@ describe("spend assembly", () => {
         at: AT,
         compliance: chain.ring.current().key,
         to: a0,
-        lane: 0n,
-        counter: 8n,
+        reservation: await laneOf(alice).reserve(),
         assetId: ASSET,
         value: 0n,
       }),
@@ -721,7 +994,7 @@ describe("spend assembly", () => {
         payee: bWrap.address,
         value,
         memo,
-        attempts: new PaymentAttemptLog(),
+        attempts: new PaymentAttemptLog(new InMemoryPaymentAttempts()),
       });
     await expect(pay(0n, [0n, 0n])).rejects.toThrow(
       /payment value 0 must be in \[1, 50\]/,

@@ -1,7 +1,9 @@
-// A pool history written back as the logs DarkPool and Keystore emit for it, in emission order: the genesis seed and
-// the compliance keys, the keystore's leaf events, then per action (one block each) its sender record, nullifiers and
-// outputs in statement order.
+// A pool history written back as the logs DarkPool and Keystore emit for it, in emission order: the keystore's leaf
+// events in block 1 (the keystore exists and takes registrations before the pool), the genesis seed and the
+// compliance keys in block 2 (the pool's deployment), then per action (one block each) its sender record, nullifiers
+// and outputs in statement order.
 import { getAddress } from "ethers";
+import { EMPTY_ROOT } from "../../keystore/constants";
 import { genesisLeaf } from "../../merkle/genesis";
 import {
   type ChainLog,
@@ -14,6 +16,13 @@ import {
 const hex32 = (v: bigint) => `0x${v.toString(16).padStart(64, "0")}`;
 
 export const POOL = getAddress("0x00000000000000000000000000000000000000b1");
+export const KEYSTORE_BLOCK = 1;
+export const POOL_BLOCK = 2;
+
+/** The keystore's root after its last event, as `currentRoot` reads at the last block. */
+export function keystoreRootOf(history: PoolHistory): bigint {
+  return history.keystore.events.at(-1)?.newRoot ?? EMPTY_ROOT;
+}
 
 export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {
   const logs: ChainLog[] = [];
@@ -29,13 +38,6 @@ export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {
     });
   const pool = (name: string, values: unknown[]) =>
     push(POOL, POOL_EVENTS.encodeEventLog(name, values));
-  pool("GenesisSeeded", [
-    history.chainId,
-    hex32((await genesisLeaf(history.chainId)).toBigInt()),
-  ]);
-  for (const k of history.complianceKeys)
-    pool("ComplianceKeyRotated", [k.version - 1n, k.version, k.key.x, k.key.y]);
-  block++;
   for (const e of history.keystore.events)
     push(
       history.keystore.address,
@@ -51,6 +53,13 @@ export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {
         hex32(e.newRoot),
       ]),
     );
+  block++;
+  pool("GenesisSeeded", [
+    history.chainId,
+    hex32((await genesisLeaf(history.chainId)).toBigInt()),
+  ]);
+  for (const k of history.complianceKeys)
+    pool("ComplianceKeyRotated", [k.version - 1n, k.version, k.key.x, k.key.y]);
   for (const a of history.actions) {
     block++;
     pool("SenderRecord", [a.record[0], a.record[1]]);

@@ -75,6 +75,7 @@ export class LiveWallet {
   readonly issued = new Map<string, IssuedAddress>();
   readonly keystoreAccounts: LiveKeystoreAccount[] = [];
   readonly counters = new InMemoryDepositCounters();
+  highestLane: bigint | null = null;
 
   private constructor(
     readonly spending: SpendingKey,
@@ -91,7 +92,14 @@ export class LiveWallet {
   }
 
   lane(lane: bigint): DepositLane {
-    return new DepositLane(this.counters, lane);
+    return DepositLane.open(this.counters, lane, this.highestLane);
+  }
+
+  highestRegistration(): bigint | null {
+    return this.keystoreAccounts.reduce<bigint | null>(
+      (high, a) => (high === null || a.n > high ? a.n : high),
+      null,
+    );
   }
 
   unspent(): LiveNote[] {
@@ -222,7 +230,12 @@ export class SimulatedPool {
   async #spend(w: LiveWallet, input: LiveNote): Promise<bigint> {
     if (input.spentIn !== null)
       throw new Error(`leaf ${input.leafIndex} is spent`);
-    return ownedNullifier(w.fvk, input, this.ring().byX(input.note.cMintX));
+    return ownedNullifier(
+      w.fvk,
+      this.chainId,
+      input,
+      this.ring().byX(input.note.cMintX),
+    );
   }
 
   async deposit(
@@ -232,11 +245,11 @@ export class SimulatedPool {
     value: bigint,
     assetId: bigint,
   ): Promise<LiveNote> {
-    const counter = await w.lane(lane).reserve();
+    const reservation = await w.lane(lane).reserve();
     const { output, holder } = await depositOutput(
       w.fvk,
-      lane,
-      counter,
+      reservation.lane,
+      reservation.counter,
       to,
       this.compliance,
       { assetId, value },
@@ -248,7 +261,8 @@ export class SimulatedPool {
       null,
     );
     const action = this.#land("deposit", [], [row], record);
-    await w.lane(lane).landed(counter);
+    await w.lane(lane).landed(reservation);
+    if (w.highestLane === null || lane > w.highestLane) w.highestLane = lane;
     this.#issued(w, to);
     return this.#keep(
       w,
@@ -264,7 +278,7 @@ export class SimulatedPool {
 
   /** A deposit reserved and never landed: its counter is burned. */
   async failedDeposit(w: LiveWallet, lane: bigint): Promise<bigint> {
-    return w.lane(lane).reserve();
+    return (await w.lane(lane).reserve()).counter;
   }
 
   async transfer(
@@ -526,12 +540,11 @@ export class SimulatedPool {
     n: bigint,
     slot: bigint,
   ): Promise<LiveKeystoreAccount> {
-    const reg = await registerKeystoreAccount(w.spending, {
-      chainId: this.chainId,
-      keystore: KEYSTORE,
-      n,
-      slot,
-    });
+    const reg = await registerKeystoreAccount(
+      w.spending,
+      { chainId: this.chainId, keystore: KEYSTORE, n, slot },
+      w.highestRegistration(),
+    );
     await this.#writeLeaf(slot, KEYSTORE_OP_REGISTER, reg.leaf);
     const account = { n, slot, leaf: reg.leaf };
     w.keystoreAccounts.push(account);

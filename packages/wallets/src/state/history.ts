@@ -105,7 +105,7 @@ function field(where: string, v: bigint): void {
 
 /**
  * Checks what a restore relies on: each action has its circuit's shape, every word is canonical, and leaf indexes
- * run 0, 1, 2, ... across the whole history, so no output is missing and none is out of order.
+ * run from `FIRST_NOTE_INDEX` up by one across the whole history, so no output is missing and none is out of order.
  */
 export function assertPoolHistory(history: PoolHistory): void {
   let nextLeaf = FIRST_NOTE_INDEX;

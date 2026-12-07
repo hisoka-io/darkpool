@@ -14,12 +14,13 @@ import {
   SWEEP_LEAD,
   unrequestedPendingResponse,
 } from "../keystore";
+import { deriveAddress } from "../keys/account";
 import {
   addressGenerationKey,
   addressViewingKey,
-  deriveAddress,
   incomingViewingKey,
   registerKeystoreAccount,
+  ScanGapError,
   SpendingKey,
 } from "../keys";
 
@@ -52,9 +53,6 @@ describe("keystore wallet rules", () => {
     expect(ctx.now % NOW_GRID).toBe(0n);
     expect(ctx.now <= sync.currentAt).toBe(true);
     expect(sync.currentAt - ctx.now < NOW_GRID).toBe(true);
-    const keyOwned = keystoreContext({ ...sync });
-    const accountOwned = keystoreContext({ ...sync });
-    expect(keyOwned).toEqual(accountOwned);
   });
 
   it("around a pending eta the replaced key spends below the grid eta and the scheduled key from it", () => {
@@ -148,7 +146,14 @@ describe("keystore wallet rules", () => {
   it("registers an account with a fresh acc_secret per chain, deployment and number; guardians and every tier hold only the account id", async () => {
     const spending = await SpendingKey.derive(7n, 0n);
     const at = { chainId: 1n, keystore: KEYSTORE, n: 0n, slot: 12n };
-    const reg = await registerKeystoreAccount(spending, at);
+    const reg = await registerKeystoreAccount(spending, at, null);
+    await expect(
+      registerKeystoreAccount(spending, { ...at, n: 4n }, null),
+    ).rejects.toBeInstanceOf(ScanGapError);
+    await expect(
+      registerKeystoreAccount(spending, { ...at, n: 5n }, 0n),
+    ).rejects.toBeInstanceOf(ScanGapError);
+    await registerKeystoreAccount(spending, { ...at, n: 4n }, 0n);
     expect(reg.guardian).toEqual({ slot: 12n, accountId: reg.leaf.accountId });
     expect(reg.ref).toEqual({ accountId: reg.leaf.accountId });
     expect(reg.leaf.version).toBe(1n);

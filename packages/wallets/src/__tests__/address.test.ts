@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FR_MODULUS, fixedBase } from "../note/grumpkin";
+import { deriveAddress } from "../keys/account";
 import {
   ADDRESS_ITEM,
   AddressDecodeError,
@@ -10,7 +11,6 @@ import {
   assertPayable,
   decodeAddress,
   decodeBech32m,
-  deriveAddress,
   encodeAddress,
   encodeBech32m,
   incomingViewingKey,
@@ -25,8 +25,8 @@ const CHAIN = 1n;
 const ACCOUNT_ID =
   0x0a11ce000000000000000000000000000000000000000000000000000000000dn;
 
-// Strings the removed key code issued: the point-only private form, the earlier point-and-index form, and a public
-// receiving address. Each must be refused before any parse.
+// base58check strings under the `hiso_` and `hisopub_` prefixes, which no current wallet issues: a point-only private
+// form, a point-and-index form and a public receiving address. Each is refused before any parse.
 const REMOVED = [
   "hiso_zdDpProYkPwP4JAZ3MMwPDQqHYQzCuzB3m2N8bTLuQsDE7Uov",
   "hiso_J7r8N21fic2nnmZYYpBNmjbPwByABYhJQL6i6WjLXBzGTwRXEgAPJg3ZFSbtngaEaQVeskV1ghGR3pcBgurVAr3XzrsSe",
@@ -34,18 +34,18 @@ const REMOVED = [
 ];
 
 const GOLDEN_KEY_ADDRESS =
-  "hiso1qyqqqqqqqqqqqqgpyz3qy35ye5ev3kda90jpzj2fjt7uu8nfzdnkus8w785nk8nnugn2cq3qzluvecmvnlk777d7k8mlweyt7svx5aww2nmay6na8vmu9e4x0tssxgqfqlyn2j8d2nkg96j39cq9leev0y53nzfkch5wvj86gvpxxypwsc6m06l3";
+  "hiso1qyqqqqqqqqqqqqgpyz92r3wq44sv7wkmf47aqu7w0hmk6m9ef8zqptyzqem4ynznecvd5q3qrx7mm5gewpagqetgem6d8zgj5zlgkky0eq2umy5c284rhga0u0zsxgqak7nlapcn54dq9xyfgps69t0d9jqn3zuclwd4kae2jmwp6edz0q9wa6py";
 // The same address assembled by hand from the key tree's golden vectors: version 1, chain id 1, then AK_d.x with its
 // odd y in the top bit, NK_d.x and V_d.x, each behind a type and a 32-byte length.
 const GOLDEN_KEY_PAYLOAD =
   "01" +
   "0000000000000001" +
   "0120" +
-  "a2024684cd32c8d9bd2be411494992fdce1e6913676e40eef1e93b1e73e226ac" +
+  "8aa1c5c0ad60cf3adb4d7dd073ce7df76d6cb949c400ac820677524c53ce18da" +
   "0220" +
-  "17f8cce36c9fedef79beb1f7f7648bf4186a75ce54f7d26a7d3b37c2e6a67ae1" +
+  "19bdbdd119707a806568cef4d38912a0be8b588fc815cd929851ea3ba3afe3c5" +
   "0320" +
-  "0907c93548ed54ec82ea512e005fe72c7929198936c5e8e648fa430263102e86";
+  "1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278";
 
 async function issuer() {
   const spending = await SpendingKey.derive(SK_ROOT, 0n);

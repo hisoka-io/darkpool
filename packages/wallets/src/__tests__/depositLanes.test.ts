@@ -4,9 +4,11 @@ import {
   assertLaneEnrollable,
   DepositLane,
   DepositLaneError,
+  DepositReservation,
   type DepositCounterPersistence,
   type DepositLaneState,
   InMemoryDepositCounters,
+  laneAfterSeedRestore,
 } from "../state";
 
 describe("deposit lanes", () => {
@@ -14,43 +16,62 @@ describe("deposit lanes", () => {
     expect(() => assertLaneEnrollable(4n, null)).toThrow(ScanGapError);
     expect(() => assertLaneEnrollable(3n, null)).not.toThrow();
     expect(() => assertLaneEnrollable(10n, 5n)).toThrow(ScanGapError);
+    const store = new InMemoryDepositCounters();
+    expect(() => DepositLane.open(store, 4n, null)).toThrow(ScanGapError);
+    expect(() => DepositLane.open(store, 9n, 5n)).not.toThrow();
+    expect(() => DepositLane.open(store, -1n, null)).toThrow(DepositLaneError);
   });
 
   it("hands out each counter once, durably, and never reissues a burned one", async () => {
     const store = new InMemoryDepositCounters();
-    const lane = new DepositLane(store, 1n);
-    expect(await lane.reserve()).toBe(0n);
-    expect(await lane.reserve()).toBe(1n);
-    await lane.landed(1n);
-    const restarted = new DepositLane(store, 1n);
-    expect(await restarted.reserve()).toBe(2n);
+    const lane = DepositLane.open(store, 1n, null);
+    expect((await lane.reserve()).counter).toBe(0n);
+    const second = await lane.reserve();
+    expect(second).toMatchObject({ lane: 1n, counter: 1n });
+    await lane.landed(second);
+    const restarted = DepositLane.open(store, 1n, 1n);
+    expect((await restarted.reserve()).counter).toBe(2n);
     expect(await restarted.state()).toEqual({ next: 3n, landedHigh: 1n });
-    await expect(restarted.landed(3n)).rejects.toBeInstanceOf(DepositLaneError);
-    expect(await new DepositLane(store, 0n).reserve()).toBe(0n);
+    const other = DepositLane.open(store, 0n, 1n);
+    const elsewhere = await other.reserve();
+    expect(elsewhere.counter).toBe(0n);
+    await expect(restarted.landed(elsewhere)).rejects.toBeInstanceOf(
+      DepositLaneError,
+    );
+  });
+
+  it("a reservation comes only from a lane", () => {
+    expect(() =>
+      Reflect.construct(DepositReservation, [Symbol("forged"), 0n, 0n]),
+    ).toThrow(DepositLaneError);
   });
 
   it("two devices on one durable store never get one counter, however their writes interleave", async () => {
     const store = new InMemoryDepositCounters();
-    const a = new DepositLane(store, 0n);
-    const b = new DepositLane(store, 0n);
+    const a = DepositLane.open(store, 0n, null);
+    const b = DepositLane.open(store, 0n, null);
     const got = await Promise.all(
       Array.from({ length: 10 }, (_, i) => (i % 2 === 0 ? a : b).reserve()),
     );
-    expect(new Set(got).size).toBe(10);
+    expect(new Set(got.map((r) => r.counter)).size).toBe(10);
   });
 
   it("refuses a counter more than the gap past the last landed deposit, until one lands", async () => {
-    const lane = new DepositLane(new InMemoryDepositCounters(), 0n);
-    for (let i = 0n; i < SCAN_GAP.depositCounter; i++)
-      expect(await lane.reserve()).toBe(i);
+    const lane = DepositLane.open(new InMemoryDepositCounters(), 0n, null);
+    const reserved = [];
+    for (let i = 0n; i < SCAN_GAP.depositCounter; i++) {
+      const r = await lane.reserve();
+      expect(r.counter).toBe(i);
+      reserved.push(r);
+    }
     await expect(lane.reserve()).rejects.toBeInstanceOf(ScanGapError);
-    await lane.landed(5n);
-    expect(await lane.reserve()).toBe(SCAN_GAP.depositCounter);
+    await lane.landed(reserved[5]);
+    expect((await lane.reserve()).counter).toBe(SCAN_GAP.depositCounter);
   });
 
   it("resumes past every counter a restore found and never moves backwards", async () => {
     const store = new InMemoryDepositCounters();
-    const lane = new DepositLane(store, 2n);
+    const lane = DepositLane.open(store, 2n, null);
     await lane.resume({ lane: 2n, highestCounter: 6n });
     expect(await lane.state()).toEqual({ next: 7n, landedHigh: 6n });
     await lane.resume({ lane: 2n, highestCounter: 3n });
@@ -59,7 +80,21 @@ describe("deposit lanes", () => {
     await expect(lane.resume({ lane: 1n, highestCounter: 0n })).rejects.toThrow(
       /not lane 2/,
     );
-    expect(await lane.reserve()).toBe(7n);
+    expect((await lane.reserve()).counter).toBe(7n);
+  });
+
+  it("after a seed-only restore a device enrols one past every restored lane, never a restored one", () => {
+    expect(laneAfterSeedRestore([])).toBe(0n);
+    const restored = [
+      { lane: 0n, highestCounter: 3n },
+      { lane: 2n, highestCounter: 0n },
+    ];
+    const lane = laneAfterSeedRestore(restored);
+    expect(lane).toBe(3n);
+    expect(restored.map((r) => r.lane)).not.toContain(lane);
+    expect(() =>
+      DepositLane.open(new InMemoryDepositCounters(), lane, 2n),
+    ).not.toThrow();
   });
 
   it("gives up with a typed error when every write loses to another writer", async () => {
@@ -71,7 +106,7 @@ describe("deposit lanes", () => {
       }),
       compareAndSet: async () => false,
     };
-    await expect(new DepositLane(racing, 0n).reserve()).rejects.toThrow(
+    await expect(DepositLane.open(racing, 0n, null).reserve()).rejects.toThrow(
       /lost to another writer/,
     );
   });

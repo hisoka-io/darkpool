@@ -23,6 +23,7 @@ import {
   psiFromCek,
 } from "../note/note.js";
 import {
+  type AddressIndex,
   addressNullifierScalar,
   type FullViewingKey,
   type IssuedAddress,
@@ -262,9 +263,22 @@ export async function paymentOutputOf(
   );
 }
 
-/** The nullifier a spend of `owned` publishes, under the compliance key the note was minted with. */
+/** The address an owned note sits at on `chainId`: its index and, for an account holder, the account. */
+export function ownedIndex(chainId: bigint, owned: OwnedNote): AddressIndex {
+  return {
+    chainId,
+    d: owned.d,
+    account:
+      owned.holder.kind === "account"
+        ? { accountId: owned.holder.accountId }
+        : null,
+  };
+}
+
+/** The nullifier a spend of `owned` on `chainId` publishes, under the compliance key the note was minted with. */
 export async function ownedNullifier(
   fvk: FullViewingKey,
+  chainId: bigint,
   owned: OwnedNote,
   cMint: AffinePoint,
 ): Promise<bigint> {
@@ -273,7 +287,7 @@ export async function ownedNullifier(
       `compliance key x 0x${cMint.x.toString(16)} is not the note's C_mint.x 0x${owned.note.cMintX.toString(16)}`,
     );
   return nullifier(
-    await addressNullifierScalar(fvk, owned.d),
+    await addressNullifierScalar(fvk, ownedIndex(chainId, owned)),
     cMint,
     owned.note.psi,
     owned.leafIndex,

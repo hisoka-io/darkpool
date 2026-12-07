@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest";
 import { TAG } from "../note/tags";
 import { taggedHash } from "../note/sponge";
 import { FR_MODULUS } from "../note/grumpkin";
+import { deriveAddress } from "../keys/account";
 import {
   addressGenerationKey,
   addressOwner,
   decodeAddress,
   decodeInvoice,
-  deriveAddress,
   encodeAddress,
   encodeInvoice,
   incomingViewingKey,
@@ -30,7 +30,6 @@ const ACCOUNT_ID = 0x0a11ce5n;
 const TERMS = {
   assetId: 0x1234n + CHAIN * (1n << 160n),
   value: 1_000n,
-  id: 0x1d5n,
   expiry: 2_000_000n,
 };
 
@@ -64,7 +63,7 @@ describe("invoices", () => {
       expect(read).toEqual(signed);
       expect(await decodeInvoice(text.toUpperCase())).toEqual(signed);
       await expect(verifyInvoice(read, CHAIN, 1_000n)).resolves.toBeUndefined();
-      expect(invoiceMemo(read.invoice, 7n)).toEqual([TERMS.id, 7n]);
+      expect(invoiceMemo(read.invoice, 7n)).toEqual([signed.invoice.id, 7n]);
     }
   });
 
@@ -83,7 +82,7 @@ describe("invoices", () => {
       verify({ ...signed, invoice: { ...signed.invoice, ...patch } });
     expect(await altered({ assetId: TERMS.assetId + 1n })).toBe("SIGNATURE");
     expect(await altered({ value: TERMS.value - 1n })).toBe("SIGNATURE");
-    expect(await altered({ id: TERMS.id + 1n })).toBe("SIGNATURE");
+    expect(await altered({ id: signed.invoice.id + 1n })).toBe("SIGNATURE");
     expect(await altered({ expiry: TERMS.expiry + 1n })).toBe("SIGNATURE");
     expect(
       await altered({
@@ -127,9 +126,15 @@ describe("invoices", () => {
     expect(
       await reason(signInvoice(spending, key, { ...TERMS, value: 0n })),
     ).toBe("NON_CANONICAL");
-    expect(await reason(signInvoice(spending, key, { ...TERMS, id: 0n }))).toBe(
-      "NON_CANONICAL",
-    );
+    expect(
+      await reason(
+        invoiceMessage({ ...signed.invoice, id: 0n }).then(() => undefined),
+      ),
+    ).toBe("NON_CANONICAL");
+    const ids = new Set<bigint>();
+    for (let i = 0; i < 8; i++)
+      ids.add((await signInvoice(spending, key, TERMS)).invoice.id);
+    expect(ids.size).toBe(8);
     for (const bad of [
       { assetId: 0n },
       { assetId: 1n << 232n },
@@ -224,7 +229,7 @@ describe("invoices", () => {
       await matchInvoice(invoice, { ...paid, value: TERMS.value - 1n }),
     ).toBe("SHORT");
     expect(
-      await matchInvoice(invoice, { ...paid, memo: [TERMS.id + 1n, 0n] }),
+      await matchInvoice(invoice, { ...paid, memo: [invoice.id + 1n, 0n] }),
     ).toBe("OTHER_ID");
     expect(
       await matchInvoice(invoice, {
@@ -252,7 +257,7 @@ describe("invoices", () => {
       TERMS.assetId,
       TERMS.value,
       TERMS.expiry,
-      TERMS.id,
+      invoice.id,
     ].map((w) => new Fr(w));
     const m = await invoiceMessage(invoice);
     expect(m).toBe(

@@ -11,19 +11,23 @@ import {
   GRUMPKIN_ORDER,
   mul,
   pointFromX,
+  SCHNORR_NONCE_TAG,
   schnorrVerify,
 } from "../note/grumpkin";
+import { FROST_TAG, FROST_TAG_LABELS } from "../frost/ciphersuites/grumpkin";
+import { DLEQ_NONCE_TAG, DLEQ_TAG } from "../threshold/decrypt";
 import { accountNullifierScalar, accountOwner, keyOwner } from "../note/note";
 import { TAG_LABELS, TAG } from "../note/tags";
 import { taggedHash } from "../note/sponge";
+import { deriveAddress } from "../keys/account";
 import {
+  type AddressIndex,
   addressGenerationKey,
   addressNullifierScalar,
   addressTweaks,
   addressViewingKey,
   AddressMismatchError,
   assertNoteMatchesAddress,
-  deriveAddress,
   deriveGroupViewing,
   incomingViewingKey,
   KEY_LABELS,
@@ -39,7 +43,7 @@ import {
   samePoint,
 } from "../keys";
 
-// Pinned since the key tree's first prototype: SK_ROOT and every derived value below.
+// SK_ROOT and every derived value below; the Noir keytree_parity crate pins the same values.
 const SK_ROOT =
   0x0b1e55ed5eed0f4a110001c0ffee000000000000000000000000000000000001n;
 const GROUP_SECRET =
@@ -47,6 +51,14 @@ const GROUP_SECRET =
 const CHAIN = 1n;
 const ACCOUNT_ID =
   0x0a11ce000000000000000000000000000000000000000000000000000000000dn;
+const OTHER_ACCOUNT_ID = 0x0b0bn;
+
+/** Key address `d` on `CHAIN`. */
+const K = (d: bigint, chainId = CHAIN): AddressIndex => ({
+  chainId,
+  d,
+  account: null,
+});
 
 const GOLDEN = {
   ask: 0x076a61387fbc165515d35f6f177f16c98b0c4d07e3ea04a5c19a6be279d761f9n,
@@ -67,20 +79,21 @@ const GOLDEN = {
     x: 0x2399ae7aa2d86dda0311d6f9087df4bc6dcdbe8e7d6b93a7f671f0cca38f43cen,
     y: 0x11831becc89833c8f7a64c343fc19cc3c85a3a27236a2dbfa63f0cb612d1a39bn,
   },
-  rn0: 0x1a05d0084f86615deb400192dde59ad8975be963332e52815024169b422c3e84n,
-  nk0: 0x2eb1639426901a7aa6468ff2205d239e61e9f7376e75cd43519b96105ced78a3n,
-  nk1: 0x11df38ef271bcab2204631643a6926a0fc0e1a1f0a7cfc0a250098f8fb76961dn,
+  rn0: 0x0edb946b65ed0ccbc9f29803c008de4b43956737e37e3e02245c4dc6e8022c3fn,
+  nk0: 0x238727f73cf6c5e884f92663028067110e23750c1ec5b8c425d3cd3c02c3665en,
+  // Address 3 wraps past q: nk + rn_3 >= q, so its witness is nk + rn_3 - q.
+  nk3: 0x0d61406aac5525155622727e6b7967df46da837325760198859628e4d6f5a695n,
   address0: {
     AK: {
-      x: 0x22024684cd32c8d9bd2be411494992fdce1e6913676e40eef1e93b1e73e226acn,
-      y: 0x253038e8d37eaa67a457868ef0304c8880aa2cf9cf28257bbc6c5303647c170dn,
+      x: 0x0aa1c5c0ad60cf3adb4d7dd073ce7df76d6cb949c400ac820677524c53ce18dan,
+      y: 0x1d5bda4f2256cc42e4c15fb4ee5f546fa98382aaa5a838f116d686cddd3a419fn,
     },
-    nkX: 0x17f8cce36c9fedef79beb1f7f7648bf4186a75ce54f7d26a7d3b37c2e6a67ae1n,
-    viewX: 0x0907c93548ed54ec82ea512e005fe72c7929198936c5e8e648fa430263102e86n,
-    owner: 0x03e9e07cb0755fc30813d45cf36912a706e9205f94743f342f1931bba1729b20n,
+    nkX: 0x19bdbdd119707a806568cef4d38912a0be8b588fc815cd929851ea3ba3afe3c5n,
+    viewX: 0x1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278n,
+    owner: 0x24700e466a10b090caba639a4560fb8539f0ab8c4e361dc8e6e4eb78583cb180n,
   },
-  address1Owner:
-    0x022e6fa659ae81ce7f1ac13dd6dad790f50e58e494979df871b4e1dcaf7fe52en,
+  address3Owner:
+    0x2be1bb32876b1eb6f066434bb48bc2660996fa69b2c80278223d49d2fcca115an,
   groupNk: 0x22ce469feefbf0cc6f1dfbaf616048b1b00c05673eb704febff18405b161ebban,
   groupV: 0x1ecfad3f4ed63c12c60e35483fa49ea4687ae380d62642062ecf08453d0864fan,
 };
@@ -141,6 +154,22 @@ describe("key tree", () => {
       expect(labels).not.toContain(TAG_LABELS[name]);
       expect(tags).not.toContain(TAG[name]);
     }
+    // Tags the signers and the compliance decryption hold outside both registries.
+    const outside: [string, bigint][] = [
+      ["hisoka.howl.schnorr.nonce", SCHNORR_NONCE_TAG],
+      ...(Object.keys(FROST_TAG) as (keyof typeof FROST_TAG)[]).map(
+        (n): [string, bigint] => [FROST_TAG_LABELS[n], FROST_TAG[n]],
+      ),
+      ["hisoka.compliance.dleq", DLEQ_TAG],
+      ["hisoka.compliance.dleq.nonce", DLEQ_NONCE_TAG],
+    ];
+    const every = [...tags, ...Object.values(TAG)];
+    for (const [label, tag] of outside) {
+      expect(tagOf(label)).toBe(tag);
+      expect(labels).not.toContain(label);
+      expect(every).not.toContain(tag);
+    }
+    expect(new Set(outside.map(([, t]) => t)).size).toBe(outside.length);
   });
 
   it("a KDF refuses the wrong number of words and a non-canonical word", async () => {
@@ -166,9 +195,9 @@ describe("key tree", () => {
     expect(fvk.ovk).toBe(GOLDEN.ovk);
     expect(ivk.NK).toEqual(GOLDEN.NK);
     expect(ivk.V).toEqual(GOLDEN.V);
-    expect((await addressTweaks(fvk.dk, 0n)).rn).toBe(GOLDEN.rn0);
-    expect(await addressNullifierScalar(fvk, 0n)).toBe(GOLDEN.nk0);
-    expect(await addressNullifierScalar(fvk, 1n)).toBe(GOLDEN.nk1);
+    expect((await addressTweaks(fvk.dk, K(0n))).rn).toBe(GOLDEN.rn0);
+    expect(await addressNullifierScalar(fvk, K(0n))).toBe(GOLDEN.nk0);
+    expect(await addressNullifierScalar(fvk, K(3n))).toBe(GOLDEN.nk3);
     const a0 = await deriveAddress(gen, CHAIN, 0n);
     expect({
       AK: a0.address.authority,
@@ -177,8 +206,8 @@ describe("key tree", () => {
       owner: a0.owner,
     }).toEqual(GOLDEN.address0);
     expect(a0.owner).toBe(await keyOwner(a0.address.authority, a0.address.nkX));
-    expect((await deriveAddress(gen, CHAIN, 1n)).owner).toBe(
-      GOLDEN.address1Owner,
+    expect((await deriveAddress(gen, CHAIN, 3n)).owner).toBe(
+      GOLDEN.address3Owner,
     );
     const group = await deriveGroupViewing(GROUP_SECRET, await fixedBase(42n));
     expect({ nk: group.nk, v: group.v }).toEqual({
@@ -192,8 +221,8 @@ describe("key tree", () => {
     const { fvk, gen } = await fixture();
     let wrapped = 0;
     for (let d = 0n; d < 24n; d++) {
-      const { rn } = await addressTweaks(fvk.dk, d);
-      const witness = await addressNullifierScalar(fvk, d);
+      const { rn } = await addressTweaks(fvk.dk, K(d));
+      const witness = await addressNullifierScalar(fvk, K(d));
       expect(witness).toBe(accountNullifierScalar(fvk.nk, rn));
       expect(witness < FR_MODULUS).toBe(true);
       const issued = await deriveAddress(gen, CHAIN, d);
@@ -206,6 +235,26 @@ describe("key tree", () => {
       }
     }
     expect(wrapped).toBeGreaterThan(0);
+  });
+
+  it("known limits of additive tweaks: dk with one address's v_d gives v, and dk with one spend witness w_d gives nk", async () => {
+    const { fvk, ivk, gen } = await fixture();
+    // `dk` and the public points are what the address generation key holds; the incoming viewing key holds them too.
+    const recover = async (scalar: bigint, r: bigint, base: AffinePoint) => {
+      const found = [];
+      for (const c of [modOrder(scalar - r), modOrder(-scalar - r)])
+        if (samePoint(await mulBaseModOrder(c, "candidate"), base))
+          found.push(c);
+      return found;
+    };
+    for (const d of [3n, 5n]) {
+      const issued = await deriveAddress(gen, CHAIN, d);
+      const { rn, rv } = await addressTweaks(gen.dk, K(d));
+      const { vd } = await addressViewingKey(ivk, issued);
+      expect(await recover(vd, rv, gen.V)).toEqual([fvk.v]);
+      const w = await addressNullifierScalar(fvk, K(d));
+      expect(await recover(w, rn, gen.NK)).toEqual([fvk.nk]);
+    }
   });
 
   it("a scalar in [p, q) is proven by its negation, which shares the point's x", async () => {
@@ -223,15 +272,19 @@ describe("key tree", () => {
     expect(() => xOnlyScalar(GRUMPKIN_ORDER, "s")).toThrow(/zero modulo/);
   });
 
-  it("two addresses share no item: no point, handle, owner or difference of points repeats", async () => {
+  it("two addresses share no item: across indexes, forms, accounts and chains no point, handle, owner or difference of points repeats", async () => {
     const { gen } = await fixture();
     const issued = [];
-    for (let d = 0n; d < 6n; d++) {
-      issued.push(await deriveAddress(gen, CHAIN, d));
-      issued.push(
-        await deriveAddress(gen, CHAIN, d + 100n, { accountId: ACCOUNT_ID }),
-      );
-    }
+    for (let d = 0n; d < 4n; d++)
+      for (const chain of [CHAIN, 10n]) {
+        issued.push(await deriveAddress(gen, chain, d));
+        issued.push(
+          await deriveAddress(gen, chain, d, { accountId: ACCOUNT_ID }),
+        );
+        issued.push(
+          await deriveAddress(gen, chain, d, { accountId: OTHER_ACCOUNT_ID }),
+        );
+      }
     const items = issued.flatMap((i) => [
       i.address.authority.x,
       i.address.nkX,
@@ -270,9 +323,12 @@ describe("key tree", () => {
     const { gen } = await fixture();
     const a = await deriveAddress(gen, CHAIN, 3n, { accountId: ACCOUNT_ID });
     const k = await deriveAddress(gen, CHAIN, 3n);
-    expect(a.address.authority).toEqual(k.address.authority);
-    expect(a.address.nkX).toBe(k.address.nkX);
-    expect(a.blind).toBe(await kdf(KEY_LABELS.DIV_BLIND, [gen.dk, 3n]));
+    expect(a.address.authority).not.toEqual(k.address.authority);
+    expect(a.address.nkX).not.toBe(k.address.nkX);
+    expect(a.address.viewX).not.toBe(k.address.viewX);
+    expect(a.blind).toBe(
+      await kdf(KEY_LABELS.DIV_BLIND, [gen.dk, CHAIN, 3n, ACCOUNT_ID]),
+    );
     expect(a.address.handle).toBe(
       (
         await taggedHash(TAG.HANDLE, [new Fr(ACCOUNT_ID), new Fr(a.blind!)])
@@ -301,7 +357,17 @@ describe("key tree", () => {
       SK_ROOT,
       accountRoot,
       GOLDEN.ask,
-      modOrder(GOLDEN.ask + (await addressTweaks(fvk.dk, 0n)).ra),
+      modOrder(GOLDEN.ask + (await addressTweaks(fvk.dk, K(0n))).ra),
+      modOrder(
+        GOLDEN.ask +
+          (
+            await addressTweaks(fvk.dk, {
+              chainId: CHAIN,
+              d: 0n,
+              account: { accountId: ACCOUNT_ID },
+            })
+          ).ra,
+      ),
       await spending.keystoreSecret(
         CHAIN,
         "0x00000000000000000000000000000000000000a1",
@@ -322,7 +388,7 @@ describe("key tree", () => {
     const { spending, fvk, ivk, gen } = await fixture();
     const issued = await deriveAddress(gen, CHAIN, 2n);
     const m = 0x5eedn;
-    const sig = await spending.sign(m, { d: 2n });
+    const sig = await spending.sign(m, { at: K(2n) });
     expect(
       await schnorrVerify(issued.address.authority, { r: sig.R, z: sig.z }, m),
     ).toBe(true);
@@ -356,8 +422,8 @@ describe("key tree", () => {
   it("a signature for address d verifies under the spend equation for the address's own AK_d", async () => {
     const { spending, gen } = await fixture();
     for (const d of [0n, 3n]) {
-      const sig = await spending.sign(0x5eedn, { d, auxRand: 0x99n });
-      const { ra } = await addressTweaks(gen.dk, d);
+      const sig = await spending.sign(0x5eedn, { at: K(d), auxRand: 0x99n });
+      const { ra } = await addressTweaks(gen.dk, K(d));
       expect(sig.AK).toEqual(
         (await deriveAddress(gen, CHAIN, d)).address.authority,
       );
@@ -378,15 +444,15 @@ describe("key tree", () => {
   it("nonces never repeat across addresses, messages or randomness, so two responses never yield ask", async () => {
     const { spending, gen } = await fixture();
     const m = 0x5eedn;
-    const s0 = await spending.sign(m, { d: 0n, auxRand: 0n });
-    const s1 = await spending.sign(m, { d: 1n, auxRand: 0n });
-    expect(await spending.sign(m, { d: 0n, auxRand: 0n })).toEqual(s0);
+    const s0 = await spending.sign(m, { at: K(0n), auxRand: 0n });
+    const s1 = await spending.sign(m, { at: K(1n), auxRand: 0n });
+    expect(await spending.sign(m, { at: K(0n), auxRand: 0n })).toEqual(s0);
     const rs = [
       s0.R.x,
       s1.R.x,
-      (await spending.sign(m + 1n, { d: 0n, auxRand: 0n })).R.x,
-      (await spending.sign(m, { d: 0n, auxRand: 1n })).R.x,
-      (await spending.sign(m, { d: 0n })).R.x,
+      (await spending.sign(m + 1n, { at: K(0n), auxRand: 0n })).R.x,
+      (await spending.sign(m, { at: K(0n), auxRand: 1n })).R.x,
+      (await spending.sign(m, { at: K(0n) })).R.x,
     ];
     expect(new Set(rs).size).toBe(rs.length);
     const inv = (x: bigint): bigint => {
@@ -398,8 +464,8 @@ describe("key tree", () => {
       }
       return result;
     };
-    const ra0 = (await addressTweaks(gen.dk, 0n)).ra;
-    const ra1 = (await addressTweaks(gen.dk, 1n)).ra;
+    const ra0 = (await addressTweaks(gen.dk, K(0n))).ra;
+    const ra1 = (await addressTweaks(gen.dk, K(1n))).ra;
     const e0 = await challenge(s0.R, s0.AK, m);
     const e1 = await challenge(s1.R, s1.AK, m);
     const candidate = modOrder(
@@ -424,7 +490,7 @@ describe("key tree", () => {
   it("a FROST response tweaked by e * ra_d verifies for AK_d, and a response outside (0, p) is refused", async () => {
     const { gen } = await fixture();
     const issued = await deriveAddress(gen, CHAIN, 3n);
-    const { ra } = await addressTweaks(gen.dk, 3n);
+    const { ra } = await addressTweaks(gen.dk, K(3n));
     const message = 0x5eedn;
     for (let attempt = 1n; ; attempt++) {
       const nonce = (0xabcdefn * attempt) % FR_MODULUS;

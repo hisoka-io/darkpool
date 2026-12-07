@@ -66,7 +66,7 @@ const EXPIRY_BYTES = 8;
 const ITEM_HEADER_BYTES = 2;
 const PARITY_BIT = 1n << 255n;
 const TWO_POW_64 = 1n << 64n;
-// The prefixes of the string format the reboot removed: base58check bodies after an underscore.
+// Prefixes of base58check strings no current wallet issues (a body after an underscore); refused before any parse.
 const REMOVED_PREFIXES = ["hiso_", "hisopub_"];
 
 export type AddressDecodeFailure =

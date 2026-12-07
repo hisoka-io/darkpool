@@ -7,6 +7,7 @@ import {
 import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
 import { SpendingKey } from "./account.js";
 import { kdf, KEY_LABELS } from "./labels.js";
+import { assertRestorable } from "./scan.js";
 
 export class SeedError extends Error {
   constructor(message: string) {
@@ -158,7 +159,12 @@ export class SeedRoot {
     return new SeedRoot(await kdf(KEY_LABELS.SIGNER_ROOT, chunkWords(first)));
   }
 
-  account(k: bigint): Promise<SpendingKey> {
+  /**
+   * Account `k`, refused when a seed-only restore would not reach it: `highestActive` is the highest account with
+   * activity on chain (null: none), and account `k + 1` opens only once account `k` has some.
+   */
+  async account(k: bigint, highestActive: bigint | null): Promise<SpendingKey> {
+    assertRestorable("account", k, highestActive);
     return SpendingKey.derive(this.#root, k);
   }
 

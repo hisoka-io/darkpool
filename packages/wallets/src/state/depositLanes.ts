@@ -37,6 +37,24 @@ export interface RestoredDepositLane {
 
 const MAX_CONTENDED_WRITES = 16;
 
+const RESERVED: unique symbol = Symbol("deposit reservation");
+
+/** A counter a lane consumed for one deposit. Only `DepositLane.reserve` makes one, and `assembleDeposit` takes
+ *  nothing else, so every deposit sits on a lane and counter a seed-only restore scans. */
+export class DepositReservation {
+  readonly lane: bigint;
+  readonly counter: bigint;
+
+  constructor(key: typeof RESERVED, lane: bigint, counter: bigint) {
+    if (key !== RESERVED)
+      throw new DepositLaneError(
+        "a reservation comes only from DepositLane.reserve",
+      );
+    this.lane = lane;
+    this.counter = counter;
+  }
+}
+
 const sameState = (a: DepositLaneState | null, b: DepositLaneState | null) =>
   a === null || b === null
     ? a === b
@@ -47,16 +65,25 @@ const max = (a: bigint | null, b: bigint | null): bigint | null =>
 
 /**
  * A device's deposit lane. Counters only move forward: a reserved counter whose deposit never lands is skipped for
- * good, never reissued. `reserve` refuses a counter a seed-only restore could not find (more than the counter gap
- * past the highest landed one), so the wallet waits for a pending deposit to land instead of making one no restore
- * would see.
+ * good, never reissued. `open` refuses a lane and `reserve` a counter that a seed-only restore could not find (more
+ * than the lane gap past the highest lane with a landed deposit, more than the counter gap past the highest landed
+ * counter), so the wallet waits for a pending deposit to land instead of making one no restore would see.
  */
 export class DepositLane {
-  constructor(
+  private constructor(
     private readonly persistence: DepositCounterPersistence,
     readonly lane: bigint,
-  ) {
+  ) {}
+
+  /** Lane `lane` over its durable store; `highestUsedLane` is the highest lane with a landed deposit (null: none). */
+  static open(
+    persistence: DepositCounterPersistence,
+    lane: bigint,
+    highestUsedLane: bigint | null,
+  ): DepositLane {
     if (lane < 0n) throw new DepositLaneError(`lane ${lane} is negative`);
+    assertLaneEnrollable(lane, highestUsedLane);
+    return new DepositLane(persistence, lane);
   }
 
   async state(): Promise<DepositLaneState> {
@@ -66,15 +93,21 @@ export class DepositLane {
   }
 
   /** The counter for the next deposit, durably consumed before it is returned. */
-  async reserve(): Promise<bigint> {
-    return this.#update((s) => {
+  async reserve(): Promise<DepositReservation> {
+    const counter = await this.#update((s) => {
       assertRestorable("depositCounter", s.next, s.landedHigh);
       return [{ next: s.next + 1n, landedHigh: s.landedHigh }, s.next];
     });
+    return new DepositReservation(RESERVED, this.lane, counter);
   }
 
-  /** Records that the deposit under `counter` landed. */
-  async landed(counter: bigint): Promise<void> {
+  /** Records that the deposit under `reservation` landed. */
+  async landed(reservation: DepositReservation): Promise<void> {
+    const { counter } = reservation;
+    if (reservation.lane !== this.lane)
+      throw new DepositLaneError(
+        `a reservation on lane ${reservation.lane} landed, not one on lane ${this.lane}`,
+      );
     await this.#update((s) => {
       if (counter < 0n || counter >= s.next)
         throw new DepositLaneError(
@@ -87,7 +120,12 @@ export class DepositLane {
     });
   }
 
-  /** After a restore: move past every counter the chain shows on this lane. Never moves backwards. */
+  /**
+   * After a restore, on a lane whose durable store survived (PSS or the device's own storage): move past every
+   * counter the chain shows. Never moves backwards. A seed-only restore with no surviving store does not resume a
+   * restored lane, since a deposit pending at the wipe may still land on its next counter; it enrols
+   * `laneAfterSeedRestore` instead.
+   */
   async resume(restored: RestoredDepositLane | undefined): Promise<void> {
     if (restored === undefined) return;
     if (restored.lane !== this.lane)
@@ -147,4 +185,18 @@ export function assertLaneEnrollable(
   highestUsedLane: bigint | null,
 ): void {
   assertRestorable("depositLane", lane, highestUsedLane);
+}
+
+/**
+ * The lane a device enrols after a seed-only restore with no surviving counter store: one past every lane the restore
+ * found. A restored lane may still carry a deposit pending at the wipe on its next counter, and reusing that counter
+ * would publish one `eph_pub.x` on two deposits. Inside the lane gap, so a later restore finds it.
+ */
+export function laneAfterSeedRestore(
+  restored: readonly RestoredDepositLane[],
+): bigint {
+  return restored.reduce(
+    (next, r) => (r.lane + 1n > next ? r.lane + 1n : next),
+    0n,
+  );
 }

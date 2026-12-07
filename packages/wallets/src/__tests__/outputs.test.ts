@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { fixedBase } from "../note/grumpkin";
 import { accountOwner, addressHandle, keyOwner } from "../note/note";
+import { deriveAddress } from "../keys/account";
 import {
   addressGenerationKey,
   changeBlind,
-  deriveAddress,
   incomingViewingKey,
   type PaymentAddress,
   SpendingKey,
@@ -146,7 +146,7 @@ describe("outputs minted off circuit", () => {
         expect(output.note.owner).not.toBe(issued.owner);
       }
       await expect(
-        ownedNullifier(fvk, input, await fixedBase(C_SECRET + 1n)),
+        ownedNullifier(fvk, 1n, input, await fixedBase(C_SECRET + 1n)),
       ).rejects.toThrow(/not the note's C_mint.x/);
     }
   });

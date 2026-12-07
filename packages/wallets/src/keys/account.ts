@@ -73,6 +73,17 @@ export interface AddressTweaks {
   readonly rv: bigint;
 }
 
+/**
+ * Where an address sits in the account: its chain, its index `d` and the keystore account it belongs to (null for a
+ * key address). Every per-address tweak and blind absorbs all three, so the key form and each account form of one
+ * index, and one index on two chains, are unrelated addresses.
+ */
+export interface AddressIndex {
+  readonly chainId: bigint;
+  readonly d: bigint;
+  readonly account: KeystoreAccountRef | null;
+}
+
 /** An address the wallet issued: its index and, for an account address, the account and the blind its handle opens
  *  with. */
 export interface IssuedAddress {
@@ -83,19 +94,39 @@ export interface IssuedAddress {
   readonly blind: bigint | null;
 }
 
-export async function addressTweaks(
-  dk: bigint,
-  d: bigint,
-): Promise<AddressTweaks> {
+export function indexOf(issued: IssuedAddress): AddressIndex {
   return {
-    ra: nonZero(await kdf(KEY_LABELS.DIV_AK, [dk, d]), "ra_d"),
-    rn: nonZero(await kdf(KEY_LABELS.DIV_NK, [dk, d]), "rn_d"),
-    rv: nonZero(await kdf(KEY_LABELS.DIV_V, [dk, d]), "rv_d"),
+    chainId: issued.address.chainId,
+    d: issued.d,
+    account: issued.account,
   };
 }
 
-export async function addressBlind(dk: bigint, d: bigint): Promise<bigint> {
-  return nonZero(await kdf(KEY_LABELS.DIV_BLIND, [dk, d]), "blind_d");
+function indexWords(dk: bigint, at: AddressIndex): bigint[] {
+  if (at.d < 0n) throw new KeyTreeError(`address index ${at.d} is negative`);
+  return [dk, at.chainId, at.d, at.account?.accountId ?? 0n];
+}
+
+export async function addressTweaks(
+  dk: bigint,
+  at: AddressIndex,
+): Promise<AddressTweaks> {
+  const words = indexWords(dk, at);
+  return {
+    ra: nonZero(await kdf(KEY_LABELS.DIV_AK, words), "ra_d"),
+    rn: nonZero(await kdf(KEY_LABELS.DIV_NK, words), "rn_d"),
+    rv: nonZero(await kdf(KEY_LABELS.DIV_V, words), "rv_d"),
+  };
+}
+
+export async function addressBlind(
+  dk: bigint,
+  at: AddressIndex,
+): Promise<bigint> {
+  return nonZero(
+    await kdf(KEY_LABELS.DIV_BLIND, indexWords(dk, at)),
+    "blind_d",
+  );
 }
 
 async function tweak(base: AffinePoint, r: bigint, role: string) {
@@ -104,8 +135,10 @@ async function tweak(base: AffinePoint, r: bigint, role: string) {
 
 /**
  * Address `d` in form A: `AK_d = AK + ra_d*G`, `NK_d = NK + rn_d*G`, `V_d = V + rv_d*G` with independent tweaks
- * from `dk`, so no point and no difference of points repeats across addresses. An account address adds
- * `handle_d = H_HANDLE([account_id, blind_d])` with its own blind and the owner commits to it instead of `AK_d`.
+ * from `dk`, the chain and the form, so no point and no difference of points repeats across addresses, forms or
+ * chains. An account address adds `handle_d = H_HANDLE([account_id, blind_d])` with its own blind and the owner
+ * commits to it instead of `AK_d`. Internal to the package: a wallet issues through `issueAddress`, which refuses an
+ * index a seed-only restore would not reach.
  */
 export async function deriveAddress(
   gen: AddressGenerationKey,
@@ -113,8 +146,9 @@ export async function deriveAddress(
   d: bigint,
   account?: KeystoreAccountRef,
 ): Promise<IssuedAddress> {
-  const t = await addressTweaks(gen.dk, d);
-  const blind = account === undefined ? null : await addressBlind(gen.dk, d);
+  const at: AddressIndex = { chainId, d, account: account ?? null };
+  const t = await addressTweaks(gen.dk, at);
+  const blind = account === undefined ? null : await addressBlind(gen.dk, at);
   const handle =
     account === undefined || blind === null
       ? null
@@ -137,21 +171,21 @@ export async function deriveAddress(
   };
 }
 
-/** `AK_d` of address `d`: the key a key-owned note at that address is signed under (`SpendingKey.sign` with `d`). */
+/** `AK_d` of the address at `at`: the key a key-owned note there is signed under (`SpendingKey.sign` with `at`). */
 export async function addressAuthority(
   key: { readonly AK: AffinePoint; readonly dk: bigint },
-  d: bigint,
+  at: AddressIndex,
 ): Promise<AffinePoint> {
-  return tweak(key.AK, (await addressTweaks(key.dk, d)).ra, "ra_d");
+  return tweak(key.AK, (await addressTweaks(key.dk, at)).ra, "ra_d");
 }
 
-/** The nullifier scalar a spend of a note at address `d` proves: `nk + rn_d mod q`, below p (`accountNullifierScalar`,
- *  the one witness rule for both owner kinds). */
+/** The nullifier scalar a spend of a note at `at` proves: `nk + rn_d mod q`, below p (`accountNullifierScalar`, the
+ *  one witness rule for both owner kinds). */
 export async function addressNullifierScalar(
   fvk: FullViewingKey,
-  d: bigint,
+  at: AddressIndex,
 ): Promise<bigint> {
-  const { rn } = await addressTweaks(fvk.dk, d);
+  const { rn } = await addressTweaks(fvk.dk, at);
   return accountNullifierScalar(fvk.nk, rn);
 }
 
@@ -159,7 +193,7 @@ export async function addressViewingKey(
   ivk: IncomingViewingKey,
   issued: IssuedAddress,
 ): Promise<AddressViewingKey> {
-  const { rv } = await addressTweaks(ivk.dk, issued.d);
+  const { rv } = await addressTweaks(ivk.dk, indexOf(issued));
   const vd = xOnlyScalar(ivk.v + rv, "v_d");
   if ((await fixedBase(vd)).x !== issued.address.viewX)
     throw new KeyTreeError(
@@ -291,24 +325,24 @@ export class SpendingKey {
   }
 
   /**
-   * Signs `message` under `AK_d` of address `d`, or under the account's base `AK` when `d` is omitted (the key an
-   * account registers in its keystore leaf). The signer derives `AK_d` itself from the index, never takes a public
+   * Signs `message` under `AK_d` of the address at `at`, or under the account's base `AK` when `at` is omitted (the key
+   * an account registers in its keystore leaf). The signer derives `AK_d` itself from the index, never takes a public
    * key from its caller, so no caller can pair one nonce with two challenge keys (the double-public-key oracle of
    * MystenLabs/ed25519-unsafe-libs). The nonce is hedged as in BIP 340: it absorbs the secret, `AK_d`, the message
    * and fresh randomness.
    */
   async sign(
     message: bigint,
-    options: { d?: bigint; auxRand?: bigint } = {},
+    options: { at?: AddressIndex; auxRand?: bigint } = {},
   ): Promise<SpendSignature> {
     if (message < 0n || message >= FR_MODULUS)
       throw new KeyTreeError("signed message must be an element of Fr");
     const askD =
-      options.d === undefined
+      options.at === undefined
         ? this.#ask
         : modOrder(
             this.#ask +
-              (await addressTweaks(this.fullViewingKey.dk, options.d)).ra,
+              (await addressTweaks(this.fullViewingKey.dk, options.at)).ra,
           );
     const AK = await mulBaseModOrder(askD, "ask_d");
     const auxRand = options.auxRand ?? freshAuxRand();
@@ -356,9 +390,7 @@ const FIELD_BYTES = 32;
 const TOP_BYTE_MASK = 0x3f;
 const MAX_SAMPLE_ATTEMPTS = 64;
 
-/** A fresh uniform group secret below p, by rejection sampling. Each group, and each re-key after a member leaves,
- *  starts from one drawn by a member who stays; it never derives from anyone's seed. */
-export function newGroupSecret(): bigint {
+function sampleBelowP(what: string): bigint {
   for (let attempt = 0; attempt < MAX_SAMPLE_ATTEMPTS; attempt++) {
     const bytes = globalThis.crypto.getRandomValues(
       new Uint8Array(FIELD_BYTES),
@@ -369,8 +401,20 @@ export function newGroupSecret(): bigint {
     if (candidate !== 0n && candidate < FR_MODULUS) return candidate;
   }
   throw new KeyTreeError(
-    `no group secret below p in ${MAX_SAMPLE_ATTEMPTS} draws; the random source is broken`,
+    `no ${what} below p in ${MAX_SAMPLE_ATTEMPTS} draws; the random source is broken`,
   );
+}
+
+/** A fresh uniform group secret below p, by rejection sampling. Each group, and each re-key after a member leaves,
+ *  starts from one drawn by a member who stays; it never derives from anyone's seed. */
+export function newGroupSecret(): bigint {
+  return sampleBelowP("group secret");
+}
+
+/** A fresh uniform id in [1, p) for a payment request or an invoice. Drawn by the signer, never chosen by its caller:
+ *  ids that count up would let two payers who compare them link two addresses to one payee. */
+export function newRequestId(): bigint {
+  return sampleBelowP("request id");
 }
 
 /** A group's viewing secrets: keyed by the group's fresh random secret and bound to its key `gpk`, never derived from

@@ -29,6 +29,7 @@ import {
   type BoundParams,
   BoundParamsError,
 } from "../note/bound";
+import { deriveAddress } from "../keys/account";
 import {
   AddressMismatchError,
   addressGenerationKey,
@@ -38,9 +39,10 @@ import {
   changeBlind,
   changeEphemeral,
   depositEphemeral,
-  deriveAddress,
   incomingViewingKey,
   type IssuedAddress,
+  AttemptsLostError,
+  InMemoryPaymentAttempts,
   MemoChangeError,
   openPayment,
   PaymentAttemptLog,
@@ -225,21 +227,62 @@ describe("payments, change and sent history", () => {
     expect(delta(5)).toBe(30n);
     expect([0, 1, 2, 3, 4, 6].map(delta)).toEqual([0n, 0n, 0n, 0n, 0n, 0n]);
 
-    const log = new PaymentAttemptLog();
+    const store = new InMemoryPaymentAttempts();
+    const log = new PaymentAttemptLog(store);
     const attempt = {
       firstNullifier: NF0,
+      firstInputLeaf: 7n,
       output: 0n,
       payeeViewX: bob.address.viewX,
       memo: [100n, 7n] as const,
     };
-    log.record(attempt);
-    log.record(attempt);
-    expect(() => log.record({ ...attempt, memo: [130n, 7n] })).toThrow(
+    await log.record(attempt);
+    await log.record(attempt);
+    await expect(log.record({ ...attempt, memo: [130n, 7n] })).rejects.toThrow(
       MemoChangeError,
     );
-    log.record({ ...attempt, firstNullifier: NF0 + 1n, memo: [130n, 7n] });
+    await log.record({
+      ...attempt,
+      firstNullifier: NF0 + 1n,
+      memo: [130n, 7n],
+    });
     const carol = await deriveAddress(payee.gen, CHAIN, 1n);
-    log.record({ ...attempt, payeeViewX: carol.address.viewX, memo: [5n, 5n] });
+    await log.record({
+      ...attempt,
+      payeeViewX: carol.address.viewX,
+      memo: [5n, 5n],
+    });
+  });
+
+  it("the memo rule holds across a restart and a second device over one durable store, and after a seed-only restore", async () => {
+    const payee = await wallet(2n);
+    const bob = await deriveAddress(payee.gen, CHAIN, 0n);
+    const attempt = {
+      firstNullifier: NF0,
+      firstInputLeaf: 7n,
+      output: 0n,
+      payeeViewX: bob.address.viewX,
+      memo: [100n, 7n] as const,
+    };
+    const store = new InMemoryPaymentAttempts();
+    await new PaymentAttemptLog(store).record(attempt);
+    const restarted = new PaymentAttemptLog(store);
+    await expect(
+      restarted.record({ ...attempt, memo: [130n, 7n] }),
+    ).rejects.toThrow(MemoChangeError);
+    await restarted.record(attempt);
+
+    const afterRestore = new PaymentAttemptLog(new InMemoryPaymentAttempts(), {
+      lostThroughLeaf: 7n,
+    });
+    await expect(afterRestore.record(attempt)).rejects.toThrow(
+      AttemptsLostError,
+    );
+    await afterRestore.record({
+      ...attempt,
+      firstNullifier: NF0 + 9n,
+      firstInputLeaf: 8n,
+    });
   });
 
   it("the sender record names the payee for the wallet alone and recovers the sent note from seed and chain", async () => {

@@ -4,8 +4,13 @@ import {
   FR_MODULUS,
   schnorrVerify,
 } from "../note/grumpkin.js";
-import type { IssuedAddress, SpendingKey } from "./account.js";
-import type { PaymentAddress } from "./address.js";
+import {
+  indexOf,
+  type IssuedAddress,
+  newRequestId,
+  type SpendingKey,
+} from "./account.js";
+import { addressOwner, type PaymentAddress } from "./address.js";
 import { kdf, KEY_LABELS } from "./labels.js";
 
 const TWO_POW_64 = 1n << 64n;
@@ -47,33 +52,47 @@ function inRange(name: string, v: bigint, low: bigint, high: bigint): bigint {
   return v;
 }
 
-/** `H_REQUEST([chain_id, core, asset_id, min_value, refund_to, expiry, id])`; the tag keeps it apart from every
- *  spend message, so a request signature never authorises a spend. */
-export async function requestMessage(r: PaymentRequest): Promise<bigint> {
+/**
+ * `H_REQUEST([chain_id, owner, V_d.x, address expiry or 0, core, asset_id, min_value, refund_to, expiry, id])`; the
+ * tag keeps it apart from every spend message, so a request signature never authorises a spend. The address's owner
+ * and `V_d.x` are signed too: an account address's owner commits to its handle, not to the authority item, so a
+ * string whose authority is swapped for someone else's keeps the owner and tag, and only these words make a request
+ * signed by that someone else fail against it.
+ */
+export async function requestMessage(
+  address: PaymentAddress,
+  r: PaymentRequest,
+): Promise<bigint> {
   return kdf(KEY_LABELS.REQUEST, [
     inRange("chain id", r.chainId, 1n, TWO_POW_64),
+    await addressOwner(address),
+    address.viewX,
+    address.expiry ?? 0n,
     inRange("core", r.core, 1n, FR_MODULUS),
     inRange("asset id", r.assetId, 1n, TWO_POW_232),
     inRange("minimum value", r.minValue, 0n, TWO_POW_128),
     BigInt(getAddress(r.refundTo)),
     inRange("expiry", r.expiry, 1n, TWO_POW_64),
-    inRange("request id", r.id, 0n, FR_MODULUS),
+    inRange("request id", r.id, 1n, FR_MODULUS),
   ]);
 }
 
-/** Signed under the address's own `AK_d` (the authority item of either owner kind), by the spending key alone. */
+/** Signed under the address's own `AK_d` (the authority item of either owner kind), by the spending key alone, with a
+ *  request id the signer draws. */
 export async function signPaymentRequest(
   spending: SpendingKey,
   issued: IssuedAddress,
-  request: PaymentRequest,
+  terms: Omit<PaymentRequest, "id">,
 ): Promise<SignedPaymentRequest> {
-  if (request.chainId !== issued.address.chainId)
+  if (terms.chainId !== issued.address.chainId)
     throw new PaymentRequestError(
-      `request chain ${request.chainId} differs from the address's chain ${issued.address.chainId}`,
+      `request chain ${terms.chainId} differs from the address's chain ${issued.address.chainId}`,
     );
-  const signature = await spending.sign(await requestMessage(request), {
-    d: issued.d,
-  });
+  const request: PaymentRequest = { ...terms, id: newRequestId() };
+  const signature = await spending.sign(
+    await requestMessage(issued.address, request),
+    { at: indexOf(issued) },
+  );
   if (
     signature.AK.x !== issued.address.authority.x ||
     signature.AK.y !== issued.address.authority.y
@@ -103,7 +122,7 @@ export async function verifyPaymentRequest(
   const valid = await schnorrVerify(
     address.authority,
     { r: signed.R, z: signed.z },
-    await requestMessage(request),
+    await requestMessage(address, request),
   );
   if (!valid)
     throw new PaymentRequestError(

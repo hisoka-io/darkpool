@@ -103,9 +103,11 @@ export function assertDistinctCeks(ephemerals: readonly bigint[]): void {
     }
 }
 
-/** One built payment output, as the wallet persists it before handing the transaction to anyone. */
+/** One built payment output, as the wallet records it before the transaction leaves the wallet. */
 export interface PaymentAttempt {
   readonly firstNullifier: bigint;
+  /** Leaf index of the first input. */
+  readonly firstInputLeaf: bigint;
   readonly output: bigint;
   readonly payeeViewX: bigint;
   readonly memo: readonly [bigint, bigint];
@@ -120,6 +122,44 @@ export class MemoChangeError extends Error {
   }
 }
 
+export class AttemptsLostError extends Error {
+  constructor(attempt: PaymentAttempt, lostThroughLeaf: bigint) {
+    super(
+      `the payment attempts built before the seed-only restore are lost, and the first input (leaf ${attempt.firstInputLeaf}) existed then (restored through leaf ${lostThroughLeaf}); spend it with a split or a join first, so no retry of an earlier attempt repeats its stream`,
+    );
+    this.name = "AttemptsLostError";
+  }
+}
+
+/**
+ * Durable storage behind the memo rule, injected so the package stays free of storage dependencies (PSS or a device
+ * store supplies it, so every device of the wallet sees one log). `recordOnce` stores `memo` under `key` unless a
+ * memo is stored there already, and resolves to the stored memo (the new one or the earlier one) only once it is
+ * durable.
+ */
+export interface PaymentAttemptStore {
+  recordOnce(
+    key: string,
+    memo: readonly [bigint, bigint],
+  ): Promise<readonly [bigint, bigint]>;
+}
+
+/** A reference store for tests and single-process wallets; it forgets everything on restart. */
+export class InMemoryPaymentAttempts implements PaymentAttemptStore {
+  readonly #memos = new Map<string, readonly [bigint, bigint]>();
+
+  recordOnce(
+    key: string,
+    memo: readonly [bigint, bigint],
+  ): Promise<readonly [bigint, bigint]> {
+    const earlier = this.#memos.get(key);
+    if (earlier !== undefined) return Promise.resolve(earlier);
+    const stored: readonly [bigint, bigint] = [memo[0], memo[1]];
+    this.#memos.set(key, stored);
+    return Promise.resolve(stored);
+  }
+}
+
 const attemptKey = (a: PaymentAttempt): string =>
   `${a.firstNullifier}:${a.output}:${a.payeeViewX}`;
 
@@ -127,19 +167,34 @@ const attemptKey = (a: PaymentAttempt): string =>
  * The memo words sit outside the leaf, so a retry that repeats a payment's ephemeral and leaf with another memo
  * repeats the keystream, and the two ciphertexts give away the memo difference. A retry repeats the ephemeral
  * exactly when it repeats first input, output index and payee, so the wallet rule is: a different memo means a
- * different first input. `record` refuses an attempt that breaks it.
+ * different first input. `record` refuses an attempt that breaks it, against every attempt in the store. After a
+ * seed-only restore the attempts built before it are gone, so a log opened with `lostThroughLeaf` (the last leaf the
+ * restore read) refuses any payment whose first input existed by then: such a note moves through a split or a join,
+ * which carries no memo, before it pays anyone.
  */
 export class PaymentAttemptLog {
-  readonly #memos = new Map<string, readonly [bigint, bigint]>();
+  readonly #store: PaymentAttemptStore;
+  readonly #lostThroughLeaf: bigint | null;
 
-  record(attempt: PaymentAttempt): void {
-    const key = attemptKey(attempt);
-    const earlier = this.#memos.get(key);
+  constructor(
+    store: PaymentAttemptStore,
+    options: { readonly lostThroughLeaf?: bigint } = {},
+  ) {
+    this.#store = store;
+    this.#lostThroughLeaf = options.lostThroughLeaf ?? null;
+  }
+
+  async record(attempt: PaymentAttempt): Promise<void> {
     if (
-      earlier !== undefined &&
-      (earlier[0] !== attempt.memo[0] || earlier[1] !== attempt.memo[1])
+      this.#lostThroughLeaf !== null &&
+      attempt.firstInputLeaf <= this.#lostThroughLeaf
     )
+      throw new AttemptsLostError(attempt, this.#lostThroughLeaf);
+    const stored = await this.#store.recordOnce(attemptKey(attempt), [
+      attempt.memo[0],
+      attempt.memo[1],
+    ]);
+    if (stored[0] !== attempt.memo[0] || stored[1] !== attempt.memo[1])
       throw new MemoChangeError(attempt);
-    this.#memos.set(key, [attempt.memo[0], attempt.memo[1]]);
   }
 }

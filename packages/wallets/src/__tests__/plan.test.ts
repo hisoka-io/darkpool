@@ -6,6 +6,7 @@ import {
   PlanError,
   DEFAULT_PLAN_POLICY,
   type PlannableNote,
+  plannableAddress,
 } from "../tx/plan.js";
 
 const A = "0xaaaa";
@@ -16,11 +17,13 @@ const note = (
   value: bigint,
   assetId = A,
   cMintX = C,
+  address = "0:key",
 ): PlannableNote => ({
   leafIndex,
   assetId,
   value,
   cMintX,
+  address,
 });
 
 describe("planSpend", () => {
@@ -282,5 +285,46 @@ describe("planKeySweep", () => {
   it("skips empty notes and a repeated asset", () => {
     const steps = planKeySweep([note(1, 0n), note(2, 4n)], [A, A]);
     expect(steps.map((s) => s.inputs[0])).toEqual([2]);
+  });
+});
+
+describe("joins at one address", () => {
+  it("folds only notes of one address and holder, and says so when the cover is scattered", () => {
+    const at1 = plannableAddress({ d: 1n, holder: { kind: "key" } });
+    const onAccount = plannableAddress({
+      d: 1n,
+      holder: { kind: "account", accountId: 0xacn },
+    });
+    expect(at1).not.toBe(onAccount);
+    const notes = [
+      note(1, 40n),
+      note(2, 40n, A, C, at1),
+      note(3, 40n, A, C, onAccount),
+      note(4, 30n),
+    ];
+    const plan = planSpend(notes, {
+      op: "WITHDRAW",
+      currentCMintX: C,
+      assetId: A,
+      target: 70n,
+    });
+    expect(plan.steps[0]!.inputs).toEqual([1, 4]);
+    try {
+      planSpend(notes, {
+        op: "WITHDRAW",
+        currentCMintX: C,
+        assetId: A,
+        target: 100n,
+      });
+      throw new Error("planned a join across addresses");
+    } catch (e) {
+      expect(e).toBeInstanceOf(PlanError);
+      expect((e as PlanError).reason).toBe("SCATTERED_ACROSS_ADDRESSES");
+    }
+    expect(spendableBalance(notes, A, C)).toEqual({
+      total: 150n,
+      inOneTx: 40n,
+      withPlan: 70n,
+    });
   });
 });

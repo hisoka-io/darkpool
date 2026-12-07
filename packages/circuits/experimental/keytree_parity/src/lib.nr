@@ -19,7 +19,6 @@ pub global DK: Field = 0x4c9ac68515aa89b3;
 pub global DIV_AK: Field = 0x65c1ad176933e1d2;
 pub global DIV_NK: Field = 0x5bb2b659c72c748a;
 pub global DIV_V: Field = 0x5496670f470f29c4;
-pub global PAY_TAG: Field = 0x5c0717178328bf30;
 pub global OWNER: Field = 0x665812e0bacdba9a;
 
 // Poseidon2 (eprint 2023/323, t = 4, rate 3) with the domain tag in the capacity word (SAFE, eprint 2023/522):
@@ -78,6 +77,8 @@ fn keystream_from<let N: u32>(initial: [Field; 4]) -> [Field; N] {
 }
 
 global SK_ROOT: Field = 0x0b1e55ed5eed0f4a110001c0ffee000000000000000000000000000000000001;
+// Address tweaks absorb [dk, chain_id, d, account_id], with account_id 0 for a key address.
+global CHAIN: Field = 1;
 
 #[test]
 fn leaf_keyed_stream_differs_only_when_the_leaf_does() {
@@ -96,8 +97,6 @@ fn tag_zero_is_plain_poseidon2() {
             == 0x23864adb160dddf590f1d3303683ebcb914f828e2635f6e85a32f0a1aecd3dd8,
     );
 }
-
-global LANE: Field = 0x1a4e5c0ffee0000000000000000000000000000000000000000000000000d00d;
 
 #[test]
 fn account_secrets_match_typescript() {
@@ -127,44 +126,32 @@ fn address_points_match_typescript_and_the_circuit_derivation() {
     let nk = tagged_hash(NK, [root]);
     let v = tagged_hash(IVK, [root]);
     let dk = tagged_hash(DK, [root]);
-    let ra = tagged_hash(DIV_AK, [dk, 0]);
-    let rn = tagged_hash(DIV_NK, [dk, 0]);
-    let rv = tagged_hash(DIV_V, [dk, 0]);
-    assert(rn == 0x1a05d0084f86615deb400192dde59ad8975be963332e52815024169b422c3e84);
+    let ra = tagged_hash(DIV_AK, [dk, CHAIN, 0, 0]);
+    let rn = tagged_hash(DIV_NK, [dk, CHAIN, 0, 0]);
+    let rv = tagged_hash(DIV_V, [dk, CHAIN, 0, 0]);
+    assert(rn == 0x0edb946b65ed0ccbc9f29803c008de4b43956737e37e3e02245c4dc6e8022c3f);
 
     let ak_d = embedded_curve_add(base_mul(ask), base_mul(ra));
     let nk_server = embedded_curve_add(base_mul(nk), base_mul(rn));
     let v_d = embedded_curve_add(base_mul(v), base_mul(rv));
-    let nk_d = 0x2eb1639426901a7aa6468ff2205d239e61e9f7376e75cd43519b96105ced78a3;
+    let nk_d = 0x238727f73cf6c5e884f92663028067110e23750c1ec5b8c425d3cd3c02c3665e;
     assert(nk + rn == nk_d);
     assert(base_mul(nk_d) == nk_server);
     assert(base_mul(nk_d - 1) != nk_server);
 
-    assert(ak_d.x == 0x22024684cd32c8d9bd2be411494992fdce1e6913676e40eef1e93b1e73e226ac);
-    assert(ak_d.y == 0x253038e8d37eaa67a457868ef0304c8880aa2cf9cf28257bbc6c5303647c170d);
-    assert(nk_server.x == 0x17f8cce36c9fedef79beb1f7f7648bf4186a75ce54f7d26a7d3b37c2e6a67ae1);
-    assert(nk_server.y == 0x111d459aedaa8fa56ecb98936e843d23ca0ffd5bef09297110eea58e7a97dec7);
-    assert(v_d.x == 0x0907c93548ed54ec82ea512e005fe72c7929198936c5e8e648fa430263102e86);
-    assert(v_d.y == 0x09a052316e9e6ba5f6c39ab02a29d6f33232aa2bd56b3c4053d2f1fe6209bbe6);
+    assert(ak_d.x == 0x0aa1c5c0ad60cf3adb4d7dd073ce7df76d6cb949c400ac820677524c53ce18da);
+    assert(ak_d.y == 0x1d5bda4f2256cc42e4c15fb4ee5f546fa98382aaa5a838f116d686cddd3a419f);
+    assert(nk_server.x == 0x19bdbdd119707a806568cef4d38912a0be8b588fc815cd929851ea3ba3afe3c5);
+    assert(nk_server.y == 0x296c3847f161cb2d590db2ac396da5ef4a4b89644b5db9e34935d9c794d48101);
+    assert(v_d.x == 0x1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278);
+    assert(v_d.y == 0x1a490c114f2644c76f7ac777e3746400c8457f31d5d9c1da4daed1daa7872e5e);
     assert(
         owner(ak_d, nk_server)
-            == 0x03e9e07cb0755fc30813d45cf36912a706e9205f94743f342f1931bba1729b20,
-    );
-    assert(
-        tagged_hash(PAY_TAG, [v_d.x, 0, 0])
-            == 0x257a80312b12f330da4f0719f25678f61e8e995f4b136c94367ad2763a5641b2,
-    );
-    assert(
-        tagged_hash(PAY_TAG, [v_d.x, LANE, 0])
-            == 0x21ba2862eb8b395a8b9a943e976082f9cf342ad5f79f309e2cdf56b37692fd62,
-    );
-    assert(
-        tagged_hash(PAY_TAG, [v_d.x, LANE, 1])
-            == 0x117cc536d0757b6103c7f23882f1187bd3578acb127d5d5755906273b47dc87c,
+            == 0x24700e466a10b090caba639a4560fb8539f0ab8c4e361dc8e6e4eb78583cb180,
     );
 }
 
-// Address 1 is a case where nk + rn_1 >= Q: the wallet's witness (nk + rn_1) mod Q opens the address server's point,
+// Address 3 is a case where nk + rn_3 >= Q: the wallet's witness (nk + rn_3) mod Q opens the address server's point,
 // while the field sum (reduced mod P) misses it.
 #[test]
 fn wrapped_nullifier_key_is_reduced_mod_q() {
@@ -172,16 +159,16 @@ fn wrapped_nullifier_key_is_reduced_mod_q() {
     let ask = tagged_hash(ASK, [root]);
     let nk = tagged_hash(NK, [root]);
     let dk = tagged_hash(DK, [root]);
-    let ra = tagged_hash(DIV_AK, [dk, 1]);
-    let rn = tagged_hash(DIV_NK, [dk, 1]);
+    let ra = tagged_hash(DIV_AK, [dk, CHAIN, 3, 0]);
+    let rn = tagged_hash(DIV_NK, [dk, CHAIN, 3, 0]);
     let nk_server = embedded_curve_add(base_mul(nk), base_mul(rn));
-    let witness = 0x11df38ef271bcab2204631643a6926a0fc0e1a1f0a7cfc0a250098f8fb76961d;
+    let witness = 0x0d61406aac5525155622727e6b7967df46da837325760198859628e4d6f5a695;
     assert(base_mul(witness) == nk_server);
     assert(base_mul(nk + rn).x != nk_server.x);
     let ak_d = embedded_curve_add(base_mul(ask), base_mul(ra));
     assert(
         owner(ak_d, base_mul(witness))
-            == 0x022e6fa659ae81ce7f1ac13dd6dad790f50e58e494979df871b4e1dcaf7fe52e,
+            == 0x2be1bb32876b1eb6f066434bb48bc2660996fa69b2c80278223d49d2fcca115a,
     );
 }
 

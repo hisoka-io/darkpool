@@ -38,11 +38,12 @@ describe("seed root", () => {
     const root = await kdf(KEY_LABELS.SEED_ROOT, words);
     const fromPhrase = await SeedRoot.fromMnemonic(PHRASE);
     const expected = await SpendingKey.derive(root, 0n);
-    expect((await fromPhrase.account(0n)).fullViewingKey).toEqual(
+    expect((await fromPhrase.account(0n, null)).fullViewingKey).toEqual(
       expected.fullViewingKey,
     );
     expect(
-      (await (await SeedRoot.fromMnemonic(PHRASE)).account(1n)).fullViewingKey,
+      (await (await SeedRoot.fromMnemonic(PHRASE)).account(1n, 0n))
+        .fullViewingKey,
     ).toEqual((await SpendingKey.derive(root, 1n)).fullViewingKey);
     await expect(
       SeedRoot.fromMnemonic(
@@ -55,8 +56,8 @@ describe("seed root", () => {
     const wallet = Wallet.fromPhrase(PHRASE);
     const a = await SeedRoot.fromSigner(wallet);
     const b = await SeedRoot.fromSigner(wallet);
-    expect((await a.account(0n)).fullViewingKey).toEqual(
-      (await b.account(0n)).fullViewingKey,
+    expect((await a.account(0n, null)).fullViewingKey).toEqual(
+      (await b.account(0n, null)).fullViewingKey,
     );
     const sig = await wallet.signTypedData(
       SIGNER_LOGIN_DOMAIN,
@@ -69,11 +70,12 @@ describe("seed root", () => {
       KEY_LABELS.SIGNER_ROOT,
       words31(`0x${Buffer.from(bytes).toString("hex")}`),
     );
-    expect((await a.account(0n)).fullViewingKey).toEqual(
+    expect((await a.account(0n, null)).fullViewingKey).toEqual(
       (await SpendingKey.derive(root, 0n)).fullViewingKey,
     );
-    expect((await a.account(0n)).fullViewingKey).not.toEqual(
-      (await (await SeedRoot.fromMnemonic(PHRASE)).account(0n)).fullViewingKey,
+    expect((await a.account(0n, null)).fullViewingKey).not.toEqual(
+      (await (await SeedRoot.fromMnemonic(PHRASE)).account(0n, null))
+        .fullViewingKey,
     );
 
     let calls = 0;
@@ -101,7 +103,8 @@ describe("seed root", () => {
     const root = await SeedRoot.fromMnemonic(PHRASE);
     const tiers = [];
     for (const k of [0n, 1n]) {
-      const fvk = (await root.account(k)).fullViewingKey;
+      const fvk = (await root.account(k, k - 1n < 0n ? null : k - 1n))
+        .fullViewingKey;
       tiers.push(fvk, await incomingViewingKey(fvk));
     }
     const reachable = tiers.flatMap(bigints);

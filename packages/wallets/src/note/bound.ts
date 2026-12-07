@@ -87,7 +87,7 @@ export function boundParamsHash(p: BoundParams): bigint {
 // carries a non-zero expiry within maxLifetime of now (the keystore window the action is proven against), or that
 // prover could hold the signed action and land it at any later time.
 export function assertDelegable(
-  p: BoundParams,
+  p: Pick<BoundParams, "expiry">,
   now: bigint,
   maxLifetime: bigint,
 ): void {

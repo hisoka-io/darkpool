@@ -10,13 +10,14 @@ import {
   proveWithdraw,
 } from "@hisoka/prover";
 import { GRUMPKIN_ORDER, FR_MODULUS } from "@hisoka/wallets/note";
-import { KeystoreTree, leafHash } from "@hisoka/wallets/keystore";
+import { KeystoreTree, leafHash, NOW_GRID } from "@hisoka/wallets/keystore";
 import {
   addressGenerationKey,
   addressOwner,
   addressTweaks,
   type AddressGenerationKey,
   incomingViewingKey,
+  InMemoryPaymentAttempts,
   type IssuedAddress,
   PaymentAttemptLog,
   registerKeystoreAccount,
@@ -29,6 +30,7 @@ import {
   DepositLane,
   InMemoryDepositCounters,
   issueAddress,
+  laneAfterSeedRestore,
   noteTreeFromHistory,
   type PoolHistory,
   readPoolHistory,
@@ -48,7 +50,6 @@ import {
   type PoolBinding,
   type SpendChainView,
 } from "@hisoka/wallets/tx";
-import { timeWord } from "@hisoka/wallets/note";
 import type { DarkPool, Keystore, MockERC20 } from "../../typechain-types";
 import { RealProofPool } from "../helpers/realProofPool";
 
@@ -88,13 +89,14 @@ class LiveWallet {
   readonly sent: LiveSent[] = [];
   readonly issued = new Map<string, IssuedAddress>();
   readonly counters = new InMemoryDepositCounters();
-  readonly attempts = new PaymentAttemptLog();
+  readonly attempts = new PaymentAttemptLog(new InMemoryPaymentAttempts());
   readonly keystoreAccounts: {
     n: bigint;
     slot: bigint;
     leaf: Awaited<ReturnType<typeof registerKeystoreAccount>>["leaf"];
   }[] = [];
   highestAddress: bigint | null = null;
+  highestLane: bigint | null = null;
 
   private constructor(
     readonly spending: SpendingKey,
@@ -102,7 +104,9 @@ class LiveWallet {
   ) {}
 
   static async of(phrase: string): Promise<LiveWallet> {
-    const spending = await (await SeedRoot.fromMnemonic(phrase)).account(0n);
+    const spending = await (
+      await SeedRoot.fromMnemonic(phrase)
+    ).account(0n, null);
     return new LiveWallet(
       spending,
       addressGenerationKey(await incomingViewingKey(spending.fullViewingKey)),
@@ -201,18 +205,22 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
   let wrappedPayment: bigint;
 
   async function history(): Promise<PoolHistory> {
+    const toBlock = await ethers.provider.getBlockNumber();
     return readPoolHistory(ethers.provider, {
       chainId,
       pool: await pool.getAddress(),
       keystore: await keystore.getAddress(),
       fromBlock: startBlock,
-      toBlock: await ethers.provider.getBlockNumber(),
+      keystoreFromBlock: startBlock,
+      toBlock,
+      keystoreRoot: BigInt(await keystore.currentRoot({ blockTag: toBlock })),
       maxBlockSpan: LOG_SPAN,
     });
   }
 
   /** The words a spend proves against, read the way a wallet reads them: the pool's history from its logs, the note
-   *  tree rebuilt from it at a checkpoint, the keystore tree from its events, the pool's hook root and root stamp. */
+   *  tree rebuilt from it at a checkpoint, the keystore tree from its events with the block time it was read at (the
+   *  assembly rounds it down to the hour grid), the pool's hook root and root stamp. */
   async function chainView(): Promise<{
     view: SpendChainView;
     ks: KeystoreTree;
@@ -244,8 +252,8 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       ks,
       view: {
         root: BigInt(root),
-        timeWord: timeWord(BigInt(block.timestamp), savedAt),
-        ksRoot: ks.root(),
+        rootTime: savedAt,
+        keystore: { root: ks.root(), currentAt: BigInt(block.timestamp) },
         hookRoot,
         compliance: ring.current().key,
         ring,
@@ -256,17 +264,24 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
 
   function keystoreOf(w: LiveWallet, ks: KeystoreTree): KeystoreView {
     return {
-      address: rp.addresses.keystore,
       account: (accountId) => {
         const held = w.keystoreAccounts.find(
           (a) => a.leaf.accountId === accountId,
         );
         if (held === undefined)
           throw new Error(`no keystore account 0x${accountId.toString(16)}`);
-        return { ...held, path: ks.path(held.slot) };
+        return {
+          ...held,
+          registeredAt: rp.addresses.keystore,
+          path: ks.path(held.slot),
+        };
       },
     };
   }
+
+  /** A spend's time word carries the hour grid's now, never the block's exact second. */
+  const onGrid = (w: { context: { timeWord: bigint } }) =>
+    expect((w.context.timeWord % (1n << 64n)) % NOW_GRID).to.equal(0n);
 
   const ctxOf = (c: BoundContextWords) => ({
     submitter: c.submitter,
@@ -297,15 +312,14 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
     lane: bigint,
     value: bigint,
   ): Promise<LiveNote> {
-    const l = new DepositLane(w.counters, lane);
-    const counter = await l.reserve();
+    const l = DepositLane.open(w.counters, lane, w.highestLane);
+    const reservation = await l.reserve();
     const a = await assembleDeposit({
       spending: w.spending,
       at,
       compliance: (await chainView()).view.compliance,
       to,
-      lane,
-      counter,
+      reservation,
       assetId: rp.asset,
       value,
     });
@@ -316,7 +330,8 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
         .deposit(proof.proof, proof.publicInputs, ctxOf(a.context)),
       1,
     );
-    await l.landed(counter);
+    await l.landed(reservation);
+    if (w.highestLane === null || lane > w.highestLane) w.highestLane = lane;
     w.use(to);
     return w.keep(
       leaves[0],
@@ -346,6 +361,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       memo,
       attempts: w.attempts,
     });
+    onGrid(a.witness);
     const proof = await proveTransfer(a.witness);
     const { action, leaves } = await land(
       pool
@@ -402,6 +418,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       recipient,
       intentHash: ZERO_INTENT,
     });
+    onGrid(a.witness);
     const proof = await proveWithdraw(a.witness);
     const { action, leaves } = await land(
       pool
@@ -439,6 +456,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       input,
       first,
     });
+    onGrid(a.witness);
     const proof = await proveSplit(a.witness);
     const { action, leaves } = await land(
       pool
@@ -471,6 +489,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       keystore: keystoreOf(w, ks),
       inputs: [x, y],
     });
+    onGrid(a.witness);
     const proof = await proveJoin(a.witness);
     const { action, leaves } = await land(
       pool
@@ -491,12 +510,14 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
 
   async function register(w: LiveWallet, n: bigint, slot: bigint) {
     const { ks } = await chainView();
-    const reg = await registerKeystoreAccount(w.spending, {
-      chainId,
-      keystore: rp.addresses.keystore,
-      n,
-      slot,
-    });
+    const reg = await registerKeystoreAccount(
+      w.spending,
+      { chainId, keystore: rp.addresses.keystore, n, slot },
+      w.keystoreAccounts.reduce<bigint | null>(
+        (high, a) => (high === null || a.n > high ? a.n : high),
+        null,
+      ),
+    );
     const proof = await proveKeystoreRegister({
       slot,
       path: ks.path(slot),
@@ -543,15 +564,22 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
 
   it("pays an address whose nullifier scalar wraps past q, and the payee spends it with the scalar reduced mod q", async function () {
     let dw = 0n;
+    const keyAt = (d: bigint) => ({ chainId, d, account: null });
     for (; dw < SCAN_GAP.address; dw++) {
-      const { rn } = await addressTweaks(bob.spending.fullViewingKey.dk, dw);
+      const { rn } = await addressTweaks(
+        bob.spending.fullViewingKey.dk,
+        keyAt(dw),
+      );
       if (bob.spending.fullViewingKey.nk + rn >= GRUMPKIN_ORDER) break;
     }
     expect(dw < SCAN_GAP.address, "a wrapping address inside the gap").to.equal(
       true,
     );
     wrapped = await bob.address(chainId, dw);
-    const { rn } = await addressTweaks(bob.spending.fullViewingKey.dk, dw);
+    const { rn } = await addressTweaks(
+      bob.spending.fullViewingKey.dk,
+      keyAt(dw),
+    );
     const sum = bob.spending.fullViewingKey.nk + rn;
 
     const a0 = await alice.address(chainId, 0n);
@@ -669,10 +697,18 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
         { lane: 0n, highestCounter: 1n },
         { lane: 2n, highestCounter: 0n },
       ]);
-      expect(await new DepositLane(alice.counters, 0n).state()).to.deep.equal({
+      expect(
+        await DepositLane.open(alice.counters, 0n, alice.highestLane).state(),
+      ).to.deep.equal({ next: 2n, landedHigh: 1n });
+      // A device whose counter store survived resumes the restored lane past what the chain shows; a seed-only
+      // restore enrols one past every restored lane.
+      const resumed = DepositLane.open(new InMemoryDepositCounters(), 0n, 2n);
+      await resumed.resume(restoredAlice.depositLanes[0]);
+      expect(await resumed.state()).to.deep.equal({
         next: 2n,
         landedHigh: 1n,
       });
+      expect(laneAfterSeedRestore(restoredAlice.depositLanes)).to.equal(3n);
     });
 
     it("recovers every sent payment with its payee, value and memo", async function () {
@@ -724,9 +760,17 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
     });
 
     it("recovers every keystore account with its current leaf", function () {
-      expect(restoredAlice.keystoreAccounts).to.deep.equal(
-        alice.keystoreAccounts,
-      );
+      expect(
+        restoredAlice.keystoreAccounts.map(({ n, slot, leaf }) => ({
+          n,
+          slot,
+          leaf,
+        })),
+      ).to.deep.equal(alice.keystoreAccounts);
+      for (const a of restoredAlice.keystoreAccounts) {
+        expect(a.keystore).to.equal(rp.addresses.keystore);
+        expect(a.seedKey).to.deep.equal({ stored: true, scheduled: null });
+      }
       expect(restoredBob.keystoreAccounts).to.deep.equal([]);
     });
 
