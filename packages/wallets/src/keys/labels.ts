@@ -54,6 +54,7 @@ export const KEY_LABELS = {
   DEPOSIT_EPH: entry("DEPOSIT_EPH", "hisoka.howl.eph.deposit", 3),
   SIGN_NONCE: entry("SIGN_NONCE", "hisoka.howl.sign.nonce", 6),
   REQUEST: entry("REQUEST", "hisoka.howl.request", 7),
+  INVOICE: entry("INVOICE", "hisoka.howl.invoice", 8),
   GROUP_ACCOUNT: entry("GROUP_ACCOUNT", "hisoka.howl.group.account", 3),
 } as const;
 

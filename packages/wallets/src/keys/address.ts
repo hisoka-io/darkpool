@@ -126,12 +126,12 @@ function fieldItem(name: string, v: bigint): Uint8Array {
 }
 
 // x below p fits 254 bits, so the top bit of the 32 bytes carries the parity of y.
-function compressPoint(p: AffinePoint): Uint8Array {
-  assertValidPoint(p, "address authority key");
+export function compressPoint(p: AffinePoint, role: string): Uint8Array {
+  assertValidPoint(p, role);
   return be(p.x | ((p.y & 1n) === 1n ? PARITY_BIT : 0n), FIELD_BYTES);
 }
 
-async function decompressPoint(bytes: Uint8Array): Promise<AffinePoint> {
+export async function decompressPoint(bytes: Uint8Array): Promise<AffinePoint> {
   const word = readBe(bytes);
   const x = word & (PARITY_BIT - 1n);
   const odd = (word & PARITY_BIT) !== 0n;
@@ -179,7 +179,10 @@ export async function encodeAddress(address: PaymentAddress): Promise<string> {
       throw new AddressEncodeError(`${name} is not the x of a Grumpkin point`);
   }
   const items: Array<[number, Uint8Array]> = [
-    [ADDRESS_ITEM.AUTHORITY, compressPoint(address.authority)],
+    [
+      ADDRESS_ITEM.AUTHORITY,
+      compressPoint(address.authority, "address authority key"),
+    ],
     [ADDRESS_ITEM.NULLIFIER_X, fieldItem("NK.x", address.nkX)],
     [ADDRESS_ITEM.VIEW_X, fieldItem("V.x", address.viewX)],
   ];

@@ -8,5 +8,6 @@ export * from "./ephemeral.js";
 export * from "./sent.js";
 export * from "./receive.js";
 export * from "./request.js";
+export * from "./invoice.js";
 export * from "./keystoreAccount.js";
 export * from "./scan.js";

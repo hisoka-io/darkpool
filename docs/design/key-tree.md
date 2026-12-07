@@ -10,15 +10,18 @@ format for something is listed in section 11.
 In this repository:
 
 - `@hisoka/wallets/keys` (`packages/wallets/src/keys/`): the tree, the label registry, the tiers, form A addresses
-  and their string, ephemerals, the sender record writer and reader, payment requests and keystore registration.
-  Golden vectors and tests in `keyTree.test.ts`, `address.test.ts`, `seed.test.ts`, `payments.test.ts`,
-  `request.test.ts` and `keystoreWallet.test.ts`.
+  and their string, ephemerals, the sender record writer and reader, payment requests, invoices and keystore
+  registration. Golden vectors and tests in `keyTree.test.ts`, `address.test.ts`, `seed.test.ts`, `payments.test.ts`,
+  `request.test.ts`, `invoice.test.ts` and `keystoreWallet.test.ts`.
 - `@hisoka/wallets/note`: the note format helpers a wallet calls directly (owners, the nullifier witness rule,
   the cipher, the sender record).
-- `@hisoka/wallets/tx` (`outputs.ts`): every output an action mints, computed off circuit from the wallet's keys.
-- `@hisoka/wallets/state`: the pool history a wallet reads, the compliance key history, deposit lanes, address
-  issuing within the restore window, and the seed-only restore (section 14). Tests in `restore.test.ts`,
-  `scan.test.ts`, `depositLanes.test.ts`, `history.test.ts` and `outputs.test.ts`.
+- `@hisoka/wallets/tx` (`outputs.ts`, `assemble.ts`): every output an action mints, computed off circuit from the
+  wallet's keys, and the witness of each note circuit (`assembleDeposit` .. `assembleJoin`), which `@hisoka/prover`
+  proves. Tests in `outputs.test.ts` and `assemble.test.ts`.
+- `@hisoka/wallets/state`: the pool history a wallet reads from the chain's logs (`readPoolHistory`), the compliance
+  key history, deposit lanes, address issuing within the restore window, and the seed-only restore (section 14).
+  Tests in `restore.test.ts`, `chain.test.ts`, `scan.test.ts`, `depositLanes.test.ts` and `history.test.ts`; on a
+  real pool with real proofs in `packages/evm-contracts/test/integration/WalletRestore.test.ts`.
 - `packages/circuits/experimental/keytree_parity/`: the in-circuit half in Noir. It pins the same golden vectors.
   CI runs the TypeScript side only; run the Noir side with `run-isolated.sh keytree_parity nargo test`.
 - `packages/circuits/experimental/keytree_cost/` and `secp256k1_spend/`: gate measurements (section 13).
@@ -371,6 +374,16 @@ message has its own tag (`hisoka.howl.request`), so a request signature is never
 verifies it against the address string before completing the core (`verifyPaymentRequest`): a core the payee did not
 issue would strand the payment, since only the payee's wallet knows that core's `psi`.
 
+**Invoices.** A payee asks a private payer for an amount at one of its addresses with an `hisoinv1` string: bech32m
+over `version || asset_id || value || id || expiry || R || z || the address payload`, signed under the address's
+`AK_d` (`signInvoice`, own tag `hisoka.howl.invoice`) over the chain, the address's owner, `V_d.x`, the address's
+expiry and the terms. The owner covers `NK_d.x` and the handle or `AK_d`, so a rewritten string that swaps any address
+item no longer verifies. The payer checks the chain, both expiries and the signature (`verifyInvoice`) and pays with
+the invoice id in memo word 0 (`invoiceMemo`). The payee counts the invoice paid only for a payment to that address,
+in its asset, of at least its value, carrying its id and landed before its expiry (`matchInvoice`), so a small payment
+that carries the id never marks it paid. The memo is encrypted to the payee and compliance, so nothing on chain links
+a payment to an invoice. An open-amount mode, where the payer picks the value, is the next step.
+
 **ERC-6538 registry (parked).** A Howl scheme id in the ERC-6538 stealth meta-address registry would let an ENS name
 resolve to a hiso address. A registered address is a published address, so its payments share its static tag
 (section 5). The recommended use is to register a first-contact address and answer each new payer with a payment
@@ -494,7 +507,7 @@ sits inside the gap, so `DepositLane` refuses the 21st unlanded counter in a row
 | addresses handed out and not yet paid                            | PSS only     | derivable, but the chain does not show they were handed out                                 |
 | which device holds which deposit lane                            | PSS only     | a lane enrolled by a device that has not deposited yet is invisible                         |
 | payment attempts that never landed (the memo rule's log)         | PSS only     | `PaymentAttemptLog` keeps them; the chain has only what landed                              |
-| payment request ids issued                                       | PSS only     | the request is signed off chain                                                             |
+| payment request and invoice ids issued                           | PSS only     | signed off chain; a paid invoice's id comes back in its payment's memo                      |
 
 After a restore the wallet resumes each family past what it found: `nextAddress` for addresses, `DepositLane.resume`
 for each lane, the next `n` past the highest registration found. The PSS-only rows lose labels and pending work,
@@ -506,9 +519,9 @@ outputs in statement order, so a record opens an action and the rows after it be
 circuit follows from the action's shape (inputs spent, outputs minted). The reader refuses what would make a restore
 silently incomplete: a row before any record, a nullifier after an output, a shape no note circuit has, a gap in the
 leaf indexes, a log removed by a reorganisation, a genesis leaf that is not the chain's, and the rows of settlement
-modules and public memos, which it does not restore. It is a pure read of the range it is given and keeps no state
-between reads: a wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read
-nearer the head is redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a
+modules and public memos, which wait for a reader of their own. It is a pure read of the range it is given, so a
+wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read nearer the head is
+redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a
 history of deposits on two lanes, payments both ways (one to an address past Q), a keystore account and every spend
 circuit with real proofs on local anvil, wipes both wallets, restores each from its seed and the logs alone, compares
 every category with the live wallets and spends a restored note with a real proof.

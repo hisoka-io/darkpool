@@ -28,16 +28,22 @@ import {
   addressGenerationKey,
   addressTweaks,
   addressViewingKey,
+  decodeInvoice,
   deriveAddress,
+  encodeInvoice,
   incomingViewingKey,
+  invoiceMemo,
   type IssuedAddress,
+  matchInvoice,
   MemoChangeError,
   openPayment,
   PaymentAttemptLog,
   readSenderRecord,
   registerKeystoreAccount,
   SeedRoot,
+  signInvoice,
   type SpendingKey,
+  verifyInvoice,
 } from "../keys";
 import { ComplianceKeyRing } from "../state";
 import {
@@ -299,6 +305,51 @@ describe("spend assembly", () => {
       }),
     );
     expect(out.change.output.note.value).toBe(0n);
+  });
+
+  it("pays a verified invoice with its id in the memo, and the payee's opened payment matches it", async () => {
+    const note = await depositTo(alice, a0, 9n, 70n);
+    const text = await encodeInvoice(
+      await signInvoice(bob, bWrap, {
+        assetId: ASSET,
+        value: 40n,
+        id: 0x1d5n,
+        expiry: NOW + 3_600n,
+      }),
+    );
+    const { invoice, ...signature } = await decodeInvoice(text);
+    await verifyInvoice({ invoice, ...signature }, CHAIN, NOW);
+    const t = await assembleTransfer({
+      spending: alice,
+      at: AT,
+      view: chain.view(),
+      keystore: null,
+      input: note,
+      payee: invoice.address,
+      value: invoice.value,
+      memo: invoiceMemo(invoice, 3n),
+      attempts: new PaymentAttemptLog(),
+    });
+    const avk = await addressViewingKey(
+      await incomingViewingKey(bob.fullViewingKey),
+      bWrap,
+    );
+    const { opened } = await openPayment(
+      avk,
+      { ...t.payment, cMintX: t.payment.note.cMintX },
+      bWrap.d,
+    );
+    if (opened.memo === null) throw new Error("a payment carries a memo");
+    expect(opened.memo).toEqual([0x1d5n, 3n]);
+    expect(
+      await matchInvoice(invoice, {
+        owner: opened.note.owner,
+        assetId: opened.note.assetId,
+        value: opened.note.value,
+        memo: opened.memo,
+        landedAt: NOW + 12n,
+      }),
+    ).toBe("PAID");
   });
 
   it("splits and joins under the spender's own owner, signing what the circuits check", async () => {
