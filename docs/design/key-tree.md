@@ -22,8 +22,9 @@ In this repository:
   key history, deposit lanes, address issuing within the restore window, and the seed-only restore (section 14).
   Tests in `restore.test.ts`, `chain.test.ts`, `scan.test.ts`, `depositLanes.test.ts` and `history.test.ts`; on a
   real pool with real proofs in `packages/evm-contracts/test/integration/WalletRestore.test.ts`.
-- `packages/circuits/experimental/keytree_parity/`: the in-circuit half in Noir. It pins the same golden vectors.
-  CI runs the TypeScript side only; run the Noir side with `run-isolated.sh keytree_parity nargo test`.
+- `packages/circuits/experimental/keytree_parity/`: the in-circuit half in Noir. It pins the account secrets, the
+  address points of address 0 and the wrapped witness of address 3 from `keyTree.test.ts`. CI runs the TypeScript
+  side only; run the Noir side with `run-isolated.sh keytree_parity nargo test`.
 - `packages/circuits/experimental/keytree_cost/` and `secp256k1_spend/`: gate measurements (section 13).
 
 Experimental crates build with `packages/circuits/experimental/run-isolated.sh`. nargo resolves the shallowest
@@ -74,7 +75,10 @@ equal a one-word hash.
 
 `SeedRoot` holds `sk_root` and `SpendingKey` holds `account_k` and `ask`, each in `#private` fields that spreading,
 `structuredClone` and JSON never reach (both refuse `toJSON`). Signature login asks the signer twice and refuses a
-signer whose two signatures differ, since it could never derive a stable account.
+signer whose two signatures differ, since it could never derive a stable account. The login signature is the root
+secret, and its EIP-712 domain names no chain, contract or origin, so any page that gets a user to sign the same typed
+data holds `sk_root`: a wallet shows this request only inside its own interface, and the domain binding is on the
+outside review list.
 
 ### Key tiers
 
@@ -98,32 +102,46 @@ signer whose two signatures differ, since it could never derive a stable account
 - Change and deposits use `int`, which only the full viewing key carries, so an incoming-viewing auditor never sees
   change (Orchard's internal keys).
 - `acc_secret` (a keystore account's secret) derives from `account_k` per chain, keystore deployment and registration
-  number, so it sits in the spending key alone: no viewing tier, address tier or guardian record holds it.
+  number: no viewing tier, address tier or guardian record holds it. Every witness of an account-held spend carries
+  it, so a prover the wallet does not run (a remote prover, a hardware wallet's host) learns it (section 9).
+- What a spend witness gives its prover. Every spend witness carries the input address's nullifier scalar
+  `w_d = nk + rn_d mod q` and its handle and self-output blinds. With `dk` (held by the incoming viewing key and the
+  address generation key), `w_d` gives `nk` (section 3, known limits), so a party that holds either key and also
+  proves for the account gains the nullify power of the full viewing key. An export rule follows: never hand an
+  incoming viewing key or an address generation key to a party that also proves for the account.
+- Reading account-held notes needs each keystore account's `account_id` (`H(slot, acc_secret)`), which the full
+  viewing key cannot derive; a full-viewing export carries the account ids (public to guardians) beside the key.
 - The test `each tier holds exactly its listed fields, and none holds ask, acc_secret or an account root` checks every
   tier object, and `no view tier can sign` checks that no scalar a viewing tier holds is a signing key.
 
 ## 3. Diversified addresses
 
-Anyone holding the address generation key can make address `d` of account `k`:
+Anyone holding the address generation key can make address `d` of account `k` on chain `chain_id`, in its key form
+(`account_id = 0`) or in the form of a keystore account:
 
 ```
-ra_d = KDF_DIV_AK(dk, d)          AK_d = AK + ra_d * G
-rn_d = KDF_DIV_NK(dk, d)          NK_d = NK + rn_d * G
-rv_d = KDF_DIV_V(dk, d)           V_d  = V  + rv_d * G
+ra_d = KDF_DIV_AK(dk, chain_id, d, account_id)          AK_d = AK + ra_d * G
+rn_d = KDF_DIV_NK(dk, chain_id, d, account_id)          NK_d = NK + rn_d * G
+rv_d = KDF_DIV_V(dk, chain_id, d, account_id)           V_d  = V  + rv_d * G
 owner_d = H_OWNER([AK_d.x, AK_d.y, NK_d.x])                   the format's owner formula, unchanged
 ```
 
+The chain and the form enter every tweak, so the key form and each account form of one index, and one index on two
+chains, are unrelated addresses: a wallet that counts `d` from 0 on every deployment never shows one tag on two
+chains, and two payers given one index in two forms compare strings that share nothing.
+
 The address string carries `AK_d`, `NK_d.x` and `V_d.x`. The note format already says an address carries AK, NK and V;
 this design makes all three per address. An account address (a keystore owner, `docs/design/keystore.md` section 6)
-also carries `handle_d = H_HANDLE([account_id, blind_d])` with `blind_d = KDF_DIV_BLIND(dk, d)`, and its owner
+also carries `handle_d = H_HANDLE([account_id, blind_d])` with `blind_d = KDF_DIV_BLIND(dk, chain_id, d, account_id)`, and its owner
 commits to the handle instead of `AK_d`; its `AK_d` is the key its payment requests are signed with (section 10). The owner computes `v_d = v + rv_d mod Q` and the nullifier witness of section 4. The
 spend circuit sees the witness and `AK_d` exactly as it sees an undiversified key, so **diversification costs zero
 gates**.
 
 **Why three independent tweaks.** With one shared tweak `r_d`, `AK_d - NK_d = AK - NK` for every address, so two payers
-comparing addresses could link them with one subtraction. The test `two addresses share no item` checks, over key and
-account addresses, that no two addresses share a point, a handle, a blind, an owner or an `AK_d - NK_d` gap, and that
-the per-address differences of AK, NK and V never coincide.
+comparing addresses could link them with one subtraction. The test `two addresses share no item` checks, over
+indexes, the key form and two account forms of each index, and two chains, that no two addresses share a point, a
+handle, a blind, an owner or an `AK_d - NK_d` gap, and that the per-address differences of AK, NK and V never
+coincide.
 
 Why this beats the alternatives:
 
@@ -163,9 +181,13 @@ server (holding the generation key) sees every address and nothing else. Complia
 and `NK_d.x`, which differ per address. Deposits made to fresh self addresses therefore do not cluster, which gives
 the effect of a per-note owner blinder at zero cost. Change stays at its input's address (section 6).
 
-**Known limit of additive tweaks** (the BIP-32 non-hardened derivation caveat). Whoever holds `dk` and one address
-viewing key `v_d` recovers `v = v_d - rv_d`, the account's incoming viewing key. Keep `dk` on infrastructure the user
-controls, and never give an auditor scoped to one address `dk` as well.
+**Known limits of additive tweaks** (the BIP-32 non-hardened derivation caveat). Whoever holds `dk` and one address
+viewing key `v_d` recovers `v = v_d - rv_d`, the account's incoming viewing key. Whoever holds `dk` and one spend
+witness's nullifier scalar `w_d` recovers `nk = w_d - rn_d` (or `-w_d - rn_d`; `NK` tells the two apart), the
+account's nullifier key, and with it the spend status of every note the account receives. Keep `dk` on
+infrastructure the user controls; never give an auditor scoped to one address `dk` as well, and never give a party
+that proves for the account (and so sees `w_d`) an incoming viewing key or an address generation key. The test
+`known limits of additive tweaks` pins both recoveries.
 
 **Janus check.** A note found under address `d`'s tag counts as a payment to `d` only if its decrypted owner equals
 `owner_d` and its word 4 equals `NK_d.x` (`openPayment`, which raises `AddressMismatchError`). This stops a payer from crossing one address's tag with another address's
@@ -174,7 +196,8 @@ apart: it stays spendable on the user's explicit action, and the wallet never ac
 nothing. In form A the mint does not bind the owner to `V_d` in circuit, so this check is wallet-side only.
 
 **Address index.** The address carries no index. The wallet records issued `d` values in PSS and restores the rest
-with a gap-limit scan over `d`.
+with a gap-limit scan over `d`, testing each index in its key form and in the form of every keystore account the
+restore found. One index space serves every form, and an index counts as used when a note lands on any of its forms.
 
 **What an address viewing key holds.** `v_d = v + rv_d mod q` as the scalar below p with the same x
 (`xOnlyScalar`): the CEK unwrap reads only x, so the negation proves the same. `addressViewingKey` refuses an issued
@@ -345,6 +368,13 @@ device app (option 1).** The host side is ready in this design. The device needs
 message, and it returns `(AK_d, R, z)`. The device app is the next milestone, and Ledger's app review is its external
 gate.
 
+The host proves, so it holds each witness: the input address's `w_d`, the blinds and, for an account-held note,
+`acc_secret`, which only `account_k` on the device derives and which the device therefore hands the host. A host that
+keeps `acc_secret` and later sees the account's spend key stolen, or a hostile recovery go live, spends that
+account's notes without the 48 h window. The wallet hands a witness to any prover it does not run only through
+`assertWitnessDelegable`: a non-zero expiry within the keystore window, and for an account-held note an explicit
+`revealAccountSecret` from the caller. A device that proves on its own keeps the stolen-key property whole.
+
 ## 10. Addresses, registries and inboxes
 
 **hiso address.** `hiso1` followed by bech32m (BIP 350, without BIP 173's length limit, as ZIP 316 does) over
@@ -369,10 +399,15 @@ before any parse. A payer also refuses an address for another chain or past its 
 address is 111 bytes, an account address 145.
 
 **Payment requests.** A payee that hands a payer a posted core signs the core and the posting's terms (asset,
-minimum value, refund address, expiry) with a request id and the chain under `AK_d` (`signPaymentRequest`); the
-message has its own tag (`hisoka.howl.request`), so a request signature is never a spend signature. The payer
-verifies it against the address string before completing the core (`verifyPaymentRequest`): a core the payee did not
-issue would strand the payment, since only the payee's wallet knows that core's `psi`.
+minimum value, refund address, expiry) with a request id and the chain under `AK_d` (`signPaymentRequest`), over
+`H_REQUEST([chain_id, owner, V_d.x, address expiry or 0, core, asset_id, min_value, refund_to, expiry, id])`; the
+message has its own tag (`hisoka.howl.request`), so a request signature is never a spend signature. The address's
+owner and `V_d.x` are signed because an account address's owner commits to its handle rather than to the authority
+item: without them, a string whose authority item is swapped for someone else's keeps the owner and tag and passes
+that someone's request. The payer verifies it against the address string before completing the core
+(`verifyPaymentRequest`): a core the payee did not issue would strand the payment, since only the payee's wallet
+knows that core's `psi`. The signer draws each request and invoice id uniformly below p (`newRequestId`), so ids
+never count up across addresses.
 
 **Invoices.** A payee asks a private payer for an amount at one of its addresses with an `hisoinv1` string: bech32m
 over `version || asset_id || value || id || expiry || R || z || the address payload`, signed under the address's
@@ -467,59 +502,72 @@ itself (`src/__tests__/vectors/restore-history.json`, public data only) through 
 every category with the live wallet.
 
 **Restore windows.** The restore cannot know which indexes a wallet used, so each index family is scanned from 0
-until `gap` unused indexes in a row (`SCAN_GAP`, `scanToGap`), and the issuing side refuses any index that scan
-could not reach (`assertRestorable`, `issueAddress`, `DepositLane.reserve`, `assertLaneEnrollable`). Both read
-one function, `restoreWindowEnd`, so every index a wallet uses is one a restore finds.
+until `gap` unused indexes in a row (`SCAN_GAP`, `scanToGap`), and every API that takes an index refuses one that
+scan could not reach. Both sides read one function, `restoreWindowEnd`, so every index a wallet uses is one a
+restore finds. `deriveAddress` is internal to the package; a wallet issues through `issueAddress`, and a deposit
+takes only a `DepositReservation`, which a lane's `reserve` alone makes.
 
-| family                     | gap | used when                                         | issuer refuses                               |
-| -------------------------- | --: | ------------------------------------------------- | -------------------------------------------- |
-| issued address `d`         |  20 | a payment carries its tag, or a note its `NK_d.x` | `d` at or past the highest used `d` + 21     |
-| deposit lane               |   4 | any deposit on the lane landed                    | a lane at or past the highest used lane + 5  |
-| deposit counter (per lane) |  20 | a deposit row carries its `eph_pub.x`             | a counter at or past the highest landed + 21 |
-| keystore registration `n`  |   4 | a REGISTER event's leaf opens with `acc_secret_n` | the caller checks `assertRestorable`         |
-| account `k`                |   1 | the account has any activity                      | the caller checks `assertRestorable`         |
+| family                     | gap | used when                                                   | refused by                                                               |
+| -------------------------- | --: | ----------------------------------------------------------- | ------------------------------------------------------------------------ |
+| issued address `d`         |  20 | a payment carries a form's tag, or a note a form's `NK_d.x` | `issueAddress`: `d` at or past the highest used `d` + 21                 |
+| deposit lane               |   4 | any deposit on the lane landed                              | `DepositLane.open`: a lane at or past the highest used lane + 5          |
+| deposit counter (per lane) |  20 | a deposit row carries its `eph_pub.x`                       | `DepositLane.reserve`: a counter at or past the highest landed + 21      |
+| keystore registration `n`  |   4 | a REGISTER event's leaf opens with `acc_secret_n`           | `registerKeystoreAccount`: `n` at or past the highest registered `n` + 5 |
+| account `k`                |   1 | the account has any activity                                | `SeedRoot.account`: `k` at or past the highest active account + 2        |
 
 A deposit row whose ephemeral matches counts as used even when it does not open (a key the wallet has not synced):
 occupancy, not openability, decides a counter's use. A burned counter (reserved, never landed) is never reissued and
-sits inside the gap, so `DepositLane` refuses the 21st unlanded counter in a row until one lands.
+sits inside the gap, so `DepositLane` refuses the 21st unlanded counter in a row until one lands. Two deposit rows
+under one ephemeral (two devices that took one lane) both restore; they are linked on chain by their shared
+`eph_pub.x`, which the lane rule below keeps from happening. A deposit goes only to an address its spending key
+re-derives (`assembleDeposit`), so no self note lands where neither side's restore looks.
 
 **What comes from where.**
 
-| item                                                             | from         | how                                                                                         |
-| ---------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------- |
-| `sk_root`                                                        | seed         | BIP-39 phrase or the EIP-712 login signature                                                |
-| account roots, `ask`, `nk`, `v`, `dk`, `int`, `ovk`              | seed         | `SeedRoot.account(k)`                                                                       |
-| which accounts exist                                             | seed + chain | account scan, gap 1                                                                         |
-| address points, tweaks, blinds, `v_d`, the mod-q witness         | seed         | `deriveAddress`, `addressNullifierScalar`                                                   |
-| which addresses were used, and their kind (key or account)       | seed + chain | address scan; the owner names the kind and the account                                      |
-| received payments, value, memo                                   | seed + chain | tag `V_d.x`, CEK unwrapped with `v_d`, owner checked against the address (Janus)            |
-| crossed or unopenable rows under the wallet's tags               | seed + chain | held apart (`heldApart`), never a balance                                                   |
-| deposits and each lane's next counter                            | seed + chain | lane and counter scan by `eph_pub.x`; `DepositLane.resume`                                  |
-| change, split, join and withdraw outputs                         | seed + chain | `tau_int` from the action's first nullifier; account change under `KDF_INT_BLIND`           |
-| sent payments: payee `V_d.x`, owner, `NK_d.x`, value, memo       | seed + chain | the action's sender record under `ovk`, then `recoverSentPayment`                           |
-| spent or unspent, and by which action                            | seed + chain | each note's nullifier with `nk + rn_d` and its `C_mint`                                     |
-| keystore accounts (`n`, slot, account id) and their current leaf | seed + chain | `acc_secret_n` against each REGISTER leaf preimage; the slot's last event                   |
-| keystore paths and note Merkle paths                             | chain        | `KeystoreTree.fromEvents`; `LeanIMT` over the output rows' leaves                           |
-| compliance keys                                                  | chain        | `ComplianceKeyRotated` history (`ComplianceKeyRing`)                                        |
-| PSS state key, group copy keys                                   | seed         | `SeedRoot.stateKey`, `SeedRoot.groupCopyKey(i)`                                             |
-| group secrets                                                    | seed + chain | the group's on-chain copy wrapped to `groupCopyKey(i)`, scanned to a gap; built with groups |
-| payee names                                                      | PSS only     | the chain holds each payee's address items, never a name                                    |
-| addresses handed out and not yet paid                            | PSS only     | derivable, but the chain does not show they were handed out                                 |
-| which device holds which deposit lane                            | PSS only     | a lane enrolled by a device that has not deposited yet is invisible                         |
-| payment attempts that never landed (the memo rule's log)         | PSS only     | `PaymentAttemptLog` keeps them; the chain has only what landed                              |
-| payment request and invoice ids issued                           | PSS only     | signed off chain; a paid invoice's id comes back in its payment's memo                      |
+| item                                                             | from              | how                                                                                                         |
+| ---------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `sk_root`                                                        | seed              | BIP-39 phrase or the EIP-712 login signature                                                                |
+| account roots, `ask`, `nk`, `v`, `dk`, `int`, `ovk`              | seed              | `SeedRoot.account(k)`                                                                                       |
+| which accounts exist                                             | seed + chain      | account scan, gap 1                                                                                         |
+| address points, tweaks, blinds, `v_d`, the mod-q witness         | seed              | `deriveAddress`, `addressNullifierScalar`                                                                   |
+| which addresses were used, and their kind (key or account)       | seed + chain      | address scan; the owner names the kind and the account                                                      |
+| received payments, value, memo                                   | seed + chain      | tag `V_d.x`, CEK unwrapped with `v_d`, owner checked against the address (Janus)                            |
+| crossed or unopenable rows under the wallet's tags               | seed + chain      | held apart (`heldApart`), never a balance                                                                   |
+| deposits and each lane's next counter                            | seed + chain      | lane and counter scan by `eph_pub.x`; `DepositLane.resume`                                                  |
+| change, split, join and withdraw outputs                         | seed + chain      | `tau_int` from the action's first nullifier; account change under `KDF_INT_BLIND`                           |
+| sent payments: payee `V_d.x`, owner, `NK_d.x`, value, memo       | seed + chain      | the action's sender record under `ovk`, then `recoverSentPayment`                                           |
+| spent or unspent, and by which action                            | seed + chain      | each note's nullifier with `nk + rn_d` and its `C_mint`                                                     |
+| keystore accounts (`n`, slot, account id) and their current leaf | seed + chain      | `acc_secret_n` against each REGISTER leaf preimage; the slot's last event                                   |
+| a keystore account's live spend key after a rotation or recovery | wherever it lives | `seedKey` marks a stored or scheduled key the seed does not derive; its notes need that key once it is live |
+| keystore paths and note Merkle paths                             | chain             | `KeystoreTree.fromEvents`; `LeanIMT` over the output rows' leaves                                           |
+| compliance keys                                                  | chain             | `ComplianceKeyRotated` history (`ComplianceKeyRing`)                                                        |
+| PSS state key, group copy keys                                   | seed              | `SeedRoot.stateKey`, `SeedRoot.groupCopyKey(i)`                                                             |
+| group secrets                                                    | seed + chain      | the group's on-chain copy wrapped to `groupCopyKey(i)`, scanned to a gap; built with groups                 |
+| payee names                                                      | PSS only          | the chain holds each payee's address items, never a name                                                    |
+| addresses handed out and awaiting their first payment            | PSS only          | derivable; the chain shows an address only once a note lands on it                                          |
+| which device holds which deposit lane                            | PSS only          | the chain shows a lane from its first landed deposit on                                                     |
+| payment attempts built before the transaction landed             | PSS only          | `PaymentAttemptLog` over a durable `PaymentAttemptStore`; the chain has only what landed                    |
+| payment request and invoice ids issued                           | PSS only          | signed off chain; a paid invoice's id comes back in its payment's memo                                      |
 
-After a restore the wallet resumes each family past what it found: `nextAddress` for addresses, `DepositLane.resume`
-for each lane, the next `n` past the highest registration found. The PSS-only rows lose labels and pending work,
-never funds.
+After a restore the wallet resumes each family past what it found: `nextAddress` for addresses and the next `n` past
+the highest registration found. Deposit lanes resume only where their counter store survived (PSS reachable, or the
+device's own storage): `DepositLane.resume` moves past every counter the chain shows. After a seed-only restore with no
+surviving store the device enrols `laneAfterSeedRestore` (one past every restored lane) instead, since a deposit
+pending at the wipe may still land on a restored lane's next counter. For the same reason the payment attempt log
+opens with `lostThroughLeaf` (the last leaf the restore read): a note that existed by then pays no one until a split
+or a join, which carries no memo, has moved it, so a retry of an attempt the wipe forgot never repeats a stream. The
+PSS-only rows lose labels and pending work, never funds.
 
 **From the chain.** `readPoolHistory` reads the history from DarkPool's and the Keystore's logs over a block range,
 in pages no wider than a provider allows. Each action emits its `SenderRecord` first, then its nullifiers, then its
 outputs in statement order, so a record opens an action and the rows after it belong to it until the next record; the
-circuit follows from the action's shape (inputs spent, outputs minted). The reader refuses what would make a restore
-silently incomplete: a row before any record, a nullifier after an output, a shape no note circuit has, a gap in the
-leaf indexes, a log removed by a reorganisation, a genesis leaf that is not the chain's, and the rows of settlement
-modules and public memos, which wait for a reader of their own. It is a pure read of the range it is given, so a
+circuit follows from the action's shape (inputs spent, outputs minted). The keystore's events are read from the
+keystore's own deployment block (it takes registrations before the pool exists) and must replay from the empty root,
+event by event, to the keystore's root at the last block read. The reader refuses what would make a restore silently
+incomplete: a row before any record, a nullifier after an output, a shape no note circuit has, a gap in the leaf
+indexes, a keystore event missing or out of order, a log removed by a reorganisation, a genesis leaf that is not the
+chain's, and the rows of settlement modules, which wait for a reader of their own. A public memo writes no leaf and
+spends no note, so the reader passes over it. It is a pure read of the range it is given, so a
 wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read nearer the head is
 redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a
 history of deposits on two lanes, payments both ways (one to an address past Q), a keystore account and every spend

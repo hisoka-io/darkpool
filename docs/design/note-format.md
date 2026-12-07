@@ -181,7 +181,9 @@ Signed messages:
 
 The leaves fix owner, value, asset, `psi` (hence the CEK and every ciphertext word) and `c_mint_x`; the payment tag
 fixes the recipient's discovery key; the memo words are witnesses, so they are signed directly. A prover that is
-handed the witness therefore cannot redirect an output. It does learn `nk`, so delegated proving stays opt-in.
+handed the witness therefore cannot redirect an output. It does learn the input address's nullifier scalar (which with
+the address tweak key `dk` gives the account's `nk`), the blinds and, for a keystore account, `acc_secret`, so
+delegated proving stays opt-in and an account-held witness leaves the wallet only on the caller's explicit consent.
 No message signs a time: a prover holding a signed witness with `expiry` 0 can prove it again with a fresh time
 word until the note is spent, so a wallet sets a non-zero `expiry` whenever it hands a witness out.
 The root is left out of `m`: authority does not depend on which valid root the proof uses.
@@ -389,13 +391,13 @@ chosen for its simplicity: no flag branch to get wrong.
 
 ## 10. Who can compute what
 
-| actor            | can                                                                            | cannot                                                                 |
-| ---------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| payer            | the payment leaf, its ciphertext and tag                                       | the payee's nullifier (needs `nk` or `c`)                              |
-| payee            | decrypt (via `v`), check the leaf, compute the nullifier (`nk`), spend (`ask`) |                                                                        |
-| compliance       | decrypt every note (`c`), compute every nullifier (`c * NK`)                   | sign (no `ask`)                                                        |
-| delegated prover | prove a spend the owner signed                                                 | change its outputs; it learns `nk`, so it can link that owner's spends |
-| indexer          | serve rows by tag                                                              | read any field                                                         |
+| actor            | can                                                                            | cannot                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| payer            | the payment leaf, its ciphertext and tag                                       | the payee's nullifier (needs `nk` or `c`)                                                                                                                                                                                   |
+| payee            | decrypt (via `v`), check the leaf, compute the nullifier (`nk`), spend (`ask`) |                                                                                                                                                                                                                             |
+| compliance       | decrypt every note (`c`), compute every nullifier (`c * NK`)                   | sign (no `ask`)                                                                                                                                                                                                             |
+| delegated prover | prove a spend the owner signed                                                 | change its outputs; it learns the address's `w_d` (with `dk`, the account's `nk`), so it can link that owner's spends, and for a keystore account `acc_secret`, which with the live keystore key spends the account's notes |
+| indexer          | serve rows by tag                                                              | read any field                                                                                                                                                                                                              |
 
 ## 11. Reserved for later, with no note migration
 
