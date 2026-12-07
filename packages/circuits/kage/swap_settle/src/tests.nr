@@ -9,7 +9,18 @@ global MAKER_MIN: u128 = 55;
 global TAKER_SALT: Field = 0x5a17a;
 global MAKER_SALT: Field = 0x5a17b;
 
+// The maker proves a minute after the taker under the same root, with its own keystore root and hook root, so the
+// settle words show whose spend context the pool checks for each party.
+global TAKER_HOOK_ROOT: Field = 0x400a;
+global MAKER_TIME_WORD: Field = fixtures::TIME_WORD + 60;
+global MAKER_KS_ROOT: Field = 0x4b52;
+global MAKER_HOOK_ROOT: Field = 0x400b;
+
 fn intent_words() -> [Field; INTENT_PI_LEN] {
+    intent_words_with(fixtures::HOOK_ROOT)
+}
+
+fn intent_words_with(hook_root: Field) -> [Field; INTENT_PI_LEN] {
     let c = fixtures::compliance_pk();
     let mut t = fixtures::swap_taker();
     let m = message::swap_intent(
@@ -42,8 +53,7 @@ fn intent_words() -> [Field; INTENT_PI_LEN] {
         t.blind_b,
     );
     let mut w = [0; INTENT_PI_LEN];
-    let prefix =
-        [TAKER_BOUND, fixtures::TIME_WORD, fixtures::ks_root(), fixtures::HOOK_ROOT, c.x, c.y];
+    let prefix = [TAKER_BOUND, fixtures::TIME_WORD, fixtures::ks_root(), hook_root, c.x, c.y];
     for i in 0..PREFIX_LEN {
         w[i] = prefix[i];
     }
@@ -65,17 +75,30 @@ fn signed_maker() -> SwapSide {
 }
 
 fn run(mk: SwapSide) -> [Field; SETTLE_OUT_LEN] {
+    run_with(
+        mk,
+        [fixtures::TIME_WORD, fixtures::ks_root(), fixtures::HOOK_ROOT],
+        intent_words(),
+    )
+}
+
+// maker_words: the maker's own time word, keystore root and hook root.
+fn run_with(
+    mk: SwapSide,
+    maker_words: [Field; 3],
+    words: [Field; INTENT_PI_LEN],
+) -> [Field; SETTLE_OUT_LEN] {
     let c = fixtures::compliance_pk();
     main(
         MAKER_BOUND,
-        fixtures::TIME_WORD,
-        fixtures::ks_root(),
-        fixtures::HOOK_ROOT,
+        maker_words[0],
+        maker_words[1],
+        maker_words[2],
         c.x,
         c.y,
         [0; INTENT_VK_LEN],
         [0; INTENT_PROOF_LEN],
-        intent_words(),
+        words,
         TAKER_MIN,
         TAKER_SALT,
         mk.note_in,
@@ -115,6 +138,23 @@ fn kat_swap_settle() {
     assert(out[23] == KAT_MAKER_RECEIVED_LEAF);
     assert(out[30] == KAT_MAKER_CHANGE_LEAF);
     assert(out[32] == KAT_MAKER_CHANGE_CT_0);
+}
+
+// The pool runs the spend checks of party 1 (keystore root, root time, hook root) on words 7 to 9, so they must be the
+// taker's intent words, never the maker's own prefix.
+#[test]
+fn the_takers_spend_words_follow_its_intent_not_the_makers_prefix() {
+    let words = intent_words_with(TAKER_HOOK_ROOT);
+    let maker_words = [MAKER_TIME_WORD, MAKER_KS_ROOT, MAKER_HOOK_ROOT];
+    let out = run_with(signed_maker(), maker_words, words);
+    assert(out[0] == words[0]);
+    for i in 0..3 {
+        assert(out[1 + i] == words[1 + i]);
+        assert(out[1 + i] != maker_words[i]);
+    }
+    assert(out[1] == fixtures::TIME_WORD);
+    assert(out[2] == fixtures::ks_root());
+    assert(out[3] == TAKER_HOOK_ROOT);
 }
 
 #[test(should_fail_with = "maker must receive exactly the taker's give value")]

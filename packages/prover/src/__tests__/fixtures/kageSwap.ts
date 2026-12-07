@@ -41,7 +41,12 @@ export const ASSET = 0x11234567890123456789012345678901234567890n;
 export const SWAP_WANT = 0x2bcdefabcdefabcdefabcdefabcdefabcdefabcdn;
 export const TIME_WORD = 0x713fa4f000000000713fb300n;
 export const NOW = 1_900_000_000n;
-export const HOOK_ROOT = 0n;
+// The maker proves a minute after the taker under the same root, with its own keystore root and hook root, so the
+// settle words show whose spend context the pool checks for each party.
+export const TAKER_HOOK_ROOT = 0x400an;
+export const MAKER_TIME_WORD = TIME_WORD + 60n;
+export const MAKER_KS_ROOT = 0x4b52n;
+export const MAKER_HOOK_ROOT = 0x400bn;
 export const TAKER_BOUND = 0x0b0an;
 export const MAKER_BOUND = 0x0b0bn;
 export const TAKER_MIN = 45n;
@@ -265,23 +270,35 @@ export async function swapFixture(
     outA: mReceived,
     outB: mChange,
   };
-  const context = (boundParamsHash: bigint): SpendContext => ({
-    boundParamsHash,
+  const takerContext: SpendContext = {
+    boundParamsHash: takerBound,
     timeWord: TIME_WORD,
     ksRoot,
-    hookRoot: HOOK_ROOT,
+    hookRoot: TAKER_HOOK_ROOT,
     compliancePk: c,
-  });
-  const takerContext = context(takerBound);
-  const makerContext = context(makerBound);
-  const prefix = (b: bigint) => [b, TIME_WORD, ksRoot, HOOK_ROOT, c.x, c.y];
+  };
+  const makerContext: SpendContext = {
+    boundParamsHash: makerBound,
+    timeWord: MAKER_TIME_WORD,
+    ksRoot: MAKER_KS_ROOT,
+    hookRoot: MAKER_HOOK_ROOT,
+    compliancePk: c,
+  };
+  const prefix = (x: SpendContext) => [
+    x.boundParamsHash,
+    x.timeWord,
+    x.ksRoot,
+    x.hookRoot,
+    c.x,
+    c.y,
+  ];
 
   const takerOut = [
     ...(await ciphertext(c, tChange, takerNkX)),
     ...(await ciphertext(c, tReceived, takerNkX)),
   ];
   const intentWords = [
-    ...prefix(takerBound),
+    ...prefix(takerContext),
     takerNf,
     root,
     ASSET,
@@ -291,11 +308,8 @@ export async function swapFixture(
     ...takerOut,
   ].map(hex);
   const settleWords = [
-    ...prefix(makerBound),
-    takerBound,
-    TIME_WORD,
-    ksRoot,
-    HOOK_ROOT,
+    ...prefix(makerContext),
+    ...prefix(takerContext).slice(0, 4),
     await swapTerms({
       giveAssetId: ASSET,
       giveValue: 60n,

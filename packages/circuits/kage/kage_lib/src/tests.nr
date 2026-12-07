@@ -24,10 +24,6 @@ fn maker_owner() -> Field {
     fixtures::maker_owner()
 }
 
-fn taker_note() -> ::shared::note::Note {
-    fixtures::swap_taker_note()
-}
-
 fn path_with(sibling: Field) -> [Field; ::shared::TREE_DEPTH] {
     fixtures::path_with(sibling)
 }
@@ -396,6 +392,23 @@ fn intent_refuses_a_key_outside_the_account_leaf() {
     t.out_b.owner = fixtures::account_owner_with(BLIND_R);
     t.blind_b = BLIND_R;
     let _ = run_intent(t, 60);
+}
+
+#[test(should_fail_with = "input carries a rule this circuit does not enforce")]
+fn settle_refuses_a_rule_on_the_maker_input() {
+    let mut mk = maker_unsigned();
+    mk.note_in.conditions_hash = fixtures::timelock_rule();
+    let mut t = taker_unsigned();
+    t.path = path_with(mk.note_in.leaf());
+    let words = intent_words(run_intent(taker_signed(t), 60));
+    let _ = run_settle_with(words, maker_signed(mk), TAKER_MIN, MAKER_MIN);
+}
+
+#[test(should_fail_with = "output rule slot must be zero")]
+fn settle_refuses_a_rule_on_the_maker_received_output() {
+    let mut mk = maker_unsigned();
+    mk.out_a.conditions_hash = fixtures::timelock_rule();
+    let _ = run_settle(maker_signed(mk));
 }
 
 #[test(should_fail_with = "maker must receive exactly the taker's give value")]

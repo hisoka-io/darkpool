@@ -135,6 +135,10 @@ async function forgeIntent(intentWords: string[]): Promise<SwapIntentProof> {
         expect(happy.verified).toBe(true);
         expect(happy.publicInputs).toHaveLength(SETTLE_PI_LEN);
         expect(happy.publicInputs).toEqual(honest.settleWords);
+        // The pool checks party 1's spend context on words 7 to 9: the taker's intent words, never the maker's prefix.
+        const pi = happy.publicInputs;
+        expect(pi.slice(6, 10)).toEqual(intent.publicInputs.slice(0, 4));
+        for (const i of [1, 2, 3]) expect(pi[6 + i]).not.toBe(pi[i]);
         expect(readdirSync(scratch)).toEqual([]);
 
         const vk = { ...intent, vkAsFields: flip(intent.vkAsFields, 10) };
