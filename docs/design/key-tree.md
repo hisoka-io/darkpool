@@ -196,6 +196,11 @@ and opens the address server's NK_d.x` (24 addresses, several of which wrap past
 which is the note library's one witness rule `accountNullifierScalar` for both owner kinds. The Noir crate recomputes the wrapped case and the
 negation and gets the same points.
 
+On a real pool, `WalletRestore.test.ts` (evm-contracts) pays an address whose `nk + rn_d` passes Q with a real
+transfer proof, then spends that payment with a real withdraw proof whose witness is `nk + rn_d - Q`; the wallet's spend
+assembly (`assembleWithdraw` and the other `assemble*` builders) checks `w * G` against the note's `NK_d.x` and the
+owner against the address before it signs, so a witness reduced the wrong way never reaches the prover.
+
 ## 5. Discovery tags: one static tag per address
 
 A payment is tagged with the payee address's `V_d.x` (`addressTag`), the value the mint circuit already publishes. A
@@ -494,3 +499,16 @@ sits inside the gap, so `DepositLane` refuses the 21st unlanded counter in a row
 After a restore the wallet resumes each family past what it found: `nextAddress` for addresses, `DepositLane.resume`
 for each lane, the next `n` past the highest registration found. The PSS-only rows lose labels and pending work,
 never funds.
+
+**From the chain.** `readPoolHistory` reads the history from DarkPool's and the Keystore's logs over a block range,
+in pages no wider than a provider allows. Each action emits its `SenderRecord` first, then its nullifiers, then its
+outputs in statement order, so a record opens an action and the rows after it belong to it until the next record; the
+circuit follows from the action's shape (inputs spent, outputs minted). The reader refuses what would make a restore
+silently incomplete: a row before any record, a nullifier after an output, a shape no note circuit has, a gap in the
+leaf indexes, a log removed by a reorganisation, a genesis leaf that is not the chain's, and the rows of settlement
+modules and public memos, which it does not restore. It is a pure read of the range it is given and keeps no state
+between reads: a wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read
+nearer the head is redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a
+history of deposits on two lanes, payments both ways (one to an address past Q), a keystore account and every spend
+circuit with real proofs on local anvil, wipes both wallets, restores each from its seed and the logs alone, compares
+every category with the live wallets and spends a restored note with a real proof.
