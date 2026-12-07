@@ -137,6 +137,14 @@ export async function deriveAddress(
   };
 }
 
+/** `AK_d` of address `d`: the key a key-owned note at that address is signed under (`SpendingKey.sign` with `d`). */
+export async function addressAuthority(
+  key: { readonly AK: AffinePoint; readonly dk: bigint },
+  d: bigint,
+): Promise<AffinePoint> {
+  return tweak(key.AK, (await addressTweaks(key.dk, d)).ra, "ra_d");
+}
+
 /** The nullifier scalar a spend of a note at address `d` proves: `nk + rn_d mod q`, below p (`accountNullifierScalar`,
  *  the one witness rule for both owner kinds). */
 export async function addressNullifierScalar(

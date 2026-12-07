@@ -64,6 +64,8 @@ export interface OwnedNote {
 }
 
 export interface MintedOutput {
+  /** The mint's ephemeral scalar: a witness of the proof that mints this output, never published. */
+  readonly eph: bigint;
   readonly note: Note;
   readonly leaf: bigint;
   readonly ephX: bigint;
@@ -87,7 +89,13 @@ async function mintedNote(
   owner: bigint,
   parents: bigint,
   { assetId, value }: OutputValue,
-): Promise<{ note: Note; leaf: bigint; ephX: bigint; cek: bigint }> {
+): Promise<{
+  eph: bigint;
+  note: Note;
+  leaf: bigint;
+  ephX: bigint;
+  cek: bigint;
+}> {
   if (owner === 0n) throw new OutputError("note owner must be non-zero");
   const cek = await cekFor(eph, compliance);
   const note: Note = {
@@ -102,6 +110,7 @@ async function mintedNote(
     cMintX: compliance.x,
   };
   return {
+    eph,
     note,
     leaf: await noteLeaf(note),
     ephX: (await fixedBase(eph)).x,
