@@ -178,7 +178,8 @@ export function postingActionParams(
 }
 
 // One party's side of a private swap: what it gives, what it wants and the least it accepts in return. The salt hides
-// the terms from everyone who only sees the commitment (the chain, through action_params).
+// the terms from everyone who only sees the commitment (the chain, through action_params), so each order draws a
+// fresh non-zero salt: a zero or reused salt leaves listed assets and round amounts open to a brute force.
 export interface SwapTerms {
   giveAssetId: bigint;
   giveValue: bigint;
@@ -202,7 +203,10 @@ export async function swapTerms(t: SwapTerms): Promise<bigint> {
       throw new BoundParamsError(`swap ${name} asset id must be in [1, 2^232)`);
   if (t.giveAssetId === t.wantAssetId)
     throw new BoundParamsError("swap give and want assets must differ");
-  field("swap salt", t.salt);
+  if (field("swap salt", t.salt) === 0n)
+    throw new BoundParamsError(
+      "swap salt must be non-zero and fresh per order",
+    );
   return (
     await taggedHash(TAG.SWAP_TERMS, [
       new Fr(t.giveAssetId),

@@ -20,6 +20,17 @@ export function field(circuit: string, name: string, v: bigint): string {
   return hex(v);
 }
 
+// A side's terms commitment hides its amounts only behind the salt: zero (or a reused salt) leaves listed assets and
+// round amounts open to a brute force, so every order draws a fresh non-zero salt.
+export function swapSalt(circuit: string, name: string, v: bigint): string {
+  if (v === 0n)
+    throw new ProofInputError(
+      circuit,
+      `${name} is zero; draw a fresh random salt for every order`,
+    );
+  return field(circuit, name, v);
+}
+
 export function u128(circuit: string, name: string, v: bigint): string {
   if (v < 0n || v >= TWO_POW_128)
     throw new ProofInputError(circuit, `${name} ${v} must fit u128`);

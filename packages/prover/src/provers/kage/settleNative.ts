@@ -16,9 +16,9 @@ import { runNative, withSecretWorkdir } from "./secretWorkdir.js";
 import { ensurePinnedSrs, pinnedSrsEnv } from "../../srs.js";
 import {
   contextInput,
-  field,
   outputInput,
   spendInput,
+  swapSalt,
   u128,
 } from "./inputs.js";
 import type { SwapSettleInputs } from "./types.js";
@@ -54,10 +54,10 @@ export function swapSettleInputMap(inputs: SwapSettleInputs): InputMap {
     intent_proof: inputs.intent.proofAsFields,
     intent_public_inputs: inputs.intent.publicInputs,
     taker_min_return: u128(CIRCUIT, "takerMinReturn", inputs.takerMinReturn),
-    taker_salt: field(CIRCUIT, "takerSalt", inputs.takerSalt),
+    taker_salt: swapSalt(CIRCUIT, "takerSalt", inputs.takerSalt),
     ...spendInput(CIRCUIT, inputs.spend),
     maker_min_return: u128(CIRCUIT, "makerMinReturn", inputs.makerMinReturn),
-    maker_salt: field(CIRCUIT, "makerSalt", inputs.makerSalt),
+    maker_salt: swapSalt(CIRCUIT, "makerSalt", inputs.makerSalt),
     ...outputInput(CIRCUIT, "received", inputs.received),
     ...outputInput(CIRCUIT, "change", inputs.change),
   };

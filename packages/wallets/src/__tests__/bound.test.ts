@@ -264,6 +264,7 @@ describe("bound parameters and the statement context words", () => {
       { wantAssetId: 1n << 232n },
       { wantAssetId: ASSET },
       { salt: FR_MODULUS },
+      { salt: 0n },
     ])
       await expect(swapTerms({ ...SWAP_TERMS, ...bad })).rejects.toThrow(
         BoundParamsError,

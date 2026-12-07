@@ -47,6 +47,7 @@ const { proveSwapIntent, UnverifiedIntentProofError } =
 const { ProofError, ProofInputError, UnverifiedProofError } =
   await import("../errors.js");
 const { swapFixture } = await import("./fixtures/kageSwap.js");
+const { swapSettleInputMap } = await import("../provers/kage/settleNative.js");
 
 describe("proveSwapIntent local verification", () => {
   beforeEach(() => {
@@ -95,5 +96,24 @@ describe("proveSwapIntent local verification", () => {
         spend: { ...f.intent.spend, path: f.intent.spend.path.slice(1) },
       }),
     ).rejects.toThrow("path has 31 siblings, the circuit takes 32");
+  });
+});
+
+describe("swap_settle inputs", () => {
+  it("refuses a zero swap salt on either side before any prove", async () => {
+    const f = await swapFixture();
+    backend.verifies = true;
+    backend.proofFields = INTENT_PROOF_LEN;
+    const inputs = f.settle(await proveSwapIntent(f.intent));
+    const map = swapSettleInputMap(inputs);
+    expect([map.taker_salt, map.maker_salt]).toEqual([
+      `0x${inputs.takerSalt.toString(16)}`,
+      `0x${inputs.makerSalt.toString(16)}`,
+    ]);
+    for (const side of ["takerSalt", "makerSalt"] as const) {
+      const zero = () => swapSettleInputMap({ ...inputs, [side]: 0n });
+      expect(zero).toThrow(ProofInputError);
+      expect(zero).toThrow(`${side} is zero`);
+    }
   });
 });
