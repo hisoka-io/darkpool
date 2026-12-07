@@ -9,3 +9,4 @@ export * from "./depositLanes.js";
 export * from "./addresses.js";
 export * from "./noteTree.js";
 export * from "./restore.js";
+export * from "./chain.js";
