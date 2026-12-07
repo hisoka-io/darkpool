@@ -8,6 +8,7 @@ import { REAL_KEYSTORE_WINDOW } from "../helpers/realProofPool";
 import {
   deployKageChain,
   govern,
+  governStatic,
   placed,
   proveSwap,
   registerKageCall,
@@ -17,7 +18,9 @@ import {
 
 // A private swap end to end with real proofs: two notes in two assets, the taker's intent on bb.js, the maker's settle
 // on native bb, the module registered through the verifier registry with that settle proof as its preflight, then
-// the settlement, its refusals, and both parties spending what they received.
+// the settlement, its refusals, and both parties spending what they received. Runs on hardhat and on a local anvil;
+// anvil mines a failing transaction and returns its hash, so every expected refusal is checked as a simulated call,
+// and a send can return before its block is mined, so events are read once the receipt is in.
 
 const C_SECRET = 0x6b616765n;
 
@@ -79,37 +82,48 @@ describe("Kage settlement with real proofs", function () {
     await expect(
       chain.rp.pool
         .connect(upgrader)
-        .registerSettlementModule(module, chain.kageVerifier, 2, 4, 2, 0, 0),
+        .registerSettlementModule.staticCall(
+          module,
+          chain.kageVerifier,
+          2,
+          4,
+          2,
+          0,
+          0,
+        ),
     ).to.be.revertedWithCustomError(
       chain.rp.pool,
       "AccessControlUnauthorizedAccount",
     );
     const call = await registerKageCall(chain, swap);
     await expect(
-      chain.gov.sendTransaction({
-        to: await chain.registry.getAddress(),
-        data: call,
-      }),
-    ).to.be.reverted;
+      chain.gov.call({ to: await chain.registry.getAddress(), data: call }),
+    )
+      .to.be.revertedWithCustomError(chain.registry, "NotGovernor")
+      .withArgs(chain.gov.address);
 
     const wrongStatement = [...swap.publicInputs];
     wrongStatement[SETTLE_LAYOUT.root] = b32(
       BigInt(wrongStatement[SETTLE_LAYOUT.root]) + 1n,
     );
     await expect(
-      govern(
+      governStatic(
         chain,
         await registerKageCall(chain, {
           proof: swap.proof,
           publicInputs: wrongStatement,
         }),
       ),
-    ).to.be.reverted;
+    )
+      .to.be.revertedWithCustomError(chain.registry, "PreflightRejectedValid")
+      .withArgs(chain.kageVerifier);
     expect((await chain.rp.pool.settlementModule(module)).verifier).to.equal(
       ethers.ZeroAddress,
     );
 
-    await expect(govern(chain, call))
+    const registration = govern(chain, call);
+    await (await registration).wait();
+    await expect(registration)
       .to.emit(chain.rp.pool, "ModuleRegistered")
       .withArgs(module, chain.kageVerifier, 2, 4, 2, 0xffffffffn, 0xffffffffn);
   });
@@ -136,14 +150,32 @@ describe("Kage settlement with real proofs", function () {
       swap.maker,
       swap.taker,
     );
+    const indexes = await chain.rp.land("settleSwap", tx);
+    settled = placed(swap, indexes);
     await expect(tx)
       .to.emit(chain.settlement, "KageSwapSettled")
       .withArgs(
         pi[SETTLE_LAYOUT.takerNullifier],
         pi[SETTLE_LAYOUT.makerNullifier],
       );
-    const indexes = await chain.rp.land("settleSwap", tx);
-    settled = placed(swap, indexes);
+    expect(
+      indexes.map((i) => {
+        const row = chain.rp.mirror.rows.get(i);
+        return (
+          row && [b32(row.leaf), b32(row.ephX), ...row.ciphertext.map(b32)]
+        );
+      }),
+    ).to.deep.equal(
+      SETTLE_LAYOUT.outputs.map((o) =>
+        pi.slice(o.leaf, o.ciphertext + 5).map((w) => b32(BigInt(w))),
+      ),
+    );
+    const receipt = await (await tx).wait();
+    const records = (receipt?.logs ?? [])
+      .map((log) => chain.settlement.interface.parseLog(log))
+      .filter((e) => e?.name === "SenderRecord")
+      .map((e) => [e?.args.record0, e?.args.record1]);
+    expect(records).to.deep.equal([swap.maker.record, swap.taker.record]);
     for (const w of [
       SETTLE_LAYOUT.takerNullifier,
       SETTLE_LAYOUT.makerNullifier,
@@ -160,7 +192,7 @@ describe("Kage settlement with real proofs", function () {
 
   it("refuses the same settlement again: NoteAlreadySpent for the taker's note", async function () {
     await expect(
-      chain.settlement.settleSwap(
+      chain.settlement.settleSwap.staticCall(
         swap.proof,
         swap.publicInputs,
         swap.maker,
@@ -203,7 +235,7 @@ describe("Kage settlement with real proofs", function () {
     expect(await chain.rp.token.balanceOf(makerTo)).to.equal(60n);
   });
 
-  it("an intent past 6 h is refused: a swap proved now cannot settle once the keystore window has passed", async function () {
+  it("a swap proved now cannot settle once the keystore window has passed: the maker's side is refused first", async function () {
     const taker = await keySpender(0x7a6e5n, 0x87a6e5n);
     const maker = await keySpender(0x6d616b7n, 0x86d616b7n);
     const late = await proveSwap(chain, {
@@ -215,22 +247,46 @@ describe("Kage settlement with real proofs", function () {
       makerMinReturn: 5n,
     });
     const settle = () =>
-      chain.settlement.settleSwap(
+      chain.settlement.settleSwap.staticCall(
         late.proof,
         late.publicInputs,
         late.maker,
         late.taker,
       );
-    await chain.settlement.settleSwap.staticCall(
-      late.proof,
-      late.publicInputs,
-      late.maker,
-      late.taker,
-    );
+    await settle();
     await time.increase(REAL_KEYSTORE_WINDOW + 1n);
-    await expect(settle()).to.be.revertedWithCustomError(
-      chain.settlement,
-      "SwapExpired",
-    );
+    await expect(settle())
+      .to.be.revertedWithCustomError(chain.settlement, "SwapExpired")
+      .withArgs(late.publicInputs[0], late.maker.expiry);
+  });
+
+  it("a resting intent past 6 h is refused: a maker who proves the settle after the keystore window cannot land it", async function () {
+    const taker = await keySpender(0x7a6e7n, 0x87a6e7n);
+    const maker = await keySpender(0x6d616b9n, 0x86d616b9n);
+    const resting = await proveSwap(chain, {
+      taker: await chain.rp.landDeposit("resting taker", taker, 10n),
+      maker: await chain.rp.landDeposit("late maker", maker, 10n, chain.assetB),
+      giveValue: 5n,
+      receivedValue: 5n,
+      takerMinReturn: 5n,
+      makerMinReturn: 5n,
+      makerAfter: REAL_KEYSTORE_WINDOW + 1n,
+    });
+    const pi = resting.publicInputs;
+    const low64 = (w: string) => BigInt(w) & ((1n << 64n) - 1n);
+    expect(
+      low64(pi[SETTLE_LAYOUT.makerTimeWord]) -
+        low64(pi[SETTLE_LAYOUT.takerTimeWord]),
+    ).to.be.greaterThan(REAL_KEYSTORE_WINDOW);
+    await expect(
+      chain.settlement.settleSwap.staticCall(
+        resting.proof,
+        pi,
+        resting.maker,
+        resting.taker,
+      ),
+    )
+      .to.be.revertedWithCustomError(chain.settlement, "SwapExpired")
+      .withArgs(pi[SETTLE_LAYOUT.takerBound], resting.taker.expiry);
   });
 });

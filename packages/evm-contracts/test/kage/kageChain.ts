@@ -133,17 +133,29 @@ export async function deployKageChain(
   };
 }
 
-/** The governor's call to the registry, through the timelock after its delay. */
-export async function govern(chain: KageChain, data: string) {
+async function scheduled(chain: KageChain, data: string) {
   const target = await chain.registry.getAddress();
   const salt = ethers.hexlify(ethers.randomBytes(32));
   await chain.timelock
     .connect(chain.gov)
     .schedule(target, 0, data, ethers.ZeroHash, salt, GOVERNOR_DELAY);
   await time.increase(GOVERNOR_DELAY);
-  return chain.timelock
-    .connect(chain.gov)
-    .execute(target, 0, data, ethers.ZeroHash, salt);
+  return [target, 0, data, ethers.ZeroHash, salt] as const;
+}
+
+/** The governor's call to the registry, through the timelock after its delay. */
+export async function govern(chain: KageChain, data: string) {
+  const call = await scheduled(chain, data);
+  return chain.timelock.connect(chain.gov).execute(...call);
+}
+
+/**
+ * The same call simulated once its delay has passed. A node that mines a failing transaction (anvil) returns no
+ * revert data for it, so a refusal is checked here, where the timelock passes the registry's error through.
+ */
+export async function governStatic(chain: KageChain, data: string) {
+  const call = await scheduled(chain, data);
+  return chain.timelock.connect(chain.gov).execute.staticCall(...call);
 }
 
 /** The registry call that registers the Kage module, with `preflight` as the valid settle proof it checks. */
@@ -193,6 +205,8 @@ export interface SwapTermsArgs {
   makerMinReturn: bigint;
   /** Each side's expiry, in seconds after its proof time; the keystore window at most. */
   life?: bigint;
+  /** Seconds the chain advances between the taker's intent proof and the maker's settle proof: a resting order. */
+  makerAfter?: bigint;
 }
 
 const LOW_64 = (1n << 64n) - 1n;
@@ -299,6 +313,7 @@ export async function proveSwap(
     received: tReceived,
   });
 
+  if (s.makerAfter !== undefined) await time.increase(s.makerAfter);
   const m = s.maker.owner;
   const makerParents = packParents(s.maker.index, 0n);
   const mReceived = await selfOutput(
