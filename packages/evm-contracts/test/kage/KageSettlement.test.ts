@@ -354,11 +354,16 @@ describe("KageSettlement", function () {
       await expect(submit(f, s))
         .to.be.revertedWithCustomError(f.keystore, "KeystoreRootNotRecent")
         .withArgs(b32(0xabcn));
-      const h = await swap(f, { parties: [{ hookRoot: 7n }, {}] });
-      await expect(submit(f, h)).to.be.revertedWithCustomError(
-        f.darkPool,
-        "HookRootStale",
-      );
+      for (const parties of [
+        [{ hookRoot: 7n }, {}],
+        [{}, { hookRoot: 7n }],
+      ]) {
+        const h = await swap(f, { parties });
+        await expect(submit(f, h)).to.be.revertedWithCustomError(
+          f.darkPool,
+          "HookRootStale",
+        );
+      }
       const stale = await swap(f, {
         parties: [
           {},

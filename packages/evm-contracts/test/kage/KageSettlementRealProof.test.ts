@@ -23,6 +23,31 @@ import {
 // and a send can return before its block is mined, so events are read once the receipt is in.
 
 const C_SECRET = 0x6b616765n;
+// The generated verifiers revert with raw selectors (the `*_SELECTOR` constants in contracts/verifiers/*.sol).
+const SUMCHECK_FAILED = "0x9fc3a218";
+const VERIFIER_ERRORS = new Set([
+  "0xeb73e0bd",
+  "0x607be13e",
+  "0x20a33589",
+  SUMCHECK_FAILED,
+  "0xa5d82e8a",
+  "0x59895a53",
+  "0xfa066593",
+  "0xf442f163",
+  "0xa2a2ac83",
+  "0x835eb8f7",
+]);
+
+// A failed eth_call carries its return data on `data` (hardhat) or `error.data` (a JSON-RPC node such as anvil).
+function revertData(e: unknown): string | undefined {
+  if (!(e instanceof Error)) return undefined;
+  const r = e as Error & { data?: unknown; error?: { data?: unknown } };
+  const d = r.data ?? r.error?.data;
+  if (typeof d === "string") return d;
+  if (typeof d === "object" && d !== null && "data" in d)
+    return typeof d.data === "string" ? d.data : undefined;
+  return undefined;
+}
 
 function corrupt(proof: string): string {
   const bytes = ethers.getBytesCopy(proof);
@@ -56,6 +81,7 @@ describe("Kage settlement with real proofs", function () {
       receivedValue: 50n,
       takerMinReturn: 45n,
       makerMinReturn: 55n,
+      makerAfter: 60n,
     });
     const pool = chain.rp.addresses.pool;
     balances.a = await chain.rp.token.balanceOf(pool);
@@ -66,6 +92,8 @@ describe("Kage settlement with real proofs", function () {
     const pi = swap.publicInputs;
     expect(pi.length).to.equal(43);
     expect(pi.slice(6, 10)).to.deep.equal(swap.intent.publicInputs.slice(0, 4));
+    // The maker proved a minute later, so the pool's party-1 checks read the taker's own time word.
+    expect(BigInt(pi[7]) - BigInt(pi[1])).to.equal(-60n);
     expect(pi[SETTLE_LAYOUT.takerNullifier]).to.equal(
       swap.intent.publicInputs[6],
     );
@@ -139,6 +167,37 @@ describe("Kage settlement with real proofs", function () {
       pi[i] = b32(BigInt(pi[i]) + 1n);
       await expect(settle(swap.proof, pi), `public input [${i}]`).to.be
         .reverted;
+    }
+  });
+
+  it("the generated verifier itself refuses each one-word change and a corrupted proof, with its own error", async function () {
+    const verify = (
+      await ethers.getContractAt(
+        "contracts/verifiers/KageVerifier.sol:HonkVerifier",
+        chain.kageVerifier,
+      )
+    ).getFunction("verify");
+    const refusal = async (proof: string, pi: string[]): Promise<string> => {
+      try {
+        return (await verify.staticCall(proof, pi)) === true
+          ? "accepted"
+          : "returned false";
+      } catch (e) {
+        const data = revertData(e);
+        if (data === undefined) throw e;
+        return data.slice(0, 10);
+      }
+    };
+    expect(await refusal(swap.proof, swap.publicInputs)).to.equal("accepted");
+    expect(VERIFIER_ERRORS).to.include(
+      await refusal(corrupt(swap.proof), swap.publicInputs),
+    );
+    for (let i = 0; i < swap.publicInputs.length; i++) {
+      const pi = [...swap.publicInputs];
+      pi[i] = b32(BigInt(pi[i]) + 1n);
+      expect(await refusal(swap.proof, pi), `public input [${i}]`).to.equal(
+        SUMCHECK_FAILED,
+      );
     }
   });
 
