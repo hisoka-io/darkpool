@@ -114,3 +114,15 @@ party, the module words, the nullifiers, the root, the outputs. `swap_settle` is
 | swap_settle | 717,190 |    20 |           43 |
 
 Intent key: `INTENT_VK_HASH 0x1b94..3ddb`, 115 key words, 458 proof words. Settle evm proof: 322 words.
+
+Gas of one `settleSwap` with a real proof on a fresh pool (`KageSettlementGas.bench.ts`, hardhat network; a local
+anvil prices the verify about 8,100 gas lower):
+
+| part                                   |       gas |
+| -------------------------------------- | --------: |
+| total                                  | 1,332,846 |
+| intrinsic                              |    21,000 |
+| calldata (proof, 43 words, two sides)  |   184,432 |
+| module checks (two bound hashes, etc.) |    17,260 |
+| verify (`KageVerifier`)                |   804,990 |
+| pool settle without verify             |   305,164 |
