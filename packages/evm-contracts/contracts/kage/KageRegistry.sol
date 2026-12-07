@@ -13,10 +13,12 @@ import {IKageRegistry} from "./IKageRegistry.sol";
 
 /**
  * @title KageRegistry
- * @notice Staked Kage solvers. Each solver id has a cold owner (stake, exit, key rotation) and a hot signer that
- *         approves settlements. Stake is one ERC20 fixed at initialize, in that token's base units.
- * @dev UUPS proxy over an ERC-7201 namespace. Every settlement reads `settlementSigner` at execution time, so
- *      rotation, exit, freeze and slashing take effect from the block they land; nothing is grandfathered.
+ * @notice Staked Kage solvers. Each solver id has a cold owner (stake, exit, key rotation) and a hot signer.
+ *         Stake is one ERC20 fixed at initialize, in that token's base units. `KageSettlement` does not consult this
+ *         registry: a settlement is open to any submitter, since each party's proof already fixes the module, its
+ *         terms and its own notes. A party that deals only with staked solvers reads `settlementSigner`.
+ * @dev UUPS proxy over an ERC-7201 namespace. `settlementSigner` reflects rotation, exit, freeze and slashing from
+ *      the block they land; nothing is grandfathered.
  */
 contract KageRegistry is
     IKageRegistry,
@@ -209,8 +211,8 @@ contract KageRegistry is
         emit SolverRegistered(solverId, msg.sender, signer, amount);
     }
 
-    /// @notice Replace the settlement key. Pause-exempt and allowed while frozen or exiting: it is how a leaked
-    ///         hot key is revoked. Approvals by the old key stop working in the same block.
+    /// @notice Replace the hot key. Pause-exempt and allowed while frozen or exiting: it is how a leaked hot key is
+    ///         revoked. `settlementSigner` stops naming the old key in the same block.
     function rotateSigner(uint256 solverId, address newSigner) external {
         Solver storage s = _ownedSolver(solverId);
         if (s.status != SolverStatus.Active && s.status != SolverStatus.Exiting)
@@ -250,7 +252,7 @@ contract KageRegistry is
         emit ExitRequested(solverId, unlockTime);
     }
 
-    /// @notice Abort a pending exit; the solver can settle again from this block.
+    /// @notice Abort a pending exit; `settlementSigner` names the solver's key again from this block.
     function cancelExit(uint256 solverId) external whenNotPaused {
         Solver storage s = _ownedSolver(solverId);
         if (s.status != SolverStatus.Exiting) revert SolverNotExiting(solverId);
@@ -294,8 +296,8 @@ contract KageRegistry is
     }
 
     /// @notice Take up to `amount` of a solver's stake to the slasher. An exiting solver's delay restarts, so
-    ///         a slash cannot be raced by a withdrawal. A solver left below `minStake` cannot settle until it
-    ///         tops up.
+    ///         a slash cannot be raced by a withdrawal. A solver left below `minStake` has no `settlementSigner`
+    ///         until it tops up.
     function slash(
         uint256 solverId,
         uint256 amount
