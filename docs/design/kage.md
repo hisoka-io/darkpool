@@ -49,7 +49,9 @@ Each party signs its own bound hash (note-format section 7), with:
 - `submitter` the settlement module;
 - `expiry` the side's own, after its proof time and at most the keystore window (`Keystore.rootWindow`, 6 h) after
   it. A side can never settle later than that window anyway, since the pool refuses an older proof time, so a
-  resting Kage order lives at most 6 h and a taker re-proves to refresh it;
+  resting Kage order lives at most the keystore window after its proof time, and a taker re-proves to refresh it.
+  The keystore accepts a proof time up to `NOW_TOLERANCE` (15 min) ahead of the block, so counted from the moment
+  an order is made its life is at most the window plus 15 min (6 h 15 min at the deployed window);
 - `action_params = keccak256(abi.encode(ACTION_SWAP, terms_commitment))`, where
   `terms_commitment = H_SWAP_TERMS([give_asset, give_value, want_asset, min_return, salt])`;
 - `data_hash` over the side's own 64-byte sender record.
@@ -61,8 +63,10 @@ outcome; the bound hash fixes its terms, expiry and submitter.
 The settle recomputes both terms commitments from the values it enforces (the taker's from its verified intent words
 plus its minimum and salt, the maker's from its input asset, the taker's received value as its give value, the
 taker's give asset, its minimum and salt) and exposes them. The settlement module recomputes both bound hashes with
-`NoteLib.boundParamsHash` from those words and its own context and compares them with the two bound-hash words.
-The salt keeps the terms off the chain: only the two commitments are public.
+`NoteLib.boundParamsHashFor` from those words and its own context and compares them with the two bound-hash words.
+The salt keeps the terms off the chain: only the two commitments are public. Each side draws a fresh random salt (a
+uniform field element) for every order; the wallet and the prover refuse a zero salt, and a salt reused across
+orders would let anyone who learns one order's terms test the others.
 
 ## 4. Statements
 
@@ -75,7 +79,9 @@ The salt keeps the terms off the chain: only the two commitments are public.
 change. Indices: `SETTLE_LAYOUT` in `packages/prover/src/provers/kage/layout.ts`, pinned against the compiled ABI.
 
 Both inputs open under one root (any historical root), so one root word serves both sides and both time words carry
-its stamp. The two compliance keys must match. The maker's two outputs and the taker's two must use four distinct
+its stamp. The root is the one the taker proved against, so the maker's input must already sit under it: a maker
+fills with a note inserted before the order's root, and a taker anchors to a recent root so that most makers' notes
+qualify. The two compliance keys must match. The maker's two outputs and the taker's two must use four distinct
 ephemerals.
 
 ## 5. On chain: the settlement module and the pool
@@ -90,6 +96,12 @@ module words (the terms commitments), and no proof-time rule of its own (the key
 Anyone may submit a settlement: each side's bound hash already names the module as the only submitter, the settle
 statement id, its expiry and its salted terms, and each side signs its own leaves, so a submitter can neither redirect
 nor reshape a swap.
+
+The pool reads no bound hash, expiry or submitter from a module statement: it relies on the module for all three. So a
+settle verifier serves exactly one module. A second module registered with `KageVerifier` and without these checks
+could land any outstanding Kage proof, from any sender and after its expiry, until the keystore window closes (each
+proof still fixes its outcome, so no value moves to anyone else). Governance keeps this invariant at registration:
+one settle verifier, one module.
 
 The module, per side: rebuilds the bound hash with `NoteLib.boundParamsHashFor` from this chain, the pool, the settle
 id, itself as submitter, the side's expiry and record (calldata) and its terms word (the statement), and refuses a
