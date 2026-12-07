@@ -15,7 +15,6 @@ import {
   writeVerifierSlot,
 } from "../helpers/fixtures";
 import { revertData } from "../helpers/revertData";
-import { KAGE_PROOF, KAGE_PUBLIC_INPUTS } from "../integration/kageGolden";
 
 // Raw selectors of the generated UltraHonk verifiers (the `*_SELECTOR` constants in contracts/verifiers/*.sol).
 // The verifiers do not declare them in their ABI, so they are matched as revert bytes.
@@ -90,7 +89,7 @@ const VERIFIERS: VerifierSpec[] = [
     circuit: "swap_settle",
     source: "KageVerifier",
     logN: 20,
-    publicInputs: 42,
+    publicInputs: 43,
   },
 ];
 
@@ -181,11 +180,6 @@ describe("Adversarial: negative proofs carry their exact error", function () {
     for (const circuit of VECTOR_CIRCUITS) {
       proofs.push(await proveVector(circuit, vectors[circuit].witness));
     }
-    proofs.push({
-      circuit: "swap_settle",
-      proof: KAGE_PROOF,
-      publicInputs: KAGE_PUBLIC_INPUTS,
-    });
   });
 
   function verifierOf(circuit: string) {

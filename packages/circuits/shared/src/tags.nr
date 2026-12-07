@@ -15,6 +15,9 @@ pub global MSG_WITHDRAW: Field = 0x313f6ed0970287c4; // "hisoka.howl.msg.withdra
 pub global MSG_TRANSFER: Field = 0x27393155388e0b0f; // "hisoka.howl.msg.transfer"
 pub global MSG_JOIN: Field = 0x8743ab6d1ae821ba; // "hisoka.howl.msg.join"
 pub global MSG_SPLIT: Field = 0xca3ae47ef40f9257; // "hisoka.howl.msg.split"
+pub global MSG_SWAP_INTENT: Field = 0x8d0bbed9775fd80a; // "hisoka.howl.msg.swap.intent"
+pub global MSG_SWAP_SETTLE: Field = 0xbaa610781018afda; // "hisoka.howl.msg.swap.settle"
+pub global SWAP_TERMS: Field = 0xc06902ff971c45f0; // "hisoka.howl.swap.terms"
 pub global KEYSTORE: Field = 0x9fa29e27d12b83d3; // "hisoka.howl.keystore"
 pub global TREE_ROLLOVER: Field = 0xbfc2872d8c7a7a87; // "hisoka.howl.tree.rollover"
 pub global KS_ACCOUNT: Field = 0xd926b887a7deee12; // "hisoka.keystore.account"
@@ -28,7 +31,7 @@ pub global MSG_KEYSTORE: Field = 0x1a54c96f63ad84e3; // "hisoka.keystore.msg"
 pub global SCHNORR_DOMAIN: Field =
     0x1aed2865f0df5d7c4317dd156de4b3a2a106b6068226a33f8a762d135fd0e932;
 
-global ALL: [Field; 23] = [
+global ALL: [Field; 26] = [
     CORE,
     LEAF,
     OWNER,
@@ -45,6 +48,9 @@ global ALL: [Field; 23] = [
     MSG_TRANSFER,
     MSG_JOIN,
     MSG_SPLIT,
+    MSG_SWAP_INTENT,
+    MSG_SWAP_SETTLE,
+    SWAP_TERMS,
     KEYSTORE,
     TREE_ROLLOVER,
     KS_ACCOUNT,
@@ -58,7 +64,7 @@ global ALL: [Field; 23] = [
 // bare tag (OUT keys the wallet's sender record, which no circuit computes). The capacity word count * 2^64 + tag
 // must differ between sites, so no two sites share a permutation input. Rows with tag 0 are the untagged Merkle node
 // of both trees (notes and keystore) and the Schnorr challenge.
-global SITES: [(Field, Field); 23] = [
+global SITES: [(Field, Field); 26] = [
     (CORE, 7),
     (LEAF, 3),
     (OWNER, 3),
@@ -71,6 +77,9 @@ global SITES: [(Field, Field); 23] = [
     (MSG_TRANSFER, 7),
     (MSG_JOIN, 4),
     (MSG_SPLIT, 4),
+    (MSG_SWAP_INTENT, 4),
+    (MSG_SWAP_SETTLE, 4),
+    (SWAP_TERMS, 5),
     (ENC, 0),
     (ENC_CORE, 0),
     (OUT, 0),

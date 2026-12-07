@@ -12,7 +12,11 @@ import type {
   VerifierRegistry,
 } from "../../typechain-types";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
-import { KEYSTORE_WINDOW, b32 } from "../helpers/statement";
+import {
+  KEYSTORE_WINDOW,
+  b32,
+  moduleStatementLength,
+} from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 const DELAY = 3600;
@@ -20,10 +24,13 @@ const POST_FREEZE_MIN_DELAY = 30 * 24 * 3600;
 const WITHDRAW = 1;
 const CIRCUIT_COUNT = 5;
 const PROOF_SYSTEM = ethers.id("test proof system");
-// Kage's module layout: two nullifiers, four outputs, no extra words.
-const MODULE = { nullifiers: 2, outputs: 4, extras: 0 };
-const MODULE_LENGTH =
-  4 + MODULE.nullifiers + 7 * MODULE.outputs + MODULE.extras;
+// Kage's module layout: two spent notes, four outputs, two module words (the parties' terms commitments).
+const MODULE = { nullifiers: 2, outputs: 4, extras: 2 };
+const MODULE_LENGTH = moduleStatementLength({
+  k: MODULE.nullifiers,
+  m: MODULE.outputs,
+  e: MODULE.extras,
+});
 
 interface ProofPair {
   proof: string;
@@ -280,9 +287,9 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     const m = await f.pool.settlementModule(f.controller);
     expect(m.verifier).to.equal(verifier);
     expect([m.nullifierCount, m.outputCount, m.extraCount]).to.deep.equal([
-      2n,
-      4n,
-      0n,
+      BigInt(MODULE.nullifiers),
+      BigInt(MODULE.outputs),
+      BigInt(MODULE.extras),
     ]);
 
     const q = pair(79, MODULE_LENGTH);

@@ -1,128 +1,156 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
-import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
-import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import {IDarkPoolSettlement} from "../interfaces/IDarkPoolSettlement.sol";
-import {IKageRegistry} from "./IKageRegistry.sol";
+import {CIRCUIT_SWAP_SETTLE} from "../libraries/CircuitIds.sol";
+import {NoteLib} from "../libraries/NoteLib.sol";
 
-/// @notice DarkPool's spent-nullifier query.
-interface IDarkPoolNullifiers {
+/// @notice The pool reads this module makes besides `settle`.
+interface IKagePool is IDarkPoolSettlement {
     function isNullifierSpent(
         bytes32 nullifierHash
     ) external view returns (bool);
+
+    function spendContext()
+        external
+        view
+        returns (
+            address keystore,
+            uint256 hookRoot,
+            uint256 previousHookRoot,
+            uint64 previousHookRootExpiresAt
+        );
+}
+
+/// @notice The keystore's proof-time window, the longest a spend proof stays usable.
+interface IKeystoreWindow {
+    function rootWindow() external view returns (uint256);
 }
 
 /**
  * @title KageSettlement
- * @notice DarkPool settlement module for private in-pool swaps. A registered solver approves one swap_settle
- *         public-input vector with an EIP-712 signature; anyone may then submit it. DarkPool verifies the proof
- *         with the verifier it holds for this module, so this contract only gates and forwards.
- * @dev Stateless and not upgradeable: a fix is a new instance registered as a new module. Replay protection is
- *      DarkPool's nullifier set, so no nonce is stored. The proof is not signed: the vector alone fixes every
- *      effect, and many valid proofs exist for one vector. Both nullifiers are checked before forwarding, so a
+ * @notice DarkPool settlement module for private in-pool swaps. Anyone may submit a swap_settle proof: each party
+ *         signed, inside its own proof, a bound hash that names this module as the only submitter, the settle
+ *         statement id, its own expiry and its salted swap terms, and each party mints only its own two notes, so a
+ *         submitter can neither redirect nor reshape a swap. This contract rebuilds both bound hashes and checks both
+ *         expiries; DarkPool checks each party's spend context (root time, keystore root, hook root) and verifies
+ *         the proof with the verifier it holds for this module.
+ * @dev Stateless and not upgradeable: a fix is a new instance registered as a new module through the verifier
+ *      registry. Replay protection is DarkPool's nullifier set. Both nullifiers are checked before forwarding, so a
  *      settlement that lost the race for a note reverts before DarkPool spends gas on proof verification.
+ *      Statement (kage_lib settle): [0..5] maker bound, time word, ks_root, hook_root, compliance key; [6..9] taker
+ *      bound, time word, ks_root, hook_root; [10] taker terms; [11] maker terms; [12] taker nullifier; [13] maker
+ *      nullifier; [14] root; [15..42] taker change, taker received, maker received, maker change.
  */
-contract KageSettlement is EIP712 {
-    bytes32 public constant SETTLEMENT_TYPEHASH =
-        keccak256(
-            "KageSettlement(address pool,uint256 solverId,bytes32 publicInputsHash,uint256 deadline)"
-        );
+contract KageSettlement {
+    /// @notice The bound hash id both parties sign.
+    uint256 public constant SETTLE_CIRCUIT_ID = CIRCUIT_SWAP_SETTLE;
+    /// @notice The module layout DarkPool registers this contract with.
+    uint8 public constant NULLIFIER_COUNT = 2;
+    uint8 public constant OUTPUT_COUNT = 4;
+    uint8 public constant EXTRA_COUNT = 2;
 
-    // Public-input positions of the swap_settle vector (k = 2 nullifiers, m = 4 outputs, no module words).
-    uint256 private constant TAKER_NULLIFIER = 3;
-    uint256 private constant MAKER_NULLIFIER = 4;
+    uint256 private constant STATEMENT_LENGTH = 43;
+    uint256 private constant MAKER_BOUND = 0;
+    uint256 private constant TAKER_BOUND = 6;
+    uint256 private constant TAKER_TERMS = 10;
+    uint256 private constant MAKER_TERMS = 11;
+    uint256 private constant TAKER_NULLIFIER = 12;
+    uint256 private constant MAKER_NULLIFIER = 13;
 
-    IDarkPoolSettlement public immutable DARK_POOL;
-    IKageRegistry public immutable REGISTRY;
+    /// @notice What one party's bound hash commits to beside its terms: its expiry and its 64-byte sender record.
+    struct SwapSide {
+        uint64 expiry;
+        uint256[2] record;
+    }
 
-    /// @notice A swap settled. `solverId` is the submitter of record: the id whose current signer approved this
-    ///         public-input vector. Any registered solver can approve a vector it has seen, so the id does not
-    ///         prove which solver found or quoted the swap; it must not feed slashing, rebates or reputation.
-    event KageSwapSettled(
-        uint256 indexed solverId,
-        bytes32 takerNullifier,
-        bytes32 makerNullifier
-    );
+    IKagePool public immutable DARK_POOL;
+
+    /// @notice The sender record of one party, maker first, as DarkPool emits one for every other action.
+    event SenderRecord(uint256 record0, uint256 record1);
+    event KageSwapSettled(bytes32 takerNullifier, bytes32 makerNullifier);
 
     error ZeroAddress();
     error PoolHasNoCode();
-    error RegistryHasNoCode();
-    error SettlementExpired(uint256 deadline);
-    error SolverNotActive(uint256 solverId);
-    error InvalidSolverSignature(uint256 solverId);
+    error SwapStatementLength(uint256 length);
+    error SwapBoundMismatch(uint256 expected, uint256 proven);
+    error SwapExpired(uint256 bound, uint64 expiry);
+    error SwapExpiryPastWindow(uint256 bound, uint64 expiry, uint256 window);
     error NoteAlreadySpent(bytes32 nullifier);
 
-    constructor(
-        IDarkPoolSettlement pool,
-        IKageRegistry registry
-    ) EIP712("HisokaKageSettlement", "1") {
-        if (address(pool) == address(0) || address(registry) == address(0))
-            revert ZeroAddress();
+    constructor(IKagePool pool) {
+        if (address(pool) == address(0)) revert ZeroAddress();
         if (address(pool).code.length == 0) revert PoolHasNoCode();
-        if (address(registry).code.length == 0) revert RegistryHasNoCode();
         DARK_POOL = pool;
-        REGISTRY = registry;
     }
 
-    /// @notice Settle a swap approved by `solverId`'s current signer. EOA signers sign with ECDSA (high-s
-    ///         rejected); contract signers answer ERC-1271. Every registry rule is read at execution time.
+    /// @notice Settle a swap. `maker` and `taker` carry each party's expiry and sender record, the two words of its
+    ///         bound hash that are not in the statement.
     function settleSwap(
-        uint256 solverId,
-        uint256 deadline,
-        bytes calldata solverSignature,
         bytes calldata proof,
-        bytes32[] calldata publicInputs
+        bytes32[] calldata publicInputs,
+        SwapSide calldata maker,
+        SwapSide calldata taker
     ) external {
-        if (block.timestamp > deadline) revert SettlementExpired(deadline);
-        address signer = REGISTRY.settlementSigner(solverId);
-        if (signer == address(0)) revert SolverNotActive(solverId);
-        if (
-            !SignatureChecker.isValidSignatureNowCalldata(
-                signer,
-                settlementDigest(solverId, deadline, publicInputs),
-                solverSignature
-            )
-        ) revert InvalidSolverSignature(solverId);
-        // A vector too short to hold both nullifiers is left to DarkPool's typed length check.
-        if (publicInputs.length > MAKER_NULLIFIER) {
-            _requireUnspent(publicInputs[TAKER_NULLIFIER]);
-            _requireUnspent(publicInputs[MAKER_NULLIFIER]);
-        }
+        if (publicInputs.length != STATEMENT_LENGTH)
+            revert SwapStatementLength(publicInputs.length);
+        (address keystore, , , ) = DARK_POOL.spendContext();
+        uint256 window = IKeystoreWindow(keystore).rootWindow();
+        _requireSide(
+            publicInputs,
+            MAKER_BOUND,
+            publicInputs[MAKER_TERMS],
+            maker,
+            window
+        );
+        _requireSide(
+            publicInputs,
+            TAKER_BOUND,
+            publicInputs[TAKER_TERMS],
+            taker,
+            window
+        );
+        _requireUnspent(publicInputs[TAKER_NULLIFIER]);
+        _requireUnspent(publicInputs[MAKER_NULLIFIER]);
 
         DARK_POOL.settle(proof, publicInputs);
 
-        // DarkPool enforced this module's registered vector length, so both indices are in range.
         emit KageSwapSettled(
-            solverId,
             publicInputs[TAKER_NULLIFIER],
             publicInputs[MAKER_NULLIFIER]
         );
     }
 
-    /// @notice The EIP-712 digest a solver signs: pool, solver id, keccak256 of the packed public inputs (equal to
-    ///         EIP-712's encoding of a bytes32[]) and deadline, under this contract's domain and chain id.
-    function settlementDigest(
-        uint256 solverId,
-        uint256 deadline,
-        bytes32[] calldata publicInputs
-    ) public view returns (bytes32) {
-        return
-            _hashTypedDataV4(
-                keccak256(
-                    abi.encode(
-                        SETTLEMENT_TYPEHASH,
-                        address(DARK_POOL),
-                        solverId,
-                        keccak256(abi.encodePacked(publicInputs)),
-                        deadline
-                    )
-                )
-            );
+    /// @dev One party's bound hash rebuilt from this chain, the pool, the settle id, this module as submitter, the
+    ///      side's expiry, its terms commitment and its record; its expiry not past and at most the keystore window
+    ///      after its proof time (the low 64 bits of its time word), since the pool refuses that proof any later.
+    function _requireSide(
+        bytes32[] calldata pi,
+        uint256 at,
+        bytes32 terms,
+        SwapSide calldata side,
+        uint256 window
+    ) private {
+        uint256 proven = uint256(pi[at]);
+        uint256 expected = NoteLib.boundParamsHashFor(
+            block.chainid,
+            address(DARK_POOL),
+            SETTLE_CIRCUIT_ID,
+            address(this),
+            side.expiry,
+            NoteLib.swapActionParams(uint256(terms)),
+            NoteLib.dataHash(side.record[0], side.record[1], new uint256[](0))
+        );
+        if (expected != proven) revert SwapBoundMismatch(expected, proven);
+        if (block.timestamp > side.expiry)
+            revert SwapExpired(proven, side.expiry);
+        if (side.expiry > uint256(uint64(uint256(pi[at + 1]))) + window)
+            revert SwapExpiryPastWindow(proven, side.expiry, window);
+        emit SenderRecord(side.record[0], side.record[1]);
     }
 
     function _requireUnspent(bytes32 nullifier) private view {
-        if (IDarkPoolNullifiers(address(DARK_POOL)).isNullifierSpent(nullifier))
+        if (DARK_POOL.isNullifierSpent(nullifier))
             revert NoteAlreadySpent(nullifier);
     }
 }

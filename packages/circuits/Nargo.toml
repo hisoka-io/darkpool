@@ -10,4 +10,7 @@ members = [
     "standard/posting",
     "keystore/register",
     "keystore/rotate",
+    "kage/kage_lib",
+    "kage/swap_intent",
+    "kage/swap_settle",
 ]

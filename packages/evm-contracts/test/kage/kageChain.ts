@@ -1,0 +1,384 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ethers } from "hardhat";
+import { time } from "@nomicfoundation/hardhat-network-helpers";
+import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
+import {
+  SWAP_SETTLE_CIRCUIT_ID,
+  proveSwapIntent,
+  proveSwapSettle,
+  swapBoundHash,
+  type ProofData,
+  type SwapIntentProof,
+} from "@hisoka/prover";
+import {
+  swapIntentMessage,
+  swapSettleMessage,
+  swapTerms,
+} from "@hisoka/wallets/note";
+import type {
+  KageSettlement,
+  MockERC20,
+  TimelockController,
+  VerifierRegistry,
+} from "../../typechain-types";
+import { NO_BOUND } from "../helpers/settlementFixtures";
+import { assetId as assetIdOf, dataHash } from "../helpers/statement";
+import {
+  noteLeaf,
+  packParents,
+  selfOutput,
+  spendNullifier,
+  type Owned,
+  type Spender,
+} from "../helpers/noteActions";
+import { REAL_KEYSTORE_WINDOW, RealProofPool } from "../helpers/realProofPool";
+
+// One pool on the generated verifiers, wired to a verifier registry under a timelocked governor, with the Kage
+// settlement module and its generated verifier, and the real-proof swap builder the Kage suites share: the taker's
+// intent on bb.js, the maker's settle on native bb.
+
+/** The governor's delay floor, which every registry addition waits. */
+export const GOVERNOR_DELAY = 3600;
+// The proof system and key hashes scripts/deploy.ts registers the generated verifiers under.
+const ULTRAHONK_PROOF_SYSTEM = ethers.id("ultrahonk-zk-keccak");
+const VK_HASHES = JSON.parse(
+  readFileSync(
+    resolve(process.cwd(), "contracts/verifiers/vk-hashes.json"),
+    "utf8",
+  ),
+) as Record<string, string>;
+const CIRCUIT_NAMES = ["deposit", "withdraw", "transfer", "join", "split"];
+
+export interface KageChain {
+  rp: RealProofPool;
+  registry: VerifierRegistry;
+  timelock: TimelockController;
+  gov: HardhatEthersSigner;
+  settlement: KageSettlement;
+  kageVerifier: string;
+  tokenB: MockERC20;
+  assetB: bigint;
+}
+
+export async function deployKageChain(
+  complianceSecret: bigint,
+): Promise<KageChain> {
+  const [admin, pauser, upgrader, council, guardian, gov] =
+    await ethers.getSigners();
+  const timelock = (await (
+    await ethers.getContractFactory("TimelockController")
+  ).deploy(
+    GOVERNOR_DELAY,
+    [gov.address],
+    [gov.address],
+    ethers.ZeroAddress,
+  )) as unknown as TimelockController;
+  const heldShut = await (
+    await (await ethers.getContractFactory("RevertingVerifier")).deploy()
+  ).getAddress();
+  let registry: VerifierRegistry | undefined;
+  const rp = await RealProofPool.deploy({
+    admin,
+    pauser,
+    upgrader,
+    hardPauser: council,
+    complianceSecret,
+    registryFor: async (verifiers) => {
+      registry = (await (
+        await ethers.getContractFactory("VerifierRegistry")
+      ).deploy(
+        await timelock.getAddress(),
+        GOVERNOR_DELAY,
+        guardian.address,
+        council.address,
+        heldShut,
+        verifiers.map((verifier, circuitId) => ({
+          verifier,
+          circuitId,
+          statementVersion: 1,
+          proofSystem: ULTRAHONK_PROOF_SYSTEM,
+          keyHash: VK_HASHES[CIRCUIT_NAMES[circuitId]],
+        })),
+      )) as unknown as VerifierRegistry;
+      return registry.getAddress();
+    },
+  });
+  if (registry === undefined) throw new Error("the registry was not deployed");
+  await registry.bindPool(rp.addresses.pool);
+  const tokenB = (await (
+    await ethers.getContractFactory("MockERC20")
+  ).deploy("Want", "WANT", 18)) as unknown as MockERC20;
+  await tokenB.mint(admin.address, 10n ** 24n);
+  await tokenB.connect(admin).approve(rp.addresses.pool, 10n ** 24n);
+  const kageVerifier = await (
+    await (
+      await ethers.getContractFactory(
+        "contracts/verifiers/KageVerifier.sol:HonkVerifier",
+      )
+    ).deploy()
+  ).getAddress();
+  const settlement = (await (
+    await ethers.getContractFactory("KageSettlement")
+  ).deploy(rp.addresses.pool)) as unknown as KageSettlement;
+  return {
+    rp,
+    registry,
+    timelock,
+    gov,
+    settlement,
+    kageVerifier,
+    tokenB,
+    assetB: assetIdOf(await tokenB.getAddress(), rp.chainId),
+  };
+}
+
+async function scheduled(chain: KageChain, data: string) {
+  const target = await chain.registry.getAddress();
+  const salt = ethers.hexlify(ethers.randomBytes(32));
+  await chain.timelock
+    .connect(chain.gov)
+    .schedule(target, 0, data, ethers.ZeroHash, salt, GOVERNOR_DELAY);
+  await time.increase(GOVERNOR_DELAY);
+  return [target, 0, data, ethers.ZeroHash, salt] as const;
+}
+
+/** The governor's call to the registry, through the timelock after its delay. */
+export async function govern(chain: KageChain, data: string) {
+  const call = await scheduled(chain, data);
+  return chain.timelock.connect(chain.gov).execute(...call);
+}
+
+/**
+ * The same call simulated once its delay has passed. A node that mines a failing transaction (anvil) returns no
+ * revert data for it, so a refusal is checked here, where the timelock passes the registry's error through.
+ */
+export async function governStatic(chain: KageChain, data: string) {
+  const call = await scheduled(chain, data);
+  return chain.timelock.connect(chain.gov).execute.staticCall(...call);
+}
+
+/** The registry call that registers the Kage module, with `preflight` as the valid settle proof it checks. */
+export async function registerKageCall(
+  chain: KageChain,
+  preflight: { proof: string; publicInputs: readonly string[] },
+): Promise<string> {
+  return chain.registry.interface.encodeFunctionData(
+    "registerSettlementModule",
+    [
+      await chain.settlement.getAddress(),
+      chain.kageVerifier,
+      await chain.settlement.NULLIFIER_COUNT(),
+      await chain.settlement.OUTPUT_COUNT(),
+      await chain.settlement.EXTRA_COUNT(),
+      NO_BOUND,
+      NO_BOUND,
+      preflight.proof,
+      [...preflight.publicInputs],
+    ],
+  );
+}
+
+/** What `settleSwap` takes besides the proof: one side's expiry and sender record. */
+export interface SwapSide {
+  expiry: bigint;
+  record: [bigint, bigint];
+}
+
+export interface RealSwap {
+  intent: SwapIntentProof;
+  settle: ProofData;
+  proof: string;
+  publicInputs: string[];
+  maker: SwapSide;
+  taker: SwapSide;
+  /** Taker change, taker received, maker received, maker change, as the pool inserts them. */
+  outputs: Owned[];
+}
+
+export interface SwapTermsArgs {
+  taker: Owned;
+  maker: Owned;
+  giveValue: bigint;
+  receivedValue: bigint;
+  takerMinReturn: bigint;
+  makerMinReturn: bigint;
+  /** Each side's expiry, in seconds after its proof time; the keystore window at most. */
+  life?: bigint;
+  /** Seconds the chain advances between the taker's intent proof and the maker's settle proof: a resting order. */
+  makerAfter?: bigint;
+}
+
+const LOW_64 = (1n << 64n) - 1n;
+
+/**
+ * Proves one swap against the pool's current root: the taker gives `giveValue` of its note's asset for
+ * `receivedValue` of the maker's, both sides bound to this chain, the pool, the settle id and the module as the only
+ * submitter. The taker's change and received outputs and the maker's received output and change are self notes.
+ */
+export async function proveSwap(
+  chain: KageChain,
+  s: SwapTermsArgs,
+): Promise<RealSwap> {
+  const { rp } = chain;
+  const life = s.life ?? REAL_KEYSTORE_WINDOW;
+  const giveAsset = s.taker.note.assetId;
+  const wantAsset = s.maker.note.assetId;
+  const settlementModule = await chain.settlement.getAddress();
+  const settleCtx = {
+    chainId: rp.chainId,
+    pool: rp.addresses.pool,
+    settleCircuitId: SWAP_SETTLE_CIRCUIT_ID,
+    settlementModule,
+    keystoreWindow: REAL_KEYSTORE_WINDOW,
+  };
+  const side = async (
+    who: Spender,
+    terms: bigint,
+  ): Promise<{
+    bound: bigint;
+    side: SwapSide;
+    context: Awaited<ReturnType<RealProofPool["context"]>>;
+  }> => {
+    const context = await rp.context(0n);
+    const now = context.timeWord & LOW_64;
+    const record: [bigint, bigint] = [
+      BigInt(ethers.keccak256(ethers.toUtf8Bytes(`record ${who.owner}`))) >> 8n,
+      BigInt(ethers.keccak256(ethers.toUtf8Bytes(`record ${terms}`))) >> 8n,
+    ];
+    const bound = swapBoundHash(settleCtx, {
+      now,
+      expiry: now + life,
+      termsCommitment: terms,
+      dataHash: dataHash(record),
+    });
+    return {
+      bound,
+      side: { expiry: now + life, record },
+      context: { ...context, boundParamsHash: bound },
+    };
+  };
+
+  const takerSalt = BigInt(ethers.id(`taker salt ${s.taker.index}`)) >> 8n;
+  const makerSalt = BigInt(ethers.id(`maker salt ${s.maker.index}`)) >> 8n;
+  const takerTerms = await swapTerms({
+    giveAssetId: giveAsset,
+    giveValue: s.giveValue,
+    wantAssetId: wantAsset,
+    minReturn: s.takerMinReturn,
+    salt: takerSalt,
+  });
+  const makerTerms = await swapTerms({
+    giveAssetId: wantAsset,
+    giveValue: s.receivedValue,
+    wantAssetId: giveAsset,
+    minReturn: s.makerMinReturn,
+    salt: makerSalt,
+  });
+
+  const t = s.taker.owner;
+  const takerParents = packParents(s.taker.index, 0n);
+  const tChange = await selfOutput(
+    t,
+    rp.c,
+    giveAsset,
+    s.taker.note.value - s.giveValue,
+    takerParents,
+  );
+  const tReceived = await selfOutput(
+    t,
+    rp.c,
+    wantAsset,
+    s.receivedValue,
+    takerParents,
+  );
+  const taker = await side(t, takerTerms);
+  const takerMessage = await swapIntentMessage(
+    await spendNullifier(s.taker, rp.c),
+    await noteLeaf(tChange.note),
+    await noteLeaf(tReceived.note),
+    taker.bound,
+  );
+  const takerInput = rp.mirror.input(s.taker);
+  const intent = await proveSwapIntent({
+    context: taker.context,
+    spend: {
+      ...(await rp.spender(t, takerMessage)),
+      noteIn: takerInput.note,
+      index: takerInput.index,
+      path: takerInput.path,
+    },
+    giveValue: s.giveValue,
+    change: tChange,
+    received: tReceived,
+  });
+
+  if (s.makerAfter !== undefined) await time.increase(s.makerAfter);
+  const m = s.maker.owner;
+  const makerParents = packParents(s.maker.index, 0n);
+  const mReceived = await selfOutput(
+    m,
+    rp.c,
+    giveAsset,
+    s.giveValue,
+    makerParents,
+  );
+  const mChange = await selfOutput(
+    m,
+    rp.c,
+    wantAsset,
+    s.maker.note.value - s.receivedValue,
+    makerParents,
+  );
+  const maker = await side(m, makerTerms);
+  const makerMessage = await swapSettleMessage(
+    await spendNullifier(s.maker, rp.c),
+    await noteLeaf(mReceived.note),
+    await noteLeaf(mChange.note),
+    maker.bound,
+  );
+  const makerInput = rp.mirror.input(s.maker);
+  const settle = await proveSwapSettle({
+    context: maker.context,
+    intent,
+    takerMinReturn: s.takerMinReturn,
+    takerSalt,
+    spend: {
+      ...(await rp.spender(m, makerMessage)),
+      noteIn: makerInput.note,
+      index: makerInput.index,
+      path: makerInput.path,
+    },
+    makerMinReturn: s.makerMinReturn,
+    makerSalt,
+    received: mReceived,
+    change: mChange,
+  });
+
+  const owned = (o: { note: Owned["note"] }, owner: Spender): Owned => ({
+    note: o.note,
+    index: -1n,
+    owner,
+  });
+  return {
+    intent,
+    settle,
+    proof: ethers.hexlify(settle.proof),
+    publicInputs: settle.publicInputs,
+    maker: maker.side,
+    taker: taker.side,
+    outputs: [
+      owned(tChange, t),
+      owned(tReceived, t),
+      owned(mReceived, m),
+      owned(mChange, m),
+    ],
+  };
+}
+
+/** The four outputs at the leaf indexes the settlement inserted them at. */
+export function placed(swap: RealSwap, indexes: readonly number[]): Owned[] {
+  if (indexes.length !== 4)
+    throw new Error(`a settlement inserts four notes, saw ${indexes.length}`);
+  return swap.outputs.map((o, i) => ({ ...o, index: BigInt(indexes[i]) }));
+}

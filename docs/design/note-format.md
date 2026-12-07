@@ -48,31 +48,34 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 `(len, tag)` pairs never share an IV, and the tag costs zero gates. A tag value is the top 8 bytes of
 `keccak256(label)`.
 
-| name          | label                       | value                | inputs                                  |
-| ------------- | --------------------------- | -------------------- | --------------------------------------- |
-| CORE          | `hisoka.howl.core`          | `0xa9d4f7b128b7a98a` | 7                                       |
-| LEAF          | `hisoka.howl.leaf`          | `0x450c025ae6a1c343` | 3                                       |
-| OWNER         | `hisoka.howl.owner`         | `0x665812e0bacdba9a` | 3                                       |
-| HANDLE        | `hisoka.howl.owner.handle`  | `0x4577f17b553a6373` | 2                                       |
-| OWNER_ACCOUNT | `hisoka.howl.owner.account` | `0x1872ffb67dc742d1` | 2                                       |
-| NF            | `hisoka.howl.nf`            | `0xf70de79c250c01e8` | 3                                       |
-| PSI           | `hisoka.howl.psi`           | `0x210fd2280b370d7e` | 1                                       |
-| ENC           | `hisoka.howl.enc`           | `0x92ce6d9c6c1cfd4a` | keystream, leaf seed (s. 8)             |
-| ENC_CORE      | `hisoka.howl.enc.core`      | `0xde4becf84a2bbd78` | keystream, core seed (s. 8)             |
-| OUT           | `hisoka.howl.out`           | `0x72906650fa9146ed` | sender record stream (s. 8)             |
-| WRAP          | `hisoka.howl.wrap`          | `0xca6ffa3c88fc3286` | 1                                       |
-| RULE          | `hisoka.howl.rule`          | `0x615ec4df74acccdd` | typed rule struct (section 11)          |
-| MSG_WITHDRAW  | `hisoka.howl.msg.withdraw`  | `0x313f6ed0970287c4` | 5                                       |
-| MSG_TRANSFER  | `hisoka.howl.msg.transfer`  | `0x27393155388e0b0f` | 7                                       |
-| MSG_JOIN      | `hisoka.howl.msg.join`      | `0x8743ab6d1ae821ba` | 4                                       |
-| MSG_SPLIT     | `hisoka.howl.msg.split`     | `0xca3ae47ef40f9257` | 4                                       |
-| KEYSTORE      | `hisoka.howl.keystore`      | `0x9fa29e27d12b83d3` | reserved                                |
-| TREE_ROLLOVER | `hisoka.howl.tree.rollover` | `0xbfc2872d8c7a7a87` | reserved                                |
-| KS_ACCOUNT    | `hisoka.keystore.account`   | `0xd926b887a7deee12` | 2 (keystore, `docs/design/keystore.md`) |
-| KS_KEY        | `hisoka.keystore.key`       | `0xf84bee3bae687162` | 3 (keystore)                            |
-| KS_RECOVERY   | `hisoka.keystore.recovery`  | `0x8661e8681e71af35` | 3 (keystore)                            |
-| KS_LEAF       | `hisoka.keystore.leaf`      | `0x37b307f3a336d4d7` | 6 (keystore)                            |
-| MSG_KEYSTORE  | `hisoka.keystore.msg`       | `0x1a54c96f63ad84e3` | 5 (keystore)                            |
+| name            | label                         | value                | inputs                                  |
+| --------------- | ----------------------------- | -------------------- | --------------------------------------- |
+| CORE            | `hisoka.howl.core`            | `0xa9d4f7b128b7a98a` | 7                                       |
+| LEAF            | `hisoka.howl.leaf`            | `0x450c025ae6a1c343` | 3                                       |
+| OWNER           | `hisoka.howl.owner`           | `0x665812e0bacdba9a` | 3                                       |
+| HANDLE          | `hisoka.howl.owner.handle`    | `0x4577f17b553a6373` | 2                                       |
+| OWNER_ACCOUNT   | `hisoka.howl.owner.account`   | `0x1872ffb67dc742d1` | 2                                       |
+| NF              | `hisoka.howl.nf`              | `0xf70de79c250c01e8` | 3                                       |
+| PSI             | `hisoka.howl.psi`             | `0x210fd2280b370d7e` | 1                                       |
+| ENC             | `hisoka.howl.enc`             | `0x92ce6d9c6c1cfd4a` | keystream, leaf seed (s. 8)             |
+| ENC_CORE        | `hisoka.howl.enc.core`        | `0xde4becf84a2bbd78` | keystream, core seed (s. 8)             |
+| OUT             | `hisoka.howl.out`             | `0x72906650fa9146ed` | sender record stream (s. 8)             |
+| WRAP            | `hisoka.howl.wrap`            | `0xca6ffa3c88fc3286` | 1                                       |
+| RULE            | `hisoka.howl.rule`            | `0x615ec4df74acccdd` | typed rule struct (section 11)          |
+| MSG_WITHDRAW    | `hisoka.howl.msg.withdraw`    | `0x313f6ed0970287c4` | 5                                       |
+| MSG_TRANSFER    | `hisoka.howl.msg.transfer`    | `0x27393155388e0b0f` | 7                                       |
+| MSG_JOIN        | `hisoka.howl.msg.join`        | `0x8743ab6d1ae821ba` | 4                                       |
+| MSG_SPLIT       | `hisoka.howl.msg.split`       | `0xca3ae47ef40f9257` | 4                                       |
+| MSG_SWAP_INTENT | `hisoka.howl.msg.swap.intent` | `0x8d0bbed9775fd80a` | 4 (Kage, `docs/design/kage.md`)         |
+| MSG_SWAP_SETTLE | `hisoka.howl.msg.swap.settle` | `0xbaa610781018afda` | 4 (Kage)                                |
+| SWAP_TERMS      | `hisoka.howl.swap.terms`      | `0xc06902ff971c45f0` | 5 (Kage)                                |
+| KEYSTORE        | `hisoka.howl.keystore`        | `0x9fa29e27d12b83d3` | reserved                                |
+| TREE_ROLLOVER   | `hisoka.howl.tree.rollover`   | `0xbfc2872d8c7a7a87` | reserved                                |
+| KS_ACCOUNT      | `hisoka.keystore.account`     | `0xd926b887a7deee12` | 2 (keystore, `docs/design/keystore.md`) |
+| KS_KEY          | `hisoka.keystore.key`         | `0xf84bee3bae687162` | 3 (keystore)                            |
+| KS_RECOVERY     | `hisoka.keystore.recovery`    | `0x8661e8681e71af35` | 3 (keystore)                            |
+| KS_LEAF         | `hisoka.keystore.leaf`        | `0x37b307f3a336d4d7` | 6 (keystore)                            |
+| MSG_KEYSTORE    | `hisoka.keystore.msg`         | `0x1a54c96f63ad84e3` | 5 (keystore)                            |
 
 Two hashes keep their own conventions on purpose: the Merkle node hash (untagged: tagging it would move the on-chain
 tree hash, the lazy roots, the wallet tree and every indexer for no separation gain, since its 3-input IV already
@@ -172,12 +175,14 @@ The circuit sees only the group key, so a t-of-n group spends exactly like a sin
 
 Signed messages:
 
-| action   | `m`                                                                                                   |
-| -------- | ----------------------------------------------------------------------------------------------------- |
-| withdraw | `H_MSG_WITHDRAW([nf, change_leaf, withdraw_value, asset_id, bound_params_hash])`                      |
-| transfer | `H_MSG_TRANSFER([nf, memo_leaf, memo_tag, memo_word_0, memo_word_1, change_leaf, bound_params_hash])` |
-| join     | `H_MSG_JOIN([nf_a, nf_b, out_leaf, bound_params_hash])`                                               |
-| split    | `H_MSG_SPLIT([nf, out_1_leaf, out_2_leaf, bound_params_hash])`                                        |
+| action      | `m`                                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------------------- |
+| withdraw    | `H_MSG_WITHDRAW([nf, change_leaf, withdraw_value, asset_id, bound_params_hash])`                      |
+| transfer    | `H_MSG_TRANSFER([nf, memo_leaf, memo_tag, memo_word_0, memo_word_1, change_leaf, bound_params_hash])` |
+| join        | `H_MSG_JOIN([nf_a, nf_b, out_leaf, bound_params_hash])`                                               |
+| split       | `H_MSG_SPLIT([nf, out_1_leaf, out_2_leaf, bound_params_hash])`                                        |
+| swap, taker | `H_MSG_SWAP_INTENT([nf, change_leaf, received_leaf, bound_params_hash])`                              |
+| swap, maker | `H_MSG_SWAP_SETTLE([nf, received_leaf, change_leaf, bound_params_hash])`                              |
 
 The leaves fix owner, value, asset, `psi` (hence the CEK and every ciphertext word) and `c_mint_x`; the payment tag
 fixes the recipient's discovery key; the memo words are witnesses, so they are signed directly. A prover that is
@@ -220,13 +225,13 @@ The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, byt
   own domain word `keccak256("hisoka.howl.action.<kind>")`, so two actions that share a circuit id (a plain
   withdraw, a fee withdraw, an adaptor spend) can never present one another's parameters:
 
-| action                     | `action_params`                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| withdraw                   | `keccak256(abi.encode(ACTION_WITHDRAW, recipient, intent_hash))`                                             |
-| relayer fee withdraw       | `keccak256(abi.encode(ACTION_FEE, adapter, intent_hash))`                                                    |
-| adaptor spend, completion  | `keccak256(abi.encode(ACTION_COMPLETION, target, call_hash, (core, asset_id, min_value)[], refund, expiry))` |
-| posting of a partial note  | `keccak256(abi.encode(ACTION_POSTING, core, asset_id, min_value, refund_to, expiry))`                        |
-| one side of a private swap | `keccak256(abi.encode(ACTION_SWAP, give_asset_id, give_value, want_asset_id, min_return))`                   |
+| action                     | `action_params`                                                                                                  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| withdraw                   | `keccak256(abi.encode(ACTION_WITHDRAW, recipient, intent_hash))`                                                 |
+| relayer fee withdraw       | `keccak256(abi.encode(ACTION_FEE, adapter, intent_hash))`                                                        |
+| adaptor spend, completion  | `keccak256(abi.encode(ACTION_COMPLETION, target, call_hash, (core, asset_id, min_value)[], refund, expiry))`     |
+| posting of a partial note  | `keccak256(abi.encode(ACTION_POSTING, core, asset_id, min_value, refund_to, expiry))`                            |
+| one side of a private swap | `keccak256(abi.encode(ACTION_SWAP, H_SWAP_TERMS([give_asset_id, give_value, want_asset_id, min_return, salt])))` |
 
 A relayer fee is a withdraw (same circuit and circuit id) to the payment adapter under its own domain word
 `ACTION_FEE`, so a fee proof never verifies where a plain withdraw is expected. Its intent names the action it pays

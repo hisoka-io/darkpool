@@ -170,18 +170,9 @@ contract NoteLibHarness {
     }
 
     function swapActionParams(
-        uint256 giveAssetId,
-        uint256 giveValue,
-        uint256 wantAssetId,
-        uint256 minReturn
+        uint256 termsCommitment
     ) external pure returns (bytes32) {
-        return
-            NoteLib.swapActionParams(
-                giveAssetId,
-                giveValue,
-                wantAssetId,
-                minReturn
-            );
+        return NoteLib.swapActionParams(termsCommitment);
     }
 
     function feeIntentHash(

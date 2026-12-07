@@ -217,7 +217,9 @@ contract DarkPoolHandler {
         } catch {} // solhint-disable-line no-empty-blocks
     }
 
-    /// @dev A registered two-in, four-out module (the Kage layout) settling through the hook.
+    /// @dev A registered two-in, four-out module with two module words (the Kage layout) settling through the hook:
+    ///      [0..5] the first party's spend words, [6..9] the second's, [10,11] module words, [12,13] nullifiers,
+    ///      [14] root, outputs from 15.
     function settle(
         uint256 nullifierSeedA,
         uint256 nullifierSeedB,
@@ -226,21 +228,15 @@ contract DarkPoolHandler {
         bytes32 takerNullifier = _nullifier(nullifierSeedA);
         bytes32 makerNullifier = _nullifier(nullifierSeedB);
 
-        bytes32[] memory pi = _base(34);
-        pi[0] = bytes32(GEN_X);
-        pi[1] = bytes32(GEN_Y);
-        pi[2] = bytes32(block.timestamp);
-        pi[3] = takerNullifier;
-        pi[4] = makerNullifier;
-        pi[5] = pool.getCurrentRoot();
-        pi[6] = _leaf(leafSeed);
-        pi[7] = _leaf(leafSeed + 1);
-        pi[13] = _leaf(leafSeed + 2);
-        pi[14] = _leaf(leafSeed + 3);
-        pi[20] = _leaf(leafSeed + 4);
-        pi[21] = _leaf(leafSeed + 5);
-        pi[27] = _leaf(leafSeed + 6);
-        pi[28] = _leaf(leafSeed + 7);
+        bytes32[] memory pi = _base(43);
+        StubStatements.spend(pool, pi, 0, bytes32(0), 14);
+        for (uint256 i = 0; i < 4; i++) pi[6 + i] = pi[i];
+        pi[12] = takerNullifier;
+        pi[13] = makerNullifier;
+        for (uint256 j = 0; j < 4; j++) {
+            pi[15 + 7 * j] = _leaf(leafSeed + 2 * j);
+            pi[16 + 7 * j] = _leaf(leafSeed + 2 * j + 1);
+        }
 
         try settlementModule.settle("", pi) {
             settlesAccepted += 1;
@@ -384,7 +380,7 @@ contract DarkPoolInvariant {
             stub,
             2,
             4,
-            0,
+            2,
             300,
             NO_BOUND
         );
