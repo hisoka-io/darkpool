@@ -9,15 +9,20 @@ import {
   type TimelockController,
   type VerifierRegistry,
 } from "../../typechain-types";
-import { b32 } from "../helpers/settlementFixtures";
-import { COMPLIANCE_PK, deployDarkPoolFixture } from "../helpers/fixtures";
+import { b32, deployStubbedPool } from "../helpers/settlementFixtures";
+import { COMPLIANCE_PK } from "../helpers/fixtures";
+import {
+  CIRCUIT,
+  KEYSTORE_WINDOW,
+  OPEN_CONTEXT,
+  STATEMENT_LENGTH,
+} from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
-const DEPOSIT = 0;
-const WITHDRAW = 1;
-const PUBLIC_CLAIM = 5;
-const WITHDRAW_MULTISIG = 6;
-const EXITS = [WITHDRAW, PUBLIC_CLAIM, WITHDRAW_MULTISIG] as const;
+const DEPOSIT = CIRCUIT.DEPOSIT;
+const WITHDRAW = CIRCUIT.WITHDRAW;
+const CIRCUIT_COUNT = 5;
+const EXITS = [WITHDRAW] as const;
 const PROOF_SYSTEM = ethers.id("test.stub");
 const GAS = { gasLimit: 3_000_000 };
 
@@ -37,7 +42,7 @@ const genesisOf = (stubs: string[]) =>
   }));
 
 /**
- * A pool whose ten slots hold distinct accept-all stubs, administered by a zero-delay Timelock that is also the
+ * A pool whose five circuit slots hold distinct accept-all stubs, reading a fresh stubbed keystore, administered by a zero-delay Timelock that is also the
  * registry's governor, and bound to `registryAddr` once it is deployed by `buildRegistry`.
  */
 async function deployLockedPool<R>(
@@ -54,7 +59,7 @@ async function deployLockedPool<R>(
     await ethers.getSigners();
   const poseidon = await deployContract("Poseidon2");
   const stubs: string[] = [];
-  for (let c = 0; c < 10; c++) {
+  for (let c = 0; c < CIRCUIT_COUNT; c++) {
     stubs.push(await (await deployContract("StubVerifier")).getAddress());
   }
   const heldShut = await (
@@ -74,6 +79,12 @@ async function deployLockedPool<R>(
     heldShut,
     stubs,
   );
+  const ksStub = await (await deployContract("StubVerifier")).getAddress();
+  const keystore = await deployContract("Keystore", [
+    ksStub,
+    ksStub,
+    KEYSTORE_WINDOW,
+  ]);
   const factory = await ethers.getContractFactory("DarkPool", {
     libraries: await deployDarkPoolLibraries(await poseidon.getAddress()),
   });
@@ -82,6 +93,7 @@ async function deployLockedPool<R>(
     [
       [
         ...stubs,
+        await keystore.getAddress(),
         COMPLIANCE_PK[0],
         COMPLIANCE_PK[1],
         0,
@@ -199,13 +211,13 @@ const revokeHard = async (f: Governed, account: string) => ({
   ]),
 });
 
-/** The revert each exit entrypoint meets first on an empty statement; an open exit fails in its body. */
+/** The revert each exit entrypoint (withdraw, withdrawFee) meets first on an empty statement; an open exit fails in
+ *  its body: withdraw on the length, withdrawFee on the paired action it reads before the inputs. */
 async function exitReverts(pool: DarkPool): Promise<string[]> {
   const out: string[] = [];
   for (const send of [
-    () => pool.withdraw.staticCall("0x", []),
-    () => pool.publicClaim.staticCall("0x", []),
-    () => pool.withdrawMultisig.staticCall("0x", []),
+    () => pool.withdraw.staticCall("0x", [], OPEN_CONTEXT, ethers.ZeroHash),
+    () => pool.withdrawFee.staticCall("0x", [], OPEN_CONTEXT, ethers.ZeroHash),
   ]) {
     try {
       await send();
@@ -222,11 +234,7 @@ async function exitReverts(pool: DarkPool): Promise<string[]> {
   return out;
 }
 
-const ALL_OPEN = [
-  "InvalidInputsLength",
-  "InvalidInputsLength",
-  "InvalidInputsLength",
-];
+const ALL_OPEN = ["InvalidInputsLength", "FeeNotPaired"];
 
 describe("Exit lock A: after initialize the hard pause goes only to the registry's security council", function () {
   this.timeout(300_000);
@@ -329,7 +337,6 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
     expect(await exitReverts(f.pool)).to.deep.equal([
       "HardPauseActive",
       "HardPauseActive",
-      "HardPauseActive",
     ]);
   });
 
@@ -388,15 +395,15 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
   });
 
   it("fails closed when the bound registry cannot name a council: an EOA, a short or out-of-range answer, or none bound", async function () {
-    const plain = await deployDarkPoolFixture();
+    const plain = await deployStubbedPool();
     const hardRole = await plain.darkPool.HARD_PAUSER_ROLE();
     await expect(
       plain.darkPool
-        .connect(plain.deployer)
-        .grantRole(hardRole, plain.alice.address, GAS),
+        .connect(plain.admin)
+        .grantRole(hardRole, plain.user.address, GAS),
     )
       .to.be.revertedWithCustomError(plain.darkPool, "RegistryUnreadable")
-      .withArgs(plain.deployer.address);
+      .withArgs(plain.upgrader.address);
 
     const malformed = await deployLockedPool(async () =>
       deployContract("MalformedRegistry"),
@@ -420,24 +427,14 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
 
     const [admin, pauser, upgrader, user] = await ethers.getSigners();
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
-    const stub = await (
-      await (await ethers.getContractFactory("StubVerifier")).deploy()
-    ).getAddress();
     const baseline = await upgrades.deployProxy(
       await ethers.getContractFactory("DarkPoolStorageBaseline", {
-        libraries: { Poseidon2: await pos.getAddress() },
+        libraries: {
+          DarkPoolAdmin: (await deployDarkPoolLibraries(await pos.getAddress()))
+            .DarkPoolAdmin,
+        },
       }),
-      [
-        [
-          ...Array<string>(6).fill(stub),
-          COMPLIANCE_PK[0],
-          COMPLIANCE_PK[1],
-          0,
-          admin.address,
-          pauser.address,
-          upgrader.address,
-        ],
-      ],
+      [admin.address, pauser.address, upgrader.address, upgrader.address],
       { kind: "uups", unsafeAllow: ["external-library-linking"] },
     );
     const upgraded = DarkPool__factory.connect(
@@ -489,7 +486,10 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
 
   it("lets the older registry activate an exit replacement and remove a live non-exit verifier", async function () {
     const f = await loadFixture(deployPrior);
-    const statement = Array.from({ length: 17 }, (_, i) => b32(BigInt(i) + 3n));
+    const statement = Array.from(
+      { length: STATEMENT_LENGTH[CIRCUIT.WITHDRAW] },
+      (_, i) => b32(BigInt(i) + 3n),
+    );
     const proof = ethers.hexlify(ethers.randomBytes(64));
     const replacement = await (
       await deployContract("PinnedProofVerifier", [
@@ -541,7 +541,6 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
     expect(await exitReverts(f.pool)).to.deep.equal([
       "ExitSuspended",
       "ExitSuspended",
-      "ExitSuspended",
     ]);
     for (const c of EXITS) {
       await expect(
@@ -549,7 +548,10 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
       ).to.emit(f.pool, "ExitCircuitReopened");
     }
     expect(await exitReverts(f.pool)).to.deep.equal(ALL_OPEN);
-    const statement = Array.from({ length: 13 }, (_, i) => b32(BigInt(i) + 5n));
+    const statement = Array.from(
+      { length: STATEMENT_LENGTH[CIRCUIT.WITHDRAW] },
+      (_, i) => b32(BigInt(i) + 5n),
+    );
     const proof = ethers.hexlify(ethers.randomBytes(64));
     const replacement = await (
       await deployContract("PinnedProofVerifier", [
@@ -564,7 +566,7 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
           f.registry.interface.encodeFunctionData("register", [
             {
               verifier: replacement,
-              circuitId: PUBLIC_CLAIM,
+              circuitId: WITHDRAW,
               statementVersion: 1,
               proofSystem: PROOF_SYSTEM,
               keyHash: ethers.id("replacement"),
@@ -580,20 +582,20 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
       ]),
     )
       .to.emit(f.pool, "VerifierUpdated")
-      .withArgs(PUBLIC_CLAIM, f.stubs[PUBLIC_CLAIM], replacement);
+      .withArgs(WITHDRAW, f.stubs[WITHDRAW], replacement);
   });
 
   it("refuses a writer that reports another live verifier or cannot answer, and leaves non-exit slots to the role", async function () {
-    const plain = await deployDarkPoolFixture();
-    const { darkPool, deployer } = plain;
+    const plain = await deployStubbedPool();
+    const { darkPool, upgrader: writer } = plain;
     const stub = await (await deployContract("StubVerifier")).getAddress();
     for (const c of EXITS) {
-      await expect(darkPool.connect(deployer).setVerifier(c, stub, GAS))
+      await expect(darkPool.connect(writer).setVerifier(c, stub, GAS))
         .to.be.revertedWithCustomError(darkPool, "RegistryUnreadable")
-        .withArgs(deployer.address);
+        .withArgs(writer.address);
     }
     await expect(
-      darkPool.connect(deployer).setVerifier(DEPOSIT, stub, GAS),
+      darkPool.connect(writer).setVerifier(DEPOSIT, stub, GAS),
     ).to.emit(darkPool, "VerifierUpdated");
 
     const role = ethers.id("VERIFIER_REGISTRY_ROLE");
@@ -609,7 +611,7 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
     for (const holder of [standIn, malformed]) {
       await (
         await darkPool
-          .connect(deployer)
+          .connect(writer)
           .grantRole(role, await holder.getAddress())
       ).wait();
     }
