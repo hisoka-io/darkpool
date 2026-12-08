@@ -778,7 +778,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
       "adaptor",
       "publicPayment",
     ]);
-    const paid = history.actions.at(-1)!.outputs[0];
+    const paid = history.actions[history.actions.length - 1].outputs[0];
     expect(paid.kind).to.equal("completed");
     expect(paid.kind === "completed" && paid.core).to.equal(payee.core);
     expect(paid.leaf).to.equal(await leafOf(payee.core, terms.assetId, 500n));
