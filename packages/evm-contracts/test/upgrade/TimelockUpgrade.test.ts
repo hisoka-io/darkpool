@@ -9,6 +9,7 @@ import type {
   DarkPoolV2Mock__factory,
   TimelockController,
 } from "../../typechain-types";
+import { KEYSTORE_WINDOW } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 // The Grumpkin generator; on-curve so initialize accepts it.
@@ -45,18 +46,18 @@ async function deployWithTimelock() {
   const stub = await (await ethers.getContractFactory("StubVerifier")).deploy();
   await stub.waitForDeployment();
   const stubAddr = await stub.getAddress();
-  const verifierAddrs = Array.from({ length: 10 }, () => stubAddr);
+  const verifierAddrs = Array.from({ length: 5 }, () => stubAddr);
   const params: DarkPool.InitParamsStruct = {
     depositVerifier: verifierAddrs[0],
     withdrawVerifier: verifierAddrs[1],
     transferVerifier: verifierAddrs[2],
     joinVerifier: verifierAddrs[3],
     splitVerifier: verifierAddrs[4],
-    publicClaimVerifier: verifierAddrs[5],
-    withdrawMultisigVerifier: verifierAddrs[6],
-    transferMultisigVerifier: verifierAddrs[7],
-    splitMultisigVerifier: verifierAddrs[8],
-    joinMultisigVerifier: verifierAddrs[9],
+    keystore: await (
+      await (
+        await ethers.getContractFactory("Keystore")
+      ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)
+    ).getAddress(),
     compliancePkX: GEN_X,
     compliancePkY: GEN_Y,
     initialAdminDelay: 0,
