@@ -3,7 +3,8 @@
 # difference from what is committed:
 #   - deployed circuits: VK_HASH of a freshly generated --optimized verifier must equal vk-hashes.json, the
 #     frozen vk-hashes.golden.json and the committed verifier, and the generated verifier must be
-#     byte-identical to the committed .sol (same derivation as packages/prover/scripts/generate_verifier.js);
+#     byte-identical to the committed .sol (same derivation as packages/prover/scripts/generate_verifier.js,
+#     including the pairing return-data rewrite in pairing-check.js);
 #   - the recursively verified swap_intent: its noir-recursive VK hash and width must equal the constants
 #     pinned in kage_lib and the prover config.
 # A compiled program with no pin, or a pin with no compiled program, also fails. Runs offline: the workspace
@@ -23,6 +24,7 @@ MANIFEST="$VERIFIERS_DIR/vk-hashes.json"
 GOLDEN="$VERIFIERS_DIR/vk-hashes.golden.json"
 CIRCUIT_LIST="$ROOT/packages/prover/scripts/circuits.js"
 GENERATOR="$ROOT/packages/prover/scripts/generate_verifier.js"
+PAIRING_CHECK="$ROOT/packages/prover/scripts/pairing-check.js"
 PROVER_CONFIG="$ROOT/packages/prover/src/config.ts"
 NARGO_ACTION="$ROOT/.github/actions/setup-nargo/action.yml"
 JSON_OUT=""
@@ -40,11 +42,12 @@ while [ $# -gt 0 ]; do
 done
 KAGE_LIB="$CIRCUITS_DIR/kage/kage_lib/src/lib.nr"
 
-for f in "$MANIFEST" "$GOLDEN" "$CIRCUIT_LIST" "$GENERATOR" "$PROVER_CONFIG" "$NARGO_ACTION" \
+for f in "$MANIFEST" "$GOLDEN" "$CIRCUIT_LIST" "$GENERATOR" "$PAIRING_CHECK" "$PROVER_CONFIG" "$NARGO_ACTION" \
   "$CIRCUITS_DIR/Nargo.toml"; do
   [ -f "$f" ] || die "required file missing: $f"
 done
 command -v jq >/dev/null || die "jq not found on PATH"
+command -v node >/dev/null || die "node not found on PATH (it applies the pairing return-data rewrite)"
 command -v nargo >/dev/null || die "nargo not found on PATH"
 
 # Toolchain pins are read from their single sources, so a bump there is enforced here without an edit.
@@ -117,6 +120,7 @@ for entry in "${ENTRIES[@]}"; do
   evm_names+=("$name")
   run_bb write_vk -b "$artifact" -o "$out" -t evm
   run_bb write_solidity_verifier -k "$out/vk" -o "$out/$verifier" -t evm --optimized
+  node "$PAIRING_CHECK" "$out/$verifier" > "$WORK/rewrite.log" 2>&1 || { cat "$WORK/rewrite.log" >&2; die "pairing return-data rewrite failed for $verifier"; }
   derived="$(norm_hex "$(sed -nE 's/.*uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});.*/\1/p' "$out/$verifier")")"
   DERIVED[$name]="$derived"
   status="ok"

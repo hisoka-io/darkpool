@@ -3,20 +3,20 @@
 # form `and(pairing_success, mload(0x00))` accepts a proof whenever 0x08 has no code and the input word left at 0x00
 # is odd; the checked form requires 32 bytes of return data equal to 1. Every tracked Solidity file that runs the
 # pairing check must carry exactly one checked form and no bare form, the committed verifier set must be complete,
-# and the generator must still write the checked form.
+# and the rewrite the generator applies must still write the checked form.
 set -euo pipefail
 # shellcheck source=scripts/ci/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 cd "$REPO_ROOT"
-GENERATOR=packages/prover/scripts/generate_verifier.js
+REWRITE=packages/prover/scripts/pairing-check.js
 VERIFIERS_DIR=packages/evm-contracts/contracts/verifiers
 CHECKED='if iszero(and(and(pairing_success, eq(returndatasize(), 0x20)), eq(mload(0x00), 1))) {'
 BARE='and(pairing_success, mload(0x00))'
 PAIRING_CALL='staticcall(gas(), 8, 0x00, 0x180, 0x00, 0x20)'
 
-grep -qF "$CHECKED" "$GENERATOR" \
-  || ci_fail "$GENERATOR no longer writes the checked pairing form '$CHECKED'; restore the rewrite before regenerating verifiers."
+grep -qF "$CHECKED" "$REWRITE" \
+  || ci_fail "$REWRITE no longer writes the checked pairing form '$CHECKED'; restore the rewrite before regenerating verifiers."
 
 mapfile -t files < <(git ls-files -- '*.sol' | xargs -r grep -lF -e 'pairing_success' -e "$PAIRING_CALL" || true)
 mapfile -t expected < <(git ls-files -- "$VERIFIERS_DIR/*Verifier.sol")
@@ -34,5 +34,5 @@ for f in "${files[@]}"; do
     bad=1
   fi
 done
-[ "$bad" -eq 0 ] || ci_fail "regenerate with node $GENERATOR (native bb) so every verifier carries the checked pairing form."
+[ "$bad" -eq 0 ] || ci_fail "regenerate with node packages/prover/scripts/generate_verifier.js (native bb) so every verifier carries the checked pairing form."
 echo "verifier-fail-closed: ${#files[@]} verifiers carry the checked pairing form"
