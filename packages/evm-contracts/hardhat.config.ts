@@ -259,6 +259,8 @@ const config: HardhatUserConfig = {
       "contracts/DarkPool.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/PublicMemoLib.sol": DARK_POOL_SETTINGS,
+      // Priced as a runtime-tuned linked library would run it; the bench reports this cost.
+      "contracts/test/BreakGlassCostHarness.sol": solc(RUNTIME_TUNED_RUNS),
       "contracts/Poseidon/Poseidon2.sol": {
         version: "0.8.28",
         settings: {
