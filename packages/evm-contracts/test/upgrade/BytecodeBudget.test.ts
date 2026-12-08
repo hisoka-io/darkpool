@@ -11,7 +11,7 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
   "DarkPool.sol/DarkPool.json": 20462,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 23914,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 24001,
   "governance/VerifierRegistry.sol/VerifierRegistry.json": 13614,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16708,
   "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16920,
@@ -115,7 +115,7 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       );
     expect(tight).to.deep.equal([
       `Poseidon/Poseidon2.sol/Poseidon2.json = 24179 (98.4%)`,
-      `libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json = 23914 (97.3%)`,
+      `libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json = 24001 (97.7%)`,
     ]);
   });
 });

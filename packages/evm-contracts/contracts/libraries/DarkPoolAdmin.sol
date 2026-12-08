@@ -49,11 +49,14 @@ library DarkPoolAdmin {
     /// @dev Cores one adaptor spend may complete: each one costs a posting proof, and its asset a balance read.
     uint256 private constant MAX_COMPLETION_CORES = 4;
 
-    /// @dev How long after its expiry an open escrow stays the payee's alone: one whole closure episode, so the payee
-    ///      keeps completion time past any hard pause that covers the expiry.
-    uint256 internal constant REFUND_DELAY = HARD_PAUSE_DURATION;
-    /// @dev An escrow slot once its leaf completed or refunded. Never a keccak256 output in practice.
+    /// @dev How long after its expiry an open escrow stays the payee's alone. A closure episode lasts at most
+    ///      HARD_PAUSE_DURATION and the next starts no sooner than HARD_PAUSE_COOLDOWN after it, so any span this long
+    ///      holds at least HARD_PAUSE_COOLDOWN (>= HARD_PAUSE_DURATION) of open completion time, wherever the
+    ///      closures fall.
+    uint256 internal constant REFUND_DELAY =
+        HARD_PAUSE_DURATION + HARD_PAUSE_COOLDOWN;
     bytes32 private constant ESCROW_CLOSED = bytes32(uint256(1));
+    bytes32 private constant ESCROW_OPEN = bytes32(uint256(2));
 
     uint32 private constant MERKLE_TREE_DEPTH = 32;
     bytes32 private constant GENESIS_DOMAIN_TAG =
@@ -598,12 +601,12 @@ library DarkPoolAdmin {
             revert DarkPool.FeeOnTransferUnsupported();
     }
 
-    /// @dev An escrow's key and its open word: the leaf H_LEAF([core, asset_id, value]) (value below 2^128, asset id
-    ///      below 2^232) and the posting's action parameters over the terms, which also refuse a non-canonical core.
+    /// @dev An escrow's leaf H_LEAF([core, asset_id, value]) (value below 2^128, asset id below 2^232), the posting's
+    ///      action parameters over the terms (which also refuse a non-canonical core), and its key over both.
     function _escrow(
         IDarkPool.PostingTerms memory t,
         uint256 value
-    ) private pure returns (bytes32 leaf, bytes32 params) {
+    ) private pure returns (bytes32 id, bytes32 leaf, bytes32 params) {
         params = NoteLib.postingActionParams(
             t.core,
             t.assetId,
@@ -615,6 +618,7 @@ library DarkPoolAdmin {
         leaf = bytes32(
             Poseidon2.hash_3_tagged(NoteLib.TAG_LEAF, t.core, t.assetId, value)
         );
+        id = keccak256(abi.encode(leaf, params));
     }
 
     /// @dev Decodes the terms and value every public-payer entrypoint starts with, then requires the escrow open.
@@ -627,17 +631,18 @@ library DarkPoolAdmin {
         returns (
             IDarkPool.PostingTerms memory t,
             uint256 value,
+            bytes32 id,
             bytes32 leaf,
             bytes32 params
         )
     {
         (t, value) = abi.decode(args, (IDarkPool.PostingTerms, uint256));
-        (leaf, params) = _escrow(t, value);
-        if ($.escrows[leaf] != params) revert DarkPool.PostingNotOpen(leaf);
+        (id, leaf, params) = _escrow(t, value);
+        if ($.escrows[id] != ESCROW_OPEN) revert DarkPool.PostingNotOpen(id);
     }
 
     /// @dev DarkPool.payPosting. `args` is (PostingTerms, value). Refuses a zero refund address, an expiry not in the
-    ///      future, a value of zero or below the minimum, and a leaf that ever escrowed; then pulls like a deposit.
+    ///      future, a value of zero or below the minimum, and a leaf that ever escrowed on these terms; then pulls like a deposit.
     function payPosting(
         bytes calldata args,
         DarkPool.PostingStorage storage $,
@@ -657,11 +662,12 @@ library DarkPoolAdmin {
                 value,
                 t.minValue
             );
-        (bytes32 leaf, bytes32 params) = _escrow(t, value);
-        if ($.escrows[leaf] != 0) revert DarkPool.PostingLeafUsed(leaf);
-        $.escrows[leaf] = params;
+        (bytes32 id, bytes32 leaf, ) = _escrow(t, value);
+        if ($.escrows[id] != 0) revert DarkPool.PostingEscrowUsed(id);
+        $.escrows[id] = ESCROW_OPEN;
         pullEntry(policy, NoteLib.localToken(t.assetId), value);
         emit DarkPool.PostingPaid(
+            id,
             leaf,
             bytes32(t.core),
             t.assetId,
@@ -685,10 +691,11 @@ library DarkPoolAdmin {
         (
             IDarkPool.PostingTerms memory t,
             uint256 value,
+            bytes32 id,
             bytes32 leaf,
             bytes32 params
         ) = _openEscrow(args, $);
-        $.escrows[leaf] = ESCROW_CLOSED;
+        $.escrows[id] = ESCROW_CLOSED;
         (, , IDarkPool.Posting memory p) = abi.decode(
             args,
             (IDarkPool.PostingTerms, uint256, IDarkPool.Posting)
@@ -710,15 +717,16 @@ library DarkPoolAdmin {
         (
             IDarkPool.PostingTerms memory t,
             uint256 value,
+            bytes32 id,
             bytes32 leaf,
 
         ) = _openEscrow(args, $);
         uint256 opensAt = uint256(t.expiry) + REFUND_DELAY;
         if (block.timestamp < opensAt)
-            revert DarkPool.PostingRefundNotOpen(leaf, opensAt);
-        $.escrows[leaf] = ESCROW_CLOSED;
+            revert DarkPool.PostingRefundNotOpen(id, opensAt);
+        $.escrows[id] = ESCROW_CLOSED;
         IERC20(NoteLib.localToken(t.assetId)).safeTransfer(t.refundTo, value);
-        emit DarkPool.PostingRefunded(leaf, t.refundTo, value);
+        emit DarkPool.PostingRefunded(id, leaf, t.refundTo, value);
     }
 
     /// @dev The adaptor window, after the pool paid `value` of `asset` to `target`: mark each core asset's balance,

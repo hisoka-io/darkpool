@@ -119,9 +119,9 @@ contract DarkPool is
     error CompletionBalanceFell(address asset, uint256 mark, uint256 balance);
     error PostingRefundUnset();
     error PostingExpiryPassed(uint64 expiry);
-    error PostingLeafUsed(bytes32 leaf);
-    error PostingNotOpen(bytes32 leaf);
-    error PostingRefundNotOpen(bytes32 leaf, uint256 opensAt);
+    error PostingEscrowUsed(bytes32 escrow);
+    error PostingNotOpen(bytes32 escrow);
+    error PostingRefundNotOpen(bytes32 escrow, uint256 opensAt);
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -134,8 +134,10 @@ contract DarkPool is
     ///      decryptor needs as the note's keystream seed and which only the completing transaction names.
     event NoteCompleted(uint256 indexed leafIndex, bytes32 indexed core);
 
-    /// @dev A public payer escrowed `value` for `leaf` = H_LEAF([core, asset_id, value]) under the posting terms.
+    /// @dev A public payer escrowed `value` for `leaf` = H_LEAF([core, asset_id, value]) under the posting terms. The
+    ///      escrow is keccak256(abi.encode(leaf, posting action parameters)).
     event PostingPaid(
+        bytes32 indexed escrow,
         bytes32 indexed leaf,
         bytes32 indexed core,
         uint256 assetId,
@@ -145,6 +147,7 @@ contract DarkPool is
         uint64 expiry
     );
     event PostingRefunded(
+        bytes32 indexed escrow,
         bytes32 indexed leaf,
         address refundTo,
         uint256 value
@@ -282,8 +285,9 @@ contract DarkPool is
         uint256 previousHookRoot;
     }
 
-    /// @dev Public-payer escrows by leaf: zero never used, then the terms' posting action parameters while open, then
-    ///      ESCROW_CLOSED for good once completed or refunded, so a leaf escrows at most once.
+    /// @dev Public-payer escrows by keccak256(abi.encode(leaf, posting action parameters)): zero never used, then
+    ///      ESCROW_OPEN, then ESCROW_CLOSED for good once completed or refunded. Keyed by leaf and terms, so a payment
+    ///      on other terms into the same leaf never blocks one on the payee's terms.
     /// @custom:storage-location erc7201:hisoka.darkpool.postings
     struct PostingStorage {
         mapping(bytes32 => bytes32) escrows;
@@ -874,7 +878,7 @@ contract DarkPool is
     /// @notice A public payer escrows `_value` for a payee's partial note: the leaf H_LEAF([core, asset_id, value]),
     ///         through the asset policy and an exact pull, like a deposit. The payee completes it with its posting
     ///         proof (completePosting); otherwise the payer takes it back from REFUND_DELAY after the expiry
-    ///         (refundPosting). A leaf escrows once: a second payment of the same value into the same core is refused.
+    ///         (refundPosting). An escrow is keyed by leaf and terms, and each key escrows once.
     function payPosting(
         IDarkPool.PostingTerms calldata,
         uint256
@@ -905,8 +909,9 @@ contract DarkPool is
     }
 
     /// @notice Pays an open escrow back to its refund address, exactly the escrowed value, once. Opens REFUND_DELAY
-    ///         after the terms' expiry and runs under any pause: the delay is one whole closure episode, so a hard
-    ///         pause at the expiry never turns a payment into a refund before the payee could complete.
+    ///         after the terms' expiry and runs under any pause. The delay is one closure episode plus the cooldown
+    ///         before the next, so whatever closures fall after the expiry, completion stays open for at least
+    ///         HARD_PAUSE_DURATION of it before the refund opens.
     function refundPosting(
         IDarkPool.PostingTerms calldata,
         uint256

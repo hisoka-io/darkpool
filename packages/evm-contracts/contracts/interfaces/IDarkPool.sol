@@ -35,7 +35,8 @@ interface IDarkPool {
     }
 
     /// @notice What a public payer escrows into a payee's posted core: the words the payee's posting proof binds
-    ///         (NoteLib.postingActionParams). The escrow is keyed by the leaf H_LEAF([core, asset_id, value]).
+    ///         (NoteLib.postingActionParams). The escrow is keyed by the leaf H_LEAF([core, asset_id, value])
+    ///         and these terms.
     /// @param refundTo who takes the escrow back once the refund opens; never zero
     /// @param expiry the time the payee's posting is due by; the refund opens REFUND_DELAY after it
     struct PostingTerms {

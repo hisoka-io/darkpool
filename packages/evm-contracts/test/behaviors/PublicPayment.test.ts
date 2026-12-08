@@ -30,7 +30,27 @@ import {
 
 const TWO_POW_128 = 1n << 128n;
 const HOUR = 3600n;
-const REFUND_DELAY = 72n * HOUR;
+const HARD_PAUSE = 72n * HOUR;
+const REFUND_DELAY = HARD_PAUSE + 72n * HOUR;
+
+/** An escrow's key: keccak256(abi.encode(leaf, posting action parameters)). */
+function escrowId(leaf: bigint, t: Terms): string {
+  return ethers.keccak256(
+    ethers.AbiCoder.defaultAbiCoder().encode(
+      ["bytes32", "bytes32"],
+      [
+        b32(leaf),
+        postingActionParams(
+          t.core,
+          t.assetId,
+          t.minValue,
+          t.refundTo,
+          t.expiry,
+        ),
+      ],
+    ),
+  );
+}
 
 interface Terms {
   core: bigint;
@@ -129,6 +149,7 @@ describe("DarkPool: public payers pay into a posted core", function () {
     await expect(f.pay(t, 250n))
       .to.emit(f.darkPool, "PostingPaid")
       .withArgs(
+        escrowId(leaf, t),
         b32(leaf),
         b32(partial.core),
         t.assetId,
@@ -170,22 +191,22 @@ describe("DarkPool: public payers pay into a posted core", function () {
     expect(withoutCore).to.be.instanceOf(NoteDecryptError);
   });
 
-  it("escrows a leaf once: no second payment of one value into one core, before or after it closes", async function () {
+  it("escrows a leaf on one set of terms once: no second payment of one value into one core, before or after it closes", async function () {
     const f = await loadFixture(fixture);
     const partial = await partialNote(freshWord());
     const t = await f.terms(partial);
-    const leaf = b32(await leafOf(partial.core, t.assetId, 300n));
+    const id = escrowId(await leafOf(partial.core, t.assetId, 300n), t);
     await f.pay(t, 300n);
     await expect(f.pay(t, 300n))
-      .to.be.revertedWithCustomError(f.darkPool, "PostingLeafUsed")
-      .withArgs(leaf);
+      .to.be.revertedWithCustomError(f.darkPool, "PostingEscrowUsed")
+      .withArgs(id);
     await f.complete(partial, t, 300n);
     await expect(f.pay(t, 300n))
-      .to.be.revertedWithCustomError(f.darkPool, "PostingLeafUsed")
-      .withArgs(leaf);
+      .to.be.revertedWithCustomError(f.darkPool, "PostingEscrowUsed")
+      .withArgs(id);
     await expect(f.complete(partial, t, 300n))
       .to.be.revertedWithCustomError(f.darkPool, "PostingNotOpen")
-      .withArgs(leaf);
+      .withArgs(id);
     // Another value is another leaf, so a 1-wei front-run cannot burn the payee's core.
     await f.pay(t, 301n);
     await f.complete(partial, t, 301n);
@@ -260,12 +281,13 @@ describe("DarkPool: public payers pay into a posted core", function () {
     const partial = await partialNote(freshWord());
     const t = await f.terms(partial);
     await f.pay(t, 500n);
-    const leaf = b32(await leafOf(partial.core, t.assetId, 500n));
+    const leaf = await leafOf(partial.core, t.assetId, 500n);
 
-    // Other terms: the escrow under this leaf holds the payer's terms only.
-    await expect(f.complete(partial, { ...t, minValue: 1n }, 500n))
+    // Other terms are another escrow, which nobody paid.
+    const lowered = { ...t, minValue: 1n };
+    await expect(f.complete(partial, lowered, 500n))
       .to.be.revertedWithCustomError(f.darkPool, "PostingNotOpen")
-      .withArgs(leaf);
+      .withArgs(escrowId(leaf, lowered));
     await expect(f.complete(partial, t, 499n)).to.be.revertedWithCustomError(
       f.darkPool,
       "PostingNotOpen",
@@ -304,13 +326,14 @@ describe("DarkPool: public payers pay into a posted core", function () {
     const partial = await partialNote(freshWord());
     const t = await f.terms(partial);
     await f.pay(t, 400n);
-    const leaf = b32(await leafOf(partial.core, t.assetId, 400n));
+    const leaf = await leafOf(partial.core, t.assetId, 400n);
+    const id = escrowId(leaf, t);
     const opensAt = t.expiry + REFUND_DELAY;
 
     await time.increaseTo(t.expiry + 1n);
     await expect(f.refund(t, 400n))
       .to.be.revertedWithCustomError(f.darkPool, "PostingRefundNotOpen")
-      .withArgs(leaf, opensAt);
+      .withArgs(id, opensAt);
     // A refund names the terms and value it escrowed; another value is another (unopened) leaf.
     await expect(f.refund(t, 399n)).to.be.revertedWithCustomError(
       f.darkPool,
@@ -327,7 +350,7 @@ describe("DarkPool: public payers pay into a posted core", function () {
     const poolBefore = await f.token.balanceOf(f.pool);
     await expect(f.refund(t, 400n))
       .to.emit(f.darkPool, "PostingRefunded")
-      .withArgs(leaf, f.payer.address, 400n);
+      .withArgs(id, b32(leaf), f.payer.address, 400n);
     expect(await f.token.balanceOf(f.payer.address)).to.equal(
       payerBefore + 400n,
     );
@@ -418,13 +441,73 @@ describe("DarkPool: public payers pay into a posted core", function () {
       f.darkPool,
       "HardPauseActive",
     );
+    const leaf = await leafOf(partial.core, t.assetId, 700n);
     await expect(f.refund(t, 700n))
       .to.emit(f.darkPool, "PostingRefunded")
+      .withArgs(escrowId(leaf, t), b32(leaf), f.payer.address, 700n);
+  });
+
+  it("a hard pause that starts after the expiry still leaves the payee a whole episode to complete before the refund opens", async function () {
+    const f = await loadFixture(fixture);
+    const partial = await partialNote(freshWord());
+    const t = await f.terms(partial);
+    await time.setNextBlockTimestamp(t.expiry - 2n);
+    await f.pay(t, 650n);
+    await time.setNextBlockTimestamp(t.expiry + 1n);
+    await f.darkPool.connect(f.hardPauser).hardPause();
+    await time.increaseTo(t.expiry + HARD_PAUSE - 10n);
+    await expect(f.complete(partial, t, 650n)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "HardPauseActive",
+    );
+    await expect(f.refund(t, 650n)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "PostingRefundNotOpen",
+    );
+    const [hardPausedUntil] = await f.darkPool.exitState();
+    expect(t.expiry + REFUND_DELAY - hardPausedUntil).to.be.greaterThanOrEqual(
+      HARD_PAUSE - 1n,
+    );
+    await time.increaseTo(hardPausedUntil + HOUR);
+    await expect(f.refund(t, 650n)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "PostingRefundNotOpen",
+    );
+    await time.increaseTo(t.expiry + REFUND_DELAY - 2n);
+    await f.complete(partial, t, 650n);
+  });
+
+  it("a payment on the payer's own terms into the payee's leaf never blocks the payment on the payee's terms", async function () {
+    const f = await loadFixture(fixture);
+    const partial = await partialNote(freshWord());
+    const t = await f.terms(partial);
+    const griefer = await f.terms(partial, {
+      refundTo: f.stranger.address,
+      expiry: t.expiry - HOUR,
+    });
+    await f.token.mint(f.stranger.address, 1000n);
+    await f.token.connect(f.stranger).approve(f.pool, 1000n);
+    await f.darkPool.connect(f.stranger).payPosting(griefer, 800n);
+
+    await f.pay(t, 800n);
+    const poolBefore = await f.token.balanceOf(f.pool);
+    await f.complete(partial, t, 800n);
+    expect(await f.token.balanceOf(f.pool)).to.equal(poolBefore);
+
+    // The griefer's escrow takes no proof over the payee's terms and only refunds to its own address.
+    await expect(
+      f.darkPool.completePosting(griefer, 800n, f.posting(partial, t)),
+    ).to.be.revertedWithCustomError(f.darkPool, "BoundParamsMismatch");
+    await time.increaseTo(griefer.expiry + REFUND_DELAY);
+    await expect(f.refund(griefer, 800n))
+      .to.emit(f.darkPool, "PostingRefunded")
       .withArgs(
-        b32(await leafOf(partial.core, t.assetId, 700n)),
-        f.payer.address,
-        700n,
+        escrowId(await leafOf(partial.core, t.assetId, 800n), griefer),
+        b32(await leafOf(partial.core, t.assetId, 800n)),
+        f.stranger.address,
+        800n,
       );
+    expect(await f.token.balanceOf(f.pool)).to.equal(poolBefore - 800n);
   });
 
   it("keeps deposits on their own small statement and exact pull", async function () {

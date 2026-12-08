@@ -89,7 +89,7 @@ contract DarkPoolStorageBaseline is
         uint256 previousHookRoot;
     }
 
-    /// @dev Public-payer escrows by leaf.
+    /// @dev Public-payer escrows by leaf and terms.
     /// @custom:storage-location erc7201:hisoka.darkpool.postings
     struct PostingStorage {
         mapping(bytes32 => bytes32) escrows;
