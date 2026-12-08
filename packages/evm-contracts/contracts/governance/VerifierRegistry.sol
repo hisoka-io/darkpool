@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
+import {CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
 
 /// @dev DarkPool.SettlementModule, as the pool returns it.
 struct SettlementModuleView {
@@ -92,7 +92,8 @@ interface IGovernorDelay {
  *         kernel is frozen, every addition must have been announced here at least POST_FREEZE_MIN_DELAY earlier, on
  *         this contract's clock, so raising the governor's delay in the same batch cannot shorten the notice. The
  *         council's keystore failover switches the pool only to the standby keystore the governor set here under the
- *         same rules, never to a contract of the council's choosing.
+ *         same rules, never to a contract of the council's choosing, and after the freeze the governor may adopt that
+ *         standby for good, again as an announced addition. A settle verifier serves one settlement module at most.
  * @dev Not upgradeable, holds no funds and sits outside the spend path: the pool calls its live verifier directly.
  *      Replay protection stays in the pool, where one tree and one nullifier set serve every verifier and a
  *      nullifier spends once whatever proof bytes carried it.
@@ -170,6 +171,10 @@ contract VerifierRegistry {
     address public standbyKeystore;
     /// @notice When the governor announced an addition, keyed by keccak256 of the addition's calldata; zero if not.
     mapping(bytes32 => uint256) public announcedAt;
+    /// @notice The settlement module a verifier serves, disabled modules included; zero if none. The pool reads no
+    ///         bound hash, expiry or submitter from a module statement, so a second module on one verifier could land
+    ///         the first module's proofs without its own checks.
+    mapping(address => address) public settlementModuleOf;
 
     error ZeroAddress();
     error NoCode(address account);
@@ -218,6 +223,8 @@ contract VerifierRegistry {
     error NoStandbyKeystore();
     error AdditionNotAnnounced(bytes32 operation);
     error AdditionNotReady(bytes32 operation, uint256 readyAt);
+    error ModuleVerifierTaken(address verifier, address module);
+    error NotStandbyKeystore(address keystore, address standby);
 
     event PoolBound(address indexed pool);
     event VerifierRegistered(
@@ -263,6 +270,7 @@ contract VerifierRegistry {
     );
     event SettlementModuleEnabled(address indexed controller);
     event StandbyKeystoreSet(address keystore);
+    event StandbyKeystoreAdopted(address keystore);
     event AdditionAnnounced(bytes32 indexed operation, uint256 readyAt);
 
     modifier onlyGovernor() {
@@ -423,6 +431,7 @@ contract VerifierRegistry {
             validProof,
             validStatement
         );
+        _claimModuleVerifier(controller, moduleVerifier);
         emit SettlementModuleRegistered(controller, moduleVerifier);
         p.registerSettlementModule(
             controller,
@@ -455,6 +464,8 @@ contract VerifierRegistry {
             validProof,
             validStatement
         );
+        _claimModuleVerifier(controller, newVerifier);
+        if (m.verifier != newVerifier) delete settlementModuleOf[m.verifier];
         emit SettlementModuleVerifierReplaced(controller, newVerifier);
         p.setModuleVerifier(controller, newVerifier);
     }
@@ -484,6 +495,22 @@ contract VerifierRegistry {
         _boundPool().failoverKeystore(standby);
     }
 
+    /// @notice After the pool's kernel freeze, make the standby keystore the pool's spend keystore for good, ending any
+    ///         failover, and withdraw it as the standby. An addition: its calldata, which names the keystore, is
+    ///         announced POST_FREEZE_MIN_DELAY ahead. Before the freeze the keystore changes only through an implementation upgrade. The one exception to
+    ///         the shared 72 h exit budget after the freeze: the time from a keystore fault to the council's failover,
+    ///         and the cooldowns between failover episodes until the adoption executes.
+    function adoptStandbyKeystore(address keystore) external onlyGovernor {
+        _requireGovernorDelay();
+        address standby = standbyKeystore;
+        if (keystore == address(0) || keystore != standby)
+            revert NotStandbyKeystore(keystore, standby);
+        standbyKeystore = address(0);
+        emit StandbyKeystoreSet(address(0));
+        emit StandbyKeystoreAdopted(keystore);
+        _boundPool().setVerifier(KEYSTORE_SLOT, keystore);
+    }
+
     /// @notice Start the post-freeze notice of an addition. `operation` is keccak256 of the calldata the governor will
     ///         send this registry; it executes no earlier than POST_FREEZE_MIN_DELAY from now, once.
     function announce(bytes32 operation) external onlyGovernor {
@@ -492,6 +519,14 @@ contract VerifierRegistry {
             operation,
             block.timestamp + POST_FREEZE_MIN_DELAY
         );
+    }
+
+    function _claimModuleVerifier(address controller, address v) private {
+        address holder = settlementModuleOf[v];
+        if (holder != address(0) && holder != controller)
+            revert ModuleVerifierTaken(v, holder);
+        if (entries[v].status != Status.None) revert AlreadyRegistered(v);
+        settlementModuleOf[v] = controller;
     }
 
     function _requireModuleStatement(
@@ -538,6 +573,7 @@ contract VerifierRegistry {
     /// @dev The pool reads a zero write as a suspension. A suspended circuit's live verifier is never zero
     ///      (`suspend` needs it live and `remove` refuses an exit circuit's live entry), so this write only reopens.
     function liftSuspension(uint256 circuitId) external {
+        if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(circuitId);
         uint64 until = suspendedUntil[circuitId];
         if (until == 0) revert NotSuspended(circuitId);
         if (
@@ -654,6 +690,9 @@ contract VerifierRegistry {
             revert StatementVersionMismatch(r.statementVersion);
         if (entries[r.verifier].status != Status.None)
             revert AlreadyRegistered(r.verifier);
+        address module = settlementModuleOf[r.verifier];
+        if (module != address(0))
+            revert ModuleVerifierTaken(r.verifier, module);
     }
 
     /// @dev Two tampered copies, derived here so a vacuous invalid case (say, a blob of the wrong length that every

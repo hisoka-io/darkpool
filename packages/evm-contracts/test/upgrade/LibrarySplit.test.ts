@@ -5,8 +5,17 @@ import { AbiCoder, keccak256, toBeHex, toUtf8Bytes } from "ethers";
 import type { TransactionReceipt } from "ethers";
 import type { DarkPool, MockERC20 } from "../../typechain-types";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
+import {
+  CIRCUIT,
+  KEYSTORE_WINDOW,
+  OPEN_CONTEXT,
+  assetId,
+  currentSpendWords,
+  depositStatement,
+  spendStatement,
+} from "../helpers/statement";
 import { revertData } from "../helpers/revertData";
-import { b32, deployStubbedPool } from "../helpers/settlementFixtures";
+import { deployStubbedPool } from "../helpers/settlementFixtures";
 import {
   DARK_POOL_LIBRARIES,
   darkPoolLinkProblems,
@@ -59,6 +68,15 @@ async function mined(
   return receipt;
 }
 
+/** A keystore on accept-all verifiers, for pools whose tests never spend. */
+async function stubKeystore(verifier: string): Promise<string> {
+  return (
+    await (
+      await ethers.getContractFactory("Keystore")
+    ).deploy(verifier, verifier, KEYSTORE_WINDOW)
+  ).getAddress();
+}
+
 /** A pool linked to `override` in place of the deployed library addresses it names. */
 async function deployPool(override: Partial<DarkPoolLibraries> = {}) {
   const [admin, pauser, upgrader, user, hardPauser] = await ethers.getSigners();
@@ -74,7 +92,8 @@ async function deployPool(override: Partial<DarkPoolLibraries> = {}) {
     factory,
     [
       [
-        ...Array<string>(10).fill(stubAddr),
+        ...Array<string>(5).fill(stubAddr),
+        await stubKeystore(stubAddr),
         COMPLIANCE_PK[0],
         COMPLIANCE_PK[1],
         0,
@@ -315,7 +334,7 @@ describe("DarkPool library split", function () {
     );
 
     logsOnlyFromPool(
-      await mined(f.darkPool.connect(f.admin).enableModule(controllerAddr)),
+      await mined(f.darkPool.connect(f.upgrader).enableModule(controllerAddr)),
       f.poolAddr,
       f.libraries,
     );
@@ -415,14 +434,16 @@ describe("DarkPool library split", function () {
     );
     const stubFactory = await ethers.getContractFactory("StubVerifier");
     const verifiers: string[] = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 5; i++) {
       verifiers.push(await (await stubFactory.deploy()).getAddress());
     }
+    const keystore = await stubKeystore(verifiers[0]);
     const proxy = await upgrades.deployProxy(
       await ethers.getContractFactory("DarkPool", { libraries }),
       [
         [
           ...verifiers,
+          keystore,
           COMPLIANCE_PK[0],
           COMPLIANCE_PK[1],
           0,
@@ -450,13 +471,13 @@ describe("DarkPool library split", function () {
       .filter((e) => e !== null);
     const firstWiring = events.findIndex((e) => e.name === "VerifierUpdated");
     expect(events.slice(firstWiring).map((e) => e.name)).to.deep.equal([
-      ...Array<string>(10).fill("VerifierUpdated"),
+      ...Array<string>(5).fill("VerifierUpdated"),
       "ComplianceKeyRotated",
       "CheckpointSaved",
       "GenesisSeeded",
       "Initialized",
     ]);
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 5; i++) {
       const e = events[firstWiring + i];
       expect([e.args[0], e.args[1], e.args[2]]).to.deep.equal([
         BigInt(i),
@@ -465,15 +486,15 @@ describe("DarkPool library split", function () {
       ]);
       expect(await pool.verifier(i)).to.equal(verifiers[i]);
     }
-    const rotated = events[firstWiring + 10];
+    const rotated = events[firstWiring + 5];
     expect([...rotated.args]).to.deep.equal([
       0n,
       1n,
       COMPLIANCE_PK[0],
       COMPLIANCE_PK[1],
     ]);
-    const saved = events[firstWiring + 11];
-    const seeded = events[firstWiring + 12];
+    const saved = events[firstWiring + 6];
+    const seeded = events[firstWiring + 7];
     expect(saved.args[0]).to.equal(await pool.getCurrentRoot());
     expect(saved.args[1]).to.equal(1n);
     expect(seeded.args[0]).to.equal(
@@ -527,40 +548,37 @@ describe("DarkPool library split", function () {
   });
 
   it("the hatch meter records each asset's flow in the pool's exit namespace and refuses past the cap from the pool", async function () {
-    const { darkPool, token, admin, pauser, user } =
+    const { darkPool, token, keystore, admin, pauser, user } =
       await loadFixture(deployStubbedPool);
     const poolAddr = await darkPool.getAddress();
     const tokenAddr = await token.getAddress();
-    const asset = ethers.zeroPadValue(tokenAddr, 32);
-    const deposit = new Array<string>(13).fill(b32(0n));
-    deposit[0] = b32(COMPLIANCE_PK[0]);
-    deposit[1] = b32(COMPLIANCE_PK[1]);
-    deposit[2] = b32(0x1001n);
-    deposit[4] = b32(1000n);
-    deposit[5] = asset;
-    await mined(darkPool.connect(admin).deposit("0x", deposit));
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+    await mined(
+      darkPool
+        .connect(admin)
+        .deposit(
+          "0x",
+          await depositStatement(darkPool, tokenAddr, 1000n),
+          OPEN_CONTEXT,
+        ),
+    );
     await mined(darkPool.connect(pauser).pause());
 
-    const withdrawal = async (
-      nullifier: bigint,
-      leaf: bigint,
-      value: bigint,
-    ) => {
-      const pi = new Array<string>(17).fill(b32(0n));
-      pi[0] = b32(value);
-      pi[1] = ethers.zeroPadValue(user.address, 32);
-      pi[3] = b32(COMPLIANCE_PK[0]);
-      pi[4] = b32(COMPLIANCE_PK[1]);
-      pi[5] = b32(nullifier);
-      pi[6] = await darkPool.getCurrentRoot();
-      pi[7] = asset;
-      pi[8] = b32(leaf);
-      return pi;
-    };
+    const withdrawal = async (value: bigint) =>
+      spendStatement(
+        CIRCUIT.WITHDRAW,
+        await currentSpendWords(darkPool, keystore),
+        {
+          recipient: user.address,
+          value,
+          asset: assetId(tokenAddr, chainId),
+          intent: ethers.ZeroHash,
+        },
+      );
     const out = await mined(
       darkPool
         .connect(admin)
-        .withdraw("0x", await withdrawal(0xbb01n, 0x1002n, 40n)),
+        .withdraw("0x", await withdrawal(40n), OPEN_CONTEXT, ethers.ZeroHash),
     );
     const window =
       BigInt((await ethers.provider.getBlock(out.blockNumber))!.timestamp) /
@@ -575,7 +593,7 @@ describe("DarkPool library split", function () {
     await expect(
       darkPool
         .connect(admin)
-        .withdraw("0x", await withdrawal(0xbb02n, 0x1003n, 61n)),
+        .withdraw("0x", await withdrawal(61n), OPEN_CONTEXT, ethers.ZeroHash),
     )
       .to.be.revertedWithCustomError(darkPool, "HatchOutflowCapped")
       .withArgs(tokenAddr, 60n, (window + 1n) * HOUR);

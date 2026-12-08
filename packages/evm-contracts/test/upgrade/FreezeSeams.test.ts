@@ -3,43 +3,44 @@ import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { deployDarkPoolFixture } from "../helpers/fixtures";
+import { deployStubbedPool } from "../helpers/settlementFixtures";
 import { BN254_FR } from "../helpers/merkleTree";
+import { STATEMENT_LENGTH, type CircuitId } from "../helpers/statement";
 
 const VERIFIERS_DIR = resolve(process.cwd(), "contracts/verifiers");
 
-// The public-input layout is bound into each verifier's VK and a replacement MUST accept all pre-existing notes, so it is frozen; the multisig twins share it.
+// The public-input layout is bound into each verifier's VK and a replacement MUST accept all pre-existing notes, so it
+// is frozen. Each count is the statement plus the 8 pairing-point limbs the contract does not pass.
 const PUBLIC_INPUTS: Record<string, number> = {
-  DepositVerifier: 21,
-  WithdrawVerifier: 25,
-  TransferVerifier: 32,
-  JoinVerifier: 22,
+  DepositVerifier: 20,
+  WithdrawVerifier: 26,
+  TransferVerifier: 34,
+  JoinVerifier: 24,
   SplitVerifier: 30,
-  PublicClaimVerifier: 21,
-  WithdrawMultisigVerifier: 25,
-  TransferMultisigVerifier: 32,
-  SplitMultisigVerifier: 30,
-  JoinMultisigVerifier: 22,
+  PostingVerifier: 18,
+  KeystoreRegisterVerifier: 14,
+  KeystoreRotateVerifier: 20,
+  KageVerifier: 51,
 };
-const TWINS: [string, string][] = [
-  ["WithdrawVerifier", "WithdrawMultisigVerifier"],
-  ["TransferVerifier", "TransferMultisigVerifier"],
-  ["SplitVerifier", "SplitMultisigVerifier"],
-  ["JoinVerifier", "JoinMultisigVerifier"],
-];
-// bb 5.0 --optimized verifiers name the total NUMBER_PUBLIC_INPUTS (4.x was NUMBER_OF_PUBLIC_INPUTS); the contract passes N - 8 pairing-point limbs.
+const PAIRING_POINT_LIMBS = 8;
+// The pool's circuit ids, in order, against the verifier each slot takes at initialize.
+const POOL_SLOTS = [
+  "DepositVerifier",
+  "WithdrawVerifier",
+  "TransferVerifier",
+  "JoinVerifier",
+  "SplitVerifier",
+] as const;
 // A circuit past its 2^k ceiling silently regenerates at the next LOG_N, so the pair is pinned in both directions.
 const CIRCUIT_DIMS: Record<string, { size: number; logN: number }> = {
-  DepositVerifier: { size: 16384, logN: 14 },
-  PublicClaimVerifier: { size: 16384, logN: 14 },
+  DepositVerifier: { size: 8192, logN: 13 },
   WithdrawVerifier: { size: 16384, logN: 14 },
-  WithdrawMultisigVerifier: { size: 32768, logN: 15 },
-  TransferVerifier: { size: 32768, logN: 15 },
-  JoinVerifier: { size: 32768, logN: 15 },
-  SplitVerifier: { size: 32768, logN: 15 },
-  SplitMultisigVerifier: { size: 32768, logN: 15 },
-  TransferMultisigVerifier: { size: 32768, logN: 15 },
-  JoinMultisigVerifier: { size: 32768, logN: 15 },
+  TransferVerifier: { size: 16384, logN: 14 },
+  JoinVerifier: { size: 16384, logN: 14 },
+  SplitVerifier: { size: 16384, logN: 14 },
+  PostingVerifier: { size: 8192, logN: 13 },
+  KeystoreRegisterVerifier: { size: 4096, logN: 12 },
+  KeystoreRotateVerifier: { size: 8192, logN: 13 },
   KageVerifier: { size: 1048576, logN: 20 },
 };
 const SIZE_RE = /constant CIRCUIT_SIZE = (\d+)/;
@@ -65,9 +66,12 @@ describe("Freeze seams", function () {
         expect(Number(m![1])).to.equal(expected);
       });
     }
-    it("standard and FROST-multisig twins share one layout", function () {
-      for (const [std, ms] of TWINS)
-        expect(readN(std), `${std} vs ${ms}`).to.equal(readN(ms));
+    it("every pool slot's verifier checks the statement length the pool parses for that circuit", function () {
+      for (const [circuitId, name] of POOL_SLOTS.entries()) {
+        expect(readN(name) - PAIRING_POINT_LIMBS, name).to.equal(
+          STATEMENT_LENGTH[circuitId as CircuitId],
+        );
+      }
     });
   });
 
@@ -107,7 +111,7 @@ describe("Freeze seams", function () {
       );
     });
     it("genesis root at index 0 is the pinned chain-bound sentinel (chainId 31337)", async function () {
-      const { darkPool } = await loadFixture(deployDarkPoolFixture);
+      const { darkPool } = await loadFixture(deployStubbedPool);
       expect((await ethers.provider.getNetwork()).chainId).to.equal(31337n);
       expect(await darkPool.getCurrentRoot()).to.equal(
         "0x12f144d31019d46ff993f3fe3b8a001a0d606ea4b1140525ed615a4402066372",

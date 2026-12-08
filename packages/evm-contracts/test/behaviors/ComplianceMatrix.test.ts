@@ -1,16 +1,30 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import { EventLog, FunctionFragment, Interface, InterfaceAbi } from "ethers";
+import { FunctionFragment, Interface, InterfaceAbi } from "ethers";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
-  b32,
   deployController,
   deployStubbedPool,
   NO_BOUND,
 } from "../helpers/settlementFixtures";
+import {
+  CIRCUIT,
+  OPEN_CONTEXT,
+  assetId,
+  b32,
+  currentSpendWords,
+  depositStatement,
+  feeActionParams,
+  feeIntentHash,
+  moduleStatement,
+  spendStatement,
+  type ModuleLayout,
+  type SpendWords,
+} from "../helpers/statement";
+import type { ActionBatcher } from "../../typechain-types";
 
 // Every entry and exit against the compliance-key check, behind an accept-all verifier so the matrix isolates
 // what the contract enforces. A proof binds the compliance key it minted its outputs to; the pool accepts the
@@ -45,157 +59,161 @@ type Pool = Awaited<ReturnType<typeof matrixFixture>>;
 
 interface Path {
   name: string;
-  /** Index of the compliance x word; y sits right after it. */
-  ck: number;
-  build: (ctx: Pool, key: Point, seed: number) => Promise<string[]>;
+  /** Builds a statement whose compliance words are `key`, ready for `submit`. */
+  build: (ctx: Pool, key: Point) => Promise<string[]>;
   submit: (ctx: Pool, pi: string[]) => Promise<unknown>;
 }
 
+const MODULE: ModuleLayout = { k: 2, m: 4, e: 0 };
+const PAYMENT_ID = ethers.id("compliance matrix fee");
+
 async function matrixFixture() {
   const pool = await deployStubbedPool();
-  const funding = base(13, 999);
-  withKey(funding, 0, COMPLIANCE_PK);
-  funding[4] = b32(10n ** 18n);
-  funding[5] = ethers.zeroPadValue(await pool.token.getAddress(), 32);
-  await pool.darkPool.deposit("0x", funding);
+  const token = await pool.token.getAddress();
+  await pool.darkPool.deposit(
+    "0x",
+    await depositStatement(pool.darkPool, token, 10n ** 18n),
+    OPEN_CONTEXT,
+  );
+  await pool.darkPool.checkpoint();
   const controller = await deployController(pool.darkPool);
   await pool.darkPool
     .connect(pool.upgrader)
     .registerSettlementModule(
       await controller.getAddress(),
       await pool.stub.getAddress(),
-      2,
-      4,
-      0,
-      300,
+      MODULE.k,
+      MODULE.m,
+      MODULE.e,
+      NO_BOUND,
       NO_BOUND,
     );
-  return { ...pool, controller };
+  const batcher = (await (
+    await ethers.getContractFactory("ActionBatcher")
+  ).deploy()) as unknown as ActionBatcher;
+  const recipient = await (
+    await ethers.getContractFactory("AcceptingRecipient")
+  ).deploy();
+  const chainId = (await ethers.provider.getNetwork()).chainId;
+  return {
+    ...pool,
+    controller,
+    batcher,
+    recipient: await recipient.getAddress(),
+    asset: assetId(token, chainId),
+  };
 }
 
-const leafWord = (seed: number, k: number) =>
-  b32(
-    (BigInt(ethers.keccak256(ethers.toBeHex(seed * 64 + k, 32))) % 2n ** 248n) +
-      1n,
-  );
-
-function base(length: number, seed: number): string[] {
-  return Array.from({ length }, (_, i) => leafWord(seed, i));
+async function words(ctx: Pool, key: Point): Promise<SpendWords> {
+  const w = await currentSpendWords(ctx.darkPool, ctx.keystore);
+  w.compliance = key;
+  return w;
 }
 
-function withKey(pi: string[], at: number, key: Point): string[] {
-  pi[at] = b32(key[0]);
-  pi[at + 1] = b32(key[1]);
-  return pi;
+function withdrawWords(ctx: Pool, intent: string = ethers.ZeroHash) {
+  return {
+    recipient: ctx.user.address,
+    value: 1n,
+    asset: ctx.asset,
+    intent,
+  };
 }
 
-const nullifier = (seed: number, k = 0) => b32(BigInt(seed * 8 + k + 1));
-
-async function root(ctx: Pool): Promise<string> {
-  return ctx.darkPool.getCurrentRoot();
-}
-
-const SPEND_PATHS = (): Path[] => {
-  const withdrawLike = (name: string, fn: "withdraw"): Path => ({
-    name,
-    ck: 3,
-    build: async (ctx, key, seed) => {
-      const pi = withKey(base(17, seed), 3, key);
-      pi[0] = b32(1n);
-      pi[1] = ethers.zeroPadValue(ctx.user.address, 32);
-      // The recipient is an EOA, so the pool requires a zero intent hash.
-      pi[2] = b32(0n);
-      pi[5] = nullifier(seed);
-      pi[6] = await root(ctx);
-      pi[7] = ethers.zeroPadValue(await ctx.token.getAddress(), 32);
+const SPEND_PATHS = (): Path[] => [
+  {
+    name: "deposit",
+    build: async (ctx, key) => {
+      const pi = await depositStatement(
+        ctx.darkPool,
+        await ctx.token.getAddress(),
+        1n,
+      );
+      pi[1] = b32(key[0]);
+      pi[2] = b32(key[1]);
       return pi;
     },
-    submit: (ctx, pi) => ctx.darkPool[fn]("0x", pi),
-  });
-  const twoOut = (
-    name: string,
-    fn: "privateTransfer" | "split",
-    length: number,
-  ): Path => ({
-    name,
-    ck: 0,
-    build: async (ctx, key, seed) => {
-      const pi = withKey(base(length, seed), 0, key);
-      pi[2] = nullifier(seed);
-      pi[3] = await root(ctx);
-      return pi;
+    submit: (ctx, pi) => ctx.darkPool.deposit("0x", pi, OPEN_CONTEXT),
+  },
+  {
+    name: "withdraw",
+    build: async (ctx, key) =>
+      spendStatement(
+        CIRCUIT.WITHDRAW,
+        await words(ctx, key),
+        withdrawWords(ctx),
+      ),
+    submit: (ctx, pi) =>
+      ctx.darkPool.withdraw("0x", pi, OPEN_CONTEXT, ethers.ZeroHash),
+  },
+  {
+    // A fee withdraw paired with a split under the pool's current key, both in one transaction, so the key under test
+    // is the fee's own.
+    name: "withdrawFee",
+    build: async (ctx, key) => {
+      const split = spendStatement(
+        CIRCUIT.SPLIT,
+        await currentSpendWords(ctx.darkPool, ctx.keystore),
+      );
+      const intent = feeIntentHash(
+        BigInt(split[0]),
+        BigInt(split[6]),
+        PAYMENT_ID,
+      );
+      const w = await words(ctx, key);
+      w.actionParams = feeActionParams(ctx.recipient, intent);
+      const fee = spendStatement(CIRCUIT.WITHDRAW, w, {
+        recipient: ctx.recipient,
+        value: 1n,
+        asset: ctx.asset,
+        intent,
+      });
+      return [...split, ...fee];
     },
-    submit: (ctx, pi) => ctx.darkPool[fn]("0x", pi),
-  });
-  const joinLike = (name: string, fn: "join"): Path => ({
-    name,
-    ck: 0,
-    build: async (ctx, key, seed) => {
-      const pi = withKey(base(14, seed), 0, key);
-      pi[2] = nullifier(seed, 0);
-      pi[3] = nullifier(seed, 1);
-      pi[4] = await root(ctx);
-      return pi;
+    submit: async (ctx, both) => {
+      const poolAddr = await ctx.darkPool.getAddress();
+      const pool = ctx.darkPool.interface;
+      return ctx.batcher.run(
+        [poolAddr, poolAddr],
+        [
+          pool.encodeFunctionData("split", [
+            "0x",
+            both.slice(0, 22),
+            OPEN_CONTEXT,
+          ]),
+          pool.encodeFunctionData("withdrawFee", [
+            "0x",
+            both.slice(22),
+            OPEN_CONTEXT,
+            PAYMENT_ID,
+          ]),
+        ],
+      );
     },
-    submit: (ctx, pi) => ctx.darkPool[fn]("0x", pi),
-  });
-  return [
-    {
-      name: "deposit",
-      ck: 0,
-      build: async (ctx, key, seed) => {
-        const pi = withKey(base(13, seed), 0, key);
-        pi[4] = b32(1n);
-        pi[5] = ethers.zeroPadValue(await ctx.token.getAddress(), 32);
-        return pi;
-      },
-      submit: (ctx, pi) => ctx.darkPool.deposit("0x", pi),
-    },
-    withdrawLike("withdraw", "withdraw"),
-    twoOut("privateTransfer", "privateTransfer", 24),
-    twoOut("split", "split", 22),
-    joinLike("join", "join"),
-    {
-      name: "publicClaim",
-      ck: 1,
-      build: async (ctx, key, seed) => {
-        const receipt = await (
-          await ctx.darkPool.publicTransfer(
-            MEMO_OWNER[0],
-            MEMO_OWNER[1],
-            await ctx.token.getAddress(),
-            1n,
-            0,
-            BigInt(seed),
-          )
-        ).wait();
-        const memoId = (
-          receipt!.logs.find(
-            (l) => (l as EventLog).fragment?.name === "NewPublicMemo",
-          ) as EventLog
-        ).args.memoId as string;
-        const pi = withKey(base(13, seed), 1, key);
-        pi[0] = memoId;
-        pi[3] = b32(BigInt(await time.latest()));
-        return pi;
-      },
-      submit: (ctx, pi) => ctx.darkPool.publicClaim("0x", pi),
-    },
-    {
-      name: "settle",
-      ck: 0,
-      build: async (ctx, key, seed) => {
-        const pi = withKey(base(42, seed), 0, key);
-        pi[2] = b32(BigInt(await time.latest()));
-        pi[3] = nullifier(seed, 0);
-        pi[4] = nullifier(seed, 1);
-        pi[5] = await root(ctx);
-        return pi;
-      },
-      submit: (ctx, pi) => ctx.controller.settle("0x", pi),
-    },
-  ];
-};
+  },
+  {
+    name: "privateTransfer",
+    build: async (ctx, key) =>
+      spendStatement(CIRCUIT.TRANSFER, await words(ctx, key)),
+    submit: (ctx, pi) => ctx.darkPool.privateTransfer("0x", pi, OPEN_CONTEXT),
+  },
+  {
+    name: "split",
+    build: async (ctx, key) =>
+      spendStatement(CIRCUIT.SPLIT, await words(ctx, key)),
+    submit: (ctx, pi) => ctx.darkPool.split("0x", pi, OPEN_CONTEXT),
+  },
+  {
+    name: "join",
+    build: async (ctx, key) =>
+      spendStatement(CIRCUIT.JOIN, await words(ctx, key)),
+    submit: (ctx, pi) => ctx.darkPool.join("0x", pi, OPEN_CONTEXT),
+  },
+  {
+    name: "settle",
+    build: async (ctx, key) => moduleStatement(MODULE, await words(ctx, key)),
+    submit: (ctx, pi) => ctx.controller.settle("0x", pi),
+  },
+];
 
 describe("Entry and exit vs the compliance key: every path, every key state", function () {
   const paths = SPEND_PATHS();
@@ -204,10 +222,10 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
     const proofEntrypoints = [
       "deposit",
       "withdraw",
+      "withdrawFee",
       "privateTransfer",
       "split",
       "join",
-      "publicClaim",
       "settle",
     ];
     expect(paths.map((p) => p.name)).to.deep.equal(proofEntrypoints);
@@ -222,7 +240,7 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
       .filter(
         (f): f is FunctionFragment =>
           f.type === "function" &&
-          (f as FunctionFragment).inputs.length === 2 &&
+          (f as FunctionFragment).inputs.length >= 2 &&
           (f as FunctionFragment).inputs[0].type === "bytes" &&
           (f as FunctionFragment).inputs[1].type === "bytes32[]",
       )
@@ -235,15 +253,13 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
     describe(path.name, function () {
       it("accepts the current key", async function () {
         const ctx = await loadFixture(matrixFixture);
-        await path.submit(ctx, await path.build(ctx, COMPLIANCE_PK, 1));
+        await path.submit(ctx, await path.build(ctx, COMPLIANCE_PK));
       });
 
       it("rejects a key that was never registered with the exact stale-key error", async function () {
         const ctx = await loadFixture(matrixFixture);
         const [, , version] = await ctx.darkPool.complianceKey();
-        await expect(
-          path.submit(ctx, await path.build(ctx, NEVER_REGISTERED, 2)),
-        )
+        await expect(path.submit(ctx, await path.build(ctx, NEVER_REGISTERED)))
           .to.be.revertedWithCustomError(ctx.darkPool, "ComplianceKeyStale")
           .withArgs(version, COMPLIANCE_PK[0], COMPLIANCE_PK[1]);
       });
@@ -251,12 +267,8 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
       it("rejects every one-coordinate twin of the current key with the exact stale-key error", async function () {
         const ctx = await loadFixture(matrixFixture);
         const [, , version] = await ctx.darkPool.complianceKey();
-        let seed = 10;
         for (const [twin, key] of KEY_TWINS) {
-          await expect(
-            path.submit(ctx, await path.build(ctx, key, seed++)),
-            twin,
-          )
+          await expect(path.submit(ctx, await path.build(ctx, key)), twin)
             .to.be.revertedWithCustomError(ctx.darkPool, "ComplianceKeyStale")
             .withArgs(version, COMPLIANCE_PK[0], COMPLIANCE_PK[1]);
         }
@@ -268,17 +280,17 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
           .connect(ctx.upgrader)
           .rotateComplianceKey(ROTATED[0], ROTATED[1]);
         const [, , version] = await ctx.darkPool.complianceKey();
-        await path.submit(ctx, await path.build(ctx, COMPLIANCE_PK, 5));
+        await path.submit(ctx, await path.build(ctx, COMPLIANCE_PK));
         await time.increase(await ctx.darkPool.COMPLIANCE_KEY_OVERLAP());
-        await expect(path.submit(ctx, await path.build(ctx, COMPLIANCE_PK, 3)))
+        await expect(path.submit(ctx, await path.build(ctx, COMPLIANCE_PK)))
           .to.be.revertedWithCustomError(ctx.darkPool, "ComplianceKeyStale")
           .withArgs(version, ROTATED[0], ROTATED[1]);
-        await path.submit(ctx, await path.build(ctx, ROTATED, 4));
+        await path.submit(ctx, await path.build(ctx, ROTATED));
       });
     });
   }
 
-  it("publicTransfer carries no key: it stays open across a rotation and the claim enforces the key", async function () {
+  it("publicTransfer carries no key: it stays open across a rotation", async function () {
     const ctx = await loadFixture(matrixFixture);
     await ctx.darkPool
       .connect(ctx.upgrader)
@@ -299,7 +311,7 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
     const ctx = await loadFixture(matrixFixture);
     const settle = paths.find((p) => p.name === "settle")!;
     const stranger = await deployController(ctx.darkPool);
-    const pi = await settle.build(ctx, COMPLIANCE_PK, 5);
+    const pi = await settle.build(ctx, COMPLIANCE_PK);
     await expect(stranger.settle("0x", pi))
       .to.be.revertedWithCustomError(ctx.darkPool, "UnknownModule")
       .withArgs(await stranger.getAddress());

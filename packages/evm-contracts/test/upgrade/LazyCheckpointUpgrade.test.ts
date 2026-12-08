@@ -4,7 +4,8 @@ import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { LeanIMT, toFr } from "@hisoka/wallets";
 import { checkpointGasHeadroom } from "@hisoka/adaptors";
 import type { DarkPool } from "../../typechain-types";
-import { COMPLIANCE_PK, newSeededTree } from "../helpers/fixtures";
+import { newSeededTree } from "../helpers/fixtures";
+import { OPEN_CONTEXT, depositStatement } from "../helpers/statement";
 import {
   BN254_FR,
   b32,
@@ -52,13 +53,13 @@ const leafAt = (i: number): bigint =>
   1n;
 
 async function depositLeaf(pool: StubbedPool, leaf: bigint) {
-  const pi = new Array<string>(13).fill(b32(0n));
-  pi[0] = b32(COMPLIANCE_PK[0]);
-  pi[1] = b32(COMPLIANCE_PK[1]);
-  pi[2] = b32(leaf);
-  pi[4] = b32(1n);
-  pi[5] = ethers.zeroPadValue(await pool.token.getAddress(), 32);
-  return (await pool.darkPool.deposit("0x", pi)).wait();
+  const pi = await depositStatement(
+    pool.darkPool,
+    await pool.token.getAddress(),
+    1n,
+    b32(leaf),
+  );
+  return (await pool.darkPool.deposit("0x", pi, OPEN_CONTEXT)).wait();
 }
 
 /**

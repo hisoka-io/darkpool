@@ -10,6 +10,7 @@ import {
   proveTransfer,
   proveWithdraw,
   type ProofData,
+  type SelfOutput,
 } from "@hisoka/prover";
 import {
   addressHandle,
@@ -92,6 +93,8 @@ export interface WithdrawProofArgs {
   ksRoot?: string;
   /** action_params of the bound hash; a plain withdraw with a zero intent when omitted. */
   actionParams?: string;
+  /** The change output to prove; a fresh one when omitted. Passing an earlier proof's change re-proves its statement. */
+  change?: SelfOutput;
 }
 
 export class RealProofPool {
@@ -113,7 +116,9 @@ export class RealProofPool {
 
   /** Deploys the five note verifiers, a Keystore on its two generated verifiers, the pool and one token that
    *  `admin` holds and has approved to the pool. `registryFor`, when given, deploys the verifier registry for the
-   *  five verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`. */
+   *  five verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
+   *  `governor`, when given, takes the pool's admin and upgrader roles in place of `admin` and `upgrader`, as the
+   *  Timelock does in production; `admin` still holds and approves the token. */
   static async deploy(args: {
     admin: HardhatEthersSigner;
     pauser: HardhatEthersSigner;
@@ -121,6 +126,7 @@ export class RealProofPool {
     hardPauser: HardhatEthersSigner;
     complianceSecret: bigint;
     registryFor?: (verifiers: readonly string[]) => Promise<string>;
+    governor?: string;
   }): Promise<RealProofPool> {
     assertProverFresh();
     const chainId = (await ethers.provider.getNetwork()).chainId;
@@ -168,9 +174,9 @@ export class RealProofPool {
           c.x,
           c.y,
           0,
-          args.admin.address,
+          args.governor ?? args.admin.address,
           args.pauser.address,
-          args.upgrader.address,
+          args.governor ?? args.upgrader.address,
           registry,
           args.hardPauser.address,
         ],
@@ -328,13 +334,15 @@ export class RealProofPool {
     });
     const context = await this.context(b, args.hookRoot, args.ksRoot);
     const asset = args.input.note.assetId;
-    const change = await selfOutput(
-      s,
-      this.c,
-      asset,
-      args.input.note.value - args.value,
-      packParents(args.input.index, 0n),
-    );
+    const change =
+      args.change ??
+      (await selfOutput(
+        s,
+        this.c,
+        asset,
+        args.input.note.value - args.value,
+        packParents(args.input.index, 0n),
+      ));
     const m = await messages.withdraw(
       await spendNullifier(args.input, this.c),
       await noteLeaf(change.note),

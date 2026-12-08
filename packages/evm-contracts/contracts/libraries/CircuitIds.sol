@@ -10,6 +10,10 @@ uint256 constant CIRCUIT_JOIN = 3;
 uint256 constant CIRCUIT_SPLIT = 4;
 uint256 constant CIRCUIT_COUNT = 5;
 
+/// @dev The slot the verifier registry writes, through the same setter as a circuit's verifier, to make a keystore
+///      the pool's spend keystore for good. Accepted only after the kernel freeze; never a circuit id.
+uint256 constant KEYSTORE_SLOT = type(uint256).max;
+
 /// @dev The circuits funds leave through, as a bit mask over circuit ids: their live verifier is never removed, only
 ///      suspended inside the shared closure budget or replaced through the governor's delay.
 uint256 constant EXIT_CIRCUITS = 1 << CIRCUIT_WITHDRAW;

@@ -257,8 +257,9 @@ contract DarkPool is
         address policy;
     }
 
-    /// @dev What every spend reads beside its proof: the keystore that vouches for `ks_root`, fixed at initialize and
-    ///      changed only by an upgrade, and the governance-set hook root with the previous one and when it lapses.
+    /// @dev What every spend reads beside its proof: the keystore that vouches for `ks_root`, set at initialize and
+    ///      changed by an upgrade before the kernel freeze or by standby adoption after it, and the governance-set
+    ///      hook root with the previous one and when it lapses.
     /// @custom:storage-location erc7201:hisoka.darkpool.context
     struct ContextStorage {
         address keystore;
@@ -510,6 +511,7 @@ contract DarkPool is
     ///         installing a verifier that rejects every proof. The zero address suspends an exit circuit instead:
     ///         its live verifier stays in the slot and the circuit stays shut until the end of the closure episode
     ///         it shares with the hard pause, when it reopens by itself. Any later write reopens it at once.
+    ///         KEYSTORE_SLOT sets the base spend keystore instead, after the kernel freeze only (standby adoption).
     function setVerifier(
         uint256 circuitId,
         address newVerifier
@@ -517,6 +519,7 @@ contract DarkPool is
         DarkPoolAdmin.setVerifier(
             _verifierStorage(),
             _exitStorage(),
+            _contextStorage(),
             circuitId,
             newVerifier
         );
@@ -677,7 +680,7 @@ contract DarkPool is
     }
 
     /// @dev The failover keystore while the closure episode it opened or joined runs, otherwise the keystore
-    ///      set at initialize (changed only by an implementation upgrade).
+    ///      set at initialize (changed by an upgrade before the freeze or by standby adoption after it).
     function _spendKeystore() private view returns (address keystore) {
         ExitStorage storage $ = _exitStorage();
         keystore = $.failoverKeystore;
