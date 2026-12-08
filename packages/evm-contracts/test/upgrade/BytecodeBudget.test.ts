@@ -26,6 +26,12 @@ const BUDGETS: Record<string, number> = {
   "verifiers/KeystoreRotateVerifier.sol/HonkVerifier.json": 16709,
 };
 
+// Bench-only harnesses: never deployed, compiled hot to price code paths. Named one by one so a new oversized
+// artifact still fails the cap check.
+const BENCH_ONLY = new Set<string>([
+  "test/BreakGlassCostHarness.sol/BreakGlassCostHarness.json",
+]);
+
 const WARN_RATIO = 0.95;
 // DarkPool is the contract that grows with each feature; this floor keeps a later re-pin from spending its room silently.
 const DARK_POOL_KEY = "DarkPool.sol/DarkPool.json";
@@ -63,7 +69,7 @@ function collectDeployed(): Deployed[] {
     }
   };
   walk(ARTIFACTS);
-  return found;
+  return found.filter((d) => !BENCH_ONLY.has(d.key));
 }
 
 describe("Deployed-bytecode budget (EIP-170)", function () {
@@ -84,6 +90,15 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       EIP_170_LIMIT - hit!.bytes,
       `DarkPool is ${hit!.bytes} bytes; move cold code into a linked library before re-pinning`,
     ).to.be.at.least(DARK_POOL_MIN_HEADROOM);
+  });
+
+  it("every bench-only exclusion names a compiled artifact", function () {
+    const keys = new Set(
+      readdirSync(join(ARTIFACTS, "test"), { recursive: true }).map(
+        (p) => `test/${String(p).split(/[\\/]/).join("/")}`,
+      ),
+    );
+    expect([...BENCH_ONLY].filter((k) => !keys.has(k))).to.deep.equal([]);
   });
 
   it("every budgeted contract is present in the artifacts", function () {

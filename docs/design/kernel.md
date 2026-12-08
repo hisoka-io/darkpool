@@ -121,9 +121,12 @@ circuits.
 **Rule notes under the hatch.** A rule note leaves through the rule withdraw on the `withdraw` entrypoint. It is in
 `EXIT_CIRCUITS`, so it is open under a soft pause, draws on the same per-asset outflow meter as the plain withdraw, and
 can be suspended only inside the one closure episode that the hard pause and every exit suspension share (72 h at most,
-then a 72 h cooldown). Its live verifier is never removed. A rule's own condition, such as a lock time not yet
+then a 72 h cooldown). Its live verifier is never removed. Every withdraw passes the plain withdraw's exit check
+before dispatch, so suspending the plain withdraw (id 1) also shuts the rule withdraw, inside the same episode;
+suspending the rule withdraw (id 9) shuts rule notes only. A rule's own condition, such as a lock time not yet
 reached, is a term of the note chosen when it was minted, not a closure; wallets refuse lock words of 2^64 or more and
-show the unlock time before accepting a rule note.
+show the unlock time before accepting a rule note. A rule spend must be proven at most 15 minutes before its block,
+so a wallet or relayer whose transaction misses that window re-proves before resubmitting.
 
 **Across a compliance-key rotation.** A spend statement names the current compliance key (or the previous one inside
 its 7-day overlap); the input's own mint key stays a private witness of the nullifier. A note minted before a rotation
@@ -131,7 +134,9 @@ therefore exits after the overlap ends, also through the hatch during a soft pau
 current key (`HatchRotation` test, real proofs). A rotation is allowed during a pause.
 
 **Exit ids.** Every circuit id is below 16 and the suspension mask is 16 bits, so every exit id the registry can name
-fits the mask; no id is added after the freeze.
+fits the mask; no id is added after the freeze. Ids 5 (posting), 6 (dual proof) and 13 (rule posting) have no
+statement length, so they take no verifier after the freeze either: the freeze checklist has each of them filled or
+recorded as abandoned.
 
 ## 9. Dual-proof slot for large exits (reserved)
 
@@ -159,7 +164,7 @@ freeze.
 
 Break-glass is the proof-free exit after a declared cryptographic emergency: the owner reveals the note opening and
 signs with the spend key, and the contract checks what a proof would have. It is priced, not built; it lands before the
-freeze as a linked library. `BreakGlassCostHarness` (test only) checks one key-owned note: core and leaf, the depth-32
+freeze as linked libraries. `BreakGlassCostHarness` (test only) checks one key-owned note: core and leaf, the depth-32
 lean path against a root saved before the emergency, `owner = H_OWNER(AK.x, AK.y, NK.x)`, the nullifier
 `H_NF((w*C_mint).x, psi, leaf_index)` and a Grumpkin Schnorr signature by `AK`. The scalar `w` is either revealed
 (`w*G` must equal `NK`) or kept hidden behind a Chaum-Pedersen proof that `NK` and `w*C_mint` share a discrete log.
@@ -176,7 +181,11 @@ It refuses a rule note. Gas from `BreakGlassCost.bench.ts` over two runs (random
 | one Chaum-Pedersen verification (tx)        | 978,620 to 1,036,402   |
 | one Poseidon2 permutation, inline / linked  | 19,727 / 20,540        |
 
-Each case fits one transaction. An account owner adds its keystore leaf and depth-20 path, about 23 more
+These figures are a lower bound: the harness is one 32,338-byte contract compiled at optimizer runs 1,000,000,
+over the 24,576-byte EIP-170 limit, so the deployed form splits into linked libraries and adds their call overhead.
+The same harness at optimizer runs 1 (the deploy-size setting) measured 3,232,905 gas revealed and 3,715,526 hidden at
+depth 32, 2,872,144 and 3,370,965 at depth 20. A split layout prices between the two plus its linked-call overhead;
+every figure here fits one transaction. An account owner adds its keystore leaf and depth-20 path, about 23 more
 permutations, against a keystore root recorded when the emergency is declared. Once `burnLaunchControl` runs nobody can
 declare an emergency, so break-glass is unreachable from then on; verifier replacement and the dual proof remain.
 
