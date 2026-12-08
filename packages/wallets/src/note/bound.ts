@@ -198,24 +198,34 @@ export function postingActionParams(
   );
 }
 
-// One party's side of a private swap: what it gives, what it wants and the least it accepts in return. The salt hides
-// the terms from everyone who only sees the commitment (the chain, through action_params), so each order draws a
-// fresh non-zero salt: a zero or reused salt leaves listed assets and round amounts open to a brute force.
+// One party's side of a private swap: what it gives, what it wants, the least it accepts in return and the solver fee
+// it pays. giveValue is everything the party parts with, the fee included; the fee is paid in the give asset to the
+// note owner feePayeeOwner, under the view key whose x is feePayeeTag. The salt hides the terms from everyone who only
+// sees the commitment (the chain, through action_params), so each order draws a fresh non-zero salt: a zero or reused
+// salt leaves listed assets, round amounts and known solvers open to a brute force.
 export interface SwapTerms {
   giveAssetId: bigint;
   giveValue: bigint;
   wantAssetId: bigint;
   minReturn: bigint;
+  feeValue: bigint;
+  feePayeeOwner: bigint;
+  feePayeeTag: bigint;
   salt: bigint;
 }
 
-// H_SWAP_TERMS([give_asset, give_value, want_asset, min_return, salt]). MUST match Noir kage_lib terms; the settle
-// circuit recomputes it for both parties from the values it enforces.
+// H_SWAP_TERMS([give_asset, give_value, want_asset, min_return, fee_value, fee_owner, fee_tag, salt]). MUST match Noir
+// kage_lib terms; the settle circuit recomputes it for both parties from the values it enforces, the fee notes it
+// mints included.
 export async function swapTerms(t: SwapTerms): Promise<bigint> {
   if (t.giveValue <= 0n || t.giveValue >= TWO_POW_128)
     throw new BoundParamsError("swap give value must be in [1, 2^128)");
   if (t.minReturn < 0n || t.minReturn >= TWO_POW_128)
     throw new BoundParamsError("swap minimum return must be below 2^128");
+  if (t.feeValue < 0n || t.feeValue >= t.giveValue)
+    throw new BoundParamsError(
+      `swap fee ${t.feeValue} must be in [0, give value ${t.giveValue})`,
+    );
   for (const [name, id] of [
     ["give", t.giveAssetId],
     ["want", t.wantAssetId],
@@ -224,6 +234,10 @@ export async function swapTerms(t: SwapTerms): Promise<bigint> {
       throw new BoundParamsError(`swap ${name} asset id must be in [1, 2^232)`);
   if (t.giveAssetId === t.wantAssetId)
     throw new BoundParamsError("swap give and want assets must differ");
+  if (field("swap fee payee owner", t.feePayeeOwner) === 0n)
+    throw new BoundParamsError("swap fee payee owner must be non-zero");
+  if (field("swap fee payee tag", t.feePayeeTag) === 0n)
+    throw new BoundParamsError("swap fee payee tag must be non-zero");
   if (field("swap salt", t.salt) === 0n)
     throw new BoundParamsError(
       "swap salt must be non-zero and fresh per order",
@@ -234,6 +248,9 @@ export async function swapTerms(t: SwapTerms): Promise<bigint> {
       new Fr(t.giveValue),
       new Fr(t.wantAssetId),
       new Fr(t.minReturn),
+      new Fr(t.feeValue),
+      new Fr(t.feePayeeOwner),
+      new Fr(t.feePayeeTag),
       new Fr(t.salt),
     ])
   ).toBigInt();

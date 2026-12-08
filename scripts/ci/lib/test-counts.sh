@@ -36,7 +36,7 @@ declare -A NARGO_CRATE_TESTS=(
   [posting]=17
   [keystore_register]=9
   [keystore_rotate]=51
-  [kage_lib]=48
+  [kage_lib]=64
   [swap_intent]=3
   [swap_settle]=3
 )
@@ -54,7 +54,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=812
+  [test:fast]=820
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
@@ -68,6 +68,6 @@ declare -A GAS_BENCH_PASSING=(
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )
-FORGE_INVARIANT_TESTS=48
+FORGE_INVARIANT_TESTS=53
 # Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
 REHEARSAL_FLOW_CHECKS=92

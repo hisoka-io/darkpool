@@ -1,6 +1,8 @@
 use crate::main;
-use ::fixtures::{MAKER_BOUND, SwapSide, TAKER_BOUND, TAKER_NONCE};
-use ::kage_lib::{INTENT_OUT_LEN, INTENT_PI_LEN, INTENT_PROOF_LEN, INTENT_VK_LEN, PREFIX_LEN};
+use ::fixtures::{MAKER_BOUND, MAKER_FEE, SWAP_EPHS, SwapSide, TAKER_BOUND, TAKER_FEE, TAKER_NONCE};
+use ::kage_lib::{
+    FeeLeg, INTENT_OUT_LEN, INTENT_PI_LEN, INTENT_PROOF_LEN, INTENT_VK_LEN, Payee, PREFIX_LEN,
+};
 use ::kage_lib::SETTLE_OUT_LEN;
 use ::shared::message;
 
@@ -74,6 +76,20 @@ fn signed_maker() -> SwapSide {
     fixtures::swap_sign_maker(mk, m)
 }
 
+fn fee(asset: Field, value: u128, eph: Field) -> FeeLeg {
+    FeeLeg {
+        note: fixtures::swap_fee_note(asset, value, eph),
+        eph,
+        payee: Payee {
+            is_account: false,
+            ak: fixtures::solver_ak(),
+            handle: 0,
+            nk_x: fixtures::solver_nk_x(),
+            view: fixtures::solver_view(),
+        },
+    }
+}
+
 fn run(mk: SwapSide) -> [Field; SETTLE_OUT_LEN] {
     run_with(
         mk,
@@ -101,6 +117,7 @@ fn run_with(
         words,
         TAKER_MIN,
         TAKER_SALT,
+        fee(fixtures::ASSET, TAKER_FEE, SWAP_EPHS[4]),
         mk.note_in,
         mk.ak,
         mk.nk,
@@ -112,6 +129,7 @@ fn run_with(
         mk.z,
         MAKER_MIN,
         MAKER_SALT,
+        fee(fixtures::SWAP_WANT, MAKER_FEE, SWAP_EPHS[5]),
         mk.out_a,
         mk.eph_a,
         mk.blind_a,
@@ -130,14 +148,22 @@ fn kat_swap_settle() {
     assert(out[0] == TAKER_BOUND);
     assert(out[4] == KAT_TAKER_TERMS);
     assert(out[5] == KAT_MAKER_TERMS);
-    assert(out[6] == KAT_TAKER_NF);
-    assert(out[7] == fixtures::swap_nullifier(mk));
-    assert(out[7] == KAT_MAKER_NF);
-    assert(out[8] == KAT_ROOT);
-    assert(out[23] == mk.out_a.leaf());
-    assert(out[23] == KAT_MAKER_RECEIVED_LEAF);
-    assert(out[30] == KAT_MAKER_CHANGE_LEAF);
-    assert(out[32] == KAT_MAKER_CHANGE_CT_0);
+    assert(out[6] == fixtures::solver_view().x);
+    assert(out[7] == KAT_TAKER_FEE_CEK_WRAP);
+    assert(out[8] == fixtures::solver_view().x);
+    assert(out[9] == KAT_MAKER_FEE_CEK_WRAP);
+    assert(out[10] == KAT_TAKER_NF);
+    assert(out[11] == fixtures::swap_nullifier(mk));
+    assert(out[11] == KAT_MAKER_NF);
+    assert(out[12] == KAT_ROOT);
+    assert(out[27] == mk.out_a.leaf());
+    assert(out[27] == KAT_MAKER_RECEIVED_LEAF);
+    assert(out[34] == KAT_MAKER_CHANGE_LEAF);
+    assert(out[36] == KAT_MAKER_CHANGE_CT_0);
+    assert(out[41] == KAT_TAKER_FEE_LEAF);
+    assert(out[43] == KAT_TAKER_FEE_CT_0);
+    assert(out[48] == KAT_MAKER_FEE_LEAF);
+    assert(out[50] == KAT_MAKER_FEE_CT_0);
 }
 
 // The pool runs the spend checks of party 1 (keystore root, root time, hook root) on words 7 to 9, so they must be the
@@ -157,10 +183,10 @@ fn the_takers_spend_words_follow_its_intent_not_the_makers_prefix() {
     assert(out[3] == TAKER_HOOK_ROOT);
 }
 
-#[test(should_fail_with = "maker must receive exactly the taker's give value")]
+#[test(should_fail_with = "value not conserved")]
 fn rejects_a_maker_that_keeps_one_unit_more() {
     let mut mk = fixtures::swap_maker();
-    mk.out_a.value = 61;
+    mk.out_a.value = 59;
     let m = message::swap_settle(
         fixtures::swap_nullifier(mk),
         mk.out_a.leaf(),
@@ -170,14 +196,26 @@ fn rejects_a_maker_that_keeps_one_unit_more() {
     let _ = run(fixtures::swap_sign_maker(mk, m));
 }
 
-global KAT_TAKER_TERMS: Field = 0x164fafd1bd02ad8e055fe24c94a59147dcf3d2f19fdce00d69f038b03c478460;
-global KAT_MAKER_TERMS: Field = 0x28fc4b6aa61a98bc7aa758815b0755ce2ce3028036f4584801ccb25a23d502b1;
+global KAT_TAKER_TERMS: Field = 0x27f9be7c7a4dadc492228cf0be57a4e17bed6b2787a59ae47a76f660b5a27205;
+global KAT_MAKER_TERMS: Field = 0x2529aa3d42ff8b098e9af2be137e282d2ea7e994734afe8df41af63590e7ca4b;
 global KAT_TAKER_NF: Field = 0x03f3c44a2b70b4e554157c4098e0ff5b01c90d76d61826adec6ba5a6def561c6;
 global KAT_MAKER_NF: Field = 0x0eae61db45406d54e82d87ea85687a522d0a7fa280599a292fb43c9835ba95bc;
 global KAT_ROOT: Field = 0x245f96b774e01bb526f16955f17b96385e41b1bf7ee16872820a5023b27b0bb2;
 global KAT_MAKER_RECEIVED_LEAF: Field =
-    0x2586ebf8b31ac831d188fa6d16908c4d0790fd3d252743925c6cde2aea50c7a0;
+    0x1bc2cad48aa19a1523914d7ade9508cecf25d20a4ae43ea6e05d484bd3b7bff7;
 global KAT_MAKER_CHANGE_LEAF: Field =
-    0x2d15c2695041cd27811aa500126dd4d4268050a20779cd6c404e6139afa5f850;
+    0x0ffe55b04be5377baafc0e9e1bbb8d8038834179497a8aae22f8fac176099722;
 global KAT_MAKER_CHANGE_CT_0: Field =
-    0x2b018b4a3fb3e095da6a4a447985aced4f25344c00689d62d7e0a0eb1cf50400;
+    0x1e829a7b68353ab36488b9a7e32871fc3214cf3ef4d155017b4df7313906c88b;
+global KAT_TAKER_FEE_CEK_WRAP: Field =
+    0x285698a660c4b52db8dae87ffc2b9f249e3e18c870c1cd8ce1f91e47a70ff478;
+global KAT_MAKER_FEE_CEK_WRAP: Field =
+    0x1bd06ab35725b74e5461ca26905bdd07422dc4add333c6e419fd9fa7bf1df2a9;
+global KAT_TAKER_FEE_LEAF: Field =
+    0x05fbd43b6de3fe4ea967142538b0fe449f2f3d41614584f7a7f91cb93b0117b1;
+global KAT_TAKER_FEE_CT_0: Field =
+    0x2446c79194279d2c27c204e088ea82055a9b0d26cbf9667425837a06f63e2396;
+global KAT_MAKER_FEE_LEAF: Field =
+    0x26385f513aeaaca8c5b809ae6ac03a8a2efcbc1d053de96b5758b56ac51bf89d;
+global KAT_MAKER_FEE_CT_0: Field =
+    0x153d69783ebbbcdf8acff7fd3cf9413bf04ca52509cf3352f6d5607c8cb9d8a4;
