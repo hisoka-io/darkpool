@@ -889,13 +889,13 @@ contract DarkPool is
     /// @notice Inserts an open escrow's leaf as a note, given the payee's posting proof over the escrow's terms: its
     ///         compliance ciphertext completes with the asset and value, as an adaptor completion does. Anyone may
     ///         submit it, until the payer is refunded. Hatch class: open under a soft pause, shut by a hard pause,
-    ///         which the refund delay outlasts.
+    ///         which the refund delay outlasts. A relayer fee pairs with it by the posting's bound hash and core.
     function completePosting(
         IDarkPool.PostingTerms calldata,
         uint256,
         IDarkPool.Posting calldata
     ) external nonReentrant whenHatchOpen(CIRCUIT_POSTING) checkpointAfter {
-        DarkPoolAdmin.completePosting(
+        (_lastBoundHash, _lastPairingKey) = DarkPoolAdmin.completePosting(
             msg.data[4:],
             _postingStorage(),
             _treeStorage().tree,

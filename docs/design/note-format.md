@@ -387,6 +387,18 @@ with `NoteLib.completeCiphertextHead`, so the resulting note is a normal note: i
 the same note would insert. The posting's `action_params` (section 7) binds the core, asset, minimum value, refund
 address and expiry.
 
+The payer pays in two steps, so a payment never depends on the payee being online. `payPosting(terms, value)` pulls
+the value like a deposit (the asset policy, then an exact pull) and escrows it under the leaf
+`H_LEAF([core, asset_id, value])`, storing the posting's `action_params` over the terms. `completePosting(terms, value,
+posting)` takes the payee's posting proof over exactly those terms, closes the escrow and inserts the leaf; anyone may
+submit it. `refundPosting(terms, value)` pays exactly the escrowed value back to `refund_to` once, from 72 hours (one
+whole closure episode) after the expiry. A leaf escrows at most once and its escrow closes for good on completion or
+refund, so completion and refund exclude each other; there is no consumed-cores set, so a front-run of 1 wei is
+another leaf and burns nothing. Pause classes: a payment stops under a soft pause (an entry), a completion is hatch
+class (open under a soft pause, shut by a hard pause), and a refund runs under every pause; the 72 hour delay means a
+hard pause at the expiry never turns a payment into a refund before the payee could complete. A relayer fee pairs
+with a completion by the posting's bound hash and its core.
+
 No signature: the owner's keys are public, so anyone can prove a core for them, but only under an ephemeral the
 owner's wallet never derives, so a payer pays only a core its payee handed it. A core a third party proved for the
 payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment request carries the payee's

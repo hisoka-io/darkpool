@@ -1,14 +1,19 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
+import { postingActionParams } from "@hisoka/wallets/note";
+import { partialNote } from "../helpers/partialNotes";
 import type { AcceptingRecipient, ActionBatcher } from "../../typechain-types";
 import { deployStubbedPool, StubbedPool } from "../helpers/settlementFixtures";
 import {
   CIRCUIT,
+  CIRCUIT_POSTING,
   CircuitId,
   OPEN_CONTEXT,
   assetId,
   b32,
+  boundParamsHash,
+  freshWord,
   currentSpendWords,
   depositStatement,
   feeActionParams,
@@ -197,6 +202,60 @@ describe("Relayer fee pairing", function () {
             "0x",
             depositPi,
             OPEN_CONTEXT,
+          ]),
+        },
+        await feeCall(f, fee),
+      ]),
+    ).to.changeTokenBalance(f.token, recipient, FEE);
+  });
+
+  it("pays a fee right after a public payment's completion, keyed by the posted core", async function () {
+    const f = await loadFixture(deployFixture);
+    const recipient = await f.recipient.getAddress();
+    const poolAddr = await f.darkPool.getAddress();
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+    const payee = await partialNote(freshWord());
+    const terms = {
+      core: payee.core,
+      assetId: f.asset,
+      minValue: 1n,
+      refundTo: f.admin.address,
+      expiry: BigInt(await time.latest()) + 3600n,
+    };
+    await f.darkPool.payPosting(terms, 50n);
+    const [cx, cy] = await f.darkPool.complianceKey();
+    const postingPi = [
+      b32(
+        boundParamsHash({
+          chainId,
+          pool: poolAddr,
+          circuitId: CIRCUIT_POSTING,
+          ctx: OPEN_CONTEXT,
+          actionParams: postingActionParams(
+            terms.core,
+            terms.assetId,
+            terms.minValue,
+            terms.refundTo,
+            terms.expiry,
+          ),
+        }),
+      ),
+      b32(cx),
+      b32(cy),
+      b32(payee.core),
+      b32(payee.ephX),
+      ...payee.ciphertext.map(b32),
+    ];
+    // A posting keys its fee by its core at word 3, where a deposit keeps its leaf.
+    const fee = await feeStatement(f, recipient, postingPi, CIRCUIT.DEPOSIT);
+    await expect(
+      runInOneTransaction(f, [
+        {
+          target: poolAddr,
+          data: pool(f).encodeFunctionData("completePosting", [
+            terms,
+            50n,
+            { proof: "0x", publicInputs: postingPi, ctx: OPEN_CONTEXT },
           ]),
         },
         await feeCall(f, fee),
