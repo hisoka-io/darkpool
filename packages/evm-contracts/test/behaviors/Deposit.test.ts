@@ -1,26 +1,47 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  userSpendScalar,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import { addressToFr } from "@hisoka/wallets";
-import { proveDeposit } from "@hisoka/prover";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender } from "../helpers/noteActions";
+import { OPEN_CONTEXT } from "../helpers/statement";
+
+const C_SECRET = 0xde9051n;
+const COMPLIANCE_X = 1;
 
 describe("DarkPool Behavior: Deposit", function () {
+  this.timeout(600_000);
+
+  async function fixture() {
+    const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
+    const rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
+    });
+    return {
+      rp,
+      darkPool: rp.pool,
+      token: rp.token,
+      alice: admin,
+      owner: await keySpender(0xde90n, 0x0de90n),
+    };
+  }
+
   it("should allow a valid deposit and emit NewNote", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
+    const { rp, darkPool, token, alice, owner } = await loadFixture(fixture);
     const amount = 100n;
 
     const balBefore = await token.balanceOf(await darkPool.getAddress());
     const aliceBalBefore = await token.balanceOf(alice.address);
 
-    await makeDeposit(darkPool, token, alice, amount);
+    const { proof } = await rp.depositProof(owner, amount);
+    await expect(
+      darkPool
+        .connect(alice)
+        .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
+    ).to.emit(darkPool, "NewNote");
 
     expect(await token.balanceOf(await darkPool.getAddress())).to.equal(
       balBefore + amount,
@@ -34,40 +55,38 @@ describe("DarkPool Behavior: Deposit", function () {
   });
 
   it("should reject 0 value deposits", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
+    const { rp, darkPool, alice, owner } = await loadFixture(fixture);
 
-    const assetFr = addressToFr(await token.getAddress());
-    const eph = evenYEphemeral(101n);
-    const spendScalar = await userSpendScalar(alice);
-    const built = await mintSelfNote(eph, 0n, spendScalar, assetFr);
-
-    const proof = await proveDeposit({
-      compliancePk: COMPLIANCE_PK,
-      note: built.note,
-      eph,
-    });
+    const { proof } = await rp.depositProof(owner, 0n);
 
     await expect(
-      darkPool.connect(alice).deposit(proof.proof, proof.publicInputs),
+      darkPool
+        .connect(alice)
+        .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
     ).to.be.revertedWithCustomError(darkPool, "ValueZero");
   });
 
   it("should reject incorrect public inputs length", async function () {
-    const { darkPool, alice } = await loadFixture(deployDarkPoolFixture);
+    const { darkPool, alice } = await loadFixture(fixture);
     await expect(
-      darkPool.connect(alice).deposit("0x", []),
+      darkPool.connect(alice).deposit("0x", [], OPEN_CONTEXT),
     ).to.be.revertedWithCustomError(darkPool, "InvalidInputsLength");
   });
 
   it("should reject deposit if compliance key in inputs is tampered", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
+    const { rp, darkPool, alice, owner } = await loadFixture(fixture);
 
-    const { proof } = await makeDeposit(darkPool, token, alice, 100n);
+    const { proof } = await rp.depositProof(owner, 100n);
+    await darkPool
+      .connect(alice)
+      .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT);
     const tamperedInputs = [...proof.publicInputs];
-    tamperedInputs[0] = ethers.ZeroHash;
+    tamperedInputs[COMPLIANCE_X] = ethers.ZeroHash;
 
     await expect(
-      darkPool.connect(alice).deposit(proof.proof, tamperedInputs),
+      darkPool
+        .connect(alice)
+        .deposit(proof.proof, tamperedInputs, OPEN_CONTEXT),
     ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
   });
 });

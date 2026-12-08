@@ -1,118 +1,83 @@
 import { expect } from "chai";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import { addressToFr, packParents } from "@hisoka/wallets";
-import { proveJoin, JoinInputs, proveSplit, SplitInputs } from "@hisoka/prover";
+import { ethers } from "hardhat";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender } from "../helpers/noteActions";
+import { OPEN_CONTEXT } from "../helpers/statement";
+
+const C_SECRET = 0x5b1171n;
+// Join: [6] nullifier_a, [7] nullifier_b; split: [6] nullifier.
+const JOIN_NULLIFIERS = [6, 7];
+const SPLIT_NULLIFIER = 6;
+
+// A fresh pool per test, never a fixture snapshot: the mirror follows chain events, and a snapshot restore would
+// leave it ahead of the chain.
+async function deploy() {
+  const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
+  const rp = await RealProofPool.deploy({
+    admin,
+    pauser,
+    upgrader,
+    hardPauser,
+    complianceSecret: C_SECRET,
+  });
+  return {
+    rp,
+    darkPool: rp.pool,
+    alice: admin,
+    owner: await keySpender(0x5b11n, 0x05b11n),
+  };
+}
 
 describe("DarkPool Behavior: Split & Join", function () {
+  this.timeout(600_000);
+
   describe("Join (Merge 2 Notes)", function () {
     it("should merge two notes into one", async function () {
-      const { darkPool, token, alice } = await loadFixture(
-        deployDarkPoolFixture,
-      );
-      const assetFr = addressToFr(await token.getAddress());
+      const { rp, darkPool, alice, owner } = await deploy();
 
-      const depA = await makeDeposit(darkPool, token, alice, 100n);
-      const depB = await makeDeposit(darkPool, token, alice, 50n);
+      const depA = await rp.landDeposit("depositA", owner, 100n);
+      const depB = await rp.landDeposit("depositB", owner, 50n);
 
-      const tree = await newSeededTree();
-      await tree.insert(depA.commitment);
-      await tree.insert(depB.commitment);
-
-      const out = await mintSelfNote(
-        evenYEphemeral(8888n),
-        150n,
-        depA.spendScalar,
-        assetFr,
-        packParents([{ leafIndex: 1 }, { leafIndex: 2 }]),
-      );
-
-      const inputs: JoinInputs = {
-        compliancePk: COMPLIANCE_PK,
-        noteA: depA.built.note,
-        spendScalarA: depA.spendScalar,
-        indexA: 1,
-        pathA: tree.getMerklePath(1),
-        noteB: depB.built.note,
-        spendScalarB: depB.spendScalar,
-        indexB: 2,
-        pathB: tree.getMerklePath(2),
-        noteOut: out.note,
-        ephOut: out.eph,
-      };
-
-      const proof = await proveJoin(inputs);
+      const { proof, output } = await rp.joinProof(depA, depB);
+      expect(output.note.value).to.equal(150n);
 
       await expect(
-        darkPool.connect(alice).join(proof.proof, proof.publicInputs),
+        darkPool
+          .connect(alice)
+          .join(proof.proof, proof.publicInputs, OPEN_CONTEXT),
       )
         .to.emit(darkPool, "NewNote")
         .and.to.emit(darkPool, "NullifierSpent");
 
-      const nullA = proof.publicInputs[2];
-      const nullB = proof.publicInputs[3];
-      expect(await darkPool.isNullifierSpent(nullA)).to.equal(true);
-      expect(await darkPool.isNullifierSpent(nullB)).to.equal(true);
+      for (const i of JOIN_NULLIFIERS)
+        expect(await darkPool.isNullifierSpent(proof.publicInputs[i])).to.equal(
+          true,
+        );
     });
   });
 
   describe("Split (Split 1 Note)", function () {
     it("should split one note into two", async function () {
-      const { darkPool, token, alice } = await loadFixture(
-        deployDarkPoolFixture,
-      );
-      const assetFr = addressToFr(await token.getAddress());
+      const { rp, darkPool, alice, owner } = await deploy();
 
-      const dep = await makeDeposit(darkPool, token, alice, 100n);
+      const dep = await rp.landDeposit("deposit", owner, 100n);
 
-      const tree = await newSeededTree();
-      await tree.insert(dep.commitment);
+      const { proof, outputs } = await rp.splitProof(dep, [40n, 60n]);
+      expect(outputs.map((o) => o.note.value)).to.deep.equal([40n, 60n]);
 
-      const outParents = packParents([{ leafIndex: 1 }, { leafIndex: 0 }]);
-      const out1 = await mintSelfNote(
-        evenYEphemeral(101n),
-        40n,
-        dep.spendScalar,
-        assetFr,
-        outParents,
-      );
-      const out2 = await mintSelfNote(
-        evenYEphemeral(202n),
-        60n,
-        dep.spendScalar,
-        assetFr,
-        outParents,
-      );
-
-      const inputs: SplitInputs = {
-        compliancePk: COMPLIANCE_PK,
-        noteIn: dep.built.note,
-        spendScalar: dep.spendScalar,
-        indexIn: 1,
-        pathIn: tree.getMerklePath(1),
-        noteOut1: out1.note,
-        eph1: out1.eph,
-        noteOut2: out2.note,
-        eph2: out2.eph,
-      };
-
-      const proof = await proveSplit(inputs);
-
+      const before = await darkPool.getNextLeafIndex();
       await expect(
-        darkPool.connect(alice).split(proof.proof, proof.publicInputs),
+        darkPool
+          .connect(alice)
+          .split(proof.proof, proof.publicInputs, OPEN_CONTEXT),
       )
         .to.emit(darkPool, "NewNote")
         .and.to.emit(darkPool, "NewNote");
+      expect(await darkPool.getNextLeafIndex()).to.equal(before + 2n);
 
-      const nullIn = proof.publicInputs[2];
-      expect(await darkPool.isNullifierSpent(nullIn)).to.equal(true);
+      expect(
+        await darkPool.isNullifierSpent(proof.publicInputs[SPLIT_NULLIFIER]),
+      ).to.equal(true);
     });
   });
 });
