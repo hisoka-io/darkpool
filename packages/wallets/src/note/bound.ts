@@ -86,6 +86,27 @@ export function boundParamsHash(p: BoundParams): bigint {
   return BigInt(keccak256(encoded)) % FR_MODULUS;
 }
 
+// expiry 0 means "until the note is spent". The owner's own prover may use it; a witness handed to another prover
+// carries a non-zero expiry within maxLifetime of now (the keystore window the action is proven against), or that
+// prover could hold the signed action and land it at any later time.
+export function assertDelegable(
+  p: Pick<BoundParams, "expiry">,
+  now: bigint,
+  maxLifetime: bigint,
+): void {
+  const expiry = u64("expiry", p.expiry);
+  if (expiry === 0n)
+    throw new BoundParamsError(
+      "a witness handed to another prover needs a non-zero expiry",
+    );
+  if (expiry <= now)
+    throw new BoundParamsError(`expiry ${expiry} is not after now ${now}`);
+  if (expiry - now > maxLifetime)
+    throw new BoundParamsError(
+      `expiry ${expiry} is more than ${maxLifetime} s after now ${now}`,
+    );
+}
+
 // The recipient also rides as a field public input of the withdraw statement, uint256(uint160(recipient)); the
 // pool computes this hash from that same input.
 export function withdrawActionParams(

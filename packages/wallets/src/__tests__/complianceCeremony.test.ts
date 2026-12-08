@@ -5,8 +5,9 @@ import {
   GRUMPKIN_ORDER,
   fixedBase,
   hashToGrumpkinScalar,
+  pointFromX,
 } from "../note/grumpkin.js";
-import { cekFor, pointFromX } from "../note/cipher.js";
+import { cekFor } from "../note/cipher.js";
 import { grumpkinCiphersuite as cs } from "../frost/ciphersuites/grumpkin.js";
 import { randomGrumpkinScalar } from "../frost/gjkrGrumpkin.js";
 import {

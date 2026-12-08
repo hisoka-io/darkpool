@@ -56,6 +56,20 @@ function toPoint(p: AffinePoint): Point {
   return new Point(new Fr(p.x), new Fr(p.y), false);
 }
 
+// The point with this x and the root Fr.sqrt returns. Either root works wherever only x is read (ECDH, a discovery
+// tag, NK.x in an owner). Refuses an x of p or more, which would name the same point as x - p.
+export async function pointFromX(x: bigint): Promise<AffinePoint> {
+  if (x < 0n || x >= FR_MODULUS)
+    throw new GrumpkinError(`x = 0x${x.toString(16)} is not below p`);
+  const rhs = mod(x * x * x - 17n, FR_MODULUS);
+  const y = await new Fr(rhs).sqrt();
+  if (y === null)
+    throw new GrumpkinError(
+      `x = 0x${x.toString(16)} is not the x of a Grumpkin point`,
+    );
+  return { x, y: y.toBigInt() };
+}
+
 export function negate(p: AffinePoint): AffinePoint {
   return { x: p.x, y: mod(-p.y, FR_MODULUS) };
 }

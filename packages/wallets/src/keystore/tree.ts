@@ -18,6 +18,13 @@ export interface KeystoreLeafEvent {
   readonly newRoot: bigint;
 }
 
+/** A saved sync point: the non-empty leaves at `block`, ascending by slot, and their root. */
+export interface KeystoreCheckpoint {
+  readonly block: bigint;
+  readonly root: bigint;
+  readonly leaves: ReadonlyArray<readonly [bigint, bigint]>;
+}
+
 export class KeystoreTree {
   // levels[0] holds leaves; levels[d] holds the nodes d levels up. Absent entries are the empty subtree.
   private readonly levels: Map<bigint, bigint>[];
@@ -47,20 +54,49 @@ export class KeystoreTree {
     currentRoot: bigint,
   ): Promise<KeystoreTree> {
     const tree = await KeystoreTree.create();
+    await tree.apply(events, currentRoot);
+    return tree;
+  }
+
+  /** Rebuilds the tree a checkpoint saved and checks it against the checkpoint's root, so a wallet resumes from its
+   *  last sync and replays only the events after `block`. */
+  static async fromCheckpoint(cp: KeystoreCheckpoint): Promise<KeystoreTree> {
+    const tree = await KeystoreTree.create();
+    for (const [slot, leaf] of cp.leaves) await tree.set(slot, leaf);
+    if (tree.root() !== cp.root)
+      throw new KeystoreInputError(
+        "checkpoint",
+        `the ${cp.leaves.length} saved leaves give root ${tree.root()}, the checkpoint at block ${cp.block} says ${cp.root}`,
+      );
+    return tree;
+  }
+
+  /** The tree as of `block`: every non-empty leaf and the root they give. */
+  checkpoint(block: bigint): KeystoreCheckpoint {
+    const leaves = [...this.levels[0].entries()]
+      .filter(([, leaf]) => leaf !== 0n)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return { block, root: this.root(), leaves };
+  }
+
+  /** Replays events in chain order onto this tree, checking each emitted root and the contract's current root. */
+  async apply(
+    events: readonly KeystoreLeafEvent[],
+    currentRoot: bigint,
+  ): Promise<void> {
     for (const [i, e] of events.entries()) {
-      const root = await tree.set(e.slot, e.leaf);
+      const root = await this.set(e.slot, e.leaf);
       if (root !== e.newRoot)
         throw new KeystoreInputError(
           "events",
           `event ${i} (slot ${e.slot}) emitted root ${e.newRoot}, replay gives ${root}: the event list is incomplete or out of order`,
         );
     }
-    if (tree.root() !== currentRoot)
+    if (this.root() !== currentRoot)
       throw new KeystoreInputError(
         "events",
-        `replay of ${events.length} events gives root ${tree.root()}, the contract's current root is ${currentRoot}: events are missing`,
+        `replay of ${events.length} events gives root ${this.root()}, the contract's current root is ${currentRoot}: events are missing`,
       );
-    return tree;
   }
 
   private node(level: number, index: bigint): bigint {

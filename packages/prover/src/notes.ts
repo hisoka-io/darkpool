@@ -1,12 +1,21 @@
 import type { InputMap } from "@noir-lang/noir_js";
 import { TREE_DEPTH } from "@hisoka/wallets";
 import type { Note } from "@hisoka/wallets/note";
+import { KS_DEPTH, assertSlot, assertU64 } from "@hisoka/wallets/keystore";
 import {
-  KS_DEPTH,
-  assertSlot,
-  assertU64,
-  type KeystoreLeaf,
-} from "@hisoka/wallets/keystore";
+  type DepositWitness,
+  type InputWitness,
+  type JoinWitness,
+  KEY_OWNER_KEYSTORE,
+  type PaymentOutputWitness,
+  type SelfOutputWitness,
+  type SpendContextWitness,
+  type SpenderWitness,
+  type SpendKeystoreWitness,
+  type SplitWitness,
+  type TransferWitness,
+  type WithdrawWitness,
+} from "@hisoka/wallets/tx";
 import { generateProof } from "./prover-base.js";
 import { circuit as depositCircuit } from "./generated/deposit_circuit.js";
 import { circuit as withdrawCircuit } from "./generated/withdraw_circuit.js";
@@ -19,125 +28,19 @@ import type { GrumpkinPoint } from "./keystore.js";
 
 const U128_MAX = (1n << 128n) - 1n;
 
-/** The keystore half of a spend witness. A key owner passes `KEY_OWNER_KEYSTORE`. */
-export interface SpendKeystore {
-  readonly isAccount: boolean;
-  readonly slot: bigint;
-  readonly accSecret: bigint;
-  /** Blind of the input's handle. */
-  readonly blind: bigint;
-  readonly leaf: KeystoreLeaf;
-  readonly path: readonly bigint[];
-}
-
-const EMPTY_LEAF: KeystoreLeaf = {
-  accountId: 0n,
-  version: 0n,
-  spendCommit: 0n,
-  recoveryCommit: 0n,
-  pendingCommit: 0n,
-  pendingEta: 0n,
-};
-
-/** A key owner's keystore witness: every word zero, which the circuit skips. */
-export const KEY_OWNER_KEYSTORE: SpendKeystore = {
-  isAccount: false,
-  slot: 0n,
-  accSecret: 0n,
-  blind: 0n,
-  leaf: EMPTY_LEAF,
-  path: Array.from({ length: KS_DEPTH }, () => 0n),
-};
-
-/** The words every spend statement opens with, in statement order. */
-export interface SpendContext {
-  readonly boundParamsHash: bigint;
-  readonly timeWord: bigint;
-  readonly ksRoot: bigint;
-  readonly hookRoot: bigint;
-  readonly compliancePk: GrumpkinPoint;
-}
-
-/** The spender: authority key, the input address's nullifier scalar, the keystore witness and the signature. */
-export interface Spender {
-  readonly ak: GrumpkinPoint;
-  readonly nk: bigint;
-  readonly keystore: SpendKeystore;
-  /** The compliance key every input was minted under. */
-  readonly cMint: GrumpkinPoint;
-  readonly signature: { readonly r: GrumpkinPoint; readonly z: bigint };
-}
-
-export interface SpendInput {
-  readonly note: Note;
-  readonly index: bigint;
-  readonly path: readonly bigint[];
-}
-
-export interface SelfOutput {
-  readonly note: Note;
-  readonly eph: bigint;
-  /** Handle blind of an account-owned output; ignored for a key owner. */
-  readonly blind: bigint;
-}
-
-export interface DepositInputs {
-  readonly boundParamsHash: bigint;
-  readonly compliancePk: GrumpkinPoint;
-  readonly note: Note;
-  readonly isAccount: boolean;
-  /** Read only for a key address. */
-  readonly ak: GrumpkinPoint;
-  /** Read only for an account address. */
-  readonly handle: bigint;
-  readonly nkPub: GrumpkinPoint;
-  readonly eph: bigint;
-}
-
-export interface WithdrawInputs {
-  readonly context: SpendContext;
-  readonly recipient: bigint;
-  readonly withdrawValue: bigint;
-  readonly spender: Spender;
-  readonly input: SpendInput;
-  readonly change: SelfOutput;
-}
-
-export interface PaymentOutput {
-  readonly note: Note;
-  readonly eph: bigint;
-  readonly payeeIsAccount: boolean;
-  readonly payeeAk: GrumpkinPoint;
-  readonly payeeHandle: bigint;
-  readonly payeeNkX: bigint;
-  readonly payeeView: GrumpkinPoint;
-  readonly memo: readonly [bigint, bigint];
-}
-
-export interface TransferInputs {
-  readonly context: SpendContext;
-  readonly spender: Spender;
-  readonly input: SpendInput;
-  readonly payment: PaymentOutput;
-  readonly change: SelfOutput;
-}
-
-export interface SplitInputs {
-  readonly context: SpendContext;
-  readonly spender: Spender;
-  readonly input: SpendInput;
-  readonly outputs: readonly [SelfOutput, SelfOutput];
-}
-
-export interface JoinInputs {
-  readonly context: SpendContext;
-  readonly spender: Spender;
-  /** Strictly index-ordered: `inputs[0].index < inputs[1].index`. */
-  readonly inputs: readonly [SpendInput, SpendInput];
-  /** Handle blind of the second input (an account owner may hold the two under different handles). */
-  readonly blindB: bigint;
-  readonly output: SelfOutput;
-}
+/** The witness shapes are declared once, by the wallet's spend assembly that builds them (`@hisoka/wallets/tx`). */
+export type SpendKeystore = SpendKeystoreWitness;
+export type SpendContext = SpendContextWitness;
+export type Spender = SpenderWitness;
+export type SpendInput = InputWitness;
+export type SelfOutput = SelfOutputWitness;
+export type PaymentOutput = PaymentOutputWitness;
+export type DepositInputs = DepositWitness;
+export type WithdrawInputs = WithdrawWitness;
+export type TransferInputs = TransferWitness;
+export type SplitInputs = SplitWitness;
+export type JoinInputs = JoinWitness;
+export { KEY_OWNER_KEYSTORE };
 
 function field(circuit: string, name: string, v: bigint): string {
   if (v < 0n) throw new ProofInputError(circuit, `${name} is negative (${v})`);

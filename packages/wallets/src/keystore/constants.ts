@@ -18,3 +18,13 @@ export const EMPTY_ROOT =
   0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4n;
 
 export const U64_MAX = (1n << 64n) - 1n;
+
+/** Keystore.sol NOW_TOLERANCE: how far a proof's `now` may sit ahead of the chain, and how long past its
+ *  supersession a root still vouches for a `now` (15 minutes). */
+export const NOW_TOLERANCE = 900n;
+
+/** The hour grid every wallet rounds a proof's `now` down to, so the time word shows only how long a proof waited. */
+export const NOW_GRID = 3_600n;
+
+/** How long before an unrequested key's eta a wallet whose CANCEL has not landed sweeps its account-owned notes. */
+export const SWEEP_LEAD = 3_600n;

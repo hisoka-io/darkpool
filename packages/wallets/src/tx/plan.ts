@@ -16,6 +16,20 @@ export interface PlannableNote {
   readonly leafIndex: number;
   readonly assetId: string;
   readonly value: bigint;
+  /** x of the compliance key the note was minted under. */
+  readonly cMintX: bigint;
+  /** The address and holder the note sits under (`plannableAddress`): a join takes two notes of one. */
+  readonly address: string;
+}
+
+/** The planner's address key of an owned note: its index and its holder (the key, or a keystore account). */
+export function plannableAddress(owned: {
+  readonly d: bigint;
+  readonly holder:
+    | { readonly kind: "key" }
+    | { readonly kind: "account"; readonly accountId: bigint };
+}): string {
+  return `${owned.d}:${owned.holder.kind === "account" ? `0x${owned.holder.accountId.toString(16)}` : "key"}`;
 }
 
 export type PlanOp = "JOIN" | "WITHDRAW" | "TRANSFER" | "SPLIT";
@@ -57,7 +71,9 @@ export type PlanFailureReason =
   | "NO_NOTES_FOR_ASSET"
   | "INSUFFICIENT_TOTAL"
   | "EXCEEDS_MAX_STEPS"
-  | "NON_POSITIVE_TARGET";
+  | "NON_POSITIVE_TARGET"
+  | "STALE_COMPLIANCE_KEY"
+  | "SCATTERED_ACROSS_ADDRESSES";
 
 export class PlanError extends Error {
   constructor(
@@ -83,6 +99,17 @@ function forAsset(
           ? -1
           : 1,
     );
+}
+
+/** Notes grouped by address, each group keeping the input order. */
+function byAddress(notes: readonly PlannableNote[]): PlannableNote[][] {
+  const groups = new Map<string, PlannableNote[]>();
+  for (const n of notes) {
+    const group = groups.get(n.address) ?? [];
+    group.push(n);
+    groups.set(n.address, group);
+  }
+  return [...groups.values()];
 }
 
 /** Join consumes two notes and asserts ascending leaf index, so the pair order is not the caller's choice. */
@@ -162,6 +189,12 @@ function minimalCover(
  *
  * Returns the ordered steps. When one note suffices the plan is a single step; otherwise it is `k-1` joins
  * followed by the spend, because that is the only shape the circuits permit.
+ *
+ * A join takes both inputs at one address, under one holder and one compliance key, and its output is minted at that
+ * address under the current key, so a chain of joins folds only notes of one address under `currentCMintX`. A note
+ * under an earlier key spends alone (any single-input spend) or is re-minted first by a split or a self-transfer; a
+ * note at another address joins only after a self-transfer moves it. When only such notes would cover the target the
+ * planner fails with STALE_COMPLIANCE_KEY or SCATTERED_ACROSS_ADDRESSES rather than propose a join the circuit refuses.
  */
 export function planSpend(
   notes: readonly PlannableNote[],
@@ -169,6 +202,7 @@ export function planSpend(
     readonly op: "WITHDRAW" | "TRANSFER";
     readonly assetId: string;
     readonly target: bigint;
+    readonly currentCMintX: bigint;
   },
   policy: PlanPolicy = DEFAULT_PLAN_POLICY,
 ): ActionPlan {
@@ -205,9 +239,36 @@ export function planSpend(
     };
   }
 
-  const cover = minimalCover(candidates, intent.target);
+  const joinable = candidates.filter((n) => n.cMintX === intent.currentCMintX);
+  const sumOf = (ns: readonly PlannableNote[]) =>
+    ns.reduce((a, n) => a + n.value, 0n);
+  let cover: PlannableNote[] | null = null;
+  for (const group of byAddress(joinable)) {
+    const c = minimalCover(group, intent.target);
+    if (
+      c !== null &&
+      (cover === null ||
+        c.length < cover.length ||
+        (c.length === cover.length && sumOf(c) < sumOf(cover)))
+    )
+      cover = c;
+  }
   if (cover === null) {
-    const total = candidates.reduce((a, n) => a + n.value, 0n);
+    const total = sumOf(candidates);
+    if (total >= intent.target && sumOf(joinable) >= intent.target)
+      throw new PlanError(
+        "SCATTERED_ACROSS_ADDRESSES",
+        `the notes of asset ${intent.assetId} that cover ${intent.target} sit at several addresses and a join takes two notes of one; move them to one address with self-transfers first`,
+        { needed: intent.target.toString() },
+      );
+    if (total >= intent.target) {
+      const stale = candidates.length - joinable.length;
+      throw new PlanError(
+        "STALE_COMPLIANCE_KEY",
+        `${stale} notes of asset ${intent.assetId} were minted under an earlier compliance key and cannot be joined; re-mint them with a split or a self-transfer first`,
+        { stale: String(stale), needed: intent.target.toString() },
+      );
+    }
     throw new PlanError(
       "INSUFFICIENT_TOTAL",
       `holding ${total} of asset ${intent.assetId}, need ${intent.target}`,
@@ -225,7 +286,13 @@ export function planSpend(
     steps.push(step);
     // The merged output is a NEW leaf whose index is not known until the join lands, so downstream steps
     // reference it positionally. `-1` marks "the output of the previous step", resolved at assembly time.
-    merged = { leafIndex: -1, assetId: intent.assetId, value: step.change };
+    merged = {
+      leafIndex: -1,
+      assetId: intent.assetId,
+      value: step.change,
+      cMintX: intent.currentCMintX,
+      address: merged.address,
+    };
   }
 
   const totalSelected = cover.reduce((a, n) => a + n.value, 0n);
@@ -256,17 +323,25 @@ export function planSpend(
 export function spendableBalance(
   notes: readonly PlannableNote[],
   assetId: string,
+  currentCMintX: bigint,
   policy: PlanPolicy = DEFAULT_PLAN_POLICY,
 ): { total: bigint; inOneTx: bigint; withPlan: bigint } {
   const candidates = forAsset(notes, assetId);
   const total = candidates.reduce((a, n) => a + n.value, 0n);
   const inOneTx = candidates.reduce((a, n) => (n.value > a ? n.value : a), 0n);
-  // Each join consumes two notes and yields one, so `maxSteps` steps can fold at most `maxSteps` notes.
-  const foldable = [...candidates]
-    .reverse()
-    .slice(0, Math.max(1, policy.maxSteps))
-    .reduce((a, n) => a + n.value, 0n);
-  return { total, inOneTx, withPlan: foldable };
+  // Each join consumes two notes and yields one, so `maxSteps` steps can fold at most `maxSteps` notes, all at one
+  // address under the current compliance key; a larger single note anywhere still spends alone.
+  const foldable = byAddress(
+    candidates.filter((n) => n.cMintX === currentCMintX),
+  )
+    .map((group) =>
+      [...group]
+        .reverse()
+        .slice(0, Math.max(1, policy.maxSteps))
+        .reduce((a, n) => a + n.value, 0n),
+    )
+    .reduce((a, v) => (v > a ? v : a), 0n);
+  return { total, inOneTx, withPlan: foldable > inOneTx ? foldable : inOneTx };
 }
 
 /**
