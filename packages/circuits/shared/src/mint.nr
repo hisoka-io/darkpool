@@ -31,6 +31,14 @@ pub struct PaymentMint {
     pub ciphertext: [Field; PAYMENT_WORDS],
 }
 
+pub struct UnmemoedPaymentMint {
+    pub leaf: Field,
+    pub eph_x: Field,
+    pub tag: Field,
+    pub cek_wrap: Field,
+    pub ciphertext: [Field; SELF_WORDS],
+}
+
 // compliance_pk is validated once by the circuit entry point. Returns (eph_x, cek).
 fn mint_checks(note: Note, eph: Field, compliance_pk: EmbeddedCurvePoint) -> (Field, Field) {
     assert(eph != 0, "ephemeral scalar must be non-zero");
@@ -90,7 +98,32 @@ pub fn mint_partial(
 }
 
 // The payee's owner is recomputed from the address, which binds word 4 (NK.x) to the owner. A key address carries
-// AK, an account address its handle; the payer proves which one it paid without saying so.
+// AK, an account address its handle; the payer proves which one it paid without saying so. Returns the leaf, eph_x,
+// CEK and the five head words.
+fn payment_common(
+    note: Note,
+    eph: Field,
+    compliance_pk: EmbeddedCurvePoint,
+    payee_is_account: bool,
+    payee_ak: EmbeddedCurvePoint,
+    payee_handle: Field,
+    payee_nk_x: Field,
+    payee_view: EmbeddedCurvePoint,
+) -> (Field, Field, Field, [Field; SELF_WORDS]) {
+    grumpkin::assert_valid_point(payee_view, "payee view key not on Grumpkin");
+    assert(
+        note.owner == keys::address_owner(payee_is_account, payee_ak, payee_handle, payee_nk_x),
+        "payment owner is not the payee's",
+    );
+    assert(note.parents == PARENTS_HIDDEN, "payment parents must be the hidden sentinel");
+    let (leaf, eph_x, cek) = mint_common(note, eph, compliance_pk);
+    (leaf, eph_x, cek, head_words(note, payee_nk_x))
+}
+
+fn wrap_cek(cek: Field, eph: Field, payee_view: EmbeddedCurvePoint) -> Field {
+    cek + sponge::hash(tags::WRAP, [grumpkin::ecdh_x(eph, payee_view)])
+}
+
 pub fn mint_payment(
     note: Note,
     eph: Field,
@@ -102,22 +135,52 @@ pub fn mint_payment(
     payee_view: EmbeddedCurvePoint,
     memo: [Field; 2],
 ) -> PaymentMint {
-    grumpkin::assert_valid_point(payee_view, "payee view key not on Grumpkin");
-    assert(
-        note.owner == keys::address_owner(payee_is_account, payee_ak, payee_handle, payee_nk_x),
-        "payment owner is not the payee's",
+    let (leaf, eph_x, cek, head) = payment_common(
+        note,
+        eph,
+        compliance_pk,
+        payee_is_account,
+        payee_ak,
+        payee_handle,
+        payee_nk_x,
+        payee_view,
     );
-    assert(note.parents == PARENTS_HIDDEN, "payment parents must be the hidden sentinel");
-    let (leaf, eph_x, cek) = mint_common(note, eph, compliance_pk);
-    let head = head_words(note, payee_nk_x);
     let ciphertext = sponge::encrypt(
         tags::ENC,
         cek,
         leaf,
         [head[0], head[1], head[2], head[3], head[4], memo[0], memo[1]],
     );
-    let cek_wrap = cek + sponge::hash(tags::WRAP, [grumpkin::ecdh_x(eph, payee_view)]);
+    let cek_wrap = wrap_cek(cek, eph, payee_view);
     PaymentMint { leaf, eph_x, tag: payee_view.x, cek_wrap, ciphertext }
+}
+
+// A payment with no memo: the self-output ciphertext layout (five head words, the stream a payment's first five
+// words use), so a statement that only carries self-shaped outputs can still pay an address; tag and cek_wrap ride
+// beside it.
+pub fn mint_payment_without_memo(
+    note: Note,
+    eph: Field,
+    compliance_pk: EmbeddedCurvePoint,
+    payee_is_account: bool,
+    payee_ak: EmbeddedCurvePoint,
+    payee_handle: Field,
+    payee_nk_x: Field,
+    payee_view: EmbeddedCurvePoint,
+) -> UnmemoedPaymentMint {
+    let (leaf, eph_x, cek, head) = payment_common(
+        note,
+        eph,
+        compliance_pk,
+        payee_is_account,
+        payee_ak,
+        payee_handle,
+        payee_nk_x,
+        payee_view,
+    );
+    let ciphertext = sponge::encrypt(tags::ENC, cek, leaf, head);
+    let cek_wrap = wrap_cek(cek, eph, payee_view);
+    UnmemoedPaymentMint { leaf, eph_x, tag: payee_view.x, cek_wrap, ciphertext }
 }
 
 // The payee's side: (v * eph_pub).x is the same for either sign of eph_pub.y.
