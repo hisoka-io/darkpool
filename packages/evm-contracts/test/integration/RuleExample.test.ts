@@ -52,6 +52,21 @@ const example = (name: string): CompiledExample =>
 
 const ruleWords = WORDS.map((w) => w.toString());
 
+/** The prover refuses the witness with the circuit assertion `reason`: no proof exists to submit. */
+async function expectUnprovable(
+  attempt: Promise<unknown>,
+  reason: RegExp,
+): Promise<void> {
+  let refusal: unknown;
+  try {
+    await attempt;
+  } catch (err) {
+    refusal = err;
+  }
+  expect(refusal, "a proof was produced").to.be.instanceOf(Error);
+  expect((refusal as Error).message).to.match(reason);
+}
+
 describe("Example rule: a relative timelock minted and spent through the rule slots, real proofs", function () {
   this.timeout(1_800_000);
 
@@ -176,20 +191,23 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
   });
 
   it("the rule deposit refuses a kind outside its list, and the plain withdraw refuses the rule note", async function () {
-    await expect(ruleDepositProof(RULE_KIND.HTLC, 1_000n)).to.be.rejectedWith(
+    await expectUnprovable(
+      ruleDepositProof(RULE_KIND.HTLC, 1_000n),
       /output rule slot is not the circuit's rule/,
     );
-    await expect(
+    await expectUnprovable(
       rp.withdrawProof({
         input: ruleNote,
         value: 1n,
         recipient: relayer.address,
       }),
-    ).to.be.rejectedWith(/input carries a rule this circuit does not enforce/);
+      /input carries a rule this circuit does not enforce/,
+    );
   });
 
   it("the rule withdraw refuses to prove before the lock opens", async function () {
-    await expect(rp.withdrawProof(ruleWithdrawArgs(400n))).to.be.rejectedWith(
+    await expectUnprovable(
+      rp.withdrawProof(ruleWithdrawArgs(400n)),
       /relative timelock not reached/,
     );
   });
