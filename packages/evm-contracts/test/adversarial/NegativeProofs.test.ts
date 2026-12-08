@@ -63,7 +63,7 @@ const VERIFIERS: VerifierSpec[] = [
     circuit: "swap_settle",
     source: "KageVerifier",
     logN: 20,
-    publicInputs: 43,
+    publicInputs: 61,
   },
 ];
 
