@@ -179,7 +179,7 @@ export async function depositOutput(
   amount: OutputValue,
 ): Promise<{ output: MintedOutput; holder: NoteHolder }> {
   const output = await mintSelfOutput(
-    await depositEphemeral(fvk, lane, counter),
+    await depositEphemeral(fvk, to.address.chainId, lane, counter),
     compliance,
     to.owner,
     to.address.nkX,

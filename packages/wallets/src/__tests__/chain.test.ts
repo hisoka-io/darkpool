@@ -284,4 +284,22 @@ describe("pool history from chain logs", () => {
       await readPoolHistory(unfiltered, range(recorded, lastBlock(logs))),
     ).toEqual(recorded);
   });
+
+  it("refuses a keystore failover, after which spends read a keystore this reader does not", async () => {
+    const successor = "0x00000000000000000000000000000000000000f5";
+    const failover: ChainLog = {
+      address: POOL,
+      blockNumber: lastBlock(logs) + 1,
+      index: 0,
+      removed: false,
+      ...POOL_EVENTS.encodeEventLog("KeystoreFailover", [successor, 99n]),
+    };
+    await expect(
+      readPoolHistory(logSource([...logs, failover], 1_000), {
+        ...range(recorded, lastBlock(logs) + 1, 1_000),
+      }),
+    ).rejects.toThrow(
+      /a KeystoreFailover to 0x0{38}[fF]5 at block \d+ log 0: spends read that keystore until 99/,
+    );
+  });
 });

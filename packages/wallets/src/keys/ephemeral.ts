@@ -76,15 +76,18 @@ export async function changeBlind(
 /**
  * A deposit spends nothing, so its ephemeral comes from a counter on a per-device lane: each device enrols a lane
  * once and deposits on it offline, and a restore scans lanes and counters to a gap limit. Two devices that shared a
- * lane and reused a counter would publish one self tag (`eph_pub.x`) on two deposits and link them.
+ * lane and reused a counter would publish one self tag (`eph_pub.x`) on two deposits and link them. Lanes and
+ * counters start at 0 on every chain, so the chain id is absorbed too: one lane and counter on two chains give
+ * unrelated ephemerals.
  */
 export async function depositEphemeral(
   fvk: FullViewingKey,
+  chainId: bigint,
   lane: bigint,
   counter: bigint,
 ): Promise<bigint> {
   return nonZero(
-    await kdf(KEY_LABELS.DEPOSIT_EPH, [fvk.int, lane, counter]),
+    await kdf(KEY_LABELS.DEPOSIT_EPH, [fvk.int, chainId, lane, counter]),
     "deposit ephemeral",
   );
 }

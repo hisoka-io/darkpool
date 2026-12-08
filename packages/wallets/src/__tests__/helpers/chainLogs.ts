@@ -3,7 +3,6 @@
 // compliance keys in block 2 (the pool's deployment), then per action (one block each) its sender record, nullifiers
 // and outputs in statement order.
 import { getAddress } from "ethers";
-import { EMPTY_ROOT } from "../../keystore/constants";
 import { genesisLeaf } from "../../merkle/genesis";
 import {
   type ChainLog,
@@ -21,7 +20,7 @@ export const POOL_BLOCK = 2;
 
 /** The keystore's root after its last event, as `currentRoot` reads at the last block. */
 export function keystoreRootOf(history: PoolHistory): bigint {
-  return history.keystore.events.at(-1)?.newRoot ?? EMPTY_ROOT;
+  return history.keystore.root;
 }
 
 export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {

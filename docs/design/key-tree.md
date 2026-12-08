@@ -248,7 +248,7 @@ unique among landed transactions. The tree keys each transaction's ephemerals of
 tau_out = KDF_TX_OUT(ovk, nf_0)        payment output j: eph = KDF_OUT_EPH(tau_out, j, V_d.x of its payee)
 tau_int = KDF_TX_INT(int, nf_0)        change output j:  eph = KDF_INT_EPH(tau_int, j)
                                        account change j: blind = KDF_INT_BLIND(tau_int, j)
-deposit (no input):                    eph = KDF_DEPOSIT_EPH(int, device_lane, counter)
+deposit (no input):                    eph = KDF_DEPOSIT_EPH(int, chain_id, device_lane, counter)
 ```
 
 `j` is the output's position in its circuit's statement (transfer: payment 0, change 1; split: 0 and 1; withdraw and
@@ -553,9 +553,13 @@ After a restore the wallet resumes each family past what it found: `nextAddress`
 the highest registration found. Deposit lanes resume only where their counter store survived (PSS reachable, or the
 device's own storage): `DepositLane.resume` moves past every counter the chain shows. After a seed-only restore with no
 surviving store the device enrols `laneAfterSeedRestore` (one past every restored lane) instead, since a deposit
-pending at the wipe may still land on a restored lane's next counter. For the same reason the payment attempt log
+pending at the wipe may still land on a restored lane's next counter. A lane whose only deposit was still pending at
+the wipe shows nothing on chain, so it can be the lane this rule returns; the PSS lane row closes that case, and a
+seed-only restore leaves it as a known limit (one shared `eph_pub.x` between the two deposits). For the same reason the payment attempt log
 opens with `lostThroughLeaf` (the last leaf the restore read): a note that existed by then pays no one until a split
 or a join, which carries no memo, has moved it, so a retry of an attempt the wipe forgot never repeats a stream. The
+rule covers what the read covered: a note that landed past the finalized block the restore read is outside it, so the
+wallet opens the log with the tree size at the chain head when that is larger. The
 PSS-only rows lose labels and pending work, never funds.
 
 **From the chain.** `readPoolHistory` reads the history from DarkPool's and the Keystore's logs over a block range,
@@ -563,10 +567,12 @@ in pages no wider than a provider allows. Each action emits its `SenderRecord` f
 outputs in statement order, so a record opens an action and the rows after it belong to it until the next record; the
 circuit follows from the action's shape (inputs spent, outputs minted). The keystore's events are read from the
 keystore's own deployment block (it takes registrations before the pool exists) and must replay from the empty root,
-event by event, to the keystore's root at the last block read. The reader refuses what would make a restore silently
+event by event, to the keystore's root at the last block read. The history carries that root, and the restore replays
+to it, so a history served with its newest keystore events cut off fails instead of restoring without them. The reader refuses what would make a restore silently
 incomplete: a row before any record, a nullifier after an output, a shape no note circuit has, a gap in the leaf
 indexes, a keystore event missing or out of order, a log removed by a reorganisation, a genesis leaf that is not the
-chain's, and the rows of settlement modules, which wait for a reader of their own. A public memo writes no leaf and
+chain's, the rows of settlement modules, which wait for a reader of their own, and a keystore failover, after which
+spends read a successor keystore this reader does not follow yet (multi-keystore restore is the next milestone). A public memo writes no leaf and
 spends no note, so the reader passes over it. It is a pure read of the range it is given, so a
 wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read nearer the head is
 redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a

@@ -92,7 +92,7 @@ describe("payment requests", () => {
     ).rejects.toThrow(/differs from the address's chain/);
   });
 
-  it("binds the address it is checked against: a string whose authority is swapped for a stranger's refuses the stranger's request", async () => {
+  it("binds the owner, tag and expiry against replay; an account address's authority item stays unauthenticated", async () => {
     const victim = await payee(5n);
     const attacker = await payee(6n);
     const theirs = await deriveAddress(victim.gen, CHAIN, 2n, {
@@ -106,16 +106,7 @@ describe("payment requests", () => {
       }),
     );
     expect(rewritten.viewX).toBe(theirs.address.viewX);
-    const forged = await signPaymentRequest(attacker.spending, mine, {
-      ...TERMS,
-      core: 0xbadn,
-    });
-    await expect(
-      verifyPaymentRequest(mine.address, forged, 0n),
-    ).resolves.toBeUndefined();
-    await expect(
-      verifyPaymentRequest(rewritten, forged, 0n),
-    ).rejects.toBeInstanceOf(PaymentRequestError);
+    expect(await addressOwner(rewritten)).toBe(theirs.owner);
     const honest = await signPaymentRequest(victim.spending, theirs, TERMS);
     await expect(
       verifyPaymentRequest(theirs.address, honest, 0n),
@@ -132,6 +123,33 @@ describe("payment requests", () => {
         0n,
       ),
     ).rejects.toBeInstanceOf(PaymentRequestError);
+    await expect(
+      verifyPaymentRequest(
+        { ...theirs.address, viewX: mine.address.viewX },
+        honest,
+        0n,
+      ),
+    ).rejects.toBeInstanceOf(PaymentRequestError);
+    await expect(
+      verifyPaymentRequest({ ...theirs.address, expiry: 9n }, honest, 0n),
+    ).rejects.toBeInstanceOf(PaymentRequestError);
+    // The known limit: whoever rewrote the authority item signs over the rewritten string, keeping the victim's owner
+    // and tag, and the request verifies. The string must come whole from a channel the payer trusts.
+    const forged = await signPaymentRequest(
+      attacker.spending,
+      { ...mine, address: rewritten },
+      { ...TERMS, core: 0xbadn },
+    );
+    await expect(
+      verifyPaymentRequest(rewritten, forged, 0n),
+    ).resolves.toBeUndefined();
+    const keyForm = await deriveAddress(victim.gen, CHAIN, 2n);
+    expect(
+      await addressOwner({
+        ...keyForm.address,
+        authority: mine.address.authority,
+      }),
+    ).not.toBe(keyForm.owner);
   });
 
   it("the signer draws the request id: uniform below p, never the caller's", async () => {

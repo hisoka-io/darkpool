@@ -46,7 +46,6 @@ import {
   transactionSecrets,
 } from "../keys/ephemeral.js";
 import { scanToGap } from "../keys/scan.js";
-import { EMPTY_ROOT } from "../keystore/constants.js";
 import { KeystoreInputError } from "../keystore/errors.js";
 import { KeystoreTree } from "../keystore/tree.js";
 import type { SeedRoot } from "../keys/seed.js";
@@ -170,11 +169,11 @@ async function restoreKeystoreAccounts(
 ): Promise<RestoredKeystoreAccount[]> {
   const events = history.keystore.events;
   try {
-    await KeystoreTree.fromEvents(events, events.at(-1)?.newRoot ?? EMPTY_ROOT);
+    await KeystoreTree.fromEvents(events, history.keystore.root);
   } catch (err) {
     if (!(err instanceof KeystoreInputError)) throw err;
     throw new PoolHistoryError(
-      `the keystore's events do not replay from the empty root (${err.message}); read the keystore from its own deployment block`,
+      `the keystore's events do not replay from the empty root to its root at the history's last block (${err.message}); read the keystore from its own deployment block to that block`,
     );
   }
   const registrations = events.filter((e) => e.op === KEYSTORE_OP_REGISTER);
@@ -279,7 +278,7 @@ export async function restoreAccount(
   const depositLanes: RestoredDepositLane[] = [];
   await scanToGap("depositLane", async (lane) => {
     const counters = await scanToGap("depositCounter", async (counter) => {
-      const eph = await depositEphemeral(fvk, lane, counter);
+      const eph = await depositEphemeral(fvk, history.chainId, lane, counter);
       const rows = depositsByEphX.get((await fixedBase(eph)).x) ?? [];
       for (const at of rows) {
         const opened = await openUnderRing(

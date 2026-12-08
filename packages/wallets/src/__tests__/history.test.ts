@@ -99,6 +99,7 @@ describe("pool history", () => {
       ],
       keystore: {
         address: getAddress("0x00000000000000000000000000000000000000a5"),
+        root: 0x5n,
         events: [],
       },
     };

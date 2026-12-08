@@ -376,6 +376,36 @@ async function inputWitness(
 }
 
 /**
+ * The keystore account `id` as this spending key holds it: the slot the view places it at holds `id`, and the
+ * `acc_secret` the seed derives for its registration deployment and number opens it (`H(slot, acc_secret) == id`).
+ */
+async function openHeldAccount(
+  circuit: keyof typeof CIRCUIT_ID,
+  spending: SpendingKey,
+  keystore: KeystoreView,
+  id: bigint,
+  chainId: bigint,
+): Promise<{ held: HeldKeystoreAccount; accSecret: bigint }> {
+  const held = keystore.account(id);
+  if (held.leaf.accountId !== id)
+    throw new AssemblyError(
+      circuit,
+      `keystore slot ${held.slot} holds account 0x${held.leaf.accountId.toString(16)}, not 0x${id.toString(16)}`,
+    );
+  const accSecret = await spending.keystoreSecret(
+    chainId,
+    held.registeredAt,
+    held.n,
+  );
+  if ((await accountId(held.slot, accSecret)) !== held.leaf.accountId)
+    throw new AssemblyError(
+      circuit,
+      `registration ${held.n} on keystore ${held.registeredAt} at slot ${held.slot} does not open account 0x${held.leaf.accountId.toString(16)}: check the registration deployment and number`,
+    );
+  return { held, accSecret };
+}
+
+/**
  * The spender of `owned`: the nullifier scalar of its address (`nk + rn_d mod q`, below p), the address's `AK_d` for a
  * key owner or the account's live keystore key for an account owner, and the owner both give, checked against the
  * note before anything is signed. For an account owner `acc_secret` derives from the registration deployment and must
@@ -418,7 +448,6 @@ async function spenderParts(
       circuit,
       `leaf ${owned.leafIndex} is held by keystore account 0x${owned.holder.accountId.toString(16)}; pass the keystore view`,
     );
-  const held = keystore.account(owned.holder.accountId);
   const owner = await accountOwner(
     await addressHandle(owned.holder.accountId, owned.holder.blind),
     NK.x,
@@ -428,21 +457,13 @@ async function spenderParts(
       circuit,
       `leaf ${owned.leafIndex} is not owned by account 0x${owned.holder.accountId.toString(16)} under its blind`,
     );
-  if (held.leaf.accountId !== owned.holder.accountId)
-    throw new AssemblyError(
-      circuit,
-      `keystore slot ${held.slot} holds account 0x${held.leaf.accountId.toString(16)}, not the note's`,
-    );
-  const accSecret = await spending.keystoreSecret(
+  const { held, accSecret } = await openHeldAccount(
+    circuit,
+    spending,
+    keystore,
+    owned.holder.accountId,
     chainId,
-    held.registeredAt,
-    held.n,
   );
-  if ((await accountId(held.slot, accSecret)) !== held.leaf.accountId)
-    throw new AssemblyError(
-      circuit,
-      `registration ${held.n} on keystore ${held.registeredAt} at slot ${held.slot} does not open account 0x${held.leaf.accountId.toString(16)}: check the registration deployment and number`,
-    );
   if (held.path.length !== KS_DEPTH)
     throw new AssemblyError(
       circuit,
@@ -519,13 +540,16 @@ function amount(
  * A deposit of `value` to the wallet's own address `to`, under a counter its device's deposit lane reserved
  * (`DepositLane.reserve`), so the deposit sits where a seed-only restore looks. `to` is re-derived from this spending
  * key first: a deposit to an address the key did not issue (another account of the seed, or a stranger's) would mint
- * a self note no restore of either side finds.
+ * a self note no restore of either side finds. An account address's account must be one this key holds (`keystore`
+ * places it and the seed's `acc_secret` opens it): an account id is public, and a note under a foreign or stale
+ * account would need that account's `acc_secret` to spend and no restore of this seed would derive its address.
  */
 export async function assembleDeposit(args: {
   spending: SpendingKey;
   at: PoolBinding;
   compliance: AffinePoint;
   to: IssuedAddress;
+  keystore: KeystoreView | null;
   reservation: DepositReservation;
   assetId: bigint;
   value: bigint;
@@ -552,6 +576,20 @@ export async function assembleDeposit(args: {
       "deposit",
       `address ${args.to.d} on chain ${args.at.chainId} was not issued by this spending key; deposit only to the wallet's own addresses`,
     );
+  if (ours.account !== null) {
+    if (args.keystore === null)
+      throw new AssemblyError(
+        "deposit",
+        `address ${args.to.d} belongs to keystore account 0x${ours.account.accountId.toString(16)}; pass the keystore view that holds it`,
+      );
+    await openHeldAccount(
+      "deposit",
+      args.spending,
+      args.keystore,
+      ours.account.accountId,
+      args.at.chainId,
+    );
+  }
   const output = await depositOutput(
     fvk,
     args.reservation.lane,

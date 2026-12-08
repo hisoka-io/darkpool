@@ -20,7 +20,7 @@ import {
   PoolHistoryError,
 } from "./history.js";
 
-/** The events a restore reads, as DarkPool.sol and Keystore.sol declare them. */
+/** The events a restore reads, as DarkPool.sol, ExitControls.sol (emitted by the pool) and Keystore.sol declare them. */
 export const POOL_EVENTS = new Interface([
   "event GenesisSeeded(uint256 indexed chainId, bytes32 genesisLeaf)",
   "event ComplianceKeyRotated(uint256 oldVersion, uint256 newVersion, uint256 newX, uint256 newY)",
@@ -30,6 +30,7 @@ export const POOL_EVENTS = new Interface([
   "event NewPrivateMemo(uint256 indexed leafIndex, bytes32 indexed commitment, uint256 indexed tag, uint256 ephemeralPK_x, uint256 cekWrap, bytes32[7] packedCiphertext)",
   "event ModuleSettled(address indexed controller, uint256 firstLeafIndex, uint256 outputCount)",
   "event NewPublicMemo(bytes32 indexed memoId, address asset, uint256 value, uint256 timelock, uint256 salt)",
+  "event KeystoreFailover(address successor, uint256 until)",
 ]);
 
 export const KEYSTORE_EVENTS = new Interface([
@@ -253,6 +254,10 @@ export async function readPoolHistory(
         throw new PoolHistoryError(
           `a ModuleSettled at ${where(log)}: a settlement module's nullifiers and notes carry no SenderRecord, and this reader cannot place them in an action`,
         );
+      case "KeystoreFailover":
+        throw new PoolHistoryError(
+          `a KeystoreFailover to ${getAddress(a.successor)} at ${where(log)}: spends read that keystore until ${a.until}, and this reader reads only ${keystore}, so accounts registered or rotated there would be missing from the restore`,
+        );
       default:
         break;
     }
@@ -274,7 +279,11 @@ export async function readPoolHistory(
     chainId: range.chainId,
     complianceKeys,
     actions,
-    keystore: { address: keystore, events: keystoreEvents },
+    keystore: {
+      address: keystore,
+      root: range.keystoreRoot,
+      events: keystoreEvents,
+    },
   };
   assertPoolHistory(history);
   return history;

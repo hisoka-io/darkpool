@@ -6,7 +6,7 @@ import { type AffinePoint, fixedBase } from "../../note/grumpkin";
 import { packParents } from "../../note/note";
 import { type KeystoreLeaf, leafHash, nextLeaf } from "../../keystore/leaf";
 import { KeystoreTree } from "../../keystore/tree";
-import { KeystoreOp } from "../../keystore/constants";
+import { EMPTY_ROOT, KeystoreOp } from "../../keystore/constants";
 import {
   addressGenerationKey,
   type AddressGenerationKey,
@@ -158,7 +158,11 @@ export class SimulatedPool {
         key: { ...k.key },
       })),
       actions: this.actions.map((a) => ({ ...a })),
-      keystore: { address: KEYSTORE, events: [...this.keystoreEvents] },
+      keystore: {
+        address: KEYSTORE,
+        root: this.keystoreEvents.at(-1)?.newRoot ?? EMPTY_ROOT,
+        events: [...this.keystoreEvents],
+      },
     };
   }
 

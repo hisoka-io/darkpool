@@ -80,6 +80,9 @@ export interface PoolHistory {
   readonly actions: readonly PoolActionRow[];
   readonly keystore: {
     readonly address: string;
+    /** The keystore's `currentRoot` at the history's last block. The events must replay to it, so a history cut
+     *  short at the tail (the newest registrations missing) fails the restore instead of restoring without them. */
+    readonly root: bigint;
     readonly events: readonly KeystoreLeafWritten[];
   };
 }
@@ -146,6 +149,7 @@ export function assertPoolHistory(history: PoolHistory): void {
         [o.tag, o.cekWrap].forEach((w) => field(where, w));
     });
   });
+  field("keystore root", history.keystore.root);
   history.keystore.events.forEach((e, i) => {
     if (!Number.isInteger(e.op) || e.op < 0 || e.op > KEYSTORE_OP_REGISTER)
       throw new PoolHistoryError(`keystore event ${i} has op ${e.op}`);
@@ -226,6 +230,7 @@ export function poolHistoryToJson(history: PoolHistory): string {
     })),
     keystore: {
       address: getAddress(history.keystore.address),
+      root: hex(history.keystore.root),
       events: history.keystore.events.map((e) => ({
         slot: hex(e.slot),
         op: e.op,
@@ -320,6 +325,7 @@ export function poolHistoryFromJson(text: string): PoolHistory {
     }),
     keystore: {
       address: getAddress(ks.address),
+      root: word(ks.root, "keystore root"),
       events: arr(ks.events, "keystore events").map((x, i) => {
         const e = obj(x, `keystore event ${i}`);
         const w = (k: string): bigint => word(e[k], `keystore event ${i} ${k}`);

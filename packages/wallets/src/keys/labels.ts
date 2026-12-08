@@ -51,7 +51,7 @@ export const KEY_LABELS = {
   OUT_EPH: entry("OUT_EPH", "hisoka.howl.eph.out", 3),
   INT_EPH: entry("INT_EPH", "hisoka.howl.eph.int", 2),
   INT_BLIND: entry("INT_BLIND", "hisoka.howl.blind.int", 2),
-  DEPOSIT_EPH: entry("DEPOSIT_EPH", "hisoka.howl.eph.deposit", 3),
+  DEPOSIT_EPH: entry("DEPOSIT_EPH", "hisoka.howl.eph.deposit", 4),
   SIGN_NONCE: entry("SIGN_NONCE", "hisoka.howl.sign.nonce", 6),
   REQUEST: entry("REQUEST", "hisoka.howl.request", 10),
   INVOICE: entry("INVOICE", "hisoka.howl.invoice", 8),

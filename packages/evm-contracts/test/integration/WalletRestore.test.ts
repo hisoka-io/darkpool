@@ -314,11 +314,13 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
   ): Promise<LiveNote> {
     const l = DepositLane.open(w.counters, lane, w.highestLane);
     const reservation = await l.reserve();
+    const { view: cv, ks } = await chainView();
     const a = await assembleDeposit({
       spending: w.spending,
       at,
-      compliance: (await chainView()).view.compliance,
+      compliance: cv.compliance,
       to,
+      keystore: keystoreOf(w, ks),
       reservation,
       assetId: rp.asset,
       value,

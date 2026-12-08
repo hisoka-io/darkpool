@@ -404,6 +404,13 @@ describe("seed-only restore", () => {
     await expect(restoreAccount(spending, missing)).rejects.toThrow(
       /do not replay from the empty root/,
     );
+    const cutAtTail = {
+      ...history,
+      keystore: { ...history.keystore, events: events.slice(0, register) },
+    };
+    await expect(restoreAccount(spending, cutAtTail)).rejects.toThrow(
+      /do not replay from the empty root to its root at the history's last block/,
+    );
     const last = events.length - 1;
     const tampered = {
       ...history,
