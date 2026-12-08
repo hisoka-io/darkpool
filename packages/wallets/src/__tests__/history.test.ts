@@ -142,10 +142,10 @@ describe("pool history", () => {
     ).toThrow(/transfer mints a payment output at position 0/);
     expect(() =>
       assertPoolHistory(withAction(1, { ...tr, nullifiers: [] })),
-    ).toThrow(/the circuit spends 1/);
+    ).toThrow(/0 nullifiers, which no transfer spends/);
     expect(() =>
       assertPoolHistory(withAction(0, { ...dep, outputs: [] })),
-    ).toThrow(/the circuit mints 1/);
+    ).toThrow(/0 outputs, which no deposit mints/);
     expect(() =>
       assertPoolHistory(
         withAction(0, {
@@ -176,7 +176,7 @@ describe("pool history", () => {
     ).toThrow(/minimal lowercase/);
     expect(() =>
       poolHistoryFromJson(text.replace('"kind": "self"', '"kind": "memo"')),
-    ).toThrow(/self or payment/);
+    ).toThrow(/self, payment or completed/);
     expect(() =>
       poolHistoryFromJson(
         text.replace('"circuit": "deposit"', '"circuit": "claim"'),

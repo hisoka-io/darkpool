@@ -16,8 +16,10 @@ import {
   logSource,
   POOL,
   POOL_BLOCK,
+  withPartialAndModuleActions,
 } from "./helpers/chainLogs";
 import { KEYSTORE_EVENTS } from "../state";
+import { Interface } from "ethers";
 
 const recorded = poolHistoryFromJson(
   readFileSync(join(__dirname, "vectors", "restore-history.json"), "utf8"),
@@ -65,7 +67,7 @@ describe("pool history from chain logs", () => {
     expect(read).toEqual(recorded);
   });
 
-  it("refuses a nullifier or an output before any sender record", async () => {
+  it("refuses an output before any sender record, and a nullifier there that no settlement closes", async () => {
     const all = range(recorded, lastBlock(logs), 1_000);
     const firstRecord = logs.findIndex(
       (l) => POOL_EVENTS.parseLog(l)?.name === "SenderRecord",
@@ -102,10 +104,12 @@ describe("pool history from chain logs", () => {
         ),
         all,
       ),
-    ).rejects.toThrow(/a nullifier at .* comes before any SenderRecord/);
+    ).rejects.toThrow(
+      /settlement rows from .* end at .* without a ModuleSettled/,
+    );
   });
 
-  it("refuses a dropped output, a missing genesis seed, a removed log and a module settlement; skips a public memo", async () => {
+  it("refuses a dropped output, a missing genesis seed and a removed log", async () => {
     const at = (name: string) =>
       logs.findIndex((l) => POOL_EVENTS.parseLog(l)?.name === name);
     const all = range(recorded, lastBlock(logs), 1_000);
@@ -125,45 +129,107 @@ describe("pool history from chain logs", () => {
     await expect(
       read(logs.map((l, i) => (i === firstNote ? { ...l, removed: true } : l))),
     ).rejects.toThrow(/reorganisation/);
-    const settle = POOL_EVENTS.encodeEventLog("ModuleSettled", [POOL, 5n, 4n]);
-    await expect(
-      read([
-        ...logs,
-        {
-          address: POOL,
-          blockNumber: lastBlock(logs) + 1,
-          index: 0,
-          removed: false,
-          ...settle,
-        },
-      ]),
-    ).rejects.toThrow(/a ModuleSettled at .*settlement module/);
-    const memo = POOL_EVENTS.encodeEventLog("NewPublicMemo", [
-      `0x${"33".repeat(32)}`,
-      POOL,
-      1n,
-      0n,
-      0n,
-    ]);
-    // Anyone may post a public memo; it writes no leaf and spends no note, so it never stops a restore.
-    expect(
-      await read([
-        ...logs,
-        {
-          address: POOL,
-          blockNumber: lastBlock(logs) + 1,
-          index: 0,
-          removed: false,
-          ...memo,
-        },
-      ]),
-    ).toEqual(recorded);
     await expect(
       readPoolHistory(logSource(logs, 1_000), {
         ...all,
         chainId: recorded.chainId + 1n,
       }),
     ).rejects.toThrow(/seeded for chain/);
+  });
+
+  it("reads adaptor spends with their postings, completed public payments and module settlements exactly", async () => {
+    const extended = withPartialAndModuleActions(recorded);
+    const all = await historyLogs(extended);
+    const read = await readPoolHistory(
+      logSource(all, 4),
+      range(extended, lastBlock(all)),
+    );
+    expect(read).toEqual(extended);
+    expect(
+      read.actions.slice(recorded.actions.length).map((a) => a.circuit),
+    ).toEqual([
+      "posting",
+      "posting",
+      "adaptor",
+      "publicPayment",
+      "settle",
+      "posting",
+      "settle",
+    ]);
+  });
+
+  it("passes over public-payer escrows and refunds, which write no leaf and spend no note", async () => {
+    const extra = new Interface([
+      "event PostingPaid(bytes32 indexed leaf, bytes32 indexed core, uint256 assetId, uint256 value, uint256 minValue, address refundTo, uint64 expiry)",
+      "event PostingRefunded(bytes32 indexed leaf, address refundTo, uint256 value)",
+    ]);
+    const rows = [
+      extra.encodeEventLog("PostingPaid", [
+        `0x${"33".repeat(32)}`,
+        `0x${"44".repeat(32)}`,
+        1n,
+        5n,
+        1n,
+        POOL,
+        9n,
+      ]),
+      extra.encodeEventLog("PostingRefunded", [
+        `0x${"33".repeat(32)}`,
+        POOL,
+        5n,
+      ]),
+    ].map((e, index) => ({
+      address: POOL,
+      blockNumber: lastBlock(logs) + 1,
+      index,
+      removed: false,
+      ...e,
+    }));
+    const all = [...logs, ...rows];
+    expect(
+      await readPoolHistory(
+        logSource(all, 1_000),
+        range(recorded, lastBlock(all), 1_000),
+      ),
+    ).toEqual(recorded);
+  });
+
+  it("refuses a completion that does not follow its note, a settlement whose count differs and one cut short", async () => {
+    const extended = withPartialAndModuleActions(recorded);
+    const all = await historyLogs(extended);
+    const read = (l: readonly ChainLog[]) =>
+      readPoolHistory(
+        logSource(l, 1_000),
+        range(extended, lastBlock(l), 1_000),
+      );
+    const name = (l: ChainLog) => POOL_EVENTS.parseLog(l)?.name;
+    const completedAt = all.findIndex((l) => name(l) === "NoteCompleted");
+    const moved = [...all];
+    [moved[completedAt - 1], moved[completedAt]] = [
+      { ...moved[completedAt], index: moved[completedAt - 1].index },
+      { ...moved[completedAt - 1], index: moved[completedAt].index },
+    ];
+    await expect(read(moved)).rejects.toThrow(/does not follow that leaf/);
+
+    const settled = all.findIndex((l) => name(l) === "ModuleSettled");
+    const parsed = POOL_EVENTS.parseLog(all[settled])!;
+    const wrongCount = [...all];
+    wrongCount[settled] = {
+      ...all[settled],
+      ...POOL_EVENTS.encodeEventLog("ModuleSettled", [
+        parsed.args.controller,
+        parsed.args.firstLeafIndex,
+        parsed.args.outputCount + 1n,
+      ]),
+    };
+    await expect(read(wrongCount)).rejects.toThrow(/names 5 notes/);
+
+    await expect(read(all.slice(0, settled))).rejects.toThrow(
+      /end without a ModuleSettled; read past/,
+    );
+    await expect(read(all.filter((_, i) => i !== settled))).rejects.toThrow(
+      /end at .* without a ModuleSettled/,
+    );
   });
 
   it("refuses an action whose rows match no note circuit", async () => {
@@ -184,7 +250,7 @@ describe("pool history from chain logs", () => {
     ).rejects.toThrow(/which no note circuit does|follows an output/);
   });
 
-  it("refuses a nullifier after an output of its action, a foreign genesis leaf and a bad range", async () => {
+  it("refuses a nullifier after an output that no settlement closes, a foreign genesis leaf and a bad range", async () => {
     const all = range(recorded, lastBlock(logs), 1_000);
     const firstWithdraw = recorded.actions.findIndex(
       (a) => a.circuit === "withdraw",
@@ -195,7 +261,8 @@ describe("pool history from chain logs", () => {
       )
       .filter((i) => i >= 0);
     const r = records[firstWithdraw];
-    // A withdraw writes record, nullifier, note; swapping the last two keeps the shape but not the order.
+    // A withdraw writes record, nullifier, note; a nullifier after an output can only open a module settlement, and
+    // no ModuleSettled closes it.
     const swapped = [...logs];
     [swapped[r + 1], swapped[r + 2]] = [
       { ...logs[r + 2], index: logs[r + 1].index },
@@ -203,7 +270,7 @@ describe("pool history from chain logs", () => {
     ];
     await expect(
       readPoolHistory(logSource(swapped, 1_000), all),
-    ).rejects.toThrow(/follows an output of the same action/);
+    ).rejects.toThrow(/end at .* without a ModuleSettled/);
 
     const genesis = logs.findIndex(
       (l) => POOL_EVENTS.parseLog(l)?.name === "GenesisSeeded",

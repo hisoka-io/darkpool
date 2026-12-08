@@ -21,7 +21,11 @@ export type PoolCircuit =
   | "withdraw"
   | "transfer"
   | "split"
-  | "join";
+  | "join"
+  | "adaptor"
+  | "posting"
+  | "publicPayment"
+  | "settle";
 
 /** A self output (`NewNote`): position is its place in the circuit's statement. */
 export interface SelfOutputRow {
@@ -45,14 +49,32 @@ export interface PaymentOutputRow {
   readonly ciphertext: readonly bigint[];
 }
 
-export type OutputRow = SelfOutputRow | PaymentOutputRow;
+/** A completed partial note (`NewNote` then `NoteCompleted`): its keystream seed is the `core` the completion names. */
+export interface CompletedOutputRow {
+  readonly kind: "completed";
+  readonly position: bigint;
+  readonly leafIndex: bigint;
+  readonly leaf: bigint;
+  readonly ephX: bigint;
+  readonly ciphertext: readonly bigint[];
+  readonly core: bigint;
+}
 
+export type OutputRow = SelfOutputRow | PaymentOutputRow | CompletedOutputRow;
+
+/**
+ * One action as the pool logged it. `adaptor` is a withdraw to an adaptor: its change, then the partial notes it
+ * completed. `posting` is a posting proof's sender record alone: an adaptor spend logs one per core before its own.
+ * `publicPayment` is a completed public-payer escrow: its posting's sender record, then the note. `settle` is a
+ * settlement module's action: its nullifiers and notes carry no sender record of the pool's.
+ */
 export interface PoolActionRow {
   readonly circuit: PoolCircuit;
   /** In statement order: the first is the action's anchor. */
   readonly nullifiers: readonly bigint[];
   readonly outputs: readonly OutputRow[];
-  readonly record: SenderRecord;
+  /** Null for a module settlement only. */
+  readonly record: SenderRecord | null;
 }
 
 /** The pool seeds a genesis leaf at index 0 (`newSeededTree`), so the first output of the first action is leaf 1. */
@@ -87,16 +109,52 @@ export interface PoolHistory {
   };
 }
 
-// The outputs each circuit publishes, in statement order (transfer: payment 0, change 1).
+/** DarkPoolAdmin MAX_COMPLETION_CORES: partial notes one adaptor spend completes. */
+export const MAX_COMPLETION_CORES = 4;
+/** DarkPoolAdmin MAX_MODULE_NULLIFIERS and MAX_MODULE_OUTPUTS. */
+export const MAX_MODULE_NULLIFIERS = 16;
+export const MAX_MODULE_OUTPUTS = 16;
+
+// The outputs each action publishes, in statement order (transfer: payment 0, change 1), for `count` outputs logged.
+// Null when no action of that circuit publishes `count` outputs.
 const SHAPE: Record<
   PoolCircuit,
-  { inputs: number; outputs: OutputRow["kind"][] }
+  {
+    inputs: (n: number) => boolean;
+    outputs: (count: number) => OutputRow["kind"][] | null;
+  }
 > = {
-  deposit: { inputs: 0, outputs: ["self"] },
-  withdraw: { inputs: 1, outputs: ["self"] },
-  transfer: { inputs: 1, outputs: ["payment", "self"] },
-  split: { inputs: 1, outputs: ["self", "self"] },
-  join: { inputs: 2, outputs: ["self"] },
+  deposit: { inputs: (n) => n === 0, outputs: fixed(["self"]) },
+  withdraw: { inputs: (n) => n === 1, outputs: fixed(["self"]) },
+  transfer: { inputs: (n) => n === 1, outputs: fixed(["payment", "self"]) },
+  split: { inputs: (n) => n === 1, outputs: fixed(["self", "self"]) },
+  join: { inputs: (n) => n === 2, outputs: fixed(["self"]) },
+  adaptor: {
+    inputs: (n) => n === 1,
+    outputs: (count) =>
+      count >= 2 && count <= 1 + MAX_COMPLETION_CORES
+        ? ["self", ...Array<"completed">(count - 1).fill("completed")]
+        : null,
+  },
+  posting: { inputs: (n) => n === 0, outputs: fixed([]) },
+  publicPayment: { inputs: (n) => n === 0, outputs: fixed(["completed"]) },
+  settle: {
+    inputs: (n) => n >= 1 && n <= MAX_MODULE_NULLIFIERS,
+    outputs: (count) =>
+      count <= MAX_MODULE_OUTPUTS ? Array<"self">(count).fill("self") : null,
+  },
+};
+
+function fixed(
+  kinds: OutputRow["kind"][],
+): (count: number) => OutputRow["kind"][] | null {
+  return (count) => (count === kinds.length ? kinds : null);
+}
+
+const WORDS: Record<OutputRow["kind"], number> = {
+  self: SELF_WORDS,
+  completed: SELF_WORDS,
+  payment: PAYMENT_WORDS,
 };
 
 function field(where: string, v: bigint): void {
@@ -118,28 +176,33 @@ export function assertPoolHistory(history: PoolHistory): void {
       throw new PoolHistoryError(
         `action ${i}: unknown circuit ${String(a.circuit)}`,
       );
-    if (a.nullifiers.length !== shape.inputs)
+    if (!shape.inputs(a.nullifiers.length))
       throw new PoolHistoryError(
-        `action ${i} (${a.circuit}) has ${a.nullifiers.length} nullifiers, the circuit spends ${shape.inputs}`,
+        `action ${i} (${a.circuit}) has ${a.nullifiers.length} nullifiers, which no ${a.circuit} spends`,
       );
-    if (a.outputs.length !== shape.outputs.length)
+    const kinds = shape.outputs(a.outputs.length);
+    if (kinds === null)
       throw new PoolHistoryError(
-        `action ${i} (${a.circuit}) has ${a.outputs.length} outputs, the circuit mints ${shape.outputs.length}`,
+        `action ${i} (${a.circuit}) has ${a.outputs.length} outputs, which no ${a.circuit} mints`,
+      );
+    if ((a.record === null) !== (a.circuit === "settle"))
+      throw new PoolHistoryError(
+        `action ${i} (${a.circuit}) ${a.record === null ? "has no" : "has a"} sender record; only a module settlement has none`,
       );
     a.nullifiers.forEach((n, j) => field(`action ${i} nullifier ${j}`, n));
-    a.record.forEach((h, j) => field(`action ${i} record half ${j}`, h));
+    a.record?.forEach((h, j) => field(`action ${i} record half ${j}`, h));
     a.outputs.forEach((o, j) => {
       const where = `action ${i} output ${j}`;
-      if (o.kind !== shape.outputs[j] || o.position !== BigInt(j))
+      if (o.kind !== kinds[j] || o.position !== BigInt(j))
         throw new PoolHistoryError(
-          `${where} is a ${o.kind} output at position ${o.position}; ${a.circuit} mints a ${shape.outputs[j]} output at position ${j}`,
+          `${where} is a ${o.kind} output at position ${o.position}; ${a.circuit} mints a ${kinds[j]} output at position ${j}`,
         );
       if (o.leafIndex !== nextLeaf)
         throw new PoolHistoryError(
           `${where} has leaf index ${o.leafIndex}, expected ${nextLeaf}: an output is missing or out of order`,
         );
       nextLeaf++;
-      const words = o.kind === "self" ? SELF_WORDS : PAYMENT_WORDS;
+      const words = WORDS[o.kind];
       if (o.ciphertext.length !== words)
         throw new PoolHistoryError(
           `${where} carries ${o.ciphertext.length} words, not ${words}`,
@@ -147,6 +210,7 @@ export function assertPoolHistory(history: PoolHistory): void {
       [o.leaf, o.ephX, ...o.ciphertext].forEach((w) => field(where, w));
       if (o.kind === "payment")
         [o.tag, o.cekWrap].forEach((w) => field(where, w));
+      if (o.kind === "completed") field(where, o.core);
     });
   });
   field("keystore root", history.keystore.root);
@@ -168,7 +232,7 @@ export function assertPoolHistory(history: PoolHistory): void {
 
 // JSON form: every word as a 0x-prefixed lowercase hex string, so a recorded history round-trips exactly.
 
-type Json = string | number | Json[] | { [k: string]: Json };
+type Json = string | number | null | Json[] | { [k: string]: Json };
 
 const hex = (v: bigint): string => `0x${v.toString(16)}`;
 
@@ -202,15 +266,22 @@ function outputJson(o: OutputRow): Json {
     leafIndex: hex(o.leafIndex),
     leaf: hex(o.leaf),
   };
-  return o.kind === "self"
-    ? { ...common, ephX: hex(o.ephX), ciphertext: o.ciphertext.map(hex) }
-    : {
-        ...common,
-        tag: hex(o.tag),
-        ephX: hex(o.ephX),
-        cekWrap: hex(o.cekWrap),
-        ciphertext: o.ciphertext.map(hex),
-      };
+  if (o.kind === "self")
+    return { ...common, ephX: hex(o.ephX), ciphertext: o.ciphertext.map(hex) };
+  if (o.kind === "completed")
+    return {
+      ...common,
+      ephX: hex(o.ephX),
+      ciphertext: o.ciphertext.map(hex),
+      core: hex(o.core),
+    };
+  return {
+    ...common,
+    tag: hex(o.tag),
+    ephX: hex(o.ephX),
+    cekWrap: hex(o.cekWrap),
+    ciphertext: o.ciphertext.map(hex),
+  };
 }
 
 export function poolHistoryToJson(history: PoolHistory): string {
@@ -225,7 +296,7 @@ export function poolHistoryToJson(history: PoolHistory): string {
     actions: history.actions.map((a) => ({
       circuit: a.circuit,
       nullifiers: a.nullifiers.map(hex),
-      record: a.record.map(hex),
+      record: a.record === null ? null : a.record.map(hex),
       outputs: a.outputs.map(outputJson),
     })),
     keystore: {
@@ -279,10 +350,13 @@ export function poolHistoryFromJson(text: string): PoolHistory {
         throw new PoolHistoryError(
           `action ${i} circuit is not one of ${Object.keys(SHAPE).join(", ")}`,
         );
-      const record = arr(a.record, `action ${i} record`).map((w) =>
-        word(w, `action ${i} record`),
-      );
-      if (record.length !== 2)
+      const record =
+        a.record === null
+          ? null
+          : arr(a.record, `action ${i} record`).map((w) =>
+              word(w, `action ${i} record`),
+            );
+      if (record !== null && record.length !== 2)
         throw new PoolHistoryError(
           `action ${i} record has ${record.length} halves`,
         );
@@ -291,7 +365,7 @@ export function poolHistoryFromJson(text: string): PoolHistory {
         nullifiers: arr(a.nullifiers, `action ${i} nullifiers`).map((w) =>
           word(w, `action ${i} nullifier`),
         ),
-        record: [record[0], record[1]],
+        record: record === null ? null : [record[0], record[1]],
         outputs: arr(a.outputs, `action ${i} outputs`).map(
           (x, j): OutputRow => {
             const o = obj(x, `action ${i} output ${j}`);
@@ -309,6 +383,8 @@ export function poolHistoryFromJson(text: string): PoolHistory {
               ciphertext,
             };
             if (o.kind === "self") return { kind: "self", ...base };
+            if (o.kind === "completed")
+              return { kind: "completed", ...base, core: w("core") };
             if (o.kind === "payment")
               return {
                 kind: "payment",
@@ -317,7 +393,7 @@ export function poolHistoryFromJson(text: string): PoolHistory {
                 cekWrap: w("cekWrap"),
               };
             throw new PoolHistoryError(
-              `action ${i} output ${j} kind is not self or payment`,
+              `action ${i} output ${j} kind is not self, payment or completed`,
             );
           },
         ),

@@ -61,6 +61,7 @@ import type { RestoredDepositLane } from "./depositLanes.js";
 import {
   assertPoolHistory,
   KEYSTORE_OP_REGISTER,
+  type OutputRow,
   type PaymentOutputRow,
   type PoolHistory,
   PoolHistoryError,
@@ -85,7 +86,13 @@ export interface RestoredSentPayment {
   readonly opened: OpenedNote;
 }
 
-export type HeldApartReason = "OWNER_NOT_THIS_ADDRESS" | "DOES_NOT_OPEN";
+/** `PARTIAL_NOTE`: a partial note this wallet's spend completed through an adaptor. It opens with the posting's
+ *  ephemeral, which the wallet keeps with the spend and does not derive from the seed, so a seed-only restore finds
+ *  its leaf and holds it here. */
+export type HeldApartReason =
+  | "OWNER_NOT_THIS_ADDRESS"
+  | "DOES_NOT_OPEN"
+  | "PARTIAL_NOTE";
 
 /** A row found under one of the wallet's tags or ephemerals that is not a plain note of it: a payer crossing tags
  *  (the Janus check), a row that does not open, or a note to an account the restore did not find. Never shown as a
@@ -251,7 +258,7 @@ export async function restoreAccount(
         const list = paymentsByTag.get(row.tag) ?? [];
         list.push({ action: i, row });
         paymentsByTag.set(row.tag, list);
-      } else if (a.circuit === "deposit") {
+      } else if (a.circuit === "deposit" && row.kind === "self") {
         const list = depositsByEphX.get(row.ephX) ?? [];
         list.push({ action: i, row });
         depositsByEphX.set(row.ephX, list);
@@ -262,7 +269,7 @@ export async function restoreAccount(
   const keystoreAccounts = await restoreKeystoreAccounts(spending, history);
   const heldApart: HeldApartRow[] = [];
   const hold = (
-    at: Located<SelfOutputRow | PaymentOutputRow>,
+    at: Located<OutputRow>,
     d: bigint | null,
     reason: HeldApartReason,
   ) =>
@@ -394,8 +401,16 @@ export async function restoreAccount(
     processed.add(i);
     const tx = await transactionSecrets(fvk, nf);
     for (const row of action.outputs) {
+      if (row.kind === "completed") {
+        hold({ action: i, row }, spender.d, "PARTIAL_NOTE");
+        continue;
+      }
       const at = { action: i, row };
       if (row.kind === "payment") {
+        if (action.record === null) {
+          hold(at, spender.d, "DOES_NOT_OPEN");
+          continue;
+        }
         let recovered:
           | Awaited<ReturnType<typeof recoverSentPayment>>
           | undefined;
@@ -466,10 +481,10 @@ export async function restoreAccount(
 
   const byLeaf = (a: { leafIndex: bigint }, b: { leafIndex: bigint }) =>
     a.leafIndex < b.leafIndex ? -1 : a.leafIndex > b.leafIndex ? 1 : 0;
-  const lastAction = history.actions.at(-1);
+  const lastOutput = history.actions.flatMap((a) => a.outputs).at(-1);
   return {
     account: spending.account,
-    throughLeaf: lastAction?.outputs.at(-1)?.leafIndex ?? 0n,
+    throughLeaf: lastOutput?.leafIndex ?? 0n,
     addresses: [...formsSeen.values()].sort((a, b) =>
       a.d < b.d ? -1 : a.d > b.d ? 1 : 0,
     ),

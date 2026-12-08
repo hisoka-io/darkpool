@@ -17,6 +17,7 @@ import type {
   MockERC20,
   ScriptedAdaptor,
 } from "../../typechain-types";
+import { readPoolHistory } from "@hisoka/wallets/state";
 import { deployStubbedPool } from "../helpers/settlementFixtures";
 import {
   COMPLIANCE_SECRET,
@@ -698,6 +699,89 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
     escrowed -= 500n;
     live.set(inAddr, live.get(inAddr)! + 500n);
     await holds();
+  });
+
+  it("a wallet reads the pool's history through adaptor spends and public payments from its logs", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const inAddr = await f.token.getAddress();
+    await f.send(
+      await f.spend({
+        value: 100n,
+        data: adaptorData([outAddr, inAddr], [90n, 40n]),
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: outAddr,
+            minValue: 1n,
+          },
+          {
+            partial: await partialNote(freshWord()),
+            asset: inAddr,
+            minValue: 0n,
+          },
+        ],
+      }),
+    );
+    const payee = await partialNote(freshWord());
+    const now = BigInt((await ethers.provider.getBlock("latest"))!.timestamp);
+    const terms = {
+      core: payee.core,
+      assetId: assetId(inAddr, f.chainId),
+      minValue: 1n,
+      refundTo: f.admin.address,
+      expiry: now + 3600n,
+    };
+    await f.darkPool.payPosting(terms, 500n);
+    const [cx, cy] = await f.darkPool.complianceKey();
+    await f.darkPool.completePosting(terms, 500n, {
+      proof: "0x",
+      publicInputs: [
+        b32(
+          boundParamsHash({
+            chainId: f.chainId,
+            pool: f.pool,
+            circuitId: CIRCUIT_POSTING,
+            ctx: OPEN_CONTEXT,
+            actionParams: postingActionParams(
+              terms.core,
+              terms.assetId,
+              terms.minValue,
+              terms.refundTo,
+              terms.expiry,
+            ),
+          }),
+        ),
+        b32(cx),
+        b32(cy),
+        b32(payee.core),
+        b32(payee.ephX),
+        ...payee.ciphertext.map(b32),
+      ],
+      ctx: OPEN_CONTEXT,
+    });
+    const toBlock = await ethers.provider.getBlockNumber();
+    const history = await readPoolHistory(ethers.provider, {
+      chainId: f.chainId,
+      pool: f.pool,
+      keystore: await f.keystore.getAddress(),
+      fromBlock: 0,
+      keystoreFromBlock: 0,
+      toBlock,
+      keystoreRoot: BigInt(await f.keystore.currentRoot()),
+      maxBlockSpan: 1_000,
+    });
+    expect(history.actions.map((a) => a.circuit)).to.deep.equal([
+      "deposit",
+      "posting",
+      "posting",
+      "adaptor",
+      "publicPayment",
+    ]);
+    const paid = history.actions.at(-1)!.outputs[0];
+    expect(paid.kind).to.equal("completed");
+    expect(paid.kind === "completed" && paid.core).to.equal(payee.core);
+    expect(paid.leaf).to.equal(await leafOf(payee.core, terms.assetId, 500n));
   });
 
   it("refuses a token that reports 2^128 more than it sent", async function () {

@@ -10,6 +10,9 @@ import {
   restoreSeed,
 } from "../state";
 import { LiveWallet, SimulatedPool } from "./helpers/pool";
+import { withPartialAndModuleActions } from "./helpers/chainLogs";
+import { ComplianceKeyRing } from "../state/complianceKeys";
+import { ownedNullifier } from "../tx/outputs";
 
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -290,6 +293,93 @@ describe("seed-only restore", () => {
       C2,
     ])
       expect(text).not.toContain(secret.toString(16));
+  }, 60_000);
+
+  it("reads through adaptor spends, public payments and module settlements, and holds its own completed notes apart", async () => {
+    const history = s.pool.history();
+    const unspent = alice.notes.find((n) => n.spentIn === null)!;
+    const nf = await ownedNullifier(
+      (await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null))
+        .fullViewingKey,
+      history.chainId,
+      unspent,
+      ComplianceKeyRing.from(history.complianceKeys).byX(unspent.note.cMintX),
+    );
+    const extended = withPartialAndModuleActions(history);
+    const last = extended.actions.flatMap((a) => a.outputs).at(-1)!;
+    const word = (k: bigint) => 0x5e1fn + k;
+    const own = {
+      ...extended,
+      actions: [
+        ...extended.actions,
+        {
+          circuit: "adaptor" as const,
+          nullifiers: [nf],
+          outputs: [
+            {
+              kind: "self" as const,
+              position: 0n,
+              leafIndex: last.leafIndex + 1n,
+              leaf: word(1n),
+              ephX: word(2n),
+              ciphertext: [3n, 4n, 5n, 6n, 7n].map(word),
+            },
+            {
+              kind: "completed" as const,
+              position: 1n,
+              leafIndex: last.leafIndex + 2n,
+              leaf: word(8n),
+              ephX: word(9n),
+              ciphertext: [10n, 11n, 12n, 13n, 14n].map(word),
+              core: word(15n),
+            },
+          ],
+          record: [word(16n), word(17n)] as [bigint, bigint],
+        },
+        // A posting's record last: it adds no leaf, so the restore still reads through the completed note.
+        {
+          circuit: "posting" as const,
+          nullifiers: [],
+          outputs: [],
+          record: [word(18n), word(19n)] as [bigint, bigint],
+        },
+      ],
+    };
+    const adaptorAction = own.actions.length - 2;
+    const [restored] = await restoreSeed(
+      await SeedRoot.fromMnemonic(ALICE),
+      poolHistoryFromJson(poolHistoryToJson(own)),
+    );
+    expect(restored.throughLeaf).toBe(last.leafIndex + 2n);
+    const spender = restored.notes.find(
+      (n) => n.leafIndex === unspent.leafIndex,
+    )!;
+    expect(spender.spentIn).toBe(adaptorAction);
+    expect(
+      restored.heldApart.filter((h) => h.action === adaptorAction),
+    ).toEqual([
+      {
+        action: adaptorAction,
+        position: 0n,
+        leafIndex: last.leafIndex + 1n,
+        d: unspent.d,
+        reason: "DOES_NOT_OPEN",
+      },
+      {
+        action: adaptorAction,
+        position: 1n,
+        leafIndex: last.leafIndex + 2n,
+        d: unspent.d,
+        reason: "PARTIAL_NOTE",
+      },
+    ]);
+    const others = (r: RestoredAccount) =>
+      restoredView({
+        ...r,
+        notes: r.notes.filter((n) => n.leafIndex !== unspent.leafIndex),
+        heldApart: r.heldApart.filter((h) => h.action !== adaptorAction),
+      });
+    expect(others(restored)).toEqual(others(alice));
   }, 60_000);
 
   it("restores a join whose second input it found before its first", async () => {
