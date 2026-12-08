@@ -66,11 +66,19 @@ run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
     ).deploy(
       chain.rp.addresses.pool,
     )) as unknown as SettlementControllerHarness;
+    // One module per verifier: the bare-settle harness gets its own instance of the same generated verifier.
+    const harnessVerifier = await (
+      await (
+        await ethers.getContractFactory(
+          "contracts/verifiers/KageVerifier.sol:HonkVerifier",
+        )
+      ).deploy()
+    ).getAddress();
     await govern(
       chain,
       chain.registry.interface.encodeFunctionData("registerSettlementModule", [
         await harness.getAddress(),
-        chain.kageVerifier,
+        harnessVerifier,
         2,
         4,
         2,
