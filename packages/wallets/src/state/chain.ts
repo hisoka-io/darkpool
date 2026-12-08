@@ -5,7 +5,9 @@
  * next record. A completed partial note is a `NewNote` followed by the `NoteCompleted` naming its core. A settlement
  * module's action emits no record: its nullifiers, then its notes, then `ModuleSettled`; a nullifier that cannot
  * belong to the open action (it follows an output, or no record came yet) starts one. Public-payer escrows and refunds
- * write no leaf and spend no note, so the reader passes over them. The result passes `assertPoolHistory`, and the
+ * write no leaf and spend no note: the reader decodes them and adds no row. Every other pool event is one the pool
+ * declares and the reader names in `POOL_PASSIVE_EVENTS`; a pool log matching neither list is refused, so a new or
+ * renamed event fails the read instead of being skipped. The result passes `assertPoolHistory`, and the
  * keystore's events replay from the empty root to the keystore's root at the last block read, so a missing or
  * reordered log fails here.
  */
@@ -35,6 +37,41 @@ export const POOL_EVENTS = new Interface([
   "event NoteCompleted(uint256 indexed leafIndex, bytes32 indexed core)",
   "event ModuleSettled(address indexed controller, uint256 firstLeafIndex, uint256 outputCount)",
   "event KeystoreFailover(address successor, uint256 until)",
+  "event PostingPaid(bytes32 indexed escrow, bytes32 indexed leaf, bytes32 indexed core, uint256 assetId, uint256 value, uint256 minValue, address refundTo, uint64 expiry)",
+  "event PostingRefunded(bytes32 indexed escrow, bytes32 indexed leaf, address refundTo, uint256 value)",
+]);
+
+/** The pool's other events: administration, pauses and deposits/withdrawals, which change no history row. Together with
+ *  `POOL_EVENTS` this is every event DarkPool's ABI declares. */
+export const POOL_PASSIVE_EVENTS = new Interface([
+  "event AssetPolicyUpdated(address previousPolicy, address policy)",
+  "event CheckpointSaved(bytes32 indexed root, uint256 leafCount)",
+  "event DefaultAdminDelayChangeCanceled()",
+  "event DefaultAdminDelayChangeScheduled(uint48 newDelay, uint48 effectSchedule)",
+  "event DefaultAdminTransferCanceled()",
+  "event DefaultAdminTransferScheduled(address indexed newAdmin, uint48 acceptSchedule)",
+  "event Deposited(address indexed depositor, address indexed asset, uint256 value)",
+  "event ExitCircuitReopened(uint256 indexed circuitId)",
+  "event ExitCircuitSuspended(uint256 indexed circuitId, uint256 until)",
+  "event HardPaused(address indexed by, uint256 until)",
+  "event HardPauseLifted(address indexed by)",
+  "event HookRootChanged(uint256 previousHookRoot, uint256 hookRoot, uint64 previousExpiresAt)",
+  "event Initialized(uint64 version)",
+  "event KernelFrozen(address indexed by)",
+  "event KeystoreAdopted(address keystore)",
+  "event ModuleDisabled(address indexed controller, address by)",
+  "event ModuleEnabled(address indexed controller)",
+  "event ModuleRegistered(address indexed controller, address verifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture)",
+  "event ModuleVerifierUpdated(address indexed controller, address verifier)",
+  "event Paused(address account)",
+  "event PreviousComplianceKeyRevoked(uint256 version)",
+  "event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole)",
+  "event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender)",
+  "event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender)",
+  "event Unpaused(address account)",
+  "event Upgraded(address indexed implementation)",
+  "event VerifierUpdated(uint256 indexed circuitId, address previousVerifier, address verifier)",
+  "event Withdrawal(bytes32 indexed nullifierHash, address indexed recipient, address relayer)",
 ]);
 
 export const KEYSTORE_EVENTS = new Interface([
@@ -207,7 +244,12 @@ export async function readPoolHistory(
     }
     if (emitter !== pool) continue;
     const parsed = POOL_EVENTS.parseLog(log);
-    if (parsed === null) continue;
+    if (parsed === null) {
+      if (POOL_PASSIVE_EVENTS.parseLog(log) !== null) continue;
+      throw new PoolHistoryError(
+        `pool log at ${where(log)} has topic ${log.topics[0] ?? "(none)"}, an event this reader does not know; update the reader to the pool's ABI`,
+      );
+    }
     const a = parsed.args;
     switch (parsed.name) {
       case "GenesisSeeded":
@@ -333,8 +375,13 @@ export async function readPoolHistory(
         throw new PoolHistoryError(
           `a KeystoreFailover to ${getAddress(a.successor)} at ${where(log)}: spends read that keystore until ${a.until}, and this reader reads only ${keystore}, so accounts registered or rotated there would be missing from the restore`,
         );
-      default:
+      case "PostingPaid":
+      case "PostingRefunded":
         break;
+      default:
+        throw new PoolHistoryError(
+          `pool event ${parsed.name} at ${where(log)} has no case in the reader`,
+        );
     }
   }
   if (settling !== null)

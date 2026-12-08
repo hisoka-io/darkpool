@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   type ChainLog,
   POOL_EVENTS,
+  POOL_PASSIVE_EVENTS,
   type PoolHistory,
   poolHistoryFromJson,
   PoolHistoryError,
@@ -158,14 +159,13 @@ describe("pool history from chain logs", () => {
     ]);
   });
 
-  it("passes over public-payer escrows and refunds, which write no leaf and spend no note", async () => {
-    const extra = new Interface([
-      "event PostingPaid(bytes32 indexed leaf, bytes32 indexed core, uint256 assetId, uint256 value, uint256 minValue, address refundTo, uint64 expiry)",
-      "event PostingRefunded(bytes32 indexed leaf, address refundTo, uint256 value)",
-    ]);
+  it("decodes public-payer escrows and refunds, which write no leaf and spend no note, and refuses an unknown pool event", async () => {
+    const escrow = `0x${"22".repeat(32)}`;
+    const leaf = `0x${"33".repeat(32)}`;
     const rows = [
-      extra.encodeEventLog("PostingPaid", [
-        `0x${"33".repeat(32)}`,
+      POOL_EVENTS.encodeEventLog("PostingPaid", [
+        escrow,
+        leaf,
         `0x${"44".repeat(32)}`,
         1n,
         5n,
@@ -173,11 +173,8 @@ describe("pool history from chain logs", () => {
         POOL,
         9n,
       ]),
-      extra.encodeEventLog("PostingRefunded", [
-        `0x${"33".repeat(32)}`,
-        POOL,
-        5n,
-      ]),
+      POOL_EVENTS.encodeEventLog("PostingRefunded", [escrow, leaf, POOL, 5n]),
+      POOL_PASSIVE_EVENTS.encodeEventLog("Paused", [POOL]),
     ].map((e, index) => ({
       address: POOL,
       blockNumber: lastBlock(logs) + 1,
@@ -192,6 +189,26 @@ describe("pool history from chain logs", () => {
         range(recorded, lastBlock(all), 1_000),
       ),
     ).toEqual(recorded);
+
+    const stale = new Interface([
+      "event PostingRefunded(bytes32 indexed leaf, address refundTo, uint256 value)",
+    ]).encodeEventLog("PostingRefunded", [leaf, POOL, 5n]);
+    const unknown = [
+      ...logs,
+      {
+        address: POOL,
+        blockNumber: lastBlock(logs) + 1,
+        index: 0,
+        removed: false,
+        ...stale,
+      },
+    ];
+    await expect(
+      readPoolHistory(
+        logSource(unknown, 1_000),
+        range(recorded, lastBlock(unknown), 1_000),
+      ),
+    ).rejects.toThrow(/an event this reader does not know/);
   });
 
   it("refuses a completion that does not follow its note, a settlement whose count differs and one cut short", async () => {
