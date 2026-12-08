@@ -162,6 +162,25 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     deployTxHash = d.deployTxHash;
   });
 
+  it("initialize refuses a keystore with no code, and the live proxy cannot be re-initialized to one", async function () {
+    const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
+    const factory = await ethers.getContractFactory("DarkPool", {
+      libraries: await deployDarkPoolLibraries(await pos.getAddress()),
+    });
+    const codeless = { ...initParams, keystore: outsider.address };
+    await expect(
+      upgrades.deployProxy(factory, [codeless], {
+        kind: "uups",
+        initializer: "initialize",
+        unsafeAllow: ["external-library-linking"],
+      }),
+    ).to.be.revertedWithCustomError(darkpool, "KeystoreHasNoCode");
+    await expect(darkpool.initialize(codeless)).to.be.revertedWithCustomError(
+      darkpool,
+      "InvalidInitialization",
+    );
+  });
+
   it("computes the 7 namespace slot constants from the ERC-7201 formula", function () {
     for (const key of Object.keys(NS) as (keyof typeof NS)[]) {
       expect(erc7201(NS[key]), `${NS[key]} slot`).to.equal(EXPECTED[key]);

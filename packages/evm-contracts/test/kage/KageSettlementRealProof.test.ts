@@ -3,6 +3,7 @@ import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { SETTLE_LAYOUT } from "@hisoka/prover";
 import { b32 } from "../helpers/statement";
+import { deployController } from "../helpers/settlementFixtures";
 import { keySpender, noteLeaf, type Owned } from "../helpers/noteActions";
 import { REAL_KEYSTORE_WINDOW } from "../helpers/realProofPool";
 import {
@@ -168,6 +169,20 @@ describe("Kage settlement with real proofs", function () {
       await expect(settle(swap.proof, pi), `public input [${i}]`).to.be
         .reverted;
     }
+  });
+
+  it("the pool refuses the real settle proof from an EOA and from an unregistered controller", async function () {
+    const [, , , , , stranger] = await ethers.getSigners();
+    const pool = chain.rp.pool;
+    await expect(
+      pool.connect(stranger).settle.staticCall(swap.proof, swap.publicInputs),
+    )
+      .to.be.revertedWithCustomError(pool, "UnknownModule")
+      .withArgs(stranger.address);
+    const unregistered = await deployController(pool);
+    await expect(unregistered.settle.staticCall(swap.proof, swap.publicInputs))
+      .to.be.revertedWithCustomError(pool, "UnknownModule")
+      .withArgs(await unregistered.getAddress());
   });
 
   it("the generated verifier itself refuses each one-word change and a corrupted proof, with its own error", async function () {
