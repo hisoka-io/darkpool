@@ -59,8 +59,6 @@ packages/evm-contracts/scripts/rehearse-local-flows.ts _?multisi[g](note)? 1 loc
 packages/evm-contracts/test/upgrade/DarkPoolUpgrade.slots.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts _?multisi[g](note)? 4 init parameters of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/test/upgrade/FreezeSeams.test.ts _?multisi[g](note)? 14 contract suite that waits for the pool on the current note format and is rewritten with it
-packages/evm-contracts/test/upgrade/VerifierRegistry.test.ts _?multisi[g](note)? 13 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/evm-contracts/test/adversarial/NegativeProofs.test.ts _?multisi[g](note)? 24 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/evm-contracts/test/behaviors/ExitLocks.test.ts _?multisi[g](note)? 3 contract suite that waits for the pool on the current note format and is rewritten with it
 packages/evm-contracts/test/behaviors/PauseHalt.test.ts _?multisi[g](note)? 4 contract suite that waits for the pool on the current note format and is rewritten with it

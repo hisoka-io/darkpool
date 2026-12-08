@@ -517,6 +517,7 @@ contract DarkPool is
         DarkPoolAdmin.setVerifier(
             _verifierStorage(),
             _exitStorage(),
+            _contextStorage(),
             circuitId,
             newVerifier
         );

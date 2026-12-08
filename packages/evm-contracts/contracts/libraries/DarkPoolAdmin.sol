@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, isExitCircuit, moduleContextIndex, moduleStatementLength, pairingKeyWord} from "./CircuitIds.sol";
+import {CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, KEYSTORE_SLOT, isExitCircuit, moduleContextIndex, moduleStatementLength, pairingKeyWord} from "./CircuitIds.sol";
 // solhint-disable-next-line max-line-length
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION, HATCH_WINDOW, HATCH_RATE_BPS, BPS} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
@@ -122,9 +122,14 @@ library DarkPoolAdmin {
     function setVerifier(
         DarkPool.VerifierStorage storage v,
         ExitControls.ExitStorage storage $,
+        DarkPool.ContextStorage storage c,
         uint256 circuitId,
         address newVerifier
     ) external {
+        if (circuitId == KEYSTORE_SLOT) {
+            _adoptKeystore($, c, newVerifier);
+            return;
+        }
         if (newVerifier == address(0)) {
             _suspendExit($, circuitId);
             return;
@@ -152,6 +157,27 @@ library DarkPoolAdmin {
             mask == 0 &&
             block.timestamp >= $.hardPausedUntil &&
             $.failoverKeystore == address(0)
+        ) _endClosure($);
+    }
+
+    /// @dev After the kernel freeze only: before it the keystore changes through an implementation upgrade. Ends a
+    ///      running failover, and the closure episode with it when the failover was all that kept the episode open, as
+    ///      a lift does.
+    function _adoptKeystore(
+        ExitControls.ExitStorage storage $,
+        DarkPool.ContextStorage storage c,
+        address successor
+    ) private {
+        if (!$.kernelFrozen) revert ExitControls.KernelNotFrozen();
+        if (successor.code.length == 0) revert DarkPool.KeystoreHasNoCode();
+        c.keystore = successor;
+        emit ExitControls.KeystoreAdopted(successor);
+        if ($.failoverKeystore == address(0)) return;
+        $.failoverKeystore = address(0);
+        if (
+            block.timestamp < $.closureEndsAt &&
+            $.suspendedExits == 0 &&
+            block.timestamp >= $.hardPausedUntil
         ) _endClosure($);
     }
 

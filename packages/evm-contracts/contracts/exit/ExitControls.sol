@@ -63,6 +63,7 @@ abstract contract ExitControls is
     error RegistryUnreadable(address registry);
     error KernelSunsetNotReached(uint256 kernelSunsetAt);
     error KernelUpgradesFrozen();
+    error KernelNotFrozen();
 
     event HardPaused(address indexed by, uint256 until);
     event HardPauseLifted(address indexed by);
@@ -70,6 +71,7 @@ abstract contract ExitControls is
     event ExitCircuitSuspended(uint256 indexed circuitId, uint256 until);
     event ExitCircuitReopened(uint256 indexed circuitId);
     event KeystoreFailover(address successor, uint256 until);
+    event KeystoreAdopted(address keystore);
 
     /// @dev `base` is the asset's pool balance at the first hatch withdraw of pause episode `epoch`; `used` is what
     ///      left in window `window`.
