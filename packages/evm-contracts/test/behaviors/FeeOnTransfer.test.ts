@@ -1,30 +1,55 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { publicKey, Fr } from "@hisoka/wallets";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { fixedBase } from "@hisoka/wallets/note";
+import { hashUniswapIntent, SwapType } from "@hisoka/adaptors";
 import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import {
-  b32,
   deployController,
   deployStubbedPool,
   NO_BOUND,
 } from "../helpers/settlementFixtures";
-import { toFr, addressToFr, packParents } from "@hisoka/wallets";
-import { proveDeposit, proveWithdraw } from "@hisoka/prover";
-import { hashUniswapIntent, SwapType } from "@hisoka/adaptors";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender } from "../helpers/noteActions";
+import {
+  OPEN_CONTEXT,
+  assetId,
+  b32,
+  currentSpendWords,
+  depositStatement,
+  moduleStatement,
+  withdrawActionParams,
+} from "../helpers/statement";
 import { MockFeeOnTransferERC20 } from "../../typechain-types";
 
-// A real derived key: publicTransfer rejects an off-curve escrow destination, which would mask the fee check.
-const FOT_OWNER = publicKey(new Fr(0x1234n));
+const C_SECRET = 0xf07n;
+const NULLIFIER = 8;
 
 describe("DarkPool Behavior: fee-on-transfer rejection", function () {
+  this.timeout(600_000);
+
+  async function realPool() {
+    const [admin, pauser, upgrader, hardPauser, alice] =
+      await ethers.getSigners();
+    const rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
+    });
+    // A real Grumpkin point: publicTransfer rejects an off-curve escrow destination, which would mask the fee check.
+    const fotOwner = await fixedBase(0x1234n);
+    return {
+      rp,
+      darkPool: rp.pool,
+      token: rp.token,
+      admin,
+      alice,
+      owner: await keySpender(0xf0f0n, 0x0f0f0n),
+      fotOwner: [fotOwner.x, fotOwner.y] as const,
+    };
+  }
+
   async function deployFoT(feeBps: number): Promise<MockFeeOnTransferERC20> {
     const FoT = await ethers.getContractFactory("MockFeeOnTransferERC20");
     return (await FoT.deploy(
@@ -35,40 +60,37 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
     )) as unknown as MockFeeOnTransferERC20;
   }
 
-  async function buildDepositProof(tokenAddr: string, amount: bigint) {
-    const built = await mintSelfNote(
-      evenYEphemeral(12345n),
-      amount,
-      toFr(456n),
-      addressToFr(tokenAddr),
-    );
-    return proveDeposit({
-      compliancePk: COMPLIANCE_PK,
-      note: built.note,
-      eph: built.eph,
-    });
-  }
-
   it("rejects a fee-on-transfer token at deposit", async function () {
-    const { darkPool, alice } = await loadFixture(deployDarkPoolFixture);
+    const { rp, darkPool, alice, owner } = await loadFixture(realPool);
     const fot = await deployFoT(100);
     const amount = ethers.parseEther("100");
     await fot.mint(alice.address, amount);
-    const proof = await buildDepositProof(await fot.getAddress(), amount);
+    const { proof } = await rp.depositProof(
+      owner,
+      amount,
+      OPEN_CONTEXT,
+      undefined,
+      assetId(await fot.getAddress(), rp.chainId),
+    );
     await fot.connect(alice).approve(await darkPool.getAddress(), amount);
 
     await expect(
-      darkPool.connect(alice).deposit(proof.proof, proof.publicInputs),
+      darkPool
+        .connect(alice)
+        .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
     ).to.be.revertedWithCustomError(darkPool, "FeeOnTransferUnsupported");
   });
 
   it("still accepts a standard ERC20 deposit", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
-    await makeDeposit(darkPool, token, alice, ethers.parseEther("10"));
+    const { rp, darkPool, owner } = await loadFixture(realPool);
+    const { proof } = await rp.depositProof(owner, ethers.parseEther("10"));
+    await expect(
+      darkPool.deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
+    ).to.emit(darkPool, "Deposited");
   });
 
   it("rejects a fee-on-transfer token at publicTransfer", async function () {
-    const { darkPool, alice } = await loadFixture(deployDarkPoolFixture);
+    const { darkPool, alice, fotOwner } = await loadFixture(realPool);
     const fot = await deployFoT(100);
     const amount = ethers.parseEther("50");
     await fot.mint(alice.address, amount);
@@ -78,8 +100,8 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
       darkPool
         .connect(alice)
         .publicTransfer(
-          FOT_OWNER[0],
-          FOT_OWNER[1],
+          fotOwner[0],
+          fotOwner[1],
           await fot.getAddress(),
           amount,
           0n,
@@ -92,7 +114,7 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
   // adaptor covers the router-leg fee, so only the pool's own balance-delta check stands between the fee and a
   // memo worth more than arrived; it must abort the whole swap, withdraw included.
   it("rejects a fee-on-transfer output token at the adaptor return and leaves the note unspent", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
+    const { rp, darkPool, token, owner, fotOwner } = await realPool();
     const darkPoolAddr = await darkPool.getAddress();
     const tokenOut = await deployFoT(100);
     const router = await (
@@ -124,35 +146,22 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
         assetIn,
         assetOut,
         fee,
-        recipient: { ownerX: FOT_OWNER[0], ownerY: FOT_OWNER[1] },
+        recipient: { ownerX: fotOwner[0], ownerY: fotOwner[1] },
         amountOutMin,
         salt,
       },
       deadline,
     );
 
-    const dep = await makeDeposit(darkPool, token, alice, 2n * amountIn);
-    const tree = await newSeededTree();
-    await tree.insert(dep.commitment);
-    const changeEph = evenYEphemeral(4343n);
-    const change = await mintSelfNote(
-      changeEph,
-      amountIn,
-      dep.spendScalar,
-      addressToFr(assetIn),
-      packParents([{ leafIndex: 1 }, { leafIndex: 0 }]),
-    );
-    const proof = await proveWithdraw({
-      withdrawValue: toFr(amountIn),
-      recipient: addressToFr(adaptorAddr),
-      intentHash,
-      compliancePk: COMPLIANCE_PK,
-      oldNote: dep.built.note,
-      spendScalar: dep.spendScalar,
-      oldNoteIndex: 1,
-      oldNotePath: tree.getMerklePath(1),
-      changeNote: change.note,
-      changeEph,
+    const dep = await rp.landDeposit("deposit", owner, 2n * amountIn);
+    const { proof } = await rp.withdrawProof({
+      input: dep,
+      value: amountIn,
+      recipient: adaptorAddr,
+      actionParams: withdrawActionParams(
+        adaptorAddr,
+        b32(intentHash.toBigInt()),
+      ),
     });
     const encoded = ethers.AbiCoder.defaultAbiCoder().encode(
       [
@@ -163,7 +172,7 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
           assetIn,
           assetOut,
           fee,
-          [FOT_OWNER[0], FOT_OWNER[1]],
+          [fotOwner[0], fotOwner[1]],
           amountOutMin,
           salt,
         ],
@@ -174,29 +183,30 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
       adaptor.executeSwap(
         proof.proof,
         proof.publicInputs,
+        OPEN_CONTEXT,
         0,
         encoded,
         deadline,
       ),
     ).to.be.revertedWithCustomError(darkPool, "FeeOnTransferUnsupported");
-    expect(await darkPool.isNullifierSpent(proof.publicInputs[5])).to.equal(
-      false,
-    );
+    expect(
+      await darkPool.isNullifierSpent(proof.publicInputs[NULLIFIER]),
+    ).to.equal(false);
     expect(await tokenOut.balanceOf(darkPoolAddr)).to.equal(0n);
   });
 
   // settle mints notes from spent notes only; no token crosses the pool boundary, so there is no amount a
   // transfer fee could short.
   it("settle moves no token into or out of the pool", async function () {
-    const { darkPool, token, stub, upgrader } = await deployStubbedPool();
+    const { darkPool, token, stub, upgrader, keystore } =
+      await deployStubbedPool();
     const darkPoolAddr = await darkPool.getAddress();
-    const dep = new Array<string>(13).fill(b32(0n));
-    dep[0] = b32(COMPLIANCE_PK[0]);
-    dep[1] = b32(COMPLIANCE_PK[1]);
-    dep[2] = b32(0x51n);
-    dep[4] = b32(1_000n);
-    dep[5] = ethers.zeroPadValue(await token.getAddress(), 32);
-    await darkPool.deposit("0x", dep);
+    await darkPool.deposit(
+      "0x",
+      await depositStatement(darkPool, await token.getAddress(), 1_000n),
+      OPEN_CONTEXT,
+    );
+    await darkPool.checkpoint();
     const controller = await deployController(darkPool);
     await darkPool
       .connect(upgrader)
@@ -209,10 +219,10 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
         NO_BOUND,
         NO_BOUND,
       );
-    const pi = Array.from({ length: 42 }, (_, i) => b32(0x8000n + BigInt(i)));
-    pi[0] = b32(COMPLIANCE_PK[0]);
-    pi[1] = b32(COMPLIANCE_PK[1]);
-    pi[5] = await darkPool.getCurrentRoot();
+    const pi = moduleStatement(
+      { k: 2, m: 4, e: 0 },
+      await currentSpendWords(darkPool, keystore),
+    );
     const before = await token.balanceOf(darkPoolAddr);
     const leavesBefore = await darkPool.getNextLeafIndex();
     await expect(controller.settle("0x", pi)).to.emit(

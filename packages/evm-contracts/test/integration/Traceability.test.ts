@@ -1,97 +1,116 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import { deployDarkPoolFixture, COMPLIANCE_SK } from "../helpers/fixtures";
-import { TestWallet } from "../helpers/TestWallet";
-import { ComplianceService } from "../helpers/ComplianceService";
-import { Fr } from "@hisoka/wallets";
-import { Contract } from "ethers";
+import {
+  forwardTrace,
+  localComplianceEcdh,
+  openRow,
+  type ComplianceView,
+} from "@hisoka/wallets/threshold";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender, type Owned } from "../helpers/noteActions";
+import { OPEN_CONTEXT } from "../helpers/statement";
+
+const C_SECRET = 0x7aceaben;
+const PAYMENT_WORDS = 7;
 
 describe("Compliance: Traceability & Auditing", function () {
   this.timeout(1200000);
 
   it("should reconstruct a circular flow: Alice -> Bob -> Charlie -> Alice", async function () {
-    const { darkPool, token, alice, bob, charlie } = await loadFixture(
-      deployDarkPoolFixture,
-    );
+    const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
+    const rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
+    });
+    const alice = await keySpender(0xa11cecn, 0x0a11cecn);
+    const bob = await keySpender(0xb0bcn, 0x0b0bcn);
+    const charlie = await keySpender(0xc4a1cn, 0x0c4a1cn);
 
-    const wAlice = await TestWallet.create(alice, darkPool, token);
-    const wBob = await TestWallet.create(bob, darkPool, token);
-    const wCharlie = await TestWallet.create(charlie, darkPool, token);
-
-    const syncAll = async (c: Fr) => {
-      await wAlice.syncTree(c);
-      await wBob.syncTree(c);
-      await wCharlie.syncTree(c);
+    /** Pays `value` from `input` to `payee`; returns the payee's note and the payer's change as owned notes. */
+    const pay = async (input: Owned, payee: typeof bob, value: bigint) => {
+      const t = await rp.transferProof(input, payee, value);
+      const [payAt, changeAt] = await rp.land(
+        "transfer",
+        rp.pool.privateTransfer(
+          t.proof.proof,
+          t.proof.publicInputs,
+          OPEN_CONTEXT,
+        ),
+      );
+      return {
+        payment: { note: t.payNote, index: BigInt(payAt), owner: payee },
+        change: {
+          note: t.change.note,
+          index: BigInt(changeAt),
+          owner: input.owner,
+        },
+      };
     };
 
-    const dep = await wAlice.deposit(ethers.parseEther("100"));
-    await syncAll(dep.commitment);
-    await wAlice.sync();
-
-    const bobAddr = await wBob.getReceiveAddress();
-    const tx1 = await wAlice.transfer(ethers.parseEther("50"), bobAddr.inPub);
-    await syncAll(tx1.memoCommitment);
-    await syncAll(tx1.changeCommitment);
-    await wBob.sync();
-
-    const charlieAddr = await wCharlie.getReceiveAddress();
-    const tx2 = await wBob.transfer(ethers.parseEther("25"), charlieAddr.inPub);
-    await syncAll(tx2.memoCommitment);
-    await syncAll(tx2.changeCommitment);
-    await wCharlie.sync();
-
-    const aliceAddr = await wAlice.getReceiveAddress();
-    await wCharlie.transfer(ethers.parseEther("10"), aliceAddr.inPub);
-
-    const auditor = new ComplianceService(
-      COMPLIANCE_SK,
-      darkPool as unknown as Contract,
-      0,
+    const dep = await rp.landDeposit(
+      "deposit",
+      alice,
+      ethers.parseEther("100"),
     );
-    await auditor.sync();
-    const graph = await auditor.traceTransactions();
-
-    const depositTx = graph.find(
-      (tx) =>
-        tx.inputs.length === 0 &&
-        tx.outputs[0].note.value === ethers.parseEther("100"),
+    const toBob = await pay(dep, bob, ethers.parseEther("50"));
+    const toCharlie = await pay(
+      toBob.payment,
+      charlie,
+      ethers.parseEther("25"),
     );
-    expect(depositTx).to.not.equal(undefined);
-    const aliceNoteCommitment = depositTx!.outputs[0].commitment;
-
-    const txAliceToBob = graph.find((tx) =>
-      tx.inputs.some((i) => i.commitment === aliceNoteCommitment),
+    const toAlice = await pay(
+      toCharlie.payment,
+      alice,
+      ethers.parseEther("10"),
     );
-    expect(txAliceToBob).to.not.equal(undefined);
-    expect(txAliceToBob!.outputs.length).to.equal(2);
 
-    const bobMemo = txAliceToBob!.outputs.find(
-      (o) => o.note.value === ethers.parseEther("50") && o.isTransfer === true,
-    );
+    const auditor: ComplianceView = {
+      ecdh: localComplianceEcdh(C_SECRET),
+      keyXs: [rp.c.x],
+    };
+    const graph = await forwardTrace(Number(dep.index), rp.mirror, auditor);
+    expect(graph.truncated).to.deep.equal([]);
+    const opened = async (index: number) => {
+      const row = rp.mirror.getLeaf(index);
+      if (row === undefined) throw new Error(`leaf ${index} not in the mirror`);
+      const note = await openRow(row, auditor);
+      if (note === null) throw new Error(`leaf ${index} does not open`);
+      return {
+        note: note.note,
+        isTransfer: row.ciphertext.length === PAYMENT_WORDS,
+      };
+    };
+    const spentInto = (index: number) =>
+      graph.edges.filter(([from]) => from === index).map(([, to]) => to);
+
+    const depositNote = await opened(Number(dep.index));
+    expect(depositNote.note.value).to.equal(ethers.parseEther("100"));
+    expect(depositNote.note.parents).to.equal(0n);
+
+    const fromAlice = spentInto(Number(dep.index));
+    expect(fromAlice.length).to.equal(2);
+    const bobMemo = await opened(Number(toBob.payment.index));
     expect(
-      bobMemo,
+      fromAlice,
       "Compliance failed to identify the Transfer Note to Bob",
-    ).to.not.equal(undefined);
+    ).to.include(Number(toBob.payment.index));
+    expect(bobMemo.note.value).to.equal(ethers.parseEther("50"));
+    expect(bobMemo.isTransfer).to.equal(true);
 
-    const txBobToCharlie = graph.find((tx) =>
-      tx.inputs.some((i) => i.commitment === bobMemo!.commitment),
-    );
-    expect(txBobToCharlie).to.not.equal(undefined);
+    const fromBob = spentInto(Number(toBob.payment.index));
+    expect(fromBob).to.include(Number(toCharlie.payment.index));
+    const charlieMemo = await opened(Number(toCharlie.payment.index));
+    expect(charlieMemo.note.value).to.equal(ethers.parseEther("25"));
+    expect(charlieMemo.isTransfer).to.equal(true);
 
-    const charlieMemo = txBobToCharlie!.outputs.find(
-      (o) => o.note.value === ethers.parseEther("25") && o.isTransfer === true,
-    );
-    expect(charlieMemo).to.not.equal(undefined);
-
-    const txCharlieToAlice = graph.find((tx) =>
-      tx.inputs.some((i) => i.commitment === charlieMemo!.commitment),
-    );
-    expect(txCharlieToAlice).to.not.equal(undefined);
-
-    const aliceReceived = txCharlieToAlice!.outputs.find(
-      (o) => o.note.value === ethers.parseEther("10") && o.isTransfer === true,
-    );
-    expect(aliceReceived).to.not.equal(undefined);
+    const fromCharlie = spentInto(Number(toCharlie.payment.index));
+    expect(fromCharlie).to.include(Number(toAlice.payment.index));
+    const aliceReceived = await opened(Number(toAlice.payment.index));
+    expect(aliceReceived.note.value).to.equal(ethers.parseEther("10"));
+    expect(aliceReceived.isTransfer).to.equal(true);
+    expect(aliceReceived.note.owner).to.equal(alice.owner);
   });
 });

@@ -1,31 +1,53 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import { Fr, addressToFr, publicKey } from "@hisoka/wallets";
-import { proveDeposit } from "@hisoka/prover";
+import { fixedBase } from "@hisoka/wallets/note";
 import type {
   AssetEntryPolicy,
   DarkPool,
   MockERC20,
 } from "../../typechain-types";
-import {
-  COMPLIANCE_PK,
-  deployDarkPoolFixture,
-  evenYEphemeral,
-  makeDeposit,
-  mintSelfNote,
-  userSpendScalar,
-  type AccountSigner,
-} from "../helpers/fixtures";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender } from "../helpers/noteActions";
+import { OPEN_CONTEXT, assetId } from "../helpers/statement";
 
 const ALLOWLIST = 0;
 const DENYLIST = 1;
-const MEMO_OWNER = publicKey(new Fr(0x1234n));
+const C_SECRET = 0xa55e7n;
 
 describe("DarkPool asset policy: entry paths consult it, governance installs and removes it", function () {
+  this.timeout(600_000);
+
+  async function basePool() {
+    const [admin, pauser, upgrader, hardPauser, alice, charlie] =
+      await ethers.getSigners();
+    const rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
+    });
+    await rp.token.mint(alice.address, ethers.parseEther("10000"));
+    const memoOwner = await fixedBase(0x1234n);
+    return {
+      rp,
+      darkPool: rp.pool,
+      token: rp.token,
+      deployer: admin,
+      upgrader,
+      alice,
+      charlie,
+      owner: await keySpender(0xa55en, 0x0a55en),
+      memoOwner: [memoOwner.x, memoOwner.y] as const,
+    };
+  }
+
+  type Base = Awaited<ReturnType<typeof basePool>>;
+
   async function withPolicy(mode: number) {
-    const ctx = await deployDarkPoolFixture();
-    const { darkPool, deployer, charlie } = ctx;
+    const ctx = await basePool();
+    const { darkPool, deployer, upgrader, charlie } = ctx;
     const Policy = await ethers.getContractFactory("AssetEntryPolicy");
     const policy = (await Policy.deploy(
       0,
@@ -33,7 +55,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       charlie.address,
       mode,
     )) as unknown as AssetEntryPolicy;
-    await darkPool.setAssetPolicy(await policy.getAddress());
+    await darkPool.connect(upgrader).setAssetPolicy(await policy.getAddress());
     const Token = await ethers.getContractFactory("MockERC20");
     const other = (await Token.deploy("B", "B", 18)) as unknown as MockERC20;
     await other.mint(ctx.alice.address, ethers.parseEther("10000"));
@@ -43,6 +65,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
   const denylistPool = () => withPolicy(DENYLIST);
 
   async function memo(
+    ctx: Pick<Base, "memoOwner">,
     darkPool: DarkPool,
     token: MockERC20,
     from: Awaited<ReturnType<typeof ethers.getSigners>>[number],
@@ -53,8 +76,8 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
     return darkPool
       .connect(from)
       .publicTransfer(
-        MEMO_OWNER[0],
-        MEMO_OWNER[1],
+        ctx.memoOwner[0],
+        ctx.memoOwner[1],
         await token.getAddress(),
         value,
         0n,
@@ -62,26 +85,38 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       );
   }
 
-  async function depositProof(
-    assetFr: Fr,
-    owner: AccountSigner,
-    value: bigint,
-  ) {
-    const eph = evenYEphemeral(ethers.toBigInt(ethers.randomBytes(16)));
-    const built = await mintSelfNote(
-      eph,
+  async function depositProof(ctx: Base, asset: bigint, value: bigint) {
+    const { proof } = await ctx.rp.depositProof(
+      ctx.owner,
       value,
-      await userSpendScalar(owner),
-      assetFr,
+      OPEN_CONTEXT,
+      undefined,
+      asset,
     );
-    return proveDeposit({ compliancePk: COMPLIANCE_PK, note: built.note, eph });
+    return proof;
+  }
+
+  /** Proves and lands a deposit of `value` of `token` from `ctx.alice`. */
+  async function makeDeposit(ctx: Base, token: MockERC20, value: bigint) {
+    const proof = await depositProof(
+      ctx,
+      assetId(await token.getAddress(), ctx.rp.chainId),
+      value,
+    );
+    await token
+      .connect(ctx.alice)
+      .approve(await ctx.darkPool.getAddress(), value);
+    await expect(
+      ctx.darkPool
+        .connect(ctx.alice)
+        .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
+    ).to.emit(ctx.darkPool, "Deposited");
   }
 
   describe("governance", function () {
     it("only UPGRADER installs a policy; it must have code; zero removes it; each change is announced", async function () {
-      const { darkPool, deployer, alice } = await loadFixture(
-        deployDarkPoolFixture,
-      );
+      const { darkPool, deployer, upgrader, alice } =
+        await loadFixture(basePool);
       expect(await darkPool.assetPolicy()).to.equal(ethers.ZeroAddress);
       const Policy = await ethers.getContractFactory("AssetEntryPolicy");
       const policy = await Policy.deploy(
@@ -99,43 +134,46 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
         )
         .withArgs(alice.address, await darkPool.UPGRADER_ROLE());
       await expect(
-        darkPool.setAssetPolicy(alice.address),
+        darkPool.connect(upgrader).setAssetPolicy(alice.address),
       ).to.be.revertedWithCustomError(darkPool, "AssetPolicyHasNoCode");
 
-      await expect(darkPool.setAssetPolicy(policyAddr))
+      await expect(darkPool.connect(upgrader).setAssetPolicy(policyAddr))
         .to.emit(darkPool, "AssetPolicyUpdated")
         .withArgs(ethers.ZeroAddress, policyAddr);
       expect(await darkPool.assetPolicy()).to.equal(policyAddr);
 
-      await expect(darkPool.setAssetPolicy(ethers.ZeroAddress))
+      await expect(
+        darkPool.connect(upgrader).setAssetPolicy(ethers.ZeroAddress),
+      )
         .to.emit(darkPool, "AssetPolicyUpdated")
         .withArgs(policyAddr, ethers.ZeroAddress);
       expect(await darkPool.assetPolicy()).to.equal(ethers.ZeroAddress);
     });
 
     it("with no policy installed every ERC-20 enters", async function () {
-      const { darkPool, token, alice } = await loadFixture(
-        deployDarkPoolFixture,
-      );
-      await expect(memo(darkPool, token, alice, 5n, 1n)).to.emit(
+      const ctx = await loadFixture(basePool);
+      const { darkPool, token, alice } = ctx;
+      await expect(memo(ctx, darkPool, token, alice, 5n, 1n)).to.emit(
         darkPool,
         "NewPublicMemo",
       );
-      await makeDeposit(darkPool, token, alice, 5n);
+      await makeDeposit(ctx, token, 5n);
     });
   });
 
   describe("allowlist mode", function () {
     it("a deposit of an unlisted asset is refused before any token moves or leaf lands", async function () {
-      const { darkPool, policy, token, alice } =
-        await loadFixture(allowlistPool);
+      const ctx = await loadFixture(allowlistPool);
+      const { darkPool, policy, token, alice } = ctx;
       const asset = await token.getAddress();
-      const proof = await depositProof(addressToFr(asset), alice, 9n);
+      const proof = await depositProof(ctx, assetId(asset, ctx.rp.chainId), 9n);
       await token.connect(alice).approve(await darkPool.getAddress(), 9n);
       const leavesBefore = await darkPool.getNextLeafIndex();
 
       await expect(
-        darkPool.connect(alice).deposit(proof.proof, proof.publicInputs),
+        darkPool
+          .connect(alice)
+          .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
       )
         .to.be.revertedWithCustomError(policy, "EntryNotAllowlisted")
         .withArgs(asset);
@@ -144,80 +182,100 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
 
       await policy.allowAsset(asset, 0n);
       await expect(
-        darkPool.connect(alice).deposit(proof.proof, proof.publicInputs),
+        darkPool
+          .connect(alice)
+          .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
       ).to.emit(darkPool, "Deposited");
     });
 
     it("a public memo of an unlisted asset is refused, and admitted once listed", async function () {
-      const { darkPool, policy, token, other, alice } =
-        await loadFixture(allowlistPool);
+      const ctx = await loadFixture(allowlistPool);
+      const { darkPool, policy, token, other, alice } = ctx;
       await policy.allowAsset(await token.getAddress(), 0n);
-      await expect(memo(darkPool, other, alice, 5n, 2n))
+      await expect(memo(ctx, darkPool, other, alice, 5n, 2n))
         .to.be.revertedWithCustomError(policy, "EntryNotAllowlisted")
         .withArgs(await other.getAddress());
-      await expect(memo(darkPool, token, alice, 5n, 2n)).to.emit(
+      await expect(memo(ctx, darkPool, token, alice, 5n, 2n)).to.emit(
         darkPool,
         "NewPublicMemo",
       );
     });
 
     it("the cap bounds the pool's balance across both entry paths", async function () {
-      const { darkPool, policy, token, alice } =
-        await loadFixture(allowlistPool);
+      const ctx = await loadFixture(allowlistPool);
+      const { darkPool, policy, token, alice } = ctx;
       const asset = await token.getAddress();
       await policy.allowAsset(asset, 100n);
 
-      await memo(darkPool, token, alice, 60n, 3n);
-      const proof = await depositProof(addressToFr(asset), alice, 41n);
+      await memo(ctx, darkPool, token, alice, 60n, 3n);
+      const proof = await depositProof(
+        ctx,
+        assetId(asset, ctx.rp.chainId),
+        41n,
+      );
       await token.connect(alice).approve(await darkPool.getAddress(), 41n);
       await expect(
-        darkPool.connect(alice).deposit(proof.proof, proof.publicInputs),
+        darkPool
+          .connect(alice)
+          .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
       )
         .to.be.revertedWithCustomError(policy, "EntryCapExceeded")
         .withArgs(asset, 100n, 60n, 41n);
 
-      await makeDeposit(darkPool, token, alice, 40n);
+      await makeDeposit(ctx, token, 40n);
       expect(await token.balanceOf(await darkPool.getAddress())).to.equal(100n);
-      await expect(memo(darkPool, token, alice, 1n, 4n))
+      await expect(memo(ctx, darkPool, token, alice, 1n, 4n))
         .to.be.revertedWithCustomError(policy, "EntryCapExceeded")
         .withArgs(asset, 100n, 100n, 1n);
     });
 
-    it("an asset id above 2^160 cannot be proven, so the address the policy checks is the note's asset", async function () {
-      const { token, alice } = await loadFixture(allowlistPool);
-      const aliased = new Fr(BigInt(await token.getAddress()) + (1n << 160n));
-      let failure = "";
-      try {
-        await depositProof(aliased, alice, 7n);
-      } catch (e) {
-        failure = e instanceof Error ? e.message : String(e);
-      }
-      expect(failure).to.match(/decompose into specified 20 limbs/);
+    // The deposit circuit outputs asset_id unbounded, so the pool's asset-id decoder is the layer that refuses it,
+    // before the policy reads an address and before any token moves.
+    it("an asset id above 2^232 is refused before the policy, so the address the policy checks is the note's asset", async function () {
+      const ctx = await loadFixture(allowlistPool);
+      const { darkPool, policy, token, alice } = ctx;
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 0n);
+      const aliased = assetId(asset, ctx.rp.chainId) + (1n << 232n);
+      const proof = await depositProof(ctx, aliased, 7n);
+      await token.connect(alice).approve(await darkPool.getAddress(), 7n);
+      const leavesBefore = await darkPool.getNextLeafIndex();
+      await expect(
+        darkPool
+          .connect(alice)
+          .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
+      )
+        .to.be.revertedWithCustomError(darkPool, "AssetIdOutOfRange")
+        .withArgs(aliased);
+      expect(await darkPool.getNextLeafIndex()).to.equal(leavesBefore);
+      expect(await token.balanceOf(await darkPool.getAddress())).to.equal(0n);
     });
   });
 
   describe("denylist mode", function () {
     it("the guardian's denial refuses that asset on both entry paths and no other", async function () {
-      const { darkPool, policy, token, other, alice, charlie } =
-        await loadFixture(denylistPool);
+      const ctx = await loadFixture(denylistPool);
+      const { darkPool, policy, token, other, alice, charlie } = ctx;
       const asset = await token.getAddress();
-      await expect(memo(darkPool, token, alice, 5n, 5n)).to.emit(
+      await expect(memo(ctx, darkPool, token, alice, 5n, 5n)).to.emit(
         darkPool,
         "NewPublicMemo",
       );
       await policy.connect(charlie).denyAsset(asset);
 
-      await expect(memo(darkPool, token, alice, 5n, 6n))
+      await expect(memo(ctx, darkPool, token, alice, 5n, 6n))
         .to.be.revertedWithCustomError(policy, "EntryDenied")
         .withArgs(asset);
-      const proof = await depositProof(addressToFr(asset), alice, 3n);
+      const proof = await depositProof(ctx, assetId(asset, ctx.rp.chainId), 3n);
       await token.connect(alice).approve(await darkPool.getAddress(), 3n);
       await expect(
-        darkPool.connect(alice).deposit(proof.proof, proof.publicInputs),
+        darkPool
+          .connect(alice)
+          .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
       )
         .to.be.revertedWithCustomError(policy, "EntryDenied")
         .withArgs(asset);
-      await expect(memo(darkPool, other, alice, 5n, 7n)).to.emit(
+      await expect(memo(ctx, darkPool, other, alice, 5n, 7n)).to.emit(
         darkPool,
         "NewPublicMemo",
       );
@@ -225,15 +283,16 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
   });
 
   it("removing the policy turns every check off", async function () {
-    const { darkPool, policy, token, alice } = await loadFixture(allowlistPool);
+    const ctx = await loadFixture(allowlistPool);
+    const { darkPool, policy, token, alice } = ctx;
     await expect(
-      memo(darkPool, token, alice, 5n, 8n),
+      memo(ctx, darkPool, token, alice, 5n, 8n),
     ).to.be.revertedWithCustomError(policy, "EntryNotAllowlisted");
-    await darkPool.setAssetPolicy(ethers.ZeroAddress);
-    await expect(memo(darkPool, token, alice, 5n, 8n)).to.emit(
+    await darkPool.connect(ctx.upgrader).setAssetPolicy(ethers.ZeroAddress);
+    await expect(memo(ctx, darkPool, token, alice, 5n, 8n)).to.emit(
       darkPool,
       "NewPublicMemo",
     );
-    await makeDeposit(darkPool, token, alice, 5n);
+    await makeDeposit(ctx, token, 5n);
   });
 });
