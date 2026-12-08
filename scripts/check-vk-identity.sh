@@ -149,6 +149,7 @@ for entry in "${PINNED_ONLY[@]}"; do
   out="$WORK/out/$name"; mkdir -p "$out"
   run_bb write_vk -b "$artifact" -o "$out" -t evm
   run_bb write_solidity_verifier -k "$out/vk" -o "$out/verifier.sol" -t evm --optimized
+  node "$PAIRING_CHECK" "$out/verifier.sol" > "$WORK/rewrite.log" 2>&1 || { cat "$WORK/rewrite.log" >&2; die "pairing return-data rewrite failed for pinned $name"; }
   derived="$(norm_hex "$(sed -nE 's/.*uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});.*/\1/p' "$out/verifier.sol")")"
   DERIVED[$name]="$derived"
   status="ok"
