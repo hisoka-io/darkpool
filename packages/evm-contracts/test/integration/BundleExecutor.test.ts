@@ -1,16 +1,7 @@
 import { expect } from "chai";
-import { ethers } from "hardhat";
-import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import { toFr, addressToFr, packParents, Fr } from "@hisoka/wallets";
-import { proveWithdraw, WithdrawInputs } from "@hisoka/prover";
+import { ethers, upgrades } from "hardhat";
+import { time } from "@nomicfoundation/hardhat-network-helpers";
+import { Fr, toFr } from "@hisoka/wallets";
 import {
   buildBundle,
   buildFeePaymentBundle,
@@ -22,21 +13,65 @@ import {
   BundleExecutor__factory,
   MockERC20,
   MockTarget,
+  NoxRewardPool,
 } from "../../typechain-types";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender } from "../helpers/noteActions";
+import { OPEN_CONTEXT, b32, withdrawActionParams } from "../helpers/statement";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
+const C_SECRET = 0xb0d1e5n;
+const NULLIFIER = 8;
 
+// A fresh pool per test, never a fixture snapshot: the mirror follows chain events, and a snapshot restore would
+// leave it ahead of the chain.
 async function deployExecutorFixture() {
-  const base = await deployDarkPoolFixture();
+  const [admin, pauser, upgrader, hardPauser, attacker] =
+    await ethers.getSigners();
+  const rp = await RealProofPool.deploy({
+    admin,
+    pauser,
+    upgrader,
+    hardPauser,
+    complianceSecret: C_SECRET,
+  });
+  const registry = await (
+    await ethers.getContractFactory("MockNoxRegistry")
+  ).deploy();
+  const rewardPool = (await upgrades.deployProxy(
+    await ethers.getContractFactory("NoxRewardPool"),
+    [
+      [
+        0,
+        admin.address,
+        await registry.getAddress(),
+        admin.address,
+        admin.address,
+        admin.address,
+      ],
+    ],
+    { kind: "uups" },
+  )) as unknown as NoxRewardPool;
+  await rewardPool.waitForDeployment();
+  await rewardPool.setAssetStatus(await rp.token.getAddress(), true);
   const executor = await (
     (await ethers.getContractFactory(
       "BundleExecutor",
     )) as unknown as BundleExecutor__factory
-  ).deploy(await base.darkPool.getAddress());
+  ).deploy(await rp.pool.getAddress());
   const mockTarget = (await (
     await ethers.getContractFactory("MockTarget")
   ).deploy()) as unknown as MockTarget;
-  return { ...base, executor, mockTarget };
+  return {
+    rp,
+    darkPool: rp.pool,
+    token: rp.token,
+    alice: admin,
+    attacker,
+    rewardPool,
+    executor,
+    mockTarget,
+  };
 }
 
 async function domainFor(
@@ -50,44 +85,29 @@ async function domainFor(
   };
 }
 
+/** Deposits `depositAmount` and proves a withdraw of `withdrawAmount` to the executor bound to `intentHash`. */
 async function proveWithdrawToExecutor(
   ctx: Awaited<ReturnType<typeof deployExecutorFixture>>,
   depositAmount: bigint,
   withdrawAmount: bigint,
   intentHash: Fr,
 ) {
-  const { darkPool, alice, token, executor } = ctx;
-  const dep = await makeDeposit(darkPool, token, alice, depositAmount);
-  const tree = await newSeededTree();
-  await tree.insert(dep.commitment);
-  const assetFr = addressToFr(await token.getAddress());
-  const changeEph = evenYEphemeral(4242n);
-  const change = await mintSelfNote(
-    changeEph,
-    depositAmount - withdrawAmount,
-    dep.spendScalar,
-    assetFr,
-    packParents([{ leafIndex: 1 }, { leafIndex: 0 }]),
-  );
-  const inputs: WithdrawInputs = {
-    withdrawValue: toFr(withdrawAmount),
-    recipient: addressToFr(await executor.getAddress()),
-    intentHash,
-    compliancePk: COMPLIANCE_PK,
-    oldNote: dep.built.note,
-    spendScalar: dep.spendScalar,
-    oldNoteIndex: 1,
-    oldNotePath: tree.getMerklePath(1),
-    changeNote: change.note,
-    changeEph,
-  };
-  const proof = await proveWithdraw(inputs);
-  return { proof, nullifier: proof.publicInputs[5] };
+  const { rp, executor } = ctx;
+  const owner = await keySpender(0xb0d1n, 0x0b0d1n);
+  const input = await rp.landDeposit("deposit", owner, depositAmount);
+  const recipient = await executor.getAddress();
+  const { proof } = await rp.withdrawProof({
+    input,
+    value: withdrawAmount,
+    recipient,
+    actionParams: withdrawActionParams(recipient, b32(intentHash.toBigInt())),
+  });
+  return { proof, nullifier: proof.publicInputs[NULLIFIER] };
 }
 
 describe("Integration: BundleExecutor", function () {
   it("intentHash KAT: SDK bundle == on-chain intentHashOf (Mode 1 + Mode 2)", async function () {
-    const { executor, darkPool } = await loadFixture(deployExecutorFixture);
+    const { executor, darkPool } = await deployExecutorFixture();
     const domain = await domainFor(executor, darkPool);
     const deadline = 1893456000n;
 
@@ -147,7 +167,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("Mode 1: atomic withdraw -> treasury deposit -> starting balance restored", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { darkPool, token, executor, rewardPool } = ctx;
     const tokenAddr = await token.getAddress();
     const executorAddr = await executor.getAddress();
@@ -173,6 +193,7 @@ describe("Integration: BundleExecutor", function () {
     const tx = await executor.execute(
       proof.proof,
       proof.publicInputs,
+      OPEN_CONTEXT,
       bundle.boundCalls,
       bundle.deadline,
       bundle.trackedAssets,
@@ -199,7 +220,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("requireSuccess=false: failing call continues, bundle still settles", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { darkPool, token, executor, rewardPool, mockTarget } = ctx;
     const tokenAddr = await token.getAddress();
     const executorAddr = await executor.getAddress();
@@ -242,6 +263,7 @@ describe("Integration: BundleExecutor", function () {
     const tx = await executor.execute(
       proof.proof,
       proof.publicInputs,
+      OPEN_CONTEXT,
       bundle.boundCalls,
       bundle.deadline,
       bundle.trackedAssets,
@@ -256,7 +278,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("requireSuccess=true: failing call reverts the whole bundle (atomic)", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { darkPool, token, executor, mockTarget } = ctx;
     const feeAmount = 40n;
     const deadline = BigInt((await time.latest()) + 3600);
@@ -294,6 +316,7 @@ describe("Integration: BundleExecutor", function () {
       executor.execute(
         proof.proof,
         proof.publicInputs,
+        OPEN_CONTEXT,
         bundle.boundCalls,
         bundle.deadline,
         bundle.trackedAssets,
@@ -311,7 +334,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("rejects an approval asset omitted from the tracked balance set", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { darkPool, token, executor, rewardPool, mockTarget } = ctx;
     const tokenAddr = await token.getAddress();
     const executorAddr = await executor.getAddress();
@@ -365,6 +388,7 @@ describe("Integration: BundleExecutor", function () {
       executor.execute(
         proof.proof,
         proof.publicInputs,
+        OPEN_CONTEXT,
         bundle.boundCalls,
         bundle.deadline,
         bundle.trackedAssets,
@@ -376,17 +400,17 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("expired deadline reverts before any withdraw", async function () {
-    const { executor } = await loadFixture(deployExecutorFixture);
+    const { executor } = await deployExecutorFixture();
     const deadline = BigInt((await time.latest()) - 3600);
-    const dummyInputs = Array(17).fill(ethers.ZeroHash);
+    const dummyInputs = Array(18).fill(ethers.ZeroHash);
 
     await expect(
-      executor.execute("0x", dummyInputs, [], deadline, [], []),
+      executor.execute("0x", dummyInputs, OPEN_CONTEXT, [], deadline, [], []),
     ).to.be.revertedWithCustomError(executor, "ExpiredDeadline");
   });
 
   it("raw DarkPool.withdraw to the executor from an EOA is refused: no pull is open", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { darkPool, alice, executor } = ctx;
     const executorAddr = await executor.getAddress();
 
@@ -398,7 +422,14 @@ describe("Integration: BundleExecutor", function () {
     );
 
     await expect(
-      darkPool.connect(alice).withdraw(proof.proof, proof.publicInputs),
+      darkPool
+        .connect(alice)
+        .withdraw(
+          proof.proof,
+          proof.publicInputs,
+          OPEN_CONTEXT,
+          ethers.ZeroHash,
+        ),
     )
       .to.be.revertedWithCustomError(darkPool, "RecipientCannotAcceptWithdraw")
       .withArgs(executorAddr);
@@ -408,7 +439,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("reentrancy: a bound call that re-enters execute is blocked by nonReentrant", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { token, executor } = ctx;
     const attacker = await (
       await ethers.getContractFactory("ReentrantBundleAttacker")
@@ -447,6 +478,7 @@ describe("Integration: BundleExecutor", function () {
       executor.execute(
         proof.proof,
         proof.publicInputs,
+        OPEN_CONTEXT,
         boundCalls,
         deadline,
         trackedAssets,
@@ -458,7 +490,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("preserves a pre-existing donation while settling the bundle", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { darkPool, token, executor, rewardPool } = ctx;
     const asset = await token.getAddress();
     const executorAddress = await executor.getAddress();
@@ -482,6 +514,7 @@ describe("Integration: BundleExecutor", function () {
     await executor.execute(
       proof.proof,
       proof.publicInputs,
+      OPEN_CONTEXT,
       bundle.boundCalls,
       deadline,
       bundle.trackedAssets,
@@ -491,7 +524,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("rejects a later attempt to sweep an undeclared donated token", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { token, executor, attacker } = ctx;
     const donatedToken = await (
       await ethers.getContractFactory("MockERC20")
@@ -535,6 +568,7 @@ describe("Integration: BundleExecutor", function () {
       executor.execute(
         proof.proof,
         proof.publicInputs,
+        OPEN_CONTEXT,
         calls,
         deadline,
         trackedAssets,
@@ -548,7 +582,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("hashes only the signed prefix of huge success and failure return data", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { token, executor, rewardPool, mockTarget } = ctx;
     const asset = await token.getAddress();
     const deadline = BigInt((await time.latest()) + 3600);
@@ -601,6 +635,7 @@ describe("Integration: BundleExecutor", function () {
     const tx = await executor.execute(
       proof.proof,
       proof.publicInputs,
+      OPEN_CONTEXT,
       calls,
       deadline,
       trackedAssets,
@@ -616,7 +651,7 @@ describe("Integration: BundleExecutor", function () {
   });
 
   it("contains a target that exhausts its signed gas allowance", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { token, executor, rewardPool, mockTarget } = ctx;
     const asset = await token.getAddress();
     const deadline = BigInt((await time.latest()) + 3600);
@@ -650,6 +685,7 @@ describe("Integration: BundleExecutor", function () {
     const tx = await executor.execute(
       proof.proof,
       proof.publicInputs,
+      OPEN_CONTEXT,
       calls,
       deadline,
       trackedAssets,

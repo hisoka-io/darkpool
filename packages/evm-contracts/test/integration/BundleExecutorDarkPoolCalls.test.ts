@@ -1,93 +1,72 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  userSpendScalar,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import { toFr, addressToFr, packParents, Fr } from "@hisoka/wallets";
-import { proveWithdraw, proveDeposit, WithdrawInputs } from "@hisoka/prover";
+import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { BundleExecutor__factory } from "../../typechain-types";
-import type { LeanIMT } from "@hisoka/wallets";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender, type Owned } from "../helpers/noteActions";
+import { OPEN_CONTEXT, b32, withdrawActionParams } from "../helpers/statement";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
+const C_SECRET = 0xb0dca11n;
+const NULLIFIER = 8;
 
+// A fresh pool per test, never a fixture snapshot: the mirror follows chain events, and a snapshot restore would
+// leave it ahead of the chain.
 async function deployExecutorFixture() {
-  const base = await deployDarkPoolFixture();
+  const [admin, pauser, upgrader, hardPauser, bob] = await ethers.getSigners();
+  const rp = await RealProofPool.deploy({
+    admin,
+    pauser,
+    upgrader,
+    hardPauser,
+    complianceSecret: C_SECRET,
+  });
   const executor = await (
     (await ethers.getContractFactory(
       "BundleExecutor",
     )) as unknown as BundleExecutor__factory
-  ).deploy(await base.darkPool.getAddress());
-  return { ...base, executor };
+  ).deploy(await rp.pool.getAddress());
+  return {
+    rp,
+    darkPool: rp.pool,
+    token: rp.token,
+    executor,
+    alice: admin,
+    bob,
+    owner: await keySpender(0xb0dcn, 0x0b0dcn),
+  };
 }
 
+type Fixture = Awaited<ReturnType<typeof deployExecutorFixture>>;
+
+/** A withdraw of `withdrawAmount` from `input` to `recipient`, bound to `intentHash`. */
 async function proveWithdrawTo(
-  ctx: Awaited<ReturnType<typeof deployExecutorFixture>>,
-  tree: LeanIMT,
-  leafIndex: number,
-  spendScalar: Fr,
-  note: Awaited<ReturnType<typeof makeDeposit>>["built"]["note"],
-  depositAmount: bigint,
+  ctx: Fixture,
+  input: Owned,
   withdrawAmount: bigint,
   recipient: string,
-  intentHash: Fr,
-  changeEphSeed: bigint,
+  intentHash: bigint,
 ) {
-  const assetFr = addressToFr(await ctx.token.getAddress());
-  const changeEph = evenYEphemeral(changeEphSeed);
-  const change = await mintSelfNote(
-    changeEph,
-    depositAmount - withdrawAmount,
-    spendScalar,
-    assetFr,
-    packParents([{ leafIndex }, { leafIndex: 0 }]),
-  );
-  const inputs: WithdrawInputs = {
-    withdrawValue: toFr(withdrawAmount),
-    recipient: addressToFr(recipient),
-    intentHash,
-    compliancePk: COMPLIANCE_PK,
-    oldNote: note,
-    spendScalar,
-    oldNoteIndex: leafIndex,
-    oldNotePath: tree.getMerklePath(leafIndex),
-    changeNote: change.note,
-    changeEph,
-  };
-  return proveWithdraw(inputs);
+  const { proof } = await ctx.rp.withdrawProof({
+    input,
+    value: withdrawAmount,
+    recipient,
+    actionParams: withdrawActionParams(recipient, b32(intentHash)),
+  });
+  return proof;
 }
 
 describe("BundleExecutor: permitted DarkPool calls inside a bundle", function () {
   it("allows a bound deposit that re-shields the withdrawn funds", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { darkPool, token, executor, alice } = ctx;
     const darkPoolAddr = await darkPool.getAddress();
     const tokenAddr = await token.getAddress();
     const executorAddr = await executor.getAddress();
     const VALUE = 1000n;
 
-    const dep = await makeDeposit(darkPool, token, alice, VALUE);
-    const tree = await newSeededTree();
-    await tree.insert(dep.commitment);
-
-    const reshieldEph = evenYEphemeral(31337n);
-    const reshieldBuilt = await mintSelfNote(
-      reshieldEph,
-      VALUE,
-      await userSpendScalar(alice),
-      addressToFr(tokenAddr),
-    );
-    const reshield = await proveDeposit({
-      compliancePk: COMPLIANCE_PK,
-      note: reshieldBuilt.note,
-      eph: reshieldEph,
-    });
+    const dep = await ctx.rp.landDeposit("deposit", ctx.owner, VALUE);
+    const { proof: reshield } = await ctx.rp.depositProof(ctx.owner, VALUE);
 
     const deadline = BigInt((await time.latest()) + 3600);
     const calls = [
@@ -96,6 +75,7 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
         data: darkPool.interface.encodeFunctionData("deposit", [
           reshield.proof,
           reshield.publicInputs,
+          OPEN_CONTEXT,
         ]),
         value: 0n,
         requireSuccess: true,
@@ -115,15 +95,10 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
     );
     const withdrawProof = await proveWithdrawTo(
       ctx,
-      tree,
-      1,
-      dep.spendScalar,
-      dep.built.note,
-      VALUE,
+      dep,
       VALUE,
       executorAddr,
-      toFr(intent),
-      4141n,
+      intent,
     );
 
     await expect(
@@ -132,6 +107,7 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
         .execute(
           withdrawProof.proof,
           withdrawProof.publicInputs,
+          OPEN_CONTEXT,
           calls,
           deadline,
           trackedAssets,
@@ -141,12 +117,12 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
 
     expect(await token.balanceOf(executorAddr)).to.equal(0n);
     expect(
-      await darkPool.isNullifierSpent(withdrawProof.publicInputs[5]),
+      await darkPool.isNullifierSpent(withdrawProof.publicInputs[NULLIFIER]),
     ).to.equal(true);
   });
 
   it("allows a bound withdraw naming a third-party recipient", async function () {
-    const ctx = await loadFixture(deployExecutorFixture);
+    const ctx = await deployExecutorFixture();
     const { darkPool, token, executor, alice, bob } = ctx;
     const darkPoolAddr = await darkPool.getAddress();
     const tokenAddr = await token.getAddress();
@@ -154,24 +130,16 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
     const OUTER = 10n;
     const INNER = 500n;
 
-    const depOuter = await makeDeposit(darkPool, token, alice, OUTER);
-    const depInner = await makeDeposit(darkPool, token, alice, INNER);
-    const tree = await newSeededTree();
-    await tree.insert(depOuter.commitment);
-    await tree.insert(depInner.commitment);
+    const depOuter = await ctx.rp.landDeposit("outer", ctx.owner, OUTER);
+    const depInner = await ctx.rp.landDeposit("inner", ctx.owner, INNER);
 
     // recipient is an EOA and intentHash is 0: unbound by design, and safe because the pool pays bob directly.
     const innerProof = await proveWithdrawTo(
       ctx,
-      tree,
-      2,
-      depInner.spendScalar,
-      depInner.built.note,
-      INNER,
+      depInner,
       INNER,
       bob.address,
-      toFr(0n),
-      5151n,
+      0n,
     );
 
     const deadline = BigInt((await time.latest()) + 3600);
@@ -181,6 +149,8 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
         data: darkPool.interface.encodeFunctionData("withdraw", [
           innerProof.proof,
           innerProof.publicInputs,
+          OPEN_CONTEXT,
+          ethers.ZeroHash,
         ]),
         value: 0n,
         requireSuccess: true,
@@ -213,15 +183,10 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
     );
     const outerProof = await proveWithdrawTo(
       ctx,
-      tree,
-      1,
-      depOuter.spendScalar,
-      depOuter.built.note,
-      OUTER,
+      depOuter,
       OUTER,
       executorAddr,
-      toFr(intent),
-      6161n,
+      intent,
     );
 
     const bobBefore = await token.balanceOf(bob.address);
@@ -230,6 +195,7 @@ describe("BundleExecutor: permitted DarkPool calls inside a bundle", function ()
       .execute(
         outerProof.proof,
         outerProof.publicInputs,
+        OPEN_CONTEXT,
         calls,
         deadline,
         trackedAssets,
