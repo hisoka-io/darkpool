@@ -56,6 +56,8 @@ contract ExitBudgetHandler {
     address internal immutable governor;
     address internal immutable pauser;
     address internal immutable admin;
+    address internal immutable original;
+    address internal immutable standby;
 
     uint256 public episodes;
     uint256 public episodeStart;
@@ -68,6 +70,9 @@ contract ExitBudgetHandler {
     uint256 public modelEnd;
     uint256 public modelNext;
     bool internal modelHardPaused;
+    bool internal modelFailover;
+    bool public keystoreMismatch;
+    uint256 public failovers;
     bool[EXIT_COUNT] internal modelSuspended;
     uint256 public closingCalls;
     uint256 public replacements;
@@ -80,7 +85,9 @@ contract ExitBudgetHandler {
         address _guardian,
         address _governor,
         address _pauser,
-        address _admin
+        address _admin,
+        address _original,
+        address _standby
     ) {
         pool = _pool;
         registry = _registry;
@@ -89,6 +96,8 @@ contract ExitBudgetHandler {
         governor = _governor;
         pauser = _pauser;
         admin = _admin;
+        original = _original;
+        standby = _standby;
     }
 
     /// @dev Withdraw is the one exit circuit; the index stays so the handler's model reads as a set.
@@ -131,6 +140,23 @@ contract ExitBudgetHandler {
             if (caller != current) closedByNonCouncil = true;
             _modelOpen();
             modelSuspended[exit % EXIT_COUNT] = true;
+        } catch {}
+        _observe(before);
+    }
+
+    /// @dev The council switches spends to the governor's standby keystore; it joins or opens an episode like a
+    ///      closure and holds it open until it lapses, as nothing lifts a failover.
+    function failover(uint8 role) external {
+        bool before = _anyClosed();
+        address caller = _role(role);
+        address current = registry.securityCouncil();
+        vm.prank(caller);
+        try registry.failoverKeystore() {
+            ++closingCalls;
+            ++failovers;
+            if (caller != current) closedByNonCouncil = true;
+            _modelOpen();
+            modelFailover = true;
         } catch {}
         _observe(before);
     }
@@ -278,6 +304,7 @@ contract ExitBudgetHandler {
         modelEnd = block.timestamp + BUDGET;
         modelNext = modelEnd + COOLDOWN;
         modelHardPaused = false;
+        modelFailover = false;
         for (uint256 i; i < EXIT_COUNT; ++i) modelSuspended[i] = false;
     }
 
@@ -290,7 +317,8 @@ contract ExitBudgetHandler {
     }
 
     function _modelEndIfIdle() internal {
-        if (block.timestamp >= modelEnd || modelHardPaused) return;
+        if (block.timestamp >= modelEnd || modelHardPaused || modelFailover)
+            return;
         for (uint256 i; i < EXIT_COUNT; ++i) {
             if (modelSuspended[i]) return;
         }
@@ -322,8 +350,15 @@ contract ExitBudgetHandler {
         }
     }
 
+    /// @dev The keystore spends read: the standby exactly while a failover placed in the running episode holds it.
+    function modelKeystore() public view returns (address) {
+        return block.timestamp < modelEnd && modelFailover ? standby : original;
+    }
+
     function _observe(bool closedBefore) internal {
         _checkHolders();
+        (address spendKeystore, , , ) = pool.spendContext();
+        if (spendKeystore != modelKeystore()) keystoreMismatch = true;
         bool anyClosed;
         for (uint256 i; i < EXIT_COUNT; ++i) {
             bool closed = isClosed(exitCircuit(i));
@@ -390,6 +425,8 @@ contract ExitBudgetInvariant {
     DarkPool internal pool;
     VerifierRegistry internal registry;
     address internal heldShut;
+    address internal original;
+    address internal standby;
 
     address internal constant COUNCIL = address(0xBEEF);
     address internal constant GUARDIAN = address(0x6A2D);
@@ -397,6 +434,20 @@ contract ExitBudgetInvariant {
     function setUp() public {
         address governor = address(new GovernorAccount());
         heldShut = address(new RevertingVerifier());
+        original = address(
+            new Keystore(
+                IProofVerifier(heldShut),
+                IProofVerifier(heldShut),
+                6 hours
+            )
+        );
+        standby = address(
+            new Keystore(
+                IProofVerifier(heldShut),
+                IProofVerifier(heldShut),
+                6 hours
+            )
+        );
         VerifierRegistry.Registration[]
             memory genesis = new VerifierRegistry.Registration[](CIRCUIT_COUNT);
         address[CIRCUIT_COUNT] memory v;
@@ -424,13 +475,7 @@ contract ExitBudgetInvariant {
             transferVerifier: v[2],
             joinVerifier: v[3],
             splitVerifier: v[4],
-            keystore: address(
-                new Keystore(
-                    IProofVerifier(v[0]),
-                    IProofVerifier(v[0]),
-                    6 hours
-                )
-            ),
+            keystore: original,
             compliancePkX: 1,
             compliancePkY: 17631683881184975370165255887551781615748388533673675138860,
             initialAdminDelay: 0,
@@ -449,6 +494,8 @@ contract ExitBudgetInvariant {
             )
         );
         registry.bindPool(IVerifierSlots(address(pool)));
+        vm.prank(governor);
+        registry.setStandbyKeystore(standby);
         handler = new ExitBudgetHandler(
             pool,
             registry,
@@ -456,7 +503,9 @@ contract ExitBudgetInvariant {
             GUARDIAN,
             governor,
             GUARDIAN,
-            address(this)
+            address(this),
+            original,
+            standby
         );
         vm.warp(block.timestamp + 1 days);
     }
@@ -500,6 +549,14 @@ contract ExitBudgetInvariant {
         require(
             !handler.modelMismatch(),
             "an exit was open or closed against the episode model"
+        );
+    }
+
+    /// @dev A failover answers spends only inside the episode it opened or joined, inside the shared 72 h.
+    function invariant_failoverKeystoreOnlyInsideItsEpisode() public view {
+        require(
+            !handler.keystoreMismatch(),
+            "spends read a keystore against the episode model"
         );
     }
 
@@ -552,6 +609,38 @@ contract ExitBudgetInvariant {
             !handler.overran() &&
                 !handler.startedInCooldown() &&
                 !handler.modelMismatch() &&
+                !handler.closedByNonCouncil(),
+            "the handler flagged a run that kept the budget"
+        );
+    }
+
+    function test_handlerFailoverHoldsTheEpisodeAndLapses() public {
+        handler.failover(1);
+        handler.failover(2);
+        require(handler.failovers() == 0, "a guardian or governor failed over");
+        handler.failover(0);
+        (address k, , , ) = pool.spendContext();
+        require(k == standby, "the council's failover did not switch spends");
+        handler.hardPause(0);
+        (, , , , , uint256 endsAt, ) = pool.exitState();
+        handler.liftHardPause(0);
+        (, , , , , uint256 afterLift, ) = pool.exitState();
+        require(
+            afterLift == endsAt,
+            "a lift ended an episode a failover holds"
+        );
+        vm.warp(endsAt - 1);
+        (k, , , ) = pool.spendContext();
+        require(k == standby, "the failover lapsed early");
+        vm.warp(endsAt);
+        (k, , , ) = pool.spendContext();
+        require(k == original, "the failover outlived its episode");
+        handler.failover(0);
+        (k, , , ) = pool.spendContext();
+        require(k == original, "a failover started inside the cooldown");
+        require(
+            !handler.keystoreMismatch() &&
+                !handler.startedInCooldown() &&
                 !handler.closedByNonCouncil(),
             "the handler flagged a run that kept the budget"
         );
