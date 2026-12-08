@@ -5,10 +5,12 @@ pragma solidity ^0.8.25;
  * @title GroupBoard
  * @notice Public, append-only board for group creations. A creation carries the group's FROST key, the commitment to
  *         its random secret, the group's nullifier and viewing points, the GJKR transcript digest, one sealed copy of
- *         the secret per member and the group key's Schnorr signature over all of it. The board holds no state and
- *         no funds and sits outside every spend path; it checks only shape and field range. Each member checks the
- *         signature and its own copy off chain before using a group, so a post nobody signed is ignored, never
- *         trusted. The chain shows each group's member count and nothing that names a member.
+ *         the secret per member, each member's acknowledgement under its copy key and the group key's Schnorr
+ *         signature. The board holds no state and no funds and sits outside every spend path; it checks only shape
+ *         and field range. Each member checks the signature, its own copy and its own acknowledgement off chain
+ *         before using a group, so a post it never acknowledged is ignored, never trusted. The event payload shows
+ *         each group's member count and nothing that names a member; the posting account is public, so a post goes
+ *         through a relayer or an account unlinked to any member.
  */
 contract GroupBoard {
     uint256 private constant BN254_FR =
@@ -21,7 +23,8 @@ contract GroupBoard {
     uint256 public constant MAX_MEMBERS = 32;
 
     /// @dev `copies` is flat: member i's copy is `copies[2i]` (the ephemeral's x) and `copies[2i + 1]` (the sealed
-    ///      secret).
+    ///      secret). `acks` is flat: member i's acknowledgement is `acks[3i]`, `acks[3i + 1]` (its nonce point) and
+    ///      `acks[3i + 2]` (its response, a BN254 Fr element as the off-chain Schnorr form requires).
     struct GroupCreation {
         uint256 gpkX;
         uint256 gpkY;
@@ -36,6 +39,7 @@ contract GroupBoard {
         uint256 sigRY;
         uint256 sigZ;
         uint256[] copies;
+        uint256[] acks;
     }
 
     error MemberCount(uint256 members);
@@ -44,6 +48,7 @@ contract GroupBoard {
     error NonCanonicalWord(uint256 position);
     error ZeroEphemeral(uint256 member);
     error ResponseOutOfRange();
+    error AckWords(uint256 words, uint256 members);
 
     event GroupCreated(GroupCreation creation);
 
@@ -71,6 +76,10 @@ contract GroupBoard {
             if (i % 2 == 0 && creation.copies[i] == 0)
                 revert ZeroEphemeral(i / 2);
         }
+        uint256 ackWords = creation.acks.length;
+        if (ackWords != 3 * members) revert AckWords(ackWords, members);
+        for (uint256 i = 0; i < ackWords; ++i)
+            _canonical(creation.acks[i], 12 + words + i);
         emit GroupCreated(creation);
     }
 

@@ -51,6 +51,7 @@ describe("GroupBoard", function () {
     const parsed = receipt.logs.map((l) => board.interface.parseLog(l));
     expect(parsed).to.have.length(1);
     expect(parsed[0]?.args[0].copies.length).to.equal(6);
+    expect(parsed[0]?.args[0].acks.length).to.equal(9);
     const posts = await readGroupPosts(ethers.provider, {
       chainId: at.chainId,
       board: await board.getAddress(),
@@ -78,8 +79,14 @@ describe("GroupBoard", function () {
       ...base,
       copies,
     });
-    const set = (field: keyof Omit<GroupCreationWords, "copies">, v: bigint) =>
-      ({ ...base, [field]: v }) as GroupCreationWords;
+    const withAcks = (acks: bigint[]): GroupCreationWords => ({
+      ...base,
+      acks,
+    });
+    const set = (
+      field: keyof Omit<GroupCreationWords, "copies" | "acks">,
+      v: bigint,
+    ) => ({ ...base, [field]: v }) as GroupCreationWords;
     const copies = base.copies;
     const cases: [GroupCreationWords, string][] = [
       [withCopies(copies.slice(0, 5)), "OddCopyWords"],
@@ -93,6 +100,9 @@ describe("GroupBoard", function () {
       [set("sigZ", GRUMPKIN_ORDER), "ResponseOutOfRange"],
       [withCopies([...copies.slice(0, 5), FR_MODULUS]), "NonCanonicalWord"],
       [withCopies([0n, ...copies.slice(1)]), "ZeroEphemeral"],
+      [withAcks(base.acks.slice(0, 8)), "AckWords"],
+      [withAcks([...base.acks, 1n, 1n, 1n]), "AckWords"],
+      [withAcks([...base.acks.slice(0, 8), FR_MODULUS]), "NonCanonicalWord"],
     ];
     for (const [tuple, error] of cases)
       await expect(board.post(tuple)).to.be.revertedWithCustomError(
@@ -100,7 +110,11 @@ describe("GroupBoard", function () {
         error,
       );
     await expect(
-      board.post(withCopies(Array.from({ length: 64 }, () => 1n))),
+      board.post({
+        ...base,
+        copies: Array.from({ length: 64 }, () => 1n),
+        acks: Array.from({ length: 96 }, () => 1n),
+      }),
     ).to.emit(board, "GroupCreated");
     await expect(board.post(set("sigZ", GRUMPKIN_ORDER - 1n))).to.emit(
       board,

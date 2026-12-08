@@ -8,6 +8,8 @@ import {
   type GroupDeployment,
   type GroupPost,
   type NonceHandle,
+  type UnsignedGroupPost,
+  acknowledgeGroupPost,
   bindingFactors,
   commit,
   coordinatorAggregate,
@@ -158,7 +160,42 @@ export interface LocalGroupCreation extends LocalGroupDkg {
   readonly secret: bigint;
 }
 
-/** DKG, the creator's post (member 1 creates) and the quorum's signature, every signer checking its copy first. */
+/** Every member acks its copy, then `signers` sign, each checking its copy and every member's ack first. */
+export async function localSignGroupPost(params: {
+  dkg: LocalGroupDkg;
+  copyKeys: readonly GroupCopyKey[];
+  post: UnsignedGroupPost;
+  threshold: number;
+  signers: bigint[];
+  at: GroupDeployment;
+}): Promise<GroupPost> {
+  const gpk = params.dkg.keys[0].groupKey;
+  const expectFor = (secret: bigint) => ({
+    gpk,
+    transcriptDigest: params.dkg.digest,
+    copyKeySecret: secret,
+  });
+  const acks = [];
+  for (const k of params.copyKeys)
+    acks.push(
+      await acknowledgeGroupPost(params.post, params.at, expectFor(k.secret)),
+    );
+  const acknowledged = { ...params.post, acks };
+  const memberCopyKeys = params.copyKeys.map((k) => k.publicKey);
+  const signature = await localFrostSign(
+    params.dkg.keys,
+    params.signers,
+    params.threshold,
+    (id) =>
+      messageAfterCopyCheck(acknowledged, params.at, {
+        ...expectFor(params.copyKeys[Number(id) - 1].secret),
+        memberCopyKeys,
+      }),
+  );
+  return { ...acknowledged, signature };
+}
+
+/** DKG, the creator's post (member 1 creates), every member's ack and the quorum's signature. */
 export async function runLocalGroupCreation(params: {
   copyKeys: readonly GroupCopyKey[];
   threshold: number;
@@ -178,20 +215,13 @@ export async function runLocalGroupCreation(params: {
     transcriptDigest: dkg.digest,
     memberCopyKeys: params.copyKeys.map((k) => k.publicKey),
   });
-  const signature = await localFrostSign(
-    dkg.keys,
-    params.signers,
-    params.threshold,
-    (id) =>
-      messageAfterCopyCheck(created.post, params.at, {
-        gpk: dkg.keys[0].groupKey,
-        transcriptDigest: dkg.digest,
-        copyKeySecret: params.copyKeys[Number(id) - 1].secret,
-      }),
-  );
-  return {
-    ...dkg,
-    post: { ...created.post, signature },
-    secret: created.secret,
-  };
+  const post = await localSignGroupPost({
+    dkg,
+    copyKeys: params.copyKeys,
+    post: created.post,
+    threshold: params.threshold,
+    signers: params.signers,
+    at: params.at,
+  });
+  return { ...dkg, post, secret: created.secret };
 }

@@ -328,7 +328,13 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
 - **Removal:** the remaining members run a new DKG for a new `gpk'`, and a member who stays draws a fresh `s_g'` and
   sends it to the remaining members only. The old quorum then sweeps the notes to the new group owner. The departing
   member keeps reading history up to the sweep and sees the sweep's nullifiers, as in any shared-key system. It holds
-  neither `s_g'` nor any secret that derives the new account, even if it created the group. The test
+  neither `s_g'` nor any secret that derives the new account, even if it created the group. It does hold the old
+  `ovk_g`, so a sweep whose ephemerals derive from `ovk_g` (section 6) is readable to it, and the sweep's tag is the
+  swept-to address's `V_d.x`. A removal sweep therefore draws random ephemerals and a random sender record, and goes
+  to a new-group address index that is never handed to a payer, so the departing member learns that a sweep happened
+  and nothing that links later payments to the new group. Removal holds only while fewer than `t` old holders
+  collude: the departing member plus `t - 1` others can race the sweep, so the sweep lands before the departing
+  member is told. The test
   `after a re-key the removed creator derives none of the new group's secrets` checks this. Resharing that keeps `gpk`
   is a later milestone.
 - One FROST key serves every group address through the AK tweak (section 3).
@@ -336,7 +342,8 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
 **Creation and the binding.** The members run the per-party GJKR (`frost/gjkrGrumpkin.ts`). GJKR assumes a reliable
 broadcast, so each member hashes everything it saw broadcast (`gjkrTranscriptDigest`) and the members compare digests
 (`gjkrAssertAgreement`) before the key is used: a dealer that shows two members different commitment vectors passes
-every share check and is caught only here. The creator then draws `s_g` and builds one post
+every share check and is caught only here. Each member also broadcasts its fresh copy key `GCK_i` in that round. The
+creator then draws `s_g` and builds one post
 (`createGroupPost`): the group key, the threshold, the agreed transcript digest, `H_GROUP_SECRET([s_g, gpk.x, gpk.y])`,
 the points `NK_g = nk_g * G` and `V_g = v_g * G`, and one sealed copy per member. The quorum signs, with the group key,
 
@@ -345,9 +352,13 @@ H_GROUP_BIND([chain_id, board, gpk.x, gpk.y, t, n, transcript_digest, H(s_g), NK
 copies = fold of H_GROUP_COPIES([acc, eph.x, sealed]) over the copies in order, from acc = 0
 ```
 
-A signer receives the message to sign only from `messageAfterCopyCheck`, which first opens its own copy, checks it
-against the commitment and checks that the secret derives the posted `NK_g` and `V_g`. Every member runs the same
-checks plus the signature (`acceptGroupPost`) before it uses the group. A creator that hands one member a different
+Every member, after the same checks on its own copy (`acknowledgeGroupPost`), signs
+`H_GROUP_ACK([binding, i])` with its copy key, a Schnorr signature `ack_i` posted beside the copies. A signer receives
+the message to sign only from `messageAfterCopyCheck`, which first opens its own copy, checks it against the
+commitment, checks that the secret derives the posted `NK_g` and `V_g`, and checks every member's ack under the copy
+key that member broadcast. So a creator and `t - 1` colluders cannot post a bad copy for a member outside the quorum
+without an honest signer refusing: creation needs all `n` members' acks. Every member runs the copy and ack checks plus
+the signature (`acceptGroupPost`) before it uses the group. A creator that hands one member a different
 secret is refused by that member (`NOT_A_MEMBER`), and a second view consistent for one member cannot gather a
 quorum, since the other signers' copies refuse it. The group's `nk_g` feeds the nullifier exactly as a personal `nk`
 does, so a member that holds the checked `s_g` can prove every spend of the group's notes.
@@ -355,21 +366,28 @@ does, so a member that holds the checked `s_g` can prove every spend of the grou
 **Copies.** A copy is `(eph.x, s_g + H_GROUP_COPY_PAD([(e * GCK_i).x, eph.x, gpk.x]) mod p)` under a fresh ephemeral
 `e` per copy, posted on the group board (`GroupBoard.sol`, an event-only contract outside the pool and every spend
 path). It carries no tag: a restore tries each of its copy keys against every post's copies and keeps a copy whose
-secret matches the post's commitment. A copy key goes to one creation only, so two signed posts that open under one key are both refused. The chain shows each group's member count. Each member also keeps its checked
+secret matches the post's commitment and that carries the key's own ack. Anyone can seal a secret to a copy public
+key and sign a post with a key of its own, but only the copy key's holder can ack, so such a post is refused
+(`UNACKNOWLEDGED`), marks no key used and displaces no group. A copy key acks one creation only, so two acknowledged
+posts that open under one key are both refused. The event payload names no member; the posting account is public,
+so a post goes through a relayer or an account unlinked to any member. The chain shows each group's member count. Each member also keeps its checked
 copy in PSS (`GroupSecretStore`), re-checked against the signed post on restore.
 
 **Spending.** A group spends through the standard circuits as a key owner. Group address `d` (`groupAddress`) has
 `AK_d = gpk + ra_d * G`, `NK_d = NK_g + rn_d * G` and `V_d = V_g + rv_d * G`, so a payer pays it like any key address and
 the members find the payment under `V_d.x` with the group's address viewing key. For a spend message `m` the quorum
 runs FROST with the challenge over `AK_d` (`groupSpendSigningMessage`); the coordinator adds `e * ra_d` to the
-aggregate and checks the result under `AK_d` (`groupSpendSignature`) before it reaches the prover. The proof carries
+aggregate and checks the result under `AK_d` (`groupSpendSignature`) before it reaches the prover. Each signer derives
+`m` from the transaction it approves (nullifiers, outputs, recipient), never from the coordinator, or a coordinator
+could turn a quorum's approval of one spend into another. The proof carries
 `nk_g + rn_d` as the nullifier scalar, which every member derives from `s_g`. Fewer than a quorum, or shares of another
 group, give an aggregate that fails this check (`BAD_SIGNATURE`).
 
 **Removal on a pool.** `GroupSpend.test.ts` runs the lifecycle with real proofs: a 2-of-3 group is paid and spends with
 two signers; a new ceremony without the third member posts a new secret under fresh copy indexes; the old quorum
 sweeps the old group's note to the new group's address with a zero change; the removed member opens no copy of the
-new post, restores only the old group, and cannot read the swept payment; the new quorum spends the swept note.
+new post and restores only the old group; the new quorum spends the swept note. The test's sweep uses counter
+ephemerals, so it does not exercise the `ovk_g` rule above; the wallet's group signer seam carries that rule.
 
 ## 9. Hardware-wallet signing
 

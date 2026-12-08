@@ -60,6 +60,7 @@ export const KEY_LABELS = {
   GROUP_COPIES: entry("GROUP_COPIES", "hisoka.howl.group.copies", 3),
   GROUP_COPY_PAD: entry("GROUP_COPY_PAD", "hisoka.howl.group.copy.pad", 3),
   GROUP_BIND: entry("GROUP_BIND", "hisoka.howl.group.bind", 13),
+  GROUP_ACK: entry("GROUP_ACK", "hisoka.howl.group.ack", 2),
 } as const;
 
 export type KeyLabelName = keyof typeof KEY_LABELS;

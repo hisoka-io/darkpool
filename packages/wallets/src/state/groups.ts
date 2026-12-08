@@ -11,6 +11,8 @@ import {
   type GroupMembership,
   type GroupPost,
   type GroupRefusal,
+  groupAckHolds,
+  groupBindingMessage,
   openGroupCopy,
 } from "../frost/group.js";
 import { type SeedRoot } from "../keys/seed.js";
@@ -21,7 +23,7 @@ import { PoolHistoryError } from "./history.js";
 
 /** GroupBoard.sol's one event. */
 export const GROUP_EVENTS = new Interface([
-  "event GroupCreated(tuple(uint256 gpkX, uint256 gpkY, uint256 threshold, uint256 transcriptDigest, uint256 secretCommit, uint256 nkX, uint256 nkY, uint256 vX, uint256 vY, uint256 sigRX, uint256 sigRY, uint256 sigZ, uint256[] copies) creation)",
+  "event GroupCreated(tuple(uint256 gpkX, uint256 gpkY, uint256 threshold, uint256 transcriptDigest, uint256 secretCommit, uint256 nkX, uint256 nkY, uint256 vX, uint256 vY, uint256 sigRX, uint256 sigRY, uint256 sigZ, uint256[] copies, uint256[] acks) creation)",
 ]);
 
 export interface GroupBoardRange {
@@ -32,7 +34,8 @@ export interface GroupBoardRange {
   readonly maxBlockSpan: number;
 }
 
-/** `GroupBoard.GroupCreation`: the calldata `post` takes and the event carries. `copies` is flat, two words a member. */
+/** `GroupBoard.GroupCreation`: the calldata `post` takes and the event carries. `copies` is flat, two words a member;
+ *  `acks` is flat, three words a member (`r.x`, `r.y`, `z`). */
 export interface GroupCreationWords {
   gpkX: bigint;
   gpkY: bigint;
@@ -47,6 +50,7 @@ export interface GroupCreationWords {
   sigRY: bigint;
   sigZ: bigint;
   copies: bigint[];
+  acks: bigint[];
 }
 
 export function groupCreation(post: GroupPost): GroupCreationWords {
@@ -64,6 +68,7 @@ export function groupCreation(post: GroupPost): GroupCreationWords {
     sigRY: post.signature.R.y,
     sigZ: post.signature.z,
     copies: post.copies.flatMap((c) => [c.ephX, c.sealed]),
+    acks: post.acks.flatMap((a) => [a.r.x, a.r.y, a.z]),
   };
 }
 
@@ -85,6 +90,17 @@ function decodePost(log: ChainLog): GroupPost {
   const copies = [];
   for (let i = 0; i + 1 < flat.length; i += 2)
     copies.push({ ephX: flat[i], sealed: flat[i + 1] });
+  const ackWords = [...c.acks];
+  if (ackWords.length !== 3 * copies.length)
+    throw new PoolHistoryError(
+      `block ${log.blockNumber} log ${log.index} carries ${ackWords.length} ack words for ${copies.length} copies; each ack is three`,
+    );
+  const acks = [];
+  for (let i = 0; i < ackWords.length; i += 3)
+    acks.push({
+      r: { x: ackWords[i], y: ackWords[i + 1] },
+      z: ackWords[i + 2],
+    });
   return {
     gpk: { x: c.gpkX, y: c.gpkY },
     threshold: Number(c.threshold),
@@ -93,6 +109,7 @@ function decodePost(log: ChainLog): GroupPost {
     NK: { x: c.nkX, y: c.nkY },
     V: { x: c.vX, y: c.vY },
     copies,
+    acks,
     signature: { R: { x: c.sigRX, y: c.sigRY }, z: c.sigZ },
   };
 }
@@ -158,25 +175,29 @@ export interface GroupRestore {
   readonly nextCopyIndex: bigint;
 }
 
-async function opensUnder(
+async function openingCopy(
   post: GroupPost,
   keySecret: bigint,
-): Promise<boolean> {
-  for (const copy of post.copies) {
+): Promise<number | null> {
+  for (let c = 0; c < post.copies.length; c++) {
     try {
-      if ((await openGroupCopy(post, copy, keySecret)) !== null) return true;
+      if ((await openGroupCopy(post, post.copies[c], keySecret)) !== null)
+        return c;
     } catch (cause) {
       if (cause instanceof GrumpkinError) continue;
       throw cause;
     }
   }
-  return false;
+  return null;
 }
 
 /**
- * Seed plus chain: scans copy keys 0, 1, ... to the `groupCopy` gap and tries each against every post. A key is used
- * once any copy opens under it to its post's committed secret. A copy key is handed to one creation only, so two
- * signed posts opening under one key are both refused as conflicting.
+ * Seed plus chain: scans copy keys 0, 1, ... to the `groupCopy` gap and tries each against every post. A copy that
+ * opens under a key counts only if it carries the key's own ack: anyone can seal a secret to a copy public key and
+ * sign the post with a key of its own, but only the key's holder can ack. Such a post is refused as `UNACKNOWLEDGED`
+ * and neither marks the key used nor displaces a real group. Re-posts of one creation share its binding and restore
+ * once. A key acks one creation only, so acknowledged posts of two different creations under one key are all refused
+ * as conflicting.
  */
 export async function restoreGroups(
   seed: SeedRoot,
@@ -188,14 +209,24 @@ export async function restoreGroups(
   let highest: bigint | null = null;
   const scan = await scanToGap("groupCopy", async (i) => {
     const key = await seed.groupCopyKey(i, highest);
-    const accepted: { post: number; membership: GroupMembership }[] = [];
+    const accepted: {
+      post: number;
+      binding: bigint;
+      membership: GroupMembership;
+    }[] = [];
     let used = false;
     for (let p = 0; p < posts.length; p++) {
-      if (!(await opensUnder(posts[p], key.secret))) continue;
-      used = true;
+      const copy = await openingCopy(posts[p], key.secret);
+      if (copy === null) continue;
       try {
+        if (!(await groupAckHolds(posts[p], at, copy, key.publicKey))) {
+          refused.push({ copyIndex: i, post: p, reason: "UNACKNOWLEDGED" });
+          continue;
+        }
+        used = true;
         accepted.push({
           post: p,
+          binding: await groupBindingMessage(posts[p], at),
           membership: await acceptGroupPost(posts[p], at, {
             copyKeySecret: key.secret,
           }),
@@ -205,7 +236,10 @@ export async function restoreGroups(
         refused.push({ copyIndex: i, post: p, reason: cause.reason });
       }
     }
-    if (accepted.length === 1)
+    if (
+      accepted.length > 0 &&
+      accepted.every((a) => a.binding === accepted[0].binding)
+    )
       groups.push({ copyIndex: i, membership: accepted[0].membership });
     else
       for (const a of accepted)

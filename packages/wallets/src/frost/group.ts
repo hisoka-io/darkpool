@@ -13,9 +13,12 @@ import {
   FR_MODULUS,
   GRUMPKIN_ORDER,
   ecdhX,
+  type SchnorrSignature,
   fixedBase,
   isOnCurve,
   pointFromX,
+  schnorrSignHedged,
+  schnorrVerify,
 } from "../note/grumpkin.js";
 import {
   encodeMessage,
@@ -32,6 +35,7 @@ export type GroupRefusal =
   | "BAD_SIGNATURE"
   | "NOT_A_MEMBER"
   | "SECRET_MISMATCH"
+  | "UNACKNOWLEDGED"
   | "VIEW_MISMATCH"
   | "WRONG_GROUP_KEY";
 
@@ -70,7 +74,14 @@ export interface UnsignedGroupPost {
   readonly copies: readonly GroupCopy[];
 }
 
-export interface GroupPost extends UnsignedGroupPost {
+/** A post every member acknowledged: `acks[i]` is member i's Schnorr signature under its copy key over
+ *  `groupAckMessage(binding, i)`, given only after its own copy checked out. Only the holder of a copy key can
+ *  produce its ack, so a post nobody acknowledged under a member's key is not that member's group. */
+export interface AcknowledgedGroupPost extends UnsignedGroupPost {
+  readonly acks: readonly SchnorrSignature[];
+}
+
+export interface GroupPost extends AcknowledgedGroupPost {
   readonly signature: Signature<AffinePoint>;
 }
 
@@ -167,6 +178,31 @@ export async function groupBindingMessage(
     post.V.y,
     await groupCopiesDigest(post.copies),
   ]);
+}
+
+/** What member `copy` signs under its copy key: the binding and its own position in the post. */
+export async function groupAckMessage(
+  binding: bigint,
+  copy: number,
+): Promise<bigint> {
+  return kdf(KEY_LABELS.GROUP_ACK, [binding, BigInt(copy)]);
+}
+
+/** Copy `copy`'s ack verifies under `copyKey`; false for a missing or malformed ack. */
+export async function groupAckHolds(
+  post: AcknowledgedGroupPost,
+  at: GroupDeployment,
+  copy: number,
+  copyKey: AffinePoint,
+): Promise<boolean> {
+  if (post.acks.length !== post.copies.length) return false;
+  const ack = post.acks[copy];
+  if (ack === undefined) return false;
+  return schnorrVerify(
+    copyKey,
+    ack,
+    await groupAckMessage(await groupBindingMessage(post, at), copy),
+  );
 }
 
 async function copyPad(
@@ -271,6 +307,12 @@ export interface MemberExpectation {
   readonly copyKeySecret: bigint;
 }
 
+export interface SignerExpectation extends MemberExpectation {
+  /** Every member's copy public key in post order, as each member broadcast it in the DKG round (not as the creator
+   *  relays it): a signer checks every member's ack against these. */
+  readonly memberCopyKeys: readonly AffinePoint[];
+}
+
 async function memberCheck(
   post: UnsignedGroupPost,
   expect: MemberExpectation | { copyKeySecret: bigint },
@@ -308,16 +350,42 @@ async function memberCheck(
   );
 }
 
-/**
- * Signer, before its FROST share: its own copy must open to the committed secret and that secret must derive the
- * posted points. The message to sign comes only from this check, so a signer cannot sign a split view by skipping it.
- */
-export async function messageAfterCopyCheck(
+/** Member, after the creator's post reaches it: its own copy must open to the committed secret, which must derive
+ *  the posted points; only then does it sign its ack under its copy key. */
+export async function acknowledgeGroupPost(
   post: UnsignedGroupPost,
   at: GroupDeployment,
   expect: MemberExpectation,
+): Promise<SchnorrSignature> {
+  const { copy } = await memberCheck(post, expect);
+  return schnorrSignHedged(
+    expect.copyKeySecret,
+    await groupAckMessage(await groupBindingMessage(post, at), copy),
+  );
+}
+
+/**
+ * Signer, before its FROST share: its own copy must open to the committed secret, that secret must derive the posted
+ * points, and every member must have acknowledged its own copy. The message to sign comes only from this check, so a
+ * signer cannot sign a split view, or a post with a bad copy for a member outside the quorum, by skipping it.
+ */
+export async function messageAfterCopyCheck(
+  post: AcknowledgedGroupPost,
+  at: GroupDeployment,
+  expect: SignerExpectation,
 ): Promise<Uint8Array> {
   await memberCheck(post, expect);
+  if (expect.memberCopyKeys.length !== post.copies.length)
+    throw new GroupError(
+      "MALFORMED",
+      `the signer knows ${expect.memberCopyKeys.length} member copy keys but the post carries ${post.copies.length} copies`,
+    );
+  for (let i = 0; i < post.copies.length; i++)
+    if (!(await groupAckHolds(post, at, i, expect.memberCopyKeys[i])))
+      throw new GroupError(
+        "UNACKNOWLEDGED",
+        `member ${i} has not acknowledged its copy under its broadcast copy key; refuse to sign`,
+      );
   return groupSigningMessage(post, at);
 }
 
@@ -349,7 +417,9 @@ async function assertSigned(
 
 /**
  * Member, before using a group: the signature by the group key covers this exact post at this deployment, this
- * member's copy opens to the committed secret, and the secret derives the posted NK and V.
+ * member's copy opens to the committed secret, the secret derives the posted NK and V, and the copy carries this
+ * member's own ack. The ack is what a stranger cannot forge: anyone can seal a secret to a copy key and sign the post
+ * with a key of its own.
  */
 export async function acceptGroupPost(
   post: GroupPost,
@@ -358,6 +428,18 @@ export async function acceptGroupPost(
 ): Promise<GroupMembership> {
   await assertSigned(post, at);
   const { secret, viewing, copy } = await memberCheck(post, expect);
+  if (
+    !(await groupAckHolds(
+      post,
+      at,
+      copy,
+      await fixedBase(expect.copyKeySecret),
+    ))
+  )
+    throw new GroupError(
+      "UNACKNOWLEDGED",
+      `copy ${copy} opens under this member's copy key but carries no ack by it; this member never accepted the post`,
+    );
   return { post, secret, viewing, copy };
 }
 

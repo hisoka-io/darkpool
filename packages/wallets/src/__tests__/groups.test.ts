@@ -10,6 +10,7 @@ import {
   type PedersenDeal,
   type UnsignedGroupPost,
   acceptGroupPost,
+  acknowledgeGroupPost,
   createGroupPost,
   encodeGrumpkinMessage,
   gjkrAssertAgreement,
@@ -18,6 +19,9 @@ import {
   gjkrReveal,
   gjkrTranscriptDigest,
   gjkrVerifyPedersenShare,
+  groupAckMessage,
+  groupBindingMessage,
+  groupSigningMessage,
   messageAfterCopyCheck,
   groupSpendKey,
   groupSpendSignature,
@@ -45,10 +49,11 @@ import {
   storeGroup,
 } from "../state/index.js";
 import type { ChainLog } from "../state/chain.js";
-import { schnorrVerify } from "../note/grumpkin.js";
+import { schnorrSignHedged, schnorrVerify } from "../note/grumpkin.js";
 import {
   localFrostSign,
   localGroupSpendSign,
+  localSignGroupPost,
   runLocalGroupCreation,
   runLocalGroupDkg,
 } from "../unsafe-sim/index.js";
@@ -105,8 +110,38 @@ interface Group {
   ceremony: Ceremony;
   seeds: SeedRoot[];
   copySecrets: bigint[];
+  copyPublic: AffinePoint[];
   post: GroupPost;
   secret: bigint;
+}
+
+/** Acks every member that accepts its copy; a member whose copy fails gets an ack forged under a stranger's key. */
+async function acksWithForgery(
+  post: UnsignedGroupPost,
+  ceremony: Ceremony,
+  copySecrets: bigint[],
+): Promise<GroupPost["acks"]> {
+  const acks = [];
+  for (let i = 0; i < copySecrets.length; i++) {
+    try {
+      acks.push(
+        await acknowledgeGroupPost(post, AT, {
+          gpk: ceremony.keys[0].groupKey,
+          transcriptDigest: ceremony.digest,
+          copyKeySecret: copySecrets[i],
+        }),
+      );
+    } catch (cause) {
+      if (!(cause instanceof GroupError)) throw cause;
+      acks.push(
+        await schnorrSignHedged(
+          newGroupSecret(),
+          await groupAckMessage(await groupBindingMessage(post, AT), i),
+        ),
+      );
+    }
+  }
+  return acks;
 }
 
 async function createGroup(
@@ -123,22 +158,35 @@ async function createGroup(
     transcriptDigest: ceremony.digest,
     memberCopyKeys: copyKeys.map((k) => k.publicKey),
   });
-  const unsigned =
-    tamper === undefined
-      ? created.post
-      : await tamper(created.post, created.secret);
-  const signature = await frostSign(ceremony.keys, [1n, 2n], (id) =>
-    messageAfterCopyCheck(unsigned, AT, {
-      gpk: ceremony.keys[0].groupKey,
-      transcriptDigest: ceremony.digest,
-      copyKeySecret: copyKeys[Number(id) - 1].secret,
-    }),
-  );
+  const copySecrets = copyKeys.map((k) => k.secret);
+  let post: GroupPost;
+  if (tamper === undefined) {
+    post = await localSignGroupPost({
+      dkg: ceremony,
+      copyKeys,
+      post: created.post,
+      threshold: T,
+      signers: [1n, 2n],
+      at: AT,
+    });
+  } else {
+    // The creator colludes with signers 1 and 2: they sign the binding without the signer checks.
+    const unsigned = await tamper(created.post, created.secret);
+    const acknowledged = {
+      ...unsigned,
+      acks: await acksWithForgery(unsigned, ceremony, copySecrets),
+    };
+    const signature = await frostSign(ceremony.keys, [1n, 2n], () =>
+      groupSigningMessage(acknowledged, AT),
+    );
+    post = { ...acknowledged, signature };
+  }
   return {
     ceremony,
     seeds,
-    copySecrets: copyKeys.map((k) => k.secret),
-    post: { ...unsigned, signature },
+    copySecrets,
+    copyPublic: copyKeys.map((k) => k.publicKey),
+    post,
     secret: created.secret,
   };
 }
@@ -149,6 +197,10 @@ function expectation(g: Group, member: number) {
     transcriptDigest: g.ceremony.digest,
     copyKeySecret: g.copySecrets[member],
   };
+}
+
+function signerExpectation(g: Group, member: number) {
+  return { ...expectation(g, member), memberCopyKeys: g.copyPublic };
 }
 
 class MemoryGroupStore implements GroupSecretStore {
@@ -264,7 +316,7 @@ describe("group creation", () => {
     expect(g.post.copies).toHaveLength(3);
   });
 
-  it("a member handed a different secret refuses, and an honest signer refuses to sign it", async () => {
+  it("a member handed a different secret refuses, and an honest signer refuses a post that member never acked", async () => {
     const g = await createGroup(async (post) => {
       const copies = [...post.copies];
       copies[2] = await sealGroupCopy(
@@ -290,8 +342,40 @@ describe("group creation", () => {
         (await acceptGroupPost(g.post, AT, expectation(g, m))).secret,
       ).toBe(g.secret);
     await expect(
-      messageAfterCopyCheck(g.post, AT, expectation(g, 2)),
-    ).rejects.toBeInstanceOf(GroupError);
+      messageAfterCopyCheck(g.post, AT, signerExpectation(g, 2)),
+    ).rejects.toMatchObject({ reason: "NOT_A_MEMBER" });
+    // A quorum of the creator's colluders can sign it, but no honest signer does: the member's ack is missing.
+    for (const m of [0, 1])
+      await expect(
+        messageAfterCopyCheck(g.post, AT, signerExpectation(g, m)),
+      ).rejects.toMatchObject({ reason: "UNACKNOWLEDGED" });
+  });
+
+  it("an honest signer signs only when every member acked its own copy under its broadcast key", async () => {
+    const g = await createGroup();
+    expect(
+      await messageAfterCopyCheck(g.post, AT, signerExpectation(g, 0)),
+    ).toEqual(await groupSigningMessage(g.post, AT));
+    const acks = [...g.post.acks];
+    acks[2] = acks[1];
+    await expect(
+      messageAfterCopyCheck({ ...g.post, acks }, AT, signerExpectation(g, 0)),
+    ).rejects.toMatchObject({ reason: "UNACKNOWLEDGED" });
+    await expect(
+      messageAfterCopyCheck(
+        { ...g.post, acks: g.post.acks.slice(0, 2) },
+        AT,
+        signerExpectation(g, 0),
+      ),
+    ).rejects.toMatchObject({ reason: "UNACKNOWLEDGED" });
+    const keys = [...g.copyPublic];
+    keys[2] = await fixedBase(13n);
+    await expect(
+      messageAfterCopyCheck(g.post, AT, {
+        ...signerExpectation(g, 0),
+        memberCopyKeys: keys,
+      }),
+    ).rejects.toMatchObject({ reason: "UNACKNOWLEDGED" });
   });
 
   it("a creator cannot give one member a consistent second view: the quorum's copies refuse to sign it", async () => {
@@ -321,20 +405,22 @@ describe("group creation", () => {
       gpk: ceremony.keys[0].groupKey,
       transcriptDigest: ceremony.digest,
       copyKeySecret: keys[m].secret,
+      memberCopyKeys: keys.map((k) => k.publicKey),
     });
     await expect(
-      messageAfterCopyCheck(forged, AT, exp(0)),
+      messageAfterCopyCheck({ ...forged, acks: [] }, AT, exp(0)),
     ).rejects.toMatchObject({
       reason: "NOT_A_MEMBER",
     });
     await expect(
-      messageAfterCopyCheck(forged, AT, exp(2)),
+      messageAfterCopyCheck({ ...forged, acks: [] }, AT, exp(2)),
     ).rejects.toMatchObject({
       reason: "NOT_A_MEMBER",
     });
     // Signed by anything but the quorum, member 2 refuses it.
     const selfSigned: GroupPost = {
       ...forged,
+      acks: [],
       signature: { R: await fixedBase(5n), z: 7n },
     };
     await expect(acceptGroupPost(selfSigned, AT, exp(1))).rejects.toMatchObject(
@@ -360,13 +446,14 @@ describe("group creation", () => {
       gpk: ceremony.keys[0].groupKey,
       transcriptDigest: ceremony.digest,
       copyKeySecret: keys[0].secret,
+      memberCopyKeys: keys.map((k) => k.publicKey),
     };
     for (const swapped of [
       { ...created.post, NK: await fixedBase(11n) },
       { ...created.post, V: await fixedBase(12n) },
     ])
       await expect(
-        messageAfterCopyCheck(swapped, AT, exp),
+        messageAfterCopyCheck({ ...swapped, acks: [] }, AT, exp),
       ).rejects.toMatchObject({ reason: "VIEW_MISMATCH" });
   });
 
@@ -455,7 +542,7 @@ describe("group restore", () => {
     expect(posts).toHaveLength(2);
     const fresh = await SeedRoot.fromMnemonic(PHRASES[1]);
     const restored = await restoreGroups(fresh, posts, AT);
-    // Both groups used copy key 0 of each seed, so index 0 opens two signed posts: refused as conflicting.
+    // The member acked both creations under copy key 0, so index 0 opens two acknowledged posts: refused.
     expect(restored.groups).toHaveLength(0);
     expect(restored.refused.map((r) => r.reason)).toEqual([
       "CONFLICTING_POSTS",
@@ -486,19 +573,73 @@ describe("group restore", () => {
         transcriptDigest: ceremony.digest,
         memberCopyKeys: keys.map((k) => k.publicKey),
       });
-      const signature = await frostSign(ceremony.keys, [1n, 3n], (id) =>
-        messageAfterCopyCheck(created.post, AT, {
-          gpk: ceremony.keys[0].groupKey,
-          transcriptDigest: ceremony.digest,
-          copyKeySecret: keys[Number(id) - 1].secret,
-        }),
-      );
-      return { ...created.post, signature };
+      return localSignGroupPost({
+        dkg: ceremony,
+        copyKeys: keys,
+        post: created.post,
+        threshold: T,
+        signers: [1n, 3n],
+        at: AT,
+      });
     };
     const atThree = await withIndex(3n);
     const restored = await restoreGroups(seeds[1], [atThree], AT);
     expect(restored.groups.map((r) => r.copyIndex)).toEqual([3n]);
     expect(restored.nextCopyIndex).toBe(4n);
+  });
+
+  it("a stranger's post sealed to a member's copy keys neither drops the member's group nor plants one", async () => {
+    const g = await createGroup();
+    const victim = await SeedRoot.fromMnemonic(PHRASES[2]);
+    const stranger = async (copyKey: AffinePoint): Promise<GroupPost> => {
+      const own = await runLocalGroupDkg([1n], 1, CONTEXT + 7n);
+      const created = await createGroupPost({
+        gpk: own.keys[0].groupKey,
+        threshold: 1,
+        transcriptDigest: own.digest,
+        memberCopyKeys: [copyKey],
+      });
+      const acknowledged = {
+        ...created.post,
+        acks: await acksWithForgery(
+          created.post,
+          { keys: [...own.keys], digest: own.digest },
+          [newGroupSecret()],
+        ),
+      };
+      const signature = await localFrostSign(own.keys, [1n], 1, () =>
+        groupSigningMessage(acknowledged, AT),
+      );
+      return { ...acknowledged, signature };
+    };
+    const used = await stranger(
+      (await victim.groupCopyKey(0n, null)).publicKey,
+    );
+    const burned = await stranger(
+      (await victim.groupCopyKey(1n, 0n)).publicKey,
+    );
+    const restored = await restoreGroups(victim, [g.post, used, burned], AT);
+    expect(restored.groups.map((r) => r.membership.secret)).toEqual([g.secret]);
+    expect(restored.refused).toEqual([
+      { copyIndex: 0n, post: 1, reason: "UNACKNOWLEDGED" },
+      { copyIndex: 1n, post: 2, reason: "UNACKNOWLEDGED" },
+    ]);
+    expect(restored.nextCopyIndex).toBe(1n);
+    await expect(
+      acceptGroupPost(used, AT, {
+        copyKeySecret: (await victim.groupCopyKey(0n, null)).secret,
+      }),
+    ).rejects.toMatchObject({ reason: "UNACKNOWLEDGED" });
+  });
+
+  it("anyone re-posting a genuine creation verbatim does not drop it from a member's restore", async () => {
+    const g = await createGroup();
+    const member = await SeedRoot.fromMnemonic(PHRASES[2]);
+    const reposted = { ...g.post, acks: [...g.post.acks] };
+    const restored = await restoreGroups(member, [g.post, reposted], AT);
+    expect(restored.groups.map((r) => r.membership.secret)).toEqual([g.secret]);
+    expect(restored.refused).toEqual([]);
+    expect(restored.nextCopyIndex).toBe(1n);
   });
 
   it("a member restores the group secret from PSS alone, re-checked against the signed post", async () => {
