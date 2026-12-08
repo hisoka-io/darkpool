@@ -1,77 +1,101 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import { deployDarkPoolFixture } from "../helpers/fixtures";
-import { TestWallet } from "../helpers/TestWallet";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender, type Owned, type Spender } from "../helpers/noteActions";
+import { OPEN_CONTEXT } from "../helpers/statement";
+
+const C_SECRET = 0x4ea1n;
 
 describe("Integration: The Real World Simulation", function () {
   this.timeout(1200000);
 
   it("should simulate a multi-hop economy: Alice -> Bob -> Charlie -> Withdraw", async function () {
-    const { darkPool, token, alice, bob, charlie } = await loadFixture(
-      deployDarkPoolFixture,
-    );
+    const [admin, pauser, upgrader, hardPauser, charlie] =
+      await ethers.getSigners();
+    const rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
+    });
+    const { pool: darkPool, token } = rp;
+    const alice = admin;
+    const aliceKey = await keySpender(0xa11ce4n, 0x0a11ce4n);
+    const bobKey = await keySpender(0xb0b4n, 0x0b0b4n);
+    const charlieKey = await keySpender(0xc4a4n, 0x0c4a4n);
 
     const AMOUNT_DEPOSIT = ethers.parseEther("100");
     const AMOUNT_TRANSFER_1 = ethers.parseEther("50");
     const AMOUNT_TRANSFER_2 = ethers.parseEther("25");
-    const INITIAL_BALANCE = ethers.parseEther("10000");
+    const INITIAL_BALANCE = await token.balanceOf(alice.address);
+    const charlieBefore = await token.balanceOf(charlie.address);
 
-    const aliceWallet = await TestWallet.create(alice, darkPool, token);
-    const bobWallet = await TestWallet.create(bob, darkPool, token);
-    const charlieWallet = await TestWallet.create(charlie, darkPool, token);
+    /** Lands a transfer of `value` from `input` to `payee`; returns the payment and the payer's change. */
+    const transfer = async (input: Owned, payee: Spender, value: bigint) => {
+      const t = await rp.transferProof(input, payee, value);
+      const [payAt, changeAt] = await rp.land(
+        "transfer",
+        darkPool.privateTransfer(
+          t.proof.proof,
+          t.proof.publicInputs,
+          OPEN_CONTEXT,
+        ),
+      );
+      const payment: Owned = {
+        note: t.payNote,
+        index: BigInt(payAt),
+        owner: payee,
+      };
+      const change: Owned = {
+        note: t.change.note,
+        index: BigInt(changeAt),
+        owner: input.owner,
+      };
+      expect(rp.mirror.getLeaf(payAt)?.ciphertext.length).to.equal(7);
+      return { payment, change };
+    };
 
-    const depRes = await aliceWallet.deposit(AMOUNT_DEPOSIT);
-    await bobWallet.syncTree(depRes.commitment);
-    await charlieWallet.syncTree(depRes.commitment);
-    await aliceWallet.sync();
-
-    expect(aliceWallet.getBalance()).to.equal(AMOUNT_DEPOSIT);
+    const dep = await rp.landDeposit("deposit", aliceKey, AMOUNT_DEPOSIT);
+    expect(dep.note.value).to.equal(AMOUNT_DEPOSIT);
     expect(await token.balanceOf(alice.address)).to.equal(
       INITIAL_BALANCE - AMOUNT_DEPOSIT,
     );
 
-    const bobAddr = await bobWallet.getReceiveAddress();
-    const trf1 = await aliceWallet.transfer(AMOUNT_TRANSFER_1, bobAddr.inPub);
+    const trf1 = await transfer(dep, bobKey, AMOUNT_TRANSFER_1);
+    expect(trf1.change.note.value).to.equal(AMOUNT_DEPOSIT - AMOUNT_TRANSFER_1);
+    expect(trf1.payment.note.value).to.equal(AMOUNT_TRANSFER_1);
+    expect(trf1.payment.note.owner).to.equal(bobKey.owner);
 
-    await bobWallet.syncTree(trf1.memoCommitment);
-    await bobWallet.syncTree(trf1.changeCommitment);
-    await charlieWallet.syncTree(trf1.memoCommitment);
-    await charlieWallet.syncTree(trf1.changeCommitment);
-
-    await bobWallet.sync();
-    await aliceWallet.sync();
-
-    expect(aliceWallet.getBalance()).to.equal(
-      AMOUNT_DEPOSIT - AMOUNT_TRANSFER_1,
-    );
-    expect(bobWallet.getBalance()).to.equal(AMOUNT_TRANSFER_1);
-
-    const bobNotes = bobWallet.utxoRepo.getUnspentNotes();
-    expect(bobNotes[0].isIncoming).to.equal(true);
-
-    const charlieAddr = await charlieWallet.getReceiveAddress();
-    const trf2 = await bobWallet.transfer(AMOUNT_TRANSFER_2, charlieAddr.inPub);
-
-    await aliceWallet.syncTree(trf2.memoCommitment);
-    await aliceWallet.syncTree(trf2.changeCommitment);
-    await charlieWallet.syncTree(trf2.memoCommitment);
-    await charlieWallet.syncTree(trf2.changeCommitment);
-
-    await charlieWallet.sync();
-    await bobWallet.sync();
-
-    expect(charlieWallet.getBalance()).to.equal(AMOUNT_TRANSFER_2);
-    expect(bobWallet.getBalance()).to.equal(
+    const trf2 = await transfer(trf1.payment, charlieKey, AMOUNT_TRANSFER_2);
+    expect(trf2.payment.note.value).to.equal(AMOUNT_TRANSFER_2);
+    expect(trf2.change.note.value).to.equal(
       AMOUNT_TRANSFER_1 - AMOUNT_TRANSFER_2,
     );
 
-    await charlieWallet.withdraw(AMOUNT_TRANSFER_2);
-    await charlieWallet.sync();
+    const wd = await rp.withdrawProof({
+      input: trf2.payment,
+      value: AMOUNT_TRANSFER_2,
+      recipient: charlie.address,
+    });
+    expect(wd.change.note.value).to.equal(0n);
+    await rp.land(
+      "withdraw",
+      darkPool
+        .connect(charlie)
+        .withdraw(
+          wd.proof.proof,
+          wd.proof.publicInputs,
+          OPEN_CONTEXT,
+          ethers.ZeroHash,
+        ),
+    );
 
-    expect(charlieWallet.getBalance()).to.equal(0n);
-
-    const expectedBal = INITIAL_BALANCE + AMOUNT_TRANSFER_2;
-    expect(await token.balanceOf(charlie.address)).to.equal(expectedBal);
+    expect(await token.balanceOf(charlie.address)).to.equal(
+      charlieBefore + AMOUNT_TRANSFER_2,
+    );
+    expect(await token.balanceOf(await darkPool.getAddress())).to.equal(
+      AMOUNT_DEPOSIT - AMOUNT_TRANSFER_2,
+    );
   });
 });

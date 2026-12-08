@@ -1,153 +1,154 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import type { DerivedEph } from "@hisoka/wallets";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { proveDeposit } from "@hisoka/prover";
+import type { Note } from "@hisoka/wallets/note";
+import { RealProofPool } from "../helpers/realProofPool";
 import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import {
-  Fr,
-  toFr,
-  addressToFr,
-  deriveCek,
-  computePsi,
-  pubkeyOwner,
-  publicKey,
-  packParents,
-} from "@hisoka/wallets";
-import { proveDeposit, proveWithdraw, NoteInput } from "@hisoka/prover";
+  freshEph,
+  keySpender,
+  outputNote,
+  type Owned,
+  type Spender,
+} from "../helpers/noteActions";
+import { CIRCUIT, OPEN_CONTEXT } from "../helpers/statement";
 
-// A STANDARD note MUST have note_type == 0 and conditions_hash == 0; the mint circuit rejects anything else.
+const C_SECRET = 0x9a06n;
+
+// A minted note MUST have note_type in {SINGLE, GROUP} and conditions_hash == 0; the mint circuit rejects anything else.
 describe("Integration: Note-type invariants (STANDARD notes)", function () {
-  async function nonStandardNote(
-    assetFr: Fr,
-    overrides: Partial<NoteInput>,
-  ): Promise<{ note: NoteInput; eph: DerivedEph }> {
-    const eph = evenYEphemeral(7n);
-    const cek = deriveCek(eph, COMPLIANCE_PK);
-    const psi = await computePsi(cek);
-    const owner = await pubkeyOwner(publicKey(toFr(456n)));
-    const note: NoteInput = {
-      noteVersion: toFr(1n),
-      assetId: assetFr,
-      noteType: toFr(0n),
-      conditionsHash: toFr(0n),
-      value: toFr(100n),
-      owner,
-      psi,
-      parents: toFr(0n),
+  this.timeout(600_000);
+
+  // A fresh pool per test, never a fixture snapshot: the mirror follows chain events, and a snapshot restore would
+  // leave it ahead of the chain.
+  async function deploy() {
+    const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
+    const rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
+    });
+    return {
+      rp,
+      darkPool: rp.pool,
+      token: rp.token,
+      alice: admin,
+      owner: await keySpender(0x9a06n, 0x09a06n),
+    };
+  }
+
+  /** Proves and submits a deposit of a 100-unit note to `owner`, with `overrides` applied to the minted note. */
+  async function depositWith(
+    ctx: Awaited<ReturnType<typeof deploy>>,
+    owner: Spender,
+    overrides: Partial<Note>,
+  ) {
+    const { rp } = ctx;
+    const eph = freshEph();
+    const note: Note = {
+      ...(await outputNote({
+        c: rp.c,
+        eph,
+        owner: owner.owner,
+        assetId: rp.asset,
+        value: 100n,
+        parents: 0n,
+      })),
       ...overrides,
     };
-    return { note, eph };
+    const proof = await proveDeposit({
+      boundParamsHash: rp.bound(CIRCUIT.DEPOSIT),
+      compliancePk: rp.c,
+      note,
+      isAccount: false,
+      ak: owner.ak,
+      handle: 0n,
+      nkPub: owner.nkPub,
+      eph,
+    });
+    return ctx.darkPool
+      .connect(ctx.alice)
+      .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT);
+  }
+
+  async function failure(run: () => Promise<unknown>): Promise<string> {
+    try {
+      await run();
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    return "";
   }
 
   it("rejects a deposit note with a non-zero conditions_hash", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
-    const assetFr = addressToFr(await token.getAddress());
-    const { note, eph } = await nonStandardNote(assetFr, {
-      conditionsHash: toFr(123n),
-    });
-
-    let failed = false;
-    try {
-      const proof = await proveDeposit({
-        compliancePk: COMPLIANCE_PK,
-        note,
-        eph,
-      });
-      await darkPool.connect(alice).deposit(proof.proof, proof.publicInputs);
-    } catch {
-      failed = true;
-    }
-    expect(failed, "mint must reject a non-zero conditions_hash").to.equal(
-      true,
+    const ctx = await deploy();
+    const failed = await failure(() =>
+      depositWith(ctx, ctx.owner, { conditionsHash: 123n }),
+    );
+    expect(failed, "mint must reject a non-zero conditions_hash").to.match(
+      /output rule slot must be zero/,
     );
   });
 
   it("rejects a deposit note with a non-standard note_type", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
-    const assetFr = addressToFr(await token.getAddress());
-    const { note, eph } = await nonStandardNote(assetFr, {
-      noteType: toFr(1n),
-    });
-
-    let failed = false;
-    try {
-      const proof = await proveDeposit({
-        compliancePk: COMPLIANCE_PK,
-        note,
-        eph,
-      });
-      await darkPool.connect(alice).deposit(proof.proof, proof.publicInputs);
-    } catch {
-      failed = true;
-    }
-    expect(failed, "mint must reject a non-standard note_type").to.equal(true);
+    const ctx = await deploy();
+    const failed = await failure(() =>
+      depositWith(ctx, ctx.owner, { noteType: 2n }),
+    );
+    expect(failed, "mint must reject a non-standard note_type").to.match(
+      /note_type not in \{SINGLE, GROUP\}/,
+    );
+    await expect(await depositWith(ctx, ctx.owner, {})).to.emit(
+      ctx.darkPool,
+      "Deposited",
+    );
   });
 
   it("re-notes a deposited note to a fresh self note and re-spends it", async function () {
-    const { darkPool, token, alice } = await loadFixture(deployDarkPoolFixture);
-    const assetFr = addressToFr(await token.getAddress());
+    const ctx = await deploy();
+    const { rp, darkPool, token, alice, owner } = ctx;
+    const initial = await token.balanceOf(alice.address);
 
-    const dep = await makeDeposit(darkPool, token, alice, 100n);
-    const tree = await newSeededTree();
-    await tree.insert(dep.commitment);
-
-    const reNote = await mintSelfNote(
-      evenYEphemeral(999n),
-      100n,
-      dep.spendScalar,
-      assetFr,
-      packParents([{ leafIndex: 1 }, { leafIndex: 0 }]),
-    );
-    const lockProof = await proveWithdraw({
-      withdrawValue: toFr(0n),
-      recipient: addressToFr(alice.address),
-      intentHash: toFr(0n),
-      compliancePk: COMPLIANCE_PK,
-      oldNote: dep.built.note,
-      spendScalar: dep.spendScalar,
-      oldNoteIndex: 1,
-      oldNotePath: tree.getMerklePath(1),
-      changeNote: reNote.note,
-      changeEph: reNote.eph,
+    const dep = await rp.landDeposit("deposit", owner, 100n);
+    const lock = await rp.withdrawProof({
+      input: dep,
+      value: 0n,
+      recipient: alice.address,
     });
-    await darkPool
-      .connect(alice)
-      .withdraw(lockProof.proof, lockProof.publicInputs);
-    await tree.insert(reNote.commitment);
+    expect(lock.change.note.value).to.equal(100n);
+    const [reNoteAt] = await rp.land(
+      "re-note",
+      darkPool
+        .connect(alice)
+        .withdraw(
+          lock.proof.proof,
+          lock.proof.publicInputs,
+          OPEN_CONTEXT,
+          ethers.ZeroHash,
+        ),
+    );
+    const reNote: Owned = {
+      note: lock.change.note,
+      index: BigInt(reNoteAt),
+      owner,
+    };
     await darkPool.checkpoint();
 
-    const change = await mintSelfNote(
-      evenYEphemeral(1234n),
-      0n,
-      dep.spendScalar,
-      assetFr,
-      packParents([{ leafIndex: 2 }, { leafIndex: 0 }]),
-    );
-    const spendProof = await proveWithdraw({
-      withdrawValue: toFr(100n),
-      recipient: addressToFr(alice.address),
-      intentHash: toFr(0n),
-      compliancePk: COMPLIANCE_PK,
-      oldNote: reNote.note,
-      spendScalar: dep.spendScalar,
-      oldNoteIndex: 2,
-      oldNotePath: tree.getMerklePath(2),
-      changeNote: change.note,
-      changeEph: change.eph,
+    const spend = await rp.withdrawProof({
+      input: reNote,
+      value: 100n,
+      recipient: alice.address,
     });
     await darkPool
       .connect(alice)
-      .withdraw(spendProof.proof, spendProof.publicInputs);
+      .withdraw(
+        spend.proof.proof,
+        spend.proof.publicInputs,
+        OPEN_CONTEXT,
+        ethers.ZeroHash,
+      );
 
-    expect(await token.balanceOf(alice.address)).to.equal(
-      ethers.parseEther("10000"),
-    );
+    expect(await token.balanceOf(alice.address)).to.equal(initial);
   });
 });
