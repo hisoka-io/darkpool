@@ -365,7 +365,7 @@ export class RealProofPool {
     const s = input.owner;
     const b = this.bound(CIRCUIT.TRANSFER);
     const context = await this.context(b);
-    const viewKey = await fixedBase(0x71e3n + payee.nk);
+    const viewKey = payee.view ?? (await fixedBase(0x71e3n + payee.nk));
     const payEph = freshEph();
     const payNote = await outputNote({
       c: this.c,

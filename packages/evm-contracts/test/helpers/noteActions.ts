@@ -21,6 +21,7 @@ import {
   withdrawMessage,
   type AffinePoint,
   type Note,
+  type SchnorrSignature,
 } from "@hisoka/wallets/note";
 import { accountId, type KeystoreLeaf } from "@hisoka/wallets/keystore";
 import type { ChainState, LeafRow } from "@hisoka/wallets/threshold";
@@ -39,12 +40,17 @@ import { newSeededTree } from "./fixtures";
 
 /** One spending identity: a key address (AK, nk) or an account address (keystore account, handle blind, nk_d). */
 export interface Spender {
-  readonly ask: bigint;
+  /** Absent for a group: its quorum signs through `signer`. */
+  readonly ask?: bigint;
   readonly ak: AffinePoint;
   /** Nullifier scalar of this address. */
   readonly nk: bigint;
   readonly nkPub: AffinePoint;
   readonly owner: bigint;
+  /** The quorum's signature over a spend message, for a spender with no single `ask`. */
+  readonly signer?: (m: bigint) => Promise<SchnorrSignature>;
+  /** The payee view point a payment to this spender wraps its CEK to; the test default when absent. */
+  readonly view?: AffinePoint;
   readonly account?: {
     readonly slot: bigint;
     readonly accSecret: bigint;
@@ -61,6 +67,8 @@ export async function keySpender(ask: bigint, nk: bigint): Promise<Spender> {
 
 /** A diversified key address of `base`: the same AK, nullifier scalar (nk + rn) mod q. */
 export async function diversified(base: Spender, rn: bigint): Promise<Spender> {
+  if (base.ask === undefined)
+    throw new Error("a diversified address needs its base spender's ask");
   return keySpender(base.ask, accountNullifierScalar(base.nk, rn));
 }
 
@@ -182,7 +190,10 @@ export function keystoreOf(
   };
 }
 
-export async function sign(s: Spender, m: bigint) {
+export async function sign(s: Spender, m: bigint): Promise<SchnorrSignature> {
+  if (s.signer !== undefined) return s.signer(m);
+  if (s.ask === undefined)
+    throw new Error("spender has neither an ask nor a quorum signer");
   return schnorrSignHedged(s.ask, m);
 }
 

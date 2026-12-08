@@ -358,6 +358,19 @@ path). It carries no tag: a restore tries each of its copy keys against every po
 secret matches the post's commitment. A copy key goes to one creation only, so two signed posts that open under one key are both refused. The chain shows each group's member count. Each member also keeps its checked
 copy in PSS (`GroupSecretStore`), re-checked against the signed post on restore.
 
+**Spending.** A group spends through the standard circuits as a key owner. Group address `d` (`groupAddress`) has
+`AK_d = gpk + ra_d * G`, `NK_d = NK_g + rn_d * G` and `V_d = V_g + rv_d * G`, so a payer pays it like any key address and
+the members find the payment under `V_d.x` with the group's address viewing key. For a spend message `m` the quorum
+runs FROST with the challenge over `AK_d` (`groupSpendSigningMessage`); the coordinator adds `e * ra_d` to the
+aggregate and checks the result under `AK_d` (`groupSpendSignature`) before it reaches the prover. The proof carries
+`nk_g + rn_d` as the nullifier scalar, which every member derives from `s_g`. Fewer than a quorum, or shares of another
+group, give an aggregate that fails this check (`BAD_SIGNATURE`).
+
+**Removal on a pool.** `GroupSpend.test.ts` runs the lifecycle with real proofs: a 2-of-3 group is paid and spends with
+two signers; a new ceremony without the third member posts a new secret under fresh copy indexes; the old quorum
+sweeps the old group's note to the new group's address with a zero change; the removed member opens no copy of the
+new post, restores only the old group, and cannot read the swept payment; the new quorum spends the swept note.
+
 ## 9. Hardware-wallet signing
 
 Ledger and Trezor do not sign Grumpkin natively. Measured (section 13):
