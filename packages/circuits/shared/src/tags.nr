@@ -79,7 +79,7 @@ global SITES: [(Field, Field); 26] = [
     (MSG_SPLIT, 4),
     (MSG_SWAP_INTENT, 4),
     (MSG_SWAP_SETTLE, 4),
-    (SWAP_TERMS, 5),
+    (SWAP_TERMS, 8),
     (ENC, 0),
     (ENC_CORE, 0),
     (OUT, 0),

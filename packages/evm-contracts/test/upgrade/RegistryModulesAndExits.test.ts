@@ -27,7 +27,7 @@ const RULE_WITHDRAW = 9;
 // Circuit ids live below 16 so the pool's 16-bit suspension mask holds every exit id.
 const ID_SPACE = 16;
 const PROOF_SYSTEM = ethers.id("test proof system");
-// Kage's module layout: two spent notes, four outputs, two module words (the parties' terms commitments).
+// A two-party module layout: two spent notes, four outputs, two module words.
 const MODULE = { nullifiers: 2, outputs: 4, extras: 2 };
 const MODULE_LENGTH = moduleStatementLength({
   k: MODULE.nullifiers,

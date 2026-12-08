@@ -5559,7 +5559,7 @@ uint256 internal constant SS_GEMINI_EVALS_LOC = 0x40;
                     mstore(0x160, 0x22febda3c0c0632a56475b4214e5615e11e6dd3f96e6cea2854a87d4dacc5e55)
 
                     let pairing_success := and(success, staticcall(gas(), 8, 0x00, 0x180, 0x00, 0x20))
-                    if iszero(and(pairing_success, mload(0x00))) {
+                    if iszero(and(and(pairing_success, eq(returndatasize(), 0x20)), eq(mload(0x00), 1))) {
                         mstore(0x00, SHPLEMINI_FAILED_SELECTOR)
                         revert(0x00, 0x04)
                     }

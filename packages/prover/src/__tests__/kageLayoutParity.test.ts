@@ -60,18 +60,24 @@ describe("swap_settle public-input layout", () => {
       SETTLE_LAYOUT.takerHookRoot,
       SETTLE_LAYOUT.takerTerms,
       SETTLE_LAYOUT.makerTerms,
+      SETTLE_LAYOUT.takerFeeTag,
+      SETTLE_LAYOUT.takerFeeCekWrap,
+      SETTLE_LAYOUT.makerFeeTag,
+      SETTLE_LAYOUT.makerFeeCekWrap,
       SETTLE_LAYOUT.takerNullifier,
       SETTLE_LAYOUT.makerNullifier,
       SETTLE_LAYOUT.root,
     ];
-    expect(scalars).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(scalars).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
     expect(
       SETTLE_LAYOUT.outputs.map((o) => [o.leaf, o.ephX, o.ciphertext]),
     ).toEqual([
-      [15, 16, 17],
-      [22, 23, 24],
-      [29, 30, 31],
-      [36, 37, 38],
+      [19, 20, 21],
+      [26, 27, 28],
+      [33, 34, 35],
+      [40, 41, 42],
+      [47, 48, 49],
+      [54, 55, 56],
     ]);
   });
 });
