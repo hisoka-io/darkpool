@@ -17,9 +17,21 @@ export const SETTLE_LAYOUT = {
   takerHookRoot: 9,
   takerTerms: 10,
   makerTerms: 11,
-  takerNullifier: 12,
-  makerNullifier: 13,
-  root: 14,
-  /** taker change, taker received, maker received, maker change: (leaf, eph.x, ciphertext[5]) each */
-  outputs: [output(15), output(22), output(29), output(36)],
+  /** each fee note's discovery words: the payee's view key x and the wrapped CEK */
+  takerFeeTag: 12,
+  takerFeeCekWrap: 13,
+  makerFeeTag: 14,
+  makerFeeCekWrap: 15,
+  takerNullifier: 16,
+  makerNullifier: 17,
+  root: 18,
+  /** taker change, taker received, maker received, maker change, taker fee, maker fee: (leaf, eph.x, ciphertext[5]) */
+  outputs: [
+    output(19),
+    output(26),
+    output(33),
+    output(40),
+    output(47),
+    output(54),
+  ],
 } as const;

@@ -10,6 +10,8 @@ import {
   completionActionParams,
   feeActionParams,
   feeIntentHash,
+  fixedBase,
+  keyOwner,
   leafOf,
   postingActionParams,
   splitTimeWord,
@@ -42,14 +44,23 @@ const KAT_CORE =
 const KAT_LEAF =
   0x17eef6ad7d0372bddde44726362c8d7200746a5a3c3b38d52bae26eb8a65aaben;
 const ASSET = 0x11234567890123456789012345678901234567890n;
-// One side of the Kage fixture swap (Noir kage_lib tests): give 60 of ASSET, want at least 45 of SWAP_WANT.
-const SWAP_TERMS = {
-  giveAssetId: ASSET,
-  giveValue: 60n,
-  wantAssetId: 0x2bcdefabcdefabcdefabcdefabcdefabcdefabcdn,
-  minReturn: 45n,
-  salt: 0x5a17an,
-};
+// One side of the Kage fixture swap (Noir kage_lib tests): give 60 of ASSET, a fee of 2 included, want at least 45 of
+// SWAP_WANT; the fee goes to the fixture solver (ask 5, nk 0x5e1, view key 0x71e5).
+async function swapFixture() {
+  return {
+    giveAssetId: ASSET,
+    giveValue: 60n,
+    wantAssetId: 0x2bcdefabcdefabcdefabcdefabcdefabcdefabcdn,
+    minReturn: 45n,
+    feeValue: 2n,
+    feePayeeOwner: await keyOwner(
+      await fixedBase(5n),
+      (await fixedBase(0x5e1n)).x,
+    ),
+    feePayeeTag: (await fixedBase(0x71e5n)).x,
+    salt: 0x5a17an,
+  };
+}
 const VAULT_SHARE_ASSET =
   0x0000000000000000000000015a1e000000000000000000000000000000005a1en;
 
@@ -78,9 +89,9 @@ const KAT = {
   completionActionParams:
     "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a",
   swapTerms:
-    0x164fafd1bd02ad8e055fe24c94a59147dcf3d2f19fdce00d69f038b03c478460n,
+    0x27f9be7c7a4dadc492228cf0be57a4e17bed6b2787a59ae47a76f660b5a27205n,
   swapActionParams:
-    "0x4dfeab12824b8e1ec2e3810283b1e380ee7341ad6da9b3c7e8e0f4884d139ac2",
+    "0x4beb45b54fcd87074b0010acc2bdf57e562f5bb5245cd21f0f902ae606e04a15",
   timeWord: 0x713fa4f000000000713fb300n,
 };
 
@@ -159,7 +170,7 @@ describe("bound parameters and the statement context words", () => {
     expect(postingActionParams(KAT_CORE, ASSET, 100n, REFUND, EXPIRY)).toBe(
       KAT.postingActionParams,
     );
-    expect(await swapTerms(SWAP_TERMS)).toBe(KAT.swapTerms);
+    expect(await swapTerms(await swapFixture())).toBe(KAT.swapTerms);
     expect(swapActionParams(KAT.swapTerms)).toBe(KAT.swapActionParams);
     const bare = keccak256(
       AbiCoder.defaultAbiCoder().encode(
@@ -256,6 +267,7 @@ describe("bound parameters and the statement context words", () => {
     expect(() =>
       postingActionParams(KAT_CORE, ASSET, 1n, REFUND, 1n << 64n),
     ).toThrow(BoundParamsError);
+    const swap = await swapFixture();
     for (const bad of [
       { giveValue: 0n },
       { giveValue: 1n << 128n },
@@ -263,10 +275,16 @@ describe("bound parameters and the statement context words", () => {
       { giveAssetId: 0n },
       { wantAssetId: 1n << 232n },
       { wantAssetId: ASSET },
+      { feeValue: -1n },
+      { feeValue: 60n },
+      { feePayeeOwner: 0n },
+      { feePayeeOwner: FR_MODULUS },
+      { feePayeeTag: 0n },
+      { feePayeeTag: FR_MODULUS },
       { salt: FR_MODULUS },
       { salt: 0n },
     ])
-      await expect(swapTerms({ ...SWAP_TERMS, ...bad })).rejects.toThrow(
+      await expect(swapTerms({ ...swap, ...bad })).rejects.toThrow(
         BoundParamsError,
       );
     expect(() => swapActionParams(FR_MODULUS)).toThrow(BoundParamsError);

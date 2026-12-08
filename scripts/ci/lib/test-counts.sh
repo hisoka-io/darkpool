@@ -36,7 +36,7 @@ declare -A NARGO_CRATE_TESTS=(
   [posting]=17
   [keystore_register]=9
   [keystore_rotate]=51
-  [kage_lib]=48
+  [kage_lib]=64
   [swap_intent]=3
   [swap_settle]=3
 )
@@ -54,7 +54,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=793
+  [test:fast]=801
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).

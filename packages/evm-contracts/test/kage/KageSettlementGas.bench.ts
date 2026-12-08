@@ -9,6 +9,7 @@ import { keySpender } from "../helpers/noteActions";
 import {
   deployKageChain,
   govern,
+  payee,
   proveSwap,
   registerKageCall,
 } from "./kageChain";
@@ -19,16 +20,17 @@ import { NO_BOUND } from "../helpers/settlementFixtures";
 const run = process.env.GAS_BENCH ? describe : describe.skip;
 
 const INTRINSIC = 21_000n;
-// Ceilings, not targets: one real swap on a fresh pool (the two inputs at leaves 1 and 2, the outputs at 3 to 6),
-// measured on the hardhat network plus 1%, rounded up to the next thousand (settleSwap 1,332,846, module checks
-// 17,260, verify 804,990, pool settle 305,164). Proof bytes differ per run and calldata prices zero and nonzero bytes
-// differently, so a figure moves by a few hundred gas. A breach is a regression to explain and re-pin deliberately,
-// never a budget to widen.
+// Ceilings, not targets: one real swap on a fresh pool (the two inputs at leaves 1 and 2, the six outputs at 3 to 8),
+// measured on the hardhat network plus 1%, rounded up to the next thousand (settleSwap 1,425,539, module checks
+// 21,286, verify 808,905, pool settle 380,712). The two solver fee notes account for the step from the four-output
+// settlement: two more leaves in the pool settle, two fee-note events in the module, 18 more public words in calldata
+// and the verifier. Proof bytes differ per run and calldata prices zero and nonzero bytes differently, so a figure
+// moves by a few hundred gas. A breach is a regression to explain and re-pin deliberately, never a budget to widen.
 const GAS_CEILING = {
-  settleSwap: 1_347_000,
-  moduleChecks: 18_000,
-  verify: 814_000,
-  poolSettle: 309_000,
+  settleSwap: 1_440_000,
+  moduleChecks: 22_000,
+  verify: 818_000,
+  poolSettle: 385_000,
 };
 
 function calldataGas(data: string): bigint {
@@ -59,6 +61,9 @@ run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
       receivedValue: 50n,
       takerMinReturn: 45n,
       makerMinReturn: 55n,
+      takerFee: 2n,
+      makerFee: 3n,
+      solver: await payee(0x5011e6n, 0x85011e6n),
     });
     await govern(chain, await registerKageCall(chain, swap));
     const harness = (await (
@@ -72,8 +77,8 @@ run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
         await harness.getAddress(),
         chain.kageVerifier,
         2,
-        4,
-        2,
+        6,
+        6,
         NO_BOUND,
         NO_BOUND,
         swap.proof,
@@ -100,14 +105,14 @@ run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
         swap.taker,
       ),
     );
-    expect(await chain.rp.pool.getNextLeafIndex()).to.equal(7n);
+    expect(await chain.rp.pool.getNextLeafIndex()).to.equal(9n);
 
     const moduleChecks = real.execution - pool.execution;
     const poolSettle = pool.execution - verify;
     const rows: [string, bigint][] = [
-      ["settleSwap total (real proof, outputs at leaves 3..6)", real.total],
+      ["settleSwap total (real proof, outputs at leaves 3..8)", real.total],
       ["  intrinsic", INTRINSIC],
-      ["  calldata (proof, 43 public words, two sides)", real.calldata],
+      ["  calldata (proof, 61 public words, two sides)", real.calldata],
       ["  execution", real.execution],
       ["module checks (settleSwap exec - bare settle exec)", moduleChecks],
       ["verify (KageVerifier, measured in a probe)", verify],

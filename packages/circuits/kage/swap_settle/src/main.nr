@@ -1,7 +1,8 @@
 mod tests;
 
 use ::kage_lib::{
-    INTENT_PI_LEN, INTENT_PROOF_LEN, INTENT_VK_HASH, INTENT_VK_LEN, PROOF_TYPE, SETTLE_OUT_LEN,
+    FeeLeg, INTENT_PI_LEN, INTENT_PROOF_LEN, INTENT_VK_HASH, INTENT_VK_LEN, PROOF_TYPE,
+    SETTLE_OUT_LEN,
 };
 use ::shared::note::Note;
 use ::shared::spend::KeystoreWitness;
@@ -21,6 +22,7 @@ fn main(
     intent_public_inputs: [Field; INTENT_PI_LEN],
     taker_min_return: u128,
     taker_salt: Field,
+    taker_fee: FeeLeg,
     note_in: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
@@ -32,6 +34,7 @@ fn main(
     sig_z: Field,
     maker_min_return: u128,
     maker_salt: Field,
+    maker_fee: FeeLeg,
     received_note: Note,
     received_eph: Field,
     received_blind: Field,
@@ -56,6 +59,7 @@ fn main(
         intent_public_inputs,
         taker_min_return,
         taker_salt,
+        taker_fee,
         note_in,
         ak,
         nk,
@@ -67,6 +71,7 @@ fn main(
         sig_z,
         maker_min_return,
         maker_salt,
+        maker_fee,
         received_note,
         received_eph,
         received_blind,

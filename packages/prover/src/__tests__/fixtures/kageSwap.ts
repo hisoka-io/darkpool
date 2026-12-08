@@ -1,6 +1,7 @@
 // The Kage swap of the Noir fixtures crate (circuits/fixtures/src/lib.nr), rebuilt with the wallet primitives: the
-// taker (key owner, AK = G) gives 60 of ASSET from 100 at leaf 0 and receives 50 of SWAP_WANT; the maker (ask 2)
-// gives 50 of SWAP_WANT from 80 at leaf 1 and receives 60 of ASSET. The same literals pin every word on both sides.
+// taker (key owner, AK = G) gives 60 of ASSET from 100 at leaf 0, a fee of 2 included, and receives 50 of SWAP_WANT;
+// the maker (ask 2) gives 53 of SWAP_WANT from 80 at leaf 1, a fee of 3 included, and receives 58 of ASSET. Both fees
+// go to the solver (ask 5). The same literals pin every word on both sides.
 import {
   type AffinePoint,
   type Note,
@@ -10,6 +11,7 @@ import {
   keyOwner,
   noteLeaf,
   nullifier,
+  PARENTS_HIDDEN,
   packParents,
   psiFromCek,
   schnorrSign,
@@ -18,6 +20,7 @@ import {
   swapSettleMessage,
   swapTerms,
   taggedHash,
+  wrapCek,
 } from "@hisoka/wallets/note";
 import {
   KS_DEPTH,
@@ -29,6 +32,7 @@ import {
 import { Fr } from "@aztec/foundation/fields";
 import type { SpendContext, SpendKeystore } from "../../notes.js";
 import type {
+  SwapFee,
   SwapIntentInputs,
   SwapIntentProof,
   SwapOutput,
@@ -53,6 +57,11 @@ export const TAKER_MIN = 45n;
 export const MAKER_MIN = 55n;
 export const TAKER_SALT = 0x5a17an;
 export const MAKER_SALT = 0x5a17bn;
+export const TAKER_FEE = 2n;
+export const MAKER_FEE = 3n;
+const SOLVER_ASK = 5n;
+const SOLVER_NK = 0x5e1n;
+export const SOLVER_VIEW = 0x71e5n;
 const SPENDER_ASK = 1n;
 const SPENDER_NK = 8n;
 const MAKER_ASK = 2n;
@@ -61,7 +70,7 @@ const TAKER_PSI = 0x0a11cen;
 const MAKER_PSI = 0x0b0b1en;
 const TAKER_NONCE = 0x0d01n;
 const MAKER_NONCE = 0x1234567n;
-const EPHS = [0x0e01n, 0x0e02n, 0x0e03n, 0x0e04n] as const;
+const EPHS = [0x0e01n, 0x0e02n, 0x0e03n, 0x0e04n, 0x0e05n, 0x0e06n] as const;
 const ACCOUNT_SLOT = 777n;
 const ACCOUNT_SECRET = 0x0a11ce5ec2e7n;
 const TREE_DEPTH = 32;
@@ -79,6 +88,9 @@ export interface SwapSide {
 export interface SwapFixture {
   /** the maker's settle inputs for a given intent proof */
   settle: (intent: SwapIntentProof) => SwapSettleInputs;
+  takerFee: SwapFee;
+  makerFee: SwapFee;
+  solverOwner: bigint;
   c: AffinePoint;
   ksRoot: bigint;
   taker: SwapSide;
@@ -88,7 +100,7 @@ export interface SwapFixture {
   intent: SwapIntentInputs;
   /** the 26 public words swap_intent must expose */
   intentWords: string[];
-  /** the 43 public words swap_settle must expose */
+  /** the 61 public words swap_settle must expose */
   settleWords: string[];
 }
 
@@ -168,6 +180,47 @@ function pathWith(sibling: bigint): bigint[] {
   return p;
 }
 
+// A solver fee note: a payment with parents hidden, minted under eph to the fixture solver.
+async function fee(
+  c: AffinePoint,
+  assetId: bigint,
+  value: bigint,
+  eph: bigint,
+): Promise<SwapFee> {
+  const payeeAk = await fixedBase(SOLVER_ASK);
+  const payeeNkX = (await fixedBase(SOLVER_NK)).x;
+  const psi = await psiFromCek(await ecdhX(eph, c));
+  return {
+    note: note(
+      assetId,
+      value,
+      await keyOwner(payeeAk, payeeNkX),
+      psi,
+      PARENTS_HIDDEN,
+      c.x,
+    ),
+    eph,
+    payeeIsAccount: false,
+    payeeAk,
+    payeeHandle: 0n,
+    payeeNkX,
+    payeeView: await fixedBase(SOLVER_VIEW),
+  };
+}
+
+async function feeWords(c: AffinePoint, f: SwapFee) {
+  const cek = await ecdhX(f.eph, c);
+  const leaf = await noteLeaf(f.note);
+  return {
+    discovery: [f.payeeView.x, await wrapCek(cek, f.eph, f.payeeView)],
+    output: [
+      leaf,
+      (await fixedBase(f.eph)).x,
+      ...(await encryptWords(cek, { leaf }, selfPlaintext(f.note, f.payeeNkX))),
+    ],
+  };
+}
+
 async function ciphertext(c: AffinePoint, o: SwapOutput, nkX: bigint) {
   const leaf = await noteLeaf(o.note);
   const ct = await encryptWords(
@@ -183,6 +236,8 @@ export interface SwapFixtureOptions {
   makerBound?: bigint;
   /** what the maker's input pays the taker (50 in the honest swap); the maker's change keeps the rest of 80 */
   makerPays?: bigint;
+  /** the taker's fee the settle mints (2 in the honest swap); the maker receives the rest of 60 */
+  takerFee?: bigint;
 }
 
 export async function swapFixture(
@@ -208,15 +263,28 @@ export async function swapFixture(
 
   const tChange = await output(c, ASSET, 40n, takerOwner, 0n, EPHS[0]);
   const tReceived = await output(c, SWAP_WANT, 50n, takerOwner, 0n, EPHS[1]);
-  const mReceived = await output(c, ASSET, 60n, makerOwner, 1n, EPHS[2]);
+  const takerFeeValue = opts.takerFee ?? TAKER_FEE;
+  const mReceived = await output(
+    c,
+    ASSET,
+    60n - takerFeeValue,
+    makerOwner,
+    1n,
+    EPHS[2],
+  );
   const mChange = await output(
     c,
     SWAP_WANT,
-    80n - (opts.makerPays ?? 50n),
+    80n - (opts.makerPays ?? 50n) - MAKER_FEE,
     makerOwner,
     1n,
     EPHS[3],
   );
+  const takerFee = await fee(c, ASSET, takerFeeValue, EPHS[4]);
+  const makerFee = await fee(c, SWAP_WANT, MAKER_FEE, EPHS[5]);
+  const solverOwner = takerFee.note.owner;
+  const takerFeeWords = await feeWords(c, takerFee);
+  const makerFeeWords = await feeWords(c, makerFee);
   const takerNf = await nullifier(SPENDER_NK, c, TAKER_PSI, 0n);
   const makerNf = await nullifier(MAKER_NK, c, MAKER_PSI, 1n);
 
@@ -315,21 +383,31 @@ export async function swapFixture(
       giveValue: 60n,
       wantAssetId: SWAP_WANT,
       minReturn: TAKER_MIN,
+      feeValue: TAKER_FEE,
+      feePayeeOwner: solverOwner,
+      feePayeeTag: takerFee.payeeView.x,
       salt: TAKER_SALT,
     }),
     await swapTerms({
       giveAssetId: SWAP_WANT,
-      giveValue: 50n,
+      giveValue: 50n + MAKER_FEE,
       wantAssetId: ASSET,
       minReturn: MAKER_MIN,
+      feeValue: MAKER_FEE,
+      feePayeeOwner: solverOwner,
+      feePayeeTag: makerFee.payeeView.x,
       salt: MAKER_SALT,
     }),
+    ...takerFeeWords.discovery,
+    ...makerFeeWords.discovery,
     takerNf,
     makerNf,
     root,
     ...takerOut,
     ...(await ciphertext(c, mReceived, makerNkX)),
     ...(await ciphertext(c, mChange, makerNkX)),
+    ...takerFeeWords.output,
+    ...makerFeeWords.output,
   ].map(hex);
 
   return {
@@ -338,12 +416,17 @@ export async function swapFixture(
       intent,
       takerMinReturn: TAKER_MIN,
       takerSalt: TAKER_SALT,
+      takerFee,
       spend: maker.spend,
       makerMinReturn: MAKER_MIN,
       makerSalt: MAKER_SALT,
+      makerFee,
       received: mReceived,
       change: mChange,
     }),
+    takerFee,
+    makerFee,
+    solverOwner,
     c,
     ksRoot,
     taker,
