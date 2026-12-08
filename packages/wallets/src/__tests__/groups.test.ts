@@ -11,6 +11,7 @@ import {
   type UnsignedGroupPost,
   acceptGroupPost,
   createGroupPost,
+  encodeGrumpkinMessage,
   gjkrAssertAgreement,
   gjkrDeal,
   gjkrQualify,
@@ -18,6 +19,8 @@ import {
   gjkrTranscriptDigest,
   gjkrVerifyPedersenShare,
   messageAfterCopyCheck,
+  groupSpendKey,
+  groupSpendSignature,
   openGroupCopy,
   sealGroupCopy,
 } from "../frost/index.js";
@@ -42,7 +45,13 @@ import {
   storeGroup,
 } from "../state/index.js";
 import type { ChainLog } from "../state/chain.js";
-import { localFrostSign, runLocalGroupDkg } from "../unsafe-sim/index.js";
+import { schnorrVerify } from "../note/grumpkin.js";
+import {
+  localFrostSign,
+  localGroupSpendSign,
+  runLocalGroupCreation,
+  runLocalGroupDkg,
+} from "../unsafe-sim/index.js";
 
 const PARTICIPANTS = [1n, 2n, 3n];
 const T = 2;
@@ -512,5 +521,117 @@ describe("group restore", () => {
     for (const c of g.post.copies) expect(c.sealed).not.toBe(g.secret);
     expect(new Set(g.post.copies.map((c) => c.ephX)).size).toBe(3);
     expect(new Fr(g.post.secretCommit).toBigInt()).not.toBe(g.secret);
+  });
+});
+
+describe("group spends and removal", () => {
+  const SPEND_AT = { chainId: AT.chainId, d: 0n, account: null };
+  const M = 0x5e7d_1234n;
+
+  it("any 2 of 3 sign a spend that verifies under the group address's authority; one member alone cannot", async () => {
+    const g = await createGroup();
+    const { viewing } = await acceptGroupPost(g.post, AT, expectation(g, 0));
+    const key = await groupSpendKey(viewing, SPEND_AT);
+    expect(key.authority).not.toEqual(g.post.gpk);
+    for (const signers of [
+      [1n, 2n],
+      [1n, 3n],
+      [2n, 3n],
+    ]) {
+      const sig = await localGroupSpendSign(
+        g.ceremony.keys,
+        signers,
+        T,
+        key,
+        M,
+      );
+      if (sig === null) continue;
+      expect(await schnorrVerify(key.authority, sig, M)).toBe(true);
+      expect(await schnorrVerify(key.authority, sig, M + 1n)).toBe(false);
+    }
+    await expect(
+      localGroupSpendSign(g.ceremony.keys, [2n], 1, key, M),
+    ).rejects.toMatchObject({ reason: "BAD_SIGNATURE" });
+    const untweaked = await localFrostSign(
+      g.ceremony.keys,
+      [1n, 2n],
+      T,
+      async () => encodeGrumpkinMessage(M),
+    );
+    await expect(groupSpendSignature(key, M, untweaked)).rejects.toMatchObject({
+      reason: "BAD_SIGNATURE",
+    });
+  });
+
+  it("refuses an account address, a malformed aggregate and a message outside Fr", async () => {
+    const g = await createGroup();
+    const { viewing } = await acceptGroupPost(g.post, AT, expectation(g, 0));
+    await expect(
+      groupSpendKey(viewing, { ...SPEND_AT, account: { accountId: 7n } }),
+    ).rejects.toMatchObject({ reason: "MALFORMED" });
+    const key = await groupSpendKey(viewing, SPEND_AT);
+    await expect(
+      groupSpendSignature(key, M, { R: { x: 1n, y: 1n }, z: 1n }),
+    ).rejects.toMatchObject({ reason: "MALFORMED" });
+    await expect(
+      localGroupSpendSign(g.ceremony.keys, [1n, 2n], T, key, FR_MODULUS),
+    ).rejects.toMatchObject({ reason: "MALFORMED" });
+  });
+
+  it("after a removal the removed member derives nothing new; the members who stay restore both groups", async () => {
+    const g = await createGroup();
+    const old = await acceptGroupPost(g.post, AT, expectation(g, 2));
+    const stayKeys = await Promise.all(
+      g.seeds.slice(0, 2).map((s) => s.groupCopyKey(1n, 0n)),
+    );
+    const next = await runLocalGroupCreation({
+      copyKeys: stayKeys,
+      threshold: 2,
+      signers: [1n, 2n],
+      at: AT,
+      context: CONTEXT + 1n,
+    });
+    expect(next.post.gpk).not.toEqual(g.post.gpk);
+    expect(next.secret).not.toBe(g.secret);
+
+    const removed = g.seeds[2];
+    for (const i of [0n, 1n, 2n]) {
+      const k = await removed.groupCopyKey(i, i === 0n ? null : i - 1n);
+      await expect(
+        acceptGroupPost(next.post, AT, { copyKeySecret: k.secret }),
+      ).rejects.toMatchObject({ reason: "NOT_A_MEMBER" });
+    }
+    const removedRestore = await restoreGroups(
+      removed,
+      [g.post, next.post],
+      AT,
+    );
+    expect(removedRestore.groups.map((r) => r.membership.post.gpk)).toEqual([
+      g.post.gpk,
+    ]);
+
+    const stay = await acceptGroupPost(next.post, AT, {
+      copyKeySecret: stayKeys[0].secret,
+    });
+    for (const field of ["nk", "v", "dk", "int", "ovk"] as const)
+      expect(stay.viewing[field]).not.toBe(old.viewing[field]);
+    const newKey = await groupSpendKey(stay.viewing, SPEND_AT);
+    const oldKey = await groupSpendKey(old.viewing, SPEND_AT);
+    expect(newKey.owner).not.toBe(oldKey.owner);
+    expect(newKey.nk).not.toBe(oldKey.nk);
+    await expect(
+      localGroupSpendSign(g.ceremony.keys, [1n, 3n], T, newKey, M),
+    ).rejects.toMatchObject({ reason: "BAD_SIGNATURE" });
+    const fresh = await localGroupSpendSign(next.keys, [1n, 2n], 2, newKey, M);
+    if (fresh !== null)
+      expect(await schnorrVerify(newKey.authority, fresh, M)).toBe(true);
+
+    const stayed = await restoreGroups(g.seeds[0], [g.post, next.post], AT);
+    expect(stayed.refused).toEqual([]);
+    expect(stayed.groups.map((r) => r.membership.secret)).toEqual([
+      g.secret,
+      next.secret,
+    ]);
+    expect(stayed.nextCopyIndex).toBe(2n);
   });
 });

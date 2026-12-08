@@ -23,8 +23,13 @@ import {
   messageAfterCopyCheck,
   signShare,
 } from "../frost/index.js";
+import {
+  type GroupSpendKey,
+  groupSpendSignature,
+  groupSpendSigningMessage,
+} from "../frost/groupSpend.js";
 import type { GroupCopyKey } from "../keys/seed.js";
-import type { AffinePoint } from "../note/grumpkin.js";
+import type { AffinePoint, SchnorrSignature } from "../note/grumpkin.js";
 
 export interface LocalGroupDkg {
   readonly keys: readonly GjkrKeyShare[];
@@ -75,14 +80,16 @@ export async function runLocalGroupDkg(
   return { keys, digest };
 }
 
-/** FROST signing by `signers`; each signer takes its message from `messageFor`, so each can refuse on its own. */
+/** FROST signing by `signers`; each signer takes its message from `messageFor`, so each can refuse on its own. The
+ *  challenge is over `signingKey`: the group key, or a group address's `AK_d` whose tweak the caller adds after. */
 export async function localFrostSign(
   keys: readonly GjkrKeyShare[],
   signers: bigint[],
   threshold: number,
   messageFor: (id: bigint) => Promise<Uint8Array>,
+  signingKey: AffinePoint = keys[0].groupKey,
 ): Promise<{ R: AffinePoint; z: bigint }> {
-  const gpk = keys[0].groupKey;
+  const gpk = signingKey;
   const own = new Map<bigint, Uint8Array>();
   for (const id of signers) own.set(id, await messageFor(id));
   const msg = own.get(signers[0]);
@@ -125,6 +132,25 @@ export async function localFrostSign(
     partials,
     threshold,
   );
+}
+
+/** A spend of a note at a group address signed by `signers` in one process; null when a fresh round is needed. */
+export async function localGroupSpendSign(
+  keys: readonly GjkrKeyShare[],
+  signers: bigint[],
+  threshold: number,
+  key: GroupSpendKey,
+  m: bigint,
+): Promise<SchnorrSignature | null> {
+  const msg = groupSpendSigningMessage(m);
+  const aggregate = await localFrostSign(
+    keys,
+    signers,
+    threshold,
+    async () => msg,
+    key.authority,
+  );
+  return groupSpendSignature(key, m, aggregate);
 }
 
 export interface LocalGroupCreation extends LocalGroupDkg {
