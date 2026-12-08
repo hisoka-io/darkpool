@@ -331,7 +331,10 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
   neither `s_g'` nor any secret that derives the new account, even if it created the group. The test
   `after a re-key the removed creator derives none of the new group's secrets` checks this. Resharing that keeps `gpk`
   is a later milestone.
-- One FROST key serves every group address through the AK tweak (section 3).
+- One FROST key serves every group address through the AK tweak (section 3). The quorum never answers for the raw
+  `gpk` (`tweakResponse` refuses a zero tweak): it has no address viewing or nullifier key of its own, so a payment
+  request, posting or spend under it would strand what a public payer sends. A group is paid like any owner, through
+  an issued address and the posting path; no group-specific circuit or contract code exists.
 
 ## 9. Hardware-wallet signing
 

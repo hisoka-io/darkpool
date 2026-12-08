@@ -380,8 +380,14 @@ export class SpendingKey {
 /** FROST signing under address `d`: the quorum answers for the group key with the challenge over `AK_d`, and the
  *  aggregator adds `e * ra_d` (the BIP 341 tweak applied to RFC 9591 FROST). Safe only with RFC 9591 round-one
  *  nonces, committed before the challenge exists and used once; a single-key signer uses `SpendingKey.sign`. Null
- *  when the response leaves (0, p), which the circuit's field-element `z` cannot carry: sign again. */
+ *  when the response leaves (0, p), which the circuit's field-element `z` cannot carry: sign again. Refuses a zero
+ *  tweak: the quorum never answers for the raw group key, which has no address viewing or nullifier key of its own,
+ *  so no payment request, posting or spend is ever authorised under it and no public payer is led to pay it. */
 export function tweakResponse(z: bigint, e: bigint, ra: bigint): bigint | null {
+  if (modOrder(ra) === 0n)
+    throw new KeyTreeError(
+      "refusing to sign for the raw group key: sign under an issued address's AK_d",
+    );
   const zd = modOrder(z + e * ra);
   return zd !== 0n && zd < FR_MODULUS ? zd : null;
 }
