@@ -231,7 +231,8 @@ library DarkPoolAdmin {
     ///      note root sits at `rootIndex`. The time word is proofNow + root_time * 2^64: root_time must be the stamp
     ///      of that root (so a rule reading it reads a time this pool vouched for), and the keystore checks proofNow
     ///      against its window and `ks_root` at `keystore` (the pool's spend keystore). The hook root is the current
-    ///      one, or the previous one inside its overlap. Returns the bound hash and the fee pairing key, which the pool
+    ///      one, or the previous one inside its overlap. A zero `actionParams` stands for the circuit's plain
+    ///      parameters (NoteLib.plainActionParams), which only deposit, transfer, join and split have. Returns the bound hash and the fee pairing key, which the pool
     ///      holds in transient storage until its next action, so a relayer fee can pay only right after the action it
     ///      names.
     function requireContext(
@@ -245,6 +246,8 @@ library DarkPoolAdmin {
         DarkPool.ComplianceStorage storage cs,
         address keystore
     ) external returns (uint256, uint256) {
+        if (actionParams == 0)
+            actionParams = NoteLib.plainActionParams(circuitId);
         _requireBound(pi[0], circuitId, ctx, actionParams);
         uint256 key = 1;
         if (rootIndex != 0) {

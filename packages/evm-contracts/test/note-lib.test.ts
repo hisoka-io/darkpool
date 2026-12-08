@@ -49,23 +49,30 @@ const WITHDRAW_ACTION_PARAMS =
 const BOUND_PARAMS =
   0x27c5fd43c302737322583231620351ed5fe3eb4a54e9e93beec29ab4b93c172cn;
 const PAIRED_TRANSFER_BOUND =
-  0x2d9e2c5747c44f68e12d5fb242a1698d8d5b411bc0bbbf99af5826bfca5533cbn;
+  0x1b98c2cf1bba76eeaf95a07ba54197e43e03bf1fd2a09788c4a0cd95a91f8978n;
 const FEE_INTENT_NULLIFIER =
-  "0xea5c22bbf126b590b1df352dbd05f575e06fa3c1bb58a838cdee366614dc357e";
+  "0x8047b0101f3a329f27e810c8f6c5915b3d98b926a52f839114d8a9216f41713c";
 const POSTING_ACTION_PARAMS =
   "0x52b62c9ccb5bc5e59544cd4526eb68915ef71b3d2fc0d595534f421f9bf7d8f3";
 const PAIRED_DEPOSIT_BOUND =
-  0x2e0d1144bd6b9f0c2da856fef22affb2d0ed87e2804d8d22c65aab219a9a759bn;
+  0x1523a45c17469747233d9dbeea03347a49e81c89e0e1491413d0c56eb4bf829fn;
 const FEE_INTENT_LEAF =
-  "0xd289b8a5a20b3c341e56c69562d989771b9f1ec294e9cfec4c89195905599aeb";
+  "0x68f6f2dd33cc5d38a64cfe9929ee518440a37273c61f912418b34c7f11acf419";
 const PAIRED_POSTING_BOUND =
   0x2271d28881b6aeaa82a1a96db965a0f764c86a8d023471f239204ceeef106c38n;
 const FEE_INTENT_CORE =
   "0xa3642e87b2fc476b6e299b2c66e5760e49967a0dcc54c7d37a3dd7e1a7e1e44b";
 const FEE_ACTION_PARAMS =
-  "0x295900c43416fbb8f0735be3d465841f1894b2d6a7b66377d659f02c0a8084da";
+  "0xcbed44d4f4b44ec5ee934ae9017cdf1ca8b384526fefb1f52a64971fd30add4f";
 const FEE_WITHDRAW_BOUND =
-  0x0ce75ffcdff833d52f95524dd25959c5f155ef84551627253adace11e7875780n;
+  0x1e9c22f73fd7cb2294b40f3f892b48071c9a2fcf9e76e0840439acbcaeeffe9en;
+// keccak256(abi.encode(ACTION_<kind>)) for deposit (0), transfer (2), join (3) and split (4).
+const PLAIN_ACTION_PARAMS: [bigint, string][] = [
+  [0n, "0x73628b2642be8ca66cb88fce7536c1429c59b9bfe314e63eedc304688cadd152"],
+  [2n, "0x75a3b47868c923b1033dece840b1c34ee48caa95379016574503ce6123924cbf"],
+  [3n, "0x3119c5c49713e656b10a25615c026c785942d9f31412c91c5a5941a90a66d524"],
+  [4n, "0xc8839dddef3a63a04b18798f0224e50c26689d0b024f335483d35aa134edbf0f"],
+];
 const COMPLETION_ACTION_PARAMS =
   "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a";
 // The Kage fixture taker's salted terms (Noir kage_lib terms, wallets swapTerms).
@@ -591,15 +598,24 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(FR);
   });
 
+  it("gives deposit, transfer, join and split their own domain word as action parameters, and no other circuit one", async () => {
+    for (const [id, params] of PLAIN_ACTION_PARAMS)
+      expect(await lib.plainActionParams(id)).to.equal(params);
+    for (const id of [1n, 5n, 32n])
+      await expect(lib.plainActionParams(id))
+        .to.be.revertedWithCustomError(lib, "ActionParamsRequired")
+        .withArgs(id);
+  });
+
   it("binds a fee withdraw to its paired action's bound hash and its first nullifier, deposit leaf or posted core", async () => {
     expect(
       await lib.boundParamsHashFor(
         1n,
         POOL,
-        3n,
+        2n,
         SUBMITTER,
         EXPIRY,
-        ZERO,
+        await lib.plainActionParams(2n),
         RECORD_DATA_HASH,
       ),
     ).to.equal(PAIRED_TRANSFER_BOUND);
@@ -645,10 +661,10 @@ describe("NoteLib (note format, contract side)", () => {
       await lib.boundParamsHashFor(
         1n,
         POOL,
-        1n,
+        0n,
         SUBMITTER,
         EXPIRY,
-        ZERO,
+        await lib.plainActionParams(0n),
         FILLER_DATA_HASH,
       ),
     ).to.equal(PAIRED_DEPOSIT_BOUND);

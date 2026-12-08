@@ -223,17 +223,18 @@ The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, byt
 - `data_hash` is `keccak256` of the 64-byte sender record the action emits (section 8) followed by the action's
   rule blob, 32 bytes per word (no blob today, so the hash covers the 64 bytes alone), so a relayer can neither strip
   nor swap event data the proof never sees. The record is always exactly 64 bytes, so the split stays unambiguous.
-- `action_params` is zero for transfer, split, join and deposit. Every other action hashes its own fields behind its
-  own domain word `keccak256("hisoka.howl.action.<kind>")`, so two actions that share a circuit id (a plain
-  withdraw, a fee withdraw, an adaptor spend) can never present one another's parameters:
+- `action_params` starts every action's preimage with its own domain word `keccak256("hisoka.howl.action.<kind>")`,
+  so two actions that share a circuit id (a plain withdraw, a fee withdraw, an adaptor spend) can never present one
+  another's parameters. Deposit, transfer, join and split have no fields of their own and hash their word alone:
 
-| action                     | `action_params`                                                                                                  |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| withdraw                   | `keccak256(abi.encode(ACTION_WITHDRAW, recipient, intent_hash))`                                                 |
-| relayer fee withdraw       | `keccak256(abi.encode(ACTION_FEE, adapter, intent_hash))`                                                        |
-| adaptor spend, completion  | `keccak256(abi.encode(ACTION_COMPLETION, target, call_hash, (core, asset_id, min_value)[], refund, expiry))`     |
-| posting of a partial note  | `keccak256(abi.encode(ACTION_POSTING, core, asset_id, min_value, refund_to, expiry))`                            |
-| one side of a private swap | `keccak256(abi.encode(ACTION_SWAP, H_SWAP_TERMS([give_asset_id, give_value, want_asset_id, min_return, salt])))` |
+| action                         | `action_params`                                                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| deposit, transfer, join, split | `keccak256(abi.encode(ACTION_<kind>))`                                                                           |
+| withdraw                       | `keccak256(abi.encode(ACTION_WITHDRAW, recipient, intent_hash))`                                                 |
+| relayer fee withdraw           | `keccak256(abi.encode(ACTION_FEE, adapter, intent_hash))`                                                        |
+| adaptor spend, completion      | `keccak256(abi.encode(ACTION_COMPLETION, target, call_hash, (core, asset_id, min_value)[], refund, expiry))`     |
+| posting of a partial note      | `keccak256(abi.encode(ACTION_POSTING, core, asset_id, min_value, refund_to, expiry))`                            |
+| one side of a private swap     | `keccak256(abi.encode(ACTION_SWAP, H_SWAP_TERMS([give_asset_id, give_value, want_asset_id, min_return, salt])))` |
 
 A relayer fee is a withdraw (same circuit and circuit id) to the payment adapter under its own domain word
 `ACTION_FEE`, so a fee proof never verifies where a plain withdraw is expected. Its intent names the action it pays

@@ -8,8 +8,12 @@ import { TAG } from "./tags.js";
 export const BOUND_DOMAIN = keccak256(toUtf8Bytes("hisoka.howl.bound"));
 
 // First word of every action_params preimage, so two actions that share a circuit id (a plain withdraw, a fee
-// withdraw, an adaptor spend) can never present one another's parameters.
+// withdraw, an adaptor spend) can never present one another's parameters, and every action carries its own word.
 export const ACTION_DOMAIN = {
+  DEPOSIT: keccak256(toUtf8Bytes("hisoka.howl.action.deposit")),
+  TRANSFER: keccak256(toUtf8Bytes("hisoka.howl.action.transfer")),
+  JOIN: keccak256(toUtf8Bytes("hisoka.howl.action.join")),
+  SPLIT: keccak256(toUtf8Bytes("hisoka.howl.action.split")),
   WITHDRAW: keccak256(toUtf8Bytes("hisoka.howl.action.withdraw")),
   FEE: keccak256(toUtf8Bytes("hisoka.howl.action.fee")),
   COMPLETION: keccak256(toUtf8Bytes("hisoka.howl.action.completion")),
@@ -20,7 +24,6 @@ export const ACTION_DOMAIN = {
 // First word of a fee withdraw's intent hash.
 export const FEE_DOMAIN = keccak256(toUtf8Bytes("hisoka.howl.fee"));
 
-const ZERO_WORD = `0x${"00".repeat(32)}`;
 const TWO_POW_64 = 1n << 64n;
 const TWO_POW_128 = 1n << 128n;
 const TWO_POW_232 = 1n << 232n;
@@ -32,7 +35,7 @@ export interface BoundParams {
   circuitId: bigint;
   submitter: string;
   expiry: bigint;
-  // zero for transfer, split, join and deposit
+  // the action's own parameters; omitted only for deposit, transfer, join and split, which take plainActionParams
   actionParams?: string;
   // keccak256 of the action's 64-byte sender record (record.ts dataHash); every action emits one
   dataHash: string;
@@ -59,6 +62,25 @@ function field(name: string, v: bigint): bigint {
   return v;
 }
 
+// Circuit ids of the actions with no parameters of their own (evm-contracts CircuitIds.sol).
+const PLAIN_ACTIONS: ReadonlyMap<bigint, string> = new Map([
+  [0n, ACTION_DOMAIN.DEPOSIT],
+  [2n, ACTION_DOMAIN.TRANSFER],
+  [3n, ACTION_DOMAIN.JOIN],
+  [4n, ACTION_DOMAIN.SPLIT],
+]);
+
+// action_params of deposit, transfer, join and split: keccak256(abi.encode(ACTION_<kind>)). MUST match NoteLib
+// plainActionParams.
+export function plainActionParams(circuitId: bigint): string {
+  const domain = PLAIN_ACTIONS.get(circuitId);
+  if (domain === undefined)
+    throw new BoundParamsError(
+      `circuit ${circuitId} binds action parameters of its own; pass them`,
+    );
+  return keccak256(abi.encode(["bytes32"], [domain]));
+}
+
 // keccak256(abi.encode(BOUND_DOMAIN, chainid, pool, circuit_id, submitter, expiry, action_params, data_hash)) mod p
 export function boundParamsHash(p: BoundParams): bigint {
   const encoded = abi.encode(
@@ -79,7 +101,7 @@ export function boundParamsHash(p: BoundParams): bigint {
       p.circuitId,
       p.submitter,
       u64("expiry", p.expiry),
-      p.actionParams ?? ZERO_WORD,
+      p.actionParams ?? plainActionParams(p.circuitId),
       p.dataHash,
     ],
   );

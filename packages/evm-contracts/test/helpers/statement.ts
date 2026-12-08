@@ -46,6 +46,22 @@ export const ACTION_WITHDRAW = ethers.id("hisoka.howl.action.withdraw");
 export const ACTION_FEE = ethers.id("hisoka.howl.action.fee");
 export const FEE_DOMAIN = ethers.id("hisoka.howl.fee");
 
+/** action_params of the actions with no parameters of their own: keccak256(abi.encode(ACTION_<kind>)). */
+export const PLAIN_ACTION_PARAMS: Readonly<Record<number, string>> = {
+  0: ethers.keccak256(
+    abi.encode(["bytes32"], [ethers.id("hisoka.howl.action.deposit")]),
+  ),
+  2: ethers.keccak256(
+    abi.encode(["bytes32"], [ethers.id("hisoka.howl.action.transfer")]),
+  ),
+  3: ethers.keccak256(
+    abi.encode(["bytes32"], [ethers.id("hisoka.howl.action.join")]),
+  ),
+  4: ethers.keccak256(
+    abi.encode(["bytes32"], [ethers.id("hisoka.howl.action.split")]),
+  ),
+};
+
 export interface BoundContext {
   submitter: string;
   expiry: bigint;
@@ -72,6 +88,7 @@ export interface BoundInputs {
   pool: string;
   circuitId: number;
   ctx: BoundContext;
+  /** Defaults to the circuit's plain action parameters for deposit, transfer, join and split, otherwise zero. */
   actionParams?: string;
 }
 
@@ -94,7 +111,7 @@ export function boundParamsHash(p: BoundInputs): bigint {
       p.circuitId,
       p.ctx.submitter,
       p.ctx.expiry,
-      p.actionParams ?? ethers.ZeroHash,
+      p.actionParams ?? PLAIN_ACTION_PARAMS[p.circuitId] ?? ethers.ZeroHash,
       dataHash(p.ctx.record),
     ],
   );
