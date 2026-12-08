@@ -3,17 +3,11 @@ import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { generateProof, proveWithdraw, type ProofData } from "@hisoka/prover";
-import { toFr, addressToFr, packParents } from "@hisoka/wallets";
-import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  COMPLIANCE_PK,
-  writeVerifierSlot,
-} from "../helpers/fixtures";
+import type { ProofData } from "@hisoka/prover";
+import { writeVerifierSlot } from "../helpers/fixtures";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender } from "../helpers/noteActions";
+import { OPEN_CONTEXT } from "../helpers/statement";
 import { revertData } from "../helpers/revertData";
 
 // Raw selectors of the generated UltraHonk verifiers (the `*_SELECTOR` constants in contracts/verifiers/*.sol).
@@ -23,12 +17,9 @@ const SHPLEMINI_FAILED = "0xa5d82e8a";
 const PUBLIC_INPUTS_LENGTH_WRONG = "0xfa066593";
 const PROOF_LENGTH_WRONG_WITH_LOG_N = "0x59895a53";
 
-const PROVER_ROOT = join(__dirname, "../../../prover");
-const CIRCUITS_TARGET = join(__dirname, "../../../circuits/target");
-
 const CIRCUIT_WITHDRAW = 1;
-
-type Witness = Parameters<typeof generateProof>[2];
+const NULLIFIER = 8;
+const C_SECRET = 0x9e9a7n;
 
 interface VerifierSpec {
   circuit: string;
@@ -40,50 +31,33 @@ interface VerifierSpec {
 // LOG_N and REAL_NUMBER_PUBLIC_INPUTS of each generated verifier; the "pins the verifier shapes" test reads
 // them back from the sources so a regenerated verifier cannot drift away from this table unnoticed.
 const VERIFIERS: VerifierSpec[] = [
-  { circuit: "deposit", source: "DepositVerifier", logN: 14, publicInputs: 13 },
+  { circuit: "deposit", source: "DepositVerifier", logN: 13, publicInputs: 12 },
   {
     circuit: "withdraw",
     source: "WithdrawVerifier",
     logN: 14,
-    publicInputs: 17,
+    publicInputs: 18,
   },
   {
     circuit: "transfer",
     source: "TransferVerifier",
-    logN: 15,
-    publicInputs: 24,
-  },
-  { circuit: "join", source: "JoinVerifier", logN: 15, publicInputs: 14 },
-  { circuit: "split", source: "SplitVerifier", logN: 15, publicInputs: 22 },
-  {
-    circuit: "public_claim",
-    source: "PublicClaimVerifier",
     logN: 14,
-    publicInputs: 13,
+    publicInputs: 26,
+  },
+  { circuit: "join", source: "JoinVerifier", logN: 14, publicInputs: 16 },
+  { circuit: "split", source: "SplitVerifier", logN: 14, publicInputs: 22 },
+  { circuit: "posting", source: "PostingVerifier", logN: 13, publicInputs: 10 },
+  {
+    circuit: "keystore_register",
+    source: "KeystoreRegisterVerifier",
+    logN: 12,
+    publicInputs: 6,
   },
   {
-    circuit: "withdraw_multisig",
-    source: "WithdrawMultisigVerifier",
-    logN: 15,
-    publicInputs: 17,
-  },
-  {
-    circuit: "transfer_multisig",
-    source: "TransferMultisigVerifier",
-    logN: 15,
-    publicInputs: 24,
-  },
-  {
-    circuit: "split_multisig",
-    source: "SplitMultisigVerifier",
-    logN: 15,
-    publicInputs: 22,
-  },
-  {
-    circuit: "join_multisig",
-    source: "JoinMultisigVerifier",
-    logN: 15,
-    publicInputs: 14,
+    circuit: "keystore_rotate",
+    source: "KeystoreRotateVerifier",
+    logN: 13,
+    publicInputs: 12,
   },
   {
     circuit: "swap_settle",
@@ -92,15 +66,6 @@ const VERIFIERS: VerifierSpec[] = [
     publicInputs: 43,
   },
 ];
-
-const VECTOR_CIRCUITS = [
-  "deposit",
-  "withdraw",
-  "transfer",
-  "join",
-  "split",
-  "public_claim",
-] as const;
 
 interface LabelledProof {
   circuit: string;
@@ -137,19 +102,23 @@ function expectedForeignRevert(
   return SUMCHECK_FAILED;
 }
 
-async function proveVector(
-  circuit: (typeof VECTOR_CIRCUITS)[number],
-  witness: Witness,
-): Promise<LabelledProof> {
-  const raw = JSON.parse(
-    readFileSync(join(CIRCUITS_TARGET, `${circuit}.json`), "utf8"),
-  ) as { bytecode: string; abi: unknown };
-  const proof: ProofData = await generateProof(circuit, raw, witness);
-  return {
-    circuit,
-    proof: ethers.hexlify(proof.proof),
-    publicInputs: proof.publicInputs,
-  };
+const label = (circuit: string, p: ProofData): LabelledProof => ({
+  circuit,
+  proof: ethers.hexlify(p.proof),
+  publicInputs: p.publicInputs,
+});
+
+async function newPool() {
+  const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
+  const rp = await RealProofPool.deploy({
+    admin,
+    pauser,
+    upgrader,
+    hardPauser,
+    complianceSecret: C_SECRET,
+  });
+  const owner = await keySpender(0x9e9an, 0x09e9an);
+  return { rp, admin, upgrader, owner };
 }
 
 describe("Adversarial: negative proofs carry their exact error", function () {
@@ -174,12 +143,27 @@ describe("Adversarial: negative proofs carry their exact error", function () {
         verify: (p, pi) => deployed.getFunction("verify").staticCall(p, pi),
       });
     }
-    const vectors = JSON.parse(
-      readFileSync(join(PROVER_ROOT, "tx-vectors.json"), "utf8"),
-    ) as Record<string, { witness: Witness }>;
-    for (const circuit of VECTOR_CIRCUITS) {
-      proofs.push(await proveVector(circuit, vectors[circuit].witness));
-    }
+    const { rp, owner } = await newPool();
+    const a = await rp.landDeposit("depositA", owner, 100n);
+    const b = await rp.landDeposit("depositB", owner, 50n);
+    proofs.push(label("deposit", (await rp.depositProof(owner, 7n)).proof));
+    proofs.push(
+      label(
+        "withdraw",
+        (
+          await rp.withdrawProof({
+            input: a,
+            value: 40n,
+            recipient: ethers.Wallet.createRandom().address,
+          })
+        ).proof,
+      ),
+    );
+    proofs.push(
+      label("transfer", (await rp.transferProof(a, owner, 30n)).proof),
+    );
+    proofs.push(label("join", (await rp.joinProof(a, b)).proof));
+    proofs.push(label("split", (await rp.splitProof(a, [60n, 40n])).proof));
   });
 
   function verifierOf(circuit: string) {
@@ -236,13 +220,7 @@ describe("Adversarial: negative proofs carry their exact error", function () {
   });
 
   it("a proof under another key of the same shape fails sumcheck, not a parse check", async function () {
-    const sameShape: [string, string][] = [
-      ["deposit", "public_claim"],
-      ["public_claim", "deposit"],
-      ["transfer", "transfer_multisig"],
-      ["split", "split_multisig"],
-      ["join", "join_multisig"],
-    ];
+    const sameShape: [string, string][] = [["deposit", "keystore_rotate"]];
     for (const [proofOf, key] of sameShape) {
       const p = proofs.find((x) => x.circuit === proofOf);
       if (p === undefined) throw new Error(`no ${proofOf} proof`);
@@ -269,39 +247,40 @@ describe("Adversarial: negative proofs carry their exact error", function () {
 
   describe("DarkPool forwards the verifier's exact error and changes nothing", function () {
     async function withdrawFixture() {
-      const ctx = await deployDarkPoolFixture();
-      const { darkPool, alice, token } = ctx;
-      const dep = await makeDeposit(darkPool, token, alice, 100n);
-      const tree = await newSeededTree();
-      await tree.insert(dep.commitment);
-      const assetFr = addressToFr(await token.getAddress());
-      const changeEph = evenYEphemeral(4242n);
-      const change = await mintSelfNote(
-        changeEph,
-        60n,
-        dep.spendScalar,
-        assetFr,
-        packParents([{ leafIndex: 1 }, { leafIndex: 0 }]),
-      );
-      const proof = await proveWithdraw({
-        withdrawValue: toFr(40n),
-        recipient: addressToFr(alice.address),
-        intentHash: toFr(0n),
-        compliancePk: COMPLIANCE_PK,
-        oldNote: dep.built.note,
-        spendScalar: dep.spendScalar,
-        oldNoteIndex: 1,
-        oldNotePath: tree.getMerklePath(1),
-        changeNote: change.note,
-        changeEph,
+      const { rp, admin, upgrader, owner } = await newPool();
+      const input = await rp.landDeposit("deposit", owner, 100n);
+      const { proof } = await rp.withdrawProof({
+        input,
+        value: 40n,
+        recipient: admin.address,
       });
-      const multisigVerifier = await (
+      const otherKey = await (
         await ethers.getContractFactory(
-          "contracts/verifiers/WithdrawMultisigVerifier.sol:HonkVerifier",
+          "contracts/verifiers/DepositVerifier.sol:HonkVerifier",
         )
       ).deploy();
-      return { ...ctx, proof, multisigVerifier };
+      return {
+        darkPool: rp.pool,
+        token: rp.token,
+        alice: admin,
+        registry: upgrader,
+        proof,
+        otherKey,
+      };
     }
+
+    const withdraw = (
+      ctx: Awaited<ReturnType<typeof withdrawFixture>>,
+      proof: string | Uint8Array,
+    ) =>
+      ctx.darkPool
+        .connect(ctx.alice)
+        .withdraw.staticCall(
+          proof,
+          ctx.proof.publicInputs,
+          OPEN_CONTEXT,
+          ethers.ZeroHash,
+        );
 
     async function snapshot(
       ctx: Awaited<ReturnType<typeof withdrawFixture>>,
@@ -310,81 +289,59 @@ describe("Adversarial: negative proofs carry their exact error", function () {
       return [
         await darkPool.getCurrentRoot(),
         await darkPool.getNextLeafIndex(),
-        await darkPool.isNullifierSpent(proof.publicInputs[5]),
+        await darkPool.isNullifierSpent(proof.publicInputs[NULLIFIER]),
         await token.balanceOf(alice.address),
       ];
     }
 
-    // withdraw (LOG_N 14) and withdraw_multisig (LOG_N 15) differ in shape, so the length check refuses first.
-    const WITHDRAW_UNDER_MULTISIG_KEY = expectedForeignRevert(
+    // withdraw (LOG_N 14) and deposit (LOG_N 13) differ in shape, so the length check refuses first.
+    const WITHDRAW_UNDER_DEPOSIT_KEY = expectedForeignRevert(
       spec("withdraw"),
-      spec("withdraw_multisig"),
+      spec("deposit"),
     );
-
-    it("a withdraw proof sent to withdrawMultisig reverts the proof-length error its LOG_N owes", async function () {
-      const ctx = await loadFixture(withdrawFixture);
-      const before = await snapshot(ctx);
-      expect(
-        await revertData(
-          ctx.darkPool
-            .connect(ctx.alice)
-            .withdrawMultisig.staticCall(
-              ctx.proof.proof,
-              ctx.proof.publicInputs,
-            ),
-        ),
-      ).to.equal(WITHDRAW_UNDER_MULTISIG_KEY);
-      await expect(
-        ctx.darkPool
-          .connect(ctx.alice)
-          .withdrawMultisig(ctx.proof.proof, ctx.proof.publicInputs),
-      ).to.be.reverted;
-      expect(await snapshot(ctx)).to.deep.equal(before);
-    });
 
     it("an all-zero withdraw proof reverts ShpleminiFailed", async function () {
       const ctx = await loadFixture(withdrawFixture);
       const before = await snapshot(ctx);
       const zeroProof = ethers.hexlify(new Uint8Array(ctx.proof.proof.length));
-      expect(
-        await revertData(
-          ctx.darkPool
-            .connect(ctx.alice)
-            .withdraw.staticCall(zeroProof, ctx.proof.publicInputs),
-        ),
-      ).to.equal(SHPLEMINI_FAILED);
+      expect(await revertData(withdraw(ctx, zeroProof))).to.equal(
+        SHPLEMINI_FAILED,
+      );
       expect(await snapshot(ctx)).to.deep.equal(before);
     });
 
     it("after the withdraw key rotates, a proof under the old key reverts until it rotates back", async function () {
       const ctx = await loadFixture(withdrawFixture);
-      const { darkPool, deployer, alice, proof, multisigVerifier } = ctx;
+      const { darkPool, registry, alice, proof, otherKey } = ctx;
       const oldKey = await darkPool.verifier(CIRCUIT_WITHDRAW);
       await (
         await writeVerifierSlot(
           darkPool,
-          deployer,
+          registry,
           CIRCUIT_WITHDRAW,
-          await multisigVerifier.getAddress(),
+          await otherKey.getAddress(),
         )
       ).wait();
       const before = await snapshot(ctx);
-      expect(
-        await revertData(
-          darkPool
-            .connect(alice)
-            .withdraw.staticCall(proof.proof, proof.publicInputs),
-        ),
-      ).to.equal(WITHDRAW_UNDER_MULTISIG_KEY);
+      expect(await revertData(withdraw(ctx, proof.proof))).to.equal(
+        WITHDRAW_UNDER_DEPOSIT_KEY,
+      );
       expect(await snapshot(ctx)).to.deep.equal(before);
 
       await (
-        await writeVerifierSlot(darkPool, deployer, CIRCUIT_WITHDRAW, oldKey)
+        await writeVerifierSlot(darkPool, registry, CIRCUIT_WITHDRAW, oldKey)
       ).wait();
-      await darkPool.connect(alice).withdraw(proof.proof, proof.publicInputs);
-      expect(await darkPool.isNullifierSpent(proof.publicInputs[5])).to.equal(
-        true,
-      );
+      await darkPool
+        .connect(alice)
+        .withdraw(
+          proof.proof,
+          proof.publicInputs,
+          OPEN_CONTEXT,
+          ethers.ZeroHash,
+        );
+      expect(
+        await darkPool.isNullifierSpent(proof.publicInputs[NULLIFIER]),
+      ).to.equal(true);
     });
   });
 });
