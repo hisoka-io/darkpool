@@ -1,50 +1,52 @@
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import { ethers } from "hardhat";
-import { BytesLike } from "ethers";
-import {
-  deployDarkPoolFixture,
-  mintSelfNote,
-  evenYEphemeral,
-  userSpendScalar,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import { addressToFr } from "@hisoka/wallets";
-import { proveDeposit } from "@hisoka/prover";
+import { writeVerifierSlot } from "../helpers/fixtures";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender } from "../helpers/noteActions";
+import { CIRCUIT, OPEN_CONTEXT } from "../helpers/statement";
 
 // PHASE0=1 npx hardhat test test/benchmark/Phase0Overhead.bench.ts
 // Verify-vs-overhead gas split: the first deposit into a fresh tree, run once against the real verifier and once
 // against the no-op StubVerifier, so identical tree state gives a clean delta.
 const run = process.env.PHASE0 ? describe : describe.skip;
 
-async function firstDepositGas(useStub: boolean): Promise<bigint> {
-  const { darkPool, token, alice, deployer } = await loadFixture(
-    deployDarkPoolFixture,
-  );
-  const assetFr = addressToFr(await token.getAddress());
-  const spendScalar = await userSpendScalar(alice);
-  const eph = evenYEphemeral(101n);
-  const built = await mintSelfNote(eph, 100n, spendScalar, assetFr);
-  const proof = await proveDeposit({
-    compliancePk: COMPLIANCE_PK,
-    note: built.note,
-    eph,
-  });
+const C_SECRET = 0x9a5e0n;
 
-  let proofBytes: BytesLike = proof.proof;
+async function firstDepositGas(useStub: boolean): Promise<bigint> {
+  const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
+  const rp = await RealProofPool.deploy({
+    admin,
+    pauser,
+    upgrader,
+    hardPauser,
+    complianceSecret: C_SECRET,
+  });
+  const owner = await keySpender(0x9a5en, 0x09a5en);
+  const { proof } = await rp.depositProof(owner, 100n);
+
+  let proofBytes: string | Uint8Array = proof.proof;
   if (useStub) {
     const stub = await (
       await ethers.getContractFactory("StubVerifier")
     ).deploy();
-    // CIRCUIT_DEPOSIT = 0; deployer holds UPGRADER_ROLE from initialize.
-    await darkPool.connect(deployer).setVerifier(0, await stub.getAddress());
+    // upgrader holds VERIFIER_REGISTRY_ROLE on a RealProofPool deployed without a registry.
+    await (
+      await writeVerifierSlot(
+        rp.pool,
+        upgrader,
+        CIRCUIT.DEPOSIT,
+        await stub.getAddress(),
+      )
+    ).wait();
     proofBytes = "0x";
   }
 
-  await token.connect(alice).approve(await darkPool.getAddress(), 100n);
   const rc = await (
-    await darkPool.connect(alice).deposit(proofBytes, proof.publicInputs)
+    await rp.pool
+      .connect(admin)
+      .deposit(proofBytes, proof.publicInputs, OPEN_CONTEXT)
   ).wait();
-  return rc!.gasUsed;
+  if (rc === null) throw new Error("deposit was not mined");
+  return rc.gasUsed;
 }
 
 run("Phase 0: verify vs overhead (mock no-op verifier)", function () {
