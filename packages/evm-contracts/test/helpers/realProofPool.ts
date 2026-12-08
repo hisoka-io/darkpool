@@ -11,6 +11,7 @@ import {
   proveWithdraw,
   type ProofData,
   type SelfOutput,
+  type WithdrawInputs,
 } from "@hisoka/prover";
 import {
   addressHandle,
@@ -95,6 +96,10 @@ export interface WithdrawProofArgs {
   actionParams?: string;
   /** The change output to prove; a fresh one when omitted. Passing an earlier proof's change re-proves its statement. */
   change?: SelfOutput;
+  /** The root time the proof claims in its time word; the pool's stamp of the root when omitted. */
+  rootTime?: bigint;
+  /** Proves the assembled inputs; the withdraw circuit when omitted (a rule circuit of the withdraw family otherwise). */
+  prove?: (inputs: WithdrawInputs) => Promise<ProofData>;
 }
 
 export class RealProofPool {
@@ -254,7 +259,12 @@ export class RealProofPool {
   }
 
   /** The spend prefix of a proof bound to `bound`, at the latest block over the mirror's root. */
-  async context(bound: bigint, hookRoot?: bigint, ksRoot?: string) {
+  async context(
+    bound: bigint,
+    hookRoot?: bigint,
+    ksRoot?: string,
+    rootTime?: bigint,
+  ) {
     const { context } = await spendContext({
       pool: this.pool,
       mirror: this.mirror,
@@ -263,7 +273,9 @@ export class RealProofPool {
       c: this.c,
       hookRoot,
     });
-    return context;
+    if (rootTime === undefined) return context;
+    const proofNow = context.timeWord & ((1n << 64n) - 1n);
+    return { ...context, timeWord: proofNow | (rootTime << 64n) };
   }
 
   async depositProof(
@@ -332,7 +344,12 @@ export class RealProofPool {
         args.actionParams ??
         withdrawActionParams(args.recipient, ethers.ZeroHash),
     });
-    const context = await this.context(b, args.hookRoot, args.ksRoot);
+    const context = await this.context(
+      b,
+      args.hookRoot,
+      args.ksRoot,
+      args.rootTime,
+    );
     const asset = args.input.note.assetId;
     const change =
       args.change ??
@@ -350,7 +367,7 @@ export class RealProofPool {
       asset,
       b,
     );
-    const proof = await proveWithdraw({
+    const proof = await (args.prove ?? proveWithdraw)({
       context,
       recipient: BigInt(args.recipient),
       withdrawValue: args.value,

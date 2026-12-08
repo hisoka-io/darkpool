@@ -10,7 +10,12 @@ import { execFileSync } from "child_process";
 import { resolve, dirname, join } from "path";
 import { tmpdir, homedir } from "os";
 import { fileURLToPath } from "url";
-import { CIRCUITS, KAGE_CIRCUITS, KEYSTORE_CIRCUITS } from "./circuits.js";
+import {
+  CIRCUITS,
+  EXAMPLE_CIRCUITS,
+  KAGE_CIRCUITS,
+  KEYSTORE_CIRCUITS,
+} from "./circuits.js";
 
 // --optimized verifiers are CLI-only; bb.js proofs still verify against them (barretenberg#1649). After any
 // .nr change rerun `pnpm build` with native bb on PATH, then re-bless vk-hashes.golden.json.
@@ -23,6 +28,7 @@ const BB_VERSION = "5.3.0";
 const circuitsDir = resolve(__dirname, "../../circuits");
 const contractsDir = resolve(__dirname, "../../evm-contracts/contracts");
 const verifiersDir = resolve(contractsDir, "verifiers");
+const exampleVerifiersDir = resolve(contractsDir, "test/rule-examples");
 const vkHashManifestPath = resolve(verifiersDir, "vk-hashes.json");
 
 function assertNativeBb() {
@@ -42,7 +48,7 @@ function assertNativeBb() {
   }
 }
 
-function generateOne(name, verifier) {
+function generateOne(name, verifier, outDir = verifiersDir) {
   const bytecode = resolve(circuitsDir, "target", `${name}.json`);
   if (!existsSync(bytecode)) {
     throw new Error(
@@ -56,7 +62,7 @@ function generateOne(name, verifier) {
       ["write_vk", "-b", bytecode, "-o", tmp, "-t", "evm"],
       { stdio: "pipe" },
     );
-    const outPath = resolve(verifiersDir, verifier);
+    const outPath = resolve(outDir, verifier);
     execFileSync(
       BB_PATH,
       [
@@ -107,6 +113,30 @@ function main() {
   }
   writeFileSync(vkHashManifestPath, JSON.stringify(vkHashes, null, 2) + "\n");
   console.log(`Wrote VK-hash manifest: ${vkHashManifestPath}`);
+
+  if (!existsSync(exampleVerifiersDir))
+    mkdirSync(exampleVerifiersDir, { recursive: true });
+  for (const { name, vkHash } of EXAMPLE_CIRCUITS) {
+    const got = generateOne(
+      name,
+      exampleVerifierName(name),
+      exampleVerifiersDir,
+    );
+    if (got.toLowerCase() !== vkHash.toLowerCase())
+      throw new Error(
+        `example ${name}: generated VK_HASH ${got} differs from the pin ${vkHash} in circuits.js`,
+      );
+  }
+}
+
+// rule_withdraw -> RuleWithdrawVerifier.sol
+function exampleVerifierName(name) {
+  return (
+    name
+      .split("_")
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join("") + "Verifier.sol"
+  );
 }
 
 main();

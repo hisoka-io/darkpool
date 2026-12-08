@@ -39,6 +39,8 @@ declare -A NARGO_CRATE_TESTS=(
   [kage_lib]=48
   [swap_intent]=3
   [swap_settle]=3
+  [rule_deposit]=5
+  [rule_withdraw]=7
 )
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
 declare -A HARNESS_TESTS=(
@@ -54,7 +56,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=797
+  [test:fast]=803
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).

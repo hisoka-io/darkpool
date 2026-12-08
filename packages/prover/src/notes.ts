@@ -239,10 +239,9 @@ function spenderInput(circuit: string, s: Spender): InputMap {
   };
 }
 
-/** Public inputs: [bound, C.x, C.y, leaf, eph_x, value, asset_id, ciphertext x5]. */
-export async function proveDeposit(i: DepositInputs): Promise<ProofData> {
-  const name = "deposit";
-  return generateProof(name, depositCircuit, {
+/** The deposit circuit's private and public inputs, also the prefix of a deposit-statement rule circuit's. */
+export function depositInputs(i: DepositInputs, name = "deposit"): InputMap {
+  return {
     bound_params_hash: field(name, "bound_params_hash", i.boundParamsHash),
     compliance_pubkey_x: i.compliancePk.x.toString(),
     compliance_pubkey_y: i.compliancePk.y.toString(),
@@ -252,18 +251,22 @@ export async function proveDeposit(i: DepositInputs): Promise<ProofData> {
     handle: field(name, "handle", i.handle),
     nk_pub: point(i.nkPub),
     eph: field(name, "eph", i.eph),
-  });
+  };
 }
 
-/** Public inputs: spend prefix [0..5], recipient, value, nullifier, root, asset_id, change leaf, eph_x, ciphertext x5. */
-export async function proveWithdraw(i: WithdrawInputs): Promise<ProofData> {
-  const name = "withdraw";
+/** Public inputs: [bound, C.x, C.y, leaf, eph_x, value, asset_id, ciphertext x5]. */
+export async function proveDeposit(i: DepositInputs): Promise<ProofData> {
+  return generateProof("deposit", depositCircuit, depositInputs(i));
+}
+
+/** The withdraw circuit's private and public inputs, also the prefix of a withdraw-statement rule circuit's. */
+export function withdrawInputs(i: WithdrawInputs, name = "withdraw"): InputMap {
   if (i.withdrawValue < 0n || i.withdrawValue > U128_MAX)
     throw new ProofInputError(
       name,
       `withdraw value ${i.withdrawValue} does not fit in u128`,
     );
-  return generateProof(name, withdrawCircuit, {
+  return {
     ...contextInput(name, i.context),
     recipient: field(name, "recipient", i.recipient),
     withdraw_value: i.withdrawValue.toString(),
@@ -274,7 +277,12 @@ export async function proveWithdraw(i: WithdrawInputs): Promise<ProofData> {
     change_note: noteInput(name, "change", i.change.note),
     change_eph: field(name, "change eph", i.change.eph),
     change_blind: field(name, "change blind", i.change.blind),
-  });
+  };
+}
+
+/** Public inputs: spend prefix [0..5], recipient, value, nullifier, root, asset_id, change leaf, eph_x, ciphertext x5. */
+export async function proveWithdraw(i: WithdrawInputs): Promise<ProofData> {
+  return generateProof("withdraw", withdrawCircuit, withdrawInputs(i));
 }
 
 /** Public inputs: spend prefix [0..5], nullifier, root, payment leaf, eph_x, tag, cek_wrap, ciphertext x7, change
