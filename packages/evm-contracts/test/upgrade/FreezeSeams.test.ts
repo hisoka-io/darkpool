@@ -20,7 +20,7 @@ const PUBLIC_INPUTS: Record<string, number> = {
   PostingVerifier: 18,
   KeystoreRegisterVerifier: 14,
   KeystoreRotateVerifier: 20,
-  KageVerifier: 51,
+  KageVerifier: 69,
 };
 const PAIRING_POINT_LIMBS = 8;
 // The pool's circuit ids, in order, against the verifier each slot takes at initialize.
