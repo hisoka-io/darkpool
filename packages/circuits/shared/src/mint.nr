@@ -70,6 +70,28 @@ pub fn mint_self(
     }
 }
 
+// A self output that carries `rule` (non-zero) in its rule slot, for a circuit that enforces that rule: every other
+// mint check runs as for mint_self, and the leaf and ciphertext cover the rule word.
+pub fn mint_self_under_rule(
+    note: Note,
+    eph: Field,
+    compliance_pk: EmbeddedCurvePoint,
+    nk_x: Field,
+    rule: Field,
+) -> SelfMint {
+    assert(rule != 0, "a rule output needs a non-zero rule");
+    assert(note.conditions_hash == rule, "output rule slot is not the circuit's rule");
+    let mut ruleless = note;
+    ruleless.conditions_hash = 0;
+    let (eph_x, cek) = mint_checks(ruleless, eph, compliance_pk);
+    let leaf = note.leaf();
+    SelfMint {
+        leaf,
+        eph_x,
+        ciphertext: sponge::encrypt(tags::ENC, cek, leaf, head_words(note, nk_x)),
+    }
+}
+
 // A partial note: every mint check, asset and value left at zero for the pool to supply, and the stream keyed by the
 // core, the one commitment the proof can publish. The pool's completion adds asset to word 0 and value to word 1.
 pub fn mint_partial(

@@ -89,9 +89,22 @@ pub fn open_input_with(
     leaf_index: Field,
     path: [Field; TREE_DEPTH],
 ) -> (Field, Field) {
+    open_input_under_rule(note, owner, key, leaf_index, path, 0)
+}
+
+// The same for a circuit that enforces `rule`: the input's rule slot must hold exactly that rule (0 for none). The
+// caller checks the rule's terms; nothing here reads them.
+pub fn open_input_under_rule(
+    note: Note,
+    owner: Field,
+    key: InputKey,
+    leaf_index: Field,
+    path: [Field; TREE_DEPTH],
+    rule: Field,
+) -> (Field, Field) {
     assert(note.note_version == NOTE_VERSION, "input note version unsupported");
     assert(note.owner == owner, "spender does not own this note");
-    assert(note.conditions_hash == 0, "input carries a rule this circuit does not enforce");
+    assert(note.conditions_hash == rule, "input carries a rule this circuit does not enforce");
     assert(key.c_mint_x == note.c_mint_x, "C_mint is not the key the note committed");
     let root = lean_imt_inclusion_proof(note.leaf(), leaf_index, path);
     (keys::nullifier_from_shared(key.shared_x, note.psi, leaf_index), root)
