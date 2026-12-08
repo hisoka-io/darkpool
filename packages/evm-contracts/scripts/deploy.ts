@@ -1254,7 +1254,7 @@ export const CIRCUIT_VERIFIERS: readonly VerifierSpec[] = [
   honk("transferVerifier", "TransferVerifier"),
   honk("joinVerifier", "JoinVerifier"),
   honk("splitVerifier", "SplitVerifier"),
-  honk("publicClaimVerifier", "PublicClaimVerifier"),
+  honk("postingVerifier", "PostingVerifier"),
   honk("withdrawMultisigVerifier", "WithdrawMultisigVerifier"),
   honk("transferMultisigVerifier", "TransferMultisigVerifier"),
   honk("splitMultisigVerifier", "SplitMultisigVerifier"),

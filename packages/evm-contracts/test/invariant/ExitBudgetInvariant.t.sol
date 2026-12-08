@@ -475,7 +475,7 @@ contract ExitBudgetInvariant {
             transferVerifier: v[2],
             joinVerifier: v[3],
             splitVerifier: v[4],
-            postingVerifier: v[4],
+            postingVerifier: v[5],
             keystore: original,
             compliancePkX: 1,
             compliancePkY: 17631683881184975370165255887551781615748388533673675138860,

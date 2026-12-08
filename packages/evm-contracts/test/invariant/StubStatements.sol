@@ -20,11 +20,14 @@ library StubStatements {
         return ctx;
     }
 
+    /// @dev A zero `actionParams` stands for the circuit's plain parameters, as the pool reads it.
     function bound(
         DarkPool pool,
         uint256 circuitId,
         bytes32 actionParams
     ) internal view returns (bytes32) {
+        if (actionParams == bytes32(0))
+            actionParams = NoteLib.plainActionParams(circuitId);
         return
             bytes32(
                 NoteLib.boundParamsHashFor(
