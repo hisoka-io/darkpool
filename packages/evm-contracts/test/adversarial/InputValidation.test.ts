@@ -105,52 +105,72 @@ describe("Adversarial: Input Validation & Pre-checks", function () {
   });
 
   describe("Compliance Key Binding", function () {
-    it("Deposit: should reject invalid Compliance Key X", async function () {
-      const { darkPool, user, token } = await loadFixture(fixture);
-      const inputs = await depositStatement(
-        darkPool,
-        await token.getAddress(),
-        1n,
-      );
-      inputs[1] = ethers.ZeroHash;
+    for (const [coord, index] of [
+      ["X", 1],
+      ["Y", 2],
+    ] as const) {
+      it(`Deposit: should reject a stale compliance key ${coord}`, async function () {
+        const { darkPool, user, token } = await loadFixture(fixture);
+        const inputs = await depositStatement(
+          darkPool,
+          await token.getAddress(),
+          1n,
+        );
+        inputs[index] = ethers.ZeroHash;
 
-      await expect(
-        darkPool.connect(user).deposit(NO_PROOF, inputs, OPEN_CONTEXT),
-      ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
-    });
+        await expect(
+          darkPool.connect(user).deposit(NO_PROOF, inputs, OPEN_CONTEXT),
+        ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
+      });
+    }
 
-    it("Withdraw: should reject invalid Compliance Key Y", async function () {
-      const f = await loadFixture(fixture);
-      const w = await words(f);
-      w.compliance = [w.compliance[0], 0n];
+    const spends = [
+      ["Withdraw", CIRCUIT.WITHDRAW],
+      ["Transfer", CIRCUIT.TRANSFER],
+      ["Join", CIRCUIT.JOIN],
+      ["Split", CIRCUIT.SPLIT],
+    ] as const;
+    for (const [name, circuit] of spends) {
+      for (const coord of [0, 1] as const) {
+        it(`${name}: should reject a stale compliance key ${coord === 0 ? "X" : "Y"}`, async function () {
+          const f = await loadFixture(fixture);
+          const w = await words(f);
+          w.compliance =
+            coord === 0 ? [0n, w.compliance[1]] : [w.compliance[0], 0n];
+          const pool = f.darkPool.connect(f.user);
+          const call =
+            circuit === CIRCUIT.WITHDRAW
+              ? pool.withdraw(
+                  NO_PROOF,
+                  withdrawStatement(f, w),
+                  OPEN_CONTEXT,
+                  ethers.ZeroHash,
+                )
+              : circuit === CIRCUIT.TRANSFER
+                ? pool.privateTransfer(
+                    NO_PROOF,
+                    spendStatement(circuit, w),
+                    OPEN_CONTEXT,
+                  )
+                : circuit === CIRCUIT.JOIN
+                  ? pool.join(
+                      NO_PROOF,
+                      spendStatement(circuit, w),
+                      OPEN_CONTEXT,
+                    )
+                  : pool.split(
+                      NO_PROOF,
+                      spendStatement(circuit, w),
+                      OPEN_CONTEXT,
+                    );
 
-      await expect(
-        f.darkPool
-          .connect(f.user)
-          .withdraw(
-            NO_PROOF,
-            withdrawStatement(f, w),
-            OPEN_CONTEXT,
-            ethers.ZeroHash,
-          ),
-      ).to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyStale");
-    });
-
-    it("Transfer: should reject invalid Compliance Key", async function () {
-      const f = await loadFixture(fixture);
-      const w = await words(f);
-      w.compliance = [0n, w.compliance[1]];
-
-      await expect(
-        f.darkPool
-          .connect(f.user)
-          .privateTransfer(
-            NO_PROOF,
-            spendStatement(CIRCUIT.TRANSFER, w),
-            OPEN_CONTEXT,
-          ),
-      ).to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyStale");
-    });
+          await expect(call).to.be.revertedWithCustomError(
+            f.darkPool,
+            "ComplianceKeyStale",
+          );
+        });
+      }
+    }
   });
 
   describe("Merkle Root Verification", function () {

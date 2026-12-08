@@ -7,6 +7,21 @@ import { OPEN_CONTEXT, assetId, b32 } from "../helpers/statement";
 
 const C_SECRET = 0xc0ffee77n;
 
+// Selectors of the generated Honk verifier's assembly reverts (contracts/verifiers/DepositVerifier.sol).
+const VALUE_GE_FIELD_ORDER = "0x20a33589";
+const PROOF_LENGTH_WRONG_WITH_LOG_N = "0x59895a53";
+const SUMCHECK_FAILED = "0x9fc3a218";
+
+async function revertSelector(call: Promise<unknown>): Promise<string> {
+  try {
+    await call;
+  } catch (e) {
+    const data = (e as { data?: string }).data ?? "0x";
+    return data.slice(0, 10);
+  }
+  throw new Error("call did not revert");
+}
+
 describe("Adversarial: Malleability & Integrity", function () {
   async function fixture() {
     const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
@@ -42,11 +57,13 @@ describe("Adversarial: Malleability & Integrity", function () {
 
       const proofHex = "0x" + Buffer.from(tamperedProof).toString("hex");
 
-      await expect(
-        darkPool
-          .connect(admin)
-          .deposit(proofHex, proofData.publicInputs, OPEN_CONTEXT),
-      ).to.be.reverted;
+      expect(
+        await revertSelector(
+          darkPool
+            .connect(admin)
+            .deposit.staticCall(proofHex, proofData.publicInputs, OPEN_CONTEXT),
+        ),
+      ).to.equal(VALUE_GE_FIELD_ORDER);
     });
 
     it("should reject a truncated proof", async function () {
@@ -55,11 +72,13 @@ describe("Adversarial: Malleability & Integrity", function () {
       const truncated = proofData.proof.slice(0, proofData.proof.length - 32);
       const proofHex = "0x" + Buffer.from(truncated).toString("hex");
 
-      await expect(
-        darkPool
-          .connect(admin)
-          .deposit(proofHex, proofData.publicInputs, OPEN_CONTEXT),
-      ).to.be.reverted;
+      expect(
+        await revertSelector(
+          darkPool
+            .connect(admin)
+            .deposit.staticCall(proofHex, proofData.publicInputs, OPEN_CONTEXT),
+        ),
+      ).to.equal(PROOF_LENGTH_WRONG_WITH_LOG_N);
     });
   });
 
@@ -72,11 +91,13 @@ describe("Adversarial: Malleability & Integrity", function () {
       const tamperedInputs = [...proofData.publicInputs];
       tamperedInputs[5] = b32(200n);
 
-      await expect(
-        darkPool
-          .connect(admin)
-          .deposit(proofData.proof, tamperedInputs, OPEN_CONTEXT),
-      ).to.be.reverted;
+      expect(
+        await revertSelector(
+          darkPool
+            .connect(admin)
+            .deposit.staticCall(proofData.proof, tamperedInputs, OPEN_CONTEXT),
+        ),
+      ).to.equal(SUMCHECK_FAILED);
     });
 
     it("should reject if Public Input 'Asset ID' is modified", async function () {
@@ -88,11 +109,13 @@ describe("Adversarial: Malleability & Integrity", function () {
         assetId("0x000000000000000000000000000000000000dEaD", chainId),
       );
 
-      await expect(
-        darkPool
-          .connect(admin)
-          .deposit(proofData.proof, tamperedInputs, OPEN_CONTEXT),
-      ).to.be.reverted;
+      expect(
+        await revertSelector(
+          darkPool
+            .connect(admin)
+            .deposit.staticCall(proofData.proof, tamperedInputs, OPEN_CONTEXT),
+        ),
+      ).to.equal(SUMCHECK_FAILED);
     });
 
     it("should reject if Public Input 'Ciphertext' is modified", async function () {
@@ -101,11 +124,13 @@ describe("Adversarial: Malleability & Integrity", function () {
       const tamperedInputs = [...proofData.publicInputs];
       tamperedInputs[7] = ethers.zeroPadValue("0xdeadbeef", 32);
 
-      await expect(
-        darkPool
-          .connect(admin)
-          .deposit(proofData.proof, tamperedInputs, OPEN_CONTEXT),
-      ).to.be.reverted;
+      expect(
+        await revertSelector(
+          darkPool
+            .connect(admin)
+            .deposit.staticCall(proofData.proof, tamperedInputs, OPEN_CONTEXT),
+        ),
+      ).to.equal(SUMCHECK_FAILED);
     });
   });
 });
