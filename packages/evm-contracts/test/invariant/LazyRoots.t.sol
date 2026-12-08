@@ -466,6 +466,19 @@ contract LazyRootsInvariant {
 
     /// forge-config: default.invariant.runs = 128
     /// forge-config: default.invariant.depth = 64
+    function invariant_everySavedRootCarriesItsTime() public view {
+        DarkPool pool = handler.pool();
+        uint256 n = handler.savedCount();
+        for (uint256 i = 0; i < n; i++) {
+            (uint64 savedAt, ) = pool.rootStamp(
+                handler.savedRoot(handler.savedCounts(i))
+            );
+            require(savedAt != 0, "a saved root has no time");
+        }
+    }
+
+    /// forge-config: default.invariant.runs = 128
+    /// forge-config: default.invariant.depth = 64
     function invariant_latestRootIsTheReferenceRootAtTheCheckpointCount()
         public
         view

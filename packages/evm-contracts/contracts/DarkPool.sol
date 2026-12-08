@@ -102,8 +102,6 @@ contract DarkPool is
     error ControllerHasNoCode();
     error InvalidModuleLayout();
     error AssetPolicyHasNoCode();
-    error FrontierMismatch(bytes32 folded, bytes32 latestRoot);
-    error CheckpointsAlreadyActive();
     /// @dev MerkleTreeLib.init's errors, raised from this address by DarkPoolAdmin.initializePool.
     error AlreadyInitialized();
     error InvalidDepth();
@@ -477,17 +475,6 @@ contract DarkPool is
             COMPLIANCE_KEY_OVERLAP,
             ROOT_EPOCH
         );
-    }
-
-    /// @notice Turns on checkpoint roots for a pool upgraded in place from per-insert roots. Run atomically
-    ///         with the upgrade. Every existing root stays known; the latest one is dated now, an upper bound
-    ///         on its true time, and the older ones stay undated, which an age rule must refuse.
-    function initializeLazy()
-        external
-        reinitializer(2)
-        onlyRole(UPGRADER_ROLE)
-    {
-        DarkPoolAdmin.initializeLazy(_treeStorage().tree, _checkpointStorage());
     }
 
     /// @notice Saves a root over every pending leaf. Anyone may call it, it pays nothing, it is a no-op when
@@ -1069,8 +1056,8 @@ contract DarkPool is
         return _treeStorage().tree.isKnown(_root);
     }
 
-    /// @notice When a root was saved and whether it was the first root of its epoch. `savedAt` is 0 for an
-    ///         unknown root and for a root saved before stamps existed.
+    /// @notice When a root was saved and whether it was the first root of its epoch. `savedAt` is 0 only for an
+    ///         unknown root: every root the pool saves carries its time, the genesis root included.
     function rootStamp(
         bytes32 _root
     ) external view returns (uint64 savedAt, bool epochAnchor) {

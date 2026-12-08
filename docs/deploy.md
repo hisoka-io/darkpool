@@ -17,8 +17,8 @@ cooldown.
   refuses an older registry's suspension, which swaps in a reverting verifier on its own clock
   (`ExitVerifierNotLive`). An upgraded pool also records no bound registry, so it grants `HARD_PAUSER_ROLE` to no
   one (`RegistryUnreadable`).
-- The council check on `HARD_PAUSER_ROLE` grants runs outside initializers. The one reinitializer,
-  `initializeLazy`, grants no role, and any later reinitializer must also grant `HARD_PAUSER_ROLE` to no one; review
+- The council check on `HARD_PAUSER_ROLE` grants runs outside initializers. The pool has one initializer and
+  every root it saves carries its time; any reinitializer added later must grant `HARD_PAUSER_ROLE` to no one; review
   each new reinitializer against this rule before it ships.
 - To move users to a new pool, deploy it fresh and let users withdraw from the old pool and deposit into the new one.
 

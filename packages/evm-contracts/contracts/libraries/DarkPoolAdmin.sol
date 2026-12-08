@@ -25,7 +25,7 @@ interface IExitSwitchRegistry {
 
 /**
  * @title DarkPoolAdmin
- * @notice DarkPool's cold code: initialization and the lazy-root migration, verifier-slot writes, settlement-module
+ * @notice DarkPool's cold code: initialization, verifier-slot writes, settlement-module
  *         and asset-policy administration, compliance-key and hook-root rotation, the exit hatch's outflow meter, the
  *         hard-pause bookkeeping and the kernel freeze; and the per-action statement checks every entrypoint shares
  *         (bound parameters, root time, keystore root, hook root). Kept out of the pool's runtime code for EIP-170
@@ -93,26 +93,6 @@ library DarkPoolAdmin {
         tree.insert(genesis);
         tree.checkpoint(cp, rootEpoch);
         emit DarkPool.GenesisSeeded(block.chainid, genesis);
-    }
-
-    function initializeLazy(
-        MerkleTreeLib.Tree storage tree,
-        MerkleTreeLib.Checkpoint storage cp
-    ) external {
-        if (cp.savedAt != 0) revert DarkPool.CheckpointsAlreadyActive();
-        bytes32 folded = tree.computeRoot();
-        bytes32 latest = tree.latestRoot;
-        if (folded != latest) revert DarkPool.FrontierMismatch(folded, latest);
-        uint256 n = tree.nextLeafIndex;
-        cp.leafCount = uint64(n);
-        cp.savedAt = uint64(block.timestamp);
-        if (tree.rootStamps[latest] == MerkleTreeLib.STAMP_KNOWN) {
-            tree.rootStamps[latest] = MerkleTreeLib.stampOf(
-                block.timestamp,
-                true
-            );
-        }
-        emit MerkleTreeLib.CheckpointSaved(latest, n);
     }
 
     /// @dev The zero address suspends an exit circuit. Any other write to an exit circuit's slot must be the

@@ -5,9 +5,8 @@ import "../libraries/MerkleTreeLib.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
 
-/// @dev Test-only per-insert walk that runs every level unconditionally and saves a root on every insert, the
-/// way the pool did before checkpoint roots (a root marked known with no time): the differential reference for
-/// MerkleTreeLib. Shares MerkleTreeLib.Tree so the frontiers are slot-for-slot comparable at the live levels.
+/// @dev Test-only per-insert walk that runs every level unconditionally and saves a stamped root on every insert: the
+/// differential reference for MerkleTreeLib. Shares MerkleTreeLib.Tree so the frontiers are slot-for-slot comparable at the live levels.
 library FullWalkMerkleTree {
     using Field for uint256;
 
@@ -46,7 +45,7 @@ library FullWalkMerkleTree {
         unchecked {
             self.nextLeafIndex = leafIndex + 1;
         }
-        self.rootStamps[node] = MerkleTreeLib.STAMP_KNOWN;
+        self.rootStamps[node] = MerkleTreeLib.stampOf(block.timestamp, false);
         self.latestRoot = node;
         return leafIndex;
     }
@@ -93,7 +92,7 @@ library BreakBeforeWriteMerkleTree {
         unchecked {
             self.nextLeafIndex = leafIndex + 1;
         }
-        self.rootStamps[node] = MerkleTreeLib.STAMP_KNOWN;
+        self.rootStamps[node] = MerkleTreeLib.stampOf(block.timestamp, false);
         self.latestRoot = node;
         return leafIndex;
     }
