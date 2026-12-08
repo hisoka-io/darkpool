@@ -812,6 +812,72 @@ describe("Verifier registry: the rule slots", function () {
     );
   });
 
+  it("after the kernel freeze, adds a rule verifier into its reserved slot only after the notice, and no new id", async function () {
+    const f = await loadFixture(deployFixture);
+    await freezeKernel(f);
+    const afterNotice = async (data: string) => {
+      await expect(govern(f, data))
+        .to.be.revertedWithCustomError(f.registry, "AdditionNotAnnounced")
+        .withArgs(ethers.keccak256(data));
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("announce", [
+          ethers.keccak256(data),
+        ]),
+      );
+      return govern(f, data, POST_FREEZE_MIN_DELAY);
+    };
+    const registerCall = async (circuitId: number, seed: number) => {
+      const p = pair(seed, RULE_LENGTH[circuitId as keyof typeof RULE_LENGTH]);
+      const verifier = await deployPinned(p);
+      const data = f.registry.interface.encodeFunctionData("register", [
+        {
+          verifier,
+          circuitId,
+          statementVersion: 1,
+          proofSystem: PROOF_SYSTEM,
+          keyHash: ethers.id(`rule ${circuitId} after the freeze`),
+        },
+        p.proof,
+        p.statement,
+      ]);
+      return { verifier, data };
+    };
+
+    const ruleWithdraw = await registerCall(RULE_WITHDRAW, 93);
+    await afterNotice(ruleWithdraw.data);
+    await afterNotice(activateCall(f, ruleWithdraw.verifier));
+    const ruleDeposit = await registerCall(RULE_DEPOSIT, 94);
+    await afterNotice(ruleDeposit.data);
+    await afterNotice(activateCall(f, ruleDeposit.verifier));
+    expect(await f.pool.verifier(RULE_WITHDRAW)).to.equal(
+      ruleWithdraw.verifier,
+    );
+    expect(await f.pool.verifier(RULE_DEPOSIT)).to.equal(ruleDeposit.verifier);
+
+    const p = pair(95, 18);
+    const reserved = f.registry.interface.encodeFunctionData("register", [
+      {
+        verifier: await deployPinned(p),
+        circuitId: 6,
+        statementVersion: 1,
+        proofSystem: PROOF_SYSTEM,
+        keyHash: ethers.id("dual proof"),
+      },
+      p.proof,
+      p.statement,
+    ]);
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("announce", [
+        ethers.keccak256(reserved),
+      ]),
+    );
+    await expect(govern(f, reserved, POST_FREEZE_MIN_DELAY))
+      .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
+      .withArgs(6);
+  });
+
   it("refuses every reserved id and reports each circuit's proof-time window", async function () {
     const f = await loadFixture(deployFixture);
     const p = pair(92, 18);
