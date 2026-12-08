@@ -3,8 +3,8 @@
 use shared::grumpkin;
 use shared::keys;
 use shared::keystore::{self, KS_DEPTH, Leaf};
-use shared::note::{Note, NOTE_VERSION};
-use shared::{rule, sponge, tags};
+use shared::note::{Note, NOTE_VERSION, pack_parents};
+use shared::{rule, sponge, tags, TREE_DEPTH};
 use shared::spend::KeystoreWitness;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
@@ -269,6 +269,132 @@ pub fn sign(sk: u8, m: Field, k: Field) -> (EmbeddedCurvePoint, Field) {
         z = z * 18446744073709551616 + (t[3 - k2] as Field);
     }
     (r, z)
+}
+
+// Kage swap witnesses: the taker is the fixture spender holding 100 of ASSET at leaf 0, the maker a key owner (ask 2)
+// holding 80 of SWAP_WANT at leaf 1. The taker gives 60 and receives 50; the maker gives 50 and receives 60. The same
+// literals pin the prover's swap vectors.
+pub global SWAP_WANT: Field = 0x2bcdefabcdefabcdefabcdefabcdefabcdefabcd;
+pub global MAKER_ASK: u8 = 2;
+pub global MAKER_NK: Field = 21;
+pub global TAKER_INDEX: Field = 0;
+pub global MAKER_INDEX: Field = 1;
+pub global TAKER_BOUND: Field = 0x0b0a;
+pub global MAKER_BOUND: Field = 0x0b0b;
+pub global TAKER_NONCE: Field = 0x0d01;
+pub global MAKER_NONCE: Field = 0x1234567;
+pub global SWAP_EPHS: [Field; 4] = [0x0e01, 0x0e02, 0x0e03, 0x0e04];
+global TAKER_PSI: Field = 0x0a11ce;
+global MAKER_PSI: Field = 0x0b0b1e;
+
+// One party's spend witness; outputs a and b are (change, received) for the taker and (received, change) for the
+// maker, the order each side's signed message names them.
+pub struct SwapSide {
+    pub note_in: Note,
+    pub ak: EmbeddedCurvePoint,
+    pub nk: Field,
+    pub ks: KeystoreWitness,
+    pub index: Field,
+    pub path: [Field; TREE_DEPTH],
+    pub r: EmbeddedCurvePoint,
+    pub z: Field,
+    pub out_a: Note,
+    pub eph_a: Field,
+    pub blind_a: Field,
+    pub out_b: Note,
+    pub eph_b: Field,
+    pub blind_b: Field,
+}
+
+pub fn maker_ak() -> EmbeddedCurvePoint {
+    grumpkin::fixed_base(MAKER_ASK as Field)
+}
+
+pub fn maker_owner() -> Field {
+    keys::owner(maker_ak(), grumpkin::fixed_base(MAKER_NK).x)
+}
+
+pub fn swap_taker_note() -> Note {
+    note(100, spender_owner(), TAKER_PSI, 0, compliance_pk().x)
+}
+
+pub fn swap_maker_note() -> Note {
+    let mut n = note(80, maker_owner(), MAKER_PSI, 0, compliance_pk().x);
+    n.asset_id = SWAP_WANT;
+    n
+}
+
+pub fn path_with(sibling: Field) -> [Field; TREE_DEPTH] {
+    let mut p = [0; TREE_DEPTH];
+    p[0] = sibling;
+    p
+}
+
+pub fn swap_output(asset: Field, value: u128, owner: Field, index: Field, eph: Field) -> Note {
+    let mut n = output_note(value, owner, pack_parents(index, 0), eph);
+    n.asset_id = asset;
+    n
+}
+
+pub fn swap_taker() -> SwapSide {
+    let owner = spender_owner();
+    SwapSide {
+        note_in: swap_taker_note(),
+        ak: spender_ak(),
+        nk: SPENDER_NK,
+        ks: key_keystore(),
+        index: TAKER_INDEX,
+        path: path_with(swap_maker_note().leaf()),
+        r: compliance_pk(),
+        z: 0,
+        out_a: swap_output(ASSET, 40, owner, TAKER_INDEX, SWAP_EPHS[0]),
+        eph_a: SWAP_EPHS[0],
+        blind_a: 0,
+        out_b: swap_output(SWAP_WANT, 50, owner, TAKER_INDEX, SWAP_EPHS[1]),
+        eph_b: SWAP_EPHS[1],
+        blind_b: 0,
+    }
+}
+
+pub fn swap_maker() -> SwapSide {
+    let owner = maker_owner();
+    SwapSide {
+        note_in: swap_maker_note(),
+        ak: maker_ak(),
+        nk: MAKER_NK,
+        ks: key_keystore(),
+        index: MAKER_INDEX,
+        path: path_with(swap_taker_note().leaf()),
+        r: compliance_pk(),
+        z: 0,
+        out_a: swap_output(ASSET, 60, owner, MAKER_INDEX, SWAP_EPHS[2]),
+        eph_a: SWAP_EPHS[2],
+        blind_a: 0,
+        out_b: swap_output(SWAP_WANT, 30, owner, MAKER_INDEX, SWAP_EPHS[3]),
+        eph_b: SWAP_EPHS[3],
+        blind_b: 0,
+    }
+}
+
+pub fn swap_nullifier(s: SwapSide) -> Field {
+    keys::nullifier(s.nk, compliance_pk(), s.note_in.psi, s.index)
+}
+
+// Signs a side's message with AK = G (the fixture spender, or a keystore account whose live key is G).
+pub fn swap_sign_unit(s: SwapSide, m: Field, k: Field) -> SwapSide {
+    let mut out = s;
+    let (r, z) = sign_unit(m, k);
+    out.r = r;
+    out.z = z;
+    out
+}
+
+pub fn swap_sign_maker(s: SwapSide, m: Field) -> SwapSide {
+    let mut out = s;
+    let (r, z) = sign(MAKER_ASK, m, MAKER_NONCE);
+    out.r = r;
+    out.z = z;
+    out
 }
 
 #[test]

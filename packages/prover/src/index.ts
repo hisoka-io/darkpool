@@ -5,3 +5,4 @@ export * from "./config.js";
 export * from "./srs.js";
 export * from "./keystore.js";
 export * from "./notes.js";
+export * from "./provers/kage/index.js";

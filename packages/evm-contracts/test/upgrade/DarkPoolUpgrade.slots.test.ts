@@ -10,6 +10,7 @@ import {
 } from "ethers";
 import type { DarkPool } from "../../typechain-types";
 import { DarkPool__factory } from "../../typechain-types";
+import { KEYSTORE_WINDOW } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 const abi = AbiCoder.defaultAbiCoder();
@@ -51,7 +52,7 @@ const EXPECTED: Record<keyof typeof NS, string> = {
     "0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700",
 };
 
-const VERIFIER_COUNT = 10;
+const VERIFIER_COUNT = 5;
 
 const REENTRANCY_LOCATION =
   "0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00";
@@ -106,11 +107,11 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       transferVerifier: stubAddr,
       joinVerifier: stubAddr,
       splitVerifier: stubAddr,
-      publicClaimVerifier: stubAddr,
-      withdrawMultisigVerifier: stubAddr,
-      transferMultisigVerifier: stubAddr,
-      splitMultisigVerifier: stubAddr,
-      joinMultisigVerifier: stubAddr,
+      keystore: await (
+        await (
+          await ethers.getContractFactory("Keystore")
+        ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)
+      ).getAddress(),
       compliancePkX: GEN_X,
       compliancePkY: GEN_Y,
       initialAdminDelay: 172800,
@@ -304,7 +305,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       .setVerifier(3, verifiers[3]);
   });
 
-  it("initialize set compliance key at version 1 and all 10 verifiers (init-path)", async function () {
+  it("initialize set compliance key at version 1 and all five verifiers (init-path)", async function () {
     const [x, y, version] = await darkpool.complianceKey();
     expect(x).to.equal(GEN_X);
     expect(y).to.equal(GEN_Y);

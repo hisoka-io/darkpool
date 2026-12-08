@@ -10,6 +10,7 @@ import {
   proveTransfer,
   proveWithdraw,
   type ProofData,
+  type SelfOutput,
 } from "@hisoka/prover";
 import {
   addressHandle,
@@ -92,6 +93,8 @@ export interface WithdrawProofArgs {
   ksRoot?: string;
   /** action_params of the bound hash; a plain withdraw with a zero intent when omitted. */
   actionParams?: string;
+  /** The change output to prove; a fresh one when omitted. Passing an earlier proof's change re-proves its statement. */
+  change?: SelfOutput;
 }
 
 export class RealProofPool {
@@ -112,13 +115,18 @@ export class RealProofPool {
   ) {}
 
   /** Deploys the five note verifiers, a Keystore on its two generated verifiers, the pool and one token that
-   *  `admin` holds and has approved to the pool. */
+   *  `admin` holds and has approved to the pool. `registryFor`, when given, deploys the verifier registry for the
+   *  five verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
+   *  `governor`, when given, takes the pool's admin and upgrader roles in place of `admin` and `upgrader`, as the
+   *  Timelock does in production; `admin` still holds and approves the token. */
   static async deploy(args: {
     admin: HardhatEthersSigner;
     pauser: HardhatEthersSigner;
     upgrader: HardhatEthersSigner;
     hardPauser: HardhatEthersSigner;
     complianceSecret: bigint;
+    registryFor?: (verifiers: readonly string[]) => Promise<string>;
+    governor?: string;
   }): Promise<RealProofPool> {
     assertProverFresh();
     const chainId = (await ethers.provider.getNetwork()).chainId;
@@ -141,6 +149,14 @@ export class RealProofPool {
       await v("KeystoreRotateVerifier"),
       REAL_KEYSTORE_WINDOW,
     )) as unknown as Keystore;
+    const registry =
+      args.registryFor === undefined
+        ? args.upgrader.address
+        : await args.registryFor(
+            ["Deposit", "Withdraw", "Transfer", "Join", "Split"].map(
+              (n) => addresses[n],
+            ),
+          );
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
     const Factory = await ethers.getContractFactory("DarkPool", {
       libraries: await deployDarkPoolLibraries(await pos.getAddress()),
@@ -158,10 +174,10 @@ export class RealProofPool {
           c.x,
           c.y,
           0,
-          args.admin.address,
+          args.governor ?? args.admin.address,
           args.pauser.address,
-          args.upgrader.address,
-          args.upgrader.address,
+          args.governor ?? args.upgrader.address,
+          registry,
           args.hardPauser.address,
         ],
       ],
@@ -226,7 +242,8 @@ export class RealProofPool {
     return keystoreOf(s, this.accountLeaf, this.ksTree.path(s.account.slot));
   }
 
-  private async spender(s: Spender, m: bigint) {
+  /** The spend authority of `s` over message `m`: keys, keystore witness, the pool's compliance key, signature. */
+  async spender(s: Spender, m: bigint) {
     return {
       ak: s.ak,
       nk: s.nk,
@@ -236,7 +253,8 @@ export class RealProofPool {
     };
   }
 
-  private async context(bound: bigint, hookRoot?: bigint, ksRoot?: string) {
+  /** The spend prefix of a proof bound to `bound`, at the latest block over the mirror's root. */
+  async context(bound: bigint, hookRoot?: bigint, ksRoot?: string) {
     const { context } = await spendContext({
       pool: this.pool,
       mirror: this.mirror,
@@ -253,13 +271,14 @@ export class RealProofPool {
     value: bigint,
     ctx: BoundContext = OPEN_CONTEXT,
     boundOverride?: bigint,
+    asset: bigint = this.asset,
   ): Promise<{ proof: ProofData; note: Owned["note"] }> {
     const eph = freshEph();
     const note = await outputNote({
       c: this.c,
       eph,
       owner: owner.owner,
-      assetId: this.asset,
+      assetId: asset,
       value,
       parents: 0n,
     });
@@ -281,13 +300,20 @@ export class RealProofPool {
     return { proof, note };
   }
 
-  /** Proves and lands a deposit from the token holder; returns the minted note. */
+  /** Proves and lands a deposit of `asset` from the token holder; returns the minted note. */
   async landDeposit(
     label: string,
     owner: Spender,
     value: bigint,
+    asset: bigint = this.asset,
   ): Promise<Owned> {
-    const { proof, note } = await this.depositProof(owner, value);
+    const { proof, note } = await this.depositProof(
+      owner,
+      value,
+      OPEN_CONTEXT,
+      undefined,
+      asset,
+    );
     const [index] = await this.land(
       label,
       this.pool.deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
@@ -307,18 +333,21 @@ export class RealProofPool {
         withdrawActionParams(args.recipient, ethers.ZeroHash),
     });
     const context = await this.context(b, args.hookRoot, args.ksRoot);
-    const change = await selfOutput(
-      s,
-      this.c,
-      this.asset,
-      args.input.note.value - args.value,
-      packParents(args.input.index, 0n),
-    );
+    const asset = args.input.note.assetId;
+    const change =
+      args.change ??
+      (await selfOutput(
+        s,
+        this.c,
+        asset,
+        args.input.note.value - args.value,
+        packParents(args.input.index, 0n),
+      ));
     const m = await messages.withdraw(
       await spendNullifier(args.input, this.c),
       await noteLeaf(change.note),
       args.value,
-      this.asset,
+      asset,
       b,
     );
     const proof = await proveWithdraw({

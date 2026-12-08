@@ -5,25 +5,28 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=276
-  [wallets]=268
+  [wallets]=269
   [adaptors]=77
-  [prover]=17
+  [prover]=32
   [howl-e2e]=13
   [wallet-runtime]=179
   [pss-client]=213
   [pss-server]=103
 )
-declare -A VITEST_SKIPPED=()
+# The prover skips are the opt-in native-bb Kage gate (two tests), which kage-native.sh runs.
+declare -A VITEST_SKIPPED=(
+  [prover]=2
+)
 PSS_INTEGRATION_TESTS=20
 # The test plus the pss-client, pss-server, wallets, howl-protocol, wallet-runtime and adaptors builds.
 PSS_INTEGRATION_TASKS=7
 # Eight typecheck tasks plus the builds their ^build dependency pulls in.
 TYPECHECK_TASKS=15
-KAGE_NATIVE_TESTS=0
+KAGE_NATIVE_TESTS=2
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
-  [shared]=77
+  [shared]=78
   [fixtures]=15
   [withdraw]=30
   [transfer]=32
@@ -33,6 +36,9 @@ declare -A NARGO_CRATE_TESTS=(
   [posting]=17
   [keystore_register]=9
   [keystore_rotate]=51
+  [kage_lib]=48
+  [swap_intent]=3
+  [swap_settle]=3
 )
 # Witness-injection harnesses under packages/prover/test-harness (scripts/run-forgery-harnesses.sh).
 declare -A HARNESS_TESTS=(
@@ -48,7 +54,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=802
+  [test:fast]=803
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
@@ -62,6 +68,6 @@ declare -A GAS_BENCH_PASSING=(
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )
-FORGE_INVARIANT_TESTS=46
+FORGE_INVARIANT_TESTS=48
 # Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
 REHEARSAL_FLOW_CHECKS=92

@@ -2,29 +2,18 @@ import { expect } from "chai";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { ethers, upgrades } from "hardhat";
-import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
+import { time } from "@nomicfoundation/hardhat-network-helpers";
 import {
-  DarkPool__factory,
   VerifierRegistry__factory,
   type DarkPool,
   type MockERC20,
   type TimelockController,
   type VerifierRegistry,
 } from "../../typechain-types";
-import {
-  COMPLIANCE_PK,
-  evenYEphemeral,
-  makeDeposit,
-  mintSelfNote,
-  newSeededTree,
-  userSpendScalar,
-} from "../helpers/fixtures";
-import { addressToFr, packParents, toFr } from "@hisoka/wallets";
-import {
-  proveDeposit,
-  proveWithdraw,
-  type WithdrawInputs,
-} from "@hisoka/prover";
+import { COMPLIANCE_PK } from "../helpers/fixtures";
+import { KEYSTORE_WINDOW, OPEN_CONTEXT } from "../helpers/statement";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender, type Spender } from "../helpers/noteActions";
 import { ULTRAHONK_PROOF_SYSTEM, verifierVkHash } from "../../scripts/deploy";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
@@ -38,23 +27,14 @@ const STANDARD = [
   "TransferVerifier",
   "JoinVerifier",
   "SplitVerifier",
-  "PublicClaimVerifier",
 ] as const;
+const CIRCUIT_COUNT = STANDARD.length;
 const DEPOSIT = 0;
 const WITHDRAW = 1;
 const TRANSFER = 2;
-const PUBLIC_CLAIM = 5;
-const WITHDRAW_MULTISIG = 6;
 const STATUS_ACTIVE = 1n;
 const STATUS_REMOVED = 2n;
 const EXIT_SUSPENSION = 72n * 3600n;
-const CIRCUIT_SOURCES = [
-  ...STANDARD,
-  "WithdrawMultisigVerifier",
-  "TransferMultisigVerifier",
-  "SplitMultisigVerifier",
-  "JoinMultisigVerifier",
-] as const;
 
 interface Registration {
   verifier: string;
@@ -106,12 +86,14 @@ async function deployContract(name: string, args: unknown[] = []) {
   return contract;
 }
 
+/**
+ * A pool on the generated verifiers whose admin and upgrader are a Timelock, with the registry as its only verifier
+ * writer and the council as its hard pauser. Deployed fresh for every test: the real-proof pool keeps a mirror of the
+ * tree in memory, which a chain snapshot would not roll back.
+ */
 async function deployRegistryPool() {
   const [deployer, gov, guardian, alice, outsider, council] =
     await ethers.getSigners();
-  const poseidon = await deployContract("Poseidon2");
-  const standard: string[] = [];
-  for (const name of STANDARD) standard.push(await deployHonk(name));
   const heldShut = await (
     await deployContract("RevertingVerifier")
   ).getAddress();
@@ -122,56 +104,32 @@ async function deployRegistryPool() {
     ethers.ZeroAddress,
   ])) as unknown as TimelockController;
   const timelockAddr = await timelock.getAddress();
-  const genesis = standard.map((v, i) => registration(v, i, STANDARD[i]));
-  const registry = (await deployContract("VerifierRegistry", [
-    timelockAddr,
-    DELAY,
-    guardian.address,
-    council.address,
-    heldShut,
-    genesis,
-  ])) as unknown as VerifierRegistry;
-  const registryAddr = await registry.getAddress();
-  const factory = await ethers.getContractFactory("DarkPool", {
-    libraries: await deployDarkPoolLibraries(await poseidon.getAddress()),
-  });
-  const proxy = await upgrades.deployProxy(
-    factory,
-    [
-      [
-        ...standard,
-        heldShut,
-        heldShut,
-        heldShut,
-        heldShut,
-        COMPLIANCE_PK[0],
-        COMPLIANCE_PK[1],
-        0,
+  let registry: VerifierRegistry | undefined;
+  let standard: string[] = [];
+  const rp = await RealProofPool.deploy({
+    admin: deployer,
+    pauser: guardian,
+    upgrader: deployer,
+    hardPauser: council,
+    complianceSecret: 0xc0ffee5n,
+    governor: timelockAddr,
+    registryFor: async (verifiers) => {
+      standard = [...verifiers];
+      registry = (await deployContract("VerifierRegistry", [
         timelockAddr,
+        DELAY,
         guardian.address,
-        timelockAddr,
-        registryAddr,
         council.address,
-      ],
-    ],
-    {
-      kind: "uups",
-      initializer: "initialize",
-      unsafeAllow: ["external-library-linking"],
+        heldShut,
+        verifiers.map((v, i) => registration(v, i, STANDARD[i])),
+      ])) as unknown as VerifierRegistry;
+      return registry.getAddress();
     },
-  );
-  await proxy.waitForDeployment();
-  const pool: DarkPool = DarkPool__factory.connect(
-    await proxy.getAddress(),
-    deployer,
-  );
+  });
+  if (registry === undefined) throw new Error("the registry was not deployed");
+  const pool: DarkPool = rp.pool;
   await (await registry.bindPool(await pool.getAddress())).wait();
-  const token = (await deployContract("MockERC20", [
-    "Reg",
-    "REG",
-    18,
-  ])) as unknown as MockERC20;
-  await token.mint(alice.address, ethers.parseEther("1000"));
+  const owner = await keySpender(0xa11cen, 0x8a11cen);
   return {
     deployer,
     gov,
@@ -182,11 +140,13 @@ async function deployRegistryPool() {
     timelock,
     timelockAddr,
     registry,
-    registryAddr,
+    registryAddr: await registry.getAddress(),
     pool,
-    token,
+    token: rp.token as MockERC20,
     standard,
     heldShut,
+    rp,
+    owner,
   };
 }
 
@@ -257,54 +217,48 @@ let depositPairCache: Promise<ProofPair> | undefined;
 /** One real deposit proof; a verifier is stateless, so any pool's deposit verifier accepts it. */
 function depositPair(f: Fixture): Promise<ProofPair> {
   depositPairCache ??= (async () => {
-    const eph = evenYEphemeral(9001n);
-    const built = await mintSelfNote(
-      eph,
-      100n,
-      await userSpendScalar(f.alice),
-      addressToFr(await f.token.getAddress()),
-    );
-    const p = await proveDeposit({
-      compliancePk: COMPLIANCE_PK,
-      note: built.note,
-      eph,
-    });
-    return { proof: ethers.hexlify(p.proof), statement: p.publicInputs };
+    const { proof } = await f.rp.depositProof(f.owner, 100n);
+    return {
+      proof: ethers.hexlify(proof.proof),
+      statement: proof.publicInputs,
+    };
   })();
   return depositPairCache;
 }
 
-/** A deposit into the pool, then the inputs that withdraw 40 of its 100 to alice. */
-async function withdrawInputs(f: Fixture): Promise<WithdrawInputs> {
-  const dep = await makeDeposit(f.pool, f.token, f.alice, 100n);
-  const tree = await newSeededTree();
-  await tree.insert(dep.commitment);
-  const index = Number(await f.pool.getNextLeafIndex()) - 1;
-  const changeEph = evenYEphemeral(4321n + BigInt(index));
-  const change = await mintSelfNote(
-    changeEph,
-    60n,
-    dep.spendScalar,
-    addressToFr(await f.token.getAddress()),
-    packParents([{ leafIndex: index }, { leafIndex: 0 }]),
-  );
-  if (index !== 1) {
-    throw new Error(
-      `withdrawInputs mirrors genesis plus one deposit, but the deposit landed at leaf ${index}`,
-    );
-  }
-  return {
-    withdrawValue: toFr(40n),
-    recipient: addressToFr(f.alice.address),
-    intentHash: toFr(0n),
-    compliancePk: COMPLIANCE_PK,
-    oldNote: dep.built.note,
-    spendScalar: dep.spendScalar,
-    oldNoteIndex: index,
-    oldNotePath: tree.getMerklePath(index),
-    changeNote: change.note,
-    changeEph,
-  };
+/** Lands a deposit of 100 and proves a withdraw of 40 of it to alice. */
+async function withdrawPair(f: Fixture) {
+  const input = await f.rp.landDeposit("deposit", f.owner, 100n);
+  const { proof, change } = await f.rp.withdrawProof({
+    input,
+    value: 40n,
+    recipient: f.alice.address,
+  });
+  return { proof, change, input };
+}
+
+/** The same spend proved again at the current block time, for a withdraw landed past the first proof's life. */
+async function reproveWithdraw(
+  f: Fixture,
+  input: Awaited<ReturnType<typeof withdrawPair>>["input"],
+  change: Awaited<ReturnType<typeof withdrawPair>>["change"],
+) {
+  const { proof } = await f.rp.withdrawProof({
+    input,
+    value: 40n,
+    recipient: f.alice.address,
+    change,
+  });
+  return proof;
+}
+
+function withdraw(
+  f: Fixture,
+  p: { proof: Uint8Array | string; publicInputs: string[] },
+) {
+  return f.pool
+    .connect(f.alice)
+    .withdraw(p.proof, p.publicInputs, OPEN_CONTEXT, ethers.ZeroHash);
 }
 
 const depositEntry = (verifier: string): Registration =>
@@ -314,21 +268,29 @@ async function freshDepositVerifier(): Promise<Registration> {
   return depositEntry(await deployHonk("DepositVerifier"));
 }
 
+/** A keystore on accept-all verifiers, for pools that never spend. */
+async function stubKeystore(): Promise<string> {
+  const stub = await (await deployContract("StubVerifier")).getAddress();
+  return (
+    await deployContract("Keystore", [stub, stub, KEYSTORE_WINDOW])
+  ).getAddress();
+}
+
+/** Deposits through the pool's live deposit verifier. */
+function deposit(f: Fixture, owner: Spender = f.owner) {
+  return f.rp.landDeposit("deposit", owner, 10n);
+}
+
 describe("VerifierRegistry: the only writer of the pool's verifier slots", function () {
   this.timeout(300_000);
 
   describe("entries, key binding and the statement-first check", function () {
-    it("records each genesis verifier live with its VK_HASH as key hash; unlisted circuits sit held shut", async function () {
-      const f = await loadFixture(deployRegistryPool);
-      for (let c = 0; c < 10; c++) {
+    it("records each genesis verifier live with its VK_HASH as key hash, one per pool circuit", async function () {
+      const f = await deployRegistryPool();
+      expect(await f.registry.CIRCUIT_COUNT()).to.equal(BigInt(CIRCUIT_COUNT));
+      for (let c = 0; c < CIRCUIT_COUNT; c++) {
         const live = await f.registry.liveVerifier(c);
-        expect(await f.pool.verifier(c), `slot ${c}`).to.equal(
-          c < STANDARD.length ? live : f.heldShut,
-        );
-        if (c >= STANDARD.length) {
-          expect(live, `circuit ${c}`).to.equal(ethers.ZeroAddress);
-          continue;
-        }
+        expect(await f.pool.verifier(c), `slot ${c}`).to.equal(live);
         expect(live).to.equal(f.standard[c]);
         const e = await f.registry.entry(live);
         expect(e.status).to.equal(STATUS_ACTIVE);
@@ -344,7 +306,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("verify accepts a real proof for its statement and rejects a changed statement word", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const pair = await depositPair(f);
       const live = f.standard[DEPOSIT];
       expect(
@@ -355,17 +317,26 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       await expect(f.registry.verify(live, changed, pair.proof)).to.be.reverted;
     });
 
-    it("the verifier key is bound: a deposit proof fails against the public-claim verifier of the same statement length", async function () {
-      const f = await loadFixture(deployRegistryPool);
+    it("the verifier key is bound: a deposit proof fails against the keystore-rotate verifier of the same statement length", async function () {
+      const f = await deployRegistryPool();
       const pair = await depositPair(f);
-      expect(pair.statement.length).to.equal(13);
-      await expect(
-        f.registry.verify(f.standard[PUBLIC_CLAIM], pair.statement, pair.proof),
-      ).to.be.reverted;
+      expect(pair.statement.length).to.equal(12);
+      const rotate = await ethers.getContractAt(
+        "contracts/verifiers/KeystoreRotateVerifier.sol:HonkVerifier",
+        await deployHonk("KeystoreRotateVerifier"),
+      );
+      await expect(rotate.verify(pair.proof, pair.statement)).to.be.reverted;
+      expect(
+        await f.registry.verify(
+          f.standard[DEPOSIT],
+          pair.statement,
+          pair.proof,
+        ),
+      ).to.equal(true);
     });
 
     it("verify applies the pool's canonical-field rule and refuses an unknown or removed entry", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const pair = await depositPair(f);
       const aliased = [...pair.statement];
       aliased[4] = ethers.toBeHex(BigInt(aliased[4]) + BN254_FR, 32);
@@ -388,7 +359,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("holds several entries per circuit, one live: a standby waits until activated and the old one stays a standby", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const r = await freshDepositVerifier();
       await govern(f, registerCall(f, r, await depositPair(f)));
       expect((await f.registry.entry(r.verifier)).status).to.equal(
@@ -412,13 +383,13 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       expect((await f.registry.entry(f.standard[DEPOSIT])).status).to.equal(
         STATUS_ACTIVE,
       );
-      await makeDeposit(f.pool, f.token, f.alice, 10n);
+      await deposit(f);
     });
   });
 
   describe("adding waits the governor's full delay", function () {
     it("a registration executes through the Timelock only once the delay has passed", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const r = await freshDepositVerifier();
       const execute = await schedule(
         f,
@@ -440,7 +411,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("nobody but the governor registers or activates: not the guardian, the deployer or an outsider", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const r = await freshDepositVerifier();
       const pair = await depositPair(f);
       for (const caller of [f.guardian, f.deployer, f.outsider]) {
@@ -456,7 +427,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses to add while the governor's minimum delay is below the floor, and refuses such a governor at construction", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const shorter = DELAY / 2;
       await cutDelay(f, shorter);
 
@@ -483,7 +454,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses to activate a standby while the governor's minimum delay is below the floor", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const r = await freshDepositVerifier();
       await govern(f, registerCall(f, r, await depositPair(f)));
       const shorter = DELAY / 2;
@@ -501,7 +472,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses to activate the verifier that is already live", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const live = f.standard[DEPOSIT];
       await expect(
         govern(f, f.registry.interface.encodeFunctionData("activate", [live])),
@@ -511,14 +482,11 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("pins each circuit's statement length to the pool's and refuses a preflight of another length", async function () {
-      const f = await loadFixture(deployRegistryPool);
-      const pinned = [13, 17, 24, 14, 22, 13, 17, 24, 22, 14];
-      for (let c = 0; c < 10; c++) {
+      const f = await deployRegistryPool();
+      const pinned = [12, 18, 26, 16, 22];
+      for (let c = 0; c < CIRCUIT_COUNT; c++) {
         const source = readFileSync(
-          resolve(
-            __dirname,
-            `../../contracts/verifiers/${CIRCUIT_SOURCES[c]}.sol`,
-          ),
+          resolve(__dirname, `../../contracts/verifiers/${STANDARD[c]}.sol`),
           "utf8",
         );
         const total = /uint256 constant NUMBER_PUBLIC_INPUTS = (\d+);/.exec(
@@ -529,7 +497,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         );
         if (total === null || pairing === null) {
           throw new Error(
-            `${CIRCUIT_SOURCES[c]}.sol declares no public-input or pairing-point count`,
+            `${STANDARD[c]}.sol declares no public-input or pairing-point count`,
           );
         }
         expect(Number(total[1]) - Number(pairing[1]), `circuit ${c}`).to.equal(
@@ -539,9 +507,9 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           BigInt(pinned[c]),
         );
       }
-      await expect(f.registry.statementLength(10))
+      await expect(f.registry.statementLength(CIRCUIT_COUNT))
         .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
-        .withArgs(10);
+        .withArgs(CIRCUIT_COUNT);
 
       const deposit = await deployHonk("DepositVerifier");
       await expect(
@@ -555,13 +523,13 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         ),
       )
         .to.be.revertedWithCustomError(f.registry, "StatementLengthMismatch")
-        .withArgs(WITHDRAW, 13, 17);
+        .withArgs(WITHDRAW, 12, 18);
     });
   });
 
   describe("removal is instant and only restricts", function () {
     it("the guardian removes a live verifier in one transaction: the slot is held shut and that circuit stops", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const v = f.standard[DEPOSIT];
       await expect(f.registry.connect(f.guardian).remove(v))
         .to.emit(f.registry, "VerifierRemoved")
@@ -574,13 +542,14 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       );
       expect((await f.registry.entry(v)).status).to.equal(STATUS_REMOVED);
       const stub = await ethers.getContractAt("RevertingVerifier", f.heldShut);
-      await expect(
-        makeDeposit(f.pool, f.token, f.alice, 10n),
-      ).to.be.revertedWithCustomError(stub, "VerifierNotConfigured");
+      await expect(deposit(f)).to.be.revertedWithCustomError(
+        stub,
+        "VerifierNotConfigured",
+      );
     });
 
     it("a removed verifier never returns: it cannot be activated or registered again", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const v = f.standard[TRANSFER];
       await (await f.registry.connect(f.guardian).remove(v)).wait();
       await expect(
@@ -605,22 +574,15 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .withArgs(v);
     });
 
-    it("the exit verifiers cannot be removed by anyone while live, but governance can replace one", async function () {
-      const f = await loadFixture(deployRegistryPool);
+    it("the exit verifier cannot be removed by anyone while live, but governance can replace it", async function () {
+      const f = await deployRegistryPool();
       const w = f.standard[WITHDRAW];
-      const exits = [WITHDRAW, PUBLIC_CLAIM, WITHDRAW_MULTISIG];
-      for (const c of exits) {
+      for (let c = 0; c < CIRCUIT_COUNT; c++) {
         expect(await f.registry.isExitCircuit(c), `circuit ${c}`).to.equal(
-          true,
+          c === WITHDRAW,
         );
       }
-      expect(await f.registry.isExitCircuit(10)).to.equal(false);
-      for (let c = 0; c < 10; c++) {
-        if (exits.includes(c)) continue;
-        expect(await f.registry.isExitCircuit(c), `circuit ${c}`).to.equal(
-          false,
-        );
-      }
+      expect(await f.registry.isExitCircuit(CIRCUIT_COUNT)).to.equal(false);
       await expect(f.registry.connect(f.guardian).remove(w))
         .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
         .withArgs(WITHDRAW, w);
@@ -630,13 +592,8 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
         .withArgs(WITHDRAW, w);
       expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
-      const claim = f.standard[PUBLIC_CLAIM];
-      await expect(f.registry.connect(f.guardian).remove(claim))
-        .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
-        .withArgs(PUBLIC_CLAIM, claim);
 
-      const inputs = await withdrawInputs(f);
-      const p = await proveWithdraw(inputs);
+      const { proof: p } = await withdrawPair(f);
       const replacement = registration(
         await deployHonk("WithdrawVerifier"),
         WITHDRAW,
@@ -659,13 +616,11 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .to.emit(f.registry, "VerifierRemoved")
         .withArgs(w, WITHDRAW, false, f.guardian.address);
       expect(await f.pool.verifier(WITHDRAW)).to.equal(replacement.verifier);
-      await (
-        await f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs)
-      ).wait();
+      await (await withdraw(f, p)).wait();
     });
 
     it("only the guardian or the governor removes; nobody but the registry writes a pool slot", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       for (const caller of [f.deployer, f.outsider, f.alice]) {
         await expect(f.registry.connect(caller).remove(f.standard[DEPOSIT]))
           .to.be.revertedWithCustomError(f.registry, "NotGuardianOrGovernor")
@@ -682,7 +637,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("the Timelock, as pool admin and upgrader, can neither set a slot nor hand the registry role to anyone", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       expect(await f.pool.hasRole(ethers.ZeroHash, f.timelockAddr)).to.equal(
         true,
       );
@@ -728,49 +683,9 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
   });
 
   describe("an exit circuit's live verifier is suspended, never removed, and for at most 72 h", function () {
-    it("withdraw_multisig's live verifier cannot be removed by the guardian or the governor, only suspended by the council", async function () {
-      const f = await loadFixture(deployRegistryPool);
-      const p = await proveWithdraw(await withdrawInputs(f));
-      const pair = {
-        proof: ethers.hexlify(p.proof),
-        statement: p.publicInputs,
-      };
-      const pinned = await (
-        await deployContract("PinnedProofVerifier", [
-          ethers.keccak256(pair.proof),
-          statementHash(pair.statement),
-        ])
-      ).getAddress();
-      await govern(
-        f,
-        registerCall(
-          f,
-          registration(pinned, WITHDRAW_MULTISIG, "WithdrawMultisigVerifier"),
-          pair,
-        ),
-      );
-      await govern(
-        f,
-        f.registry.interface.encodeFunctionData("activate", [pinned]),
-      );
-      expect(await f.pool.verifier(WITHDRAW_MULTISIG)).to.equal(pinned);
-      await expect(f.registry.connect(f.guardian).remove(pinned))
-        .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
-        .withArgs(WITHDRAW_MULTISIG, pinned);
-      await expect(
-        govern(f, f.registry.interface.encodeFunctionData("remove", [pinned])),
-      )
-        .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
-        .withArgs(WITHDRAW_MULTISIG, pinned);
-      await expect(f.registry.connect(f.council).suspend(pinned))
-        .to.emit(f.pool, "ExitCircuitSuspended")
-        .and.not.to.emit(f.pool, "VerifierUpdated");
-      expect(await f.pool.verifier(WITHDRAW_MULTISIG)).to.equal(pinned);
-    });
-
     it("the council suspends the live withdraw verifier instantly; it reopens by itself 72 h later, anyone then clears the record, and it is suspendable once", async function () {
-      const f = await loadFixture(deployRegistryPool);
-      const p = await proveWithdraw(await withdrawInputs(f));
+      const f = await deployRegistryPool();
+      const { proof: p, change, input } = await withdrawPair(f);
       const w = f.standard[WITHDRAW];
       expect(await f.registry.EXIT_SUSPENSION()).to.equal(EXIT_SUSPENSION);
       const tx = await f.registry.connect(f.council).suspend(w);
@@ -786,7 +701,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(until);
       expect(await f.registry.liveVerifier(WITHDRAW)).to.equal(w);
       expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
-      await expect(f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs))
+      await expect(withdraw(f, p))
         .to.be.revertedWithCustomError(f.pool, "ExitSuspended")
         .withArgs(WITHDRAW, until);
 
@@ -794,10 +709,9 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
         .to.be.revertedWithCustomError(f.registry, "SuspensionRunning")
         .withArgs(WITHDRAW, until);
+      const late = await reproveWithdraw(f, input, change);
       await time.setNextBlockTimestamp(until);
-      await (
-        await f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs)
-      ).wait();
+      await (await withdraw(f, late)).wait();
       const lift = await f.registry
         .connect(f.outsider)
         .liftSuspension(WITHDRAW);
@@ -820,8 +734,8 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("only a live exit verifier is suspendable, by the council alone; the governor lifts early and an activation ends a suspension", async function () {
-      const f = await loadFixture(deployRegistryPool);
-      const p = await proveWithdraw(await withdrawInputs(f));
+      const f = await deployRegistryPool();
+      const { proof: p, change, input } = await withdrawPair(f);
       await expect(f.registry.connect(f.council).suspend(f.standard[DEPOSIT]))
         .to.be.revertedWithCustomError(f.registry, "NotExitCircuit")
         .withArgs(DEPOSIT);
@@ -850,50 +764,48 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .to.be.revertedWithCustomError(f.registry, "NotLive")
         .withArgs(replacement.verifier);
 
-      const claim = f.standard[PUBLIC_CLAIM];
-      await (await f.registry.connect(f.council).suspend(claim)).wait();
+      const w = f.standard[WITHDRAW];
+      await (await f.registry.connect(f.council).suspend(w)).wait();
       await expect(
         govern(
           f,
-          f.registry.interface.encodeFunctionData("liftSuspension", [
-            PUBLIC_CLAIM,
-          ]),
+          f.registry.interface.encodeFunctionData("liftSuspension", [WITHDRAW]),
         ),
       )
         .to.emit(f.registry, "SuspensionLifted")
-        .withArgs(PUBLIC_CLAIM, claim, f.timelockAddr)
+        .withArgs(WITHDRAW, w, f.timelockAddr)
         .and.to.emit(f.pool, "ExitCircuitReopened")
-        .withArgs(PUBLIC_CLAIM);
-      expect(await f.pool.verifier(PUBLIC_CLAIM)).to.equal(claim);
+        .withArgs(WITHDRAW);
+      expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
 
-      const [, nextClosureAt] = await f.pool.exitState();
-      await expect(f.registry.connect(f.council).suspend(f.standard[WITHDRAW]))
-        .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
-        .withArgs(nextClosureAt);
-      await time.increaseTo(nextClosureAt);
-      await (
-        await f.registry.connect(f.council).suspend(f.standard[WITHDRAW])
-      ).wait();
+      // The lift ended the episode, so the next closure waits out the cooldown, whichever verifier it names.
       await govern(
         f,
         f.registry.interface.encodeFunctionData("activate", [
           replacement.verifier,
         ]),
       );
+      const [, nextClosureAt] = await f.pool.exitState();
+      await expect(f.registry.connect(f.council).suspend(replacement.verifier))
+        .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
+        .withArgs(nextClosureAt);
+      await time.increaseTo(nextClosureAt);
+      await (
+        await f.registry.connect(f.council).suspend(replacement.verifier)
+      ).wait();
+      await govern(f, f.registry.interface.encodeFunctionData("activate", [w]));
       expect(await f.registry.suspendedUntil(WITHDRAW)).to.equal(0n);
-      expect(await f.pool.verifier(WITHDRAW)).to.equal(replacement.verifier);
+      expect(await f.pool.verifier(WITHDRAW)).to.equal(w);
       await expect(f.registry.connect(f.outsider).liftSuspension(WITHDRAW))
         .to.be.revertedWithCustomError(f.registry, "NotSuspended")
         .withArgs(WITHDRAW);
-      await (
-        await f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs)
-      ).wait();
+      await (await withdraw(f, await reproveWithdraw(f, input, change))).wait();
     });
   });
 
   describe("preflight: a new verifier must accept a valid proof and reject two tampered copies", function () {
     it("registers a fresh real verifier with a real proof, at a measured gas cost", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const r = await freshDepositVerifier();
       const receipt = await (
         await govern(f, registerCall(f, r, await depositPair(f)))
@@ -905,7 +817,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses a verifier that accepts everything (tampered statement accepted)", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const stub = await (await deployContract("StubVerifier")).getAddress();
       await expect(
         govern(f, registerCall(f, depositEntry(stub), await depositPair(f))),
@@ -918,7 +830,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses a verifier that ignores the proof bytes (tampered proof accepted)", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const pair = await depositPair(f);
       const lazy = await (
         await deployContract("StatementOnlyVerifier", [
@@ -934,12 +846,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses a verifier that rejects the valid proof, including the right backend for the wrong circuit", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const pair = await depositPair(f);
       const rejecting = await (
         await deployContract("FalseVerifier")
       ).getAddress();
-      const wrongCircuit = await deployHonk("PublicClaimVerifier");
+      const wrongCircuit = await deployHonk("KeystoreRotateVerifier");
       for (const verifier of [rejecting, wrongCircuit]) {
         await expect(govern(f, registerCall(f, depositEntry(verifier), pair)))
           .to.be.revertedWithCustomError(f.registry, "PreflightRejectedValid")
@@ -948,7 +860,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("an under-funded tampered call is not mistaken for a rejection", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const pair = await depositPair(f);
       const burner = await (
         await deployContract("GasBurningVerifier", [
@@ -962,7 +874,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("refuses bad metadata, a non-canonical or empty preflight, the held-shut stub, an EOA and an unknown circuit", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const pair = await depositPair(f);
       const r = await freshDepositVerifier();
       const aliased = [...pair.statement];
@@ -981,7 +893,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           [r.verifier],
         ],
         [{ ...r, statementVersion: 2 }, pair, "StatementVersionMismatch", [2]],
-        [{ ...r, circuitId: 10 }, pair, "UnknownCircuitId", [10]],
+        [
+          { ...r, circuitId: CIRCUIT_COUNT },
+          pair,
+          "UnknownCircuitId",
+          [CIRCUIT_COUNT],
+        ],
         [
           { ...r, verifier: f.heldShut },
           pair,
@@ -1005,7 +922,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           r,
           { ...pair, statement: [] },
           "StatementLengthMismatch",
-          [DEPOSIT, 0, 13],
+          [DEPOSIT, 0, 12],
         ],
         [
           r,
@@ -1024,7 +941,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
 
   describe("launch control burns for good", function () {
     it("after the guardian burns it, nobody holds instant removal or the emergency declaration; the governor keeps its delayed removal and the council its bounded suspension", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       await expect(f.registry.connect(f.guardian).burnLaunchControl())
         .to.emit(f.registry, "LaunchControlBurned")
         .withArgs(f.guardian.address)
@@ -1078,7 +995,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("governance may burn it on the roadmap step, and may hand it to a new guardian before then", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       await expect(
         govern(
           f,
@@ -1115,7 +1032,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
     });
 
     it("a cryptographic emergency is declared once, instantly, and nothing withdraws it", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       expect(await f.registry.cryptographicEmergencySince()).to.equal(0n);
       await expect(
         f.registry.connect(f.outsider).declareCryptographicEmergency(),
@@ -1140,7 +1057,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .withArgs(since);
     });
 
-    it("every state-changing registry function is classified: governor adds, guardian-or-governor restricts, the council closes, one bind", function () {
+    it("every state-changing registry function is classified: the governor adds, the guardian or governor restricts, the council closes or fails over, one bind", function () {
       const declared: string[] = [];
       VerifierRegistry__factory.createInterface().forEachFunction((fn) => {
         if (fn.stateMutability !== "view" && fn.stateMutability !== "pure")
@@ -1149,14 +1066,21 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       expect(declared.sort()).to.deep.equal(
         [
           "activate",
+          "adoptStandbyKeystore",
+          "announce",
           "bindPool",
           "burnLaunchControl",
           "declareCryptographicEmergency",
+          "enableSettlementModule",
+          "failoverKeystore",
           "liftSuspension",
           "register",
+          "registerSettlementModule",
           "remove",
+          "replaceSettlementModuleVerifier",
           "setGuardian",
           "setSecurityCouncil",
+          "setStandbyKeystore",
           "suspend",
         ].sort(),
       );
@@ -1165,10 +1089,14 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
 
   describe("router safety: replay protection is the nullifier, never the proof bytes", function () {
     it("two different valid proofs of one withdraw statement cannot both spend, before or after a verifier swap", async function () {
-      const f = await loadFixture(deployRegistryPool);
-      const inputs = await withdrawInputs(f);
-      const first = await proveWithdraw(inputs);
-      const second = await proveWithdraw(inputs);
+      const f = await deployRegistryPool();
+      const { proof: first, change, input } = await withdrawPair(f);
+      const { proof: second } = await f.rp.withdrawProof({
+        input,
+        value: 40n,
+        recipient: f.alice.address,
+        change,
+      });
       expect(ethers.hexlify(second.proof)).to.not.equal(
         ethers.hexlify(first.proof),
       );
@@ -1181,12 +1109,11 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         await f.registry.verify(live, second.publicInputs, second.proof),
       ).to.equal(true);
 
-      await (
-        await f.pool.connect(f.alice).withdraw(first.proof, first.publicInputs)
-      ).wait();
-      await expect(
-        f.pool.connect(f.alice).withdraw(second.proof, second.publicInputs),
-      ).to.be.revertedWithCustomError(f.pool, "NullifierAlreadySpent");
+      await (await withdraw(f, first)).wait();
+      await expect(withdraw(f, second)).to.be.revertedWithCustomError(
+        f.pool,
+        "NullifierAlreadySpent",
+      );
 
       const replacement = registration(
         await deployHonk("WithdrawVerifier"),
@@ -1207,15 +1134,15 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         ]),
       );
       expect(await f.pool.verifier(WITHDRAW)).to.equal(replacement.verifier);
-      await expect(
-        f.pool.connect(f.alice).withdraw(second.proof, second.publicInputs),
-      ).to.be.revertedWithCustomError(f.pool, "NullifierAlreadySpent");
+      await expect(withdraw(f, second)).to.be.revertedWithCustomError(
+        f.pool,
+        "NullifierAlreadySpent",
+      );
     });
 
     it("one tree serves every verifier: a note minted under the old verifier spends under its replacement", async function () {
-      const f = await loadFixture(deployRegistryPool);
-      const inputs = await withdrawInputs(f);
-      const p = await proveWithdraw(inputs);
+      const f = await deployRegistryPool();
+      const { proof: p } = await withdrawPair(f);
       const replacement = registration(
         await deployHonk("WithdrawVerifier"),
         WITHDRAW,
@@ -1234,13 +1161,13 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           replacement.verifier,
         ]),
       );
-      await expect(f.pool.connect(f.alice).withdraw(p.proof, p.publicInputs))
+      await expect(withdraw(f, p))
         .to.emit(f.pool, "NullifierSpent")
-        .withArgs(p.publicInputs[5]);
+        .withArgs(p.publicInputs[8]);
     });
 
     it("one user-facing backend per circuit: once another entry is live, proofs only it accepts are what the pool takes", async function () {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const pinnedPair = await depositPair(f);
       const pinned = await (
         await deployContract("PinnedProofVerifier", [
@@ -1257,15 +1184,16 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       expect((await f.registry.entry(f.standard[DEPOSIT])).status).to.equal(
         STATUS_ACTIVE,
       );
-      await expect(
-        makeDeposit(f.pool, f.token, f.alice, 10n),
-      ).to.be.revertedWithCustomError(f.pool, "InvalidProof");
+      await expect(deposit(f)).to.be.revertedWithCustomError(
+        f.pool,
+        "InvalidProof",
+      );
     });
   });
 
   describe("binding the pool", function () {
     async function unboundRegistry() {
-      const f = await loadFixture(deployRegistryPool);
+      const f = await deployRegistryPool();
       const registry = (await deployContract("VerifierRegistry", [
         f.timelockAddr,
         DELAY,
@@ -1323,7 +1251,11 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       const factory = await ethers.getContractFactory("DarkPool", {
         libraries: await deployDarkPoolLibraries(await poseidon.getAddress()),
       });
-      const slots = [other, ...Array<string>(9).fill(heldShut)];
+      const slots = [
+        other,
+        ...Array<string>(CIRCUIT_COUNT - 1).fill(heldShut),
+        await stubKeystore(),
+      ];
       const proxy = await upgrades.deployProxy(
         factory,
         [
@@ -1432,7 +1364,8 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           factory,
           [
             [
-              ...Array<string>(10).fill(stub),
+              ...Array<string>(CIRCUIT_COUNT).fill(stub),
+              await stubKeystore(),
               COMPLIANCE_PK[0],
               COMPLIANCE_PK[1],
               0,

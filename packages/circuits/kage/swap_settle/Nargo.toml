@@ -1,0 +1,10 @@
+[package]
+name = "swap_settle"
+type = "bin"
+authors = ["hisoka-io"]
+license = "Apache-2.0"
+
+[dependencies]
+kage_lib = { path = "../kage_lib" }
+shared = { path = "../../shared" }
+fixtures = { path = "../../fixtures" }

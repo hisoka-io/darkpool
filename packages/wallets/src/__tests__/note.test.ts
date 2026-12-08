@@ -46,6 +46,8 @@ import {
   schnorrVerify,
   selfPlaintext,
   splitMessage,
+  swapIntentMessage,
+  swapSettleMessage,
   taggedHash,
   transferMessage,
   unpackHead,
@@ -168,6 +170,9 @@ describe("note sponge and tags", () => {
       [TAG.MSG_TRANSFER, 7n],
       [TAG.MSG_JOIN, 4n],
       [TAG.MSG_SPLIT, 4n],
+      [TAG.MSG_SWAP_INTENT, 4n],
+      [TAG.MSG_SWAP_SETTLE, 4n],
+      [TAG.SWAP_TERMS, 5n],
       [TAG.ENC, 0n],
       [TAG.ENC_CORE, 0n],
       [TAG.OUT, 0n],
@@ -182,6 +187,15 @@ describe("note sponge and tags", () => {
     ];
     const ivs = sites.map(([tag, n]) => n * (1n << 64n) + tag);
     expect(new Set(ivs).size).toBe(sites.length);
+  });
+
+  it("signs each side of a swap under its own tag, as Noir message.nr does", async () => {
+    expect(await swapIntentMessage(1n, 2n, 3n, 4n)).toBe(
+      0x0be85e5494fb1983eeae3ac172be56386efd5e8d779b322afb99eede6a81f8dan,
+    );
+    expect(await swapSettleMessage(1n, 2n, 3n, 4n)).toBe(
+      0x04587548a8331f4c8ebe0797194351e0582ffd6feb1ce62258cb54b45d30ca4bn,
+    );
   });
 
   it("refuses a tag at or above 2^64", async () => {

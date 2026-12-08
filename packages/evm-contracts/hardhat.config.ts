@@ -218,6 +218,7 @@ const VERIFIER_OVERRIDES = Object.fromEntries(
     "JoinVerifier",
     "SplitVerifier",
     "PostingVerifier",
+    "KageVerifier",
     "KeystoreRegisterVerifier",
     "KeystoreRotateVerifier",
   ].map((name) => [

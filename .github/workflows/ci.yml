@@ -142,6 +142,8 @@ jobs:
           node-version: "20"
           cache: "pnpm"
       - uses: ./.github/actions/setup-nargo
+      # The Kage settlement suite and its gas bench prove swap_settle on native bb.
+      - uses: ./.github/actions/setup-bb
       - run: pnpm install --frozen-lockfile
       - name: Build all packages
         run: pnpm turbo run build

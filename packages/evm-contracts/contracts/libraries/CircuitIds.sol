@@ -10,6 +10,10 @@ uint256 constant CIRCUIT_JOIN = 3;
 uint256 constant CIRCUIT_SPLIT = 4;
 uint256 constant CIRCUIT_COUNT = 5;
 
+/// @dev The slot the verifier registry writes, through the same setter as a circuit's verifier, to make a keystore
+///      the pool's spend keystore for good. Accepted only after the kernel freeze; never a circuit id.
+uint256 constant KEYSTORE_SLOT = type(uint256).max;
+
 /// @dev The circuits funds leave through, as a bit mask over circuit ids: their live verifier is never removed, only
 ///      suspended inside the shared closure budget or replaced through the governor's delay.
 uint256 constant EXIT_CIRCUITS = 1 << CIRCUIT_WITHDRAW;
@@ -45,12 +49,25 @@ function pairingKeyWord(uint256 circuitId) pure returns (uint256) {
     return (PAIRING_KEY_WORDS >> (8 * circuitId)) & 0xff;
 }
 
-/// @dev A settlement module's statement length: [0,1] compliance key, [2] timestamp, `nullifierCount` nullifiers, the
-///      root, `outputCount` output notes, then `extraCount` module words.
+/// @dev The bound hash id of the Kage settle statement. Module statement ids start at 32, past every per-circuit table
+///      of the pool (one byte per circuit in a word), so a module's bound hash never names a pool circuit.
+uint256 constant CIRCUIT_SWAP_SETTLE = 32;
+
+/// @dev A settlement module's statement length. Every spent note carries its own spend context, so party p of k opens
+///      the spend words of every spend statement: [0..5] bound_params_hash, time word, ks_root, hook_root and the
+///      compliance key for the first party, then (bound_params_hash, time word, ks_root, hook_root) for each other
+///      party; then `extraCount` module words; the k nullifiers; the root; `outputCount` output notes.
 function moduleStatementLength(
     uint256 nullifierCount,
     uint256 outputCount,
     uint256 extraCount
 ) pure returns (uint256) {
-    return 4 + nullifierCount + MODULE_OUTPUT_WORDS * outputCount + extraCount;
+    return
+        3 + 5 * nullifierCount + extraCount + MODULE_OUTPUT_WORDS * outputCount;
+}
+
+/// @dev Where party p's spend words start in a module statement: 0 for the first party, which also carries the
+///      compliance key at [4,5], then 4 words for each further party.
+function moduleContextIndex(uint256 party) pure returns (uint256) {
+    return party == 0 ? 0 : 2 + 4 * party;
 }

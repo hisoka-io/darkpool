@@ -1,500 +1,400 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import { Fr } from "@hisoka/wallets";
-import { newSeededTree } from "../helpers/fixtures";
-import { COMPLIANCE_PK } from "../helpers/fixtures";
+import { boundParamsHash, swapActionParams } from "@hisoka/wallets/note";
+import { SETTLE_LAYOUT, SWAP_SETTLE_CIRCUIT_ID } from "@hisoka/prover";
 import {
   NO_BOUND,
-  OUTPUT_WORDS,
   b32,
-  deployController,
+  deployStubbedPool,
 } from "../helpers/settlementFixtures";
 import {
-  KAGE_PROOF,
-  KAGE_PUBLIC_INPUTS,
-  KAGE_LEAF_A,
-  KAGE_LEAF_B,
-} from "../integration/kageGolden";
-import {
-  HOT_KEY,
-  SETTLE_WINDOW,
-  STRANGER_KEY,
-  deployKageFixture,
-  messageFor,
-  publicInputsHash,
-  registerSolver,
-  settlementDigestTs,
-  settlementTypedData,
-  signSettlement,
-  type KageDeployment,
-} from "./kageFixtures";
-import type { Erc1271SolverWallet } from "../../typechain-types";
+  KEYSTORE_WINDOW,
+  OPEN_CONTEXT,
+  currentSpendWords,
+  dataHash,
+  depositStatement,
+  freshWord,
+  moduleContextIndex,
+  moduleNullifierIndex,
+  moduleRootIndex,
+  moduleStatement,
+  timeWord,
+  type ModuleLayout,
+  type PartyWords,
+  type SpendWords,
+} from "../helpers/statement";
+import type { KageSettlement } from "../../typechain-types";
 
-const PI = KAGE_PUBLIC_INPUTS;
-const PROOF_TS = BigInt(PI[2]);
-const OUTPUT_LEAF_INDICES = [6, 15, 24, 33];
-// A losing submission may pay its calldata and the guard, never proof verification (~600k over the calldata).
-const RACE_LOSER_GAS_OVER_CALLDATA_FLOOR = 50_000n;
+// KageSettlement on an accept-all module verifier: what the module itself checks (each side's bound hash and expiry,
+// the statement length, spent notes) and that anyone may submit. The real swap_settle proof runs in
+// KageSettlementRealProof.test.ts.
 
-/** EIP-7623 floor: a call costs at least 21000 + 10 per calldata token (a zero byte is 1 token, any other 4). */
-function calldataFloor(data: string): bigint {
-  const bytes = ethers.getBytes(data);
-  const zero = bytes.filter((b) => b === 0).length;
-  return 21_000n + 10n * BigInt(zero + 4 * (bytes.length - zero));
+const LAYOUT: ModuleLayout = { k: 2, m: 4, e: 2 };
+const MAKER = 0;
+const TAKER = 1;
+
+interface Side {
+  expiry: bigint;
+  record: [bigint, bigint];
 }
 
-async function deadlineFromNow(): Promise<bigint> {
-  return BigInt(await time.latest()) + SETTLE_WINDOW;
+interface BoundFields {
+  chainId: bigint;
+  pool: string;
+  circuitId: bigint;
+  submitter: string;
+  expiry: bigint;
+  terms: bigint;
+  record: readonly [bigint, bigint];
 }
 
-async function signedPackage(d: KageDeployment, deadline?: bigint) {
-  const dl = deadline ?? (await deadlineFromNow());
-  const sig = await signSettlement(HOT_KEY, await messageFor(d, PI, dl));
-  return { deadline: dl, sig };
+function swapBound(b: BoundFields): bigint {
+  return boundParamsHash({
+    chainId: b.chainId,
+    pool: b.pool,
+    circuitId: b.circuitId,
+    submitter: b.submitter,
+    expiry: b.expiry,
+    actionParams: swapActionParams(b.terms),
+    dataHash: dataHash(b.record),
+  });
 }
+
+async function deployFixture() {
+  const pool = await deployStubbedPool();
+  const settlement = (await (
+    await ethers.getContractFactory("KageSettlement")
+  ).deploy(await pool.darkPool.getAddress())) as unknown as KageSettlement;
+  await pool.darkPool
+    .connect(pool.upgrader)
+    .registerSettlementModule(
+      await settlement.getAddress(),
+      await pool.stub.getAddress(),
+      await settlement.NULLIFIER_COUNT(),
+      await settlement.OUTPUT_COUNT(),
+      await settlement.EXTRA_COUNT(),
+      NO_BOUND,
+      NO_BOUND,
+    );
+  await pool.darkPool.deposit(
+    "0x",
+    await depositStatement(
+      pool.darkPool,
+      await pool.token.getAddress(),
+      1_000n,
+    ),
+    OPEN_CONTEXT,
+  );
+  await pool.darkPool.checkpoint();
+  return {
+    ...pool,
+    settlement,
+    chainId: (await ethers.provider.getNetwork()).chainId,
+  };
+}
+
+type Fixture = Awaited<ReturnType<typeof deployFixture>>;
+
+interface Swap {
+  pi: string[];
+  maker: Side;
+  taker: Side;
+  /** The bound fields each side signed, maker first. */
+  fields: [BoundFields, BoundFields];
+}
+
+/**
+ * A settle statement the stub verifier accepts and the module's checks pass: each side's bound hash over this chain,
+ * the pool, the settle id, the module as submitter, its expiry, its terms commitment and its record. `edit` changes
+ * one side's signed fields after the honest ones are drawn, so a test can sign something the module will not rebuild.
+ */
+async function swap(
+  f: Fixture,
+  opts: {
+    parties?: readonly PartyWords[];
+    expiry?: readonly [bigint, bigint];
+    edit?: (fields: [BoundFields, BoundFields]) => void;
+  } = {},
+): Promise<Swap> {
+  const w: SpendWords = await currentSpendWords(f.darkPool, f.keystore);
+  const pi = moduleStatement(LAYOUT, w, opts.parties ?? []);
+  const nowOf = (p: number) =>
+    BigInt(pi[moduleContextIndex(p) + 1]) & ((1n << 64n) - 1n);
+  const sideOf = (p: number): Side => ({
+    expiry: opts.expiry?.[p] ?? nowOf(p) + 600n,
+    record: [freshWord(), freshWord()],
+  });
+  const sides: [Side, Side] = [sideOf(MAKER), sideOf(TAKER)];
+  const terms = [
+    BigInt(pi[SETTLE_LAYOUT.makerTerms]),
+    BigInt(pi[SETTLE_LAYOUT.takerTerms]),
+  ];
+  const pool = await f.darkPool.getAddress();
+  const submitter = await f.settlement.getAddress();
+  const fieldsOf = (p: number): BoundFields => ({
+    chainId: f.chainId,
+    pool,
+    circuitId: SWAP_SETTLE_CIRCUIT_ID,
+    submitter,
+    expiry: sides[p].expiry,
+    terms: terms[p],
+    record: sides[p].record,
+  });
+  const fields: [BoundFields, BoundFields] = [fieldsOf(MAKER), fieldsOf(TAKER)];
+  opts.edit?.(fields);
+  pi[SETTLE_LAYOUT.makerBound] = b32(swapBound(fields[MAKER]));
+  pi[SETTLE_LAYOUT.takerBound] = b32(swapBound(fields[TAKER]));
+  return { pi, maker: sides[MAKER], taker: sides[TAKER], fields };
+}
+
+const submit = (f: Fixture, s: Swap, from = f.user) =>
+  f.settlement.connect(from).settleSwap("0x", s.pi, s.maker, s.taker);
 
 describe("KageSettlement", function () {
-  describe("settles the real golden swap", function () {
-    it("EOA solver: 2 nullifiers, 4 NewNote at the pinned indices, ModuleSettled, KageSwapSettled, no token moved", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const { darkPool, settlement, token, stakeToken, registry, solverId } = d;
-      const poolAddr = await darkPool.getAddress();
-      const settlementAddr = await settlement.getAddress();
-      const poolTokenBefore = await token.balanceOf(poolAddr);
-      const stakeHeldBefore = await stakeToken.balanceOf(
-        await registry.getAddress(),
+  describe("layout", function () {
+    it("the settle id and module layout match the TypeScript settle layout and the pool's generic module layout", async function () {
+      const { settlement } = await loadFixture(deployFixture);
+      expect(await settlement.SETTLE_CIRCUIT_ID()).to.equal(
+        SWAP_SETTLE_CIRCUIT_ID,
       );
-      const { deadline, sig } = await signedPackage(d);
-
-      const receipt = await (
-        await settlement.settleSwap(solverId, deadline, sig, KAGE_PROOF, PI)
-      ).wait();
-      console.log(`      settleSwap gasUsed (EOA solver): ${receipt!.gasUsed}`);
-
-      expect(await darkPool.isNullifierSpent(PI[3])).to.equal(true);
-      expect(await darkPool.isNullifierSpent(PI[4])).to.equal(true);
-      expect(await darkPool.getNextLeafIndex()).to.equal(7n);
-
-      const poolLogs = receipt!.logs
-        .filter((l) => l.address === poolAddr)
-        .map((l) => darkPool.interface.parseLog(l));
-      const newNotes = poolLogs.filter((p) => p?.name === "NewNote");
-      expect(newNotes.length).to.equal(4);
-      newNotes.forEach((log, j) => {
-        const base = OUTPUT_LEAF_INDICES[j];
-        expect(log!.args.leafIndex).to.equal(3n + BigInt(j));
-        expect(log!.args.commitment).to.equal(PI[base]);
-      });
-      const moduleSettled = poolLogs.filter((p) => p?.name === "ModuleSettled");
-      expect(moduleSettled.length).to.equal(1);
-      expect(moduleSettled[0]!.args.controller).to.equal(settlementAddr);
-      expect(moduleSettled[0]!.args.firstLeafIndex).to.equal(3n);
-      expect(moduleSettled[0]!.args.outputCount).to.equal(4n);
-
-      const swapLogs = receipt!.logs
-        .filter((l) => l.address === settlementAddr)
-        .map((l) => settlement.interface.parseLog(l));
-      expect(swapLogs.length).to.equal(1);
-      expect(swapLogs[0]!.name).to.equal("KageSwapSettled");
-      expect(swapLogs[0]!.args.solverId).to.equal(solverId);
-      expect(swapLogs[0]!.args.takerNullifier).to.equal(PI[3]);
-      expect(swapLogs[0]!.args.makerNullifier).to.equal(PI[4]);
-      expect(receipt!.logs[receipt!.logs.length - 1].address).to.equal(
-        settlementAddr,
+      expect([
+        await settlement.NULLIFIER_COUNT(),
+        await settlement.OUTPUT_COUNT(),
+        await settlement.EXTRA_COUNT(),
+      ]).to.deep.equal([2n, 4n, 2n]);
+      expect(SETTLE_LAYOUT.takerBound).to.equal(moduleContextIndex(1));
+      expect(SETTLE_LAYOUT.takerTerms).to.equal(moduleContextIndex(2));
+      expect(SETTLE_LAYOUT.takerNullifier).to.equal(
+        moduleNullifierIndex(LAYOUT),
       );
-
-      const tree = await newSeededTree();
-      for (const h of [
-        KAGE_LEAF_A,
-        KAGE_LEAF_B,
-        ...OUTPUT_LEAF_INDICES.map((i) => PI[i]),
-      ]) {
-        await tree.insert(new Fr(BigInt(h)));
-      }
-      await darkPool.checkpoint();
-      expect(await darkPool.getCurrentRoot()).to.equal(
-        tree.getRoot().toString(),
-      );
-
-      expect(await token.balanceOf(poolAddr)).to.equal(poolTokenBefore);
-      expect(await stakeToken.balanceOf(await registry.getAddress())).to.equal(
-        stakeHeldBefore,
-      );
-      expect(await ethers.provider.getBalance(poolAddr)).to.equal(0n);
-      expect(await ethers.provider.getBalance(settlementAddr)).to.equal(0n);
-    });
-
-    it("ERC-1271 solver: a contract wallet's approval settles; another key's does not", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const wallet = (await (
-        await ethers.getContractFactory("Erc1271SolverWallet")
-      ).deploy(HOT_KEY.address)) as unknown as Erc1271SolverWallet;
-      const walletId = await registerSolver(
-        d.registry,
-        d.stakeToken,
-        d.stranger,
-        await wallet.getAddress(),
-      );
-      const deadline = await deadlineFromNow();
-      const digest = settlementDigestTs(
-        await messageFor(d, PI, deadline, walletId),
-      );
-      const strangerSig = STRANGER_KEY.signingKey.sign(digest).serialized;
-      await expect(
-        d.settlement.settleSwap(
-          walletId,
-          deadline,
-          strangerSig,
-          KAGE_PROOF,
-          PI,
-        ),
-      )
-        .to.be.revertedWithCustomError(d.settlement, "InvalidSolverSignature")
-        .withArgs(walletId);
-
-      const ownerSig = HOT_KEY.signingKey.sign(digest).serialized;
-      await expect(
-        d.settlement.settleSwap(walletId, deadline, ownerSig, KAGE_PROOF, PI),
-      )
-        .to.emit(d.settlement, "KageSwapSettled")
-        .withArgs(walletId, PI[3], PI[4]);
-    });
-
-    it("replay of a settled package reverts NoteAlreadySpent with the taker nullifier", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const { deadline, sig } = await signedPackage(d);
-      await d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      )
-        .to.be.revertedWithCustomError(d.settlement, "NoteAlreadySpent")
-        .withArgs(PI[3]);
+      expect(SETTLE_LAYOUT.root).to.equal(moduleRootIndex(LAYOUT));
+      expect(SETTLE_LAYOUT.outputs[3].ciphertext + 5).to.equal(43);
     });
   });
 
-  describe("spent-note pre-check", function () {
-    /** Spends `nullifier` through a second, stub-verified module (k=1, m=1), as another route would. */
-    async function spendElsewhere(d: KageDeployment, nullifier: string) {
-      const other = await deployController(d.darkPool);
-      await d.darkPool
-        .connect(d.upgrader)
-        .registerSettlementModule(
-          await other.getAddress(),
-          await d.stub.getAddress(),
-          1,
-          1,
-          0,
-          NO_BOUND,
-          NO_BOUND,
+  describe("settles", function () {
+    it("anyone may submit: two unrelated senders each land a swap, with both nullifiers, four leaves and both sender records, maker first", async function () {
+      const f = await loadFixture(deployFixture);
+      const [, , , , , first, second] = await ethers.getSigners();
+      const poolAddr = await f.darkPool.getAddress();
+      const balance = await f.token.balanceOf(poolAddr);
+      for (const sender of [first, second]) {
+        const s = await swap(f);
+        const leafBefore = await f.darkPool.getNextLeafIndex();
+        const tx = submit(f, s, sender);
+        await expect(tx)
+          .to.emit(f.settlement, "KageSwapSettled")
+          .withArgs(s.pi[12], s.pi[13]);
+        const receipt = await (await tx).wait();
+        const records = receipt!.logs
+          .filter((l) => l.address === (f.settlement.target as string))
+          .map((l) => f.settlement.interface.parseLog(l))
+          .filter((p) => p?.name === "SenderRecord")
+          .map((p) => [p!.args.record0, p!.args.record1]);
+        expect(records).to.deep.equal([s.maker.record, s.taker.record]);
+        await expect(tx)
+          .to.emit(f.darkPool, "ModuleSettled")
+          .withArgs(await f.settlement.getAddress(), leafBefore, 4n);
+        expect(await f.darkPool.isNullifierSpent(s.pi[12])).to.equal(true);
+        expect(await f.darkPool.isNullifierSpent(s.pi[13])).to.equal(true);
+        expect(await f.darkPool.getNextLeafIndex()).to.equal(leafBefore + 4n);
+      }
+      expect(await f.token.balanceOf(poolAddr)).to.equal(balance);
+    });
+
+    it("a replay, and a swap reusing either party's note, revert NoteAlreadySpent before the pool verifies anything", async function () {
+      const f = await loadFixture(deployFixture);
+      const s = await swap(f);
+      await submit(f, s);
+      await expect(submit(f, s))
+        .to.be.revertedWithCustomError(f.settlement, "NoteAlreadySpent")
+        .withArgs(s.pi[12]);
+      const makerReuse = await swap(f);
+      makerReuse.pi[13] = s.pi[13];
+      await expect(submit(f, makerReuse))
+        .to.be.revertedWithCustomError(f.settlement, "NoteAlreadySpent")
+        .withArgs(s.pi[13]);
+    });
+
+    it("refuses a statement of any other length before reading it", async function () {
+      const f = await loadFixture(deployFixture);
+      const s = await swap(f);
+      for (const pi of [s.pi.slice(0, 42), [...s.pi, b32(1n)], []]) {
+        await expect(f.settlement.settleSwap("0x", pi, s.maker, s.taker))
+          .to.be.revertedWithCustomError(f.settlement, "SwapStatementLength")
+          .withArgs(pi.length);
+      }
+    });
+
+    it("a disabled module settles nothing", async function () {
+      const f = await loadFixture(deployFixture);
+      await f.darkPool
+        .connect(f.pauser)
+        .disableModule(await f.settlement.getAddress());
+      await expect(submit(f, await swap(f)))
+        .to.be.revertedWithCustomError(f.darkPool, "ModuleNotActive")
+        .withArgs(await f.settlement.getAddress());
+    });
+  });
+
+  describe("each side's bound hash", function () {
+    const edits: Array<[string, (b: BoundFields) => void]> = [
+      ["chain id", (b) => (b.chainId += 1n)],
+      ["pool", (b) => (b.pool = ethers.Wallet.createRandom().address)],
+      ["settle id", (b) => (b.circuitId = 1n)],
+      ["submitter", (b) => (b.submitter = ethers.ZeroAddress)],
+      ["terms", (b) => (b.terms += 1n)],
+      ["record", (b) => (b.record = [b.record[0], b.record[1] + 1n])],
+    ];
+    for (const [side, name] of [
+      [MAKER, "maker"],
+      [TAKER, "taker"],
+    ] as const) {
+      it(`the ${name}'s bound hash over another chain, pool, settle id, submitter, terms or record is refused SwapBoundMismatch`, async function () {
+        const f = await loadFixture(deployFixture);
+        for (const [label, edit] of edits) {
+          const s = await swap(f, { edit: (b) => edit(b[side]) });
+          await expect(submit(f, s), label).to.be.revertedWithCustomError(
+            f.settlement,
+            "SwapBoundMismatch",
+          );
+        }
+        const signed = await swap(f);
+        const other = { ...signed[name === "maker" ? "maker" : "taker"] };
+        other.expiry -= 1n;
+        const tx =
+          name === "maker"
+            ? f.settlement.settleSwap("0x", signed.pi, other, signed.taker)
+            : f.settlement.settleSwap("0x", signed.pi, signed.maker, other);
+        await expect(tx, "expiry").to.be.revertedWithCustomError(
+          f.settlement,
+          "SwapBoundMismatch",
         );
-      const pi = new Array<string>(5 + OUTPUT_WORDS).fill(b32(0n));
-      pi[0] = b32(COMPLIANCE_PK[0]);
-      pi[1] = b32(COMPLIANCE_PK[1]);
-      pi[2] = b32(BigInt(await time.latest()));
-      pi[3] = nullifier;
-      pi[4] = await d.darkPool.getCurrentRoot();
-      pi[5] = b32(0xa11cen);
-      await other.settle("0x", pi);
-      expect(await d.darkPool.isNullifierSpent(nullifier)).to.equal(true);
+        await expect(submit(f, signed)).to.emit(
+          f.settlement,
+          "KageSwapSettled",
+        );
+      });
     }
+  });
 
-    it("a race loser in the same block reverts NoteAlreadySpent without verifying the proof", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const { deadline, sig } = await signedPackage(d);
-      const args = [d.solverId, deadline, sig, KAGE_PROOF, PI] as const;
-      await ethers.provider.send("evm_setAutomine", [false]);
-      let winnerHash: string;
-      let loserHash: string;
-      let loserData: string;
-      try {
-        winnerHash = (await d.settlement.settleSwap(...args)).hash;
-        const loserTx = await d.settlement.settleSwap(...args, {
-          gasLimit: 3_000_000,
+  describe("expiry and the 6 h order life", function () {
+    for (const [side, name] of [
+      [MAKER, "maker"],
+      [TAKER, "taker"],
+    ] as const) {
+      it(`the ${name}'s expiry: equal to the block time settles, one second past it is refused SwapExpired`, async function () {
+        const f = await loadFixture(deployFixture);
+        const at = BigInt(await time.latest()) + 60n;
+        const expiry: [bigint, bigint] = [at + 600n, at + 600n];
+        expiry[side] = at;
+        const late = await swap(f, { expiry: [...expiry] });
+        await time.setNextBlockTimestamp(at + 1n);
+        await expect(submit(f, late))
+          .to.be.revertedWithCustomError(f.settlement, "SwapExpired")
+          .withArgs(late.pi[side === MAKER ? 0 : 6], at);
+        const atBlock = await swap(f, {
+          expiry: [...expiry].map((e) => (e === at ? at + 10n : e)) as [
+            bigint,
+            bigint,
+          ],
         });
-        loserHash = loserTx.hash;
-        loserData = loserTx.data;
-        await ethers.provider.send("evm_mine", []);
-      } finally {
-        await ethers.provider.send("evm_setAutomine", [true]);
-      }
-      const winner = await ethers.provider.getTransactionReceipt(winnerHash);
-      const loser = await ethers.provider.getTransactionReceipt(loserHash);
-      expect(winner!.blockNumber).to.equal(loser!.blockNumber);
-      expect(winner!.status).to.equal(1);
-      expect(loser!.status).to.equal(0);
-      const floor = calldataFloor(loserData);
-      console.log(
-        `      race: winner gasUsed ${winner!.gasUsed}, loser gasUsed ${loser!.gasUsed}, calldata floor ${floor}`,
-      );
-      expect(loser!.gasUsed).to.be.lessThan(
-        floor + RACE_LOSER_GAS_OVER_CALLDATA_FLOOR,
-      );
-      await expect(d.settlement.settleSwap(...args))
-        .to.be.revertedWithCustomError(d.settlement, "NoteAlreadySpent")
-        .withArgs(PI[3]);
-    });
+        await time.setNextBlockTimestamp(at + 10n);
+        await expect(submit(f, atBlock)).to.emit(
+          f.settlement,
+          "KageSwapSettled",
+        );
+      });
 
-    it("a taker note spent through another route reverts NoteAlreadySpent(taker)", async function () {
-      const d = await loadFixture(deployKageFixture);
-      await spendElsewhere(d, PI[3]);
-      const { deadline, sig } = await signedPackage(d);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      )
-        .to.be.revertedWithCustomError(d.settlement, "NoteAlreadySpent")
-        .withArgs(PI[3]);
-      expect(await d.darkPool.isNullifierSpent(PI[4])).to.equal(false);
-    });
-
-    it("a maker note spent through another route reverts NoteAlreadySpent(maker)", async function () {
-      const d = await loadFixture(deployKageFixture);
-      await spendElsewhere(d, PI[4]);
-      const { deadline, sig } = await signedPackage(d);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      )
-        .to.be.revertedWithCustomError(d.settlement, "NoteAlreadySpent")
-        .withArgs(PI[4]);
-      expect(await d.darkPool.isNullifierSpent(PI[3])).to.equal(false);
-    });
-
-    it("a signed vector too short to hold both nullifiers reaches DarkPool's length check", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const short = PI.slice(0, 4);
-      const deadline = await deadlineFromNow();
-      const sig = await signSettlement(
-        HOT_KEY,
-        await messageFor(d, short, deadline),
-      );
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, short),
-      ).to.be.revertedWithCustomError(d.darkPool, "InvalidInputsLength");
-    });
-  });
-
-  describe("registration rule (maxPast = 0)", function () {
-    it("is registered (2, 4, 0, 0, NO_BOUND) with the KageVerifier", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const m = await d.darkPool.settlementModule(
-        await d.settlement.getAddress(),
-      );
-      expect(m.verifier).to.equal(d.kageVerifier);
-      expect(m.nullifierCount).to.equal(2n);
-      expect(m.outputCount).to.equal(4n);
-      expect(m.extraCount).to.equal(0n);
-      expect(m.maxPast).to.equal(0n);
-      expect(m.maxFuture).to.equal(NO_BOUND);
-      expect(m.active).to.equal(true);
-    });
-
-    it("a proof timestamp one second behind the block reverts TimestampInvalid", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const deadline = PROOF_TS + SETTLE_WINDOW;
-      const sig = await signSettlement(
-        HOT_KEY,
-        await messageFor(d, PI, deadline),
-      );
-
-      await time.setNextBlockTimestamp(PROOF_TS + 1n);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      ).to.be.revertedWithCustomError(d.darkPool, "TimestampInvalid");
-      expect(await d.darkPool.isNullifierSpent(PI[3])).to.equal(false);
-    });
-
-    it("a proof timestamp equal to the block timestamp settles", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const deadline = PROOF_TS + SETTLE_WINDOW;
-      const sig = await signSettlement(
-        HOT_KEY,
-        await messageFor(d, PI, deadline),
-      );
-      await time.setNextBlockTimestamp(PROOF_TS);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      ).to.emit(d.settlement, "KageSwapSettled");
-      expect(BigInt(await time.latest())).to.equal(PROOF_TS);
-    });
-
-    it("a disabled module reverts ModuleNotActive with the settlement address", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const settlementAddr = await d.settlement.getAddress();
-      await d.darkPool.connect(d.pauser).disableModule(settlementAddr);
-      const { deadline, sig } = await signedPackage(d);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      )
-        .to.be.revertedWithCustomError(d.darkPool, "ModuleNotActive")
-        .withArgs(settlementAddr);
-    });
-  });
-
-  describe("deadline", function () {
-    it("deadline == block timestamp settles", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const { deadline, sig } = await signedPackage(d);
-      await time.setNextBlockTimestamp(deadline);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      ).to.emit(d.settlement, "KageSwapSettled");
-    });
-
-    it("one second past the deadline reverts SettlementExpired", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const { deadline, sig } = await signedPackage(d);
-      await time.setNextBlockTimestamp(deadline + 1n);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      )
-        .to.be.revertedWithCustomError(d.settlement, "SettlementExpired")
-        .withArgs(deadline);
-    });
-  });
-
-  describe("signature binding", function () {
-    async function expectRejected(
-      d: KageDeployment,
-      sig: string,
-      deadline: bigint,
-      solverId: bigint = d.solverId,
-    ) {
-      await expect(
-        d.settlement.settleSwap(solverId, deadline, sig, KAGE_PROOF, PI),
-      )
-        .to.be.revertedWithCustomError(d.settlement, "InvalidSolverSignature")
-        .withArgs(solverId);
+      it(`the ${name}'s expiry may sit exactly the keystore window after its proof time, never later (SwapExpiryPastWindow)`, async function () {
+        const f = await loadFixture(deployFixture);
+        const w = await currentSpendWords(f.darkPool, f.keystore);
+        const now = w.timeWord & ((1n << 64n) - 1n);
+        const expiry: [bigint, bigint] = [now + 600n, now + 600n];
+        expiry[side] = now + KEYSTORE_WINDOW + 1n;
+        const over = await swap(f, { expiry: [...expiry] });
+        await expect(submit(f, over))
+          .to.be.revertedWithCustomError(f.settlement, "SwapExpiryPastWindow")
+          .withArgs(
+            over.pi[side === MAKER ? 0 : 6],
+            now + KEYSTORE_WINDOW + 1n,
+            KEYSTORE_WINDOW,
+          );
+        expiry[side] = now + KEYSTORE_WINDOW;
+        await expect(submit(f, await swap(f, { expiry: [...expiry] }))).to.emit(
+          f.settlement,
+          "KageSwapSettled",
+        );
+      });
     }
 
-    it("rejects a signature by a key that is not the registered signer", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const deadline = await deadlineFromNow();
-      await expectRejected(
-        d,
-        await signSettlement(STRANGER_KEY, await messageFor(d, PI, deadline)),
-        deadline,
+    it("an intent past 6 h is refused: the taker's order expires at most the keystore window after its proof", async function () {
+      const f = await loadFixture(deployFixture);
+      const w = await currentSpendWords(f.darkPool, f.keystore);
+      const takerNow = w.timeWord & ((1n << 64n) - 1n);
+      await time.setNextBlockTimestamp(takerNow + KEYSTORE_WINDOW + 1n);
+      await ethers.provider.send("evm_mine", []);
+      const fresh = await currentSpendWords(f.darkPool, f.keystore);
+      const s = await swap(f, {
+        parties: [{ timeWord: fresh.timeWord }, { timeWord: w.timeWord }],
+        expiry: [
+          (fresh.timeWord & ((1n << 64n) - 1n)) + 600n,
+          takerNow + KEYSTORE_WINDOW,
+        ],
+      });
+      await expect(submit(f, s))
+        .to.be.revertedWithCustomError(f.settlement, "SwapExpired")
+        .withArgs(s.pi[6], takerNow + KEYSTORE_WINDOW);
+    });
+
+    it("each party's keystore root and hook root go through the pool's checks; a proof older than the window never reaches the pool", async function () {
+      const f = await loadFixture(deployFixture);
+      const s = await swap(f, { parties: [{}, { ksRoot: b32(0xabcn) }] });
+      await expect(submit(f, s))
+        .to.be.revertedWithCustomError(f.keystore, "KeystoreRootNotRecent")
+        .withArgs(b32(0xabcn));
+      for (const parties of [
+        [{ hookRoot: 7n }, {}],
+        [{}, { hookRoot: 7n }],
+      ]) {
+        const h = await swap(f, { parties });
+        await expect(submit(f, h)).to.be.revertedWithCustomError(
+          f.darkPool,
+          "HookRootStale",
+        );
+      }
+      const stale = await swap(f, {
+        parties: [
+          {},
+          {
+            timeWord: timeWord(
+              BigInt(await time.latest()) - KEYSTORE_WINDOW - 60n,
+              (await currentSpendWords(f.darkPool, f.keystore)).timeWord >> 64n,
+            ),
+          },
+        ],
+        expiry: [
+          BigInt(await time.latest()) + 600n,
+          BigInt(await time.latest()) + 600n,
+        ],
+      });
+      await expect(submit(f, stale)).to.be.revertedWithCustomError(
+        f.settlement,
+        "SwapExpiryPastWindow",
       );
-    });
-
-    it("rejects a signature over a vector with one word changed", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const deadline = await deadlineFromNow();
-      const other = [...PI];
-      other[6] = b32(BigInt(PI[6]) + 1n);
-      await expectRejected(
-        d,
-        await signSettlement(HOT_KEY, await messageFor(d, other, deadline)),
-        deadline,
-      );
-    });
-
-    it("rejects a signature for another solver id that shares the key", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const twinId = await registerSolver(
-        d.registry,
-        d.stakeToken,
-        d.stranger,
-        HOT_KEY.address,
-      );
-      const deadline = await deadlineFromNow();
-      const sigForOne = await signSettlement(
-        HOT_KEY,
-        await messageFor(d, PI, deadline, d.solverId),
-      );
-      await expectRejected(d, sigForOne, deadline, twinId);
-    });
-
-    it("rejects a signature naming another pool", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const deadline = await deadlineFromNow();
-      const m = await messageFor(d, PI, deadline);
-      m.pool = await d.registry.getAddress();
-      await expectRejected(d, await signSettlement(HOT_KEY, m), deadline);
-    });
-
-    it("rejects a signature under another chain id", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const deadline = await deadlineFromNow();
-      const m = await messageFor(d, PI, deadline);
-      m.chainId = 1n;
-      await expectRejected(d, await signSettlement(HOT_KEY, m), deadline);
-    });
-
-    it("rejects a signature for another KageSettlement instance", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const twin = await (
-        await ethers.getContractFactory("KageSettlement")
-      ).deploy(await d.darkPool.getAddress(), await d.registry.getAddress());
-      const deadline = await deadlineFromNow();
-      const m = await messageFor(d, PI, deadline);
-      m.verifyingContract = await twin.getAddress();
-      await expectRejected(d, await signSettlement(HOT_KEY, m), deadline);
-    });
-
-    it("rejects the high-s twin of a valid signature", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const { deadline, sig } = await signedPackage(d);
-      const parsed = ethers.Signature.from(sig);
-      const highS = ethers.concat([
-        parsed.r,
-        ethers.toBeHex(ethers.N - BigInt(parsed.s), 32),
-        ethers.toBeHex(parsed.v === 27 ? 28 : 27, 1),
-      ]);
-      await expectRejected(d, highS, deadline);
-      await expect(
-        d.settlement.settleSwap(d.solverId, deadline, sig, KAGE_PROOF, PI),
-      ).to.emit(d.settlement, "KageSwapSettled");
-    });
-  });
-
-  describe("Solidity/TypeScript EIP-712 parity", function () {
-    it("settlementDigest equals ethers' TypedDataEncoder digest for the golden vector", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const deadline = 1_900_000_000n;
-      const m = await messageFor(d, PI, deadline);
-      expect(
-        await d.settlement.settlementDigest(d.solverId, deadline, PI),
-      ).to.equal(settlementDigestTs(m));
-
-      const t = settlementTypedData(m);
-      expect(
-        ethers.TypedDataEncoder.from(t.types).encodeType("KageSettlement"),
-      ).to.equal(
-        "KageSettlement(address pool,uint256 solverId,bytes32 publicInputsHash,uint256 deadline)",
-      );
-      expect(await d.settlement.SETTLEMENT_TYPEHASH()).to.equal(
-        "0x7ffa2d5aad35edb790ebb58164e6295a1d3de164ece1e8683f412d87f1157fda",
-      );
-      // The packed hash is EIP-712's own encoding of a bytes32[] member.
-      expect(
-        ethers.TypedDataEncoder.from({
-          V: [{ name: "w", type: "bytes32[]" }],
-        }).encodeData("bytes32[]", PI),
-      ).to.equal(publicInputsHash(PI));
     });
   });
 
   describe("constructor", function () {
-    it("rejects zero and code-less pool or registry addresses", async function () {
-      const d = await loadFixture(deployKageFixture);
-      const F = await ethers.getContractFactory("KageSettlement");
-      const pool = await d.darkPool.getAddress();
-      const registry = await d.registry.getAddress();
-      const eoa = d.stranger.address;
+    it("rejects a zero or code-less pool", async function () {
+      const Factory = await ethers.getContractFactory("KageSettlement");
       await expect(
-        F.deploy(ethers.ZeroAddress, registry),
-      ).to.be.revertedWithCustomError(F, "ZeroAddress");
+        Factory.deploy(ethers.ZeroAddress),
+      ).to.be.revertedWithCustomError(Factory, "ZeroAddress");
       await expect(
-        F.deploy(pool, ethers.ZeroAddress),
-      ).to.be.revertedWithCustomError(F, "ZeroAddress");
-      await expect(F.deploy(eoa, registry)).to.be.revertedWithCustomError(
-        F,
-        "PoolHasNoCode",
-      );
-      await expect(F.deploy(pool, eoa)).to.be.revertedWithCustomError(
-        F,
-        "RegistryHasNoCode",
-      );
+        Factory.deploy(ethers.Wallet.createRandom().address),
+      ).to.be.revertedWithCustomError(Factory, "PoolHasNoCode");
     });
   });
 });
