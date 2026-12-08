@@ -5,7 +5,9 @@
 #     frozen vk-hashes.golden.json and the committed verifier, and the generated verifier must be
 #     byte-identical to the committed .sol (same derivation as packages/prover/scripts/generate_verifier.js);
 #   - the recursively verified swap_intent: its noir-recursive VK hash and width must equal the constants
-#     pinned in kage_lib and the prover config.
+#     pinned in kage_lib and the prover config;
+#   - circuits pinned only in circuits.js: VK_HASH must equal the pin, and a test verifier committed for one under
+#     contracts/test/rule-examples must be byte-identical to the generated one.
 # A compiled program with no pin, or a pin with no compiled program, also fails. Runs offline: the workspace
 # has only path dependencies and is compiled in a temporary copy, so the checkout is never written.
 #
@@ -19,6 +21,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CIRCUITS_DIR="$ROOT/packages/circuits"
 VERIFIERS_DIR="$ROOT/packages/evm-contracts/contracts/verifiers"
+TEST_VERIFIERS_DIR="$ROOT/packages/evm-contracts/contracts/test/rule-examples"
 MANIFEST="$VERIFIERS_DIR/vk-hashes.json"
 GOLDEN="$VERIFIERS_DIR/vk-hashes.golden.json"
 CIRCUIT_LIST="$ROOT/packages/prover/scripts/circuits.js"
@@ -149,7 +152,14 @@ for entry in "${PINNED_ONLY[@]}"; do
   DERIVED[$name]="$derived"
   status="ok"
   [ "$want" = "$derived" ] || { drift "$name derived $derived != circuits.js vkHash $want"; status="DRIFT"; }
-  printf '%-18s %-68s %s\n' "$name" "$derived" "$status (evm --optimized, pinned, no committed verifier)"
+  # A test-only verifier for a pinned circuit, e.g. rule_withdraw -> RuleWithdrawVerifier.sol, must match too.
+  test_verifier="$TEST_VERIFIERS_DIR/$(printf '%s' "$name" | sed -E 's/(^|_)([a-z])/\U\2/g')Verifier.sol"
+  where="no committed verifier"
+  if [ -f "$test_verifier" ]; then
+    where="${test_verifier#"$ROOT"/}"
+    cmp -s "$out/verifier.sol" "$test_verifier" || { drift "$name generated verifier is not byte-identical to $where"; status="DRIFT"; }
+  fi
+  printf '%-18s %-68s %s\n' "$name" "$derived" "$status (evm --optimized, pinned, $where)"
 done
 
 for artifact in "$TARGET"/*.json; do

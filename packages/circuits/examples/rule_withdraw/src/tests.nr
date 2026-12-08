@@ -1,5 +1,5 @@
 use crate::main;
-use ::shared::{grumpkin, keys, message, rule, sponge, TREE_DEPTH};
+use ::shared::{keys, message, rule, sponge, TREE_DEPTH};
 use ::shared::note::{Note, pack_parents};
 use std::embedded_curve_ops::EmbeddedCurvePoint;
 
