@@ -25,6 +25,29 @@ const contractsDir = resolve(__dirname, "../../evm-contracts/contracts");
 const verifiersDir = resolve(contractsDir, "verifiers");
 const vkHashManifestPath = resolve(verifiersDir, "vk-hashes.json");
 
+// bb's --optimized template reads the pairing result as `and(pairing_success, mload(0x00))` with no return-data
+// check. If 0x08 has no code the staticcall succeeds with empty return data, 0x00 still holds an input word, and the
+// check passes whenever that word is odd. Require exactly 32 bytes of return data equal to 1 so a missing pairing
+// precompile fails closed. A missing 0x05/0x06/0x07 only corrupts values that reach this check.
+const PAIRING_CHECK_BARE =
+  /^( *)let pairing_success := and\(success, staticcall\(gas\(\), 8, 0x00, 0x180, 0x00, 0x20\)\)\n\1if iszero\(and\(pairing_success, mload\(0x00\)\)\) \{$/gm;
+const PAIRING_CHECK_FIXED = (indent) =>
+  `${indent}let pairing_success := and(success, staticcall(gas(), 8, 0x00, 0x180, 0x00, 0x20))\n` +
+  `${indent}if iszero(and(and(pairing_success, eq(returndatasize(), 0x20)), eq(mload(0x00), 1))) {`;
+
+function requirePairingReturnData(src, verifier) {
+  const matches = src.match(PAIRING_CHECK_BARE) ?? [];
+  if (matches.length !== 1) {
+    throw new Error(
+      `${verifier}: expected exactly 1 bare pairing check to rewrite, found ${matches.length}; ` +
+        `the bb template changed, so update PAIRING_CHECK_BARE before trusting this verifier`,
+    );
+  }
+  return src.replace(PAIRING_CHECK_BARE, (_, indent) =>
+    PAIRING_CHECK_FIXED(indent),
+  );
+}
+
 function assertNativeBb() {
   let version = "";
   try {
@@ -56,7 +79,7 @@ function generateOne(name, verifier) {
       ["write_vk", "-b", bytecode, "-o", tmp, "-t", "evm"],
       { stdio: "pipe" },
     );
-    const outPath = resolve(verifiersDir, verifier);
+    const rawPath = join(tmp, verifier);
     execFileSync(
       BB_PATH,
       [
@@ -64,14 +87,18 @@ function generateOne(name, verifier) {
         "-k",
         join(tmp, "vk"),
         "-o",
-        outPath,
+        rawPath,
         "-t",
         "evm",
         "--optimized",
       ],
       { stdio: "pipe" },
     );
-    const src = readFileSync(outPath, "utf8");
+    const src = requirePairingReturnData(
+      readFileSync(rawPath, "utf8"),
+      verifier,
+    );
+    writeFileSync(resolve(verifiersDir, verifier), src);
     const m = src.match(/uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});/);
     if (!m) throw new Error(`VK_HASH not found in generated ${verifier}`);
     console.log(
