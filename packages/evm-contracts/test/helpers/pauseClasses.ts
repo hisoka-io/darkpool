@@ -9,14 +9,13 @@ export const SOFT_GATED = [
   "privateTransfer",
   "join",
   "split",
-  "publicTransfer",
   "settle",
 ] as const;
 
 /**
- * Open under a soft pause, shut only by a hard pause of at most 72 hours. Withdraws are outflow-capped; publicClaim
- * moves no token and turns escrowed memo value into a note that leaves through the capped withdraw.
+ * Open under a soft pause, shut only by a hard pause of at most 72 hours. Each pays out through the capped withdraw
+ * payout; an adaptor spend completes partial notes from what its adaptor returns.
  */
-export const HATCH = ["withdraw", "publicClaim"] as const;
+export const HATCH = ["withdraw", "withdrawFee", "withdrawToAdaptor"] as const;
 
 export const NEVER_PAUSED: readonly string[] = ["checkpoint"];

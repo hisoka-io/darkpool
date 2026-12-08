@@ -258,7 +258,6 @@ const config: HardhatUserConfig = {
       // faster than they save bytes. The libraries it links run the same settings as DarkPool.
       "contracts/DarkPool.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
-      "contracts/libraries/PublicMemoLib.sol": DARK_POOL_SETTINGS,
       "contracts/Poseidon/Poseidon2.sol": {
         version: "0.8.28",
         settings: {

@@ -57,7 +57,7 @@ export async function deployStubbedPool(
     Factory,
     [
       [
-        ...Array<string>(5).fill(stubAddr),
+        ...Array<string>(6).fill(stubAddr),
         options.spendKeystore ?? (await keystore.getAddress()),
         (options.complianceKey ?? COMPLIANCE_PK)[0],
         (options.complianceKey ?? COMPLIANCE_PK)[1],

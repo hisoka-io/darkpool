@@ -22,7 +22,7 @@ import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 const DELAY = 3600;
 const POST_FREEZE_MIN_DELAY = 30 * 24 * 3600;
 const WITHDRAW = 1;
-const CIRCUIT_COUNT = 5;
+const CIRCUIT_COUNT = 6;
 const PROOF_SYSTEM = ethers.id("test proof system");
 // Kage's module layout: two spent notes, four outputs, two module words (the parties' terms commitments).
 const MODULE = { nullifiers: 2, outputs: 4, extras: 2 };

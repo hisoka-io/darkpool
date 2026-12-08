@@ -25,6 +25,10 @@ export const STATEMENT_LENGTH: Record<CircuitId, number> = {
   [CIRCUIT.SPLIT]: 22,
 };
 
+/** The posting circuit: a partial note's core and ciphertext, [bound, C.x, C.y, core, eph_x, ct x5]. */
+export const CIRCUIT_POSTING = 5;
+export const POSTING_LENGTH = 10;
+
 /** Where each spend statement keeps its note root. */
 export const ROOT_INDEX: Record<Exclude<CircuitId, 0>, number> = {
   [CIRCUIT.WITHDRAW]: 9,

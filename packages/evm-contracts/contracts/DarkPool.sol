@@ -3,10 +3,9 @@ pragma solidity ^0.8.25;
 
 import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
 import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
-import {PublicMemoLib} from "./libraries/PublicMemoLib.sol";
 import {NoteLib} from "./libraries/NoteLib.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, MODULE_OUTPUT_WORDS, statementLength} from "./libraries/CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, statementLength} from "./libraries/CircuitIds.sol";
 import {IDarkPool} from "./interfaces/IDarkPool.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IAssetPolicy} from "./interfaces/IAssetPolicy.sol";
@@ -72,9 +71,6 @@ contract DarkPool is
     error TimestampInvalid();
     error NullifierAlreadySpent();
     error ValueZero();
-    error ValueTooLarge();
-    error TimelockTooLarge();
-    error MemoCollision();
     error FeeOnTransferUnsupported();
     error RecipientRejectedWithdraw(address recipient);
     error RecipientCannotAcceptWithdraw(address recipient);
@@ -82,7 +78,6 @@ contract DarkPool is
     error VerifierHasNoCode();
     error VerifierUnset(uint256 circuitId);
     error InvalidComplianceKeyPoint();
-    error InvalidMemoOwnerPoint();
     error ReentrancyGuardReentrantCall();
     error ComplianceKeyStale(
         uint256 currentVersion,
@@ -114,6 +109,15 @@ contract DarkPool is
     error HookRootOverlapActive(uint64 previousHookRootExpiresAt);
     error KeystoreHasNoCode();
     error FeeNotPaired();
+    error AdaptorHasNoCode(address target);
+    error AdaptorRejectedSpend(address target);
+    error CompletionRefundSet(address refund);
+    error CompletionCoreCount(uint256 count);
+    error CompletionAssetRepeated(uint256 assetId);
+    error PostingCountMismatch(uint256 cores, uint256 postings);
+    error PostingCoreMismatch(uint256 index, bytes32 core, bytes32 posted);
+    error CompletionBelowMinimum(bytes32 core, uint256 value, uint256 minValue);
+    error CompletionBalanceFell(address asset, uint256 mark, uint256 balance);
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -121,6 +125,10 @@ contract DarkPool is
         uint256 ephemeralPK_x,
         bytes32[5] packedCiphertext
     );
+
+    /// @dev Emitted right after the NewNote of a leaf an adaptor spend completed: the core that leaf completes, which a
+    ///      decryptor needs as the note's keystream seed and which only the completing transaction names.
+    event NoteCompleted(uint256 indexed leafIndex, bytes32 indexed core);
 
     /// @dev Every action's 64-byte sender record, bound into its proof through data_hash.
     event SenderRecord(uint256 record0, uint256 record1);
@@ -138,14 +146,6 @@ contract DarkPool is
         uint256 ephemeralPK_x,
         uint256 cekWrap,
         bytes32[7] packedCiphertext
-    );
-
-    event NewPublicMemo(
-        bytes32 indexed memoId,
-        address asset,
-        uint256 value,
-        uint256 timelock,
-        uint256 salt
     );
 
     event Deposited(
@@ -223,12 +223,6 @@ contract DarkPool is
         mapping(bytes32 => bool) isNullifierSpent;
     }
 
-    /// @custom:storage-location erc7201:hisoka.darkpool.memos
-    struct MemoStorage {
-        mapping(bytes32 => bool) isValidPublicMemo;
-        mapping(bytes32 => bool) isPublicMemoSpent;
-    }
-
     /// @dev `registry` is the verifier registry initialize bound, whose security council alone may receive the
     ///      hard pause.
     /// @custom:storage-location erc7201:hisoka.darkpool.verifiers
@@ -283,9 +277,6 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.nullifiers")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant NULLIFIERS_LOCATION =
         0xcb1d3464d85c75a880c4f95a3cfd4a5cd80b39c53862d4987d9ec14bb8af6700;
-    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.memos")) - 1)) & ~bytes32(uint256(0xff))
-    bytes32 private constant MEMOS_LOCATION =
-        0x79ab9646d487c514cf680928de0290895c9ad6720afd1f87136f293781b7ea00;
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.verifiers")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant VERIFIERS_LOCATION =
         0x204927e2223572a19571462c2dfb374afbbdb39e695632d6477721409dfb0b00;
@@ -330,12 +321,6 @@ contract DarkPool is
     {
         assembly {
             $.slot := NULLIFIERS_LOCATION
-        }
-    }
-
-    function _memoStorage() private pure returns (MemoStorage storage $) {
-        assembly {
-            $.slot := MEMOS_LOCATION
         }
     }
 
@@ -435,6 +420,7 @@ contract DarkPool is
         address transferVerifier;
         address joinVerifier;
         address splitVerifier;
+        address postingVerifier;
         address keystore;
         uint256 compliancePkX;
         uint256 compliancePkY;
@@ -726,9 +712,8 @@ contract DarkPool is
     /// @notice Pay a relayer fee: a withdraw proven under the fee action domain, whose intent commits to the action it
     ///         pays for by that action's bound hash and its first input nullifier (a deposit: its leaf; a module
     ///         settlement: its first party's bound hash and first nullifier). It pays only when that action is the last
-    ///         deposit, withdraw, transfer, join, split, module settlement or fee this pool ran in the same transaction
-    ///         (a publicTransfer in between leaves that record as it is), so a relayer
-    ///         cannot take the fee and drop the action, and the fee's own action replaces it, so one action pays at
+    ///         deposit, withdraw, transfer, join, split, module settlement or fee this pool ran in the same transaction,
+    ///         so a relayer cannot take the fee and drop the action, and the fee's own action replaces it, so one action pays at
     ///         most one fee. Same circuit, layout and hatch rules as withdraw.
     function withdrawFee(
         bytes calldata _proof,
@@ -771,27 +756,83 @@ contract DarkPool is
             9
         );
 
+        _payWithdraw(_publicInputs, recipient, _intentHash, true);
+    }
+
+    /// @dev A verified withdraw statement's effects: spend [8], insert the change at [11], pay [7] of asset [10] to
+    ///      `recipient`. `affirm` asks a recipient to accept `_intentHash` after the nullifier is spent, so a recipient
+    ///      that reenters cannot double spend, and before any token moves, so a rejection costs nothing.
+    function _payWithdraw(
+        bytes32[] calldata _publicInputs,
+        address recipient,
+        bytes32 _intentHash,
+        bool affirm
+    ) private returns (address asset, uint256 value) {
         bytes32 nullifierHash = _publicInputs[8];
         _spendNullifier(nullifierHash);
-
-        // After the proof verifies and the nullifier is spent, so a recipient that reenters cannot double spend, and
-        // before any token moves, so a rejection costs nothing.
-        DarkPoolAdmin.requireRecipientAccepts(
-            recipient,
-            nullifierHash,
-            _intentHash
-        );
-
+        if (affirm)
+            DarkPoolAdmin.requireRecipientAccepts(
+                recipient,
+                nullifierHash,
+                _intentHash
+            );
         _insertNote(_publicInputs, 11, 13);
 
-        uint256 withdrawValue = uint256(_publicInputs[7]);
-        address asset = NoteLib.localToken(uint256(_publicInputs[10]));
-        if (withdrawValue > 0) {
-            _meterHatchOutflow(asset, withdrawValue);
-            IERC20(asset).safeTransfer(recipient, withdrawValue);
+        value = uint256(_publicInputs[7]);
+        asset = NoteLib.localToken(uint256(_publicInputs[10]));
+        if (value > 0) {
+            _meterHatchOutflow(asset, value);
+            IERC20(asset).safeTransfer(recipient, value);
         }
-
         emit Withdrawal(nullifierHash, recipient, msg.sender);
+    }
+
+    /// @notice Withdraw to an adaptor and complete partial notes from what it sends back, in one transaction. The
+    ///         pool pays the statement's value to its recipient, the adaptor, calls IAdaptor.onAdaptorSpend with the
+    ///         bound call data, then completes each core with what its asset's balance gained since the payout. The
+    ///         proof binds the adaptor, the call data's hash and every core's asset and least value; each core comes
+    ///         with its posting proof, so its compliance ciphertext is proven. Same circuit, layout and hatch rules as
+    ///         withdraw. Every core's asset must differ from the others', so no gain is counted twice.
+    /// @dev The whole window runs under the reentrancy lock, so no deposit, exit or settlement moves the pool's
+    ///      balance between the payout and the measurement; tokens anyone else sends in meanwhile only credit the
+    ///      spender. A core whose least value is zero and whose asset gained nothing completes no leaf.
+    function withdrawToAdaptor(
+        bytes calldata _proof,
+        bytes32[] calldata _publicInputs,
+        IDarkPool.BoundContext calldata _ctx,
+        IDarkPool.Completion calldata,
+        IDarkPool.Posting[] calldata
+    ) external nonReentrant whenHatchOpen(CIRCUIT_WITHDRAW) checkpointAfter {
+        _requireLength(_publicInputs, CIRCUIT_WITHDRAW);
+        (address target, bytes32 actionParams) = DarkPoolAdmin
+            .requireCompletion(
+                msg.data[4:],
+                _publicInputs[6],
+                _verifierStorage(),
+                _complianceStorage()
+            );
+        _requireStatement(
+            _proof,
+            _publicInputs,
+            CIRCUIT_WITHDRAW,
+            _ctx,
+            actionParams,
+            9
+        );
+        (address asset, uint256 value) = _payWithdraw(
+            _publicInputs,
+            target,
+            0,
+            false
+        );
+        DarkPoolAdmin.runAdaptor(
+            msg.data[4:],
+            _treeStorage().tree,
+            _assetPolicyStorage(),
+            target,
+            asset,
+            value
+        );
     }
 
     /// @notice Spend one note into a private memo to a recipient plus self change.
@@ -838,41 +879,24 @@ contract DarkPool is
     }
 
     /// @inheritdoc IDarkPoolSettlement
-    /// @dev Effects follow the proof check: nullifiers in vector order, then outputs in vector order. No token moves,
-    ///      so a module can only re-shape value its verifier proved conserved. Like every other action, a settlement
-    ///      becomes the record a relayer fee pairs with: the first party's bound hash and the first nullifier.
+    /// @dev Runs in DarkPoolAdmin.settle. Effects follow the proof check: nullifiers in vector order, then outputs in
+    ///      vector order. No token moves, so a module can only re-shape value its verifier proved conserved. Like every
+    ///      other action, a settlement becomes the record a relayer fee pairs with: the first party's bound hash and the
+    ///      first nullifier.
     function settle(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
     ) external nonReentrant whenNotPaused checkpointAfter {
-        SettlementModule memory m = _settlementStorage().modules[msg.sender];
-        if (m.verifier == address(0)) revert UnknownModule(msg.sender);
-        if (!m.active) revert ModuleNotActive(msg.sender);
-
-        uint256 first = DarkPoolAdmin.requireModuleStatement(
+        (_lastBoundHash, _lastPairingKey) = DarkPoolAdmin.settle(
+            _proof,
             _publicInputs,
-            m,
+            _settlementStorage(),
             _treeStorage().tree,
+            _nullifierStorage(),
             _contextStorage(),
             _complianceStorage(),
             _spendKeystore()
         );
-        _verifyProof(m.verifier, _proof, _publicInputs);
-        (_lastBoundHash, _lastPairingKey) = (
-            uint256(_publicInputs[0]),
-            uint256(_publicInputs[first])
-        );
-
-        uint256 rootIndex = first + m.nullifierCount;
-        for (uint256 i = first; i < rootIndex; ++i) {
-            _spendNullifier(_publicInputs[i]);
-        }
-        uint256 firstLeafIndex = _treeStorage().tree.nextLeafIndex;
-        uint256 end = rootIndex + 1 + MODULE_OUTPUT_WORDS * m.outputCount;
-        for (uint256 b = rootIndex + 1; b < end; b += MODULE_OUTPUT_WORDS) {
-            _insertNote(_publicInputs, b, b + 2);
-        }
-        emit ModuleSettled(msg.sender, firstLeafIndex, m.outputCount);
     }
 
     function _requireLength(
@@ -908,33 +932,6 @@ contract DarkPool is
             rootIndex == 0 ? address(0) : _spendKeystore()
         );
         _verifyProof(_verifier(circuitId), _proof, _publicInputs);
-    }
-
-    /// @notice Escrow a public memo. No circuit of the note format opens one: the posting circuit and same-transaction
-    ///         completion replace this entrypoint together with the adaptor return path that calls it.
-    /// @dev memoId = Poseidon2(value, asset, timelock, ownerX, ownerY, salt).
-    function publicTransfer(
-        uint256 _ownerX,
-        uint256 _ownerY,
-        address _asset,
-        uint256 _value,
-        uint256 _timelock,
-        uint256 _salt
-    ) external nonReentrant whenNotPaused {
-        MemoStorage storage m = _memoStorage();
-        bytes32 memoId = PublicMemoLib.checkedMemoId(
-            m,
-            _ownerX,
-            _ownerY,
-            _asset,
-            _value,
-            _timelock,
-            _salt
-        );
-        _pullEntry(_asset, _value);
-        m.isValidPublicMemo[memoId] = true;
-
-        emit NewPublicMemo(memoId, _asset, _value, _timelock, _salt);
     }
 
     /// @dev The one token-entry path: the asset policy, then an exact pull. A policy revert, out-of-gas included,
@@ -1057,11 +1054,6 @@ contract DarkPool is
         bytes32 nullifierHash
     ) external view returns (bool) {
         return _nullifierStorage().isNullifierSpent[nullifierHash];
-    }
-
-    /// @notice Whether a public memo was ever posted.
-    function isValidPublicMemo(bytes32 memoId) external view returns (bool) {
-        return _memoStorage().isValidPublicMemo[memoId];
     }
 
     /// @notice Whether a root was ever current; any historical root is spendable.

@@ -433,7 +433,7 @@ describe("Spend statements: initialization", function () {
           Factory,
           [
             [
-              ...Array<string>(5).fill(stub),
+              ...Array<string>(6).fill(stub),
               keystore,
               COMPLIANCE_PK[0],
               COMPLIANCE_PK[1],

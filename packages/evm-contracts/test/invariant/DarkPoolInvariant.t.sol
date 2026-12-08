@@ -20,24 +20,17 @@ uint256 constant FEE_TOKEN_BPS = 50;
 /**
  * @dev Drives every DarkPool entry point that moves value or burns a nullifier, behind a verifier that accepts
  *      unconditionally. Per-note value conservation is a circuit property and is therefore out of reach here;
- *      what is in reach is the contract's own ledger discipline, so the handler mirrors the three ERC20 sites
- *      (deposit in, publicTransfer in, withdraw out) into ghost totals the invariants reconcile against the
- *      real token balance.
+ *      what is in reach is the contract's own ledger discipline, so the handler mirrors the ERC20 sites
+ *      (deposit in, withdraw out) into ghost totals the invariants reconcile against the real token balance.
  */
 contract DarkPoolHandler {
     uint256 internal constant FIELD =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
-    /// @dev The Grumpkin generator; the only point initialize() and _verifyComplianceKey() will accept here.
-    uint256 internal constant GEN_X = 1;
-    uint256 internal constant GEN_Y =
-        17631683881184975370165255887551781615748388533673675138860;
-
-    // Nullifiers and memo salts are drawn from deliberately tiny spaces so the fuzzer collides inside a single
+    // Nullifiers are drawn from a deliberately tiny space so the fuzzer collides inside a single
     // run; a wide space would make a replay attempt statistically unreachable and the double-spend invariants
     // vacuous.
     uint256 internal constant NULLIFIER_SPACE = 48;
-    uint256 internal constant MEMO_SALT_SPACE = 16;
     uint256 internal constant MAX_VALUE = 1e21;
     uint256 internal constant MIN_FEE_VALUE = 10_000 / FEE_TOKEN_BPS;
 
@@ -245,35 +238,6 @@ contract DarkPoolHandler {
         } catch {} // solhint-disable-line no-empty-blocks
     }
 
-    function publicTransfer(
-        uint256 valueSeed,
-        uint256 saltSeed,
-        uint256 timelockSeed,
-        bool useTokenB
-    ) external {
-        MockERC20 token = useTokenB ? tokenB : tokenA;
-        uint256 value = (valueSeed % MAX_VALUE) + 1;
-        uint256 salt = saltSeed % MEMO_SALT_SPACE;
-        uint256 timelock = timelockSeed % MEMO_SALT_SPACE;
-        token.mint(address(this), value);
-        token.approve(address(pool), value);
-
-        try
-            pool.publicTransfer(
-                GEN_X,
-                GEN_Y,
-                address(token),
-                value,
-                timelock,
-                salt
-            )
-        {
-            valueIn[address(token)] += value;
-        } catch {
-            token.approve(address(pool), 0);
-        }
-    }
-
     function spentNullifierCount() external view returns (uint256) {
         return spentNullifiers.length;
     }
@@ -349,6 +313,7 @@ contract DarkPoolInvariant {
             transferVerifier: stub,
             joinVerifier: stub,
             splitVerifier: stub,
+            postingVerifier: stub,
             keystore: address(
                 new Keystore(
                     IProofVerifier(stub),

@@ -10,7 +10,6 @@ import { keccak256, type Signer } from "ethers";
 export const DARK_POOL_LIBRARIES = {
   Poseidon2: "contracts/Poseidon/Poseidon2.sol",
   DarkPoolAdmin: "contracts/libraries/DarkPoolAdmin.sol",
-  PublicMemoLib: "contracts/libraries/PublicMemoLib.sol",
 } as const;
 
 export type DarkPoolLibraryName = keyof typeof DARK_POOL_LIBRARIES;
@@ -22,12 +21,11 @@ export type LinkReferences = Record<
   Record<string, readonly { readonly start: number; readonly length: number }[]>
 >;
 
-/** Deploys DarkPoolAdmin and PublicMemoLib beside an already deployed Poseidon2, which both also link. */
+/** Deploys DarkPoolAdmin beside an already deployed Poseidon2, which it also links. */
 export async function deployDarkPoolLibraries(
   poseidon2: string,
   signer?: Signer,
 ): Promise<DarkPoolLibraries> {
-  // Each deploy is mined before the next is sent, so a lagging RPC cannot hand both the same pending nonce.
   const admin = await (
     await ethers.getContractFactory("DarkPoolAdmin", {
       signer,
@@ -35,17 +33,9 @@ export async function deployDarkPoolLibraries(
     })
   ).deploy();
   await admin.waitForDeployment();
-  const memo = await (
-    await ethers.getContractFactory("PublicMemoLib", {
-      signer,
-      libraries: { Poseidon2: poseidon2 },
-    })
-  ).deploy();
-  await memo.waitForDeployment();
   return {
     Poseidon2: poseidon2,
     DarkPoolAdmin: await admin.getAddress(),
-    PublicMemoLib: await memo.getAddress(),
   };
 }
 

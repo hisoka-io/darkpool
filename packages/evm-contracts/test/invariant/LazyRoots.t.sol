@@ -179,6 +179,7 @@ contract LazyPool {
             transferVerifier: stub,
             joinVerifier: stub,
             splitVerifier: splitV,
+            postingVerifier: splitV,
             keystore: address(
                 new Keystore(
                     IProofVerifier(stub),

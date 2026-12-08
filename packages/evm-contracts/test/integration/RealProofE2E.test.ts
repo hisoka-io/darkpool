@@ -817,21 +817,4 @@ describe("Real proofs end to end on the note circuits", function () {
       true,
     );
   });
-
-  it("prices publicTransfer beside the actions (escrow path, removed with the completion path)", async function () {
-    const two = await fixedBase(2n);
-    for (const salt of [1n, 2n]) {
-      const receipt = await (
-        await pool.publicTransfer(
-          two.x,
-          two.y,
-          await token.getAddress(),
-          3n,
-          0n,
-          salt,
-        )
-      ).wait();
-      gas[`publicTransfer (memo ${salt})`] = receipt?.gasUsed ?? 0n;
-    }
-  });
 });

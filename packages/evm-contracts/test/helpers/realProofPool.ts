@@ -114,9 +114,9 @@ export class RealProofPool {
     readonly addresses: Readonly<Record<string, string>>,
   ) {}
 
-  /** Deploys the five note verifiers, a Keystore on its two generated verifiers, the pool and one token that
+  /** Deploys the six note verifiers, a Keystore on its two generated verifiers, the pool and one token that
    *  `admin` holds and has approved to the pool. `registryFor`, when given, deploys the verifier registry for the
-   *  five verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
+   *  six verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
    *  `governor`, when given, takes the pool's admin and upgrader roles in place of `admin` and `upgrader`, as the
    *  Timelock does in production; `admin` still holds and approves the token. */
   static async deploy(args: {
@@ -140,7 +140,14 @@ export class RealProofPool {
         ).deploy()
       ).getAddress();
     const addresses: Record<string, string> = {};
-    for (const n of ["Deposit", "Withdraw", "Transfer", "Join", "Split"])
+    for (const n of [
+      "Deposit",
+      "Withdraw",
+      "Transfer",
+      "Join",
+      "Split",
+      "Posting",
+    ])
       addresses[n] = await v(`${n}Verifier`);
     const keystore = (await (
       await ethers.getContractFactory("Keystore")
@@ -153,7 +160,7 @@ export class RealProofPool {
       args.registryFor === undefined
         ? args.upgrader.address
         : await args.registryFor(
-            ["Deposit", "Withdraw", "Transfer", "Join", "Split"].map(
+            ["Deposit", "Withdraw", "Transfer", "Join", "Split", "Posting"].map(
               (n) => addresses[n],
             ),
           );
@@ -170,6 +177,7 @@ export class RealProofPool {
           addresses.Transfer,
           addresses.Join,
           addresses.Split,
+          addresses.Posting,
           await keystore.getAddress(),
           c.x,
           c.y,
