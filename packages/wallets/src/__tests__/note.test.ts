@@ -172,7 +172,7 @@ describe("note sponge and tags", () => {
       [TAG.MSG_SPLIT, 4n],
       [TAG.MSG_SWAP_INTENT, 4n],
       [TAG.MSG_SWAP_SETTLE, 4n],
-      [TAG.SWAP_TERMS, 5n],
+      [TAG.SWAP_TERMS, 8n],
       [TAG.ENC, 0n],
       [TAG.ENC_CORE, 0n],
       [TAG.OUT, 0n],

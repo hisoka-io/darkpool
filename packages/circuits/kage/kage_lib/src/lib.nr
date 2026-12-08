@@ -1,23 +1,25 @@
 //! Kage private in-pool swap: four self-notes, two minted by each party, so neither party can redirect or
-//! shortchange the other's outputs (each mints only to its own owner) nor learn the other's psi or leaf index.
+//! shortchange the other's outputs (each mints only to its own owner) nor learn the other's psi or leaf index, and one
+//! solver fee note per party, paid to the payee that party's signed terms name.
 //!
 //! The taker proves `swap_intent` alone: one input, a change output in the input's asset and a received output in
 //! the target asset. The maker proves `swap_settle`, which verifies the intent proof inside under a pinned key hash,
 //! spends the maker's input and mints the maker's two outputs.
 //!
-//! Conservation per asset, across the two proofs:
-//!   give asset: taker_in == give_value + taker_change (intent); maker_received == give_value (settle)
-//!   want asset: maker_in == taker_received + maker_change (settle)
-//! Surplus rule: each party gives exactly its signed give value and receives exactly the other party's give value;
-//! that receipt must be at least its own signed minimum return, and whatever lies above the minimum stays with the
-//! party that receives it. The four outputs are the only notes a settlement creates, so no solver or third party
-//! can take any part of a swap.
+//! Conservation per asset, across the two proofs (each party pays its fee in the asset it gives):
+//!   give asset: taker_in == give_value + taker_change (intent); give_value == maker_received + taker_fee (settle)
+//!   want asset: maker_in == taker_received + maker_fee + maker_change (settle)
+//! Surplus rule: each party gives exactly its signed give value (its fee included) and receives exactly what the other
+//! party gives net of that party's fee; that receipt must be at least its own signed minimum return, and whatever lies
+//! above the minimum stays with the party that receives it. The six outputs are the only notes a settlement creates:
+//! a solver or third party receives only the two fee notes, at the amounts and payees the parties signed.
 //!
 //! Each party signs its own bound hash, whose action_params commits to its terms through `terms` below (salted, so
-//! the chain sees no asset, amount or limit). The settle recomputes both commitments from the values it enforces and
-//! exposes them; the settlement module recomputes both bound hashes from them.
+//! the chain sees no asset, amount, limit, fee or payee). The settle recomputes both commitments from the values it
+//! enforces, the fee notes it mints included, and exposes them; the settlement module recomputes both bound hashes
+//! from them, so a settlement that drops, shrinks or redirects either fee never matches the signed hash.
 use shared::{conservation, grumpkin, message, mint, spend, sponge, tags, TREE_DEPTH};
-use shared::mint::SELF_WORDS;
+use shared::mint::{SELF_WORDS, UnmemoedPaymentMint};
 use shared::note::{Note, pack_parents};
 use shared::spend::KeystoreWitness;
 use std::embedded_curve_ops::EmbeddedCurvePoint;
@@ -38,9 +40,10 @@ pub global PREFIX_LEN: u32 = 6;
 global OUTPUT_WORDS: u32 = 2 + SELF_WORDS;
 pub global INTENT_OUT_LEN: u32 = 6 + 2 * OUTPUT_WORDS;
 pub global INTENT_PI_LEN: u32 = PREFIX_LEN + INTENT_OUT_LEN;
-// taker's bound, time word, keystore root, hook root; both terms commitments; both nullifiers and the shared root;
-// then the four outputs: taker change, taker received, maker received, maker change.
-pub global SETTLE_OUT_LEN: u32 = 9 + 4 * OUTPUT_WORDS;
+// taker's bound, time word, keystore root, hook root; both terms commitments; (tag, cek_wrap) of the taker's and the
+// maker's fee note; both nullifiers and the shared root; then the six outputs: taker change, taker received, maker
+// received, maker change, taker fee, maker fee.
+pub global SETTLE_OUT_LEN: u32 = 13 + 6 * OUTPUT_WORDS;
 
 pub struct Output {
     pub leaf: Field,
@@ -66,17 +69,59 @@ pub struct Intent {
     pub received: Output,
 }
 
-// A party's signed terms, hidden by its salt.
+// The address a solver fee is paid to, as a payment names it.
+pub struct Payee {
+    pub is_account: bool,
+    pub ak: EmbeddedCurvePoint,
+    pub handle: Field,
+    pub nk_x: Field,
+    pub view: EmbeddedCurvePoint,
+}
+
+// One party's solver fee: a note in the asset that party gives, minted by the settle to the payee.
+pub struct FeeLeg {
+    pub note: Note,
+    pub eph: Field,
+    pub payee: Payee,
+}
+
+// A party's signed terms, hidden by its salt. give_value is everything the party parts with, its fee included; the
+// fee is paid to the note owner fee_owner, discoverable under the view key whose x is fee_tag.
 pub fn terms(
     give_asset: Field,
     give_value: u128,
     want_asset: Field,
     min_return: u128,
+    fee_value: u128,
+    fee_owner: Field,
+    fee_tag: Field,
     salt: Field,
 ) -> Field {
     sponge::hash(
         tags::SWAP_TERMS,
-        [give_asset, give_value as Field, want_asset, min_return as Field, salt],
+        [
+            give_asset,
+            give_value as Field,
+            want_asset,
+            min_return as Field,
+            fee_value as Field,
+            fee_owner,
+            fee_tag,
+            salt,
+        ],
+    )
+}
+
+fn mint_fee(fee: FeeLeg, compliance_pk: EmbeddedCurvePoint) -> UnmemoedPaymentMint {
+    mint::mint_payment_without_memo(
+        fee.note,
+        fee.eph,
+        compliance_pk,
+        fee.payee.is_account,
+        fee.payee.ak,
+        fee.payee.handle,
+        fee.payee.nk_x,
+        fee.payee.view,
     )
 }
 
@@ -97,6 +142,10 @@ fn get_output<let N: u32>(words: [Field; N], at: u32) -> Output {
 }
 
 fn minted(m: mint::SelfMint) -> Output {
+    Output { leaf: m.leaf, eph_x: m.eph_x, ciphertext: m.ciphertext }
+}
+
+fn paid(m: UnmemoedPaymentMint) -> Output {
     Output { leaf: m.leaf, eph_x: m.eph_x, ciphertext: m.ciphertext }
 }
 
@@ -194,9 +243,9 @@ pub fn intent(
     out
 }
 
-// swap_settle after the intent proof has verified: the maker spends one input in the taker's want asset, receives
-// exactly the taker's give value in the give asset and keeps the rest as change, under the taker's compliance key and
-// root. Both minimum returns and both terms commitments are checked here.
+// swap_settle after the intent proof has verified: the maker spends one input in the taker's want asset, receives the
+// taker's give value net of the taker's fee in the give asset, pays its own fee and keeps the rest as change, under the
+// taker's compliance key and root. Both fee notes, both minimum returns and both terms commitments are checked here.
 pub fn settle(
     bound_params_hash: Field,
     time_word: Field,
@@ -205,6 +254,7 @@ pub fn settle(
     intent_words: [Field; INTENT_PI_LEN],
     taker_min_return: u128,
     taker_salt: Field,
+    taker_fee: FeeLeg,
     note_in: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
@@ -216,6 +266,7 @@ pub fn settle(
     sig_z: Field,
     maker_min_return: u128,
     maker_salt: Field,
+    maker_fee: FeeLeg,
     received_note: Note,
     received_eph: Field,
     received_blind: Field,
@@ -225,7 +276,7 @@ pub fn settle(
 ) -> [Field; SETTLE_OUT_LEN] {
     let taker = unpack_intent(intent_words);
     grumpkin::assert_valid_point(compliance_pk, "compliance key not on Grumpkin");
-    // Compliance must open all four outputs with one key.
+    // Compliance must open all six outputs with one key.
     assert(
         (taker.compliance_x == compliance_pk.x) & (taker.compliance_y == compliance_pk.y),
         "compliance key differs between the two sides",
@@ -239,19 +290,23 @@ pub fn settle(
     assert(note_in.asset_id == taker.want_asset, "maker input is not the taker's want asset");
 
     assert(received_note.asset_id == taker.give_asset, "maker received asset mismatch");
-    assert(
-        received_note.value == taker.give_value,
-        "maker must receive exactly the taker's give value",
+    assert(taker_fee.note.asset_id == taker.give_asset, "taker fee asset mismatch");
+    // The taker's give value pays the maker's receipt and the taker's fee, nothing else.
+    conservation::assert_conserved(
+        [taker.give_value],
+        [received_note.value, taker_fee.note.value],
+        0,
     );
     assert(change_note.asset_id == note_in.asset_id, "maker change asset mismatch");
-    // The maker gives exactly what the taker's received output holds.
+    assert(maker_fee.note.asset_id == note_in.asset_id, "maker fee asset mismatch");
+    // The maker gives exactly what the taker's received output holds, plus its own fee.
     conservation::assert_conserved(
         [note_in.value],
-        [taker.received_value, change_note.value],
+        [taker.received_value, maker_fee.note.value, change_note.value],
         0,
     );
     assert(taker.received_value >= taker_min_return, "taker receives less than its minimum return");
-    assert(taker.give_value >= maker_min_return, "maker receives less than its minimum return");
+    assert(received_note.value >= maker_min_return, "maker receives less than its minimum return");
 
     assert(received_note.psi != change_note.psi, "outputs must use distinct CEKs");
     assert(
@@ -268,11 +323,24 @@ pub fn settle(
 
     let received = mint::mint_self(received_note, received_eph, compliance_pk, spender.nk_x);
     let change = mint::mint_self(change_note, change_eph, compliance_pk, spender.nk_x);
-    // Equal x means equal or opposite ephemerals, hence one CEK; the taker's pair is checked in its own proof.
-    let taker_ephs = [taker.change.eph_x, taker.received.eph_x];
-    for i in 0..2 {
-        assert(taker_ephs[i] != received.eph_x, "output ephemerals must be distinct");
-        assert(taker_ephs[i] != change.eph_x, "output ephemerals must be distinct");
+    let taker_fee_mint = mint_fee(taker_fee, compliance_pk);
+    let maker_fee_mint = mint_fee(maker_fee, compliance_pk);
+    // Equal x means equal or opposite ephemerals, hence one CEK. Every output this proof mints differs from every
+    // other output of the settlement; the taker's pair is checked in its own proof.
+    let ephs = [
+        taker.change.eph_x,
+        taker.received.eph_x,
+        received.eph_x,
+        change.eph_x,
+        taker_fee_mint.eph_x,
+        maker_fee_mint.eph_x,
+    ];
+    for i in 0..6 {
+        for j in 2..6 {
+            if i < j {
+                assert(ephs[i] != ephs[j], "output ephemerals must be distinct");
+            }
+        }
     }
 
     let m = message::swap_settle(nullifier, received.leaf, change.leaf, bound_params_hash);
@@ -288,22 +356,34 @@ pub fn settle(
         taker.give_value,
         taker.want_asset,
         taker_min_return,
+        taker_fee.note.value,
+        taker_fee.note.owner,
+        taker_fee_mint.tag,
         taker_salt,
     );
     out[5] = terms(
         note_in.asset_id,
-        taker.received_value,
+        taker.received_value + maker_fee.note.value,
         taker.give_asset,
         maker_min_return,
+        maker_fee.note.value,
+        maker_fee.note.owner,
+        maker_fee_mint.tag,
         maker_salt,
     );
-    out[6] = taker.nullifier;
-    out[7] = nullifier;
-    out[8] = root;
-    put_output(&mut out, 9, taker.change);
-    put_output(&mut out, 9 + OUTPUT_WORDS, taker.received);
-    put_output(&mut out, 9 + 2 * OUTPUT_WORDS, minted(received));
-    put_output(&mut out, 9 + 3 * OUTPUT_WORDS, minted(change));
+    out[6] = taker_fee_mint.tag;
+    out[7] = taker_fee_mint.cek_wrap;
+    out[8] = maker_fee_mint.tag;
+    out[9] = maker_fee_mint.cek_wrap;
+    out[10] = taker.nullifier;
+    out[11] = nullifier;
+    out[12] = root;
+    put_output(&mut out, 13, taker.change);
+    put_output(&mut out, 13 + OUTPUT_WORDS, taker.received);
+    put_output(&mut out, 13 + 2 * OUTPUT_WORDS, minted(received));
+    put_output(&mut out, 13 + 3 * OUTPUT_WORDS, minted(change));
+    put_output(&mut out, 13 + 4 * OUTPUT_WORDS, paid(taker_fee_mint));
+    put_output(&mut out, 13 + 5 * OUTPUT_WORDS, paid(maker_fee_mint));
     out
 }
 

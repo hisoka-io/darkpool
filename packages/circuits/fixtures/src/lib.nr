@@ -272,7 +272,8 @@ pub fn sign(sk: u8, m: Field, k: Field) -> (EmbeddedCurvePoint, Field) {
 }
 
 // Kage swap witnesses: the taker is the fixture spender holding 100 of ASSET at leaf 0, the maker a key owner (ask 2)
-// holding 80 of SWAP_WANT at leaf 1. The taker gives 60 and receives 50; the maker gives 50 and receives 60. The same
+// holding 80 of SWAP_WANT at leaf 1. The taker gives 60 of ASSET (a fee of 2 included) and receives 50; the maker gives
+// 53 of SWAP_WANT (a fee of 3 included) and receives 58. Both fees go to the solver, a key address (ask 5). The same
 // literals pin the prover's swap vectors.
 pub global SWAP_WANT: Field = 0x2bcdefabcdefabcdefabcdefabcdefabcdefabcd;
 pub global MAKER_ASK: u8 = 2;
@@ -283,7 +284,12 @@ pub global TAKER_BOUND: Field = 0x0b0a;
 pub global MAKER_BOUND: Field = 0x0b0b;
 pub global TAKER_NONCE: Field = 0x0d01;
 pub global MAKER_NONCE: Field = 0x1234567;
-pub global SWAP_EPHS: [Field; 4] = [0x0e01, 0x0e02, 0x0e03, 0x0e04];
+pub global SWAP_EPHS: [Field; 6] = [0x0e01, 0x0e02, 0x0e03, 0x0e04, 0x0e05, 0x0e06];
+pub global TAKER_FEE: u128 = 2;
+pub global MAKER_FEE: u128 = 3;
+pub global SOLVER_ASK: Field = 5;
+pub global SOLVER_NK: Field = 0x5e1;
+pub global SOLVER_VIEW: Field = 0x71e5;
 global TAKER_PSI: Field = 0x0a11ce;
 global MAKER_PSI: Field = 0x0b0b1e;
 
@@ -367,13 +373,36 @@ pub fn swap_maker() -> SwapSide {
         path: path_with(swap_taker_note().leaf()),
         r: compliance_pk(),
         z: 0,
-        out_a: swap_output(ASSET, 60, owner, MAKER_INDEX, SWAP_EPHS[2]),
+        out_a: swap_output(ASSET, 58, owner, MAKER_INDEX, SWAP_EPHS[2]),
         eph_a: SWAP_EPHS[2],
         blind_a: 0,
-        out_b: swap_output(SWAP_WANT, 30, owner, MAKER_INDEX, SWAP_EPHS[3]),
+        out_b: swap_output(SWAP_WANT, 27, owner, MAKER_INDEX, SWAP_EPHS[3]),
         eph_b: SWAP_EPHS[3],
         blind_b: 0,
     }
+}
+
+pub fn solver_ak() -> EmbeddedCurvePoint {
+    grumpkin::fixed_base(SOLVER_ASK)
+}
+
+pub fn solver_nk_x() -> Field {
+    grumpkin::fixed_base(SOLVER_NK).x
+}
+
+pub fn solver_view() -> EmbeddedCurvePoint {
+    grumpkin::fixed_base(SOLVER_VIEW)
+}
+
+pub fn solver_owner() -> Field {
+    keys::owner(solver_ak(), solver_nk_x())
+}
+
+// A solver fee note: a payment to the solver, parents hidden like every payment.
+pub fn swap_fee_note(asset: Field, value: u128, eph: Field) -> Note {
+    let mut n = output_note(value, solver_owner(), shared::note::PARENTS_HIDDEN, eph);
+    n.asset_id = asset;
+    n
 }
 
 pub fn swap_nullifier(s: SwapSide) -> Field {

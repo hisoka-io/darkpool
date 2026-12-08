@@ -70,9 +70,9 @@ const COMPLETION_ACTION_PARAMS =
   "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a";
 // The Kage fixture taker's salted terms (Noir kage_lib terms, wallets swapTerms).
 const SWAP_TERMS =
-  0x164fafd1bd02ad8e055fe24c94a59147dcf3d2f19fdce00d69f038b03c478460n;
+  0x27f9be7c7a4dadc492228cf0be57a4e17bed6b2787a59ae47a76f660b5a27205n;
 const SWAP_ACTION_PARAMS =
-  "0x4dfeab12824b8e1ec2e3810283b1e380ee7341ad6da9b3c7e8e0f4884d139ac2";
+  "0x4beb45b54fcd87074b0010acc2bdf57e562f5bb5245cd21f0f902ae606e04a15";
 const TIME_WORD = 0x713fa4f000000000713fb300n;
 const ZERO = ethers.ZeroHash;
 // The Noir note.nr KAT note: version 1, type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.

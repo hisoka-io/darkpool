@@ -129,7 +129,7 @@ async function forgeIntent(intentWords: string[]): Promise<SwapIntentProof> {
     });
 
     it(
-      "settles the fixture swap with the 43 words the wallet primitives compute; a tampered key, proof or word rejects",
+      "settles the fixture swap with the 61 words the wallet primitives compute; a tampered key, proof or word rejects",
       async () => {
         const happy = await proveSwapSettle(honest.settle(intent));
         expect(happy.verified).toBe(true);
