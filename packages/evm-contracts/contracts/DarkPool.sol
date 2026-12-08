@@ -6,7 +6,7 @@ import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
 import {PublicMemoLib} from "./libraries/PublicMemoLib.sol";
 import {NoteLib} from "./libraries/NoteLib.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, MODULE_OUTPUT_WORDS, statementLength} from "./libraries/CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, MODULE_OUTPUT_WORDS, isCircuit, statementLength} from "./libraries/CircuitIds.sol";
 import {IDarkPool} from "./interfaces/IDarkPool.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IAssetPolicy} from "./interfaces/IAssetPolicy.sol";
@@ -1037,9 +1037,9 @@ contract DarkPool is
     }
 
     /// @notice Verifier bound to a circuit id; zero means spends of that circuit revert VerifierUnset, or that
-    ///         the id is not a circuit.
+    ///         the id is not a circuit (reserved or out of range).
     function verifier(uint256 circuitId) external view returns (address) {
-        if (circuitId >= CIRCUIT_COUNT) return address(0);
+        if (!isCircuit(circuitId)) return address(0);
         return _verifierStorage().verifiers[circuitId];
     }
 

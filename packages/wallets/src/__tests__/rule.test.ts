@@ -91,4 +91,19 @@ describe("rule slot", () => {
       [12n, 4],
     ]);
   });
+
+  it("pins every kind number; a number is never reused", () => {
+    expect(RULE_KIND).toEqual({
+      TIMELOCK: 1n,
+      HTLC: 2n,
+      INHERIT: 3n,
+      CLAWBACK: 4n,
+      VESTING: 5n,
+      POLICY: 6n,
+      CIRCLE: 7n,
+      ESCROW: 8n,
+      ORDER: 9n,
+      ALL_OF: 12n,
+    });
+  });
 });

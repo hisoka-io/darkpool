@@ -252,8 +252,9 @@ by every spend statement (section 9):
 
 - the time word `time = now + root_time * 2^64`, both below `2^64`: `now` is the proof time the keystore window
   accepts (up to 6 h back, 15 minutes ahead of the block), `root_time` the pool's stamp of the proof's root. A rule
-  that must never open before `T` reads `root_time`, a stamped past time (`context.nr`). An account spend reads
-  `now` to pick the key its keystore leaf makes live;
+  circuit runs under its id's proof-time window, so its `now` is never after the block, and `root_time` is a stamped
+  past time (`context.nr`, `docs/design/kernel.md`). An account spend reads `now` to pick the key its keystore leaf
+  makes live;
 - `ks_root`, the keystore root an account spend proves its leaf under, which the pool checks with
   `requireSpendable(ks_root, now)` on every spend (a key owner's proof leaves it unconstrained);
 - `hook_root`, compared by the pool against its governance-set value (0 at launch, the previous value accepted for at

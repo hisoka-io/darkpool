@@ -3,8 +3,8 @@
 //! the pool's checks; a rule circuit reads them through this module.
 //!
 //! time = now + root_time * 2^64, both below 2^64: `now` is the proof time the keystore window accepts (up to 15
-//! minutes ahead of the block), `root_time` the pool's stamp of the proof's root (a past time, 0 when the root has
-//! none). A "not before T" rule that must never open early reads root_time.
+//! minutes ahead of the block; a rule id's window keeps it at or before the block), `root_time` the pool's stamp of the
+//! proof's root, a past time that is never 0 for a root the pool knows.
 use crate::sponge::TWO_POW_64;
 
 pub fn split_time_word(time: Field) -> (u64, u64) {

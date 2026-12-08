@@ -128,6 +128,12 @@ global KAT_TIMELOCK: Field = 0x1403beee5af1d04509a9463e56d956a64b11b420d52cff8e0
 global KAT_FULL_WIDTH: Field = 0x266d1d0f3e6f9cb0c7d9c32a2504ea7b38a9d9690d73953a5570bd0ca557eae0;
 global KAT_HTLC: Field = 0x2f25c6e44f5f27a145c49a310c0bec9db620a0502bb332716b11f9c5375811e7;
 
+// A kind number, once shipped, is never reused: a changed meaning takes a new number. Same pins in wallets rule.test.ts.
+#[test]
+fn kind_numbers_are_pinned() {
+    assert(KINDS == [1, 2, 3, 4, 5, 6, 7, 8, 9, 12]);
+}
+
 #[test]
 fn carry_table_is_pinned() {
     assert(CARRY_CONSUMED == 1);

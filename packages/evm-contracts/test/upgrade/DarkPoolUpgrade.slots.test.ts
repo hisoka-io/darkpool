@@ -1,4 +1,6 @@
 import { expect } from "chai";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { ethers, upgrades } from "hardhat";
 import {
   AbiCoder,
@@ -53,6 +55,28 @@ const EXPECTED: Record<keyof typeof NS, string> = {
 };
 
 const VERIFIER_COUNT = 5;
+
+// Reserved for a transition table the pool might hold before its kernel freezes; no contract declares it. A table
+// built later is its own contract and reaches the pool only as the hook root.
+const TRANSITIONS_NAMESPACE = "hisoka.darkpool.transitions";
+
+/** Every `@custom:storage-location erc7201:` id declared under contracts/, test and mock contracts aside. */
+function declaredNamespaces(dir = "contracts"): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) {
+      if (e.name !== "test" && e.name !== "mocks")
+        out.push(...declaredNamespaces(p));
+    } else if (e.name.endsWith(".sol")) {
+      for (const m of readFileSync(p, "utf8").matchAll(
+        /@custom:storage-location erc7201:([A-Za-z0-9_.]+)/g,
+      ))
+        out.push(m[1]);
+    }
+  }
+  return out;
+}
 
 const REENTRANCY_LOCATION =
   "0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00";
@@ -269,8 +293,8 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     ).to.be.revertedWithCustomError(darkpool, "UnknownCircuitId");
   });
 
-  it("reads a stale verifier left at a retired circuit id as zero", async function () {
-    // A proxy upgraded from an implementation with an eleventh circuit keeps that address in storage.
+  it("reads a stale verifier left at a reserved circuit id as zero", async function () {
+    // Id 5 is reserved with no statement length; a word written there never reaches a spend or a view.
     const retired = mappingSlot("uint256", VERIFIER_COUNT, EXPECTED.verifiers);
     await ethers.provider.send("hardhat_setStorageAt", [
       proxyAddr,
@@ -347,6 +371,26 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       darkpool,
       "InvalidInitialization",
     );
+  });
+
+  it("reserves the transitions namespace: no contract declares it, no exclusion namespace exists, and its words stay zero", async function () {
+    const declared = [...new Set(declaredNamespaces())].sort();
+    expect(declared).to.deep.equal(
+      [
+        ...Object.values(NS),
+        "hisoka.darkpool.checkpoints",
+        "hisoka.darkpool.context",
+        "hisoka.darkpool.exit",
+        "hisoka.kage.registry",
+        "hisoka.nox.registry",
+        "hisoka.nox.rewardpool",
+        "openzeppelin.storage.ReentrancyGuard",
+      ].sort(),
+    );
+    const reserved = erc7201(TRANSITIONS_NAMESPACE);
+    for (const ns of declared) expect(erc7201(ns), ns).to.not.equal(reserved);
+    for (let i = 0n; i < 8n; i++)
+      expect(await slotValue(proxyAddr, addSlot(reserved, i))).to.equal(0n);
   });
 
   it("rejects upgradeToAndCall from a non-UPGRADER account", async function () {
