@@ -107,6 +107,7 @@ contract DarkPool is
     error InvalidDepth();
     error BoundParamsMismatch(uint256 expected, uint256 proven);
     error RootTimeMismatch(bytes32 root, uint256 timeWord);
+    error ProofTimeOutsideWindow(uint256 circuitId, uint64 proofNow);
     error HookRootStale(uint256 currentHookRoot);
     error HookRootUnchanged();
     error HookRootOverlapActive(uint64 previousHookRootExpiresAt);
@@ -747,7 +748,7 @@ contract DarkPool is
         if (uint256(_publicInputs[6]) >> 160 != 0)
             revert NonCanonicalRecipient();
         address recipient = address(uint160(uint256(_publicInputs[6])));
-        _requireStatement(
+        uint256 circuitId = _requireStatement(
             _proof,
             _publicInputs,
             CIRCUIT_WITHDRAW,
@@ -757,6 +758,7 @@ contract DarkPool is
                 : NoteLib.withdrawActionParams(recipient, _intentHash),
             9
         );
+        if (circuitId != CIRCUIT_WITHDRAW) _requireExitOpen(circuitId);
 
         bytes32 nullifierHash = _publicInputs[8];
         _spendNullifier(nullifierHash);
@@ -871,7 +873,7 @@ contract DarkPool is
     }
 
     /// @dev Checks a statement's length, context words and compliance key (DarkPoolAdmin.requireContext), then its
-    ///      proof. A mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend
+    ///      proof under the circuit its bound hash names (the plain id or its family's rule id), which it returns. A mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend
     ///      statement opens [0] bound_params_hash, [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key,
     ///      and its note root sits at `rootIndex`.
     function _requireStatement(
@@ -881,20 +883,22 @@ contract DarkPool is
         IDarkPool.BoundContext calldata _ctx,
         bytes32 actionParams,
         uint256 rootIndex
-    ) private {
+    ) private returns (uint256) {
         _requireLength(_publicInputs, circuitId);
-        (_lastBoundHash, _lastPairingKey) = DarkPoolAdmin.requireContext(
-            _publicInputs,
-            circuitId,
-            _ctx,
-            actionParams,
-            rootIndex,
-            _treeStorage().tree,
-            _contextStorage(),
-            _complianceStorage(),
-            rootIndex == 0 ? address(0) : _spendKeystore()
-        );
+        (_lastBoundHash, _lastPairingKey, circuitId) = DarkPoolAdmin
+            .requireContext(
+                _publicInputs,
+                circuitId,
+                _ctx,
+                actionParams,
+                rootIndex,
+                _treeStorage().tree,
+                _contextStorage(),
+                _complianceStorage(),
+                rootIndex == 0 ? address(0) : _spendKeystore()
+            );
         _verifyProof(_verifier(circuitId), _proof, _publicInputs);
+        return circuitId;
     }
 
     /// @notice Escrow a public memo. No circuit of the note format opens one: the posting circuit and same-transaction

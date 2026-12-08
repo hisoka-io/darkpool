@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
+import {CIRCUIT_RULE_WITHDRAW, RULE_BIT, isCircuit as poolIsCircuit, proofWindow as poolProofWindow, CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
 
 /// @dev DarkPool.SettlementModule, as the pool returns it.
 struct SettlementModuleView {
@@ -123,9 +123,11 @@ contract VerifierRegistry {
         bytes32 keyHash;
     }
 
-    /// @dev DarkPool's circuit ids (libraries/CircuitIds.sol), the one source the pool reads too.
+    /// @dev DarkPool's circuit id space (libraries/CircuitIds.sol), the one source the pool reads too. An id is a
+    ///      circuit when it has a statement length; the others are reserved and refused.
     uint256 public constant CIRCUIT_COUNT = POOL_CIRCUIT_COUNT;
-    /// @dev The circuits funds leave through, whose live verifier no removal may take away: withdraw (1).
+    /// @dev The circuits funds leave through, whose live verifier no removal may take away: withdraw (1) and the
+    ///      rule withdraw (9).
     uint256 public constant EXIT_CIRCUITS = POOL_EXIT_CIRCUITS;
     /// @dev The public-input layout version DarkPool's entrypoints parse. Declared by the registration, so it guards
     ///      against a governance mistake, never against a verifier that lies about its layout.
@@ -199,6 +201,9 @@ contract VerifierRegistry {
     error GenesisCircuitTaken(uint256 circuitId);
     error NotActive(address verifier);
     error AlreadyLive(address verifier);
+    /// @dev A rule verifier other than the rule withdraw goes live only after the rule withdraw, so no rule note can
+    ///      be made or moved before its exit exists.
+    error RuleExitNotLive(uint256 circuitId);
     error ExitVerifierProtected(uint256 circuitId, address verifier);
     error StatementLengthMismatch(
         uint256 circuitId,
@@ -345,10 +350,13 @@ contract VerifierRegistry {
         if (pool_.hasRole(HARD_PAUSER_ROLE, guardian))
             revert GuardianIsHardPauser(guardian);
         for (uint256 c; c < CIRCUIT_COUNT; ++c) {
+            if (!poolIsCircuit(c)) continue;
             address expected = _slotValue(c);
             address actual = pool_.verifier(c);
-            if (actual != expected)
-                revert PoolSlotMismatch(c, expected, actual);
+            if (
+                actual != expected &&
+                !(actual == address(0) && liveVerifier[c] == address(0))
+            ) revert PoolSlotMismatch(c, expected, actual);
         }
         pool = pool_;
         emit PoolBound(address(pool_));
@@ -384,6 +392,11 @@ contract VerifierRegistry {
         uint8 c = e.circuitId;
         address previous = liveVerifier[c];
         if (previous == verifier) revert AlreadyLive(verifier);
+        if (
+            c & RULE_BIT != 0 &&
+            c != CIRCUIT_RULE_WITHDRAW &&
+            liveVerifier[CIRCUIT_RULE_WITHDRAW] == address(0)
+        ) revert RuleExitNotLive(c);
         IVerifierSlots p = _boundPool();
         liveVerifier[c] = verifier;
         suspendedUntil[c] = 0;
@@ -653,8 +666,15 @@ contract VerifierRegistry {
 
     /// @notice The public-input count DarkPool requires of `circuitId`.
     function statementLength(uint256 circuitId) public pure returns (uint256) {
-        if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(circuitId);
+        if (!poolIsCircuit(circuitId)) revert UnknownCircuitId(circuitId);
         return poolStatementLength(circuitId);
+    }
+
+    /// @notice How far before the block a proof of `circuitId` may be timed, in seconds; 0 when only the keystore's
+    ///         window applies. A circuit with a window also refuses a proof timed after the block.
+    function proofWindow(uint256 circuitId) external pure returns (uint256) {
+        if (!poolIsCircuit(circuitId)) revert UnknownCircuitId(circuitId);
+        return poolProofWindow(circuitId);
     }
 
     function isExitCircuit(uint256 circuitId) public pure returns (bool) {
@@ -679,7 +699,7 @@ contract VerifierRegistry {
     }
 
     function _requireRegistrable(Registration memory r) private view {
-        if (r.circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(r.circuitId);
+        if (!poolIsCircuit(r.circuitId)) revert UnknownCircuitId(r.circuitId);
         if (r.verifier == address(0)) revert ZeroAddress();
         if (r.verifier == heldShutVerifier)
             revert HeldShutVerifierNotRegistrable();

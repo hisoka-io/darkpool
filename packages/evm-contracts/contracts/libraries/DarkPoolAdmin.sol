@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, KEYSTORE_SLOT, isExitCircuit, moduleContextIndex, moduleStatementLength, pairingKeyWord} from "./CircuitIds.sol";
+import {RULE_BIT, isCircuit, proofWindow, CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, KEYSTORE_SLOT, isExitCircuit, moduleContextIndex, moduleStatementLength, pairingKeyWord} from "./CircuitIds.sol";
 // solhint-disable-next-line max-line-length
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION, HATCH_WINDOW, HATCH_RATE_BPS, BPS} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
@@ -181,22 +181,37 @@ library DarkPoolAdmin {
         uint256 circuitId,
         IDarkPool.BoundContext calldata ctx,
         bytes32 actionParams
-    ) private {
+    ) private returns (uint256) {
         uint256 r0 = ctx.record[0];
         uint256 r1 = ctx.record[1];
         if (r0 >= NoteLib.FR || r1 >= NoteLib.FR)
             revert DarkPool.NonCanonicalField();
+        bytes32 dataHash = keccak256(abi.encode(r0, r1));
         uint256 expected = NoteLib.boundParamsHash(
             circuitId,
             ctx.submitter,
             ctx.expiry,
             actionParams,
-            keccak256(abi.encode(r0, r1))
+            dataHash
         );
-        if (expected != uint256(proven))
-            revert DarkPool.BoundParamsMismatch(expected, uint256(proven));
+        if (expected != uint256(proven)) {
+            uint256 ruleId = circuitId | RULE_BIT;
+            if (
+                !isCircuit(ruleId) ||
+                NoteLib.boundParamsHash(
+                    ruleId,
+                    ctx.submitter,
+                    ctx.expiry,
+                    actionParams,
+                    dataHash
+                ) !=
+                uint256(proven)
+            ) revert DarkPool.BoundParamsMismatch(expected, uint256(proven));
+            circuitId = ruleId;
+        }
         NoteLib.requireBoundContext(ctx.submitter, ctx.expiry);
         emit DarkPool.SenderRecord(r0, r1);
+        return circuitId;
     }
 
     /// @dev A statement's context words and compliance key against this pool's state. Word [0] is always
@@ -205,9 +220,10 @@ library DarkPoolAdmin {
     ///      note root sits at `rootIndex`. The time word is proofNow + root_time * 2^64: root_time must be the stamp
     ///      of that root (so a rule reading it reads a time this pool vouched for), and the keystore checks proofNow
     ///      against its window and `ks_root` at `keystore` (the pool's spend keystore). The hook root is the current
-    ///      one, or the previous one inside its overlap. Returns the bound hash and the fee pairing key, which the pool
-    ///      holds in transient storage until its next action, so a relayer fee can pay only right after the action it
-    ///      names.
+    ///      one, or the previous one inside its overlap. The bound hash names the circuit: the entrypoint's plain id, or
+    ///      that family's rule id, whose verifier then checks the proof. Returns the bound hash and the fee pairing
+    ///      key, which the pool holds in transient storage until its next action, so a relayer fee can pay only right
+    ///      after the action it names, and the circuit id.
     function requireContext(
         bytes32[] calldata pi,
         uint256 circuitId,
@@ -218,25 +234,44 @@ library DarkPoolAdmin {
         DarkPool.ContextStorage storage c,
         DarkPool.ComplianceStorage storage cs,
         address keystore
-    ) external returns (uint256, uint256) {
-        _requireBound(pi[0], circuitId, ctx, actionParams);
-        uint256 key = 1;
-        if (rootIndex != 0) {
-            _requireSpendWords(pi, rootIndex, tree, c, keystore);
-            key = 4;
+    ) external returns (uint256, uint256, uint256) {
+        circuitId = _requireBound(pi[0], circuitId, ctx, actionParams);
+        if (rootIndex == 0) {
+            requireComplianceKey(cs, pi[1], pi[2]);
+        } else {
+            _requireSpendWords(pi, rootIndex, circuitId, tree, c, keystore);
+            requireComplianceKey(cs, pi[4], pi[5]);
         }
-        requireComplianceKey(cs, pi[key], pi[key + 1]);
-        return (uint256(pi[0]), uint256(pi[pairingKeyWord(circuitId)]));
+        return (
+            uint256(pi[0]),
+            uint256(pi[pairingKeyWord(circuitId)]),
+            circuitId
+        );
+    }
+
+    /// @dev A circuit with a proof-time window (CircuitIds.PROOF_WINDOW_MINUTES) takes a proof time that is not after
+    ///      this block and at most the window before it. Both sides use subtraction only.
+    function _requireProofWindow(
+        uint256 circuitId,
+        uint64 proofNow
+    ) private view {
+        uint256 window = proofWindow(circuitId);
+        if (
+            window != 0 &&
+            (proofNow > block.timestamp || block.timestamp - proofNow > window)
+        ) revert DarkPool.ProofTimeOutsideWindow(circuitId, proofNow);
     }
 
     function _requireSpendWords(
         bytes32[] calldata pi,
         uint256 rootIndex,
+        uint256 circuitId,
         MerkleTreeLib.Tree storage tree,
         DarkPool.ContextStorage storage c,
         address keystore
     ) private view {
         _requirePartyWords(pi, 0, pi[rootIndex], tree, c, keystore);
+        _requireProofWindow(circuitId, uint64(uint256(pi[1])));
     }
 
     /// @dev One party's time word, ks_root and hook_root, at `at + 1`, `at + 2` and `at + 3`, over `root`.
@@ -647,7 +682,7 @@ library DarkPoolAdmin {
         uint256 circuitId,
         address newVerifier
     ) private {
-        if (circuitId >= CIRCUIT_COUNT) revert DarkPool.UnknownCircuitId();
+        if (!isCircuit(circuitId)) revert DarkPool.UnknownCircuitId();
         requireVerifierCode(newVerifier);
         address previousVerifier = v.verifiers[circuitId];
         v.verifiers[circuitId] = newVerifier;

@@ -6,7 +6,7 @@ import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT, CIRCUIT_WITHDRAW, EXIT_CIRCUITS} from "../../contracts/libraries/CircuitIds.sol";
+import {CIRCUIT_SPLIT, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
@@ -28,8 +28,11 @@ address constant NEXT_COUNCIL = address(0xC0C1);
 /// @dev Gives the registry's governor an address with code; every governor call is pranked from it.
 contract GovernorAccount {}
 
-/// @dev The exit circuits the model tracks: withdraw alone (CircuitIds.EXIT_CIRCUITS).
+/// @dev The exit circuits the model tracks: withdraw. The rule withdraw shares every closure path (one suspension
+///      mask, one episode) and starts empty; its suspension inside the episode is tested in RuleSlots.test.ts.
 uint256 constant EXIT_COUNT = 1;
+/// @dev Genesis covers the plain circuits, ids 0 to CIRCUIT_SPLIT; rule slots start empty.
+uint256 constant PLAIN_CIRCUITS = CIRCUIT_SPLIT + 1;
 
 /**
  * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit circuit)
@@ -100,7 +103,7 @@ contract ExitBudgetHandler {
         standby = _standby;
     }
 
-    /// @dev Withdraw is the one exit circuit; the index stays so the handler's model reads as a set.
+    /// @dev Withdraw is the exit circuit the model drives; the index stays so the handler's model reads as a set.
     function exitCircuit(uint256) public pure returns (uint256) {
         return CIRCUIT_WITHDRAW;
     }
@@ -449,9 +452,11 @@ contract ExitBudgetInvariant {
             )
         );
         VerifierRegistry.Registration[]
-            memory genesis = new VerifierRegistry.Registration[](CIRCUIT_COUNT);
-        address[CIRCUIT_COUNT] memory v;
-        for (uint256 c; c < CIRCUIT_COUNT; ++c) {
+            memory genesis = new VerifierRegistry.Registration[](
+                PLAIN_CIRCUITS
+            );
+        address[PLAIN_CIRCUITS] memory v;
+        for (uint256 c; c < PLAIN_CIRCUITS; ++c) {
             v[c] = address(new StubVerifier());
             genesis[c] = VerifierRegistry.Registration({
                 verifier: v[c],
@@ -562,7 +567,11 @@ contract ExitBudgetInvariant {
 
     /// @dev A suspension holds an exit shut in the pool's clock, never by swapping its slot.
     function invariant_exitSlotsAlwaysHoldTheLiveVerifier() public view {
-        require(EXIT_CIRCUITS == 1 << CIRCUIT_WITHDRAW, "exit set moved");
+        require(
+            EXIT_CIRCUITS ==
+                (1 << CIRCUIT_WITHDRAW) | (1 << CIRCUIT_RULE_WITHDRAW),
+            "exit set moved"
+        );
         for (uint256 i; i < EXIT_COUNT; ++i) {
             uint256 c = handler.exitCircuit(i);
             address slot = pool.verifier(c);

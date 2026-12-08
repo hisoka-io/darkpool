@@ -23,6 +23,9 @@ const DELAY = 3600;
 const POST_FREEZE_MIN_DELAY = 30 * 24 * 3600;
 const WITHDRAW = 1;
 const CIRCUIT_COUNT = 5;
+const RULE_WITHDRAW = 9;
+// Circuit ids live below 16 so the pool's 16-bit suspension mask holds every exit id.
+const ID_SPACE = 16;
 const PROOF_SYSTEM = ethers.id("test proof system");
 // Kage's module layout: two spent notes, four outputs, two module words (the parties' terms commitments).
 const MODULE = { nullifiers: 2, outputs: 4, extras: 2 };
@@ -207,14 +210,17 @@ async function raiseDelay(f: Fixture, delay: number) {
 }
 
 describe("Verifier registry: exits from one source, modules under the delay floors", function () {
-  it("reads the exit set from the pool's own circuit ids: withdraw alone", async function () {
+  it("reads the exit set from the pool's own circuit ids: withdraw and the rule withdraw, every id below 16", async function () {
     const f = await loadFixture(deployFixture);
-    expect(await f.registry.EXIT_CIRCUITS()).to.equal(1n << BigInt(WITHDRAW));
-    for (let c = 0; c < CIRCUIT_COUNT; c++)
+    expect(await f.registry.EXIT_CIRCUITS()).to.equal(
+      (1n << BigInt(WITHDRAW)) | (1n << BigInt(RULE_WITHDRAW)),
+    );
+    expect(await f.registry.CIRCUIT_COUNT()).to.equal(BigInt(ID_SPACE));
+    for (let c = 0; c < ID_SPACE; c++)
       expect(await f.registry.isExitCircuit(c), `circuit ${c}`).to.equal(
-        c === WITHDRAW,
+        c === WITHDRAW || c === RULE_WITHDRAW,
       );
-    expect(await f.registry.CIRCUIT_COUNT()).to.equal(BigInt(CIRCUIT_COUNT));
+    expect(await f.registry.isExitCircuit(ID_SPACE)).to.equal(false);
   });
 
   it("the guardian cannot remove the live withdraw verifier, nor can the governor", async function () {
@@ -751,5 +757,97 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     )
       .to.be.revertedWithCustomError(f.registry, "ModuleVerifierTaken")
       .withArgs(shared, f.controller);
+  });
+});
+
+describe("Verifier registry: the rule slots", function () {
+  const RULE_DEPOSIT = 8;
+  const RULE_LENGTH = { [RULE_DEPOSIT]: 12, [RULE_WITHDRAW]: 18 } as const;
+
+  async function registerAt(f: Fixture, circuitId: number, seed: number) {
+    const p = pair(seed, RULE_LENGTH[circuitId as keyof typeof RULE_LENGTH]);
+    const verifier = await deployPinned(p);
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("register", [
+        {
+          verifier,
+          circuitId,
+          statementVersion: 1,
+          proofSystem: PROOF_SYSTEM,
+          keyHash: ethers.id(`rule ${circuitId}`),
+        },
+        p.proof,
+        p.statement,
+      ]),
+    );
+    return verifier;
+  }
+
+  const activateCall = (f: Fixture, verifier: string) =>
+    f.registry.interface.encodeFunctionData("activate", [verifier]);
+
+  it("binds a pool whose rule slots are empty, and activates a rule verifier only once the rule withdraw is live", async function () {
+    const f = await loadFixture(deployFixture);
+    expect(await f.registry.liveVerifier(RULE_WITHDRAW)).to.equal(
+      ethers.ZeroAddress,
+    );
+    const ruleDeposit = await registerAt(f, RULE_DEPOSIT, 90);
+    const ruleWithdraw = await registerAt(f, RULE_WITHDRAW, 91);
+    await expect(govern(f, activateCall(f, ruleDeposit)))
+      .to.be.revertedWithCustomError(f.registry, "RuleExitNotLive")
+      .withArgs(RULE_DEPOSIT);
+
+    await govern(f, activateCall(f, ruleWithdraw));
+    await govern(f, activateCall(f, ruleDeposit));
+    expect(await f.pool.verifier(RULE_WITHDRAW)).to.equal(ruleWithdraw);
+    expect(await f.pool.verifier(RULE_DEPOSIT)).to.equal(ruleDeposit);
+
+    await expect(f.registry.connect(f.guardian).remove(ruleWithdraw))
+      .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
+      .withArgs(RULE_WITHDRAW, ruleWithdraw);
+    await f.registry.connect(f.guardian).remove(ruleDeposit);
+    expect(await f.pool.verifier(RULE_DEPOSIT)).to.equal(
+      await f.registry.heldShutVerifier(),
+    );
+  });
+
+  it("refuses every reserved id and reports each circuit's proof-time window", async function () {
+    const f = await loadFixture(deployFixture);
+    const p = pair(92, 18);
+    const verifier = await deployPinned(p);
+    for (const id of [5, 6, 7, 13, 14, 15, 16]) {
+      await expect(
+        govern(
+          f,
+          f.registry.interface.encodeFunctionData("register", [
+            {
+              verifier,
+              circuitId: id,
+              statementVersion: 1,
+              proofSystem: PROOF_SYSTEM,
+              keyHash: ethers.id("reserved"),
+            },
+            p.proof,
+            p.statement,
+          ]),
+        ),
+        `id ${id}`,
+      )
+        .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
+        .withArgs(id);
+      await expect(f.registry.proofWindow(id))
+        .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
+        .withArgs(id);
+    }
+    for (let c = 0; c < CIRCUIT_COUNT; c++) {
+      expect(await f.registry.proofWindow(c), `plain ${c}`).to.equal(0n);
+      expect(await f.registry.statementLength(c | 8)).to.equal(
+        await f.registry.statementLength(c),
+      );
+    }
+    expect(await f.registry.proofWindow(RULE_DEPOSIT)).to.equal(0n);
+    for (const c of [9, 10, 11, 12])
+      expect(await f.registry.proofWindow(c), `rule ${c}`).to.equal(900n);
   });
 });

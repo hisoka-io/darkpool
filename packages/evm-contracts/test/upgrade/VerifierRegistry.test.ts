@@ -287,7 +287,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
   describe("entries, key binding and the statement-first check", function () {
     it("records each genesis verifier live with its VK_HASH as key hash, one per pool circuit", async function () {
       const f = await deployRegistryPool();
-      expect(await f.registry.CIRCUIT_COUNT()).to.equal(BigInt(CIRCUIT_COUNT));
+      expect(await f.registry.CIRCUIT_COUNT()).to.equal(16n);
       for (let c = 0; c < CIRCUIT_COUNT; c++) {
         const live = await f.registry.liveVerifier(c);
         expect(await f.pool.verifier(c), `slot ${c}`).to.equal(live);
