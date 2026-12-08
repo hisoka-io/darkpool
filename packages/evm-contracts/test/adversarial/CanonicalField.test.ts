@@ -1,8 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import type { EventLog } from "ethers";
-import { COMPLIANCE_PK, writeVerifierSlot } from "../helpers/fixtures";
+import { writeVerifierSlot } from "../helpers/fixtures";
 import {
   BN254_FR,
   NO_BOUND,
@@ -10,195 +9,227 @@ import {
   deployController,
   deployStubbedPool,
 } from "../helpers/settlementFixtures";
-import type { DarkPool, ReducingStubVerifier } from "../../typechain-types";
+import {
+  CIRCUIT,
+  OPEN_CONTEXT,
+  ROOT_INDEX,
+  STATEMENT_LENGTH,
+  assetId,
+  currentSpendWords,
+  depositStatement,
+  moduleContextIndex,
+  moduleNullifierIndex,
+  moduleRootIndex,
+  moduleStatement,
+  spendStatement,
+  type CircuitId,
+  type ModuleLayout,
+} from "../helpers/statement";
+import type { ReducingStubVerifier } from "../../typechain-types";
 
 // The generated verifiers reject a public input >= the BN254 scalar field order, but a replacement verifier may
 // reduce instead. DarkPool must then refuse the word itself, before verify, on every entrypoint.
 
-const CIRCUIT_WITHDRAW = 1;
-const GEN_X = 1n;
-const GEN_Y = 17631683881184975370165255887551781615748388533673675138860n;
+type Entrypoint = "deposit" | "withdraw" | "privateTransfer" | "join" | "split";
 
-type Entrypoint =
-  | "deposit"
-  | "withdraw"
-  | "privateTransfer"
-  | "join"
-  | "split"
-  | "publicClaim";
-
-interface Shape {
-  length: number;
-  compliance: [number, number];
-  root?: number;
-  /** Words checked against state before verify, so a non-canonical value fails there first. */
-  preChecked: number[];
-}
-
-const SHAPES: Record<Entrypoint, Shape> = {
-  deposit: { length: 13, compliance: [0, 1], preChecked: [] },
-  // [1] recipient must fit 160 bits before verify.
-  withdraw: { length: 17, compliance: [3, 4], root: 6, preChecked: [1] },
-  privateTransfer: { length: 24, compliance: [0, 1], root: 3, preChecked: [] },
-  join: { length: 14, compliance: [0, 1], root: 4, preChecked: [] },
-  split: { length: 22, compliance: [0, 1], root: 3, preChecked: [] },
-  // [0] memoId must be a posted memo; [3] timestamp is ceilinged before verify.
-  publicClaim: { length: 13, compliance: [1, 2], preChecked: [0, 3] },
+const NOTE_SPEND: Record<
+  Exclude<Entrypoint, "deposit" | "withdraw">,
+  Exclude<CircuitId, 0>
+> = {
+  privateTransfer: CIRCUIT.TRANSFER,
+  join: CIRCUIT.JOIN,
+  split: CIRCUIT.SPLIT,
 };
+const CIRCUIT_OF: Record<Entrypoint, CircuitId> = {
+  deposit: CIRCUIT.DEPOSIT,
+  withdraw: CIRCUIT.WITHDRAW,
+  ...NOTE_SPEND,
+};
+
+// The spend prefix: bound_params_hash, time word, ks_root, hook_root and the compliance key.
+const SPEND_PREFIX = [0, 1, 2, 3, 4, 5];
+
+/** Words checked against state before verify, so a non-canonical value fails there first. */
+const PRE_CHECKED: Record<Entrypoint, number[]> = {
+  // [0] bound_params_hash, [1,2] compliance.
+  deposit: [0, 1, 2],
+  // [6] recipient must fit 160 bits before verify.
+  withdraw: [...SPEND_PREFIX, 6, ROOT_INDEX[CIRCUIT.WITHDRAW]],
+  privateTransfer: [...SPEND_PREFIX, ROOT_INDEX[CIRCUIT.TRANSFER]],
+  join: [...SPEND_PREFIX, ROOT_INDEX[CIRCUIT.JOIN]],
+  split: [...SPEND_PREFIX, ROOT_INDEX[CIRCUIT.SPLIT]],
+};
+
+const RECIPIENT = 6;
+const NULLIFIER = 8;
+
+// Two parties, four outputs; the settle sweep runs with one module word, the reducing module with none.
+const MODULE: ModuleLayout = { k: 2, m: 4, e: 1 };
+const REDUCING_MODULE: ModuleLayout = { k: 2, m: 4, e: 0 };
 
 async function fixture() {
   const pool = await deployStubbedPool();
   const { darkPool, token } = pool;
-  const tx = await darkPool.publicTransfer(
-    GEN_X,
-    GEN_Y,
-    await token.getAddress(),
-    5n,
-    0n,
-    77n,
+  await darkPool.deposit(
+    "0x",
+    await depositStatement(darkPool, await token.getAddress(), 100n),
+    OPEN_CONTEXT,
   );
-  const rc = await tx.wait();
-  const memoLog = rc!.logs.find(
-    (l) => (l as EventLog).fragment?.name === "NewPublicMemo",
-  ) as EventLog;
-  return { ...pool, memoId: memoLog.args.memoId as string };
+  await darkPool.checkpoint();
+  const recipient = (await ethers.getSigners())[5].address;
+  const chainId = (await ethers.provider.getNetwork()).chainId;
+  return {
+    ...pool,
+    recipient,
+    asset: assetId(await token.getAddress(), chainId),
+  };
 }
 
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
 async function validVector(
-  darkPool: DarkPool,
+  f: Fixture,
   entry: Entrypoint,
-  tokenAddr: string,
-  memoId: string,
+  opts: { recipient?: string; intent?: string } = {},
 ): Promise<string[]> {
-  const s = SHAPES[entry];
-  const pi = Array.from({ length: s.length }, (_, i) =>
-    b32(0x5000n + BigInt(i)),
-  );
-  pi[s.compliance[0]] = b32(COMPLIANCE_PK[0]);
-  pi[s.compliance[1]] = b32(COMPLIANCE_PK[1]);
-  if (s.root !== undefined) pi[s.root] = await darkPool.getCurrentRoot();
-  if (entry === "deposit") {
-    pi[4] = b32(1n);
-    pi[5] = ethers.zeroPadValue(tokenAddr, 32);
-  }
-  if (entry.startsWith("withdraw")) {
-    pi[0] = b32(0n);
-    pi[1] = ethers.zeroPadValue((await ethers.getSigners())[5].address, 32);
-    pi[2] = b32(0n);
-    pi[7] = ethers.zeroPadValue(tokenAddr, 32);
-  }
-  if (entry === "publicClaim") {
-    pi[0] = memoId;
-    pi[3] = b32(0n);
-  }
-  return pi;
+  if (entry === "deposit")
+    return depositStatement(f.darkPool, await f.token.getAddress(), 1n);
+  const w = await currentSpendWords(f.darkPool, f.keystore);
+  if (entry === "withdraw")
+    return spendStatement(CIRCUIT.WITHDRAW, w, {
+      recipient: opts.recipient ?? f.recipient,
+      value: 1n,
+      asset: f.asset,
+      intent: opts.intent ?? ethers.ZeroHash,
+    });
+  return spendStatement(NOTE_SPEND[entry], w);
+}
+
+function call(
+  f: Fixture,
+  entry: Entrypoint,
+  pi: string[],
+  intent: string = ethers.ZeroHash,
+) {
+  if (entry === "withdraw")
+    return f.darkPool.withdraw("0x", pi, OPEN_CONTEXT, intent);
+  return f.darkPool[entry]("0x", pi, OPEN_CONTEXT);
 }
 
 function wordsUnderTest(entry: Entrypoint): number[] {
-  const s = SHAPES[entry];
-  const skip = new Set<number>([...s.compliance, ...s.preChecked]);
-  if (s.root !== undefined) skip.add(s.root);
-  return Array.from({ length: s.length }, (_, i) => i).filter(
-    (i) => !skip.has(i),
-  );
+  const skip = new Set<number>(PRE_CHECKED[entry]);
+  return Array.from(
+    { length: STATEMENT_LENGTH[CIRCUIT_OF[entry]] },
+    (_, i) => i,
+  ).filter((i) => !skip.has(i));
+}
+
+/** Every party's time word, keystore root and hook root, the compliance key and the root: checked before verify. */
+function modulePreChecked(layout: ModuleLayout): Set<number> {
+  const skip = new Set<number>([4, 5, moduleRootIndex(layout)]);
+  for (let p = 0; p < layout.k; p++) {
+    const at = moduleContextIndex(p);
+    for (const o of [1, 2, 3]) skip.add(at + o);
+  }
+  return skip;
+}
+
+async function registerModule(
+  f: Fixture,
+  verifier: string,
+  layout: ModuleLayout,
+) {
+  const controller = await deployController(f.darkPool);
+  await f.darkPool
+    .connect(f.upgrader)
+    .registerSettlementModule(
+      await controller.getAddress(),
+      verifier,
+      layout.k,
+      layout.m,
+      layout.e,
+      NO_BOUND,
+      NO_BOUND,
+    );
+  return controller;
 }
 
 describe("canonical-field guard on every public-input word", function () {
-  for (const entry of Object.keys(SHAPES) as Entrypoint[]) {
+  for (const entry of Object.keys(PRE_CHECKED) as Entrypoint[]) {
     it(`${entry}: each word lifted by p reverts NonCanonicalField under an accept-all verifier`, async function () {
-      const { darkPool, token, memoId } = await loadFixture(fixture);
-      const tokenAddr = await token.getAddress();
-      const base = await validVector(darkPool, entry, tokenAddr, memoId);
+      const f = await loadFixture(fixture);
+      const base = await validVector(f, entry);
       for (const i of wordsUnderTest(entry)) {
         const pi = [...base];
         pi[i] = b32(BigInt(base[i]) + BN254_FR);
         await expect(
-          darkPool[entry]("0x", pi),
+          call(f, entry, pi),
           `${entry} word ${i}`,
-        ).to.be.revertedWithCustomError(darkPool, "NonCanonicalField");
+        ).to.be.revertedWithCustomError(f.darkPool, "NonCanonicalField");
       }
       const atP = [...base];
       atP[wordsUnderTest(entry)[0]] = b32(BN254_FR);
-      await expect(darkPool[entry]("0x", atP)).to.be.revertedWithCustomError(
-        darkPool,
+      await expect(call(f, entry, atP)).to.be.revertedWithCustomError(
+        f.darkPool,
         "NonCanonicalField",
       );
-      await expect(darkPool[entry]("0x", base), `${entry} canonical`).to.not.be
+      await expect(call(f, entry, base), `${entry} canonical`).to.not.be
         .reverted;
     });
   }
 
-  for (const entry of ["withdraw"] as const) {
-    it(`${entry}: a recipient word with any bit above 160 reverts NonCanonicalRecipient before verify`, async function () {
-      const { darkPool, token, memoId } = await loadFixture(fixture);
-      const base = await validVector(
-        darkPool,
-        entry,
-        await token.getAddress(),
-        memoId,
-      );
-      const address = BigInt(base[1]);
-      for (const bit of [160n, 200n, 253n]) {
-        const pi = [...base];
-        pi[1] = b32(address + (1n << bit));
-        await expect(
-          darkPool[entry]("0x", pi),
-          `${entry} bit ${bit}`,
-        ).to.be.revertedWithCustomError(darkPool, "NonCanonicalRecipient");
-      }
-      const maxAddress = [...base];
-      maxAddress[1] = b32((1n << 160n) - 1n);
-      await expect(darkPool[entry]("0x", maxAddress)).to.not.be.reverted;
+  it("withdraw: a recipient word with any bit above 160 reverts NonCanonicalRecipient before verify", async function () {
+    const f = await loadFixture(fixture);
+    const base = await validVector(f, "withdraw");
+    const address = BigInt(base[RECIPIENT]);
+    for (const bit of [160n, 200n, 253n]) {
+      const pi = [...base];
+      pi[RECIPIENT] = b32(address + (1n << bit));
+      await expect(
+        call(f, "withdraw", pi),
+        `withdraw bit ${bit}`,
+      ).to.be.revertedWithCustomError(f.darkPool, "NonCanonicalRecipient");
+    }
+    const maxAddress = await validVector(f, "withdraw", {
+      recipient: ethers.getAddress(ethers.toBeHex((1n << 160n) - 1n, 20)),
     });
-  }
+    await expect(call(f, "withdraw", maxAddress)).to.not.be.reverted;
+  });
 
-  for (const entry of ["withdraw"] as const) {
-    it(`${entry}: a nonzero intent_hash to a recipient without code reverts UnusedIntentHash`, async function () {
-      const { darkPool, token, memoId } = await loadFixture(fixture);
-      const base = await validVector(
-        darkPool,
-        entry,
-        await token.getAddress(),
-        memoId,
-      );
-      for (const intent of [1n, 1n << 200n, BN254_FR - 1n]) {
-        const pi = [...base];
-        pi[2] = b32(intent);
-        await expect(
-          darkPool[entry]("0x", pi),
-          `${entry} intent ${intent}`,
-        ).to.be.revertedWithCustomError(darkPool, "UnusedIntentHash");
-      }
-      await expect(darkPool[entry]("0x", base)).to.not.be.reverted;
-    });
-  }
+  it("withdraw: a nonzero intent_hash to a recipient without code reverts UnusedIntentHash", async function () {
+    const f = await loadFixture(fixture);
+    for (const intent of [1n, 1n << 200n, BN254_FR - 1n]) {
+      // The statement binds the same intent, so the bound check passes and the recipient rule is what refuses it.
+      const pi = await validVector(f, "withdraw", { intent: b32(intent) });
+      await expect(
+        call(f, "withdraw", pi, b32(intent)),
+        `withdraw intent ${intent}`,
+      ).to.be.revertedWithCustomError(f.darkPool, "UnusedIntentHash");
+    }
+    await expect(call(f, "withdraw", await validVector(f, "withdraw"))).to.not
+      .be.reverted;
+  });
 
   it("settle: each module word lifted by p reverts NonCanonicalField under an accept-all verifier", async function () {
-    const { darkPool, stub, upgrader } = await loadFixture(fixture);
-    const controller = await deployController(darkPool);
-    await darkPool
-      .connect(upgrader)
-      .registerSettlementModule(
-        await controller.getAddress(),
-        await stub.getAddress(),
-        2,
-        4,
-        1,
-        NO_BOUND,
-        NO_BOUND,
-      );
-    const base = Array.from({ length: 43 }, (_, i) => b32(0x7000n + BigInt(i)));
-    base[0] = b32(COMPLIANCE_PK[0]);
-    base[1] = b32(COMPLIANCE_PK[1]);
-    base[5] = await darkPool.getCurrentRoot();
-    for (let i = 2; i < 43; i++) {
-      if (i === 5) continue;
+    const f = await loadFixture(fixture);
+    const controller = await registerModule(
+      f,
+      await f.stub.getAddress(),
+      MODULE,
+    );
+    const base = moduleStatement(
+      MODULE,
+      await currentSpendWords(f.darkPool, f.keystore),
+    );
+    const skip = modulePreChecked(MODULE);
+    for (let i = 0; i < base.length; i++) {
+      if (skip.has(i)) continue;
       const pi = [...base];
       pi[i] = b32(BigInt(base[i]) + BN254_FR);
       await expect(
         controller.settle("0x", pi),
         `settle word ${i}`,
-      ).to.be.revertedWithCustomError(darkPool, "NonCanonicalField");
+      ).to.be.revertedWithCustomError(f.darkPool, "NonCanonicalField");
     }
     await expect(controller.settle("0x", base)).to.not.be.reverted;
   });
@@ -213,83 +244,67 @@ describe("canonical-field guard on every public-input word", function () {
         await writeVerifierSlot(
           pool.darkPool,
           pool.upgrader,
-          CIRCUIT_WITHDRAW,
+          CIRCUIT.WITHDRAW,
           await reducing.getAddress(),
         )
       ).wait();
-      const controller = await deployController(pool.darkPool);
-      await pool.darkPool
-        .connect(pool.upgrader)
-        .registerSettlementModule(
-          await controller.getAddress(),
-          await reducing.getAddress(),
-          2,
-          4,
-          0,
-          NO_BOUND,
-          NO_BOUND,
-        );
+      const controller = await registerModule(
+        pool,
+        await reducing.getAddress(),
+        REDUCING_MODULE,
+      );
       return { ...pool, reducing, controller };
     }
 
     it("a withdraw nullifier cannot be spent again as nf + p", async function () {
-      const { darkPool, reducing, token, memoId } =
-        await loadFixture(reducingFixture);
-      const pi = await validVector(
-        darkPool,
-        "withdraw",
-        await token.getAddress(),
-        memoId,
-      );
-      await reducing.accept(pi);
-      await darkPool.withdraw("0x", pi);
-      expect(await darkPool.isNullifierSpent(pi[5])).to.equal(true);
+      const f = await loadFixture(reducingFixture);
+      const pi = await validVector(f, "withdraw");
+      await f.reducing.accept(pi);
+      await call(f, "withdraw", pi);
+      expect(await f.darkPool.isNullifierSpent(pi[NULLIFIER])).to.equal(true);
 
       const alias = [...pi];
-      alias[5] = b32(BigInt(pi[5]) + BN254_FR);
-      expect(await reducing.verify("0x", alias)).to.equal(true);
-      await expect(
-        darkPool.withdraw("0x", alias),
-      ).to.be.revertedWithCustomError(darkPool, "NonCanonicalField");
-      expect(await darkPool.isNullifierSpent(alias[5])).to.equal(false);
+      alias[NULLIFIER] = b32(BigInt(pi[NULLIFIER]) + BN254_FR);
+      expect(await f.reducing.verify("0x", alias)).to.equal(true);
+      await expect(call(f, "withdraw", alias)).to.be.revertedWithCustomError(
+        f.darkPool,
+        "NonCanonicalField",
+      );
+      expect(await f.darkPool.isNullifierSpent(alias[NULLIFIER])).to.equal(
+        false,
+      );
     });
 
     it("a withdraw cannot be redirected to recipient + p", async function () {
-      const { darkPool, reducing, token, memoId } =
-        await loadFixture(reducingFixture);
-      const pi = await validVector(
-        darkPool,
-        "withdraw",
-        await token.getAddress(),
-        memoId,
-      );
-      await reducing.accept(pi);
+      const f = await loadFixture(reducingFixture);
+      const pi = await validVector(f, "withdraw");
+      await f.reducing.accept(pi);
       const redirected = [...pi];
-      redirected[1] = b32(BigInt(pi[1]) + BN254_FR);
-      expect(await reducing.verify("0x", redirected)).to.equal(true);
+      redirected[RECIPIENT] = b32(BigInt(pi[RECIPIENT]) + BN254_FR);
+      expect(await f.reducing.verify("0x", redirected)).to.equal(true);
       // recipient + p always sets a bit above 160, so the recipient guard fires before the field guard.
       await expect(
-        darkPool.withdraw("0x", redirected),
-      ).to.be.revertedWithCustomError(darkPool, "NonCanonicalRecipient");
+        call(f, "withdraw", redirected),
+      ).to.be.revertedWithCustomError(f.darkPool, "NonCanonicalRecipient");
     });
 
     it("a settled module nullifier cannot be spent again as nf + p", async function () {
-      const { darkPool, reducing, controller } =
-        await loadFixture(reducingFixture);
-      const pi = Array.from({ length: 42 }, (_, i) => b32(0x9000n + BigInt(i)));
-      pi[0] = b32(COMPLIANCE_PK[0]);
-      pi[1] = b32(COMPLIANCE_PK[1]);
-      pi[5] = await darkPool.getCurrentRoot();
-      await reducing.accept(pi);
-      await controller.settle("0x", pi);
+      const f = await loadFixture(reducingFixture);
+      const pi = moduleStatement(
+        REDUCING_MODULE,
+        await currentSpendWords(f.darkPool, f.keystore),
+      );
+      await f.reducing.accept(pi);
+      await f.controller.settle("0x", pi);
 
+      const nf = moduleNullifierIndex(REDUCING_MODULE);
       const alias = [...pi];
-      alias[3] = b32(BigInt(pi[3]) + BN254_FR);
-      alias[4] = b32(BigInt(pi[4]) + BN254_FR);
-      expect(await reducing.verify("0x", alias)).to.equal(true);
+      alias[nf] = b32(BigInt(pi[nf]) + BN254_FR);
+      alias[nf + 1] = b32(BigInt(pi[nf + 1]) + BN254_FR);
+      expect(await f.reducing.verify("0x", alias)).to.equal(true);
       await expect(
-        controller.settle("0x", alias),
-      ).to.be.revertedWithCustomError(darkPool, "NonCanonicalField");
+        f.controller.settle("0x", alias),
+      ).to.be.revertedWithCustomError(f.darkPool, "NonCanonicalField");
     });
   });
 });
@@ -297,35 +312,29 @@ describe("canonical-field guard on every public-input word", function () {
 // Overflow leaves are covered above (every leaf word lifted by p). The tree refuses a zero leaf, which would
 // otherwise collapse the lean hash and alias an empty subtree.
 const OUTPUT_LEAVES: Record<Entrypoint, number[]> = {
-  deposit: [2],
-  withdraw: [8],
-  privateTransfer: [4, 15],
-  join: [5],
-  split: [4, 13],
-  publicClaim: [4],
+  deposit: [3],
+  withdraw: [11],
+  privateTransfer: [8, 19],
+  join: [9],
+  split: [8, 15],
 };
 
 describe("zero-leaf guard on every insert path", function () {
   for (const entry of Object.keys(OUTPUT_LEAVES) as Entrypoint[]) {
     it(`${entry}: each zero output leaf reverts InvalidLeaf under an accept-all verifier`, async function () {
-      const { darkPool, token, memoId } = await loadFixture(fixture);
-      const base = await validVector(
-        darkPool,
-        entry,
-        await token.getAddress(),
-        memoId,
-      );
+      const f = await loadFixture(fixture);
+      const base = await validVector(f, entry);
       for (const i of OUTPUT_LEAVES[entry]) {
         const pi = [...base];
         pi[i] = b32(0n);
         await expect(
-          darkPool[entry]("0x", pi),
+          call(f, entry, pi),
           `${entry} leaf word ${i}`,
-        ).to.be.revertedWithCustomError(darkPool, "InvalidLeaf");
+        ).to.be.revertedWithCustomError(f.darkPool, "InvalidLeaf");
       }
-      const before = await darkPool.getNextLeafIndex();
-      await expect(darkPool[entry]("0x", base)).to.not.be.reverted;
-      expect(await darkPool.getNextLeafIndex()).to.equal(
+      const before = await f.darkPool.getNextLeafIndex();
+      await expect(call(f, entry, base)).to.not.be.reverted;
+      expect(await f.darkPool.getNextLeafIndex()).to.equal(
         before + BigInt(OUTPUT_LEAVES[entry].length),
       );
     });

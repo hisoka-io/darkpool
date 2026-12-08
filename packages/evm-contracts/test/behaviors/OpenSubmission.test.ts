@@ -1,10 +1,13 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import type { EventLog, HDNodeWallet, TransactionReceipt } from "ethers";
-import { publicKey } from "@hisoka/wallets";
-import { deployDarkPoolFixture } from "../helpers/fixtures";
-import { TestWallet } from "../helpers/TestWallet";
+import type { HDNodeWallet, TransactionReceipt } from "ethers";
+import { noteLeaf } from "@hisoka/wallets/note";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender, type Owned } from "../helpers/noteActions";
+import { OPEN_CONTEXT } from "../helpers/statement";
+
+const C_SECRET = 0x0be11a7en;
 
 async function freshAccount(): Promise<HDNodeWallet> {
   const account = ethers.Wallet.createRandom().connect(ethers.provider);
@@ -26,74 +29,133 @@ function senderOf(receipt: TransactionReceipt | null): string {
 describe("DarkPool Behavior: open submission", function () {
   this.timeout(1_200_000);
 
+  async function fixture() {
+    const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
+    const rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
+    });
+    return { rp, alice: admin };
+  }
+
   it("accepts every user entrypoint from a stranger account", async function () {
-    const { darkPool, token, alice, bob } = await loadFixture(
-      deployDarkPoolFixture,
-    );
-    const pool = await darkPool.getAddress();
+    const { rp, alice } = await loadFixture(fixture);
+    const { pool, token } = rp;
     const asset = await token.getAddress();
     const relayer = await freshAccount();
     const funder = await freshAccount();
     await (await token.mint(relayer.address, ethers.parseEther("100"))).wait();
     await (await token.mint(funder.address, ethers.parseEther("50"))).wait();
+    await (
+      await token
+        .connect(relayer)
+        .approve(await pool.getAddress(), ethers.parseEther("100"))
+    ).wait();
+    const viaRelayer = pool.connect(relayer);
 
-    const aliceWallet = await TestWallet.create(alice, darkPool, token);
-    const bobWallet = await TestWallet.create(bob, darkPool, token);
-    aliceWallet.submitter = relayer;
-    bobWallet.submitter = relayer;
+    const aliceKey = await keySpender(0xa11ce5n, 0x0a11ce5n);
+    const bobKey = await keySpender(0xb0b5n, 0x0b0b5n);
 
-    const deposit = await aliceWallet.deposit(ethers.parseEther("100"));
-    expect(senderOf(deposit.receipt)).to.equal(relayer.address);
-    await aliceWallet.sync();
+    const dep = await rp.depositProof(aliceKey, ethers.parseEther("100"));
+    const depositTx = await viaRelayer.deposit(
+      dep.proof.proof,
+      dep.proof.publicInputs,
+      OPEN_CONTEXT,
+    );
+    expect(senderOf(await depositTx.wait())).to.equal(relayer.address);
+    const [depIndex] = await rp.mirror.follow(await depositTx.wait());
+    const deposited: Owned = {
+      note: dep.note,
+      index: BigInt(depIndex),
+      owner: aliceKey,
+    };
 
-    await aliceWallet.split(ethers.parseEther("30"), ethers.parseEther("70"));
-    await aliceWallet.sync();
-    await aliceWallet.join();
-    await aliceWallet.sync();
-    const bobAddress = await bobWallet.getReceiveAddress();
-    await aliceWallet.transfer(ethers.parseEther("20"), bobAddress.inPub);
-    await aliceWallet.sync();
+    const sp = await rp.splitProof(deposited, [
+      ethers.parseEther("30"),
+      ethers.parseEther("70"),
+    ]);
+    const splitAt = await rp.land(
+      "split",
+      viaRelayer.split(sp.proof.proof, sp.proof.publicInputs, OPEN_CONTEXT),
+    );
+    const [a, b] = sp.outputs.map(
+      (o, i): Owned => ({
+        note: o.note,
+        index: BigInt(splitAt[i]),
+        owner: aliceKey,
+      }),
+    );
+
+    const jn = await rp.joinProof(a, b);
+    const [joinAt] = await rp.land(
+      "join",
+      viaRelayer.join(jn.proof.proof, jn.proof.publicInputs, OPEN_CONTEXT),
+    );
+    const joined: Owned = {
+      note: jn.output.note,
+      index: BigInt(joinAt),
+      owner: aliceKey,
+    };
+
+    const tr = await rp.transferProof(joined, bobKey, ethers.parseEther("20"));
+    const transferAt = await rp.land(
+      "transfer",
+      viaRelayer.privateTransfer(
+        tr.proof.proof,
+        tr.proof.publicInputs,
+        OPEN_CONTEXT,
+      ),
+    );
+    const afterTransfer: Owned = {
+      note: tr.change.note,
+      index: BigInt(transferAt[1]),
+      owner: aliceKey,
+    };
 
     const withdrawFrom = await ethers.provider.getBlockNumber();
-    await aliceWallet.withdraw(ethers.parseEther("10"));
-    const withdrawals = await darkPool.queryFilter(
-      darkPool.filters.Withdrawal(),
+    const wd = await rp.withdrawProof({
+      input: afterTransfer,
+      value: ethers.parseEther("10"),
+      recipient: alice.address,
+    });
+    const withdrawAt = await rp.land(
+      "withdraw",
+      viaRelayer.withdraw(
+        wd.proof.proof,
+        wd.proof.publicInputs,
+        OPEN_CONTEXT,
+        ethers.ZeroHash,
+      ),
+    );
+    const withdrawals = await pool.queryFilter(
+      pool.filters.Withdrawal(),
       withdrawFrom + 1,
     );
     expect(withdrawals).to.have.length(1);
     expect(withdrawals[0]!.args.recipient).to.equal(alice.address);
     expect(withdrawals[0]!.args.relayer).to.equal(relayer.address);
 
-    const claimKey = await bobWallet.account.getPublicIncomingKey(0n);
-    const claimPub = publicKey(claimKey);
     const amount = ethers.parseEther("5");
-    await (await token.connect(funder).approve(pool, amount)).wait();
+    await (
+      await token.connect(funder).approve(await pool.getAddress(), amount)
+    ).wait();
     const escrow = await (
-      await darkPool
+      await pool
         .connect(funder)
-        .publicTransfer(claimPub[0], claimPub[1], asset, amount, 0, 777n)
+        .publicTransfer(bobKey.ak.x, bobKey.ak.y, asset, amount, 0, 777n)
     ).wait();
     expect(senderOf(escrow)).to.equal(funder.address);
-    const memo = escrow!.logs.find(
-      (l) => (l as EventLog).fragment?.name === "NewPublicMemo",
-    ) as EventLog;
-    await bobWallet.claimPublic(
-      {
-        memoId: memo.args.memoId,
-        ownerX: claimPub[0],
-        ownerY: claimPub[1],
-        asset: memo.args.asset,
-        value: memo.args.value,
-        timelock: memo.args.timelock,
-        salt: memo.args.salt,
-      },
-      claimKey,
-    );
-    expect(await darkPool.isPublicMemoSpent(memo.args.memoId)).to.equal(true);
 
-    await bobWallet.sync();
-    await aliceWallet.sync();
-    expect(bobWallet.getBalance()).to.equal(ethers.parseEther("25"));
-    expect(aliceWallet.getBalance()).to.equal(ethers.parseEther("70"));
+    // Bob's payment and Alice's last change sit in the tree at the indexes their events named, with the values the
+    // stranger-submitted actions moved: 20 to Bob, 100 - 20 - 10 = 70 back to Alice.
+    const payLeaf = rp.mirror.getLeaf(transferAt[0]);
+    expect(payLeaf?.leaf).to.equal(await noteLeaf(tr.payNote));
+    expect(tr.payNote.value).to.equal(ethers.parseEther("20"));
+    const changeLeaf = rp.mirror.getLeaf(withdrawAt[0]);
+    expect(changeLeaf?.leaf).to.equal(await noteLeaf(wd.change.note));
+    expect(wd.change.note.value).to.equal(ethers.parseEther("70"));
   });
 });
