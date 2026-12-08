@@ -98,6 +98,8 @@ export interface WithdrawProofArgs {
   change?: SelfOutput;
   /** The root time the proof claims in its time word; the pool's stamp of the root when omitted. */
   rootTime?: bigint;
+  /** The compliance key the input was minted under; the pool's current key when omitted. */
+  cMint?: AffinePoint;
   /** Proves the assembled inputs; the withdraw circuit when omitted (a rule circuit of the withdraw family otherwise). */
   prove?: (inputs: WithdrawInputs) => Promise<ProofData>;
 }
@@ -110,7 +112,8 @@ export class RealProofPool {
     readonly pool: DarkPool,
     readonly keystore: Keystore,
     readonly token: MockERC20,
-    readonly c: AffinePoint,
+    /** The pool's current compliance key: statements and new notes use it. Reassign after a rotation. */
+    public c: AffinePoint,
     readonly chainId: bigint,
     readonly asset: bigint,
     readonly mirror: PoolMirror,
@@ -247,13 +250,13 @@ export class RealProofPool {
     return keystoreOf(s, this.accountLeaf, this.ksTree.path(s.account.slot));
   }
 
-  /** The spend authority of `s` over message `m`: keys, keystore witness, the pool's compliance key, signature. */
-  async spender(s: Spender, m: bigint) {
+  /** The spend authority of `s` over message `m`: keys, keystore witness, the input's mint key, signature. */
+  async spender(s: Spender, m: bigint, cMint: AffinePoint = this.c) {
     return {
       ak: s.ak,
       nk: s.nk,
       keystore: this.ksWitness(s),
-      cMint: this.c,
+      cMint,
       signature: await sign(s, m),
     };
   }
@@ -361,7 +364,7 @@ export class RealProofPool {
         packParents(args.input.index, 0n),
       ));
     const m = await messages.withdraw(
-      await spendNullifier(args.input, this.c),
+      await spendNullifier(args.input, args.cMint ?? this.c),
       await noteLeaf(change.note),
       args.value,
       asset,
@@ -371,7 +374,7 @@ export class RealProofPool {
       context,
       recipient: BigInt(args.recipient),
       withdrawValue: args.value,
-      spender: await this.spender(s, m),
+      spender: await this.spender(s, m, args.cMint),
       input: this.mirror.input(args.input),
       change,
     });
