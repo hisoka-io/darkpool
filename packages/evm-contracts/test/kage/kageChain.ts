@@ -9,12 +9,15 @@ import {
   proveSwapSettle,
   swapBoundHash,
   type ProofData,
+  type SwapFee,
   type SwapIntentProof,
 } from "@hisoka/prover";
 import {
+  fixedBase,
   swapIntentMessage,
   swapSettleMessage,
   swapTerms,
+  type AffinePoint,
 } from "@hisoka/wallets/note";
 import type {
   KageSettlement,
@@ -25,7 +28,11 @@ import type {
 import { NO_BOUND } from "../helpers/settlementFixtures";
 import { assetId as assetIdOf, dataHash } from "../helpers/statement";
 import {
+  PARENTS_HIDDEN,
+  freshEph,
+  keySpender,
   noteLeaf,
+  outputNote,
   packParents,
   selfOutput,
   spendNullifier,
@@ -199,17 +206,49 @@ export interface RealSwap {
   publicInputs: string[];
   maker: SwapSide;
   taker: SwapSide;
-  /** Taker change, taker received, maker received, maker change, as the pool inserts them. */
+  /** Taker change, taker received, maker received, maker change, taker fee, maker fee, as the pool inserts them. */
   outputs: Owned[];
+  /** The fee payees the settle actually paid, taker's first, with each one's view key. */
+  payees: [Payee, Payee];
+}
+
+/** A solver: the spender a fee note is owned by, and the view key the fee's CEK is wrapped to. */
+export interface Payee {
+  spender: Spender;
+  viewSecret: bigint;
+  view: AffinePoint;
+}
+
+export async function payee(ask: bigint, nk: bigint): Promise<Payee> {
+  const viewSecret = 0x71e3n + nk;
+  return {
+    spender: await keySpender(ask, nk),
+    viewSecret,
+    view: await fixedBase(viewSecret),
+  };
+}
+
+/** A fee leg the settle mints in place of the one a party signed. */
+export interface FeeOverride {
+  value?: bigint;
+  payee?: Payee;
 }
 
 export interface SwapTermsArgs {
   taker: Owned;
   maker: Owned;
+  /** Everything the taker parts with, its fee included. */
   giveValue: bigint;
   receivedValue: bigint;
   takerMinReturn: bigint;
   makerMinReturn: bigint;
+  /** The solver fee each side signs (0 when omitted) and the payee both name. */
+  takerFee?: bigint;
+  makerFee?: bigint;
+  solver?: Payee;
+  /** What the maker's settle mints instead of the signed fee legs, for the refusal tests. */
+  settleTakerFee?: FeeOverride;
+  settleMakerFee?: FeeOverride;
   /** Each side's expiry, in seconds after its proof time; the keystore window at most. */
   life?: bigint;
   /** Seconds the chain advances between the taker's intent proof and the maker's settle proof: a resting order. */
@@ -218,10 +257,36 @@ export interface SwapTermsArgs {
 
 const LOW_64 = (1n << 64n) - 1n;
 
+async function feeLeg(
+  c: AffinePoint,
+  assetId: bigint,
+  value: bigint,
+  to: Payee,
+): Promise<SwapFee> {
+  const eph = freshEph();
+  return {
+    note: await outputNote({
+      c,
+      eph,
+      owner: to.spender.owner,
+      assetId,
+      value,
+      parents: PARENTS_HIDDEN,
+    }),
+    eph,
+    payeeIsAccount: false,
+    payeeAk: to.spender.ak,
+    payeeHandle: 0n,
+    payeeNkX: to.spender.nkPub.x,
+    payeeView: to.view,
+  };
+}
+
 /**
- * Proves one swap against the pool's current root: the taker gives `giveValue` of its note's asset for
- * `receivedValue` of the maker's, both sides bound to this chain, the pool, the settle id and the module as the only
- * submitter. The taker's change and received outputs and the maker's received output and change are self notes.
+ * Proves one swap against the pool's current root: the taker gives `giveValue` of its note's asset (its fee included)
+ * for `receivedValue` of the maker's, both sides bound to this chain, the pool, the settle id and the module as the
+ * only submitter. The taker's change and received outputs and the maker's received output and change are self notes;
+ * the settle mints each side's fee note, in the asset it gives, to the solver.
  */
 export async function proveSwap(
   chain: KageChain,
@@ -268,20 +333,37 @@ export async function proveSwap(
 
   const takerSalt = BigInt(ethers.id(`taker salt ${s.taker.index}`)) >> 8n;
   const makerSalt = BigInt(ethers.id(`maker salt ${s.maker.index}`)) >> 8n;
+  const solver = s.solver ?? (await payee(0x501e7n, 0x8501e7n));
+  const takerFee = s.takerFee ?? 0n;
+  const makerFee = s.makerFee ?? 0n;
   const takerTerms = await swapTerms({
     giveAssetId: giveAsset,
     giveValue: s.giveValue,
     wantAssetId: wantAsset,
     minReturn: s.takerMinReturn,
+    feeValue: takerFee,
+    feePayeeOwner: solver.spender.owner,
+    feePayeeTag: solver.view.x,
     salt: takerSalt,
   });
   const makerTerms = await swapTerms({
     giveAssetId: wantAsset,
-    giveValue: s.receivedValue,
+    giveValue: s.receivedValue + makerFee,
     wantAssetId: giveAsset,
     minReturn: s.makerMinReturn,
+    feeValue: makerFee,
+    feePayeeOwner: solver.spender.owner,
+    feePayeeTag: solver.view.x,
     salt: makerSalt,
   });
+  const paidTaker = {
+    value: s.settleTakerFee?.value ?? takerFee,
+    payee: s.settleTakerFee?.payee ?? solver,
+  };
+  const paidMaker = {
+    value: s.settleMakerFee?.value ?? makerFee,
+    payee: s.settleMakerFee?.payee ?? solver,
+  };
 
   const t = s.taker.owner;
   const takerParents = packParents(s.taker.index, 0n);
@@ -327,16 +409,18 @@ export async function proveSwap(
     m,
     rp.c,
     giveAsset,
-    s.giveValue,
+    s.giveValue - paidTaker.value,
     makerParents,
   );
   const mChange = await selfOutput(
     m,
     rp.c,
     wantAsset,
-    s.maker.note.value - s.receivedValue,
+    s.maker.note.value - s.receivedValue - paidMaker.value,
     makerParents,
   );
+  const tFee = await feeLeg(rp.c, giveAsset, paidTaker.value, paidTaker.payee);
+  const mFee = await feeLeg(rp.c, wantAsset, paidMaker.value, paidMaker.payee);
   const maker = await side(m, makerTerms);
   const makerMessage = await swapSettleMessage(
     await spendNullifier(s.maker, rp.c),
@@ -350,6 +434,7 @@ export async function proveSwap(
     intent,
     takerMinReturn: s.takerMinReturn,
     takerSalt,
+    takerFee: tFee,
     spend: {
       ...(await rp.spender(m, makerMessage)),
       noteIn: makerInput.note,
@@ -358,6 +443,7 @@ export async function proveSwap(
     },
     makerMinReturn: s.makerMinReturn,
     makerSalt,
+    makerFee: mFee,
     received: mReceived,
     change: mChange,
   });
@@ -379,13 +465,16 @@ export async function proveSwap(
       owned(tReceived, t),
       owned(mReceived, m),
       owned(mChange, m),
+      owned(tFee, paidTaker.payee.spender),
+      owned(mFee, paidMaker.payee.spender),
     ],
+    payees: [paidTaker.payee, paidMaker.payee],
   };
 }
 
-/** The four outputs at the leaf indexes the settlement inserted them at. */
+/** The six outputs at the leaf indexes the settlement inserted them at. */
 export function placed(swap: RealSwap, indexes: readonly number[]): Owned[] {
-  if (indexes.length !== 4)
-    throw new Error(`a settlement inserts four notes, saw ${indexes.length}`);
+  if (indexes.length !== 6)
+    throw new Error(`a settlement inserts six notes, saw ${indexes.length}`);
   return swap.outputs.map((o, i) => ({ ...o, index: BigInt(indexes[i]) }));
 }

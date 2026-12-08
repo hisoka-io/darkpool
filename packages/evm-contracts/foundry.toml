@@ -1,7 +1,7 @@
 # Foundry is used ONLY for stateful invariant fuzzing of the money paths (DarkPool ledger/nullifier/memo
 # invariants and MerkleTreeLib root retention). Hardhat remains the primary toolchain for unit/integration/e2e.
 # The generated verifiers are skipped because the invariants drive DarkPool behind StubVerifier, so the ~30k-line
-# UltraHonk contracts would only cost compile time.
+# UltraHonk contracts would only cost compile time; VerifierFailClosed.t.sol imports the one it exercises.
 [profile.default]
 src = "contracts"
 out = "foundry-out"

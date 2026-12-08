@@ -3,7 +3,7 @@ import { FR_MODULUS, type AffinePoint, type Note } from "@hisoka/wallets/note";
 import { KS_DEPTH } from "@hisoka/wallets/keystore";
 import { ProofInputError } from "../../errors.js";
 import type { SpendContext, SpendKeystore } from "../../notes.js";
-import type { SwapOutput, SwapSpend } from "./types.js";
+import type { SwapFee, SwapOutput, SwapSpend } from "./types.js";
 
 export const TREE_DEPTH = 32;
 const TWO_POW_64 = 1n << 64n;
@@ -131,6 +131,20 @@ export function spendInput(circuit: string, s: SwapSpend): InputMap {
     path_in: path(circuit, "path", s.path, TREE_DEPTH),
     sig_r: point(circuit, "signature.r", s.signature.r),
     sig_z: field(circuit, "signature.z", s.signature.z),
+  };
+}
+
+export function feeInput(circuit: string, name: string, f: SwapFee): InputMap {
+  return {
+    note: noteInput(circuit, `${name}.note`, f.note),
+    eph: field(circuit, `${name}.eph`, f.eph),
+    payee: {
+      is_account: f.payeeIsAccount,
+      ak: point(circuit, `${name}.payeeAk`, f.payeeAk),
+      handle: field(circuit, `${name}.payeeHandle`, f.payeeHandle),
+      nk_x: field(circuit, `${name}.payeeNkX`, f.payeeNkX),
+      view: point(circuit, `${name}.payeeView`, f.payeeView),
+    },
   };
 }
 

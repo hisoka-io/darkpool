@@ -1,5 +1,9 @@
 import type { AffinePoint, Note, SchnorrSignature } from "@hisoka/wallets/note";
-import type { SpendContext, SpendKeystore } from "../../notes.js";
+import type {
+  PaymentOutput,
+  SpendContext,
+  SpendKeystore,
+} from "../../notes.js";
 
 /** One party's input and its spend authority, signed over that party's side of the swap. */
 export interface SwapSpend {
@@ -19,6 +23,12 @@ export interface SwapOutput {
   eph: bigint;
   blind: bigint;
 }
+
+/**
+ * One side's solver fee: a payment the settle mints, without a memo, in the asset that side gives, to the payee its
+ * signed terms name. Its value and payee enter that side's terms commitment.
+ */
+export type SwapFee = Omit<PaymentOutput, "memo">;
 
 export interface SwapIntentInputs {
   context: SpendContext;
@@ -43,9 +53,11 @@ export interface SwapSettleInputs {
   intent: SwapIntentProof;
   takerMinReturn: bigint;
   takerSalt: bigint;
+  takerFee: SwapFee;
   spend: SwapSpend;
   makerMinReturn: bigint;
   makerSalt: bigint;
+  makerFee: SwapFee;
   received: SwapOutput;
   change: SwapOutput;
 }
