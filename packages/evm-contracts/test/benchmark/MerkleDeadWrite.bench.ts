@@ -1,84 +1,54 @@
 import { expect } from "chai";
-import { ethers, upgrades } from "hardhat";
-import type { DarkPool, MockERC20 } from "../../typechain-types";
-import { COMPLIANCE_PK } from "../helpers/fixtures";
 import { bitLength, leafAt, deployMerkleHarness } from "../helpers/merkleTree";
-import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { deployStubbedPool } from "../helpers/settlementFixtures";
+import {
+  CIRCUIT,
+  OPEN_CONTEXT,
+  currentSpendWords,
+  depositStatement,
+  spendStatement,
+} from "../helpers/statement";
 
 // MERKLE_GAS=1 npx hardhat test test/benchmark/MerkleDeadWrite.bench.ts
 const run = process.env.MERKLE_GAS ? describe : describe.skip;
 
 async function deployStubbedDarkPool() {
-  const [deployer, alice, hardPauser] = await ethers.getSigners();
-
-  const poseidon2 = await (
-    await ethers.getContractFactory("Poseidon2")
-  ).deploy();
-  const stub = await (await ethers.getContractFactory("StubVerifier")).deploy();
-  const stubAddr = await stub.getAddress();
-
-  const token = (await (
-    await ethers.getContractFactory("MockERC20")
-  ).deploy("Mock", "MCK", 18)) as unknown as MockERC20;
-  await token.mint(alice.address, ethers.parseEther("10000"));
-
-  const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
-    libraries: await deployDarkPoolLibraries(await poseidon2.getAddress()),
-  });
-
-  const darkPool = (await upgrades.deployProxy(
-    DarkPoolFactory,
-    [
-      [
-        ...Array<string>(10).fill(stubAddr),
-        COMPLIANCE_PK[0],
-        COMPLIANCE_PK[1],
-        0,
-        deployer.address,
-        deployer.address,
-        deployer.address,
-        deployer.address,
-        hardPauser.address,
-      ],
-    ],
-    { kind: "uups", unsafeAllow: ["external-library-linking"] },
-  )) as unknown as DarkPool;
-  await darkPool.waitForDeployment();
-
-  const initGas = (await darkPool.deploymentTransaction()!.wait())!.gasUsed;
-  await token
-    .connect(alice)
-    .approve(await darkPool.getAddress(), ethers.MaxUint256);
-
-  return { darkPool, token, alice, initGas };
+  const pool = await deployStubbedPool();
+  const deployTx = pool.darkPool.deploymentTransaction();
+  if (deployTx === null) throw new Error("pool proxy has no deployment");
+  const receipt = await deployTx.wait();
+  if (receipt === null) throw new Error("pool proxy deployment not mined");
+  const asset = await pool.token.getAddress();
+  return { ...pool, asset, alice: pool.admin, initGas: receipt.gasUsed };
 }
 
-/** deposit = 1 insert. Layout: [0,1] compliance; [2] leaf; [3,4] eph; [5] value; [6] asset; [7..13] ct. */
-function depositInputs(leaf: string, asset: string): string[] {
-  const inputs = Array<string>(14).fill(ethers.ZeroHash);
-  inputs[0] = ethers.zeroPadValue(ethers.toBeHex(COMPLIANCE_PK[0]), 32);
-  inputs[1] = ethers.zeroPadValue(ethers.toBeHex(COMPLIANCE_PK[1]), 32);
-  inputs[2] = leaf;
-  inputs[5] = ethers.zeroPadValue(ethers.toBeHex(1n), 32);
-  inputs[6] = ethers.zeroPadValue(asset, 32);
-  return inputs;
+type Pool = Awaited<ReturnType<typeof deployStubbedDarkPool>>;
+
+/** deposit = 1 insert of `leaf`. */
+async function deposit(p: Pool, leaf: string) {
+  return (
+    await p.darkPool
+      .connect(p.alice)
+      .deposit(
+        "0x",
+        await depositStatement(p.darkPool, p.asset, 1n, leaf),
+        OPEN_CONTEXT,
+      )
+  ).wait();
 }
 
-/** split = 2 inserts. Layout: [0,1] compliance; [2] nullifier; [3] root; [4] out1; [14] out2. */
-function splitInputs(
-  nullifier: string,
-  root: string,
-  out1: string,
-  out2: string,
-): string[] {
-  const inputs = Array<string>(24).fill(ethers.ZeroHash);
-  inputs[0] = ethers.zeroPadValue(ethers.toBeHex(COMPLIANCE_PK[0]), 32);
-  inputs[1] = ethers.zeroPadValue(ethers.toBeHex(COMPLIANCE_PK[1]), 32);
-  inputs[2] = nullifier;
-  inputs[3] = root;
-  inputs[4] = out1;
-  inputs[14] = out2;
-  return inputs;
+/** split = 2 inserts. Layout: spend prefix [0..5]; [6] nullifier; [7] root; [8] out1; [15] out2. */
+async function split(p: Pool, nullifier: string, out1: string, out2: string) {
+  const pi = spendStatement(
+    CIRCUIT.SPLIT,
+    await currentSpendWords(p.darkPool, p.keystore),
+  );
+  pi[6] = nullifier;
+  pi[8] = out1;
+  pi[15] = out2;
+  return (
+    await p.darkPool.connect(p.alice).split("0x", pi, OPEN_CONTEXT)
+  ).wait();
 }
 
 const rows: string[] = [];
@@ -159,66 +129,40 @@ run("MerkleTreeLib: dead-write gas", function () {
   });
 
   it("DarkPool: initialize (genesis insert), deposit, split - empty and pre-filled", async function () {
-    const { darkPool, token, alice, initGas } = await deployStubbedDarkPool();
-    const asset = await token.getAddress();
+    const p = await deployStubbedDarkPool();
+    const { darkPool, initGas } = p;
     report("DarkPool proxy deploy + initialize", initGas);
 
-    const dep1 = await (
-      await darkPool
-        .connect(alice)
-        .deposit("0x", depositInputs(leafAt(1_000_001), asset))
-    ).wait();
+    const dep1 = await deposit(p, leafAt(1_000_001));
     report("deposit @ empty tree (leafIndex 1)", dep1!.gasUsed);
 
-    const root1 = await darkPool.getCurrentRoot();
-    const split1 = await (
-      await darkPool
-        .connect(alice)
-        .split(
-          "0x",
-          splitInputs(
-            leafAt(2_000_001),
-            root1,
-            leafAt(1_000_002),
-            leafAt(1_000_003),
-          ),
-        )
-    ).wait();
+    const split1 = await split(
+      p,
+      leafAt(2_000_001),
+      leafAt(1_000_002),
+      leafAt(1_000_003),
+    );
     report("split @ empty tree (leafIndex 2,3)", split1!.gasUsed);
 
     const PREFILL = 500;
     for (let i = 0; i < PREFILL; i++) {
-      await darkPool
-        .connect(alice)
-        .deposit("0x", depositInputs(leafAt(3_000_000 + i), asset));
+      await deposit(p, leafAt(3_000_000 + i));
     }
     const nextIdx = Number(await darkPool.getNextLeafIndex());
 
-    const dep2 = await (
-      await darkPool
-        .connect(alice)
-        .deposit("0x", depositInputs(leafAt(4_000_001), asset))
-    ).wait();
+    const dep2 = await deposit(p, leafAt(4_000_001));
     report(
       `deposit @ pre-filled (leafIndex ${nextIdx}, bitLen ${bitLength(nextIdx)})`,
       dep2!.gasUsed,
     );
 
-    const root2 = await darkPool.getCurrentRoot();
     const nextIdx2 = Number(await darkPool.getNextLeafIndex());
-    const split2 = await (
-      await darkPool
-        .connect(alice)
-        .split(
-          "0x",
-          splitInputs(
-            leafAt(2_000_002),
-            root2,
-            leafAt(4_000_002),
-            leafAt(4_000_003),
-          ),
-        )
-    ).wait();
+    const split2 = await split(
+      p,
+      leafAt(2_000_002),
+      leafAt(4_000_002),
+      leafAt(4_000_003),
+    );
     report(
       `split @ pre-filled (leafIndex ${nextIdx2},${nextIdx2 + 1})`,
       split2!.gasUsed,
