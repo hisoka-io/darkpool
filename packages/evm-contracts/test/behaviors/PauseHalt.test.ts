@@ -1,27 +1,26 @@
 import { expect } from "chai";
+import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import { BytesLike } from "ethers";
-import { deployDarkPoolFixture } from "../helpers/fixtures";
+import { deployStubbedPool } from "../helpers/settlementFixtures";
+import { OPEN_CONTEXT } from "../helpers/statement";
 
 // whenNotPaused runs before proof verification, so dropping it from one entrypoint silently defeats the halt there.
-describe("DarkPool: soft pause halts every money entrypoint except the hatch (withdraw, memo claim)", function () {
+describe("DarkPool: soft pause halts every money entrypoint except the hatch (withdraw, withdrawFee)", function () {
   it("reverts EnforcedPause on all spend/claim paths while paused", async function () {
-    const { darkPool, deployer, alice } = await loadFixture(
-      deployDarkPoolFixture,
-    );
-    await darkPool.connect(deployer).pause();
+    const { darkPool, admin, pauser, user, token } =
+      await loadFixture(deployStubbedPool);
+    await darkPool.connect(pauser).pause();
 
     const p = "0x";
     const pi: BytesLike[] = [];
+    const ctx = OPEN_CONTEXT;
     const proofCalls: Array<() => Promise<unknown>> = [
-      () => darkPool.connect(alice).deposit(p, pi),
-      () => darkPool.connect(alice).privateTransfer(p, pi),
-      () => darkPool.connect(alice).split(p, pi),
-      () => darkPool.connect(alice).join(p, pi),
-      () => darkPool.connect(alice).transferMultisig(p, pi),
-      () => darkPool.connect(alice).splitMultisig(p, pi),
-      () => darkPool.connect(alice).joinMultisig(p, pi),
-      () => darkPool.connect(alice).settle(p, pi),
+      () => darkPool.connect(user).deposit(p, pi, ctx),
+      () => darkPool.connect(user).privateTransfer(p, pi, ctx),
+      () => darkPool.connect(user).split(p, pi, ctx),
+      () => darkPool.connect(user).join(p, pi, ctx),
+      () => darkPool.connect(user).settle(p, pi),
     ];
     for (const call of proofCalls) {
       await expect(call()).to.be.revertedWithCustomError(
@@ -31,23 +30,20 @@ describe("DarkPool: soft pause halts every money entrypoint except the hatch (wi
     }
     await expect(
       darkPool
-        .connect(alice)
-        .publicTransfer(1n, 2n, await darkPool.getAddress(), 100n, 0n, 0n),
+        .connect(user)
+        .publicTransfer(1n, 2n, await token.getAddress(), 100n, 0n, 0n),
     ).to.be.revertedWithCustomError(darkPool, "EnforcedPause");
 
-    // The hatch passes the pause check and fails later, on the empty input array.
-    for (const call of [
-      () => darkPool.connect(alice).withdraw(p, pi),
-      () => darkPool.connect(alice).withdrawMultisig(p, pi),
-      () => darkPool.connect(alice).publicClaim(p, pi),
-    ]) {
-      await expect(call()).to.be.revertedWithCustomError(
-        darkPool,
-        "InvalidInputsLength",
-      );
-    }
+    // The hatch passes the pause check and fails later: withdraw on the empty input array, withdrawFee on the
+    // missing paired action it reads before the inputs.
+    await expect(
+      darkPool.connect(user).withdraw(p, pi, ctx, ethers.ZeroHash),
+    ).to.be.revertedWithCustomError(darkPool, "InvalidInputsLength");
+    await expect(
+      darkPool.connect(user).withdrawFee(p, pi, ctx, ethers.ZeroHash),
+    ).to.be.revertedWithCustomError(darkPool, "FeeNotPaired");
 
-    await darkPool.connect(deployer).unpause();
+    await darkPool.connect(admin).unpause();
     expect(await darkPool.paused()).to.equal(false);
   });
 });

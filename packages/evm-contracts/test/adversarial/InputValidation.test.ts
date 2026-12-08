@@ -1,123 +1,174 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { deployStubbedPool, StubbedPool } from "../helpers/settlementFixtures";
 import {
-  deployDarkPoolFixture,
-  COMPLIANCE_PK,
-  makeDeposit,
-} from "../helpers/fixtures";
+  CIRCUIT,
+  OPEN_CONTEXT,
+  STATEMENT_LENGTH,
+  SpendWords,
+  assetId,
+  b32,
+  currentSpendWords,
+  depositStatement,
+  spendStatement,
+} from "../helpers/statement";
 
-const DUMMY_PROOF = new Uint8Array(32);
-const randomBytes32 = () => ethers.hexlify(ethers.randomBytes(32));
+const NO_PROOF = "0x";
+const randomWords = (n: number): string[] =>
+  Array.from({ length: n }, () => ethers.hexlify(ethers.randomBytes(32)));
+
+interface Fixture extends StubbedPool {
+  asset: bigint;
+}
+
+async function fixture(): Promise<Fixture> {
+  const f = await deployStubbedPool();
+  const token = await f.token.getAddress();
+  await f.darkPool.deposit(
+    NO_PROOF,
+    await depositStatement(f.darkPool, token, 100n),
+    OPEN_CONTEXT,
+  );
+  await f.darkPool.checkpoint();
+  const chainId = (await ethers.provider.getNetwork()).chainId;
+  return { ...f, asset: assetId(token, chainId) };
+}
+
+async function words(f: Fixture): Promise<SpendWords> {
+  return currentSpendWords(f.darkPool, f.keystore);
+}
+
+function withdrawStatement(f: Fixture, w: SpendWords): string[] {
+  return spendStatement(CIRCUIT.WITHDRAW, w, {
+    recipient: f.user.address,
+    value: 1n,
+    asset: f.asset,
+    intent: ethers.ZeroHash,
+  });
+}
 
 describe("Adversarial: Input Validation & Pre-checks", function () {
-  async function fixture() {
-    const data = await deployDarkPoolFixture();
-    await makeDeposit(data.darkPool, data.token, data.alice, 100n);
-    return data;
-  }
-
   describe("Input Array Lengths", function () {
     it("should reject Deposit with invalid input length", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
-
-      const tooShort = Array(12).fill(randomBytes32());
-      const tooLong = Array(14).fill(randomBytes32());
+      const { darkPool, user } = await loadFixture(fixture);
+      const n = STATEMENT_LENGTH[CIRCUIT.DEPOSIT];
 
       await expect(
-        darkPool.connect(alice).deposit(DUMMY_PROOF, tooShort),
+        darkPool
+          .connect(user)
+          .deposit(NO_PROOF, randomWords(n - 1), OPEN_CONTEXT),
       ).to.be.revertedWithCustomError(darkPool, "InvalidInputsLength");
 
       await expect(
-        darkPool.connect(alice).deposit(DUMMY_PROOF, tooLong),
+        darkPool
+          .connect(user)
+          .deposit(NO_PROOF, randomWords(n + 1), OPEN_CONTEXT),
       ).to.be.revertedWithCustomError(darkPool, "InvalidInputsLength");
     });
 
     it("should reject Withdraw with invalid input length", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
-
-      const tooShort = Array(16).fill(randomBytes32());
+      const { darkPool, user } = await loadFixture(fixture);
+      const tooShort = randomWords(STATEMENT_LENGTH[CIRCUIT.WITHDRAW] - 1);
 
       await expect(
-        darkPool.connect(alice).withdraw(DUMMY_PROOF, tooShort),
+        darkPool
+          .connect(user)
+          .withdraw(NO_PROOF, tooShort, OPEN_CONTEXT, ethers.ZeroHash),
       ).to.be.revertedWithCustomError(darkPool, "InvalidInputsLength");
     });
 
     it("should reject Private Transfer with invalid input length", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
-
-      const tooShort = Array(23).fill(randomBytes32());
+      const { darkPool, user } = await loadFixture(fixture);
+      const tooShort = randomWords(STATEMENT_LENGTH[CIRCUIT.TRANSFER] - 1);
 
       await expect(
-        darkPool.connect(alice).privateTransfer(DUMMY_PROOF, tooShort),
+        darkPool
+          .connect(user)
+          .privateTransfer(NO_PROOF, tooShort, OPEN_CONTEXT),
       ).to.be.revertedWithCustomError(darkPool, "InvalidInputsLength");
     });
 
     it("should reject Join with invalid input length", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
+      const { darkPool, user } = await loadFixture(fixture);
       await expect(
-        darkPool.connect(alice).join(DUMMY_PROOF, []),
+        darkPool.connect(user).join(NO_PROOF, [], OPEN_CONTEXT),
       ).to.be.revertedWithCustomError(darkPool, "InvalidInputsLength");
     });
 
     it("should reject Split with invalid input length", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
+      const { darkPool, user } = await loadFixture(fixture);
       await expect(
-        darkPool.connect(alice).split(DUMMY_PROOF, []),
+        darkPool.connect(user).split(NO_PROOF, [], OPEN_CONTEXT),
       ).to.be.revertedWithCustomError(darkPool, "InvalidInputsLength");
     });
   });
 
   describe("Compliance Key Binding", function () {
     it("Deposit: should reject invalid Compliance Key X", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
-      const inputs = Array(13).fill(randomBytes32());
-
-      inputs[0] = ethers.ZeroHash;
+      const { darkPool, user, token } = await loadFixture(fixture);
+      const inputs = await depositStatement(
+        darkPool,
+        await token.getAddress(),
+        1n,
+      );
+      inputs[1] = ethers.ZeroHash;
 
       await expect(
-        darkPool.connect(alice).deposit(DUMMY_PROOF, inputs),
+        darkPool.connect(user).deposit(NO_PROOF, inputs, OPEN_CONTEXT),
       ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
     });
 
     it("Withdraw: should reject invalid Compliance Key Y", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
-      const inputs = Array(17).fill(randomBytes32());
-
-      inputs[6] = await darkPool.getCurrentRoot();
-
-      inputs[3] = ethers.zeroPadValue(ethers.toBeHex(COMPLIANCE_PK[0]), 32);
-      inputs[4] = ethers.ZeroHash;
+      const f = await loadFixture(fixture);
+      const w = await words(f);
+      w.compliance = [w.compliance[0], 0n];
 
       await expect(
-        darkPool.connect(alice).withdraw(DUMMY_PROOF, inputs),
-      ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
+        f.darkPool
+          .connect(f.user)
+          .withdraw(
+            NO_PROOF,
+            withdrawStatement(f, w),
+            OPEN_CONTEXT,
+            ethers.ZeroHash,
+          ),
+      ).to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyStale");
     });
 
     it("Transfer: should reject invalid Compliance Key", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
-      const inputs = Array(24).fill(randomBytes32());
-
-      inputs[3] = await darkPool.getCurrentRoot();
-
-      inputs[0] = ethers.ZeroHash;
+      const f = await loadFixture(fixture);
+      const w = await words(f);
+      w.compliance = [0n, w.compliance[1]];
 
       await expect(
-        darkPool.connect(alice).privateTransfer(DUMMY_PROOF, inputs),
-      ).to.be.revertedWithCustomError(darkPool, "ComplianceKeyStale");
+        f.darkPool
+          .connect(f.user)
+          .privateTransfer(
+            NO_PROOF,
+            spendStatement(CIRCUIT.TRANSFER, w),
+            OPEN_CONTEXT,
+          ),
+      ).to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyStale");
     });
   });
 
   describe("Merkle Root Verification", function () {
     it("should reject unknown Merkle Roots", async function () {
-      const { darkPool, alice } = await loadFixture(fixture);
-
-      const inputs = Array(17).fill(randomBytes32());
-      inputs[6] = ethers.hexlify(ethers.randomBytes(32));
+      const f = await loadFixture(fixture);
+      const w = await words(f);
+      w.root = b32(BigInt(ethers.hexlify(ethers.randomBytes(31))));
 
       await expect(
-        darkPool.connect(alice).withdraw(DUMMY_PROOF, inputs),
-      ).to.be.revertedWithCustomError(darkPool, "InvalidRoot");
+        f.darkPool
+          .connect(f.user)
+          .withdraw(
+            NO_PROOF,
+            withdrawStatement(f, w),
+            OPEN_CONTEXT,
+            ethers.ZeroHash,
+          ),
+      ).to.be.revertedWithCustomError(f.darkPool, "InvalidRoot");
     });
   });
 });
