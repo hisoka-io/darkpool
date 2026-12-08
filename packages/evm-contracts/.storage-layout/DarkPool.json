@@ -166,22 +166,6 @@
         "type": "t_address"
       }
     ],
-    "erc7201:hisoka.darkpool.memos": [
-      {
-        "contract": "DarkPool",
-        "label": "isValidPublicMemo",
-        "slot": "0",
-        "offset": 0,
-        "type": "t_mapping(t_bytes32,t_bool)"
-      },
-      {
-        "contract": "DarkPool",
-        "label": "isPublicMemoSpent",
-        "slot": "1",
-        "offset": 0,
-        "type": "t_mapping(t_bytes32,t_bool)"
-      }
-    ],
     "erc7201:hisoka.darkpool.nullifiers": [
       {
         "contract": "DarkPool",
@@ -189,6 +173,15 @@
         "slot": "0",
         "offset": 0,
         "type": "t_mapping(t_bytes32,t_bool)"
+      }
+    ],
+    "erc7201:hisoka.darkpool.postings": [
+      {
+        "contract": "DarkPool",
+        "label": "escrows",
+        "slot": "0",
+        "offset": 0,
+        "type": "t_mapping(t_bytes32,t_bytes32)"
       }
     ],
     "erc7201:hisoka.darkpool.settlement": [
@@ -340,6 +333,10 @@
     },
     "t_mapping(t_bytes32,t_bool)": {
       "label": "mapping(bytes32 => bool)",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_bytes32,t_bytes32)": {
+      "label": "mapping(bytes32 => bytes32)",
       "numberOfBytes": "32"
     },
     "t_mapping(t_bytes32,t_struct(RoleData)_storage)": {
@@ -640,24 +637,6 @@
         }
       ]
     },
-    "t_struct(MemoStorage)_storage": {
-      "label": "struct DarkPool.MemoStorage",
-      "numberOfBytes": "64",
-      "members": [
-        {
-          "label": "isValidPublicMemo",
-          "slot": "0",
-          "offset": 0,
-          "type": "t_mapping(t_bytes32,t_bool)"
-        },
-        {
-          "label": "isPublicMemoSpent",
-          "slot": "1",
-          "offset": 0,
-          "type": "t_mapping(t_bytes32,t_bool)"
-        }
-      ]
-    },
     "t_struct(NullifierStorage)_storage": {
       "label": "struct DarkPool.NullifierStorage",
       "numberOfBytes": "32",
@@ -679,6 +658,18 @@
           "slot": "0",
           "offset": 0,
           "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(PostingStorage)_storage": {
+      "label": "struct DarkPool.PostingStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "label": "escrows",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_mapping(t_bytes32,t_bytes32)"
         }
       ]
     },

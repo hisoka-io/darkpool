@@ -89,6 +89,12 @@ contract DarkPoolStorageBaseline is
         uint256 previousHookRoot;
     }
 
+    /// @dev Public-payer escrows by leaf.
+    /// @custom:storage-location erc7201:hisoka.darkpool.postings
+    struct PostingStorage {
+        mapping(bytes32 => bytes32) escrows;
+    }
+
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
     /// @custom:storage-location erc7201:openzeppelin.storage.ReentrancyGuard
     struct ReentrancyStorage {
@@ -119,6 +125,9 @@ contract DarkPoolStorageBaseline is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.context")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant CONTEXT_LOCATION =
         0xd777158ad33e2ceaf6661c7edba2dcca45fac87c84c9317860176be52cd12600;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.postings")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant POSTINGS_LOCATION =
+        0x268d6170488ef83b46817702b5c224ecb3ecc7801729146ccfe2adc7e28aa600;
     // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;

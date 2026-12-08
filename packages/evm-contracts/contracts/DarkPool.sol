@@ -5,10 +5,9 @@ import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
 import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
 import {NoteLib} from "./libraries/NoteLib.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_COUNT, statementLength} from "./libraries/CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_COUNT, statementLength} from "./libraries/CircuitIds.sol";
 import {IDarkPool} from "./interfaces/IDarkPool.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
-import {IAssetPolicy} from "./interfaces/IAssetPolicy.sol";
 import {IDarkPoolSettlement} from "./interfaces/IDarkPoolSettlement.sol";
 import {ExitControls} from "./exit/ExitControls.sol";
 
@@ -118,6 +117,11 @@ contract DarkPool is
     error PostingCoreMismatch(uint256 index, bytes32 core, bytes32 posted);
     error CompletionBelowMinimum(bytes32 core, uint256 value, uint256 minValue);
     error CompletionBalanceFell(address asset, uint256 mark, uint256 balance);
+    error PostingRefundUnset();
+    error PostingExpiryPassed(uint64 expiry);
+    error PostingLeafUsed(bytes32 leaf);
+    error PostingNotOpen(bytes32 leaf);
+    error PostingRefundNotOpen(bytes32 leaf, uint256 opensAt);
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -129,6 +133,22 @@ contract DarkPool is
     /// @dev Emitted right after the NewNote of a leaf an adaptor spend completed: the core that leaf completes, which a
     ///      decryptor needs as the note's keystream seed and which only the completing transaction names.
     event NoteCompleted(uint256 indexed leafIndex, bytes32 indexed core);
+
+    /// @dev A public payer escrowed `value` for `leaf` = H_LEAF([core, asset_id, value]) under the posting terms.
+    event PostingPaid(
+        bytes32 indexed leaf,
+        bytes32 indexed core,
+        uint256 assetId,
+        uint256 value,
+        uint256 minValue,
+        address refundTo,
+        uint64 expiry
+    );
+    event PostingRefunded(
+        bytes32 indexed leaf,
+        address refundTo,
+        uint256 value
+    );
 
     /// @dev Every action's 64-byte sender record, bound into its proof through data_hash.
     event SenderRecord(uint256 record0, uint256 record1);
@@ -262,6 +282,13 @@ contract DarkPool is
         uint256 previousHookRoot;
     }
 
+    /// @dev Public-payer escrows by leaf: zero never used, then the terms' posting action parameters while open, then
+    ///      ESCROW_CLOSED for good once completed or refunded, so a leaf escrows at most once.
+    /// @custom:storage-location erc7201:hisoka.darkpool.postings
+    struct PostingStorage {
+        mapping(bytes32 => bytes32) escrows;
+    }
+
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
     /// @custom:storage-location erc7201:openzeppelin.storage.ReentrancyGuard
     struct ReentrancyStorage {
@@ -292,6 +319,9 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.context")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant CONTEXT_LOCATION =
         0xd777158ad33e2ceaf6661c7edba2dcca45fac87c84c9317860176be52cd12600;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.postings")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant POSTINGS_LOCATION =
+        0x268d6170488ef83b46817702b5c224ecb3ecc7801729146ccfe2adc7e28aa600;
     // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;
@@ -371,6 +401,12 @@ contract DarkPool is
     {
         assembly {
             $.slot := CONTEXT_LOCATION
+        }
+    }
+
+    function _postingStorage() private pure returns (PostingStorage storage $) {
+        assembly {
+            $.slot := POSTINGS_LOCATION
         }
     }
 
@@ -688,7 +724,7 @@ contract DarkPool is
         if (value == 0) revert ValueZero();
         address asset = NoteLib.localToken(uint256(_publicInputs[6]));
 
-        _pullEntry(asset, value);
+        DarkPoolAdmin.pullEntry(_assetPolicyStorage(), asset, value);
         emit Deposited(msg.sender, asset, value);
 
         _insertNote(_publicInputs, 3, 7);
@@ -835,6 +871,49 @@ contract DarkPool is
         );
     }
 
+    /// @notice A public payer escrows `_value` for a payee's partial note: the leaf H_LEAF([core, asset_id, value]),
+    ///         through the asset policy and an exact pull, like a deposit. The payee completes it with its posting
+    ///         proof (completePosting); otherwise the payer takes it back from REFUND_DELAY after the expiry
+    ///         (refundPosting). A leaf escrows once: a second payment of the same value into the same core is refused.
+    function payPosting(
+        IDarkPool.PostingTerms calldata,
+        uint256
+    ) external nonReentrant whenNotPaused {
+        DarkPoolAdmin.payPosting(
+            msg.data[4:],
+            _postingStorage(),
+            _assetPolicyStorage()
+        );
+    }
+
+    /// @notice Inserts an open escrow's leaf as a note, given the payee's posting proof over the escrow's terms: its
+    ///         compliance ciphertext completes with the asset and value, as an adaptor completion does. Anyone may
+    ///         submit it, until the payer is refunded. Hatch class: open under a soft pause, shut by a hard pause,
+    ///         which the refund delay outlasts.
+    function completePosting(
+        IDarkPool.PostingTerms calldata,
+        uint256,
+        IDarkPool.Posting calldata
+    ) external nonReentrant whenHatchOpen(CIRCUIT_POSTING) checkpointAfter {
+        DarkPoolAdmin.completePosting(
+            msg.data[4:],
+            _postingStorage(),
+            _treeStorage().tree,
+            _verifierStorage(),
+            _complianceStorage()
+        );
+    }
+
+    /// @notice Pays an open escrow back to its refund address, exactly the escrowed value, once. Opens REFUND_DELAY
+    ///         after the terms' expiry and runs under any pause: the delay is one whole closure episode, so a hard
+    ///         pause at the expiry never turns a payment into a refund before the payee could complete.
+    function refundPosting(
+        IDarkPool.PostingTerms calldata,
+        uint256
+    ) external nonReentrant {
+        DarkPoolAdmin.refundPosting(msg.data[4:], _postingStorage());
+    }
+
     /// @notice Spend one note into a private memo to a recipient plus self change.
     /// @dev Layout: spend prefix [0..5]; [6] nullifier; [7] root; [8] memo leaf; [9] memo eph_pub.x; [10] tag;
     ///      [11] cek_wrap; [12..18] memo ciphertext; [19] change leaf; [20] change eph_pub.x;
@@ -846,7 +925,7 @@ contract DarkPool is
     ) external nonReentrant whenNotPaused checkpointAfter {
         _requireStatement(_proof, _publicInputs, CIRCUIT_TRANSFER, _ctx, 0, 7);
         _spendNullifier(_publicInputs[6]);
-        _insertMemoAt(_publicInputs, 8);
+        DarkPoolAdmin.insertMemo(_publicInputs, _treeStorage().tree);
         _insertNote(_publicInputs, 19, 21);
     }
 
@@ -934,17 +1013,6 @@ contract DarkPool is
         _verifyProof(_verifier(circuitId), _proof, _publicInputs);
     }
 
-    /// @dev The one token-entry path: the asset policy, then an exact pull. A policy revert, out-of-gas included,
-    ///      refuses this entry and nothing else; no spend or exit reaches this function.
-    function _pullEntry(address asset, uint256 value) private {
-        address policy = _assetPolicyStorage().policy;
-        if (policy != address(0)) IAssetPolicy(policy).checkEntry(asset, value);
-        uint256 bal0 = IERC20(asset).balanceOf(address(this));
-        IERC20(asset).safeTransferFrom(msg.sender, address(this), value);
-        if (IERC20(asset).balanceOf(address(this)) - bal0 != value)
-            revert FeeOnTransferUnsupported();
-    }
-
     function _verifier(uint256 circuitId) internal view returns (address) {
         address v = _verifierStorage().verifiers[circuitId];
         if (v == address(0)) revert VerifierUnset(circuitId);
@@ -1003,34 +1071,6 @@ contract DarkPool is
             insertedAt,
             commitment,
             uint256(_publicInputs[leafIndex + 1]),
-            ct
-        );
-    }
-
-    /// @dev Memo inputs are contiguous from `leafIndex`: leaf, eph_x, tag, cek_wrap, 7-word ciphertext. The
-    /// caller's length check keeps the unchecked copy in range.
-    function _insertMemoAt(
-        bytes32[] calldata _publicInputs,
-        uint256 leafIndex
-    ) internal {
-        bytes32 commitment = _publicInputs[leafIndex];
-        uint256 insertedAt = _treeStorage().tree.insert(commitment);
-
-        bytes32[7] memory ct;
-        assembly {
-            calldatacopy(
-                ct,
-                add(_publicInputs.offset, mul(add(leafIndex, 4), 0x20)),
-                0xe0
-            )
-        }
-
-        emit NewPrivateMemo(
-            insertedAt,
-            commitment,
-            uint256(_publicInputs[leafIndex + 2]),
-            uint256(_publicInputs[leafIndex + 1]),
-            uint256(_publicInputs[leafIndex + 3]),
             ct
         );
     }

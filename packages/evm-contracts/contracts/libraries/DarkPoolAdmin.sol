@@ -18,6 +18,7 @@ import {MerkleTreeLib} from "./MerkleTreeLib.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 /// @notice The two registry reads the pool makes before it lets the registry's word decide an exit switch.
 interface IExitSwitchRegistry {
@@ -40,12 +41,19 @@ interface IExitSwitchRegistry {
  */
 library DarkPoolAdmin {
     using MerkleTreeLib for MerkleTreeLib.Tree;
+    using SafeERC20 for IERC20;
 
     uint256 private constant MAX_MODULE_NULLIFIERS = 16;
     uint256 private constant MAX_MODULE_OUTPUTS = 16;
     uint256 private constant MAX_MODULE_EXTRAS = 8;
     /// @dev Cores one adaptor spend may complete: each one costs a posting proof, and its asset a balance read.
     uint256 private constant MAX_COMPLETION_CORES = 4;
+
+    /// @dev How long after its expiry an open escrow stays the payee's alone: one whole closure episode, so the payee
+    ///      keeps completion time past any hard pause that covers the expiry.
+    uint256 internal constant REFUND_DELAY = HARD_PAUSE_DURATION;
+    /// @dev An escrow slot once its leaf completed or refunded. Never a keccak256 output in practice.
+    bytes32 private constant ESCROW_CLOSED = bytes32(uint256(1));
 
     uint32 private constant MERKLE_TREE_DEPTH = 32;
     bytes32 private constant GENESIS_DOMAIN_TAG =
@@ -536,35 +544,179 @@ library DarkPoolAdmin {
         address verifier = v.verifiers[CIRCUIT_POSTING];
         if (verifier == address(0))
             revert DarkPool.VerifierUnset(CIRCUIT_POSTING);
-        for (uint256 k; k < n; ++k)
-            _requirePosting(c, postings[k], k, verifier, cs);
+        for (uint256 k; k < n; ++k) {
+            NoteLib.CoreBound memory b = c.cores[k];
+            _requirePosting(
+                NoteLib.postingActionParams(
+                    b.core,
+                    b.assetId,
+                    b.minValue,
+                    c.refund,
+                    c.expiry
+                ),
+                b.core,
+                postings[k],
+                k,
+                verifier,
+                cs
+            );
+        }
     }
 
-    /// @dev A core's posting: its statement length, its bound hash over the core's own terms and the completion's
-    ///      refund and expiry, its compliance key, its core, canonical words and its proof.
+    /// @dev A core's posting: its statement length, its bound hash over `params` (the core's terms), its compliance
+    ///      key, its core, canonical words and its proof.
     function _requirePosting(
-        IDarkPool.Completion memory c,
+        bytes32 params,
+        uint256 core,
         IDarkPool.Posting memory p,
         uint256 k,
         address verifier,
         DarkPool.ComplianceStorage storage cs
     ) private {
-        NoteLib.CoreBound memory b = c.cores[k];
         bytes32[] memory pi = p.publicInputs;
         if (pi.length != statementLength(CIRCUIT_POSTING))
             revert DarkPool.InvalidInputsLength();
-        bytes32 params = NoteLib.postingActionParams(
-            b.core,
-            b.assetId,
-            b.minValue,
-            c.refund,
-            c.expiry
-        );
         _requireBound(pi[0], CIRCUIT_POSTING, p.ctx, params);
         requireComplianceKey(cs, pi[1], pi[2]);
-        if (uint256(pi[3]) != b.core)
-            revert DarkPool.PostingCoreMismatch(k, bytes32(b.core), pi[3]);
+        if (uint256(pi[3]) != core)
+            revert DarkPool.PostingCoreMismatch(k, bytes32(core), pi[3]);
         _verifyCanonical(verifier, p.proof, pi);
+    }
+
+    /// @dev The one token-entry path, for deposits and escrows: the asset policy, then an exact pull from the caller. A
+    ///      policy revert, out-of-gas included, refuses this entry and nothing else; no spend or exit reaches it.
+    function pullEntry(
+        DarkPool.AssetPolicyStorage storage policy,
+        address asset,
+        uint256 value
+    ) public {
+        address p = policy.policy;
+        if (p != address(0)) IAssetPolicy(p).checkEntry(asset, value);
+        uint256 bal0 = IERC20(asset).balanceOf(address(this));
+        IERC20(asset).safeTransferFrom(msg.sender, address(this), value);
+        if (IERC20(asset).balanceOf(address(this)) - bal0 != value)
+            revert DarkPool.FeeOnTransferUnsupported();
+    }
+
+    /// @dev An escrow's key and its open word: the leaf H_LEAF([core, asset_id, value]) (value below 2^128, asset id
+    ///      below 2^232) and the posting's action parameters over the terms, which also refuse a non-canonical core.
+    function _escrow(
+        IDarkPool.PostingTerms memory t,
+        uint256 value
+    ) private pure returns (bytes32 leaf, bytes32 params) {
+        params = NoteLib.postingActionParams(
+            t.core,
+            t.assetId,
+            t.minValue,
+            t.refundTo,
+            t.expiry
+        );
+        if (value >> 128 != 0) revert NoteLib.NoteValueOutOfRange(value);
+        leaf = bytes32(
+            Poseidon2.hash_3_tagged(NoteLib.TAG_LEAF, t.core, t.assetId, value)
+        );
+    }
+
+    /// @dev Decodes the terms and value every public-payer entrypoint starts with, then requires the escrow open.
+    function _openEscrow(
+        bytes calldata args,
+        DarkPool.PostingStorage storage $
+    )
+        private
+        view
+        returns (
+            IDarkPool.PostingTerms memory t,
+            uint256 value,
+            bytes32 leaf,
+            bytes32 params
+        )
+    {
+        (t, value) = abi.decode(args, (IDarkPool.PostingTerms, uint256));
+        (leaf, params) = _escrow(t, value);
+        if ($.escrows[leaf] != params) revert DarkPool.PostingNotOpen(leaf);
+    }
+
+    /// @dev DarkPool.payPosting. `args` is (PostingTerms, value). Refuses a zero refund address, an expiry not in the
+    ///      future, a value of zero or below the minimum, and a leaf that ever escrowed; then pulls like a deposit.
+    function payPosting(
+        bytes calldata args,
+        DarkPool.PostingStorage storage $,
+        DarkPool.AssetPolicyStorage storage policy
+    ) external {
+        (IDarkPool.PostingTerms memory t, uint256 value) = abi.decode(
+            args,
+            (IDarkPool.PostingTerms, uint256)
+        );
+        if (t.refundTo == address(0)) revert DarkPool.PostingRefundUnset();
+        if (t.expiry <= block.timestamp)
+            revert DarkPool.PostingExpiryPassed(t.expiry);
+        if (value == 0) revert DarkPool.ValueZero();
+        if (value < t.minValue)
+            revert DarkPool.CompletionBelowMinimum(
+                bytes32(t.core),
+                value,
+                t.minValue
+            );
+        (bytes32 leaf, bytes32 params) = _escrow(t, value);
+        if ($.escrows[leaf] != 0) revert DarkPool.PostingLeafUsed(leaf);
+        $.escrows[leaf] = params;
+        pullEntry(policy, NoteLib.localToken(t.assetId), value);
+        emit DarkPool.PostingPaid(
+            leaf,
+            bytes32(t.core),
+            t.assetId,
+            value,
+            t.minValue,
+            t.refundTo,
+            t.expiry
+        );
+    }
+
+    /// @dev DarkPool.completePosting. `args` is (PostingTerms, value, Posting). Closes the escrow, checks the posting
+    ///      over the escrow's own terms, then completes and inserts the leaf.
+    function completePosting(
+        bytes calldata args,
+        DarkPool.PostingStorage storage $,
+        MerkleTreeLib.Tree storage tree,
+        DarkPool.VerifierStorage storage v,
+        DarkPool.ComplianceStorage storage cs
+    ) external {
+        (
+            IDarkPool.PostingTerms memory t,
+            uint256 value,
+            bytes32 leaf,
+            bytes32 params
+        ) = _openEscrow(args, $);
+        $.escrows[leaf] = ESCROW_CLOSED;
+        (, , IDarkPool.Posting memory p) = abi.decode(
+            args,
+            (IDarkPool.PostingTerms, uint256, IDarkPool.Posting)
+        );
+        address verifier = v.verifiers[CIRCUIT_POSTING];
+        if (verifier == address(0))
+            revert DarkPool.VerifierUnset(CIRCUIT_POSTING);
+        _requirePosting(params, t.core, p, 0, verifier, cs);
+        _completeOne(tree, leaf, t.core, t.assetId, p.publicInputs, value);
+    }
+
+    /// @dev DarkPool.refundPosting. `args` is (PostingTerms, value). Pays the escrowed value of the escrowed asset to
+    ///      the terms' refund address once, from REFUND_DELAY after the expiry.
+    function refundPosting(
+        bytes calldata args,
+        DarkPool.PostingStorage storage $
+    ) external {
+        (
+            IDarkPool.PostingTerms memory t,
+            uint256 value,
+            bytes32 leaf,
+
+        ) = _openEscrow(args, $);
+        uint256 opensAt = uint256(t.expiry) + REFUND_DELAY;
+        if (block.timestamp < opensAt)
+            revert DarkPool.PostingRefundNotOpen(leaf, opensAt);
+        $.escrows[leaf] = ESCROW_CLOSED;
+        IERC20(NoteLib.localToken(t.assetId)).safeTransfer(t.refundTo, value);
+        emit DarkPool.PostingRefunded(leaf, t.refundTo, value);
     }
 
     /// @dev The adaptor window, after the pool paid `value` of `asset` to `target`: mark each core asset's balance,
@@ -610,32 +762,71 @@ library DarkPoolAdmin {
             if (gain == 0) continue;
             if (policy.policy != address(0))
                 IAssetPolicy(policy.policy).checkEntry(token, gain);
-            _completeOne(tree, b, postings[k].publicInputs, gain);
+            _completeOne(
+                tree,
+                bytes32(
+                    Poseidon2.hash_3_tagged(
+                        NoteLib.TAG_LEAF,
+                        b.core,
+                        b.assetId,
+                        gain
+                    )
+                ),
+                b.core,
+                b.assetId,
+                postings[k].publicInputs,
+                gain
+            );
         }
     }
 
-    /// @dev Posting layout: [3] core, [4] eph_pub.x, [5..9] ciphertext. leaf = H_LEAF([core, asset_id, value]) as
+    /// @dev Posting layout: [3] core, [4] eph_pub.x, [5..9] ciphertext. `leaf` is H_LEAF([core, asset_id, value]) as
     ///      NoteLib.noteLeaf computes it, through the linked Poseidon2 so the permutation is not copied in here;
-    ///      completeCiphertextHead runs first and range-checks asset id and value for both.
+    ///      completeCiphertextHead range-checks asset id and value.
     function _completeOne(
         MerkleTreeLib.Tree storage tree,
-        NoteLib.CoreBound memory b,
+        bytes32 leaf,
+        uint256 core,
+        uint256 assetId,
         bytes32[] memory pi,
         uint256 value
     ) private {
         (uint256 w0, uint256 w1) = NoteLib.completeCiphertextHead(
             uint256(pi[5]),
             uint256(pi[6]),
-            b.assetId,
+            assetId,
             value
-        );
-        bytes32 leaf = bytes32(
-            Poseidon2.hash_3_tagged(NoteLib.TAG_LEAF, b.core, b.assetId, value)
         );
         bytes32[5] memory ct = [bytes32(w0), bytes32(w1), pi[7], pi[8], pi[9]];
         uint256 at = tree.insert(leaf);
         emit DarkPool.NewNote(at, leaf, uint256(pi[4]), ct);
-        emit DarkPool.NoteCompleted(at, bytes32(b.core));
+        emit DarkPool.NoteCompleted(at, bytes32(core));
+    }
+
+    /// @dev A transfer's payment output: leaf, eph_x, tag, cek_wrap and the 7-word ciphertext at [8..18] of its
+    ///      statement, whose length the pool has checked.
+    function insertMemo(
+        bytes32[] calldata pi,
+        MerkleTreeLib.Tree storage tree
+    ) external {
+        bytes32 leaf = pi[8];
+        bytes32[7] memory ct = [
+            pi[12],
+            pi[13],
+            pi[14],
+            pi[15],
+            pi[16],
+            pi[17],
+            pi[18]
+        ];
+        emit DarkPool.NewPrivateMemo(
+            tree.insert(leaf),
+            leaf,
+            uint256(pi[10]),
+            uint256(pi[9]),
+            uint256(pi[11]),
+            ct
+        );
     }
 
     /// @dev Opens or joins the closure episode, so the failover counts in the shared exit budget with every hard pause

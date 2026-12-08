@@ -1,24 +1,16 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import type { ContractTransactionReceipt } from "ethers";
 import {
-  NOTE_TYPE_SINGLE,
-  NOTE_VERSION,
   NoteDecryptError,
   completionActionParams,
   ecdhX,
-  encryptWords,
   fixedBase,
   leafOf,
-  mintPsi,
-  noteCore,
   openNote,
   pointFromX,
   postingActionParams,
-  selfPlaintext,
   type CoreBound,
-  type Note,
 } from "@hisoka/wallets/note";
 import type {
   DarkPool,
@@ -26,6 +18,12 @@ import type {
   ScriptedAdaptor,
 } from "../../typechain-types";
 import { deployStubbedPool } from "../helpers/settlementFixtures";
+import {
+  COMPLIANCE_SECRET,
+  completions,
+  partialNote,
+  type Partial,
+} from "../helpers/partialNotes";
 import { SwapType, encodeUniswapCall } from "@hisoka/adaptors";
 import {
   CIRCUIT,
@@ -40,43 +38,9 @@ import {
   spendStatement,
 } from "../helpers/statement";
 
-// The stubbed pool's compliance key is 7*G, so a test holding c = 7 decrypts what compliance decrypts.
-const COMPLIANCE_SECRET = 7n;
 const ANSWER = ethers.id("onAdaptorSpend(address,uint256,bytes)").slice(0, 10);
 const abi = ethers.AbiCoder.defaultAbiCoder();
 const TWO_POW_128 = 1n << 128n;
-
-interface Partial {
-  note: Note;
-  core: bigint;
-  ephX: bigint;
-  ciphertext: bigint[];
-}
-
-/** A partial note to `owner` under compliance key c*G: asset and value zero, keyed by its core. */
-async function partialNote(owner: bigint): Promise<Partial> {
-  const c = await fixedBase(COMPLIANCE_SECRET);
-  const eph = freshWord() % (1n << 250n);
-  const minted = await mintPsi(eph, c);
-  const note: Note = {
-    noteVersion: NOTE_VERSION,
-    assetId: 0n,
-    noteType: NOTE_TYPE_SINGLE,
-    conditionsHash: 0n,
-    value: 0n,
-    owner,
-    psi: minted.leafPsi,
-    parents: 0n,
-    cMintX: c.x,
-  };
-  const core = await noteCore(note);
-  const ciphertext = await encryptWords(
-    minted.cek,
-    { core },
-    selfPlaintext(note, freshWord()),
-  );
-  return { note, core, ephX: minted.ephX, ciphertext };
-}
 
 function adaptorData(
   tokens: string[],
@@ -212,33 +176,6 @@ async function fixture() {
     spend,
     send,
   };
-}
-
-function completions(pool: DarkPool, receipt: ContractTransactionReceipt) {
-  const parsed = receipt.logs
-    .map((l) => {
-      try {
-        return pool.interface.parseLog(l);
-      } catch {
-        return null;
-      }
-    })
-    .filter((e) => e !== null);
-  const notes = new Map<bigint, { leaf: bigint; ephX: bigint; ct: bigint[] }>();
-  for (const e of parsed)
-    if (e.name === "NewNote")
-      notes.set(e.args.leafIndex, {
-        leaf: BigInt(e.args.commitment),
-        ephX: e.args.ephemeralPK_x,
-        ct: e.args.packedCiphertext.map((w: string) => BigInt(w)),
-      });
-  return parsed
-    .filter((e) => e.name === "NoteCompleted")
-    .map((e) => ({
-      leafIndex: e.args.leafIndex as bigint,
-      core: BigInt(e.args.core),
-      ...notes.get(e.args.leafIndex)!,
-    }));
 }
 
 describe("DarkPool: adaptor spend with same-transaction completion", function () {
@@ -615,6 +552,177 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
         "ReentrancyGuardReentrantCall",
       );
     }
+  });
+
+  it("opens no second window from the adaptor: no public payment, posting completion or refund inside it", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const partial = await partialNote(freshWord());
+    const now = BigInt((await ethers.provider.getBlock("latest"))!.timestamp);
+    const terms = {
+      core: partial.core,
+      assetId: assetId(await f.token.getAddress(), f.chainId),
+      minValue: 1n,
+      refundTo: f.admin.address,
+      expiry: now + 3600n,
+    };
+    const posting = { proof: "0x", publicInputs: [], ctx: OPEN_CONTEXT };
+    const calls = [
+      f.darkPool.interface.encodeFunctionData("payPosting", [terms, 5n]),
+      f.darkPool.interface.encodeFunctionData("completePosting", [
+        terms,
+        5n,
+        posting,
+      ]),
+      f.darkPool.interface.encodeFunctionData("refundPosting", [terms, 5n]),
+    ];
+    for (const reentry of calls) {
+      const s = await f.spend({
+        value: 1n,
+        data: adaptorData([outAddr], [1n], reentry),
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: outAddr,
+            minValue: 1n,
+          },
+        ],
+      });
+      await expect(f.send(s)).to.be.revertedWithCustomError(
+        f.darkPool,
+        "ReentrancyGuardReentrantCall",
+      );
+    }
+  });
+
+  it("stays solvent across adaptor spends, a re-entrant adaptor and public escrows: balance = live notes + open escrows", async function () {
+    const f = await loadFixture(fixture);
+    const inAddr = await f.token.getAddress();
+    const outAddr = await f.tokenOut.getAddress();
+    const live = new Map<string, bigint>([
+      [inAddr, 10_000n],
+      [outAddr, 0n],
+    ]);
+    let escrowed = 0n;
+    const holds = async () => {
+      expect(await f.token.balanceOf(f.pool)).to.equal(
+        live.get(inAddr)! + escrowed,
+      );
+      expect(await f.tokenOut.balanceOf(f.pool)).to.equal(live.get(outAddr)!);
+    };
+    await holds();
+
+    const payee = await partialNote(freshWord());
+    const now = BigInt((await ethers.provider.getBlock("latest"))!.timestamp);
+    const terms = {
+      core: payee.core,
+      assetId: assetId(inAddr, f.chainId),
+      minValue: 1n,
+      refundTo: f.admin.address,
+      expiry: now + 3600n,
+    };
+    await f.darkPool.payPosting(terms, 500n);
+    escrowed += 500n;
+    await holds();
+
+    const refundCall = f.darkPool.interface.encodeFunctionData(
+      "refundPosting",
+      [terms, 500n],
+    );
+    const reentrant = await f.spend({
+      value: 100n,
+      data: adaptorData([outAddr], [90n], refundCall),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 1n,
+        },
+      ],
+    });
+    await expect(f.send(reentrant)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "ReentrancyGuardReentrantCall",
+    );
+    await holds();
+
+    await f.send(
+      await f.spend({
+        value: 100n,
+        data: adaptorData([outAddr, inAddr], [90n, 40n]),
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: outAddr,
+            minValue: 1n,
+          },
+          {
+            partial: await partialNote(freshWord()),
+            asset: inAddr,
+            minValue: 0n,
+          },
+        ],
+      }),
+    );
+    live.set(inAddr, live.get(inAddr)! - 100n + 40n);
+    live.set(outAddr, live.get(outAddr)! + 90n);
+    await holds();
+
+    const [cx, cy] = await f.darkPool.complianceKey();
+    await f.darkPool.completePosting(terms, 500n, {
+      proof: "0x",
+      publicInputs: [
+        b32(
+          boundParamsHash({
+            chainId: f.chainId,
+            pool: f.pool,
+            circuitId: CIRCUIT_POSTING,
+            ctx: OPEN_CONTEXT,
+            actionParams: postingActionParams(
+              terms.core,
+              terms.assetId,
+              terms.minValue,
+              terms.refundTo,
+              terms.expiry,
+            ),
+          }),
+        ),
+        b32(cx),
+        b32(cy),
+        b32(payee.core),
+        b32(payee.ephX),
+        ...payee.ciphertext.map(b32),
+      ],
+      ctx: OPEN_CONTEXT,
+    });
+    escrowed -= 500n;
+    live.set(inAddr, live.get(inAddr)! + 500n);
+    await holds();
+  });
+
+  it("refuses a token that reports 2^128 more than it sent", async function () {
+    const f = await loadFixture(fixture);
+    const inflating = await (
+      await ethers.getContractFactory("MockInflatingERC20")
+    ).deploy();
+    const infAddr = await inflating.getAddress();
+    await inflating.mint(f.adaptorAddr, 1000n);
+    await inflating.arm(f.pool, TWO_POW_128);
+    const s = await f.spend({
+      value: 1n,
+      data: adaptorData([infAddr], [5n]),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: infAddr,
+          minValue: 1n,
+        },
+      ],
+    });
+    const noteLib = await ethers.getContractFactory("NoteLibHarness");
+    await expect(f.send(s))
+      .to.be.revertedWithCustomError(noteLib, "NoteValueOutOfRange")
+      .withArgs(TWO_POW_128 + 5n);
   });
 
   it("runs under a soft pause, metered as an exit, and stops under a hard pause", async function () {
