@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
+import { CIRCUIT, OPEN_CONTEXT, STATEMENT_LENGTH } from "../helpers/statement";
 
 // Enforcement, not parity: UniswapIntentParity pins the deadline-bound HASH, not whether a stale or over-long deadline is rejected.
 const MAX_INTENT_LIFETIME = 3600;
@@ -19,7 +20,7 @@ async function deployAdaptor() {
 }
 
 const DUMMY_INPUTS: string[] = Array.from(
-  { length: 13 },
+  { length: STATEMENT_LENGTH[CIRCUIT.WITHDRAW] },
   () => ethers.ZeroHash,
 );
 const DUMMY_PROOF = "0x00";
@@ -45,7 +46,14 @@ describe("UniswapAdaptor deadline enforcement", function () {
     const now = await time.latest();
 
     await expect(
-      adaptor.executeSwap(DUMMY_PROOF, DUMMY_INPUTS, 0, DUMMY_PARAMS, now - 1),
+      adaptor.executeSwap(
+        DUMMY_PROOF,
+        DUMMY_INPUTS,
+        OPEN_CONTEXT,
+        0,
+        DUMMY_PARAMS,
+        now - 1,
+      ),
     ).to.be.revertedWithCustomError(adaptor, "IntentExpired");
   });
 
@@ -57,6 +65,7 @@ describe("UniswapAdaptor deadline enforcement", function () {
       adaptor.executeSwap(
         DUMMY_PROOF,
         DUMMY_INPUTS,
+        OPEN_CONTEXT,
         0,
         DUMMY_PARAMS,
         now + MAX_INTENT_LIFETIME + 60,
@@ -72,6 +81,7 @@ describe("UniswapAdaptor deadline enforcement", function () {
       adaptor.executeSwap(
         DUMMY_PROOF,
         DUMMY_INPUTS,
+        OPEN_CONTEXT,
         0,
         DUMMY_PARAMS,
         now + 10 * 365 * 24 * 3600,
@@ -87,6 +97,7 @@ describe("UniswapAdaptor deadline enforcement", function () {
       adaptor.executeSwap(
         DUMMY_PROOF,
         DUMMY_INPUTS,
+        OPEN_CONTEXT,
         0,
         DUMMY_PARAMS,
         now + MAX_INTENT_LIFETIME / 2,
@@ -103,6 +114,7 @@ describe("UniswapAdaptor deadline enforcement", function () {
       adaptor.executeSwap(
         DUMMY_PROOF,
         DUMMY_INPUTS,
+        OPEN_CONTEXT,
         0,
         DUMMY_PARAMS,
         now + MAX_INTENT_LIFETIME,

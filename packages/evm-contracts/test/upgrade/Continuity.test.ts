@@ -1,16 +1,9 @@
 import { expect } from "chai";
 import { ethers, upgrades } from "hardhat";
 import { toBeHex, ZeroHash } from "ethers";
-import {
-  deployDarkPoolFixture,
-  makeDeposit,
-  mintSelfNote,
-  evenYEphemeral,
-  newSeededTree,
-  COMPLIANCE_PK,
-} from "../helpers/fixtures";
-import { Fr, toFr, addressToFr, packParents } from "@hisoka/wallets";
-import { proveWithdraw, WithdrawInputs, NoteInput } from "@hisoka/prover";
+import { RealProofPool } from "../helpers/realProofPool";
+import { keySpender } from "../helpers/noteActions";
+import { OPEN_CONTEXT } from "../helpers/statement";
 import type { DarkPool, DarkPoolV2Mock__factory } from "../../typechain-types";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
@@ -18,74 +11,55 @@ const UUPS_OPTS = {
   kind: "uups" as const,
   unsafeAllow: ["external-library-linking" as const],
 };
-
-interface SpendArgs {
-  oldNote: NoteInput;
-  spendScalar: Fr;
-  index: number;
-  path: Fr[];
-  amount: bigint;
-  changeValue: bigint;
-  changeEphSeed: bigint;
-  recipient: string;
-  assetFr: Fr;
-}
-
-async function buildWithdraw(args: SpendArgs) {
-  const changeEph = evenYEphemeral(args.changeEphSeed);
-  const change = await mintSelfNote(
-    changeEph,
-    args.changeValue,
-    args.spendScalar,
-    args.assetFr,
-    packParents([{ leafIndex: args.index }, { leafIndex: 0 }]),
-  );
-  const inputs: WithdrawInputs = {
-    withdrawValue: toFr(args.amount),
-    recipient: addressToFr(args.recipient),
-    intentHash: toFr(0n),
-    compliancePk: COMPLIANCE_PK,
-    oldNote: args.oldNote,
-    spendScalar: args.spendScalar,
-    oldNoteIndex: args.index,
-    oldNotePath: args.path,
-    changeNote: change.note,
-    changeEph,
-  };
-  const proof = await proveWithdraw(inputs);
-  return { proof, changeCommitment: change.commitment };
-}
+const C_SECRET = 0xc047172n;
+const NULLIFIER = 8;
 
 describe("Anonymity-set continuity across upgrade (CI-6, anti-Nomad)", function () {
+  this.timeout(600_000);
+
   it("preserves tree/nullifier state byte-identical and keeps pre-upgrade notes spendable", async function () {
-    const ctx = await deployDarkPoolFixture();
-    const { darkPool, token, alice } = ctx;
-    const assetFr = addressToFr(await token.getAddress());
-
-    const depA = await makeDeposit(darkPool, token, alice, 100n);
-    const depB = await makeDeposit(darkPool, token, alice, 50n);
-
-    const tree = await newSeededTree();
-    await tree.insert(depA.commitment);
-    await tree.insert(depB.commitment);
-
-    const wA = await buildWithdraw({
-      oldNote: depA.built.note,
-      spendScalar: depA.spendScalar,
-      index: 1,
-      path: tree.getMerklePath(1),
-      amount: 40n,
-      changeValue: 60n,
-      changeEphSeed: 4242n,
-      recipient: alice.address,
-      assetFr,
+    const [admin, pauser, upgrader, hardPauser] = await ethers.getSigners();
+    const rp = await RealProofPool.deploy({
+      admin,
+      pauser,
+      upgrader,
+      hardPauser,
+      complianceSecret: C_SECRET,
     });
-    await darkPool
-      .connect(alice)
-      .withdraw(wA.proof.proof, wA.proof.publicInputs);
-    await tree.insert(wA.changeCommitment);
+    const darkPool = rp.pool;
+    const alice = admin;
+    const owner = await keySpender(0xa11ce7n, 0x0a11ce7n);
 
-    const realNullifier = wA.proof.publicInputs[5];
+    const depA = await rp.landDeposit("depositA", owner, 100n);
+    const depB = await rp.landDeposit("depositB", owner, 50n);
+
+    // Both withdraws prove against the checkpoint wA's context saves (3 leaves): wB is proven before the upgrade and
+    // submitted after it, so a pre-upgrade proof over a pre-upgrade root must still land.
+    const wA = await rp.withdrawProof({
+      input: depA,
+      value: 40n,
+      recipient: alice.address,
+    });
+    const wB = await rp.withdrawProof({
+      input: depB,
+      value: 50n,
+      recipient: alice.address,
+    });
+    expect(wA.change.note.value).to.equal(60n);
+    expect(wB.change.note.value).to.equal(0n);
+    await rp.land(
+      "withdrawA",
+      darkPool
+        .connect(alice)
+        .withdraw(
+          wA.proof.proof,
+          wA.proof.publicInputs,
+          OPEN_CONTEXT,
+          ZeroHash,
+        ),
+    );
+
+    const realNullifier = wA.proof.publicInputs[NULLIFIER];
 
     const rootBefore = await darkPool.getCurrentRoot();
     const nextIndexBefore = await darkPool.getNextLeafIndex();
@@ -137,7 +111,7 @@ describe("Anonymity-set continuity across upgrade (CI-6, anti-Nomad)", function 
 
     const upgraded = (await upgrades.upgradeProxy(
       proxyAddr,
-      V2Factory,
+      V2Factory.connect(upgrader),
       UUPS_OPTS,
     )) as unknown as DarkPool & { version(): Promise<bigint> };
     await upgraded.waitForDeployment();
@@ -156,26 +130,23 @@ describe("Anonymity-set continuity across upgrade (CI-6, anti-Nomad)", function 
     const unseenNullifier = ethers.keccak256(ethers.toUtf8Bytes("never-spent"));
     expect(await upgraded.isNullifierSpent(unseenNullifier)).to.equal(false);
 
-    // The synced tree holds 4 leaves but the latest checkpoint covers 3: the spend proves at the checkpoint count.
+    // The tree holds 4 leaves but the latest checkpoint covers 3: wB proved at the checkpoint count.
     const [, savedCount] = await upgraded.latestCheckpoint();
     expect(savedCount).to.equal(3n);
-    const wB = await buildWithdraw({
-      oldNote: depB.built.note,
-      spendScalar: depB.spendScalar,
-      index: 2,
-      path: await tree.getMerklePathAt(2, Number(savedCount)),
-      amount: 50n,
-      changeValue: 0n,
-      changeEphSeed: 7777n,
-      recipient: alice.address,
-      assetFr,
-    });
-    await upgraded
-      .connect(alice)
-      .withdraw(wB.proof.proof, wB.proof.publicInputs);
-    expect(await upgraded.isNullifierSpent(wB.proof.publicInputs[5])).to.equal(
-      true,
+    await rp.land(
+      "withdrawB",
+      upgraded
+        .connect(alice)
+        .withdraw(
+          wB.proof.proof,
+          wB.proof.publicInputs,
+          OPEN_CONTEXT,
+          ZeroHash,
+        ),
     );
+    expect(
+      await upgraded.isNullifierSpent(wB.proof.publicInputs[NULLIFIER]),
+    ).to.equal(true);
     expect(await upgraded.getNextLeafIndex()).to.equal(5n);
   });
 });
