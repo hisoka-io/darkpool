@@ -11,6 +11,8 @@
  * - `keystoreRegistration`: the registration number `n` of a keystore account; a registration that loses its slot to
  *   another registrant is answered by `n + 1`.
  * - `account`: account `k` of the seed; account `k + 1` is opened only once account `k` has activity (BIP 44).
+ * - `groupCopy`: group copy key `i`; a key counts as used once a posted group copy opens under it, so the gap also
+ *   bounds how many group creations a member may join that never post.
  */
 export const SCAN_GAP = {
   address: 20n,
@@ -18,6 +20,7 @@ export const SCAN_GAP = {
   depositCounter: 20n,
   keystoreRegistration: 4n,
   account: 1n,
+  groupCopy: 4n,
 } as const;
 
 export type IndexFamily = keyof typeof SCAN_GAP;

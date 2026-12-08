@@ -333,6 +333,31 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
   is a later milestone.
 - One FROST key serves every group address through the AK tweak (section 3).
 
+**Creation and the binding.** The members run the per-party GJKR (`frost/gjkrGrumpkin.ts`). GJKR assumes a reliable
+broadcast, so each member hashes everything it saw broadcast (`gjkrTranscriptDigest`) and the members compare digests
+(`gjkrAssertAgreement`) before the key is used: a dealer that shows two members different commitment vectors passes
+every share check and is caught only here. The creator then draws `s_g` and builds one post
+(`createGroupPost`): the group key, the threshold, the agreed transcript digest, `H_GROUP_SECRET([s_g, gpk.x, gpk.y])`,
+the points `NK_g = nk_g * G` and `V_g = v_g * G`, and one sealed copy per member. The quorum signs, with the group key,
+
+```
+H_GROUP_BIND([chain_id, board, gpk.x, gpk.y, t, n, transcript_digest, H(s_g), NK_g.x, NK_g.y, V_g.x, V_g.y, copies])
+copies = fold of H_GROUP_COPIES([acc, eph.x, sealed]) over the copies in order, from acc = 0
+```
+
+A signer receives the message to sign only from `messageAfterCopyCheck`, which first opens its own copy, checks it
+against the commitment and checks that the secret derives the posted `NK_g` and `V_g`. Every member runs the same
+checks plus the signature (`acceptGroupPost`) before it uses the group. A creator that hands one member a different
+secret is refused by that member (`NOT_A_MEMBER`), and a second view consistent for one member cannot gather a
+quorum, since the other signers' copies refuse it. The group's `nk_g` feeds the nullifier exactly as a personal `nk`
+does, so a member that holds the checked `s_g` can prove every spend of the group's notes.
+
+**Copies.** A copy is `(eph.x, s_g + H_GROUP_COPY_PAD([(e * GCK_i).x, eph.x, gpk.x]) mod p)` under a fresh ephemeral
+`e` per copy, posted on the group board (`GroupBoard.sol`, an event-only contract outside the pool and every spend
+path). It carries no tag: a restore tries each of its copy keys against every post's copies and keeps a copy whose
+secret matches the post's commitment. A copy key goes to one creation only, so two signed posts that open under one key are both refused. The chain shows each group's member count. Each member also keeps its checked
+copy in PSS (`GroupSecretStore`), re-checked against the signed post on restore.
+
 ## 9. Hardware-wallet signing
 
 Ledger and Trezor do not sign Grumpkin natively. Measured (section 13):
@@ -514,6 +539,7 @@ takes only a `DepositReservation`, which a lane's `reserve` alone makes.
 | deposit counter (per lane) |  20 | a deposit row carries its `eph_pub.x`                       | `DepositLane.reserve`: a counter at or past the highest landed + 21      |
 | keystore registration `n`  |   4 | a REGISTER event's leaf opens with `acc_secret_n`           | `registerKeystoreAccount`: `n` at or past the highest registered `n` + 5 |
 | account `k`                |   1 | the account has any activity                                | `SeedRoot.account`: `k` at or past the highest active account + 2        |
+| group copy key `i`         |   4 | a posted group copy opens under the key                     | `SeedRoot.groupCopyKey`: `i` at or past the highest used `i` + 5         |
 
 A deposit row whose ephemeral matches counts as used even when it does not open (a key the wallet has not synced):
 occupancy, not openability, decides a counter's use. A burned counter (reserved, never landed) is never reissued and
@@ -542,7 +568,8 @@ re-derives (`assembleDeposit`), so no self note lands where neither side's resto
 | keystore paths and note Merkle paths                             | chain             | `KeystoreTree.fromEvents`; `LeanIMT` over the output rows' leaves                                           |
 | compliance keys                                                  | chain             | `ComplianceKeyRotated` history (`ComplianceKeyRing`)                                                        |
 | PSS state key, group copy keys                                   | seed              | `SeedRoot.stateKey`, `SeedRoot.groupCopyKey(i)`                                                             |
-| group secrets                                                    | seed + chain      | the group's on-chain copy wrapped to `groupCopyKey(i)`, scanned to a gap; built with groups                 |
+| group secrets                                                    | seed + chain      | `restoreGroups`: posts tried under `groupCopyKey(i)` to gap 4, each checked against its signed post         |
+| group secrets                                                    | seed + PSS        | `restoreGroupsFromStore`: the stored copy, re-checked against its signed post                               |
 | payee names                                                      | PSS only          | the chain holds each payee's address items, never a name                                                    |
 | addresses handed out and awaiting their first payment            | PSS only          | derivable; the chain shows an address only once a note lands on it                                          |
 | which device holds which deposit lane                            | PSS only          | the chain shows a lane from its first landed deposit on                                                     |

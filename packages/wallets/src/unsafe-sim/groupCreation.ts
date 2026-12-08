@@ -1,0 +1,171 @@
+// SIMULATED: every member of the group's DKG and signing round runs in this one process, so this process sees every
+// share. Test chains and tests only; a real creation runs each member's GJKR and FROST steps on its own device.
+
+import {
+  type Commitment,
+  type FeldmanReveal,
+  type GjkrKeyShare,
+  type GroupDeployment,
+  type GroupPost,
+  type NonceHandle,
+  bindingFactors,
+  commit,
+  coordinatorAggregate,
+  createGroupPost,
+  gjkrAssertAgreement,
+  gjkrDeal,
+  gjkrFinalize,
+  gjkrQualify,
+  gjkrReveal,
+  gjkrTranscriptDigest,
+  groupCommitment,
+  grumpkinCiphersuite as cs,
+  messageAfterCopyCheck,
+  signShare,
+} from "../frost/index.js";
+import type { GroupCopyKey } from "../keys/seed.js";
+import type { AffinePoint } from "../note/grumpkin.js";
+
+export interface LocalGroupDkg {
+  readonly keys: readonly GjkrKeyShare[];
+  readonly digest: bigint;
+}
+
+function fresh32(): Uint8Array {
+  return globalThis.crypto.getRandomValues(new Uint8Array(32));
+}
+
+/** An honest GJKR run over one shared broadcast; each member's digest is checked against the others'. */
+export async function runLocalGroupDkg(
+  participants: bigint[],
+  t: number,
+  context: bigint,
+): Promise<LocalGroupDkg> {
+  const runs = participants.map((id) => gjkrDeal(id, participants, t));
+  const deals = runs.map((r) => r.deal);
+  const qual = gjkrQualify(deals, t, new Map(), new Map());
+  const reveals: FeldmanReveal[] = [];
+  for (const r of runs) reveals.push(await gjkrReveal(r.secret, context));
+  const keys: GjkrKeyShare[] = [];
+  for (const j of participants) {
+    const received = new Map<bigint, bigint>();
+    for (const d of deals) {
+      const send = d.shares.get(j);
+      if (send === undefined)
+        throw new Error(`dealer ${d.dealer} sent no share to ${j}`);
+      received.set(d.dealer, send.s);
+    }
+    keys.push(
+      await gjkrFinalize(j, participants, t, qual, received, reveals, context),
+    );
+  }
+  const digest = await gjkrTranscriptDigest({
+    participants,
+    t,
+    context,
+    pedersen: new Map(deals.map((d) => [d.dealer, d.pedersen])),
+    complaints: new Map(),
+    answers: new Map(),
+    qual,
+    reveals,
+  });
+  const reported = new Map(participants.map((j) => [j, digest]));
+  for (const j of participants)
+    gjkrAssertAgreement(j, digest, participants, reported);
+  return { keys, digest };
+}
+
+/** FROST signing by `signers`; each signer takes its message from `messageFor`, so each can refuse on its own. */
+export async function localFrostSign(
+  keys: readonly GjkrKeyShare[],
+  signers: bigint[],
+  threshold: number,
+  messageFor: (id: bigint) => Promise<Uint8Array>,
+): Promise<{ R: AffinePoint; z: bigint }> {
+  const gpk = keys[0].groupKey;
+  const own = new Map<bigint, Uint8Array>();
+  for (const id of signers) own.set(id, await messageFor(id));
+  const msg = own.get(signers[0]);
+  if (msg === undefined) throw new Error("no signers");
+  const rounds = new Map<
+    bigint,
+    { nonces: NonceHandle; commitment: Commitment<AffinePoint> }
+  >();
+  for (const id of signers) {
+    const key = keys.find((k) => k.id === id);
+    if (key === undefined) throw new Error(`signer ${id} holds no key share`);
+    rounds.set(id, await commit(cs, id, key.share, fresh32(), fresh32()));
+  }
+  const commitments = [...rounds.values()].map((r) => r.commitment);
+  const R = groupCommitment(
+    cs,
+    commitments,
+    await bindingFactors(cs, gpk, msg, commitments),
+  );
+  const partials = [];
+  for (const id of signers) {
+    const key = keys.find((k) => k.id === id);
+    const round = rounds.get(id);
+    const m = own.get(id);
+    const publicShare = keys[0].verifyingShares.get(id);
+    if (!key || !round || !m || !publicShare)
+      throw new Error(`signer ${id} lost its round state`);
+    partials.push({
+      id,
+      z: await signShare(cs, id, round.nonces, key.share, gpk, m, commitments),
+      publicShare,
+    });
+  }
+  return coordinatorAggregate(
+    cs,
+    R,
+    gpk,
+    msg,
+    commitments,
+    partials,
+    threshold,
+  );
+}
+
+export interface LocalGroupCreation extends LocalGroupDkg {
+  readonly post: GroupPost;
+  readonly secret: bigint;
+}
+
+/** DKG, the creator's post (member 1 creates) and the quorum's signature, every signer checking its copy first. */
+export async function runLocalGroupCreation(params: {
+  copyKeys: readonly GroupCopyKey[];
+  threshold: number;
+  signers: bigint[];
+  at: GroupDeployment;
+  context: bigint;
+}): Promise<LocalGroupCreation> {
+  const participants = params.copyKeys.map((_, i) => BigInt(i + 1));
+  const dkg = await runLocalGroupDkg(
+    participants,
+    params.threshold,
+    params.context,
+  );
+  const created = await createGroupPost({
+    gpk: dkg.keys[0].groupKey,
+    threshold: params.threshold,
+    transcriptDigest: dkg.digest,
+    memberCopyKeys: params.copyKeys.map((k) => k.publicKey),
+  });
+  const signature = await localFrostSign(
+    dkg.keys,
+    params.signers,
+    params.threshold,
+    (id) =>
+      messageAfterCopyCheck(created.post, params.at, {
+        gpk: dkg.keys[0].groupKey,
+        transcriptDigest: dkg.digest,
+        copyKeySecret: params.copyKeys[Number(id) - 1].secret,
+      }),
+  );
+  return {
+    ...dkg,
+    post: { ...created.post, signature },
+    secret: created.secret,
+  };
+}

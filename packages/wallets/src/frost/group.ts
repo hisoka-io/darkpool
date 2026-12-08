@@ -1,0 +1,372 @@
+// Group creation: the group's random secret, one copy of it per member and a FROST-signed binding of the secret to
+// the group's points. A member uses its copy only after checking it against the binding, so a creator that hands one
+// member a different secret is refused by that member instead of leaving it unable to prove the group's spends.
+
+import {
+  type FullViewingKey,
+  deriveGroupViewing,
+  newGroupSecret,
+} from "../keys/account.js";
+import { kdf, KEY_LABELS } from "../keys/labels.js";
+import {
+  type AffinePoint,
+  FR_MODULUS,
+  GRUMPKIN_ORDER,
+  ecdhX,
+  fixedBase,
+  isOnCurve,
+  pointFromX,
+} from "../note/grumpkin.js";
+import {
+  encodeMessage,
+  grumpkinCiphersuite as cs,
+} from "./ciphersuites/grumpkin.js";
+import { type Signature, verify } from "./frost.js";
+import { randomGrumpkinScalar } from "./gjkrGrumpkin.js";
+
+/** The most members one creation posts; it bounds the restore's trial work per post and the post's calldata. */
+export const MAX_GROUP_MEMBERS = 32;
+
+export type GroupRefusal =
+  | "MALFORMED"
+  | "BAD_SIGNATURE"
+  | "NOT_A_MEMBER"
+  | "SECRET_MISMATCH"
+  | "VIEW_MISMATCH"
+  | "WRONG_GROUP_KEY";
+
+export class GroupError extends Error {
+  constructor(
+    readonly reason: GroupRefusal,
+    message: string,
+  ) {
+    super(`group: ${message}`);
+    this.name = "GroupError";
+  }
+}
+
+/** One member's on-chain copy: the x of a fresh ephemeral point and the secret under a pad only its copy key opens.
+ *  No tag: a member finds its copy by trial, so copies of one member in two groups share nothing. */
+export interface GroupCopy {
+  readonly ephX: bigint;
+  readonly sealed: bigint;
+}
+
+/** Where a creation is posted: a binding names the chain and the board, so a post replayed elsewhere fails. */
+export interface GroupDeployment {
+  readonly chainId: bigint;
+  readonly board: bigint;
+}
+
+/** What a creation posts, before the quorum signs it. */
+export interface UnsignedGroupPost {
+  readonly gpk: AffinePoint;
+  readonly threshold: number;
+  readonly transcriptDigest: bigint;
+  /** `H_GROUP_SECRET([s_g, gpk.x, gpk.y])` */
+  readonly secretCommit: bigint;
+  readonly NK: AffinePoint;
+  readonly V: AffinePoint;
+  readonly copies: readonly GroupCopy[];
+}
+
+export interface GroupPost extends UnsignedGroupPost {
+  readonly signature: Signature<AffinePoint>;
+}
+
+/** A group a member checked and may use: its secret and the viewing keys derived from it. */
+export interface GroupMembership {
+  readonly post: GroupPost;
+  readonly secret: bigint;
+  readonly viewing: FullViewingKey;
+  /** The position of this member's copy in `post.copies`. */
+  readonly copy: number;
+}
+
+const isField = (v: bigint): boolean => v >= 0n && v < FR_MODULUS;
+
+function assertWellFormed(post: UnsignedGroupPost): void {
+  const n = post.copies.length;
+  if (n < 1 || n > MAX_GROUP_MEMBERS)
+    throw new GroupError(
+      "MALFORMED",
+      `a post carries ${n} copies; a group has 1 to ${MAX_GROUP_MEMBERS} members`,
+    );
+  if (
+    !Number.isInteger(post.threshold) ||
+    post.threshold < 1 ||
+    post.threshold > n
+  )
+    throw new GroupError(
+      "MALFORMED",
+      `threshold ${post.threshold} is not in [1, ${n}]`,
+    );
+  for (const [role, p] of [
+    ["group key", post.gpk],
+    ["NK", post.NK],
+    ["V", post.V],
+  ] as const)
+    if (!isOnCurve(p))
+      throw new GroupError(
+        "MALFORMED",
+        `the post's ${role} is not on Grumpkin`,
+      );
+  for (const [role, w] of [
+    ["transcript digest", post.transcriptDigest],
+    ["secret commitment", post.secretCommit],
+  ] as const)
+    if (!isField(w))
+      throw new GroupError(
+        "MALFORMED",
+        `the post's ${role} is not a canonical field element`,
+      );
+  post.copies.forEach((c, i) => {
+    if (!isField(c.ephX) || !isField(c.sealed) || c.ephX === 0n)
+      throw new GroupError(
+        "MALFORMED",
+        `copy ${i} holds a word that is zero or not a canonical field element`,
+      );
+  });
+}
+
+export async function groupSecretCommit(
+  secret: bigint,
+  gpk: AffinePoint,
+): Promise<bigint> {
+  return kdf(KEY_LABELS.GROUP_SECRET, [secret, gpk.x, gpk.y]);
+}
+
+/** Folds the copies in order, so the binding fixes every copy and the member count. */
+export async function groupCopiesDigest(
+  copies: readonly GroupCopy[],
+): Promise<bigint> {
+  let acc = 0n;
+  for (const c of copies)
+    acc = await kdf(KEY_LABELS.GROUP_COPIES, [acc, c.ephX, c.sealed]);
+  return acc;
+}
+
+/** The message the group key signs: the group's points, the secret's commitment, the copies and where they post. */
+export async function groupBindingMessage(
+  post: UnsignedGroupPost,
+  at: GroupDeployment,
+): Promise<bigint> {
+  assertWellFormed(post);
+  return kdf(KEY_LABELS.GROUP_BIND, [
+    at.chainId,
+    at.board,
+    post.gpk.x,
+    post.gpk.y,
+    BigInt(post.threshold),
+    BigInt(post.copies.length),
+    post.transcriptDigest,
+    post.secretCommit,
+    post.NK.x,
+    post.NK.y,
+    post.V.x,
+    post.V.y,
+    await groupCopiesDigest(post.copies),
+  ]);
+}
+
+async function copyPad(
+  shared: bigint,
+  ephX: bigint,
+  gpk: AffinePoint,
+): Promise<bigint> {
+  return kdf(KEY_LABELS.GROUP_COPY_PAD, [shared, ephX, gpk.x]);
+}
+
+/** Seals the secret to one member's copy key under a fresh ephemeral. */
+export async function sealGroupCopy(
+  secret: bigint,
+  gpk: AffinePoint,
+  copyKey: AffinePoint,
+): Promise<GroupCopy> {
+  if (!isOnCurve(copyKey))
+    throw new GroupError("MALFORMED", "a member's copy key is not on Grumpkin");
+  const e = randomGrumpkinScalar();
+  const eph = await fixedBase(e);
+  const pad = await copyPad(await ecdhX(e, copyKey), eph.x, gpk);
+  return { ephX: eph.x, sealed: (secret + pad) % FR_MODULUS };
+}
+
+/** The secret under copy `copy` if `copyKeySecret` opens it (its commitment matches), else null. */
+export async function openGroupCopy(
+  post: UnsignedGroupPost,
+  copy: GroupCopy,
+  copyKeySecret: bigint,
+): Promise<bigint | null> {
+  const eph = await pointFromX(copy.ephX);
+  const pad = await copyPad(
+    await ecdhX(copyKeySecret, eph),
+    copy.ephX,
+    post.gpk,
+  );
+  const secret = (copy.sealed - pad + FR_MODULUS) % FR_MODULUS;
+  if (secret === 0n) return null;
+  return (await groupSecretCommit(secret, post.gpk)) === post.secretCommit
+    ? secret
+    : null;
+}
+
+/** The secret's derived group points must equal the posted ones; this is what ties the copies to one group account. */
+async function assertSecretMatchesPost(
+  post: UnsignedGroupPost,
+  secret: bigint,
+): Promise<FullViewingKey> {
+  if ((await groupSecretCommit(secret, post.gpk)) !== post.secretCommit)
+    throw new GroupError(
+      "SECRET_MISMATCH",
+      "this member's copy holds a secret other than the one the post commits to; refuse the group",
+    );
+  const viewing = await deriveGroupViewing(secret, post.gpk);
+  const NK = await fixedBase(viewing.nk);
+  const V = await fixedBase(viewing.v);
+  if (
+    NK.x !== post.NK.x ||
+    NK.y !== post.NK.y ||
+    V.x !== post.V.x ||
+    V.y !== post.V.y
+  )
+    throw new GroupError(
+      "VIEW_MISMATCH",
+      "the post's NK or V is not the one its committed secret derives; refuse the group",
+    );
+  return viewing;
+}
+
+/** Creator: draws the secret and builds the unsigned post, one copy per member in the order given. */
+export async function createGroupPost(params: {
+  gpk: AffinePoint;
+  threshold: number;
+  transcriptDigest: bigint;
+  memberCopyKeys: readonly AffinePoint[];
+}): Promise<{ post: UnsignedGroupPost; secret: bigint }> {
+  if (!isOnCurve(params.gpk))
+    throw new GroupError("MALFORMED", "the group key is not on Grumpkin");
+  const secret = newGroupSecret();
+  const viewing = await deriveGroupViewing(secret, params.gpk);
+  const copies: GroupCopy[] = [];
+  for (const key of params.memberCopyKeys)
+    copies.push(await sealGroupCopy(secret, params.gpk, key));
+  const post: UnsignedGroupPost = {
+    gpk: params.gpk,
+    threshold: params.threshold,
+    transcriptDigest: params.transcriptDigest,
+    secretCommit: await groupSecretCommit(secret, params.gpk),
+    NK: await fixedBase(viewing.nk),
+    V: await fixedBase(viewing.v),
+    copies,
+  };
+  assertWellFormed(post);
+  return { post, secret };
+}
+
+export interface MemberExpectation {
+  /** The group key this member's own DKG run produced. */
+  readonly gpk: AffinePoint;
+  /** The transcript digest every participant agreed on. */
+  readonly transcriptDigest: bigint;
+  readonly copyKeySecret: bigint;
+}
+
+async function memberCheck(
+  post: UnsignedGroupPost,
+  expect: MemberExpectation | { copyKeySecret: bigint },
+): Promise<{ secret: bigint; viewing: FullViewingKey; copy: number }> {
+  assertWellFormed(post);
+  if ("gpk" in expect) {
+    if (expect.gpk.x !== post.gpk.x || expect.gpk.y !== post.gpk.y)
+      throw new GroupError(
+        "WRONG_GROUP_KEY",
+        "the post names a group key other than the one this member's DKG run produced",
+      );
+    if (expect.transcriptDigest !== post.transcriptDigest)
+      throw new GroupError(
+        "WRONG_GROUP_KEY",
+        "the post's transcript digest differs from the one this member agreed on",
+      );
+  }
+  for (let i = 0; i < post.copies.length; i++) {
+    const secret = await openGroupCopy(
+      post,
+      post.copies[i],
+      expect.copyKeySecret,
+    );
+    if (secret === null) continue;
+    return {
+      secret,
+      viewing: await assertSecretMatchesPost(post, secret),
+      copy: i,
+    };
+  }
+  // A copy that opens under this key but to another secret fails the commitment check, so it lands here too.
+  throw new GroupError(
+    "NOT_A_MEMBER",
+    "no copy in the post opens under this member's copy key to the committed secret; refuse to sign or use the group",
+  );
+}
+
+/**
+ * Signer, before its FROST share: its own copy must open to the committed secret and that secret must derive the
+ * posted points. The message to sign comes only from this check, so a signer cannot sign a split view by skipping it.
+ */
+export async function messageAfterCopyCheck(
+  post: UnsignedGroupPost,
+  at: GroupDeployment,
+  expect: MemberExpectation,
+): Promise<Uint8Array> {
+  await memberCheck(post, expect);
+  return groupSigningMessage(post, at);
+}
+
+/** The 32-byte message the quorum signs. */
+export async function groupSigningMessage(
+  post: UnsignedGroupPost,
+  at: GroupDeployment,
+): Promise<Uint8Array> {
+  return encodeMessage(await groupBindingMessage(post, at));
+}
+
+async function assertSigned(
+  post: GroupPost,
+  at: GroupDeployment,
+): Promise<void> {
+  const msg = await groupSigningMessage(post, at);
+  const { R, z } = post.signature;
+  if (
+    !isOnCurve(R) ||
+    z < 0n ||
+    z >= GRUMPKIN_ORDER ||
+    !(await verify(cs, post.gpk, msg, post.signature))
+  )
+    throw new GroupError(
+      "BAD_SIGNATURE",
+      "the group key's signature does not cover this post at this chain and board; refuse the group",
+    );
+}
+
+/**
+ * Member, before using a group: the signature by the group key covers this exact post at this deployment, this
+ * member's copy opens to the committed secret, and the secret derives the posted NK and V.
+ */
+export async function acceptGroupPost(
+  post: GroupPost,
+  at: GroupDeployment,
+  expect: MemberExpectation | { copyKeySecret: bigint },
+): Promise<GroupMembership> {
+  await assertSigned(post, at);
+  const { secret, viewing, copy } = await memberCheck(post, expect);
+  return { post, secret, viewing, copy };
+}
+
+/** A stored copy (PSS) checked without the chain: the post it came with must still bind it. */
+export async function acceptStoredGroup(
+  post: GroupPost,
+  at: GroupDeployment,
+  secret: bigint,
+): Promise<{ viewing: FullViewingKey }> {
+  await assertSigned(post, at);
+  return { viewing: await assertSecretMatchesPost(post, secret) };
+}
