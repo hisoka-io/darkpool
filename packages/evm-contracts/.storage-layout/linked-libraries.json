@@ -1,13 +1,9 @@
 {
   "DarkPool": {
     "DarkPoolAdmin": "contracts/libraries/DarkPoolAdmin.sol",
-    "Poseidon2": "contracts/Poseidon/Poseidon2.sol",
-    "PublicMemoLib": "contracts/libraries/PublicMemoLib.sol"
-  },
-  "DarkPoolAdmin": {
     "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
   },
-  "PublicMemoLib": {
+  "DarkPoolAdmin": {
     "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
   },
   "NoteLib": {},
