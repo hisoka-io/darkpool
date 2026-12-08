@@ -18,7 +18,7 @@ export const INTENT_PI_LEN = 26;
 
 // The settle proof's own words: the evm proof field count, and its public inputs without the pairing points.
 export const SETTLE_PROOF_FIELDS = 322;
-export const SETTLE_PI_LEN = 43;
+export const SETTLE_PI_LEN = 61;
 
 // Proving SRS, pinned by SHA-256 and kept in a directory only this prover writes.
 export const SRS_DIR: string =

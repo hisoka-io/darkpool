@@ -30,7 +30,7 @@ import type { KageSettlement } from "../../typechain-types";
 // the statement length, spent notes) and that anyone may submit. The real swap_settle proof runs in
 // KageSettlementRealProof.test.ts.
 
-const LAYOUT: ModuleLayout = { k: 2, m: 4, e: 2 };
+const LAYOUT: ModuleLayout = { k: 2, m: 6, e: 6 };
 const MAKER = 0;
 const TAKER = 1;
 
@@ -162,19 +162,27 @@ describe("KageSettlement", function () {
         await settlement.NULLIFIER_COUNT(),
         await settlement.OUTPUT_COUNT(),
         await settlement.EXTRA_COUNT(),
-      ]).to.deep.equal([2n, 4n, 2n]);
+      ]).to.deep.equal([2n, 6n, 6n]);
       expect(SETTLE_LAYOUT.takerBound).to.equal(moduleContextIndex(1));
       expect(SETTLE_LAYOUT.takerTerms).to.equal(moduleContextIndex(2));
+      expect([
+        SETTLE_LAYOUT.makerTerms,
+        SETTLE_LAYOUT.takerFeeTag,
+        SETTLE_LAYOUT.takerFeeCekWrap,
+        SETTLE_LAYOUT.makerFeeTag,
+        SETTLE_LAYOUT.makerFeeCekWrap,
+      ]).to.deep.equal([11, 12, 13, 14, 15]);
       expect(SETTLE_LAYOUT.takerNullifier).to.equal(
         moduleNullifierIndex(LAYOUT),
       );
       expect(SETTLE_LAYOUT.root).to.equal(moduleRootIndex(LAYOUT));
-      expect(SETTLE_LAYOUT.outputs[3].ciphertext + 5).to.equal(43);
+      expect(SETTLE_LAYOUT.outputs).to.have.length(6);
+      expect(SETTLE_LAYOUT.outputs[5].ciphertext + 5).to.equal(61);
     });
   });
 
   describe("settles", function () {
-    it("anyone may submit: two unrelated senders each land a swap, with both nullifiers, four leaves and both sender records, maker first", async function () {
+    it("anyone may submit: two unrelated senders each land a swap, with both nullifiers, six leaves, both sender records maker first and both fee notes taker first", async function () {
       const f = await loadFixture(deployFixture);
       const [, , , , , first, second] = await ethers.getSigners();
       const poolAddr = await f.darkPool.getAddress();
@@ -183,22 +191,43 @@ describe("KageSettlement", function () {
         const s = await swap(f);
         const leafBefore = await f.darkPool.getNextLeafIndex();
         const tx = submit(f, s, sender);
+        const L = SETTLE_LAYOUT;
         await expect(tx)
           .to.emit(f.settlement, "KageSwapSettled")
-          .withArgs(s.pi[12], s.pi[13]);
+          .withArgs(s.pi[L.takerNullifier], s.pi[L.makerNullifier]);
         const receipt = await (await tx).wait();
-        const records = receipt!.logs
+        const moduleLogs = receipt!.logs
           .filter((l) => l.address === (f.settlement.target as string))
-          .map((l) => f.settlement.interface.parseLog(l))
+          .map((l) => f.settlement.interface.parseLog(l));
+        const records = moduleLogs
           .filter((p) => p?.name === "SenderRecord")
           .map((p) => [p!.args.record0, p!.args.record1]);
         expect(records).to.deep.equal([s.maker.record, s.taker.record]);
+        const fees = moduleLogs
+          .filter((p) => p?.name === "SolverFeeNote")
+          .map((p) => [p!.args.tag, p!.args.leaf, p!.args.cekWrap]);
+        expect(fees).to.deep.equal([
+          [
+            BigInt(s.pi[L.takerFeeTag]),
+            s.pi[L.outputs[4].leaf],
+            BigInt(s.pi[L.takerFeeCekWrap]),
+          ],
+          [
+            BigInt(s.pi[L.makerFeeTag]),
+            s.pi[L.outputs[5].leaf],
+            BigInt(s.pi[L.makerFeeCekWrap]),
+          ],
+        ]);
         await expect(tx)
           .to.emit(f.darkPool, "ModuleSettled")
-          .withArgs(await f.settlement.getAddress(), leafBefore, 4n);
-        expect(await f.darkPool.isNullifierSpent(s.pi[12])).to.equal(true);
-        expect(await f.darkPool.isNullifierSpent(s.pi[13])).to.equal(true);
-        expect(await f.darkPool.getNextLeafIndex()).to.equal(leafBefore + 4n);
+          .withArgs(await f.settlement.getAddress(), leafBefore, 6n);
+        expect(
+          await f.darkPool.isNullifierSpent(s.pi[L.takerNullifier]),
+        ).to.equal(true);
+        expect(
+          await f.darkPool.isNullifierSpent(s.pi[L.makerNullifier]),
+        ).to.equal(true);
+        expect(await f.darkPool.getNextLeafIndex()).to.equal(leafBefore + 6n);
       }
       expect(await f.token.balanceOf(poolAddr)).to.equal(balance);
     });
@@ -207,24 +236,40 @@ describe("KageSettlement", function () {
       const f = await loadFixture(deployFixture);
       const s = await swap(f);
       await submit(f, s);
+      const { takerNullifier: tn, makerNullifier: mn } = SETTLE_LAYOUT;
       await expect(submit(f, s))
         .to.be.revertedWithCustomError(f.settlement, "NoteAlreadySpent")
-        .withArgs(s.pi[12]);
+        .withArgs(s.pi[tn]);
       const makerReuse = await swap(f);
-      makerReuse.pi[13] = s.pi[13];
+      makerReuse.pi[mn] = s.pi[mn];
       await expect(submit(f, makerReuse))
         .to.be.revertedWithCustomError(f.settlement, "NoteAlreadySpent")
-        .withArgs(s.pi[13]);
+        .withArgs(s.pi[mn]);
     });
 
     it("refuses a statement of any other length before reading it", async function () {
       const f = await loadFixture(deployFixture);
       const s = await swap(f);
-      for (const pi of [s.pi.slice(0, 42), [...s.pi, b32(1n)], []]) {
+      for (const pi of [s.pi.slice(0, 60), [...s.pi, b32(1n)], []]) {
         await expect(f.settlement.settleSwap("0x", pi, s.maker, s.taker))
           .to.be.revertedWithCustomError(f.settlement, "SwapStatementLength")
           .withArgs(pi.length);
       }
+    });
+
+    it("a settlement without its fee legs is refused: the four fee words and both fee notes dropped leave the 43-word shape", async function () {
+      const f = await loadFixture(deployFixture);
+      const s = await swap(f);
+      const L = SETTLE_LAYOUT;
+      const bare = [
+        ...s.pi.slice(0, L.takerFeeTag),
+        ...s.pi.slice(L.takerNullifier, L.outputs[4].leaf),
+      ];
+      expect(bare).to.have.length(43);
+      await expect(f.settlement.settleSwap("0x", bare, s.maker, s.taker))
+        .to.be.revertedWithCustomError(f.settlement, "SwapStatementLength")
+        .withArgs(43);
+      await expect(submit(f, s)).to.emit(f.settlement, "SolverFeeNote");
     });
 
     it("a disabled module settles nothing", async function () {

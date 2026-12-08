@@ -11,6 +11,7 @@ import { resolve, dirname, join } from "path";
 import { tmpdir, homedir } from "os";
 import { fileURLToPath } from "url";
 import { CIRCUITS, KAGE_CIRCUITS, KEYSTORE_CIRCUITS } from "./circuits.js";
+import { requirePairingReturnData } from "./pairing-check.js";
 
 // --optimized verifiers are CLI-only; bb.js proofs still verify against them (barretenberg#1649). After any
 // .nr change rerun `pnpm build` with native bb on PATH, then re-bless vk-hashes.golden.json.
@@ -56,7 +57,7 @@ function generateOne(name, verifier) {
       ["write_vk", "-b", bytecode, "-o", tmp, "-t", "evm"],
       { stdio: "pipe" },
     );
-    const outPath = resolve(verifiersDir, verifier);
+    const rawPath = join(tmp, verifier);
     execFileSync(
       BB_PATH,
       [
@@ -64,14 +65,18 @@ function generateOne(name, verifier) {
         "-k",
         join(tmp, "vk"),
         "-o",
-        outPath,
+        rawPath,
         "-t",
         "evm",
         "--optimized",
       ],
       { stdio: "pipe" },
     );
-    const src = readFileSync(outPath, "utf8");
+    const src = requirePairingReturnData(
+      readFileSync(rawPath, "utf8"),
+      verifier,
+    );
+    writeFileSync(resolve(verifiersDir, verifier), src);
     const m = src.match(/uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});/);
     if (!m) throw new Error(`VK_HASH not found in generated ${verifier}`);
     console.log(

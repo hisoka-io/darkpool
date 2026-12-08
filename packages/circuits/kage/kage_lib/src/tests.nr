@@ -1,10 +1,12 @@
 use crate::{
-    intent, INTENT_OUT_LEN, INTENT_PI_LEN, PREFIX_LEN, settle, SETTLE_OUT_LEN, terms, unpack_intent,
+    FeeLeg, intent, INTENT_OUT_LEN, INTENT_PI_LEN, Payee, PREFIX_LEN, settle, SETTLE_OUT_LEN, terms,
+    unpack_intent,
 };
 use ::fixtures::{
-    MAKER_BOUND, MAKER_NK, MAKER_NONCE, SWAP_EPHS, SWAP_WANT, SwapSide, TAKER_BOUND, TAKER_NONCE,
+    MAKER_BOUND, MAKER_FEE, MAKER_NK, MAKER_NONCE, SOLVER_VIEW, SWAP_EPHS, SWAP_WANT, SwapSide,
+    TAKER_BOUND, TAKER_FEE, TAKER_NONCE,
 };
-use ::shared::{grumpkin, keys, message};
+use ::shared::{grumpkin, keys, message, mint, sponge, tags};
 
 global WANT: Field = SWAP_WANT;
 global TAKER_INDEX: Field = 0;
@@ -13,6 +15,8 @@ global EPH_TC: Field = SWAP_EPHS[0];
 global EPH_TR: Field = SWAP_EPHS[1];
 global EPH_MR: Field = SWAP_EPHS[2];
 global EPH_MC: Field = SWAP_EPHS[3];
+global EPH_TF: Field = SWAP_EPHS[4];
+global EPH_MF: Field = SWAP_EPHS[5];
 global TAKER_MIN: u128 = 45;
 global MAKER_MIN: u128 = 55;
 global TAKER_SALT: Field = 0x5a17a;
@@ -103,11 +107,71 @@ fn honest_intent() -> [Field; INTENT_PI_LEN] {
     intent_words(run_intent(taker_signed(taker_unsigned()), 60))
 }
 
+fn solver() -> Payee {
+    Payee {
+        is_account: false,
+        ak: fixtures::solver_ak(),
+        handle: 0,
+        nk_x: fixtures::solver_nk_x(),
+        view: fixtures::solver_view(),
+    }
+}
+
+fn fee(asset: Field, value: u128, eph: Field) -> FeeLeg {
+    FeeLeg { note: fixtures::swap_fee_note(asset, value, eph), eph, payee: solver() }
+}
+
+fn taker_fee() -> FeeLeg {
+    fee(fixtures::ASSET, TAKER_FEE, EPH_TF)
+}
+
+fn maker_fee() -> FeeLeg {
+    fee(WANT, MAKER_FEE, EPH_MF)
+}
+
+// The terms each side signs in the honest fixture: the taker gives 60 of ASSET (fee 2), the maker 53 of WANT (fee 3).
+fn honest_taker_terms() -> Field {
+    terms(
+        fixtures::ASSET,
+        60,
+        WANT,
+        TAKER_MIN,
+        TAKER_FEE,
+        fixtures::solver_owner(),
+        fixtures::solver_view().x,
+        TAKER_SALT,
+    )
+}
+
+fn honest_maker_terms() -> Field {
+    terms(
+        WANT,
+        53,
+        fixtures::ASSET,
+        MAKER_MIN,
+        MAKER_FEE,
+        fixtures::solver_owner(),
+        fixtures::solver_view().x,
+        MAKER_SALT,
+    )
+}
+
 fn run_settle_with(
     words: [Field; INTENT_PI_LEN],
     mk: SwapSide,
     taker_min: u128,
     maker_min: u128,
+) -> [Field; SETTLE_OUT_LEN] {
+    run_settle_fees(words, mk, taker_min, maker_min, taker_fee(), maker_fee())
+}
+
+fn run_settle_fees(
+    words: [Field; INTENT_PI_LEN],
+    mk: SwapSide,
+    taker_min: u128,
+    maker_min: u128,
+    taker_fee: FeeLeg,
+    maker_fee: FeeLeg,
 ) -> [Field; SETTLE_OUT_LEN] {
     settle(
         MAKER_BOUND,
@@ -117,6 +181,7 @@ fn run_settle_with(
         words,
         taker_min,
         TAKER_SALT,
+        taker_fee,
         mk.note_in,
         mk.ak,
         mk.nk,
@@ -128,6 +193,7 @@ fn run_settle_with(
         mk.z,
         maker_min,
         MAKER_SALT,
+        maker_fee,
         mk.out_a,
         mk.eph_a,
         mk.blind_a,
@@ -141,8 +207,22 @@ fn run_settle(mk: SwapSide) -> [Field; SETTLE_OUT_LEN] {
     run_settle_with(honest_intent(), mk, TAKER_MIN, MAKER_MIN)
 }
 
+// A maker side whose two outputs hold `received` of ASSET and `change` of WANT, re-signed by the caller.
+fn maker_with(received: u128, change: u128) -> SwapSide {
+    let mut mk = maker_unsigned();
+    mk.out_a = output(
+        fixtures::ASSET,
+        received,
+        maker_owner(),
+        MAKER_INDEX,
+        EPH_MR,
+    );
+    mk.out_b = output(WANT, change, maker_owner(), MAKER_INDEX, EPH_MC);
+    mk
+}
+
 fn output_at(out: [Field; SETTLE_OUT_LEN], n: u32) -> (Field, Field, [Field; 5]) {
-    let at = 9 + 7 * n;
+    let at = 13 + 7 * n;
     (out[at], out[at + 1], [out[at + 2], out[at + 3], out[at + 4], out[at + 5], out[at + 6]])
 }
 
@@ -155,46 +235,75 @@ fn a_swap_settles_and_conserves_each_asset() {
     assert(out[1] == fixtures::TIME_WORD);
     assert(out[2] == fixtures::ks_root());
     assert(out[3] == fixtures::HOOK_ROOT);
-    assert(out[6] == nf(t));
-    assert(out[7] == nf(mk));
-    let notes = [t.out_a, t.out_b, mk.out_a, mk.out_b];
-    for n in 0..4 {
+    assert(out[10] == nf(t));
+    assert(out[11] == nf(mk));
+    let notes = [t.out_a, t.out_b, mk.out_a, mk.out_b, taker_fee().note, maker_fee().note];
+    for n in 0..6 {
         let (leaf, _, _) = output_at(out, n);
         assert(leaf == notes[n].leaf());
     }
-    // give asset: taker in == taker change + maker received; want asset: maker in == taker received + maker change
-    assert(t.note_in.value == t.out_a.value + mk.out_a.value);
-    assert(mk.note_in.value == t.out_b.value + mk.out_b.value);
+    // give asset: taker in == taker change + maker received + taker fee; want asset: maker in == taker received +
+    // maker change + maker fee
+    assert(t.note_in.value == t.out_a.value + mk.out_a.value + TAKER_FEE);
+    assert(mk.note_in.value == t.out_b.value + mk.out_b.value + MAKER_FEE);
     assert((t.out_a.asset_id == t.note_in.asset_id) & (mk.out_a.asset_id == t.note_in.asset_id));
     assert((t.out_b.asset_id == mk.note_in.asset_id) & (mk.out_b.asset_id == mk.note_in.asset_id));
 }
 
-// Each party receives exactly the other's give value; the surplus over its minimum (5 each here) stays with the
-// receiver, and the terms commitments name those minimums.
+// Each party receives exactly what the other gives net of the giver's fee; the surplus over its minimum (5 and 3 here)
+// stays with the receiver, and the terms commitments name those minimums.
 #[test]
 fn surplus_stays_with_the_receiving_party() {
     let out = run_settle(maker_signed(maker_unsigned()));
-    assert(out[4] == terms(fixtures::ASSET, 60, WANT, TAKER_MIN, TAKER_SALT));
-    assert(out[5] == terms(WANT, 50, fixtures::ASSET, MAKER_MIN, MAKER_SALT));
-    let at_min = run_settle_with(honest_intent(), maker_signed(maker_unsigned()), 50, 60);
-    assert(at_min[4] == terms(fixtures::ASSET, 60, WANT, 50, TAKER_SALT));
-    assert(at_min[5] == terms(WANT, 50, fixtures::ASSET, 60, MAKER_SALT));
+    assert(out[4] == honest_taker_terms());
+    assert(out[5] == honest_maker_terms());
+    let at_min = run_settle_with(honest_intent(), maker_signed(maker_unsigned()), 50, 58);
+    let owner = fixtures::solver_owner();
+    let tag = fixtures::solver_view().x;
+    assert(
+        at_min[4]
+            == terms(
+                fixtures::ASSET,
+                60,
+                WANT,
+                50,
+                TAKER_FEE,
+                owner,
+                tag,
+                TAKER_SALT,
+            ),
+    );
+    assert(
+        at_min[5]
+            == terms(
+                WANT,
+                53,
+                fixtures::ASSET,
+                58,
+                MAKER_FEE,
+                owner,
+                tag,
+                MAKER_SALT,
+            ),
+    );
 }
 
 #[test]
-fn compliance_opens_all_four_outputs() {
+fn compliance_opens_all_six_outputs() {
     let t = taker_unsigned();
     let mk = maker_unsigned();
     let out = run_settle(maker_signed(mk));
-    let notes = [t.out_a, t.out_b, mk.out_a, mk.out_b];
-    let ephs = [EPH_TC, EPH_TR, EPH_MR, EPH_MC];
+    let notes = [t.out_a, t.out_b, mk.out_a, mk.out_b, taker_fee().note, maker_fee().note];
+    let ephs = [EPH_TC, EPH_TR, EPH_MR, EPH_MC, EPH_TF, EPH_MF];
     let nk_xs = [
         grumpkin::fixed_base(fixtures::SPENDER_NK).x,
         grumpkin::fixed_base(fixtures::SPENDER_NK).x,
         grumpkin::fixed_base(MAKER_NK).x,
         grumpkin::fixed_base(MAKER_NK).x,
+        fixtures::solver_nk_x(),
+        fixtures::solver_nk_x(),
     ];
-    for n in 0..4 {
+    for n in 0..6 {
         let (leaf, eph_x, ct) = output_at(out, n);
         assert(eph_x == grumpkin::fixed_base(ephs[n]).x);
         let _ = fixtures::assert_compliance_opens(
@@ -209,13 +318,17 @@ fn compliance_opens_all_four_outputs() {
 
 #[test]
 fn terms_commit_to_every_word() {
-    let base = terms(fixtures::ASSET, 60, WANT, 45, TAKER_SALT);
+    let (o, g) = (fixtures::solver_owner(), fixtures::solver_view().x);
+    let base = terms(fixtures::ASSET, 60, WANT, 45, 2, o, g, TAKER_SALT);
     assert(base == KAT_TERMS);
-    assert(base != terms(fixtures::ASSET + 1, 60, WANT, 45, TAKER_SALT));
-    assert(base != terms(fixtures::ASSET, 61, WANT, 45, TAKER_SALT));
-    assert(base != terms(fixtures::ASSET, 60, WANT + 1, 45, TAKER_SALT));
-    assert(base != terms(fixtures::ASSET, 60, WANT, 46, TAKER_SALT));
-    assert(base != terms(fixtures::ASSET, 60, WANT, 45, TAKER_SALT + 1));
+    assert(base != terms(fixtures::ASSET + 1, 60, WANT, 45, 2, o, g, TAKER_SALT));
+    assert(base != terms(fixtures::ASSET, 61, WANT, 45, 2, o, g, TAKER_SALT));
+    assert(base != terms(fixtures::ASSET, 60, WANT + 1, 45, 2, o, g, TAKER_SALT));
+    assert(base != terms(fixtures::ASSET, 60, WANT, 46, 2, o, g, TAKER_SALT));
+    assert(base != terms(fixtures::ASSET, 60, WANT, 45, 3, o, g, TAKER_SALT));
+    assert(base != terms(fixtures::ASSET, 60, WANT, 45, 2, o + 1, g, TAKER_SALT));
+    assert(base != terms(fixtures::ASSET, 60, WANT, 45, 2, o, g + 1, TAKER_SALT));
+    assert(base != terms(fixtures::ASSET, 60, WANT, 45, 2, o, g, TAKER_SALT + 1));
 }
 
 #[test]
@@ -247,7 +360,7 @@ fn a_keystore_account_can_take_and_make() {
     mk.path = path_with(t.note_in.leaf());
     let words = intent_words(run_intent(taker_signed(t), 60));
     let out = run_settle_with(words, maker_signed(mk), TAKER_MIN, MAKER_MIN);
-    assert(out[6] == nf(t));
+    assert(out[10] == nf(t));
 
     // the account as maker: its input and both outputs under the account, signed with the live key (AK = G)
     let mut a = maker_unsigned();
@@ -268,7 +381,7 @@ fn a_keystore_account_can_take_and_make() {
         TAKER_MIN,
         MAKER_MIN,
     );
-    assert(out2[7] == nf(a));
+    assert(out2[11] == nf(a));
 }
 
 #[test(should_fail_with = "change asset mismatch")]
@@ -411,31 +524,31 @@ fn settle_refuses_a_rule_on_the_maker_received_output() {
     let _ = run_settle(maker_signed(mk));
 }
 
-#[test(should_fail_with = "maker must receive exactly the taker's give value")]
-fn settle_refuses_a_maker_receipt_above_the_give() {
-    let mut mk = maker_unsigned();
-    mk.out_a.value = 61;
-    let _ = run_settle(maker_signed(mk));
-}
-
-#[test(should_fail_with = "maker must receive exactly the taker's give value")]
-fn settle_refuses_a_maker_receipt_below_the_give() {
+#[test(should_fail_with = "value not conserved")]
+fn settle_refuses_a_maker_receipt_above_the_give_net_of_the_fee() {
     let mut mk = maker_unsigned();
     mk.out_a.value = 59;
     let _ = run_settle(maker_signed(mk));
 }
 
 #[test(should_fail_with = "value not conserved")]
+fn settle_refuses_a_maker_receipt_below_the_give_net_of_the_fee() {
+    let mut mk = maker_unsigned();
+    mk.out_a.value = 57;
+    let _ = run_settle(maker_signed(mk));
+}
+
+#[test(should_fail_with = "value not conserved")]
 fn settle_refuses_maker_change_above_what_is_left() {
     let mut mk = maker_unsigned();
-    mk.out_b.value = 31;
+    mk.out_b.value = 28;
     let _ = run_settle(maker_signed(mk));
 }
 
 #[test(should_fail_with = "value not conserved")]
 fn settle_refuses_maker_change_below_what_is_left() {
     let mut mk = maker_unsigned();
-    mk.out_b.value = 29;
+    mk.out_b.value = 26;
     let _ = run_settle(maker_signed(mk));
 }
 
@@ -455,7 +568,7 @@ fn settle_refuses_a_maker_minimum_above_its_receipt() {
         honest_intent(),
         maker_signed(maker_unsigned()),
         TAKER_MIN,
-        61,
+        59,
     );
 }
 
@@ -540,7 +653,7 @@ fn settle_refuses_one_nullifier_on_both_sides() {
 #[test(should_fail_with = "output ephemerals must be distinct")]
 fn settle_refuses_a_maker_output_on_a_taker_ephemeral() {
     let mut mk = maker_unsigned();
-    mk.out_a = output(fixtures::ASSET, 60, maker_owner(), MAKER_INDEX, EPH_TR);
+    mk.out_a = output(fixtures::ASSET, 58, maker_owner(), MAKER_INDEX, EPH_TR);
     mk.eph_a = EPH_TR;
     let _ = run_settle(maker_signed(mk));
 }
@@ -548,7 +661,7 @@ fn settle_refuses_a_maker_output_on_a_taker_ephemeral() {
 #[test(should_fail_with = "output ephemerals must be distinct")]
 fn settle_refuses_maker_change_on_a_taker_ephemeral() {
     let mut mk = maker_unsigned();
-    mk.out_b = output(WANT, 30, maker_owner(), MAKER_INDEX, EPH_TC);
+    mk.out_b = output(WANT, 27, maker_owner(), MAKER_INDEX, EPH_TC);
     mk.eph_b = EPH_TC;
     let _ = run_settle(maker_signed(mk));
 }
@@ -556,7 +669,7 @@ fn settle_refuses_maker_change_on_a_taker_ephemeral() {
 #[test(should_fail_with = "outputs must use distinct CEKs")]
 fn settle_refuses_a_shared_maker_ephemeral() {
     let mut mk = maker_unsigned();
-    mk.out_b = output(WANT, 30, maker_owner(), MAKER_INDEX, EPH_MR);
+    mk.out_b = output(WANT, 27, maker_owner(), MAKER_INDEX, EPH_MR);
     mk.eph_b = EPH_MR;
     let _ = run_settle(maker_signed(mk));
 }
@@ -596,4 +709,248 @@ fn settle_refuses_a_foreign_maker_nullifier_key() {
     let _ = run_settle(maker_signed(mk));
 }
 
-global KAT_TERMS: Field = 0x164fafd1bd02ad8e055fe24c94a59147dcf3d2f19fdce00d69f038b03c478460;
+// The solver opens its fee notes from public words alone: the tag names its view key, the view key unwraps the CEK
+// from cek_wrap, and the CEK and leaf open the five head words.
+#[test]
+fn the_payee_opens_both_fee_notes_from_the_settle_words() {
+    let out = run_settle(maker_signed(maker_unsigned()));
+    let notes = [taker_fee().note, maker_fee().note];
+    let ephs = [EPH_TF, EPH_MF];
+    for n in 0..2 {
+        assert(out[6 + 2 * n] == fixtures::solver_view().x);
+        let (leaf, eph_x, ct) = output_at(out, 4 + n);
+        assert(eph_x == grumpkin::fixed_base(ephs[n]).x);
+        let eph_pub = fixtures::eph_pub_other_root(ephs[n]);
+        let cek = mint::unwrap_cek(out[7 + 2 * n], SOLVER_VIEW, eph_pub.x, eph_pub.y);
+        assert(keys::psi(cek) == notes[n].psi);
+        let pt = sponge::decrypt(tags::ENC, cek, leaf, ct);
+        let head = notes[n].packed_head();
+        assert((pt[0] == head[0]) & (pt[1] == head[1]));
+        assert(pt[3] == fixtures::solver_owner());
+        assert(pt[4] == fixtures::solver_nk_x());
+        assert(notes[n].leaf() == leaf);
+    }
+}
+
+// Each fee note's discovery word is its own payee's view key x, in statement order (taker's, then maker's).
+#[test]
+fn each_fee_note_carries_its_own_payees_tag() {
+    let mut f = maker_fee();
+    f.payee.ak = fixtures::maker_ak();
+    f.payee.nk_x = grumpkin::fixed_base(MAKER_NK).x;
+    f.payee.view = grumpkin::fixed_base(SOLVER_VIEW + 1);
+    f.note.owner = maker_owner();
+    let out = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        taker_fee(),
+        f,
+    );
+    assert(out[6] == fixtures::solver_view().x);
+    assert(out[8] == grumpkin::fixed_base(SOLVER_VIEW + 1).x);
+}
+
+// A maker that pays the taker's fee to someone else, or less of it, or none, still proves a settle, but the taker
+// terms word it exposes is no longer the one the taker signed, so the module refuses it.
+#[test]
+fn a_redirected_taker_fee_moves_the_taker_terms() {
+    let mut f = taker_fee();
+    f.payee.ak = fixtures::maker_ak();
+    f.payee.nk_x = grumpkin::fixed_base(MAKER_NK).x;
+    f.note.owner = maker_owner();
+    let out = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        f,
+        maker_fee(),
+    );
+    assert(out[4] != honest_taker_terms());
+    assert(out[4] != run_settle(maker_signed(maker_unsigned()))[4]);
+    assert(out[5] == honest_maker_terms());
+}
+
+#[test]
+fn a_taker_fee_paid_under_another_view_key_moves_the_taker_terms() {
+    let mut f = taker_fee();
+    f.payee.view = grumpkin::fixed_base(SOLVER_VIEW + 1);
+    let out = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        f,
+        maker_fee(),
+    );
+    assert(out[4] != honest_taker_terms());
+    assert(out[4] != run_settle(maker_signed(maker_unsigned()))[4]);
+}
+
+#[test]
+fn a_reduced_or_dropped_taker_fee_moves_the_taker_terms() {
+    let honest = run_settle(maker_signed(maker_unsigned()));
+    for cut in 1..3 {
+        let mk = maker_with(58 + cut as u128, 27);
+        let out = run_settle_fees(
+            honest_intent(),
+            maker_signed(mk),
+            TAKER_MIN,
+            MAKER_MIN,
+            fee(fixtures::ASSET, TAKER_FEE - cut as u128, EPH_TF),
+            maker_fee(),
+        );
+        assert(out[4] != honest_taker_terms());
+        assert(out[4] != honest[4]);
+        assert(out[5] == honest_maker_terms());
+    }
+}
+
+#[test]
+fn a_reduced_or_dropped_maker_fee_moves_the_maker_terms() {
+    let honest = run_settle(maker_signed(maker_unsigned()));
+    for cut in 1..4 {
+        let mk = maker_with(58, 27 + cut as u128);
+        let out = run_settle_fees(
+            honest_intent(),
+            maker_signed(mk),
+            TAKER_MIN,
+            MAKER_MIN,
+            taker_fee(),
+            fee(WANT, MAKER_FEE - cut as u128, EPH_MF),
+        );
+        assert(out[4] == honest_taker_terms());
+        assert(out[5] != honest_maker_terms());
+        assert(out[5] != honest[5]);
+    }
+}
+
+#[test(should_fail_with = "payment owner is not the payee's")]
+fn settle_refuses_a_fee_note_owned_by_someone_other_than_its_payee() {
+    let mut f = taker_fee();
+    f.note.owner = maker_owner();
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        f,
+        maker_fee(),
+    );
+}
+
+#[test(should_fail_with = "taker fee asset mismatch")]
+fn settle_refuses_a_taker_fee_in_another_asset() {
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        fee(WANT, TAKER_FEE, EPH_TF),
+        maker_fee(),
+    );
+}
+
+#[test(should_fail_with = "maker fee asset mismatch")]
+fn settle_refuses_a_maker_fee_in_another_asset() {
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        taker_fee(),
+        fee(fixtures::ASSET, MAKER_FEE, EPH_MF),
+    );
+}
+
+#[test(should_fail_with = "value not conserved")]
+fn settle_refuses_a_taker_fee_above_what_the_give_leaves() {
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        fee(fixtures::ASSET, TAKER_FEE + 1, EPH_TF),
+        maker_fee(),
+    );
+}
+
+#[test(should_fail_with = "value not conserved")]
+fn settle_refuses_a_maker_fee_above_what_its_input_leaves() {
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        taker_fee(),
+        fee(WANT, MAKER_FEE + 1, EPH_MF),
+    );
+}
+
+#[test(should_fail_with = "payment parents must be the hidden sentinel")]
+fn settle_refuses_a_fee_note_that_shows_its_parents() {
+    let mut f = maker_fee();
+    f.note.parents = fixtures::swap_maker().out_b.parents;
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        taker_fee(),
+        f,
+    );
+}
+
+#[test(should_fail_with = "output ephemerals must be distinct")]
+fn settle_refuses_a_taker_fee_on_a_taker_ephemeral() {
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        fee(fixtures::ASSET, TAKER_FEE, EPH_TR),
+        maker_fee(),
+    );
+}
+
+#[test(should_fail_with = "output ephemerals must be distinct")]
+fn settle_refuses_a_fee_on_a_maker_output_ephemeral() {
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        taker_fee(),
+        fee(WANT, MAKER_FEE, EPH_MC),
+    );
+}
+
+#[test(should_fail_with = "output ephemerals must be distinct")]
+fn settle_refuses_two_fees_on_one_ephemeral() {
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        taker_fee(),
+        fee(WANT, MAKER_FEE, EPH_TF),
+    );
+}
+
+#[test(should_fail_with = "output rule slot must be zero")]
+fn settle_refuses_a_rule_on_a_fee_note() {
+    let mut f = taker_fee();
+    f.note.conditions_hash = fixtures::timelock_rule();
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        f,
+        maker_fee(),
+    );
+}
+
+global KAT_TERMS: Field = 0x27f9be7c7a4dadc492228cf0be57a4e17bed6b2787a59ae47a76f660b5a27205;
