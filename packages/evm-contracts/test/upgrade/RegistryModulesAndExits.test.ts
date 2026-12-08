@@ -638,7 +638,9 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     ).to.be.revertedWithCustomError(f.pool, "AccessControlUnauthorizedAccount");
     await expect(
       f.registry.connect(f.outsider).liftSuspension(ethers.MaxUint256),
-    ).to.be.revertedWithCustomError(f.registry, "NotSuspended");
+    )
+      .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
+      .withArgs(ethers.MaxUint256);
 
     await freezeKernel(f);
     const data = adopt(standbyAddr);
@@ -679,8 +681,75 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     const [spendKeystore] = await f.pool.spendContext();
     expect(spendKeystore).to.equal(standbyAddr);
     expect(spendKeystore).to.not.equal(original);
+    expect(await f.registry.standbyKeystore()).to.equal(ethers.ZeroAddress);
+    await expect(
+      f.registry.connect(f.council).failoverKeystore(),
+    ).to.be.revertedWithCustomError(f.registry, "NoStandbyKeystore");
     // For good: the closure that held the failover is over and the keystore stays.
     await time.increase(4 * 24 * 3600);
     expect((await f.pool.spendContext())[0]).to.equal(standbyAddr);
+  });
+
+  it("adopts the standby with no failover running only once its notice has run, and opens no closure", async function () {
+    const f = await loadFixture(deployFixture);
+    const standby = await (
+      await ethers.getContractFactory("Keystore")
+    ).deploy(f.stub, f.stub, KEYSTORE_WINDOW);
+    const standbyAddr = await standby.getAddress();
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+        standbyAddr,
+      ]),
+    );
+    await freezeKernel(f);
+    const data = f.registry.interface.encodeFunctionData(
+      "adoptStandbyKeystore",
+      [standbyAddr],
+    );
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("announce", [
+        ethers.keccak256(data),
+      ]),
+    );
+    await expect(govern(f, data)).to.be.revertedWithCustomError(
+      f.registry,
+      "AdditionNotReady",
+    );
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    const [, , , , , closureBefore] = await f.pool.exitState();
+    await expect(govern(f, data))
+      .to.emit(f.pool, "KeystoreAdopted")
+      .withArgs(standbyAddr);
+    const [, , , , , closureAfter] = await f.pool.exitState();
+    expect(closureAfter).to.equal(closureBefore);
+    expect((await f.pool.spendContext())[0]).to.equal(standbyAddr);
+    expect(await f.registry.standbyKeystore()).to.equal(ethers.ZeroAddress);
+  });
+
+  it("a settle verifier held by a module cannot also be registered for a pool circuit", async function () {
+    const f = await loadFixture(deployFixture);
+    const p = pair(130, MODULE_LENGTH);
+    const shared = await deployPinned(p);
+    await govern(f, registerModuleCall(f, shared, p));
+    await expect(
+      govern(
+        f,
+        f.registry.interface.encodeFunctionData("register", [
+          {
+            verifier: shared,
+            circuitId: WITHDRAW,
+            statementVersion: 1,
+            proofSystem: PROOF_SYSTEM,
+            keyHash: ethers.id("shared"),
+          },
+          p.proof,
+          p.statement,
+        ]),
+      ),
+    )
+      .to.be.revertedWithCustomError(f.registry, "ModuleVerifierTaken")
+      .withArgs(shared, f.controller);
   });
 });

@@ -13,7 +13,7 @@ const BUDGETS: Record<string, number> = {
   "DarkPool.sol/DarkPool.json": 20419,
   "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 13648,
   "libraries/PublicMemoLib.sol/PublicMemoLib.json": 1306,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 13366,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 13612,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16708,
   "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16920,
   "verifiers/TransferVerifier.sol/HonkVerifier.json": 16921,

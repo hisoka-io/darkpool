@@ -496,8 +496,8 @@ contract VerifierRegistry {
     }
 
     /// @notice After the pool's kernel freeze, make the standby keystore the pool's spend keystore for good, ending any
-    ///         failover. An addition: its calldata, which names the keystore, is announced POST_FREEZE_MIN_DELAY ahead.
-    ///         Before the freeze the keystore changes only through an implementation upgrade. The one exception to
+    ///         failover, and withdraw it as the standby. An addition: its calldata, which names the keystore, is
+    ///         announced POST_FREEZE_MIN_DELAY ahead. Before the freeze the keystore changes only through an implementation upgrade. The one exception to
     ///         the shared 72 h exit budget after the freeze: the time from a keystore fault to the council's failover,
     ///         and the cooldowns between failover episodes until the adoption executes.
     function adoptStandbyKeystore(address keystore) external onlyGovernor {
@@ -505,6 +505,8 @@ contract VerifierRegistry {
         address standby = standbyKeystore;
         if (keystore == address(0) || keystore != standby)
             revert NotStandbyKeystore(keystore, standby);
+        standbyKeystore = address(0);
+        emit StandbyKeystoreSet(address(0));
         emit StandbyKeystoreAdopted(keystore);
         _boundPool().setVerifier(KEYSTORE_SLOT, keystore);
     }
@@ -523,6 +525,7 @@ contract VerifierRegistry {
         address holder = settlementModuleOf[v];
         if (holder != address(0) && holder != controller)
             revert ModuleVerifierTaken(v, holder);
+        if (entries[v].status != Status.None) revert AlreadyRegistered(v);
         settlementModuleOf[v] = controller;
     }
 
@@ -570,6 +573,7 @@ contract VerifierRegistry {
     /// @dev The pool reads a zero write as a suspension. A suspended circuit's live verifier is never zero
     ///      (`suspend` needs it live and `remove` refuses an exit circuit's live entry), so this write only reopens.
     function liftSuspension(uint256 circuitId) external {
+        if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(circuitId);
         uint64 until = suspendedUntil[circuitId];
         if (until == 0) revert NotSuspended(circuitId);
         if (
@@ -686,6 +690,9 @@ contract VerifierRegistry {
             revert StatementVersionMismatch(r.statementVersion);
         if (entries[r.verifier].status != Status.None)
             revert AlreadyRegistered(r.verifier);
+        address module = settlementModuleOf[r.verifier];
+        if (module != address(0))
+            revert ModuleVerifierTaken(r.verifier, module);
     }
 
     /// @dev Two tampered copies, derived here so a vacuous invalid case (say, a blob of the wrong length that every
