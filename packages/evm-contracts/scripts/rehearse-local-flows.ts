@@ -58,6 +58,8 @@ import {
 import { poolGuards } from "../test/helpers/poolGuards";
 import {
   DarkPool__factory,
+  ExitQueue__factory,
+  IPoolGuards__factory,
   MockERC20__factory,
   TimelockController__factory,
   VerifierRegistry__factory,
@@ -73,6 +75,7 @@ const BPS = 10_000n;
 const WITHDRAW_CIRCUIT_ID = BigInt(CIRCUIT.WITHDRAW);
 // deploy.ts's default Timelock delay: the stage-0 exit window.
 const STAGE0_DELAY = 7n * 24n * HOUR;
+const QUEUE_DELAY = 24n * HOUR;
 // Safe v1.4.1 execTransaction with safeTxGas and gasPrice zero reverts with GS013 when the inner call reverts.
 const SAFE_INNER_REVERT = "GS013";
 const TOKEN_DECIMALS = 6;
@@ -428,6 +431,67 @@ async function main(): Promise<void> {
   );
   const aliceKey = await keySpender(ALICE_KEYS.ask, ALICE_KEYS.nk);
   const bobKey = await keySpender(BOB_KEYS.ask, BOB_KEYS.nk);
+
+  // The token's limits equal the whole rehearsal deposit, so every exit below pays at once.
+  console.log("0. Outflow guard through the Timelock: exit queue and limits");
+  const queue = await new ExitQueue__factory(submitter).deploy(
+    poolAddr,
+    QUEUE_DELAY,
+  );
+  await queue.waitForDeployment();
+  const queueAddr = await queue.getAddress();
+  const guardsIface = IPoolGuards__factory.createInterface();
+  const guardRun = (waitForDelay: boolean) =>
+    executeThroughTimelock({
+      safe: govSafe,
+      timelock,
+      batch: {
+        calls: [
+          {
+            to: poolAddr,
+            value: 0n,
+            data: guardsIface.encodeFunctionData("setExitQueue", [queueAddr]),
+          },
+          {
+            to: poolAddr,
+            value: 0n,
+            data: guardsIface.encodeFunctionData("setOutflowLimits", [
+              tokenAddr,
+              DEPOSIT,
+              DEPOSIT,
+            ]),
+          },
+        ],
+        predecessor: ethers.ZeroHash,
+        salt: ethers.id("local-rehearsal-outflow-guard"),
+      },
+      keys,
+      submitter,
+      dryRun: false,
+      waitForDelay,
+      label: "gov outflow guard",
+      log: (line) => console.log(line),
+    });
+  const guardScheduled = await guardRun(false);
+  check(
+    "outflow guard batch outcome after scheduling",
+    guardScheduled.outcome,
+    "scheduled",
+  );
+  if (guardScheduled.readyAt === null) {
+    throw new RehearsalMismatch("scheduled outflow guard has no ready time");
+  }
+  await warpTo(guardScheduled.readyAt);
+  check(
+    "outflow guard batch outcome after the delay",
+    (await guardRun(true)).outcome,
+    "executed",
+  );
+  const guards = poolGuards(readPool);
+  check("exit queue bound to the pool", await guards.exitQueue(), queueAddr);
+  const [instantBudget, dailyLimit] = await guards.outflowLimits(tokenAddr);
+  check("instant budget of the rehearsal token", instantBudget, DEPOSIT);
+  check("daily limit of the rehearsal token", dailyLimit, DEPOSIT);
 
   console.log("1. Deposit");
   const [deposit, depositMs] = await timed(() =>
