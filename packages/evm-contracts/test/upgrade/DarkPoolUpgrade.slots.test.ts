@@ -52,7 +52,7 @@ const EXPECTED: Record<keyof typeof NS, string> = {
     "0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700",
 };
 
-const VERIFIER_COUNT = 5;
+const VERIFIER_COUNT = 6;
 
 const REENTRANCY_LOCATION =
   "0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00";
@@ -107,6 +107,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       transferVerifier: stubAddr,
       joinVerifier: stubAddr,
       splitVerifier: stubAddr,
+      postingVerifier: stubAddr,
       keystore: await (
         await (
           await ethers.getContractFactory("Keystore")

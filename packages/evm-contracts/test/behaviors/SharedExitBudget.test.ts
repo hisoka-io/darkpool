@@ -46,7 +46,7 @@ async function deployBudgetPool() {
     await ethers.getSigners();
   const poseidon = await deployContract("Poseidon2");
   const stubs: string[] = [];
-  for (let c = 0; c < 5; c++) {
+  for (let c = 0; c < 6; c++) {
     stubs.push(await (await deployContract("StubVerifier")).getAddress());
   }
   const keystore = (await deployContract("Keystore", [

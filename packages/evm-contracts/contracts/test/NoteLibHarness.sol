@@ -127,6 +127,12 @@ contract NoteLibHarness {
             );
     }
 
+    function plainActionParams(
+        uint256 circuitId
+    ) external pure returns (bytes32) {
+        return NoteLib.plainActionParams(circuitId);
+    }
+
     function withdrawActionParams(
         address recipient,
         bytes32 intentHash

@@ -1,7 +1,8 @@
 // A pool history written back as the logs DarkPool and Keystore emit for it, in emission order: the keystore's leaf
 // events in block 1 (the keystore exists and takes registrations before the pool), the genesis seed and the
 // compliance keys in block 2 (the pool's deployment), then per action (one block each) its sender record, nullifiers
-// and outputs in statement order.
+// and outputs in statement order (a completed partial note: its NewNote, then its NoteCompleted); a module
+// settlement has no record and ends with its ModuleSettled.
 import { getAddress } from "ethers";
 import { genesisLeaf } from "../../merkle/genesis";
 import {
@@ -15,6 +16,9 @@ import {
 const hex32 = (v: bigint) => `0x${v.toString(16).padStart(64, "0")}`;
 
 export const POOL = getAddress("0x00000000000000000000000000000000000000b1");
+export const SETTLEMENT_MODULE = getAddress(
+  "0x00000000000000000000000000000000000000c5",
+);
 export const KEYSTORE_BLOCK = 1;
 export const POOL_BLOCK = 2;
 
@@ -61,17 +65,10 @@ export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {
     pool("ComplianceKeyRotated", [k.version - 1n, k.version, k.key.x, k.key.y]);
   for (const a of history.actions) {
     block++;
-    pool("SenderRecord", [a.record[0], a.record[1]]);
+    if (a.record !== null) pool("SenderRecord", [a.record[0], a.record[1]]);
     for (const nf of a.nullifiers) pool("NullifierSpent", [hex32(nf)]);
     for (const o of a.outputs)
-      if (o.kind === "self")
-        pool("NewNote", [
-          o.leafIndex,
-          hex32(o.leaf),
-          o.ephX,
-          o.ciphertext.map(hex32),
-        ]);
-      else
+      if (o.kind === "payment")
         pool("NewPrivateMemo", [
           o.leafIndex,
           hex32(o.leaf),
@@ -80,6 +77,22 @@ export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {
           o.cekWrap,
           o.ciphertext.map(hex32),
         ]);
+      else {
+        pool("NewNote", [
+          o.leafIndex,
+          hex32(o.leaf),
+          o.ephX,
+          o.ciphertext.map(hex32),
+        ]);
+        if (o.kind === "completed")
+          pool("NoteCompleted", [o.leafIndex, hex32(o.core)]);
+      }
+    if (a.circuit === "settle")
+      pool("ModuleSettled", [
+        SETTLEMENT_MODULE,
+        a.outputs[0]?.leafIndex ?? 0n,
+        BigInt(a.outputs.length),
+      ]);
   }
   return logs;
 }
@@ -113,4 +126,71 @@ export function logSource(
     },
   };
   return source;
+}
+
+/**
+ * `history` followed by one action of each kind the pool logs beside the note circuits, on fresh leaves: an adaptor
+ * spend (its two postings' records, then the withdraw with its change and two completed notes), a completed public
+ * payment (its posting's record, then the note), a module settlement after an output, and a module settlement right
+ * after a record with no rows of its own.
+ */
+export function withPartialAndModuleActions(history: PoolHistory): PoolHistory {
+  let leafIndex = 0n;
+  for (const a of history.actions)
+    for (const o of a.outputs) leafIndex = o.leafIndex;
+  let word = 0x7a11n;
+  const w = () => (word += 0x101n);
+  const self = (position: bigint) => ({
+    kind: "self" as const,
+    position,
+    leafIndex: ++leafIndex,
+    leaf: w(),
+    ephX: w(),
+    ciphertext: [w(), w(), w(), w(), w()],
+  });
+  const completed = (position: bigint) => ({
+    ...self(position),
+    kind: "completed" as const,
+    core: w(),
+  });
+  const record = (): [bigint, bigint] => [w(), w()];
+  const posting = () => ({
+    circuit: "posting" as const,
+    nullifiers: [],
+    outputs: [],
+    record: record(),
+  });
+  return {
+    ...history,
+    actions: [
+      ...history.actions,
+      posting(),
+      posting(),
+      {
+        circuit: "adaptor",
+        nullifiers: [w()],
+        outputs: [self(0n), completed(1n), completed(2n)],
+        record: record(),
+      },
+      {
+        circuit: "publicPayment",
+        nullifiers: [],
+        outputs: [completed(0n)],
+        record: record(),
+      },
+      {
+        circuit: "settle",
+        nullifiers: [w(), w()],
+        outputs: [self(0n), self(1n), self(2n), self(3n)],
+        record: null,
+      },
+      posting(),
+      {
+        circuit: "settle",
+        nullifiers: [w()],
+        outputs: [self(0n)],
+        record: null,
+      },
+    ],
+  };
 }

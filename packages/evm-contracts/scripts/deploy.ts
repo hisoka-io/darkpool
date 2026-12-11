@@ -30,9 +30,9 @@
  *   .openzeppelin/<network>.json manifest on the fork job. The in-repo DarkPoolStorageBaseline anchors the
  *   CI gate but cannot see a MerkleTreeLib.Tree reshape (shared library); the deployed manifest anchors
  *   to real proxy storage and is the authoritative pre-upgrade storage-compat check.
- *   Every new DarkPool implementation ships with freshly compiled and freshly deployed DarkPoolAdmin and
- *   PublicMemoLib: they write DarkPool's namespace structs with the field packing compiled into them, so a library
- *   address taken from an earlier record can write an older layout into the new one.
+ *   Every new DarkPool implementation ships with a freshly compiled and freshly deployed DarkPoolAdmin: it writes
+ *   DarkPool's namespace structs with the field packing compiled into it, so a library address taken from an
+ *   earlier record can write an older layout into the new one.
  *
  * Required env:
  *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller
@@ -1254,7 +1254,7 @@ export const CIRCUIT_VERIFIERS: readonly VerifierSpec[] = [
   honk("transferVerifier", "TransferVerifier"),
   honk("joinVerifier", "JoinVerifier"),
   honk("splitVerifier", "SplitVerifier"),
-  honk("publicClaimVerifier", "PublicClaimVerifier"),
+  honk("postingVerifier", "PostingVerifier"),
   honk("withdrawMultisigVerifier", "WithdrawMultisigVerifier"),
   honk("transferMultisigVerifier", "TransferMultisigVerifier"),
   honk("splitMultisigVerifier", "SplitMultisigVerifier"),
@@ -1943,9 +1943,8 @@ export async function deploy(
   const darkPoolLibraries = await deployDarkPoolLibraries(poseidon2Addr);
   console.log(`  Poseidon2: ${poseidon2Addr}`);
   console.log(`  DarkPoolAdmin: ${darkPoolLibraries.DarkPoolAdmin}`);
-  console.log(`  PublicMemoLib: ${darkPoolLibraries.PublicMemoLib}`);
-  // A library linked to the wrong hash library (PublicMemoLib or DarkPoolAdmin -> Poseidon2) would record memo ids
-  // or a genesis root no proof can open, so each one's code is checked against its compiled artifact before the
+  // A library linked to the wrong hash library (DarkPoolAdmin -> Poseidon2) would record leaves or a genesis root
+  // no proof can open, so each one's code is checked against its compiled artifact before the
   // pool links it.
   const libraryProblems: string[] = [];
   for (const [name, source] of Object.entries(DARK_POOL_LIBRARIES)) {
@@ -1968,7 +1967,7 @@ export async function deploy(
     );
   }
   console.log(
-    "  [ok] Poseidon2, DarkPoolAdmin and PublicMemoLib run their compiled code, linked as deployed",
+    "  [ok] Poseidon2 and DarkPoolAdmin run their compiled code, linked as deployed",
   );
   console.log();
 
@@ -2128,7 +2127,7 @@ export async function deploy(
     );
   }
   console.log(
-    "  [ok] DarkPool implementation links exactly Poseidon2, DarkPoolAdmin and PublicMemoLib as deployed",
+    "  [ok] DarkPool implementation links exactly Poseidon2 and DarkPoolAdmin as deployed",
   );
   await (await verifierRegistry.bindPool(darkPoolAddr)).wait();
   console.log(`  VerifierRegistry bound to DarkPool`);
@@ -2243,7 +2242,6 @@ export async function deploy(
   const recordedCoreContracts = {
     poseidon2: poseidon2Addr,
     darkPoolAdmin: darkPoolLibraries.DarkPoolAdmin,
-    publicMemoLib: darkPoolLibraries.PublicMemoLib,
     ...Object.fromEntries(
       CIRCUIT_VERIFIERS.map((spec, circuitId) => [
         spec.key,
@@ -2348,7 +2346,7 @@ export async function deploy(
   // CANCELLER must NOT go to the DarkPool PAUSER holder. OZ TimelockController is its own DEFAULT_ADMIN
   // (TimelockController.sol:117), so revoking a canceller must itself be scheduled through the timelock, where
   // that same canceller can cancel the revocation. An entity holding both PAUSER and CANCELLER could therefore
-  // keep the soft pause on by cancelling every unpause. Withdraw and memo claims stay open under a soft pause, so
+  // keep the soft pause on by cancelling every unpause. Withdraws and adaptor spends stay open under a soft pause, so
   // that is a halt of new activity rather than a freeze of funds, but the roles stay split so a 2-of-3 minority
   // cannot impose it. The security council holds the hard pause and no Timelock role: a hard pause ends by itself
   // after 72 h in the pause state it started from, and no governance action extends it. Enforced by the
@@ -2978,7 +2976,6 @@ export async function deploy(
     console.log("Step 13: Block-explorer verification (best-effort)...");
     await tryVerify(poseidon2Addr, []);
     await tryVerify(darkPoolLibraries.DarkPoolAdmin, []);
-    await tryVerify(darkPoolLibraries.PublicMemoLib, []);
     for (const [spec, address] of verifierAddresses) {
       await tryVerify(address, [], `${spec.source}:${spec.contract}`);
     }

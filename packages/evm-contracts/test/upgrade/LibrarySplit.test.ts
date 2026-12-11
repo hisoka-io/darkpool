@@ -44,7 +44,6 @@ function erc7201(id: string): bigint {
 }
 const SETTLEMENT = erc7201("hisoka.darkpool.settlement");
 const COMPLIANCE = erc7201("hisoka.darkpool.compliance");
-const MEMOS = erc7201("hisoka.darkpool.memos");
 const EXIT = erc7201("hisoka.darkpool.exit");
 const HOUR = 3600n;
 
@@ -92,7 +91,7 @@ async function deployPool(override: Partial<DarkPoolLibraries> = {}) {
     factory,
     [
       [
-        ...Array<string>(5).fill(stubAddr),
+        ...Array<string>(6).fill(stubAddr),
         await stubKeystore(stubAddr),
         COMPLIANCE_PK[0],
         COMPLIANCE_PK[1],
@@ -188,11 +187,11 @@ describe("DarkPool library split", function () {
 
     const dropped = Object.fromEntries(
       Object.entries(linkRefs).filter(
-        ([src]) => src !== DARK_POOL_LIBRARIES.PublicMemoLib,
+        ([src]) => src !== DARK_POOL_LIBRARIES.DarkPoolAdmin,
       ),
     );
     expect(darkPoolLinkProblems(code, dropped, f.libraries)).to.deep.equal([
-      "does not link PublicMemoLib",
+      "does not link DarkPoolAdmin",
     ]);
 
     const unknown = {
@@ -229,15 +228,6 @@ describe("DarkPool library split", function () {
     }
 
     const otherHash = ethers.Wallet.createRandom().address;
-    const wrongLink = await check("PublicMemoLib", {
-      ...f.libraries,
-      Poseidon2: otherHash,
-    });
-    expect(wrongLink).to.have.length(1);
-    expect(wrongLink[0]).to.match(
-      /^PublicMemoLib at 0x[0-9a-fA-F]{40} runs code 0x/,
-    );
-
     const adminWrongLink = await check("DarkPoolAdmin", {
       ...f.libraries,
       Poseidon2: otherHash,
@@ -249,7 +239,7 @@ describe("DarkPool library split", function () {
 
     const elsewhere = await check("DarkPoolAdmin", {
       ...f.libraries,
-      DarkPoolAdmin: f.libraries.PublicMemoLib,
+      DarkPoolAdmin: f.libraries.Poseidon2,
     });
     expect(elsewhere).to.have.length(1);
     expect(elsewhere[0]).to.match(/^DarkPoolAdmin at /);
@@ -262,27 +252,6 @@ describe("DarkPool library split", function () {
         deployPool({ DarkPoolAdmin: ethers.Wallet.createRandom().address }),
       ),
     ).to.equal(ethers.id("FailedCall()").slice(0, 10));
-  });
-
-  it("a pool linked to a codeless PublicMemoLib refuses publicTransfer and keeps the poster's tokens", async function () {
-    const f = await deployPool({
-      PublicMemoLib: ethers.Wallet.createRandom().address,
-    });
-    const before = await f.token.balanceOf(f.user.address);
-    await expect(
-      f.darkPool
-        .connect(f.user)
-        .publicTransfer(
-          COMPLIANCE_PK[0],
-          COMPLIANCE_PK[1],
-          await f.token.getAddress(),
-          1000n,
-          0n,
-          7n,
-        ),
-    ).to.be.revertedWithoutReason();
-    expect(await f.token.balanceOf(f.user.address)).to.equal(before);
-    expect(await f.token.balanceOf(f.poolAddr)).to.equal(0n);
   });
 
   it("module administration packs every field into the pool's settlement slot and logs from the pool", async function () {
@@ -356,7 +325,7 @@ describe("DarkPool library split", function () {
     }
   });
 
-  it("compliance rotation and public memos write the pool's namespaces and log from the pool", async function () {
+  it("compliance rotation writes the pool's namespace and logs from the pool", async function () {
     const f = await loadFixture(deployLinkedPool);
     expect(await word(f.poolAddr, COMPLIANCE + 2n)).to.equal(1n);
 
@@ -369,34 +338,6 @@ describe("DarkPool library split", function () {
     expect(await word(f.poolAddr, COMPLIANCE)).to.equal(nx);
     expect(await word(f.poolAddr, COMPLIANCE + 1n)).to.equal(ny);
     expect(await word(f.poolAddr, COMPLIANCE + 2n)).to.equal(2n);
-
-    const post = await mined(
-      f.darkPool
-        .connect(f.user)
-        .publicTransfer(
-          COMPLIANCE_PK[0],
-          COMPLIANCE_PK[1],
-          await f.token.getAddress(),
-          1000n,
-          0n,
-          7n,
-        ),
-    );
-    const memoId = f.darkPool.interface.parseLog(
-      post.logs.find(
-        (l) =>
-          l.topics[0] ===
-          f.darkPool.interface.getEvent("NewPublicMemo").topicHash,
-      )!,
-    )!.args.memoId as string;
-    expect(
-      await word(f.poolAddr, mappingSlot("bytes32", memoId, MEMOS)),
-    ).to.equal(1n);
-    expect(await f.token.balanceOf(f.poolAddr)).to.equal(1000n);
-    for (const log of post.logs) {
-      const lib = Object.values(f.libraries).map((a) => a.toLowerCase());
-      expect(lib).to.not.include(log.address.toLowerCase());
-    }
   });
 
   it("a split library refuses to be called directly", async function () {
@@ -434,7 +375,7 @@ describe("DarkPool library split", function () {
     );
     const stubFactory = await ethers.getContractFactory("StubVerifier");
     const verifiers: string[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       verifiers.push(await (await stubFactory.deploy()).getAddress());
     }
     const keystore = await stubKeystore(verifiers[0]);
@@ -471,13 +412,13 @@ describe("DarkPool library split", function () {
       .filter((e) => e !== null);
     const firstWiring = events.findIndex((e) => e.name === "VerifierUpdated");
     expect(events.slice(firstWiring).map((e) => e.name)).to.deep.equal([
-      ...Array<string>(5).fill("VerifierUpdated"),
+      ...Array<string>(6).fill("VerifierUpdated"),
       "ComplianceKeyRotated",
       "CheckpointSaved",
       "GenesisSeeded",
       "Initialized",
     ]);
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const e = events[firstWiring + i];
       expect([e.args[0], e.args[1], e.args[2]]).to.deep.equal([
         BigInt(i),
@@ -486,15 +427,15 @@ describe("DarkPool library split", function () {
       ]);
       expect(await pool.verifier(i)).to.equal(verifiers[i]);
     }
-    const rotated = events[firstWiring + 5];
+    const rotated = events[firstWiring + 6];
     expect([...rotated.args]).to.deep.equal([
       0n,
       1n,
       COMPLIANCE_PK[0],
       COMPLIANCE_PK[1],
     ]);
-    const saved = events[firstWiring + 6];
-    const seeded = events[firstWiring + 7];
+    const saved = events[firstWiring + 7];
+    const seeded = events[firstWiring + 8];
     expect(saved.args[0]).to.equal(await pool.getCurrentRoot());
     expect(saved.args[1]).to.equal(1n);
     expect(seeded.args[0]).to.equal(

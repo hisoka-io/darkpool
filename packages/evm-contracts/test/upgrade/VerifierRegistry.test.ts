@@ -27,6 +27,7 @@ const STANDARD = [
   "TransferVerifier",
   "JoinVerifier",
   "SplitVerifier",
+  "PostingVerifier",
 ] as const;
 const CIRCUIT_COUNT = STANDARD.length;
 const DEPOSIT = 0;
@@ -483,7 +484,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
 
     it("pins each circuit's statement length to the pool's and refuses a preflight of another length", async function () {
       const f = await deployRegistryPool();
-      const pinned = [12, 18, 26, 16, 22];
+      const pinned = [12, 18, 26, 16, 22, 10];
       for (let c = 0; c < CIRCUIT_COUNT; c++) {
         const source = readFileSync(
           resolve(__dirname, `../../contracts/verifiers/${STANDARD[c]}.sol`),

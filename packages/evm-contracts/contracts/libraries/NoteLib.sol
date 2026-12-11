@@ -2,6 +2,7 @@
 pragma solidity ^0.8.25;
 
 import {LibPoseidon2Yul} from "../Poseidon/LibPoseidon2Yul.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT} from "./CircuitIds.sol";
 
 /**
  * @title NoteLib
@@ -37,6 +38,14 @@ library NoteLib {
         0xdf0526a3463e486fed5ee580b24136c725955fc1829b614ab00470aa51744689;
     bytes32 internal constant ACTION_SWAP =
         0x73a3a2a51ae18cc9bd9bb9172cc543f6f448c162ec036a522dd1eaf3db6a82bb;
+    bytes32 internal constant ACTION_DEPOSIT =
+        0x663cbe182ce9940a855f3e8986d64a037f2f8f4e1e24bcc9bd8dedb63fb3e983;
+    bytes32 internal constant ACTION_TRANSFER =
+        0x68c90df67c3f873724c5a6564b35e079faae23226fb434b365115097d1cd684a;
+    bytes32 internal constant ACTION_JOIN =
+        0x19fd6612ccef4683c03ea3cbe92eba5af339198d5f1e69f84c964f41732d7292;
+    bytes32 internal constant ACTION_SPLIT =
+        0x7068f5a4c142fa7fdfe4a5cded7ed01999692bd6c6f3aec6ec483dd085054bbc;
     /// @dev keccak256("hisoka.howl.fee"): first word of a fee withdraw's intent hash.
     bytes32 internal constant FEE_DOMAIN =
         0xa6cc05215bda9de192169497400a03cde0ba0454220672171fc58d1b4968edc3;
@@ -55,6 +64,7 @@ library NoteLib {
     error NoteValueOutOfRange(uint256 value);
     error TimeWordOutOfRange(uint256 word);
     error CompletionWithoutCores();
+    error ActionParamsRequired(uint256 circuitId);
 
     /// @dev A partial note's core with the asset and least value it may be completed with.
     struct CoreBound {
@@ -295,6 +305,21 @@ library NoteLib {
                     )
                 )
             ) % FR;
+    }
+
+    /// @notice actionParams of the actions with no parameters of their own (deposit, transfer, join, split):
+    /// keccak256(abi.encode(ACTION_<kind>)), so each still carries its own domain word and no bound hash of one
+    /// kind can stand for another even if circuit ids were ever shared.
+    function plainActionParams(
+        uint256 circuitId
+    ) internal pure returns (bytes32 params) {
+        bytes32 domain;
+        if (circuitId == CIRCUIT_DEPOSIT) domain = ACTION_DEPOSIT;
+        else if (circuitId == CIRCUIT_TRANSFER) domain = ACTION_TRANSFER;
+        else if (circuitId == CIRCUIT_JOIN) domain = ACTION_JOIN;
+        else if (circuitId == CIRCUIT_SPLIT) domain = ACTION_SPLIT;
+        else revert ActionParamsRequired(circuitId);
+        return keccak256(abi.encode(domain));
     }
 
     /// @notice actionParams of a withdraw. The recipient is also the statement's field input

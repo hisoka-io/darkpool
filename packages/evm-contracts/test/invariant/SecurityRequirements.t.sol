@@ -317,6 +317,7 @@ contract SecurityRequirementsInvariant {
             transferVerifier: s,
             joinVerifier: s,
             splitVerifier: s,
+            postingVerifier: s,
             keystore: address(
                 new Keystore(IProofVerifier(s), IProofVerifier(s), 6 hours)
             ),

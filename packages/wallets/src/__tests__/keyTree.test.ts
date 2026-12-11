@@ -31,6 +31,7 @@ import {
   deriveGroupViewing,
   incomingViewingKey,
   KEY_LABELS,
+  KeyTreeError,
   kdf,
   modOrder,
   mulBaseModOrder,
@@ -508,10 +509,15 @@ describe("key tree", () => {
         ).toBe(false);
       break;
     }
-    expect(tweakResponse(GRUMPKIN_ORDER - 1n, 1n, 0n)).toBeNull();
-    expect(tweakResponse(FR_MODULUS, 0n, 0n)).toBeNull();
-    expect(tweakResponse(0n, 0n, 0n)).toBeNull();
-    expect(tweakResponse(FR_MODULUS - 1n, 0n, 0n)).toBe(FR_MODULUS - 1n);
+    expect(tweakResponse(GRUMPKIN_ORDER - 1n, 0n, 1n)).toBeNull();
+    expect(tweakResponse(FR_MODULUS, 0n, 1n)).toBeNull();
+    expect(tweakResponse(0n, 0n, 1n)).toBeNull();
+    expect(tweakResponse(FR_MODULUS - 1n, 0n, 1n)).toBe(FR_MODULUS - 1n);
+  });
+
+  it("never answers for a raw group key: a zero tweak is refused, so no request or posting is signed under it", () => {
+    for (const ra of [0n, GRUMPKIN_ORDER, 2n * GRUMPKIN_ORDER])
+      expect(() => tweakResponse(1n, 1n, ra)).toThrow(KeyTreeError);
   });
 
   it("group viewing secrets are bound to the group secret and key and apart from every personal account", async () => {

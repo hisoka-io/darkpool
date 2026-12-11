@@ -223,17 +223,18 @@ The types are `bytes32, uint256, address, uint256, address, uint64, bytes32, byt
 - `data_hash` is `keccak256` of the 64-byte sender record the action emits (section 8) followed by the action's
   rule blob, 32 bytes per word (no blob today, so the hash covers the 64 bytes alone), so a relayer can neither strip
   nor swap event data the proof never sees. The record is always exactly 64 bytes, so the split stays unambiguous.
-- `action_params` is zero for transfer, split, join and deposit. Every other action hashes its own fields behind its
-  own domain word `keccak256("hisoka.howl.action.<kind>")`, so two actions that share a circuit id (a plain
-  withdraw, a fee withdraw, an adaptor spend) can never present one another's parameters:
+- `action_params` starts every action's preimage with its own domain word `keccak256("hisoka.howl.action.<kind>")`,
+  so two actions that share a circuit id (a plain withdraw, a fee withdraw, an adaptor spend) can never present one
+  another's parameters. Deposit, transfer, join and split have no fields of their own and hash their word alone:
 
-| action                     | `action_params`                                                                                                  |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| withdraw                   | `keccak256(abi.encode(ACTION_WITHDRAW, recipient, intent_hash))`                                                 |
-| relayer fee withdraw       | `keccak256(abi.encode(ACTION_FEE, adapter, intent_hash))`                                                        |
-| adaptor spend, completion  | `keccak256(abi.encode(ACTION_COMPLETION, target, call_hash, (core, asset_id, min_value)[], refund, expiry))`     |
-| posting of a partial note  | `keccak256(abi.encode(ACTION_POSTING, core, asset_id, min_value, refund_to, expiry))`                            |
-| one side of a private swap | `keccak256(abi.encode(ACTION_SWAP, H_SWAP_TERMS([give_asset_id, give_value, want_asset_id, min_return, salt])))` |
+| action                         | `action_params`                                                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| deposit, transfer, join, split | `keccak256(abi.encode(ACTION_<kind>))`                                                                           |
+| withdraw                       | `keccak256(abi.encode(ACTION_WITHDRAW, recipient, intent_hash))`                                                 |
+| relayer fee withdraw           | `keccak256(abi.encode(ACTION_FEE, adapter, intent_hash))`                                                        |
+| adaptor spend, completion      | `keccak256(abi.encode(ACTION_COMPLETION, target, call_hash, (core, asset_id, min_value)[], refund, expiry))`     |
+| posting of a partial note      | `keccak256(abi.encode(ACTION_POSTING, core, asset_id, min_value, refund_to, expiry))`                            |
+| one side of a private swap     | `keccak256(abi.encode(ACTION_SWAP, H_SWAP_TERMS([give_asset_id, give_value, want_asset_id, min_return, salt])))` |
 
 A relayer fee is a withdraw (same circuit and circuit id) to the payment adapter under its own domain word
 `ACTION_FEE`, so a fee proof never verifies where a plain withdraw is expected. Its intent names the action it pays
@@ -385,6 +386,18 @@ from the payer, inserts `leaf = H_LEAF([core, asset_id, value])` with `NoteLib.n
 with `NoteLib.completeCiphertextHead`, so the resulting note is a normal note: its leaf equals the leaf a deposit of
 the same note would insert. The posting's `action_params` (section 7) binds the core, asset, minimum value, refund
 address and expiry.
+
+The payer pays in two steps, so a payment never depends on the payee being online. `payPosting(terms, value)` pulls
+the value like a deposit (the asset policy, then an exact pull) and escrows it under the leaf
+`H_LEAF([core, asset_id, value])`, storing the posting's `action_params` over the terms. `completePosting(terms, value,
+posting)` takes the payee's posting proof over exactly those terms, closes the escrow and inserts the leaf; anyone may
+submit it. `refundPosting(terms, value)` pays exactly the escrowed value back to `refund_to` once, from 72 hours (one
+whole closure episode) after the expiry. A leaf escrows at most once and its escrow closes for good on completion or
+refund, so completion and refund exclude each other; there is no consumed-cores set, so a front-run of 1 wei is
+another leaf and burns nothing. Pause classes: a payment stops under a soft pause (an entry), a completion is hatch
+class (open under a soft pause, shut by a hard pause), and a refund runs under every pause; the 72 hour delay means a
+hard pause at the expiry never turns a payment into a refund before the payee could complete. A relayer fee pairs
+with a completion by the posting's bound hash and its core.
 
 No signature: the owner's keys are public, so anyone can prove a core for them, but only under an ephemeral the
 owner's wallet never derives, so a payer pays only a core its payee handed it. A core a third party proved for the

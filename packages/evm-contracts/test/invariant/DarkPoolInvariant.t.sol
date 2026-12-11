@@ -10,34 +10,38 @@ import {NO_BOUND} from "../../contracts/interfaces/IDarkPoolSettlement.sol";
 import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
 import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
+import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT} from "../../contracts/libraries/CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING} from "../../contracts/libraries/CircuitIds.sol";
 import {StubStatements} from "./StubStatements.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 uint256 constant FEE_TOKEN_BPS = 50;
 
+interface PoolVm {
+    function warp(uint256 newTimestamp) external;
+}
+
+PoolVm constant VM = PoolVm(
+    address(uint160(uint256(keccak256("hevm cheat code"))))
+);
+
 /**
  * @dev Drives every DarkPool entry point that moves value or burns a nullifier, behind a verifier that accepts
  *      unconditionally. Per-note value conservation is a circuit property and is therefore out of reach here;
- *      what is in reach is the contract's own ledger discipline, so the handler mirrors the three ERC20 sites
- *      (deposit in, publicTransfer in, withdraw out) into ghost totals the invariants reconcile against the
- *      real token balance.
+ *      what is in reach is the contract's own ledger discipline, so the handler mirrors the ERC20 sites
+ *      (deposit and escrow in, withdraw and refund out) into ghost totals the invariants reconcile against the real
+ *      token balance. Escrows draw their core from a small space so payments collide on a leaf, and time warps
+ *      carry them past their refund opening.
  */
 contract DarkPoolHandler {
     uint256 internal constant FIELD =
         21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
-    /// @dev The Grumpkin generator; the only point initialize() and _verifyComplianceKey() will accept here.
-    uint256 internal constant GEN_X = 1;
-    uint256 internal constant GEN_Y =
-        17631683881184975370165255887551781615748388533673675138860;
-
-    // Nullifiers and memo salts are drawn from deliberately tiny spaces so the fuzzer collides inside a single
+    // Nullifiers are drawn from a deliberately tiny space so the fuzzer collides inside a single
     // run; a wide space would make a replay attempt statistically unreachable and the double-spend invariants
     // vacuous.
     uint256 internal constant NULLIFIER_SPACE = 48;
-    uint256 internal constant MEMO_SALT_SPACE = 16;
     uint256 internal constant MAX_VALUE = 1e21;
     uint256 internal constant MIN_FEE_VALUE = 10_000 / FEE_TOKEN_BPS;
 
@@ -57,6 +61,30 @@ contract DarkPoolHandler {
     bytes32[] public spentNullifiers;
     mapping(bytes32 => bool) internal nullifierRecorded;
     bool public doubleSpendObserved;
+
+    uint256 internal constant CORE_SPACE = 4;
+    uint256 internal constant ESCROW_TERM = 1 days;
+    uint256 internal constant MAX_WARP = 200 hours;
+
+    enum EscrowState {
+        Open,
+        Completed,
+        Refunded
+    }
+
+    struct Escrow {
+        IDarkPool.PostingTerms terms;
+        uint256 value;
+        address token;
+        EscrowState state;
+    }
+
+    Escrow[] internal escrows;
+    /// @dev Escrowed value per token not yet completed or refunded, by the handler's own count.
+    mapping(address => uint256) public escrowOpen;
+    /// @dev Set if an escrow closed twice, a payment, completion or refund moved other than its exact value, or a
+    ///      completion ran under a refunded escrow.
+    bool public escrowBreach;
 
     uint256 public feeTokenDepositsAccepted;
     uint256 public settlesAccepted;
@@ -245,33 +273,102 @@ contract DarkPoolHandler {
         } catch {} // solhint-disable-line no-empty-blocks
     }
 
-    function publicTransfer(
+    function payPosting(
+        uint256 coreSeed,
         uint256 valueSeed,
-        uint256 saltSeed,
-        uint256 timelockSeed,
+        uint256 refundSeed,
         bool useTokenB
     ) external {
         MockERC20 token = useTokenB ? tokenB : tokenA;
-        uint256 value = (valueSeed % MAX_VALUE) + 1;
-        uint256 salt = saltSeed % MEMO_SALT_SPACE;
-        uint256 timelock = timelockSeed % MEMO_SALT_SPACE;
+        // A few values only, so two payments into one core collide on a leaf.
+        uint256 value = (valueSeed % 3) + 1;
         token.mint(address(this), value);
         token.approve(address(pool), value);
-
-        try
-            pool.publicTransfer(
-                GEN_X,
-                GEN_Y,
-                address(token),
-                value,
-                timelock,
-                salt
-            )
-        {
+        IDarkPool.PostingTerms memory t = IDarkPool.PostingTerms({
+            core: uint256(_leaf(coreSeed % CORE_SPACE)),
+            assetId: uint256(StubStatements.assetId(address(token))),
+            minValue: 1,
+            refundTo: _recipient(refundSeed),
+            expiry: uint64(block.timestamp + ESCROW_TERM)
+        });
+        uint256 held = token.balanceOf(address(pool));
+        try pool.payPosting(t, value) {
+            accepted[CIRCUIT_POSTING] += 1;
+            if (token.balanceOf(address(pool)) != held + value)
+                escrowBreach = true;
+            escrows.push(Escrow(t, value, address(token), EscrowState.Open));
             valueIn[address(token)] += value;
+            escrowOpen[address(token)] += value;
         } catch {
             token.approve(address(pool), 0);
         }
+    }
+
+    function completePosting(uint256 indexSeed) external {
+        if (escrows.length == 0) return;
+        Escrow storage e = escrows[indexSeed % escrows.length];
+        uint256 held = MockERC20(e.token).balanceOf(address(pool));
+        try pool.completePosting(e.terms, e.value, _posting(e.terms)) {
+            if (
+                e.state != EscrowState.Open ||
+                MockERC20(e.token).balanceOf(address(pool)) != held
+            ) escrowBreach = true;
+            e.state = EscrowState.Completed;
+            escrowOpen[e.token] -= e.value;
+        } catch {} // solhint-disable-line no-empty-blocks
+    }
+
+    function refundPosting(uint256 indexSeed) external {
+        if (escrows.length == 0) return;
+        Escrow storage e = escrows[indexSeed % escrows.length];
+        MockERC20 token = MockERC20(e.token);
+        uint256 before = token.balanceOf(e.terms.refundTo);
+        try pool.refundPosting(e.terms, e.value) {
+            if (
+                e.state != EscrowState.Open ||
+                block.timestamp < uint256(e.terms.expiry) + 144 hours ||
+                token.balanceOf(e.terms.refundTo) != before + e.value
+            ) escrowBreach = true;
+            e.state = EscrowState.Refunded;
+            escrowOpen[e.token] -= e.value;
+            valueOut[e.token] += e.value;
+        } catch {} // solhint-disable-line no-empty-blocks
+    }
+
+    function warp(uint256 seed) external {
+        VM.warp(block.timestamp + (seed % MAX_WARP));
+    }
+
+    function escrowCount() external view returns (uint256) {
+        return escrows.length;
+    }
+
+    function escrowState(uint256 i) external view returns (EscrowState) {
+        return escrows[i].state;
+    }
+
+    /// @dev [0] bound over the terms, [1,2] compliance key, [3] core, [4] eph_x, [5..9] canonical cipher words.
+    function _posting(
+        IDarkPool.PostingTerms memory t
+    ) internal view returns (IDarkPool.Posting memory p) {
+        bytes32[] memory pi = _base(10);
+        (uint256 cx, uint256 cy, ) = pool.complianceKey();
+        pi[1] = bytes32(cx);
+        pi[2] = bytes32(cy);
+        pi[0] = StubStatements.bound(
+            pool,
+            CIRCUIT_POSTING,
+            NoteLib.postingActionParams(
+                t.core,
+                t.assetId,
+                t.minValue,
+                t.refundTo,
+                t.expiry
+            )
+        );
+        pi[3] = bytes32(t.core);
+        p.publicInputs = pi;
+        p.ctx = StubStatements.openContext();
     }
 
     function spentNullifierCount() external view returns (uint256) {
@@ -349,6 +446,7 @@ contract DarkPoolInvariant {
             transferVerifier: stub,
             joinVerifier: stub,
             splitVerifier: stub,
+            postingVerifier: stub,
             keystore: address(
                 new Keystore(
                     IProofVerifier(stub),
@@ -432,6 +530,12 @@ contract DarkPoolInvariant {
         }
     }
 
+    /// @dev Every escrow closes once, by completion or by refund from REFUND_DELAY after its expiry, and moves exactly
+    ///      its value: in at payment, nothing at completion, out to its refund address at refund.
+    function invariant_escrowsCloseOnceForTheirExactValue() public view {
+        require(!handler.escrowBreach(), "an escrow moved or closed wrongly");
+    }
+
     function invariant_feeOnTransferNeverCredited() public view {
         require(
             handler.feeTokenDepositsAccepted() == 0,
@@ -447,13 +551,28 @@ contract DarkPoolInvariant {
         handler.privateTransfer(12, 13);
         handler.split(14, 15);
         handler.join(16, 17, 18);
+        handler.payPosting(1, 2, 0, false);
+        handler.payPosting(1, 2, 1, false);
+        handler.completePosting(0);
+        handler.warp(1 days + 144 hours);
+        handler.refundPosting(1);
+        handler.refundPosting(0);
         require(
             handler.accepted(CIRCUIT_DEPOSIT) == 1 &&
                 handler.accepted(CIRCUIT_WITHDRAW) == 1 &&
                 handler.accepted(CIRCUIT_TRANSFER) == 1 &&
                 handler.accepted(CIRCUIT_SPLIT) == 1 &&
-                handler.accepted(CIRCUIT_JOIN) == 1,
+                handler.accepted(CIRCUIT_JOIN) == 1 &&
+                handler.accepted(CIRCUIT_POSTING) == 2,
             "a handler statement was rejected"
+        );
+        require(
+            handler.escrowState(0) == DarkPoolHandler.EscrowState.Completed &&
+                handler.escrowState(1) ==
+                DarkPoolHandler.EscrowState.Refunded &&
+                !handler.escrowBreach() &&
+                handler.escrowOpen(address(tokenA)) == 0,
+            "the escrow vector did not complete one and refund the other"
         );
     }
 

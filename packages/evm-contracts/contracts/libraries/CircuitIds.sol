@@ -8,7 +8,8 @@ uint256 constant CIRCUIT_WITHDRAW = 1;
 uint256 constant CIRCUIT_TRANSFER = 2;
 uint256 constant CIRCUIT_JOIN = 3;
 uint256 constant CIRCUIT_SPLIT = 4;
-uint256 constant CIRCUIT_COUNT = 5;
+uint256 constant CIRCUIT_POSTING = 5;
+uint256 constant CIRCUIT_COUNT = 6;
 
 /// @dev The slot the verifier registry writes, through the same setter as a circuit's verifier, to make a keystore
 ///      the pool's spend keystore for good. Accepted only after the kernel freeze; never a circuit id.
@@ -19,20 +20,23 @@ uint256 constant KEYSTORE_SLOT = type(uint256).max;
 uint256 constant EXIT_CIRCUITS = 1 << CIRCUIT_WITHDRAW;
 
 /// @dev Byte c is the public-input count DarkPool parses for circuit c, which is the count its verifier checks:
-///      deposit 12, withdraw 18, transfer 26, join 16, split 22.
+///      deposit 12, withdraw 18, transfer 26, join 16, split 22, posting 10.
 uint256 constant STATEMENT_LENGTHS = 12 |
     (18 << 8) |
     (26 << 16) |
     (16 << 24) |
-    (22 << 32);
+    (22 << 32) |
+    (10 << 40);
 
 /// @dev Byte c is the statement word that keys a relayer fee's pairing with an action of circuit c: a deposit's output
-///      leaf (word 3), otherwise the first input nullifier (withdraw word 8; transfer, join and split word 6).
+///      leaf (word 3), a posting's core (word 3), otherwise the first input nullifier (withdraw word 8; transfer, join
+///      and split word 6).
 uint256 constant PAIRING_KEY_WORDS = 3 |
     (8 << 8) |
     (6 << 16) |
     (6 << 24) |
-    (6 << 32);
+    (6 << 32) |
+    (3 << 40);
 
 /// @dev Words per settlement-module output note: leaf, eph_pub.x, 5-word ciphertext.
 uint256 constant MODULE_OUTPUT_WORDS = 7;

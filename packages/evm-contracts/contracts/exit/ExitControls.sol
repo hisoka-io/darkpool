@@ -128,8 +128,8 @@ abstract contract ExitControls is
         );
     }
 
-    /// @notice Soft pause: halt deposits, transfers, splits, joins, public memo posting and settlement. Withdraw stays
-    ///         open. During a hard pause it adopts the soft pause, which then outlives the hard pause.
+    /// @notice Soft pause: halt deposits, transfers, splits, joins and settlement. Withdraw and adaptor spends stay
+    ///         open, metered as exits. During a hard pause it adopts the soft pause, which then outlives the hard pause.
     function pause() external onlyRole(PAUSER_ROLE) {
         ExitStorage storage $ = _exitStorage();
         if ($.softPauseLapses && block.timestamp < $.hardPausedUntil) {

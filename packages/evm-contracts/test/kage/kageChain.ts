@@ -55,7 +55,14 @@ const VK_HASHES = JSON.parse(
     "utf8",
   ),
 ) as Record<string, string>;
-const CIRCUIT_NAMES = ["deposit", "withdraw", "transfer", "join", "split"];
+const CIRCUIT_NAMES = [
+  "deposit",
+  "withdraw",
+  "transfer",
+  "join",
+  "split",
+  "posting",
+];
 
 export interface KageChain {
   rp: RealProofPool;

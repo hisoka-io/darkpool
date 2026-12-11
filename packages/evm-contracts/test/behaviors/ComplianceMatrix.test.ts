@@ -6,13 +6,20 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
+  completionActionParams,
+  postingActionParams,
+} from "@hisoka/wallets/note";
+import {
   deployController,
   deployStubbedPool,
   NO_BOUND,
 } from "../helpers/settlementFixtures";
 import {
   CIRCUIT,
+  CIRCUIT_POSTING,
   OPEN_CONTEXT,
+  boundParamsHash,
+  freshWord,
   assetId,
   b32,
   currentSpendWords,
@@ -41,10 +48,6 @@ const ROTATED: Point = [
 const NEVER_REGISTERED: Point = [
   12229279139087521908560794489267966517139449915173592433539394009359081620359n,
   12096995292699515952722386974733884667125946823386040531322131902193094989869n,
-];
-const MEMO_OWNER: Point = [
-  18660890509582237958343981571981920822503400000196279471655180441138020044621n,
-  8902249110305491597038405103722863701255802573786510474664632793109847672620n,
 ];
 const BN254_FR =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
@@ -95,11 +98,17 @@ async function matrixFixture() {
     await ethers.getContractFactory("AcceptingRecipient")
   ).deploy();
   const chainId = (await ethers.provider.getNetwork()).chainId;
+  const adaptor = await (
+    await ethers.getContractFactory("ScriptedAdaptor")
+  ).deploy();
   return {
     ...pool,
+    adaptor: await adaptor.getAddress(),
+    chainId,
     controller,
     batcher,
     recipient: await recipient.getAddress(),
+    tokenAddress: token,
     asset: assetId(token, chainId),
   };
 }
@@ -108,6 +117,19 @@ async function words(ctx: Pool, key: Point): Promise<SpendWords> {
   const w = await currentSpendWords(ctx.darkPool, ctx.keystore);
   w.compliance = key;
   return w;
+}
+
+/** The adaptor sends the one token it was paid straight back, completing the spend's single core. */
+function adaptorReturn(ctx: Pool): string {
+  return ethers.AbiCoder.defaultAbiCoder().encode(
+    ["address[]", "uint256[]", "bytes", "bytes4"],
+    [
+      [ctx.tokenAddress],
+      [1n],
+      "0x",
+      ethers.id("onAdaptorSpend(address,uint256,bytes)").slice(0, 10),
+    ],
+  );
 }
 
 function withdrawWords(ctx: Pool, intent: string = ethers.ZeroHash) {
@@ -209,6 +231,60 @@ const SPEND_PATHS = (): Path[] => [
     submit: (ctx, pi) => ctx.darkPool.join("0x", pi, OPEN_CONTEXT),
   },
   {
+    // The withdraw statement and its one posting both carry `key`; the posting is checked first.
+    name: "withdrawToAdaptor",
+    build: async (ctx, key) => {
+      const core = freshWord();
+      const w = await words(ctx, key);
+      w.actionParams = completionActionParams(
+        ctx.adaptor,
+        ethers.keccak256(adaptorReturn(ctx)),
+        [{ core, assetId: ctx.asset, minValue: 1n }],
+        ethers.ZeroAddress,
+        0n,
+      );
+      const spend = spendStatement(CIRCUIT.WITHDRAW, w, {
+        recipient: ctx.adaptor,
+        value: 1n,
+        asset: ctx.asset,
+        intent: ethers.ZeroHash,
+      });
+      const posting = Array.from({ length: 10 }, () => b32(freshWord()));
+      posting[0] = b32(
+        boundParamsHash({
+          chainId: ctx.chainId,
+          pool: await ctx.darkPool.getAddress(),
+          circuitId: CIRCUIT_POSTING,
+          ctx: OPEN_CONTEXT,
+          actionParams: postingActionParams(
+            core,
+            ctx.asset,
+            1n,
+            ethers.ZeroAddress,
+            0n,
+          ),
+        }),
+      );
+      posting[1] = b32(key[0]);
+      posting[2] = b32(key[1]);
+      posting[3] = b32(core);
+      return [...spend, ...posting];
+    },
+    submit: (ctx, both) =>
+      ctx.darkPool.withdrawToAdaptor(
+        "0x",
+        both.slice(0, 18),
+        OPEN_CONTEXT,
+        {
+          data: adaptorReturn(ctx),
+          cores: [{ core: BigInt(both[21]), assetId: ctx.asset, minValue: 1n }],
+          refund: ethers.ZeroAddress,
+          expiry: 0n,
+        },
+        [{ proof: "0x", publicInputs: both.slice(18), ctx: OPEN_CONTEXT }],
+      ),
+  },
+  {
     name: "settle",
     build: async (ctx, key) => moduleStatement(MODULE, await words(ctx, key)),
     submit: (ctx, pi) => ctx.controller.settle("0x", pi),
@@ -226,6 +302,7 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
       "privateTransfer",
       "split",
       "join",
+      "withdrawToAdaptor",
       "settle",
     ];
     expect(paths.map((p) => p.name)).to.deep.equal(proofEntrypoints);
@@ -289,23 +366,6 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
       });
     });
   }
-
-  it("publicTransfer carries no key: it stays open across a rotation", async function () {
-    const ctx = await loadFixture(matrixFixture);
-    await ctx.darkPool
-      .connect(ctx.upgrader)
-      .rotateComplianceKey(ROTATED[0], ROTATED[1]);
-    await expect(
-      ctx.darkPool.publicTransfer(
-        MEMO_OWNER[0],
-        MEMO_OWNER[1],
-        await ctx.token.getAddress(),
-        1n,
-        0,
-        99n,
-      ),
-    ).to.emit(ctx.darkPool, "NewPublicMemo");
-  });
 
   it("settle also requires a registered, active module", async function () {
     const ctx = await loadFixture(matrixFixture);

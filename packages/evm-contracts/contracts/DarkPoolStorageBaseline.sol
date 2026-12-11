@@ -51,12 +51,6 @@ contract DarkPoolStorageBaseline is
         mapping(bytes32 => bool) isNullifierSpent;
     }
 
-    /// @custom:storage-location erc7201:hisoka.darkpool.memos
-    struct MemoStorage {
-        mapping(bytes32 => bool) isValidPublicMemo;
-        mapping(bytes32 => bool) isPublicMemoSpent;
-    }
-
     /// @dev `registry` is the verifier registry initialize bound, whose security council alone may receive the
     ///      hard pause.
     /// @custom:storage-location erc7201:hisoka.darkpool.verifiers
@@ -95,6 +89,12 @@ contract DarkPoolStorageBaseline is
         uint256 previousHookRoot;
     }
 
+    /// @dev Public-payer escrows by leaf and terms.
+    /// @custom:storage-location erc7201:hisoka.darkpool.postings
+    struct PostingStorage {
+        mapping(bytes32 => bytes32) escrows;
+    }
+
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
     /// @custom:storage-location erc7201:openzeppelin.storage.ReentrancyGuard
     struct ReentrancyStorage {
@@ -110,9 +110,6 @@ contract DarkPoolStorageBaseline is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.nullifiers")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant NULLIFIERS_LOCATION =
         0xcb1d3464d85c75a880c4f95a3cfd4a5cd80b39c53862d4987d9ec14bb8af6700;
-    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.memos")) - 1)) & ~bytes32(uint256(0xff))
-    bytes32 private constant MEMOS_LOCATION =
-        0x79ab9646d487c514cf680928de0290895c9ad6720afd1f87136f293781b7ea00;
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.verifiers")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant VERIFIERS_LOCATION =
         0x204927e2223572a19571462c2dfb374afbbdb39e695632d6477721409dfb0b00;
@@ -128,6 +125,9 @@ contract DarkPoolStorageBaseline is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.context")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant CONTEXT_LOCATION =
         0xd777158ad33e2ceaf6661c7edba2dcca45fac87c84c9317860176be52cd12600;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.postings")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant POSTINGS_LOCATION =
+        0x268d6170488ef83b46817702b5c224ecb3ecc7801729146ccfe2adc7e28aa600;
     // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;

@@ -46,16 +46,11 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
 
     /// @dev Pool entrypoints a bound call may reach. Allowlisted rather than denylisted because the pool is
     ///      upgradeable behind an immutable address here: an entrypoint added later must revert, not be
-    ///      assumed harmless. Both listed non-withdraw calls only pull tokens in from msg.sender.
+    ///      assumed harmless. A deposit only pulls tokens in from msg.sender. An adaptor spend is not listed: its
+    ///      target must answer the pool's callback, which this contract does not implement.
     bytes4 internal constant SEL_DEPOSIT =
         bytes4(
             keccak256("deposit(bytes,bytes32[],(address,uint64,uint256[2]))")
-        );
-    bytes4 internal constant SEL_PUBLIC_TRANSFER =
-        bytes4(
-            keccak256(
-                "publicTransfer(uint256,uint256,address,uint256,uint256,uint256)"
-            )
         );
     bytes4 internal constant SEL_WITHDRAW =
         bytes4(
@@ -357,7 +352,7 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
         }
 
         if (target != DARK_POOL) return;
-        if (selector == SEL_DEPOSIT || selector == SEL_PUBLIC_TRANSFER) return;
+        if (selector == SEL_DEPOSIT) return;
         if (selector != SEL_WITHDRAW)
             revert UnsupportedDarkPoolCall(index, selector);
 

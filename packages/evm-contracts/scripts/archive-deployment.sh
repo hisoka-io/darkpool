@@ -93,7 +93,7 @@ record_problems=$(jq -r --argjson slots "${CIRCUIT_SLOTS}" '
       | "verifierSlots must list \($slots) circuit slots"),
     ((.verifierSlots // [])[] | select((.address | addr | not) or (.codeHash | hash | not))
       | "verifierSlots[\(.circuitId)] lacks an address or code hash"),
-    (["poseidon2", "darkPoolAdmin", "publicMemoLib"][] as $k
+    (["poseidon2", "darkPoolAdmin"][] as $k
       | select((.contracts[$k] | addr | not) or (.contractCodeHashes[$k] | hash | not))
       | "contracts.\($k) lacks an address or code hash"),
     (.kage // empty | select((.registry | addr | not) or (.settlement | addr | not)
@@ -299,8 +299,7 @@ jq '{
   verifierSlots: .verifierSlots,
   darkPoolLibraries: {
     Poseidon2: {address: .contracts.poseidon2, codeHash: .contractCodeHashes.poseidon2},
-    DarkPoolAdmin: {address: .contracts.darkPoolAdmin, codeHash: .contractCodeHashes.darkPoolAdmin},
-    PublicMemoLib: {address: .contracts.publicMemoLib, codeHash: .contractCodeHashes.publicMemoLib}
+    DarkPoolAdmin: {address: .contracts.darkPoolAdmin, codeHash: .contractCodeHashes.darkPoolAdmin}
   },
   verifierRegistry: {address: .contracts.verifierRegistry, codeHash: .contractCodeHashes.verifierRegistry, constructorArgs: .constructorArgs.verifierRegistry},
   paymentAdapter: {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter}

@@ -34,27 +34,4 @@ describe("Grumpkin point checks on the compliance key and the public memo owner"
       ).to.be.revertedWithCustomError(darkPool, "InvalidComplianceKeyPoint");
     });
   }
-
-  it("publicTransfer accepts a Grumpkin owner point", async function () {
-    const { darkPool, token } = await loadFixture(deployStubbedPool);
-    await expect(
-      darkPool.publicTransfer(
-        TWO_G[0],
-        TWO_G[1],
-        await token.getAddress(),
-        5n,
-        0n,
-        0n,
-      ),
-    ).to.not.be.reverted;
-  });
-
-  for (const [label, x, y] of REJECTED) {
-    it(`publicTransfer rejects an owner at ${label}`, async function () {
-      const { darkPool, token } = await loadFixture(deployStubbedPool);
-      await expect(
-        darkPool.publicTransfer(x, y, await token.getAddress(), 5n, 0n, 0n),
-      ).to.be.revertedWithCustomError(darkPool, "InvalidMemoOwnerPoint");
-    });
-  }
 });

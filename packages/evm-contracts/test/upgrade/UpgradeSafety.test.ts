@@ -49,6 +49,7 @@ async function deployDistinctRoles() {
     transferVerifier: verifierAddrs[2],
     joinVerifier: verifierAddrs[3],
     splitVerifier: verifierAddrs[4],
+    postingVerifier: verifierAddrs[4],
     keystore: await (
       await (
         await ethers.getContractFactory("Keystore")

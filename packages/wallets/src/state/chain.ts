@@ -2,8 +2,14 @@
  * The pool's history read from chain logs: DarkPool's rows and compliance key announcements and the Keystore's leaf
  * events, over a block range, in log order. Every action emits its `SenderRecord` first, then its nullifiers, then
  * its outputs in statement order, so a record opens an action and the rows after it belong to that action until the
- * next record. The result passes `assertPoolHistory`, and the keystore's events replay from the empty root to the
- * keystore's root at the last block read, so a missing or reordered log fails here.
+ * next record. A completed partial note is a `NewNote` followed by the `NoteCompleted` naming its core. A settlement
+ * module's action emits no record: its nullifiers, then its notes, then `ModuleSettled`; a nullifier that cannot
+ * belong to the open action (it follows an output, or no record came yet) starts one. Public-payer escrows and refunds
+ * write no leaf and spend no note: the reader decodes them and adds no row. Every other pool event is one the pool
+ * declares and the reader names in `POOL_PASSIVE_EVENTS`; a pool log matching neither list is refused, so a new or
+ * renamed event fails the read instead of being skipped. The result passes `assertPoolHistory`, and the
+ * keystore's events replay from the empty root to the keystore's root at the last block read, so a missing or
+ * reordered log fails here.
  */
 import { getAddress, Interface } from "ethers";
 import { genesisLeaf } from "../merkle/genesis.js";
@@ -28,9 +34,44 @@ export const POOL_EVENTS = new Interface([
   "event NullifierSpent(bytes32 indexed nullifierHash)",
   "event NewNote(uint256 indexed leafIndex, bytes32 indexed commitment, uint256 ephemeralPK_x, bytes32[5] packedCiphertext)",
   "event NewPrivateMemo(uint256 indexed leafIndex, bytes32 indexed commitment, uint256 indexed tag, uint256 ephemeralPK_x, uint256 cekWrap, bytes32[7] packedCiphertext)",
+  "event NoteCompleted(uint256 indexed leafIndex, bytes32 indexed core)",
   "event ModuleSettled(address indexed controller, uint256 firstLeafIndex, uint256 outputCount)",
-  "event NewPublicMemo(bytes32 indexed memoId, address asset, uint256 value, uint256 timelock, uint256 salt)",
   "event KeystoreFailover(address successor, uint256 until)",
+  "event PostingPaid(bytes32 indexed escrow, bytes32 indexed leaf, bytes32 indexed core, uint256 assetId, uint256 value, uint256 minValue, address refundTo, uint64 expiry)",
+  "event PostingRefunded(bytes32 indexed escrow, bytes32 indexed leaf, address refundTo, uint256 value)",
+]);
+
+/** The pool's other events: administration, pauses and deposits/withdrawals, which change no history row. Together with
+ *  `POOL_EVENTS` this is every event DarkPool's ABI declares. */
+export const POOL_PASSIVE_EVENTS = new Interface([
+  "event AssetPolicyUpdated(address previousPolicy, address policy)",
+  "event CheckpointSaved(bytes32 indexed root, uint256 leafCount)",
+  "event DefaultAdminDelayChangeCanceled()",
+  "event DefaultAdminDelayChangeScheduled(uint48 newDelay, uint48 effectSchedule)",
+  "event DefaultAdminTransferCanceled()",
+  "event DefaultAdminTransferScheduled(address indexed newAdmin, uint48 acceptSchedule)",
+  "event Deposited(address indexed depositor, address indexed asset, uint256 value)",
+  "event ExitCircuitReopened(uint256 indexed circuitId)",
+  "event ExitCircuitSuspended(uint256 indexed circuitId, uint256 until)",
+  "event HardPaused(address indexed by, uint256 until)",
+  "event HardPauseLifted(address indexed by)",
+  "event HookRootChanged(uint256 previousHookRoot, uint256 hookRoot, uint64 previousExpiresAt)",
+  "event Initialized(uint64 version)",
+  "event KernelFrozen(address indexed by)",
+  "event KeystoreAdopted(address keystore)",
+  "event ModuleDisabled(address indexed controller, address by)",
+  "event ModuleEnabled(address indexed controller)",
+  "event ModuleRegistered(address indexed controller, address verifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture)",
+  "event ModuleVerifierUpdated(address indexed controller, address verifier)",
+  "event Paused(address account)",
+  "event PreviousComplianceKeyRevoked(uint256 version)",
+  "event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole)",
+  "event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender)",
+  "event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender)",
+  "event Unpaused(address account)",
+  "event Upgraded(address indexed implementation)",
+  "event VerifierUpdated(uint256 indexed circuitId, address previousVerifier, address verifier)",
+  "event Withdrawal(bytes32 indexed nullifierHash, address indexed recipient, address relayer)",
 ]);
 
 export const KEYSTORE_EVENTS = new Interface([
@@ -82,11 +123,22 @@ const SHAPES: ReadonlyArray<{
   { circuit: "transfer", inputs: 1, outputs: "payment,self" },
   { circuit: "split", inputs: 1, outputs: "self,self" },
   { circuit: "join", inputs: 2, outputs: "self" },
+  { circuit: "posting", inputs: 0, outputs: "" },
+  { circuit: "publicPayment", inputs: 0, outputs: "completed" },
 ];
+
+const ADAPTOR_KINDS = /^self(,completed)+$/;
 
 interface OpenAction {
   readonly at: string;
   readonly record: [bigint, bigint];
+  readonly nullifiers: bigint[];
+  readonly outputs: OutputRow[];
+}
+
+/** A module settlement's rows, from its first nullifier until its `ModuleSettled`. */
+interface OpenSettlement {
+  readonly at: string;
   readonly nullifiers: bigint[];
   readonly outputs: OutputRow[];
 }
@@ -97,15 +149,19 @@ function where(log: ChainLog): string {
 
 function closeAction(open: OpenAction): PoolActionRow {
   const kinds = open.outputs.map((o) => o.kind).join(",");
-  const shape = SHAPES.find(
-    (s) => s.inputs === open.nullifiers.length && s.outputs === kinds,
-  );
-  if (shape === undefined)
+  const circuit =
+    SHAPES.find(
+      (s) => s.inputs === open.nullifiers.length && s.outputs === kinds,
+    )?.circuit ??
+    (open.nullifiers.length === 1 && ADAPTOR_KINDS.test(kinds)
+      ? "adaptor"
+      : undefined);
+  if (circuit === undefined)
     throw new PoolHistoryError(
       `the action at ${open.at} spends ${open.nullifiers.length} notes and mints [${kinds}], which no note circuit does`,
     );
   return {
-    circuit: shape.circuit,
+    circuit,
     nullifiers: open.nullifiers,
     outputs: open.outputs.map((o, i) => ({ ...o, position: BigInt(i) })),
     record: open.record,
@@ -151,6 +207,7 @@ export async function readPoolHistory(
   const actions: PoolActionRow[] = [];
   const keystoreEvents: KeystoreLeafWritten[] = [];
   let open: OpenAction | null = null;
+  let settling: OpenSettlement | null = null;
   let seeded = false;
   const expectedGenesis = (await genesisLeaf(range.chainId)).toBigInt();
 
@@ -187,7 +244,12 @@ export async function readPoolHistory(
     }
     if (emitter !== pool) continue;
     const parsed = POOL_EVENTS.parseLog(log);
-    if (parsed === null) continue;
+    if (parsed === null) {
+      if (POOL_PASSIVE_EVENTS.parseLog(log) !== null) continue;
+      throw new PoolHistoryError(
+        `pool log at ${where(log)} has topic ${log.topics[0] ?? "(none)"}, an event this reader does not know; update the reader to the pool's ABI`,
+      );
+    }
     const a = parsed.args;
     switch (parsed.name) {
       case "GenesisSeeded":
@@ -208,6 +270,10 @@ export async function readPoolHistory(
         });
         break;
       case "SenderRecord":
+        if (settling !== null)
+          throw new PoolHistoryError(
+            `the settlement rows from ${settling.at} end at ${where(log)} without a ModuleSettled`,
+          );
         if (open !== null) actions.push(closeAction(open));
         open = {
           at: where(log),
@@ -217,16 +283,20 @@ export async function readPoolHistory(
         };
         break;
       case "NullifierSpent": {
-        const current = within(log, "a nullifier");
-        if (current.outputs.length > 0)
-          throw new PoolHistoryError(
-            `a nullifier at ${where(log)} follows an output of the same action`,
-          );
-        current.nullifiers.push(BigInt(a.nullifierHash));
+        const nf = BigInt(a.nullifierHash);
+        if (settling !== null) {
+          if (settling.outputs.length > 0)
+            throw new PoolHistoryError(
+              `a nullifier at ${where(log)} follows a note of the settlement from ${settling.at}`,
+            );
+          settling.nullifiers.push(nf);
+        } else if (open === null || open.outputs.length > 0)
+          settling = { at: where(log), nullifiers: [nf], outputs: [] };
+        else open.nullifiers.push(nf);
         break;
       }
       case "NewNote":
-        within(log, "a note").outputs.push({
+        (settling ?? within(log, "a note")).outputs.push({
           kind: "self",
           position: 0n,
           leafIndex: BigInt(a.leafIndex),
@@ -235,7 +305,30 @@ export async function readPoolHistory(
           ciphertext: words(a.packedCiphertext),
         });
         break;
+      case "NoteCompleted": {
+        const current = within(log, "a completion");
+        const last = current.outputs.at(-1);
+        if (
+          settling !== null ||
+          last === undefined ||
+          last.kind !== "self" ||
+          last.leafIndex !== BigInt(a.leafIndex)
+        )
+          throw new PoolHistoryError(
+            `a NoteCompleted for leaf ${a.leafIndex} at ${where(log)} does not follow that leaf's NewNote`,
+          );
+        current.outputs[current.outputs.length - 1] = {
+          ...last,
+          kind: "completed",
+          core: BigInt(a.core),
+        };
+        break;
+      }
       case "NewPrivateMemo":
+        if (settling !== null)
+          throw new PoolHistoryError(
+            `a payment at ${where(log)} inside the settlement from ${settling.at}; a module mints plain notes only`,
+          );
         within(log, "a payment").outputs.push({
           kind: "payment",
           position: 0n,
@@ -247,21 +340,54 @@ export async function readPoolHistory(
           ciphertext: words(a.packedCiphertext),
         });
         break;
-      case "NewPublicMemo":
-        // An escrow anyone may post: it writes no leaf and spends no note, so it is no part of any wallet's notes.
+      case "ModuleSettled": {
+        let rows: OpenSettlement;
+        if (settling !== null) {
+          rows = settling;
+          if (open !== null) actions.push(closeAction(open));
+        } else {
+          // The module's nullifiers came right after a record with no rows of its own: a posting's.
+          const current = within(log, "a module settlement");
+          rows = current;
+          actions.push(
+            closeAction({ ...current, nullifiers: [], outputs: [] }),
+          );
+        }
+        open = null;
+        settling = null;
+        const count = Number(a.outputCount);
+        if (
+          rows.outputs.length !== count ||
+          (count > 0 && rows.outputs[0].leafIndex !== BigInt(a.firstLeafIndex))
+        )
+          throw new PoolHistoryError(
+            `the ModuleSettled at ${where(log)} names ${count} notes from leaf ${a.firstLeafIndex}; the settlement from ${rows.at} logged ${rows.outputs.length}`,
+          );
+        actions.push({
+          circuit: "settle",
+          nullifiers: rows.nullifiers,
+          outputs: rows.outputs.map((o, i) => ({ ...o, position: BigInt(i) })),
+          record: null,
+        });
         break;
-      case "ModuleSettled":
-        throw new PoolHistoryError(
-          `a ModuleSettled at ${where(log)}: a settlement module's nullifiers and notes carry no SenderRecord, and this reader cannot place them in an action`,
-        );
+      }
       case "KeystoreFailover":
         throw new PoolHistoryError(
           `a KeystoreFailover to ${getAddress(a.successor)} at ${where(log)}: spends read that keystore until ${a.until}, and this reader reads only ${keystore}, so accounts registered or rotated there would be missing from the restore`,
         );
-      default:
+      case "PostingPaid":
+      case "PostingRefunded":
         break;
+      default:
+        throw new PoolHistoryError(
+          `pool event ${parsed.name} at ${where(log)} has no case in the reader`,
+        );
     }
   }
+  if (settling !== null)
+    throw new PoolHistoryError(
+      `the settlement rows from ${settling.at} end without a ModuleSettled; read past the settlement's transaction`,
+    );
   if (open !== null) actions.push(closeAction(open));
   if (!seeded)
     throw new PoolHistoryError(

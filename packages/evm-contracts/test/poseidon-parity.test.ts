@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { Poseidon as TsPoseidon, toFr } from "@hisoka/wallets";
+import { TAG, leafOf } from "@hisoka/wallets/note";
 import {
   Poseidon2,
   Poseidon2__factory,
@@ -134,8 +135,8 @@ describe("Poseidon2 parity (Yul-backed) vs TypeScript reference", () => {
     expect(fixed).to.not.equal(variable);
   });
 
-  // Golden KAT: memoId = Poseidon2(value, asset, timelock, ownerX, ownerY, salt), byte-identical to DarkPool.publicTransfer.
-  it("memoId matches the publicTransfer memo id (6-field Poseidon2)", async () => {
+  // Golden KAT: a 6-field Poseidon2 over (value, asset, timelock, ownerX, ownerY, salt)-shaped words.
+  it("a 6-field Poseidon2 matches its golden value", async () => {
     const value = 100n;
     const asset = 0x1234567890123456789012345678901234567890n;
     const timelock = 0n;
@@ -148,7 +149,7 @@ describe("Poseidon2 parity (Yul-backed) vs TypeScript reference", () => {
     const EXPECTED =
       "0x0731300919ae74d1507ab3b22cac576da8c86deb8ddc11f24317b861f17f6f93";
 
-    const memoId = await lib["hash(uint256[])"]([
+    const digest = await lib["hash(uint256[])"]([
       value,
       asset,
       timelock,
@@ -156,6 +157,24 @@ describe("Poseidon2 parity (Yul-backed) vs TypeScript reference", () => {
       ownerY,
       salt,
     ]);
-    expect(ethers.toBeHex(memoId, 32)).to.equal(EXPECTED);
+    expect(ethers.toBeHex(digest, 32)).to.equal(EXPECTED);
+  });
+
+  // The pool completes a partial note with hash_3_tagged(TAG_LEAF, ...); it must equal the leaf every other path
+  // computes (wallets leafOf, NoteLib.noteLeaf, Noir mint).
+  it("hash_3_tagged under the leaf tag equals the note leaf", async () => {
+    const cases: [bigint, bigint, bigint][] = [
+      [1n, 2n, 3n],
+      [
+        0x1d5a43dc73fe0493cce521cc92a4d34d4837214ce47871c587c567d2d0c72c8fn,
+        (31337n << 160n) | 0x1234567890123456789012345678901234567890n,
+        (1n << 128n) - 1n,
+      ],
+    ];
+    for (const [core, asset, value] of cases) {
+      expect(await lib.hash_3_tagged(TAG.LEAF, core, asset, value)).to.equal(
+        await leafOf(core, asset, value),
+      );
+    }
   });
 });
