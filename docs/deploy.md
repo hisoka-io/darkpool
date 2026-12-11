@@ -36,6 +36,12 @@ installation on the pool. The deploy writes them to the record as one Timelock b
 the batch has executed: then the standby is set, the caps hold and the Kage module is live.
 `scripts/check-kage-module.ts` builds the Kage registration from the record and a preflight settle proof, checks a
 scheduled operation before it executes, and checks the registered module after.
+`scripts/kage-preflight.ts` makes that preflight settle proof on a scratch pool on the in-process hardhat chain; the
+registry checks it against the Kage verifier alone, so one proof serves any deployment.
+`scripts/funding-readiness.ts` answers "may this pool take funds" from chain state against the record: the batch is
+done, the standby continues the live keystore from a root that is still recent there, every listed asset is admitted
+at its cap and the Kage module is registered. Once accounts register and the live keystore moves past the seed for a
+root window, the standby check reads stale; seed a fresh successor and set it as standby through the same delay.
 
 ## Every pool is deployed fresh
 

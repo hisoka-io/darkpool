@@ -14,6 +14,10 @@ import {
   type ModuleLayout,
 } from "../../scripts/deploy";
 import { scheduledKageRegistrationProblems } from "../../scripts/check-kage-module";
+import {
+  fundingReadiness,
+  readinessRecord,
+} from "../../scripts/funding-readiness";
 import { loadCircuitTable } from "../../scripts/circuit-table";
 
 // Grumpkin's generator (1, sqrt(-16)), y^2 = x^3 - 17 over BN254 Fr: a public key on the curve.
@@ -239,6 +243,17 @@ describe("deploy.ts on the in-process chain", function () {
     );
     expect(await registry.standbyKeystore()).to.equal(ethers.ZeroAddress);
     expect(await pool.assetPolicy()).to.equal(ethers.ZeroAddress);
+    const readiness = readinessRecord(result.deployment);
+    const open = async () =>
+      (await fundingReadiness(readiness, ethers.provider))
+        .filter((c) => !c.ok)
+        .map((c) => c.label);
+    expect(await open()).to.deep.equal([
+      "governance batch executed",
+      "registry standby is the seeded successor",
+      "pool consults the recorded entry policy",
+      `asset ${token} admitted at its recorded cap`,
+    ]);
 
     await timelock
       .connect(gov)
@@ -268,10 +283,15 @@ describe("deploy.ts on the in-process chain", function () {
     const rule = await policy.ruleOf(token);
     expect(rule.allowed).to.equal(true);
     expect(rule.cap).to.equal(1_000_000_000n);
+    expect(await open()).to.deep.equal([]);
 
-    // The council's failover now reaches the seeded successor, and only it.
+    // The council's failover now reaches the seeded successor, and only it; readiness reads the failover as open.
     await registry.connect(council).failoverKeystore();
     expect((await pool.spendContext())[0]).to.equal(record.keystore.standby);
+    expect(await open()).to.deep.equal([
+      "pool spends through the recorded keystore",
+      "standby continues the keystore the pool spends through",
+    ]);
   });
 
   it("deploys one Kage module on the pool and records its layout from the module", async function () {
