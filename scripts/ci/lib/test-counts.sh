@@ -4,7 +4,7 @@
 
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
-  [howl-protocol]=276
+  [howl-protocol]=118
   [wallets]=296
   [adaptors]=68
   [prover]=32

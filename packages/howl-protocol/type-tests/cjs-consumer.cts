@@ -6,12 +6,6 @@ const modulus: string = protocol.BN254_FR_MODULUS;
 const circuit: proving.CircuitId = proving.parseCircuitId(
   proving.CIRCUIT_IDS[0],
 );
-declare const rawWitness: unknown;
-const witness: proving.DepositWitnessDto = proving.parseStandardWitnessDto(
-  "deposit",
-  rawWitness,
-);
-const noirInput = proving.standardWitnessDtoToNoirInput("deposit", witness);
 declare const rawEnvelope: unknown;
 const envelope: protocol.ProofEnvelope<"deposit"> = protocol.parseProofEnvelope(
   "deposit",
@@ -21,5 +15,4 @@ const envelope: protocol.ProofEnvelope<"deposit"> = protocol.parseProofEnvelope(
 void field;
 void modulus;
 void circuit;
-void noirInput;
 void envelope;

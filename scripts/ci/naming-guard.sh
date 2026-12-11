@@ -55,8 +55,6 @@ packages/evm-contracts/scripts/deploy.ts _?multisi[g](note)? 49 deploy script fo
 packages/evm-contracts/scripts/archive-deployment.sh _?multisi[g](note)? 21 archives the verifiers of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/adaptors/src/executor/howl-payment.ts _?multisi[g](note)? 36 payment adapter client for the adapter's removed second instance, rewritten with the adapter port
 packages/adaptors/src/executor/howl-payment.test.ts _?multisi[g](note)? 55 tests the same payment adapter client, rewritten with it
-packages/howl-protocol/src/internal/circuits.ts _?multisi[g](note)? 8 circuit id table of the deployment reference, rewritten with the verifier router
-packages/howl-protocol/src/__tests__/witnesses.test.ts _?multisi[g](note)? 16 tests the same circuit id table, rewritten with it
 packages/pss-client/src/wire/payload.ts _?multisi[g](note)? 2 sync scope line per group member, rewritten with the group secret copy
 packages/wallet-runtime/src/submit/nox.ts _?multisi[g](note)? 1 reads the payment adapter's removed instance flag, rewritten with the wallet runtime
 packages/wallet-runtime/src/submit/noxQuote.ts _?multisi[g](note)? 3 fee quote profile of the adapter's removed second instance, rewritten with the wallet runtime

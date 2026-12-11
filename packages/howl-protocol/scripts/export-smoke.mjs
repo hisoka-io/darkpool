@@ -17,13 +17,7 @@ const ROOT_EXPORTS = [
   "parseUintDecimal",
 ].sort();
 
-const PROVING_EXPORTS = [
-  "CIRCUIT_IDS",
-  "STANDARD_CIRCUIT_IDS",
-  "parseCircuitId",
-  "parseStandardWitnessDto",
-  "standardWitnessDtoToNoirInput",
-].sort();
+const PROVING_EXPORTS = ["CIRCUIT_IDS", "parseCircuitId"].sort();
 
 function assertRootExports(moduleFormat, packageModule) {
   const actualExports = Object.keys(packageModule).sort();
@@ -66,7 +60,6 @@ function assertProvingExports(moduleFormat, packageModule) {
   for (const exportName of PROVING_EXPORTS) {
     if (
       exportName !== "CIRCUIT_IDS" &&
-      exportName !== "STANDARD_CIRCUIT_IDS" &&
       typeof packageModule[exportName] !== "function"
     ) {
       throw new Error(
@@ -166,30 +159,19 @@ function assertRuntimeCircuitValidation(moduleFormat, root, proving) {
     "$.circuit_id",
   );
 
-  for (const [entrypoint, invoke] of [
-    [
-      "witness parser",
-      (circuit) => proving.parseStandardWitnessDto(circuit, {}),
-    ],
-    [
-      "Noir converter",
-      (circuit) => proving.standardWitnessDtoToNoirInput(circuit, {}),
-    ],
-  ]) {
-    assertProtocolFailure(
-      `${moduleFormat} ${entrypoint} unsupported string`,
-      () => invoke("bogus"),
-      "$",
-    );
-    const hostile = hostileCircuitValue();
-    assertProtocolFailure(
-      `${moduleFormat} ${entrypoint} hostile circuit`,
-      () => invoke(hostile.value),
-      "$",
-    );
-    if (hostile.invocations !== 0) {
-      throw new Error(`${moduleFormat} ${entrypoint} coerced its circuit`);
-    }
+  assertProtocolFailure(
+    `${moduleFormat} circuit parser unsupported string`,
+    () => proving.parseCircuitId("bogus"),
+    "$",
+  );
+  const hostile = hostileCircuitValue();
+  assertProtocolFailure(
+    `${moduleFormat} circuit parser hostile circuit`,
+    () => proving.parseCircuitId(hostile.value),
+    "$",
+  );
+  if (hostile.invocations !== 0) {
+    throw new Error(`${moduleFormat} circuit parser coerced its circuit`);
   }
 }
 
