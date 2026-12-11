@@ -28,6 +28,9 @@ const CIRCUIT_COUNT = 6;
 const RULE_FAMILIES = 5;
 const POSTING = 5;
 const RULE_WITHDRAW = 9;
+/** Bit k of a kind mask is rule kind k (kind numbers: 1 TIMELOCK, 2 HTLC, 5 VESTING). */
+const kinds = (...k: number[]): number => k.reduce((m, x) => m | (1 << x), 0);
+const TIMELOCK_KINDS = kinds(1);
 // Circuit ids live below 16 so the pool's 16-bit suspension mask holds every exit id.
 const ID_SPACE = 16;
 const PROOF_SYSTEM = ethers.id("test proof system");
@@ -95,6 +98,7 @@ async function deployFixture() {
       statementVersion: 1,
       proofSystem: PROOF_SYSTEM,
       keyHash: ethers.id(`key ${circuitId}`),
+      kindMask: 0,
     })),
   )) as unknown as VerifierRegistry;
   const stub = await (
@@ -354,6 +358,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
         statementVersion: 1,
         proofSystem: PROOF_SYSTEM,
         keyHash: ethers.id("standby"),
+        kindMask: 0,
       },
       c.proof,
       c.statement,
@@ -753,6 +758,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
             statementVersion: 1,
             proofSystem: PROOF_SYSTEM,
             keyHash: ethers.id("shared"),
+            kindMask: 0,
           },
           p.proof,
           p.statement,
@@ -768,7 +774,12 @@ describe("Verifier registry: the rule slots", function () {
   const RULE_DEPOSIT = 8;
   const RULE_LENGTH = { [RULE_DEPOSIT]: 12, [RULE_WITHDRAW]: 18 } as const;
 
-  async function registerAt(f: Fixture, circuitId: number, seed: number) {
+  async function registerAt(
+    f: Fixture,
+    circuitId: number,
+    seed: number,
+    kindMask = TIMELOCK_KINDS,
+  ) {
     const p = pair(seed, RULE_LENGTH[circuitId as keyof typeof RULE_LENGTH]);
     const verifier = await deployPinned(p);
     await govern(
@@ -779,7 +790,8 @@ describe("Verifier registry: the rule slots", function () {
           circuitId,
           statementVersion: 1,
           proofSystem: PROOF_SYSTEM,
-          keyHash: ethers.id(`rule ${circuitId}`),
+          keyHash: ethers.id(`rule ${circuitId} ${seed}`),
+          kindMask,
         },
         p.proof,
         p.statement,
@@ -816,6 +828,128 @@ describe("Verifier registry: the rule slots", function () {
     );
   });
 
+  it("activates a rule mint verifier only for kinds the live rule withdraw opens", async function () {
+    const f = await loadFixture(deployFixture);
+    const ruleWithdraw = await registerAt(f, RULE_WITHDRAW, 100, kinds(1, 2));
+    const wider = await registerAt(f, RULE_DEPOSIT, 101, kinds(1, 5));
+    const inside = await registerAt(f, RULE_DEPOSIT, 102, kinds(2));
+    await govern(f, activateCall(f, ruleWithdraw));
+
+    await expect(govern(f, activateCall(f, wider)))
+      .to.be.revertedWithCustomError(f.registry, "KindsNotOpenable")
+      .withArgs(RULE_DEPOSIT, kinds(1, 5), kinds(1, 2));
+    expect(await f.registry.liveVerifier(RULE_DEPOSIT)).to.equal(
+      ethers.ZeroAddress,
+    );
+    await govern(f, activateCall(f, inside));
+    expect(await f.pool.verifier(RULE_DEPOSIT)).to.equal(inside);
+  });
+
+  it("replaces the rule withdraw only with one that opens every kind the live one opens", async function () {
+    const f = await loadFixture(deployFixture);
+    const first = await registerAt(f, RULE_WITHDRAW, 110, kinds(1, 2));
+    const narrower = await registerAt(f, RULE_WITHDRAW, 111, kinds(1));
+    const other = await registerAt(f, RULE_WITHDRAW, 112, kinds(1, 5));
+    const wider = await registerAt(f, RULE_WITHDRAW, 113, kinds(1, 2, 5));
+    const vesting = await registerAt(f, RULE_DEPOSIT, 114, kinds(5));
+    await govern(f, activateCall(f, first));
+
+    for (const [replacement, mask] of [
+      [narrower, kinds(1)],
+      [other, kinds(1, 5)],
+    ] as const) {
+      await expect(govern(f, activateCall(f, replacement)))
+        .to.be.revertedWithCustomError(f.registry, "RuleExitNarrows")
+        .withArgs(kinds(1, 2), mask);
+    }
+    await expect(govern(f, activateCall(f, vesting)))
+      .to.be.revertedWithCustomError(f.registry, "KindsNotOpenable")
+      .withArgs(RULE_DEPOSIT, kinds(5), kinds(1, 2));
+
+    await govern(f, activateCall(f, wider));
+    expect(await f.pool.verifier(RULE_WITHDRAW)).to.equal(wider);
+    await govern(f, activateCall(f, vesting));
+    // The first rule withdraw stays a standby, and going back to it would drop kind 5.
+    await expect(govern(f, activateCall(f, first)))
+      .to.be.revertedWithCustomError(f.registry, "RuleExitNarrows")
+      .withArgs(kinds(1, 2, 5), kinds(1, 2));
+    expect(await f.pool.verifier(RULE_WITHDRAW)).to.equal(wider);
+  });
+
+  it("refuses a rule registration with no kind or with kind 0, and a plain one with any kind", async function () {
+    const f = await loadFixture(deployFixture);
+    const cases: [number, number][] = [
+      [RULE_DEPOSIT, 0],
+      [RULE_WITHDRAW, 0],
+      [RULE_DEPOSIT, kinds(0)],
+      [RULE_WITHDRAW, kinds(0, 1)],
+      [WITHDRAW, kinds(1)],
+    ];
+    for (const [circuitId, kindMask] of cases) {
+      const p = pair(120 + circuitId, 18);
+      const length = Number(await f.registry.statementLength(circuitId));
+      const statement = p.statement.slice(0, length);
+      const verifier = await deployPinned({ proof: p.proof, statement });
+      await expect(
+        govern(
+          f,
+          f.registry.interface.encodeFunctionData("register", [
+            {
+              verifier,
+              circuitId,
+              statementVersion: 1,
+              proofSystem: PROOF_SYSTEM,
+              keyHash: ethers.id(`kinds ${circuitId} ${kindMask}`),
+              kindMask,
+            },
+            p.proof,
+            statement,
+          ]),
+        ),
+        `id ${circuitId} mask ${kindMask}`,
+      )
+        .to.be.revertedWithCustomError(f.registry, "InvalidKindMask")
+        .withArgs(circuitId, kindMask);
+    }
+  });
+
+  it("refuses a genesis rule verifier whose kinds the genesis rule withdraw does not open, or with no rule withdraw", async function () {
+    const f = await loadFixture(deployFixture);
+    const factory = await ethers.getContractFactory("VerifierRegistry");
+    const entry = async (circuitId: number, kindMask: number) => ({
+      verifier: await deployPinned(pair(130 + circuitId, 3)),
+      circuitId,
+      statementVersion: 1,
+      proofSystem: PROOF_SYSTEM,
+      keyHash: ethers.id(`genesis ${circuitId}`),
+      kindMask,
+    });
+    type Genesis = Awaited<ReturnType<typeof entry>>;
+    const deploy = async (genesis: Genesis[]) =>
+      factory.deploy(
+        await f.timelock.getAddress(),
+        DELAY,
+        f.guardian.address,
+        f.council.address,
+        await f.registry.heldShutVerifier(),
+        genesis,
+      );
+    const ruleWithdraw = await entry(RULE_WITHDRAW, kinds(1));
+    await expect(deploy([await entry(RULE_DEPOSIT, kinds(1))]))
+      .to.be.revertedWithCustomError(factory, "RuleExitNotLive")
+      .withArgs(RULE_DEPOSIT);
+    await expect(deploy([ruleWithdraw, await entry(RULE_DEPOSIT, kinds(1, 2))]))
+      .to.be.revertedWithCustomError(factory, "KindsNotOpenable")
+      .withArgs(RULE_DEPOSIT, kinds(1, 2), kinds(1));
+    const accepted = await deploy([
+      await entry(RULE_DEPOSIT, kinds(1)),
+      ruleWithdraw,
+    ]);
+    expect(await accepted.liveVerifier(RULE_DEPOSIT)).to.not.equal(
+      ethers.ZeroAddress,
+    );
+  });
+
   it("after the kernel freeze, adds a rule verifier into its reserved slot only after the notice, and no new id", async function () {
     const f = await loadFixture(deployFixture);
     await freezeKernel(f);
@@ -841,6 +975,7 @@ describe("Verifier registry: the rule slots", function () {
           statementVersion: 1,
           proofSystem: PROOF_SYSTEM,
           keyHash: ethers.id(`rule ${circuitId} after the freeze`),
+          kindMask: TIMELOCK_KINDS,
         },
         p.proof,
         p.statement,
@@ -867,6 +1002,7 @@ describe("Verifier registry: the rule slots", function () {
         statementVersion: 1,
         proofSystem: PROOF_SYSTEM,
         keyHash: ethers.id("dual proof"),
+        kindMask: 0,
       },
       p.proof,
       p.statement,
@@ -897,6 +1033,7 @@ describe("Verifier registry: the rule slots", function () {
               statementVersion: 1,
               proofSystem: PROOF_SYSTEM,
               keyHash: ethers.id("reserved"),
+              kindMask: 0,
             },
             p.proof,
             p.statement,

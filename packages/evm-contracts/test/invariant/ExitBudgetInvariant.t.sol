@@ -6,7 +6,7 @@ import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS} from "../../contracts/libraries/CircuitIds.sol";
+import {CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS, RULE_BIT} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
@@ -24,6 +24,8 @@ uint256 constant BUDGET = 72 hours;
 uint256 constant COOLDOWN = 72 hours;
 uint256 constant MAX_WARP = 100 hours;
 address constant NEXT_COUNCIL = address(0xC0C1);
+/// @dev The rule kinds every rule withdraw replacement here declares: kind 1, the timelock.
+uint256 constant RULE_KINDS = 1 << 1;
 
 /// @dev Gives the registry's governor an address with code; every governor call is pranked from it.
 contract GovernorAccount {}
@@ -206,7 +208,8 @@ contract ExitBudgetHandler {
                 circuitId: uint8(c),
                 statementVersion: 1,
                 proofSystem: keccak256("test.pinned"),
-                keyHash: bytes32(salt)
+                keyHash: bytes32(salt),
+                kindMask: c & RULE_BIT == 0 ? 0 : RULE_KINDS
             }),
             proof,
             statement
@@ -478,7 +481,8 @@ contract ExitBudgetInvariant {
                 circuitId: uint8(c),
                 statementVersion: 1,
                 proofSystem: keccak256("test.stub"),
-                keyHash: bytes32(c + 1)
+                keyHash: bytes32(c + 1),
+                kindMask: 0
             });
         }
         registry = new VerifierRegistry(

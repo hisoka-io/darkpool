@@ -43,6 +43,7 @@ interface Registration {
   statementVersion: number;
   proofSystem: string;
   keyHash: string;
+  kindMask: number;
 }
 
 interface ProofPair {
@@ -66,6 +67,7 @@ function registration(
     statementVersion: 1,
     proofSystem: ULTRAHONK_PROOF_SYSTEM,
     keyHash,
+    kindMask: 0,
   };
 }
 
@@ -408,7 +410,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       await time.increase(10);
       await expect(execute())
         .to.emit(f.registry, "VerifierRegistered")
-        .withArgs(r.verifier, DEPOSIT, r.proofSystem, r.keyHash, 1);
+        .withArgs(r.verifier, DEPOSIT, r.proofSystem, r.keyHash, 1, 0);
     });
 
     it("nobody but the governor registers or activates: not the guardian, the deployer or an outsider", async function () {
@@ -894,6 +896,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           [r.verifier],
         ],
         [{ ...r, statementVersion: 2 }, pair, "StatementVersionMismatch", [2]],
+        [
+          { ...r, kindMask: 1 << 1 },
+          pair,
+          "InvalidKindMask",
+          [DEPOSIT, 1 << 1],
+        ],
         [
           { ...r, circuitId: CIRCUIT_COUNT },
           pair,

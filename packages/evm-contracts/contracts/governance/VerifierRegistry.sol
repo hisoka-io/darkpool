@@ -94,6 +94,9 @@ interface IGovernorDelay {
  *         council's keystore failover switches the pool only to the standby keystore the governor set here under the
  *         same rules, never to a contract of the council's choosing, and after the freeze the governor may adopt that
  *         standby for good, again as an announced addition. A settle verifier serves one settlement module at most.
+ *         A rule verifier declares the rule kinds it opens or mints. It goes live only for kinds the live rule withdraw
+ *         opens, and the rule withdraw is replaced only by one that opens every kind the live one opens, so every rule
+ *         note a live verifier can mint keeps its exit.
  * @dev Not upgradeable, holds no funds and sits outside the spend path: the pool calls its live verifier directly.
  *      Replay protection stays in the pool, where one tree and one nullifier set serve every verifier and a
  *      nullifier spends once whatever proof bytes carried it.
@@ -111,16 +114,21 @@ contract VerifierRegistry {
         uint16 statementVersion;
         bytes32 proofSystem;
         bytes32 keyHash;
+        uint256 kindMask;
     }
 
     /// @param keyHash The verification-key hash the verifier absorbs first in its transcript (bb's `VK_HASH`).
     /// @param statementVersion The public-input layout the verifier checks; must equal POOL_STATEMENT_VERSION.
+    /// @param kindMask Bit k set for each rule kind k the verifier opens or mints: non-zero for a rule id, with bit 0
+    ///        (no rule) clear, and zero for a plain id. Governance's assertion, like the key hash: it keeps a rule note
+    ///        from being minted with a kind the live rule withdraw does not open, never a verifier that lies about it.
     struct Registration {
         address verifier;
         uint8 circuitId;
         uint16 statementVersion;
         bytes32 proofSystem;
         bytes32 keyHash;
+        uint256 kindMask;
     }
 
     /// @dev DarkPool's circuit id space (libraries/CircuitIds.sol), the one source the pool reads too. An id is a
@@ -204,6 +212,15 @@ contract VerifierRegistry {
     /// @dev A rule verifier other than the rule withdraw goes live only after the rule withdraw, so no rule note can
     ///      be made or moved before its exit exists.
     error RuleExitNotLive(uint256 circuitId);
+    /// @dev A rule verifier goes live only for kinds the live rule withdraw opens, and a rule withdraw replacement
+    ///      opens every kind the one it replaces opened, so every rule note a live verifier can mint has an exit.
+    error KindsNotOpenable(
+        uint256 circuitId,
+        uint256 kindMask,
+        uint256 exitKindMask
+    );
+    error RuleExitNarrows(uint256 liveKindMask, uint256 kindMask);
+    error InvalidKindMask(uint256 circuitId, uint256 kindMask);
     error ExitVerifierProtected(uint256 circuitId, address verifier);
     error StatementLengthMismatch(
         uint256 circuitId,
@@ -237,7 +254,8 @@ contract VerifierRegistry {
         uint8 indexed circuitId,
         bytes32 proofSystem,
         bytes32 keyHash,
-        uint16 statementVersion
+        uint16 statementVersion,
+        uint256 kindMask
     );
     event VerifierActivated(
         uint8 indexed circuitId,
@@ -334,6 +352,10 @@ contract VerifierRegistry {
             liveVerifier[r.circuitId] = r.verifier;
             emit VerifierActivated(r.circuitId, r.verifier, address(0));
         }
+        for (uint256 c = RULE_BIT; c < CIRCUIT_COUNT; ++c) {
+            address v = liveVerifier[c];
+            if (v != address(0)) _requireKindsOpenable(uint8(c), v);
+        }
     }
 
     /// @notice Bind the pool once, after its initialize granted this registry VERIFIER_REGISTRY_ROLE and the
@@ -392,11 +414,7 @@ contract VerifierRegistry {
         uint8 c = e.circuitId;
         address previous = liveVerifier[c];
         if (previous == verifier) revert AlreadyLive(verifier);
-        if (
-            c & RULE_BIT != 0 &&
-            c != CIRCUIT_RULE_WITHDRAW &&
-            liveVerifier[CIRCUIT_RULE_WITHDRAW] == address(0)
-        ) revert RuleExitNotLive(c);
+        _requireKindsOpenable(c, verifier);
         IVerifierSlots p = _boundPool();
         liveVerifier[c] = verifier;
         suspendedUntil[c] = 0;
@@ -687,15 +705,38 @@ contract VerifierRegistry {
             circuitId: r.circuitId,
             statementVersion: r.statementVersion,
             proofSystem: r.proofSystem,
-            keyHash: r.keyHash
+            keyHash: r.keyHash,
+            kindMask: r.kindMask
         });
         emit VerifierRegistered(
             r.verifier,
             r.circuitId,
             r.proofSystem,
             r.keyHash,
-            r.statementVersion
+            r.statementVersion,
+            r.kindMask
         );
+    }
+
+    /// @dev For a rule id, `verifier` may go live at `circuitId`: the rule withdraw only if it opens every kind the
+    ///      live one opens, any other rule id only for kinds the live rule withdraw opens. A plain id passes.
+    function _requireKindsOpenable(
+        uint8 circuitId,
+        address verifier
+    ) private view {
+        if (circuitId & RULE_BIT == 0) return;
+        uint256 mask = entries[verifier].kindMask;
+        address exit = liveVerifier[CIRCUIT_RULE_WITHDRAW];
+        if (circuitId == CIRCUIT_RULE_WITHDRAW) {
+            if (exit == address(0) || exit == verifier) return;
+            uint256 liveMask = entries[exit].kindMask;
+            if (liveMask & ~mask != 0) revert RuleExitNarrows(liveMask, mask);
+            return;
+        }
+        if (exit == address(0)) revert RuleExitNotLive(circuitId);
+        uint256 exitMask = entries[exit].kindMask;
+        if (mask & ~exitMask != 0)
+            revert KindsNotOpenable(circuitId, mask, exitMask);
     }
 
     function _requireRegistrable(Registration memory r) private view {
@@ -708,6 +749,11 @@ contract VerifierRegistry {
             revert InvalidMetadata(r.verifier);
         if (r.statementVersion != POOL_STATEMENT_VERSION)
             revert StatementVersionMismatch(r.statementVersion);
+        if (
+            r.circuitId & RULE_BIT == 0
+                ? r.kindMask != 0
+                : r.kindMask == 0 || r.kindMask & 1 != 0
+        ) revert InvalidKindMask(r.circuitId, r.kindMask);
         if (entries[r.verifier].status != Status.None)
             revert AlreadyRegistered(r.verifier);
         address module = settlementModuleOf[r.verifier];

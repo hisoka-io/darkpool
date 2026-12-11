@@ -2025,6 +2025,7 @@ export async function deploy(
             statementVersion: 1,
             proofSystem: ULTRAHONK_PROOF_SYSTEM,
             keyHash,
+            kindMask: 0,
           },
         ],
   );

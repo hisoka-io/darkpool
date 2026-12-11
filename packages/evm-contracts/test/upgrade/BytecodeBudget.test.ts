@@ -12,7 +12,7 @@ const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
   "DarkPool.sol/DarkPool.json": 20242,
   "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 24024,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 13970,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 14376,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16716,
   "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16928,
   "verifiers/TransferVerifier.sol/HonkVerifier.json": 16929,

@@ -43,7 +43,11 @@ it (`ProofTimeOutsideWindow`). Inside a rule circuit, then, an "after T" check o
 
 **Rule slots start empty.** The registry activates a rule verifier other than the rule withdraw only once the rule
 withdraw is live (`RuleExitNotLive`), and the live verifier of an exit id is never removed, so a rule note always has
-an exit. A new kind ships as a replacement verifier at the same id that opens every kind the current one opens.
+an exit. Every rule registration declares its kind mask (bit k for each kind k it opens or mints; plain ids declare
+none). A rule verifier goes live only for kinds the live rule withdraw opens (`KindsNotOpenable`), and the rule withdraw
+is replaced only by one that opens every kind the live one opens (`RuleExitNarrows`), at genesis as at `activate`. A
+new kind therefore ships as a rule withdraw replacement first, then as the verifiers that mint it. The mask is
+governance's assertion, like the key hash: it stops a mistaken activation, never a verifier that lies about its kinds.
 
 ## 2. Kinds and carry rules
 
@@ -94,18 +98,18 @@ is distinct from all of them and reads zero.
 
 ## 6. Fail-closed rules
 
-| #   | rule                                                                                                                                         | test                                                                                                                |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 1   | Plain circuits refuse a non-zero rule at mint and at spend                                                                                   | every plain crate's rule tests; RuleExample (the plain withdraw refuses a rule note)                                |
-| 2   | A rule circuit refuses any kind outside its compiled list                                                                                    | `examples/rule_deposit`, `examples/rule_withdraw` (kind 2 refused)                                                  |
-| 3   | No rule verifier goes live before the rule withdraw; a live exit verifier is never removed                                                   | RegistryModulesAndExits "the rule slots"                                                                            |
-| 4   | The hook root is the current value or the previous one inside its overlap; timelock only; settable after the freeze                          | SpendStatement hook root tests                                                                                      |
-| 5   | Root time comes from the pool's stamp; age rules refuse root time 0                                                                          | RuleExample (older root time refused), `shared` and `rule_withdraw` tests, CheckpointRoots, the LazyRoots invariant |
-| 6   | The rule withdraw is an exit: open under a soft pause, metered with the plain withdraw, suspended only inside the shared 72 h closure budget | RuleSlots, RuleExample                                                                                              |
-| 7   | Break-glass refuses a rule note unless an evaluator covers its kind                                                                          | `BreakGlassCost.bench.ts` (rule note refused); with break-glass                                                     |
-| 8   | A kind number is never reused                                                                                                                | kind and carry pins in Noir and TypeScript                                                                          |
-| 9   | A table-reading kind asserts `hook_root != 0` and creates no value                                                                           | with the first such kind                                                                                            |
-| 10  | The time word's halves are each below 2^64                                                                                                   | `context.nr` range check; the pool refuses a word of 2^128 or more and a high half other than the stamp             |
+| #   | rule                                                                                                                                                       | test                                                                                                                |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 1   | Plain circuits refuse a non-zero rule at mint and at spend                                                                                                 | every plain crate's rule tests; RuleExample (the plain withdraw refuses a rule note)                                |
+| 2   | A rule circuit refuses any kind outside its compiled list                                                                                                  | `examples/rule_deposit`, `examples/rule_withdraw` (kind 2 refused)                                                  |
+| 3   | No rule verifier goes live before the rule withdraw or for a kind it does not open; the rule withdraw never narrows; a live exit verifier is never removed | RegistryModulesAndExits "the rule slots"                                                                            |
+| 4   | The hook root is the current value or the previous one inside its overlap; timelock only; settable after the freeze                                        | SpendStatement hook root tests                                                                                      |
+| 5   | Root time comes from the pool's stamp; age rules refuse root time 0                                                                                        | RuleExample (older root time refused), `shared` and `rule_withdraw` tests, CheckpointRoots, the LazyRoots invariant |
+| 6   | The rule withdraw is an exit: open under a soft pause, metered with the plain withdraw, suspended only inside the shared 72 h closure budget               | RuleSlots, RuleExample                                                                                              |
+| 7   | Break-glass refuses a rule note unless an evaluator covers its kind                                                                                        | `BreakGlassCost.bench.ts` (rule note refused); with break-glass                                                     |
+| 8   | A kind number is never reused                                                                                                                              | kind and carry pins in Noir and TypeScript                                                                          |
+| 9   | A table-reading kind asserts `hook_root != 0` and creates no value                                                                                         | with the first such kind                                                                                            |
+| 10  | The time word's halves are each below 2^64                                                                                                                 | `context.nr` range check; the pool refuses a word of 2^128 or more and a high half other than the stamp             |
 
 ## 7. The example rule
 

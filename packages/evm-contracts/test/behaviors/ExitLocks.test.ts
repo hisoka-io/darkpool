@@ -52,6 +52,7 @@ const genesisOf = (stubs: string[]) =>
     statementVersion: 1,
     proofSystem: PROOF_SYSTEM,
     keyHash: ethers.id(`key ${circuitId}`),
+    kindMask: 0,
   }));
 
 /**
@@ -583,6 +584,7 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
               statementVersion: 1,
               proofSystem: PROOF_SYSTEM,
               keyHash: ethers.id("replacement"),
+              kindMask: 0,
             },
             proof,
             statement,
@@ -653,6 +655,7 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
               statementVersion: 1,
               proofSystem: PROOF_SYSTEM,
               keyHash: ethers.id("fee replacement"),
+              kindMask: 0,
             },
             proof,
             fee,

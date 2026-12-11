@@ -81,6 +81,7 @@ async function deployBudgetPool() {
       statementVersion: 1,
       proofSystem: PROOF_SYSTEM,
       keyHash: ethers.id(`key ${circuitId}`),
+      kindMask: 0,
     })),
   ])) as unknown as VerifierRegistry;
   const factory = await ethers.getContractFactory("DarkPool", {
@@ -355,6 +356,7 @@ async function replace(f: Fixture, c: number): Promise<string> {
           statementVersion: 1,
           proofSystem: PROOF_SYSTEM,
           keyHash: ethers.id(`replacement ${verifier}`),
+          kindMask: 0,
         },
         proof,
         statement,
@@ -687,6 +689,7 @@ describe("Shared exit budget: the hard pause and every exit suspension draw on o
           statementVersion: 1,
           proofSystem: PROOF_SYSTEM,
           keyHash: ethers.id("withdraw"),
+          kindMask: 0,
         },
       ],
     ])) as unknown as VerifierRegistry;

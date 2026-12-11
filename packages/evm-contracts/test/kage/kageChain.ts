@@ -113,6 +113,7 @@ export async function deployKageChain(
           statementVersion: 1,
           proofSystem: ULTRAHONK_PROOF_SYSTEM,
           keyHash: VK_HASHES[CIRCUIT_NAMES[circuitId]],
+          kindMask: 0,
         })),
       )) as unknown as VerifierRegistry;
       return registry.getAddress();
