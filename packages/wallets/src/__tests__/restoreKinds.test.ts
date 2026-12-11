@@ -8,12 +8,22 @@ import {
   restoreAccount,
 } from "../state";
 import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
+import {
+  historyLogs,
+  KEYSTORE_BLOCK,
+  logSource,
+  POOL,
+  POOL_BLOCK,
+} from "./helpers/chainLogs";
+import { readPoolHistory } from "../state";
 
 // One wallet, one pool, one note kind per test: each kind the wallet can hold is rebuilt from the seed and the
 // pool's public history alone (no PSS, no saved state), with its origin, owner, holder and spend.
 
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const BOB =
+  "legal winner thank year wave sausage worth useful legal winner thank yellow";
 const CAROL =
   "letter advice cage absurd amount doctor acoustic avoid letter advice cage above";
 const CHAIN = 31337n;
@@ -149,5 +159,174 @@ describe("seed-only restore of every note kind", () => {
     expect(found.nextAddress).toBe(6n);
     expect(paid.note.value).toBe(900n);
     expect(late.d).toBe(5n);
+  }, 60_000);
+
+  async function swapSetup(opts: { makerAccount?: boolean } = {}) {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const alice = await wallet(ALICE);
+    const bob = await wallet(BOB);
+    const carol = await wallet(CAROL);
+    const words = (w: LiveWallet) => w.spending.recovery(TEST_POOL);
+    const takerNote = await pool.deposit(
+      alice,
+      await deriveAddress(alice.gen, words(alice), CHAIN, 0n),
+      0n,
+      1_000n,
+      ASSET,
+    );
+    let makerTo = await deriveAddress(bob.gen, words(bob), CHAIN, 0n);
+    if (opts.makerAccount === true) {
+      const account = await pool.register(bob, 0n, 9n);
+      makerTo = await deriveAddress(bob.gen, words(bob), CHAIN, 0n, {
+        accountId: account.leaf.accountId,
+      });
+    }
+    const makerNote = await pool.deposit(bob, makerTo, 0n, 5_000n, OTHER_ASSET);
+    const solverTo = await deriveAddress(carol.gen, words(carol), CHAIN, 2n);
+    return { pool, alice, bob, carol, takerNote, makerNote, solverTo };
+  }
+
+  // Read back through the chain reader, so the module's records and fee events are what the restore sees.
+  async function throughChain(pool: SimulatedPool) {
+    const history = pool.history();
+    const logs = await historyLogs(history);
+    return readPoolHistory(logSource(logs, 1_000), {
+      chainId: history.chainId,
+      pool: POOL,
+      keystore: history.keystore.address,
+      fromBlock: POOL_BLOCK,
+      keystoreFromBlock: KEYSTORE_BLOCK,
+      toBlock: Math.max(...logs.map((l) => l.blockNumber)),
+      keystoreRoot: history.keystore.root,
+      maxBlockSpan: 1_000,
+    });
+  }
+
+  it("a settlement's taker and maker notes, each from its own nullifier, and each party's sent fee", async () => {
+    const s = await swapSetup();
+    const settled = await s.pool.settle({
+      taker: { w: s.alice, input: s.takerNote },
+      maker: { w: s.bob, input: s.makerNote },
+      give: 400n,
+      received: 2_000n,
+      takerFee: 4n,
+      makerFee: 20n,
+      solver: { wallet: s.carol, to: s.solverTo },
+    });
+    const history = await throughChain(s.pool);
+    expect(history.actions[settled.action].moduleRecords).toHaveLength(2);
+    expect(history.actions[settled.action].outputs.map((o) => o.kind)).toEqual([
+      "self",
+      "self",
+      "self",
+      "self",
+      "fee",
+      "fee",
+    ]);
+    for (const [w, mine, fee] of [
+      [s.alice, settled.taker, 4n],
+      [s.bob, settled.maker, 20n],
+    ] as const) {
+      const found = await restoreAccount(w.spending, history);
+      expect(found.heldApart).toEqual([]);
+      expect(view(found.notes)).toEqual(view(w.notes));
+      expect(
+        found.notes
+          .filter((n) => n.origin === "settlement")
+          .map((n) => n.leafIndex),
+      ).toEqual(mine.map((n) => n.leafIndex));
+      expect(
+        found.sent.map((x) => [
+          x.leafIndex,
+          x.payeeViewX,
+          x.opened.note.value,
+          x.opened.note.owner,
+        ]),
+      ).toEqual([
+        [w.sent[0].leafIndex, s.solverTo.address.viewX, fee, s.solverTo.owner],
+      ]);
+    }
+  }, 60_000);
+
+  it("the solver's fee notes, found under its address's tag through the module's fee events", async () => {
+    const s = await swapSetup();
+    await s.pool.settle({
+      taker: { w: s.alice, input: s.takerNote },
+      maker: { w: s.bob, input: s.makerNote },
+      give: 400n,
+      received: 2_000n,
+      takerFee: 4n,
+      makerFee: 20n,
+      solver: { wallet: s.carol, to: s.solverTo },
+    });
+    const found = await restoreAccount(
+      s.carol.spending,
+      await throughChain(s.pool),
+    );
+    expect(found.heldApart).toEqual([]);
+    expect(view(found.notes)).toEqual(view(s.carol.notes));
+    expect(found.notes.map((n) => [n.d, n.note.value, n.origin])).toEqual([
+      [2n, 4n, "received"],
+      [2n, 20n, "received"],
+    ]);
+    expect(found.nextAddress).toBe(3n);
+  }, 60_000);
+
+  it("one wallet that is taker, maker and solver restores every note of the settlement once", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await wallet(ALICE);
+    const words = w.spending.recovery(TEST_POOL);
+    const a0 = await deriveAddress(w.gen, words, CHAIN, 0n);
+    const a1 = await deriveAddress(w.gen, words, CHAIN, 1n);
+    const give = await pool.deposit(w, a0, 0n, 1_000n, ASSET);
+    const want = await pool.deposit(w, a1, 0n, 3_000n, OTHER_ASSET);
+    await pool.settle({
+      taker: { w, input: give },
+      maker: { w, input: want },
+      give: 300n,
+      received: 900n,
+      takerFee: 3n,
+      makerFee: 9n,
+      solver: { wallet: w, to: await deriveAddress(w.gen, words, CHAIN, 3n) },
+    });
+    const found = await restoreAccount(w.spending, await throughChain(pool));
+    expect(found.heldApart).toEqual([]);
+    expect(view(found.notes)).toEqual(view(w.notes));
+    expect(found.notes.filter((n) => n.origin === "settlement")).toHaveLength(
+      4,
+    );
+    expect(found.notes.filter((n) => n.origin === "received")).toHaveLength(2);
+    expect(found.sent.map((x) => x.opened.note.value)).toEqual([3n, 9n]);
+  }, 60_000);
+
+  it("a maker on a keystore account restores its settlement notes under their seed-derived blinds and spends one", async () => {
+    const s = await swapSetup({ makerAccount: true });
+    const settled = await s.pool.settle({
+      taker: { w: s.alice, input: s.takerNote },
+      maker: { w: s.bob, input: s.makerNote },
+      give: 400n,
+      received: 2_000n,
+      takerFee: 0n,
+      makerFee: 0n,
+      solver: { wallet: null, to: s.solverTo },
+    });
+    const found = await restoreAccount(
+      s.bob.spending,
+      await throughChain(s.pool),
+    );
+    expect(found.heldApart).toEqual([]);
+    expect(view(found.notes)).toEqual(view(s.bob.notes));
+    const change = settled.maker[1];
+    expect(change.holder.kind).toBe("account");
+    const next = await s.pool.withdraw(
+      s.bob,
+      s.bob.noteAt(change.leafIndex),
+      1n,
+    );
+    expect(
+      (
+        await restoreAccount(s.bob.spending, await throughChain(s.pool))
+      ).notes.at(-1)?.note,
+    ).toEqual(next.note);
   }, 60_000);
 });

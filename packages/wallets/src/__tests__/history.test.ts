@@ -178,7 +178,7 @@ describe("pool history", () => {
     ).toThrow(/minimal lowercase/);
     expect(() =>
       poolHistoryFromJson(text.replace('"kind": "self"', '"kind": "memo"')),
-    ).toThrow(/self, payment or completed/);
+    ).toThrow(/self, payment, completed or fee/);
     expect(() =>
       poolHistoryFromJson(
         text.replace('"circuit": "deposit"', '"circuit": "claim"'),

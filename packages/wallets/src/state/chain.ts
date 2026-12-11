@@ -7,7 +7,10 @@
  * belong to the open action (it follows an output, or no record came yet) starts one. Public-payer escrows and refunds
  * write no leaf and spend no note: the reader decodes them and adds no row. A keystore failover or adoption, and a
  * reinitialization (the way a keystore repoint ships before the kernel freeze), are refused: spends then read a
- * keystore this reader does not follow. Every other pool event is one the pool
+ * keystore this reader does not follow. Every settlement module the pool registered (`ModuleRegistered`) is read too:
+ * its party `SenderRecord`s come before the pool's rows of the settlement and ride with it, and each `SolverFeeNote`
+ * after it turns the note it names into a fee row with its tag and wrapped CEK; a module log the reader does not know,
+ * a record no settlement follows, or a fee event naming no note of the last settlement is refused. Every other pool event is one the pool
  * declares and the reader names in `POOL_PASSIVE_EVENTS`; a pool log matching neither list is refused, so a new or
  * renamed event fails the read instead of being skipped. The result passes `assertPoolHistory`, and the
  * keystore's events replay from the empty root to the keystore's root at the last block read, so a missing or
@@ -75,6 +78,15 @@ export const POOL_PASSIVE_EVENTS = new Interface([
   "event VerifierUpdated(uint256 indexed circuitId, address previousVerifier, address verifier)",
   "event Withdrawal(bytes32 indexed nullifierHash, address indexed recipient, address relayer)",
 ]);
+
+/** The events a settlement module emits around the pool's settle call (KageSettlement.sol). */
+export const MODULE_EVENTS = new Interface([
+  "event SenderRecord(uint256 record0, uint256 record1)",
+  "event SolverFeeNote(uint256 indexed tag, bytes32 leaf, uint256 cekWrap)",
+  "event KageSwapSettled(bytes32 takerNullifier, bytes32 makerNullifier)",
+]);
+
+const MODULE_REGISTERED = POOL_PASSIVE_EVENTS.getEvent("ModuleRegistered");
 
 export const KEYSTORE_EVENTS = new Interface([
   "event LeafWritten(uint256 indexed slot, uint8 op, bytes32 leaf, uint256 version, bytes32 spendCommit, bytes32 recoveryCommit, bytes32 pendingCommit, uint256 pendingEta, bytes32 newRoot)",
@@ -145,6 +157,24 @@ interface OpenSettlement {
   readonly outputs: OutputRow[];
 }
 
+async function logsOf(
+  source: LogSource,
+  address: string[],
+  fromBlock: number,
+  toBlock: number,
+  span: number,
+): Promise<ChainLog[]> {
+  const logs: ChainLog[] = [];
+  for (let from = fromBlock; from <= toBlock; ) {
+    const to = Math.min(from + span - 1, toBlock);
+    logs.push(
+      ...(await source.getLogs({ address, fromBlock: from, toBlock: to })),
+    );
+    from = to + 1;
+  }
+  return logs;
+}
+
 function where(log: ChainLog): string {
   return `block ${log.blockNumber} log ${log.index}`;
 }
@@ -191,18 +221,32 @@ export async function readPoolHistory(
     );
   const pool = getAddress(range.pool);
   const keystore = getAddress(range.keystore);
-  const logs: ChainLog[] = [];
-  for (let from = range.keystoreFromBlock; from <= range.toBlock; ) {
-    const to = Math.min(from + range.maxBlockSpan - 1, range.toBlock);
+  const logs = await logsOf(
+    source,
+    [pool, keystore],
+    range.keystoreFromBlock,
+    range.toBlock,
+    range.maxBlockSpan,
+  );
+  const modules = new Set<string>();
+  for (const log of logs)
+    if (
+      getAddress(log.address) === pool &&
+      log.topics[0] === MODULE_REGISTERED?.topicHash
+    ) {
+      const parsed = POOL_PASSIVE_EVENTS.parseLog(log);
+      if (parsed !== null) modules.add(getAddress(parsed.args.controller));
+    }
+  if (modules.size > 0)
     logs.push(
-      ...(await source.getLogs({
-        address: [pool, keystore],
-        fromBlock: from,
-        toBlock: to,
-      })),
+      ...(await logsOf(
+        source,
+        [...modules],
+        range.fromBlock,
+        range.toBlock,
+        range.maxBlockSpan,
+      )),
     );
-    from = to + 1;
-  }
   logs.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
 
   const complianceKeys: ComplianceKeyEpoch[] = [];
@@ -210,6 +254,8 @@ export async function readPoolHistory(
   const keystoreEvents: KeystoreLeafWritten[] = [];
   let open: OpenAction | null = null;
   let settling: OpenSettlement | null = null;
+  let partyRecords: { at: string; record: [bigint, bigint] }[] = [];
+  let lastSettlement: number | null = null;
   let seeded = false;
   const expectedGenesis = (await genesisLeaf(range.chainId)).toBigInt();
 
@@ -244,6 +290,49 @@ export async function readPoolHistory(
       });
       continue;
     }
+    if (modules.has(emitter)) {
+      const parsed = MODULE_EVENTS.parseLog(log);
+      if (parsed === null)
+        throw new PoolHistoryError(
+          `settlement module ${emitter} log at ${where(log)} has topic ${log.topics[0] ?? "(none)"}, an event this reader does not know; update the reader to the module's ABI`,
+        );
+      const a = parsed.args;
+      if (parsed.name === "SenderRecord") {
+        if (settling !== null)
+          throw new PoolHistoryError(
+            `a module record at ${where(log)} inside the settlement from ${settling.at}`,
+          );
+        partyRecords.push({
+          at: where(log),
+          record: [BigInt(a.record0), BigInt(a.record1)],
+        });
+      } else if (parsed.name === "SolverFeeNote") {
+        const settled =
+          lastSettlement === null ? undefined : actions[lastSettlement];
+        const k =
+          settled?.outputs.findIndex(
+            (o) => o.kind === "self" && o.leaf === BigInt(a.leaf),
+          ) ?? -1;
+        if (settled === undefined || lastSettlement === null || k < 0)
+          throw new PoolHistoryError(
+            `a SolverFeeNote at ${where(log)} names leaf ${a.leaf}, which is no plain note of the last settlement`,
+          );
+        const row = settled.outputs[k];
+        const outputs = [...settled.outputs];
+        outputs[k] = {
+          kind: "fee",
+          position: row.position,
+          leafIndex: row.leafIndex,
+          leaf: row.leaf,
+          tag: BigInt(a.tag),
+          ephX: row.ephX,
+          cekWrap: BigInt(a.cekWrap),
+          ciphertext: row.ciphertext,
+        };
+        actions[lastSettlement] = { ...settled, outputs };
+      }
+      continue;
+    }
     if (emitter !== pool) continue;
     const parsed = POOL_EVENTS.parseLog(log);
     if (parsed === null) {
@@ -272,6 +361,10 @@ export async function readPoolHistory(
         });
         break;
       case "SenderRecord":
+        if (partyRecords.length > 0)
+          throw new PoolHistoryError(
+            `module records from ${partyRecords[0].at} are followed by a pool record at ${where(log)}, not by a settlement`,
+          );
         if (settling !== null)
           throw new PoolHistoryError(
             `the settlement rows from ${settling.at} end at ${where(log)} without a ModuleSettled`,
@@ -292,7 +385,11 @@ export async function readPoolHistory(
               `a nullifier at ${where(log)} follows a note of the settlement from ${settling.at}`,
             );
           settling.nullifiers.push(nf);
-        } else if (open === null || open.outputs.length > 0)
+        } else if (
+          open === null ||
+          open.outputs.length > 0 ||
+          partyRecords.length > 0
+        )
           settling = { at: where(log), nullifiers: [nf], outputs: [] };
         else open.nullifiers.push(nf);
         break;
@@ -370,7 +467,12 @@ export async function readPoolHistory(
           nullifiers: rows.nullifiers,
           outputs: rows.outputs.map((o, i) => ({ ...o, position: BigInt(i) })),
           record: null,
+          ...(partyRecords.length > 0
+            ? { moduleRecords: partyRecords.map((r) => r.record) }
+            : {}),
         });
+        partyRecords = [];
+        lastSettlement = actions.length - 1;
         break;
       }
       case "KeystoreFailover":
@@ -399,6 +501,10 @@ export async function readPoolHistory(
   if (settling !== null)
     throw new PoolHistoryError(
       `the settlement rows from ${settling.at} end without a ModuleSettled; read past the settlement's transaction`,
+    );
+  if (partyRecords.length > 0)
+    throw new PoolHistoryError(
+      `module records from ${partyRecords[0].at} are followed by no settlement; read past the settlement's transaction`,
     );
   if (open !== null) actions.push(closeAction(open));
   if (!seeded)

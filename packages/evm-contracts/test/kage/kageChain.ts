@@ -254,6 +254,19 @@ export interface SwapTermsArgs {
   life?: bigint;
   /** Seconds the chain advances between the taker's intent proof and the maker's settle proof: a resting order. */
   makerAfter?: bigint;
+  /** A wallet's own words for both sides (each party's seed-derived ephemerals and sender record), in place of fresh
+   *  ephemerals and placeholder records. */
+  own?: {
+    ephs: {
+      takerChange: bigint;
+      takerReceived: bigint;
+      makerReceived: bigint;
+      makerChange: bigint;
+      takerFee: bigint;
+      makerFee: bigint;
+    };
+    records: { taker: [bigint, bigint]; maker: [bigint, bigint] };
+  };
 }
 
 const LOW_64 = (1n << 64n) - 1n;
@@ -263,8 +276,8 @@ async function feeLeg(
   assetId: bigint,
   value: bigint,
   to: Payee,
+  eph: bigint = freshEph(),
 ): Promise<SwapFee> {
-  const eph = freshEph();
   return {
     note: await outputNote({
       c,
@@ -309,6 +322,7 @@ export async function proveSwap(
   const side = async (
     who: Spender,
     terms: bigint,
+    own?: [bigint, bigint],
   ): Promise<{
     bound: bigint;
     side: SwapSide;
@@ -316,7 +330,7 @@ export async function proveSwap(
   }> => {
     const context = await rp.context(0n);
     const now = context.timeWord & LOW_64;
-    const record: [bigint, bigint] = [
+    const record: [bigint, bigint] = own ?? [
       BigInt(ethers.keccak256(ethers.toUtf8Bytes(`record ${who.owner}`))) >> 8n,
       BigInt(ethers.keccak256(ethers.toUtf8Bytes(`record ${terms}`))) >> 8n,
     ];
@@ -375,6 +389,8 @@ export async function proveSwap(
     giveAsset,
     s.taker.note.value - s.giveValue,
     takerParents,
+    undefined,
+    s.own?.ephs.takerChange,
   );
   const tReceived = await selfOutput(
     t,
@@ -382,8 +398,10 @@ export async function proveSwap(
     wantAsset,
     s.receivedValue,
     takerParents,
+    undefined,
+    s.own?.ephs.takerReceived,
   );
-  const taker = await side(t, takerTerms);
+  const taker = await side(t, takerTerms, s.own?.records.taker);
   const takerMessage = await swapIntentMessage(
     await spendNullifier(s.taker, rp.c),
     await noteLeaf(tChange.note),
@@ -413,6 +431,8 @@ export async function proveSwap(
     giveAsset,
     s.giveValue - paidTaker.value,
     makerParents,
+    undefined,
+    s.own?.ephs.makerReceived,
   );
   const mChange = await selfOutput(
     m,
@@ -420,10 +440,24 @@ export async function proveSwap(
     wantAsset,
     s.maker.note.value - s.receivedValue - paidMaker.value,
     makerParents,
+    undefined,
+    s.own?.ephs.makerChange,
   );
-  const tFee = await feeLeg(rp.c, giveAsset, paidTaker.value, paidTaker.payee);
-  const mFee = await feeLeg(rp.c, wantAsset, paidMaker.value, paidMaker.payee);
-  const maker = await side(m, makerTerms);
+  const tFee = await feeLeg(
+    rp.c,
+    giveAsset,
+    paidTaker.value,
+    paidTaker.payee,
+    s.own?.ephs.takerFee,
+  );
+  const mFee = await feeLeg(
+    rp.c,
+    wantAsset,
+    paidMaker.value,
+    paidMaker.payee,
+    s.own?.ephs.makerFee,
+  );
+  const maker = await side(m, makerTerms, s.own?.records.maker);
   const makerMessage = await swapSettleMessage(
     await spendNullifier(s.maker, rp.c),
     await noteLeaf(mReceived.note),

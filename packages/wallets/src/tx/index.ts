@@ -4,3 +4,4 @@
 export * from "./plan.js";
 export * from "./outputs.js";
 export * from "./assemble.js";
+export * from "./settle.js";

@@ -34,6 +34,7 @@ import {
   noteTreeFromHistory,
   type PoolHistory,
   readPoolHistory,
+  type NoteOrigin,
   type RestoredAccount,
   restoreSeed,
 } from "@hisoka/wallets/state";
@@ -66,7 +67,7 @@ const C_SECRET = 0x0c0ffee5eedn;
 const LOG_SPAN = 64;
 const ZERO_INTENT = ethers.ZeroHash;
 
-type Origin = "received" | "deposit" | "change";
+type Origin = NoteOrigin;
 
 interface LiveNote extends OwnedNote {
   readonly origin: Origin;

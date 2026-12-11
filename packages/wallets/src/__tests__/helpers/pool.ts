@@ -17,6 +17,7 @@ import {
   type SpendingKey,
   writeSenderRecord,
 } from "../../keys";
+import { settleSide } from "../../tx/settle";
 import {
   adaptorPostingOutput,
   depositOutput,
@@ -650,6 +651,144 @@ export class SimulatedPool {
       "completed",
       action,
     );
+  }
+
+  #fee(o: MintedPayment, position: bigint): OutputRow {
+    return {
+      kind: "fee",
+      position,
+      leafIndex: this.#nextLeaf++,
+      leaf: o.leaf,
+      tag: o.tag,
+      ephX: o.ephX,
+      cekWrap: o.cekWrap,
+      ciphertext: o.ciphertext,
+    };
+  }
+
+  /**
+   * A Kage settlement: the taker gives `give` of its note's asset (its fee included) for `received` of the maker's;
+   * each party's notes come from its own seed and nullifier (`settleSide`), each fee is paid to `solver`, and the
+   * module's party records (maker first, as the module emits them) ride with the action.
+   */
+  async settle(args: {
+    taker: { w: LiveWallet; input: LiveNote };
+    maker: { w: LiveWallet; input: LiveNote };
+    give: bigint;
+    received: bigint;
+    takerFee: bigint;
+    makerFee: bigint;
+    solver: { wallet: LiveWallet | null; to: IssuedAddress };
+  }): Promise<{ action: number; taker: LiveNote[]; maker: LiveNote[] }> {
+    const C = this.compliance;
+    const giveAsset = args.taker.input.note.assetId;
+    const wantAsset = args.maker.input.note.assetId;
+    const side = async (
+      p: { w: LiveWallet; input: LiveNote },
+      role: "taker" | "maker",
+    ) =>
+      settleSide({
+        fvk: p.w.fvk,
+        role,
+        nullifier: await this.#spend(p.w, p.input),
+        spender: p.input,
+        compliance: C,
+        parents: packParents(p.input.leafIndex, 0n),
+        change:
+          role === "taker"
+            ? { assetId: giveAsset, value: p.input.note.value - args.give }
+            : {
+                assetId: wantAsset,
+                value: p.input.note.value - args.received - args.makerFee,
+              },
+        received:
+          role === "taker"
+            ? { assetId: wantAsset, value: args.received }
+            : { assetId: giveAsset, value: args.give - args.takerFee },
+        solver: args.solver.to.address,
+        fee:
+          role === "taker"
+            ? { assetId: giveAsset, value: args.takerFee }
+            : { assetId: wantAsset, value: args.makerFee },
+      });
+    const t = await side(args.taker, "taker");
+    const m = await side(args.maker, "maker");
+    const rows = [
+      this.#self(t.change.output, 0n),
+      this.#self(t.received.output, 1n),
+      this.#self(m.received.output, 2n),
+      this.#self(m.change.output, 3n),
+      this.#fee(t.fee, 4n),
+      this.#fee(m.fee, 5n),
+    ];
+    this.actions.push({
+      circuit: "settle",
+      nullifiers: [t.nullifier, m.nullifier],
+      outputs: rows,
+      record: null,
+      moduleRecords: [m.record, t.record],
+    });
+    const action = this.actions.length - 1;
+    args.taker.input.spentIn = action;
+    args.maker.input.spentIn = action;
+    const keep = (
+      p: { w: LiveWallet; input: LiveNote },
+      o: { output: MintedOutput; holder: NoteHolder },
+      row: OutputRow,
+    ) =>
+      this.#keep(
+        p.w,
+        row,
+        o.output,
+        p.input.d,
+        p.input.nkX,
+        o.holder,
+        "settlement",
+        action,
+      );
+    const sentFee = (
+      p: { w: LiveWallet },
+      fee: MintedPayment,
+      row: OutputRow,
+    ) =>
+      p.w.sent.push({
+        action,
+        leafIndex: row.leafIndex,
+        payeeViewX: args.solver.to.address.viewX,
+        payee: args.solver.to,
+        value: fee.note.value,
+        memo: [0n, 0n],
+      });
+    sentFee(args.taker, t.fee, rows[4]);
+    sentFee(args.maker, m.fee, rows[5]);
+    if (args.solver.wallet !== null) {
+      this.#issued(args.solver.wallet, args.solver.to);
+      for (const [fee, row] of [
+        [t.fee, rows[4]],
+        [m.fee, rows[5]],
+      ] as const)
+        this.#keep(
+          args.solver.wallet,
+          row,
+          fee,
+          args.solver.to.d,
+          args.solver.to.address.nkX,
+          holderOf(args.solver.to),
+          "received",
+          action,
+        );
+    }
+    return {
+      action,
+      taker: [
+        keep(args.taker, t.change, rows[0]),
+        keep(args.taker, t.received, rows[1]),
+      ],
+      maker: [
+        keep(args.maker, m.received, rows[2]),
+        keep(args.maker, m.change, rows[3]),
+      ],
+    };
   }
 
   async join(w: LiveWallet, x: LiveNote, y: LiveNote): Promise<LiveNote> {

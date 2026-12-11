@@ -173,8 +173,8 @@ export async function selfOutput(
   value: bigint,
   parents: bigint,
   blind: bigint = s.account?.blind ?? 0n,
+  eph: bigint = freshEph(),
 ): Promise<SelfOutput> {
-  const eph = freshEph();
   return {
     eph,
     blind,
