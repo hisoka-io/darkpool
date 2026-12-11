@@ -24,8 +24,14 @@
 
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
-import { Interface, type Result, type TransactionReceipt } from "ethers";
+import {
+  Interface,
+  type ContractTransactionReceipt,
+  type ContractTransactionResponse,
+  type Result,
+} from "ethers";
 import type { ProofData } from "@hisoka/prover";
+import { noteLeaf, type Note } from "@hisoka/wallets/note";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import type { CompliancePoint } from "./deploy";
 import {
@@ -38,7 +44,17 @@ import {
   type OwnerKeys,
 } from "./gov/safe";
 import { assertLocalChain } from "./gov/install-safe-stack";
-import { TestWallet } from "../test/helpers/TestWallet";
+import { RealProofPool } from "../test/helpers/realProofPool";
+import {
+  keySpender,
+  type Owned,
+  type Spender,
+} from "../test/helpers/noteActions";
+import {
+  CIRCUIT,
+  OPEN_CONTEXT,
+  STATEMENT_LENGTH,
+} from "../test/helpers/statement";
 import {
   DarkPool__factory,
   MockERC20__factory,
@@ -53,9 +69,7 @@ const HARD_PAUSE_DURATION = 72n * HOUR;
 const HARD_PAUSE_COOLDOWN = 72n * HOUR;
 const HATCH_RATE_BPS = 1_000n;
 const BPS = 10_000n;
-const WITHDRAW_CIRCUIT_ID = 1n;
-// VerifierRegistry.EXIT_CIRCUITS: withdraw, public_claim and withdraw_multisig.
-const EXIT_CIRCUIT_IDS = [1n, 5n, 6n] as const;
+const WITHDRAW_CIRCUIT_ID = BigInt(CIRCUIT.WITHDRAW);
 // deploy.ts's default Timelock delay: the stage-0 exit window.
 const STAGE0_DELAY = 7n * 24n * HOUR;
 // Safe v1.4.1 execTransaction with safeTxGas and gasPrice zero reverts with GS013 when the inner call reverts.
@@ -72,6 +86,9 @@ const SUSPENDED_WITHDRAW = 50n * UNIT;
 // Signer indices on the anvil development mnemonic: 0 deploys and submits, 1-13 own the Safes (scripts/rehearse-local.sh).
 const ALICE_INDEX = 15;
 const BOB_INDEX = 16;
+// Spend keys of the two pool users: fixed scalars for the development chain only.
+const ALICE_KEYS = { ask: 0xa11cen, nk: 0x8a11cen };
+const BOB_KEYS = { ask: 0xb0bn, nk: 0x8b0bn };
 
 export class RehearsalMismatch extends Error {}
 
@@ -147,53 +164,54 @@ async function chainNow(): Promise<bigint> {
   return BigInt(block.timestamp);
 }
 
-/** The newest pool call to `fn` in the last few blocks; anvil mines one transaction per block. */
-async function latestPoolCall(
-  pool: string,
-  fn: string,
-  iface: Interface,
-): Promise<{ hash: string; gasUsed: bigint }> {
-  const selector = iface.getFunction(fn)?.selector;
-  if (selector === undefined) throw new RehearsalMismatch(`no function ${fn}`);
-  const head = await ethers.provider.getBlockNumber();
-  for (let n = head; n > head - 8 && n >= 0; n--) {
-    const block = await ethers.provider.getBlock(n, true);
-    for (const tx of block?.prefetchedTransactions ?? []) {
-      if (
-        tx.to !== null &&
-        ethers.getAddress(tx.to) === pool &&
-        tx.data.startsWith(selector)
-      ) {
-        const receipt = await ethers.provider.getTransactionReceipt(tx.hash);
-        if (receipt === null || receipt.status !== 1) {
-          throw new RehearsalMismatch(`${fn} tx ${tx.hash} did not succeed`);
-        }
-        return { hash: tx.hash, gasUsed: receipt.gasUsed };
-      }
-    }
-  }
-  throw new RehearsalMismatch(`no ${fn} call to ${pool} in the last 8 blocks`);
-}
-
 async function timed<T>(body: () => Promise<T>): Promise<[T, number]> {
   const start = Date.now();
   const value = await body();
   return [value, Date.now() - start];
 }
 
-async function sendWithdraw(
+async function mined(
+  label: string,
+  tx: Promise<ContractTransactionResponse>,
+): Promise<ContractTransactionReceipt> {
+  const sent = await tx;
+  const receipt = await sent.wait();
+  if (receipt === null || receipt.status !== 1) {
+    throw new RehearsalMismatch(`${label} ${sent.hash} did not succeed`);
+  }
+  return receipt;
+}
+
+/** A plain withdraw to the proof's recipient: open context, zero intent. */
+function sendWithdraw(
   pool: DarkPool,
   submitter: HardhatEthersSigner,
   proof: ProofData,
-): Promise<TransactionReceipt> {
-  const tx = await pool
-    .connect(submitter)
-    .withdraw(proof.proof, proof.publicInputs);
-  const receipt = await tx.wait();
-  if (receipt === null || receipt.status !== 1) {
-    throw new RehearsalMismatch(`withdraw ${tx.hash} did not succeed`);
+): Promise<ContractTransactionReceipt> {
+  return mined(
+    "withdraw",
+    pool
+      .connect(submitter)
+      .withdraw(proof.proof, proof.publicInputs, OPEN_CONTEXT, ethers.ZeroHash),
+  );
+}
+
+/** `note` at the leaf, among those a transaction inserted, that commits to it. */
+async function ownedAt(
+  rp: RealProofPool,
+  inserted: readonly number[],
+  note: Note,
+  owner: Spender,
+  label: string,
+): Promise<Owned> {
+  const leaf = await noteLeaf(note);
+  const index = inserted.find((i) => rp.mirror.getLeaf(i)?.leaf === leaf);
+  if (index === undefined) {
+    throw new RehearsalMismatch(
+      `${label}: no leaf the transaction inserted (${inserted.join(", ")}) commits to the note`,
+    );
   }
-  return receipt;
+  return { note, index: BigInt(index), owner };
 }
 
 async function safeCall(
@@ -334,7 +352,6 @@ async function main(): Promise<void> {
   const councilSafe = ethers.getAddress(
     stringField(record, "governance", "securityCouncilSafe"),
   );
-  const startBlock = Number(stringField(record, "meta", "startBlock"));
   const compliancePk: CompliancePoint = [
     BigInt(stringField(record, "compliance", "publicKeyX")),
     BigInt(stringField(record, "compliance", "publicKeyY")),
@@ -394,28 +411,33 @@ async function main(): Promise<void> {
   await token.waitForDeployment();
   const tokenAddr = await token.getAddress();
   await (await token.mint(alice.address, DEPOSIT)).wait();
+  await (await token.connect(alice).approve(poolAddr, DEPOSIT)).wait();
   const balanceOf = (who: string) => token.balanceOf(who);
 
-  const aliceWallet = await TestWallet.create(
-    alice,
-    pool,
-    token,
-    startBlock,
-    compliancePk,
+  const rp = await RealProofPool.attach(pool, token);
+  check(
+    "proofs mint under the pool's compliance key x",
+    rp.c.x,
+    compliancePk[0],
   );
-  const bobWallet = await TestWallet.create(
-    bob,
-    pool,
-    token,
-    startBlock,
-    compliancePk,
+  check(
+    "proofs mint under the pool's compliance key y",
+    rp.c.y,
+    compliancePk[1],
   );
+  const aliceKey = await keySpender(ALICE_KEYS.ask, ALICE_KEYS.nk);
+  const bobKey = await keySpender(BOB_KEYS.ask, BOB_KEYS.nk);
 
   console.log("1. Deposit");
-  const [{ receipt: depositReceipt }, depositMs] = await timed(() =>
-    aliceWallet.deposit(DEPOSIT),
+  const [deposit, depositMs] = await timed(() =>
+    rp.depositProof(aliceKey, DEPOSIT),
   );
-  if (depositReceipt === null) throw new RehearsalMismatch("deposit receipt");
+  const depositReceipt = await mined(
+    "deposit",
+    pool
+      .connect(alice)
+      .deposit(deposit.proof.proof, deposit.proof.publicInputs, OPEN_CONTEXT),
+  );
   gas.push({
     step: "deposit",
     gasUsed: depositReceipt.gasUsed.toString(),
@@ -423,42 +445,80 @@ async function main(): Promise<void> {
     proveMs: depositMs,
   });
   check("pool balance after deposit", await balanceOf(poolAddr), DEPOSIT);
-  await aliceWallet.sync();
-  check("alice note balance after deposit", aliceWallet.getBalance(), DEPOSIT);
+  let aliceNote = await ownedAt(
+    rp,
+    await rp.mirror.follow(depositReceipt),
+    deposit.note,
+    aliceKey,
+    "alice deposit",
+  );
+  check("alice note value after deposit", aliceNote.note.value, DEPOSIT);
 
   console.log("2. Private transfer");
-  const bobAddress = await bobWallet.getReceiveAddress();
-  const [, transferMs] = await timed(() =>
-    aliceWallet.transfer(TRANSFER, bobAddress.inPub),
+  const [transfer, transferMs] = await timed(() =>
+    rp.transferProof(aliceNote, bobKey, TRANSFER),
   );
-  const transferTx = await latestPoolCall(poolAddr, "privateTransfer", iface);
+  const transferReceipt = await mined(
+    "privateTransfer",
+    pool
+      .connect(alice)
+      .privateTransfer(
+        transfer.proof.proof,
+        transfer.proof.publicInputs,
+        OPEN_CONTEXT,
+      ),
+  );
   gas.push({
     step: "privateTransfer",
-    gasUsed: transferTx.gasUsed.toString(),
-    txHash: transferTx.hash,
+    gasUsed: transferReceipt.gasUsed.toString(),
+    txHash: transferReceipt.hash,
     proveMs: transferMs,
   });
-  await aliceWallet.sync();
-  await bobWallet.sync();
+  const transferLeaves = await rp.mirror.follow(transferReceipt);
+  let bobNote = await ownedAt(
+    rp,
+    transferLeaves,
+    transfer.payNote,
+    bobKey,
+    "bob payment",
+  );
+  aliceNote = await ownedAt(
+    rp,
+    transferLeaves,
+    transfer.change.note,
+    aliceKey,
+    "alice change",
+  );
   check(
-    "alice note balance after transfer",
-    aliceWallet.getBalance(),
+    "alice note value after transfer",
+    aliceNote.note.value,
     DEPOSIT - TRANSFER,
   );
-  check("bob note balance after transfer", bobWallet.getBalance(), TRANSFER);
+  check("bob note value after transfer", bobNote.note.value, TRANSFER);
   check("pool balance after transfer", await balanceOf(poolAddr), DEPOSIT);
 
   console.log("3. Withdraw");
-  const [withdrawProof, withdrawMs] = await timed(() =>
-    bobWallet.withdraw(WITHDRAW, { proveOnly: true }),
+  const [withdraw, withdrawMs] = await timed(() =>
+    rp.withdrawProof({
+      input: bobNote,
+      value: WITHDRAW,
+      recipient: bob.address,
+    }),
   );
-  const withdrawReceipt = await sendWithdraw(pool, bob, withdrawProof);
+  const withdrawReceipt = await sendWithdraw(pool, bob, withdraw.proof);
   gas.push({
     step: "withdraw",
     gasUsed: withdrawReceipt.gasUsed.toString(),
     txHash: withdrawReceipt.hash,
     proveMs: withdrawMs,
   });
+  bobNote = await ownedAt(
+    rp,
+    await rp.mirror.follow(withdrawReceipt),
+    withdraw.change.note,
+    bobKey,
+    "bob withdraw change",
+  );
   check(
     "bob token balance after withdraw",
     await balanceOf(bob.address),
@@ -466,10 +526,9 @@ async function main(): Promise<void> {
   );
   let poolBalance = DEPOSIT - WITHDRAW;
   check("pool balance after withdraw", await balanceOf(poolAddr), poolBalance);
-  await bobWallet.sync();
   check(
-    "bob note balance after withdraw",
-    bobWallet.getBalance(),
+    "bob note value after withdraw",
+    bobNote.note.value,
     TRANSFER - WITHDRAW,
   );
 
@@ -487,7 +546,11 @@ async function main(): Promise<void> {
   const depositRefusal = await revertName(
     pool
       .connect(alice)
-      .deposit.staticCall("0x", new Array(13).fill(ethers.ZeroHash)),
+      .deposit.staticCall(
+        "0x",
+        new Array(STATEMENT_LENGTH[CIRCUIT.DEPOSIT]).fill(ethers.ZeroHash),
+        OPEN_CONTEXT,
+      ),
     iface,
   );
   check(
@@ -502,10 +565,14 @@ async function main(): Promise<void> {
     cap,
   );
   const aliceBefore = await balanceOf(alice.address);
-  const [hatchProof, hatchMs] = await timed(() =>
-    aliceWallet.withdraw(HATCH_WITHDRAW, { proveOnly: true }),
+  const [hatch, hatchMs] = await timed(() =>
+    rp.withdrawProof({
+      input: aliceNote,
+      value: HATCH_WITHDRAW,
+      recipient: alice.address,
+    }),
   );
-  const hatchReceipt = await sendWithdraw(pool, alice, hatchProof);
+  const hatchReceipt = await sendWithdraw(pool, alice, hatch.proof);
   gas.push({
     step: "hatch withdraw (soft-paused)",
     gasUsed: hatchReceipt.gasUsed.toString(),
@@ -528,14 +595,27 @@ async function main(): Promise<void> {
     await pool.hatchRemaining(tokenAddr),
     cap - HATCH_WITHDRAW,
   );
-  await aliceWallet.sync();
-  const overCapProof = await aliceWallet.withdraw(OVER_CAP_WITHDRAW, {
-    proveOnly: true,
+  aliceNote = await ownedAt(
+    rp,
+    await rp.mirror.follow(hatchReceipt),
+    hatch.change.note,
+    aliceKey,
+    "alice hatch change",
+  );
+  const overCap = await rp.withdrawProof({
+    input: aliceNote,
+    value: OVER_CAP_WITHDRAW,
+    recipient: alice.address,
   });
   const capRefusal = await revertName(
     pool
       .connect(alice)
-      .withdraw.staticCall(overCapProof.proof, overCapProof.publicInputs),
+      .withdraw.staticCall(
+        overCap.proof.proof,
+        overCap.proof.publicInputs,
+        OPEN_CONTEXT,
+        ethers.ZeroHash,
+      ),
     iface,
   );
   check(
@@ -692,14 +772,21 @@ async function main(): Promise<void> {
     await pool.hatchRemaining(tokenAddr),
     0n,
   );
-  await bobWallet.sync();
-  const [lapsedProof, lapsedMs] = await timed(() =>
-    bobWallet.withdraw(LAPSED_WITHDRAW, { proveOnly: true }),
-  );
+  const lapsedArgs = {
+    input: bobNote,
+    value: LAPSED_WITHDRAW,
+    recipient: bob.address,
+  };
+  const refusedLapsed = await rp.withdrawProof(lapsedArgs);
   const hardRefusal = await revertName(
     pool
       .connect(bob)
-      .withdraw.staticCall(lapsedProof.proof, lapsedProof.publicInputs),
+      .withdraw.staticCall(
+        refusedLapsed.proof.proof,
+        refusedLapsed.proof.publicInputs,
+        OPEN_CONTEXT,
+        ethers.ZeroHash,
+      ),
     iface,
   );
   check(
@@ -727,7 +814,9 @@ async function main(): Promise<void> {
     await pool.hatchRemaining(tokenAddr),
     ethers.MaxUint256,
   );
-  const lapsedReceipt = await sendWithdraw(pool, bob, lapsedProof);
+  // The keystore takes a proof time only inside its root window, so the same withdraw is proven again after the warp.
+  const [lapsed, lapsedMs] = await timed(() => rp.withdrawProof(lapsedArgs));
+  const lapsedReceipt = await sendWithdraw(pool, bob, lapsed.proof);
   gas.push({
     step: "withdraw after the hard pause lapsed",
     gasUsed: lapsedReceipt.gasUsed.toString(),
@@ -744,6 +833,13 @@ async function main(): Promise<void> {
     "pool balance after the lapsed withdraw",
     await balanceOf(poolAddr),
     poolBalance,
+  );
+  bobNote = await ownedAt(
+    rp,
+    await rp.mirror.follow(lapsedReceipt),
+    lapsed.change.note,
+    bobKey,
+    "bob lapsed-withdraw change",
   );
   const cooldownRefusal = await revertName(
     readPool.hardPause.staticCall({ from: councilSafe }),
@@ -819,8 +915,16 @@ async function main(): Promise<void> {
     await registry.liveVerifier(WITHDRAW_CIRCUIT_ID),
     withdrawVerifier,
   );
-  for (const circuitId of EXIT_CIRCUIT_IDS) {
+  const exitCircuits = await registry.EXIT_CIRCUITS();
+  const protectedExits: bigint[] = [];
+  for (let circuitId = 0n; exitCircuits >> circuitId !== 0n; circuitId++) {
+    if (((exitCircuits >> circuitId) & 1n) === 0n) continue;
     const live = await registry.liveVerifier(circuitId);
+    if (live === ethers.ZeroAddress) {
+      console.log(`  exit circuit ${circuitId} has no live verifier to remove`);
+      continue;
+    }
+    protectedExits.push(circuitId);
     const removal = await revertName(
       readRegistry.remove.staticCall(live, { from: guardianSafe }),
       registry.interface,
@@ -836,6 +940,11 @@ async function main(): Promise<void> {
       circuitId,
     );
   }
+  check(
+    "the withdraw circuit is among the protected exits",
+    protectedExits.includes(WITHDRAW_CIRCUIT_ID),
+    true,
+  );
   await refusedSafeCall(
     "guardian removal of the live withdraw verifier",
     guardianSafe,
@@ -889,14 +998,20 @@ async function main(): Promise<void> {
     suspension.closureEndsAt,
   );
   check("pool not paused by the suspension", await pool.paused(), false);
-  await bobWallet.sync();
-  const suspendedProof = await bobWallet.withdraw(SUSPENDED_WITHDRAW, {
-    proveOnly: true,
+  const suspended = await rp.withdrawProof({
+    input: bobNote,
+    value: SUSPENDED_WITHDRAW,
+    recipient: bob.address,
   });
   const suspendedRefusal = await revertName(
     pool
       .connect(bob)
-      .withdraw.staticCall(suspendedProof.proof, suspendedProof.publicInputs),
+      .withdraw.staticCall(
+        suspended.proof.proof,
+        suspended.proof.publicInputs,
+        OPEN_CONTEXT,
+        ethers.ZeroHash,
+      ),
     iface,
   );
   check(
@@ -959,7 +1074,7 @@ async function main(): Promise<void> {
     await registry.liveVerifier(WITHDRAW_CIRCUIT_ID),
     withdrawVerifier,
   );
-  const reopenedReceipt = await sendWithdraw(pool, bob, suspendedProof);
+  const reopenedReceipt = await sendWithdraw(pool, bob, suspended.proof);
   gas.push({
     step: "withdraw after the suspension lifted",
     gasUsed: reopenedReceipt.gasUsed.toString(),
@@ -977,23 +1092,29 @@ async function main(): Promise<void> {
     poolBalance,
   );
 
+  bobNote = await ownedAt(
+    rp,
+    await rp.mirror.follow(reopenedReceipt),
+    suspended.change.note,
+    bobKey,
+    "bob reopened-withdraw change",
+  );
+
   console.log("Final accounting");
-  await aliceWallet.sync();
-  await bobWallet.sync();
   check(
     "alice notes",
-    aliceWallet.getBalance(),
+    aliceNote.note.value,
     DEPOSIT - TRANSFER - HATCH_WITHDRAW,
   );
   check(
     "bob notes",
-    bobWallet.getBalance(),
+    bobNote.note.value,
     TRANSFER - WITHDRAW - LAPSED_WITHDRAW - SUSPENDED_WITHDRAW,
   );
   check(
     "pool holds every unspent note",
     await balanceOf(poolAddr),
-    aliceWallet.getBalance() + bobWallet.getBalance(),
+    aliceNote.note.value + bobNote.note.value,
   );
 
   fs.writeFileSync(

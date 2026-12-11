@@ -223,6 +223,40 @@ export class RealProofPool {
     );
   }
 
+  /** The proof builders over a pool someone else deployed, minting under its current compliance key and spending
+   *  through its keystore. The mirror starts at the genesis leaf and follows only the receipts handed to it, so the
+   *  pool must hold no other note yet. */
+  static async attach(
+    pool: DarkPool,
+    token: MockERC20,
+  ): Promise<RealProofPool> {
+    assertProverFresh();
+    const poolAddr = await pool.getAddress();
+    const leaves = await pool.getNextLeafIndex();
+    if (leaves !== 1n)
+      throw new Error(
+        `pool ${poolAddr} holds ${leaves} leaves; attach needs a pool with only its genesis leaf`,
+      );
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+    const [x, y] = await pool.complianceKey();
+    const [keystoreAddr] = await pool.spendContext();
+    const keystore = (await ethers.getContractAt(
+      "Keystore",
+      keystoreAddr,
+    )) as unknown as Keystore;
+    return new RealProofPool(
+      pool,
+      keystore,
+      token,
+      { x, y },
+      chainId,
+      assetIdOf(await token.getAddress(), chainId),
+      await PoolMirror.create(pool, chainId),
+      await KeystoreTree.create(),
+      { pool: poolAddr, keystore: keystoreAddr },
+    );
+  }
+
   /** Mines `tx`, records its gas under `label` and follows its events into the mirror; returns the new leaf
    *  indexes. */
   async land(
