@@ -17,13 +17,13 @@ import {
 } from "../helpers/statement";
 import { poolGuards } from "../helpers/poolGuards";
 
-// contracts/libraries/CircuitIds.sol: a family's rule id is its plain id with bit 3 set; the dual proof (6) and the
-// rule posting (13) are reserved with no statement length; posting (5) is a circuit; every id is below 16.
+// contracts/libraries/CircuitIds.sol: a family's rule id is its plain id with bit 3 set; posting (5) and the second
+// proof (6) are circuits; 7 and the rule posting (13) are reserved with no statement length; every id is below 16.
 const RULE_DEPOSIT = 8;
 const RULE_WITHDRAW = 9;
 const RULE_TRANSFER = 10;
 const POSTING = 5;
-const RESERVED = [6, 7, 13, 14, 15, 16];
+const RESERVED = [7, 13, 14, 15, 16];
 const RULE_WINDOW = 15n * 60n;
 const DEPOSIT_VALUE = 1_000n;
 

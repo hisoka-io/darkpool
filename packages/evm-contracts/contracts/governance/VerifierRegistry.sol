@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_RULE_WITHDRAW, RULE_BIT, isCircuit as poolIsCircuit, proofWindow as poolProofWindow, CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
+import {CIRCUIT_DUAL_PROOF, CIRCUIT_RULE_WITHDRAW, RULE_BIT, isCircuit as poolIsCircuit, proofWindow as poolProofWindow, CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, isSuspendable as poolSuspendable, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
 
 /// @dev DarkPool.SettlementModule, as the pool returns it.
 struct SettlementModuleView {
@@ -423,7 +423,9 @@ contract VerifierRegistry {
     }
 
     /// @notice Remove an entry for good. A live entry leaves its circuit held shut; an exit circuit's live entry
-    ///         cannot be removed, only suspended or replaced through `activate`.
+    ///         cannot be removed, only suspended or replaced through `activate`. The second proof's live entry is
+    ///         removed by the governor only, since its removal relaxes a check: the pool's slot empties and no second
+    ///         proof is required.
     function remove(address verifier) external onlyGuardianOrGovernor {
         Entry storage e = entries[verifier];
         if (e.status != Status.Active) revert NotActive(verifier);
@@ -431,6 +433,8 @@ contract VerifierRegistry {
         bool wasLive = liveVerifier[c] == verifier;
         if (wasLive && isExitCircuit(c))
             revert ExitVerifierProtected(c, verifier);
+        if (wasLive && c == CIRCUIT_DUAL_PROOF && msg.sender != governor)
+            revert NotGovernor(msg.sender);
         e.status = Status.Removed;
         emit VerifierRemoved(verifier, c, wasLive, msg.sender);
         if (wasLive) {
@@ -579,12 +583,13 @@ contract VerifierRegistry {
 
     /// @notice Hold an exit circuit shut while its live verifier is replaced, until the end of the pool's closure
     ///         episode this starts or joins. The pool refuses during its cooldown, and so does this call. Each verifier
-    ///         can be suspended once, by the security council only.
+    ///         can be suspended once, by the security council only. A suspension of the second proof holds only
+    ///         outflow above the instant budget.
     function suspend(address verifier) external onlySecurityCouncil {
         Entry storage e = entries[verifier];
         if (e.status != Status.Active) revert NotActive(verifier);
         uint8 c = e.circuitId;
-        if (!isExitCircuit(c)) revert NotExitCircuit(c);
+        if (!poolSuspendable(c)) revert NotExitCircuit(c);
         if (liveVerifier[c] != verifier) revert NotLive(verifier);
         if (suspensionUsed[verifier]) revert SuspensionAlreadyUsed(verifier);
         IVerifierSlots p = _boundPool();

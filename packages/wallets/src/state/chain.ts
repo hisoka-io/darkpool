@@ -45,7 +45,8 @@ export const POOL_EVENTS = new Interface([
   "event PostingRefunded(bytes32 indexed escrow, bytes32 indexed leaf, address refundTo, uint256 value)",
 ]);
 
-/** The pool's other events: administration, pauses, outflow-ledger settings and deposits/withdrawals, which change no
+/** The pool's other events: administration, pauses and the freeze, outflow-ledger settings, second-proof records and
+ *  deposits/withdrawals, which change no
  *  history row. Together with
  *  `POOL_EVENTS` this is every event DarkPool's ABI declares. */
 export const POOL_PASSIVE_EVENTS = new Interface([
@@ -59,6 +60,11 @@ export const POOL_PASSIVE_EVENTS = new Interface([
   "event ExitCircuitReopened(uint256 indexed circuitId)",
   "event ExitCircuitSuspended(uint256 indexed circuitId, uint256 until)",
   "event ExitQueueSet(address previousQueue, address queue)",
+  "event FreezeCommitted(bytes32 commitment)",
+  "event FreezeKeyRootSet(bytes32 keyRoot)",
+  "event FreezeSecretUsed(bytes32 leaf, bool raised)",
+  "event FreezeSunsetSet(uint256 sunsetAt)",
+  "event Frozen(bytes32 indexed trigger, bytes32 evidenceHash, uint256 until, address by)",
   "event HardPaused(address indexed by, uint256 until)",
   "event HardPauseLifted(address indexed by)",
   "event HookRootChanged(uint256 previousHookRoot, uint256 hookRoot, uint64 previousExpiresAt)",
@@ -73,6 +79,8 @@ export const POOL_PASSIVE_EVENTS = new Interface([
   "event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole)",
   "event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender)",
   "event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender)",
+  "event SecondProofRecorded(bytes32 indexed word, address verifier)",
+  "event Unfrozen(address by, uint256 nextFreezeAt)",
   "event Unpaused(address account)",
   "event Upgraded(address indexed implementation)",
   "event VerifierUpdated(uint256 indexed circuitId, address previousVerifier, address verifier)",

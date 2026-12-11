@@ -15,6 +15,12 @@ uint256 constant HATCH_WINDOW = 1 hours;
 /// @dev Share of a pause episode's opening balance the hatch releases per window: the pool empties in 10 windows.
 uint256 constant HATCH_RATE_BPS = 1_000;
 uint256 constant BPS = 10_000;
+/// @dev How long a freeze holds the actions a soft pause holds; its exit hold stays inside the shared closure episode.
+uint256 constant FREEZE_WINDOW = 8 days;
+/// @dev After a freeze lapses or its holder ends it, the next can start no sooner than this.
+uint256 constant FREEZE_SPACING = 7 days;
+/// @dev The latest sunset governance may give the freeze power, counted from when it sets it.
+uint256 constant FREEZE_POWER_LIFETIME = 365 days;
 
 /**
  * @title ExitControls
@@ -29,9 +35,11 @@ uint256 constant BPS = 10_000;
  *      starts until HARD_PAUSE_COOLDOWN after it ends. A hard pause started on an unpaused pool ends unpaused: the
  *      soft pause it sets lapses with it unless the pauser adopts it. An entrypoint that must stay outside every
  *      pause (a root checkpoint the hatch depends on, keystore recovery after a key theft) carries neither modifier.
- *      The closure-episode bookkeeping and the kernel freeze run in the linked DarkPoolAdmin library on this storage,
- *      the hatch meter in the linked OutflowLedger, which also serves the views `exitState` and `hatchRemaining`
- *      (IPoolGuards) through DarkPool's fallback.
+ *      A freeze (FREEZER_ROLE, a 2-of-3 Safe, or a two-share one-time secret) raises the soft pause marked to lapse
+ *      at the freeze's end, and holds exits only by opening or joining the closure episode, as the hard pause does.
+ *      The closure-episode bookkeeping, the freeze and the hatch meter run in the linked OutflowLedger on this
+ *      storage, which also serves the freeze calls and the views `exitState` and `hatchRemaining` (IPoolGuards)
+ *      through DarkPool's fallback; the kernel freeze runs in the linked DarkPoolAdmin.
  */
 abstract contract ExitControls is
     AccessControlDefaultAdminRulesUpgradeable,
@@ -66,6 +74,16 @@ abstract contract ExitControls is
     error KernelSunsetNotReached(uint256 kernelSunsetAt);
     error KernelUpgradesFrozen();
     error KernelNotFrozen();
+    error FreezeUnavailable(
+        uint256 sunsetAt,
+        uint256 nextFreezeAt,
+        uint256 frozenUntil
+    );
+    error FreezeNotRunning();
+    error FreezeSunsetRefused(uint256 sunsetAt, uint256 latest);
+    error FreezeRevealTooEarly(uint256 committedAtBlock);
+    error FreezeSecretSpent(bytes32 leaf);
+    error FreezeSecretUnknown(bytes32 leaf);
 
     event HardPaused(address indexed by, uint256 until);
     event HardPauseLifted(address indexed by);
@@ -74,6 +92,17 @@ abstract contract ExitControls is
     event ExitCircuitReopened(uint256 indexed circuitId);
     event KeystoreFailover(address successor, uint256 until);
     event KeystoreAdopted(address keystore);
+    event Frozen(
+        bytes32 indexed trigger,
+        bytes32 evidenceHash,
+        uint256 until,
+        address by
+    );
+    event Unfrozen(address by, uint256 nextFreezeAt);
+    event FreezeCommitted(bytes32 commitment);
+    event FreezeSecretUsed(bytes32 leaf, bool raised);
+    event FreezeSunsetSet(uint256 sunsetAt);
+    event FreezeKeyRootSet(bytes32 keyRoot);
 
     /// @dev `base` is the asset's pool balance at the first hatch withdraw of pause episode `epoch`; `used` is what
     ///      left in window `window`.
@@ -106,9 +135,24 @@ abstract contract ExitControls is
     bytes32 private constant EXIT_LOCATION =
         0xe56f879965d8f3588420e15bd3a69e1f1f7a422f8848a47068e934c2acdd9500;
 
+    // OpenZeppelin PausableUpgradeable's own namespace, erc7201:openzeppelin.storage.Pausable.
+    bytes32 private constant PAUSABLE_LOCATION =
+        0xcd5ed15c6e187e77e9aee88184c21f4f2182ab5827cb3b7e07fbedcd63f03300;
+
     function _exitStorage() internal pure returns (ExitStorage storage $) {
         assembly {
             $.slot := EXIT_LOCATION
+        }
+    }
+
+    /// @dev The pause flag, for the freeze raise in the linked OutflowLedger, which writes it as `_pause` does.
+    function _pausableStorage()
+        internal
+        pure
+        returns (PausableStorage storage $)
+    {
+        assembly {
+            $.slot := PAUSABLE_LOCATION
         }
     }
 
@@ -131,11 +175,11 @@ abstract contract ExitControls is
     }
 
     /// @notice Soft pause: halt deposits, transfers, splits, joins and settlement. Withdraw and adaptor spends stay
-    ///         open, metered as exits. During a hard pause it adopts the soft pause, which then outlives the hard
-    ///         pause.
+    ///         open, metered as exits. During a hard pause or a freeze it adopts the running soft pause, which then
+    ///         outlives both.
     function pause() external onlyRole(PAUSER_ROLE) {
         ExitStorage storage $ = _exitStorage();
-        if ($.softPauseLapses && block.timestamp < $.hardPausedUntil) {
+        if ($.softPauseLapses && paused()) {
             $.softPauseLapses = false;
             emit Paused(msg.sender);
             return;
@@ -154,13 +198,13 @@ abstract contract ExitControls is
     function hardPause() external onlyRole(HARD_PAUSER_ROLE) {
         bool wasPaused = paused();
         if (!wasPaused) _pause();
-        DarkPoolAdmin.startHardPause(_exitStorage(), wasPaused);
+        OutflowLedger.startHardPause(_exitStorage(), wasPaused);
     }
 
     /// @notice End a running hard pause early; with no exit suspension left running the episode ends now and the
     ///         cooldown restarts from now.
     function liftHardPause() external onlyRole(HARD_PAUSER_ROLE) {
-        DarkPoolAdmin.liftHardPause(_exitStorage());
+        OutflowLedger.liftHardPause(_exitStorage());
     }
 
     /// @notice Freeze the kernel: no implementation upgrade is ever authorized again. Only after kernelSunsetAt, and
@@ -169,12 +213,18 @@ abstract contract ExitControls is
         DarkPoolAdmin.freezeKernel(_exitStorage());
     }
 
-    /// @notice True under a soft pause, and under the soft pause a running hard pause set on an unpaused pool.
+    /// @notice True under a soft pause, and under the lapsing soft pause a hard pause or a freeze set on an unpaused
+    ///         pool, until the later of their ends.
     function paused() public view override returns (bool) {
         if (!super.paused()) return false;
         ExitStorage storage $ = _exitStorage();
-        return !$.softPauseLapses || block.timestamp < $.hardPausedUntil;
+        if (!$.softPauseLapses || block.timestamp < $.hardPausedUntil)
+            return true;
+        return block.timestamp < _frozenUntil();
     }
+
+    /// @dev The end of the running or last freeze.
+    function _frozenUntil() internal view virtual returns (uint256);
 
     /// @dev Bumps the pause episode, so the next hatch withdraw of each asset snapshots a fresh base.
     function _pause() internal override {

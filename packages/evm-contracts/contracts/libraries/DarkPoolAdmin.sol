@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, KEYSTORE_SLOT, RULE_BIT, isCircuit, isExitCircuit, moduleContextIndex, moduleStatementLength, pairingKeyWord, proofWindow, statementLength, MODULE_OUTPUT_WORDS} from "./CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_DUAL_PROOF, KEYSTORE_SLOT, RULE_BIT, isCircuit, isSuspendable, moduleContextIndex, moduleStatementLength, pairingKeyWord, proofWindow, statementLength, MODULE_OUTPUT_WORDS} from "./CircuitIds.sol";
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
@@ -112,10 +112,12 @@ library DarkPoolAdmin {
         emit DarkPool.GenesisSeeded(block.chainid, genesis);
     }
 
-    /// @dev The zero address suspends an exit circuit. Any other write to an exit circuit's slot must be the
-    ///      calling registry's live verifier for it, which refuses a registry that holds an exit shut by swapping in
-    ///      a reverting verifier on its own clock. Such a write to a suspended exit circuit (the registry's lift or a
-    ///      replacement's activation) reopens it, and ends the episode when that was the last closure running in it.
+    /// @dev The zero address suspends an exit circuit or the second proof. Any other write to such a slot must be
+    ///      the calling registry's live verifier for it, which refuses a registry that holds an exit shut by swapping
+    ///      in a reverting verifier on its own clock; for the second proof, a registry with no live verifier (the
+    ///      governor's removal) empties the slot, so no second proof is required. Such a write to a suspended slot
+    ///      (the registry's lift, a replacement's activation, the removal) reopens it, and ends the episode when that
+    ///      was the last closure running in it.
     function setVerifier(
         DarkPool.VerifierStorage storage v,
         ExitControls.ExitStorage storage $,
@@ -131,19 +133,26 @@ library DarkPoolAdmin {
             _suspendExit($, circuitId);
             return;
         }
-        if (isExitCircuit(circuitId)) {
+        if (isSuspendable(circuitId)) {
             address live = _readRegistry(
                 msg.sender,
                 abi.encodeCall(IExitSwitchRegistry.liveVerifier, (circuitId))
             );
-            if (newVerifier != live)
+            if (live == address(0) && circuitId == CIRCUIT_DUAL_PROOF) {
+                emit DarkPool.VerifierUpdated(
+                    circuitId,
+                    v.verifiers[circuitId],
+                    address(0)
+                );
+                delete v.verifiers[circuitId];
+            } else if (newVerifier != live)
                 revert ExitControls.ExitVerifierNotLive(
                     circuitId,
                     newVerifier,
                     live
                 );
-        }
-        _setVerifier(v, circuitId, newVerifier);
+            else _setVerifier(v, circuitId, newVerifier);
+        } else _setVerifier(v, circuitId, newVerifier);
         uint256 mask = $.suspendedExits;
         if ((mask >> circuitId) & 1 == 0 || block.timestamp >= $.closureEndsAt)
             return;
@@ -154,7 +163,7 @@ library DarkPoolAdmin {
             mask == 0 &&
             block.timestamp >= $.hardPausedUntil &&
             $.failoverKeystore == address(0)
-        ) _endClosure($);
+        ) OutflowLedger.endClosure($);
     }
 
     /// @dev After the kernel freeze only: before it the keystore changes through an implementation upgrade. Ends a
@@ -175,17 +184,18 @@ library DarkPoolAdmin {
             block.timestamp < $.closureEndsAt &&
             $.suspendedExits == 0 &&
             block.timestamp >= $.hardPausedUntil
-        ) _endClosure($);
+        ) OutflowLedger.endClosure($);
     }
 
-    /// @dev Only the exit circuits: a suspension of any other would spend the closure budget and shut nothing.
+    /// @dev Only the exit circuits and the second proof: a suspension of any other would spend the closure budget
+    ///      and shut nothing.
     function _suspendExit(
         ExitControls.ExitStorage storage $,
         uint256 circuitId
     ) private {
-        if (!isExitCircuit(circuitId))
+        if (!isSuspendable(circuitId))
             revert ExitControls.NotExitCircuit(circuitId);
-        uint256 until = _openClosure($);
+        uint256 until = OutflowLedger.openClosure($);
         $.suspendedExits |= uint16(1 << circuitId);
         emit ExitControls.ExitCircuitSuspended(circuitId, until);
     }
@@ -876,7 +886,7 @@ library DarkPoolAdmin {
         address successor
     ) external {
         if (successor.code.length == 0) revert DarkPool.KeystoreHasNoCode();
-        uint256 until = _openClosure($);
+        uint256 until = OutflowLedger.openClosure($);
         $.failoverKeystore = successor;
         emit ExitControls.KeystoreFailover(successor, until);
     }
@@ -1062,51 +1072,6 @@ library DarkPoolAdmin {
             revert DarkPool.AssetPolicyHasNoCode();
         emit DarkPool.AssetPolicyUpdated(a.policy, newPolicy);
         a.policy = newPolicy;
-    }
-
-    /// @dev ExitControls has set the soft pause when the pool was not paused; a revert here undoes it.
-    function startHardPause(
-        ExitControls.ExitStorage storage $,
-        bool wasPaused
-    ) external {
-        if (block.timestamp < $.hardPausedUntil)
-            revert ExitControls.HardPauseCoolingDown($.nextHardPauseAt);
-        uint256 until = _openClosure($);
-        $.softPauseLapses = !wasPaused;
-        $.hardPausedUntil = uint64(until);
-        emit ExitControls.HardPaused(msg.sender, until);
-    }
-
-    function liftHardPause(ExitControls.ExitStorage storage $) external {
-        if (block.timestamp >= $.hardPausedUntil)
-            revert ExitControls.NotHardPaused();
-        $.hardPausedUntil = uint64(block.timestamp);
-        if ($.suspendedExits == 0 && $.failoverKeystore == address(0))
-            _endClosure($);
-        emit ExitControls.HardPauseLifted(msg.sender);
-    }
-
-    /// @dev Joins the running closure episode, or starts one once the cooldown after the last has passed. The start
-    ///      clears suspension bits and a failover keystore left from an earlier episode.
-    function _openClosure(
-        ExitControls.ExitStorage storage $
-    ) private returns (uint256 until) {
-        until = $.closureEndsAt;
-        if (block.timestamp < until) return until;
-        uint256 next = $.nextHardPauseAt;
-        if (block.timestamp < next)
-            revert ExitControls.HardPauseCoolingDown(next);
-        until = block.timestamp + HARD_PAUSE_DURATION;
-        $.closureEndsAt = uint64(until);
-        $.nextHardPauseAt = uint64(until + HARD_PAUSE_COOLDOWN);
-        $.suspendedExits = 0;
-        $.failoverKeystore = address(0);
-    }
-
-    /// @dev Nothing in the episode runs any more: it ends now and the cooldown restarts from now.
-    function _endClosure(ExitControls.ExitStorage storage $) private {
-        $.closureEndsAt = uint64(block.timestamp);
-        $.nextHardPauseAt = uint64(block.timestamp + HARD_PAUSE_COOLDOWN);
     }
 
     function freezeKernel(ExitControls.ExitStorage storage $) external {

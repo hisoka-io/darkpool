@@ -1,10 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
-/// @notice The guard calls DarkPool serves through its fallback (OutflowLedger.dispatch): the outflow ledger's
-///         settings and views, and the exit views. Their errors and events are declared on DarkPool and ExitControls,
-///         whose address raises and emits them.
+/// @notice The guard calls DarkPool serves through its fallback (OutflowLedger.dispatch): the freeze, the second
+///         proof records, the outflow ledger's settings and views, and the exit views. Their errors and events are declared on DarkPool and
+///         ExitControls, whose address raises and emits them.
 interface IPoolGuards {
+    /// @notice Raise a freeze for FREEZE_WINDOW: deposits, transfers, splits, joins, settlements and completions stop
+    ///         as under a soft pause, and exits are held only inside the shared closure episode, which this opens or
+    ///         joins. It lapses by itself. Refused after the power's sunset, before the spacing after the last freeze
+    ///         ends, and while one runs. FREEZER_ROLE only (the freeze Safe).
+    /// @param trigger The published trigger condition this freeze answers.
+    /// @param evidenceHash keccak256 of the evidence bundle the trigger note names.
+    function freeze(bytes32 trigger, bytes32 evidenceHash) external;
+
+    /// @notice First step of a freeze raised by a one-time secret, from any sender: commit to
+    ///         keccak256(abi.encode(shareOne, shareTwo, trigger, evidenceHash)). A repeated commitment keeps its first
+    ///         block.
+    function commitFreeze(bytes32 commitment) external;
+
+    /// @notice Second step, at least one block after the commitment: reveal both shares, their Merkle proof against
+    ///         the freeze key root (leaf keccak256(bytes.concat(keccak256(abi.encode(shareOne, shareTwo)))), sorted
+    ///         pairs), and the committed trigger and evidence hash. A secret that passes is spent for good, and raises
+    ///         the freeze when one may start now.
+    function revealFreeze(
+        bytes32 shareOne,
+        bytes32 shareTwo,
+        bytes32[] calldata proof,
+        bytes32 trigger,
+        bytes32 evidenceHash
+    ) external;
+
+    /// @notice End the running freeze now. FREEZER_ROLE: the next freeze may start FREEZE_SPACING later. Governance
+    ///         (UPGRADER_ROLE, the timelock): the next may start at once. A running exit hold keeps to its episode end.
+    function unfreeze() external;
+
+    /// @notice Set the freeze power's sunset: at most FREEZE_POWER_LIFETIME from now the first time, then only
+    ///         earlier. Governance only (UPGRADER_ROLE, the timelock). Zero, the start, means no freeze can be raised.
+    function setFreezeSunset(uint64 sunsetAt) external;
+
+    /// @notice Set the Merkle root of the two-share one-time freeze secrets. Governance only (UPGRADER_ROLE).
+    function setFreezeKeyRoot(bytes32 keyRoot) external;
+
+    /// @notice The running or last freeze's end, the earliest next freeze, the power's sunset, and the secrets' root.
+    function freezeState()
+        external
+        view
+        returns (
+            uint64 frozenUntil,
+            uint64 nextFreezeAt,
+            uint64 sunsetAt,
+            bytes32 keyRoot
+        );
+
+    /// @notice Record a second proof, from any sender: the live second verifier (CIRCUIT_DUAL_PROOF slot) must accept
+    ///         `proof` for the one-word statement `word`. A booked payout whose statement has this word consumes it.
+    ///         Refused while no second verifier is live and while the council's suspension of it runs.
+    function recordSecondProof(bytes32 word, bytes calldata proof) external;
+
+    /// @notice The second verifier that recorded `word`, or zero. A record counts only while that verifier is live.
+    function secondProof(bytes32 word) external view returns (address);
+
+    /// @notice keccak256(abi.encode(circuitId, publicInputs)) mod the BN254 scalar field: the word a second proof of
+    ///         that exit attests.
+    function secondProofWord(
+        uint256 circuitId,
+        bytes32[] calldata publicInputs
+    ) external view returns (bytes32);
+
     /// @notice Set `asset`'s instant budget and daily limit, in raw token units per UTC day of net outflow. Each is
     ///         raised to its floor share of the asset's pool balance at the window's first touch when it is lower; zero
     ///         leaves the floors alone in force. Governance only (UPGRADER_ROLE, the timelock).

@@ -10,11 +10,11 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 // Keyed by artifact path: every generated verifier declares `contract HonkVerifier`, so the NAME is not a key.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
-  "DarkPool.sol/DarkPool.json": 20235,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 23357,
-  "libraries/OutflowLedger.sol/OutflowLedger.json": 5579,
+  "DarkPool.sol/DarkPool.json": 20421,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 23111,
+  "libraries/OutflowLedger.sol/OutflowLedger.json": 11050,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 14376,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 14500,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16716,
   "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16928,
   "verifiers/TransferVerifier.sol/HonkVerifier.json": 16929,
@@ -132,7 +132,6 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       );
     expect(tight).to.deep.equal([
       `Poseidon/Poseidon2.sol/Poseidon2.json = 24179 (98.4%)`,
-      `libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json = 23357 (95.0%)`,
     ]);
   });
 });

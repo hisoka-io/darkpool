@@ -10,7 +10,9 @@ uint256 constant CIRCUIT_JOIN = 3;
 uint256 constant CIRCUIT_SPLIT = 4;
 /// @dev The public payer posting circuit: a payee's proof over an escrow's terms, which completes its partial note.
 uint256 constant CIRCUIT_POSTING = 5;
-/// @dev Reserved for the second proof a large exit may need; no statement length yet.
+/// @dev The second proof a booked exit needs while the second-proof gate is live: a verifier in another proof system
+///      over one word, `keccak256(abi.encode(circuitId, publicInputs)) mod p` of the exit it backs. Never an exit
+///      circuit: its slot gates outflow above the instant budget, and an empty slot requires nothing.
 uint256 constant CIRCUIT_DUAL_PROOF = 6;
 
 /// @dev A family's rule id is its plain id with this bit set. A rule verifier proves its family's statement exactly
@@ -41,14 +43,15 @@ uint256 constant EXIT_CIRCUITS = (1 << CIRCUIT_WITHDRAW) |
     (1 << CIRCUIT_RULE_WITHDRAW);
 
 /// @dev Byte c is the public-input count DarkPool parses for circuit c, which is the count its verifier checks:
-///      deposit 12, withdraw 18, transfer 26, join 16, split 22, posting 10, and the family's length for each rule
-///      id except rule posting. 0 = not a circuit.
+///      deposit 12, withdraw 18, transfer 26, join 16, split 22, posting 10, the second proof 1, and the family's
+///      length for each rule id except rule posting. 0 = not a circuit.
 uint256 constant STATEMENT_LENGTHS = 12 |
     (18 << 8) |
     (26 << 16) |
     (16 << 24) |
     (22 << 32) |
     (10 << 40) |
+    (1 << 48) |
     (12 << 64) |
     (18 << 72) |
     (26 << 80) |
@@ -88,6 +91,12 @@ function isCircuit(uint256 circuitId) pure returns (bool) {
 
 function isExitCircuit(uint256 circuitId) pure returns (bool) {
     return circuitId < CIRCUIT_COUNT && (EXIT_CIRCUITS >> circuitId) & 1 == 1;
+}
+
+/// @dev The slots the security council may suspend inside the shared closure episode: the exit circuits, and the
+///      second proof, whose suspension holds only outflow above the instant budget.
+function isSuspendable(uint256 circuitId) pure returns (bool) {
+    return isExitCircuit(circuitId) || circuitId == CIRCUIT_DUAL_PROOF;
 }
 
 function statementLength(uint256 circuitId) pure returns (uint256) {

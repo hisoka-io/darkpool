@@ -441,11 +441,12 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
 
     const [admin, pauser, upgrader, user] = await ethers.getSigners();
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
+    const libraries = await deployDarkPoolLibraries(await pos.getAddress());
     const baseline = await upgrades.deployProxy(
       await ethers.getContractFactory("DarkPoolStorageBaseline", {
         libraries: {
-          DarkPoolAdmin: (await deployDarkPoolLibraries(await pos.getAddress()))
-            .DarkPoolAdmin,
+          DarkPoolAdmin: libraries.DarkPoolAdmin,
+          OutflowLedger: libraries.OutflowLedger,
         },
       }),
       [admin.address, pauser.address, upgrader.address, upgrader.address],

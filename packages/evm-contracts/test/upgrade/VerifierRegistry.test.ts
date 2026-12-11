@@ -31,6 +31,9 @@ const STANDARD = [
   "PostingVerifier",
 ] as const;
 const CIRCUIT_COUNT = STANDARD.length;
+// The second proof's one-word slot, and the first id with no statement length (CircuitIds.sol).
+const CIRCUIT_DUAL_PROOF = 6;
+const RESERVED_ID = 7;
 const DEPOSIT = 0;
 const WITHDRAW = 1;
 const TRANSFER = 2;
@@ -511,9 +514,10 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           BigInt(pinned[c]),
         );
       }
-      await expect(f.registry.statementLength(CIRCUIT_COUNT))
+      expect(await f.registry.statementLength(CIRCUIT_DUAL_PROOF)).to.equal(1n);
+      await expect(f.registry.statementLength(RESERVED_ID))
         .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
-        .withArgs(CIRCUIT_COUNT);
+        .withArgs(RESERVED_ID);
 
       const deposit = await deployHonk("DepositVerifier");
       await expect(
@@ -904,10 +908,10 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           [DEPOSIT, 1 << 1],
         ],
         [
-          { ...r, circuitId: CIRCUIT_COUNT },
+          { ...r, circuitId: RESERVED_ID },
           pair,
           "UnknownCircuitId",
-          [CIRCUIT_COUNT],
+          [RESERVED_ID],
         ],
         [
           { ...r, verifier: f.heldShut },

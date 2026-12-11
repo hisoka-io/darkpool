@@ -134,6 +134,9 @@ contract DarkPool is
     error ExitQueueNotBound(address queue);
     error OutflowLimitsInverted(uint256 instantBudget, uint256 dailyLimit);
     error UnknownSelector(bytes4 selector);
+    error SecondProofRequired(bytes32 word);
+    error SecondProofSuspended(uint256 until);
+    error SecondProofOff();
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -207,6 +210,7 @@ contract DarkPool is
         uint128 dailyLimit
     );
     event ExitQueueSet(address previousQueue, address queue);
+    event SecondProofRecorded(bytes32 indexed word, address verifier);
     event ComplianceKeyRotated(
         uint256 oldVersion,
         uint256 newVersion,
@@ -328,13 +332,27 @@ contract DarkPool is
         uint128 inflow;
     }
 
-    /// @dev The outflow ledger (OutflowLedger): the exit queue later bookings go to, and per asset its limits and
-    ///      current window.
+    /// @dev The freeze (OutflowLedger): a soft pause that lapses at `until`; the next may start from `nextAt`; the
+    ///      power ends at `sunsetAt` (zero until governance sets it, then only ever earlier). `keyRoot` is the Merkle
+    ///      root of the two-share one-time secrets; `secretUsed` is keyed by leaf, `commitBlock` by commitment.
+    struct FreezeState {
+        uint64 until;
+        uint64 nextAt;
+        uint64 sunsetAt;
+        bytes32 keyRoot;
+        mapping(bytes32 => bool) secretUsed;
+        mapping(bytes32 => uint256) commitBlock;
+    }
+
+    /// @dev The pool's guards (OutflowLedger): the exit queue later bookings go to, per asset its limits and current
+    ///      window, the freeze, and the recorded second proofs: statement word to the second verifier that checked it.
     /// @custom:storage-location erc7201:hisoka.darkpool.outflow
     struct OutflowStorage {
         address queue;
         mapping(address => OutflowLimits) limits;
         mapping(address => OutflowWindow) windows;
+        FreezeState freeze;
+        mapping(bytes32 => address) secondProofs;
     }
 
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
@@ -461,6 +479,10 @@ contract DarkPool is
         }
     }
 
+    function _frozenUntil() internal view override returns (uint256) {
+        return _outflowStorage().freeze.until;
+    }
+
     function _outflowStorage() private pure returns (OutflowStorage storage $) {
         assembly {
             $.slot := OUTFLOW_LOCATION
@@ -560,7 +582,14 @@ contract DarkPool is
 
     /// @notice Serves the guard calls of IPoolGuards; any other unknown call reverts UnknownSelector.
     fallback(bytes calldata input) external returns (bytes memory) {
-        return OutflowLedger.dispatch(_outflowStorage(), _exitStorage(), input);
+        return
+            OutflowLedger.dispatch(
+                _outflowStorage(),
+                _exitStorage(),
+                _pausableStorage(),
+                _verifierStorage(),
+                input
+            );
     }
 
     /// @notice Saves a root over every pending leaf. Anyone may call it, it pays nothing, it is a no-op when
@@ -850,16 +879,18 @@ contract DarkPool is
         );
         if (circuitId != CIRCUIT_WITHDRAW) _requireExitOpen(circuitId);
 
-        _payWithdraw(_publicInputs, recipient, _intentHash, true);
+        _payWithdraw(_publicInputs, recipient, _intentHash, circuitId, true);
     }
 
     /// @dev A verified withdraw statement's effects: spend [8], insert the change at [11], pay [7] of asset [10] to
     ///      `recipient`. `affirm` asks a recipient to accept `_intentHash` after the nullifier is spent, so a recipient
-    ///      that reenters cannot double spend, and before any token moves, so a rejection costs nothing.
+    ///      that reenters cannot double spend, and before any token moves, so a rejection costs nothing. A booked
+    ///      payout needs the second proof of (`circuitId`, statement) while the second-proof gate is live.
     function _payWithdraw(
         bytes32[] calldata _publicInputs,
         address recipient,
         bytes32 _intentHash,
+        uint256 circuitId,
         bool affirm
     ) private returns (address asset, uint256 value) {
         bytes32 nullifierHash = _publicInputs[8];
@@ -874,11 +905,29 @@ contract DarkPool is
 
         value = uint256(_publicInputs[7]);
         asset = NoteLib.localToken(uint256(_publicInputs[10]));
-        if (value > 0) {
-            _meterHatchOutflow(asset, value);
-            OutflowLedger.pay(_outflowStorage(), asset, recipient, value);
-        }
+        if (value > 0)
+            _payOut(_publicInputs, asset, recipient, value, circuitId);
         emit Withdrawal(nullifierHash, recipient, msg.sender);
+    }
+
+    function _payOut(
+        bytes32[] calldata _publicInputs,
+        address asset,
+        address recipient,
+        uint256 value,
+        uint256 circuitId
+    ) private {
+        _meterHatchOutflow(asset, value);
+        OutflowLedger.payProven(
+            _outflowStorage(),
+            _exitStorage(),
+            _verifierStorage(),
+            asset,
+            recipient,
+            value,
+            circuitId,
+            _publicInputs
+        );
     }
 
     /// @notice Withdraw to an adaptor and complete partial notes from what it sends back, in one transaction. The
@@ -918,6 +967,7 @@ contract DarkPool is
             _publicInputs,
             target,
             0,
+            circuitId,
             false
         );
         DarkPoolAdmin.runAdaptor(

@@ -1001,10 +1001,10 @@ describe("Verifier registry: the rule slots", function () {
     const reserved = f.registry.interface.encodeFunctionData("register", [
       {
         verifier: await deployPinned(p),
-        circuitId: 6,
+        circuitId: 7,
         statementVersion: 1,
         proofSystem: PROOF_SYSTEM,
-        keyHash: ethers.id("dual proof"),
+        keyHash: ethers.id("reserved"),
         kindMask: 0,
       },
       p.proof,
@@ -1018,14 +1018,14 @@ describe("Verifier registry: the rule slots", function () {
     );
     await expect(govern(f, reserved, POST_FREEZE_MIN_DELAY))
       .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
-      .withArgs(6);
+      .withArgs(7);
   });
 
   it("refuses every reserved id and reports each circuit's proof-time window", async function () {
     const f = await loadFixture(deployFixture);
     const p = pair(92, 18);
     const verifier = await deployPinned(p);
-    for (const id of [6, 7, 13, 14, 15, 16]) {
+    for (const id of [7, 13, 14, 15, 16]) {
       await expect(
         govern(
           f,

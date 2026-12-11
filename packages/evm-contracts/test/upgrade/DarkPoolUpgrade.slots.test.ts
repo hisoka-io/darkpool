@@ -58,6 +58,8 @@ const EXPECTED: Record<keyof typeof NS, string> = {
 };
 
 const VERIFIER_COUNT = 6;
+// The first id below CIRCUIT_COUNT with no statement length (CircuitIds.sol).
+const RESERVED_ID = 7;
 
 // Reserved for a transition table the pool might hold before its kernel freezes; no contract declares it. A table
 // built later is its own contract and reaches the pool only as the hook root.
@@ -341,22 +343,20 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     await expect(
       darkpool
         .connect(await ethers.getSigner(upgrader))
-        .setVerifier(VERIFIER_COUNT, verifiers[0]),
+        .setVerifier(RESERVED_ID, verifiers[0]),
     ).to.be.revertedWithCustomError(darkpool, "UnknownCircuitId");
   });
 
   it("reads a stale verifier left at a reserved circuit id as zero", async function () {
-    // Id 6 (the dual proof) is reserved with no statement length; a word written there reaches no spend or view.
-    const retired = mappingSlot("uint256", VERIFIER_COUNT, EXPECTED.verifiers);
+    // Id 7 is reserved with no statement length; a word written there reaches no spend or view.
+    const retired = mappingSlot("uint256", RESERVED_ID, EXPECTED.verifiers);
     await ethers.provider.send("hardhat_setStorageAt", [
       proxyAddr,
       retired,
       ethers.zeroPadValue(verifiers[0], 32),
     ]);
     expect(await slotValue(proxyAddr, retired)).to.equal(BigInt(verifiers[0]));
-    expect(await darkpool.verifier(VERIFIER_COUNT)).to.equal(
-      ethers.ZeroAddress,
-    );
+    expect(await darkpool.verifier(RESERVED_ID)).to.equal(ethers.ZeroAddress);
     await ethers.provider.send("hardhat_setStorageAt", [
       proxyAddr,
       retired,

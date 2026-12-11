@@ -162,4 +162,9 @@ contract DarkPoolStorageBaseline is
     function _requireSecurityCouncil(address account) internal pure override {
         revert SecurityCouncilUnset(account);
     }
+
+    /// @dev The baseline has no freeze.
+    function _frozenUntil() internal pure override returns (uint256) {
+        return 0;
+    }
 }
