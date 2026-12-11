@@ -585,6 +585,11 @@ export async function assembleDeposit(args: {
   value: bigint;
 }): Promise<Assembled<DepositWitness> & { output: AssembledSelfOutput }> {
   const fvk = args.spending.fullViewingKey;
+  if (args.reservation.kind !== "deposit")
+    throw new AssemblyError(
+      "deposit",
+      `a deposit takes a deposit lane's counter, not a ${args.reservation.kind} lane's (lane ${args.reservation.lane}, counter ${args.reservation.counter})`,
+    );
   if (args.value === 0n)
     throw new AssemblyError("deposit", "a deposit value must be non-zero");
   amount("deposit", "value", args.value);

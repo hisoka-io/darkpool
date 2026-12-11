@@ -30,6 +30,7 @@ import {
   type IssuedAddress,
 } from "../keys/account.js";
 import { type PaymentAddress, addressOwner } from "../keys/address.js";
+import type { DepositReservation } from "../state/depositLanes.js";
 import {
   adaptorPostingEphemeral,
   changeBlind,
@@ -269,16 +270,25 @@ export async function adaptorPostingOutput(
   );
 }
 
-/** A payee's posting for a public payer, to its own address `to`, under the device lane's counter. */
+/** A payee's posting for a public payer, to its own address `to`, under a counter its device's posting lane
+ *  reserved (`DepositLane.openPosting`, then `reserve`). */
 export async function payeePostingOutput(
   fvk: FullViewingKey,
-  lane: bigint,
-  counter: bigint,
+  reservation: DepositReservation,
   to: IssuedAddress,
   compliance: AffinePoint,
 ): Promise<{ output: MintedPartial; holder: NoteHolder }> {
+  if (reservation.kind !== "posting")
+    throw new OutputError(
+      `a posting takes a posting lane's counter, not a ${reservation.kind} lane's (lane ${reservation.lane}, counter ${reservation.counter})`,
+    );
   return mintPartial(
-    await payeePostingEphemeral(fvk, to.address.chainId, lane, counter),
+    await payeePostingEphemeral(
+      fvk,
+      to.address.chainId,
+      reservation.lane,
+      reservation.counter,
+    ),
     compliance,
     to,
   );

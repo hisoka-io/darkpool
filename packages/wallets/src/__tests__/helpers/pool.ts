@@ -84,7 +84,9 @@ export class LiveWallet {
   readonly issued = new Map<string, IssuedAddress>();
   readonly keystoreAccounts: LiveKeystoreAccount[] = [];
   readonly counters = new InMemoryDepositCounters();
+  readonly postingCounters = new InMemoryDepositCounters();
   highestLane: bigint | null = null;
+  highestPostingLane: bigint | null = null;
 
   private constructor(
     readonly spending: SpendingKey,
@@ -102,6 +104,14 @@ export class LiveWallet {
 
   lane(lane: bigint): DepositLane {
     return DepositLane.open(this.counters, lane, this.highestLane);
+  }
+
+  postingLane(lane: bigint): DepositLane {
+    return DepositLane.openPosting(
+      this.postingCounters,
+      lane,
+      this.highestPostingLane,
+    );
   }
 
   highestRegistration(): bigint | null {
@@ -626,11 +636,10 @@ export class SimulatedPool {
     assetId: bigint,
     value: bigint,
   ): Promise<LiveNote> {
-    const reservation = await w.lane(lane).reserve();
+    const reservation = await w.postingLane(lane).reserve();
     const posted = await payeePostingOutput(
       w.fvk,
-      reservation.lane,
-      reservation.counter,
+      reservation,
       to,
       this.compliance,
     );
@@ -645,8 +654,9 @@ export class SimulatedPool {
         null,
       ),
     );
-    await w.lane(lane).landed(reservation);
-    if (w.highestLane === null || lane > w.highestLane) w.highestLane = lane;
+    await w.postingLane(lane).landed(reservation);
+    if (w.highestPostingLane === null || lane > w.highestPostingLane)
+      w.highestPostingLane = lane;
     this.#issued(w, to);
     return this.#keep(
       w,

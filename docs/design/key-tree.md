@@ -326,9 +326,11 @@ and the payee` checks both cases.
   the spender proves it before the spend, whose inputs it already holds. A restore that finds the spent input tries
   the ephemeral of every core index against each completed note of the spend (the pool skips a core that gained
   nothing, so positions in the log do not give `k`). A payee's posting for a public payer spends nothing, so it takes a
-  counter on the device's lane, from the same reservations as deposits under its own label; a restore counts a counter
-  used when either a deposit or a completed public payment landed under it. Anyone can still prove a core for a
-  payee's public keys under an ephemeral of their own; the payee's wallet does not derive it and never counts it.
+  counter on a posting lane of the device (`DepositLane.openPosting`), under its own label, with lanes, counters, a
+  durable store and a restore scan of its own; a restore counts a posting counter used when a completed public payment
+  landed under it. A request no payer ever pays burns its counter and holds back no deposit; a posting lane takes up
+  to 20 unpaid requests in a row, and the device then moves to its next posting lane. Anyone can still prove a core
+  for a payee's public keys under an ephemeral of their own; the payee's wallet does not derive it and never counts it.
 - **Settlements.** A Kage settlement spends one note of each party and mints six notes in one action: taker change,
   taker received, maker received, maker change, taker fee, maker fee. Each party derives its own notes from the
   nullifier of the note it spends, at their places in the settle statement (`SETTLE_POSITIONS`): its two self notes
@@ -634,14 +636,16 @@ scan could not reach. Both sides read one function, `restoreWindowEnd`, so every
 restore finds. `deriveAddress` is internal to the package; a wallet issues through `issueAddress`, and a deposit
 takes only a `DepositReservation`, which a lane's `reserve` alone makes.
 
-| family                     | gap | used when                                                     | refused by                                                               |
-| -------------------------- | --: | ------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| issued address `d`         |  20 | a payment carries a form's tag, or a note a form's `NK_d.x`   | `issueAddress`: `d` at or past the highest used `d` + 21                 |
-| deposit lane               |   4 | any deposit on the lane landed                                | `DepositLane.open`: a lane at or past the highest used lane + 5          |
-| deposit counter (per lane) |  20 | a deposit or completed public payment carries its `eph_pub.x` | `DepositLane.reserve`: a counter at or past the highest landed + 21      |
-| keystore registration `n`  |   4 | a REGISTER event's leaf opens with `acc_secret_n`             | `registerKeystoreAccount`: `n` at or past the highest registered `n` + 5 |
-| account `k`                |   1 | the account has any activity                                  | `SeedRoot.account`: `k` at or past the highest active account + 2        |
-| group copy key `i`         |   4 | a posted group copy opens under the key                       | `SeedRoot.groupCopyKey`: `i` at or past the highest used `i` + 5         |
+| family                     | gap | used when                                                    | refused by                                                               |
+| -------------------------- | --: | ------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| issued address `d`         |  20 | a payment carries a form's tag, or a note a form's `NK_d.x`  | `issueAddress`: `d` at or past the highest used `d` + 21                 |
+| deposit lane               |   4 | any deposit on the lane landed                               | `DepositLane.open`: a lane at or past the highest used lane + 5          |
+| deposit counter (per lane) |  20 | a deposit carries its `eph_pub.x`                            | `DepositLane.reserve`: a counter at or past the highest landed + 21      |
+| posting lane               |   4 | a completed public payment into a posting on the lane landed | `DepositLane.openPosting`: a lane at or past the highest used lane + 5   |
+| posting counter (per lane) |  20 | a completed public payment carries its `eph_pub.x`           | `DepositLane.reserve`: a counter at or past the highest landed + 21      |
+| keystore registration `n`  |   4 | a REGISTER event's leaf opens with `acc_secret_n`            | `registerKeystoreAccount`: `n` at or past the highest registered `n` + 5 |
+| account `k`                |   1 | the account has any activity                                 | `SeedRoot.account`: `k` at or past the highest active account + 2        |
+| group copy key `i`         |   4 | a posted group copy opens under the key                      | `SeedRoot.groupCopyKey`: `i` at or past the highest used `i` + 5         |
 
 A deposit row whose ephemeral matches counts as used even when it does not open (a key the wallet has not synced):
 occupancy, not openability, decides a counter's use. A burned counter (reserved, never landed) is never reissued and

@@ -159,6 +159,8 @@ export interface RestoredAccount {
   readonly heldApart: readonly HeldApartRow[];
   readonly keystoreAccounts: readonly RestoredKeystoreAccount[];
   readonly depositLanes: readonly RestoredDepositLane[];
+  /** Posting lanes with a paid posting, each with its highest paid counter. */
+  readonly postingLanes: readonly RestoredDepositLane[];
 }
 
 interface Located<R> {
@@ -333,6 +335,15 @@ export async function restoreAccount(
         if (opened === null) hold(at, null, "DOES_NOT_OPEN");
         else deposits.push({ opened, at, origin: "deposit" });
       }
+      return rows.length > 0;
+    });
+    if (counters.highest !== null)
+      depositLanes.push({ lane, highestCounter: counters.highest });
+    return counters.highest !== null;
+  });
+  const postingLanes: RestoredDepositLane[] = [];
+  await scanToGap("postingLane", async (lane) => {
+    const counters = await scanToGap("postingCounter", async (counter) => {
       const posted = await payeePostingEphemeral(
         fvk,
         history.chainId,
@@ -349,10 +360,10 @@ export async function restoreAccount(
         if (opened === null) hold(at, null, "DOES_NOT_OPEN");
         else deposits.push({ opened, at, origin: "completed" });
       }
-      return rows.length > 0 || paid.length > 0;
+      return paid.length > 0;
     });
     if (counters.highest !== null)
-      depositLanes.push({ lane, highestCounter: counters.highest });
+      postingLanes.push({ lane, highestCounter: counters.highest });
     return counters.highest !== null;
   });
 
@@ -651,6 +662,7 @@ export async function restoreAccount(
     heldApart: heldApart.sort(byLeaf),
     keystoreAccounts,
     depositLanes,
+    postingLanes,
   };
 }
 
@@ -660,6 +672,7 @@ function hasActivity(r: RestoredAccount): boolean {
     r.heldApart.length > 0 ||
     r.keystoreAccounts.length > 0 ||
     r.depositLanes.length > 0 ||
+    r.postingLanes.length > 0 ||
     r.nextAddress > 0n
   );
 }

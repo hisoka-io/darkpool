@@ -796,6 +796,22 @@ describe("spend assembly", () => {
         value: 5n,
       }),
     ).rejects.toThrow(/was not issued by this spending key/);
+    await expect(
+      assembleDeposit({
+        spending: alice,
+        at: AT,
+        compliance: chain.ring.current().key,
+        to: a0,
+        keystore: null,
+        reservation: await DepositLane.openPosting(
+          new InMemoryDepositCounters(),
+          0n,
+          null,
+        ).reserve(),
+        assetId: ASSET,
+        value: 5n,
+      }),
+    ).rejects.toThrow(/takes a deposit lane's counter, not a posting lane's/);
     const reg = await registerKeystoreAccount(
       alice,
       { chainId: CHAIN, keystore: KEYSTORE, n: 0n, slot: 17n },

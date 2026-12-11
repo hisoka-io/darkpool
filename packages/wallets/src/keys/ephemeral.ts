@@ -111,9 +111,9 @@ export async function adaptorPostingEphemeral(
 }
 
 /**
- * A payee's posting for a public payer spends nothing, so, like a deposit, its ephemeral comes from a counter on the
- * device's lane (the same reservations as deposits, under its own label): a restore rebuilds both kinds at every
- * counter and counts the counter used when either landed.
+ * A payee's posting for a public payer spends nothing, so, like a deposit, its ephemeral comes from a counter on a
+ * lane of the device: a posting lane, with lanes, counters and a restore scan of its own, so a request never paid
+ * holds back no deposit.
  */
 export async function payeePostingEphemeral(
   fvk: FullViewingKey,

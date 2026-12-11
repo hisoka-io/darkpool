@@ -434,7 +434,7 @@ the refund, which pays the payer back: a removal of the posting verifier, and a 
 core was minted under. A relayer fee pairs with a completion by the posting's bound hash and its core.
 
 No signature in the posting: the owner's keys are public, so anyone can prove a core for them. The payee's wallet
-derives the ephemeral of every core it proves from its seed (a counter on the device's lane for a payee's posting, the
+derives the ephemeral of every core it proves from its seed (a counter on a posting lane for a payee's posting, the
 spend's `tau_int` and the core's index for an adaptor spend's; `docs/design/key-tree.md` section 6), so a seed-only
 restore opens every completed core, and a payer pays only a core its payee handed it. A core a third party proved for
 the payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment request carries the payee's

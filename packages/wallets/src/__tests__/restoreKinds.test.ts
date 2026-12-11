@@ -16,7 +16,12 @@ import {
   POOL_BLOCK,
 } from "./helpers/chainLogs";
 import { readPoolHistory } from "../state";
-import { adaptorPostingOutput, OutputError } from "../tx/outputs";
+import {
+  adaptorPostingOutput,
+  OutputError,
+  payeePostingOutput,
+} from "../tx/outputs";
+import { SCAN_GAP, ScanGapError } from "../keys/scan";
 
 // One wallet, one pool, one note kind per test: each kind the wallet can hold is rebuilt from the seed and the
 // pool's public history alone (no PSS, no saved state), with its origin, owner, holder and spend.
@@ -148,7 +153,7 @@ describe("seed-only restore of every note kind", () => {
     expect(own.output.note.owner).toBe(a0.owner);
   }, 60_000);
 
-  it("a public payment into a payee posting on a lane counter, at an address with no other note", async () => {
+  it("a public payment into a payee posting on a posting lane counter, at an address with no other note", async () => {
     const pool = await SimulatedPool.create(CHAIN, C1);
     const w = await wallet(ALICE);
     const carol = await wallet(CAROL);
@@ -186,10 +191,50 @@ describe("seed-only restore of every note kind", () => {
     expect(found.heldApart).toEqual([]);
     expect(view(found.notes)).toEqual(view(w.notes));
     expect(found.notes.filter((n) => n.origin === "completed")).toHaveLength(2);
-    expect(found.depositLanes).toEqual([{ lane: 1n, highestCounter: 3n }]);
+    expect(found.depositLanes).toEqual([{ lane: 1n, highestCounter: 0n }]);
+    expect(found.postingLanes).toEqual([{ lane: 1n, highestCounter: 1n }]);
     expect(found.nextAddress).toBe(6n);
     expect(paid.note.value).toBe(900n);
     expect(late.d).toBe(5n);
+  }, 60_000);
+
+  it("unpaid payment requests hold back no deposit, and a posting paid after unpaid ones is restored", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await wallet(ALICE);
+    const words = w.spending.recovery(TEST_POOL);
+    const a0 = await deriveAddress(w.gen, words, CHAIN, 0n);
+    const unpaid = [];
+    for (let i = 0n; i < SCAN_GAP.postingCounter; i++)
+      unpaid.push(await w.postingLane(0n).reserve());
+    await expect(w.postingLane(0n).reserve()).rejects.toThrow(ScanGapError);
+    const funds = await pool.deposit(w, a0, 0n, 10n, ASSET);
+    const deposit = await w.lane(1n).reserve();
+    await expect(
+      payeePostingOutput(w.fvk, deposit, a0, pool.compliance),
+    ).rejects.toThrow(/takes a posting lane's counter, not a deposit lane's/);
+    await expect(w.lane(1n).landed(unpaid[0])).rejects.toThrow(
+      /a posting reservation landed on a deposit lane/,
+    );
+    for (let i = 0n; i < SCAN_GAP.postingCounter - 1n; i++)
+      await w.postingLane(1n).reserve();
+    const paid = await pool.publicPayment(
+      w,
+      await deriveAddress(w.gen, words, CHAIN, 1n),
+      1n,
+      OTHER_ASSET,
+      70n,
+    );
+    const found = await restored(w, pool);
+    expect(found.heldApart).toEqual([]);
+    expect(view(found.notes)).toEqual(view(w.notes));
+    expect(found.notes.map((n) => n.leafIndex)).toEqual([
+      funds.leafIndex,
+      paid.leafIndex,
+    ]);
+    expect(found.depositLanes).toEqual([{ lane: 0n, highestCounter: 0n }]);
+    expect(found.postingLanes).toEqual([
+      { lane: 1n, highestCounter: SCAN_GAP.postingCounter - 1n },
+    ]);
   }, 60_000);
 
   async function swapSetup(opts: { makerAccount?: boolean } = {}) {
