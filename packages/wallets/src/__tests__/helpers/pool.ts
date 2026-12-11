@@ -529,7 +529,14 @@ export class SimulatedPool {
     const C = this.compliance;
     const postings = [];
     for (let k = 0; k < gains.length; k++) {
-      const posted = await adaptorPostingOutput(w.fvk, nf, BigInt(k), to, C);
+      const posted = await adaptorPostingOutput(
+        w.fvk,
+        nf,
+        BigInt(k),
+        input,
+        to,
+        C,
+      );
       postings.push(posted);
       this.#land(
         "posting",

@@ -232,15 +232,33 @@ async function mintPartial(
   };
 }
 
-/** The posting an adaptor spend names as core `coreIndex`, to the spender's own address `to`, under the spend's
- *  `tau_int`, so a seed-only restore opens the completed note. */
+/**
+ * The posting an adaptor spend names as core `coreIndex`, under the spend's `tau_int`, to `to`: the address `spender`
+ * (the spend's first input) sits at, in the spender's form. A seed-only restore opens a completed note only at that
+ * address, so any other address is refused.
+ */
 export async function adaptorPostingOutput(
   fvk: FullViewingKey,
   firstNullifier: bigint,
   coreIndex: bigint,
+  spender: OwnedNote,
   to: IssuedAddress,
   compliance: AffinePoint,
 ): Promise<{ output: MintedPartial; holder: NoteHolder }> {
+  const spenderAccount =
+    spender.holder.kind === "account" ? spender.holder.accountId : null;
+  const sameForm =
+    spender.holder.kind === "account"
+      ? to.ownerTag === spender.holder.ownerTag
+      : to.owner === spender.note.owner;
+  if (
+    to.d !== spender.d ||
+    (to.account?.accountId ?? null) !== spenderAccount ||
+    !sameForm
+  )
+    throw new OutputError(
+      `an adaptor posting goes to the spender's own address (d ${spender.d}, ${spenderAccount === null ? "key form" : `account ${spenderAccount}`}); address d ${to.d} in ${to.account === null ? "key form" : `account ${to.account.accountId}`} is another, which a seed-only restore would not open`,
+    );
   return mintPartial(
     await adaptorPostingEphemeral(
       await transactionSecrets(fvk, firstNullifier),

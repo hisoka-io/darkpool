@@ -12,7 +12,8 @@ import {
 import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
 import { withPartialAndModuleActions } from "./helpers/chainLogs";
 import { ComplianceKeyRing } from "../state/complianceKeys";
-import { ownedNullifier } from "../tx/outputs";
+import { ownedNullifier, selfOutputOf } from "../tx/outputs";
+import { keyOwner, packParents } from "../note/note";
 
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -656,6 +657,89 @@ describe("seed-only restore", () => {
     expect(found.notes.map((n) => [n.d, n.note.value])).toEqual([[2n, 20n]]);
     expect(found.heldApart).toEqual([
       expect.objectContaining({ d: 2n, reason: "OWNER_NOT_THIS_ADDRESS" }),
+    ]);
+  }, 60_000);
+
+  it("holds apart a change output its own spend minted under another owner tag, for a key and for an account holder", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await LiveWallet.of(
+      await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null),
+    );
+    const account = await pool.register(w, 0n, 7n);
+    const words = w.spending.recovery(TEST_POOL);
+    const a0 = await deriveAddress(w.gen, words, CHAIN, 0n);
+    const a1 = await deriveAddress(w.gen, words, CHAIN, 1n, {
+      accountId: account.leaf.accountId,
+    });
+    const keyFunds = await pool.deposit(w, a0, 0n, 100n, ASSET);
+    const accountFunds = await pool.deposit(w, a1, 1n, 200n, ASSET);
+    const forgedSpenders = [
+      {
+        ...keyFunds,
+        note: {
+          ...keyFunds.note,
+          owner: await keyOwner(
+            a0.address.authority,
+            a0.address.nkX,
+            a0.ownerTag + 1n,
+          ),
+        },
+      },
+      accountFunds.holder.kind === "account"
+        ? {
+            ...accountFunds,
+            holder: {
+              ...accountFunds.holder,
+              ownerTag: accountFunds.holder.ownerTag + 1n,
+            },
+          }
+        : accountFunds,
+    ];
+    const changes = [
+      await pool.withdraw(w, keyFunds, 10n),
+      await pool.withdraw(w, accountFunds, 20n),
+    ];
+    const history = pool.history();
+    const actions = [...history.actions];
+    for (const [k, forgedSpender] of forgedSpenders.entries()) {
+      const i = changes[k].mintedIn;
+      const action = history.actions[i];
+      const row = action.outputs[0];
+      const forged = await selfOutputOf(
+        w.fvk,
+        action.nullifiers[0],
+        0n,
+        forgedSpender,
+        pool.compliance,
+        packParents(forgedSpender.leafIndex, 0n),
+        {
+          assetId: forgedSpender.note.assetId,
+          value: changes[k].note.value,
+        },
+      );
+      expect(forged.output.note.owner).not.toBe(changes[k].note.owner);
+      actions[i] = {
+        ...action,
+        outputs: [
+          {
+            ...row,
+            leaf: forged.output.leaf,
+            ephX: forged.output.ephX,
+            ciphertext: forged.output.ciphertext,
+          },
+        ],
+      };
+    }
+    const honest = await restoreAccount(w.spending, pool.history());
+    expect(honest.heldApart).toEqual([]);
+    expect(
+      honest.notes.filter((n) => n.origin === "change").map((n) => n.d),
+    ).toEqual([0n, 1n]);
+    const found = await restoreAccount(w.spending, { ...history, actions });
+    expect(found.notes.filter((n) => n.origin === "change")).toEqual([]);
+    expect(found.heldApart).toEqual([
+      expect.objectContaining({ d: 0n, reason: "OWNER_NOT_THIS_ADDRESS" }),
+      expect.objectContaining({ d: 1n, reason: "OWNER_NOT_THIS_ADDRESS" }),
     ]);
   }, 60_000);
 

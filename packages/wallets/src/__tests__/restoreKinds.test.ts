@@ -16,6 +16,7 @@ import {
   POOL_BLOCK,
 } from "./helpers/chainLogs";
 import { readPoolHistory } from "../state";
+import { adaptorPostingOutput, OutputError } from "../tx/outputs";
 
 // One wallet, one pool, one note kind per test: each kind the wallet can hold is rebuilt from the seed and the
 // pool's public history alone (no PSS, no saved state), with its origin, owner, holder and spend.
@@ -30,6 +31,7 @@ const CHAIN = 31337n;
 const ASSET = 0xa11cen + CHAIN * (1n << 160n);
 const OTHER_ASSET = 0xb0b0n + CHAIN * (1n << 160n);
 const C1 = 0xc0ffeen;
+const OTHER_POOL = "0x00000000000000000000000000000000000000b2";
 
 async function wallet(phrase: string): Promise<LiveWallet> {
   return LiveWallet.of(
@@ -115,6 +117,35 @@ describe("seed-only restore of every note kind", () => {
     expect(note.note.owner).toBe(a1.owner);
     const next = await pool.withdraw(w, w.noteAt(note.leafIndex), 2n);
     expect((await restored(w, pool)).notes.at(-1)?.note).toEqual(next.note);
+  }, 60_000);
+
+  it("an adaptor posting to any address but the spender's own is refused before it is proved", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await wallet(ALICE);
+    const account = await pool.register(w, 0n, 7n);
+    const words = w.spending.recovery(TEST_POOL);
+    const a0 = await deriveAddress(w.gen, words, CHAIN, 0n);
+    const funds = await pool.deposit(w, a0, 0n, 300n, ASSET);
+    const other = [
+      await deriveAddress(w.gen, words, CHAIN, 1n),
+      await deriveAddress(w.gen, words, CHAIN, 0n, {
+        accountId: account.leaf.accountId,
+      }),
+      await deriveAddress(w.gen, w.spending.recovery(OTHER_POOL), CHAIN, 0n),
+    ];
+    for (const to of other)
+      await expect(
+        adaptorPostingOutput(w.fvk, 1n, 0n, funds, to, pool.compliance),
+      ).rejects.toThrow(OutputError);
+    const own = await adaptorPostingOutput(
+      w.fvk,
+      1n,
+      0n,
+      funds,
+      a0,
+      pool.compliance,
+    );
+    expect(own.output.note.owner).toBe(a0.owner);
   }, 60_000);
 
   it("a public payment into a payee posting on a lane counter, at an address with no other note", async () => {
