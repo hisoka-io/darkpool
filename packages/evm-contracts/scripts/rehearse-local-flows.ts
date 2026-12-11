@@ -1,8 +1,9 @@
 /**
  * The user and emergency flows of a fresh deployment on a local development chain, with real proofs from the prover:
- *   0. the deploy's governance batch (standby keystore, Kage module registration, entry policy and caps) scheduled
- *      through Gov Safe -> Timelock, refused before the stage-0 delay, executed after it, with the funding readiness
- *      checks (scripts/funding-readiness.ts) open before and holding after,
+ *   0. the guardian's launch soft pause (a deposit refused under it), then the deploy's governance batch (standby
+ *      keystore, Kage module registration, entry policy and caps, the pool's unpause) scheduled through Gov Safe ->
+ *      Timelock, refused before the stage-0 delay, executed after it, with the funding readiness checks
+ *      (scripts/funding-readiness.ts) open before and holding after,
  *   1. deposit, 2. private transfer, 3. withdraw, 4. split, then join of the two halves,
  *   5. a keystore account: registered with a recovery key, a deposit to it and a spend under the keystore root,
  *   6. a spend-key rotation that goes live after 48 h (the new key refused before), then a recovery cancelled by the
@@ -25,7 +26,7 @@
  *  14. declareCryptographicEmergency refused for the council Safe and an outside account, declared by the guardian
  *      Safe, refused a second time; the readiness check naming the standby keystore stale once the live keystore has
  *      moved past its seed for a root window.
- * The pool's balance of each asset equals its unspent notes plus its open escrows at the end. Every check compares
+ * At the end no escrow is open and the pool's balance of each asset equals its unspent notes. Every check compares
  * chain state with the expected value and throws on the first mismatch, so the run exits non-zero. Run by
  * scripts/rehearse-local.sh after deploy.ts.
  *
@@ -676,9 +677,9 @@ async function main(): Promise<void> {
   const readiness = readinessRecord(record);
   const queued = governanceQueue(record);
   check(
-    "queued batch holds the standby, the Kage registration and the entry policy",
+    "queued batch holds the standby, the Kage registration, the entry policy and the pool's opening",
     queued.labels.length,
-    5,
+    6,
   );
   const openBefore = (await fundingReadiness(readiness, ethers.provider))
     .filter((c) => !c.ok)
@@ -693,12 +694,40 @@ async function main(): Promise<void> {
     await pool.assetPolicy(),
     ethers.ZeroAddress,
   );
+  const launchPauseTx = await safeCall(
+    "guardian launch pause",
+    guardianSafe,
+    poolAddr,
+    iface.encodeFunctionData("pause"),
+    keys,
+    submitter,
+  );
+  gas.push({
+    step: "launch soft pause (guardian Safe)",
+    ...asRow(launchPauseTx),
+  });
+  const launchDeposit = await revertName(
+    pool
+      .connect(alice)
+      .deposit.staticCall(
+        "0x",
+        new Array(STATEMENT_LENGTH[CIRCUIT.DEPOSIT]).fill(ethers.ZeroHash),
+        OPEN_CONTEXT,
+      ),
+    iface,
+  );
+  check(
+    "deposit before the batch, under the launch pause, refused with",
+    launchDeposit.name,
+    "EnforcedPause",
+  );
   const queueRun = await governThroughTimelock({
     label: "deploy queue",
     batch: queued.batch,
     expectedOperationId: queued.operationId,
   });
   gas.push(...queueRun);
+  check("pool open once the batch has run", await pool.paused(), false);
   const readyAfter = await fundingReadiness(readiness, ethers.provider);
   for (const c of readyAfter) {
     check(`funding readiness: ${c.label}`, c.ok ? "ok" : c.detail, "ok");

@@ -23,8 +23,9 @@
  *
  * What it queues: every addition the deployer may not make (the registry's standby keystore, the Kage module
  * registration through the registry, the entry policy's listings and its installation on the pool) is written to the
- * record as one Timelock batch with its operation id. The Gov Safe schedules it after the deploy; until it executes,
- * the pool takes no funds.
+ * record as one Timelock batch with its operation id, ending with the pool's unpause. Right after the deploy the
+ * Guardian Safe soft-pauses the pool and the Gov Safe schedules the batch. The unpause reverts on an unpaused pool,
+ * so the batch cannot execute until the pause is in place, and the pool takes no entry until the batch has run.
  *
  * Governance:
  *   - OZ TimelockController (TIMELOCK_MIN_DELAY_SECS, default 7 days: the stage-0 exit window in
@@ -1801,7 +1802,7 @@ export type EntryPolicyMode = "off" | "allowlist" | "denylist";
 
 export interface EntryPolicyInputs {
   readonly mode: EntryPolicyMode;
-  /** Pool-balance cap per asset in raw token units (uint128); 0 is uncapped. */
+  /** Pool-balance cap per asset in raw token units (uint128); 0 is uncapped and accepted on the local chain only. */
   readonly caps: ReadonlyMap<string, bigint>;
 }
 
@@ -1859,6 +1860,11 @@ export function entryPolicyInputs(
       const value = BigInt(cap);
       if (value > UINT128_MAX) {
         throw new Error(`ENTRY_CAPS.${token}=${cap} exceeds uint128.`);
+      }
+      if (value === 0n && !local) {
+        throw new Error(
+          `ENTRY_CAPS.${token}=0 would list the asset uncapped (AssetEntryPolicy reads 0 as no cap); give its raw-unit cap.`,
+        );
       }
       const address = ethers.getAddress(token);
       if (caps.has(address)) {
@@ -2842,6 +2848,14 @@ export async function deploy(
       ]),
     });
   }
+  // Last, so the pool opens only with every call above in force. `unpause` reverts on a pool that is not paused,
+  // so the batch executes only after the guardian's launch soft pause: no entry lands before the guards do.
+  governanceCalls.push({
+    label: "open the pool: lift the guardian's launch soft pause",
+    target: darkPoolAddr,
+    value: "0",
+    data: darkPool.interface.encodeFunctionData("unpause"),
+  });
   const batch = governanceBatch(governanceCalls, ethers.id(baseName));
 
   const recordedCoreContracts: Record<string, string> = {
@@ -3799,8 +3813,9 @@ export async function deploy(
             { owners: safe.owners, threshold: Number(safe.threshold) },
           ]),
         ),
-        // The calls the Gov Safe schedules as one Timelock batch right after this deploy. Until it executes, the
-        // registry has no standby keystore and the entry policy is not installed: no funds before then.
+        // The calls the Gov Safe schedules as one Timelock batch right after this deploy, once the guardian has
+        // soft-paused the pool. Until it executes, the registry has no standby keystore, the entry policy is not
+        // installed and the pool stays paused.
         queue: {
           calls: governanceCalls,
           batch,
@@ -3981,7 +3996,11 @@ export async function deploy(
   }
   console.log();
   console.log(
-    `GOVERNANCE BATCH (Gov Safe schedules it on the Timelock now; executes after ${timelockMinDelay}s; no funds before):`,
+    `LAUNCH PAUSE (now, before anything else): Guardian Safe ${guardianSafe} calls DarkPool.pause() on ${darkPoolAddr}. ` +
+      "Until then the pool admits entries with no policy; the batch below cannot execute without it.",
+  );
+  console.log(
+    `GOVERNANCE BATCH (Gov Safe schedules it on the Timelock now; executes after ${timelockMinDelay}s and opens the pool):`,
   );
   governanceCalls.forEach((call, i) =>
     console.log(`  ${i + 1}. ${call.label}: target ${call.target}`),

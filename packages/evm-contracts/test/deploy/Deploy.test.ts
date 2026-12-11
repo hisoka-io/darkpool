@@ -209,12 +209,13 @@ describe("deploy.ts on the in-process chain", function () {
     ).to.equal(false);
   });
 
-  it("queues the standby, the listings and the policy install as one Timelock batch the Gov Safe can execute", async function () {
+  it("queues the standby, the listings, the policy install and the pool's opening as one Timelock batch", async function () {
     const { calls, batch } = record.governance.queue;
     expect(calls.map((c) => c.label)).to.deep.equal([
       "set the seeded successor as the registry's standby keystore",
       `list ${token} at 1000000000 raw units`,
       "install the entry policy on the pool",
+      "open the pool: lift the guardian's launch soft pause",
     ]);
     const timelock = await ethers.getContractAt(
       "TimelockController",
@@ -250,7 +251,7 @@ describe("deploy.ts on the in-process chain", function () {
         .map((c) => c.label);
     expect(await open()).to.deep.equal([
       "governance batch executed",
-      "registry standby is the seeded successor",
+      "registry holds a standby keystore",
       "pool consults the recorded entry policy",
       `asset ${token} admitted at its recorded cap`,
     ]);
@@ -266,16 +267,21 @@ describe("deploy.ts on the in-process chain", function () {
         STAGE0,
       );
     await time.increase(STAGE0);
-    await timelock
-      .connect(gov)
-      .executeBatch(
-        batch.targets,
-        batch.values,
-        batch.payloads,
-        batch.predecessor,
-        batch.salt,
-      );
+    const args = [
+      batch.targets,
+      batch.values,
+      batch.payloads,
+      batch.predecessor,
+      batch.salt,
+    ] as const;
+    // The batch opens the pool, so it cannot run before the guardian's launch pause has shut it.
+    await expect(
+      timelock.connect(gov).executeBatch.staticCall(...args),
+    ).to.be.revertedWithCustomError(pool, "ExpectedPause");
+    await pool.connect(guardian).pause();
+    await timelock.connect(gov).executeBatch(...args);
 
+    expect(await pool.paused()).to.equal(false);
     expect(await registry.standbyKeystore()).to.equal(record.keystore.standby);
     expect(await pool.assetPolicy()).to.equal(
       record.contracts.assetEntryPolicy,
@@ -285,9 +291,37 @@ describe("deploy.ts on the in-process chain", function () {
     expect(rule.cap).to.equal(1_000_000_000n);
     expect(await open()).to.deep.equal([]);
 
-    // The council's failover now reaches the seeded successor, and only it; readiness reads the failover as open.
+    // Governance replaces the standby with a freshly seeded successor; readiness follows the chain, not the record.
+    const live = await ethers.getContractAt("Keystore", record.keystore.live);
+    const refreshed = await (
+      await ethers.getContractFactory("SeededKeystore")
+    ).deploy(
+      await live.registerVerifier(),
+      await live.rotateVerifier(),
+      await live.rootWindow(),
+      record.keystore.live,
+      await live.currentRoot(),
+    );
+    const refreshedAddr = await refreshed.getAddress();
+    const setStandby = registry.interface.encodeFunctionData(
+      "setStandbyKeystore",
+      [refreshedAddr],
+    );
+    const salt = ethers.id("refresh the standby");
+    const target = await registry.getAddress();
+    await timelock
+      .connect(gov)
+      .schedule(target, 0, setStandby, ethers.ZeroHash, salt, STAGE0);
+    await time.increase(STAGE0);
+    await timelock
+      .connect(gov)
+      .execute(target, 0, setStandby, ethers.ZeroHash, salt);
+    expect(await registry.standbyKeystore()).to.equal(refreshedAddr);
+    expect(await open()).to.deep.equal([]);
+
+    // The council's failover now reaches the standby, and only it; readiness reads the failover as open.
     await registry.connect(council).failoverKeystore();
-    expect((await pool.spendContext())[0]).to.equal(record.keystore.standby);
+    expect((await pool.spendContext())[0]).to.equal(refreshedAddr);
     expect(await open()).to.deep.equal([
       "pool spends through the recorded keystore",
       "standby continues the keystore the pool spends through",

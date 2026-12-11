@@ -3,9 +3,9 @@
  * every addition the deployer may not make as one Timelock batch; the pool opens for funds only once that batch has
  * executed and each of its effects holds:
  *   - the Timelock operation of the recorded batch is done;
- *   - the registry's standby keystore is the recorded seeded successor, its predecessor is the keystore the pool
- *     spends through, and its seed root is still a recent root of that keystore (otherwise a failover would revive
- *     keys rotated since the seed: governance seeds a fresh standby first);
+ *   - the registry holds a standby keystore (the one the deploy seeded, or any later replacement governance set)
+ *     whose predecessor is the keystore the pool spends through and whose seed root is still a recent root of that
+ *     keystore (otherwise a failover would revive keys rotated since the seed);
  *   - with an entry policy, the pool consults the recorded policy and every recorded asset is admitted at its cap;
  *   - with a queued Kage registration, the pool holds the settlement module on the recorded verifier and the registry
  *     maps that verifier to the module.
@@ -173,11 +173,11 @@ export async function fundingReadiness(
     record.liveKeystore,
   );
   const standby = await registry.standbyKeystore();
-  add(
-    "registry standby is the seeded successor",
-    standby,
-    record.standbyKeystore,
-  );
+  checks.push({
+    label: "registry holds a standby keystore",
+    ok: standby !== ethers.ZeroAddress,
+    detail: `got ${standby}, deployed with ${record.standbyKeystore}`,
+  });
   if (standby !== ethers.ZeroAddress) {
     const seeded = SeededKeystore__factory.connect(standby, provider);
     add(
