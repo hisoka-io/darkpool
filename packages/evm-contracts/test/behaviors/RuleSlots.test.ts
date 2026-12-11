@@ -115,17 +115,15 @@ describe("Rule slots: each family's rule id behind the same entrypoint", functio
       .to.be.revertedWithCustomError(f.darkPool, "VerifierUnset")
       .withArgs(RULE_DEPOSIT);
 
-    const reverting = await (
-      await (await ethers.getContractFactory("RevertingVerifier")).deploy()
-    ).getAddress();
+    const revertingVerifier = await (
+      await ethers.getContractFactory("RevertingVerifier")
+    ).deploy();
+    const reverting = await revertingVerifier.getAddress();
     await f.darkPool.connect(f.upgrader).setVerifier(RULE_DEPOSIT, reverting);
     expect(await f.darkPool.verifier(RULE_DEPOSIT)).to.equal(reverting);
     await expect(
       f.darkPool.deposit("0x", await depositFor(f, RULE_DEPOSIT), OPEN_CONTEXT),
-    ).to.be.revertedWithCustomError(
-      await ethers.getContractAt("RevertingVerifier", reverting),
-      "VerifierNotConfigured",
-    );
+    ).to.be.revertedWithCustomError(revertingVerifier, "VerifierNotConfigured");
     await f.darkPool.deposit(
       "0x",
       await depositFor(f, CIRCUIT.DEPOSIT),
