@@ -67,24 +67,24 @@ function corruptProof(proof: Uint8Array): string {
 
 type Submit = (proof: Uint8Array | string, pi: string[]) => Promise<unknown>;
 
-/** The pristine proof is accepted (simulated) while every single change to it is refused, so a refusal comes from
- *  the change, never from stale state, and the root stays where it was. */
+/** The pristine proof is accepted while every single change to it is refused, all simulated at one state, so a
+ *  refusal comes from the change, never from stale state, and the root stays where it was. Refusals are checked as
+ *  simulated calls because a JSON-RPC node such as anvil mines a failing transaction instead of throwing. */
 async function assertEveryInputBound(
   ks: Keystore,
-  accept: Submit,
-  submit: Submit,
+  simulate: Submit,
   p: Proof,
 ): Promise<void> {
   const before = await ks.currentRoot();
-  await accept(p.proof, p.publicInputs);
-  await expect(submit(corruptProof(p.proof), p.publicInputs)).to.be.reverted;
+  await simulate(p.proof, p.publicInputs);
+  await expect(simulate(corruptProof(p.proof), p.publicInputs)).to.be.reverted;
   for (let i = 0; i < p.publicInputs.length; i++) {
     const pi = [...p.publicInputs];
     pi[i] = word(BigInt(pi[i]) + 1n);
-    await expect(submit(p.proof, pi), `public input [${i}]`).to.be.reverted;
+    await expect(simulate(p.proof, pi), `public input [${i}]`).to.be.reverted;
     pi[i] = word(BigInt(p.publicInputs[i]) + BN254_FR);
     await expect(
-      submit(p.proof, pi),
+      simulate(p.proof, pi),
       `public input [${i}] + BN254_Fr`,
     ).to.be.revertedWithCustomError(ks, "NonCanonicalField");
   }
@@ -216,7 +216,6 @@ describe("Keystore with real proofs", function () {
     await assertEveryInputBound(
       ks,
       (p, pi) => ks.register.staticCall(p, pi),
-      (p, pi) => ks.register(p, pi),
       proof,
     );
     await land("register", KAT.slot, alice, () =>
@@ -224,7 +223,7 @@ describe("Keystore with real proofs", function () {
     );
     expect(await ks.currentRoot()).to.equal(KAT.rootRegistered);
     await expect(
-      ks.register(proof.proof, proof.publicInputs),
+      ks.register.staticCall(proof.proof, proof.publicInputs),
     ).to.be.revertedWithCustomError(ks, "StaleKeystoreRoot");
   });
 
@@ -260,6 +259,7 @@ describe("Keystore with real proofs", function () {
       now,
     });
     const tx = await ks.rotate(proof.proof, proof.publicInputs);
+    gas["rotate schedule"] = ((await tx.wait()) as { gasUsed: bigint }).gasUsed;
     await expect(tx)
       .to.emit(ks, "LeafWritten")
       .withArgs(
@@ -273,7 +273,6 @@ describe("Keystore with real proofs", function () {
         now + 172_800n,
         word(BigInt(proof.publicInputs[5])),
       );
-    gas["rotate schedule"] = ((await tx.wait()) as { gasUsed: bigint }).gasUsed;
     await tree.set(KAT.slot, await leafHash(next));
     expect(await ks.currentRoot()).to.equal(word(tree.root()));
     alice = next;
@@ -293,13 +292,15 @@ describe("Keystore with real proofs", function () {
     await assertEveryInputBound(
       ks,
       (p, pi) => ks.rotate.staticCall(p, pi),
-      (p, pi) => ks.rotate(p, pi),
       proof,
     );
   });
 
   it("keeps the pre-schedule root spendable for the window, for proofs made while it was current", async function () {
     const at = await ks.supersededAt(preScheduleRoot);
+    // A block after the schedule, so a proof time just past its tolerance is still inside the call's own window on
+    // any node (anvil simulates at the latest block, hardhat at a pending one).
+    await time.increase(1);
     await ks.requireSpendable(preScheduleRoot, at);
     await expect(ks.requireSpendable(preScheduleRoot, at + BigInt(TOL) + 1n))
       .to.be.revertedWithCustomError(ks, "ProofAfterRootSuperseded")
@@ -354,7 +355,7 @@ describe("Keystore with real proofs", function () {
     );
     bob = bobNext.next;
     await expect(
-      ks.rotate(first.proof.proof, first.proof.publicInputs),
+      ks.rotate.staticCall(first.proof.proof, first.proof.publicInputs),
     ).to.be.revertedWithCustomError(ks, "StaleKeystoreRoot");
 
     // The signature binds the recovery's eta, so it re-proves at its signed time, never at another.
@@ -382,6 +383,7 @@ describe("Keystore with real proofs", function () {
       signature: first.signature,
     });
     const tx = await ks.rotate(again.proof.proof, again.proof.publicInputs);
+    gas["rotate recover"] = ((await tx.wait()) as { gasUsed: bigint }).gasUsed;
     await expect(tx)
       .to.emit(ks, "LeafWritten")
       .withArgs(
@@ -395,7 +397,6 @@ describe("Keystore with real proofs", function () {
         now + 172_800n,
         word(BigInt(again.proof.publicInputs[5])),
       );
-    gas["rotate recover"] = ((await tx.wait()) as { gasUsed: bigint }).gasUsed;
     await tree.set(KAT.slot, await leafHash(again.next));
     expect(await ks.currentRoot()).to.equal(word(tree.root()));
     expect(again.next.spendCommit).to.equal(alice.spendCommit);
