@@ -39,6 +39,7 @@ import {
   type Owned,
   type Spender,
 } from "../helpers/noteActions";
+import { unlimitedOutflow } from "../helpers/poolGuards";
 import { REAL_KEYSTORE_WINDOW, RealProofPool } from "../helpers/realProofPool";
 
 // One pool on the generated verifiers, wired to a verifier registry under a timelocked governor, with the Kage
@@ -126,6 +127,7 @@ export async function deployKageChain(
   ).deploy("Want", "WANT", 18)) as unknown as MockERC20;
   await tokenB.mint(admin.address, 10n ** 24n);
   await tokenB.connect(admin).approve(rp.addresses.pool, 10n ** 24n);
+  await unlimitedOutflow(rp.pool, await tokenB.getAddress(), upgrader.address);
   const kageVerifier = await (
     await (
       await ethers.getContractFactory(

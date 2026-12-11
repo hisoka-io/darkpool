@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ethers, upgrades } from "hardhat";
+import { takeSnapshot } from "@nomicfoundation/hardhat-network-helpers";
 import {
   AbiCoder,
   keccak256,
@@ -276,6 +277,76 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     );
     for (let i = 0n; i < 3n; i++)
       expect(await slotValue(proxyAddr, addSlot(windowSlot, i))).to.equal(0n);
+  });
+
+  it("keeps the freeze after the windows: its packed times, key root, spent secrets and commitments, then the second-proof records", async function () {
+    const governance = poolGuards(
+      darkpool.connect(await ethers.getSigner(upgrader)),
+    );
+    const anyone = poolGuards(darkpool.connect(outsider));
+    const snapshot = await takeSnapshot();
+    const freezeBase = addSlot(EXPECTED.outflow, 3n);
+    for (let i = 0n; i < 5n; i++)
+      expect(await slotValue(proxyAddr, addSlot(freezeBase, i))).to.equal(0n);
+    const now = BigInt((await ethers.provider.getBlock("latest"))!.timestamp);
+    const sunsetAt = now + 30n * 86_400n;
+    await governance.setFreezeSunset(sunsetAt);
+    expect(await slotValue(proxyAddr, freezeBase)).to.equal(sunsetAt << 128n);
+    const [shareOne, shareTwo] = [
+      ethers.id("share one"),
+      ethers.id("share two"),
+    ];
+    const leaf = keccak256(
+      keccak256(abi.encode(["bytes32", "bytes32"], [shareOne, shareTwo])),
+    );
+    await governance.setFreezeKeyRoot(leaf);
+    expect(await slotValue(proxyAddr, addSlot(freezeBase, 1n))).to.equal(
+      BigInt(leaf),
+    );
+    const trigger = ethers.id("C1");
+    const commitment = keccak256(
+      abi.encode(
+        ["bytes32", "bytes32", "bytes32", "bytes32"],
+        [shareOne, shareTwo, trigger, ZeroHash],
+      ),
+    );
+    const committed = await (await anyone.commitFreeze(commitment)).wait();
+    expect(
+      await slotValue(
+        proxyAddr,
+        mappingSlot("bytes32", commitment, addSlot(freezeBase, 3n)),
+      ),
+    ).to.equal(BigInt(committed!.blockNumber));
+    const revealed = await (
+      await anyone.revealFreeze(shareOne, shareTwo, [], trigger, ZeroHash)
+    ).wait();
+    expect(
+      await slotValue(
+        proxyAddr,
+        mappingSlot("bytes32", leaf, addSlot(freezeBase, 2n)),
+      ),
+    ).to.equal(1n);
+    const raisedAt = BigInt(
+      (await ethers.provider.getBlock(revealed!.blockNumber))!.timestamp,
+    );
+    const until = raisedAt + 8n * 86_400n;
+    const nextAt = until + 7n * 86_400n;
+    expect(await slotValue(proxyAddr, freezeBase)).to.equal(
+      (sunsetAt << 128n) | (nextAt << 64n) | until,
+    );
+    const word = toBeHex(12345n, 32);
+    const recordSlot = mappingSlot(
+      "bytes32",
+      word,
+      addSlot(EXPECTED.outflow, 7n),
+    );
+    await ethers.provider.send("hardhat_setStorageAt", [
+      proxyAddr,
+      recordSlot,
+      toBeHex(BigInt(verifiers[0]), 32),
+    ]);
+    expect(await anyone.secondProof(word)).to.equal(verifiers[0]);
+    await snapshot.restore();
   });
 
   it("stores a registered settlement module as one packed word at its mapping slot in the settlement namespace", async function () {
