@@ -763,7 +763,7 @@ export async function assembleTransfer(
     );
   const time = spendTime(view);
   try {
-    assertPayable(payee, args.at.chainId, time.now);
+    assertPayable(payee, args.at.chainId, args.at.pool, time.now);
   } catch (err) {
     if (err instanceof AddressDecodeError)
       throw new AssemblyError(

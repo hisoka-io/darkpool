@@ -81,12 +81,17 @@ describe("Group spends end to end with real proofs", function () {
     keys: readonly GjkrKeyShare[],
     signers: bigint[],
   ): Promise<{ spender: Spender; issued: IssuedAddress }> {
-    const key = await groupSpendKey(membership.viewing, {
+    const key = await groupSpendKey(membership.viewing, rp.addresses.pool, {
       chainId: rp.chainId,
       d: 0n,
       account: null,
     });
-    const issued = await groupAddress(membership.viewing, rp.chainId, 0n);
+    const issued = await groupAddress(
+      membership.viewing,
+      rp.chainId,
+      rp.addresses.pool,
+      0n,
+    );
     const threshold = membership.post.threshold;
     const spender: Spender = {
       ak: key.authority,
@@ -287,7 +292,7 @@ describe("Group spends end to end with real proofs", function () {
     const membership = await acceptGroupPost(first.post, at, {
       copyKeySecret: (await seeds[0].groupCopyKey(0n, null)).secret,
     });
-    const key = await groupSpendKey(membership.viewing, {
+    const key = await groupSpendKey(membership.viewing, rp.addresses.pool, {
       chainId: rp.chainId,
       d: 0n,
       account: null,
@@ -370,16 +375,25 @@ describe("Group spends end to end with real proofs", function () {
       first.secret,
     ]);
     const oldMembership = restored.groups[0].membership;
-    const oldIssued = await groupAddress(oldMembership.viewing, rp.chainId, 0n);
+    const oldIssued = await groupAddress(
+      oldMembership.viewing,
+      rp.chainId,
+      rp.addresses.pool,
+      0n,
+    );
     if (removedView.receipt === undefined) throw new Error("sweep not landed");
     expect(
       await discover(removedView.receipt, oldMembership, oldIssued),
     ).to.equal(null);
-    const oldKey = await groupSpendKey(oldMembership.viewing, {
-      chainId: rp.chainId,
-      d: 0n,
-      account: null,
-    });
+    const oldKey = await groupSpendKey(
+      oldMembership.viewing,
+      rp.addresses.pool,
+      {
+        chainId: rp.chainId,
+        d: 0n,
+        account: null,
+      },
+    );
     expect(oldKey.owner).to.not.equal(notes.swept.note.owner);
     expect(oldKey.nk).to.not.equal(groups.second.spender.nk);
   });
@@ -397,11 +411,15 @@ describe("Group spends end to end with real proofs", function () {
     const restored = await restoreGroupsFromStore(store);
     expect(restored.refused).to.deep.equal([]);
     expect(restored.groups[0].membership.secret).to.equal(second.secret);
-    const key = await groupSpendKey(restored.groups[0].membership.viewing, {
-      chainId: rp.chainId,
-      d: 0n,
-      account: null,
-    });
+    const key = await groupSpendKey(
+      restored.groups[0].membership.viewing,
+      rp.addresses.pool,
+      {
+        chainId: rp.chainId,
+        d: 0n,
+        account: null,
+      },
+    );
     expect(key.owner).to.equal(notes.swept.note.owner);
   });
 });

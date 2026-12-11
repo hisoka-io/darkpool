@@ -678,7 +678,7 @@ describe("group spends and removal", () => {
   it("any 2 of 3 sign a spend that verifies under the group address's authority; one member alone cannot", async () => {
     const g = await createGroup();
     const { viewing } = await acceptGroupPost(g.post, AT, expectation(g, 0));
-    const key = await groupSpendKey(viewing, SPEND_AT);
+    const key = await groupSpendKey(viewing, TEST_POOL, SPEND_AT);
     expect(key.authority).not.toEqual(g.post.gpk);
     for (const signers of [
       [1n, 2n],
@@ -714,9 +714,12 @@ describe("group spends and removal", () => {
     const g = await createGroup();
     const { viewing } = await acceptGroupPost(g.post, AT, expectation(g, 0));
     await expect(
-      groupSpendKey(viewing, { ...SPEND_AT, account: { accountId: 7n } }),
+      groupSpendKey(viewing, TEST_POOL, {
+        ...SPEND_AT,
+        account: { accountId: 7n },
+      }),
     ).rejects.toMatchObject({ reason: "MALFORMED" });
-    const key = await groupSpendKey(viewing, SPEND_AT);
+    const key = await groupSpendKey(viewing, TEST_POOL, SPEND_AT);
     await expect(
       groupSpendSignature(key, M, { R: { x: 1n, y: 1n }, z: 1n }),
     ).rejects.toMatchObject({ reason: "MALFORMED" });
@@ -762,8 +765,8 @@ describe("group spends and removal", () => {
     });
     for (const field of ["nk", "v", "dk", "int", "ovk"] as const)
       expect(stay.viewing[field]).not.toBe(old.viewing[field]);
-    const newKey = await groupSpendKey(stay.viewing, SPEND_AT);
-    const oldKey = await groupSpendKey(old.viewing, SPEND_AT);
+    const newKey = await groupSpendKey(stay.viewing, TEST_POOL, SPEND_AT);
+    const oldKey = await groupSpendKey(old.viewing, TEST_POOL, SPEND_AT);
     expect(newKey.owner).not.toBe(oldKey.owner);
     expect(newKey.nk).not.toBe(oldKey.nk);
     await expect(

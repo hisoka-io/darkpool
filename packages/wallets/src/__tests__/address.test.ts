@@ -35,9 +35,10 @@ const REMOVED = [
 ];
 
 const GOLDEN_KEY_ADDRESS =
-  "hiso1qyqqqqqqqqqqqqgpyz92r3wq44sv7wkmf47aqu7w0hmk6m9ef8zqptyzqem4ynznecvd5q3qrx7mm5gewpagqetgem6d8zgj5zlgkky0eq2umy5c284rhga0u0zsxgqak7nlapcn54dq9xyfgps69t0d9jqn3zuclwd4kae2jmwp6edz0zqjqtyqjavef06tf2wdr0542m0cww6ced5knqlhjr6cl0pqafd5uhnj9nnerh";
+  "hiso1qyqqqqqqqqqqqqgpyz92r3wq44sv7wkmf47aqu7w0hmk6m9ef8zqptyzqem4ynznecvd5q3qrx7mm5gewpagqetgem6d8zgj5zlgkky0eq2umy5c284rhga0u0zsxgqak7nlapcn54dq9xyfgps69t0d9jqn3zuclwd4kae2jmwp6edz0zqjqtyqjavef06tf2wdr0542m0cww6ced5knqlhjr6cl0pqafd5uhnjsg2qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzcsdc4a7p";
 // The same address assembled by hand from the key tree's golden vectors: version 1, chain id 1, then AK_d.x with its
-// odd y in the top bit, NK_d.x, V_d.x and the recovery word R_d (item 0x81), each behind a type and a 32-byte length.
+// odd y in the top bit, NK_d.x, V_d.x and the recovery word R_d (item 0x81), each behind a type and a 32-byte length,
+// then the pool the recovery word belongs to (item 0x82, 20 bytes).
 const GOLDEN_KEY_PAYLOAD =
   "01" +
   "0000000000000001" +
@@ -48,7 +49,9 @@ const GOLDEN_KEY_PAYLOAD =
   "0320" +
   "1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278" +
   "8120" +
-  "2c80975994bf4b4a9cd1be9556df873b58cb696983f790f58fbc20ea5b4e5e72";
+  "2c80975994bf4b4a9cd1be9556df873b58cb696983f790f58fbc20ea5b4e5e72" +
+  "8214" +
+  "00000000000000000000000000000000000000b1";
 
 async function issuer() {
   const spending = await SpendingKey.derive(SK_ROOT, 0n);
@@ -114,12 +117,12 @@ describe("payment address string", () => {
     expect(await decodeAddress(accountText.toUpperCase())).toEqual(
       account.address,
     );
-    // version, chain id, four 32-byte items with 2-byte headers (AK, NK, V, recovery word), plus the handle for an
-    // account: 145 and 179 bytes, 243 and 298 characters
-    expect(payloadOf(keyText).length).toBe(1 + 8 + 4 * 34);
-    expect(payloadOf(accountText).length).toBe(1 + 8 + 5 * 34);
-    expect(keyText.length).toBe(243);
-    expect(accountText.length).toBe(298);
+    // version, chain id, four 32-byte items with 2-byte headers (AK, NK, V, recovery word) and the 20-byte pool, plus
+    // the handle for an account: 167 and 201 bytes, 279 and 333 characters
+    expect(payloadOf(keyText).length).toBe(1 + 8 + 4 * 34 + 22);
+    expect(payloadOf(accountText).length).toBe(1 + 8 + 5 * 34 + 22);
+    expect(keyText.length).toBe(279);
+    expect(accountText.length).toBe(333);
   });
 
   it("refuses every string of the removed format, before parsing it as anything", async () => {
@@ -154,7 +157,7 @@ describe("payment address string", () => {
     expect(await reason(withPayload(v2))).toBe("VERSION");
     const mustUnderstand = Uint8Array.from([
       ...base,
-      ...item(0x82, Uint8Array.of(1)),
+      ...item(0x83, Uint8Array.of(1)),
     ]);
     expect(await reason(withPayload(mustUnderstand))).toBe("MUST_UNDERSTAND");
     const optional = Uint8Array.from([
@@ -218,6 +221,34 @@ describe("payment address string", () => {
         ),
       ),
     ).toBe("ITEM_ORDER");
+    const pool = Array.from(base.slice(9 + 4 * 34));
+    expect(pool.slice(0, 2)).toEqual([ADDRESS_ITEM.POOL, 20]);
+    expect(
+      await reason(
+        withPayload(Uint8Array.from([...head, ...ak, ...nk, ...v, ...rec])),
+      ),
+    ).toBe("MISSING_ITEM");
+    expect(
+      await reason(
+        withPayload(
+          Uint8Array.from([...head, ...ak, ...nk, ...v, ...rec, ...pool]),
+        ),
+      ),
+    ).toBe("accepted");
+    expect(
+      await reason(
+        withPayload(
+          Uint8Array.from([
+            ...head,
+            ...ak,
+            ...nk,
+            ...v,
+            ...rec,
+            ...pool.slice(0, 12),
+          ]),
+        ),
+      ),
+    ).toBe("LENGTH");
     expect(await reason(withPayload(base.slice(0, 5)))).toBe("LENGTH");
   });
 
@@ -290,9 +321,12 @@ describe("payment address string", () => {
     const zeroRecovery = Uint8Array.from(base);
     zeroRecovery.fill(0, 9 + 3 * 34 + 2, 9 + 4 * 34);
     expect(await reason(withPayload(zeroRecovery))).toBe("NON_CANONICAL");
+    const zeroPool = Uint8Array.from(base);
+    zeroPool.fill(0, 9 + 4 * 34 + 2);
+    expect(await reason(withPayload(zeroPool))).toBe("NON_CANONICAL");
   });
 
-  it("a payer refuses an address for another chain or past its expiry", async () => {
+  it("a payer refuses an address for another chain, another pool or past its expiry", async () => {
     const { gen, spending } = await issuer();
     const { address } = await deriveAddress(
       gen,
@@ -303,15 +337,44 @@ describe("payment address string", () => {
     const expiring: PaymentAddress = { ...address, expiry: 1_000n };
     const decoded = await decodeAddress(await encodeAddress(expiring));
     expect(decoded.expiry).toBe(1_000n);
-    expect(() => assertPayable(decoded, CHAIN, 999n)).not.toThrow();
-    expect(() => assertPayable(decoded, CHAIN, 1_000n)).toThrow(/expired/);
-    expect(() => assertPayable(decoded, 2n, 0n)).toThrow(/chain 1/);
-    expect(() => assertPayable(address, CHAIN, 1n << 60n)).not.toThrow();
+    expect(decoded.pool).toBe(TEST_POOL);
+    expect(() => assertPayable(decoded, CHAIN, TEST_POOL, 999n)).not.toThrow();
+    expect(() => assertPayable(decoded, CHAIN, TEST_POOL, 1_000n)).toThrow(
+      /expired/,
+    );
+    expect(() => assertPayable(decoded, 2n, TEST_POOL, 0n)).toThrow(/chain 1/);
+    expect(() =>
+      assertPayable(address, CHAIN, TEST_POOL.toLowerCase(), 1n << 60n),
+    ).not.toThrow();
+    expect(() =>
+      assertPayable(
+        address,
+        CHAIN,
+        "0x00000000000000000000000000000000000000b2",
+        0n,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        reason: "WRONG_POOL",
+        message: expect.stringMatching(
+          /ask the payee for an address on this pool/,
+        ),
+      }),
+    );
     await expect(
       encodeAddress({ ...address, authority: { x: 1n, y: 1n } }),
     ).rejects.toThrow(/not on Grumpkin/);
     await expect(encodeAddress({ ...address, chainId: 0n })).rejects.toThrow(
       /chain id/,
+    );
+    await expect(
+      encodeAddress({
+        ...address,
+        pool: "0x0000000000000000000000000000000000000000",
+      }),
+    ).rejects.toThrow(/zero address/);
+    await expect(encodeAddress({ ...address, pool: "0x1234" })).rejects.toThrow(
+      /not an EVM address/,
     );
     expect((await fixedBase(1n)).x).toBe(1n);
   });

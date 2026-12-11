@@ -142,6 +142,8 @@ export async function addressTweaks(
  * generation tier holds a recovery secret, so a tier that makes addresses is handed the words it needs.
  */
 export interface RecoveryWords {
+  /** The pool deployment the words belong to, checksummed: every address made from them names it. */
+  readonly pool: string;
   recoveryWord(at: AddressIndex): Promise<bigint>;
 }
 
@@ -170,10 +172,14 @@ export interface RecoverySignature {
  * no signature key, so nobody, members included, opens the hash exit for a group note; anyone holding the group's
  * `dk` rebuilds the owner. Groups have no account form.
  */
-export function groupRecoveryWords(viewing: {
-  readonly dk: bigint;
-}): RecoveryWords {
+export function groupRecoveryWords(
+  viewing: {
+    readonly dk: bigint;
+  },
+  pool: string,
+): RecoveryWords {
   return {
+    pool: getAddress(pool),
     async recoveryWord(at: AddressIndex): Promise<bigint> {
       if (at.account !== null)
         throw new KeyTreeError("a group address has no account form");
@@ -235,6 +241,7 @@ export async function deriveAddress(
     viewX: (await tweak(gen.V, t.rv, "rv_d")).x,
     handle,
     recovery: await words.recoveryWord(at),
+    pool: words.pool,
     expiry: null,
     ignoredItems: [],
   };
@@ -441,6 +448,7 @@ export class SpendingKey {
   /** The recovery words of every address on one pool deployment, as `deriveAddress` takes them. */
   recovery(pool: string): RecoveryWords {
     return {
+      pool: getAddress(pool),
       recoveryWord: async (at) => (await this.recoveryKey(pool, at)).word,
     };
   }

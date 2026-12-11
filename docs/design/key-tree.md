@@ -164,8 +164,7 @@ index, one index on two chains and one index on two deployments of one chain get
 word matters because a wallet counts `d` from 0 on every deployment, and a one-time key that signed payouts for two
 deployments would reveal enough of its chains for a forger to sign a third. The cost is that the recovery word is per
 deployment: a wallet issues an address for the pool it will be paid on, and its restore of that pool derives that
-pool's words. A payment made to an address issued for another pool of the same chain is found under its tag and held
-apart (the owner differs), never counted.
+pool's words. The address string names that pool (item `0x82`, section 10), and a payer pays it only on that pool.
 
 A wallet derives every `R_d` from the seed alone, so a seed-only restore rebuilds every owner. Viewing and generation
 tiers hold no recovery secret; an address is made from a `RecoveryWords` source, which the spending key provides per
@@ -509,6 +508,7 @@ length (1 byte) || value` with types strictly ascending (`encodeAddress`, `decod
 | `0x04` | `handle_d` (account addresses only)             |    32 |
 | `0x80` | expiry, seconds (optional)                      |     8 |
 | `0x81` | `R_d`, the recovery word (required)             |    32 |
+| `0x82` | the pool `R_d` belongs to (required)            |    20 |
 
 Types `0x80` to `0xff` are must-understand (the ZIP 316 shape): a wallet that meets one it does not know refuses the
 address, so an address that asks for a behaviour such as an expiry is never paid by a wallet that would ignore it.
@@ -516,10 +516,11 @@ Unknown types below `0x80` are skipped and kept, so the string re-encodes exactl
 string its encoder writes: a wrong prefix, a bad checksum, mixed case, another version, an `NK.x` or `V.x` that is the
 x of no Grumpkin point (for both owner kinds), an authority x of p or more, a zero field or chain id, or items out of
 order are refused with a typed reason. A string of the removed `hiso_` and `hisopub_` formats is refused by its prefix
-before any parse. A payer also refuses an address for another chain or past its expiry (`assertPayable`). The
-recovery word is required and must-understand: a payer that ignored it would compute an owner nobody can spend, so a
-string without it, or with a zero word, is refused. A key address is 145 bytes (243 characters), an account address
-179 (298).
+before any parse. A payer also refuses an address for another chain, for another pool or past its expiry
+(`assertPayable`). The recovery word and the pool are required and must-understand: a payer that ignored the word
+would compute an owner nobody can spend, and one that ignored the pool could pay a note the payee's wallet never
+counts, so a string without either, or with a zero word or pool, is refused. A group address names a pool too, though
+its closed word is the same on every pool. A key address is 167 bytes (279 characters), an account address 201 (333).
 
 **Payment requests.** A payee that hands a payer a posted core signs the core and the posting's terms (asset,
 minimum value, refund address, expiry) with a request id and the chain under `AK_d` (`signPaymentRequest`), over

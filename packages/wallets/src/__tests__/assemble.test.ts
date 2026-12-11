@@ -1015,6 +1015,24 @@ describe("spend assembly", () => {
     ).rejects.toThrow(
       /payee refused \(WRONG_CHAIN\): payment address: address is for chain 31338, the pool is on chain 31337/,
     );
+    await expect(
+      assembleTransfer({
+        spending: alice,
+        at: AT,
+        view: chain.view(),
+        keystore: null,
+        input: note,
+        payee: {
+          ...bWrap.address,
+          pool: "0x00000000000000000000000000000000000000B2",
+        },
+        value: 1n,
+        memo: [1n, 2n],
+        attempts,
+      }),
+    ).rejects.toThrow(
+      /payee refused \(WRONG_POOL\): payment address: address is for pool 0x0/,
+    );
     await expect(pay([1n, 3n])).rejects.toThrow(MemoChangeError);
 
     const other = await depositTo(

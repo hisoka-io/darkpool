@@ -43,15 +43,17 @@ export interface GroupSpendKey {
   readonly owner: bigint;
 }
 
-/** The group's key address `d` on `chainId`: what a payer pays and what the group's own change goes to. */
+/** The group's key address `d` on `chainId` for pool `pool`: what a payer pays and what the group's own change goes
+ *  to. The group's closed word is the same on every pool, so its owner is too; the string names `pool`. */
 export async function groupAddress(
   viewing: FullViewingKey,
   chainId: bigint,
+  pool: string,
   d: bigint,
 ): Promise<IssuedAddress> {
   return deriveAddress(
     addressGenerationKey(await incomingViewingKey(viewing)),
-    groupRecoveryWords(viewing),
+    groupRecoveryWords(viewing, pool),
     chainId,
     d,
   );
@@ -59,6 +61,7 @@ export async function groupAddress(
 
 export async function groupSpendKey(
   viewing: FullViewingKey,
+  pool: string,
   at: AddressIndex,
 ): Promise<GroupSpendKey> {
   if (at.account !== null)
@@ -67,7 +70,7 @@ export async function groupSpendKey(
       "a group spends as a key owner; an account address has no group spend key",
     );
   const { ra } = await addressTweaks(viewing.dk, at);
-  const issued = await groupAddress(viewing, at.chainId, at.d);
+  const issued = await groupAddress(viewing, at.chainId, pool, at.d);
   const nk = await addressNullifierScalar(viewing, at);
   const owner = await keyOwner(
     issued.address.authority,

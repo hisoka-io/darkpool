@@ -41,6 +41,7 @@ describe("outputs minted off circuit", () => {
       viewX: (await fixedBase(17n)).x,
       handle: null,
       recovery: 0x5e0002n,
+      pool: TEST_POOL,
       expiry: null,
       ignoredItems: [],
     };
