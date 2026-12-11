@@ -61,4 +61,10 @@ contract DelegationProbe {
     function isEoaDelegation(bytes memory code) external pure returns (bool) {
         return Delegation.isEoaDelegation(code);
     }
+
+    function isEip7702Delegation(
+        bytes memory code
+    ) external pure returns (bool) {
+        return Delegation.isEip7702Delegation(code);
+    }
 }

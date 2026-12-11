@@ -15,6 +15,22 @@ library Delegation {
         return isEoaDelegation(account.code);
     }
 
+    /// @dev True while ECDSA still authorises the account: no code (a plain EOA, or an EIP-8476 opt-out) or an
+    ///      EIP-7702 indicator. False for an EIP-7851 indicator, whose key is disabled, and for contract code.
+    function holdsEcdsaKey(address account) internal view returns (bool) {
+        uint256 size = account.code.length;
+        if (size == 0) return true;
+        if (size != INDICATOR_LENGTH) return false;
+        return isEip7702Delegation(account.code);
+    }
+
+    function isEip7702Delegation(
+        bytes memory code
+    ) internal pure returns (bool) {
+        return
+            code.length == INDICATOR_LENGTH && bytes3(code) == EIP7702_PREFIX;
+    }
+
     function isEoaDelegation(bytes memory code) internal pure returns (bool) {
         if (code.length != INDICATOR_LENGTH) return false;
         bytes3 prefix = bytes3(code);

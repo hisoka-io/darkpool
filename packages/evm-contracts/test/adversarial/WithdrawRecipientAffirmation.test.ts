@@ -205,6 +205,21 @@ describe("Adversarial: delegation indicator recognition", function () {
     ).to.equal(true);
   });
 
+  it("tells the EIP-7702 indicator, whose ECDSA key still signs, from the rest", async function () {
+    const probe = await loadFixture(deployProbe);
+    expect(
+      await probe.isEip7702Delegation(ethers.concat(["0xef0100", delegate])),
+    ).to.equal(true);
+    for (const code of [
+      ethers.concat(["0xef0101", delegate]),
+      ethers.concat(["0xef0100", delegate, "0x00"]),
+      "0xef0200",
+      "0x",
+    ]) {
+      expect(await probe.isEip7702Delegation(code), code).to.equal(false);
+    }
+  });
+
   it("treats every other code as contract code", async function () {
     const probe = await loadFixture(deployProbe);
     for (const code of [
