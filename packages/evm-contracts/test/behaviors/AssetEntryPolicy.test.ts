@@ -164,6 +164,26 @@ describe("AssetEntryPolicy: launch list, caps and roles", function () {
         .withArgs(asset, 1_000n, 400n, 601n);
     });
 
+    it("checks a completion against the balance that already holds it: exactly the cap passes, one unit more refuses", async function () {
+      const { policy, token, other, holder } =
+        await loadFixture(allowlistFixture);
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset, 1_000n);
+      await token.mint(holder.address, 1_000n);
+      await policy.connect(holder).checkCompletion(asset, 600n);
+      await token.mint(holder.address, 1n);
+      await expect(policy.connect(holder).checkCompletion(asset, 600n))
+        .to.be.revertedWithCustomError(policy, "EntryCapExceeded")
+        .withArgs(asset, 1_000n, 1_001n, 600n);
+      await expect(
+        policy.connect(holder).checkCompletion(await other.getAddress(), 1n),
+      ).to.be.revertedWithCustomError(policy, "EntryNotAllowlisted");
+      await policy.denyAsset(asset);
+      await expect(
+        policy.connect(holder).checkCompletion(asset, 1n),
+      ).to.be.revertedWithCustomError(policy, "EntryDenied");
+    });
+
     it("refuses a single entry above the cap without overflowing", async function () {
       const { policy, token, holder } = await loadFixture(allowlistFixture);
       const asset = await token.getAddress();

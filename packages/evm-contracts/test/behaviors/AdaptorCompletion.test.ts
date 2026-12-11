@@ -950,6 +950,42 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
     await expect(f.send(s)).to.be.reverted;
   });
 
+  it("caps a completion at the balance the pool ends at, counting the return once", async function () {
+    const f = await loadFixture(fixture);
+    const inAddr = await f.token.getAddress();
+    expect(await f.token.balanceOf(f.pool)).to.equal(10_000n);
+    const policy = await (
+      await ethers.getContractFactory("AssetEntryPolicy")
+    ).deploy(0, f.admin.address, f.user.address, 1);
+    await policy.setCap(inAddr, 10_000n);
+    await f.darkPool
+      .connect(f.upgrader)
+      .setAssetPolicy(await policy.getAddress());
+    const roundTrip = async (out: bigint, back: bigint) =>
+      f.send(
+        await f.spend({
+          value: out,
+          data: adaptorData([inAddr], [back]),
+          cores: [
+            {
+              partial: await partialNote(freshWord()),
+              asset: inAddr,
+              minValue: 1n,
+            },
+          ],
+        }),
+      );
+
+    await roundTrip(4_000n, 3_000n);
+    expect(await f.token.balanceOf(f.pool)).to.equal(9_000n);
+    await roundTrip(4_000n, 5_000n);
+    expect(await f.token.balanceOf(f.pool)).to.equal(10_000n);
+    await expect(roundTrip(4_000n, 4_001n))
+      .to.be.revertedWithCustomError(policy, "EntryCapExceeded")
+      .withArgs(inAddr, 10_000n, 10_001n, 4_001n);
+    expect(await f.token.balanceOf(f.pool)).to.equal(10_000n);
+  });
+
   it("may complete one core again in a later spend: a second leaf at its own index", async function () {
     const f = await loadFixture(fixture);
     const outAddr = await f.tokenOut.getAddress();

@@ -9,8 +9,8 @@ import {IAssetPolicy} from "../interfaces/IAssetPolicy.sol";
 /**
  * @title AssetEntryPolicy
  * @notice Launch asset list and per-asset deposit caps for the shielded pool. The pool consults it only when tokens
- *         enter (deposit, publicTransfer), never on a spend or an exit, so no answer here can hold value already
- *         inside the pool.
+ *         enter (a deposit, an escrowed payment, an adaptor spend's return), never on a plain spend or an exit, so no
+ *         answer here can hold value already inside the pool.
  * @dev A cap bounds the pool's own balance of the asset in raw token units, so no price oracle sits in the entry
  *      path. A denial wins over an allowlisting in both modes. The guardian can only restrict; everything that
  *      loosens entry is admin-only.
@@ -78,13 +78,24 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
     /// @inheritdoc IAssetPolicy
     /// @dev The held balance is the caller's, so the check is meaningful only when the pool itself calls.
     function checkEntry(address asset, uint256 amount) external view {
+        _check(asset, amount, false);
+    }
+
+    /// @inheritdoc IAssetPolicy
+    /// @dev The caller's balance already holds `amount`, so the cap bounds that balance as it stands.
+    function checkCompletion(address asset, uint256 amount) external view {
+        _check(asset, amount, true);
+    }
+
+    /// @dev `held` is the caller's balance; `received` says whether it already includes `amount`.
+    function _check(address asset, uint256 amount, bool received) private view {
         AssetRule memory r = _rules[asset];
         if (r.denied) revert EntryDenied(asset);
         if (mode == EntryMode.Allowlist && !r.allowed)
             revert EntryNotAllowlisted(asset);
         if (r.cap == 0 || capsLifted) return;
         uint256 held = IERC20(asset).balanceOf(msg.sender);
-        if (amount > r.cap || held > r.cap - amount)
+        if (amount > r.cap || held > (received ? r.cap : r.cap - amount))
             revert EntryCapExceeded(asset, r.cap, held, amount);
     }
 

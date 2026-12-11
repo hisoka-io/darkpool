@@ -658,7 +658,8 @@ library DarkPoolAdmin {
     }
 
     /// @dev DarkPool.payPosting. `args` is (PostingTerms, value). Refuses a zero refund address, an expiry not in the
-    ///      future, a value of zero or below the minimum, and a leaf that ever escrowed on these terms; then pulls like a deposit.
+    ///      future, a value of zero or below the minimum, and a leaf that ever escrowed on these terms; then pulls like
+    ///      a deposit.
     function payPosting(
         bytes calldata args,
         DarkPool.PostingStorage storage $,
@@ -746,8 +747,9 @@ library DarkPoolAdmin {
     }
 
     /// @dev The adaptor window, after the pool paid `value` of `asset` to `target`: mark each core asset's balance,
-    ///      call the adaptor, then complete core k with its asset's gain over its mark. A completion is an entry, so
-    ///      the asset policy sees it; a value of 2^128 or more is refused. A core whose least value is zero and whose
+    ///      call the adaptor, then complete core k with its asset's gain over its mark. A completion is an entry that
+    ///      has already arrived, so the asset policy checks it against the balance it ends at; a value of 2^128 or more
+    ///      is refused. A core whose least value is zero and whose
     ///      asset gained nothing completes no leaf. `args` is the pool's withdrawToAdaptor arguments.
     function runAdaptor(
         bytes calldata args,
@@ -787,7 +789,7 @@ library DarkPoolAdmin {
                 );
             if (gain == 0) continue;
             if (policy.policy != address(0))
-                IAssetPolicy(policy.policy).checkEntry(token, gain);
+                IAssetPolicy(policy.policy).checkCompletion(token, gain);
             _completeOne(
                 tree,
                 bytes32(
