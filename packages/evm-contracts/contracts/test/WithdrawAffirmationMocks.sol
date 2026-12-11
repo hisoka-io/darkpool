@@ -3,6 +3,7 @@ pragma solidity ^0.8.25;
 
 import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
+import {Delegation} from "../libraries/Delegation.sol";
 
 // Test-only: implements the interface but answers with a value that is not the magic selector.
 contract WrongMagicRecipient is IWithdrawRecipient {
@@ -45,5 +46,19 @@ contract PullProbeDarkPool {
             probeNullifier,
             probeIntent
         );
+    }
+}
+
+// Test-only: affirms every pull, so a delegated account running it accepts an intent-bound withdraw.
+contract AffirmingRecipient is IWithdrawRecipient {
+    function acceptWithdraw(bytes32, uint256) external pure returns (bytes4) {
+        return IWithdrawRecipient.acceptWithdraw.selector;
+    }
+}
+
+// Test-only: exposes the delegation-indicator check to byte strings no client can store.
+contract DelegationProbe {
+    function isEoaDelegation(bytes memory code) external pure returns (bool) {
+        return Delegation.isEoaDelegation(code);
     }
 }

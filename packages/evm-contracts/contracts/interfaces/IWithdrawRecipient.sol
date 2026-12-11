@@ -10,7 +10,9 @@ pragma solidity ^0.8.25;
  *      withdraw it never requested. Affirming the specific nullifier and intent hash closes that for every
  *      present and future recipient, instead of requiring each one to re-implement its own screen.
  *
- *      An EOA recipient is unaffected: the pool only calls this when the recipient has code.
+ *      An EOA recipient is unaffected: the pool only calls this when the recipient has code. An EOA running
+ *      delegated code (an EIP-7702 or EIP-7851 indicator) is paid without the call on a zero intent; its delegate
+ *      answers it for a nonzero one.
  */
 interface IWithdrawRecipient {
     /// @notice Affirm that this contract requested the withdraw identified by `nullifier` and `intentHash`.
