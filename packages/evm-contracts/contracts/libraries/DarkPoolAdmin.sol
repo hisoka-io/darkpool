@@ -13,6 +13,7 @@ import {IAssetPolicy} from "../interfaces/IAssetPolicy.sol";
 import {IAdaptor} from "../interfaces/IAdaptor.sol";
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
+import {Delegation} from "./Delegation.sol";
 import {NO_BOUND} from "../interfaces/IDarkPoolSettlement.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
@@ -387,7 +388,9 @@ library DarkPoolAdmin {
     /// @dev A contract recipient must affirm THIS pull. Proving it is merely the caller is not enough: an adaptor
     ///      induced to call the pool with attacker calldata satisfies that weaker test while pulling a withdraw it
     ///      never asked for. Failing to implement the interface is a rejection, by design. A recipient without code
-    ///      takes only a zero intent.
+    ///      takes only a zero intent. An EOA running delegated code (EIP-7702 or EIP-7851) is paid like an EOA on a
+    ///      zero intent, so moving an account to delegated or ECDSA-disabled code keeps its plain withdraws; its
+    ///      delegate affirms any nonzero intent.
     function requireRecipientAccepts(
         address recipient,
         bytes32 nullifierHash,
@@ -397,6 +400,8 @@ library DarkPoolAdmin {
             if (intentHash != bytes32(0)) revert DarkPool.UnusedIntentHash();
             return;
         }
+        if (intentHash == bytes32(0) && Delegation.isDelegatedEoa(recipient))
+            return;
         try
             IWithdrawRecipient(recipient).acceptWithdraw(
                 nullifierHash,

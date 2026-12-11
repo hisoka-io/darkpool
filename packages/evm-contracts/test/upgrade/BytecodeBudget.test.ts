@@ -11,7 +11,7 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
   "DarkPool.sol/DarkPool.json": 20242,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 24024,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 24259,
   "governance/VerifierRegistry.sol/VerifierRegistry.json": 14376,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16716,
   "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16928,

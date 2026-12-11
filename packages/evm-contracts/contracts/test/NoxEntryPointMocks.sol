@@ -47,3 +47,29 @@ contract NoxActionTarget {
         revert(reason);
     }
 }
+
+// Test-only: an exit that is a contract. It relays its own `execute` call and signs through ERC-1271, approving a
+// quote id when the signature is keccak256("exit approves" || id). As the delegate of an EIP-7702 exit, it shows
+// that the entry point keeps such an exit on ECDSA and never asks its code.
+contract ContractExit {
+    function relay(address target, bytes calldata data) external {
+        (bool ok, bytes memory reason) = target.call(data);
+        if (!ok) {
+            assembly {
+                revert(add(reason, 0x20), mload(reason))
+            }
+        }
+    }
+
+    function isValidSignature(
+        bytes32 hash,
+        bytes calldata signature
+    ) external pure returns (bytes4) {
+        if (
+            signature.length == 32 &&
+            bytes32(signature) ==
+            keccak256(abi.encodePacked("exit approves", hash))
+        ) return this.isValidSignature.selector;
+        return 0xffffffff;
+    }
+}
