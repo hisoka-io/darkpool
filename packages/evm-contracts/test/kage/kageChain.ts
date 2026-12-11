@@ -290,7 +290,7 @@ async function feeLeg(
  * the settle mints each side's fee note, in the asset it gives, to the solver.
  */
 export async function proveSwap(
-  chain: KageChain,
+  chain: Pick<KageChain, "rp" | "settlement">,
   s: SwapTermsArgs,
 ): Promise<RealSwap> {
   const { rp } = chain;
