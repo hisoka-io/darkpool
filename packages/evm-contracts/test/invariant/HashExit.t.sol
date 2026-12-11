@@ -1,0 +1,1632 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity ^0.8.25;
+
+import {DarkPool} from "../../contracts/DarkPool.sol";
+import {DarkPoolHashExitHarness} from "../../contracts/test/hash-exit/DarkPoolHashExitHarness.sol";
+import {HashExitLib} from "../../contracts/test/hash-exit/HashExitLib.sol";
+import {WotsKeccak} from "../../contracts/test/hash-exit/WotsKeccak.sol";
+import {GrumpkinNoPrecompile as Grumpkin} from "../../contracts/test/hash-exit/GrumpkinNoPrecompile.sol";
+import {MockFreezableERC20} from "../../contracts/mocks/MockFreezableERC20.sol";
+import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
+import {Keystore} from "../../contracts/keystore/Keystore.sol";
+import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
+import {VerifierRegistry} from "../../contracts/governance/VerifierRegistry.sol";
+import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
+import {MerkleTreeLib} from "../../contracts/libraries/MerkleTreeLib.sol";
+import {LibPoseidon2Yul} from "../../contracts/Poseidon/LibPoseidon2Yul.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER} from "../../contracts/libraries/CircuitIds.sol";
+import {HonkVerifier} from "../../contracts/verifiers/KeystoreRegisterVerifier.sol";
+import {StubStatements} from "./StubStatements.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+
+interface HashExitVm {
+    enum AccountAccessKind {
+        Call,
+        DelegateCall,
+        CallCode,
+        StaticCall,
+        Create,
+        SelfDestruct,
+        Resume,
+        Balance,
+        Extcodesize,
+        Extcodehash,
+        Extcodecopy
+    }
+
+    struct ChainInfo {
+        uint256 forkId;
+        uint256 chainId;
+    }
+
+    struct StorageAccess {
+        address account;
+        bytes32 slot;
+        bool isWrite;
+        bytes32 previousValue;
+        bytes32 newValue;
+        bool reverted;
+    }
+
+    struct AccountAccess {
+        ChainInfo chainInfo;
+        AccountAccessKind kind;
+        address account;
+        address accessor;
+        bool initialized;
+        uint256 oldBalance;
+        uint256 newBalance;
+        bytes deployedCode;
+        uint256 value;
+        bytes data;
+        bool reverted;
+        StorageAccess[] storageAccesses;
+        uint64 depth;
+        uint64 oldNonce;
+        uint64 newNonce;
+    }
+
+    function warp(uint256 newTimestamp) external;
+    function prank(address sender) external;
+    function chainId(uint256 newChainId) external;
+    function store(address target, bytes32 slot, bytes32 value) external;
+    function load(address target, bytes32 slot) external view returns (bytes32);
+    function etch(address target, bytes calldata code) external;
+    function expectRevert(bytes calldata revertData) external;
+    function expectRevert(bytes4 selector) external;
+    function expectRevert() external;
+    function mockCall(
+        address callee,
+        bytes calldata data,
+        bytes calldata returnData
+    ) external;
+    function mockCallRevert(
+        address callee,
+        bytes calldata data,
+        bytes calldata revertData
+    ) external;
+    function clearMockedCalls() external;
+    function startStateDiffRecording() external;
+    function stopAndReturnStateDiff()
+        external
+        returns (AccountAccess[] memory accesses);
+}
+
+/// @dev forge's console, by address, so the suite needs no forge-std.
+library GasLog {
+    address internal constant CONSOLE =
+        0x000000000000000000636F6e736F6c652e6c6f67;
+
+    function log(string memory label, uint256 value) internal view {
+        (bool ok, ) = CONSOLE.staticcall(
+            abi.encodeWithSignature("log(string,uint256)", label, value)
+        );
+        ok;
+    }
+
+    function log(string memory label) internal view {
+        (bool ok, ) = CONSOLE.staticcall(
+            abi.encodeWithSignature("log(string)", label)
+        );
+        ok;
+    }
+}
+
+/// @dev Calls modexp (0x05) and the BN254 scalar multiplication (0x07): the control that shows a removed precompile
+///      breaks a caller that needs it.
+contract PrecompileUser {
+    function modexpTwo() external view returns (uint256) {
+        (bool ok, bytes memory ret) = address(0x05).staticcall(
+            abi.encode(32, 32, 32, 3, 2, 7)
+        );
+        require(ok && ret.length == 32, "modexp failed");
+        return abi.decode(ret, (uint256));
+    }
+
+    function ecMulG() external view returns (uint256) {
+        (bool ok, bytes memory ret) = address(0x07).staticcall(
+            abi.encode(uint256(1), uint256(2), uint256(3))
+        );
+        require(ok && ret.length == 64, "ecMul failed");
+        return abi.decode(ret, (uint256));
+    }
+}
+
+/// @dev A pairing precompile that answers 0 to a valid pairing.
+contract WrongPairing {
+    fallback(bytes calldata) external returns (bytes memory) {
+        return abi.encode(uint256(0));
+    }
+}
+
+/// @dev A pairing repriced above the forwarded gas: every call runs out of gas.
+contract GasHog {
+    fallback(bytes calldata) external returns (bytes memory) {
+        while (true) {} // solhint-disable-line no-empty-blocks
+        return "";
+    }
+}
+
+/**
+ * @dev The hash-only exit on the pool itself (DarkPoolHashExitHarness behind StubVerifier): notes enter the pool's real
+ *      tree through its deposit entry, the main door spends through its real withdraw and transfer entries, and both
+ *      doors write the pool's one nullifier set. Gas cases at depth 20 and 32 use synthetic paths whose root the test
+ *      stamps into the pool's tree storage before the opening.
+ */
+contract HashExitTest {
+    HashExitVm internal constant vm =
+        HashExitVm(address(uint160(uint256(keccak256("hevm cheat code")))));
+
+    uint256 internal constant FR = NoteLib.FR;
+    uint256 internal constant PK_ADRS = 0x0100000000;
+    uint256 internal constant TAG_NF = 0xf70de79c250c01e8;
+    // circuits/shared/src/keys.nr nullifier_known_answer: NK.x of 8G, (8 * C).x with C = 0x0c0ffee * G, and the
+    // nullifier with psi 0x0a11ce at leaf index 1.
+    uint256 internal constant KAT_NK8_X =
+        0x259a6ddd9348fb5332b09c7bc0b9b840d7f6669f143c2f6c1ee17278f3e2a139;
+    uint256 internal constant KAT_SHARED_X =
+        0x0e6e4bcbb2eb51b119313ed5b8f81c0d22b1a67c915b50bb23a4170dc04732c2;
+    uint256 internal constant KAT_NF =
+        0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
+    uint256 internal constant KAT_C = 0x0c0ffee;
+
+    uint256 internal constant W_BIG =
+        0x1d2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70;
+    uint256 internal constant VALUE = 1 ether;
+
+    bytes32 internal constant TREE_LOCATION =
+        0xbdd00c81e71bd165e3ff2099ca204334ffd58a8d7225a33b4761542b7a86e200;
+    uint256 internal constant TREE_NEXT_LEAF = 2;
+    uint256 internal constant TREE_ROOT_STAMPS = 4;
+
+    address internal constant PAYOUT = address(0xBEEF);
+    address internal constant PAYOUT2 = address(0xBEE2);
+    address internal constant THIEF = address(0xBAD);
+    address internal constant RELAYER = address(0x7E1A);
+    address internal constant WITHDRAW_TO = address(0x1111);
+    address internal constant COUNCIL = address(0xC0C1);
+    address internal constant GUARDIAN = address(0x6A7D);
+
+    DarkPoolHashExitHarness internal pool;
+    MockFreezableERC20 internal token;
+    VerifierRegistry internal registry;
+    StubVerifier internal stub;
+    uint256 internal cScalar;
+    uint256 internal cX;
+    uint256 internal cY;
+    uint256 internal asset;
+    /// @dev Every leaf the pool's tree holds, genesis first, as the lean path builder reads them.
+    uint256[] internal leaves;
+
+    struct Wallet {
+        bytes32 skSeed;
+        bytes32 pubSeed;
+        bytes32[4] keyPk;
+        uint256 rk;
+        uint256 w;
+        uint256 nkX;
+        uint256 akX;
+    }
+
+    struct Exit {
+        HashExitLib.NoteOpening o;
+        uint256[] siblings;
+        HashExitLib.OwnerOpening k;
+        HashExitLib.NullifierWitness n;
+        HashExitLib.PayoutSignature a;
+    }
+
+    struct Spec {
+        uint256 psi;
+        bool account;
+        uint256 payoutWord;
+        uint256 noteType;
+    }
+
+    function setUp() public {
+        vm.warp(1_000_000);
+        token = new MockFreezableERC20("T", "T", 18);
+        stub = new StubVerifier();
+        registry = new VerifierRegistry(
+            address(this),
+            0,
+            GUARDIAN,
+            COUNCIL,
+            address(stub),
+            new VerifierRegistry.Registration[](0)
+        );
+        pool = _deployPool(address(0x08), KAT_C);
+        leaves.push(uint256(pool.getCurrentRoot()));
+        asset = NoteLib.assetId(address(token), block.chainid);
+        token.mint(address(this), 1e30);
+        token.approve(address(pool), type(uint256).max);
+    }
+
+    function _deployPool(
+        address pairing,
+        uint256 c
+    ) internal returns (DarkPoolHashExitHarness p) {
+        cScalar = c;
+        (cX, cY) = _mulG(c);
+        DarkPool.InitParams memory init = DarkPool.InitParams({
+            depositVerifier: address(stub),
+            withdrawVerifier: address(stub),
+            transferVerifier: address(stub),
+            joinVerifier: address(stub),
+            splitVerifier: address(stub),
+            postingVerifier: address(stub),
+            keystore: address(
+                new Keystore(
+                    IProofVerifier(address(stub)),
+                    IProofVerifier(address(stub)),
+                    6 hours
+                )
+            ),
+            compliancePkX: cX,
+            compliancePkY: cY,
+            initialAdminDelay: 0,
+            initialAdmin: address(this),
+            pauser: address(this),
+            upgrader: address(this),
+            verifierRegistry: address(this),
+            hardPauser: COUNCIL
+        });
+        address impl = address(
+            new DarkPoolHashExitHarness(address(registry), pairing)
+        );
+        p = DarkPoolHashExitHarness(
+            address(
+                new ERC1967Proxy(
+                    impl,
+                    abi.encodeCall(DarkPool.initialize, (init))
+                )
+            )
+        );
+    }
+
+    // ---- wallet side (test only; packages/wallets/src/keys/wots.ts is the production form) ----
+
+    function _wotsSecret(
+        bytes32 skSeed,
+        bytes32 pubSeed,
+        uint256 key,
+        uint256 i
+    ) internal pure returns (bytes32) {
+        return keccak256(abi.encode(skSeed, pubSeed, key, i));
+    }
+
+    function _wotsPk(
+        bytes32 skSeed,
+        bytes32 pubSeed,
+        uint256 key
+    ) internal pure returns (bytes32) {
+        bytes32[67] memory tops;
+        for (uint256 i; i < 67; ++i) {
+            bytes32 x = _wotsSecret(skSeed, pubSeed, key, i);
+            for (uint256 j; j < 15; ++j)
+                x = WotsKeccak.chainStep(pubSeed, key, i, j, x);
+            tops[i] = x;
+        }
+        return
+            keccak256(abi.encodePacked(pubSeed, PK_ADRS | (key << 40), tops));
+    }
+
+    function _wotsSign(
+        bytes32 skSeed,
+        bytes32 pubSeed,
+        uint256 key,
+        bytes32 digest
+    ) internal pure returns (bytes32[] memory sig) {
+        uint8[67] memory d = WotsKeccak.digits(digest);
+        sig = new bytes32[](67);
+        for (uint256 i; i < 67; ++i) {
+            bytes32 x = _wotsSecret(skSeed, pubSeed, key, i);
+            for (uint256 j; j < d[i]; ++j)
+                x = WotsKeccak.chainStep(pubSeed, key, i, j, x);
+            sig[i] = x;
+        }
+    }
+
+    function _keyRoot(bytes32[4] memory pk) internal pure returns (bytes32) {
+        return
+            keccak256(
+                abi.encode(
+                    keccak256(abi.encode(pk[0], pk[1])),
+                    keccak256(abi.encode(pk[2], pk[3]))
+                )
+            );
+    }
+
+    function _keyPath(
+        bytes32[4] memory pk,
+        uint256 key
+    ) internal pure returns (bytes32[2] memory path) {
+        path[0] = pk[key ^ 1];
+        path[1] = key < 2
+            ? keccak256(abi.encode(pk[2], pk[3]))
+            : keccak256(abi.encode(pk[0], pk[1]));
+    }
+
+    function _signed(
+        Wallet memory wl,
+        uint256 key,
+        uint256 feeBps,
+        address payout
+    ) internal view returns (HashExitLib.PayoutSignature memory a) {
+        a.seed = wl.pubSeed;
+        a.key = key;
+        a.feeBps = feeBps;
+        a.keyPath = _keyPath(wl.keyPk, key);
+        a.sig = _wotsSign(
+            wl.skSeed,
+            wl.pubSeed,
+            key,
+            pool.payoutDigest(payout, key, feeBps)
+        );
+    }
+
+    function _invMod(uint256 v) internal pure returns (uint256 r) {
+        uint256 e = FR - 2;
+        r = 1;
+        uint256 b = v;
+        while (e != 0) {
+            if (e & 1 == 1) r = mulmod(r, b, FR);
+            b = mulmod(b, b, FR);
+            e >>= 1;
+        }
+    }
+
+    function _mul(
+        uint256 ax,
+        uint256 ay,
+        uint256 s
+    ) internal pure returns (uint256, uint256) {
+        (uint256 x, uint256 y, uint256 z) = Grumpkin.mulJacobian(ax, ay, s);
+        uint256 zi = _invMod(z);
+        uint256 zi2 = mulmod(zi, zi, FR);
+        return (mulmod(x, zi2, FR), mulmod(y, mulmod(zi2, zi, FR), FR));
+    }
+
+    function _mulG(uint256 s) internal pure returns (uint256, uint256) {
+        return _mul(Grumpkin.GX, Grumpkin.GY, s);
+    }
+
+    function _h(
+        uint256 tag,
+        uint256 a,
+        uint256 b,
+        uint256 c,
+        uint256 n
+    ) internal pure returns (uint256) {
+        uint256[] memory input = new uint256[](n);
+        input[0] = a;
+        input[1] = b;
+        if (n == 3) input[2] = c;
+        return NoteLib.taggedHash(tag, input);
+    }
+
+    function _wallet(
+        uint256 salt,
+        uint256 w
+    ) internal pure returns (Wallet memory wl) {
+        wl.skSeed = keccak256(abi.encode("sk", salt));
+        wl.pubSeed = keccak256(abi.encode("pub", salt));
+        for (uint256 j; j < 4; ++j)
+            wl.keyPk[j] = _wotsPk(wl.skSeed, wl.pubSeed, j);
+        wl.rk = uint256(_keyRoot(wl.keyPk)) % FR;
+        wl.w = w;
+        (wl.nkX, ) = _mulG(w);
+        (wl.akX, ) = _mulG(
+            uint256(keccak256(abi.encode("ak", salt))) % Grumpkin.Q
+        );
+    }
+
+    /// @dev The owner of `wl`'s address: a key address, an account address, or a group-style address with its payout
+    ///      bound in R.
+    function _owner(
+        Wallet memory wl,
+        Spec memory sp
+    ) internal pure returns (HashExitLib.OwnerOpening memory k, uint256 owner) {
+        uint256 rk = sp.payoutWord == 0
+            ? wl.rk
+            : uint256(keccak256(abi.encode("bound-rk", wl.skSeed))) % FR;
+        uint256 r = _h(NoteLib.TAG_RECOVERY, rk, sp.payoutWord, 0, 2);
+        (k.nkX, k.payoutWord, k.rk) = (wl.nkX, sp.payoutWord, rk);
+        if (sp.account) {
+            k.isAccount = true;
+            k.first = uint256(keccak256(abi.encode("handle", wl.skSeed))) % FR;
+            (k.authorityX, k.authorityY) = _mulG(77);
+            uint256 w = _h(
+                NoteLib.TAG_OWNER_AUTHORITY,
+                k.authorityX,
+                k.authorityY,
+                r,
+                3
+            );
+            owner = _h(NoteLib.TAG_OWNER_ACCOUNT, k.first, wl.nkX, w, 3);
+        } else {
+            k.first = wl.akX;
+            owner = _h(NoteLib.TAG_OWNER, wl.akX, wl.nkX, r, 3);
+        }
+    }
+
+    /// @dev The exit of a note of `wl` minted under the pool's compliance key, signed to PAYOUT with key 0 at no fee.
+    function _exitOf(
+        Wallet memory wl,
+        Spec memory sp,
+        uint256 leafIndex
+    ) internal view returns (Exit memory e) {
+        uint256 owner;
+        (e.k, owner) = _owner(wl, sp);
+        e.o.core = [uint256(1), sp.noteType, 0, owner, sp.psi, 0, cX];
+        (e.o.assetId, e.o.value, e.o.leafIndex) = (asset, VALUE, leafIndex);
+        (uint256 sharedX, ) = _mul(cX, cY, wl.w);
+        e.n = HashExitLib.NullifierWitness({
+            w: wl.w,
+            cMintY: cY,
+            sharedX: sharedX
+        });
+        if (sp.payoutWord == 0) e.a = _signed(wl, 0, 0, PAYOUT);
+    }
+
+    function _leafOf(Exit memory e) internal pure returns (uint256) {
+        return
+            NoteLib.noteLeaf(
+                NoteLib.noteCore(e.o.core),
+                e.o.assetId,
+                e.o.value
+            );
+    }
+
+    function _nullifierOf(Exit memory e) internal pure returns (uint256) {
+        return _h(TAG_NF, e.n.sharedX, e.o.core[4], e.o.leafIndex, 3);
+    }
+
+    // ---- the pool's tree, through its real entries ----
+
+    function _base(uint256 length) internal pure returns (bytes32[] memory pi) {
+        pi = new bytes32[](length);
+        for (uint256 i; i < length; ++i) pi[i] = bytes32(i + 1);
+    }
+
+    /// @dev Inserts `leaf` through the pool's deposit entry (stub-verified) with VALUE of the token behind it.
+    function _depositLeaf(uint256 leaf) internal returns (uint256 index) {
+        bytes32[] memory pi = _base(12);
+        StubStatements.mint(pool, pi, CIRCUIT_DEPOSIT);
+        pi[3] = bytes32(leaf);
+        pi[5] = bytes32(VALUE);
+        pi[6] = bytes32(asset);
+        index = pool.getNextLeafIndex();
+        pool.deposit("", pi, StubStatements.openContext());
+        leaves.push(leaf);
+    }
+
+    /// @dev Deposits the note `e` opens into the pool's tree and sets its leaf index.
+    function _deposit(Exit memory e) internal {
+        e.o.leafIndex = pool.getNextLeafIndex();
+        _depositLeaf(_leafOf(e));
+    }
+
+    /// @dev The lean path of `index` over the first `count` leaves, and the root over them.
+    function _leanPath(
+        uint256 index,
+        uint256 count
+    ) internal view returns (uint256[] memory path, uint256 root) {
+        uint256[] memory level = new uint256[](count);
+        for (uint256 i; i < count; ++i) level[i] = leaves[i];
+        uint256 depth;
+        while ((uint256(1) << depth) < count) ++depth;
+        path = new uint256[](depth);
+        uint256 idx = index;
+        for (uint256 l; l < depth; ++l) {
+            uint256 sib = idx ^ 1;
+            path[l] = sib < level.length ? level[sib] : 0;
+            uint256[] memory up = new uint256[]((level.length + 1) / 2);
+            for (uint256 i; i < up.length; ++i) {
+                uint256 left = level[2 * i];
+                up[i] = 2 * i + 1 < level.length
+                    ? LibPoseidon2Yul.hash_3(left, level[2 * i + 1], l)
+                    : left;
+            }
+            level = up;
+            idx >>= 1;
+        }
+        root = level[0];
+    }
+
+    function _pathNow(Exit memory e) internal view {
+        (e.siblings, ) = _leanPath(e.o.leafIndex, leaves.length);
+    }
+
+    function _open() internal {
+        vm.prank(COUNCIL);
+        pool.openByCouncil();
+    }
+
+    function _hashExit(
+        Exit memory e,
+        address payout
+    ) internal returns (uint256) {
+        return pool.hashExit(e.o, e.siblings, e.k, e.n, e.a, payout);
+    }
+
+    /// @dev The note's later exits: cached shared x, stored binding, no signature.
+    function _later(Exit memory e) internal pure {
+        e.n = HashExitLib.NullifierWitness({w: 0, cMintY: 0, sharedX: 0});
+        delete e.a;
+    }
+
+    /// @dev A deposited note of a fresh key address, with its path over the tree as it stands.
+    function _note(
+        uint256 salt,
+        uint256 psi
+    ) internal returns (Exit memory e, Wallet memory wl) {
+        wl = _wallet(salt, W_BIG);
+        e = _exitOf(wl, Spec(psi, false, 0, 0), 0);
+        _deposit(e);
+    }
+
+    /// @dev A main-door withdraw statement spending `nf` (stub-verified): the pool's real entry and nullifier set.
+    function _withdrawStatement(
+        uint256 nf
+    ) internal view returns (bytes32[] memory pi) {
+        pi = _base(18);
+        StubStatements.spend(
+            pool,
+            pi,
+            CIRCUIT_WITHDRAW,
+            NoteLib.withdrawActionParams(WITHDRAW_TO, bytes32(0)),
+            9
+        );
+        pi[6] = bytes32(uint256(uint160(WITHDRAW_TO)));
+        pi[7] = bytes32(VALUE);
+        pi[8] = bytes32(nf);
+        pi[10] = bytes32(asset);
+    }
+
+    function _transferStatement(
+        uint256 nf
+    ) internal view returns (bytes32[] memory pi) {
+        pi = _base(26);
+        StubStatements.spend(pool, pi, CIRCUIT_TRANSFER, bytes32(0), 7);
+        pi[6] = bytes32(nf);
+    }
+
+    function _withdraw(bytes32[] memory pi) internal {
+        pool.withdraw("", pi, StubStatements.openContext(), bytes32(0));
+    }
+
+    function _transfer(bytes32[] memory pi) internal {
+        pool.privateTransfer("", pi, StubStatements.openContext());
+    }
+
+    function _eq(uint256 a, uint256 b, string memory what) internal pure {
+        require(a == b, what);
+    }
+
+    // ---- parity with the circuits, the wallet and the pool's tree ----
+
+    function test_nullifier_matches_circuit_known_answer() public {
+        Wallet memory wl = _wallet(1, 8);
+        _eq(wl.nkX, KAT_NK8_X, "NK.x of 8G");
+        Exit memory e = _exitOf(wl, Spec(0x0a11ce, false, 0, 0), 0);
+        _eq(e.n.sharedX, KAT_SHARED_X, "shared x");
+        _deposit(e);
+        _eq(e.o.leafIndex, 1, "first note after genesis");
+        _open();
+        _pathNow(e);
+        _eq(_hashExit(e, PAYOUT), KAT_NF, "nullifier");
+        require(pool.isNullifierSpent(bytes32(KAT_NF)), "pool set");
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid");
+    }
+
+    /// @dev packages/wallets/src/__tests__/wots.test.ts pins these under skSeed 0x5eed01, pubSeed 0x5eed02.
+    function test_wots_matches_the_wallet_known_answer() public view {
+        bytes32 sk = bytes32(uint256(0x5eed01));
+        bytes32 pub = bytes32(uint256(0x5eed02));
+        bytes32[4] memory pk;
+        for (uint256 j; j < 4; ++j) pk[j] = _wotsPk(sk, pub, j);
+        require(
+            pk[0] ==
+                0xaf229c2b5563a4d897cfeb49ab9e751e677639c21f16b7b776f5eabf202a5045 &&
+                pk[1] ==
+                0xec983fbe30c256de8de61f486a8c94e214ddc449369d15d600b6292dd7a6cb9d &&
+                pk[2] ==
+                0xdc59fc5e89c388bf35ea4bbca84ca3fabfa56a1301578dff62ab2589e9fda718 &&
+                pk[3] ==
+                0x48c237abec4970831fa798f14f5a89da9781c87a116b9dede8a65a4f996a78bc,
+            "public keys"
+        );
+        bytes32 root = _keyRoot(pk);
+        require(
+            root ==
+                0xafd114996292c156a268da18a52add01745c99f47b50ef80c0b9b17fd572ac49,
+            "key root"
+        );
+        _eq(
+            uint256(root) % FR,
+            0x1ea42940befde0d9797808f520a6d3e9fbc0e11b0e249dccf513d0c40572ac46,
+            "rk"
+        );
+        bytes32 digest = keccak256("hisoka wots kat");
+        require(
+            digest ==
+                0x7fbabe403486fe7df3d37adc835c049e919dca264211e56e4b865720e081166a,
+            "digest"
+        );
+        bytes32[] memory sig = _wotsSign(sk, pub, 1, digest);
+        require(
+            sig[0] ==
+                0x16f227ccd9f4c6822d26d42301fe30902e3bb5253d4a123ca2ea8d5cc39e3e02 &&
+                sig[66] ==
+                0x41e7c9ec4d20cc685e135a89b7a2c342a616038edfdf2a9fc181a2b11b939119 &&
+                keccak256(abi.encodePacked(sig)) ==
+                0xf50fb328f001661406af384820aca66016947d07b16104b8971971131c36d333,
+            "signature"
+        );
+        require(
+            this.wotsRecover(pub, 1, digest, sig) == pk[1],
+            "recovered key"
+        );
+    }
+
+    function wotsRecover(
+        bytes32 seed,
+        uint256 key,
+        bytes32 digest,
+        bytes32[] calldata sig
+    ) external pure returns (bytes32) {
+        return WotsKeccak.publicKey(seed, key, digest, sig);
+    }
+
+    /// @dev 37 notes in the pool's tree: the lean root the test computes equals the pool's checkpoint root, and the
+    ///      exit's path walk reaches it from leaves at several odd edges.
+    function test_path_walk_matches_the_pool_tree() public {
+        Wallet memory wl = _wallet(30, W_BIG);
+        Exit memory e = _exitOf(wl, Spec(1000, false, 0, 0), 0);
+        for (uint256 i; i < 36; ++i) {
+            e.o.core[4] = 1000 + i;
+            _deposit(e);
+        }
+        pool.checkpoint();
+        (, uint256 root) = _leanPath(0, leaves.length);
+        (bytes32 poolRoot, uint256 count, ) = pool.latestCheckpoint();
+        _eq(count, 37, "leaf count");
+        _eq(uint256(poolRoot), root, "lean root equals the pool's root");
+        _open();
+        uint256 paid;
+        for (uint256 i = 1; i < 37; i += 5) {
+            e.o.core[4] = 1000 + i - 1;
+            e.o.leafIndex = i;
+            _pathNow(e);
+            _hashExit(e, PAYOUT);
+            _later(e);
+            paid += VALUE;
+        }
+        _eq(token.balanceOf(PAYOUT), paid, "every exit paid");
+    }
+
+    // ---- one nullifier set: each door closes the other ----
+
+    function test_hash_exit_closes_the_main_door() public {
+        (Exit memory e, ) = _note(2, 22);
+        _open();
+        _pathNow(e);
+        uint256 nf = _hashExit(e, PAYOUT);
+        _eq(nf, _nullifierOf(e), "the circuit's nullifier");
+        bytes32[] memory w = _withdrawStatement(nf);
+        bytes32[] memory t = _transferStatement(nf);
+        vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
+        _withdraw(w);
+        vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
+        _transfer(t);
+        _later(e);
+        vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(WITHDRAW_TO), 0, "main door paid nothing");
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid once");
+    }
+
+    /// @dev The path is taken over a root saved before the main door's spend, so the refusal is the nullifier's.
+    function test_main_door_withdraw_closes_the_hash_door() public {
+        (Exit memory e, ) = _note(3, 33);
+        pool.checkpoint();
+        _pathNow(e);
+        _withdraw(_withdrawStatement(_nullifierOf(e)));
+        _eq(token.balanceOf(WITHDRAW_TO), VALUE, "main door paid");
+        _open();
+        vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), 0, "hash door paid nothing");
+    }
+
+    function test_main_door_transfer_closes_the_hash_door() public {
+        (Exit memory e, ) = _note(4, 44);
+        pool.checkpoint();
+        _pathNow(e);
+        _transfer(_transferStatement(_nullifierOf(e)));
+        _open();
+        vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    // ---- which roots and which leaves ----
+
+    /// @dev A note still pending at the opening (no root saved over it) leaves: the opening saves that root.
+    function test_note_pending_at_the_opening_leaves() public {
+        _note(5, 1);
+        pool.checkpoint();
+        (Exit memory e, ) = _note(6, 2);
+        _open();
+        (, , uint64 cutoff) = pool.hashExitOpening();
+        _eq(cutoff, 3, "cutoff is the leaf count at the opening");
+        _pathNow(e);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid");
+    }
+
+    function test_note_inserted_after_the_opening_is_refused() public {
+        _note(7, 1);
+        _open();
+        (Exit memory e, ) = _note(8, 2);
+        pool.checkpoint();
+        _pathNow(e);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.LeafAfterCutoff.selector, 2, 2)
+        );
+        _hashExit(e, PAYOUT);
+    }
+
+    /// @dev An old note on a root saved after the opening is refused even though the leaf is below the cutoff: only
+    ///      roots stamped no later than the opening count.
+    function test_root_saved_after_the_opening_is_refused() public {
+        (Exit memory e, ) = _note(9, 1);
+        _open();
+        (uint64 openedAt, , ) = pool.hashExitOpening();
+        vm.warp(block.timestamp + 1 hours);
+        _note(10, 2);
+        pool.checkpoint();
+        _pathNow(e);
+        (, uint256 root) = _leanPath(0, leaves.length);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DarkPoolHashExitHarness.RootAfterOpening.selector,
+                root,
+                uint64(block.timestamp),
+                openedAt
+            )
+        );
+        _hashExit(e, PAYOUT);
+        (e.siblings, ) = _leanPath(e.o.leafIndex, leaves.length - 1);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid on the opening's root");
+    }
+
+    function test_cutoff_never_moves_later() public {
+        _note(11, 1);
+        _open();
+        _note(12, 2);
+        vm.warp(block.timestamp + 1 days);
+        _open();
+        (uint64 openedAt, uint8 by, uint64 cutoff) = pool.hashExitOpening();
+        _eq(cutoff, 2, "cutoff fixed by the first opening");
+        _eq(openedAt, 1_000_000, "first opening's time");
+        _eq(by, pool.OPENED_BY_COUNCIL(), "kind");
+    }
+
+    function test_unknown_root_is_refused() public {
+        (Exit memory e, ) = _note(13, 1);
+        _open();
+        _pathNow(e);
+        e.siblings[0] = e.siblings[0] + 1;
+        vm.expectRevert();
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_no_opening_no_exit() public {
+        (Exit memory e, ) = _note(14, 1);
+        pool.checkpoint();
+        _pathNow(e);
+        vm.expectRevert(HashExitLib.EmergencyNotDeclared.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    // ---- who opens the door ----
+
+    function test_registry_declaration_opens_the_door() public {
+        vm.expectRevert(DarkPoolHashExitHarness.NoEmergencyDeclared.selector);
+        pool.openFromRegistry();
+        vm.prank(THIEF);
+        vm.expectRevert();
+        registry.declareCryptographicEmergency();
+        registry.declareCryptographicEmergency();
+        vm.prank(THIEF);
+        pool.openFromRegistry();
+        (uint64 openedAt, uint8 by, ) = pool.hashExitOpening();
+        require(openedAt != 0, "opened");
+        _eq(by, pool.OPENED_BY_REGISTRY(), "kind");
+    }
+
+    function test_only_the_council_opens_directly() public {
+        vm.prank(THIEF);
+        vm.expectRevert();
+        pool.openByCouncil();
+        vm.prank(GUARDIAN);
+        vm.expectRevert();
+        pool.openByCouncil();
+        (uint64 openedAt, , ) = pool.hashExitOpening();
+        _eq(openedAt, 0, "still shut");
+        _open();
+        (openedAt, , ) = pool.hashExitOpening();
+        require(openedAt != 0, "opened by the council");
+    }
+
+    function test_canary_does_not_open_on_a_healthy_pairing() public {
+        vm.expectRevert(DarkPoolHashExitHarness.PairingAnswers.selector);
+        pool.openOnMissingPairing{gas: 1_000_000}();
+        (uint64 openedAt, , ) = pool.hashExitOpening();
+        _eq(openedAt, 0, "still shut");
+    }
+
+    function test_canary_out_of_gas_is_never_evidence() public {
+        DarkPoolHashExitHarness p = _deployPool(address(new GasHog()), KAT_C);
+        vm.expectRevert(DarkPoolHashExitHarness.CanaryInconclusive.selector);
+        p.openOnMissingPairing{gas: 1_000_000}();
+        vm.expectRevert();
+        p.openOnMissingPairing{gas: 400_000}();
+        (uint64 openedAt, , ) = p.hashExitOpening();
+        _eq(openedAt, 0, "still shut");
+    }
+
+    function test_canary_opens_when_the_pairing_is_gone() public {
+        DarkPoolHashExitHarness p = _deployPool(address(0xC0FFEE), KAT_C);
+        p.openOnMissingPairing{gas: 1_000_000}();
+        (uint64 openedAt, uint8 by, ) = p.hashExitOpening();
+        require(openedAt != 0, "opened");
+        _eq(by, p.OPENED_BY_MISSING_PAIRING(), "kind");
+    }
+
+    function test_canary_opens_when_the_pairing_answers_wrongly() public {
+        DarkPoolHashExitHarness p = _deployPool(
+            address(new WrongPairing()),
+            KAT_C
+        );
+        p.openOnMissingPairing{gas: 1_000_000}();
+        (uint64 openedAt, , ) = p.hashExitOpening();
+        require(openedAt != 0, "opened");
+    }
+
+    // ---- authority and front-running ----
+
+    function test_front_runner_cannot_redirect_the_payout() public {
+        (Exit memory e, ) = _note(15, 1);
+        _open();
+        _pathNow(e);
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _hashExit(e, THIEF);
+        vm.prank(THIEF);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "owner's payout");
+        _eq(token.balanceOf(THIEF), 0, "thief");
+    }
+
+    function test_front_runner_cannot_change_the_fee() public {
+        (Exit memory e, ) = _note(16, 1);
+        _open();
+        _pathNow(e);
+        e.a.feeBps = 500;
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_front_runner_cannot_change_the_key_index() public {
+        (Exit memory e, ) = _note(17, 1);
+        _open();
+        _pathNow(e);
+        e.a.key = 1;
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    /// @dev The attacker knows every Grumpkin discrete log (AK, NK, w, the compliance key) and opens the note, but
+    ///      not the recovery seed: its own WOTS+ keys recover another rk, so the owner does not match.
+    function test_curve_attacker_without_the_recovery_secret_is_refused()
+        public
+    {
+        (Exit memory e, ) = _note(18, 1);
+        _open();
+        _pathNow(e);
+        e.a = _signed(_wallet(19, W_BIG), 0, 0, THIEF);
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _hashExit(e, THIEF);
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.PayoutNotAuthorised.selector);
+        pool.hashExit(e.o, e.siblings, e.k, e.n, _noSignature(), THIEF);
+    }
+
+    function _noSignature()
+        internal
+        pure
+        returns (HashExitLib.PayoutSignature memory a)
+    {
+        return a;
+    }
+
+    function test_signature_from_another_chain_does_not_bind_here() public {
+        (Exit memory e, Wallet memory wl) = _note(20, 1);
+        _open();
+        _pathNow(e);
+        vm.chainId(43114);
+        e.a = _signed(wl, 0, 0, PAYOUT);
+        vm.chainId(31337);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_signature_for_another_pool_does_not_bind_here() public {
+        (Exit memory e, Wallet memory wl) = _note(21, 1);
+        DarkPoolHashExitHarness here = pool;
+        pool = _deployPool(address(0x08), KAT_C);
+        e.a = _signed(wl, 0, 0, PAYOUT);
+        pool = here;
+        _open();
+        _pathNow(e);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_used_key_cannot_rebind() public {
+        Wallet memory wl = _wallet(23, W_BIG);
+        pool.bindPayout(_signed(wl, 1, 0, PAYOUT), PAYOUT);
+        HashExitLib.PayoutSignature memory again = _signed(wl, 1, 0, PAYOUT2);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.KeyAlreadyUsed.selector, 1, 2)
+        );
+        pool.bindPayout(again, PAYOUT2);
+        HashExitLib.PayoutSignature memory lower = _signed(wl, 0, 0, PAYOUT2);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.KeyAlreadyUsed.selector, 0, 2)
+        );
+        pool.bindPayout(lower, PAYOUT2);
+        require(pool.payoutBinding(wl.rk).payout == PAYOUT, "binding kept");
+    }
+
+    function test_fee_above_the_ceiling_is_refused() public {
+        HashExitLib.PayoutSignature memory a = _signed(
+            _wallet(24, W_BIG),
+            0,
+            501,
+            PAYOUT
+        );
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.FeeTooHigh.selector, 501)
+        );
+        pool.bindPayout(a, PAYOUT);
+    }
+
+    function test_signed_fee_pays_the_submitter() public {
+        (Exit memory e, Wallet memory wl) = _note(25, 1);
+        e.a = _signed(wl, 0, 30, PAYOUT);
+        _open();
+        _pathNow(e);
+        vm.prank(RELAYER);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(RELAYER), 0.003 ether, "submitter fee");
+        _eq(token.balanceOf(PAYOUT), 0.997 ether, "owner");
+    }
+
+    // ---- which notes ----
+
+    function test_rule_note_is_refused() public {
+        Wallet memory wl = _wallet(26, W_BIG);
+        Exit memory e = _exitOf(wl, Spec(1, false, 0, 0), 0);
+        e.o.core[2] = 123;
+        _deposit(e);
+        _open();
+        _pathNow(e);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.RuleNoteRefused.selector, 123)
+        );
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_group_note_without_bound_payout_is_refused() public {
+        Exit memory e = _exitOf(_wallet(27, W_BIG), Spec(1, false, 0, 1), 0);
+        _deposit(e);
+        _open();
+        _pathNow(e);
+        vm.expectRevert(HashExitLib.GroupNoteNeedsBoundPayout.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_group_note_pays_its_bound_payout() public {
+        uint256 word = uint256(uint160(address(0x5AFE)));
+        Exit memory e = _exitOf(_wallet(28, W_BIG), Spec(1, false, word, 1), 0);
+        _deposit(e);
+        _open();
+        _pathNow(e);
+        vm.prank(THIEF);
+        _hashExit(e, THIEF);
+        _eq(token.balanceOf(address(0x5AFE)), VALUE, "bound payout");
+        _eq(token.balanceOf(THIEF), 0, "submitter");
+    }
+
+    function test_keystore_account_note_leaves() public {
+        Exit memory e = _exitOf(_wallet(29, W_BIG), Spec(1, true, 0, 0), 0);
+        _deposit(e);
+        _open();
+        _pathNow(e);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid");
+    }
+
+    function test_later_note_pays_the_stored_binding() public {
+        Wallet memory wl = _wallet(31, W_BIG);
+        Exit memory e1 = _exitOf(wl, Spec(1, false, 0, 0), 0);
+        Exit memory e2 = _exitOf(wl, Spec(2, false, 0, 0), 0);
+        _deposit(e1);
+        _deposit(e2);
+        _open();
+        _pathNow(e1);
+        _pathNow(e2);
+        _later(e2);
+        vm.expectRevert(HashExitLib.PayoutNotAuthorised.selector);
+        _hashExit(e2, PAYOUT);
+        _hashExit(e1, PAYOUT);
+        vm.prank(THIEF);
+        _hashExit(e2, THIEF);
+        _eq(token.balanceOf(PAYOUT), 2 * VALUE, "both to the binding");
+        _eq(token.balanceOf(THIEF), 0, "submitter");
+    }
+
+    function test_wrong_nullifier_scalar_is_refused() public {
+        (Exit memory e, ) = _note(32, 1);
+        e.n.w = W_BIG + 1;
+        (e.n.sharedX, ) = _mul(cX, cY, e.n.w);
+        _open();
+        _pathNow(e);
+        vm.expectRevert(HashExitLib.NullifierKeyMismatch.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_wrong_shared_x_is_refused() public {
+        (Exit memory e, ) = _note(34, 1);
+        e.n.sharedX = e.n.sharedX + 1;
+        _open();
+        _pathNow(e);
+        vm.expectRevert(HashExitLib.SharedPointMismatch.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_negated_scalar_gives_the_same_nullifier() public {
+        (Exit memory e, ) = _note(35, 1);
+        uint256 expected = _nullifierOf(e);
+        e.n.w = Grumpkin.Q - W_BIG;
+        _open();
+        _pathNow(e);
+        _eq(_hashExit(e, PAYOUT), expected, "one nullifier for w and q - w");
+    }
+
+    /// @dev A root saved over two leaves pads leaf 1's path with empty levels; setting an index bit at one of them
+    ///      would reach the same root as leaf 5, a leaf below the cutoff, with another nullifier, unless refused.
+    function test_flipped_index_bit_at_an_empty_level_is_refused() public {
+        (Exit memory e, ) = _note(36, 1);
+        pool.checkpoint();
+        for (uint256 i; i < 5; ++i) _note(80 + i, 2 + i);
+        _open();
+        (, , uint64 cutoff) = pool.hashExitOpening();
+        _eq(cutoff, 7, "cutoff");
+        uint256[] memory padded = new uint256[](3);
+        padded[0] = leaves[0];
+        e.siblings = padded;
+        e.o.leafIndex = 1 | (1 << 2);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HashExitLib.NonCanonical.selector,
+                e.o.leafIndex
+            )
+        );
+        _hashExit(e, PAYOUT);
+        e.o.leafIndex = 1;
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "honest index paid");
+    }
+
+    // ---- the window: a note larger than the room still leaves ----
+
+    function test_note_larger_than_the_room_leaves_in_parts() public {
+        (Exit memory e, Wallet memory wl) = _note(37, 1);
+        _open();
+        _pathNow(e);
+        pool.setExitRoom(true, 0);
+        uint256 nf = _hashExit(e, PAYOUT);
+        require(pool.isNullifierSpent(bytes32(nf)), "secured with no room");
+        uint256 owed = VALUE;
+        for (uint256 day; day < 10; ++day) {
+            pool.setExitRoom(true, 0.1 ether);
+            vm.prank(RELAYER);
+            pool.releaseClaim(nf, wl.rk, address(0), asset, owed);
+            owed -= 0.1 ether;
+        }
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid in full");
+        require(pool.claimOf(nf) == bytes32(0), "claim cleared");
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DarkPoolHashExitHarness.ClaimMismatch.selector,
+                nf
+            )
+        );
+        pool.releaseClaim(nf, wl.rk, address(0), asset, 0.1 ether);
+    }
+
+    function test_a_claim_pays_only_its_recorded_terms() public {
+        (Exit memory e, Wallet memory wl) = _note(38, 1);
+        _open();
+        _pathNow(e);
+        pool.setExitRoom(true, 0.4 ether);
+        uint256 nf = _hashExit(e, PAYOUT);
+        pool.setExitRoom(false, 0);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DarkPoolHashExitHarness.ClaimMismatch.selector,
+                nf
+            )
+        );
+        pool.releaseClaim(nf, wl.rk, THIEF, asset, 0.6 ether);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DarkPoolHashExitHarness.ClaimMismatch.selector,
+                nf
+            )
+        );
+        pool.releaseClaim(nf, wl.rk, address(0), asset, 0.7 ether);
+        pool.releaseClaim(nf, wl.rk, address(0), asset, 0.6 ether);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid in full");
+    }
+
+    function test_blocked_payout_books_the_claim_and_a_later_key_rebinds()
+        public
+    {
+        (Exit memory e, Wallet memory wl) = _note(39, 1);
+        token.setFrozen(PAYOUT, true);
+        _open();
+        _pathNow(e);
+        uint256 nf = _hashExit(e, PAYOUT);
+        require(pool.isNullifierSpent(bytes32(nf)), "secured");
+        _eq(token.balanceOf(PAYOUT), 0, "blocked");
+        pool.bindPayout(_signed(wl, 1, 0, PAYOUT2), PAYOUT2);
+        pool.releaseClaim(nf, wl.rk, address(0), asset, VALUE);
+        _eq(token.balanceOf(PAYOUT2), VALUE, "rebound payout");
+    }
+
+    // ---- gas at depth 20 and 32 ----
+
+    /// @dev A note of `wl` at `leafIndex` on a synthetic path of `depth` non-zero siblings; its root is stamped into
+    ///      the pool's tree storage now, the leaf count raised past the index so the next opening covers it, and its
+    ///      value minted to the pool.
+    function _deep(
+        Wallet memory wl,
+        Spec memory sp,
+        uint256 leafIndex,
+        uint256 depth
+    ) internal returns (Exit memory e) {
+        e = _exitOf(wl, sp, leafIndex);
+        e.siblings = new uint256[](depth);
+        uint256 node = _leafOf(e);
+        for (uint256 i; i < depth; ++i) {
+            uint256 s = uint256(keccak256(abi.encode("sib", sp.psi, i))) % FR;
+            e.siblings[i] = s;
+            node = (leafIndex >> i) & 1 == 1
+                ? LibPoseidon2Yul.hash_3(s, node, i)
+                : LibPoseidon2Yul.hash_3(node, s, i);
+        }
+        vm.store(
+            address(pool),
+            keccak256(
+                abi.encode(node, uint256(TREE_LOCATION) + TREE_ROOT_STAMPS)
+            ),
+            bytes32(MerkleTreeLib.stampOf(block.timestamp, false))
+        );
+        token.mint(address(pool), VALUE);
+        if (pool.getNextLeafIndex() <= leafIndex)
+            vm.store(
+                address(pool),
+                bytes32(uint256(TREE_LOCATION) + TREE_NEXT_LEAF),
+                bytes32(leafIndex + 1)
+            );
+    }
+
+    function _report(
+        string memory label,
+        Exit memory e,
+        address payout,
+        uint256 execGas
+    ) internal view {
+        bytes memory cd = abi.encodeCall(
+            pool.hashExit,
+            (e.o, e.siblings, e.k, e.n, e.a, payout)
+        );
+        uint256 intrinsic = 21000;
+        for (uint256 i; i < cd.length; ++i) intrinsic += cd[i] == 0 ? 4 : 16;
+        GasLog.log(label);
+        GasLog.log("  calldata bytes", cd.length);
+        GasLog.log("  execution gas", execGas);
+        GasLog.log("  21000 + calldata gas", intrinsic);
+        GasLog.log("  transaction estimate", execGas + intrinsic);
+    }
+
+    function _measure(
+        Exit memory e,
+        address payout
+    ) internal returns (uint256 g) {
+        g = gasleft();
+        _hashExit(e, payout);
+        g -= gasleft();
+    }
+
+    function _gasFirst(uint256 depth, uint256 leafIndex) internal {
+        Exit memory e = _deep(
+            _wallet(40 + depth, W_BIG),
+            Spec(depth, false, 0, 0),
+            leafIndex,
+            depth
+        );
+        _open();
+        _report(
+            depth == 32
+                ? "key owner, first exit of an address, depth 32"
+                : "key owner, first exit of an address, depth 20",
+            e,
+            PAYOUT,
+            _measure(e, PAYOUT)
+        );
+    }
+
+    function test_gas_key_first_exit_depth20() public {
+        _gasFirst(20, 0xA5A5A);
+    }
+
+    function test_gas_key_first_exit_depth32() public {
+        _gasFirst(32, 0xA5A5A5A5);
+    }
+
+    function _gasLater(uint256 depth, uint256 leafIndex) internal {
+        Wallet memory wl = _wallet(60 + depth, W_BIG);
+        Exit memory e1 = _deep(wl, Spec(1, false, 0, 0), 3, depth);
+        Exit memory e2 = _deep(wl, Spec(2, false, 0, 0), leafIndex, depth);
+        _open();
+        _hashExit(e1, PAYOUT);
+        _later(e2);
+        _report(
+            depth == 32
+                ? "key owner, later note of the address, depth 32"
+                : "key owner, later note of the address, depth 20",
+            e2,
+            address(0),
+            _measure(e2, address(0))
+        );
+        _eq(token.balanceOf(PAYOUT), 2 * VALUE, "both paid");
+    }
+
+    function test_gas_key_later_note_depth20() public {
+        _gasLater(20, 0xA5A5A);
+    }
+
+    function test_gas_key_later_note_depth32() public {
+        _gasLater(32, 0xA5A5A5A5);
+    }
+
+    function test_gas_account_first_exit_depth32() public {
+        Exit memory e = _deep(
+            _wallet(70, W_BIG),
+            Spec(3, true, 0, 0),
+            0xA5A5A5A5,
+            32
+        );
+        _open();
+        _report(
+            "keystore-account owner, first exit, depth 32",
+            e,
+            PAYOUT,
+            _measure(e, PAYOUT)
+        );
+    }
+
+    function test_gas_account_first_exit_depth20() public {
+        Exit memory e = _deep(
+            _wallet(71, W_BIG),
+            Spec(4, true, 0, 0),
+            0xA5A5A,
+            20
+        );
+        _open();
+        _report(
+            "keystore-account owner, first exit, depth 20",
+            e,
+            PAYOUT,
+            _measure(e, PAYOUT)
+        );
+    }
+
+    function test_gas_bound_payout_depth32() public {
+        uint256 word = uint256(uint160(address(0x5AFE)));
+        Exit memory e = _deep(
+            _wallet(72, W_BIG),
+            Spec(5, false, word, 1),
+            0xA5A5A5A5,
+            32
+        );
+        _open();
+        _report(
+            "group note, payout bound in R, depth 32",
+            e,
+            address(0),
+            _measure(e, address(0))
+        );
+    }
+
+    function test_gas_partial_exit_and_release_depth32() public {
+        Wallet memory wl = _wallet(73, W_BIG);
+        Exit memory e = _deep(wl, Spec(6, false, 0, 0), 0xA5A5A5A5, 32);
+        _open();
+        pool.setExitRoom(true, 0.4 ether);
+        uint256 g = gasleft();
+        uint256 nf = _hashExit(e, PAYOUT);
+        g -= gasleft();
+        _report(
+            "key owner, first exit, room for 40 percent, depth 32",
+            e,
+            PAYOUT,
+            g
+        );
+        pool.setExitRoom(false, 0);
+        vm.prank(RELAYER);
+        g = gasleft();
+        pool.releaseClaim(nf, wl.rk, address(0), asset, 0.6 ether);
+        GasLog.log("release of the owed rest (anyone)", g - gasleft());
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid in full");
+    }
+
+    // ---- no precompile on the exit path ----
+
+    /// @dev Counts CALL, CALLCODE, DELEGATECALL, STATICCALL, CREATE, CREATE2 and SELFDESTRUCT opcodes that can run,
+    ///      skipping PUSH immediates as the EVM's jump-destination analysis does and treating bytes after a terminator
+    ///      as unreachable until the next JUMPDEST.
+    function _callOpcodes(bytes memory code) internal pure returns (uint256 n) {
+        bool dead;
+        for (uint256 i; i < code.length; ++i) {
+            uint8 op = uint8(code[i]);
+            if (op == 0x5b) dead = false;
+            if (op >= 0x60 && op <= 0x7f) {
+                i += op - 0x5f;
+                continue;
+            }
+            if (dead) continue;
+            if (
+                op == 0xf0 ||
+                op == 0xf1 ||
+                op == 0xf2 ||
+                op == 0xf4 ||
+                op == 0xf5 ||
+                op == 0xfa ||
+                op == 0xff
+            ) n++;
+            if (
+                op == 0x00 ||
+                op == 0x56 ||
+                op == 0xf3 ||
+                op == 0xfd ||
+                op == 0xfe ||
+                op == 0xff
+            ) dead = true;
+        }
+    }
+
+    /// @dev `PUSH1 precompile GAS STATICCALL` sites, the form the generated verifiers call a precompile by.
+    function _precompileSites(
+        bytes memory code,
+        uint8 precompile
+    ) internal pure returns (uint256 sites) {
+        for (uint256 i; i + 3 < code.length; ++i)
+            if (
+                uint8(code[i]) == 0x60 &&
+                uint8(code[i + 1]) == precompile &&
+                code[i + 2] == 0x5a &&
+                code[i + 3] == 0xfa
+            ) ++sites;
+    }
+
+    /// @dev The exit library's runtime holds no reachable call of any kind, so it cannot reach 0x01, 0x05, 0x06,
+    ///      0x07 or 0x08; a generated verifier, the control, calls the pairing and is counted.
+    function test_library_runtime_has_no_call_opcode() public {
+        bytes memory lib = type(HashExitLib).runtimeCode;
+        _eq(_callOpcodes(lib), 0, "HashExitLib runtime calls something");
+        GasLog.log("HashExitLib runtime bytes", lib.length);
+        bytes memory verifier = address(new HonkVerifier()).code;
+        require(_callOpcodes(verifier) > 0, "control: verifier counted");
+        _eq(_precompileSites(verifier, 0x08), 1, "control: pairing site");
+        uint8[5] memory pcs = [1, 5, 6, 7, 8];
+        for (uint256 i; i < 5; ++i)
+            _eq(_precompileSites(lib, pcs[i]), 0, "precompile site");
+        require(
+            _callOpcodes(type(PrecompileUser).runtimeCode) > 0,
+            "control: a precompile caller is counted"
+        );
+    }
+
+    /// @dev A whole first exit of an account note at depth 32 touches no precompile address (0x01 to 0x11) and makes
+    ///      exactly four calls: the exit, the proxy's delegatecall into the pool, the pool's delegatecall into
+    ///      HashExitLib and the token transfer.
+    function test_exit_touches_no_precompile() public {
+        Exit memory e = _deep(
+            _wallet(74, W_BIG),
+            Spec(7, true, 0, 0),
+            0xA5A5A5A5,
+            32
+        );
+        _open();
+        vm.startStateDiffRecording();
+        _hashExit(e, PAYOUT);
+        HashExitVm.AccountAccess[] memory acc = vm.stopAndReturnStateDiff();
+        uint256 calls;
+        for (uint256 i; i < acc.length; ++i) {
+            require(
+                uint160(acc[i].account) > 0x11 || acc[i].account == address(0),
+                "precompile touched"
+            );
+            HashExitVm.AccountAccessKind kind = acc[i].kind;
+            if (
+                kind == HashExitVm.AccountAccessKind.Call ||
+                kind == HashExitVm.AccountAccessKind.StaticCall ||
+                kind == HashExitVm.AccountAccessKind.DelegateCall ||
+                kind == HashExitVm.AccountAccessKind.CallCode
+            ) calls++;
+        }
+        _eq(calls, 4, "exit, proxy delegatecall, library and token transfer");
+    }
+
+    function test_state_diff_sees_precompile_calls_control() public {
+        PrecompileUser u = new PrecompileUser();
+        vm.startStateDiffRecording();
+        u.modexpTwo();
+        u.ecMulG();
+        HashExitVm.AccountAccess[] memory acc = vm.stopAndReturnStateDiff();
+        bool saw5;
+        bool saw7;
+        for (uint256 i; i < acc.length; ++i) {
+            if (acc[i].account == address(0x05)) saw5 = true;
+            if (acc[i].account == address(0x07)) saw7 = true;
+        }
+        require(saw5 && saw7, "the record sees precompile calls");
+    }
+
+    /// @dev forge refuses vm.etch on a precompile address, so every precompile from 0x01 to 0x11 is replaced by an
+    ///      empty account: each call succeeds with no data, as a removed precompile answers. The pairing canary then
+    ///      opens the door, and a first exit with its WOTS+ signature and both scalar multiplications still pays. The
+    ///      control, a contract that needs modexp and the BN254 multiplication, fails.
+    function test_exit_with_every_precompile_answering_empty() public {
+        Exit memory e = _deep(
+            _wallet(75, W_BIG),
+            Spec(8, false, 0, 0),
+            0xA5A5A5A5,
+            32
+        );
+        PrecompileUser u = new PrecompileUser();
+        for (uint160 p = 1; p <= 0x11; ++p) vm.mockCall(address(p), "", "");
+        vm.expectRevert(bytes("modexp failed"));
+        u.modexpTwo();
+        vm.expectRevert(bytes("ecMul failed"));
+        u.ecMulG();
+        pool.openOnMissingPairing{gas: 1_000_000}();
+        (uint64 openedAt, uint8 by, ) = pool.hashExitOpening();
+        require(
+            openedAt != 0 && by == pool.OPENED_BY_MISSING_PAIRING(),
+            "the canary opened the door"
+        );
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid with every precompile gone");
+    }
+
+    /// @dev As above with every precompile from 0x01 to 0x11 reverting: the canary stays shut (a failed call is no
+    ///      evidence), the council opens the door, and the exit still pays.
+    function test_exit_with_every_precompile_reverting() public {
+        Exit memory e = _deep(
+            _wallet(76, W_BIG),
+            Spec(9, true, 0, 0),
+            0xA5A5A5A5,
+            32
+        );
+        PrecompileUser u = new PrecompileUser();
+        for (uint160 p = 1; p <= 0x11; ++p)
+            vm.mockCallRevert(address(p), "", "");
+        vm.expectRevert(bytes("ecMul failed"));
+        u.ecMulG();
+        vm.expectRevert(DarkPoolHashExitHarness.CanaryInconclusive.selector);
+        pool.openOnMissingPairing{gas: 1_000_000}();
+        _open();
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid with every precompile gone");
+    }
+
+    /// @dev In the style of VerifierFailClosed: copies of the exit library's and the pool's runtimes with every
+    ///      `PUSH1 p GAS STATICCALL` site for p in 0x01 and 0x05 to 0x08 repointed to an empty account are installed over
+    ///      the originals. Neither has such a site, so the copies equal the originals, and the exit pays. The control
+    ///      verifier's single pairing site is found and repointed.
+    function test_repointed_runtimes_still_exit() public {
+        Exit memory e = _deep(
+            _wallet(77, W_BIG),
+            Spec(10, false, 0, 0),
+            0xA5A5A5A5,
+            32
+        );
+        address impl = address(
+            uint160(
+                uint256(
+                    vm.load(
+                        address(pool),
+                        0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
+                    )
+                )
+            )
+        );
+        address lib = _exitLibrary(e, impl);
+        uint8[5] memory pcs = [1, 5, 6, 7, 8];
+        uint256 sites;
+        for (uint256 i; i < 5; ++i) {
+            sites += _repoint(impl, pcs[i]);
+            sites += _repoint(lib, pcs[i]);
+        }
+        _eq(sites, 0, "the exit path calls a precompile");
+        _eq(
+            _repoint(address(new HonkVerifier()), 8),
+            1,
+            "control: the verifier's pairing site is repointed"
+        );
+        _open();
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid through repointed runtimes");
+    }
+
+    /// @dev The library the pool delegatecalls for an exit, read from a refused attempt's access record.
+    function _exitLibrary(
+        Exit memory e,
+        address impl
+    ) internal returns (address lib) {
+        vm.startStateDiffRecording();
+        try pool.hashExit(e.o, e.siblings, e.k, e.n, e.a, PAYOUT) returns (
+            uint256
+        ) {
+            revert("the door was open");
+        } catch {} // solhint-disable-line no-empty-blocks
+        HashExitVm.AccountAccess[] memory acc = vm.stopAndReturnStateDiff();
+        for (uint256 i; i < acc.length; ++i)
+            if (
+                acc[i].kind == HashExitVm.AccountAccessKind.DelegateCall &&
+                acc[i].account != impl
+            ) lib = acc[i].account;
+        require(lib != address(0), "library not reached");
+    }
+
+    function _repoint(
+        address at,
+        uint8 precompile
+    ) internal returns (uint256 sites) {
+        bytes memory code = bytes.concat(at.code);
+        for (uint256 i; i + 3 < code.length; ++i) {
+            if (
+                uint8(code[i]) == 0x60 &&
+                uint8(code[i + 1]) == precompile &&
+                code[i + 2] == 0x5a &&
+                code[i + 3] == 0xfa
+            ) {
+                code[i + 1] = bytes1(uint8(0xff));
+                ++sites;
+            }
+        }
+        vm.etch(at, code);
+    }
+}
