@@ -5,9 +5,9 @@ pragma solidity ^0.8.25;
 ///         proof records, the outflow ledger's settings and views, and the exit views. Their errors and events are declared on DarkPool and
 ///         ExitControls, whose address raises and emits them.
 interface IPoolGuards {
-    /// @notice Raise a freeze for FREEZE_WINDOW: deposits, transfers, splits, joins, settlements and completions stop
-    ///         as under a soft pause, and exits are held only inside the shared closure episode, which this opens or
-    ///         joins. It lapses by itself. Refused after the power's sunset, before the spacing after the last freeze
+    /// @notice Raise a freeze for FREEZE_WINDOW: deposits, transfers, splits, joins, settlements and escrowed payments
+    ///         stop as under a soft pause, and exits and escrow completions are held only inside the shared closure
+    ///         episode, which this opens or joins. It lapses by itself. Refused after the power's sunset, before the spacing after the last freeze
     ///         ends, and while one runs. FREEZER_ROLE only (the freeze Safe).
     /// @param trigger The published trigger condition this freeze answers.
     /// @param evidenceHash keccak256 of the evidence bundle the trigger note names.

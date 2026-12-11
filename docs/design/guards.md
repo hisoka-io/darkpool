@@ -1,17 +1,19 @@
-# Guards: deposit caps, the outflow limit and the exit queue
+# Guards: deposit caps, the outflow limit, the exit queue, the freeze and the second proof
 
 The guards bound what can enter and leave the pool while the proof system and the curve behind it are young. Each one
 is plain Solidity with its numbers fixed in code or set in public by governance, and each one either restricts or ends
 by itself. No guard can move, redirect or take a note's funds. This note covers what each guard does, its constants,
-who holds each power and how long an honest exit can wait.
+who holds each power, how long an honest exit can wait, and what a forger of the proof system could take with the
+guards in place.
 
 ## 1. The rules every guard keeps
 
 1. Every instant power only restricts. No power moves, redirects, cancels or takes a payout.
 2. Entry limits apply to entries. A plain withdraw is never refused by an entry limit; an adaptor spend, which
    completes new notes from what the adaptor returns, follows the entry rules of the asset it brings back.
-3. Exits close only inside one shared closure episode (the hard pause and every exit-verifier suspension). An episode
-   ends by itself at most 72 hours after it starts, and the next one can start 72 hours after it ends.
+3. Exits close only inside one shared closure episode: the hard pause, every exit-verifier suspension, the freeze's
+   exit hold and a suspension of the second verifier all draw on it. An episode ends by itself at most 72 hours after
+   it starts, and the next one can start 72 hours after it ends.
 4. Outflow limits are fixed rules, set in public through the timelock and the same for everyone. They are always on.
 5. Every power with an end has its end written in code.
 
@@ -56,9 +58,10 @@ Values in raw units: `[[JAY: cap amounts]]`. Assets: `[[JAY: testnet assets]]`.
 
 ## 3. The outflow limit
 
-Every token that leaves the pool passes one ledger, `OutflowLedger.pay`, per asset, per window of one UTC day: the
-withdraw, the relayer-fee withdraw, the withdraw that pays an adaptor, and the refund of an unclaimed escrow. A
-settlement moves no tokens, so it needs no meter.
+Every token that leaves the pool passes one ledger, per asset, per window of one UTC day: the withdraw, the relayer-fee
+withdraw and the withdraw that pays an adaptor (`OutflowLedger.payProven`, which also applies the second proof gate of
+section 7), and the refund of an unclaimed escrow (`OutflowLedger.pay`). A settlement moves no tokens, so it needs no
+meter.
 
 **The ledger counts net outflow.** Every entry of an asset (a deposit, an escrowed payment) credits its window by its
 amount. Capital that leaves and comes back in the same window frees the room it took, so holding the limit against
@@ -86,7 +89,7 @@ plain address.
 (`DailyOutflowLimitReached`, `InstantOutflowSpent`). Wallets read the same numbers before they submit, through
 `outflowRemaining(asset)`.
 
-**Under a soft pause** the hatch meter applies as well: an exit then passes both meters.
+**Under a soft pause or a freeze** the hatch meter applies as well: an exit then passes both meters.
 
 ## 4. The exit queue
 
@@ -106,7 +109,7 @@ asset. Each payout records its asset, recipient, value and release time.
 Let B be the asset's pool balance, L the daily limit, T the instant budget, D the queue delay and v the exit's value,
 with v at most L (a larger exit is taken in parts).
 
-- A closure episode can hold an exit at most 72 hours.
+- A closure episode can hold an exit at most 72 hours. A freeze holds exits only through that episode (section 6).
 - When the window has room, the exit pays at once (inside T) or after D (inside L).
 - When other exits have spent the window's room, the exit waits for a later window. Each window it waits through takes
   at least L - v of new value out of the pool, net of entries, so it waits through at most floor(B / (L - v)) windows.
@@ -115,26 +118,138 @@ with v at most L (a larger exit is taken in parts).
 - An exit to a recipient with code uses T in place of L in the same formula, with no D.
 
 The queue delay is a fixed, published rate rule, like the hatch meter: it sits outside the closure budget, and no
-closure, upgrade or role holds a queued payout. The longest wait any power can add stays 72 hours per episode.
+closure, freeze, upgrade or role holds a queued payout. The longest wait any power can add stays 72 hours per episode.
 
-## 6. Who holds what
+While the second proof gate is live (section 7), a payout that books also needs its second proof, which anyone can
+produce with the public prover and record; outflow inside the instant budget never needs one. While the council's
+suspension of the second verifier runs, nothing books, and the instant budget keeps paying; the suspension ends with
+its episode, so it adds at most 72 hours, inside the same budget.
 
-| power                          | holder                | effect                                      | how it ends                               |
-| ------------------------------ | --------------------- | ------------------------------------------- | ----------------------------------------- |
-| cap step up, `liftCaps`        | governance (timelock) | loosens entry                               | public for the whole timelock delay first |
-| cap step down, deny an asset   | guardian              | restricts entry                             | lifted by governance                      |
-| outflow limits, the exit queue | governance (timelock) | sets the rule                               | public for the whole timelock delay first |
-| queue release                  | anyone                | pays a due payout to its recorded recipient | none needed                               |
+## 6. The freeze
+
+A freeze is held by a 2-of-3 Safe (`FREEZER_ROLE`, `[[JAY: role holders]]`) and follows the published trigger note,
+`[[JAY: freeze triggers]]`.
+
+**What a freeze is.** A soft pause that ends by itself. The freeze raises the soft pause the way `pause()` does (a fresh
+pause episode, so the hatch meter takes a fresh base) and marks it to lapse at the freeze's end, the same lapse the hard
+pause already uses for a soft pause it sets.
+
+**While a freeze runs:**
+
+- deposits, transfers, splits, joins, settlements and escrowed payments stop, as under a soft pause; completions of
+  escrows run with the exits;
+- every exit is held, but only inside the shared closure episode: the freeze opens the episode or joins the running
+  one, and its exit hold ends with that episode, at most 72 hours. When the episode's cooldown is running, the freeze
+  holds the other actions only;
+- after the episode, exits run under the outflow ledger and the hatch meter until the freeze ends;
+- queued payouts release on schedule, and escrow refunds pay through the ledger like every other payout;
+- the pauser may still set a soft pause, which then outlives the freeze; a hard pause raised during a freeze runs to its
+  own end even when the freeze ends first; the council may lift the exit hold early.
+
+**How it ends.**
+
+- It lapses by itself `FREEZE_WINDOW` (8 days) after it starts, so a verifier replacement through a 7-day timelock
+  lands while it runs.
+- The Safe may end it early; the next freeze can then start `FREEZE_SPACING` (7 days) later. Governance may end it
+  early through the timelock; the next freeze can then start at once.
+- After a freeze lapses, the next can start 7 days later.
+- The power ends at a dated sunset. Governance sets it once, at most `FREEZE_POWER_LIFETIME` (365 days) ahead, and can
+  only move it earlier. Until it is set, no freeze can be raised. Only an implementation upgrade through the timelock
+  could extend it, and that upgrade is public for the whole timelock delay.
+
+**Raising it without a signature.** Besides the Safe, a freeze can be raised with a one-time secret from a set
+committed in advance. Each secret is two shares held by two different freeze holders; governance stores the Merkle root
+of the set (`setFreezeKeyRoot`), whose leaves are `keccak256(bytes.concat(keccak256(abi.encode(shareOne, shareTwo))))`
+with OpenZeppelin's sorted-pair tree. Raising takes two transactions from any sender:
+
+1. `commitFreeze(keccak256(abi.encode(shareOne, shareTwo, trigger, evidenceHash)))`.
+2. At least one block later, `revealFreeze` with both shares, the Merkle proof, the trigger and the evidence hash.
+
+A reveal that passes the Merkle check spends its secret for good, and is recorded even when the freeze itself is
+refused (one running, the spacing, the sunset), so a revealed secret never works twice. Someone who copies a reveal
+can only raise the same freeze, bound to the same trigger and evidence. The leaf is hashed twice, so the children of an
+inner node never pass as shares. The path uses keccak alone: no signature recovery, no precompile.
+
+**Escrows in a freeze.** An escrow's completion is held only while the freeze's episode holds exits, as under a hard
+pause; the refund delay (72 hours plus 72 hours after the expiry) outlasts it, so the payee keeps at least 72 hours of
+open completion time. Two other instant powers leave an open escrow to its refund alone, which pays the payer back: a
+removal of the posting verifier, and a revocation of the compliance key the escrow's core was minted under. The trigger
+note names both.
+
+**When the hash-only exit is live for every note.** Then a freeze may hold proof-verified exits for its whole window,
+because every owner can still leave through the hash-only door. That step is planned as new implementation code through
+the timelock, once that exit covers every note the pool holds; the current code keeps the exit hold inside the shared
+episode.
+
+## 7. The second proof gate
+
+A second verifier, in a proof system with different assumptions, can be required on outflow above the instant budget.
+
+- **What it checks.** One word: `keccak256(abi.encode(circuitId, publicInputs)) mod p` of the exit it backs
+  (`secondProofWord`), so any second proof system can attest any exit shape.
+- **Recording.** Anyone may submit a second proof (`recordSecondProof`). The pool checks it against the live second
+  verifier and records the word with that verifier's address. A booked payout whose statement has the word consumes the
+  record. A record counts only while the verifier that made it is live, so a replacement starts from a clean slate.
+- **When it is needed.** Exactly when a proven payout books: the window's net outflow passes the instant budget. The
+  gate meters the window's cumulative outflow, never the size of one exit. A recipient with code never books, so it
+  never meets the gate; an escrow refund has no proof behind it, so it never needs one.
+- **On and off.** The gate is the circuit slot `CIRCUIT_DUAL_PROOF` (6). It is off while the slot is empty. The
+  registry adds and activates the second verifier through the governor's delay; only the governor removes the live one,
+  and a removal empties the slot, so no second proof is required: a removal never holds an exit. The guardian cannot
+  remove it, because a removal relaxes a check. The threshold is the instant budget, which governance sets through the
+  timelock.
+- **Suspension.** The security council may suspend the second verifier inside the shared closure episode. A suspension
+  holds only booked outflow and records, never instant outflow, and ends with the episode.
+- **A completeness fault** in the second verifier (it refuses honest proofs) throttles outflow to the instant budget,
+  at least 2% of the balance per window, until governance removes or replaces it through the timelock.
+- **The prover** must be public and runnable by anyone before a second verifier is activated.
+
+The published upgrade route has three stages: UltraHonk alone, then UltraHonk with the second proof above the instant
+budget, then the second system alone.
+
+## 8. What a forger of the proof system could take
+
+The bounds assume a response (a freeze or a council hard pause) within R hours of the first forged exit, the instant
+budget T a twentieth and the daily limit L a quarter of the pool cap, and a 7-day timelock for the verifier
+replacement. Honest entries made while exits are open add to every figure. The pool cap bounds every case.
+
+| what is forged                                    | with the guards as built                                       | with the second proof gate live      |
+| ------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------ |
+| a withdraw proof only (one verifier at fault)     | at most 7 windows of L: the whole capped pool at the default L | at most T per window, with no freeze |
+| any other circuit, or the proof system as a whole | the whole capped pool, at up to L per window                   | the same                             |
+
+A forged transfer, split, join or settlement creates real notes with real owners. They stay withdrawable after any
+verifier swap, and a second system proves their withdraw honestly, since the minted leaf is really in the tree. So for
+the young proof system the pool cap is the honest bound, and every cap stage is set with that in mind. The second proof
+gate covers the exit itself: it holds a forger of the withdraw verifier alone to T per window, and a second proof on
+every circuit that creates notes is the step that extends it to the other rows.
+
+## 9. Who holds what
+
+| power                                                            | holder                                      | effect                                                          | how it ends                                   |
+| ---------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------- |
+| cap step up, `liftCaps`                                          | governance (timelock)                       | loosens entry                                                   | public for the whole timelock delay first     |
+| cap step down, deny an asset                                     | guardian                                    | restricts entry                                                 | lifted by governance                          |
+| outflow limits, the exit queue                                   | governance (timelock)                       | sets the rule                                                   | public for the whole timelock delay first     |
+| freeze sunset, freeze key root                                   | governance (timelock)                       | sets the freeze power's end and its secrets                     | the sunset only moves earlier                 |
+| second verifier: add, activate, remove                           | governor (registry, through its delay)      | turns the second proof gate on, replaces it, or turns it off    | public for the governor's delay first         |
+| hard pause, exit-verifier suspension, second-verifier suspension | security council                            | closes exits (the second verifier: holds booked outflow)        | inside the shared 72 h episode                |
+| freeze                                                           | freeze Safe (2-of-3), or a two-share secret | holds non-exits for its window, exits inside the shared episode | lapses by itself; 7-day spacing; dated sunset |
+| queue release                                                    | anyone                                      | pays a due payout to its recorded recipient                     | none needed                                   |
+| second proof record                                              | anyone with a valid second proof            | lets one booked payout through the gate                         | consumed on use                               |
 
 Role holders: `[[JAY: role holders]]`. Timelock and admin-transfer delays: `[[JAY: testnet delays]]`.
 
-## 7. Where the code lives
+## 10. Where the code lives
 
-- **`OutflowLedger`**, a linked library on the pool's own namespace `hisoka.darkpool.outflow`: `pay` for every payout,
-  `credit` for every entry (from the entry path in `DarkPoolAdmin.pullEntry`), the hatch meter, and `dispatch`.
+- **`OutflowLedger`**, a linked library on the pool's own namespace `hisoka.darkpool.outflow`: `pay` and `payProven`
+  for every payout, `credit` for every entry (from the entry path in `DarkPoolAdmin.pullEntry`), the hatch meter, the
+  shared closure episode (opened and ended for the hard pause, the suspensions and the failover), the freeze, the
+  second proof records, and `dispatch`. The freeze and the second proof records live in the same namespace.
 - **DarkPool's fallback** hands every selector DarkPool does not define to `OutflowLedger.dispatch`, which serves the
-  calls of `IPoolGuards` (the ledger's settings and views, and the exit views `exitState` and `hatchRemaining`) and
-  refuses everything else with `UnknownSelector`. It is a plain library call on typed storage pointers, so the pool's
+  calls of `IPoolGuards` (the freeze, the second proof records, the ledger's settings and views, and the exit views
+  `exitState` and `hatchRemaining`) and refuses everything else with `UnknownSelector`.
+- **`paused()`** reads the freeze's end only while a lapsing soft pause is set, so an unpaused pool pays nothing for it. It is a plain library call on typed storage pointers, so the pool's
   upgrade-safety gate stays as strict as before.
 - **`ExitQueue`** is its own contract, one per pool.
 - **`AssetEntryPolicy`** holds the deposit caps, consulted only on entry.

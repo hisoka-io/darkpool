@@ -13,9 +13,10 @@
  * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin and
  * OutflowLedger, which the plugin does not validate. Their own source reaches the pool's storage only
  * through the typed storage pointers DarkPool passes, which the scan below enforces. The scan reads
- * those files only: the assembly they inline from Field (Poseidon2 field casts) and OpenZeppelin
- * SafeERC20 (return-data checks) is reviewed code that touches no storage, and any new import into
- * them needs the same review.
+ * those files only: the assembly they inline from Field (Poseidon2 field casts), OpenZeppelin
+ * SafeERC20 (return-data checks) and OpenZeppelin MerkleProof (scratch-space keccak of a pair, for the
+ * freeze secrets) is reviewed code that touches no storage, and any new import into them needs the
+ * same review.
  * Every storage-relaxing / check-skipping flag is banned; the guard below enforces that in code.
  */
 
