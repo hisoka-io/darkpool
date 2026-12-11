@@ -102,7 +102,9 @@ asset. Each payout records its asset, recipient, value and release time.
 - Each payout releases on its own: one that its token refuses to pay holds no other.
 - No power can change, cancel, hold or redirect a booking, and a pool upgrade cannot reach the queue.
 - Governance can point the pool at a new queue bound to it, through the timelock. That changes where later bookings
-  go and leaves every earlier one where it is.
+  go and leaves every earlier one where it is. The pool checks that the new queue names it and carries a delay of at
+  most 72 hours; the queue's code is governance's choice, so a queue swap carries the same trust as an implementation
+  upgrade and is public for the same timelock delay.
 
 ## 5. How long an honest exit waits
 
@@ -114,14 +116,22 @@ with v at most L (a larger exit is taken in parts).
 - When other exits have spent the window's room, the exit waits for a later window. Each window it waits through takes
   at least L - v of new value out of the pool, net of entries, so it waits through at most floor(B / (L - v)) windows.
 - So an exit to a plain address waits at most 72 h + 24 h x (1 + floor(B / (L - v))) + D. With room in the window it is
-  72 h + D at most.
+  72 h + D at most, which is 144 h with D at its 72 h maximum.
 - An exit to a recipient with code uses T in place of L in the same formula, with no D.
+- B is bounded by the pool cap while caps are in force, since every entry passes the cap. After `liftCaps`, B is the
+  pool's balance as it grows, and the same formula holds with that balance.
+- An adaptor round trip (`runAdaptor`) pays its outbound leg from the instant budget and credits nothing back, so a
+  busy adaptor spends the window's instant room; other exits to recipients with code then pay from the next window,
+  and exits to plain addresses book as usual.
 
 The queue delay is a fixed, published rate rule, like the hatch meter: it sits outside the closure budget, and no
 closure, freeze, upgrade or role holds a queued payout. The longest wait any power can add stays 72 hours per episode.
 
 While the second proof gate is live (section 7), a payout that books also needs its second proof, which anyone can
-produce with the public prover and record; outflow inside the instant budget never needs one. While the council's
+produce with the public prover and record; outflow inside the instant budget never needs one. The wait bound above
+therefore assumes the public second prover is running. Without it, booked outflow waits for a second proof while the
+instant budget keeps paying, at least 2% of the balance per window, until governance replaces or removes the second
+verifier. While the council's
 suspension of the second verifier runs, nothing books, and the instant budget keeps paying; the suspension ends with
 its episode, so it adds at most 72 hours, inside the same budget.
 
@@ -152,10 +162,30 @@ pause already uses for a soft pause it sets.
   lands while it runs.
 - The Safe may end it early; the next freeze can then start `FREEZE_SPACING` (7 days) later. Governance may end it
   early through the timelock; the next freeze can then start at once.
+- An early end shortens the soft pause to the end of the episode's exit hold: deposits and the other actions reopen
+  together with the exits when that hold ends. The security council can lift the hold at once (`liftHardPause`).
+- Governance ends a freeze with `unfreeze`. An `unpause` alone lifts the soft pause and keeps the freeze's recorded end,
+  so a hard pause raised later on the unpaused pool would hold the other actions until that end; the runbook therefore
+  ends a freeze with `unfreeze` first.
 - After a freeze lapses, the next can start 7 days later.
-- The power ends at a dated sunset. Governance sets it once, at most `FREEZE_POWER_LIFETIME` (365 days) ahead, and can
-  only move it earlier. Until it is set, no freeze can be raised. Only an implementation upgrade through the timelock
-  could extend it, and that upgrade is public for the whole timelock delay.
+- The power ends at a dated sunset. Governance sets it at most `FREEZE_POWER_LIFETIME` (365 days) ahead; from then on
+  the pool accepts only an earlier sunset, never zero, so the power keeps its end and stays ended once it ends. Until
+  the first sunset is set, no freeze can be raised. Only an implementation upgrade through the timelock could extend
+  it, and that upgrade is public for the whole timelock delay.
+
+**The shared budget.** The freeze spends the same closure budget as the council. An episode a freeze opens is the
+episode of its period: once it ends, every closure (the council's hard pause and suspensions included) waits out the
+72-hour cooldown. A freeze Safe that raises and ends a freeze every 7 days can hold exits 72 hours in each 7 days and
+keep the council's closures for the cooldowns between. The trigger note binds the Safe to its published triggers, and
+the council's own hard pause remains available whenever an episode is not running or cooling down.
+
+**Separate holders.** The pool refuses a freeze from an account that also holds `PAUSER_ROLE` or `HARD_PAUSER_ROLE`, so
+the freeze always comes from a holder apart from both pause levels.
+
+**At launch.** The freeze sunset, the key root, the `FREEZER_ROLE` grant, the exit queue and the outflow limits are
+governance calls, scheduled in the first timelock batch after deployment. They take effect one timelock delay after
+launch. Until then exits pay from the instant floors (2% of the balance per window, plus the window's entries) and the
+council's hard pause is the closure power.
 
 **Raising it without a signature.** Besides the Safe, a freeze can be raised with a one-time secret from a set
 committed in advance. Each secret is two shares held by two different freeze holders; governance stores the Merkle root
@@ -195,9 +225,10 @@ A second verifier, in a proof system with different assumptions, can be required
   never meets the gate; an escrow refund has no proof behind it, so it never needs one.
 - **On and off.** The gate is the circuit slot `CIRCUIT_DUAL_PROOF` (6). It is off while the slot is empty. The
   registry adds and activates the second verifier through the governor's delay; only the governor removes the live one,
-  and a removal empties the slot, so no second proof is required: a removal never holds an exit. The guardian cannot
-  remove it, because a removal relaxes a check. The threshold is the instant budget, which governance sets through the
-  timelock.
+  under the same delay rules as an activation (the governor's floor, and after the kernel freeze a public
+  announcement 30 days ahead). A removal empties the slot and ends any suspension of it, so no second proof is
+  required: a removal never holds an exit. Removal stays with the governor because it relaxes a check. The threshold
+  is the instant budget, which governance sets through the timelock.
 - **Suspension.** The security council may suspend the second verifier inside the shared closure episode. A suspension
   holds only booked outflow and records, never instant outflow, and ends with the episode.
 - **A completeness fault** in the second verifier (it refuses honest proofs) throttles outflow to the instant budget,
@@ -224,6 +255,10 @@ the young proof system the pool cap is the honest bound, and every cap stage is 
 gate covers the exit itself: it holds a forger of the withdraw verifier alone to T per window, and a second proof on
 every circuit that creates notes is the step that extends it to the other rows.
 
+A freeze that opens the closure episode sets the cooldown for every closure after it (section 6). If the Safe raises
+one before the forged exits start, the council's first hard pause can come only after the episode and its cooldown,
+so a forger gains up to three more windows of L (about 3L) on the first column, and up to three of T on the second.
+
 ## 9. Who holds what
 
 | power                                                            | holder                                      | effect                                                          | how it ends                                   |
@@ -231,10 +266,15 @@ every circuit that creates notes is the step that extends it to the other rows.
 | cap step up, `liftCaps`                                          | governance (timelock)                       | loosens entry                                                   | public for the whole timelock delay first     |
 | cap step down, deny an asset                                     | guardian                                    | restricts entry                                                 | lifted by governance                          |
 | outflow limits, the exit queue                                   | governance (timelock)                       | sets the rule                                                   | public for the whole timelock delay first     |
-| freeze sunset, freeze key root                                   | governance (timelock)                       | sets the freeze power's end and its secrets                     | the sunset only moves earlier                 |
+| freeze sunset, freeze key root                                   | governance (timelock)                       | sets the freeze power's end and its secrets                     | the sunset only moves earlier, never to zero  |
 | second verifier: add, activate, remove                           | governor (registry, through its delay)      | turns the second proof gate on, replaces it, or turns it off    | public for the governor's delay first         |
+| soft pause                                                       | guardian (`PAUSER_ROLE`)                    | holds non-exits; exits run under the hatch meter                | lifted by governance                          |
+| unpause                                                          | governance (`DEFAULT_ADMIN_ROLE`, timelock) | ends a soft pause; refused while a hard pause runs              | public for the whole timelock delay first     |
 | hard pause, exit-verifier suspension, second-verifier suspension | security council                            | closes exits (the second verifier: holds booked outflow)        | inside the shared 72 h episode                |
+| lift a hard pause or a freeze's exit hold                        | security council                            | reopens exits early                                             | takes effect at once                          |
 | freeze                                                           | freeze Safe (2-of-3), or a two-share secret | holds non-exits for its window, exits inside the shared episode | lapses by itself; 7-day spacing; dated sunset |
+| end a freeze early (`unfreeze`)                                  | freeze Safe, or governance (timelock)       | ends the window; the exit hold runs to the episode's end        | Safe: 7-day spacing; governance: none         |
+| commit a freeze secret                                           | anyone                                      | records a commitment for a later reveal                         | a commitment raises nothing by itself         |
 | queue release                                                    | anyone                                      | pays a due payout to its recorded recipient                     | none needed                                   |
 | second proof record                                              | anyone with a valid second proof            | lets one booked payout through the gate                         | consumed on use                               |
 
@@ -249,8 +289,8 @@ Role holders: `[[JAY: role holders]]`. Timelock and admin-transfer delays: `[[JA
 - **DarkPool's fallback** hands every selector DarkPool does not define to `OutflowLedger.dispatch`, which serves the
   calls of `IPoolGuards` (the freeze, the second proof records, the ledger's settings and views, and the exit views
   `exitState` and `hatchRemaining`) and refuses everything else with `UnknownSelector`.
-- **`paused()`** reads the freeze's end only while a lapsing soft pause is set, so an unpaused pool pays nothing for it. It is a plain library call on typed storage pointers, so the pool's
-  upgrade-safety gate stays as strict as before.
+- **`paused()`** reads the freeze's end only while a lapsing soft pause is set, so an unpaused pool pays nothing for it.
+  It is a plain library call on typed storage pointers, so the pool's upgrade-safety gate stays as strict as before.
 - **`ExitQueue`** is its own contract, one per pool.
 - **`AssetEntryPolicy`** holds the deposit caps, consulted only on entry.
 - `ExitStorage` keeps its layout.
