@@ -126,7 +126,9 @@ export class RealProofPool {
    *  `admin` holds and has approved to the pool. `registryFor`, when given, deploys the verifier registry for the
    *  six verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
    *  `governor`, when given, takes the pool's admin and upgrader roles in place of `admin` and `upgrader`, as the
-   *  Timelock does in production; `admin` still holds and approves the token. */
+   *  Timelock does in production; `admin` still holds and approves the token. `implementation`, when given, names a
+   *  test-only subclass of DarkPool to put behind the proxy (it runs DarkPool.initialize), with its constructor
+   *  arguments and the libraries it links beyond DarkPool's. */
   static async deploy(args: {
     admin: HardhatEthersSigner;
     pauser: HardhatEthersSigner;
@@ -135,6 +137,11 @@ export class RealProofPool {
     complianceSecret: bigint;
     registryFor?: (verifiers: readonly string[]) => Promise<string>;
     governor?: string;
+    implementation?: {
+      name: string;
+      constructorArgs: readonly unknown[];
+      libraries: Readonly<Record<string, string>>;
+    };
   }): Promise<RealProofPool> {
     assertProverFresh();
     const chainId = (await ethers.provider.getNetwork()).chainId;
@@ -173,9 +180,15 @@ export class RealProofPool {
             ),
           );
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
-    const Factory = await ethers.getContractFactory("DarkPool", {
-      libraries: await deployDarkPoolLibraries(await pos.getAddress()),
-    });
+    const Factory = await ethers.getContractFactory(
+      args.implementation?.name ?? "DarkPool",
+      {
+        libraries: {
+          ...(await deployDarkPoolLibraries(await pos.getAddress())),
+          ...args.implementation?.libraries,
+        },
+      },
+    );
     const pool = (await upgrades.deployProxy(
       Factory,
       [
@@ -197,11 +210,23 @@ export class RealProofPool {
           args.hardPauser.address,
         ],
       ],
-      {
-        kind: "uups",
-        initializer: "initialize",
-        unsafeAllow: ["external-library-linking"],
-      },
+      args.implementation === undefined
+        ? {
+            kind: "uups",
+            initializer: "initialize",
+            unsafeAllow: ["external-library-linking"],
+          }
+        : {
+            kind: "uups",
+            initializer: "initialize",
+            constructorArgs: [...args.implementation.constructorArgs],
+            unsafeAllow: [
+              "external-library-linking",
+              "constructor",
+              "state-variable-immutable",
+              "missing-initializer",
+            ],
+          },
     )) as unknown as DarkPool;
     addresses.pool = await pool.getAddress();
     addresses.keystore = await keystore.getAddress();

@@ -260,6 +260,10 @@ const config: HardhatUserConfig = {
       "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
       // Priced as a runtime-tuned linked library would run it; the bench reports this cost.
       "contracts/test/BreakGlassCostHarness.sol": solc(RUNTIME_TUNED_RUNS),
+      // The test-only hash exit runs DarkPool's settings, as forge's profile does, so both report one gas figure.
+      "contracts/test/hash-exit/HashExitLib.sol": DARK_POOL_SETTINGS,
+      "contracts/test/hash-exit/DarkPoolHashExitHarness.sol":
+        DARK_POOL_SETTINGS,
       "contracts/Poseidon/Poseidon2.sol": {
         version: "0.8.28",
         settings: {
