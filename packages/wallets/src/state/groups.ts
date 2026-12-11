@@ -196,8 +196,7 @@ async function openingCopy(
  * opens under a key counts only if it carries the key's own ack: anyone can seal a secret to a copy public key and
  * sign the post with a key of its own, but only the key's holder can ack. Such a post is refused as `UNACKNOWLEDGED`
  * and neither marks the key used nor displaces a real group. Re-posts of one creation share its binding and restore
- * once. A key acks one creation only, so acknowledged posts of two different creations under one key are all refused
- * as conflicting.
+ * once. Acknowledged posts of two different creations under one key are all refused as conflicting.
  */
 export async function restoreGroups(
   seed: SeedRoot,

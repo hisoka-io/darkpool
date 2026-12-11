@@ -13,7 +13,8 @@
  *   open with that form's `v_d`, and every note's owner must be that form's owner (the Janus check); a note that is
  *   not is held apart.
  * - Spends: each found note's nullifier; for an action this wallet spent first, its change opens from `tau_int` and
- *   its payment from the sender record (`recoverSentPayment`), and the change joins the notes to check.
+ *   its payment from the sender record (`recoverSentPayment`), and the change joins the notes to check. A module
+ *   settlement this wallet was a party to, at any nullifier position, has its outputs held apart.
  */
 import {
   cekFor,
@@ -88,11 +89,14 @@ export interface RestoredSentPayment {
 
 /** `PARTIAL_NOTE`: a partial note this wallet's spend completed through an adaptor. It opens with the posting's
  *  ephemeral, which the wallet keeps with the spend and does not derive from the seed, so a seed-only restore finds
- *  its leaf and holds it here. */
+ *  its leaf and holds it here. `SETTLEMENT_OUTPUT`: an output of a module settlement that spent one of this wallet's
+ *  notes. A settlement's outputs open with ephemerals the seed does not derive yet, and the outputs of every party sit
+ *  in one action, so each is held here: the spent input never reads as a silent loss. */
 export type HeldApartReason =
   | "OWNER_NOT_THIS_ADDRESS"
   | "DOES_NOT_OPEN"
-  | "PARTIAL_NOTE";
+  | "PARTIAL_NOTE"
+  | "SETTLEMENT_OUTPUT";
 
 /** A row found under one of the wallet's tags or ephemerals that is not a plain note of it: a payer crossing tags
  *  (the Janus check), a row that does not open, or a note to an account the restore did not find. Never shown as a
@@ -397,6 +401,13 @@ export async function restoreAccount(
     if (i === undefined) continue;
     spentIn.set(spender.leafIndex, i);
     const action = history.actions[i];
+    if (action.circuit === "settle") {
+      if (processed.has(i)) continue;
+      processed.add(i);
+      for (const row of action.outputs)
+        hold({ action: i, row }, spender.d, "SETTLEMENT_OUTPUT");
+      continue;
+    }
     if (action.nullifiers[0] !== nf || processed.has(i)) continue;
     processed.add(i);
     const tx = await transactionSecrets(fvk, nf);

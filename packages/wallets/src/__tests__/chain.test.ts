@@ -369,6 +369,35 @@ describe("pool history from chain logs", () => {
     ).toEqual(recorded);
   });
 
+  it("refuses a keystore adoption and a reinitialization, after which spends may read a keystore this reader does not", async () => {
+    const next = lastBlock(logs) + 1;
+    const at = (index: number, name: string, args: unknown[]): ChainLog => ({
+      address: POOL,
+      blockNumber: next,
+      index,
+      removed: false,
+      ...POOL_EVENTS.encodeEventLog(name, args),
+    });
+    const read = (extra: ChainLog[]) =>
+      readPoolHistory(
+        logSource([...logs, ...extra], 1_000),
+        range(recorded, next, 1_000),
+      );
+    expect(await read([at(0, "Initialized", [1n])])).toEqual(recorded);
+    await expect(
+      read([
+        at(0, "KeystoreAdopted", [
+          "0x00000000000000000000000000000000000000f5",
+        ]),
+      ]),
+    ).rejects.toThrow(
+      /a KeystoreAdopted of 0x0{38}[fF]5 at block \d+ log 0: spends read that keystore from then on/,
+    );
+    await expect(read([at(0, "Initialized", [3n])])).rejects.toThrow(
+      /the pool reinitialized to version 3 at block \d+ log 0/,
+    );
+  });
+
   it("refuses a keystore failover, after which spends read a keystore this reader does not", async () => {
     const successor = "0x00000000000000000000000000000000000000f5";
     const failover: ChainLog = {

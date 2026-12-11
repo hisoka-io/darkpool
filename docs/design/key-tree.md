@@ -371,8 +371,9 @@ does, so a member that holds the checked `s_g` can prove every spend of the grou
 path). It carries no tag: a restore tries each of its copy keys against every post's copies and keeps a copy whose
 secret matches the post's commitment and that carries the key's own ack. Anyone can seal a secret to a copy public
 key and sign a post with a key of its own, but only the copy key's holder can ack, so such a post is refused
-(`UNACKNOWLEDGED`), marks no key used and displaces no group. A copy key acks one creation only, so two acknowledged
-posts that open under one key are both refused. The event payload names no member; the posting account is public,
+(`UNACKNOWLEDGED`), marks no key used and displaces no group. A copy key is meant to ack one creation only: the
+restore refuses every acknowledged post under a key whose posts carry two different creations, and the member's PSS
+copy still restores the group. Holding the signer to one ack per copy key is the next milestone. The event payload names no member; the posting account is public,
 so a post goes through a relayer or an account unlinked to any member. The chain shows each group's member count. Each member also keeps its checked
 copy in PSS (`GroupSecretStore`), re-checked against the signed post on restore.
 
@@ -593,6 +594,7 @@ re-derives (`assembleDeposit`), so no self note lands where neither side's resto
 | which addresses were used, and their kind (key or account)       | seed + chain      | address scan; the owner names the kind and the account                                                      |
 | received payments, value, memo                                   | seed + chain      | tag `V_d.x`, CEK unwrapped with `v_d`, owner checked against the address (Janus)                            |
 | crossed or unopenable rows under the wallet's tags               | seed + chain      | held apart (`heldApart`), never a balance                                                                   |
+| outputs of a module settlement that spent the wallet's note      | seed + chain      | held apart (`SETTLEMENT_OUTPUT`); seed-derived settlement ephemerals are the next milestone                 |
 | deposits and each lane's next counter                            | seed + chain      | lane and counter scan by `eph_pub.x`; `DepositLane.resume`                                                  |
 | change, split, join and withdraw outputs                         | seed + chain      | `tau_int` from the action's first nullifier; account change under `KDF_INT_BLIND`                           |
 | sent payments: payee `V_d.x`, owner, `NK_d.x`, value, memo       | seed + chain      | the action's sender record under `ovk`, then `recoverSentPayment`                                           |
@@ -629,12 +631,20 @@ outputs in statement order, so a record opens an action and the rows after it be
 circuit follows from the action's shape (inputs spent, outputs minted). The keystore's events are read from the
 keystore's own deployment block (it takes registrations before the pool exists) and must replay from the empty root,
 event by event, to the keystore's root at the last block read. The history carries that root, and the restore replays
-to it, so a history served with its newest keystore events cut off fails instead of restoring without them. The reader refuses what would make a restore silently
-incomplete: a row before any record, a nullifier after an output, a shape no note circuit has, a gap in the leaf
-indexes, a keystore event missing or out of order, a log removed by a reorganisation, a genesis leaf that is not the
-chain's, the rows of settlement modules, which wait for a reader of their own, and a keystore failover, after which
-spends read a successor keystore this reader does not follow yet (multi-keystore restore is the next milestone). A public memo writes no leaf and
-spends no note, so the reader passes over it. It is a pure read of the range it is given, so a
+to it, so a history served with its newest keystore events cut off fails instead of restoring without them. The reader
+refuses what would make a restore silently incomplete: a row before any record, a nullifier after an output, a shape
+no note circuit has, a gap in the leaf indexes, a keystore event missing or out of order, a log removed by a
+reorganisation, a genesis leaf that is not the chain's, a pool event it does not name, and every change of the spend
+keystore: a failover (`KeystoreFailover`), a standby adoption (`KeystoreAdopted`) and a reinitialization of the pool,
+the way a keystore repoint ships before the kernel freeze. After any of these, spends read a keystore this reader does
+not follow; multi-keystore restore is the next milestone. The reader decodes a module settlement (its nullifiers, its
+notes, then `ModuleSettled`), the partial notes an adaptor spend completes (`NoteCompleted`), and public escrows and
+refunds (`PostingPaid`, `PostingRefunded`), which write no leaf and spend no note. The restore holds apart, by reason,
+its own completed partial notes (`PARTIAL_NOTE`) and every output of a settlement that spent one of its notes
+(`SETTLEMENT_OUTPUT`), so neither reads as a balance and neither goes unseen. The next milestones open them from the
+seed: seed-derived ephemerals for each settlement party's outputs and the module's records for a solver's fee notes,
+seed-derived posting ephemerals for completed partial notes and received public payments, and a view-key restore of
+a group's own notes alongside the group spend builder. It is a pure read of the range it is given, so a
 wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read nearer the head is
 redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a
 history of deposits on two lanes, payments both ways (one to an address past Q), a keystore account and every spend

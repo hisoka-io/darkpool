@@ -382,6 +382,77 @@ describe("seed-only restore", () => {
     expect(others(restored)).toEqual(others(alice));
   }, 60_000);
 
+  it("holds apart every output of a module settlement that spent its note, at either nullifier position", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const seed = await SeedRoot.fromMnemonic(ALICE);
+    const w = await LiveWallet.of(await seed.account(0n, null));
+    await pool.deposit(
+      w,
+      await deriveAddress(w.gen, CHAIN, 0n),
+      0n,
+      100n,
+      ASSET,
+    );
+    await pool.deposit(
+      w,
+      await deriveAddress(w.gen, CHAIN, 1n),
+      0n,
+      40n,
+      ASSET,
+    );
+    const history = pool.history();
+    const [before] = await restoreSeed(seed, history);
+    const ring = ComplianceKeyRing.from(history.complianceKeys);
+    const [nfA, nfB] = await Promise.all(
+      before.notes.map((n) =>
+        ownedNullifier(w.fvk, CHAIN, n, ring.byX(n.note.cMintX)),
+      ),
+    );
+    const last = history.actions.flatMap((a) => a.outputs).at(-1)!;
+    const word = (k: bigint) => 0x5e7en + k;
+    const outputs = [0n, 1n, 2n, 3n].map((p) => ({
+      kind: "self" as const,
+      position: p,
+      leafIndex: last.leafIndex + 1n + p,
+      leaf: word(10n * p + 1n),
+      ephX: word(10n * p + 2n),
+      ciphertext: [3n, 4n, 5n, 6n, 7n].map((k) => word(10n * p + k)),
+    }));
+    const stranger = 0x0de4dn;
+    for (const nullifiers of [
+      [nfA, stranger],
+      [stranger, nfA],
+      [nfA, nfB],
+    ]) {
+      const settled = {
+        ...history,
+        actions: [
+          ...history.actions,
+          { circuit: "settle" as const, nullifiers, outputs, record: null },
+        ],
+      };
+      const at = settled.actions.length - 1;
+      const [after] = await restoreSeed(
+        seed,
+        poolHistoryFromJson(poolHistoryToJson(settled)),
+      );
+      const spent = after.notes.filter((n) => n.spentIn === at);
+      expect(spent.length).toBe(nullifiers.includes(nfB) ? 2 : 1);
+      expect(after.heldApart.filter((h) => h.action === at)).toEqual(
+        outputs.map((o) => ({
+          action: at,
+          position: o.position,
+          leafIndex: o.leafIndex,
+          d: spent[0].d,
+          reason: "SETTLEMENT_OUTPUT",
+        })),
+      );
+      expect(after.notes.filter((n) => n.spentIn === null).length).toBe(
+        2 - spent.length,
+      );
+    }
+  }, 60_000);
+
   it("restores a join whose second input it found before its first", async () => {
     const pool = await SimulatedPool.create(CHAIN, C1);
     const w = await LiveWallet.of(

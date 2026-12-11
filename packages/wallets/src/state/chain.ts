@@ -5,7 +5,9 @@
  * next record. A completed partial note is a `NewNote` followed by the `NoteCompleted` naming its core. A settlement
  * module's action emits no record: its nullifiers, then its notes, then `ModuleSettled`; a nullifier that cannot
  * belong to the open action (it follows an output, or no record came yet) starts one. Public-payer escrows and refunds
- * write no leaf and spend no note: the reader decodes them and adds no row. Every other pool event is one the pool
+ * write no leaf and spend no note: the reader decodes them and adds no row. A keystore failover or adoption, and a
+ * reinitialization (the way a keystore repoint ships before the kernel freeze), are refused: spends then read a
+ * keystore this reader does not follow. Every other pool event is one the pool
  * declares and the reader names in `POOL_PASSIVE_EVENTS`; a pool log matching neither list is refused, so a new or
  * renamed event fails the read instead of being skipped. The result passes `assertPoolHistory`, and the
  * keystore's events replay from the empty root to the keystore's root at the last block read, so a missing or
@@ -37,6 +39,8 @@ export const POOL_EVENTS = new Interface([
   "event NoteCompleted(uint256 indexed leafIndex, bytes32 indexed core)",
   "event ModuleSettled(address indexed controller, uint256 firstLeafIndex, uint256 outputCount)",
   "event KeystoreFailover(address successor, uint256 until)",
+  "event KeystoreAdopted(address keystore)",
+  "event Initialized(uint64 version)",
   "event PostingPaid(bytes32 indexed escrow, bytes32 indexed leaf, bytes32 indexed core, uint256 assetId, uint256 value, uint256 minValue, address refundTo, uint64 expiry)",
   "event PostingRefunded(bytes32 indexed escrow, bytes32 indexed leaf, address refundTo, uint256 value)",
 ]);
@@ -56,9 +60,7 @@ export const POOL_PASSIVE_EVENTS = new Interface([
   "event HardPaused(address indexed by, uint256 until)",
   "event HardPauseLifted(address indexed by)",
   "event HookRootChanged(uint256 previousHookRoot, uint256 hookRoot, uint64 previousExpiresAt)",
-  "event Initialized(uint64 version)",
   "event KernelFrozen(address indexed by)",
-  "event KeystoreAdopted(address keystore)",
   "event ModuleDisabled(address indexed controller, address by)",
   "event ModuleEnabled(address indexed controller)",
   "event ModuleRegistered(address indexed controller, address verifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture)",
@@ -375,6 +377,16 @@ export async function readPoolHistory(
         throw new PoolHistoryError(
           `a KeystoreFailover to ${getAddress(a.successor)} at ${where(log)}: spends read that keystore until ${a.until}, and this reader reads only ${keystore}, so accounts registered or rotated there would be missing from the restore`,
         );
+      case "KeystoreAdopted":
+        throw new PoolHistoryError(
+          `a KeystoreAdopted of ${getAddress(a.keystore)} at ${where(log)}: spends read that keystore from then on, and this reader reads only ${keystore}, so accounts registered there would be missing from the restore`,
+        );
+      case "Initialized":
+        if (BigInt(a.version) !== 1n)
+          throw new PoolHistoryError(
+            `the pool reinitialized to version ${a.version} at ${where(log)}: before the kernel freeze a keystore repoint ships as a reinitialization, and this reader reads only ${keystore}; update the reader to that upgrade`,
+          );
+        break;
       case "PostingPaid":
       case "PostingRefunded":
         break;

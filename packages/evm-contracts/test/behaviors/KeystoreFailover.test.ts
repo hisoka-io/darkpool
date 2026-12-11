@@ -19,6 +19,7 @@ import {
   spendStatement,
 } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { readPoolHistory } from "@hisoka/wallets/state";
 
 const CLOSURE_BUDGET = 72 * 60 * 60;
 const HOUR = 60 * 60;
@@ -245,6 +246,22 @@ describe("Keystore failover and repoint", function () {
       .connect(f.upgrader)
       .upgradeToAndCall(await impl.getAddress(), repoint);
     expect(await spendKeystore(f)).to.equal(successor);
+    const refusal = await readPoolHistory(ethers.provider, {
+      chainId: (await ethers.provider.getNetwork()).chainId,
+      pool: await f.darkPool.getAddress(),
+      keystore: await f.keystore.getAddress(),
+      fromBlock: 0,
+      keystoreFromBlock: 0,
+      toBlock: await ethers.provider.getBlockNumber(),
+      keystoreRoot: BigInt(oldRoot),
+      maxBlockSpan: 1_000,
+    }).then(
+      () => "read through",
+      (err: Error) => err.message,
+    );
+    expect(refusal).to.match(
+      /the pool reinitialized to version 3 at block \d+/,
+    );
     await expect(exit(f, inFlight))
       .to.be.revertedWithCustomError(f.successor, "KeystoreRootNotRecent")
       .withArgs(oldRoot);
