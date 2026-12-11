@@ -42,6 +42,8 @@ import {
 const ANSWER = ethers.id("onAdaptorSpend(address,uint256,bytes)").slice(0, 10);
 const abi = ethers.AbiCoder.defaultAbiCoder();
 const TWO_POW_128 = 1n << 128n;
+// CircuitIds.sol CIRCUIT_RULE_WITHDRAW: the withdraw family's rule id.
+const RULE_WITHDRAW = 9;
 
 function adaptorData(
   tokens: string[],
@@ -866,6 +868,63 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
       f.darkPool,
       "HardPauseActive",
     );
+  });
+
+  it("runs a rule withdraw on its own slot, which its own suspension shuts while the plain withdraw stays open", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const data = adaptorData([outAddr], [10n]);
+    const mk = async (circuitId: number) => {
+      const s = await f.spend({
+        value: 10n,
+        data,
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: outAddr,
+            minValue: 1n,
+          },
+        ],
+      });
+      s.pi[0] = b32(
+        boundParamsHash({
+          chainId: f.chainId,
+          pool: f.pool,
+          circuitId,
+          ctx: OPEN_CONTEXT,
+          actionParams: completionActionParams(
+            f.adaptorAddr,
+            ethers.keccak256(data),
+            s.completion.cores,
+            s.completion.refund,
+            s.completion.expiry,
+          ),
+        }),
+      );
+      return s;
+    };
+    const standIn = await (
+      await ethers.getContractFactory("RegistryStandIn")
+    ).deploy();
+    await f.darkPool
+      .connect(f.upgrader)
+      .grantRole(
+        ethers.id("VERIFIER_REGISTRY_ROLE"),
+        await standIn.getAddress(),
+      );
+    await expect(f.send(await mk(RULE_WITHDRAW)))
+      .to.be.revertedWithCustomError(f.darkPool, "VerifierUnset")
+      .withArgs(RULE_WITHDRAW);
+    await standIn.writeSlot(f.pool, RULE_WITHDRAW, await f.stub.getAddress());
+    await f.send(await mk(RULE_WITHDRAW));
+
+    await standIn.writeSlot(f.pool, RULE_WITHDRAW, ethers.ZeroAddress);
+    const [, , , , , closureEndsAt, suspended] = await f.darkPool.exitState();
+    expect(suspended).to.equal(1n << BigInt(RULE_WITHDRAW));
+    await expect(f.send(await mk(RULE_WITHDRAW)))
+      .to.be.revertedWithCustomError(f.darkPool, "ExitSuspended")
+      .withArgs(RULE_WITHDRAW, closureEndsAt);
+    await f.send(await mk(CIRCUIT.WITHDRAW));
   });
 
   it("puts a completion through the asset policy, which can refuse it", async function () {
