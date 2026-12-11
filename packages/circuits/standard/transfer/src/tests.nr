@@ -524,6 +524,7 @@ fn a_payment_to_an_account_address_refuses_another_tag() {
 fn a_payment_refuses_a_zero_payee_tag() {
     let mut w = unsigned(40);
     w.payee_owner_tag = 0;
+    w.payment.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x(), 0);
     let _ = run(signed(w));
 }
 

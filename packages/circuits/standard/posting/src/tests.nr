@@ -240,5 +240,6 @@ fn a_posting_to_an_account_address_refuses_another_owner_tag() {
 fn a_posting_refuses_a_zero_owner_tag() {
     let mut w = honest();
     w.owner_tag = 0;
+    w.note.owner = keys::owner(w.ak, w.nk_pub.x, 0);
     let _ = run(w);
 }
