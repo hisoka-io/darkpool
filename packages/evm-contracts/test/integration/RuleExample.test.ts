@@ -222,7 +222,7 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
     await expect(
       rp.pool
         .connect(relayer)
-        .withdraw(
+        .withdraw.staticCall(
           proof.proof,
           proof.publicInputs,
           OPEN_CONTEXT,
@@ -246,10 +246,16 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
 
     // Under a soft pause the asset's meter releases a tenth of the pool's balance (1,000) per window.
     const over = await rp.withdrawProof(ruleWithdrawArgs(101n));
-    await expect(submit(over.proof)).to.be.revertedWithCustomError(
-      rp.pool,
-      "HatchOutflowCapped",
-    );
+    await expect(
+      rp.pool
+        .connect(relayer)
+        .withdraw.staticCall(
+          over.proof.proof,
+          over.proof.publicInputs,
+          OPEN_CONTEXT,
+          ethers.ZeroHash,
+        ),
+    ).to.be.revertedWithCustomError(rp.pool, "HatchOutflowCapped");
 
     const { proof } = await rp.withdrawProof(ruleWithdrawArgs(100n));
     const before = await rp.token.balanceOf(relayer.address);

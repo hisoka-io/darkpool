@@ -27,6 +27,17 @@ describe("Hatch exit across a compliance-key rotation, real proofs", function ()
     rp.pool
       .connect(relayer)
       .withdraw(proof.proof, proof.publicInputs, OPEN_CONTEXT, ethers.ZeroHash);
+  // Refusals are checked as simulated calls: a JSON-RPC node such as anvil mines a failing transaction instead of
+  // throwing.
+  const simulate = (proof: ProofData) =>
+    rp.pool
+      .connect(relayer)
+      .withdraw.staticCall(
+        proof.proof,
+        proof.publicInputs,
+        OPEN_CONTEXT,
+        ethers.ZeroHash,
+      );
 
   before(async function () {
     const [admin, pauser, upgrader, relayerSigner, hardPauser] =
@@ -61,7 +72,7 @@ describe("Hatch exit across a compliance-key rotation, real proofs", function ()
     });
     rp.c = cNew;
     const [, , version] = await rp.pool.complianceKey();
-    await expect(submit(proof))
+    await expect(simulate(proof))
       .to.be.revertedWithCustomError(rp.pool, "ComplianceKeyStale")
       .withArgs(version, cNew.x, cNew.y);
   });
