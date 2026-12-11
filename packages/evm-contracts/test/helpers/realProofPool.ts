@@ -297,6 +297,7 @@ export class RealProofPool {
     return {
       ak: s.ak,
       nk: s.nk,
+      ownerTag: s.ownerTag,
       keystore: this.ksWitness(s),
       cMint,
       signature: await sign(s, m),
@@ -329,8 +330,8 @@ export class RealProofPool {
     ctx: BoundContext = OPEN_CONTEXT,
     boundOverride?: bigint,
     asset: bigint = this.asset,
+    eph: bigint = freshEph(),
   ): Promise<{ proof: ProofData; note: Owned["note"] }> {
-    const eph = freshEph();
     const note = await outputNote({
       c: this.c,
       eph,
@@ -352,17 +353,20 @@ export class RealProofPool {
       ak: owner.ak,
       handle,
       nkPub: owner.nkPub,
+      ownerTag: owner.ownerTag,
       eph,
     });
     return { proof, note };
   }
 
-  /** Proves and lands a deposit of `asset` from the token holder; returns the minted note. */
+  /** Proves and lands a deposit of `asset` from the token holder, under `eph` (a fresh one when omitted); returns the
+   *  minted note. */
   async landDeposit(
     label: string,
     owner: Spender,
     value: bigint,
     asset: bigint = this.asset,
+    eph?: bigint,
   ): Promise<Owned> {
     const { proof, note } = await this.depositProof(
       owner,
@@ -370,6 +374,7 @@ export class RealProofPool {
       OPEN_CONTEXT,
       undefined,
       asset,
+      eph,
     );
     const [index] = await this.land(
       label,
@@ -464,6 +469,7 @@ export class RealProofPool {
         payeeAk: payee.ak,
         payeeHandle: 0n,
         payeeNkX: payee.nkPub.x,
+        payeeOwnerTag: payee.ownerTag,
         payeeView: viewKey,
         memo,
       },

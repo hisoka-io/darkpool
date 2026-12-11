@@ -111,7 +111,7 @@ fn spend(sk: u8, now: u64, l: Leaf) -> Field {
         path: path(),
     };
     let root = sparse_root(l.hash(), SLOT, path());
-    let _ = authorize(key(sk), NK_D, ks, root, now as Field);
+    let _ = authorize(key(sk), NK_D, 0x7a6, ks, root, now as Field);
     root
 }
 

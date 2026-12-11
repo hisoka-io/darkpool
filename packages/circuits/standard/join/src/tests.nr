@@ -18,6 +18,7 @@ struct Witness {
     cy: Field,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     ks: KeystoreWitness,
     ks_root: Field,
     c_mint: EmbeddedCurvePoint,
@@ -48,6 +49,7 @@ fn unsigned() -> Witness {
             cy: c.y,
             ak: fixtures::spender_ak(),
             nk: fixtures::SPENDER_NK,
+            owner_tag: fixtures::SPENDER_TAG,
             ks: fixtures::key_keystore(),
             ks_root: fixtures::ks_root(),
             c_mint: c,
@@ -94,6 +96,7 @@ fn account(w: Witness) -> Witness {
     let mut a = w;
     a.nk = fixtures::account_nk_d();
     a.ks = fixtures::account_keystore();
+    a.owner_tag = fixtures::account_tag();
     a.a.owner = fixtures::account_owner();
     a.b.owner = fixtures::account_owner_with(BLIND_B);
     a.blind_b = BLIND_B;
@@ -122,6 +125,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
         w.cy,
         w.ak,
         w.nk,
+        w.owner_tag,
         w.ks,
         w.c_mint,
         w.a,
@@ -176,7 +180,7 @@ fn rejects_output_changed_after_signing() {
 #[test(should_fail_with = "spender does not own this note")]
 fn rejects_second_input_of_another_owner() {
     let mut w = unsigned();
-    w.b.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    w.b.owner = fixtures::payee_owner();
     w.path_a[1] = w.b.leaf();
     let _ = run(signed(w));
 }
@@ -275,7 +279,7 @@ fn rejects_mixed_assets() {
 #[test(should_fail_with = "join output must return to the spender")]
 fn rejects_output_to_another_owner() {
     let mut w = unsigned();
-    w.out.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    w.out.owner = fixtures::payee_owner();
     let _ = run(signed(w));
 }
 
@@ -330,10 +334,10 @@ fn rejects_a_rule_on_the_output() {
 
 global KAT_NF_A: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
 global KAT_NF_B: Field = 0x0090adae1941ac0605a397aad74e032f8a6f81ddcf72890b4bbd07fa706ba2a4;
-global KAT_ROOT: Field = 0x11fb865471ce29f736620f382c482b74797b8a0559d18e2f4d40ca3538703a5e;
-global KAT_OUT_LEAF: Field = 0x2fdd5b69e09afa3cb4357a7c4d424235f6c75c8e50756c37600a58b84abd94b5;
+global KAT_ROOT: Field = 0x0eb3b17f146a4922c917d687b65bf7e3d29e999f03f59e402c923b9009c7bf58;
+global KAT_OUT_LEAF: Field = 0x0c9e8d0f7927d0a45cc6a620faef4eee6e31f75b375a643208d3ade864f4788f;
 global KAT_CEK: Field = 0x0e4a6160bbcdd5e1dca7158a7c928f11dc8914765bedd73deb0f0f6d2ceceaf2;
-global KAT_OUT_CT_4: Field = 0x0c4aedb3acdc8a4e2a89128a7d3bdde7483cee6d4c796e5183ec320aff4ae197;
+global KAT_OUT_CT_4: Field = 0x0851b449b72c1e32da91712688bf770438d401f24e3ecf0bc940b43cf53380c4;
 
 #[test]
 fn an_account_owner_joins_inputs_under_two_blinds() {
@@ -394,6 +398,7 @@ fn an_account_cannot_join_another_accounts_note() {
     w.b.owner = keys::account_owner(
         keys::handle(fixtures::account_id() + 1, BLIND_B),
         grumpkin::fixed_base(fixtures::account_nk_d()).x,
+        fixtures::account_tag(),
     );
     w.path_a[1] = w.b.leaf();
     let _ = run(signed(w));
@@ -405,6 +410,31 @@ fn an_account_join_output_to_another_account_is_refused() {
     w.out.owner = keys::account_owner(
         keys::handle(fixtures::account_id() + 1, BLIND_OUT),
         grumpkin::fixed_base(fixtures::account_nk_d()).x,
+        fixtures::account_tag(),
+    );
+    let _ = run(signed(w));
+}
+
+// A join merges only notes under one owner tag, and its output keeps it.
+#[test(should_fail_with = "spender does not own this note")]
+fn a_join_refuses_a_second_input_under_another_owner_tag() {
+    let mut w = unsigned();
+    w.b.owner = keys::owner(
+        fixtures::spender_ak(),
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::SPENDER_TAG + 1,
+    );
+    w.path_a[1] = w.b.leaf();
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "join output must return to the spender")]
+fn a_join_output_under_another_owner_tag_is_refused() {
+    let mut w = unsigned();
+    w.out.owner = keys::owner(
+        fixtures::spender_ak(),
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::SPENDER_TAG + 1,
     );
     let _ = run(signed(w));
 }

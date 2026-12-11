@@ -252,7 +252,7 @@ identity and keep the sweep for plain-key addresses.
 
 **The self-mint owner pin.** A key owner's change, split and join outputs carry the input's own owner
 (`owner_out == owner_in`). An account owner's carry the spender's account under the input's own `NK_d.x` with a free
-blind, `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind_out]), NK_d.x])`, so each change owner differs while the pin
+blind, `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind_out]), NK_d.x, W_d])`, so each change owner differs while the pin
 binds the account; a join's second input opens the same way under its own blind. Measured: 147 gates per pinned
 output over plain owner equality (section 6).
 
@@ -262,9 +262,9 @@ The note format (`docs/design/note-format.md`) carries the owner in one typed sl
 value tells apart:
 
 ```
-key owner      = H_OWNER([AK_d.x, AK_d.y, NK_d.x])          tag hisoka.howl.owner            0x665812e0bacdba9a
+key owner      = H_OWNER([AK_d.x, NK_d.x, R_d])             tag hisoka.howl.owner            0x665812e0bacdba9a
 handle_d       = H_HANDLE([account_id, blind_d])            tag hisoka.howl.owner.handle     0x4577f17b553a6373
-account owner  = H_OWNER_ACCOUNT([handle_d, NK_d.x])        tag hisoka.howl.owner.account    0x1872ffb67dc742d1
+account owner  = H_OWNER_ACCOUNT([handle_d, NK_d.x, W_d])   tag hisoka.howl.owner.account    0x1872ffb67dc742d1
 NK_d           = NK + rn_d * G                              derived in the wallet (per-address nullifier point)
 ```
 
@@ -307,8 +307,8 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   proofs already bound, instead of two u32 casts, -745; one permutation for both owner forms -66 (on every spend,
   -132 on transfer, -70 on deposit and posting); owner equality for self outputs -295 (not taken: join fits
   without it; it stays in reserve). The key commitment `H_KS_KEY([account_id, K.x, K.y])` is one permutation already.
-  Totals: withdraw 13,085, transfer 16,081, split 15,134 and join 16,361 (LOG_N 14, join 18 under the 16,379
-  ceiling); deposit 4,806 and posting 4,724 (LOG_N 13). A per-address base-point relation would add 656 to every
+  Totals with the owner tag: withdraw 13,083, transfer 16,077, split 15,132 and join 16,359 (LOG_N 14, join 20 under
+  the 16,379 ceiling); deposit 4,804 and posting 4,722 (LOG_N 13). A per-address base-point relation would add 656 to every
   spend. Chain: `requireSpendable` as one cold external call cost 5,414 gas (current root) or 7,808 (superseded) on
   the earlier keystore build; re-measured with the pool wiring.
 

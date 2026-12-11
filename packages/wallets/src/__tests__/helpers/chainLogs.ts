@@ -2,14 +2,17 @@
 // events in block 1 (the keystore exists and takes registrations before the pool), the genesis seed and the
 // compliance keys in block 2 (the pool's deployment), then per action (one block each) its sender record, nullifiers
 // and outputs in statement order (a completed partial note: its NewNote, then its NoteCompleted); a module
-// settlement has no record and ends with its ModuleSettled.
+// settlement has no pool record: the module's party records come first, the pool's rows end with its ModuleSettled,
+// and the module's SolverFeeNote for each fee row follows. The module is registered in the deployment block.
 import { getAddress } from "ethers";
 import { genesisLeaf } from "../../merkle/genesis";
 import {
   type ChainLog,
   KEYSTORE_EVENTS,
   type LogSource,
+  MODULE_EVENTS,
   POOL_EVENTS,
+  POOL_PASSIVE_EVENTS,
   type PoolHistory,
 } from "../../state";
 
@@ -41,6 +44,8 @@ export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {
     });
   const pool = (name: string, values: unknown[]) =>
     push(POOL, POOL_EVENTS.encodeEventLog(name, values));
+  const module = (name: string, values: unknown[]) =>
+    push(SETTLEMENT_MODULE, MODULE_EVENTS.encodeEventLog(name, values));
   for (const e of history.keystore.events)
     push(
       history.keystore.address,
@@ -63,8 +68,22 @@ export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {
   ]);
   for (const k of history.complianceKeys)
     pool("ComplianceKeyRotated", [k.version - 1n, k.version, k.key.x, k.key.y]);
+  if (history.actions.some((a) => a.circuit === "settle"))
+    push(
+      POOL,
+      POOL_PASSIVE_EVENTS.encodeEventLog("ModuleRegistered", [
+        SETTLEMENT_MODULE,
+        SETTLEMENT_MODULE,
+        2,
+        6,
+        6,
+        0,
+        0,
+      ]),
+    );
   for (const a of history.actions) {
     block++;
+    for (const r of a.moduleRecords ?? []) module("SenderRecord", [r[0], r[1]]);
     if (a.record !== null) pool("SenderRecord", [a.record[0], a.record[1]]);
     for (const nf of a.nullifiers) pool("NullifierSpent", [hex32(nf)]);
     for (const o of a.outputs)
@@ -93,6 +112,9 @@ export async function historyLogs(history: PoolHistory): Promise<ChainLog[]> {
         a.outputs[0]?.leafIndex ?? 0n,
         BigInt(a.outputs.length),
       ]);
+    for (const o of a.outputs)
+      if (o.kind === "fee")
+        module("SolverFeeNote", [o.tag, hex32(o.leaf), o.cekWrap]);
   }
   return logs;
 }

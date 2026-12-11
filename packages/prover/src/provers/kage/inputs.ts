@@ -125,6 +125,7 @@ export function spendInput(circuit: string, s: SwapSpend): InputMap {
     note_in: noteInput(circuit, "noteIn", s.noteIn),
     ak: point(circuit, "ak", s.ak),
     nk: field(circuit, "nk", s.nk),
+    owner_tag: field(circuit, "ownerTag", s.ownerTag),
     keystore: keystoreInput(circuit, s.keystore),
     c_mint: point(circuit, "cMint", s.cMint),
     index_in: field(circuit, "index", s.index),
@@ -143,6 +144,7 @@ export function feeInput(circuit: string, name: string, f: SwapFee): InputMap {
       ak: point(circuit, `${name}.payeeAk`, f.payeeAk),
       handle: field(circuit, `${name}.payeeHandle`, f.payeeHandle),
       nk_x: field(circuit, `${name}.payeeNkX`, f.payeeNkX),
+      owner_tag: field(circuit, `${name}.payeeOwnerTag`, f.payeeOwnerTag),
       view: point(circuit, `${name}.payeeView`, f.payeeView),
     },
   };

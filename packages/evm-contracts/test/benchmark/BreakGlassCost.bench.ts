@@ -99,7 +99,8 @@ async function noteCase(
   const w = randomBelow(GRUMPKIN_ORDER);
   const nk = await fixedBase(w);
   const cMint = await fixedBase(randomBelow(GRUMPKIN_ORDER));
-  const owner = await keyOwner(ak, nk.x);
+  const recovery = randomBelow(FR_MODULUS - 1n) + 1n;
+  const owner = await keyOwner(ak, nk.x, recovery);
   const psi = randomBelow(FR_MODULUS);
   const core = [1n, 0n, opts.conditions ?? 0n, owner, psi, 0n, cMint.x];
   const asset = 0xabcdn;
@@ -137,7 +138,7 @@ async function noteCase(
     leafIndex,
     cMintY: cMint.y,
   };
-  const keys = { ak: pair(ak), nk: pair(nk) };
+  const keys = { ak: pair(ak), nk: pair(nk), recovery };
   return {
     opening,
     siblings,

@@ -28,15 +28,15 @@ pub fn hash<let N: u32>(tag: Field, input: [Field; N]) -> Field {
 
 // hash(tag_a, a) when pick_b is false, else hash(tag_b, b), for one permutation: each is a single block, so selecting
 // the block and its IV selects the hash.
-pub fn hash_3_or_2(
+pub fn hash_3_or_3(
     pick_b: bool,
     tag_a: Field,
     a: [Field; 3],
     tag_b: Field,
-    b: [Field; 2],
+    b: [Field; 3],
 ) -> Field {
     let state = if pick_b {
-        [b[0], b[1], 0, 2 * TWO_POW_64 + tag_b]
+        [b[0], b[1], b[2], 3 * TWO_POW_64 + tag_b]
     } else {
         [a[0], a[1], a[2], 3 * TWO_POW_64 + tag_a]
     };
@@ -103,14 +103,15 @@ fn tag_zero_equals_plain_poseidon2() {
 }
 
 #[test]
-fn hash_3_or_2_equals_the_hash_it_picks() {
+fn hash_3_or_3_equals_the_hash_it_picks() {
     let a: [Field; 3] = [11, 12, 13];
-    let b: [Field; 2] = [21, 22];
+    let b: [Field; 3] = [21, 22, 23];
     let ta = crate::tags::OWNER;
     let tb = crate::tags::OWNER_ACCOUNT;
-    assert(hash_3_or_2(false, ta, a, tb, b) == hash(ta, a));
-    assert(hash_3_or_2(true, ta, a, tb, b) == hash(tb, b));
-    assert(hash_3_or_2(false, ta, a, tb, b) != hash_3_or_2(true, ta, a, tb, b));
+    assert(hash_3_or_3(false, ta, a, tb, b) == hash(ta, a));
+    assert(hash_3_or_3(true, ta, a, tb, b) == hash(tb, b));
+    assert(hash_3_or_3(false, ta, a, tb, b) != hash_3_or_3(true, ta, a, tb, b));
+    assert(hash_3_or_3(false, ta, a, tb, a) != hash_3_or_3(true, ta, a, tb, a));
 }
 
 #[test]

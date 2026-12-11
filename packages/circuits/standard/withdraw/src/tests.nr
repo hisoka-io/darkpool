@@ -21,6 +21,7 @@ struct Witness {
     old: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     ks: KeystoreWitness,
     ks_root: Field,
     c_mint: EmbeddedCurvePoint,
@@ -35,7 +36,11 @@ struct Witness {
 
 fn unsigned(nk: Field) -> Witness {
     let c = fixtures::compliance_pk();
-    let owner = keys::owner(fixtures::spender_ak(), grumpkin::fixed_base(nk).x);
+    let owner = keys::owner(
+        fixtures::spender_ak(),
+        grumpkin::fixed_base(nk).x,
+        fixtures::SPENDER_TAG,
+    );
     let mut path: [Field; TREE_DEPTH] = [0; TREE_DEPTH];
     path[0] = SIBLING;
     Witness {
@@ -46,6 +51,7 @@ fn unsigned(nk: Field) -> Witness {
         old: fixtures::note(100, owner, INPUT_PSI, 0, c.x),
         ak: fixtures::spender_ak(),
         nk,
+        owner_tag: fixtures::SPENDER_TAG,
         ks: fixtures::key_keystore(),
         ks_root: fixtures::ks_root(),
         c_mint: c,
@@ -80,6 +86,7 @@ fn account(w: Witness) -> Witness {
     let mut a = w;
     a.nk = fixtures::account_nk_d();
     a.ks = fixtures::account_keystore();
+    a.owner_tag = fixtures::account_tag();
     a.old.owner = fixtures::account_owner();
     a.change.owner = fixtures::account_owner_with(CHANGE_BLIND);
     a.blind = CHANGE_BLIND;
@@ -103,6 +110,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
         w.old,
         w.ak,
         w.nk,
+        w.owner_tag,
         w.ks,
         w.c_mint,
         w.index,
@@ -157,6 +165,7 @@ fn context_words_are_left_to_the_pool() {
         w.old,
         w.ak,
         w.nk,
+        w.owner_tag,
         w.ks,
         w.c_mint,
         w.index,
@@ -245,7 +254,7 @@ fn rejects_zero_nk() {
 fn rejects_another_authority_key() {
     let mut w = honest();
     w.ak = fixtures::payee_ak();
-    w.old.owner = keys::owner(w.ak, grumpkin::fixed_base(w.nk).x);
+    w.old.owner = keys::owner(w.ak, grumpkin::fixed_base(w.nk).x, w.owner_tag);
     w.change.owner = w.old.owner;
     let _ = run(w);
 }
@@ -333,10 +342,10 @@ fn rejects_change_rule() {
 }
 
 global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
-global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fd;
-global KAT_CHANGE_LEAF: Field = 0x05dbd9f1f3cefa3347499b3af0df0af8e4e751be1deec72ae21fe7e443384e8d;
-global KAT_CT_0: Field = 0x0f2953b92f875f59c203505692261a93d112cba36b158d168c12cb80cab35c6a;
-global KAT_CT_4: Field = 0x0939a738a8768d069e94f6d1409152753dd3fef037e4bfa8b7d97f165d56ed69;
+global KAT_ROOT: Field = 0x14cf41c7cd9c034ebee7e77c9e89279c1ac85f61776fa0b12643f24958532e90;
+global KAT_CHANGE_LEAF: Field = 0x06b89ddfc3a12ebec1c82342970aecc9de93172e8c00400dd0ad879bcd52cee9;
+global KAT_CT_0: Field = 0x1656c2c7586c30ac79a42bacfb1b7b316bca6059a42a955054b42da17b14979b;
+global KAT_CT_4: Field = 0x2ed6b69879e45cdacad8e910a2c14b65da42ef5f9fbd3061cf950c1b8a622380;
 
 #[test]
 fn an_account_owner_spends_and_compliance_reads_its_address_point() {
@@ -397,6 +406,7 @@ fn account_change_to_another_account_is_refused() {
     w.change.owner = keys::account_owner(
         keys::handle(fixtures::account_id() + 1, CHANGE_BLIND),
         grumpkin::fixed_base(fixtures::account_nk_d()).x,
+        fixtures::account_tag(),
     );
     let _ = run(signed(w));
 }
@@ -407,6 +417,7 @@ fn account_change_under_another_nullifier_point_is_refused() {
     w.change.owner = keys::account_owner(
         keys::handle(fixtures::account_id(), CHANGE_BLIND),
         grumpkin::fixed_base(fixtures::ACCOUNT_NK_D + 1).x,
+        fixtures::account_tag(),
     );
     let _ = run(signed(w));
 }
@@ -417,6 +428,38 @@ fn key_change_under_an_account_form_is_refused() {
     w.change.owner = keys::account_owner(
         keys::handle(0, 0),
         grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::SPENDER_TAG,
     );
     let _ = run(signed(w));
+}
+
+// Change keeps the owner tag the input was opened with: change under another tag is refused, for both owner kinds.
+#[test(should_fail_with = "change must return to the spender")]
+fn key_change_under_another_owner_tag_is_refused() {
+    let mut w = unsigned(fixtures::SPENDER_NK);
+    w.change.owner = keys::owner(
+        fixtures::spender_ak(),
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::SPENDER_TAG + 1,
+    );
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "change must return to the spender")]
+fn account_change_under_another_owner_tag_is_refused() {
+    let mut w = account(unsigned(fixtures::SPENDER_NK));
+    w.change.owner = keys::account_owner(
+        keys::handle(fixtures::account_id(), CHANGE_BLIND),
+        grumpkin::fixed_base(fixtures::account_nk_d()).x,
+        fixtures::account_tag() + 1,
+    );
+    let _ = run(signed(w));
+}
+
+// The input opens only under the tag its owner commits to.
+#[test(should_fail_with = "spender does not own this note")]
+fn an_input_does_not_open_under_another_owner_tag() {
+    let mut w = honest();
+    w.owner_tag += 1;
+    let _ = run(w);
 }

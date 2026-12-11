@@ -21,6 +21,8 @@ library NoteLib {
     uint256 internal constant TAG_OWNER = 0x665812e0bacdba9a;
     uint256 internal constant TAG_HANDLE = 0x4577f17b553a6373;
     uint256 internal constant TAG_OWNER_ACCOUNT = 0x1872ffb67dc742d1;
+    uint256 internal constant TAG_RECOVERY = 0x5e73e7b8605f2c29;
+    uint256 internal constant TAG_OWNER_AUTHORITY = 0x321263f55cacb2d1;
     uint256 internal constant TAG_RULE = 0x615ec4df74acccdd;
 
     /// @dev keccak256("hisoka.howl.bound")
@@ -58,6 +60,9 @@ library NoteLib {
     error AssetChainMismatch(uint256 assetChainId, uint256 localChainId);
     error AssetIdOutOfRange(uint256 assetId);
     error InvalidGrumpkinPoint(uint256 x, uint256 y);
+    error OwnerTagOutOfRange(uint256 tag);
+    error RecoveryKeyOutOfRange(uint256 rk);
+    error RecoveryPayoutOutOfRange(uint256 payout);
     error SubmitterMismatch(address expected, address actual);
     error BoundParamsExpired(uint64 expiry, uint256 nowTimestamp);
     error NonCanonicalField(uint256 value);
@@ -216,20 +221,53 @@ library NoteLib {
         return keccak256(abi.encodePacked(r0, r1, ruleBlob));
     }
 
-    /// @notice owner = H_OWNER([AK.x, AK.y, NK.x]); both keys must be Grumpkin points.
+    /// @notice A key owner, owner = H_OWNER([AK.x, NK.x, R]); both keys must be Grumpkin points and the recovery
+    /// word R non-zero and canonical. The owner commits to AK.x only: AK and -AK name one owner.
     function owner(
         uint256 akX,
         uint256 akY,
         uint256 nkX,
-        uint256 nkY
+        uint256 nkY,
+        uint256 recovery
     ) internal pure returns (uint256) {
         requireGrumpkinPoint(akX, akY);
         requireGrumpkinPoint(nkX, nkY);
+        requireOwnerTag(recovery);
+        uint256[] memory input = new uint256[](3);
+        input[0] = akX;
+        input[1] = nkX;
+        input[2] = recovery;
+        return taggedHash(TAG_OWNER, input);
+    }
+
+    /// @notice R = H_RECOVERY([rk, payout]): the recovery word an address carries. rk is the address's hash-only
+    /// recovery key, non-zero and canonical; payout is zero or a 160-bit address bound in advance.
+    function recoveryWord(
+        uint256 rk,
+        uint256 payout
+    ) internal pure returns (uint256) {
+        if (rk == 0 || rk >= FR) revert RecoveryKeyOutOfRange(rk);
+        if (payout >> 160 != 0) revert RecoveryPayoutOutOfRange(payout);
+        uint256[] memory input = new uint256[](2);
+        input[0] = rk;
+        input[1] = payout;
+        return taggedHash(TAG_RECOVERY, input);
+    }
+
+    /// @notice W = H_OWNER_AUTHORITY([AK_d.x, AK_d.y, R]): an account owner's tag, committing to the address's
+    /// request key and its recovery word. Refuses R = 0, which the circuit cannot see through W.
+    function authorityWord(
+        uint256 akX,
+        uint256 akY,
+        uint256 recovery
+    ) internal pure returns (uint256) {
+        requireGrumpkinPoint(akX, akY);
+        requireOwnerTag(recovery);
         uint256[] memory input = new uint256[](3);
         input[0] = akX;
         input[1] = akY;
-        input[2] = nkX;
-        return taggedHash(TAG_OWNER, input);
+        input[2] = recovery;
+        return taggedHash(TAG_OWNER_AUTHORITY, input);
     }
 
     /// @notice handle = H_HANDLE([account_id, blind]): what an account address carries in place of AK.
@@ -243,17 +281,25 @@ library NoteLib {
         return taggedHash(TAG_HANDLE, input);
     }
 
-    /// @notice An account owner, H_OWNER_ACCOUNT([handle, NK.x]); NK must be a Grumpkin point.
+    /// @notice An account owner, H_OWNER_ACCOUNT([handle, NK.x, W]); NK must be a Grumpkin point and the owner tag
+    /// W (authorityWord) non-zero and canonical.
     function accountOwner(
         uint256 handle_,
         uint256 nkX,
-        uint256 nkY
+        uint256 nkY,
+        uint256 ownerTag
     ) internal pure returns (uint256) {
         requireGrumpkinPoint(nkX, nkY);
-        uint256[] memory input = new uint256[](2);
+        requireOwnerTag(ownerTag);
+        uint256[] memory input = new uint256[](3);
         input[0] = handle_;
         input[1] = nkX;
+        input[2] = ownerTag;
         return taggedHash(TAG_OWNER_ACCOUNT, input);
+    }
+
+    function requireOwnerTag(uint256 tag) private pure {
+        if (tag == 0 || tag >= FR) revert OwnerTagOutOfRange(tag);
     }
 
     /// @notice The bound_params_hash public input every circuit signs, as this pool recomputes it.

@@ -1,4 +1,4 @@
-import { assertRestorable } from "../keys/scan.js";
+import { assertRestorable, type IndexFamily } from "../keys/scan.js";
 
 export class DepositLaneError extends Error {
   constructor(message: string) {
@@ -6,6 +6,18 @@ export class DepositLaneError extends Error {
     this.name = "DepositLaneError";
   }
 }
+
+/**
+ * What a lane's counters are for: deposits, or a payee's postings for public payers. Each kind has its own lanes,
+ * counters, restore scan and durable store, so postings a payer never pays hold back no deposit.
+ */
+export type LaneKind = "deposit" | "posting";
+
+const FAMILIES: Record<LaneKind, { lane: IndexFamily; counter: IndexFamily }> =
+  {
+    deposit: { lane: "depositLane", counter: "depositCounter" },
+    posting: { lane: "postingLane", counter: "postingCounter" },
+  };
 
 /** One lane's durable state: the next counter never handed out, and the highest counter seen landed on chain. */
 export interface DepositLaneState {
@@ -17,7 +29,7 @@ export interface DepositLaneState {
  * Durable storage behind the deposit counters, injected so the package stays free of storage dependencies (PSS or a
  * device store supplies it). `compareAndSet` must be durable before it resolves true: a counter handed out before its
  * advance is stored could be handed out again after a crash, and two deposits under one counter publish one
- * `eph_pub.x` and link.
+ * `eph_pub.x` and link. Deposit lanes and posting lanes each take a store of their own.
  */
 export interface DepositCounterPersistence {
   read(lane: bigint): Promise<DepositLaneState | null>;
@@ -29,7 +41,8 @@ export interface DepositCounterPersistence {
   ): Promise<boolean>;
 }
 
-/** A lane as a restore finds it: the highest counter with a deposit on chain. */
+/** A lane as a restore finds it: the highest counter with a deposit (or, on a posting lane, a paid posting) on
+ *  chain. */
 export interface RestoredDepositLane {
   readonly lane: bigint;
   readonly highestCounter: bigint;
@@ -39,17 +52,25 @@ const MAX_CONTENDED_WRITES = 16;
 
 const RESERVED: unique symbol = Symbol("deposit reservation");
 
-/** A counter a lane consumed for one deposit. Only `DepositLane.reserve` makes one, and `assembleDeposit` takes
- *  nothing else, so every deposit sits on a lane and counter a seed-only restore scans. */
+/** A counter a lane consumed for one deposit or one posting. Only `DepositLane.reserve` makes one, and
+ *  `assembleDeposit` and `payeePostingOutput` take nothing else, each only of its own kind, so every deposit and
+ *  posting sits on a lane and counter a seed-only restore scans. */
 export class DepositReservation {
+  readonly kind: LaneKind;
   readonly lane: bigint;
   readonly counter: bigint;
 
-  constructor(key: typeof RESERVED, lane: bigint, counter: bigint) {
+  constructor(
+    key: typeof RESERVED,
+    kind: LaneKind,
+    lane: bigint,
+    counter: bigint,
+  ) {
     if (key !== RESERVED)
       throw new DepositLaneError(
         "a reservation comes only from DepositLane.reserve",
       );
+    this.kind = kind;
     this.lane = lane;
     this.counter = counter;
   }
@@ -73,17 +94,38 @@ export class DepositLane {
   private constructor(
     private readonly persistence: DepositCounterPersistence,
     readonly lane: bigint,
+    readonly kind: LaneKind,
   ) {}
 
-  /** Lane `lane` over its durable store; `highestUsedLane` is the highest lane with a landed deposit (null: none). */
+  /** Deposit lane `lane` over its durable store; `highestUsedLane` is the highest lane with a landed deposit (null:
+   *  none). */
   static open(
     persistence: DepositCounterPersistence,
     lane: bigint,
     highestUsedLane: bigint | null,
   ): DepositLane {
+    return DepositLane.#open(persistence, lane, highestUsedLane, "deposit");
+  }
+
+  /** Posting lane `lane` over its own durable store (never the deposit lanes' store); `highestUsedLane` is the
+   *  highest posting lane with a paid posting (null: none). */
+  static openPosting(
+    persistence: DepositCounterPersistence,
+    lane: bigint,
+    highestUsedLane: bigint | null,
+  ): DepositLane {
+    return DepositLane.#open(persistence, lane, highestUsedLane, "posting");
+  }
+
+  static #open(
+    persistence: DepositCounterPersistence,
+    lane: bigint,
+    highestUsedLane: bigint | null,
+    kind: LaneKind,
+  ): DepositLane {
     if (lane < 0n) throw new DepositLaneError(`lane ${lane} is negative`);
-    assertLaneEnrollable(lane, highestUsedLane);
-    return new DepositLane(persistence, lane);
+    assertLaneEnrollable(lane, highestUsedLane, kind);
+    return new DepositLane(persistence, lane, kind);
   }
 
   async state(): Promise<DepositLaneState> {
@@ -92,18 +134,22 @@ export class DepositLane {
     );
   }
 
-  /** The counter for the next deposit, durably consumed before it is returned. */
+  /** The counter for the next deposit or posting, durably consumed before it is returned. */
   async reserve(): Promise<DepositReservation> {
     const counter = await this.#update((s) => {
-      assertRestorable("depositCounter", s.next, s.landedHigh);
+      assertRestorable(FAMILIES[this.kind].counter, s.next, s.landedHigh);
       return [{ next: s.next + 1n, landedHigh: s.landedHigh }, s.next];
     });
-    return new DepositReservation(RESERVED, this.lane, counter);
+    return new DepositReservation(RESERVED, this.kind, this.lane, counter);
   }
 
-  /** Records that the deposit under `reservation` landed. */
+  /** Records that the deposit or posting under `reservation` landed. */
   async landed(reservation: DepositReservation): Promise<void> {
     const { counter } = reservation;
+    if (reservation.kind !== this.kind)
+      throw new DepositLaneError(
+        `a ${reservation.kind} reservation landed on a ${this.kind} lane`,
+      );
     if (reservation.lane !== this.lane)
       throw new DepositLaneError(
         `a reservation on lane ${reservation.lane} landed, not one on lane ${this.lane}`,
@@ -178,13 +224,14 @@ export class InMemoryDepositCounters implements DepositCounterPersistence {
   }
 }
 
-/** Refuses a lane a restore would not reach: lanes are enrolled in order, at most the lane gap past the highest lane
- *  with a landed deposit. */
+/** Refuses a lane a restore would not reach: lanes of one kind are enrolled in order, at most the lane gap past the
+ *  highest lane of that kind with a landed deposit or paid posting. */
 export function assertLaneEnrollable(
   lane: bigint,
   highestUsedLane: bigint | null,
+  kind: LaneKind = "deposit",
 ): void {
-  assertRestorable("depositLane", lane, highestUsedLane);
+  assertRestorable(FAMILIES[kind].lane, lane, highestUsedLane);
 }
 
 /**

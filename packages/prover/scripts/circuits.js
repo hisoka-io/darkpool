@@ -30,11 +30,11 @@ export const EXAMPLE_CIRCUITS = [
   {
     name: "rule_deposit",
     vkHash:
-      "0x1f0efce53a6c1906059886fd5df313e2a6ea067adf1222a94b471cb11450f18e",
+      "0x2a947cd3e275aef3e3e89d35b2bf0513694945c65950d685e64dbfca937f492b",
   },
   {
     name: "rule_withdraw",
     vkHash:
-      "0x07152a63ce11f1909b5278a9e126fee4c0292f41702d90812a23c0e7287a8ea0",
+      "0x00cdc76fe317d43ac161947f188c790f0316d5a74a52e0ac496fd4ce0a7b7518",
   },
 ];

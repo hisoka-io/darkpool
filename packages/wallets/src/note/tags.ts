@@ -6,6 +6,8 @@ export const TAG = {
   OWNER: 0x665812e0bacdba9an, // "hisoka.howl.owner"
   HANDLE: 0x4577f17b553a6373n, // "hisoka.howl.owner.handle"
   OWNER_ACCOUNT: 0x1872ffb67dc742d1n, // "hisoka.howl.owner.account"
+  RECOVERY: 0x5e73e7b8605f2c29n, // "hisoka.howl.recovery"
+  OWNER_AUTHORITY: 0x321263f55cacb2d1n, // "hisoka.howl.owner.authority"
   NF: 0xf70de79c250c01e8n, // "hisoka.howl.nf"
   PSI: 0x210fd2280b370d7en, // "hisoka.howl.psi"
   ENC: 0x92ce6d9c6c1cfd4an, // "hisoka.howl.enc"
@@ -37,6 +39,8 @@ export const TAG_LABELS: Record<TagName, string> = {
   OWNER: "hisoka.howl.owner",
   HANDLE: "hisoka.howl.owner.handle",
   OWNER_ACCOUNT: "hisoka.howl.owner.account",
+  RECOVERY: "hisoka.howl.recovery",
+  OWNER_AUTHORITY: "hisoka.howl.owner.authority",
   NF: "hisoka.howl.nf",
   PSI: "hisoka.howl.psi",
   ENC: "hisoka.howl.enc",

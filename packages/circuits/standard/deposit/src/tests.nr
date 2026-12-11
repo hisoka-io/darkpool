@@ -15,6 +15,7 @@ struct Witness {
     ak: EmbeddedCurvePoint,
     handle: Field,
     nk_pub: EmbeddedCurvePoint,
+    owner_tag: Field,
     eph: Field,
 }
 
@@ -29,6 +30,7 @@ fn honest() -> Witness {
         ak: fixtures::spender_ak(),
         handle: 0,
         nk_pub: grumpkin::fixed_base(fixtures::SPENDER_NK),
+        owner_tag: fixtures::SPENDER_TAG,
         eph: EPH,
     }
 }
@@ -43,6 +45,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, [Field; 5]) {
         w.ak,
         w.handle,
         w.nk_pub,
+        w.owner_tag,
         w.eph,
     )
 }
@@ -137,7 +140,11 @@ fn rejects_zero_ephemeral() {
 
 #[test]
 fn deposit_owner_derives_the_same_owner_as_a_spend() {
-    let (owner, nk_x) = keys::owner_of(fixtures::spender_ak(), fixtures::SPENDER_NK);
+    let (owner, nk_x) = keys::owner_of(
+        fixtures::spender_ak(),
+        fixtures::SPENDER_NK,
+        fixtures::SPENDER_TAG,
+    );
     assert(owner == fixtures::spender_owner());
     assert(nk_x == grumpkin::fixed_base(fixtures::SPENDER_NK).x);
 }
@@ -149,8 +156,8 @@ fn rejects_a_rule_on_the_deposit() {
     let _ = run(w);
 }
 
-global KAT_LEAF: Field = 0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9;
-global KAT_CT_0: Field = 0x1833e5427fc1a1dd29ec61f5fcdd694ec3eb415da049cadde4e1cd3fe49b18af;
+global KAT_LEAF: Field = 0x030f7e7769f5732e8833acd1f9ea6be98a2cc677cc3c355c934551ea8fa2b870;
+global KAT_CT_0: Field = 0x187e84ebcf8d6d1e22101a3e0389416c99e87d025bc9f1a11ec66bc59c2b57fe;
 
 // A deposit to one of the depositor's own account addresses: the owner opens to the address handle and NK_d.x, and no
 // AK is involved (an account's signing key lives in its keystore leaf).
@@ -160,6 +167,7 @@ fn to_account(w: Witness) -> Witness {
     a.handle = keys::handle(fixtures::account_id(), fixtures::ACCOUNT_BLIND);
     a.ak = EmbeddedCurvePoint { x: 0, y: 0 };
     a.nk_pub = grumpkin::fixed_base(fixtures::account_nk_d());
+    a.owner_tag = fixtures::account_tag();
     a.note.owner = fixtures::account_owner();
     a
 }
@@ -181,5 +189,28 @@ fn a_key_deposit_refuses_an_account_owner() {
     let mut w = to_account(honest());
     w.is_account = false;
     w.ak = fixtures::spender_ak();
+    let _ = run(w);
+}
+
+// The owner commits to the address's owner tag: a deposit under another tag, or none, is refused, for both owner kinds.
+#[test(should_fail_with = "deposit owner does not match its keys")]
+fn a_deposit_refuses_another_owner_tag() {
+    let mut w = honest();
+    w.owner_tag += 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "deposit owner does not match its keys")]
+fn a_deposit_to_an_account_address_refuses_another_owner_tag() {
+    let mut w = to_account(honest());
+    w.owner_tag = fixtures::SPENDER_TAG;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "owner tag must be non-zero")]
+fn a_deposit_refuses_a_zero_owner_tag() {
+    let mut w = honest();
+    w.owner_tag = 0;
+    w.note.owner = keys::owner(w.ak, w.nk_pub.x, 0);
     let _ = run(w);
 }

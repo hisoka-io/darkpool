@@ -42,7 +42,12 @@ interface Party {
 async function party(p: { ask: bigint; nk: bigint }): Promise<Party> {
   const ak = await fixedBase(p.ask);
   const nkX = (await fixedBase(p.nk)).x;
-  return { ak, nkX, nk: p.nk, owner: await keyOwner(ak, nkX) };
+  return {
+    ak,
+    nkX,
+    nk: p.nk,
+    owner: await keyOwner(ak, nkX, 0x5e0000n + p.ask),
+  };
 }
 
 // A test chain: leaves appended as an action inserts them, and each spent nullifier mapped to its action's outputs.

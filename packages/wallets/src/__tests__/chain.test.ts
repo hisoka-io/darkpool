@@ -3,10 +3,12 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   type ChainLog,
+  MODULE_EVENTS,
   POOL_EVENTS,
   POOL_PASSIVE_EVENTS,
   type PoolHistory,
   poolHistoryFromJson,
+  poolHistoryToJson,
   PoolHistoryError,
   readPoolHistory,
 } from "../state";
@@ -17,10 +19,14 @@ import {
   logSource,
   POOL,
   POOL_BLOCK,
+  SETTLEMENT_MODULE,
   withPartialAndModuleActions,
 } from "./helpers/chainLogs";
+import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
+import { deriveAddress } from "../keys/account";
+import { SeedRoot } from "../keys";
 import { KEYSTORE_EVENTS } from "../state";
-import { Interface } from "ethers";
+import { getAddress, Interface } from "ethers";
 
 const recorded = poolHistoryFromJson(
   readFileSync(join(__dirname, "vectors", "restore-history.json"), "utf8"),
@@ -414,5 +420,135 @@ describe("pool history from chain logs", () => {
     ).rejects.toThrow(
       /a KeystoreFailover to 0x0{38}[fF]5 at block \d+ log 0: spends read that keystore until 99/,
     );
+  });
+});
+
+describe("a settlement module's own logs", () => {
+  const CHAIN = 31337n;
+  const ASSET = 0xa11cen + CHAIN * (1n << 160n);
+  const WANT = 0xb0b0n + CHAIN * (1n << 160n);
+
+  async function settled(): Promise<PoolHistory> {
+    const pool = await SimulatedPool.create(CHAIN, 0xc0ffeen);
+    const w = await LiveWallet.of(
+      await (
+        await SeedRoot.fromMnemonic(
+          "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        )
+      ).account(0n, null),
+    );
+    const words = w.spending.recovery(TEST_POOL);
+    const give = await pool.deposit(
+      w,
+      await deriveAddress(w.gen, words, CHAIN, 0n),
+      0n,
+      100n,
+      ASSET,
+    );
+    const want = await pool.deposit(
+      w,
+      await deriveAddress(w.gen, words, CHAIN, 1n),
+      0n,
+      100n,
+      WANT,
+    );
+    await pool.settle({
+      taker: { w, input: give },
+      maker: { w, input: want },
+      give: 10n,
+      received: 20n,
+      takerFee: 1n,
+      makerFee: 2n,
+      solver: {
+        wallet: null,
+        to: await deriveAddress(w.gen, words, CHAIN, 2n),
+      },
+    });
+    return pool.history();
+  }
+
+  const moduleName = (l: ChainLog) =>
+    getAddress(l.address) === SETTLEMENT_MODULE
+      ? (MODULE_EVENTS.parseLog(l)?.name ?? "?")
+      : null;
+
+  it("carries the party records with the settlement and turns each named note into a fee row", async () => {
+    const history = await settled();
+    const logs = await historyLogs(history);
+    const read = await readPoolHistory(
+      logSource(logs, 1_000),
+      range(history, lastBlock(logs), 1_000),
+    );
+    expect(read).toEqual({ ...history, pool: POOL });
+    const settle = read.actions.at(-1)!;
+    expect(settle.moduleRecords).toEqual(history.actions.at(-1)!.moduleRecords);
+    expect(settle.outputs.filter((o) => o.kind === "fee")).toHaveLength(2);
+  });
+
+  it("refuses a module log it does not know, a record no settlement follows, and a fee event for no note of the settlement", async () => {
+    const history = await settled();
+    const logs = await historyLogs(history);
+    const all = range(history, lastBlock(logs) + 1, 1_000);
+    const unknown = new Interface(["event Swept(uint256 amount)"]);
+    const extra = (encoded: { topics: string[]; data: string }): ChainLog => ({
+      address: SETTLEMENT_MODULE,
+      blockNumber: lastBlock(logs) + 1,
+      index: 0,
+      removed: false,
+      ...encoded,
+    });
+    await expect(
+      readPoolHistory(
+        logSource(
+          [...logs, extra(unknown.encodeEventLog("Swept", [1n]))],
+          1_000,
+        ),
+        all,
+      ),
+    ).rejects.toThrow(/an event this reader does not know/);
+    await expect(
+      readPoolHistory(
+        logSource(
+          [
+            ...logs,
+            extra(MODULE_EVENTS.encodeEventLog("SenderRecord", [1n, 2n])),
+          ],
+          1_000,
+        ),
+        all,
+      ),
+    ).rejects.toThrow(/followed by no settlement/);
+    const feeAt = logs.findIndex((l) => moduleName(l) === "SolverFeeNote");
+    const forged = logs.map((l, i) =>
+      i === feeAt
+        ? {
+            ...l,
+            ...MODULE_EVENTS.encodeEventLog("SolverFeeNote", [
+              7n,
+              `0x${"11".repeat(32)}`,
+              8n,
+            ]),
+          }
+        : l,
+    );
+    await expect(
+      readPoolHistory(logSource(forged, 1_000), all),
+    ).rejects.toThrow(/no plain note of the last settlement/);
+  });
+
+  it("refuses module records on an action that is no settlement", async () => {
+    const history = await settled();
+    const first = history.actions[0];
+    expect(() =>
+      poolHistoryFromJson(
+        poolHistoryToJson({
+          ...history,
+          actions: [
+            { ...first, moduleRecords: [[1n, 2n]] },
+            ...history.actions.slice(1),
+          ],
+        }),
+      ),
+    ).toThrow(/only a module settlement does/);
   });
 });

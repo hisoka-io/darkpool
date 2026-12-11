@@ -9,10 +9,11 @@ import {
   restoreAccount,
   restoreSeed,
 } from "../state";
-import { LiveWallet, SimulatedPool } from "./helpers/pool";
+import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
 import { withPartialAndModuleActions } from "./helpers/chainLogs";
 import { ComplianceKeyRing } from "../state/complianceKeys";
-import { ownedNullifier } from "../tx/outputs";
+import { ownedNullifier, selfOutputOf } from "../tx/outputs";
+import { keyOwner, packParents } from "../note/note";
 
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -52,19 +53,40 @@ async function scenario(): Promise<Scenario> {
   const bobAccount = await pool.register(bob, 0n, 11n);
   await pool.schedule(accountA, 1_000n, 0x5eedn);
 
-  const a0 = await deriveAddress(alice.gen, CHAIN, 0n);
-  const a2 = await deriveAddress(alice.gen, CHAIN, 2n, {
-    accountId: accountA.leaf.accountId,
-  });
+  const a0 = await deriveAddress(
+    alice.gen,
+    alice.spending.recovery(TEST_POOL),
+    CHAIN,
+    0n,
+  );
+  const a2 = await deriveAddress(
+    alice.gen,
+    alice.spending.recovery(TEST_POOL),
+    CHAIN,
+    2n,
+    {
+      accountId: accountA.leaf.accountId,
+    },
+  );
   const big = await pool.deposit(alice, a0, 0n, 1_000n, ASSET);
   const onAccount = await pool.deposit(alice, a2, 0n, 500n, ASSET);
   await pool.failedDeposit(alice, 0n);
   await pool.deposit(alice, a0, 0n, 70n, ASSET);
   await pool.deposit(alice, a0, 2n, 30n, ASSET);
 
-  const c0 = await deriveAddress(carol.gen, CHAIN, 0n);
+  const c0 = await deriveAddress(
+    carol.gen,
+    carol.spending.recovery(TEST_POOL),
+    CHAIN,
+    0n,
+  );
   const carolNote = await pool.deposit(carol, c0, 0n, 900n, ASSET);
-  const b0 = await deriveAddress(bob.gen, CHAIN, 0n);
+  const b0 = await deriveAddress(
+    bob.gen,
+    bob.spending.recovery(TEST_POOL),
+    CHAIN,
+    0n,
+  );
   const carolChange = (
     await pool.transfer(carol, carolNote, { wallet: bob, to: b0 }, 50n, [
       1n,
@@ -72,15 +94,26 @@ async function scenario(): Promise<Scenario> {
     ])
   ).change;
 
-  const b4 = await deriveAddress(bob.gen, CHAIN, 4n);
+  const b4 = await deriveAddress(
+    bob.gen,
+    bob.spending.recovery(TEST_POOL),
+    CHAIN,
+    4n,
+  );
   const keyChange = (
     await pool.transfer(alice, big, { wallet: bob, to: b4 }, 300n, [7n, 8n])
   ).change;
 
   await pool.rotateCompliance(C2);
-  const b1 = await deriveAddress(bob.gen, CHAIN, 1n, {
-    accountId: bobAccount.leaf.accountId,
-  });
+  const b1 = await deriveAddress(
+    bob.gen,
+    bob.spending.recovery(TEST_POOL),
+    CHAIN,
+    1n,
+    {
+      accountId: bobAccount.leaf.accountId,
+    },
+  );
   const accountChange = (
     await pool.transfer(alice, onAccount, { wallet: bob, to: b1 }, 200n, [
       9n,
@@ -91,8 +124,18 @@ async function scenario(): Promise<Scenario> {
   const [p, q] = await pool.split(alice, keyChange, 400n);
   await pool.join(alice, p, q);
 
-  const a5 = await deriveAddress(alice.gen, CHAIN, 5n);
-  const a6 = await deriveAddress(alice.gen, CHAIN, 6n);
+  const a5 = await deriveAddress(
+    alice.gen,
+    alice.spending.recovery(TEST_POOL),
+    CHAIN,
+    5n,
+  );
+  const a6 = await deriveAddress(
+    alice.gen,
+    alice.spending.recovery(TEST_POOL),
+    CHAIN,
+    6n,
+  );
   const crossed = {
     ...a5,
     address: { ...a5.address, authority: a6.address.authority },
@@ -105,7 +148,12 @@ async function scenario(): Promise<Scenario> {
   ).change;
   await pool.withdraw(carol, carolRest, 10n);
 
-  const s0 = await deriveAddress(aliceSecond.gen, CHAIN, 0n);
+  const s0 = await deriveAddress(
+    aliceSecond.gen,
+    aliceSecond.spending.recovery(TEST_POOL),
+    CHAIN,
+    0n,
+  );
   await pool.deposit(aliceSecond, s0, 0n, 40n, ASSET);
   return { pool, alice, aliceSecond, bob };
 }
@@ -388,14 +436,14 @@ describe("seed-only restore", () => {
     const w = await LiveWallet.of(await seed.account(0n, null));
     await pool.deposit(
       w,
-      await deriveAddress(w.gen, CHAIN, 0n),
+      await deriveAddress(w.gen, w.spending.recovery(TEST_POOL), CHAIN, 0n),
       0n,
       100n,
       ASSET,
     );
     await pool.deposit(
       w,
-      await deriveAddress(w.gen, CHAIN, 1n),
+      await deriveAddress(w.gen, w.spending.recovery(TEST_POOL), CHAIN, 1n),
       0n,
       40n,
       ASSET,
@@ -461,11 +509,21 @@ describe("seed-only restore", () => {
     const carol = await LiveWallet.of(
       await (await SeedRoot.fromMnemonic(CAROL)).account(0n, null),
     );
-    const a0 = await deriveAddress(w.gen, CHAIN, 0n);
+    const a0 = await deriveAddress(
+      w.gen,
+      w.spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+    );
     const first = await pool.deposit(w, a0, 0n, 20n, ASSET);
     const funds = await pool.deposit(
       carol,
-      await deriveAddress(carol.gen, CHAIN, 0n),
+      await deriveAddress(
+        carol.gen,
+        carol.spending.recovery(TEST_POOL),
+        CHAIN,
+        0n,
+      ),
       0n,
       100n,
       ASSET,
@@ -494,10 +552,21 @@ describe("seed-only restore", () => {
     const carol = await LiveWallet.of(
       await (await SeedRoot.fromMnemonic(CAROL)).account(0n, null),
     );
-    const a3 = await issueAddress(w.gen, CHAIN, 3n, null);
+    const a3 = await issueAddress(
+      w.gen,
+      w.spending.recovery(TEST_POOL),
+      CHAIN,
+      3n,
+      null,
+    );
     const funds = await pool.deposit(
       carol,
-      await deriveAddress(carol.gen, CHAIN, 0n),
+      await deriveAddress(
+        carol.gen,
+        carol.spending.recovery(TEST_POOL),
+        CHAIN,
+        0n,
+      ),
       0n,
       100n,
       ASSET,
@@ -509,14 +578,25 @@ describe("seed-only restore", () => {
       10n,
       [0n, 0n],
     );
-    await expect(issueAddress(w.gen, CHAIN, 24n, 3n)).rejects.toBeInstanceOf(
-      ScanGapError,
+    await expect(
+      issueAddress(w.gen, w.spending.recovery(TEST_POOL), CHAIN, 24n, 3n),
+    ).rejects.toBeInstanceOf(ScanGapError);
+    const last = await issueAddress(
+      w.gen,
+      w.spending.recovery(TEST_POOL),
+      CHAIN,
+      23n,
+      3n,
     );
-    const last = await issueAddress(w.gen, CHAIN, 23n, 3n);
     await pool.transfer(carol, change, { wallet: w, to: last }, 10n, [0n, 0n]);
     const found = await restoreAccount(w.spending, pool.history());
     expect(found.notes.map((n) => n.d)).toEqual([3n, 23n]);
-    const past = await deriveAddress(w.gen, CHAIN, 44n);
+    const past = await deriveAddress(
+      w.gen,
+      w.spending.recovery(TEST_POOL),
+      CHAIN,
+      44n,
+    );
     const pool2 = pool;
     const more = carol.unspent()[0];
     await pool2.transfer(carol, more, { wallet: null, to: past }, 10n, [
@@ -527,13 +607,159 @@ describe("seed-only restore", () => {
     expect(again.notes.map((n) => n.d)).toEqual([3n, 23n]);
   }, 60_000);
 
+  it("holds apart a payment whose owner carries a tag the payer planted, even with that tag offered in its memo", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await LiveWallet.of(
+      await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null),
+    );
+    const carol = await LiveWallet.of(
+      await (await SeedRoot.fromMnemonic(CAROL)).account(0n, null),
+    );
+    const funds = await pool.deposit(
+      carol,
+      await deriveAddress(
+        carol.gen,
+        carol.spending.recovery(TEST_POOL),
+        CHAIN,
+        0n,
+      ),
+      0n,
+      100n,
+      ASSET,
+    );
+    const a2 = await deriveAddress(
+      w.gen,
+      w.spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
+    const planted = (
+      await carol.spending.recoveryKey(TEST_POOL, {
+        chainId: CHAIN,
+        d: 0n,
+        account: null,
+      })
+    ).word;
+    expect(planted).not.toBe(a2.address.recovery);
+    const forged = { ...a2.address, recovery: planted };
+    const { change } = await pool.transfer(
+      carol,
+      funds,
+      {
+        wallet: null,
+        to: { ...a2, address: forged, owner: await addressOwner(forged) },
+      },
+      10n,
+      [planted, 0n],
+    );
+    await pool.transfer(carol, change, { wallet: null, to: a2 }, 20n, [0n, 0n]);
+    const found = await restoreAccount(w.spending, pool.history());
+    expect(found.notes.map((n) => [n.d, n.note.value])).toEqual([[2n, 20n]]);
+    expect(found.heldApart).toEqual([
+      expect.objectContaining({ d: 2n, reason: "OWNER_NOT_THIS_ADDRESS" }),
+    ]);
+  }, 60_000);
+
+  it("holds apart a change output its own spend minted under another owner tag, for a key and for an account holder", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await LiveWallet.of(
+      await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null),
+    );
+    const account = await pool.register(w, 0n, 7n);
+    const words = w.spending.recovery(TEST_POOL);
+    const a0 = await deriveAddress(w.gen, words, CHAIN, 0n);
+    const a1 = await deriveAddress(w.gen, words, CHAIN, 1n, {
+      accountId: account.leaf.accountId,
+    });
+    const keyFunds = await pool.deposit(w, a0, 0n, 100n, ASSET);
+    const accountFunds = await pool.deposit(w, a1, 1n, 200n, ASSET);
+    const forgedSpenders = [
+      {
+        ...keyFunds,
+        note: {
+          ...keyFunds.note,
+          owner: await keyOwner(
+            a0.address.authority,
+            a0.address.nkX,
+            a0.ownerTag + 1n,
+          ),
+        },
+      },
+      accountFunds.holder.kind === "account"
+        ? {
+            ...accountFunds,
+            holder: {
+              ...accountFunds.holder,
+              ownerTag: accountFunds.holder.ownerTag + 1n,
+            },
+          }
+        : accountFunds,
+    ];
+    const changes = [
+      await pool.withdraw(w, keyFunds, 10n),
+      await pool.withdraw(w, accountFunds, 20n),
+    ];
+    const history = pool.history();
+    const actions = [...history.actions];
+    for (const [k, forgedSpender] of forgedSpenders.entries()) {
+      const i = changes[k].mintedIn;
+      const action = history.actions[i];
+      const row = action.outputs[0];
+      const forged = await selfOutputOf(
+        w.fvk,
+        action.nullifiers[0],
+        0n,
+        forgedSpender,
+        pool.compliance,
+        packParents(forgedSpender.leafIndex, 0n),
+        {
+          assetId: forgedSpender.note.assetId,
+          value: changes[k].note.value,
+        },
+      );
+      expect(forged.output.note.owner).not.toBe(changes[k].note.owner);
+      actions[i] = {
+        ...action,
+        outputs: [
+          {
+            ...row,
+            leaf: forged.output.leaf,
+            ephX: forged.output.ephX,
+            ciphertext: forged.output.ciphertext,
+          },
+        ],
+      };
+    }
+    const honest = await restoreAccount(w.spending, pool.history());
+    expect(honest.heldApart).toEqual([]);
+    expect(
+      honest.notes.filter((n) => n.origin === "change").map((n) => n.d),
+    ).toEqual([0n, 1n]);
+    const found = await restoreAccount(w.spending, { ...history, actions });
+    expect(found.notes.filter((n) => n.origin === "change")).toEqual([]);
+    expect(found.heldApart).toEqual([
+      expect.objectContaining({ d: 0n, reason: "OWNER_NOT_THIS_ADDRESS" }),
+      expect.objectContaining({ d: 1n, reason: "OWNER_NOT_THIS_ADDRESS" }),
+    ]);
+  }, 60_000);
+
   it("restores both deposits two devices made on one counter of one lane", async () => {
     const pool = await SimulatedPool.create(CHAIN, C1);
     const seed = await SeedRoot.fromMnemonic(ALICE);
     const phone = await LiveWallet.of(await seed.account(0n, null));
     const tablet = await LiveWallet.of(await seed.account(0n, null));
-    const a0 = await deriveAddress(phone.gen, CHAIN, 0n);
-    const a1 = await deriveAddress(phone.gen, CHAIN, 1n);
+    const a0 = await deriveAddress(
+      phone.gen,
+      phone.spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+    );
+    const a1 = await deriveAddress(
+      phone.gen,
+      phone.spending.recovery(TEST_POOL),
+      CHAIN,
+      1n,
+    );
     await pool.deposit(phone, a0, 0n, 100n, ASSET);
     await pool.deposit(tablet, a1, 0n, 250n, ASSET);
     const [first, second] = pool.history().actions;

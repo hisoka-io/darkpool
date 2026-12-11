@@ -15,6 +15,7 @@ struct Witness {
     ak: EmbeddedCurvePoint,
     handle: Field,
     nk_pub: EmbeddedCurvePoint,
+    owner_tag: Field,
     eph: Field,
 }
 
@@ -32,6 +33,7 @@ fn honest() -> Witness {
         ak: fixtures::spender_ak(),
         handle: 0,
         nk_pub: grumpkin::fixed_base(fixtures::SPENDER_NK),
+        owner_tag: fixtures::SPENDER_TAG,
         eph: EPH,
     }
 }
@@ -46,6 +48,7 @@ fn run(w: Witness) -> (Field, Field, [Field; 5]) {
         w.ak,
         w.handle,
         w.nk_pub,
+        w.owner_tag,
         w.eph,
     )
 }
@@ -175,15 +178,15 @@ fn rejects_off_curve_nk() {
     let _ = run(w);
 }
 
-global KAT_CORE: Field = 0x2caf6420e90465891cb9a618b10f56da97243085e42dd0e2795e2af516a0bc64;
+global KAT_CORE: Field = 0x2852ba3d7eb240b45e753a59dfdb8959196d42f9fbe1bd3b560fe1fb88f6300a;
 global KAT_CT: [Field; 5] = [
-    0x141370e76ebc060c951d63675022b07941f62a118f3ebb359be4c9227a644bfc,
-    0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e597,
-    0x050934b5ee49281fad670dbd6be2a9cb25f50f44d137cfbe205aca7dee3bfbe7,
-    0x204a03fb9e9e69a760b4c42a27f585dc597231a1c93620fd57c16b9f36e7f2b3,
-    0x146387deac87d3e9835d89daddfdba8e41983e9947e2237b87829b713a5bba82,
+    0x21b4318d9dbc8555ac9f69c73ebbf31556a82d3ca6cf3d826e8dcdce9fcaded2,
+    0x26a1ed892b1807663af7b62cb20a7654b8f73167136bbdb20b0a0b8b33c79909,
+    0x0546ce5326382f4f3d5af29998c5fada2ef1a6412b91d9f1c3e658545b3d751a,
+    0x0afd4df2936e2d748a0665583b965eadf0307fad5ce19cacdd5d0f9d964e8799,
+    0x01d9245e652460de989f8fa463a3ce432b2d3e3ed27a613dc6372dd821887597,
 ];
-global KAT_DEPOSIT_LEAF: Field = 0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9;
+global KAT_DEPOSIT_LEAF: Field = 0x030f7e7769f5732e8833acd1f9ea6be98a2cc677cc3c355c934551ea8fa2b870;
 
 // A posting to one of the depositor's own account addresses: the owner opens to the address handle and NK_d.x, and no
 // AK is involved (an account's signing key lives in its keystore leaf).
@@ -193,6 +196,7 @@ fn to_account(w: Witness) -> Witness {
     a.handle = keys::handle(fixtures::account_id(), fixtures::ACCOUNT_BLIND);
     a.ak = EmbeddedCurvePoint { x: 0, y: 0 };
     a.nk_pub = grumpkin::fixed_base(fixtures::account_nk_d());
+    a.owner_tag = fixtures::account_tag();
     a.note.owner = fixtures::account_owner();
     a
 }
@@ -214,5 +218,28 @@ fn a_key_posting_refuses_an_account_owner() {
     let mut w = to_account(honest());
     w.is_account = false;
     w.ak = fixtures::spender_ak();
+    let _ = run(w);
+}
+
+// The owner commits to the address's owner tag: a posting under another tag, or none, is refused, for both owner kinds.
+#[test(should_fail_with = "posting owner does not match its keys")]
+fn a_posting_refuses_another_owner_tag() {
+    let mut w = honest();
+    w.owner_tag += 1;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "posting owner does not match its keys")]
+fn a_posting_to_an_account_address_refuses_another_owner_tag() {
+    let mut w = to_account(honest());
+    w.owner_tag = fixtures::SPENDER_TAG;
+    let _ = run(w);
+}
+
+#[test(should_fail_with = "owner tag must be non-zero")]
+fn a_posting_refuses_a_zero_owner_tag() {
+    let mut w = honest();
+    w.owner_tag = 0;
+    w.note.owner = keys::owner(w.ak, w.nk_pub.x, 0);
     let _ = run(w);
 }

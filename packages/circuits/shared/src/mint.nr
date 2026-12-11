@@ -130,11 +130,19 @@ fn payment_common(
     payee_ak: EmbeddedCurvePoint,
     payee_handle: Field,
     payee_nk_x: Field,
+    payee_owner_tag: Field,
     payee_view: EmbeddedCurvePoint,
 ) -> (Field, Field, Field, [Field; SELF_WORDS]) {
     grumpkin::assert_valid_point(payee_view, "payee view key not on Grumpkin");
     assert(
-        note.owner == keys::address_owner(payee_is_account, payee_ak, payee_handle, payee_nk_x),
+        note.owner
+            == keys::address_owner(
+                payee_is_account,
+                payee_ak,
+                payee_handle,
+                payee_nk_x,
+                payee_owner_tag,
+            ),
         "payment owner is not the payee's",
     );
     assert(note.parents == PARENTS_HIDDEN, "payment parents must be the hidden sentinel");
@@ -154,6 +162,7 @@ pub fn mint_payment(
     payee_ak: EmbeddedCurvePoint,
     payee_handle: Field,
     payee_nk_x: Field,
+    payee_owner_tag: Field,
     payee_view: EmbeddedCurvePoint,
     memo: [Field; 2],
 ) -> PaymentMint {
@@ -165,6 +174,7 @@ pub fn mint_payment(
         payee_ak,
         payee_handle,
         payee_nk_x,
+        payee_owner_tag,
         payee_view,
     );
     let ciphertext = sponge::encrypt(
@@ -188,6 +198,7 @@ pub fn mint_payment_without_memo(
     payee_ak: EmbeddedCurvePoint,
     payee_handle: Field,
     payee_nk_x: Field,
+    payee_owner_tag: Field,
     payee_view: EmbeddedCurvePoint,
 ) -> UnmemoedPaymentMint {
     let (leaf, eph_x, cek, head) = payment_common(
@@ -198,6 +209,7 @@ pub fn mint_payment_without_memo(
         payee_ak,
         payee_handle,
         payee_nk_x,
+        payee_owner_tag,
         payee_view,
     );
     let ciphertext = sponge::encrypt(tags::ENC, cek, leaf, head);
@@ -243,7 +255,7 @@ fn payment_with(value: u128) -> (Note, PaymentMint) {
         note_type: 0,
         conditions_hash: 0,
         value,
-        owner: keys::owner(payee_ak, payee_nk_x),
+        owner: keys::owner(payee_ak, payee_nk_x, KAT_PAYEE_TAG),
         psi: keys::psi(grumpkin::ecdh_x(eph, c)),
         parents: PARENTS_HIDDEN,
         c_mint_x: c.x,
@@ -256,6 +268,7 @@ fn payment_with(value: u128) -> (Note, PaymentMint) {
         payee_ak,
         0,
         payee_nk_x,
+        KAT_PAYEE_TAG,
         grumpkin::fixed_base(17),
         [0, 0],
     );
@@ -336,9 +349,11 @@ fn a_minted_note_and_a_completed_one_use_different_streams() {
 }
 
 global KAT_ASSET: Field = 0x11234567890123456789012345678901234567890;
-global KAT_PARTIAL_CT_0: Field = 0x1a5fd6b1a71fb784d0eafc9ea61e76e6b3fb062e3c197901f230adff36b3e476;
-global KAT_PARTIAL_CT_1: Field = 0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741cf;
+// The payee's owner tag: the circuit fixtures' PAYEE_TAG, so the partial note is the transfer fixture's payment.
+global KAT_PAYEE_TAG: Field = 0x5e0002;
+global KAT_PARTIAL_CT_0: Field = 0x08e3cd31a30f20d87953f232189770027497ee96bf39fa292d36f5ddadcdbfd2;
+global KAT_PARTIAL_CT_1: Field = 0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9ee2;
 global KAT_COMPLETED_CT_0: Field =
-    0x1a5fd6b1a71fb784d0eafc9fb852cd5f440d3a84b4a98b3648a93e116b0a5d06;
+    0x08e3cd31a30f20d87953f2332acbc67b04aa22ed37ca0c5d83af85efe2243862;
 global KAT_COMPLETED_CT_1: Field =
-    0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741f7;
+    0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9f0a;

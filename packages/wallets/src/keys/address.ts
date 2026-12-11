@@ -5,9 +5,10 @@ import {
   GrumpkinError,
   pointFromX,
 } from "../note/grumpkin.js";
-import { accountOwner, keyOwner } from "../note/note.js";
+import { accountOwner, authorityWord, keyOwner } from "../note/note.js";
 import { Bech32mError, decodeBech32m, encodeBech32m } from "./bech32m.js";
 import { isGrumpkinX } from "./curve.js";
+import { getAddress } from "ethers";
 
 /**
  * A payment address as a payer holds it. Every item is per address (three independent tweaks and, for an account,
@@ -17,6 +18,10 @@ import { isGrumpkinX } from "./curve.js";
  *   request is signed with, and the owner commits to `handle` instead.
  * - `nkX` is `NK_d.x`, word 4 of the payment ciphertext and the owner's nullifier point.
  * - `viewX` is `V_d.x`: the static discovery tag of every payment to this address and the CEK wrap key.
+ * - `recovery` is `R_d`, the address's recovery word. The owner commits to it (a key owner directly, an account owner
+ *   through `W = authorityWord(AK_d, R_d)`), so a payer that rewrites it computes an owner nobody can spend.
+ * - `pool` is the pool deployment `R_d` was derived for (a checksummed EVM address). Recovery words are per deployment,
+ *   so a payer pays the address only on that pool.
  */
 export interface PaymentAddress {
   readonly chainId: bigint;
@@ -24,6 +29,8 @@ export interface PaymentAddress {
   readonly nkX: bigint;
   readonly viewX: bigint;
   readonly handle: bigint | null;
+  readonly recovery: bigint;
+  readonly pool: string;
   readonly expiry: bigint | null;
   /** Items of a type this wallet does not know and may ignore, kept so the string re-encodes exactly. */
   readonly ignoredItems: readonly AddressItem[];
@@ -34,10 +41,21 @@ export interface AddressItem {
   readonly value: Uint8Array;
 }
 
-export async function addressOwner(address: PaymentAddress): Promise<bigint> {
+/** The word the owner's third slot carries: `R_d` for a key address, `W_d = authorityWord(AK_d, R_d)` for an account
+ *  address. A witness builder passes it as the payee's (or spender's) owner tag. */
+export async function addressOwnerTag(
+  address: PaymentAddress,
+): Promise<bigint> {
   return address.handle === null
-    ? keyOwner(address.authority, address.nkX)
-    : accountOwner(address.handle, address.nkX);
+    ? address.recovery
+    : authorityWord(address.authority, address.recovery);
+}
+
+export async function addressOwner(address: PaymentAddress): Promise<bigint> {
+  const tag = await addressOwnerTag(address);
+  return address.handle === null
+    ? keyOwner(address.authority, address.nkX, tag)
+    : accountOwner(address.handle, address.nkX, tag);
 }
 
 /** The discovery tag of every payment to the address (one static tag per address). */
@@ -50,19 +68,24 @@ export const ADDRESS_VERSION = 1;
 
 // Item types, in the order a canonical string carries them. Types 0x80 to 0xff are must-understand: a wallet that
 // meets one it does not know refuses the address, so an address that asks for a behaviour (an expiry) is never paid
-// by a wallet that would ignore it. Unknown types below 0x80 are skipped.
+// by a wallet that would ignore it. Unknown types below 0x80 are skipped. RECOVERY is required and must-understand: a
+// payer that ignored it would compute an owner nobody can spend. POOL is required and must-understand: the recovery
+// word belongs to one pool deployment, and a payer that ignored it could pay a note the payee never counts.
 export const ADDRESS_ITEM = {
   AUTHORITY: 0x01,
   NULLIFIER_X: 0x02,
   VIEW_X: 0x03,
   HANDLE: 0x04,
   EXPIRY: 0x80,
+  RECOVERY: 0x81,
+  POOL: 0x82,
 } as const;
 export const MUST_UNDERSTAND_FROM = 0x80;
 
 const FIELD_BYTES = 32;
 const CHAIN_ID_BYTES = 8;
 const EXPIRY_BYTES = 8;
+const POOL_BYTES = 20;
 const ITEM_HEADER_BYTES = 2;
 const PARITY_BIT = 1n << 255n;
 const TWO_POW_64 = 1n << 64n;
@@ -82,6 +105,7 @@ export type AddressDecodeFailure =
   | "POINT"
   | "NON_CANONICAL"
   | "WRONG_CHAIN"
+  | "WRONG_POOL"
   | "EXPIRED";
 
 export class AddressDecodeError extends Error {
@@ -141,6 +165,18 @@ export async function decompressPoint(bytes: Uint8Array): Promise<AffinePoint> {
   return { x, y };
 }
 
+function poolItem(pool: string): Uint8Array {
+  let canonical: string;
+  try {
+    canonical = getAddress(pool);
+  } catch {
+    throw new AddressEncodeError(`pool '${pool}' is not an EVM address`);
+  }
+  const v = BigInt(canonical);
+  if (v === 0n) throw new AddressEncodeError("pool is the zero address");
+  return be(v, POOL_BYTES);
+}
+
 async function assertNamesPoint(name: string, x: bigint): Promise<void> {
   try {
     await pointFromX(x);
@@ -188,6 +224,11 @@ export async function encodeAddress(address: PaymentAddress): Promise<string> {
   ];
   if (address.handle !== null)
     items.push([ADDRESS_ITEM.HANDLE, fieldItem("handle", address.handle)]);
+  items.push([
+    ADDRESS_ITEM.RECOVERY,
+    fieldItem("recovery word", address.recovery),
+  ]);
+  items.push([ADDRESS_ITEM.POOL, poolItem(address.pool)]);
   if (address.expiry !== null) {
     if (address.expiry <= 0n || address.expiry >= TWO_POW_64)
       throw new AddressEncodeError("expiry must be in [1, 2^64)");
@@ -233,6 +274,8 @@ const FIXED_LENGTH: Record<number, number> = {
   [ADDRESS_ITEM.VIEW_X]: FIELD_BYTES,
   [ADDRESS_ITEM.HANDLE]: FIELD_BYTES,
   [ADDRESS_ITEM.EXPIRY]: EXPIRY_BYTES,
+  [ADDRESS_ITEM.RECOVERY]: FIELD_BYTES,
+  [ADDRESS_ITEM.POOL]: POOL_BYTES,
 };
 
 function decodedField(name: string, bytes: Uint8Array): bigint {
@@ -347,6 +390,16 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
   const viewX = decodedField("V.x", required(ADDRESS_ITEM.VIEW_X, "V.x"));
   await assertNamesPoint("NK.x", nkX);
   await assertNamesPoint("V.x", viewX);
+  const recovery = decodedField(
+    "recovery word",
+    required(ADDRESS_ITEM.RECOVERY, "recovery word"),
+  );
+  const poolWord = readBe(required(ADDRESS_ITEM.POOL, "pool"));
+  if (poolWord === 0n)
+    throw new AddressDecodeError("NON_CANONICAL", "pool item holds 0");
+  const pool = getAddress(
+    `0x${poolWord.toString(16).padStart(2 * POOL_BYTES, "0")}`,
+  );
   const handleBytes = found.get(ADDRESS_ITEM.HANDLE);
   const expiryBytes = found.get(ADDRESS_ITEM.EXPIRY);
   const expiry = expiryBytes === undefined ? null : readBe(expiryBytes);
@@ -359,6 +412,8 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
     viewX,
     handle:
       handleBytes === undefined ? null : decodedField("handle", handleBytes),
+    recovery,
+    pool,
     expiry,
     ignoredItems,
   };
@@ -370,16 +425,22 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
   return address;
 }
 
-/** What a payer checks before paying: the address names this pool's chain and has not expired. */
+/** What a payer checks before paying: the address names this pool and its chain, and has not expired. */
 export function assertPayable(
   address: PaymentAddress,
   chainId: bigint,
+  pool: string,
   now: bigint,
 ): void {
   if (address.chainId !== chainId)
     throw new AddressDecodeError(
       "WRONG_CHAIN",
       `address is for chain ${address.chainId}, the pool is on chain ${chainId}`,
+    );
+  if (BigInt(address.pool) !== BigInt(getAddress(pool)))
+    throw new AddressDecodeError(
+      "WRONG_POOL",
+      `address is for pool ${address.pool}, the payment is on pool ${getAddress(pool)}; ask the payee for an address on this pool`,
     );
   if (address.expiry !== null && now >= address.expiry)
     throw new AddressDecodeError(

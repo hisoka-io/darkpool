@@ -34,6 +34,7 @@ import {
   noteTreeFromHistory,
   type PoolHistory,
   readPoolHistory,
+  type NoteOrigin,
   type RestoredAccount,
   restoreSeed,
 } from "@hisoka/wallets/state";
@@ -66,7 +67,7 @@ const C_SECRET = 0x0c0ffee5eedn;
 const LOG_SPAN = 64;
 const ZERO_INTENT = ethers.ZeroHash;
 
-type Origin = "received" | "deposit" | "change";
+type Origin = NoteOrigin;
 
 interface LiveNote extends OwnedNote {
   readonly origin: Origin;
@@ -101,15 +102,17 @@ class LiveWallet {
   private constructor(
     readonly spending: SpendingKey,
     readonly gen: AddressGenerationKey,
+    readonly pool: string,
   ) {}
 
-  static async of(phrase: string): Promise<LiveWallet> {
+  static async of(phrase: string, pool: string): Promise<LiveWallet> {
     const spending = await (
       await SeedRoot.fromMnemonic(phrase)
     ).account(0n, null);
     return new LiveWallet(
       spending,
       addressGenerationKey(await incomingViewingKey(spending.fullViewingKey)),
+      pool,
     );
   }
 
@@ -120,6 +123,7 @@ class LiveWallet {
   ): Promise<IssuedAddress> {
     const issued = await issueAddress(
       this.gen,
+      this.spending.recovery(this.pool),
       chainId,
       d,
       this.highestAddress,
@@ -387,6 +391,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
                 kind: "account",
                 accountId: payee.to.account.accountId,
                 blind: payee.to.blind,
+                ownerTag: payee.to.ownerTag,
               },
       },
       "received",
@@ -560,8 +565,8 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       submitter: ethers.ZeroAddress,
       expiry: 0n,
     };
-    alice = await LiveWallet.of(ALICE);
-    bob = await LiveWallet.of(BOB);
+    alice = await LiveWallet.of(ALICE, await pool.getAddress());
+    bob = await LiveWallet.of(BOB, await pool.getAddress());
   });
 
   it("pays an address whose nullifier scalar wraps past q, and the payee spends it with the scalar reduced mod q", async function () {
@@ -783,7 +788,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
         (n) => n.spentIn === null && n.origin === "received",
       );
       if (restored === undefined) throw new Error("bob has no unspent payment");
-      const fresh = await LiveWallet.of(BOB);
+      const fresh = await LiveWallet.of(BOB, await pool.getAddress());
       const live = fresh.keep(
         restored.leafIndex,
         restored,

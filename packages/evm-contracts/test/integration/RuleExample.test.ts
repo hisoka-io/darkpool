@@ -109,6 +109,7 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
           ak: alice.ak,
           handle: 0n,
           nkPub: alice.nkPub,
+          ownerTag: alice.ownerTag,
           eph,
         },
         "rule_deposit",
