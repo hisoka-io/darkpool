@@ -92,6 +92,41 @@ export async function depositEphemeral(
   );
 }
 
+/**
+ * The posting a spend through an adaptor names as its core `coreIndex` (its place in the completion's core list):
+ * keyed by the spend's own `tau_int`, so a restore that found the spent input rebuilds the ephemeral of every core the
+ * spend could have completed and opens the completed note. The posting is proved before the spend, which the wallet
+ * already holds the inputs of, so the first input nullifier is known then.
+ */
+export async function adaptorPostingEphemeral(
+  tx: TransactionSecrets,
+  coreIndex: bigint,
+): Promise<bigint> {
+  if (coreIndex < 0n)
+    throw new EphemeralError(`core index ${coreIndex} is negative`);
+  return nonZero(
+    await kdf(KEY_LABELS.ADAPTOR_POSTING_EPH, [tx.int, coreIndex]),
+    "adaptor posting ephemeral",
+  );
+}
+
+/**
+ * A payee's posting for a public payer spends nothing, so, like a deposit, its ephemeral comes from a counter on the
+ * device's lane (the same reservations as deposits, under its own label): a restore rebuilds both kinds at every
+ * counter and counts the counter used when either landed.
+ */
+export async function payeePostingEphemeral(
+  fvk: FullViewingKey,
+  chainId: bigint,
+  lane: bigint,
+  counter: bigint,
+): Promise<bigint> {
+  return nonZero(
+    await kdf(KEY_LABELS.PAYEE_POSTING_EPH, [fvk.int, chainId, lane, counter]),
+    "payee posting ephemeral",
+  );
+}
+
 /** On Grumpkin `eph` and `q - eph` give one CEK, and the circuits refuse two outputs of one action with one psi, so
  *  the wallet checks before it proves. */
 export function assertDistinctCeks(ephemerals: readonly bigint[]): void {

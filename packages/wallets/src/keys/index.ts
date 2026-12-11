@@ -25,6 +25,9 @@ export {
   KeyTreeError,
   newGroupSecret,
   newRequestId,
+  type RecoveryKey,
+  type RecoverySignature,
+  type RecoveryWords,
   type SpendSignature,
   SpendingKey,
   tweakResponse,
@@ -37,3 +40,4 @@ export * from "./request.js";
 export * from "./invoice.js";
 export * from "./keystoreAccount.js";
 export * from "./scan.js";
+export * from "./wots.js";

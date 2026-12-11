@@ -17,6 +17,7 @@ import {
   type Note,
   NOTE_TYPE_SINGLE,
   NOTE_VERSION,
+  noteCore,
   noteLeaf,
   nullifier,
   PARENTS_HIDDEN,
@@ -30,9 +31,11 @@ import {
 } from "../keys/account.js";
 import { type PaymentAddress, addressOwner } from "../keys/address.js";
 import {
+  adaptorPostingEphemeral,
   changeBlind,
   changeEphemeral,
   depositEphemeral,
+  payeePostingEphemeral,
   paymentEphemeral,
   transactionSecrets,
 } from "../keys/ephemeral.js";
@@ -189,6 +192,78 @@ export async function depositOutput(
     amount,
   );
   return { output, holder: holderOf(to) };
+}
+
+/** A partial note as the posting circuit mints it: asset and value zero, no parents, the stream keyed by its core.
+ *  The pool supplies asset and value at completion by adding them to ciphertext words 0 and 1. */
+export interface MintedPartial {
+  readonly eph: bigint;
+  readonly note: Note;
+  readonly core: bigint;
+  readonly ephX: bigint;
+  readonly cek: bigint;
+  readonly ciphertext: bigint[];
+}
+
+async function mintPartial(
+  eph: bigint,
+  compliance: AffinePoint,
+  to: IssuedAddress,
+): Promise<{ output: MintedPartial; holder: NoteHolder }> {
+  const m = await mintedNote(eph, compliance, to.owner, 0n, {
+    assetId: 0n,
+    value: 0n,
+  });
+  const core = await noteCore(m.note);
+  return {
+    output: {
+      eph: m.eph,
+      note: m.note,
+      core,
+      ephX: m.ephX,
+      cek: m.cek,
+      ciphertext: await encryptWords(
+        m.cek,
+        { core },
+        selfPlaintext(m.note, to.address.nkX),
+      ),
+    },
+    holder: holderOf(to),
+  };
+}
+
+/** The posting an adaptor spend names as core `coreIndex`, to the spender's own address `to`, under the spend's
+ *  `tau_int`, so a seed-only restore opens the completed note. */
+export async function adaptorPostingOutput(
+  fvk: FullViewingKey,
+  firstNullifier: bigint,
+  coreIndex: bigint,
+  to: IssuedAddress,
+  compliance: AffinePoint,
+): Promise<{ output: MintedPartial; holder: NoteHolder }> {
+  return mintPartial(
+    await adaptorPostingEphemeral(
+      await transactionSecrets(fvk, firstNullifier),
+      coreIndex,
+    ),
+    compliance,
+    to,
+  );
+}
+
+/** A payee's posting for a public payer, to its own address `to`, under the device lane's counter. */
+export async function payeePostingOutput(
+  fvk: FullViewingKey,
+  lane: bigint,
+  counter: bigint,
+  to: IssuedAddress,
+  compliance: AffinePoint,
+): Promise<{ output: MintedPartial; holder: NoteHolder }> {
+  return mintPartial(
+    await payeePostingEphemeral(fvk, to.address.chainId, lane, counter),
+    compliance,
+    to,
+  );
 }
 
 /** The holder an issued address gives a note sent or deposited to it. */

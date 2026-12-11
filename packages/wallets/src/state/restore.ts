@@ -5,16 +5,17 @@
  * - Keystore accounts: the keystore's events replayed from the empty root (each emitted root checked), then
  *   `acc_secret` for `n = 0, 1, ...` (gap `keystoreRegistration`) matched against each REGISTER event's leaf
  *   preimage; the slot's last event is the account's current leaf.
- * - Deposits: the ephemeral of each lane and counter (gaps `depositLane`, `depositCounter`) matched against every
- *   deposit row with that `eph_pub.x`; a matched row counts as used even when it does not open, and two rows under one
- *   ephemeral (two devices on one lane) both restore.
+ * - Deposits and public payments: the deposit ephemeral and the payee posting ephemeral of each lane and counter
+ *   (gaps `depositLane`, `depositCounter`) matched against every deposit row and every completed public-payment row
+ *   with that `eph_pub.x`; a counter is used when either matched, even when the row does not open, and two rows under
+ *   one ephemeral (two devices on one lane) both restore.
  * - Addresses: `d = 0, 1, ...` (gap `address`), each in its key form and in the form of every keystore account found;
  *   an index is used when a payment row carries a form's tag or a found deposit carries a form's `NK_d.x`. Payments
  *   open with that form's `v_d`, and every note's owner must be that form's owner (the Janus check); a note that is
  *   not is held apart.
  * - Spends: each found note's nullifier; for an action this wallet spent first, its change opens from `tau_int` and
- *   its payment from the sender record (`recoverSentPayment`), and the change joins the notes to check. A module
- *   settlement this wallet was a party to, at any nullifier position, has its outputs held apart.
+ *   its payment from the sender record (`recoverSentPayment`), its completed notes from the posting ephemeral of
+ *   each core index, and the change joins the notes to check.
  */
 import {
   cekFor,
@@ -41,9 +42,11 @@ import {
   type SpendingKey,
 } from "../keys/account.js";
 import {
+  adaptorPostingEphemeral,
   changeBlind,
   changeEphemeral,
   depositEphemeral,
+  payeePostingEphemeral,
   transactionSecrets,
 } from "../keys/ephemeral.js";
 import { scanToGap } from "../keys/scan.js";
@@ -61,7 +64,9 @@ import { ComplianceKeyRing } from "./complianceKeys.js";
 import type { RestoredDepositLane } from "./depositLanes.js";
 import {
   assertPoolHistory,
+  type CompletedOutputRow,
   KEYSTORE_OP_REGISTER,
+  MAX_COMPLETION_CORES,
   type OutputRow,
   type PaymentOutputRow,
   type PoolHistory,
@@ -69,7 +74,12 @@ import {
   type SelfOutputRow,
 } from "./history.js";
 
-export type NoteOrigin = "received" | "deposit" | "change";
+export type NoteOrigin =
+  | "received"
+  | "deposit"
+  | "change"
+  | "completed"
+  | "settlement";
 
 export interface RestoredNote extends OwnedNote {
   readonly origin: NoteOrigin;
@@ -87,11 +97,11 @@ export interface RestoredSentPayment {
   readonly opened: OpenedNote;
 }
 
-/** `PARTIAL_NOTE`: a partial note this wallet's spend completed through an adaptor. It opens with the posting's
- *  ephemeral, which the wallet keeps with the spend and does not derive from the seed, so a seed-only restore finds
- *  its leaf and holds it here. `SETTLEMENT_OUTPUT`: an output of a module settlement that spent one of this wallet's
- *  notes. A settlement's outputs open with ephemerals the seed does not derive yet, and the outputs of every party sit
- *  in one action, so each is held here: the spent input never reads as a silent loss. */
+/** `PARTIAL_NOTE`: a note this wallet's adaptor spend completed whose posting ephemeral is none the seed derives
+ *  for that spend's cores (a posting another tool proved), so its leaf is found and held here. `SETTLEMENT_OUTPUT`:
+ *  an output of a module settlement that spent one of this wallet's notes, when none of the action's notes opens under
+ *  that note's own seed-derived ephemerals (a party that did not derive them): every output is held, so the spent
+ *  input never reads as a silent loss. */
 export type HeldApartReason =
   | "OWNER_NOT_THIS_ADDRESS"
   | "DOES_NOT_OPEN"
@@ -149,14 +159,14 @@ interface Located<R> {
 
 interface FoundNote {
   readonly opened: OpenedNote;
-  readonly at: Located<SelfOutputRow | PaymentOutputRow>;
+  readonly at: Located<SelfOutputRow | PaymentOutputRow | CompletedOutputRow>;
   readonly origin: NoteOrigin;
 }
 
 async function openUnderRing(
   ring: ComplianceKeyRing,
   cekOf: (key: AffinePoint) => Promise<bigint>,
-  row: SelfOutputRow | PaymentOutputRow,
+  row: SelfOutputRow | PaymentOutputRow | CompletedOutputRow,
   expectNkX?: bigint,
 ): Promise<OpenedNote | null> {
   for (const { key } of ring.epochs) {
@@ -164,7 +174,11 @@ async function openUnderRing(
       return await openNote(
         await cekOf(key),
         key.x,
-        { ciphertext: [...row.ciphertext], leaf: row.leaf },
+        {
+          ciphertext: [...row.ciphertext],
+          leaf: row.leaf,
+          ...(row.kind === "completed" ? { core: row.core } : {}),
+        },
         expectNkX,
       );
     } catch (err) {
@@ -254,6 +268,7 @@ export async function restoreAccount(
 
   const paymentsByTag = new Map<bigint, Located<PaymentOutputRow>[]>();
   const depositsByEphX = new Map<bigint, Located<SelfOutputRow>[]>();
+  const publicPaymentsByEphX = new Map<bigint, Located<CompletedOutputRow>[]>();
   const spentBy = new Map<bigint, number>();
   history.actions.forEach((a, i) => {
     a.nullifiers.forEach((n) => spentBy.set(n, i));
@@ -266,6 +281,10 @@ export async function restoreAccount(
         const list = depositsByEphX.get(row.ephX) ?? [];
         list.push({ action: i, row });
         depositsByEphX.set(row.ephX, list);
+      } else if (a.circuit === "publicPayment" && row.kind === "completed") {
+        const list = publicPaymentsByEphX.get(row.ephX) ?? [];
+        list.push({ action: i, row });
+        publicPaymentsByEphX.set(row.ephX, list);
       }
     }
   });
@@ -300,7 +319,23 @@ export async function restoreAccount(
         if (opened === null) hold(at, null, "DOES_NOT_OPEN");
         else deposits.push({ opened, at, origin: "deposit" });
       }
-      return rows.length > 0;
+      const posted = await payeePostingEphemeral(
+        fvk,
+        history.chainId,
+        lane,
+        counter,
+      );
+      const paid = publicPaymentsByEphX.get((await fixedBase(posted)).x) ?? [];
+      for (const at of paid) {
+        const opened = await openUnderRing(
+          ring,
+          (key) => cekFor(posted, key),
+          at.row,
+        );
+        if (opened === null) hold(at, null, "DOES_NOT_OPEN");
+        else deposits.push({ opened, at, origin: "completed" });
+      }
+      return rows.length > 0 || paid.length > 0;
     });
     if (counters.highest !== null)
       depositLanes.push({ lane, highestCounter: counters.highest });
@@ -416,7 +451,40 @@ export async function restoreAccount(
     const tx = await transactionSecrets(fvk, nf);
     for (const row of action.outputs) {
       if (row.kind === "completed") {
-        hold({ action: i, row }, spender.d, "PARTIAL_NOTE");
+        const at = { action: i, row };
+        const form = (formsAt.get(spender.d) ?? []).find(
+          (f) =>
+            (f.account?.accountId ?? null) ===
+            (spender.holder.kind === "account"
+              ? spender.holder.accountId
+              : null),
+        );
+        let posted: bigint | null = null;
+        for (let k = 0n; k < BigInt(MAX_COMPLETION_CORES); k++) {
+          const eph = await adaptorPostingEphemeral(tx, k);
+          if ((await fixedBase(eph)).x === row.ephX) posted = eph;
+        }
+        if (posted === null || form === undefined) {
+          hold(at, spender.d, "PARTIAL_NOTE");
+          continue;
+        }
+        const eph = posted;
+        const opened = await openUnderRing(
+          ring,
+          (key) => cekFor(eph, key),
+          row,
+          form.address.nkX,
+        );
+        if (opened === null) hold(at, spender.d, "DOES_NOT_OPEN");
+        else if (opened.note.owner !== form.owner)
+          hold(at, spender.d, "OWNER_NOT_THIS_ADDRESS");
+        else
+          accept(
+            { opened, at, origin: "completed" },
+            spender.d,
+            form,
+            holderOf(form),
+          );
         continue;
       }
       const at = { action: i, row };

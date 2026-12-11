@@ -2,8 +2,8 @@
 // publish (outputs in statement order, sender record, nullifiers) and the keystore writes the events Keystore.sol
 // emits. Each wallet keeps its live state as it acts, which a restore from the seed must reproduce.
 import { getAddress } from "ethers";
-import { type AffinePoint, fixedBase } from "../../note/grumpkin";
-import { packParents } from "../../note/note";
+import { type AffinePoint, fixedBase, FR_MODULUS } from "../../note/grumpkin";
+import { noteLeaf, packParents } from "../../note/note";
 import { type KeystoreLeaf, leafHash, nextLeaf } from "../../keystore/leaf";
 import { KeystoreTree } from "../../keystore/tree";
 import { EMPTY_ROOT, KeystoreOp } from "../../keystore/constants";
@@ -18,8 +18,11 @@ import {
   writeSenderRecord,
 } from "../../keys";
 import {
+  adaptorPostingOutput,
   depositOutput,
   holderOf,
+  type MintedPartial,
+  payeePostingOutput,
   type MintedOutput,
   type MintedPayment,
   type NoteHolder,
@@ -476,6 +479,179 @@ export class SimulatedPool {
   }
 
   /** Joins two notes of one address under one compliance key, lower leaf index first, as the join circuit takes them. */
+  #completed(
+    posted: MintedPartial,
+    position: bigint,
+    assetId: bigint,
+    value: bigint,
+  ): Promise<{ row: OutputRow; minted: MintedOutput }> {
+    const note = { ...posted.note, assetId, value };
+    return noteLeaf(note).then((leaf) => {
+      const ciphertext = [...posted.ciphertext];
+      ciphertext[0] = (ciphertext[0] + assetId) % FR_MODULUS;
+      ciphertext[1] = (ciphertext[1] + value) % FR_MODULUS;
+      return {
+        row: {
+          kind: "completed",
+          position,
+          leafIndex: this.#nextLeaf++,
+          leaf,
+          ephX: posted.ephX,
+          ciphertext,
+          core: posted.core,
+        },
+        minted: {
+          eph: posted.eph,
+          note,
+          leaf,
+          ephX: posted.ephX,
+          cek: posted.cek,
+          ciphertext,
+        },
+      };
+    });
+  }
+
+  /**
+   * A withdraw of `value` to an adaptor that completes one posting per entry of `gains` (in core order; a zero gain
+   * completes nothing, as the pool skips it). The spender proves each posting to `to` (its own address) under the
+   * spend's seed-derived posting ephemerals and logs their records before the spend's own.
+   */
+  async adaptorSpend(
+    w: LiveWallet,
+    input: LiveNote,
+    value: bigint,
+    to: IssuedAddress,
+    gains: readonly { assetId: bigint; value: bigint }[],
+  ): Promise<{ change: LiveNote; completed: LiveNote[] }> {
+    const nf = await this.#spend(w, input);
+    const C = this.compliance;
+    const postings = [];
+    for (let k = 0; k < gains.length; k++) {
+      const posted = await adaptorPostingOutput(w.fvk, nf, BigInt(k), to, C);
+      postings.push(posted);
+      this.#land(
+        "posting",
+        [],
+        [],
+        await writeSenderRecord(
+          w.fvk,
+          { kind: "posting", core: posted.output.core },
+          null,
+        ),
+      );
+    }
+    const changed = await selfOutputOf(
+      w.fvk,
+      nf,
+      0n,
+      input,
+      C,
+      packParents(input.leafIndex, 0n),
+      { assetId: input.note.assetId, value: input.note.value - value },
+    );
+    const changeRow = this.#self(changed.output, 0n);
+    const rows: OutputRow[] = [changeRow];
+    const minted: {
+      row: OutputRow;
+      minted: MintedOutput;
+      holder: NoteHolder;
+    }[] = [];
+    for (let k = 0; k < gains.length; k++) {
+      if (gains[k].value === 0n) continue;
+      const c = await this.#completed(
+        postings[k].output,
+        BigInt(rows.length),
+        gains[k].assetId,
+        gains[k].value,
+      );
+      rows.push(c.row);
+      minted.push({ ...c, holder: postings[k].holder });
+    }
+    const action = this.#land(
+      "adaptor",
+      [nf],
+      rows,
+      await writeSenderRecord(
+        w.fvk,
+        {
+          kind: "spend",
+          firstNullifier: nf,
+          firstOutputLeaf: changed.output.leaf,
+        },
+        null,
+      ),
+    );
+    input.spentIn = action;
+    this.#issued(w, to);
+    const change = this.#keep(
+      w,
+      changeRow,
+      changed.output,
+      input.d,
+      input.nkX,
+      changed.holder,
+      "change",
+      action,
+    );
+    const completed = minted.map((m) =>
+      this.#keep(
+        w,
+        m.row,
+        m.minted,
+        to.d,
+        to.address.nkX,
+        m.holder,
+        "completed",
+        action,
+      ),
+    );
+    return { change, completed };
+  }
+
+  /** A public payer's escrow of `value` into a posting the payee proved to its own address `to` on the device lane
+   *  `lane`, completed by the pool: the posting's record, then the completed note. */
+  async publicPayment(
+    w: LiveWallet,
+    to: IssuedAddress,
+    lane: bigint,
+    assetId: bigint,
+    value: bigint,
+  ): Promise<LiveNote> {
+    const reservation = await w.lane(lane).reserve();
+    const posted = await payeePostingOutput(
+      w.fvk,
+      reservation.lane,
+      reservation.counter,
+      to,
+      this.compliance,
+    );
+    const c = await this.#completed(posted.output, 0n, assetId, value);
+    const action = this.#land(
+      "publicPayment",
+      [],
+      [c.row],
+      await writeSenderRecord(
+        w.fvk,
+        { kind: "posting", core: posted.output.core },
+        null,
+      ),
+    );
+    await w.lane(lane).landed(reservation);
+    if (w.highestLane === null || lane > w.highestLane) w.highestLane = lane;
+    this.#issued(w, to);
+    return this.#keep(
+      w,
+      c.row,
+      c.minted,
+      to.d,
+      to.address.nkX,
+      posted.holder,
+      "completed",
+      action,
+    );
+  }
+
   async join(w: LiveWallet, x: LiveNote, y: LiveNote): Promise<LiveNote> {
     const [a, b] = x.leafIndex < y.leafIndex ? [x, y] : [y, x];
     if (

@@ -5,9 +5,11 @@
  * finds.
  *
  * - `address`: issued address index `d` (BIP 44's gap of 20).
- * - `depositLane`: a device's deposit lane; a lane counts as used once any deposit on it lands.
- * - `depositCounter`: a deposit's counter within its lane; a counter reserved for a deposit that never lands is
- *   skipped for good, so the gap also bounds how many failed deposits may sit between two landed ones.
+ * - `depositLane`: a device's lane; a lane counts as used once any deposit, or any public payment into a posting
+ *   made on it, lands.
+ * - `depositCounter`: a deposit's or a payee posting's counter within its lane; a counter reserved for one that never
+ *   lands is skipped for good, so the gap also bounds how many failed deposits and unpaid postings may sit between
+ *   two landed ones.
  * - `keystoreRegistration`: the registration number `n` of a keystore account; a registration that loses its slot to
  *   another registrant is answered by `n + 1`.
  * - `account`: account `k` of the seed; account `k + 1` is opened only once account `k` has activity (BIP 44).
