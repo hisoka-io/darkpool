@@ -24,6 +24,7 @@ export const FROST_TAG = {
   MSG: 0x82f5ae6727f0f892n, // "hisoka.howl.frost.msg"
   COM: 0x10d705afaba0c2cen, // "hisoka.howl.frost.com"
   POP: 0xa82d188437456c62n, // "hisoka.howl.frost.pop"
+  TRANSCRIPT: 0x60baa5f661fea79fn, // "hisoka.howl.gjkr.transcript"
 } as const;
 
 export const FROST_TAG_LABELS: Record<keyof typeof FROST_TAG, string> = {
@@ -32,6 +33,7 @@ export const FROST_TAG_LABELS: Record<keyof typeof FROST_TAG, string> = {
   MSG: "hisoka.howl.frost.msg",
   COM: "hisoka.howl.frost.com",
   POP: "hisoka.howl.frost.pop",
+  TRANSCRIPT: "hisoka.howl.gjkr.transcript",
 };
 
 export class GrumpkinFrostError extends Error {

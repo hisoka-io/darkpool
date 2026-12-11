@@ -177,9 +177,14 @@ export class SeedRoot {
   /**
    * Copy key `index` for groups: a member hands its public key to a group's creation, which posts the group secret
    * encrypted to it on chain. A fresh index per group means no key repeats across groups, so the copies of one member
-   * share no static value; a restore scans indexes to a gap limit and tries each against the chain's copies.
+   * share no static value; a restore scans indexes to a gap limit and tries each against the chain's copies, so an
+   * index past that window is refused: `highestUsed` is the highest index a posted copy opens under (null: none).
    */
-  async groupCopyKey(index: bigint): Promise<GroupCopyKey> {
+  async groupCopyKey(
+    index: bigint,
+    highestUsed: bigint | null,
+  ): Promise<GroupCopyKey> {
+    assertRestorable("groupCopy", index, highestUsed);
     const secret = await kdf(KEY_LABELS.GROUP_COPY, [this.#root, index]);
     if (secret === 0n) throw new SeedError("group copy key derived to zero");
     return { index, secret, publicKey: await fixedBase(secret) };

@@ -321,3 +321,106 @@ export async function gjkrFinalize(
     );
   return { id: recipient, share, groupKey, verifyingShares, qual };
 }
+
+/**
+ * Everything one participant saw broadcast during a run. GJKR assumes a reliable broadcast; over point-to-point
+ * channels a dealer can show two participants different commitment vectors whose shares each verify, leaving them
+ * with different group keys. Participants compare `gjkrTranscriptDigest` of their views before using the key.
+ */
+export interface GjkrTranscriptView {
+  participants: bigint[];
+  t: number;
+  context: bigint;
+  /** dealer -> the Pedersen commitment vector as this participant received it */
+  pedersen: ReadonlyMap<bigint, readonly AffinePoint[]>;
+  complaints: ReadonlyMap<bigint, readonly bigint[]>;
+  answers: ReadonlyMap<bigint, ReadonlyMap<bigint, ShareSend>>;
+  qual: readonly bigint[];
+  reveals: readonly FeldmanReveal[];
+}
+
+const LIMB = 1n << 128n;
+const byId = (x: bigint, y: bigint): number => (x < y ? -1 : x > y ? 1 : 0);
+
+// Scalars live below q, which exceeds p: absorb them as two 128-bit limbs so every one is a canonical field word.
+function scalarWords(k: bigint): bigint[] {
+  return [k / LIMB, k % LIMB];
+}
+
+function pointWords(p: AffinePoint): bigint[] {
+  return [p.x, p.y];
+}
+
+/** A digest of one participant's view; every list is length-prefixed and sorted, so equal views give equal digests. */
+export async function gjkrTranscriptDigest(
+  view: GjkrTranscriptView,
+): Promise<bigint> {
+  assertParticipants(view.participants, view.t);
+  const words: bigint[] = [BigInt(view.t), view.context];
+  const ids = [...view.participants].sort(byId);
+  words.push(BigInt(ids.length), ...ids);
+  const dealers = [...view.pedersen.keys()].sort(byId);
+  words.push(BigInt(dealers.length));
+  for (const dealer of dealers) {
+    const points = view.pedersen.get(dealer) ?? [];
+    words.push(dealer, BigInt(points.length), ...points.flatMap(pointWords));
+  }
+  const accused = [...view.complaints.keys()].sort(byId);
+  words.push(BigInt(accused.length));
+  for (const dealer of accused) {
+    const by = [...new Set(view.complaints.get(dealer) ?? [])].sort(byId);
+    words.push(dealer, BigInt(by.length), ...by);
+  }
+  const answering = [...view.answers.keys()].sort(byId);
+  words.push(BigInt(answering.length));
+  for (const dealer of answering) {
+    const pairs = view.answers.get(dealer) ?? new Map<bigint, ShareSend>();
+    const to = [...pairs.entries()].sort(([x], [y]) => byId(x, y));
+    words.push(dealer, BigInt(to.length));
+    for (const [j, pair] of to)
+      words.push(j, ...scalarWords(pair.s), ...scalarWords(pair.sPrime));
+  }
+  const qual = [...view.qual].sort(byId);
+  words.push(BigInt(qual.length), ...qual);
+  const reveals = [...view.reveals].sort((a, b) => byId(a.dealer, b.dealer));
+  words.push(BigInt(reveals.length));
+  for (const r of reveals) {
+    words.push(
+      r.dealer,
+      BigInt(r.feldman.length),
+      ...r.feldman.flatMap(pointWords),
+      ...pointWords(r.pop.R),
+      ...scalarWords(r.pop.z),
+    );
+  }
+  return (
+    await taggedHash(
+      FROST_TAG.TRANSCRIPT,
+      words.map((w) => new Fr(w)),
+    )
+  ).toBigInt();
+}
+
+/**
+ * Refuses the run unless every participant reported the same digest as `own`. Names the participants whose view
+ * differs (a split broadcast) or who reported nothing; nobody may use the group key after a refusal.
+ */
+export function gjkrAssertAgreement(
+  self: bigint,
+  own: bigint,
+  participants: readonly bigint[],
+  reported: ReadonlyMap<bigint, bigint>,
+): void {
+  const silent = participants.filter((j) => j !== self && !reported.has(j));
+  if (silent.length > 0)
+    throw new GjkrError(
+      `participant ${self} has no transcript digest from ${silent.join(", ")}; the group key is unusable until every participant reports`,
+    );
+  const differ = participants.filter(
+    (j) => j !== self && reported.get(j) !== own,
+  );
+  if (differ.length > 0)
+    throw new GjkrError(
+      `participant ${self} saw a different transcript from ${differ.join(", ")}: a broadcast was split; discard the run and restart`,
+    );
+}

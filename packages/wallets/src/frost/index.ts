@@ -12,3 +12,5 @@ export {
   grumpkinCiphersuite,
 } from "./ciphersuites/grumpkin.js";
 export * from "./gjkrGrumpkin.js";
+export * from "./group.js";
+export * from "./groupSpend.js";

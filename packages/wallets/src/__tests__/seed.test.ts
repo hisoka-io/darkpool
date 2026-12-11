@@ -4,6 +4,8 @@ import {
   incomingViewingKey,
   kdf,
   KEY_LABELS,
+  SCAN_GAP,
+  ScanGapError,
   SeedRoot,
   SignerLoginError,
   SIGNER_LOGIN_DOMAIN,
@@ -114,15 +116,24 @@ describe("seed root", () => {
       BigInt(`0x${Buffer.from(state).toString("hex")}`),
     );
     const copies = [];
-    for (let i = 0n; i < 4n; i++) copies.push(await root.groupCopyKey(i));
+    for (let i = 0n; i < 4n; i++) copies.push(await root.groupCopyKey(i, null));
     expect(new Set(copies.map((c) => c.secret)).size).toBe(4);
     expect(new Set(copies.map((c) => c.publicKey.x)).size).toBe(4);
     for (const c of copies) {
       expect(reachable).not.toContain(c.secret);
       expect(c.publicKey).toEqual(await fixedBase(c.secret));
     }
-    expect((await root.groupCopyKey(2n)).secret).toBe(copies[2].secret);
+    expect((await root.groupCopyKey(2n, null)).secret).toBe(copies[2].secret);
     expect(() => JSON.stringify(root)).toThrow(/refusing to serialise/);
     expect(Object.keys(root)).toEqual([]);
+  });
+
+  it("refuses a group copy key past the restore window", async () => {
+    const root = await SeedRoot.fromMnemonic(PHRASE);
+    const end = SCAN_GAP.groupCopy;
+    await expect(root.groupCopyKey(end, null)).rejects.toThrow(ScanGapError);
+    await expect(root.groupCopyKey(-1n, null)).rejects.toThrow(ScanGapError);
+    expect((await root.groupCopyKey(end, 0n)).index).toBe(end);
+    await expect(root.groupCopyKey(end + 1n, 0n)).rejects.toThrow(ScanGapError);
   });
 });

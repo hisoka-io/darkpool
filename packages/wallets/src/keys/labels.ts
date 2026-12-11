@@ -56,6 +56,11 @@ export const KEY_LABELS = {
   REQUEST: entry("REQUEST", "hisoka.howl.request", 10),
   INVOICE: entry("INVOICE", "hisoka.howl.invoice", 8),
   GROUP_ACCOUNT: entry("GROUP_ACCOUNT", "hisoka.howl.group.account", 3),
+  GROUP_SECRET: entry("GROUP_SECRET", "hisoka.howl.group.secret", 3),
+  GROUP_COPIES: entry("GROUP_COPIES", "hisoka.howl.group.copies", 3),
+  GROUP_COPY_PAD: entry("GROUP_COPY_PAD", "hisoka.howl.group.copy.pad", 3),
+  GROUP_BIND: entry("GROUP_BIND", "hisoka.howl.group.bind", 13),
+  GROUP_ACK: entry("GROUP_ACK", "hisoka.howl.group.ack", 2),
 } as const;
 
 export type KeyLabelName = keyof typeof KEY_LABELS;
