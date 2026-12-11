@@ -22,14 +22,14 @@ KAGE_NATIVE_TESTS=2
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
-  [shared]=87
+  [shared]=94
   [fixtures]=15
-  [withdraw]=30
-  [transfer]=32
-  [join]=25
-  [deposit]=16
-  [split]=21
-  [posting]=17
+  [withdraw]=33
+  [transfer]=36
+  [join]=27
+  [deposit]=19
+  [split]=23
+  [posting]=20
   [keystore_register]=9
   [keystore_rotate]=51
   [kage_lib]=64

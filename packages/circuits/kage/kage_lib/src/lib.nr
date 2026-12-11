@@ -28,7 +28,7 @@ use std::embedded_curve_ops::EmbeddedCurvePoint;
 // barretenberg asserts hash(vk) == key_hash, so any other value (zero included) rejects every intent proof. It must
 // stay a compile-time constant and moves with every swap_intent change, together with the widths below.
 pub global INTENT_VK_HASH: Field =
-    0x1b94335464197ba730fb4d1274fe61cb1cfc5f8ed97f07a91a5d8b7803e03ddb;
+    0x24025156322f10100d477037b7cabd5c8966b7c1578be514a3b755d75a18b337;
 // verify_proof_with_type proof type 6: an UltraHonk zero-knowledge proof (the noir-recursive target).
 pub global PROOF_TYPE: u32 = 6;
 pub global INTENT_VK_LEN: u32 = 115;
@@ -75,6 +75,7 @@ pub struct Payee {
     pub ak: EmbeddedCurvePoint,
     pub handle: Field,
     pub nk_x: Field,
+    pub owner_tag: Field,
     pub view: EmbeddedCurvePoint,
 }
 
@@ -121,6 +122,7 @@ fn mint_fee(fee: FeeLeg, compliance_pk: EmbeddedCurvePoint) -> UnmemoedPaymentMi
         fee.payee.ak,
         fee.payee.handle,
         fee.payee.nk_x,
+        fee.payee.owner_tag,
         fee.payee.view,
     )
 }
@@ -186,6 +188,7 @@ pub fn intent(
     note_in: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     keystore: KeystoreWitness,
     c_mint: EmbeddedCurvePoint,
     index_in: Field,
@@ -201,7 +204,7 @@ pub fn intent(
     received_blind: Field,
 ) -> [Field; INTENT_OUT_LEN] {
     grumpkin::assert_valid_point(compliance_pk, "compliance key not on Grumpkin");
-    let spender = spend::authorize(ak, nk, keystore, ks_root, time_word);
+    let spender = spend::authorize(ak, nk, owner_tag, keystore, ks_root, time_word);
     let (nullifier, root) =
         spend::open_input(note_in, spender.owner, nk, c_mint, index_in, path_in);
 
@@ -258,6 +261,7 @@ pub fn settle(
     note_in: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     keystore: KeystoreWitness,
     c_mint: EmbeddedCurvePoint,
     index_in: Field,
@@ -282,7 +286,7 @@ pub fn settle(
         "compliance key differs between the two sides",
     );
 
-    let spender = spend::authorize(ak, nk, keystore, ks_root, time_word);
+    let spender = spend::authorize(ak, nk, owner_tag, keystore, ks_root, time_word);
     let (nullifier, root) =
         spend::open_input(note_in, spender.owner, nk, c_mint, index_in, path_in);
     assert(root == taker.root, "both inputs must open under one root");

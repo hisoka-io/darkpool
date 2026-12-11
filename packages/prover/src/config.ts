@@ -11,7 +11,7 @@ export const KAGE_PROOF_TYPE = 6;
 
 // Must equal kage_lib INTENT_VK_HASH and its widths, or swap_settle rejects every real intent proof.
 export const INTENT_VK_HASH =
-  "0x1b94335464197ba730fb4d1274fe61cb1cfc5f8ed97f07a91a5d8b7803e03ddb";
+  "0x24025156322f10100d477037b7cabd5c8966b7c1578be514a3b755d75a18b337";
 export const INTENT_VK_LEN = 115;
 export const INTENT_PROOF_LEN = 458;
 export const INTENT_PI_LEN = 26;

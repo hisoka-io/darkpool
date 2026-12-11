@@ -40,6 +40,7 @@ fn intent_words_with(hook_root: Field) -> [Field; INTENT_PI_LEN] {
         t.note_in,
         t.ak,
         t.nk,
+        t.owner_tag,
         t.ks,
         c,
         t.index,
@@ -85,6 +86,7 @@ fn fee(asset: Field, value: u128, eph: Field) -> FeeLeg {
             ak: fixtures::solver_ak(),
             handle: 0,
             nk_x: fixtures::solver_nk_x(),
+            owner_tag: fixtures::SOLVER_TAG,
             view: fixtures::solver_view(),
         },
     }
@@ -121,6 +123,7 @@ fn run_with(
         mk.note_in,
         mk.ak,
         mk.nk,
+        mk.owner_tag,
         mk.ks,
         c,
         mk.index,
@@ -196,26 +199,26 @@ fn rejects_a_maker_that_keeps_one_unit_more() {
     let _ = run(fixtures::swap_sign_maker(mk, m));
 }
 
-global KAT_TAKER_TERMS: Field = 0x27f9be7c7a4dadc492228cf0be57a4e17bed6b2787a59ae47a76f660b5a27205;
-global KAT_MAKER_TERMS: Field = 0x2529aa3d42ff8b098e9af2be137e282d2ea7e994734afe8df41af63590e7ca4b;
+global KAT_TAKER_TERMS: Field = 0x28abb7867d04f8b4c1a9244cc15c4e73f7ede820bdb07e5ddb1241cd05660007;
+global KAT_MAKER_TERMS: Field = 0x05256288e1aeb6b74b78a7aacd64bea4a040fb7ff962b19de16a554e6b09ad1c;
 global KAT_TAKER_NF: Field = 0x03f3c44a2b70b4e554157c4098e0ff5b01c90d76d61826adec6ba5a6def561c6;
 global KAT_MAKER_NF: Field = 0x0eae61db45406d54e82d87ea85687a522d0a7fa280599a292fb43c9835ba95bc;
-global KAT_ROOT: Field = 0x245f96b774e01bb526f16955f17b96385e41b1bf7ee16872820a5023b27b0bb2;
+global KAT_ROOT: Field = 0x0248de6e06a9770e338a4fc6c731e7f19c0bb15b8e3d8f30913f8dd8b9b0241a;
 global KAT_MAKER_RECEIVED_LEAF: Field =
-    0x1bc2cad48aa19a1523914d7ade9508cecf25d20a4ae43ea6e05d484bd3b7bff7;
+    0x1f2c1c316e16a527b69e6daae5eb141be1f3f5fef49131ccc392a17ad50226dd;
 global KAT_MAKER_CHANGE_LEAF: Field =
-    0x0ffe55b04be5377baafc0e9e1bbb8d8038834179497a8aae22f8fac176099722;
+    0x142679ffbe99ea022ec18c969081a20a7602e846fd3b6d4128ec493c0cc17af2;
 global KAT_MAKER_CHANGE_CT_0: Field =
-    0x1e829a7b68353ab36488b9a7e32871fc3214cf3ef4d155017b4df7313906c88b;
+    0x191a20c533302977ab8bcba67f97e225107b3b85d2d4bcd895ed8f44a65b6d39;
 global KAT_TAKER_FEE_CEK_WRAP: Field =
     0x285698a660c4b52db8dae87ffc2b9f249e3e18c870c1cd8ce1f91e47a70ff478;
 global KAT_MAKER_FEE_CEK_WRAP: Field =
     0x1bd06ab35725b74e5461ca26905bdd07422dc4add333c6e419fd9fa7bf1df2a9;
 global KAT_TAKER_FEE_LEAF: Field =
-    0x05fbd43b6de3fe4ea967142538b0fe449f2f3d41614584f7a7f91cb93b0117b1;
+    0x0f8eb8b730e5fb26db595516eb48f840e295b3d24558b34cd616fba857784a53;
 global KAT_TAKER_FEE_CT_0: Field =
-    0x2446c79194279d2c27c204e088ea82055a9b0d26cbf9667425837a06f63e2396;
+    0x1aa487944e21c4ff01e45600a6cb4677617f69bc83dede7da3962bef3c8b52d2;
 global KAT_MAKER_FEE_LEAF: Field =
-    0x26385f513aeaaca8c5b809ae6ac03a8a2efcbc1d053de96b5758b56ac51bf89d;
+    0x14e3a6e6cb570fc5f0d6bfdac31c4350b3b6e3e9ba6ed673be750b9cebb45078;
 global KAT_MAKER_FEE_CT_0: Field =
-    0x153d69783ebbbcdf8acff7fd3cf9413bf04ca52509cf3352f6d5607c8cb9d8a4;
+    0x280572a2b1690d744140b35718c9569ad3ef7519abf710136b12558057e95039;

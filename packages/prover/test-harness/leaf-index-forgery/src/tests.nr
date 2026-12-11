@@ -6,6 +6,8 @@ global TWO_POW_32: Field = 4294967296;
 global GENESIS: Field = 0x67;
 global PSI: Field = 0x0a11ce;
 global NK: Field = 8;
+// The recovery word of the shared owner known answer (shared keys.nr).
+global OWNER_TAG: Field = 0x221b8757ee2cae023850ade2621e292302adc3a68359d1db9487eee6ae6838bc;
 global C_SECRET: Field = 0x0c0ffee;
 
 // Leaf 1 of a two-leaf tree: its level-0 sibling is the genesis leaf at index 0, every higher level is empty.
@@ -24,7 +26,7 @@ fn note() -> Note {
         note_type: 0,
         conditions_hash: 0,
         value: 100,
-        owner: keys::owner(ak, nk_x),
+        owner: keys::owner(ak, nk_x, OWNER_TAG),
         psi: PSI,
         parents: 0,
         c_mint_x: grumpkin::fixed_base(C_SECRET).x,

@@ -136,7 +136,7 @@ party, the module words, the nullifiers, the root, the outputs. `swap_settle` is
 | swap_intent |  15,152 |    14 |           26 |
 | swap_settle | 723,079 |    20 |           61 |
 
-Intent key: `INTENT_VK_HASH 0x1b94..3ddb`, 115 key words, 458 proof words. Settle evm proof: 322 words.
+Intent key: `INTENT_VK_HASH 0x2402..b337`, 115 key words, 458 proof words. Settle evm proof: 322 words.
 
 Gas of one `settleSwap` with a real proof on a fresh pool (`KageSettlementGas.bench.ts`, hardhat network; a local
 anvil prices the verify about 8,100 gas lower). The pool runs the settle body in its linked `DarkPoolAdmin` library,
