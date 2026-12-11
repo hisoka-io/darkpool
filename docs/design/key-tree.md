@@ -157,7 +157,9 @@ key index inside every chain address, and each chain secret `keccak(rs_d, seed_d
 derivation reproduces, byte for byte, known answers from the Solidity reference verifier written for the exit (test
 `reproduces the exit contract's public keys, key root, signature and recovery`); a Solidity test pinning the same
 answers lands with the exit contract. One key signs one message in its
-life (the exit's payout binding); four keys let an owner bind a payout and re-bind it three times.
+life (the exit's payout binding); four keys let an owner bind a payout and re-bind it three times. The wallet
+records each key's message durably before it signs (`RecoveryKeyUses`) and refuses a second message under that key,
+while the same message signs again after a lost transaction.
 
 The index words are those of every other tweak plus the pool address: the key form and each account form of one
 index, one index on two chains and one index on two deployments of one chain get unrelated recovery keys. The pool

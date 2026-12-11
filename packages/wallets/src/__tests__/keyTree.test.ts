@@ -25,7 +25,7 @@ import {
 } from "../note/note";
 import { TAG_LABELS, TAG } from "../note/tags";
 import { taggedHash } from "../note/sponge";
-import { deriveAddress } from "../keys/account";
+import { deriveAddress, InMemoryRecoveryKeyUses } from "../keys/account";
 import {
   type AddressIndex,
   addressGenerationKey,
@@ -422,8 +422,9 @@ describe("key tree", () => {
     expect(new Set(key.publicKeys).size).toBe(4);
     expect(key.word).toBe(await recoveryWord(key.rk, 0n));
     const digest = BigInt(ethersId("payout digest"));
+    const uses = new InMemoryRecoveryKeyUses();
     for (const j of [0, 1, 2, 3]) {
-      const sig = await spending.signRecovery(TEST_POOL, at, j, digest);
+      const sig = await spending.signRecovery(TEST_POOL, at, j, digest, uses);
       expect(sig.pubSeed).toBe(key.pubSeed);
       const pk = wotsRecover(sig.pubSeed, j, digest, sig.words);
       expect(pk).toBe(key.publicKeys[j]);
@@ -446,6 +447,39 @@ describe("key tree", () => {
       expect(recoveryKeyOfRoot(top)).toBe(key.rk);
       expect(wotsRecover(sig.pubSeed, j, digest ^ 1n, sig.words)).not.toBe(pk);
     }
+  });
+
+  it("a one-time recovery key signs one message: the same again after a lost transaction, never a second", async () => {
+    const { spending } = await fixture();
+    const uses = new InMemoryRecoveryKeyUses();
+    const digest = BigInt(ethersId("payout digest"));
+    const OTHER_POOL = "0x00000000000000000000000000000000000000b2";
+    const first = await spending.signRecovery(
+      TEST_POOL,
+      K(3n),
+      0,
+      digest,
+      uses,
+    );
+    expect(
+      await spending.signRecovery(TEST_POOL, K(3n), 0, digest, uses),
+    ).toEqual(first);
+    await expect(
+      spending.signRecovery(TEST_POOL, K(3n), 0, digest ^ 1n, uses),
+    ).rejects.toThrow(/key 0 of address 3 .* already signed another message/);
+    await spending.signRecovery(TEST_POOL, K(3n), 1, digest ^ 1n, uses);
+    await spending.signRecovery(TEST_POOL, K(4n), 0, digest ^ 1n, uses);
+    await spending.signRecovery(OTHER_POOL, K(3n), 0, digest ^ 1n, uses);
+    await spending.signRecovery(
+      TEST_POOL,
+      { ...K(3n), account: { accountId: ACCOUNT_ID } },
+      0,
+      digest ^ 1n,
+      uses,
+    );
+    await expect(
+      spending.signRecovery(TEST_POOL, K(3n), 4, digest, uses),
+    ).rejects.toThrow(/outside 0..3/);
   });
 
   it("an account address commits to its handle and NK_d.x, with a per-address blind from dk", async () => {

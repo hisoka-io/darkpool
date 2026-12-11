@@ -159,6 +159,28 @@ export interface RecoveryKey {
   readonly word: bigint;
 }
 
+/**
+ * The durable record of the one message each one-time recovery key has signed, injected like the deposit counters'
+ * store (PSS or a device store supplies it). `claim` must be durable before it resolves: a second, different digest
+ * under one key reveals chain positions a forger can sign with, even when that transaction never mines.
+ */
+export interface RecoveryKeyUses {
+  /** Stores `digest` as the message of key `use` unless one is stored already, and resolves the stored message. */
+  claim(use: string, digest: bigint): Promise<bigint>;
+}
+
+/** A reference record for tests and single-process wallets; it forgets everything on restart. */
+export class InMemoryRecoveryKeyUses implements RecoveryKeyUses {
+  readonly #signed = new Map<string, bigint>();
+
+  claim(use: string, digest: bigint): Promise<bigint> {
+    const stored = this.#signed.get(use);
+    if (stored !== undefined) return Promise.resolve(stored);
+    this.#signed.set(use, digest);
+    return Promise.resolve(digest);
+  }
+}
+
 /** One one-time signature by an address's recovery key, with the path that folds its public key to `rk_d`. */
 export interface RecoverySignature {
   readonly pubSeed: bigint;
@@ -455,21 +477,29 @@ export class SpendingKey {
 
   /**
    * Signs `digest` with one-time key `key` of the address at `at` on pool `pool`. Each key signs one message in its
-   * life (the exit records which keys an address used and refuses a lower one): the caller signs the next unused key
-   * only, and re-sends the same message after a lost transaction.
+   * life (the exit records which keys an address used and refuses a lower one): `uses` records the message first and
+   * refuses a different one under the same key, while the same message signs again after a lost transaction.
    */
   async signRecovery(
     pool: string,
     at: AddressIndex,
     key: number,
     digest: bigint,
+    uses: RecoveryKeyUses,
   ): Promise<RecoverySignature> {
     const rs = await this.#recoverySeed(pool, at);
     const { pubSeed, publicKeys } = await this.recoveryKey(pool, at);
+    const keyPath = wotsKeyPath(publicKeys, key);
+    const use = `${getAddress(pool)}:${at.chainId}:${at.d}:${at.account?.accountId ?? "key"}:${key}`;
+    const signed = await uses.claim(use, digest);
+    if (signed !== digest)
+      throw new KeyTreeError(
+        `one-time recovery key ${key} of address ${at.d} on pool ${getAddress(pool)} already signed another message; sign with the next unused key`,
+      );
     return {
       pubSeed,
       key,
-      keyPath: wotsKeyPath(publicKeys, key),
+      keyPath,
       words: wotsSign(rs, pubSeed, key, digest),
     };
   }
