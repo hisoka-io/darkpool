@@ -2,21 +2,28 @@
 pragma solidity ^0.8.25;
 
 import {DarkPool} from "../../contracts/DarkPool.sol";
+import {ExitQueue} from "../../contracts/exit/ExitQueue.sol";
+import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
+import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
+import {AcceptingRecipient} from "../../contracts/test/FeePairingTestContracts.sol";
+import {SecondProofTestVerifier} from "../../contracts/test/SecondProofTestVerifier.sol";
+import {StubStatements} from "./StubStatements.sol";
 import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS, RULE_BIT} from "../../contracts/libraries/CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_DUAL_PROOF, CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS, RULE_BIT} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
 import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {RevertingVerifier} from "../../contracts/verifiers-stub/RevertingVerifier.sol";
-import {PinnedProofVerifier} from "../../contracts/test/RegistryTestVerifiers.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 interface Vm {
     function warp(uint256 newTimestamp) external;
+
+    function roll(uint256 newHeight) external;
 
     function prank(address sender) external;
 }
@@ -25,11 +32,43 @@ uint256 constant BUDGET = 72 hours;
 uint256 constant COOLDOWN = 72 hours;
 uint256 constant MAX_WARP = 100 hours;
 address constant NEXT_COUNCIL = address(0xC0C1);
+/// @dev The 2-of-3 freeze Safe.
+address constant FREEZE_SAFE = address(0x5AFE);
+uint256 constant FREEZE_WINDOW = 8 days;
+uint256 constant FREEZE_SPACING = 7 days;
+uint256 constant WINDOW = 1 days;
+uint256 constant QUEUE_DELAY = 24 hours;
+uint256 constant INSTANT = 1_000e18;
+uint256 constant DAILY = 4_000e18;
+uint256 constant MAX_VALUE = 3_000e18;
+uint256 constant SNARK_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
 /// @dev The rule kinds every rule withdraw replacement here declares: kind 1, the timelock.
 uint256 constant RULE_KINDS = 1 << 1;
 
 /// @dev Gives the registry's governor an address with code; every governor call is pranked from it.
 contract GovernorAccount {}
+
+/// @dev A replacement exit verifier: it accepts its pinned pair, which passes the registry's preflight, and the
+///      empty proof the handler's stub statements carry, so exits keep moving value after a replacement.
+contract PinnedOrEmptyProofVerifier {
+    bytes32 private immutable proofHash;
+    bytes32 private immutable statementHash;
+
+    constructor(bytes32 proofHash_, bytes32 statementHash_) {
+        proofHash = proofHash_;
+        statementHash = statementHash_;
+    }
+
+    function verify(
+        bytes calldata proof,
+        bytes32[] calldata statement
+    ) external view returns (bool) {
+        return
+            proof.length == 0 ||
+            (keccak256(proof) == proofHash &&
+                keccak256(abi.encodePacked(statement)) == statementHash);
+    }
+}
 
 /// @dev The exit circuits the model tracks: withdraw (index 0) and rule withdraw (index 1). Both share one suspension
 ///      mask and one episode; setUp makes a rule withdraw verifier live so its slot can be suspended and replaced.
@@ -48,11 +87,16 @@ uint256 constant PLAIN_CIRCUITS = CIRCUIT_POSTING + 1;
  *      it runs, then a 72 h cooldown), and every observation must match it. The hard pause role itself is granted,
  *      revoked, renounced and handed to a new council in every order, each step from a random role, and after every
  *      step no account but the registry's current council may hold it.
+ *      The guards join the model: the freeze Safe's freeze opens or joins the episode like a hard pause (unless a
+ *      hard pause already holds exits or the cooldown runs), and the council's suspension of the second verifier
+ *      spends the episode while closing no exit. Value moves too: deposits, exits of fuzzed value to plain and
+ *      contract recipients (some with their second proof recorded) and queue releases, each checked against a ghost
+ *      of the outflow ledger, and every refused exit must be refused for a reason its stated bound allows.
  */
 contract ExitBudgetHandler {
     Vm internal constant vm =
         Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-    uint256 internal constant ROLES = 7;
+    uint256 internal constant ROLES = 8;
     bytes32 internal constant HARD_PAUSER_ROLE = keccak256("HARD_PAUSER_ROLE");
 
     DarkPool public immutable pool;
@@ -84,6 +128,41 @@ contract ExitBudgetHandler {
     uint256 public replacements;
     uint256 internal salt;
 
+    struct Window {
+        bool seen;
+        uint256 base;
+        uint256 inflow;
+        uint256 instantOut;
+        uint256 totalOut;
+    }
+
+    struct Booking {
+        uint256 value;
+        uint256 bookedAt;
+        bool released;
+    }
+
+    MockERC20 public token;
+    ExitQueue public queue;
+    address public contractRecipient;
+    bool internal modelGateSuspended;
+    mapping(uint256 => Window) internal windows;
+    Booking[] public bookings;
+    uint256 public valueIn;
+    uint256 public paidAtOnce;
+    uint256 public booked;
+    uint256 public released;
+    uint256 public payouts;
+    uint256 public gatedPayouts;
+    uint256 public freezes;
+    bool public limitBreach;
+    bool public exitRefusedOutsideItsBound;
+    bytes4 public strayRefusal;
+    bool public releaseRefusedWhenDue;
+    bool public fundsMovedByAPower;
+    bool public freezeOutOfBounds;
+    /// @dev The earliest next freeze as the rule states it, kept apart from the pool's own record.
+    uint256 public ghostNextFreeze;
     constructor(
         DarkPool _pool,
         VerifierRegistry _registry,
@@ -106,11 +185,33 @@ contract ExitBudgetHandler {
         standby = _standby;
     }
 
+    function wire(
+        MockERC20 _token,
+        ExitQueue _queue,
+        address _contractRecipient
+    ) external {
+        require(address(token) == address(0), "wired");
+        token = _token;
+        queue = _queue;
+        contractRecipient = _contractRecipient;
+    }
+
     function exitCircuit(uint256 i) public pure returns (uint256) {
         return i % EXIT_COUNT == 0 ? CIRCUIT_WITHDRAW : CIRCUIT_RULE_WITHDRAW;
     }
 
-    function hardPause(uint8 role) external {
+    /// @dev A role call never moves a token: pool and queue balances are the same after it.
+    modifier power() {
+        uint256 poolBefore = token.balanceOf(address(pool));
+        uint256 queueBefore = token.balanceOf(address(queue));
+        _;
+        if (
+            token.balanceOf(address(pool)) != poolBefore ||
+            token.balanceOf(address(queue)) != queueBefore
+        ) fundsMovedByAPower = true;
+    }
+
+    function hardPause(uint8 role) external power {
         bool before = _anyClosed();
         address caller = _role(role);
         address current = registry.securityCouncil();
@@ -124,7 +225,7 @@ contract ExitBudgetHandler {
         _observe(before);
     }
 
-    function liftHardPause(uint8 role) external {
+    function liftHardPause(uint8 role) external power {
         bool before = _anyClosed();
         vm.prank(_role(role));
         try pool.liftHardPause() {
@@ -134,7 +235,7 @@ contract ExitBudgetHandler {
         _observe(before);
     }
 
-    function suspend(uint8 exit, uint8 role) external {
+    function suspend(uint8 exit, uint8 role) external power {
         bool before = _anyClosed();
         address live = registry.liveVerifier(exitCircuit(exit));
         address caller = _role(role);
@@ -151,7 +252,7 @@ contract ExitBudgetHandler {
 
     /// @dev The council switches spends to the governor's standby keystore; it joins or opens an episode like a
     ///      closure and holds it open until it lapses, as nothing lifts a failover.
-    function failover(uint8 role) external {
+    function failover(uint8 role) external power {
         bool before = _anyClosed();
         address caller = _role(role);
         address current = registry.securityCouncil();
@@ -166,7 +267,7 @@ contract ExitBudgetHandler {
         _observe(before);
     }
 
-    function liftSuspension(uint8 exit, uint8 role) external {
+    function liftSuspension(uint8 exit, uint8 role) external power {
         bool before = _anyClosed();
         vm.prank(_role(role));
         try registry.liftSuspension(exitCircuit(exit)) {
@@ -175,14 +276,14 @@ contract ExitBudgetHandler {
         _observe(before);
     }
 
-    function pause(uint8 role) external {
+    function pause(uint8 role) external power {
         bool before = _anyClosed();
         vm.prank(_role(role));
         try pool.pause() {} catch {}
         _observe(before);
     }
 
-    function unpause(uint8 role) external {
+    function unpause(uint8 role) external power {
         bool before = _anyClosed();
         vm.prank(_role(role));
         try pool.unpause() {} catch {}
@@ -190,7 +291,7 @@ contract ExitBudgetHandler {
     }
 
     /// @dev The governor registers a fresh verifier for an exit circuit and makes it live.
-    function replace(uint8 exit) external {
+    function replace(uint8 exit) external power {
         bool before = _anyClosed();
         uint256 c = exitCircuit(exit);
         bytes32[] memory statement = new bytes32[](registry.statementLength(c));
@@ -198,7 +299,7 @@ contract ExitBudgetHandler {
             statement[i] = bytes32(++salt);
         }
         bytes memory proof = abi.encode(++salt, salt);
-        PinnedProofVerifier v = new PinnedProofVerifier(
+        PinnedOrEmptyProofVerifier v = new PinnedOrEmptyProofVerifier(
             keccak256(proof),
             keccak256(abi.encodePacked(statement))
         );
@@ -222,21 +323,21 @@ contract ExitBudgetHandler {
         _observe(before);
     }
 
-    function grantHardPause(uint8 role, uint8 account) external {
+    function grantHardPause(uint8 role, uint8 account) external power {
         bool before = _anyClosed();
         vm.prank(_role(role));
         try pool.grantRole(HARD_PAUSER_ROLE, _role(account)) {} catch {}
         _observe(before);
     }
 
-    function revokeHardPause(uint8 role, uint8 account) external {
+    function revokeHardPause(uint8 role, uint8 account) external power {
         bool before = _anyClosed();
         vm.prank(_role(role));
         try pool.revokeRole(HARD_PAUSER_ROLE, _role(account)) {} catch {}
         _observe(before);
     }
 
-    function renounceHardPause(uint8 account) external {
+    function renounceHardPause(uint8 account) external power {
         bool before = _anyClosed();
         address who = _role(account);
         vm.prank(who);
@@ -244,7 +345,7 @@ contract ExitBudgetHandler {
         _observe(before);
     }
 
-    function setSecurityCouncil(uint8 role, uint8 account) external {
+    function setSecurityCouncil(uint8 role, uint8 account) external power {
         bool before = _anyClosed();
         vm.prank(_role(role));
         try registry.setSecurityCouncil(_role(account)) {} catch {}
@@ -253,7 +354,7 @@ contract ExitBudgetHandler {
 
     /// @dev The documented rotation, one step at a time with the holder set checked between steps: the admin
     ///      revokes the hard pause from the current council, the governor names `account`, the admin grants it.
-    function rotateCouncil(uint8 account) external {
+    function rotateCouncil(uint8 account) external power {
         bool before = _anyClosed();
         address current = registry.securityCouncil();
         address next = _role(account);
@@ -268,6 +369,303 @@ contract ExitBudgetHandler {
             } catch {}
         } catch {}
         _observe(before);
+    }
+
+    /// @dev The freeze Safe (or any other role, which must fail) raises the freeze. A freeze joins or opens the
+    ///      episode like a hard pause unless a hard pause already holds exits or the episode's cooldown runs.
+    function freeze(uint8 role) external power {
+        bool before = _anyClosed();
+        address caller = _role(role);
+        (, , uint64 sunsetAt, ) = IPoolGuards(address(pool)).freezeState();
+        bool hardPauseRuns = modelHardPaused && block.timestamp < modelEnd;
+        vm.prank(caller);
+        try IPoolGuards(address(pool)).freeze(keccak256("C1"), bytes32(0)) {
+            ++freezes;
+            (uint64 until, , , ) = IPoolGuards(address(pool)).freezeState();
+            if (
+                caller != FREEZE_SAFE ||
+                block.timestamp < ghostNextFreeze ||
+                block.timestamp >= sunsetAt ||
+                until != block.timestamp + FREEZE_WINDOW
+            ) freezeOutOfBounds = true;
+            ghostNextFreeze = block.timestamp + FREEZE_WINDOW + FREEZE_SPACING;
+            if (
+                !hardPauseRuns &&
+                (block.timestamp < modelEnd || block.timestamp >= modelNext)
+            ) {
+                ++closingCalls;
+                _modelOpen();
+                modelHardPaused = true;
+            }
+        } catch {}
+        _observe(before);
+    }
+
+    /// @dev The Safe's early end restarts the spacing; governance's lets the next freeze start at once.
+    function unfreeze(uint8 role) external power {
+        bool before = _anyClosed();
+        address caller = _role(role);
+        vm.prank(caller);
+        try IPoolGuards(address(pool)).unfreeze() {
+            ghostNextFreeze = caller == FREEZE_SAFE
+                ? block.timestamp + FREEZE_SPACING
+                : block.timestamp;
+        } catch {}
+        _observe(before);
+    }
+
+    /// @dev The council's suspension of the second verifier: it spends the shared episode and closes no exit.
+    function suspendGate(uint8 role) external power {
+        bool before = _anyClosed();
+        address live = registry.liveVerifier(CIRCUIT_DUAL_PROOF);
+        address caller = _role(role);
+        address current = registry.securityCouncil();
+        vm.prank(caller);
+        try registry.suspend(live) {
+            ++closingCalls;
+            if (caller != current) closedByNonCouncil = true;
+            _modelOpen();
+            modelGateSuspended = true;
+        } catch {}
+        _observe(before);
+    }
+
+    function liftGate(uint8 role) external power {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try registry.liftSuspension(CIRCUIT_DUAL_PROOF) {
+            _modelReopenGate();
+        } catch {}
+        _observe(before);
+    }
+
+    /// @dev The governor makes a fresh second verifier live, which reopens a suspended gate.
+    function replaceGate() external power {
+        bool before = _anyClosed();
+        SecondProofTestVerifier v = new SecondProofTestVerifier(
+            bytes32(++salt)
+        );
+        bytes32[] memory statement = new bytes32[](1);
+        statement[0] = bytes32(uint256(7));
+        bytes memory proof = v.proofFor(statement[0]);
+        vm.prank(governor);
+        registry.register(
+            VerifierRegistry.Registration({
+                verifier: address(v),
+                circuitId: uint8(CIRCUIT_DUAL_PROOF),
+                statementVersion: 1,
+                proofSystem: keccak256("test.keyed"),
+                keyHash: bytes32(salt),
+                kindMask: 0
+            }),
+            proof,
+            statement
+        );
+        vm.prank(governor);
+        registry.activate(address(v));
+        _modelReopenGate();
+        _observe(before);
+    }
+
+    function deposit(uint256 valueSeed) external {
+        uint256 value = (valueSeed % MAX_VALUE) + 1;
+        token.mint(address(this), value);
+        token.approve(address(pool), value);
+        bytes32[] memory pi = _statement(12);
+        StubStatements.mint(pool, pi, CIRCUIT_DEPOSIT);
+        pi[3] = _fresh();
+        pi[4] = _fresh();
+        pi[5] = bytes32(value);
+        pi[6] = StubStatements.assetId(address(token));
+        uint256 held = token.balanceOf(address(pool));
+        try pool.deposit("", pi, StubStatements.openContext()) {
+            _touch(held).inflow += value;
+            valueIn += value;
+        } catch {
+            token.approve(address(pool), 0);
+        }
+    }
+
+    /// @dev An exit of fuzzed value; `prove` records its second proof first when a second verifier is live. A refusal
+    ///      must be one the exit's stated bound allows: a closure the model holds, the hatch under a pause, the
+    ///      window's room as the ghost ledger counts it, or a missing or suspended second proof on a booking.
+    function withdraw(
+        uint256 valueSeed,
+        uint8 recipientSeed,
+        bool prove
+    ) external {
+        uint256 held = token.balanceOf(address(pool));
+        if (held == 0) return;
+        uint256 value = (valueSeed % held) + 1;
+        address recipient = recipientSeed % 3 == 0
+            ? contractRecipient
+            : address(uint160(0xA11CE + (recipientSeed % 3)));
+        bytes32[] memory pi = _statement(18);
+        StubStatements.spend(
+            pool,
+            pi,
+            CIRCUIT_WITHDRAW,
+            NoteLib.withdrawActionParams(recipient, bytes32(0)),
+            9
+        );
+        pi[6] = bytes32(uint256(uint160(recipient)));
+        pi[7] = bytes32(value);
+        pi[8] = _fresh();
+        pi[10] = StubStatements.assetId(address(token));
+        pi[11] = _fresh();
+        pi[12] = _fresh();
+        address second = pool.verifier(CIRCUIT_DUAL_PROOF);
+        bool recorded;
+        if (prove && second != address(0)) {
+            bytes32 word = IPoolGuards(address(pool)).secondProofWord(
+                CIRCUIT_WITHDRAW,
+                pi
+            );
+            try
+                IPoolGuards(address(pool)).recordSecondProof(
+                    word,
+                    SecondProofTestVerifier(second).proofFor(word)
+                )
+            {
+                recorded = true;
+            } catch {}
+        }
+        Window memory w = _peek(held);
+        uint256 count = queue.payoutCount();
+        (bool ok, bytes memory ret) = address(pool).call(
+            abi.encodeCall(
+                DarkPool.withdraw,
+                ("", pi, StubStatements.openContext(), bytes32(0))
+            )
+        );
+        if (ok) {
+            _paid(held, value, recipient, count, second != address(0));
+            return;
+        }
+        _checkRefusal(ret, w, value, recipient, second, recorded);
+    }
+
+    function release(uint256 idSeed) external {
+        uint256 n = bookings.length;
+        if (n == 0) return;
+        uint256 id = idSeed % n;
+        Booking storage b = bookings[id];
+        bool due = block.timestamp >= b.bookedAt + QUEUE_DELAY;
+        try queue.release(id) {
+            b.released = true;
+            released += b.value;
+        } catch {
+            if (due && !b.released) releaseRefusedWhenDue = true;
+        }
+    }
+
+    function bookingCount() external view returns (uint256) {
+        return bookings.length;
+    }
+
+    function _paid(
+        uint256 held,
+        uint256 value,
+        address recipient,
+        uint256 count,
+        bool gateLive
+    ) internal {
+        Window storage w = _touch(held);
+        w.totalOut += value;
+        payouts += 1;
+        if (queue.payoutCount() == count + 1) {
+            bookings.push(Booking(value, block.timestamp, false));
+            booked += value;
+            if (recipient.code.length != 0) limitBreach = true;
+            if (gateLive) gatedPayouts += 1;
+        } else {
+            w.instantOut += value;
+            paidAtOnce += value;
+            if (w.instantOut > _cap(INSTANT, 200, w)) limitBreach = true;
+        }
+        if (w.totalOut > _cap(DAILY, 1_000, w)) limitBreach = true;
+    }
+
+    function _checkRefusal(
+        bytes memory ret,
+        Window memory w,
+        uint256 value,
+        address recipient,
+        address second,
+        bool recorded
+    ) internal {
+        bytes4 sel = ret.length < 4 ? bytes4(0) : bytes4(ret);
+        bool books = w.instantOut + value > _capOf(INSTANT, 200, w);
+        bool allowed;
+        if (
+            sel == ExitControls.HardPauseActive.selector ||
+            sel == ExitControls.ExitSuspended.selector
+        ) allowed = modelClosed(0);
+        else if (sel == ExitControls.HatchOutflowCapped.selector)
+            allowed = pool.paused();
+        else if (sel == DarkPool.DailyOutflowLimitReached.selector)
+            allowed = w.totalOut + value > _capOf(DAILY, 1_000, w);
+        else if (sel == DarkPool.InstantOutflowSpent.selector)
+            allowed = recipient.code.length != 0 && books;
+        else if (sel == DarkPool.SecondProofRequired.selector)
+            allowed = second != address(0) && books && !recorded;
+        else if (sel == DarkPool.SecondProofSuspended.selector)
+            allowed =
+                second != address(0) &&
+                books &&
+                modelGateSuspended &&
+                block.timestamp < modelEnd;
+        if (!allowed) {
+            exitRefusedOutsideItsBound = true;
+            strayRefusal = sel;
+        }
+    }
+
+    function _touch(uint256 balanceBefore) internal returns (Window storage w) {
+        w = windows[block.timestamp / WINDOW];
+        if (!w.seen) {
+            w.seen = true;
+            w.base = balanceBefore;
+        }
+    }
+
+    function _peek(uint256 balance) internal view returns (Window memory w) {
+        w = windows[block.timestamp / WINDOW];
+        if (!w.seen) w.base = balance;
+    }
+
+    function _cap(
+        uint256 configured,
+        uint256 floorBps,
+        Window storage w
+    ) internal view returns (uint256) {
+        uint256 floor = (w.base * floorBps) / 10_000;
+        return (configured > floor ? configured : floor) + w.inflow;
+    }
+
+    function _capOf(
+        uint256 configured,
+        uint256 floorBps,
+        Window memory w
+    ) internal pure returns (uint256) {
+        uint256 floor = (w.base * floorBps) / 10_000;
+        return (configured > floor ? configured : floor) + w.inflow;
+    }
+
+    function _fresh() internal returns (bytes32) {
+        salt += 1;
+        return
+            bytes32(
+                (uint256(keccak256(abi.encode("exit budget", salt))) %
+                    (SNARK_FIELD - 1)) + 1
+            );
+    }
+
+    function _statement(
+        uint256 length
+    ) internal pure returns (bytes32[] memory pi) {
+        pi = new bytes32[](length);
+        for (uint256 i = 0; i < length; i++) pi[i] = bytes32(i + 1);
     }
 
     function warp(uint32 dt) external {
@@ -289,14 +687,21 @@ contract ExitBudgetHandler {
             uint256 closureEndsAt,
 
         ) = IPoolGuards(address(pool)).exitState();
-        uint256 k = which % 6;
+        (uint64 frozenUntil, uint64 nextFreezeAt, , ) = IPoolGuards(
+            address(pool)
+        ).freezeState();
+        uint256 k = which % 8;
         uint256 target = k == 0
             ? closureEndsAt
             : k == 1
                 ? nextClosureAt
                 : k == 2
                     ? hardPausedUntil
-                    : registry.suspendedUntil(exitCircuit(k));
+                    : k == 6
+                        ? frozenUntil
+                        : k == 7
+                            ? nextFreezeAt
+                            : registry.suspendedUntil(exitCircuit(k));
         target = target + (offset % 3);
         if (target > block.timestamp + 1) vm.warp(target - 1);
         _observe(before);
@@ -311,7 +716,15 @@ contract ExitBudgetHandler {
         modelNext = modelEnd + COOLDOWN;
         modelHardPaused = false;
         modelFailover = false;
+        modelGateSuspended = false;
         for (uint256 i; i < EXIT_COUNT; ++i) modelSuspended[i] = false;
+    }
+
+    /// @dev A lift or an activation reopened the second verifier, ending the episode if nothing else runs in it.
+    function _modelReopenGate() internal {
+        if (block.timestamp >= modelEnd || !modelGateSuspended) return;
+        modelGateSuspended = false;
+        _modelEndIfIdle();
     }
 
     /// @dev A lift or an activation reopened exit `exit`, ending the episode if nothing placed in it still runs.
@@ -323,8 +736,12 @@ contract ExitBudgetHandler {
     }
 
     function _modelEndIfIdle() internal {
-        if (block.timestamp >= modelEnd || modelHardPaused || modelFailover)
-            return;
+        if (
+            block.timestamp >= modelEnd ||
+            modelHardPaused ||
+            modelFailover ||
+            modelGateSuspended
+        ) return;
         for (uint256 i; i < EXIT_COUNT; ++i) {
             if (modelSuspended[i]) return;
         }
@@ -345,13 +762,14 @@ contract ExitBudgetHandler {
 
     function _checkHolders() internal {
         address current = registry.securityCouncil();
-        address[7] memory everyone = [
+        address[8] memory everyone = [
             council,
             NEXT_COUNCIL,
             guardian,
             governor,
             pauser,
             admin,
+            FREEZE_SAFE,
             address(0xBAD)
         ];
         for (uint256 i; i < everyone.length; ++i) {
@@ -419,7 +837,8 @@ contract ExitBudgetHandler {
             selector == ExitControls.ExitSuspended.selector;
     }
 
-    /// @dev Role 0 is whoever the registry names as council now; role 5 is the original council once rotated away.
+    /// @dev Role 0 is whoever the registry names as council now; role 5 is the original council once rotated away;
+    ///      role 6 is the freeze Safe.
     function _role(uint8 role) internal view returns (address) {
         uint256 r = role % ROLES;
         if (r == 0) return registry.securityCouncil();
@@ -430,12 +849,14 @@ contract ExitBudgetHandler {
         if (r == 5)
             return
                 registry.securityCouncil() == council ? NEXT_COUNCIL : council;
+        if (r == 6) return FREEZE_SAFE;
         return address(0xBAD);
     }
 }
 
 /**
- * @dev One 72 h budget across the hard pause and every exit-verifier suspension. No exit is seen closed at or after
+ * @dev One 72 h budget across the hard pause, every exit-verifier suspension, the freeze's exit hold and the
+ *      second verifier's suspension. No exit is seen closed at or after
  *      its episode's start plus 72 h, no episode starts within HARD_PAUSE_COOLDOWN of the last episode's end (its
  *      expiry, or the moment its last closure was lifted), and an exit is seen closed exactly while a hard pause or
  *      a suspension of that circuit placed in the running episode holds it.
@@ -446,6 +867,8 @@ contract ExitBudgetInvariant {
 
     ExitBudgetHandler internal handler;
     DarkPool internal pool;
+    MockERC20 internal token;
+    ExitQueue internal queue;
     VerifierRegistry internal registry;
     address internal heldShut;
     address internal original;
@@ -534,11 +957,32 @@ contract ExitBudgetInvariant {
             original,
             standby
         );
+        token = new MockERC20("T", "T", 18);
+        queue = new ExitQueue(address(pool), QUEUE_DELAY);
+        IPoolGuards(address(pool)).setExitQueue(address(queue));
+        IPoolGuards(address(pool)).setOutflowLimits(
+            address(token),
+            uint128(INSTANT),
+            uint128(DAILY)
+        );
+        pool.grantRole(keccak256("FREEZER_ROLE"), FREEZE_SAFE);
+        IPoolGuards(address(pool)).setFreezeSunset(
+            uint64(block.timestamp + 300 days)
+        );
+        handler.wire(token, queue, address(new AcceptingRecipient()));
         handler.replace(1);
         require(
             registry.liveVerifier(CIRCUIT_RULE_WITHDRAW) != address(0),
             "rule withdraw not live"
         );
+        handler.replaceGate();
+        require(
+            pool.verifier(CIRCUIT_DUAL_PROOF) != address(0),
+            "second verifier not live"
+        );
+        handler.deposit(MAX_VALUE - 1);
+        handler.deposit(MAX_VALUE - 1);
+        handler.deposit(MAX_VALUE - 1);
         vm.warp(block.timestamp + 1 days);
     }
 
@@ -561,11 +1005,56 @@ contract ExitBudgetInvariant {
         );
     }
 
-    /// @dev The guardian, which also holds the soft pause, the governor and the admin never close an exit.
-    function invariant_onlyTheCouncilClosesAnExit() public view {
+    /// @dev The guardian, which also holds the soft pause, the governor and the admin never close an exit; the
+    ///      freeze Safe closes exits only through the shared episode, which the episode model checks.
+    function invariant_onlyTheCouncilOrTheFreezeSafeClosesAnExit() public view {
         require(
             !handler.closedByNonCouncil(),
-            "a caller other than the security council closed an exit"
+            "a caller other than the security council or the freeze Safe closed an exit"
+        );
+    }
+
+    /// @dev Every payout keeps the window's net outflow within the instant budget (paid at once) and the daily
+    ///      limit (in total), each raised to its floor over the window's base, plus the window's entries.
+    function invariant_outflowPerWindowWithinItsBudget() public view {
+        require(!handler.limitBreach(), "a window's outflow passed its budget");
+    }
+
+    /// @dev No exit waits past its stated bound: every refusal is a closure inside the episode, the hatch under a
+    ///      pause, the window's room, or a missing or suspended second proof on a booking; and every booking pays
+    ///      once its fixed delay has passed.
+    function invariant_noExitWaitsPastItsBound() public view {
+        require(
+            !handler.exitRefusedOutsideItsBound(),
+            "an exit was refused for a reason outside its bound"
+        );
+        require(
+            !handler.releaseRefusedWhenDue(),
+            "a due booking did not release"
+        );
+    }
+
+    /// @dev No role call (pauses, suspensions, the freeze, failover, the gate, grants) moves a token, and every
+    ///      token is in the pool, owed by the queue, or paid out through the ledger.
+    function invariant_noInstantPowerMovesFunds() public view {
+        require(!handler.fundsMovedByAPower(), "a role call moved funds");
+        require(
+            token.balanceOf(address(pool)) ==
+                handler.valueIn() - handler.paidAtOnce() - handler.booked(),
+            "the pool balance left the ledger's count"
+        );
+        require(
+            token.balanceOf(address(queue)) ==
+                handler.booked() - handler.released(),
+            "the queue holds other than what it owes"
+        );
+    }
+
+    /// @dev Only the freeze Safe freezes, never before the spacing or after the sunset, always for FREEZE_WINDOW.
+    function invariant_freezeKeepsItsWindowSpacingAndSunset() public view {
+        require(
+            !handler.freezeOutOfBounds(),
+            "a freeze broke its window, spacing, sunset or holder"
         );
     }
 
@@ -705,6 +1194,48 @@ contract ExitBudgetInvariant {
                 !handler.startedInCooldown() &&
                 !handler.closedByNonCouncil(),
             "the handler flagged a run that kept the budget"
+        );
+    }
+
+    /// @dev The handler swallows reverts, so the value invariants would hold vacuously if exits stopped landing:
+    ///      one run shows an instant exit, a booking with its second proof, a refused unproven booking, a freeze that
+    ///      holds exits only to its episode end, and the booking's release after the fixed delay.
+    function test_handlerMovesValueThroughTheFreezeAndTheGate() public {
+        handler.withdraw(500e18 - 1, 1, false);
+        handler.withdraw(1_500e18 - 1, 2, false);
+        require(
+            handler.payouts() == 1 && !handler.exitRefusedOutsideItsBound(),
+            "an unproven booking passed or an instant exit failed"
+        );
+        handler.withdraw(1_500e18 - 1, 2, true);
+        require(
+            handler.payouts() == 2 && handler.gatedPayouts() == 1,
+            "a proven booking did not land"
+        );
+        handler.freeze(6);
+        require(
+            handler.freezes() == 1 && handler.isClosed(1),
+            "the freeze Safe did not hold exits"
+        );
+        uint256 start = handler.episodeStart();
+        vm.warp(start + BUDGET);
+        handler.withdraw(100e18 - 1, 1, false);
+        require(
+            handler.payouts() == 3 && !handler.isClosed(1),
+            "an exit stayed held past the freeze's episode"
+        );
+        handler.release(0);
+        require(
+            handler.released() == 1_500e18,
+            "the booking did not release after its delay"
+        );
+        require(
+            !handler.exitRefusedOutsideItsBound() &&
+                !handler.limitBreach() &&
+                !handler.fundsMovedByAPower() &&
+                !handler.modelMismatch() &&
+                !handler.freezeOutOfBounds(),
+            "the handler flagged a run that kept every bound"
         );
     }
 
