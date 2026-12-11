@@ -318,8 +318,8 @@ contract NoxEntryPoint is EIP712, ReentrancyGuard {
 
     /// @dev An exit whose ECDSA key still authorises it (no code, or an EIP-7702 indicator) signs with ECDSA. Any
     ///      other exit, an EIP-7851 ECDSA-disabled account or a contract, signs through ERC-1271 with the full
-    ///      signature, so a key the account retired never signs here; on an EIP-8151 chain ecrecover would also
-    ///      withhold that key's address.
+    ///      signature: this contract never takes ECDSA directly for such an exit, and the exit's code decides
+    ///      which signatures it accepts.
     function _exitSigned(
         address exit,
         bytes32 id,
@@ -330,7 +330,12 @@ contract NoxEntryPoint is EIP712, ReentrancyGuard {
                 .tryRecover(id, signature);
             return recoverError == ECDSA.RecoverError.NoError && signer == exit;
         }
-        return SignatureChecker.isValidERC1271SignatureNow(exit, id, signature);
+        return
+            SignatureChecker.isValidERC1271SignatureNowCalldata(
+                exit,
+                id,
+                signature
+            );
     }
 
     function _callPaymentAdapter(

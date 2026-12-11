@@ -56,10 +56,23 @@ contract AffirmingRecipient is IWithdrawRecipient {
     }
 }
 
-// Test-only: exposes the delegation-indicator check to byte strings no client can store.
+// Test-only: exposes the delegation checks, the pure ones to byte strings no client can store (an EIP-7851
+// indicator among them) and the account ones to what a client can.
 contract DelegationProbe {
     function isEoaDelegation(bytes memory code) external pure returns (bool) {
         return Delegation.isEoaDelegation(code);
+    }
+
+    function holdsEcdsaKey(bytes memory code) external pure returns (bool) {
+        return Delegation.holdsEcdsaKey(code);
+    }
+
+    function isDelegatedEoaAt(address account) external view returns (bool) {
+        return Delegation.isDelegatedEoa(account);
+    }
+
+    function holdsEcdsaKeyAt(address account) external view returns (bool) {
+        return Delegation.holdsEcdsaKey(account);
     }
 
     function isEip7702Delegation(

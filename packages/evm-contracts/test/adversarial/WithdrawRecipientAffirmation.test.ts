@@ -111,9 +111,12 @@ describe("Adversarial: contract recipients must affirm their own withdraw", func
 const EIP7702_PREFIX = "0xef0100";
 const INTENT = ethers.id("delegated-recipient-intent");
 
-async function delegatedEoa(f: Fixture, delegate: string): Promise<string> {
+async function delegatedEoa(
+  funder: Fixture["user"],
+  delegate: string,
+): Promise<string> {
   const account = ethers.Wallet.createRandom(ethers.provider);
-  await f.user.sendTransaction({
+  await funder.sendTransaction({
     to: account.address,
     value: ethers.parseEther("1"),
   });
@@ -125,7 +128,7 @@ async function delegatedEoa(f: Fixture, delegate: string): Promise<string> {
   await (
     await account.sendTransaction({
       type: 4,
-      to: f.user.address,
+      to: funder.address,
       authorizationList: [authorization],
     })
   ).wait();
@@ -146,7 +149,10 @@ async function intentWithdrawTo(
 describe("Adversarial: delegated EOA recipients", function () {
   it("pays an EIP-7702 delegated EOA without calling its delegate", async function () {
     const f = await loadFixture(deployRecipientsFixture);
-    const recipient = await delegatedEoa(f, await f.rejecting.getAddress());
+    const recipient = await delegatedEoa(
+      f.user,
+      await f.rejecting.getAddress(),
+    );
     const code = await ethers.provider.getCode(recipient);
     expect(ethers.dataSlice(code, 0, 3)).to.equal(EIP7702_PREFIX);
     expect(ethers.dataLength(code)).to.equal(23);
@@ -161,7 +167,7 @@ describe("Adversarial: delegated EOA recipients", function () {
     const affirming = await (
       await ethers.getContractFactory("AffirmingRecipient")
     ).deploy();
-    const recipient = await delegatedEoa(f, await affirming.getAddress());
+    const recipient = await delegatedEoa(f.user, await affirming.getAddress());
     await f.darkPool
       .connect(f.user)
       .withdraw(
@@ -175,7 +181,10 @@ describe("Adversarial: delegated EOA recipients", function () {
 
   it("refuses an intent-bound withdraw that a delegated EOA's delegate rejects", async function () {
     const f = await loadFixture(deployRecipientsFixture);
-    const recipient = await delegatedEoa(f, await f.rejecting.getAddress());
+    const recipient = await delegatedEoa(
+      f.user,
+      await f.rejecting.getAddress(),
+    );
     const pi = await intentWithdrawTo(f, recipient);
     await expect(
       f.darkPool.connect(f.user).withdraw("0x", pi, OPEN_CONTEXT, INTENT),
@@ -217,6 +226,45 @@ describe("Adversarial: delegation indicator recognition", function () {
       "0x",
     ]) {
       expect(await probe.isEip7702Delegation(code), code).to.equal(false);
+    }
+  });
+
+  it("keeps ECDSA only for no code and the EIP-7702 indicator", async function () {
+    const probe = await loadFixture(deployProbe);
+    for (const code of ["0x", ethers.concat(["0xef0100", delegate])]) {
+      expect(await probe.holdsEcdsaKey(code), code).to.equal(true);
+    }
+    for (const code of [
+      ethers.concat(["0xef0101", delegate]),
+      ethers.concat(["0xef0100", delegate, "0x00"]),
+      ethers.dataSlice(ethers.concat(["0xef0100", delegate]), 0, 22),
+      ethers.concat(["0xef0102", delegate]),
+      "0xef0200",
+      "0x00",
+      ethers.zeroPadValue("0x6000", 64),
+    ]) {
+      expect(await probe.holdsEcdsaKey(code), code).to.equal(false);
+    }
+  });
+
+  it("reads an account's code into the same checks", async function () {
+    const probe = await loadFixture(deployProbe);
+    const [funder] = await ethers.getSigners();
+    const delegated = await delegatedEoa(funder, delegate);
+    const contract = await probe.getAddress();
+    const shortCode = ethers.Wallet.createRandom().address;
+    await ethers.provider.send("hardhat_setCode", [shortCode, "0x6000"]);
+    const plain = ethers.Wallet.createRandom().address;
+    for (const [account, delegatedEoaKind, ecdsa] of [
+      [plain, false, true],
+      [delegated, true, true],
+      [shortCode, false, false],
+      [contract, false, false],
+    ] as const) {
+      expect(await probe.isDelegatedEoaAt(account), account).to.equal(
+        delegatedEoaKind,
+      );
+      expect(await probe.holdsEcdsaKeyAt(account), account).to.equal(ecdsa);
     }
   });
 
