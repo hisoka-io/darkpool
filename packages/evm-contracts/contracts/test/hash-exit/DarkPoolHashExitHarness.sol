@@ -21,9 +21,12 @@ interface ICryptographicEmergency {
  * @dev The door opens once and stays open: when the verifier registry has declared a cryptographic emergency, when
  *      the hard pauser (the security council) opens it, or when the BN254 pairing precompile answers a fixed valid
  *      pairing with anything but 1. The first opening saves a root over every pending leaf and fixes the cutoff at the
- *      leaf count; an exit needs a leaf below the cutoff and a root saved no later than the opening. `exitRoom`
- *      stands in for the outflow window the exit pays through: an exit pays what fits and the rest stays owed to the
- *      address, payable by anyone as room frees up. Storage sits in its own namespace.
+ *      leaf count; an exit needs a leaf below the cutoff and a root saved no later than the emergency. The emergency
+ *      is the registry's declaration for that kind and the opening itself for the others. A registry opening in a
+ *      later block than the declaration accepts only roots saved in a block before the declaration's, so no note made
+ *      after the declaration leaves; one in the declaring block (a guardian batching both calls) also accepts the root
+ *      it saves. `exitRoom` stands in for the outflow window the exit pays through: an exit pays what fits and the
+ *      rest stays owed to the address, payable by anyone as room frees up. Storage sits in its own namespace.
  */
 contract DarkPoolHashExitHarness is DarkPool {
     using MerkleTreeLib for MerkleTreeLib.Tree;
@@ -60,6 +63,8 @@ contract DarkPoolHashExitHarness is DarkPool {
         mapping(uint256 => bytes32) claimOf;
         uint64 cutoffLeafCount;
         uint64 openedAt;
+        /// the declaration's time for a registry opening, else openedAt
+        uint64 emergencyAt;
         uint8 openedBy;
         bool roomMetered;
         uint256 room;
@@ -67,7 +72,7 @@ contract DarkPoolHashExitHarness is DarkPool {
 
     error NoEmergencyDeclared();
     error UnknownRoot(uint256 root);
-    error RootAfterOpening(uint256 root, uint64 savedAt, uint64 openedAt);
+    error RootAfterEmergency(uint256 root, uint64 savedAt, uint64 emergencyAt);
     error ClaimMismatch(uint256 nullifier);
     error CanaryNeedsGas(uint256 left);
     error CanaryInconclusive();
@@ -122,14 +127,14 @@ contract DarkPoolHashExitHarness is DarkPool {
 
     /// @notice Opens the door once the verifier registry has declared a cryptographic emergency. Anyone may call it.
     function openFromRegistry() external {
-        if (emergencyRegistry.cryptographicEmergencySince() == 0)
-            revert NoEmergencyDeclared();
-        _open(OPENED_BY_REGISTRY);
+        uint64 since = emergencyRegistry.cryptographicEmergencySince();
+        if (since == 0) revert NoEmergencyDeclared();
+        _open(OPENED_BY_REGISTRY, since);
     }
 
     /// @notice The security council opens the door directly.
     function openByCouncil() external onlyRole(HARD_PAUSER_ROLE) {
-        _open(OPENED_BY_COUNCIL);
+        _open(OPENED_BY_COUNCIL, uint64(block.timestamp));
     }
 
     /// @notice Opens the door when the pairing precompile answers a fixed valid pairing with anything but 1 while the
@@ -143,19 +148,20 @@ contract DarkPoolHashExitHarness is DarkPool {
         if (!ok) revert CanaryInconclusive();
         if (ret.length == 32 && abi.decode(ret, (uint256)) == 1)
             revert PairingAnswers();
-        _open(OPENED_BY_MISSING_PAIRING);
+        _open(OPENED_BY_MISSING_PAIRING, uint64(block.timestamp));
     }
 
     /// @dev The first opening saves a root over every pending leaf and fixes the cutoff; a later one changes nothing.
-    function _open(uint8 openedBy) private {
+    function _open(uint8 openedBy, uint64 emergencyAt) private {
         HashExitStorage storage $ = _hashExit();
         if ($.openedAt != 0) return;
         MerkleTreeLib.Tree storage tree = _poolTree();
         uint256 count = tree.nextLeafIndex;
         tree.checkpoint(_poolCheckpoint(), ROOT_EPOCH);
-        ($.cutoffLeafCount, $.openedAt, $.openedBy) = (
+        ($.cutoffLeafCount, $.openedAt, $.emergencyAt, $.openedBy) = (
             uint64(count),
             uint64(block.timestamp),
+            emergencyAt,
             openedBy
         );
         emit HashDoorOpened(openedBy, uint64(count), uint64(block.timestamp));
@@ -185,7 +191,7 @@ contract DarkPoolHashExitHarness is DarkPool {
     }
 
     /// @notice Takes a note out by the hash-only door: its opening, a lean path to a root saved no later than the
-    ///         opening, its owner preimage, its nullifier scalar (or the address's cached shared x) and, on an
+    ///         emergency, its owner preimage, its nullifier scalar (or the address's cached shared x) and, on an
     ///         address's first exit, a WOTS+ binding of `payout`. Spends the note's nullifier and pays what the room
     ///         allows; the rest stays owed. Returns the nullifier.
     function hashExit(
@@ -210,8 +216,10 @@ contract DarkPoolHashExitHarness is DarkPool {
         );
         (uint64 savedAt, ) = _poolTree().rootStamp(bytes32(c.root));
         if (savedAt == 0) revert UnknownRoot(c.root);
-        if (savedAt > $.openedAt)
-            revert RootAfterOpening(c.root, savedAt, $.openedAt);
+        if (
+            savedAt > $.openedAt ||
+            ($.emergencyAt != $.openedAt && savedAt >= $.emergencyAt)
+        ) revert RootAfterEmergency(c.root, savedAt, $.emergencyAt);
         nf = c.nf;
         _spendNullifier(bytes32(nf));
         uint256 owed = _payOut(
@@ -233,7 +241,7 @@ contract DarkPoolHashExitHarness is DarkPool {
     }
 
     /// @notice Anyone may pay what a hash exit still owes, as the room allows, to the address's current binding (or
-    ///         its bound payout), earning the owner's signed fee rate on the part paid.
+    ///         its bound payout). It pays no submitter fee: a fee is signed for one exit only.
     function releaseClaim(
         uint256 nf,
         uint256 rk,
@@ -246,13 +254,10 @@ contract DarkPoolHashExitHarness is DarkPool {
             owed == 0 ||
             $.claimOf[nf] != keccak256(abi.encode(rk, bound, assetId, owed))
         ) revert ClaimMismatch(nf);
-        address to = bound;
-        uint256 feeBps;
-        if (to == address(0)) {
-            HashExitLib.Binding memory b = $.layout.bindingOf[rk];
-            (to, feeBps) = (b.payout, b.feeBps);
-        }
-        uint256 left = _payOut(NoteLib.localToken(assetId), to, feeBps, owed);
+        address to = bound == address(0)
+            ? $.layout.bindingOf[rk].payout
+            : bound;
+        uint256 left = _payOut(NoteLib.localToken(assetId), to, 0, owed);
         $.claimOf[nf] = left == 0
             ? bytes32(0)
             : keccak256(abi.encode(rk, bound, assetId, left));
@@ -301,6 +306,11 @@ contract DarkPoolHashExitHarness is DarkPool {
         if (fee != 0) IERC20(token).safeTransfer(msg.sender, fee);
         if ($.roomMetered) $.room -= part;
         return amount - part;
+    }
+
+    /// @notice The emergency instant exits are bound to: the registry's declaration time, or the opening time.
+    function hashExitEmergencyAt() external view returns (uint64) {
+        return _hashExit().emergencyAt;
     }
 
     /// @notice When the door opened (0 while shut), by which kind, and the leaf count below which notes may leave.

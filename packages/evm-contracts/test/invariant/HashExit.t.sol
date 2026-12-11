@@ -172,6 +172,8 @@ contract HashExitTest {
 
     uint256 internal constant W_BIG =
         0x1d2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70;
+    /// @dev The scalar below Grumpkin's order with the most set bits (253): the dearest double-and-add.
+    uint256 internal constant W_WORST = (uint256(1) << 253) - 1;
     uint256 internal constant VALUE = 1 ether;
 
     bytes32 internal constant TREE_LOCATION =
@@ -790,7 +792,7 @@ contract HashExitTest {
         (, uint256 root) = _leanPath(0, leaves.length);
         vm.expectRevert(
             abi.encodeWithSelector(
-                DarkPoolHashExitHarness.RootAfterOpening.selector,
+                DarkPoolHashExitHarness.RootAfterEmergency.selector,
                 root,
                 uint64(block.timestamp),
                 openedAt
@@ -829,6 +831,57 @@ contract HashExitTest {
         _pathNow(e);
         vm.expectRevert(HashExitLib.EmergencyNotDeclared.selector);
         _hashExit(e, PAYOUT);
+    }
+
+    /// @dev A registry opening blocks after the declaration binds exits to the declaration: a note made in between is
+    ///      refused although it sits below the cutoff, and an older note leaves only on a root saved before it.
+    function test_note_made_after_the_declaration_is_refused() public {
+        (Exit memory early, ) = _note(90, 1);
+        pool.checkpoint();
+        vm.warp(block.timestamp + 12);
+        registry.declareCryptographicEmergency();
+        uint64 since = uint64(block.timestamp);
+        vm.warp(block.timestamp + 6 hours);
+        (Exit memory late, ) = _note(91, 2);
+        vm.prank(THIEF);
+        pool.openFromRegistry();
+        _eq(pool.hashExitEmergencyAt(), since, "the declaration's time");
+        (, , uint64 cutoff) = pool.hashExitOpening();
+        require(late.o.leafIndex < cutoff, "below the cutoff");
+        _pathNow(late);
+        (, uint256 root) = _leanPath(0, leaves.length);
+        bytes memory refused = abi.encodeWithSelector(
+            DarkPoolHashExitHarness.RootAfterEmergency.selector,
+            root,
+            uint64(block.timestamp),
+            since
+        );
+        vm.expectRevert(refused);
+        _hashExit(late, PAYOUT);
+        _pathNow(early);
+        vm.expectRevert(refused);
+        _hashExit(early, PAYOUT);
+        (early.siblings, ) = _leanPath(early.o.leafIndex, 2);
+        _hashExit(early, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "the older note paid once");
+    }
+
+    /// @dev Declared and opened in one block (a guardian batching both calls): the opening's root over a note still
+    ///      pending at the declaration counts, so that note keeps its door.
+    function test_opening_in_the_declaring_block_keeps_pending_notes() public {
+        _note(92, 1);
+        pool.checkpoint();
+        (Exit memory pending, ) = _note(93, 2);
+        registry.declareCryptographicEmergency();
+        pool.openFromRegistry();
+        _eq(
+            pool.hashExitEmergencyAt(),
+            block.timestamp,
+            "declared and opened together"
+        );
+        _pathNow(pending);
+        _hashExit(pending, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "pending note paid");
     }
 
     // ---- who opens the door ----
@@ -1019,6 +1072,87 @@ contract HashExitTest {
         _eq(token.balanceOf(PAYOUT), 0.997 ether, "owner");
     }
 
+    /// @dev The owner signs a 5 percent fee for one exit. A stranger who then pushes the address's other note out on
+    ///      the stored binding, or releases what it owes, earns nothing.
+    function test_stored_binding_and_releases_pay_no_fee() public {
+        Wallet memory wl = _wallet(108, W_BIG);
+        Exit memory e1 = _exitOf(wl, Spec(1, false, 0, 0), 0);
+        Exit memory e2 = _exitOf(wl, Spec(2, false, 0, 0), 0);
+        _deposit(e1);
+        _deposit(e2);
+        e1.a = _signed(wl, 0, 500, PAYOUT);
+        _open();
+        _pathNow(e1);
+        _pathNow(e2);
+        vm.prank(RELAYER);
+        _hashExit(e1, PAYOUT);
+        _eq(token.balanceOf(RELAYER), 0.05 ether, "the signed exit's fee");
+        _later(e2);
+        pool.setExitRoom(true, 0.4 ether);
+        vm.prank(THIEF);
+        uint256 nf = _hashExit(e2, address(0));
+        pool.setExitRoom(false, 0);
+        vm.prank(THIEF);
+        pool.releaseClaim(nf, wl.rk, address(0), asset, 0.6 ether);
+        _eq(token.balanceOf(THIEF), 0, "no fee off the stored binding");
+        _eq(token.balanceOf(PAYOUT), 1.95 ether, "the owner gets the rest");
+    }
+
+    /// @dev The owner's landed signature, presented again with the address's other note, pays that note to the
+    ///      binding with no fee.
+    function test_a_signature_presented_again_pays_no_fee() public {
+        Wallet memory wl = _wallet(109, W_BIG);
+        Exit memory e1 = _exitOf(wl, Spec(1, false, 0, 0), 0);
+        Exit memory e2 = _exitOf(wl, Spec(2, false, 0, 0), 0);
+        _deposit(e1);
+        _deposit(e2);
+        e1.a = _signed(wl, 0, 500, PAYOUT);
+        e2.a = e1.a;
+        _open();
+        _pathNow(e1);
+        _pathNow(e2);
+        vm.prank(RELAYER);
+        _hashExit(e1, PAYOUT);
+        vm.prank(THIEF);
+        _hashExit(e2, PAYOUT);
+        _eq(token.balanceOf(THIEF), 0, "no fee on a replay");
+        _eq(token.balanceOf(PAYOUT), 1.95 ether, "both notes to the owner");
+    }
+
+    /// @dev A front-runner copies the owner's signature into bindPayout first. The owner's exit still lands, to the
+    ///      same payout, and the copier earns nothing. The same key with any other payout or fee stays refused.
+    function test_signature_copied_into_bind_does_not_block_the_owner() public {
+        (Exit memory e, Wallet memory wl) = _note(110, 1);
+        e.a = _signed(wl, 0, 30, PAYOUT);
+        _open();
+        _pathNow(e);
+        vm.prank(THIEF);
+        pool.bindPayout(e.a, PAYOUT);
+        vm.prank(RELAYER);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "owner paid in full");
+        _eq(
+            token.balanceOf(RELAYER) + token.balanceOf(THIEF),
+            0,
+            "no fee once the binding is recorded"
+        );
+        HashExitLib.PayoutSignature memory otherFee = _signed(wl, 0, 0, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.KeyAlreadyUsed.selector, 0, 1)
+        );
+        pool.bindPayout(otherFee, PAYOUT);
+        HashExitLib.PayoutSignature memory otherPayout = _signed(
+            wl,
+            0,
+            30,
+            PAYOUT2
+        );
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.KeyAlreadyUsed.selector, 0, 1)
+        );
+        pool.bindPayout(otherPayout, PAYOUT2);
+    }
+
     // ---- which notes ----
 
     function test_rule_note_is_refused() public {
@@ -1109,6 +1243,130 @@ contract HashExitTest {
         _open();
         _pathNow(e);
         _eq(_hashExit(e, PAYOUT), expected, "one nullifier for w and q - w");
+    }
+
+    /// @dev An off-curve mint point with its own consistent shared x would give a second nullifier for the same note,
+    ///      which the main door could then spend again.
+    function test_off_curve_mint_point_is_refused() public {
+        (Exit memory e, ) = _note(94, 1);
+        _open();
+        _pathNow(e);
+        uint256 honest = _nullifierOf(e);
+        e.n.cMintY = e.n.cMintY + 1;
+        (uint256 x, , uint256 z) = Grumpkin.mulJacobian(
+            e.o.core[6],
+            e.n.cMintY,
+            e.n.w
+        );
+        e.n.sharedX = mulmod(x, _invMod(mulmod(z, z, FR)), FR);
+        vm.expectRevert(HashExitLib.SharedPointMismatch.selector);
+        _hashExit(e, PAYOUT);
+        _withdraw(_withdrawStatement(honest));
+        _eq(token.balanceOf(PAYOUT), 0, "hash door paid nothing");
+        _eq(token.balanceOf(WITHDRAW_TO), VALUE, "paid once, by the main door");
+    }
+
+    /// @dev On a root over two leaves the path has one level, so leaf indices 3, 5 and 7 would walk to the same root
+    ///      as leaf 1, each with its own nullifier.
+    function test_index_bits_above_the_path_are_refused() public {
+        (Exit memory e, ) = _note(95, 1);
+        pool.checkpoint();
+        for (uint256 i; i < 6; ++i) _note(96 + i, 10 + i);
+        _open();
+        (e.siblings, ) = _leanPath(1, 2);
+        for (uint256 k = 1; k <= 3; ++k) {
+            e.o.leafIndex = 1 + (k << 1);
+            vm.expectRevert(
+                abi.encodeWithSelector(
+                    HashExitLib.NonCanonical.selector,
+                    e.o.leafIndex
+                )
+            );
+            _hashExit(e, PAYOUT);
+        }
+        e.o.leafIndex = 1;
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid once");
+    }
+
+    /// @dev value + p hashes to the same leaf, so an unbounded value would pay out other depositors' funds.
+    function test_value_above_128_bits_is_refused() public {
+        (Exit memory e, ) = _note(102, 1);
+        token.mint(address(pool), 50 * VALUE);
+        _open();
+        _pathNow(e);
+        e.o.value = VALUE + FR;
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.NonCanonical.selector, e.o.value)
+        );
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), 0, "nothing paid");
+    }
+
+    /// @dev A core word plus p hashes like the word itself; only the canonical opening is accepted.
+    function test_core_word_above_the_field_is_refused() public {
+        (Exit memory e, ) = _note(103, 1);
+        _open();
+        _pathNow(e);
+        e.o.core[5] = e.o.core[5] + FR;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HashExitLib.NonCanonical.selector,
+                e.o.core[5]
+            )
+        );
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_unknown_note_version_or_type_is_refused() public {
+        Exit memory v = _exitOf(_wallet(104, W_BIG), Spec(1, false, 0, 0), 0);
+        v.o.core[0] = 2;
+        _deposit(v);
+        Exit memory t = _exitOf(_wallet(105, W_BIG), Spec(2, false, 0, 0), 0);
+        t.o.core[1] = 2;
+        _deposit(t);
+        _open();
+        _pathNow(v);
+        _pathNow(t);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HashExitLib.UnsupportedNoteVersion.selector,
+                2
+            )
+        );
+        _hashExit(v, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.UnsupportedNoteType.selector, 2)
+        );
+        _hashExit(t, PAYOUT);
+    }
+
+    function test_path_longer_than_the_tree_is_refused() public {
+        (Exit memory e, ) = _note(106, 1);
+        _open();
+        e.siblings = new uint256[](33);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.PathTooLong.selector, 33)
+        );
+        _hashExit(e, PAYOUT);
+    }
+
+    /// @dev A bound payout word must be a 160-bit address, the form the wallet writes into R.
+    function test_payout_word_above_160_bits_is_refused() public {
+        uint256 word = (uint256(1) << 160) | uint256(uint160(address(0x5AFE)));
+        Exit memory e = _exitOf(
+            _wallet(107, W_BIG),
+            Spec(1, false, word, 1),
+            0
+        );
+        _deposit(e);
+        _open();
+        _pathNow(e);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.NonCanonical.selector, word)
+        );
+        _hashExit(e, address(0));
+        _eq(token.balanceOf(address(0x5AFE)), 0, "nothing paid");
     }
 
     /// @dev A root saved over two leaves pads leaf 1's path with empty levels; setting an index bit at one of them
@@ -1240,11 +1498,13 @@ contract HashExitTest {
             );
     }
 
+    /// @dev Logs the case and fails when its transaction estimate passes `ceiling`, so a gas regression is caught.
     function _report(
         string memory label,
         Exit memory e,
         address payout,
-        uint256 execGas
+        uint256 execGas,
+        uint256 ceiling
     ) internal view {
         bytes memory cd = abi.encodeCall(
             pool.hashExit,
@@ -1257,6 +1517,7 @@ contract HashExitTest {
         GasLog.log("  execution gas", execGas);
         GasLog.log("  21000 + calldata gas", intrinsic);
         GasLog.log("  transaction estimate", execGas + intrinsic);
+        require(execGas + intrinsic <= ceiling, "gas above its ceiling");
     }
 
     function _measure(
@@ -1268,7 +1529,11 @@ contract HashExitTest {
         g -= gasleft();
     }
 
-    function _gasFirst(uint256 depth, uint256 leafIndex) internal {
+    function _gasFirst(
+        uint256 depth,
+        uint256 leafIndex,
+        uint256 ceiling
+    ) internal {
         Exit memory e = _deep(
             _wallet(40 + depth, W_BIG),
             Spec(depth, false, 0, 0),
@@ -1282,19 +1547,43 @@ contract HashExitTest {
                 : "key owner, first exit of an address, depth 20",
             e,
             PAYOUT,
-            _measure(e, PAYOUT)
+            _measure(e, PAYOUT),
+            ceiling
         );
     }
 
     function test_gas_key_first_exit_depth20() public {
-        _gasFirst(20, 0xA5A5A);
+        _gasFirst(20, 0xA5A5A, 2_350_000);
     }
 
     function test_gas_key_first_exit_depth32() public {
-        _gasFirst(32, 0xA5A5A5A5);
+        _gasFirst(32, 0xA5A5A5A5, 2_760_000);
     }
 
-    function _gasLater(uint256 depth, uint256 leafIndex) internal {
+    /// @dev The first exit runs two scalar multiplications by the address's nullifier scalar; a wallet's scalar is
+    ///      uniform (about 127 set bits), and this one has the most, so it bounds every first exit at depth 32.
+    function test_gas_key_first_exit_worst_scalar_depth32() public {
+        Exit memory e = _deep(
+            _wallet(49, W_WORST),
+            Spec(49, false, 0, 0),
+            0xA5A5A5A5,
+            32
+        );
+        _open();
+        _report(
+            "key owner, first exit, scalar with 253 set bits, depth 32",
+            e,
+            PAYOUT,
+            _measure(e, PAYOUT),
+            3_200_000
+        );
+    }
+
+    function _gasLater(
+        uint256 depth,
+        uint256 leafIndex,
+        uint256 ceiling
+    ) internal {
         Wallet memory wl = _wallet(60 + depth, W_BIG);
         Exit memory e1 = _deep(wl, Spec(1, false, 0, 0), 3, depth);
         Exit memory e2 = _deep(wl, Spec(2, false, 0, 0), leafIndex, depth);
@@ -1307,17 +1596,18 @@ contract HashExitTest {
                 : "key owner, later note of the address, depth 20",
             e2,
             address(0),
-            _measure(e2, address(0))
+            _measure(e2, address(0)),
+            ceiling
         );
         _eq(token.balanceOf(PAYOUT), 2 * VALUE, "both paid");
     }
 
     function test_gas_key_later_note_depth20() public {
-        _gasLater(20, 0xA5A5A);
+        _gasLater(20, 0xA5A5A, 1_000_000);
     }
 
     function test_gas_key_later_note_depth32() public {
-        _gasLater(32, 0xA5A5A5A5);
+        _gasLater(32, 0xA5A5A5A5, 1_410_000);
     }
 
     function test_gas_account_first_exit_depth32() public {
@@ -1332,7 +1622,8 @@ contract HashExitTest {
             "keystore-account owner, first exit, depth 32",
             e,
             PAYOUT,
-            _measure(e, PAYOUT)
+            _measure(e, PAYOUT),
+            2_790_000
         );
     }
 
@@ -1348,7 +1639,8 @@ contract HashExitTest {
             "keystore-account owner, first exit, depth 20",
             e,
             PAYOUT,
-            _measure(e, PAYOUT)
+            _measure(e, PAYOUT),
+            2_380_000
         );
     }
 
@@ -1365,7 +1657,8 @@ contract HashExitTest {
             "group note, payout bound in R, depth 32",
             e,
             address(0),
-            _measure(e, address(0))
+            _measure(e, address(0)),
+            2_590_000
         );
     }
 
@@ -1381,13 +1674,16 @@ contract HashExitTest {
             "key owner, first exit, room for 40 percent, depth 32",
             e,
             PAYOUT,
-            g
+            g,
+            2_780_000
         );
         pool.setExitRoom(false, 0);
         vm.prank(RELAYER);
         g = gasleft();
         pool.releaseClaim(nf, wl.rk, address(0), asset, 0.6 ether);
-        GasLog.log("release of the owed rest (anyone)", g - gasleft());
+        g -= gasleft();
+        GasLog.log("release of the owed rest (anyone)", g);
+        require(g <= 20_000, "release gas above its ceiling");
         _eq(token.balanceOf(PAYOUT), VALUE, "paid in full");
     }
 
@@ -1489,6 +1785,56 @@ contract HashExitTest {
         _eq(calls, 4, "exit, proxy delegatecall, library and token transfer");
     }
 
+    /// @dev Every hash-door entry under one access record: the council opening, a first exit with a signed fee, a
+    ///      later note on the stored binding, a group note's bound payout, an exit into a 40 percent room, a rebind
+    ///      with a later key and the release of the rest. No address from 0x01 to 0x11 is touched. Every exit is
+    ///      built before the record starts, because the test's own helpers may use precompiles.
+    function test_every_hash_door_entry_touches_no_precompile() public {
+        Wallet memory wl = _wallet(111, W_BIG);
+        Exit memory e1 = _exitOf(wl, Spec(1, false, 0, 0), 0);
+        Exit memory e2 = _exitOf(wl, Spec(2, false, 0, 0), 0);
+        Exit memory eg = _exitOf(
+            _wallet(112, W_BIG),
+            Spec(3, false, uint256(uint160(address(0x5AFE))), 1),
+            0
+        );
+        Wallet memory wl3 = _wallet(113, W_BIG);
+        Exit memory e3 = _exitOf(wl3, Spec(4, true, 0, 0), 0);
+        _deposit(e1);
+        _deposit(e2);
+        _deposit(eg);
+        _deposit(e3);
+        e1.a = _signed(wl, 0, 30, PAYOUT);
+        _later(e2);
+        HashExitLib.PayoutSignature memory rebind = _signed(wl3, 1, 0, PAYOUT2);
+        _pathNow(e1);
+        _pathNow(e2);
+        _pathNow(eg);
+        _pathNow(e3);
+        bytes32 nf3 = bytes32(_nullifierOf(e3));
+
+        vm.startStateDiffRecording();
+        _open();
+        vm.prank(RELAYER);
+        _hashExit(e1, PAYOUT);
+        _hashExit(e2, address(0));
+        _hashExit(eg, address(0));
+        pool.setExitRoom(true, 0.4 ether);
+        _hashExit(e3, PAYOUT);
+        pool.bindPayout(rebind, PAYOUT2);
+        pool.setExitRoom(false, 0);
+        pool.releaseClaim(uint256(nf3), wl3.rk, address(0), asset, 0.6 ether);
+        HashExitVm.AccountAccess[] memory acc = vm.stopAndReturnStateDiff();
+
+        for (uint256 i; i < acc.length; ++i)
+            require(
+                uint160(acc[i].account) > 0x11 || acc[i].account == address(0),
+                "precompile touched"
+            );
+        _eq(token.balanceOf(PAYOUT2), 0.6 ether, "released to the rebinding");
+        _eq(token.balanceOf(address(0x5AFE)), VALUE, "bound payout");
+    }
+
     function test_state_diff_sees_precompile_calls_control() public {
         PrecompileUser u = new PrecompileUser();
         vm.startStateDiffRecording();
@@ -1552,11 +1898,12 @@ contract HashExitTest {
         _eq(token.balanceOf(PAYOUT), VALUE, "paid with every precompile gone");
     }
 
-    /// @dev In the style of VerifierFailClosed: copies of the exit library's and the pool's runtimes with every
-    ///      `PUSH1 p GAS STATICCALL` site for p in 0x01 and 0x05 to 0x08 repointed to an empty account are installed over
-    ///      the originals. Neither has such a site, so the copies equal the originals, and the exit pays. The control
-    ///      verifier's single pairing site is found and repointed.
-    function test_repointed_runtimes_still_exit() public {
+    /// @dev A control of the VerifierFailClosed repoint, not a detector for this path: the scan matches only the
+    ///      hand-written `PUSH1 p GAS STATICCALL` form of the generated verifiers, and a call Solidity compiles (an
+    ///      ecrecover, an address(0x05).staticcall) has no such adjacent form. The precompile property rests on the
+    ///      library's opcode count and the access records above. Here the repointed copies of the pool's and the
+    ///      library's runtimes still exit, and the generated verifier's one pairing site is found.
+    function test_repoint_control_of_the_generated_verifier_form() public {
         Exit memory e = _deep(
             _wallet(77, W_BIG),
             Spec(10, false, 0, 0),

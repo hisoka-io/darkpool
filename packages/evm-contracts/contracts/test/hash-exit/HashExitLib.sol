@@ -88,7 +88,8 @@ library HashExitLib {
         bytes32[] sig;
     }
 
-    /// @dev One slot: where the address's notes pay, the submitter fee rate its owner signed, the next usable key.
+    /// @dev One slot: where the address's notes pay, the fee rate of the signature that set it (kept only to recognise
+    ///      that signature when it is presented again), the next usable key.
     struct Binding {
         address payout;
         uint16 feeBps;
@@ -129,7 +130,8 @@ library HashExitLib {
     }
 
     /// @notice Every check of a hash exit except the root lookup and the nullifier set, which the caller owns.
-    ///         Records a signed payout binding and the shared x on first use.
+    ///         Records a signed payout binding and the shared x on first use. Only the exit that records a signature's
+    ///         binding pays its signed fee: a stored binding, or a signature presented again, pays none.
     function check(
         Layout storage s,
         bool opened,
@@ -151,12 +153,14 @@ library HashExitLib {
             if (k.payoutWord >> 160 != 0) revert NonCanonical(k.payoutWord);
             (c.rk, c.to) = (k.rk, address(uint160(k.payoutWord)));
         } else if (a.sig.length != 0) {
-            c.rk = _bind(s, a, payout);
-            (c.to, c.feeBps) = (payout, a.feeBps);
+            bool recorded;
+            (c.rk, recorded) = _bind(s, a, payout);
+            c.to = payout;
+            if (recorded) c.feeBps = a.feeBps;
         } else {
-            Binding memory b = s.bindingOf[k.rk];
-            if (b.payout == address(0)) revert PayoutNotAuthorised();
-            (c.rk, c.to, c.feeBps) = (k.rk, b.payout, b.feeBps);
+            address bound = s.bindingOf[k.rk].payout;
+            if (bound == address(0)) revert PayoutNotAuthorised();
+            (c.rk, c.to) = (k.rk, bound);
         }
         if (_owner(k, c.rk) != o.core[3]) revert OwnerMismatch();
 
@@ -171,14 +175,14 @@ library HashExitLib {
         PayoutSignature calldata a,
         address payout
     ) external returns (uint256 rk) {
-        rk = _bind(s, a, payout);
+        (rk, ) = _bind(s, a, payout);
     }
 
     function _bind(
         Layout storage s,
         PayoutSignature calldata a,
         address payout
-    ) private returns (uint256 rk) {
+    ) private returns (uint256 rk, bool recorded) {
         if (payout == address(0)) revert PayoutNotAuthorised();
         if (a.feeBps > MAX_FEE_BPS) revert FeeTooHigh(a.feeBps);
         if (a.key >= KEYS) revert NonCanonical(a.key);
@@ -196,12 +200,21 @@ library HashExitLib {
         }
         rk = uint256(node) % FR;
         Binding storage b = s.bindingOf[rk];
-        if (a.key < b.nextKey) revert KeyAlreadyUsed(a.key, b.nextKey);
+        if (a.key < b.nextKey) {
+            // The last recorded signature, presented again (copied into bind, or replayed): the binding stands.
+            if (
+                a.key + 1 != b.nextKey ||
+                b.payout != payout ||
+                b.feeBps != a.feeBps
+            ) revert KeyAlreadyUsed(a.key, b.nextKey);
+            return (rk, false);
+        }
         (b.payout, b.feeBps, b.nextKey) = (
             payout,
             uint16(a.feeBps),
             uint8(a.key + 1)
         );
+        recorded = true;
     }
 
     function _checkTerms(NoteOpening calldata o) private pure {

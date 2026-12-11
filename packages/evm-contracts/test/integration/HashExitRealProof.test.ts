@@ -19,7 +19,12 @@ import {
   NOTE_VERSION,
   type Note,
 } from "@hisoka/wallets/note";
-import { accountId } from "@hisoka/wallets/keystore";
+import { proveKeystoreRegister } from "@hisoka/prover";
+import {
+  accountId,
+  leafHash,
+  registrationLeaf,
+} from "@hisoka/wallets/keystore";
 import { RealProofPool } from "../helpers/realProofPool";
 import {
   spendNullifier,
@@ -365,6 +370,55 @@ describe("Hash exit (test-only) with real proofs", function () {
     expect(await f.rp.token.balanceOf(f.payout.address)).to.equal(VALUE);
   });
 
+  it("a registered keystore account's note that left by the hash door is refused by its withdraw proof", async function () {
+    const f = await fixture();
+    const addr = await walletAddress(f, 5n, true);
+    const s = addr.spender;
+    if (s.account === undefined)
+      throw new Error("account address 5 has no keystore account");
+    const { slot, accSecret } = s.account;
+    const accountLeaf = await registrationLeaf({
+      slot,
+      accSecret,
+      spendKey: s.ak,
+    });
+    const reg = await proveKeystoreRegister({
+      slot,
+      path: f.rp.ksTree.path(slot),
+      accSecret,
+      spendKey: s.ak,
+    });
+    await (await f.rp.keystore.register(reg.proof, reg.publicInputs)).wait();
+    await f.rp.ksTree.set(slot, await leafHash(accountLeaf));
+    f.rp.accountLeaf = accountLeaf;
+    const o = await f.rp.landDeposit("deposit", s, VALUE);
+    const { proof } = await f.rp.withdrawProof({
+      input: o,
+      value: VALUE,
+      recipient: f.recipient.address,
+    });
+    const withdraw = () =>
+      f.rp.pool.withdraw.staticCall(
+        proof.proof,
+        proof.publicInputs,
+        OPEN_CONTEXT,
+        ZeroHash,
+      );
+    await withdraw();
+    await open(f);
+    const e = await exitArgs(f, o, addr, f.payout.address);
+    expect(await simulate(f, e, f.payout.address)).to.equal(
+      await spendNullifier(o, f.rp.c),
+    );
+    await (await send(f, e, f.payout.address)).wait();
+    expect(await f.rp.token.balanceOf(f.payout.address)).to.equal(VALUE);
+    await expect(withdraw()).to.be.revertedWithCustomError(
+      f.rp.pool,
+      "NullifierAlreadySpent",
+    );
+    expect(await f.rp.token.balanceOf(f.recipient.address)).to.equal(0n);
+  });
+
   it("a note minted after the opening is refused", async function () {
     const f = await fixture();
     const addr = await walletAddress(f, 4n, false);
@@ -385,7 +439,9 @@ describe("Hash exit (test-only) with real proofs", function () {
     const poseidon = (await (
       await ethers.getContractFactory("Poseidon2")
     ).deploy()) as unknown as Poseidon2;
-    const addr = await walletAddress(f, BigInt(10 + depth), false);
+    // One address for both depths, so the receipts differ by the path alone (the scalar fixes the exit's
+    // multiplication cost).
+    const addr = await walletAddress(f, 30n, false);
     const index = (1n << BigInt(depth)) - 0x5a5an;
     const notes: Owned[] = [];
     const paths: bigint[][] = [];
