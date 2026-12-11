@@ -136,6 +136,9 @@ as a key owner's does. Circuits take the tag as one witness word and never compu
   wallet and `NoteLib.authorityWord` refuse `R = 0` before hashing `W`.
 - That the tag is the owner's own is a wallet rule: a wallet counts and spends a note only when its owner equals the
   owner it computes with its own recovery word, and never takes a tag from a note, a memo or a payer.
+- `rk` is the keccak root, reduced mod p, of four one-time WOTS+ public keys that the wallet derives from its seed for
+  that address and that pool deployment (`docs/design/key-tree.md` section 3). The exit that opens with them checks a
+  WOTS+ signature over the payout with keccak alone.
 - Core, leaf, nullifier, ciphertext layout and every public input are unchanged by the tag.
 
 The owner tag is provisional until the format freezes.
@@ -373,7 +376,9 @@ data_hash = keccak256(record[0] || record[1] || rule blob)      no blob: keccak2
 ```
 
 - `anchor` is the action's first input nullifier; for a deposit, its output leaf; for a posting, its posted core
-  (the same key as a fee's `paired_key`, section 7). `out_leaf` is the leaf of the payment output the record
+  (the same key as a fee's `paired_key`, section 7). A Kage settlement carries one record per party, anchored at the
+  nullifier of the note that party spends and describing its solver fee; each party signs its own in its bound hash,
+  and the settlement module emits both (maker first) before the pool's rows of the settlement. `out_leaf` is the leaf of the payment output the record
   describes, otherwise the anchor's output (the deposit leaf or the posted core). A rebuilt payment to another
   payee has another leaf, so its record shares nothing with the first attempt's.
 - The record rides as event data outside the proof. `data_hash` is the last word of the signed bound hash
@@ -428,10 +433,11 @@ the refund, which pays the payer back: a removal of the posting verifier, and a 
 core was minted under. A relayer fee pairs with a completion by the posting's bound hash and its core.
 
 No signature in the posting: the owner's keys are public, so anyone can prove a core for them. The payee's wallet
-keeps the ephemeral of each core it proves with its payment request, and a payer pays only a core its payee handed
-it; seed-derived posting ephemerals, which let a seed-only restore open a completed core, are the next milestone. A
-core a third party proved for the payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment
-request carries the payee's authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
+derives the ephemeral of every core it proves from its seed (a counter on the device's lane for a payee's posting, the
+spend's `tau_int` and the core's index for an adaptor spend's; `docs/design/key-tree.md` section 6), so a seed-only
+restore opens every completed core, and a payer pays only a core its payee handed it. A core a third party proved for
+the payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment request carries the payee's
+authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
 (4,724 against 4,806: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
 gates and an extra public input on every deposit; a shared-path flag was not measured. The separate circuit is
 chosen for its simplicity: no flag branch to get wrong.
