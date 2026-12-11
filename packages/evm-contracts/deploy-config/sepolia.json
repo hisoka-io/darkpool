@@ -1,0 +1,26 @@
+{
+  "description": "Ethereum Sepolia testnet (chain id 11155111). Each [[JAY: ...]] value waits for Jay's choice; the deploy refuses to start while any input it reads still holds one. The compliance ceremony transcript and the Kage preflight proof are products of the deploy day, read from the environment. GAS_LIMITS are anvil-measured estimates with headroom, to be confirmed against Sepolia by the read-only simulation in the deploy package.",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "inputs": {
+    "GOV_SAFE": "[[JAY: role holders]]",
+    "GUARDIAN_SAFE": "[[JAY: role holders]]",
+    "SECURITY_COUNCIL_SAFE": "[[JAY: role holders]]",
+    "TIMELOCK_MIN_DELAY_SECS": "[[JAY: testnet delays]]",
+    "ADMIN_TRANSFER_DELAY_SECS": "[[JAY: testnet delays]]",
+    "ALLOW_SHORT_GOVERNANCE_DELAY": "[[JAY: testnet delays]]",
+    "KEYSTORE_ROOT_WINDOW_SECS": 21600,
+    "COMPLIANCE_CEREMONY_FILE": { "fromEnv": "COMPLIANCE_CEREMONY_FILE" },
+    "NOX_STACK": "off",
+    "KAGE_MODULE": "on",
+    "KAGE_STAKING_TOKEN": "[[JAY: testnet assets]]",
+    "KAGE_PREFLIGHT_FILE": { "fromEnv": "KAGE_PREFLIGHT_FILE" },
+    "ENTRY_POLICY": "allowlist",
+    "ENTRY_CAPS": "[[JAY: cap amounts]]",
+    "GUARD_PER_DEPOSIT_CAPS": "[[JAY: cap amounts]]",
+    "GUARD_OUTFLOW_LIMITS": "[[JAY: outflow limit]]",
+    "GUARD_FREEZE_SAFE": "[[JAY: role holders]]",
+    "GUARD_FREEZE_TRIGGERS": "[[JAY: freeze triggers]]",
+    "GAS_LIMITS": { "default": 16000000 }
+  }
+}
