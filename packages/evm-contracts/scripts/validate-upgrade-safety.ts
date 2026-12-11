@@ -299,13 +299,16 @@ async function main(): Promise<void> {
       ]),
     ),
   });
-  // DarkPoolStorageBaseline links DarkPoolAdmin only, through the ExitControls base it shares with DarkPool.
+  // DarkPoolStorageBaseline links DarkPoolAdmin (the kernel freeze) and OutflowLedger (the hard pause), through the
+  // ExitControls base it shares with DarkPool.
   const baselineFactory = await ethers.getContractFactory(
     "DarkPoolStorageBaseline",
     {
       libraries: {
         [`${DARK_POOL_LIBRARIES.DarkPoolAdmin}:DarkPoolAdmin`]:
           LINK_PLACEHOLDERS.DarkPoolAdmin,
+        [`${DARK_POOL_LIBRARIES.OutflowLedger}:OutflowLedger`]:
+          LINK_PLACEHOLDERS.OutflowLedger,
       },
     },
   );
