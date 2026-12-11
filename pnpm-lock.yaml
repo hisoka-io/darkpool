@@ -94,9 +94,6 @@ importers:
       '@aztec/foundation':
         specifier: 2.1.11
         version: 2.1.11
-      '@hisoka/howl-e2e':
-        specifier: workspace:*
-        version: link:../howl-e2e
       '@hisoka/prover':
         specifier: workspace:^
         version: link:../prover
