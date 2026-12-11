@@ -68,8 +68,7 @@ circular:
     packages/pss-client/src/index.ts \
     packages/pss-client/src/wire/index.ts \
     packages/pss-server/src/index.ts \
-    packages/pss-server/src/main.ts \
-    packages/howl-e2e/src/index.ts
+    packages/pss-server/src/main.ts
 
 audit:
   pnpm audit

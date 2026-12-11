@@ -8,7 +8,6 @@ declare -A VITEST_PASSED=(
   [wallets]=296
   [adaptors]=68
   [prover]=32
-  [howl-e2e]=13
   [wallet-runtime]=72
   [pss-client]=213
   [pss-server]=103
@@ -17,11 +16,8 @@ declare -A VITEST_PASSED=(
 declare -A VITEST_SKIPPED=(
   [prover]=2
 )
-PSS_INTEGRATION_TESTS=20
-# The test plus the pss-client, pss-server, wallets, howl-protocol, wallet-runtime and adaptors builds.
-PSS_INTEGRATION_TASKS=7
-# Eight typecheck tasks plus the builds their ^build dependency pulls in.
-TYPECHECK_TASKS=15
+# Six typecheck tasks plus the builds their ^build dependency pulls in.
+TYPECHECK_TASKS=10
 KAGE_NATIVE_TESTS=2
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
