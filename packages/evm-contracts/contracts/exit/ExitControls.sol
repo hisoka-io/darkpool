@@ -251,7 +251,7 @@ abstract contract ExitControls is
 
     /// @dev A running hard pause implies the soft pause (hardPause sets it, `_unpause` refuses while it runs), so an
     ///      unpaused pool skips the hard-pause read.
-    function _requireExitOpen(uint256 circuitId) private view {
+    function _requireExitOpen(uint256 circuitId) internal view {
         if (paused()) _requireNotHardPaused();
         ExitStorage storage $ = _exitStorage();
         uint256 until = $.closureEndsAt;

@@ -5,7 +5,7 @@ import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
 import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
 import {NoteLib} from "./libraries/NoteLib.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_COUNT, statementLength} from "./libraries/CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, isCircuit, statementLength} from "./libraries/CircuitIds.sol";
 import {IDarkPool} from "./interfaces/IDarkPool.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IDarkPoolSettlement} from "./interfaces/IDarkPoolSettlement.sol";
@@ -96,13 +96,12 @@ contract DarkPool is
     error ControllerHasNoCode();
     error InvalidModuleLayout();
     error AssetPolicyHasNoCode();
-    error FrontierMismatch(bytes32 folded, bytes32 latestRoot);
-    error CheckpointsAlreadyActive();
     /// @dev MerkleTreeLib.init's errors, raised from this address by DarkPoolAdmin.initializePool.
     error AlreadyInitialized();
     error InvalidDepth();
     error BoundParamsMismatch(uint256 expected, uint256 proven);
     error RootTimeMismatch(bytes32 root, uint256 timeWord);
+    error ProofTimeOutsideWindow(uint256 circuitId, uint64 proofNow);
     error HookRootStale(uint256 currentHookRoot);
     error HookRootUnchanged();
     error HookRootOverlapActive(uint64 previousHookRootExpiresAt);
@@ -505,17 +504,6 @@ contract DarkPool is
         );
     }
 
-    /// @notice Turns on checkpoint roots for a pool upgraded in place from per-insert roots. Run atomically
-    ///         with the upgrade. Every existing root stays known; the latest one is dated now, an upper bound
-    ///         on its true time, and the older ones stay undated, which an age rule must refuse.
-    function initializeLazy()
-        external
-        reinitializer(2)
-        onlyRole(UPGRADER_ROLE)
-    {
-        DarkPoolAdmin.initializeLazy(_treeStorage().tree, _checkpointStorage());
-    }
-
     /// @notice Saves a root over every pending leaf. Anyone may call it, it pays nothing, it is a no-op when
     ///         nothing is pending, and no pause stops it: the exit path needs roots over the newest notes.
     function checkpoint() external nonReentrant {
@@ -785,7 +773,7 @@ contract DarkPool is
         if (uint256(_publicInputs[6]) >> 160 != 0)
             revert NonCanonicalRecipient();
         address recipient = address(uint160(uint256(_publicInputs[6])));
-        _requireStatement(
+        uint256 circuitId = _requireStatement(
             _proof,
             _publicInputs,
             CIRCUIT_WITHDRAW,
@@ -795,6 +783,7 @@ contract DarkPool is
                 : NoteLib.withdrawActionParams(recipient, _intentHash),
             9
         );
+        if (circuitId != CIRCUIT_WITHDRAW) _requireExitOpen(circuitId);
 
         _payWithdraw(_publicInputs, recipient, _intentHash, true);
     }
@@ -851,7 +840,7 @@ contract DarkPool is
                 _verifierStorage(),
                 _complianceStorage()
             );
-        _requireStatement(
+        uint256 circuitId = _requireStatement(
             _proof,
             _publicInputs,
             CIRCUIT_WITHDRAW,
@@ -859,6 +848,7 @@ contract DarkPool is
             actionParams,
             9
         );
+        if (circuitId != CIRCUIT_WITHDRAW) _requireExitOpen(circuitId);
         (address asset, uint256 value) = _payWithdraw(
             _publicInputs,
             target,
@@ -992,7 +982,7 @@ contract DarkPool is
     }
 
     /// @dev Checks a statement's length, context words and compliance key (DarkPoolAdmin.requireContext), then its
-    ///      proof. A mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend
+    ///      proof under the circuit its bound hash names (the plain id or its family's rule id), which it returns. A mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend
     ///      statement opens [0] bound_params_hash, [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key,
     ///      and its note root sits at `rootIndex`.
     function _requireStatement(
@@ -1002,20 +992,22 @@ contract DarkPool is
         IDarkPool.BoundContext calldata _ctx,
         bytes32 actionParams,
         uint256 rootIndex
-    ) private {
+    ) private returns (uint256) {
         _requireLength(_publicInputs, circuitId);
-        (_lastBoundHash, _lastPairingKey) = DarkPoolAdmin.requireContext(
-            _publicInputs,
-            circuitId,
-            _ctx,
-            actionParams,
-            rootIndex,
-            _treeStorage().tree,
-            _contextStorage(),
-            _complianceStorage(),
-            rootIndex == 0 ? address(0) : _spendKeystore()
-        );
+        (_lastBoundHash, _lastPairingKey, circuitId) = DarkPoolAdmin
+            .requireContext(
+                _publicInputs,
+                circuitId,
+                _ctx,
+                actionParams,
+                rootIndex,
+                _treeStorage().tree,
+                _contextStorage(),
+                _complianceStorage(),
+                rootIndex == 0 ? address(0) : _spendKeystore()
+            );
         _verifyProof(_verifier(circuitId), _proof, _publicInputs);
+        return circuitId;
     }
 
     function _verifier(uint256 circuitId) internal view returns (address) {
@@ -1088,9 +1080,9 @@ contract DarkPool is
     }
 
     /// @notice Verifier bound to a circuit id; zero means spends of that circuit revert VerifierUnset, or that
-    ///         the id is not a circuit.
+    ///         the id is not a circuit (reserved or out of range).
     function verifier(uint256 circuitId) external view returns (address) {
-        if (circuitId >= CIRCUIT_COUNT) return address(0);
+        if (!isCircuit(circuitId)) return address(0);
         return _verifierStorage().verifiers[circuitId];
     }
 
@@ -1106,8 +1098,8 @@ contract DarkPool is
         return _treeStorage().tree.isKnown(_root);
     }
 
-    /// @notice When a root was saved and whether it was the first root of its epoch. `savedAt` is 0 for an
-    ///         unknown root and for a root saved before stamps existed.
+    /// @notice When a root was saved and whether it was the first root of its epoch. `savedAt` is 0 only for an
+    ///         unknown root: every root the pool saves carries its time, the genesis root included.
     function rootStamp(
         bytes32 _root
     ) external view returns (uint64 savedAt, bool epochAnchor) {

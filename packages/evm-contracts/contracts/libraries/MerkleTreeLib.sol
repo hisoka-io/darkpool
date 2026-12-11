@@ -24,8 +24,8 @@ library MerkleTreeLib {
     event CheckpointSaved(bytes32 indexed root, uint256 leafCount);
 
     /// @dev A root stamp packs bit 0 = known, bit 1 = first root saved in its epoch, bits 2..65 = the uint64
-    ///      block time it was saved at. A stamp of exactly STAMP_KNOWN is a known root with no recorded time
-    ///      (written as `true` before stamps existed); an age rule must refuse it.
+    ///      block time it was saved at. Every saved root carries its time; a rule that reads root time still refuses
+    ///      0, which only an unknown root gives.
     uint256 internal constant STAMP_KNOWN = 1;
     uint256 internal constant STAMP_EPOCH_ANCHOR = 2;
     uint256 internal constant STAMP_TIME_SHIFT = 2;
@@ -160,7 +160,7 @@ library MerkleTreeLib {
         return self.rootStamps[_root] != 0;
     }
 
-    /// @return savedAt Block time the root was saved at; 0 for an unknown root or one saved before stamps.
+    /// @return savedAt Block time the root was saved at; 0 for an unknown root.
     /// @return epochAnchor True when the root was the first saved in its epoch.
     function rootStamp(
         Tree storage self,

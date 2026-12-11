@@ -23,6 +23,37 @@ export const RULE_KIND = {
 
 export type RuleKind = (typeof RULE_KIND)[keyof typeof RULE_KIND];
 
+/**
+ * What a spend of a rule note must do with the rule in its outputs. CONSUMED: each output carries no rule or one the
+ * spending circuit may mint. KEPT: every output to the same owner keeps the same rule. UPDATED: the remainder keeps
+ * the rule with updated words. PER_PART: each part of a combined rule carries its own way. Same numbers and table in
+ * Noir shared rule.nr.
+ */
+export const RULE_CARRY = {
+  CONSUMED: 1,
+  KEPT: 2,
+  UPDATED: 3,
+  PER_PART: 4,
+} as const;
+
+export type RuleCarry = (typeof RULE_CARRY)[keyof typeof RULE_CARRY];
+
+export const RULE_KIND_CARRY: ReadonlyMap<RuleKind, RuleCarry> = new Map<
+  RuleKind,
+  RuleCarry
+>([
+  [RULE_KIND.TIMELOCK, RULE_CARRY.CONSUMED],
+  [RULE_KIND.HTLC, RULE_CARRY.CONSUMED],
+  [RULE_KIND.INHERIT, RULE_CARRY.CONSUMED],
+  [RULE_KIND.CLAWBACK, RULE_CARRY.CONSUMED],
+  [RULE_KIND.VESTING, RULE_CARRY.UPDATED],
+  [RULE_KIND.POLICY, RULE_CARRY.KEPT],
+  [RULE_KIND.CIRCLE, RULE_CARRY.KEPT],
+  [RULE_KIND.ESCROW, RULE_CARRY.CONSUMED],
+  [RULE_KIND.ORDER, RULE_CARRY.UPDATED],
+  [RULE_KIND.ALL_OF, RULE_CARRY.PER_PART],
+]);
+
 export class RuleFormatError extends Error {
   constructor(message: string) {
     super(message);

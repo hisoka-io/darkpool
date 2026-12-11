@@ -22,7 +22,14 @@ import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 const DELAY = 3600;
 const POST_FREEZE_MIN_DELAY = 30 * 24 * 3600;
 const WITHDRAW = 1;
+// The plain circuits with a genesis verifier: deposit, withdraw, transfer, join, split, posting.
 const CIRCUIT_COUNT = 6;
+// The families with a rule id (plain id | 8); rule posting stays reserved until a rule posting circuit exists.
+const RULE_FAMILIES = 5;
+const POSTING = 5;
+const RULE_WITHDRAW = 9;
+// Circuit ids live below 16 so the pool's 16-bit suspension mask holds every exit id.
+const ID_SPACE = 16;
 const PROOF_SYSTEM = ethers.id("test proof system");
 // A two-party module layout: two spent notes, four outputs, two module words.
 const MODULE = { nullifiers: 2, outputs: 4, extras: 2 };
@@ -207,14 +214,17 @@ async function raiseDelay(f: Fixture, delay: number) {
 }
 
 describe("Verifier registry: exits from one source, modules under the delay floors", function () {
-  it("reads the exit set from the pool's own circuit ids: withdraw alone", async function () {
+  it("reads the exit set from the pool's own circuit ids: withdraw and the rule withdraw, every id below 16", async function () {
     const f = await loadFixture(deployFixture);
-    expect(await f.registry.EXIT_CIRCUITS()).to.equal(1n << BigInt(WITHDRAW));
-    for (let c = 0; c < CIRCUIT_COUNT; c++)
+    expect(await f.registry.EXIT_CIRCUITS()).to.equal(
+      (1n << BigInt(WITHDRAW)) | (1n << BigInt(RULE_WITHDRAW)),
+    );
+    expect(await f.registry.CIRCUIT_COUNT()).to.equal(BigInt(ID_SPACE));
+    for (let c = 0; c < ID_SPACE; c++)
       expect(await f.registry.isExitCircuit(c), `circuit ${c}`).to.equal(
-        c === WITHDRAW,
+        c === WITHDRAW || c === RULE_WITHDRAW,
       );
-    expect(await f.registry.CIRCUIT_COUNT()).to.equal(BigInt(CIRCUIT_COUNT));
+    expect(await f.registry.isExitCircuit(ID_SPACE)).to.equal(false);
   });
 
   it("the guardian cannot remove the live withdraw verifier, nor can the governor", async function () {
@@ -751,5 +761,164 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     )
       .to.be.revertedWithCustomError(f.registry, "ModuleVerifierTaken")
       .withArgs(shared, f.controller);
+  });
+});
+
+describe("Verifier registry: the rule slots", function () {
+  const RULE_DEPOSIT = 8;
+  const RULE_LENGTH = { [RULE_DEPOSIT]: 12, [RULE_WITHDRAW]: 18 } as const;
+
+  async function registerAt(f: Fixture, circuitId: number, seed: number) {
+    const p = pair(seed, RULE_LENGTH[circuitId as keyof typeof RULE_LENGTH]);
+    const verifier = await deployPinned(p);
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("register", [
+        {
+          verifier,
+          circuitId,
+          statementVersion: 1,
+          proofSystem: PROOF_SYSTEM,
+          keyHash: ethers.id(`rule ${circuitId}`),
+        },
+        p.proof,
+        p.statement,
+      ]),
+    );
+    return verifier;
+  }
+
+  const activateCall = (f: Fixture, verifier: string) =>
+    f.registry.interface.encodeFunctionData("activate", [verifier]);
+
+  it("binds a pool whose rule slots are empty, and activates a rule verifier only once the rule withdraw is live", async function () {
+    const f = await loadFixture(deployFixture);
+    expect(await f.registry.liveVerifier(RULE_WITHDRAW)).to.equal(
+      ethers.ZeroAddress,
+    );
+    const ruleDeposit = await registerAt(f, RULE_DEPOSIT, 90);
+    const ruleWithdraw = await registerAt(f, RULE_WITHDRAW, 91);
+    await expect(govern(f, activateCall(f, ruleDeposit)))
+      .to.be.revertedWithCustomError(f.registry, "RuleExitNotLive")
+      .withArgs(RULE_DEPOSIT);
+
+    await govern(f, activateCall(f, ruleWithdraw));
+    await govern(f, activateCall(f, ruleDeposit));
+    expect(await f.pool.verifier(RULE_WITHDRAW)).to.equal(ruleWithdraw);
+    expect(await f.pool.verifier(RULE_DEPOSIT)).to.equal(ruleDeposit);
+
+    await expect(f.registry.connect(f.guardian).remove(ruleWithdraw))
+      .to.be.revertedWithCustomError(f.registry, "ExitVerifierProtected")
+      .withArgs(RULE_WITHDRAW, ruleWithdraw);
+    await f.registry.connect(f.guardian).remove(ruleDeposit);
+    expect(await f.pool.verifier(RULE_DEPOSIT)).to.equal(
+      await f.registry.heldShutVerifier(),
+    );
+  });
+
+  it("after the kernel freeze, adds a rule verifier into its reserved slot only after the notice, and no new id", async function () {
+    const f = await loadFixture(deployFixture);
+    await freezeKernel(f);
+    const afterNotice = async (data: string) => {
+      await expect(govern(f, data))
+        .to.be.revertedWithCustomError(f.registry, "AdditionNotAnnounced")
+        .withArgs(ethers.keccak256(data));
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("announce", [
+          ethers.keccak256(data),
+        ]),
+      );
+      return govern(f, data, POST_FREEZE_MIN_DELAY);
+    };
+    const registerCall = async (circuitId: number, seed: number) => {
+      const p = pair(seed, RULE_LENGTH[circuitId as keyof typeof RULE_LENGTH]);
+      const verifier = await deployPinned(p);
+      const data = f.registry.interface.encodeFunctionData("register", [
+        {
+          verifier,
+          circuitId,
+          statementVersion: 1,
+          proofSystem: PROOF_SYSTEM,
+          keyHash: ethers.id(`rule ${circuitId} after the freeze`),
+        },
+        p.proof,
+        p.statement,
+      ]);
+      return { verifier, data };
+    };
+
+    const ruleWithdraw = await registerCall(RULE_WITHDRAW, 93);
+    await afterNotice(ruleWithdraw.data);
+    await afterNotice(activateCall(f, ruleWithdraw.verifier));
+    const ruleDeposit = await registerCall(RULE_DEPOSIT, 94);
+    await afterNotice(ruleDeposit.data);
+    await afterNotice(activateCall(f, ruleDeposit.verifier));
+    expect(await f.pool.verifier(RULE_WITHDRAW)).to.equal(
+      ruleWithdraw.verifier,
+    );
+    expect(await f.pool.verifier(RULE_DEPOSIT)).to.equal(ruleDeposit.verifier);
+
+    const p = pair(95, 18);
+    const reserved = f.registry.interface.encodeFunctionData("register", [
+      {
+        verifier: await deployPinned(p),
+        circuitId: 6,
+        statementVersion: 1,
+        proofSystem: PROOF_SYSTEM,
+        keyHash: ethers.id("dual proof"),
+      },
+      p.proof,
+      p.statement,
+    ]);
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("announce", [
+        ethers.keccak256(reserved),
+      ]),
+    );
+    await expect(govern(f, reserved, POST_FREEZE_MIN_DELAY))
+      .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
+      .withArgs(6);
+  });
+
+  it("refuses every reserved id and reports each circuit's proof-time window", async function () {
+    const f = await loadFixture(deployFixture);
+    const p = pair(92, 18);
+    const verifier = await deployPinned(p);
+    for (const id of [6, 7, 13, 14, 15, 16]) {
+      await expect(
+        govern(
+          f,
+          f.registry.interface.encodeFunctionData("register", [
+            {
+              verifier,
+              circuitId: id,
+              statementVersion: 1,
+              proofSystem: PROOF_SYSTEM,
+              keyHash: ethers.id("reserved"),
+            },
+            p.proof,
+            p.statement,
+          ]),
+        ),
+        `id ${id}`,
+      )
+        .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
+        .withArgs(id);
+      await expect(f.registry.proofWindow(id))
+        .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
+        .withArgs(id);
+    }
+    for (let c = 0; c < CIRCUIT_COUNT; c++)
+      expect(await f.registry.proofWindow(c), `plain ${c}`).to.equal(0n);
+    for (let c = 0; c < RULE_FAMILIES; c++)
+      expect(await f.registry.statementLength(c | 8)).to.equal(
+        await f.registry.statementLength(c),
+      );
+    expect(await f.registry.statementLength(POSTING)).to.equal(10n);
+    expect(await f.registry.proofWindow(RULE_DEPOSIT)).to.equal(0n);
+    for (const c of [9, 10, 11, 12])
+      expect(await f.registry.proofWindow(c), `rule ${c}`).to.equal(900n);
   });
 });

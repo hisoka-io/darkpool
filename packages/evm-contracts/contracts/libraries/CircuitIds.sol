@@ -8,25 +8,52 @@ uint256 constant CIRCUIT_WITHDRAW = 1;
 uint256 constant CIRCUIT_TRANSFER = 2;
 uint256 constant CIRCUIT_JOIN = 3;
 uint256 constant CIRCUIT_SPLIT = 4;
+/// @dev The public payer posting circuit: a payee's proof over an escrow's terms, which completes its partial note.
 uint256 constant CIRCUIT_POSTING = 5;
-uint256 constant CIRCUIT_COUNT = 6;
+/// @dev Reserved for the second proof a large exit may need; no statement length yet.
+uint256 constant CIRCUIT_DUAL_PROOF = 6;
+
+/// @dev A family's rule id is its plain id with this bit set. A rule verifier proves its family's statement exactly
+///      (same length, same words), and opens or mints notes whose rule slot is non-zero. Every rule id starts held
+///      shut; a new kind ships as a replacement at the same id that opens every kind the old verifier opened.
+uint256 constant RULE_BIT = 8;
+uint256 constant CIRCUIT_RULE_DEPOSIT = CIRCUIT_DEPOSIT | RULE_BIT;
+uint256 constant CIRCUIT_RULE_WITHDRAW = CIRCUIT_WITHDRAW | RULE_BIT;
+uint256 constant CIRCUIT_RULE_TRANSFER = CIRCUIT_TRANSFER | RULE_BIT;
+uint256 constant CIRCUIT_RULE_JOIN = CIRCUIT_JOIN | RULE_BIT;
+uint256 constant CIRCUIT_RULE_SPLIT = CIRCUIT_SPLIT | RULE_BIT;
+/// @dev Reserved for rule notes funded by a public payer; no statement length until a rule posting circuit and its
+///      dispatch in the posting path exist.
+uint256 constant CIRCUIT_RULE_POSTING = CIRCUIT_POSTING | RULE_BIT;
+
+/// @dev The id space. Every id is below 16, so the pool's 16-bit suspension mask holds any exit id, and no id is ever
+///      added after the kernel freeze: a circuit is an id below this with a non-zero statement length.
+uint256 constant CIRCUIT_COUNT = 16;
 
 /// @dev The slot the verifier registry writes, through the same setter as a circuit's verifier, to make a keystore
 ///      the pool's spend keystore for good. Accepted only after the kernel freeze; never a circuit id.
 uint256 constant KEYSTORE_SLOT = type(uint256).max;
 
 /// @dev The circuits funds leave through, as a bit mask over circuit ids: their live verifier is never removed, only
-///      suspended inside the shared closure budget or replaced through the governor's delay.
-uint256 constant EXIT_CIRCUITS = 1 << CIRCUIT_WITHDRAW;
+///      suspended inside the shared closure budget or replaced through the governor's delay. The rule withdraw is the
+///      exit of every rule note, so no rule note depends on a path a pause can close.
+uint256 constant EXIT_CIRCUITS = (1 << CIRCUIT_WITHDRAW) |
+    (1 << CIRCUIT_RULE_WITHDRAW);
 
 /// @dev Byte c is the public-input count DarkPool parses for circuit c, which is the count its verifier checks:
-///      deposit 12, withdraw 18, transfer 26, join 16, split 22, posting 10.
+///      deposit 12, withdraw 18, transfer 26, join 16, split 22, posting 10, and the family's length for each rule
+///      id except rule posting. 0 = not a circuit.
 uint256 constant STATEMENT_LENGTHS = 12 |
     (18 << 8) |
     (26 << 16) |
     (16 << 24) |
     (22 << 32) |
-    (10 << 40);
+    (10 << 40) |
+    (12 << 64) |
+    (18 << 72) |
+    (26 << 80) |
+    (16 << 88) |
+    (22 << 96);
 
 /// @dev Byte c is the statement word that keys a relayer fee's pairing with an action of circuit c: a deposit's output
 ///      leaf (word 3), a posting's core (word 3), otherwise the first input nullifier (withdraw word 8; transfer, join
@@ -36,10 +63,28 @@ uint256 constant PAIRING_KEY_WORDS = 3 |
     (6 << 16) |
     (6 << 24) |
     (6 << 32) |
-    (3 << 40);
+    (3 << 40) |
+    (3 << 64) |
+    (8 << 72) |
+    (6 << 80) |
+    (6 << 88) |
+    (6 << 96);
+
+/// @dev Byte c is circuit c's proof-time window in minutes, 0 for none beyond the keystore's. A circuit with a window
+///      takes a spend only when its proof time is not after the block and at most that many minutes before it, so a
+///      rule's "before T" branch reads a time within the window of the block and its "after T" branch never opens
+///      early. Plain circuits keep the keystore window alone; a deposit statement carries no time.
+uint256 constant PROOF_WINDOW_MINUTES = (15 << 72) |
+    (15 << 80) |
+    (15 << 88) |
+    (15 << 96);
 
 /// @dev Words per settlement-module output note: leaf, eph_pub.x, 5-word ciphertext.
 uint256 constant MODULE_OUTPUT_WORDS = 7;
+
+function isCircuit(uint256 circuitId) pure returns (bool) {
+    return circuitId < CIRCUIT_COUNT && statementLength(circuitId) != 0;
+}
 
 function isExitCircuit(uint256 circuitId) pure returns (bool) {
     return circuitId < CIRCUIT_COUNT && (EXIT_CIRCUITS >> circuitId) & 1 == 1;
@@ -51,6 +96,10 @@ function statementLength(uint256 circuitId) pure returns (uint256) {
 
 function pairingKeyWord(uint256 circuitId) pure returns (uint256) {
     return (PAIRING_KEY_WORDS >> (8 * circuitId)) & 0xff;
+}
+
+function proofWindow(uint256 circuitId) pure returns (uint256) {
+    return ((PROOF_WINDOW_MINUTES >> (8 * circuitId)) & 0xff) * 1 minutes;
 }
 
 /// @dev The bound hash id of the Kage settle statement. Module statement ids start at 32, past every per-circuit table

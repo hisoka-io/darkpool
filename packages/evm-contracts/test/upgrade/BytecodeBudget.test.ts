@@ -10,9 +10,9 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 // Keyed by artifact path: every generated verifier declares `contract HonkVerifier`, so the NAME is not a key.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
-  "DarkPool.sol/DarkPool.json": 20462,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 24001,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 13614,
+  "DarkPool.sol/DarkPool.json": 20242,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 24024,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 13970,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16716,
   "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16928,
   "verifiers/TransferVerifier.sol/HonkVerifier.json": 16929,
@@ -24,6 +24,12 @@ const BUDGETS: Record<string, number> = {
   "verifiers/KeystoreRegisterVerifier.sol/HonkVerifier.json": 16313,
   "verifiers/KeystoreRotateVerifier.sol/HonkVerifier.json": 16717,
 };
+
+// Bench-only harnesses: never deployed, compiled hot to price code paths. Named one by one so a new oversized
+// artifact still fails the cap check.
+const BENCH_ONLY = new Set<string>([
+  "test/BreakGlassCostHarness.sol/BreakGlassCostHarness.json",
+]);
 
 const WARN_RATIO = 0.95;
 // DarkPool is the contract that grows with each feature; this floor keeps a later re-pin from spending its room silently.
@@ -62,7 +68,7 @@ function collectDeployed(): Deployed[] {
     }
   };
   walk(ARTIFACTS);
-  return found;
+  return found.filter((d) => !BENCH_ONLY.has(d.key));
 }
 
 describe("Deployed-bytecode budget (EIP-170)", function () {
@@ -83,6 +89,15 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       EIP_170_LIMIT - hit!.bytes,
       `DarkPool is ${hit!.bytes} bytes; move cold code into a linked library before re-pinning`,
     ).to.be.at.least(DARK_POOL_MIN_HEADROOM);
+  });
+
+  it("every bench-only exclusion names a compiled artifact", function () {
+    const keys = new Set(
+      readdirSync(join(ARTIFACTS, "test"), { recursive: true }).map(
+        (p) => `test/${String(p).split(/[\\/]/).join("/")}`,
+      ),
+    );
+    expect([...BENCH_ONLY].filter((k) => !keys.has(k))).to.deep.equal([]);
   });
 
   it("every budgeted contract is present in the artifacts", function () {
@@ -115,7 +130,7 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       );
     expect(tight).to.deep.equal([
       `Poseidon/Poseidon2.sol/Poseidon2.json = 24179 (98.4%)`,
-      `libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json = 24001 (97.7%)`,
+      `libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json = 24024 (97.8%)`,
     ]);
   });
 });

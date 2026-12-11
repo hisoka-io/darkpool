@@ -6,7 +6,7 @@ import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT, CIRCUIT_WITHDRAW, EXIT_CIRCUITS} from "../../contracts/libraries/CircuitIds.sol";
+import {CIRCUIT_SPLIT, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
@@ -28,8 +28,11 @@ address constant NEXT_COUNCIL = address(0xC0C1);
 /// @dev Gives the registry's governor an address with code; every governor call is pranked from it.
 contract GovernorAccount {}
 
-/// @dev The exit circuits the model tracks: withdraw alone (CircuitIds.EXIT_CIRCUITS).
-uint256 constant EXIT_COUNT = 1;
+/// @dev The exit circuits the model tracks: withdraw (index 0) and rule withdraw (index 1). Both share one suspension
+///      mask and one episode; setUp makes a rule withdraw verifier live so its slot can be suspended and replaced.
+uint256 constant EXIT_COUNT = 2;
+/// @dev Genesis covers the plain circuits, ids 0 to CIRCUIT_SPLIT; rule slots start empty.
+uint256 constant PLAIN_CIRCUITS = CIRCUIT_SPLIT + 1;
 
 /**
  * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit circuit)
@@ -100,9 +103,8 @@ contract ExitBudgetHandler {
         standby = _standby;
     }
 
-    /// @dev Withdraw is the one exit circuit; the index stays so the handler's model reads as a set.
-    function exitCircuit(uint256) public pure returns (uint256) {
-        return CIRCUIT_WITHDRAW;
+    function exitCircuit(uint256 i) public pure returns (uint256) {
+        return i % EXIT_COUNT == 0 ? CIRCUIT_WITHDRAW : CIRCUIT_RULE_WITHDRAW;
     }
 
     function hardPause(uint8 role) external {
@@ -326,10 +328,15 @@ contract ExitBudgetHandler {
         modelNext = block.timestamp + COOLDOWN;
     }
 
+    /// @dev Every withdraw passes the plain withdraw's exit check before dispatch, so a suspended plain withdraw also
+    ///      shuts the rule withdraw, inside the same episode.
     function modelClosed(uint256 i) public view returns (bool) {
+        uint256 k = i % EXIT_COUNT;
         return
             block.timestamp < modelEnd &&
-            (modelHardPaused || modelSuspended[i % EXIT_COUNT]);
+            (modelHardPaused ||
+                modelSuspended[0] ||
+                (k == 1 && modelSuspended[1]));
     }
 
     function _checkHolders() internal {
@@ -380,8 +387,19 @@ contract ExitBudgetHandler {
         return false;
     }
 
-    /// @dev Probes the one exit entrypoint; `c` names the circuit for the model.
-    function isClosed(uint256) public returns (bool) {
+    /// @dev Probes the withdraw entrypoint with an empty statement. A rule withdraw passes the same entry check and
+    ///      then the exit check for its own id after dispatch, which needs a proof bound to a live root and keystore,
+    ///      so that second check is read from `exitState`, the two values `_requireExitOpen` reads.
+    function isClosed(uint256 c) public returns (bool) {
+        if (_entryClosed()) return true;
+        if (c != CIRCUIT_RULE_WITHDRAW) return false;
+        (, , , , , uint256 closureEndsAt, uint256 suspendedExits) = pool
+            .exitState();
+        return
+            (suspendedExits >> c) & 1 != 0 && block.timestamp < closureEndsAt;
+    }
+
+    function _entryClosed() internal returns (bool) {
         bytes32[] memory empty = new bytes32[](0);
         IDarkPool.BoundContext memory ctx;
         bytes memory data = abi.encodeCall(
@@ -449,9 +467,11 @@ contract ExitBudgetInvariant {
             )
         );
         VerifierRegistry.Registration[]
-            memory genesis = new VerifierRegistry.Registration[](CIRCUIT_COUNT);
-        address[CIRCUIT_COUNT] memory v;
-        for (uint256 c; c < CIRCUIT_COUNT; ++c) {
+            memory genesis = new VerifierRegistry.Registration[](
+                PLAIN_CIRCUITS
+            );
+        address[PLAIN_CIRCUITS] memory v;
+        for (uint256 c; c < PLAIN_CIRCUITS; ++c) {
             v[c] = address(new StubVerifier());
             genesis[c] = VerifierRegistry.Registration({
                 verifier: v[c],
@@ -508,6 +528,11 @@ contract ExitBudgetInvariant {
             original,
             standby
         );
+        handler.replace(1);
+        require(
+            registry.liveVerifier(CIRCUIT_RULE_WITHDRAW) != address(0),
+            "rule withdraw not live"
+        );
         vm.warp(block.timestamp + 1 days);
     }
 
@@ -563,7 +588,11 @@ contract ExitBudgetInvariant {
 
     /// @dev A suspension holds an exit shut in the pool's clock, never by swapping its slot.
     function invariant_exitSlotsAlwaysHoldTheLiveVerifier() public view {
-        require(EXIT_CIRCUITS == 1 << CIRCUIT_WITHDRAW, "exit set moved");
+        require(
+            EXIT_CIRCUITS ==
+                (1 << CIRCUIT_WITHDRAW) | (1 << CIRCUIT_RULE_WITHDRAW),
+            "exit set moved"
+        );
         for (uint256 i; i < EXIT_COUNT; ++i) {
             uint256 c = handler.exitCircuit(i);
             address slot = pool.verifier(c);
@@ -572,6 +601,31 @@ contract ExitBudgetInvariant {
                 "an exit circuit's slot left its live verifier"
             );
         }
+    }
+
+    function test_handlerSeesTheRuleExitAndTheWithdrawCoupling() public {
+        handler.suspend(1, 0);
+        require(
+            handler.isClosed(CIRCUIT_RULE_WITHDRAW) &&
+                !handler.isClosed(CIRCUIT_WITHDRAW),
+            "a rule withdraw suspension missed its exit or shut withdraw"
+        );
+        handler.replace(1);
+        require(
+            !handler.isClosed(CIRCUIT_RULE_WITHDRAW),
+            "a rule withdraw replacement left its exit shut"
+        );
+        vm.warp(block.timestamp + COOLDOWN + 1);
+        handler.suspend(0, 0);
+        require(
+            handler.isClosed(CIRCUIT_WITHDRAW) &&
+                handler.isClosed(CIRCUIT_RULE_WITHDRAW),
+            "a withdraw suspension left the rule withdraw open"
+        );
+        require(
+            !handler.modelMismatch() && handler.episodes() == 2,
+            "the model drifted from the pool"
+        );
     }
 
     function test_handlerSeesAClosureAndItsEnd() public {

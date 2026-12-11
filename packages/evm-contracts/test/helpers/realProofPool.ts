@@ -11,6 +11,7 @@ import {
   proveWithdraw,
   type ProofData,
   type SelfOutput,
+  type WithdrawInputs,
 } from "@hisoka/prover";
 import {
   addressHandle,
@@ -95,6 +96,12 @@ export interface WithdrawProofArgs {
   actionParams?: string;
   /** The change output to prove; a fresh one when omitted. Passing an earlier proof's change re-proves its statement. */
   change?: SelfOutput;
+  /** The root time the proof claims in its time word; the pool's stamp of the root when omitted. */
+  rootTime?: bigint;
+  /** The compliance key the input was minted under; the pool's current key when omitted. */
+  cMint?: AffinePoint;
+  /** Proves the assembled inputs; the withdraw circuit when omitted (a rule circuit of the withdraw family otherwise). */
+  prove?: (inputs: WithdrawInputs) => Promise<ProofData>;
 }
 
 export class RealProofPool {
@@ -105,7 +112,8 @@ export class RealProofPool {
     readonly pool: DarkPool,
     readonly keystore: Keystore,
     readonly token: MockERC20,
-    readonly c: AffinePoint,
+    /** The pool's current compliance key: statements and new notes use it. Reassign after a rotation. */
+    public c: AffinePoint,
     readonly chainId: bigint,
     readonly asset: bigint,
     readonly mirror: PoolMirror,
@@ -250,19 +258,24 @@ export class RealProofPool {
     return keystoreOf(s, this.accountLeaf, this.ksTree.path(s.account.slot));
   }
 
-  /** The spend authority of `s` over message `m`: keys, keystore witness, the pool's compliance key, signature. */
-  async spender(s: Spender, m: bigint) {
+  /** The spend authority of `s` over message `m`: keys, keystore witness, the input's mint key, signature. */
+  async spender(s: Spender, m: bigint, cMint: AffinePoint = this.c) {
     return {
       ak: s.ak,
       nk: s.nk,
       keystore: this.ksWitness(s),
-      cMint: this.c,
+      cMint,
       signature: await sign(s, m),
     };
   }
 
   /** The spend prefix of a proof bound to `bound`, at the latest block over the mirror's root. */
-  async context(bound: bigint, hookRoot?: bigint, ksRoot?: string) {
+  async context(
+    bound: bigint,
+    hookRoot?: bigint,
+    ksRoot?: string,
+    rootTime?: bigint,
+  ) {
     const { context } = await spendContext({
       pool: this.pool,
       mirror: this.mirror,
@@ -271,7 +284,9 @@ export class RealProofPool {
       c: this.c,
       hookRoot,
     });
-    return context;
+    if (rootTime === undefined) return context;
+    const proofNow = context.timeWord & ((1n << 64n) - 1n);
+    return { ...context, timeWord: proofNow | (rootTime << 64n) };
   }
 
   async depositProof(
@@ -340,7 +355,12 @@ export class RealProofPool {
         args.actionParams ??
         withdrawActionParams(args.recipient, ethers.ZeroHash),
     });
-    const context = await this.context(b, args.hookRoot, args.ksRoot);
+    const context = await this.context(
+      b,
+      args.hookRoot,
+      args.ksRoot,
+      args.rootTime,
+    );
     const asset = args.input.note.assetId;
     const change =
       args.change ??
@@ -352,17 +372,17 @@ export class RealProofPool {
         packParents(args.input.index, 0n),
       ));
     const m = await messages.withdraw(
-      await spendNullifier(args.input, this.c),
+      await spendNullifier(args.input, args.cMint ?? this.c),
       await noteLeaf(change.note),
       args.value,
       asset,
       b,
     );
-    const proof = await proveWithdraw({
+    const proof = await (args.prove ?? proveWithdraw)({
       context,
       recipient: BigInt(args.recipient),
       withdrawValue: args.value,
-      spender: await this.spender(s, m),
+      spender: await this.spender(s, m, args.cMint),
       input: this.mirror.input(args.input),
       change,
     });

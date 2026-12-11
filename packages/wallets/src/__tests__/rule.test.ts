@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
 import {
   FR_MODULUS,
+  RULE_CARRY,
   RULE_KIND,
+  RULE_KIND_CARRY,
   RULE_WORDS,
   RuleFormatError,
   RuleKind,
@@ -67,5 +69,41 @@ describe("rule slot", () => {
     await expect(ruleHash(RULE_KIND.TIMELOCK, [FR_MODULUS])).rejects.toThrow(
       "not a canonical field element",
     );
+  });
+
+  it("pins every kind's carry rule, the same table as Noir rule.nr", () => {
+    expect(RULE_CARRY).toEqual({
+      CONSUMED: 1,
+      KEPT: 2,
+      UPDATED: 3,
+      PER_PART: 4,
+    });
+    expect([...RULE_KIND_CARRY]).toEqual([
+      [1n, 1],
+      [2n, 1],
+      [3n, 1],
+      [4n, 1],
+      [5n, 3],
+      [6n, 2],
+      [7n, 2],
+      [8n, 1],
+      [9n, 3],
+      [12n, 4],
+    ]);
+  });
+
+  it("pins every kind number; a number is never reused", () => {
+    expect(RULE_KIND).toEqual({
+      TIMELOCK: 1n,
+      HTLC: 2n,
+      INHERIT: 3n,
+      CLAWBACK: 4n,
+      VESTING: 5n,
+      POLICY: 6n,
+      CIRCLE: 7n,
+      ESCROW: 8n,
+      ORDER: 9n,
+      ALL_OF: 12n,
+    });
   });
 });
