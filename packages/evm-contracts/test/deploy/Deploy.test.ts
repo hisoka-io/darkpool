@@ -1,0 +1,383 @@
+import { expect } from "chai";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { ethers, network } from "hardhat";
+import { time } from "@nomicfoundation/hardhat-network-helpers";
+import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
+import {
+  NO_BOUND,
+  deploy,
+  kageModuleRegistration,
+  type DeployResult,
+  type GovernanceCall,
+  type ModuleLayout,
+} from "../../scripts/deploy";
+import { scheduledKageRegistrationProblems } from "../../scripts/check-kage-module";
+import { loadCircuitTable } from "../../scripts/circuit-table";
+
+// Grumpkin's generator (1, sqrt(-16)), y^2 = x^3 - 17 over BN254 Fr: a public key on the curve.
+const GRUMPKIN_G = [
+  "1",
+  "17631683881184975370165255887551781615748388533673675138860",
+];
+const STAGE0 = 7 * 24 * 3600;
+
+interface Record_ {
+  contracts: Record<string, string>;
+  keystore: { live: string; standby: string; seedRoot: string };
+  governance: {
+    timelock: string;
+    queue: {
+      calls: GovernanceCall[];
+      batch: {
+        targets: string[];
+        values: string[];
+        payloads: string[];
+        predecessor: string;
+        salt: string;
+        operationId: string;
+      };
+    };
+  };
+  verifierSlots: {
+    circuitId: number;
+    address: string | null;
+    heldShut: boolean;
+  }[];
+  kage: {
+    settlement: string;
+    verifier: string;
+    registrationQueued: boolean;
+    moduleLayout: Record<string, number>;
+  };
+}
+
+/** The message `body` rejects with; fails the test when it resolves. */
+async function failure(body: () => Promise<unknown>): Promise<string> {
+  try {
+    await body();
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+  expect.fail("expected a rejection");
+}
+
+async function quietly<T>(body: () => Promise<T>): Promise<T> {
+  const log = console.log;
+  console.log = () => undefined;
+  try {
+    return await body();
+  } finally {
+    console.log = log;
+  }
+}
+
+describe("deploy.ts on the in-process chain", function () {
+  this.timeout(600_000);
+  let snapshot: string;
+  let gov: HardhatEthersSigner;
+  let guardian: HardhatEthersSigner;
+  let council: HardhatEthersSigner;
+  let token: string;
+  let result: DeployResult;
+  let record: Record_;
+  const saved = {
+    config: process.env.DEPLOY_CONFIG,
+    dir: process.env.DEPLOYMENTS_DIR,
+  };
+
+  function writeConfig(inputs: Record<string, unknown>): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-config-"));
+    const file = path.join(dir, "hardhat.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ network: network.name, chainId: 31337, inputs }),
+    );
+    return file;
+  }
+
+  before(async function () {
+    snapshot = (await network.provider.send("evm_snapshot", [])) as string;
+    [, gov, guardian, council] = await ethers.getSigners();
+    const mock = await (
+      await ethers.getContractFactory("MockERC20")
+    ).deploy("Launch", "LCH", 6);
+    token = await mock.getAddress();
+    process.env.DEPLOY_CONFIG = writeConfig({
+      GOV_SAFE: gov.address,
+      GUARDIAN_SAFE: guardian.address,
+      SECURITY_COUNCIL_SAFE: council.address,
+      TIMELOCK_MIN_DELAY_SECS: STAGE0,
+      ADMIN_TRANSFER_DELAY_SECS: STAGE0,
+      KEYSTORE_ROOT_WINDOW_SECS: 21600,
+      COMPLIANCE_PUBLIC_KEY_X: GRUMPKIN_G[0],
+      COMPLIANCE_PUBLIC_KEY_Y: GRUMPKIN_G[1],
+      NOX_STACK: "off",
+      KAGE_MODULE: "on",
+      ENTRY_POLICY: "allowlist",
+      ENTRY_CAPS: { [token]: "1000000000" },
+    });
+    process.env.DEPLOYMENTS_DIR = fs.mkdtempSync(
+      path.join(os.tmpdir(), "deployments-"),
+    );
+    result = await quietly(() => deploy());
+    record = result.deployment as unknown as Record_;
+  });
+
+  after(async function () {
+    process.env.DEPLOY_CONFIG = saved.config;
+    process.env.DEPLOYMENTS_DIR = saved.dir;
+    if (saved.config === undefined) delete process.env.DEPLOY_CONFIG;
+    if (saved.dir === undefined) delete process.env.DEPLOYMENTS_DIR;
+    await network.provider.send("evm_revert", [snapshot]);
+  });
+
+  it("wires every circuit id from the table: generated verifiers live, rule ids held shut", async function () {
+    const table = loadCircuitTable();
+    const pool = await ethers.getContractAt(
+      "DarkPool",
+      record.contracts.darkPool,
+    );
+    const registry = await ethers.getContractAt(
+      "VerifierRegistry",
+      record.contracts.verifierRegistry,
+    );
+    expect(record.verifierSlots.map((s) => s.circuitId)).to.deep.equal(
+      table.slots.map((s) => s.circuitId),
+    );
+    for (const slot of record.verifierSlots) {
+      const want = slot.heldShut ? ethers.ZeroAddress : slot.address;
+      expect(
+        await pool.verifier(slot.circuitId),
+        `pool slot ${slot.circuitId}`,
+      ).to.equal(want);
+      expect(
+        await registry.liveVerifier(slot.circuitId),
+        `registry slot ${slot.circuitId}`,
+      ).to.equal(want);
+    }
+    expect(
+      record.verifierSlots.filter((s) => s.heldShut).map((s) => s.circuitId),
+    ).to.deep.equal([8, 9, 10, 11, 12]);
+  });
+
+  it("spends through the Keystore and seeds the successor from the root the live keystore holds", async function () {
+    const pool = await ethers.getContractAt(
+      "DarkPool",
+      record.contracts.darkPool,
+    );
+    const live = await ethers.getContractAt("Keystore", record.keystore.live);
+    const standby = await ethers.getContractAt(
+      "SeededKeystore",
+      record.keystore.standby,
+    );
+    expect((await pool.spendContext())[0]).to.equal(record.keystore.live);
+    expect(await standby.predecessor()).to.equal(record.keystore.live);
+    expect(await standby.seedRoot()).to.equal(await live.currentRoot());
+    expect(await standby.registerVerifier()).to.equal(
+      await live.registerVerifier(),
+    );
+    expect(await standby.rotateVerifier()).to.equal(
+      await live.rotateVerifier(),
+    );
+  });
+
+  it("leaves the deployer no power over the Timelock or the pool", async function () {
+    const [deployer] = await ethers.getSigners();
+    const timelock = await ethers.getContractAt(
+      "TimelockController",
+      record.governance.timelock,
+    );
+    const pool = await ethers.getContractAt(
+      "DarkPool",
+      record.contracts.darkPool,
+    );
+    for (const role of [
+      ethers.ZeroHash,
+      await timelock.PROPOSER_ROLE(),
+      await timelock.EXECUTOR_ROLE(),
+    ]) {
+      expect(await timelock.hasRole(role, deployer.address)).to.equal(false);
+    }
+    expect(
+      await pool.hasRole(await pool.UPGRADER_ROLE(), deployer.address),
+    ).to.equal(false);
+  });
+
+  it("queues the standby, the listings and the policy install as one Timelock batch the Gov Safe can execute", async function () {
+    const { calls, batch } = record.governance.queue;
+    expect(calls.map((c) => c.label)).to.deep.equal([
+      "set the seeded successor as the registry's standby keystore",
+      `list ${token} at 1000000000 raw units`,
+      "install the entry policy on the pool",
+    ]);
+    const timelock = await ethers.getContractAt(
+      "TimelockController",
+      record.governance.timelock,
+    );
+    expect(
+      await timelock.hashOperationBatch(
+        batch.targets,
+        batch.values,
+        batch.payloads,
+        batch.predecessor,
+        batch.salt,
+      ),
+    ).to.equal(batch.operationId);
+    const registry = await ethers.getContractAt(
+      "VerifierRegistry",
+      record.contracts.verifierRegistry,
+    );
+    const pool = await ethers.getContractAt(
+      "DarkPool",
+      record.contracts.darkPool,
+    );
+    const policy = await ethers.getContractAt(
+      "AssetEntryPolicy",
+      record.contracts.assetEntryPolicy,
+    );
+    expect(await registry.standbyKeystore()).to.equal(ethers.ZeroAddress);
+    expect(await pool.assetPolicy()).to.equal(ethers.ZeroAddress);
+
+    await timelock
+      .connect(gov)
+      .scheduleBatch(
+        batch.targets,
+        batch.values,
+        batch.payloads,
+        batch.predecessor,
+        batch.salt,
+        STAGE0,
+      );
+    await time.increase(STAGE0);
+    await timelock
+      .connect(gov)
+      .executeBatch(
+        batch.targets,
+        batch.values,
+        batch.payloads,
+        batch.predecessor,
+        batch.salt,
+      );
+
+    expect(await registry.standbyKeystore()).to.equal(record.keystore.standby);
+    expect(await pool.assetPolicy()).to.equal(
+      record.contracts.assetEntryPolicy,
+    );
+    const rule = await policy.ruleOf(token);
+    expect(rule.allowed).to.equal(true);
+    expect(rule.cap).to.equal(1_000_000_000n);
+
+    // The council's failover now reaches the seeded successor, and only it.
+    await registry.connect(council).failoverKeystore();
+    expect((await pool.spendContext())[0]).to.equal(record.keystore.standby);
+  });
+
+  it("deploys one Kage module on the pool and records its layout from the module", async function () {
+    const settlement = await ethers.getContractAt(
+      "KageSettlement",
+      record.kage.settlement,
+    );
+    const registry = await ethers.getContractAt(
+      "VerifierRegistry",
+      record.contracts.verifierRegistry,
+    );
+    expect(await settlement.DARK_POOL()).to.equal(record.contracts.darkPool);
+    expect(await registry.settlementModuleOf(record.kage.verifier)).to.equal(
+      ethers.ZeroAddress,
+    );
+    expect(record.kage.registrationQueued).to.equal(false);
+    expect(record.kage.moduleLayout).to.deep.equal({
+      nullifierCount: Number(await settlement.NULLIFIER_COUNT()),
+      outputCount: Number(await settlement.OUTPUT_COUNT()),
+      extraCount: Number(await settlement.EXTRA_COUNT()),
+      maxPast: Number(NO_BOUND),
+      maxFuture: Number(NO_BOUND),
+    });
+  });
+
+  it("checks a scheduled Kage registration call against the record", async function () {
+    const layout = Object.fromEntries(
+      Object.entries(record.kage.moduleLayout).map(([k, v]) => [k, BigInt(v)]),
+    ) as unknown as ModuleLayout;
+    const words =
+      3n +
+      5n * layout.nullifierCount +
+      layout.extraCount +
+      7n * layout.outputCount;
+    const preflight = {
+      proof: "0x01",
+      publicInputs: Array.from(
+        { length: Number(words) },
+        () => ethers.ZeroHash,
+      ),
+    };
+    const registryAddr = record.contracts.verifierRegistry;
+    const call = (l: ModuleLayout, verifier = record.kage.verifier) => {
+      const c = kageModuleRegistration(
+        registryAddr,
+        record.kage.settlement,
+        verifier,
+        l,
+        preflight,
+      );
+      return { target: c.target, value: 0n, data: c.data };
+    };
+    const check = (calls: { target: string; value: bigint; data: string }[]) =>
+      scheduledKageRegistrationProblems(
+        calls,
+        registryAddr,
+        record.kage.settlement,
+        record.kage.verifier,
+        layout,
+      );
+    expect(check([call(layout)])).to.deep.equal([]);
+    expect(
+      check([
+        { target: registryAddr, value: 0n, data: "0x1234" },
+        call(layout),
+      ]),
+    ).to.deep.equal([]);
+    expect(check([call({ ...layout, maxPast: 0n })])).to.deep.equal([
+      "maxPast is 0, expected 4294967295",
+    ]);
+    expect(
+      check([call(layout, record.contracts.revertingVerifier)])[0],
+    ).to.contain("module verifier is");
+    expect(check([call(layout), call(layout)])[0]).to.contain(
+      "2 settlement-module registrations",
+    );
+    expect(
+      check([{ ...call(layout), target: record.contracts.darkPool }])[0],
+    ).to.contain("expected VerifierRegistry");
+  });
+
+  it("aborts before the renounce when the topology is mis-wired", async function () {
+    process.env.DEPLOYMENTS_DIR = fs.mkdtempSync(
+      path.join(os.tmpdir(), "deployments-"),
+    );
+    const error = await failure(() =>
+      quietly(() =>
+        deploy({
+          afterGovernanceWiring: async (ctx) =>
+            ctx.grantCanceller(ctx.guardianSafe),
+        }),
+      ),
+    );
+    expect(error).to.contain(
+      "DarkPool PAUSER does NOT hold Timelock CANCELLER",
+    );
+  });
+
+  it("refuses a flag naming a public chain while connected to the local one", async function () {
+    process.env.DEPLOY_TO_CHAIN_ID = "11155111";
+    try {
+      expect(await failure(() => deploy())).to.contain(
+        "names a chain other than the connected local chain",
+      );
+    } finally {
+      delete process.env.DEPLOY_TO_CHAIN_ID;
+    }
+  });
+});

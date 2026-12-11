@@ -1,14 +1,31 @@
 /**
- * Fresh pre-mainnet deployment of the DarkPool + NOX contract set under governance.
+ * Fresh deployment of the Howl pool under governance, from one config file per network.
  *
- * Fresh deploy only: the 72 h exit guarantee (one shared closure budget for the hard pause and every exit-verifier
- * suspension) holds for a pool deployed by this script together with its VerifierRegistry. Every future pool is
- * deployed fresh. A live pool is never upgraded in place across the shared exit budget: an upgraded pool keeps its
- * old registry (VERIFIER_REGISTRY_ROLE administers itself), whose held-shut suspension the pool refuses, and records
- * no bound registry, so it grants the hard pause to no one. See docs/deploy.md.
+ * Inputs: deploy-config/<network>.json (or DEPLOY_CONFIG=<file>) holds every network value: role holders, delays,
+ * the compliance key source, caps, the Kage and Nox switches, gas limits. scripts/deploy-config.ts lists every input
+ * and its file format; an input still holding a "[[JAY: ...]]" placeholder stops the run before any transaction, and
+ * an input name set in the environment instead of the file is refused. No secret sits in any config or record.
  *
- * DarkPool, NoxRegistry, NoxRewardPool and KageRegistry are UUPS proxies initialized atomically (impl +
- * initialize in one tx); the other contracts are fixed deployments.
+ * Target: a default run reaches only the local chain 31337. Any other chain id needs DEPLOY_TO_CHAIN_ID=<that id>
+ * and a signer supplied at run time (scripts/deploy-target.ts); the network's own hardhat accounts are refused.
+ *
+ * What it deploys:
+ *   - the pool's verifiers from the circuit table computed from contracts/libraries/CircuitIds.sol
+ *     (scripts/circuit-table.ts): every live circuit id gets its generated verifier, every rule id starts held shut;
+ *   - the Keystore on its two generated verifiers, and a SeededKeystore successor started from the root the live
+ *     keystore holds, for the registry's standby;
+ *   - the Timelock, the VerifierRegistry (genesis = the table), DarkPool (UUPS, InitParams built from its ABI and
+ *     the table), BundleExecutor, GroupBoard and ComplianceRegistry;
+ *   - with KAGE_MODULE=on, KageRegistry (UUPS, a solver directory off the settle path) and one KageSettlement for
+ *     the one settle verifier;
+ *   - with ENTRY_POLICY on, an AssetEntryPolicy administered by the Timelock;
+ *   - with NOX_STACK=on, the Nox registry, reward pool, entry point and payment adapter.
+ *
+ * What it queues: every addition the deployer may not make (the registry's standby keystore, the Kage module
+ * registration through the registry, the entry policy's listings and its installation on the pool) is written to the
+ * record as one Timelock batch with its operation id. The Gov Safe schedules it after the deploy; until it executes,
+ * the pool takes no funds.
+ *
  * Governance:
  *   - OZ TimelockController (TIMELOCK_MIN_DELAY_SECS, default 7 days: the stage-0 exit window in
  *     GOVERNANCE_STAGES) holds DEFAULT_ADMIN + UPGRADER on every proxy and administers ComplianceRegistry.
@@ -16,90 +33,46 @@
  *     Timelock. OZ grants CANCELLER to every proposer in the constructor, so the holder set is asserted
  *     exhaustively rather than probed address by address.
  *   - Guardian Safe (2-of-3, out-of-band) holds the DarkPool PAUSER role (soft pause: withdraw stays open)
- *     and NOT the Timelock CANCELLER role. The pauser must not be able to veto its own unpause; see the
- *     wiring note at Step 8. Its VerifierRegistry powers only restrict without closing an exit.
+ *     and NOT the Timelock CANCELLER role. The pauser must not be able to veto its own unpause. Its VerifierRegistry
+ *     and AssetEntryPolicy powers only restrict.
  *   - Security council Safe (out-of-band) holds every switch that can block an exit: the DarkPool HARD_PAUSER
- *     role and the VerifierRegistry's exit-verifier suspension. They share one closure episode of at most 72 h,
- *     then a 72 h cooldown. It holds no Timelock role. Off test chains its threshold must exceed the guardian's
- *     and it shares no owner with the guardian Safe or the Gov Safe. The governor (Timelock) holds no closing
- *     switch.
- *   - The deploying EOA renounces all power before the script exits; every wiring assertion that can be
+ *     role, the VerifierRegistry's exit-verifier suspension and its keystore failover. They share one closure episode
+ *     of at most 72 h, then a 72 h cooldown. It holds no Timelock role. Off test chains its threshold must exceed the
+ *     guardian's and it shares no owner with the guardian Safe or the Gov Safe.
+ *   - The deploying key renounces all power before the script exits; every wiring assertion that can be
  *     evaluated beforehand runs in the preflight, so the renounce is the last irreversible act.
+ * Off test chains the three Safes have pairwise disjoint owners and none lists another as an owner, each needs a
+ * threshold of at least 2, no enabled module and no guard, and each must run the official Safe v1.3.0 or v1.4.1
+ * proxy code (SAFE_PROXY_CODE_HASHES) over an official singleton (SAFE_SINGLETONS).
  *
+ * Fresh deploy only: the 72 h exit guarantee (one shared closure budget for the hard pause and every exit-verifier
+ * suspension) holds for a pool deployed by this script together with its VerifierRegistry. See docs/deploy.md.
  * Upgrade runbook: before any on-chain upgrade, run `validateUpgrade` against the DEPLOYED
- *   .openzeppelin/<network>.json manifest on the fork job. The in-repo DarkPoolStorageBaseline anchors the
- *   CI gate but cannot see a MerkleTreeLib.Tree reshape (shared library); the deployed manifest anchors
- *   to real proxy storage and is the authoritative pre-upgrade storage-compat check.
- *   Every new DarkPool implementation ships with a freshly compiled and freshly deployed DarkPoolAdmin: it writes
- *   DarkPool's namespace structs with the field packing compiled into it, so a library address taken from an
- *   earlier record can write an older layout into the new one.
- *
- * Required env:
- *   GOV_SAFE       governance multisig (3-of-5), Timelock proposer + executor + canceller
- *   GUARDIAN_SAFE  guardian multisig (2-of-3), DarkPool pauser, NoxRegistry and KageRegistry slasher,
- *                  NoxRewardPool admin + distributor. Explicitly NOT a Timelock canceller.
- *   SECURITY_COUNCIL_SAFE  security council multisig (e.g. 3-of-5), DarkPool hard pauser and VerifierRegistry
- *                  security council (exit-verifier suspension); a third address, distinct from both Safes above.
- *                  Off test chains the three Safes have pairwise disjoint owners and none lists another of them
- *                  as an owner, the council's threshold must exceed the guardian's, and each Safe needs a
- *                  threshold of at least 2, no enabled module and no guard (warnings on test chains), and must run
- *                  the official Safe v1.3.0 or v1.4.1 proxy code (SAFE_PROXY_CODE_HASHES) over an official Safe
- *                  v1.3.0 or v1.4.1 singleton (SAFE_SINGLETONS).
- *   STAKING_TOKEN  ERC20 staking token. Required off local; a dev MockERC20 is deployed only on
- *                  hardhat/localhost, because it has an unpermissioned mint and NoxRegistry writes the
- *                  token once with no update path. Off test chains it must be the chain's WETH or USDC.
- * Required off the test chains (SHORT_DELAY_CHAIN_IDS), optional on them:
- *   COMPLIANCE_CEREMONY_FILE  the public transcript of the compliance-key DKG (scripts/compliance-ceremony.ts on a
- *                          test chain; one participant per member's machine for a launch). It is verified before
- *                          any transaction, binds the pool to its key C, sets the ComplianceRegistry threshold and
- *                          committee size, and is copied next to the record. No compliance secret touches this
- *                          machine. Off test chains this is the only accepted source.
- *   MIN_STAKE, MIN_STAKE_FLOOR  Nox stake and its permanent floor, in whole staking tokens (decimals read
- *                          from the token), e.g. 1000 or 0.5. Default 1 each on test chains.
- * Optional env:
- *   COMPLIANCE_PUBLIC_KEY_X, COMPLIANCE_PUBLIC_KEY_Y  test chains only: an existing compliance public key
- *   LOCAL_TEST_COMPLIANCE_SECRET_KEY  deterministic fixture accepted only by hardhat/localhost
- *   COMPLIANCE_THRESHOLD, COMPLIANCE_COMMITTEE_SIZE  ComplianceRegistry t and n (default 3 and 5); with a ceremony
- *                          they must equal the transcript's, or be unset
- *   SWAP_ROUTER            deploy UniswapAdaptor against this router
- *   FEE_ASSETS             comma-separated ERC20 addresses accepted for Nox execution fees; required off local,
- *                          and off test chains exactly the chain's USDC
- *   MULTISIG_VERIFIERS     "stub" or "real": what the four multisig circuit slots hold. Off test chains only
- *                          "stub" (a RevertingVerifier until the Timelock registers and activates the real ones
- *                          through the VerifierRegistry); default
- *                          "real" on test chains. While the stub holds them, every multisig action reverts,
- *                          including multisig Nox fee payments through the multisig payment adapter.
- *   KAGE_MODULE            "on" deploys the Kage settlement module (KageRegistry proxy + KageSettlement) and
- *                          writes the Timelock call that registers it; default "off", and refused off test chains
- *                          while the Kage launch is parked. With it on:
- *     KAGE_STAKING_TOKEN   solver stake token; required off local (local default: the Nox staking token)
- *     KAGE_MIN_STAKE, KAGE_MIN_STAKE_FLOOR  in whole tokens, scaled by its decimals (default 1 each on test chains)
- *     KAGE_EXIT_DELAY_SECS solver exit delay, at least 86400 (default 604800 = 7 days)
- *   TIMELOCK_MIN_DELAY_SECS    Timelock minimum delay in seconds (default 604800 = 7 days)
- *   ADMIN_TRANSFER_DELAY_SECS  AccessControlDefaultAdminRules DEFAULT_ADMIN transfer delay in seconds on
- *                              DarkPool, NoxRegistry and NoxRewardPool (default 604800 = 7 days)
- *   ALLOW_SHORT_GOVERNANCE_DELAY  "1" lets either delay go below the stage-0 minimum; accepted only on
- *                              SHORT_DELAY_CHAIN_IDS and refused under the launch rules.
- *   SKIP_EXPLORER_VERIFY   "true" skips block-explorer verification (forks and rehearsals)
- *   FORCE_LAUNCH_RULES     "1" makes chain 31337 (a hardhat fork rehearsal) enforce every launch-chain refusal,
- *                          evaluated for the forked chain when Hardhat reports a fork of a non-test chain, else
- *                          for 31337 itself, which has no token row and so refuses any staking or fee token
- *   ALLOW_REDEPLOY         "true" deploys even though <network>-latest.json exists; refused otherwise off local
- *   DEPLOYMENTS_DIR        where the record, the latest pointer and the ceremony copy land (default deployments/)
+ *   .openzeppelin/<network>.json manifest. Every new DarkPool implementation ships with a freshly compiled and freshly
+ *   deployed DarkPoolAdmin: it writes DarkPool's namespace structs with the field packing compiled into it.
  *
  * Manual check before a launch deploy (docs/deploy.md): for each of GOV_SAFE, GUARDIAN_SAFE and
  *   SECURITY_COUNCIL_SAFE, read getOwners() and getThreshold() from the chain by hand and compare them with the
  *   intended signer list, confirm the Safe's creation transaction called setup() with `to` the zero address and
  *   empty `data`, read nonce() (0, or every executed transaction a plain call, never a delegatecall), and check the
- *   signers of any owner that is a contract. This run hands every role to those three Safes. Its own Safe checks
- *   prove the official proxy and singleton code and read the getters; setup() and any later delegatecall transaction
- *   write the storage those getters read and can add owners or modules they do not list.
+ *   signers of any owner that is a contract.
+ *
+ * Run modes (environment, not network values): FORCE_LAUNCH_RULES=1 (a fork rehearsal under 31337 enforces the
+ * launch rules), ALLOW_REDEPLOY=true, SKIP_EXPLORER_VERIFY=true, LOG_QUERY_MAX_BLOCKS, DEPLOYMENTS_DIR.
  *
  * Usage:
- *   GOV_SAFE=0x.. GUARDIAN_SAFE=0x.. SECURITY_COUNCIL_SAFE=0x.. npx hardhat run scripts/deploy.ts --network <net>
+ *   npx hardhat run scripts/deploy.ts --network localhost
+ *   DEPLOY_TO_CHAIN_ID=<id> DEPLOY_SIGNER_KEY_FILE=<file> npx hardhat run scripts/deploy.ts --network <net>
  */
 
-import { artifacts, config, ethers, network, upgrades, run } from "hardhat";
+import {
+  artifacts,
+  config as hardhatConfig,
+  ethers,
+  network,
+  upgrades,
+  run,
+} from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
@@ -112,7 +85,7 @@ import {
   verifyTranscript,
   type CeremonyTranscript,
 } from "@hisoka/wallets/threshold";
-import type { BaseContract } from "ethers";
+import type { BaseContract, Interface, Signer } from "ethers";
 import {
   DARK_POOL_LIBRARIES,
   darkPoolLinkProblems,
@@ -120,6 +93,24 @@ import {
   libraryCodeProblems,
   type DarkPoolLibraryName,
 } from "./darkpool-libraries";
+import {
+  CIRCUIT_IDS_SOURCE,
+  generatedVerifier,
+  initFieldOf,
+  loadCircuitTable,
+  registryStatementLength,
+  type CircuitSlot,
+  type CircuitTable,
+  type VerifierArtifact,
+} from "./circuit-table";
+import {
+  configReader,
+  envReader,
+  loadDeployConfig,
+  type DeployInput,
+  type InputReader,
+} from "./deploy-config";
+import { resolveDeployTarget, runTimeSigner } from "./deploy-target";
 
 const BN254_FR = Fr.MODULUS;
 /** A compliance key: an affine Grumpkin point (x, y) over BN254 Fr. */
@@ -145,7 +136,7 @@ const UINT48_MAX = 2n ** 48n - 1n;
 // The test chains: the in-process chain, Arbitrum Sepolia, Sepolia and Avalanche Fuji. A delay below the production
 // default is a testnet affordance; anywhere else it would hand governance an instant path around the review window.
 // Every other launch-chain rule below (fee asset, staking token, stake amounts, compliance key source, Safe owners and
-// controls, multisig verifier stub) is likewise relaxed only here.
+// controls) is likewise relaxed only here.
 const IN_PROCESS_CHAIN_ID = 31337n;
 const AVALANCHE_FUJI_CHAIN_ID = 43113n;
 const SHORT_DELAY_CHAIN_IDS: ReadonlySet<bigint> = new Set([
@@ -181,8 +172,11 @@ export function isTestChain(chainId: bigint): boolean {
  * test chains and under FORCE_LAUNCH_RULES=1, so a launch can never carry it, and any other value is refused so a typo
  * fails loudly.
  */
-export function shortGovernanceDelayAllowed(chainId: bigint): boolean {
-  const raw = (process.env.ALLOW_SHORT_GOVERNANCE_DELAY ?? "").trim();
+export function shortGovernanceDelayAllowed(
+  chainId: bigint,
+  read: InputReader = envReader,
+): boolean {
+  const raw = (read("ALLOW_SHORT_GOVERNANCE_DELAY") ?? "").trim();
   if (raw !== "" && raw !== "1") {
     throw new Error(
       `ALLOW_SHORT_GOVERNANCE_DELAY=${raw} must be "1" or unset.`,
@@ -428,11 +422,12 @@ export function stakeAmounts(
   chainId: bigint,
   decimals: bigint,
   prefix: "" | "KAGE_" = "",
+  input: InputReader = envReader,
 ): { minStake: bigint; minStakeFloor: bigint } {
-  const minStakeName = `${prefix}MIN_STAKE`;
-  const floorName = `${prefix}MIN_STAKE_FLOOR`;
-  const read = (name: string): bigint => {
-    const raw = process.env[name];
+  const minStakeName = `${prefix}MIN_STAKE` as const;
+  const floorName = `${prefix}MIN_STAKE_FLOOR` as const;
+  const read = (name: typeof minStakeName | typeof floorName): bigint => {
+    const raw = input(name);
     if (raw === undefined || raw.trim() === "") {
       if (!isTestChain(chainId)) {
         throw new Error(
@@ -740,27 +735,6 @@ async function readSafe(
   }
 }
 
-export type MultisigVerifierMode = "stub" | "real";
-
-/**
- * What the four multisig circuit slots hold. Off the test chains they hold a RevertingVerifier until production
- * DKG, after which the Timelock registers and activates the real verifiers through the VerifierRegistry.
- */
-export function multisigVerifierMode(chainId: bigint): MultisigVerifierMode {
-  const raw = (process.env.MULTISIG_VERIFIERS ?? "").trim();
-  if (raw !== "" && raw !== "stub" && raw !== "real") {
-    throw new Error(`MULTISIG_VERIFIERS=${raw} must be "stub" or "real".`);
-  }
-  if (isTestChain(chainId)) return raw === "stub" ? "stub" : "real";
-  if (raw === "real") {
-    throw new Error(
-      `MULTISIG_VERIFIERS=real is refused on chain id ${chainId}; the multisig slots ship the RevertingVerifier ` +
-        "and the Timelock activates the real verifiers through the VerifierRegistry after production DKG.",
-    );
-  }
-  return "stub";
-}
-
 function fieldCoordinate(name: string, raw: string): bigint {
   let value: bigint;
   try {
@@ -774,21 +748,43 @@ function fieldCoordinate(name: string, raw: string): bigint {
   return value;
 }
 
-// Kage's registration tuple: two spent notes (taker, maker), four minted self-notes, no module words, and a proof
-// timestamp that may not lie in the past, so a swap settles before its intent expires or not at all.
-export const KAGE_MODULE_LAYOUT = {
-  nullifierCount: 2n,
-  outputCount: 4n,
-  extraCount: 0n,
-  maxPast: 0n,
-  maxFuture: 2n ** 32n - 1n,
-} as const;
-const KAGE_MIN_EXIT_DELAY = 86400n;
-const KAGE_DEFAULT_EXIT_DELAY = 7n * 86400n;
+/** A module timestamp bound of 2^32 - 1: the pool reads it as no bound beyond each party's own spend window. */
+export const NO_BOUND = 2n ** 32n - 1n;
 
-/** "on" deploys the Kage module; refused off the test chains while the Kage launch is parked. */
-export function kageModuleEnabled(chainId: bigint): boolean {
-  const raw = (process.env.KAGE_MODULE ?? "").trim();
+/**
+ * The registration a settlement module is installed with. The counts are the module's own constants, never a copy
+ * kept here: Kage spends two notes (taker, maker), mints six (each party's two self-notes and fee note) and opens six
+ * module words (the two terms words and the two fee tags, two words each). Both timestamp bounds are open, because the
+ * pool already checks each party's proof time against its keystore window and the module refuses an expired intent.
+ */
+export interface ModuleLayout {
+  readonly nullifierCount: bigint;
+  readonly outputCount: bigint;
+  readonly extraCount: bigint;
+  readonly maxPast: bigint;
+  readonly maxFuture: bigint;
+}
+
+export async function kageModuleLayout(
+  settlement: BaseContract,
+): Promise<ModuleLayout> {
+  const read = async (name: string): Promise<bigint> =>
+    BigInt(await settlement.getFunction(name)());
+  return {
+    nullifierCount: await read("NULLIFIER_COUNT"),
+    outputCount: await read("OUTPUT_COUNT"),
+    extraCount: await read("EXTRA_COUNT"),
+    maxPast: NO_BOUND,
+    maxFuture: NO_BOUND,
+  };
+}
+
+/** "on" deploys the Kage settlement module; refused off the test chains while the Kage launch is parked. */
+export function kageModuleEnabled(
+  chainId: bigint,
+  read: InputReader = envReader,
+): boolean {
+  const raw = (read("KAGE_MODULE") ?? "").trim();
   if (raw !== "" && raw !== "on" && raw !== "off") {
     throw new Error(`KAGE_MODULE=${raw} must be "on" or "off".`);
   }
@@ -802,8 +798,11 @@ export function kageModuleEnabled(chainId: bigint): boolean {
   return true;
 }
 
-export function kageExitDelay(): bigint {
-  const raw = process.env.KAGE_EXIT_DELAY_SECS;
+const KAGE_MIN_EXIT_DELAY = 86400n;
+const KAGE_DEFAULT_EXIT_DELAY = 7n * 86400n;
+
+export function kageExitDelay(read: InputReader = envReader): bigint {
+  const raw = read("KAGE_EXIT_DELAY_SECS");
   if (raw === undefined || raw.trim() === "") return KAGE_DEFAULT_EXIT_DELAY;
   if (!/^[0-9]+$/.test(raw.trim())) {
     throw new Error(
@@ -819,39 +818,124 @@ export function kageExitDelay(): bigint {
   return value;
 }
 
-/** The Timelock call that registers `settlement` as the Kage module on `darkPool`. */
+/** A valid settle proof and its statement: the registry's preflight checks the module verifier against it. */
+export interface ModulePreflight {
+  readonly proof: string;
+  readonly publicInputs: readonly string[];
+}
+
+/** Reads a preflight file ({ "proof": "0x..", "publicInputs": ["0x..", ...] }) and checks its statement length. */
+export function readModulePreflight(
+  file: string,
+  layout: ModuleLayout,
+): ModulePreflight {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    throw new Error(
+      `KAGE_PREFLIGHT_FILE ${file} cannot be read as JSON: ${detail}`,
+    );
+  }
+  const { proof, publicInputs } = (doc ?? {}) as {
+    proof?: unknown;
+    publicInputs?: unknown;
+  };
+  const word = /^0x[0-9a-fA-F]{64}$/;
+  if (
+    typeof proof !== "string" ||
+    !/^0x([0-9a-fA-F]{2})+$/.test(proof) ||
+    !Array.isArray(publicInputs) ||
+    !publicInputs.every((w) => typeof w === "string" && word.test(w))
+  ) {
+    throw new Error(
+      `KAGE_PREFLIGHT_FILE ${file} must hold { "proof": "0x<bytes>", "publicInputs": ["0x<32 bytes>", ...] }.`,
+    );
+  }
+  const expected =
+    3n +
+    5n * layout.nullifierCount +
+    layout.extraCount +
+    MODULE_OUTPUT_WORDS * layout.outputCount;
+  if (BigInt(publicInputs.length) !== expected) {
+    throw new Error(
+      `KAGE_PREFLIGHT_FILE ${file} holds ${publicInputs.length} public inputs; the module's layout needs ${expected}.`,
+    );
+  }
+  return { proof, publicInputs: publicInputs as string[] };
+}
+
+/** Words per settlement-module output note (CircuitIds.sol MODULE_OUTPUT_WORDS): leaf, eph_pub.x, 5-word ciphertext. */
+const MODULE_OUTPUT_WORDS = 7n;
+
+const REGISTER_MODULE = new ethers.Interface([
+  "function registerSettlementModule(address controller, address moduleVerifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture, bytes validProof, bytes32[] validStatement)",
+]);
+
+/** The governor's call that registers `settlement` on the pool through the verifier registry. */
 export function kageModuleRegistration(
-  darkPool: string,
+  registry: string,
   settlement: string,
   kageVerifier: string,
-): { target: string; value: string; data: string } {
-  const iface = new ethers.Interface([
-    "function registerSettlementModule(address controller, address moduleVerifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture)",
-  ]);
-  const l = KAGE_MODULE_LAYOUT;
+  layout: ModuleLayout,
+  preflight: ModulePreflight,
+): GovernanceCall {
   return {
-    target: darkPool,
+    label: "register the Kage settlement module",
+    target: registry,
     value: "0",
-    data: iface.encodeFunctionData("registerSettlementModule", [
+    data: REGISTER_MODULE.encodeFunctionData("registerSettlementModule", [
       settlement,
       kageVerifier,
-      l.nullifierCount,
-      l.outputCount,
-      l.extraCount,
-      l.maxPast,
-      l.maxFuture,
+      layout.nullifierCount,
+      layout.outputCount,
+      layout.extraCount,
+      layout.maxPast,
+      layout.maxFuture,
+      preflight.proof,
+      [...preflight.publicInputs],
     ]),
   };
 }
 
+/** Decodes a registry call as a module registration; null when it is another call. */
+export function decodeModuleRegistration(data: string): {
+  readonly controller: string;
+  readonly verifier: string;
+  readonly layout: ModuleLayout;
+} | null {
+  const fragment = REGISTER_MODULE.getFunction("registerSettlementModule");
+  if (
+    fragment === null ||
+    ethers.dataLength(data) < 4 ||
+    ethers.dataSlice(data, 0, 4) !== fragment.selector
+  )
+    return null;
+  const args = REGISTER_MODULE.decodeFunctionData(fragment, data);
+  return {
+    controller: ethers.getAddress(String(args[0])),
+    verifier: ethers.getAddress(String(args[1])),
+    layout: {
+      nullifierCount: BigInt(args[2]),
+      outputCount: BigInt(args[3]),
+      extraCount: BigInt(args[4]),
+      maxPast: BigInt(args[5]),
+      maxFuture: BigInt(args[6]),
+    },
+  };
+}
+
 /**
- * Compares the module DarkPool holds for `settlement` with the Kage layout. Run once the Timelock has executed the
- * registration: settle-before-expiry depends on `maxPast == 0`, and a controller can never re-register.
+ * Compares the module DarkPool holds for `settlement`, and the registry's record of its verifier, with the layout.
+ * Run once the Timelock has executed the registration; a controller registers once.
  */
 export async function kageModuleProblems(
   darkPool: BaseContract,
+  registry: BaseContract,
   settlement: string,
   kageVerifier: string,
+  layout: ModuleLayout,
 ): Promise<string[]> {
   const m = (await darkPool.getFunction("settlementModule")(settlement)) as {
     verifier: string;
@@ -862,23 +946,27 @@ export async function kageModuleProblems(
     maxFuture: bigint;
     active: boolean;
   };
-  const problems: string[] = [];
   if (m.verifier === ethers.ZeroAddress) {
     return [`no settlement module is registered for ${settlement}`];
   }
+  const problems: string[] = [];
   if (m.verifier !== kageVerifier) {
     problems.push(`module verifier is ${m.verifier}, expected ${kageVerifier}`);
   }
-  for (const field of Object.keys(
-    KAGE_MODULE_LAYOUT,
-  ) as (keyof typeof KAGE_MODULE_LAYOUT)[]) {
-    if (BigInt(m[field]) !== KAGE_MODULE_LAYOUT[field]) {
-      problems.push(
-        `${field} is ${m[field]}, expected ${KAGE_MODULE_LAYOUT[field]}`,
-      );
+  for (const field of Object.keys(layout) as (keyof ModuleLayout)[]) {
+    if (BigInt(m[field]) !== layout[field]) {
+      problems.push(`${field} is ${m[field]}, expected ${layout[field]}`);
     }
   }
   if (!m.active) problems.push("module is not active");
+  const holder = String(
+    await registry.getFunction("settlementModuleOf")(kageVerifier),
+  );
+  if (ethers.getAddress(holder) !== ethers.getAddress(settlement)) {
+    problems.push(
+      `the registry records ${holder} as the module of verifier ${kageVerifier}, expected ${settlement}`,
+    );
+  }
   return problems;
 }
 
@@ -946,9 +1034,13 @@ function readCeremony(file: string): ComplianceCeremony {
 export async function resolveComplianceKey(
   chainId: bigint,
   isLocal: boolean,
+  read: InputReader = envReader,
 ): Promise<ComplianceKey> {
-  const env = (name: string): string | undefined => {
-    const raw = process.env[name];
+  const env = (
+    name: DeployInput | "COMPLIANCE_SECRET_KEY",
+  ): string | undefined => {
+    const raw =
+      name === "COMPLIANCE_SECRET_KEY" ? process.env[name] : read(name);
     return raw === undefined || raw.trim() === "" ? undefined : raw;
   };
   if (env("COMPLIANCE_SECRET_KEY") !== undefined) {
@@ -1036,12 +1128,15 @@ export async function resolveComplianceKey(
  * The ComplianceRegistry's t and n. With a ceremony they are the transcript's, and an explicit env value that
  * disagrees is refused rather than silently overridden.
  */
-export function committeeShape(compliance: ComplianceKey): {
+export function committeeShape(
+  compliance: ComplianceKey,
+  read: InputReader = envReader,
+): {
   readonly threshold: bigint;
   readonly committeeSize: bigint;
 } {
-  const threshold = positiveUint256("COMPLIANCE_THRESHOLD", "3");
-  const committeeSize = positiveUint256("COMPLIANCE_COMMITTEE_SIZE", "5");
+  const threshold = positiveUint256("COMPLIANCE_THRESHOLD", "3", read);
+  const committeeSize = positiveUint256("COMPLIANCE_COMMITTEE_SIZE", "5", read);
   if (compliance.ceremony === null) {
     if (threshold > committeeSize) {
       throw new Error(
@@ -1056,7 +1151,7 @@ export function committeeShape(compliance: ComplianceKey): {
     ["COMPLIANCE_THRESHOLD", threshold, t],
     ["COMPLIANCE_COMMITTEE_SIZE", committeeSize, n],
   ] as const) {
-    const explicit = (process.env[name] ?? "").trim() !== "";
+    const explicit = (read(name) ?? "").trim() !== "";
     if (explicit && value !== expected) {
       throw new Error(
         `${name}=${value} disagrees with the ceremony transcript (${expected}); unset it or run a matching ceremony.`,
@@ -1102,10 +1197,12 @@ const ADMIN_SLOT =
 
 const DEFAULT_ADMIN_ROLE = ethers.ZeroHash;
 
-function requireSafeAddress(name: string): string {
-  const raw = process.env[name];
+function requireSafeAddress(name: DeployInput, read: InputReader): string {
+  const raw = read(name);
   if (!raw) {
-    throw new Error(`${name} is not set; supply the multisig address in env.`);
+    throw new Error(
+      `${name} is not set; give the Safe address in the network's deploy config.`,
+    );
   }
   if (!ethers.isAddress(raw)) {
     throw new Error(`${name}=${raw} is not a valid address.`);
@@ -1117,8 +1214,8 @@ function requireSafeAddress(name: string): string {
   return addr;
 }
 
-function optionalAddress(name: string): string | null {
-  const raw = process.env[name];
+function optionalAddress(name: DeployInput, read: InputReader): string | null {
+  const raw = read(name);
   if (raw === undefined || raw.trim() === "") return null;
   if (!ethers.isAddress(raw)) {
     throw new Error(`${name} is not a valid address: ${raw}`);
@@ -1130,8 +1227,11 @@ function optionalAddress(name: string): string | null {
   return address;
 }
 
-function configuredFeeAssets(isLocal: boolean): string[] | null {
-  const raw = process.env.FEE_ASSETS;
+function configuredFeeAssets(
+  isLocal: boolean,
+  read: InputReader,
+): string[] | null {
+  const raw = read("FEE_ASSETS");
   if (raw === undefined || raw.trim() === "") {
     if (!isLocal) {
       throw new Error(
@@ -1168,10 +1268,14 @@ function configuredFeeAssets(isLocal: boolean): string[] | null {
   return assets;
 }
 
-function positiveUint256(name: string, fallback: string): bigint {
+function positiveUint256(
+  name: DeployInput,
+  fallback: string,
+  read: InputReader,
+): bigint {
   let value: bigint;
   try {
-    value = BigInt(process.env[name] ?? fallback);
+    value = BigInt(read(name) ?? fallback);
   } catch {
     throw new Error(`${name} must be an unsigned decimal integer.`);
   }
@@ -1182,8 +1286,12 @@ function positiveUint256(name: string, fallback: string): bigint {
   return value;
 }
 
-function governanceDelay(name: string, max: bigint): bigint {
-  const raw = process.env[name];
+function governanceDelay(
+  name: DeployInput,
+  max: bigint,
+  read: InputReader,
+): bigint {
+  const raw = read(name);
   if (raw === undefined || raw.trim() === "") return DEFAULT_GOVERNANCE_DELAY;
   if (!/^[0-9]+$/.test(raw.trim())) {
     throw new Error(
@@ -1199,19 +1307,24 @@ function governanceDelay(name: string, max: bigint): bigint {
  * Reads TIMELOCK_MIN_DELAY_SECS and ADMIN_TRANSFER_DELAY_SECS. A delay below the stage-0 minimum needs
  * ALLOW_SHORT_GOVERNANCE_DELAY=1, which only SHORT_DELAY_CHAIN_IDS accept.
  */
-export function governanceDelays(chainId: bigint): {
+export function governanceDelays(
+  chainId: bigint,
+  read: InputReader = envReader,
+): {
   timelockMinDelay: bigint;
   adminTransferDelay: bigint;
 } {
   const timelockMinDelay = governanceDelay(
     "TIMELOCK_MIN_DELAY_SECS",
     ethers.MaxUint256,
+    read,
   );
   const adminTransferDelay = governanceDelay(
     "ADMIN_TRANSFER_DELAY_SECS",
     UINT48_MAX,
+    read,
   );
-  const shortAllowed = shortGovernanceDelayAllowed(chainId);
+  const shortAllowed = shortGovernanceDelayAllowed(chainId, read);
   for (const [name, value] of [
     ["TIMELOCK_MIN_DELAY_SECS", timelockMinDelay],
     ["ADMIN_TRANSFER_DELAY_SECS", adminTransferDelay],
@@ -1233,65 +1346,131 @@ export function governanceDelays(chainId: bigint): {
   return { timelockMinDelay, adminTransferDelay };
 }
 
-export interface VerifierSpec {
-  /** Key in the deployment record's `contracts`. */
-  readonly key: string;
+/** A contract the deploy places once by its source: a generated verifier or the reverting stub. */
+export interface Deployable {
   readonly source: string;
   readonly contract: string;
+  /** The record's label, and with its first letter lowered the key in the record's `contracts`. */
+  readonly name: string;
 }
 
-const honk = (key: string, file: string): VerifierSpec => ({
-  key,
-  source: `contracts/verifiers/${file}.sol`,
-  contract: "HonkVerifier",
-});
+const CONTRACTS_ROOT = path.join(__dirname, "..");
 
-// Index = circuit id; the order MUST match the circuit-id constants in DarkPool.sol (deposit=0 .. join_multisig=9).
-// There is no deposit_multisig verifier: deposit is unified and mints a MULTISIG note from a private witness.
-export const CIRCUIT_VERIFIERS: readonly VerifierSpec[] = [
-  honk("depositVerifier", "DepositVerifier"),
-  honk("withdrawVerifier", "WithdrawVerifier"),
-  honk("transferVerifier", "TransferVerifier"),
-  honk("joinVerifier", "JoinVerifier"),
-  honk("splitVerifier", "SplitVerifier"),
-  honk("postingVerifier", "PostingVerifier"),
-  honk("withdrawMultisigVerifier", "WithdrawMultisigVerifier"),
-  honk("transferMultisigVerifier", "TransferMultisigVerifier"),
-  honk("splitMultisigVerifier", "SplitMultisigVerifier"),
-  honk("joinMultisigVerifier", "JoinMultisigVerifier"),
-];
-export const MULTISIG_CIRCUIT_IDS: ReadonlySet<number> = new Set([6, 7, 8, 9]);
-export const KAGE_VERIFIER: VerifierSpec = honk("kageVerifier", "KageVerifier");
-export const REVERTING_VERIFIER: VerifierSpec = {
-  key: "revertingVerifier",
+function requireGenerated(stem: string, circuit: string): VerifierArtifact {
+  const spec = generatedVerifier(CONTRACTS_ROOT, stem, circuit);
+  if (spec === null) {
+    throw new Error(
+      `contracts/verifiers/${stem}.sol is missing; regenerate the verifiers before deploying.`,
+    );
+  }
+  return spec;
+}
+
+/** The keystore's two verifiers and the Kage settle verifier: generated like the circuit verifiers, outside the
+ *  pool's circuit table (the keystore is its own contract, the settle verifier serves a settlement module). */
+export const KEYSTORE_REGISTER_VERIFIER = requireGenerated(
+  "KeystoreRegisterVerifier",
+  "keystore_register",
+);
+export const KEYSTORE_ROTATE_VERIFIER = requireGenerated(
+  "KeystoreRotateVerifier",
+  "keystore_rotate",
+);
+export const KAGE_VERIFIER = requireGenerated("KageVerifier", "swap_settle");
+export const REVERTING_VERIFIER: Deployable = {
   source: "contracts/verifiers-stub/RevertingVerifier.sol",
   contract: "RevertingVerifier",
+  name: "RevertingVerifier",
 };
 
-function verifierName(spec: VerifierSpec): string {
-  return path.basename(spec.source, ".sol");
+export function recordKey(spec: Deployable): string {
+  return `${spec.name.charAt(0).toLowerCase()}${spec.name.slice(1)}`;
 }
 
-function requireDeployed(
-  deployed: ReadonlyMap<VerifierSpec, string>,
-  spec: VerifierSpec,
-): string {
-  const address = deployed.get(spec);
-  if (address === undefined) {
-    throw new Error(`${verifierName(spec)} was not deployed in this run.`);
+/** Keystore root window: how long a superseded keystore root stays spendable (the real-proof suites' 6 h). */
+export const DEFAULT_KEYSTORE_ROOT_WINDOW = 6n * 60n * 60n;
+const KEYSTORE_NOW_TOLERANCE = 15n * 60n;
+const KEYSTORE_ROTATION_DELAY = 48n * 60n * 60n;
+
+export function keystoreRootWindow(read: InputReader = envReader): bigint {
+  const raw = (read("KEYSTORE_ROOT_WINDOW_SECS") ?? "").trim();
+  if (raw === "") return DEFAULT_KEYSTORE_ROOT_WINDOW;
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new Error(
+      `KEYSTORE_ROOT_WINDOW_SECS=${raw} must be an unsigned decimal number of seconds.`,
+    );
   }
-  return address;
+  const value = BigInt(raw);
+  if (value < KEYSTORE_NOW_TOLERANCE || value > KEYSTORE_ROTATION_DELAY) {
+    throw new Error(
+      `KEYSTORE_ROOT_WINDOW_SECS=${raw} is outside the Keystore's range ${KEYSTORE_NOW_TOLERANCE}..${KEYSTORE_ROTATION_DELAY}s.`,
+    );
+  }
+  return value;
 }
 
-async function deployVerifier(spec: VerifierSpec): Promise<string> {
-  const factory = await ethers.getContractFactory(
-    `${spec.source}:${spec.contract}`,
-  );
-  const verifier = await factory.deploy();
-  await verifier.waitForDeployment();
-  const addr = await verifier.getAddress();
-  console.log(`    ${verifierName(spec)}: ${addr}`);
-  return addr;
+/** Gas limit per transaction label; `default` covers every label not named. */
+export type GasLimits = Readonly<Record<string, bigint>>;
+
+/**
+ * GAS_LIMITS from the config: { "default": <gas>, "<label>": <gas>, ... }. Off the local chain a default is
+ * required, so every transaction carries an explicit limit and none depends on the node's estimate (gas schedules
+ * that price state creation differently, such as EIP-8037, make an estimate from another schedule wrong).
+ */
+export function gasLimits(
+  local: boolean,
+  read: InputReader = envReader,
+): GasLimits {
+  const raw = read("GAS_LIMITS");
+  if (raw === undefined || raw.trim() === "") {
+    if (!local) {
+      throw new Error(
+        'GAS_LIMITS is required off the local chain: { "default": <gas>, "<label>": <gas> } in the deploy config.',
+      );
+    }
+    return {};
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      `GAS_LIMITS must be a JSON object of gas limits, got ${raw}.`,
+    );
+  }
+  if (typeof doc !== "object" || doc === null || Array.isArray(doc)) {
+    throw new Error(
+      `GAS_LIMITS must be a JSON object of gas limits, got ${raw}.`,
+    );
+  }
+  const limits: Record<string, bigint> = {};
+  for (const [label, value] of Object.entries(doc)) {
+    if (
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value < 21000
+    ) {
+      throw new Error(
+        `GAS_LIMITS.${label}=${String(value)} must be a whole gas amount of at least 21000.`,
+      );
+    }
+    limits[label] = BigInt(value);
+  }
+  if (!local && limits.default === undefined) {
+    throw new Error(
+      "GAS_LIMITS needs a default off the local chain, so every transaction carries an explicit limit.",
+    );
+  }
+  return limits;
+}
+
+/** The overrides one labelled transaction carries: its own limit, else the default, else none (local estimate). */
+export function txOverrides(
+  limits: GasLimits,
+  label: string,
+): { gasLimit?: bigint } {
+  const limit = limits[label] ?? limits.default;
+  return limit === undefined ? {} : { gasLimit: limit };
 }
 
 const DEV_STAKING_TOKEN_DECIMALS = 18n;
@@ -1583,6 +1762,159 @@ export interface DeployResult {
   readonly ceremonyFile: string | null;
 }
 
+/** One call the Timelock makes after the deploy, through the Gov Safe and the governance delay. */
+export interface GovernanceCall {
+  readonly label: string;
+  readonly target: string;
+  readonly value: string;
+  readonly data: string;
+}
+
+/** The Timelock batch the Gov Safe schedules for the queued calls, with its operation id. */
+export interface GovernanceBatch {
+  readonly targets: readonly string[];
+  readonly values: readonly string[];
+  readonly payloads: readonly string[];
+  readonly predecessor: string;
+  readonly salt: string;
+  readonly operationId: string;
+}
+
+export function governanceBatch(
+  calls: readonly GovernanceCall[],
+  salt: string,
+): GovernanceBatch {
+  const targets = calls.map((c) => c.target);
+  const values = calls.map((c) => c.value);
+  const payloads = calls.map((c) => c.data);
+  const predecessor = ethers.ZeroHash;
+  const operationId = ethers.keccak256(
+    ethers.AbiCoder.defaultAbiCoder().encode(
+      ["address[]", "uint256[]", "bytes[]", "bytes32", "bytes32"],
+      [targets, values, payloads, predecessor, salt],
+    ),
+  );
+  return { targets, values, payloads, predecessor, salt, operationId };
+}
+
+export type EntryPolicyMode = "off" | "allowlist" | "denylist";
+
+export interface EntryPolicyInputs {
+  readonly mode: EntryPolicyMode;
+  /** Pool-balance cap per asset in raw token units (uint128); 0 is uncapped. */
+  readonly caps: ReadonlyMap<string, bigint>;
+}
+
+const UINT128_MAX = 2n ** 128n - 1n;
+
+/**
+ * ENTRY_POLICY ("off", "allowlist" or "denylist"; required off the local chain) and ENTRY_CAPS
+ * ({ "<token>": "<raw cap>" }): the AssetEntryPolicy the pool consults when tokens enter. Its admin is the Timelock,
+ * so the listings and the pool's `setAssetPolicy` are queued governance calls.
+ */
+export function entryPolicyInputs(
+  local: boolean,
+  read: InputReader = envReader,
+): EntryPolicyInputs {
+  const rawMode = (read("ENTRY_POLICY") ?? "").trim();
+  if (rawMode === "" && !local) {
+    throw new Error(
+      'ENTRY_POLICY is required off the local chain: "allowlist", "denylist" or "off".',
+    );
+  }
+  const mode = (rawMode === "" ? "off" : rawMode) as EntryPolicyMode;
+  if (!["off", "allowlist", "denylist"].includes(mode)) {
+    throw new Error(
+      `ENTRY_POLICY=${rawMode} must be "allowlist", "denylist" or "off".`,
+    );
+  }
+  const rawCaps = (read("ENTRY_CAPS") ?? "").trim();
+  const caps = new Map<string, bigint>();
+  if (rawCaps !== "") {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(rawCaps);
+    } catch {
+      throw new Error(
+        `ENTRY_CAPS must be a JSON object { "<token>": "<raw cap>" }, got ${rawCaps}.`,
+      );
+    }
+    if (typeof doc !== "object" || doc === null || Array.isArray(doc)) {
+      throw new Error(
+        `ENTRY_CAPS must be a JSON object { "<token>": "<raw cap>" }, got ${rawCaps}.`,
+      );
+    }
+    for (const [token, cap] of Object.entries(doc)) {
+      if (
+        !ethers.isAddress(token) ||
+        ethers.getAddress(token) === ethers.ZeroAddress
+      ) {
+        throw new Error(`ENTRY_CAPS key ${token} is not a token address.`);
+      }
+      if (typeof cap !== "string" || !/^[0-9]+$/.test(cap)) {
+        throw new Error(
+          `ENTRY_CAPS.${token}=${String(cap)} must be a decimal string of raw token units.`,
+        );
+      }
+      const value = BigInt(cap);
+      if (value > UINT128_MAX) {
+        throw new Error(`ENTRY_CAPS.${token}=${cap} exceeds uint128.`);
+      }
+      const address = ethers.getAddress(token);
+      if (caps.has(address)) {
+        throw new Error(`ENTRY_CAPS lists ${address} twice.`);
+      }
+      caps.set(address, value);
+    }
+  }
+  if (mode === "off" && caps.size > 0) {
+    throw new Error("ENTRY_CAPS needs an ENTRY_POLICY other than off.");
+  }
+  if (mode === "allowlist" && caps.size === 0) {
+    throw new Error(
+      "ENTRY_POLICY=allowlist with no ENTRY_CAPS would refuse every deposit; list the launch assets.",
+    );
+  }
+  return { mode, caps };
+}
+
+/** The guard inputs whose contracts land with the guards build: per-deposit caps, outflow limits and the freeze. */
+export const GUARD_INPUTS = [
+  "GUARD_PER_DEPOSIT_CAPS",
+  "GUARD_OUTFLOW_LIMITS",
+  "GUARD_FREEZE_SAFE",
+  "GUARD_FREEZE_TRIGGERS",
+] as const satisfies readonly DeployInput[];
+
+/**
+ * Reads every guard input. This commit has no installer for them, so a value that is set is refused rather than
+ * silently left out of the deployment; the guards build replaces this with its installer.
+ */
+export function guardInputs(
+  read: InputReader = envReader,
+): Readonly<Record<(typeof GUARD_INPUTS)[number], string | null>> {
+  const values = Object.fromEntries(
+    GUARD_INPUTS.map((name) => {
+      const raw = (read(name) ?? "").trim();
+      return [name, raw === "" ? null : raw];
+    }),
+  ) as Record<(typeof GUARD_INPUTS)[number], string | null>;
+  const set = GUARD_INPUTS.filter((name) => values[name] !== null);
+  if (set.length > 0) {
+    throw new Error(
+      `${set.join(", ")} set, but this commit has no contract to install them; deploy from a commit that ` +
+        "carries the guards build, or leave them unset.",
+    );
+  }
+  return values;
+}
+
+/** Whether the hardhat network config carries signing accounts (keys, a mnemonic or the node's own). */
+function networkHasAccounts(): boolean {
+  const accounts = (network.config as { accounts?: unknown }).accounts;
+  return !(Array.isArray(accounts) && accounts.length === 0);
+}
+
 /**
  * The whole deployment, exported so it can be driven in-process by a test against the same chain the
  * test asserts on. Running it in a child process gives the child its own ephemeral chain, and the
@@ -1591,33 +1923,62 @@ export interface DeployResult {
 export async function deploy(
   options: DeployOptions = {},
 ): Promise<DeployResult> {
-  const [deployer] = await ethers.getSigners();
+  const config = loadDeployConfig(network.name);
+  const read = configReader(config);
   const chainId = (await ethers.provider.getNetwork()).chainId;
-  const balance = await ethers.provider.getBalance(deployer.address);
+  const target = resolveDeployTarget({
+    chainId,
+    configChainId: config.chainId,
+    networkName: network.name,
+    networkHasAccounts: networkHasAccounts(),
+    env: process.env,
+  });
+  const deployer: Signer = target.local
+    ? (await ethers.getSigners())[0]
+    : await runTimeSigner(target, ethers.provider);
+  const deployerAddress = await deployer.getAddress();
+  const balance = await ethers.provider.getBalance(deployerAddress);
 
-  const isLocal = network.name === "hardhat" || network.name === "localhost";
+  const isLocal =
+    target.local &&
+    (network.name === "hardhat" || network.name === "localhost");
   const forced = launchRulesForced();
   // The launch refusals keyed on the network name (an EOA Safe, a missing staking token or fee asset, the local
   // compliance fixture, a missing circuit artifact or storage manifest) are lifted only on an unforced local run.
   // The redeploy guard, explorer verification and backup notice concern a persistent chain and stay on isLocal.
   const relaxLocalRules = isLocal && !forced;
   const rulesChainId = launchRulesChainId(chainId, await forkedChainId());
+  const gas = gasLimits(target.local, read);
+  const ov = (label: string): { gasLimit?: bigint } => txOverrides(gas, label);
 
-  const { timelockMinDelay, adminTransferDelay } =
-    governanceDelays(rulesChainId);
-
-  const govSafe = requireSafeAddress("GOV_SAFE");
-  const guardianSafe = requireSafeAddress("GUARDIAN_SAFE");
-  const councilSafe = requireSafeAddress("SECURITY_COUNCIL_SAFE");
-  const stakingToken = optionalAddress("STAKING_TOKEN");
-  const swapRouter = optionalAddress("SWAP_ROUTER");
-  const explicitFeeAssets = configuredFeeAssets(relaxLocalRules);
-  const compliance = await resolveComplianceKey(rulesChainId, relaxLocalRules);
-  const { threshold: committeeThreshold, committeeSize } =
-    committeeShape(compliance);
+  const { timelockMinDelay, adminTransferDelay } = governanceDelays(
+    rulesChainId,
+    read,
+  );
+  const ksRootWindow = keystoreRootWindow(read);
+  const govSafe = requireSafeAddress("GOV_SAFE", read);
+  const guardianSafe = requireSafeAddress("GUARDIAN_SAFE", read);
+  const councilSafe = requireSafeAddress("SECURITY_COUNCIL_SAFE", read);
+  const noxStack = noxStackEnabled(target.local, read);
+  const stakingToken = noxStack ? optionalAddress("STAKING_TOKEN", read) : null;
+  const swapRouter = optionalAddress("SWAP_ROUTER", read);
+  const explicitFeeAssets = noxStack
+    ? configuredFeeAssets(relaxLocalRules, read)
+    : null;
+  const compliance = await resolveComplianceKey(
+    rulesChainId,
+    relaxLocalRules,
+    read,
+  );
+  const { threshold: committeeThreshold, committeeSize } = committeeShape(
+    compliance,
+    read,
+  );
   await verifyComplianceCeremony(compliance, chainId);
-  const multisigVerifiers = multisigVerifierMode(rulesChainId);
-  const kageEnabled = kageModuleEnabled(rulesChainId);
+  const kageEnabled = kageModuleEnabled(rulesChainId, read);
+  const entryPolicy = entryPolicyInputs(target.local, read);
+  const guards = guardInputs(read);
+  const table = loadCircuitTable(CONTRACTS_ROOT);
   // One address holding both roles collapses the separation the wiring assertions exist to enforce, and
   // every one of them would still pass.
   if (govSafe === guardianSafe) {
@@ -1627,20 +1988,24 @@ export async function deploy(
   }
   assertCouncilSeparate(govSafe, guardianSafe, councilSafe);
 
-  console.log("DarkPool + NOX governed deployment");
+  console.log("Howl pool governed deployment");
   console.log(`  Network:       ${network.name} (chainId: ${chainId})`);
+  console.log(`  Config:        ${config.file}`);
   if (forced) {
     console.log(
       `  FORCE_LAUNCH_RULES=1: launch-chain rules enforced, evaluated for chain id ${rulesChainId}`,
     );
   }
-  console.log(`  Deployer:      ${deployer.address}`);
+  console.log(
+    `  Deployer:      ${deployerAddress} (${target.signer.kind === "local-account" ? "local development account" : `run-time signer, ${target.signer.kind}`})`,
+  );
   console.log(`  Balance:       ${ethers.formatEther(balance)} ETH`);
   console.log(`  Gov Safe:      ${govSafe}`);
   console.log(`  Guardian Safe: ${guardianSafe}`);
   console.log(`  Security council Safe: ${councilSafe}`);
   console.log(`  Timelock min delay:    ${timelockMinDelay}s`);
   console.log(`  Admin transfer delay:  ${adminTransferDelay}s`);
+  console.log(`  Keystore root window:  ${ksRootWindow}s`);
   if (
     timelockMinDelay < MIN_GOVERNANCE_DELAY ||
     adminTransferDelay < MIN_GOVERNANCE_DELAY
@@ -1673,12 +2038,12 @@ export async function deploy(
       }
       safeOwnerships.push(safe);
     } else {
-      // An EOA here is not a weaker multisig, it is no multisig. GOV_SAFE inherits PROPOSER, EXECUTOR
-      // and CANCELLER, so a single key would own governance outright, and every Step 10 assertion still
-      // passes because they only check that the DEPLOYER holds nothing.
+      // An EOA here is not a weaker Safe, it is no Safe at all. GOV_SAFE inherits PROPOSER, EXECUTOR
+      // and CANCELLER, so a single key would own governance outright, and every wiring assertion still
+      // passes because they only check that the deployer holds nothing.
       if (!relaxLocalRules) {
         throw new Error(
-          `${label} ${addr} has no code on network ${network.name}; it must be a deployed multisig contract.`,
+          `${label} ${addr} has no code on network ${network.name}; it must be a deployed Safe contract.`,
         );
       }
       console.log(
@@ -1755,13 +2120,13 @@ export async function deploy(
       "  WARNING: Safe owner disjointness not fully checked; every Safe must be a deployed contract to read owners.",
     );
   }
-  if (stakingToken === null && !relaxLocalRules) {
+  if (noxStack && stakingToken === null && !relaxLocalRules) {
     // MockERC20 has an unpermissioned public mint, and NoxRegistry writes the staking token only in
     // initialize with no setter, so falling back to it off local permanently binds stake economics to a
     // token anyone can print. Fail closed rather than deploy one.
     throw new Error(
-      `STAKING_TOKEN is required on network ${network.name}: the MockERC20 fallback has an open mint ` +
-        `and NoxRegistry cannot be repointed after initialize.`,
+      `STAKING_TOKEN is required with NOX_STACK=on on network ${network.name}: the MockERC20 fallback has an ` +
+        "open mint and NoxRegistry cannot be repointed after initialize.",
     );
   }
   const dependencies = [
@@ -1771,6 +2136,9 @@ export async function deploy(
     ...(swapRouter === null ? [] : ([["SWAP_ROUTER", swapRouter]] as const)),
     ...(explicitFeeAssets ?? []).map(
       (asset) => ["FEE_ASSETS entry", asset] as const,
+    ),
+    ...[...entryPolicy.caps.keys()].map(
+      (asset) => ["ENTRY_CAPS asset", asset] as const,
     ),
   ];
   for (const [label, address] of dependencies) {
@@ -1790,19 +2158,19 @@ export async function deploy(
       assertFeeAssets(rulesChainId, explicitFeeAssets, stakingToken);
     }
   }
-  const { minStake, minStakeFloor } = stakeAmounts(
-    rulesChainId,
-    stakingDecimals,
-  );
+  const noxStake = noxStack
+    ? stakeAmounts(rulesChainId, stakingDecimals, "", read)
+    : null;
   let kageParams: {
     token: string | null;
     decimals: bigint;
     minStake: bigint;
     minStakeFloor: bigint;
     exitDelay: bigint;
+    preflightFile: string | null;
   } | null = null;
   if (kageEnabled) {
-    const kageToken = optionalAddress("KAGE_STAKING_TOKEN");
+    const kageToken = optionalAddress("KAGE_STAKING_TOKEN", read);
     if (kageToken === null && !relaxLocalRules) {
       throw new Error(
         `KAGE_STAKING_TOKEN is required with KAGE_MODULE=on on network ${network.name}; it is written once in ` +
@@ -1822,23 +2190,36 @@ export async function deploy(
         ? stakingDecimals
         : await tokenDecimals("KAGE_STAKING_TOKEN", kageToken);
     assertStakingToken(rulesChainId, kageToken ?? ethers.ZeroAddress, decimals);
+    const preflightFile = (read("KAGE_PREFLIGHT_FILE") ?? "").trim();
     kageParams = {
       token: kageToken,
       decimals,
-      ...stakeAmounts(rulesChainId, decimals, "KAGE_"),
-      exitDelay: kageExitDelay(),
+      ...stakeAmounts(rulesChainId, decimals, "KAGE_", read),
+      exitDelay: kageExitDelay(read),
+      preflightFile: preflightFile === "" ? null : preflightFile,
     };
   }
-  console.log(
-    `  Staking token decimals: ${stakingDecimals}; min stake ${ethers.formatUnits(minStake, stakingDecimals)}, ` +
-      `floor ${ethers.formatUnits(minStakeFloor, stakingDecimals)}`,
-  );
-  console.log(
-    multisigVerifiers === "stub"
-      ? "  Multisig verifier slots: stub (multisig actions and multisig Nox fees revert until the Timelock activates the real verifiers)"
-      : "  Multisig verifier slots: real",
-  );
+  if (noxStake !== null) {
+    console.log(
+      `  Nox stack: on; staking token decimals ${stakingDecimals}, min stake ` +
+        `${ethers.formatUnits(noxStake.minStake, stakingDecimals)}, floor ` +
+        `${ethers.formatUnits(noxStake.minStakeFloor, stakingDecimals)}`,
+    );
+  } else {
+    console.log("  Nox stack: off");
+  }
   console.log(`  Kage module: ${kageEnabled ? "on" : "off"}`);
+  console.log(
+    `  Entry policy: ${entryPolicy.mode}${entryPolicy.caps.size > 0 ? ` (${entryPolicy.caps.size} asset(s) capped)` : ""}`,
+  );
+  console.log(
+    `  Circuit table (${CIRCUIT_IDS_SOURCE}): ${table.slots
+      .map(
+        (s) =>
+          `${s.circuitId} ${s.constant}${s.verifier === null ? " held shut" : ""}`,
+      )
+      .join(", ")}`,
+  );
   console.log();
 
   const startBlock = await ethers.provider.getBlockNumber();
@@ -1880,67 +2261,87 @@ export async function deploy(
   console.log(`  Compliance PK: (${compliance.pk[0]}, ${compliance.pk[1]})`);
   console.log();
 
-  const slotSpecs = CIRCUIT_VERIFIERS.map((spec, circuitId) =>
-    multisigVerifiers === "stub" && MULTISIG_CIRCUIT_IDS.has(circuitId)
-      ? REVERTING_VERIFIER
-      : spec,
+  const liveSlots = table.slots.filter(
+    (s): s is CircuitSlot & { verifier: VerifierArtifact } =>
+      s.verifier !== null,
   );
-  // The reverting stub also holds shut any circuit whose verifier the registry removes, so every chain deploys it.
-  const deployedSpecs = [
-    ...new Set([...slotSpecs, KAGE_VERIFIER, REVERTING_VERIFIER]),
+  const deployedVerifiers: VerifierArtifact[] = [
+    ...liveSlots.map((s) => s.verifier),
+    KEYSTORE_REGISTER_VERIFIER,
+    KEYSTORE_ROTATE_VERIFIER,
+    ...(kageEnabled ? [KAGE_VERIFIER] : []),
   ];
   // Everything below reads the filesystem and can throw, so it runs BEFORE the first transaction. Doing
   // it at record-build time put a throw after the renounce, where an abort leaves live governed
   // contracts and no deployment record at all.
   const circuitsDir = path.join(__dirname, "../../circuits/target");
   const circuitHashes = Object.fromEntries(
-    [
-      "deposit",
-      "withdraw",
-      "transfer",
-      "join",
-      "split",
-      "public_claim",
-      "withdraw_multisig",
-      "transfer_multisig",
-      "split_multisig",
-      "join_multisig",
-      "swap_intent",
-      "swap_settle",
-    ].map((name) => [
-      name,
-      sha256File(path.join(circuitsDir, `${name}.json`), !relaxLocalRules),
+    deployedVerifiers.map((spec) => [
+      spec.circuit,
+      sha256File(
+        path.join(circuitsDir, `${spec.circuit}.json`),
+        !relaxLocalRules,
+      ),
     ]),
   );
+  const pinnedKeyHashes = JSON.parse(
+    fs.readFileSync(
+      path.join(CONTRACTS_ROOT, "contracts/verifiers/vk-hashes.json"),
+      "utf8",
+    ),
+  ) as Record<string, string>;
   const vkHashes: Record<string, string> = {};
-  for (const spec of deployedSpecs) {
+  for (const spec of deployedVerifiers) {
     const vkHash = verifierVkHash(spec.source);
-    if (vkHash !== null) vkHashes[verifierName(spec)] = vkHash;
-  }
-  // The registry records each live verifier with the key hash its transcript absorbs first.
-  const slotKeyHashes = slotSpecs.map((spec) => {
-    if (spec === REVERTING_VERIFIER) return null;
-    const keyHash = vkHashes[verifierName(spec)];
-    if (keyHash === undefined) {
+    if (vkHash === null) {
       throw new Error(
         `${spec.source} declares no VK_HASH; the VerifierRegistry records a key hash for every live verifier.`,
       );
     }
-    return keyHash;
-  });
+    const pinned = pinnedKeyHashes[spec.circuit];
+    if (pinned === undefined || pinned.toLowerCase() !== vkHash.toLowerCase()) {
+      throw new Error(
+        `${spec.source} VK_HASH ${vkHash} differs from contracts/verifiers/vk-hashes.json ${spec.circuit} ` +
+          `(${pinned ?? "absent"}); regenerate the verifiers and the pins together.`,
+      );
+    }
+    vkHashes[spec.name] = vkHash;
+  }
+  let kagePreflight: ModulePreflight | null = null;
   console.log(
     `  Circuit artifacts and VK hashes read: ${Object.keys(circuitHashes).length} circuits, ` +
-      `${Object.keys(vkHashes).length} verifiers.`,
+      `${Object.keys(vkHashes).length} verifiers, each equal to its vk-hashes.json pin.`,
   );
   console.log();
 
+  const factory = (name: string) => ethers.getContractFactory(name, deployer);
+  const deployed = async (
+    label: string,
+    name: string,
+    args: readonly unknown[] = [],
+  ): Promise<BaseContract> => {
+    const contract = await (await factory(name)).deploy(...args, ov(label));
+    await contract.waitForDeployment();
+    return contract;
+  };
+  const sent = async (
+    label: string,
+    send: (overrides: {
+      gasLimit?: bigint;
+    }) => Promise<{ wait(): Promise<unknown> }>,
+  ): Promise<void> => {
+    await (await send(ov(label))).wait();
+  };
+
   console.log("Step 1: Poseidon2 and the DarkPool libraries...");
-  const poseidon2 = await (
-    await ethers.getContractFactory("Poseidon2")
-  ).deploy();
-  await poseidon2.waitForDeployment();
-  const poseidon2Addr = await poseidon2.getAddress();
-  const darkPoolLibraries = await deployDarkPoolLibraries(poseidon2Addr);
+  const poseidon2Addr = await (
+    await deployed("Poseidon2", "Poseidon2")
+  ).getAddress();
+  const darkPoolLibraries = await deployDarkPoolLibraries(
+    poseidon2Addr,
+    deployer,
+    ov("DarkPoolAdmin"),
+  );
   console.log(`  Poseidon2: ${poseidon2Addr}`);
   console.log(`  DarkPoolAdmin: ${darkPoolLibraries.DarkPoolAdmin}`);
   // A library linked to the wrong hash library (DarkPoolAdmin -> Poseidon2) would record leaves or a genesis root
@@ -1971,148 +2372,276 @@ export async function deploy(
   );
   console.log();
 
-  console.log("Step 2: Circuit verifiers...");
-  const verifierAddresses = new Map<VerifierSpec, string>();
-  for (const spec of deployedSpecs) {
-    verifierAddresses.set(spec, await deployVerifier(spec));
+  console.log("Step 2: Verifiers...");
+  const verifierAddresses = new Map<Deployable, string>();
+  for (const spec of [...deployedVerifiers, REVERTING_VERIFIER]) {
+    const verifier = await (
+      await ethers.getContractFactory(
+        `${spec.source}:${spec.contract}`,
+        deployer,
+      )
+    ).deploy(ov(spec.name));
+    await verifier.waitForDeployment();
+    const address = await verifier.getAddress();
+    verifierAddresses.set(spec, address);
+    console.log(`    ${spec.name}: ${address}`);
   }
-  const slotAddresses = slotSpecs.map((spec) =>
-    requireDeployed(verifierAddresses, spec),
-  );
-  const kageVerifierAddr = requireDeployed(verifierAddresses, KAGE_VERIFIER);
+  const addressOf = (spec: Deployable): string => {
+    const address = verifierAddresses.get(spec);
+    if (address === undefined) {
+      throw new Error(`${spec.name} was not deployed in this run.`);
+    }
+    return address;
+  };
+  const revertingVerifierAddr = addressOf(REVERTING_VERIFIER);
   console.log();
 
-  console.log("Step 3: Staking token...");
-  let stakingTokenAddr: string;
-  if (stakingToken !== null) {
-    stakingTokenAddr = stakingToken;
-    console.log(`  Using supplied staking token: ${stakingTokenAddr}`);
-  } else {
-    const token = await (
-      await ethers.getContractFactory("MockERC20")
-    ).deploy("NOX Stake Token", "NOX-STK", DEV_STAKING_TOKEN_DECIMALS);
-    await token.waitForDeployment();
-    stakingTokenAddr = await token.getAddress();
-    console.log(`  Deployed dev MockERC20 staking token: ${stakingTokenAddr}`);
-  }
+  console.log(
+    `Step 3: Keystore and its seeded successor (root window ${ksRootWindow}s)...`,
+  );
+  const keystore = await deployed("Keystore", "Keystore", [
+    addressOf(KEYSTORE_REGISTER_VERIFIER),
+    addressOf(KEYSTORE_ROTATE_VERIFIER),
+    ksRootWindow,
+  ]);
+  const keystoreAddr = await keystore.getAddress();
+  // The successor starts from the root the live keystore holds now, so the standby the council may fail over to
+  // already carries every account the live keystore holds at this point (none yet on a fresh pool).
+  const seedRoot = String(await keystore.getFunction("currentRoot")());
+  const successor = await deployed("SeededKeystore", "SeededKeystore", [
+    addressOf(KEYSTORE_REGISTER_VERIFIER),
+    addressOf(KEYSTORE_ROTATE_VERIFIER),
+    ksRootWindow,
+    keystoreAddr,
+    seedRoot,
+  ]);
+  const successorAddr = await successor.getAddress();
+  console.log(`  Keystore: ${keystoreAddr}`);
+  console.log(
+    `  SeededKeystore (standby): ${successorAddr}, seed root ${seedRoot}`,
+  );
   console.log();
 
   console.log(`Step 4: TimelockController (min delay ${timelockMinDelay}s)...`);
-  const timelock = await (
-    await ethers.getContractFactory("TimelockController")
-  ).deploy(timelockMinDelay, [govSafe], [govSafe], deployer.address);
-  await timelock.waitForDeployment();
+  const timelock = await deployed("TimelockController", "TimelockController", [
+    timelockMinDelay,
+    [govSafe],
+    [govSafe],
+    deployerAddress,
+  ]);
   const timelockAddr = await timelock.getAddress();
   // The scan floor for the CANCELLER holder-set check. The timelock is deployed here, so this block is
   // at or below its first RoleGranted event and the scan is complete by construction.
-  const timelockDeployBlock =
-    (await timelock.deploymentTransaction()?.wait())?.blockNumber ?? startBlock;
+  const timelockReceipt = await timelock.deploymentTransaction()?.wait();
+  const timelockDeployBlock = timelockReceipt?.blockNumber ?? startBlock;
   console.log(`  TimelockController: ${timelockAddr}`);
   console.log();
 
   console.log("Step 4a: VerifierRegistry...");
-  const revertingVerifierAddr = requireDeployed(
-    verifierAddresses,
-    REVERTING_VERIFIER,
+  // The genesis is the circuit table's live slots; every other circuit id (each rule id) starts held shut.
+  const registryGenesis = liveSlots.map((slot) => ({
+    verifier: addressOf(slot.verifier),
+    circuitId: slot.circuitId,
+    statementVersion: 1,
+    proofSystem: ULTRAHONK_PROOF_SYSTEM,
+    keyHash: vkHashes[slot.verifier.name],
+    kindMask: 0,
+  }));
+  const verifierRegistry = await deployed(
+    "VerifierRegistry",
+    "VerifierRegistry",
+    [
+      timelockAddr,
+      timelockMinDelay,
+      guardianSafe,
+      councilSafe,
+      revertingVerifierAddr,
+      registryGenesis,
+    ],
   );
-  const registryGenesis = slotKeyHashes.flatMap((keyHash, circuitId) =>
-    keyHash === null
-      ? []
-      : [
-          {
-            verifier: slotAddresses[circuitId],
-            circuitId,
-            statementVersion: 1,
-            proofSystem: ULTRAHONK_PROOF_SYSTEM,
-            keyHash,
-            kindMask: 0,
-          },
-        ],
-  );
-  const verifierRegistry = await (
-    await ethers.getContractFactory("VerifierRegistry")
-  ).deploy(
-    timelockAddr,
-    timelockMinDelay,
-    guardianSafe,
-    councilSafe,
-    revertingVerifierAddr,
-    registryGenesis,
-  );
-  await verifierRegistry.waitForDeployment();
   const verifierRegistryAddr = await verifierRegistry.getAddress();
+  const registryRead = (fn: string, ...args: unknown[]): Promise<unknown> =>
+    verifierRegistry.getFunction(fn)(...args);
+  // The table was read from source text; the compiled registry answers from the same constants.
+  const tableProblems: string[] = [];
+  if (
+    BigInt(String(await registryRead("CIRCUIT_COUNT"))) !==
+    BigInt(table.circuitCount)
+  ) {
+    tableProblems.push(
+      `CIRCUIT_COUNT is ${String(await registryRead("CIRCUIT_COUNT"))}, table ${table.circuitCount}`,
+    );
+  }
+  for (let c = 0; c < table.circuitCount; c++) {
+    const slot = table.slots.find((s) => s.circuitId === c);
+    const length = await registryStatementLength(verifierRegistry, c);
+    const exit = Boolean(await registryRead("isExitCircuit", c));
+    const tableExit = ((table.exitMask >> BigInt(c)) & 1n) === 1n;
+    if (length !== (slot?.statementLength ?? 0) || exit !== tableExit) {
+      tableProblems.push(
+        `id ${c}: registry length ${length} exit ${exit}, table length ${slot?.statementLength ?? 0} exit ` +
+          `${tableExit}`,
+      );
+    }
+  }
+  if (tableProblems.length > 0) {
+    throw new Error(
+      `the circuit table read from ${CIRCUIT_IDS_SOURCE} differs from the compiled registry: ${tableProblems.join("; ")}`,
+    );
+  }
   console.log(
     `  VerifierRegistry: ${verifierRegistryAddr} (governor Timelock, delay floor ${timelockMinDelay}s, ` +
       `guardian ${guardianSafe}, security council ${councilSafe}, ${registryGenesis.length} live verifiers)`,
   );
-  console.log();
-
-  console.log("Step 5: NoxRegistry proxy...");
-  const NoxRegistryFactory = await ethers.getContractFactory("NoxRegistry");
-  const noxRegistry = await upgrades.deployProxy(
-    NoxRegistryFactory,
-    [
-      [
-        adminTransferDelay,
-        timelockAddr,
-        stakingTokenAddr,
-        minStake,
-        UNSTAKE_DELAY,
-        minStakeFloor,
-        guardianSafe, // slasher
-        timelockAddr, // configManager
-        timelockAddr, // upgrader
-      ],
-    ],
-    { kind: "uups" },
+  console.log(
+    `  [ok] circuit table matches the compiled registry for all ${table.circuitCount} ids`,
   );
-  await noxRegistry.waitForDeployment();
-  const noxRegistryAddr = await noxRegistry.getAddress();
-  console.log(`  NoxRegistry: ${noxRegistryAddr}`);
   console.log();
 
-  console.log("Step 6: NoxRewardPool proxy...");
-  const RewardPoolFactory = await ethers.getContractFactory("NoxRewardPool");
-  const rewardPool = await upgrades.deployProxy(
-    RewardPoolFactory,
-    [
+  let nox: {
+    stakingToken: string;
+    registry: BaseContract;
+    rewardPool: BaseContract;
+    sandboxImplementation: string;
+    entryPoint: BaseContract;
+    feeAssets: string[];
+    entryPointRole: string;
+    poolAdminRole: string;
+  } | null = null;
+  // MockERC20 has an open mint, so it stands in for a staking token on an unforced local run only.
+  const dev: { stakingToken: string | null } = { stakingToken: null };
+  const devToken = async (): Promise<string> => {
+    if (dev.stakingToken !== null) return dev.stakingToken;
+    if (!relaxLocalRules) {
+      throw new Error(
+        `a staking token is required on network ${network.name}; the dev MockERC20 has an open mint.`,
+      );
+    }
+    const token = await deployed("MockERC20", "MockERC20", [
+      "Howl Dev Stake Token",
+      "HOWL-STK",
+      DEV_STAKING_TOKEN_DECIMALS,
+    ]);
+    dev.stakingToken = await token.getAddress();
+    console.log(`  Deployed dev MockERC20 staking token: ${dev.stakingToken}`);
+    return dev.stakingToken;
+  };
+  if (noxStake !== null) {
+    console.log("Step 5: Nox registry and reward pool proxies...");
+    const stakingTokenAddr = stakingToken ?? (await devToken());
+    const noxRegistry = await upgrades.deployProxy(
+      await factory("NoxRegistry"),
       [
-        adminTransferDelay,
-        timelockAddr,
-        noxRegistryAddr,
-        deployer.address, // temporary admin for atomic EntryPoint and asset wiring
-        guardianSafe, // distributor (governance can reassign)
-        timelockAddr, // upgrader
+        [
+          adminTransferDelay,
+          timelockAddr,
+          stakingTokenAddr,
+          noxStake.minStake,
+          UNSTAKE_DELAY,
+          noxStake.minStakeFloor,
+          guardianSafe, // slasher
+          timelockAddr, // configManager
+          timelockAddr, // upgrader
+        ],
       ],
-    ],
-    { kind: "uups" },
-  );
-  await rewardPool.waitForDeployment();
-  const rewardPoolAddr = await rewardPool.getAddress();
-  console.log(`  NoxRewardPool: ${rewardPoolAddr}`);
-  console.log();
+      { kind: "uups", txOverrides: ov("NoxRegistry") },
+    );
+    await noxRegistry.waitForDeployment();
+    const noxRegistryAddr = await noxRegistry.getAddress();
+    const rewardPool = await upgrades.deployProxy(
+      await factory("NoxRewardPool"),
+      [
+        [
+          adminTransferDelay,
+          timelockAddr,
+          noxRegistryAddr,
+          deployerAddress, // temporary admin for atomic EntryPoint and asset wiring
+          guardianSafe, // distributor (governance can reassign)
+          timelockAddr, // upgrader
+        ],
+      ],
+      { kind: "uups", txOverrides: ov("NoxRewardPool") },
+    );
+    await rewardPool.waitForDeployment();
+    const rewardPoolAddr = await rewardPool.getAddress();
+    const sandbox = await deployed(
+      "NoxExecutionSandbox",
+      "NoxExecutionSandbox",
+    );
+    const sandboxAddr = await sandbox.getAddress();
+    const entryPoint = await deployed("NoxEntryPoint", "NoxEntryPoint", [
+      rewardPoolAddr,
+      sandboxAddr,
+    ]);
+    const entryPointAddr = await entryPoint.getAddress();
+    const feeAssets = explicitFeeAssets ?? [stakingTokenAddr];
+    const call =
+      (fn: string, ...args: unknown[]) =>
+      (overrides: { gasLimit?: bigint }) =>
+        rewardPool.getFunction(fn)(...args, overrides) as Promise<{
+          wait(): Promise<unknown>;
+        }>;
+    for (const asset of feeAssets) {
+      await sent(
+        "NoxRewardPool.setAssetStatus",
+        call("setAssetStatus", asset, true),
+      );
+      await sent("NoxRewardPool.classifyAsset", call("classifyAsset", asset));
+    }
+    const entryPointRole = String(
+      await rewardPool.getFunction("ENTRYPOINT_ROLE")(),
+    );
+    const poolAdminRole = String(await rewardPool.getFunction("ADMIN_ROLE")());
+    await sent(
+      "NoxRewardPool.grantRole",
+      call("grantRole", entryPointRole, entryPointAddr),
+    );
+    await sent(
+      "NoxRewardPool.transferOperationalAdmin",
+      call("transferOperationalAdmin", guardianSafe),
+    );
+    nox = {
+      stakingToken: stakingTokenAddr,
+      registry: noxRegistry,
+      rewardPool,
+      sandboxImplementation: sandboxAddr,
+      entryPoint,
+      feeAssets,
+      entryPointRole,
+      poolAdminRole,
+    };
+    console.log(`  NoxRegistry: ${noxRegistryAddr}`);
+    console.log(`  NoxRewardPool: ${rewardPoolAddr}`);
+    console.log(`  NoxExecutionSandbox implementation: ${sandboxAddr}`);
+    console.log(`  NoxEntryPoint: ${entryPointAddr}`);
+    console.log(`  Classified fee assets: ${feeAssets.join(", ")}`);
+    console.log();
+  }
 
-  console.log("Step 7: DarkPool proxy (atomic)...");
+  console.log("Step 6: DarkPool proxy (atomic)...");
   const DarkPoolFactory = await ethers.getContractFactory("DarkPool", {
     libraries: darkPoolLibraries,
+    signer: deployer,
   });
-  const darkPool = await upgrades.deployProxy(
-    DarkPoolFactory,
-    [
-      [
-        ...slotAddresses,
-        compliance.pk[0],
-        compliance.pk[1],
-        adminTransferDelay,
-        timelockAddr, // initialAdmin
-        guardianSafe, // pauser
-        timelockAddr, // upgrader
-        verifierRegistryAddr, // verifierRegistry
-        councilSafe, // hardPauser
-      ],
-    ],
-    { kind: "uups", unsafeAllow: ["external-library-linking"] },
-  );
+  const initParams = darkPoolInitParams(DarkPoolFactory.interface, table, {
+    verifierOf: (slot) => addressOf(slot.verifier),
+    named: {
+      keystore: keystoreAddr,
+      compliancePkX: compliance.pk[0],
+      compliancePkY: compliance.pk[1],
+      initialAdminDelay: adminTransferDelay,
+      initialAdmin: timelockAddr,
+      pauser: guardianSafe,
+      upgrader: timelockAddr,
+      verifierRegistry: verifierRegistryAddr,
+      hardPauser: councilSafe,
+    },
+  });
+  const darkPool = await upgrades.deployProxy(DarkPoolFactory, [initParams], {
+    kind: "uups",
+    unsafeAllow: ["external-library-linking"],
+    txOverrides: ov("DarkPool"),
+  });
   await darkPool.waitForDeployment();
   const darkPoolAddr = await darkPool.getAddress();
   console.log(`  DarkPool: ${darkPoolAddr}`);
@@ -2130,63 +2659,36 @@ export async function deploy(
   console.log(
     "  [ok] DarkPool implementation links exactly Poseidon2 and DarkPoolAdmin as deployed",
   );
-  await (await verifierRegistry.bindPool(darkPoolAddr)).wait();
+  await sent("VerifierRegistry.bindPool", (o) =>
+    verifierRegistry.getFunction("bindPool")(darkPoolAddr, o),
+  );
   console.log(`  VerifierRegistry bound to DarkPool`);
   console.log();
 
-  console.log("Step 7a: Nox paid execution contracts...");
-  const sandboxImplementation = await (
-    await ethers.getContractFactory("NoxExecutionSandbox")
-  ).deploy();
-  await sandboxImplementation.waitForDeployment();
-  const sandboxImplementationAddr = await sandboxImplementation.getAddress();
-
-  const noxEntryPoint = await (
-    await ethers.getContractFactory("NoxEntryPoint")
-  ).deploy(rewardPoolAddr, sandboxImplementationAddr);
-  await noxEntryPoint.waitForDeployment();
-  const noxEntryPointAddr = await noxEntryPoint.getAddress();
-
-  const howlPaymentAdapterFactory =
-    await ethers.getContractFactory("HowlPaymentAdapter");
-  const howlPaymentAdapter = await howlPaymentAdapterFactory.deploy(
+  console.log("Step 7: Pool companions...");
+  const bundleExecutor = await deployed("BundleExecutor", "BundleExecutor", [
     darkPoolAddr,
-    noxEntryPointAddr,
-  );
-  await howlPaymentAdapter.waitForDeployment();
-  const howlPaymentAdapterAddr = await howlPaymentAdapter.getAddress();
-
-  const bundleExecutor = await (
-    await ethers.getContractFactory("BundleExecutor")
-  ).deploy(darkPoolAddr);
-  await bundleExecutor.waitForDeployment();
+  ]);
   const bundleExecutorAddr = await bundleExecutor.getAddress();
-
-  const feeAssets = explicitFeeAssets ?? [stakingTokenAddr];
-  for (const asset of feeAssets) {
-    await (await rewardPool.setAssetStatus(asset, true)).wait();
-    await (await rewardPool.classifyAsset(asset)).wait();
-  }
-  const ENTRYPOINT_ROLE = await rewardPool.ENTRYPOINT_ROLE();
-  const POOL_ADMIN_ROLE = await rewardPool.ADMIN_ROLE();
-  await (await rewardPool.grantRole(ENTRYPOINT_ROLE, noxEntryPointAddr)).wait();
-  await (await rewardPool.transferOperationalAdmin(guardianSafe)).wait();
-
-  console.log(
-    `  NoxExecutionSandbox implementation: ${sandboxImplementationAddr}`,
+  const groupBoard = await deployed("GroupBoard", "GroupBoard");
+  const groupBoardAddr = await groupBoard.getAddress();
+  const complianceRegistry = await deployed(
+    "ComplianceRegistry",
+    "ComplianceRegistry",
+    [timelockAddr, committeeThreshold, committeeSize],
   );
-  console.log(`  NoxEntryPoint: ${noxEntryPointAddr}`);
-  console.log(`  HowlPaymentAdapter: ${howlPaymentAdapterAddr}`);
-  console.log(`  BundleExecutor: ${bundleExecutorAddr}`);
-  console.log(`  Classified fee assets: ${feeAssets.join(", ")}`);
-  console.log();
-
-  console.log("Step 7b: ComplianceRegistry (disclosure log)...");
-  const complianceRegistry = await (
-    await ethers.getContractFactory("ComplianceRegistry")
-  ).deploy(timelockAddr, committeeThreshold, committeeSize);
-  await complianceRegistry.waitForDeployment();
   const complianceRegistryAddr = await complianceRegistry.getAddress();
+  let howlPaymentAdapterAddr: string | null = null;
+  if (nox !== null) {
+    const adapter = await deployed("HowlPaymentAdapter", "HowlPaymentAdapter", [
+      darkPoolAddr,
+      await nox.entryPoint.getAddress(),
+    ]);
+    howlPaymentAdapterAddr = await adapter.getAddress();
+    console.log(`  HowlPaymentAdapter: ${howlPaymentAdapterAddr}`);
+  }
+  console.log(`  BundleExecutor: ${bundleExecutorAddr}`);
+  console.log(`  GroupBoard: ${groupBoardAddr}`);
   console.log(
     `  ComplianceRegistry: ${complianceRegistryAddr} (t=${committeeThreshold}, n=${committeeSize}, admin=${timelockAddr})`,
   );
@@ -2195,16 +2697,19 @@ export async function deploy(
   let kage: {
     registry: string;
     settlement: string;
+    verifier: string;
     stakingToken: string;
     params: NonNullable<typeof kageParams>;
+    layout: ModuleLayout;
     registryContract: BaseContract;
     settlementContract: BaseContract;
   } | null = null;
   if (kageParams !== null) {
-    console.log("Step 7c: Kage settlement module...");
-    const kageStakingToken = kageParams.token ?? stakingTokenAddr;
+    console.log("Step 8: Kage settlement module...");
+    const kageStakingToken =
+      kageParams.token ?? nox?.stakingToken ?? (await devToken());
     const registryContract = await upgrades.deployProxy(
-      await ethers.getContractFactory("KageRegistry"),
+      await factory("KageRegistry"),
       [
         {
           initialAdminDelay: adminTransferDelay,
@@ -2218,57 +2723,168 @@ export async function deploy(
           upgrader: timelockAddr,
         },
       ],
-      { kind: "uups", initializer: "initialize" },
+      {
+        kind: "uups",
+        initializer: "initialize",
+        txOverrides: ov("KageRegistry"),
+      },
     );
     await registryContract.waitForDeployment();
-    const registry = await registryContract.getAddress();
-    const settlementContract = await (
-      await ethers.getContractFactory("KageSettlement")
-    ).deploy(darkPoolAddr);
-    await settlementContract.waitForDeployment();
-    const settlement = await settlementContract.getAddress();
+    const settlementContract = await deployed(
+      "KageSettlement",
+      "KageSettlement",
+      [darkPoolAddr],
+    );
+    const settleId = BigInt(
+      String(await settlementContract.getFunction("SETTLE_CIRCUIT_ID")()),
+    );
+    const tableSettleId = table.constants.get("CIRCUIT_SWAP_SETTLE");
+    if (
+      tableSettleId === undefined ||
+      settleId !== tableSettleId ||
+      settleId < BigInt(table.circuitCount)
+    ) {
+      throw new Error(
+        `KageSettlement.SETTLE_CIRCUIT_ID ${settleId} is not CircuitIds CIRCUIT_SWAP_SETTLE ` +
+          `(${tableSettleId ?? "absent"}) past CIRCUIT_COUNT ${table.circuitCount}.`,
+      );
+    }
+    const layout = await kageModuleLayout(settlementContract);
+    if (kageParams.preflightFile !== null) {
+      kagePreflight = readModulePreflight(kageParams.preflightFile, layout);
+    }
     kage = {
-      registry,
-      settlement,
+      registry: await registryContract.getAddress(),
+      settlement: await settlementContract.getAddress(),
+      verifier: addressOf(KAGE_VERIFIER),
       stakingToken: kageStakingToken,
       params: kageParams,
+      layout,
       registryContract,
       settlementContract,
     };
-    console.log(`  KageRegistry: ${registry}`);
-    console.log(`  KageSettlement: ${settlement}`);
+    console.log(
+      `  KageRegistry: ${kage.registry} (solver directory, off the settle path)`,
+    );
+    console.log(`  KageSettlement: ${kage.settlement}`);
+    console.log(
+      `  Module layout from the module: ${layout.nullifierCount} nullifiers, ${layout.outputCount} outputs, ` +
+        `${layout.extraCount} module words, both timestamp bounds open`,
+    );
     console.log();
   }
 
-  const recordedCoreContracts = {
+  let entryPolicyAddr: string | null = null;
+  let entryPolicyContract: BaseContract | null = null;
+  if (entryPolicy.mode !== "off") {
+    console.log(`Step 9: AssetEntryPolicy (${entryPolicy.mode})...`);
+    entryPolicyContract = await deployed(
+      "AssetEntryPolicy",
+      "AssetEntryPolicy",
+      [
+        adminTransferDelay,
+        timelockAddr,
+        guardianSafe,
+        entryPolicy.mode === "allowlist" ? 0 : 1,
+      ],
+    );
+    entryPolicyAddr = await entryPolicyContract.getAddress();
+    console.log(
+      `  AssetEntryPolicy: ${entryPolicyAddr} (admin Timelock, guardian ${guardianSafe})`,
+    );
+    console.log();
+  }
+
+  // Every addition the deployer cannot make itself waits the governance delay as one Timelock batch: the standby
+  // keystore and settlement modules through the registry, the entry policy's listings and its installation on
+  // the pool. The record holds the exact calls; the Gov Safe schedules them and executes after the delay.
+  const registryIface = verifierRegistry.interface;
+  const governanceCalls: GovernanceCall[] = [
+    {
+      label: "set the seeded successor as the registry's standby keystore",
+      target: verifierRegistryAddr,
+      value: "0",
+      data: registryIface.encodeFunctionData("setStandbyKeystore", [
+        successorAddr,
+      ]),
+    },
+  ];
+  if (kage !== null && kagePreflight !== null) {
+    governanceCalls.push(
+      kageModuleRegistration(
+        verifierRegistryAddr,
+        kage.settlement,
+        kage.verifier,
+        kage.layout,
+        kagePreflight,
+      ),
+    );
+  }
+  if (entryPolicyContract !== null && entryPolicyAddr !== null) {
+    const policyIface = entryPolicyContract.interface;
+    for (const [asset, cap] of entryPolicy.caps) {
+      governanceCalls.push({
+        label: `${entryPolicy.mode === "allowlist" ? "list" : "cap"} ${asset} at ${cap} raw units`,
+        target: entryPolicyAddr,
+        value: "0",
+        data:
+          entryPolicy.mode === "allowlist"
+            ? policyIface.encodeFunctionData("allowAsset", [asset, cap])
+            : policyIface.encodeFunctionData("setCap", [asset, cap]),
+      });
+    }
+    governanceCalls.push({
+      label: "install the entry policy on the pool",
+      target: darkPoolAddr,
+      value: "0",
+      data: darkPool.interface.encodeFunctionData("setAssetPolicy", [
+        entryPolicyAddr,
+      ]),
+    });
+  }
+  const batch = governanceBatch(governanceCalls, ethers.id(baseName));
+
+  const recordedCoreContracts: Record<string, string> = {
     poseidon2: poseidon2Addr,
     darkPoolAdmin: darkPoolLibraries.DarkPoolAdmin,
     ...Object.fromEntries(
-      CIRCUIT_VERIFIERS.map((spec, circuitId) => [
-        spec.key,
-        slotAddresses[circuitId],
+      [...verifierAddresses].map(([spec, address]) => [
+        recordKey(spec),
+        address,
       ]),
     ),
-    [REVERTING_VERIFIER.key]: revertingVerifierAddr,
+    keystore: keystoreAddr,
+    standbyKeystore: successorAddr,
+    timelock: timelockAddr,
     verifierRegistry: verifierRegistryAddr,
-    kageVerifier: kageVerifierAddr,
-    complianceRegistry: complianceRegistryAddr,
-    noxRegistry: noxRegistryAddr,
-    noxRewardPool: rewardPoolAddr,
-    noxSandboxImplementation: sandboxImplementationAddr,
-    noxEntryPoint: noxEntryPointAddr,
-    howlPaymentAdapter: howlPaymentAdapterAddr,
-    bundleExecutor: bundleExecutorAddr,
     darkPool: darkPoolAddr,
-    stakingToken: stakingTokenAddr,
+    bundleExecutor: bundleExecutorAddr,
+    groupBoard: groupBoardAddr,
+    complianceRegistry: complianceRegistryAddr,
+    ...(nox === null
+      ? {}
+      : {
+          noxRegistry: await nox.registry.getAddress(),
+          noxRewardPool: await nox.rewardPool.getAddress(),
+          noxSandboxImplementation: nox.sandboxImplementation,
+          noxEntryPoint: await nox.entryPoint.getAddress(),
+          howlPaymentAdapter: howlPaymentAdapterAddr ?? "",
+          stakingToken: nox.stakingToken,
+        }),
+    ...(dev.stakingToken === null ? {} : { devStakingToken: dev.stakingToken }),
     ...(kage === null
       ? {}
       : { kageRegistry: kage.registry, kageSettlement: kage.settlement }),
+    ...(entryPolicyAddr === null ? {} : { assetEntryPolicy: entryPolicyAddr }),
   };
   const proxies: [string, string][] = [
     ["darkPool", darkPoolAddr],
-    ["noxRegistry", noxRegistryAddr],
-    ["noxRewardPool", rewardPoolAddr],
+    ...(nox === null
+      ? []
+      : ([
+          ["noxRegistry", await nox.registry.getAddress()],
+          ["noxRewardPool", await nox.rewardPool.getAddress()],
+        ] as [string, string][])),
     ...(kage === null
       ? []
       : [["kageRegistry", kage.registry] as [string, string]]),
@@ -2286,14 +2902,21 @@ export async function deploy(
       }),
     ),
   );
-  // A verifier's identity is its runtime code hash, which every proving backend and the stub have; VK_HASH stays
-  // Honk metadata.
-  const verifierSlots = slotSpecs.map((spec, circuitId) => ({
-    circuitId,
-    verifier: verifierName(spec),
-    address: slotAddresses[circuitId],
-    codeHash: coreContractCodeHashes[CIRCUIT_VERIFIERS[circuitId].key],
-    vkHash: vkHashes[verifierName(spec)] ?? null,
+  // Every circuit id of the table: the genesis verifier, or the held-shut stub for a rule id. A verifier's identity
+  // is its runtime code hash; VK_HASH stays Honk metadata.
+  const verifierSlots = table.slots.map((s) => ({
+    circuitId: s.circuitId,
+    constant: s.constant,
+    statementLength: s.statementLength,
+    exit: s.exit,
+    verifier: s.verifier === null ? REVERTING_VERIFIER.name : s.verifier.name,
+    address: s.verifier === null ? null : addressOf(s.verifier),
+    heldShut: s.verifier === null,
+    codeHash:
+      s.verifier === null
+        ? null
+        : coreContractCodeHashes[recordKey(s.verifier)],
+    vkHash: s.verifier === null ? null : vkHashes[s.verifier.name],
   }));
   const proxySlots: Record<string, { impl: string; admin: string }> = {};
   const proxyImplementationCodeHashes: Record<string, string> = {};
@@ -2310,85 +2933,82 @@ export async function deploy(
     proxyImplementationCodeHashes[name] = ethers.keccak256(implementationCode);
   }
 
-  // The module is registered by the Timelock (UPGRADER_ROLE), so the deploy records the exact call;
-  // scripts/check-kage-module.ts checks the scheduled call before execution and the registered module after it.
   const kageRecord =
     kage === null
       ? null
       : {
           registry: kage.registry,
           settlement: kage.settlement,
-          verifier: kageVerifierAddr,
+          verifier: kage.verifier,
+          settleCircuitId: Number(table.constants.get("CIRCUIT_SWAP_SETTLE")),
           stakingToken: kage.stakingToken,
           stakingTokenDecimals: Number(kage.params.decimals),
           minStake: kage.params.minStake.toString(),
           minStakeFloor: kage.params.minStakeFloor.toString(),
           exitDelaySeconds: Number(kage.params.exitDelay),
-          eip712Domain: {
-            name: "HisokaKageSettlement",
-            version: "1",
-            chainId: Number(chainId),
-            verifyingContract: kage.settlement,
-          },
-          settlementTypehash: String(
-            await kage.settlementContract.getFunction("SETTLEMENT_TYPEHASH")(),
-          ),
           moduleLayout: Object.fromEntries(
-            Object.entries(KAGE_MODULE_LAYOUT).map(([k, v]) => [k, Number(v)]),
+            Object.entries(kage.layout).map(([k, v]) => [k, Number(v)]),
           ),
-          moduleRegistration: kageModuleRegistration(
-            darkPoolAddr,
-            kage.settlement,
-            kageVerifierAddr,
-          ),
+          // Registered in the governance batch when a preflight settle proof was supplied; otherwise
+          // scripts/check-kage-module.ts builds the call from this record and a preflight file.
+          registrationQueued: kagePreflight !== null,
         };
 
-  console.log("Step 8: Governance wiring...");
-  // CANCELLER must NOT go to the DarkPool PAUSER holder. OZ TimelockController is its own DEFAULT_ADMIN
-  // (TimelockController.sol:117), so revoking a canceller must itself be scheduled through the timelock, where
-  // that same canceller can cancel the revocation. An entity holding both PAUSER and CANCELLER could therefore
-  // keep the soft pause on by cancelling every unpause. Withdraws and adaptor spends stay open under a soft pause, so
-  // that is a halt of new activity rather than a freeze of funds, but the roles stay split so a 2-of-3 minority
-  // cannot impose it. The security council holds the hard pause and no Timelock role: a hard pause ends by itself
-  // after 72 h in the pause state it started from, and no governance action extends it. Enforced by the
-  // verification step.
-  const CANCELLER_ROLE = await timelock.CANCELLER_ROLE();
-  await (await timelock.grantRole(CANCELLER_ROLE, govSafe)).wait();
+  console.log("Step 10: Governance wiring...");
+  // CANCELLER must NOT go to the DarkPool PAUSER holder. OZ TimelockController is its own DEFAULT_ADMIN, so
+  // revoking a canceller must itself be scheduled through the timelock, where that same canceller can cancel the
+  // revocation. An entity holding both PAUSER and CANCELLER could therefore keep the soft pause on by cancelling
+  // every unpause. Withdraws and adaptor spends stay open under a soft pause, so that is a halt of new activity
+  // rather than a freeze of funds, but the roles stay split so a 2-of-3 minority cannot impose it. The security
+  // council holds the hard pause and no Timelock role: a hard pause ends by itself after 72 h in the pause state it
+  // started from, and no governance action extends it. Enforced by the verification step.
+  const tl = (fn: string, ...args: unknown[]): Promise<unknown> =>
+    timelock.getFunction(fn)(...args);
+  const CANCELLER_ROLE = String(await tl("CANCELLER_ROLE"));
+  const PROPOSER_ROLE = String(await tl("PROPOSER_ROLE"));
+  const EXECUTOR_ROLE = String(await tl("EXECUTOR_ROLE"));
+  const grant = async (role: string, account: string): Promise<void> =>
+    sent("TimelockController.grantRole", (o) =>
+      timelock.getFunction("grantRole")(role, account, o),
+    );
+  await grant(CANCELLER_ROLE, govSafe);
   console.log(`  Granted Timelock CANCELLER_ROLE to govSafe ${govSafe}`);
   // DarkPool PAUSER was granted to the guardian in initialize (deployer cannot grant it post-init).
   console.log();
 
-  const PROPOSER_ROLE = await timelock.PROPOSER_ROLE();
-  const EXECUTOR_ROLE = await timelock.EXECUTOR_ROLE();
   const misWiring: MisWiringContext = {
-    grantCanceller: async (account: string) => {
-      await (await timelock.grantRole(CANCELLER_ROLE, account)).wait();
-    },
-    grantTimelockRole: async (role: string, account: string) => {
-      await (await timelock.grantRole(role, account)).wait();
-    },
+    grantCanceller: (account: string) => grant(CANCELLER_ROLE, account),
+    grantTimelockRole: (role: string, account: string) => grant(role, account),
     cancellerRole: CANCELLER_ROLE,
     proposerRole: PROPOSER_ROLE,
     executorRole: EXECUTOR_ROLE,
     govSafe,
     guardianSafe,
     securityCouncilSafe: councilSafe,
-    deployer: deployer.address,
+    deployer: deployerAddress,
   };
   if (options.afterGovernanceWiring !== undefined) {
     await options.afterGovernanceWiring(misWiring);
   }
 
-  console.log("Step 9: Preflight, before the point of no return...");
-  // Everything here is a pure predicate over state that Step 8 has already fixed, so it is checked
+  console.log("Step 11: Preflight, before the point of no return...");
+  // Everything here is a pure predicate over state that Step 10 has already fixed, so it is checked
   // BEFORE the renounce. Validating after the deployer has given up DEFAULT_ADMIN leaves a failure that
   // cannot be repaired: the roles are wrong and nobody outside the Timelock can still change them.
-  const PAUSER_ROLE = await darkPool.PAUSER_ROLE();
-  const HARD_PAUSER_ROLE = await darkPool.HARD_PAUSER_ROLE();
-  const DP_UPGRADER = await darkPool.UPGRADER_ROLE();
-  const DP_VERIFIER_REGISTRY = await verifierRegistry.VERIFIER_REGISTRY_ROLE();
-  const REG_UPGRADER = await noxRegistry.UPGRADER_ROLE();
-  const POOL_UPGRADER = await rewardPool.UPGRADER_ROLE();
+  const pool = (fn: string, ...args: unknown[]): Promise<unknown> =>
+    darkPool.getFunction(fn)(...args);
+  const hasRole = async (
+    contract: BaseContract,
+    role: string,
+    account: string,
+  ): Promise<boolean> =>
+    Boolean(await contract.getFunction("hasRole")(role, account));
+  const PAUSER_ROLE = String(await pool("PAUSER_ROLE"));
+  const HARD_PAUSER_ROLE = String(await pool("HARD_PAUSER_ROLE"));
+  const DP_UPGRADER = String(await pool("UPGRADER_ROLE"));
+  const DP_VERIFIER_REGISTRY = String(
+    await registryRead("VERIFIER_REGISTRY_ROLE"),
+  );
 
   // The complete CANCELLER holder set, read from the log rather than probed address by address. The
   // Timelock was deployed in this run, so scanning from its deploy block sees every grant that exists,
@@ -2401,7 +3021,10 @@ export async function deploy(
     timelockDeployBlock,
     scanTo,
   )) {
-    cancellerHolders.add(ethers.getAddress(ev.args.account));
+    if ("args" in ev)
+      cancellerHolders.add(
+        ethers.getAddress(String(ev.args.getValue("account"))),
+      );
   }
   for (const ev of await queryFilterChunked(
     timelock,
@@ -2409,143 +3032,166 @@ export async function deploy(
     timelockDeployBlock,
     scanTo,
   )) {
-    cancellerHolders.delete(ethers.getAddress(ev.args.account));
+    if ("args" in ev)
+      cancellerHolders.delete(
+        ethers.getAddress(String(ev.args.getValue("account"))),
+      );
   }
 
   const deployerMustNotHoldYet: {
     label: string;
-    has: () => Promise<boolean>;
+    contract: BaseContract;
+    role: string;
   }[] = [
     {
       label: "DarkPool.DEFAULT_ADMIN",
-      has: () => darkPool.hasRole(DEFAULT_ADMIN_ROLE, deployer.address),
+      contract: darkPool,
+      role: DEFAULT_ADMIN_ROLE,
     },
-    {
-      label: "DarkPool.UPGRADER",
-      has: () => darkPool.hasRole(DP_UPGRADER, deployer.address),
-    },
-    {
-      label: "DarkPool.PAUSER",
-      has: () => darkPool.hasRole(PAUSER_ROLE, deployer.address),
-    },
+    { label: "DarkPool.UPGRADER", contract: darkPool, role: DP_UPGRADER },
+    { label: "DarkPool.PAUSER", contract: darkPool, role: PAUSER_ROLE },
     {
       label: "DarkPool.VERIFIER_REGISTRY",
-      has: () => darkPool.hasRole(DP_VERIFIER_REGISTRY, deployer.address),
+      contract: darkPool,
+      role: DP_VERIFIER_REGISTRY,
     },
     {
       label: "DarkPool.HARD_PAUSER",
-      has: () => darkPool.hasRole(HARD_PAUSER_ROLE, deployer.address),
+      contract: darkPool,
+      role: HARD_PAUSER_ROLE,
     },
-    {
-      label: "NoxRegistry.DEFAULT_ADMIN",
-      has: () => noxRegistry.hasRole(DEFAULT_ADMIN_ROLE, deployer.address),
-    },
-    {
-      label: "NoxRegistry.UPGRADER",
-      has: () => noxRegistry.hasRole(REG_UPGRADER, deployer.address),
-    },
-    {
-      label: "NoxRewardPool.DEFAULT_ADMIN",
-      has: () => rewardPool.hasRole(DEFAULT_ADMIN_ROLE, deployer.address),
-    },
-    {
-      label: "NoxRewardPool.UPGRADER",
-      has: () => rewardPool.hasRole(POOL_UPGRADER, deployer.address),
-    },
-    {
-      label: "NoxRewardPool.ADMIN",
-      has: () => rewardPool.hasRole(POOL_ADMIN_ROLE, deployer.address),
-    },
-    {
-      label: "Timelock.PROPOSER",
-      has: () => timelock.hasRole(PROPOSER_ROLE, deployer.address),
-    },
-    {
-      label: "Timelock.EXECUTOR",
-      has: () => timelock.hasRole(EXECUTOR_ROLE, deployer.address),
-    },
-    {
-      label: "Timelock.CANCELLER",
-      has: () => timelock.hasRole(CANCELLER_ROLE, deployer.address),
-    },
+    { label: "Timelock.PROPOSER", contract: timelock, role: PROPOSER_ROLE },
+    { label: "Timelock.EXECUTOR", contract: timelock, role: EXECUTOR_ROLE },
+    { label: "Timelock.CANCELLER", contract: timelock, role: CANCELLER_ROLE },
+    ...(nox === null
+      ? []
+      : [
+          {
+            label: "NoxRegistry.DEFAULT_ADMIN",
+            contract: nox.registry,
+            role: DEFAULT_ADMIN_ROLE,
+          },
+          {
+            label: "NoxRegistry.UPGRADER",
+            contract: nox.registry,
+            role: String(await nox.registry.getFunction("UPGRADER_ROLE")()),
+          },
+          {
+            label: "NoxRewardPool.DEFAULT_ADMIN",
+            contract: nox.rewardPool,
+            role: DEFAULT_ADMIN_ROLE,
+          },
+          {
+            label: "NoxRewardPool.UPGRADER",
+            contract: nox.rewardPool,
+            role: String(await nox.rewardPool.getFunction("UPGRADER_ROLE")()),
+          },
+          {
+            label: "NoxRewardPool.ADMIN",
+            contract: nox.rewardPool,
+            role: nox.poolAdminRole,
+          },
+        ]),
+    ...(entryPolicyContract === null
+      ? []
+      : [
+          {
+            label: "AssetEntryPolicy.DEFAULT_ADMIN",
+            contract: entryPolicyContract,
+            role: DEFAULT_ADMIN_ROLE,
+          },
+        ]),
   ];
   for (const check of deployerMustNotHoldYet) {
-    if (await check.has()) {
+    if (await hasRole(check.contract, check.role, deployerAddress)) {
       throw new Error(
         `SECURITY: deployer EOA holds ${check.label}; aborting before the renounce.`,
       );
     }
   }
 
+  const equal = (a: unknown, b: string): boolean =>
+    ethers.getAddress(String(a)) === ethers.getAddress(b);
+  const [spendKeystore] = (await pool("spendContext")) as [
+    string,
+    ...unknown[],
+  ];
   const wiring: { label: string; ok: boolean }[] = [
     {
       label: "Timelock is DarkPool DEFAULT_ADMIN",
-      ok: await darkPool.hasRole(DEFAULT_ADMIN_ROLE, timelockAddr),
+      ok: await hasRole(darkPool, DEFAULT_ADMIN_ROLE, timelockAddr),
     },
     {
       label: "Timelock is DarkPool UPGRADER",
-      ok: await darkPool.hasRole(DP_UPGRADER, timelockAddr),
+      ok: await hasRole(darkPool, DP_UPGRADER, timelockAddr),
     },
     {
       label: "Guardian is DarkPool PAUSER",
-      ok: await darkPool.hasRole(PAUSER_ROLE, guardianSafe),
+      ok: await hasRole(darkPool, PAUSER_ROLE, guardianSafe),
     },
     {
       label:
         "Security council is DarkPool HARD_PAUSER; neither the guardian nor the Gov Safe nor the Timelock is",
       ok:
-        (await darkPool.hasRole(HARD_PAUSER_ROLE, councilSafe)) &&
-        !(await darkPool.hasRole(HARD_PAUSER_ROLE, guardianSafe)) &&
-        !(await darkPool.hasRole(HARD_PAUSER_ROLE, govSafe)) &&
-        !(await darkPool.hasRole(HARD_PAUSER_ROLE, timelockAddr)),
+        (await hasRole(darkPool, HARD_PAUSER_ROLE, councilSafe)) &&
+        !(await hasRole(darkPool, HARD_PAUSER_ROLE, guardianSafe)) &&
+        !(await hasRole(darkPool, HARD_PAUSER_ROLE, govSafe)) &&
+        !(await hasRole(darkPool, HARD_PAUSER_ROLE, timelockAddr)),
     },
     // The separation that keeps a soft pause liftable. If one entity ever holds both, it can pause and then cancel
     // every unpause, and the revocation of its own CANCELLER is equally cancellable.
     {
       label:
         "DarkPool PAUSER does NOT hold Timelock CANCELLER (no freeze deadlock)",
-      ok: !(await timelock.hasRole(CANCELLER_ROLE, guardianSafe)),
+      ok: !(await hasRole(timelock, CANCELLER_ROLE, guardianSafe)),
     },
     {
-      label: "Timelock is NoxRegistry DEFAULT_ADMIN",
-      ok: await noxRegistry.hasRole(DEFAULT_ADMIN_ROLE, timelockAddr),
+      label: "DarkPool spends through the deployed Keystore",
+      ok: equal(spendKeystore, keystoreAddr),
     },
     {
-      label: "Timelock is NoxRewardPool DEFAULT_ADMIN",
-      ok: await rewardPool.hasRole(DEFAULT_ADMIN_ROLE, timelockAddr),
-    },
-    {
-      label: "Guardian is NoxRewardPool ADMIN",
-      ok: await rewardPool.hasRole(POOL_ADMIN_ROLE, guardianSafe),
-    },
-    {
-      label: "NoxEntryPoint holds RewardPool ENTRYPOINT_ROLE",
-      ok: await rewardPool.hasRole(ENTRYPOINT_ROLE, noxEntryPointAddr),
-    },
-    {
-      label: "NoxEntryPoint is linked to NoxRewardPool",
-      ok: (await noxEntryPoint.REWARD_POOL()) === rewardPoolAddr,
-    },
-    {
-      label: "NoxEntryPoint is linked to its sandbox implementation",
+      label: `Keystore runs the generated register and rotate verifiers with a ${ksRootWindow}s root window`,
       ok:
-        (await noxEntryPoint.SANDBOX_IMPLEMENTATION()) ===
-        sandboxImplementationAddr,
+        equal(
+          await keystore.getFunction("registerVerifier")(),
+          addressOf(KEYSTORE_REGISTER_VERIFIER),
+        ) &&
+        equal(
+          await keystore.getFunction("rotateVerifier")(),
+          addressOf(KEYSTORE_ROTATE_VERIFIER),
+        ) &&
+        BigInt(String(await keystore.getFunction("rootWindow")())) ===
+          ksRootWindow,
     },
     {
-      label: "HowlPaymentAdapter is linked to DarkPool and NoxEntryPoint",
+      label:
+        "The successor keystore continues the live keystore from a root the live keystore holds",
       ok:
-        (await howlPaymentAdapter.DARK_POOL()) === darkPoolAddr &&
-        (await howlPaymentAdapter.ENTRY_POINT()) === noxEntryPointAddr,
+        equal(await successor.getFunction("predecessor")(), keystoreAddr) &&
+        String(await successor.getFunction("seedRoot")()) === seedRoot &&
+        Boolean(await keystore.getFunction("isRecentRoot")(seedRoot)) &&
+        equal(
+          await successor.getFunction("registerVerifier")(),
+          addressOf(KEYSTORE_REGISTER_VERIFIER),
+        ) &&
+        equal(
+          await successor.getFunction("rotateVerifier")(),
+          addressOf(KEYSTORE_ROTATE_VERIFIER),
+        ) &&
+        BigInt(String(await successor.getFunction("rootWindow")())) ===
+          ksRootWindow,
     },
     {
-      label: `Every circuit slot holds its intended verifier (multisig slots: ${multisigVerifiers})`,
+      label:
+        "Every circuit id holds its table verifier, or nothing while held shut",
       ok: (
         await Promise.all(
-          slotAddresses.map(
-            async (address, circuitId) =>
-              (await darkPool.verifier(circuitId)) === address,
-          ),
+          table.slots.map(async (s) => {
+            const slotValue = String(await pool("verifier", s.circuitId));
+            return s.verifier === null
+              ? slotValue === ethers.ZeroAddress
+              : equal(slotValue, addressOf(s.verifier));
+          }),
         )
       ).every(Boolean),
     },
@@ -2553,124 +3199,196 @@ export async function deploy(
       label:
         "VerifierRegistry is bound to DarkPool and is the only, self-administered VERIFIER_REGISTRY holder",
       ok:
-        (await verifierRegistry.pool()) === darkPoolAddr &&
-        (await darkPool.hasRole(DP_VERIFIER_REGISTRY, verifierRegistryAddr)) &&
-        (await darkPool.getRoleAdmin(DP_VERIFIER_REGISTRY)) ===
+        equal(await registryRead("pool"), darkPoolAddr) &&
+        (await hasRole(darkPool, DP_VERIFIER_REGISTRY, verifierRegistryAddr)) &&
+        String(await pool("getRoleAdmin", DP_VERIFIER_REGISTRY)) ===
           DP_VERIFIER_REGISTRY &&
-        !(await darkPool.hasRole(DP_VERIFIER_REGISTRY, timelockAddr)),
+        !(await hasRole(darkPool, DP_VERIFIER_REGISTRY, timelockAddr)),
     },
     {
       label:
         `VerifierRegistry governor is the Timelock with a ${timelockMinDelay}s delay floor; its guardian is the ` +
         "Guardian Safe and its security council, the only exit suspender, is the DarkPool hard pauser",
       ok:
-        (await verifierRegistry.governor()) === timelockAddr &&
-        (await verifierRegistry.minGovernorDelay()) === timelockMinDelay &&
-        (await verifierRegistry.guardian()) === guardianSafe &&
-        (await verifierRegistry.securityCouncil()) === councilSafe &&
-        !(await verifierRegistry.launchControlBurned()) &&
-        (await verifierRegistry.cryptographicEmergencySince()) === 0n,
+        equal(await registryRead("governor"), timelockAddr) &&
+        BigInt(String(await registryRead("minGovernorDelay"))) ===
+          timelockMinDelay &&
+        equal(await registryRead("guardian"), guardianSafe) &&
+        equal(await registryRead("securityCouncil"), councilSafe) &&
+        !(await registryRead("launchControlBurned")) &&
+        BigInt(String(await registryRead("cryptographicEmergencySince"))) ===
+          0n,
     },
     {
       label:
-        "VerifierRegistry records every live slot and holds the rest shut with the reverting stub",
+        "VerifierRegistry records every live slot of the table and holds the rest shut with the reverting stub",
       ok:
-        (await verifierRegistry.heldShutVerifier()) === revertingVerifierAddr &&
+        equal(await registryRead("heldShutVerifier"), revertingVerifierAddr) &&
         (
           await Promise.all(
-            slotKeyHashes.map(
-              async (keyHash, circuitId) =>
-                (await verifierRegistry.liveVerifier(circuitId)) ===
-                (keyHash === null
-                  ? ethers.ZeroAddress
-                  : slotAddresses[circuitId]),
-            ),
+            table.slots.map(async (s) => {
+              const live = String(
+                await registryRead("liveVerifier", s.circuitId),
+              );
+              return s.verifier === null
+                ? live === ethers.ZeroAddress
+                : equal(live, addressOf(s.verifier));
+            }),
           )
         ).every(Boolean),
     },
     {
+      label:
+        "The registry holds no standby keystore yet (the governance batch sets the seeded successor)",
+      ok: String(await registryRead("standbyKeystore")) === ethers.ZeroAddress,
+    },
+    {
       label: "BundleExecutor is linked to DarkPool",
-      ok: (await bundleExecutor.DARK_POOL()) === darkPoolAddr,
+      ok: equal(await bundleExecutor.getFunction("DARK_POOL")(), darkPoolAddr),
     },
     {
-      label: "Every configured Nox fee asset is supported and classified",
-      ok: (
-        await Promise.all(
-          feeAssets.map(async (asset) =>
-            Boolean(
-              (await rewardPool.isSupportedAsset(asset)) &&
-              (await rewardPool.isAssetClassified(asset)),
-            ),
-          ),
-        )
-      ).every(Boolean),
-    },
-    {
-      label: "Gov Safe is Timelock PROPOSER",
-      ok: await timelock.hasRole(PROPOSER_ROLE, govSafe),
-    },
-    {
-      label: "Gov Safe is Timelock EXECUTOR",
-      ok: await timelock.hasRole(EXECUTOR_ROLE, govSafe),
+      label: "Gov Safe is Timelock PROPOSER, EXECUTOR and CANCELLER",
+      ok:
+        (await hasRole(timelock, PROPOSER_ROLE, govSafe)) &&
+        (await hasRole(timelock, EXECUTOR_ROLE, govSafe)) &&
+        (await hasRole(timelock, CANCELLER_ROLE, govSafe)),
     },
     // The veto set, pinned positively and exhaustively. A negative check alone would still pass if a
     // third party held CANCELLER, and OZ grants it automatically to every proposer.
-    {
-      label: "Gov Safe is Timelock CANCELLER",
-      ok: await timelock.hasRole(CANCELLER_ROLE, govSafe),
-    },
     {
       label: `Timelock CANCELLER holder set is exactly {govSafe} (found ${[...cancellerHolders].join(", ") || "none"})`,
       ok: cancellerHolders.size === 1 && cancellerHolders.has(govSafe),
     },
     {
       label: "Timelock self-administers",
-      ok: await timelock.hasRole(DEFAULT_ADMIN_ROLE, timelockAddr),
+      ok: await hasRole(timelock, DEFAULT_ADMIN_ROLE, timelockAddr),
     },
     {
       label: `Timelock min delay is ${timelockMinDelay}s`,
-      ok: (await timelock.getMinDelay()) === timelockMinDelay,
+      ok: BigInt(String(await tl("getMinDelay"))) === timelockMinDelay,
     },
     {
-      label: `DEFAULT_ADMIN transfer delay is ${adminTransferDelay}s on DarkPool, NoxRegistry and NoxRewardPool`,
+      label: `DEFAULT_ADMIN transfer delay is ${adminTransferDelay}s on every admin-rules contract`,
       ok: (
         await Promise.all(
-          [darkPool, noxRegistry, rewardPool].map(
+          [
+            darkPool,
+            ...(nox === null ? [] : [nox.registry, nox.rewardPool]),
+            ...(kage === null ? [] : [kage.registryContract]),
+            ...(entryPolicyContract === null ? [] : [entryPolicyContract]),
+          ].map(
             async (contract) =>
-              (await contract.defaultAdminDelay()) === adminTransferDelay,
+              BigInt(
+                String(await contract.getFunction("defaultAdminDelay")()),
+              ) === adminTransferDelay,
           ),
         )
       ).every(Boolean),
     },
   ];
+  if (nox !== null) {
+    const rewardPoolAddr = await nox.rewardPool.getAddress();
+    const entryPointAddr = await nox.entryPoint.getAddress();
+    wiring.push(
+      {
+        label:
+          "Timelock is NoxRegistry and NoxRewardPool DEFAULT_ADMIN; Guardian is NoxRewardPool ADMIN",
+        ok:
+          (await hasRole(nox.registry, DEFAULT_ADMIN_ROLE, timelockAddr)) &&
+          (await hasRole(nox.rewardPool, DEFAULT_ADMIN_ROLE, timelockAddr)) &&
+          (await hasRole(nox.rewardPool, nox.poolAdminRole, guardianSafe)),
+      },
+      {
+        label:
+          "NoxEntryPoint holds RewardPool ENTRYPOINT_ROLE and is linked to it and its sandbox",
+        ok:
+          (await hasRole(nox.rewardPool, nox.entryPointRole, entryPointAddr)) &&
+          equal(
+            await nox.entryPoint.getFunction("REWARD_POOL")(),
+            rewardPoolAddr,
+          ) &&
+          equal(
+            await nox.entryPoint.getFunction("SANDBOX_IMPLEMENTATION")(),
+            nox.sandboxImplementation,
+          ),
+      },
+      {
+        label: "Every configured Nox fee asset is supported and classified",
+        ok: (
+          await Promise.all(
+            nox.feeAssets.map(async (asset) =>
+              Boolean(
+                (await nox.rewardPool.getFunction("isSupportedAsset")(asset)) &&
+                (await nox.rewardPool.getFunction("isAssetClassified")(asset)),
+              ),
+            ),
+          )
+        ).every(Boolean),
+      },
+    );
+    if (howlPaymentAdapterAddr !== null) {
+      const adapter = await ethers.getContractAt(
+        "HowlPaymentAdapter",
+        howlPaymentAdapterAddr,
+      );
+      wiring.push({
+        label: "HowlPaymentAdapter is linked to DarkPool and NoxEntryPoint",
+        ok:
+          equal(await adapter.DARK_POOL(), darkPoolAddr) &&
+          equal(await adapter.ENTRY_POINT(), entryPointAddr),
+      });
+    }
+  }
   if (kage !== null) {
     const registry = kage.registryContract;
-    const settlement = kage.settlementContract;
     const read = (contract: BaseContract, fn: string): Promise<unknown> =>
       contract.getFunction(fn)();
     wiring.push(
       {
-        label: "KageSettlement is linked to DarkPool and KageRegistry",
+        label:
+          "KageSettlement is linked to DarkPool and its verifier serves no module yet",
         ok:
-          (await read(settlement, "DARK_POOL")) === darkPoolAddr &&
-          (await read(settlement, "REGISTRY")) === kage.registry,
+          equal(
+            await read(kage.settlementContract, "DARK_POOL"),
+            darkPoolAddr,
+          ) &&
+          String(await registryRead("settlementModuleOf", kage.verifier)) ===
+            ethers.ZeroAddress,
       },
       {
         label: `KageRegistry stakes ${kage.stakingToken} (${kage.params.decimals} decimals): min ${kage.params.minStake}, floor ${kage.params.minStakeFloor}, exit delay ${kage.params.exitDelay}s`,
         ok:
-          (await read(registry, "stakingToken")) === kage.stakingToken &&
-          (await read(registry, "minStake")) === kage.params.minStake &&
-          (await read(registry, "minStakeFloor")) ===
+          equal(await read(registry, "stakingToken"), kage.stakingToken) &&
+          BigInt(String(await read(registry, "minStake"))) ===
+            kage.params.minStake &&
+          BigInt(String(await read(registry, "minStakeFloor"))) ===
             kage.params.minStakeFloor &&
-          (await read(registry, "exitDelay")) === kage.params.exitDelay,
+          BigInt(String(await read(registry, "exitDelay"))) ===
+            kage.params.exitDelay,
       },
       {
-        label: `KageRegistry DEFAULT_ADMIN is the Timelock with a ${adminTransferDelay}s transfer delay`,
-        ok:
-          (await read(registry, "defaultAdmin")) === timelockAddr &&
-          (await read(registry, "defaultAdminDelay")) === adminTransferDelay,
+        label: "KageRegistry DEFAULT_ADMIN is the Timelock",
+        ok: equal(await read(registry, "defaultAdmin"), timelockAddr),
       },
     );
+  }
+  if (entryPolicyContract !== null) {
+    wiring.push({
+      label: `AssetEntryPolicy admin is the Timelock, its guardian the Guardian Safe, mode ${entryPolicy.mode}, nothing listed yet`,
+      ok:
+        equal(
+          await entryPolicyContract.getFunction("defaultAdmin")(),
+          timelockAddr,
+        ) &&
+        (await hasRole(
+          entryPolicyContract,
+          String(await entryPolicyContract.getFunction("GUARDIAN_ROLE")()),
+          guardianSafe,
+        )) &&
+        Number(await entryPolicyContract.getFunction("mode")()) ===
+          (entryPolicy.mode === "allowlist" ? 0 : 1) &&
+        String(await pool("assetPolicy")) === ethers.ZeroAddress,
+    });
   }
   for (const w of wiring) {
     console.log(`  [${w.ok ? "ok" : "FAIL"}] ${w.label}`);
@@ -2682,14 +3400,23 @@ export async function deploy(
   // once. This pins every holder of every role on every governed contract, the Timelock's operation log and
   // the proxy implementations, before the renounce and again after it.
   const integrityProbe = new Map<string, string>([
-    [deployer.address, "deployer"],
+    [deployerAddress, "deployer"],
     [timelockAddr, "timelock"],
     [govSafe, "govSafe"],
     [guardianSafe, "guardianSafe"],
     [councilSafe, "securityCouncilSafe"],
-    [noxEntryPointAddr, "noxEntryPoint"],
     [verifierRegistryAddr, "verifierRegistry"],
+    ...(nox === null
+      ? []
+      : ([[await nox.entryPoint.getAddress(), "noxEntryPoint"]] as [
+          string,
+          string,
+        ][])),
   ]);
+  const roleOf = async (
+    contract: BaseContract,
+    name: string,
+  ): Promise<string> => String(await contract.getFunction(name)());
   const roleTables: {
     label: string;
     contract: BaseContract;
@@ -2714,83 +3441,106 @@ export async function deploy(
       ],
     },
     {
-      label: "NoxRegistry",
-      contract: noxRegistry,
-      roles: [
-        {
-          name: "CONFIG_ROLE",
-          role: await noxRegistry.CONFIG_ROLE(),
-          holders: [timelockAddr],
-        },
-        {
-          name: "SLASHER_ROLE",
-          role: await noxRegistry.SLASHER_ROLE(),
-          holders: [guardianSafe],
-        },
-        { name: "UPGRADER_ROLE", role: REG_UPGRADER, holders: [timelockAddr] },
-      ],
-    },
-    {
-      label: "NoxRewardPool",
-      contract: rewardPool,
-      roles: [
-        { name: "ADMIN_ROLE", role: POOL_ADMIN_ROLE, holders: [guardianSafe] },
-        {
-          name: "DISTRIBUTOR_ROLE",
-          role: await rewardPool.DISTRIBUTOR_ROLE(),
-          holders: [guardianSafe],
-        },
-        {
-          name: "ENTRYPOINT_ROLE",
-          role: ENTRYPOINT_ROLE,
-          holders: [noxEntryPointAddr],
-        },
-        {
-          name: "UPGRADER_ROLE",
-          role: POOL_UPGRADER,
-          holders: [timelockAddr],
-        },
-      ],
-    },
-    {
       label: "ComplianceRegistry",
       contract: complianceRegistry,
       roles: [
         {
           name: "COMMITTEE_ADMIN_ROLE",
-          role: await complianceRegistry.COMMITTEE_ADMIN_ROLE(),
+          role: await roleOf(complianceRegistry, "COMMITTEE_ADMIN_ROLE"),
           holders: [timelockAddr],
         },
         {
           name: "MEMBER_ROLE",
-          role: await complianceRegistry.MEMBER_ROLE(),
+          role: await roleOf(complianceRegistry, "MEMBER_ROLE"),
           holders: [],
         },
       ],
     },
   ];
+  if (nox !== null) {
+    roleTables.push(
+      {
+        label: "NoxRegistry",
+        contract: nox.registry,
+        roles: [
+          {
+            name: "CONFIG_ROLE",
+            role: await roleOf(nox.registry, "CONFIG_ROLE"),
+            holders: [timelockAddr],
+          },
+          {
+            name: "SLASHER_ROLE",
+            role: await roleOf(nox.registry, "SLASHER_ROLE"),
+            holders: [guardianSafe],
+          },
+          {
+            name: "UPGRADER_ROLE",
+            role: await roleOf(nox.registry, "UPGRADER_ROLE"),
+            holders: [timelockAddr],
+          },
+        ],
+      },
+      {
+        label: "NoxRewardPool",
+        contract: nox.rewardPool,
+        roles: [
+          {
+            name: "ADMIN_ROLE",
+            role: nox.poolAdminRole,
+            holders: [guardianSafe],
+          },
+          {
+            name: "DISTRIBUTOR_ROLE",
+            role: await roleOf(nox.rewardPool, "DISTRIBUTOR_ROLE"),
+            holders: [guardianSafe],
+          },
+          {
+            name: "ENTRYPOINT_ROLE",
+            role: nox.entryPointRole,
+            holders: [await nox.entryPoint.getAddress()],
+          },
+          {
+            name: "UPGRADER_ROLE",
+            role: await roleOf(nox.rewardPool, "UPGRADER_ROLE"),
+            holders: [timelockAddr],
+          },
+        ],
+      },
+    );
+  }
   if (kage !== null) {
     const registry = kage.registryContract;
-    const role = async (name: string): Promise<string> =>
-      String(await registry.getFunction(name)());
     roleTables.push({
       label: "KageRegistry",
       contract: registry,
       roles: [
         {
           name: "SLASHER_ROLE",
-          role: await role("SLASHER_ROLE"),
+          role: await roleOf(registry, "SLASHER_ROLE"),
           holders: [guardianSafe],
         },
         {
           name: "CONFIG_ROLE",
-          role: await role("CONFIG_ROLE"),
+          role: await roleOf(registry, "CONFIG_ROLE"),
           holders: [timelockAddr],
         },
         {
           name: "UPGRADER_ROLE",
-          role: await role("UPGRADER_ROLE"),
+          role: await roleOf(registry, "UPGRADER_ROLE"),
           holders: [timelockAddr],
+        },
+      ],
+    });
+  }
+  if (entryPolicyContract !== null) {
+    roleTables.push({
+      label: "AssetEntryPolicy",
+      contract: entryPolicyContract,
+      roles: [
+        {
+          name: "GUARDIAN_ROLE",
+          role: await roleOf(entryPolicyContract, "GUARDIAN_ROLE"),
+          holders: [guardianSafe],
         },
       ],
     });
@@ -2864,13 +3614,12 @@ export async function deploy(
     }
     return problems;
   };
-  const integrityScope =
-    kage === null
-      ? "Timelock, DarkPool, NoxRegistry, NoxRewardPool and ComplianceRegistry"
-      : "Timelock, DarkPool, NoxRegistry, NoxRewardPool, ComplianceRegistry and KageRegistry";
+  const integrityScope = ["Timelock", ...roleTables.map((t) => t.label)].join(
+    ", ",
+  );
   const preflightProblems = await withRetries(
     "governance integrity check",
-    () => governanceIntegrity([timelockAddr, deployer.address]),
+    () => governanceIntegrity([timelockAddr, deployerAddress]),
   );
   for (const problem of preflightProblems) console.log(`  [FAIL] ${problem}`);
   if (preflightProblems.length > 0) {
@@ -2908,18 +3657,21 @@ export async function deploy(
     await options.beforeRenounce(misWiring);
   }
 
-  console.log("Step 9b: Renouncing deployer's Timelock admin...");
-  await (
-    await timelock.renounceRole(DEFAULT_ADMIN_ROLE, deployer.address)
-  ).wait();
+  console.log("Step 11b: Renouncing deployer's Timelock admin...");
+  await sent("TimelockController.renounceRole", (o) =>
+    timelock.getFunction("renounceRole")(
+      DEFAULT_ADMIN_ROLE,
+      deployerAddress,
+      o,
+    ),
+  );
   console.log("  Deployer renounced Timelock DEFAULT_ADMIN.");
   console.log();
 
-  console.log("Step 10: Asserting the renounce landed...");
-
+  console.log("Step 12: Asserting the renounce landed...");
   // Only the Timelock admin is renounce-dependent. Every other holding was decided before the preflight
   // and is checked there, so the sole post-renounce assertion is that the renounce itself took effect.
-  if (await timelock.hasRole(DEFAULT_ADMIN_ROLE, deployer.address)) {
+  if (await hasRole(timelock, DEFAULT_ADMIN_ROLE, deployerAddress)) {
     throw new Error(
       "SECURITY: deployer EOA still holds Timelock.DEFAULT_ADMIN after renouncing; aborting.",
     );
@@ -2942,11 +3694,10 @@ export async function deploy(
     `  [ok] Every role on ${integrityScope} is still held by exactly its intended holders`,
   );
   postRenounceVerified = true;
-
   console.log("  No EOA holds any privileged role.");
   console.log();
 
-  console.log("Step 11: EIP-1967 proxy slots...");
+  console.log("Step 13: EIP-1967 proxy slots...");
   for (const [name, slots] of Object.entries(proxySlots)) {
     console.log(
       `  ${name}: impl=${slots.impl} admin=${slots.admin} (UUPS admin slot is 0)`,
@@ -2958,12 +3709,13 @@ export async function deploy(
   // first, so a failure here costs the adaptor rather than the whole record.
   await writeRecord(true);
   if (swapRouter !== null) {
-    console.log("Step 12: UniswapAdaptor...");
+    console.log("Step 14: UniswapAdaptor...");
     const adaptor = await (
       await ethers.getContractFactory("UniswapAdaptor", {
         libraries: { Poseidon2: poseidon2Addr },
+        signer: deployer,
       })
-    ).deploy(darkPoolAddr, swapRouter);
+    ).deploy(darkPoolAddr, swapRouter, ov("UniswapAdaptor"));
     await adaptor.waitForDeployment();
     adaptorAddr = await adaptor.getAddress();
     adaptorCodeHash = ethers.keccak256(
@@ -2974,28 +3726,33 @@ export async function deploy(
   }
 
   if (!isLocal && process.env.SKIP_EXPLORER_VERIFY !== "true") {
-    console.log("Step 13: Block-explorer verification (best-effort)...");
+    console.log("Step 15: Block-explorer verification (best-effort)...");
     await tryVerify(poseidon2Addr, []);
     await tryVerify(darkPoolLibraries.DarkPoolAdmin, []);
     for (const [spec, address] of verifierAddresses) {
       await tryVerify(address, [], `${spec.source}:${spec.contract}`);
     }
+    await tryVerify(keystoreAddr, [
+      addressOf(KEYSTORE_REGISTER_VERIFIER),
+      addressOf(KEYSTORE_ROTATE_VERIFIER),
+      ksRootWindow.toString(),
+    ]);
+    await tryVerify(successorAddr, [
+      addressOf(KEYSTORE_REGISTER_VERIFIER),
+      addressOf(KEYSTORE_ROTATE_VERIFIER),
+      ksRootWindow.toString(),
+      keystoreAddr,
+      seedRoot,
+    ]);
     await tryVerify(timelockAddr, [
       timelockMinDelay.toString(),
       [govSafe],
       [govSafe],
-      deployer.address,
+      deployerAddress,
     ]);
-    await tryVerify(sandboxImplementationAddr, []);
-    await tryVerify(noxEntryPointAddr, [
-      rewardPoolAddr,
-      sandboxImplementationAddr,
-    ]);
-    await tryVerify(howlPaymentAdapterAddr, [darkPoolAddr, noxEntryPointAddr]);
     await tryVerify(bundleExecutorAddr, [darkPoolAddr]);
-    if (kage !== null) {
-      await tryVerify(kage.settlement, [darkPoolAddr, kage.registry]);
-    }
+    await tryVerify(groupBoardAddr, []);
+    if (kage !== null) await tryVerify(kage.settlement, [darkPoolAddr]);
     console.log();
   }
 
@@ -3015,11 +3772,19 @@ export async function deploy(
       meta: {
         network: network.name,
         chainId: Number(chainId),
-        deployer: deployer.address,
+        deployer: deployerAddress,
+        signer: target.signer.kind,
         deployedAt: startTime,
         startBlock,
         endBlock,
         postRenounceVerified,
+        config: {
+          file: path.relative(CONTRACTS_ROOT, config.file),
+          sha256: crypto
+            .createHash("sha256")
+            .update(fs.readFileSync(config.file))
+            .digest("hex"),
+        },
       },
       governance: {
         timelock: timelockAddr,
@@ -3034,6 +3799,20 @@ export async function deploy(
             { owners: safe.owners, threshold: Number(safe.threshold) },
           ]),
         ),
+        // The calls the Gov Safe schedules as one Timelock batch right after this deploy. Until it executes, the
+        // registry has no standby keystore and the entry policy is not installed: no funds before then.
+        queue: {
+          calls: governanceCalls,
+          batch,
+        },
+      },
+      keystore: {
+        live: keystoreAddr,
+        standby: successorAddr,
+        seedRoot,
+        rootWindowSeconds: Number(ksRootWindow),
+        registerVerifier: addressOf(KEYSTORE_REGISTER_VERIFIER),
+        rotateVerifier: addressOf(KEYSTORE_ROTATE_VERIFIER),
       },
       compliance: {
         source: compliance.source,
@@ -3052,10 +3831,24 @@ export async function deploy(
       },
       contracts: deployedContracts,
       constructorArgs: {
-        noxSandboxImplementation: [],
-        noxEntryPoint: [rewardPoolAddr, sandboxImplementationAddr],
-        howlPaymentAdapter: [darkPoolAddr, noxEntryPointAddr],
-        bundleExecutor: [darkPoolAddr],
+        keystore: [
+          addressOf(KEYSTORE_REGISTER_VERIFIER),
+          addressOf(KEYSTORE_ROTATE_VERIFIER),
+          ksRootWindow.toString(),
+        ],
+        standbyKeystore: [
+          addressOf(KEYSTORE_REGISTER_VERIFIER),
+          addressOf(KEYSTORE_ROTATE_VERIFIER),
+          ksRootWindow.toString(),
+          keystoreAddr,
+          seedRoot,
+        ],
+        timelock: [
+          timelockMinDelay.toString(),
+          [govSafe],
+          [govSafe],
+          deployerAddress,
+        ],
         verifierRegistry: [
           timelockAddr,
           timelockMinDelay.toString(),
@@ -3064,47 +3857,84 @@ export async function deploy(
           revertingVerifierAddr,
           registryGenesis,
         ],
+        bundleExecutor: [darkPoolAddr],
+        groupBoard: [],
         complianceRegistry: [
           timelockAddr,
           committeeThreshold.toString(),
           committeeSize.toString(),
         ],
-        ...(kage === null
+        ...(nox === null
           ? {}
-          : { kageSettlement: [darkPoolAddr, kage.registry] }),
+          : {
+              noxSandboxImplementation: [],
+              noxEntryPoint: [
+                recordedCoreContracts.noxRewardPool,
+                nox.sandboxImplementation,
+              ],
+              howlPaymentAdapter: [
+                darkPoolAddr,
+                recordedCoreContracts.noxEntryPoint,
+              ],
+            }),
+        ...(kage === null ? {} : { kageSettlement: [darkPoolAddr] }),
+        ...(entryPolicyAddr === null
+          ? {}
+          : {
+              assetEntryPolicy: [
+                adminTransferDelay.toString(),
+                timelockAddr,
+                guardianSafe,
+                entryPolicy.mode === "allowlist" ? 0 : 1,
+              ],
+            }),
       },
       contractCodeHashes,
       proxySlots,
       proxyImplementationCodeHashes,
       versions: {
-        // Resolved from the loaded config, not restated. The hardcoded values drifted: the record claimed
-        // optimizer runs 1 for every contract regardless of what was actually compiled.
-        solidity: config.solidity.compilers.map((c) => ({
+        // Resolved from the loaded config, not restated, so the record shows what was compiled.
+        solidity: hardhatConfig.solidity.compilers.map((c) => ({
           version: c.version,
           settings: c.settings,
         })),
         solidityOverrides: Object.fromEntries(
-          Object.entries(config.solidity.overrides ?? {}).map(([k, v]) => [
-            k,
-            { version: v.version, settings: v.settings },
-          ]),
+          Object.entries(hardhatConfig.solidity.overrides ?? {}).map(
+            ([k, v]) => [k, { version: v.version, settings: v.settings }],
+          ),
         ),
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         hardhat: require("hardhat/package.json").version,
         noir: "1.0.0",
         bbjs: "5.3.0",
       },
+      circuitIds: {
+        source: CIRCUIT_IDS_SOURCE,
+        circuitCount: table.circuitCount,
+        ruleBit: table.ruleBit,
+        exitMask: table.exitMask.toString(),
+      },
       circuitHashes,
       vkHashes,
       openzeppelinManifest,
-      feeAssets,
-      staking: {
-        token: stakingTokenAddr,
-        decimals: Number(stakingDecimals),
-        minStake: minStake.toString(),
-        minStakeFloor: minStakeFloor.toString(),
+      nox:
+        nox === null || noxStake === null
+          ? null
+          : {
+              feeAssets: nox.feeAssets,
+              stakingToken: nox.stakingToken,
+              stakingTokenDecimals: Number(stakingDecimals),
+              minStake: noxStake.minStake.toString(),
+              minStakeFloor: noxStake.minStakeFloor.toString(),
+            },
+      entryPolicy: {
+        mode: entryPolicy.mode,
+        contract: entryPolicyAddr,
+        caps: Object.fromEntries(
+          [...entryPolicy.caps].map(([asset, cap]) => [asset, cap.toString()]),
+        ),
       },
-      multisigVerifiers,
+      guards,
       verifierSlots,
       kage: kageRecord,
     };
@@ -3126,23 +3956,43 @@ export async function deploy(
   console.log();
 
   console.log("DEPLOYMENT COMPLETE");
-  console.log(`  Timelock:      ${timelockAddr}`);
-  console.log(`  DarkPool:      ${darkPoolAddr}`);
-  console.log(`  VerifierRegistry: ${verifierRegistryAddr}`);
-  console.log(`  NoxRegistry:   ${noxRegistryAddr}`);
-  console.log(`  NoxRewardPool: ${rewardPoolAddr}`);
-  console.log(`  NoxEntryPoint: ${noxEntryPointAddr}`);
-  console.log(`  Howl Adapter:  ${howlPaymentAdapterAddr}`);
-  console.log(`  BundleExecutor:${bundleExecutorAddr}`);
-  console.log(`  Staking Token: ${stakingTokenAddr}`);
-  if (adaptorAddr) console.log(`  UniswapAdaptor:${adaptorAddr}`);
+  console.log(`  Timelock:          ${timelockAddr}`);
+  console.log(`  DarkPool:          ${darkPoolAddr}`);
+  console.log(`  VerifierRegistry:  ${verifierRegistryAddr}`);
+  console.log(`  Keystore:          ${keystoreAddr}`);
+  console.log(
+    `  Standby keystore:  ${successorAddr} (seeded, set by the governance batch)`,
+  );
+  console.log(`  BundleExecutor:    ${bundleExecutorAddr}`);
+  console.log(`  GroupBoard:        ${groupBoardAddr}`);
+  if (nox !== null) {
+    console.log(`  NoxRegistry:       ${recordedCoreContracts.noxRegistry}`);
+    console.log(`  NoxRewardPool:     ${recordedCoreContracts.noxRewardPool}`);
+    console.log(`  NoxEntryPoint:     ${recordedCoreContracts.noxEntryPoint}`);
+    console.log(`  Howl Adapter:      ${howlPaymentAdapterAddr}`);
+  }
+  if (adaptorAddr) console.log(`  UniswapAdaptor:    ${adaptorAddr}`);
   if (kageRecord !== null) {
-    console.log(`  KageRegistry:  ${kageRecord.registry}`);
-    console.log(`  KageSettlement:${kageRecord.settlement}`);
+    console.log(`  KageRegistry:      ${kageRecord.registry}`);
+    console.log(`  KageSettlement:    ${kageRecord.settlement}`);
+  }
+  if (entryPolicyAddr !== null) {
+    console.log(`  AssetEntryPolicy:  ${entryPolicyAddr}`);
+  }
+  console.log();
+  console.log(
+    `GOVERNANCE BATCH (Gov Safe schedules it on the Timelock now; executes after ${timelockMinDelay}s; no funds before):`,
+  );
+  governanceCalls.forEach((call, i) =>
+    console.log(`  ${i + 1}. ${call.label}: target ${call.target}`),
+  );
+  console.log(
+    `  operation id ${batch.operationId} (salt ${batch.salt}, predecessor 0)`,
+  );
+  if (kage !== null && kagePreflight === null) {
     console.log(
-      `  Kage module registration (Timelock call; once scheduled run scripts/check-kage-module.ts with ` +
-        `KAGE_OPERATION_ID=<operation id>, and again without it after execution): target ` +
-        `${kageRecord.moduleRegistration.target} data ${kageRecord.moduleRegistration.data}`,
+      "  Kage module registration is not in this batch: no KAGE_PREFLIGHT_FILE was given. Build it with " +
+        "scripts/check-kage-module.ts and a preflight settle proof, then schedule it the same way.",
     );
   }
   console.log();
@@ -3152,7 +4002,7 @@ export async function deploy(
   } else {
     console.log("REQUIRED BACKUP - push these to the private backup repo now:");
     console.log(
-      `  - ${deployFile} (addresses, proxy slots, circuit hashes, VK hashes, storage manifest)`,
+      `  - ${deployFile} (addresses, proxy slots, circuit hashes, VK hashes, storage manifest, governance batch)`,
     );
     if (ceremonyFile !== null) {
       console.log(
@@ -3172,6 +4022,92 @@ export async function deploy(
     deployFile,
     ceremonyFile,
   };
+}
+
+/**
+ * NOX_STACK ("on" or "off"): whether this deployment carries the Nox paid-execution contracts. Required off the
+ * local chain, so a public deploy states it; "off" on the local chain when unset.
+ */
+export function noxStackEnabled(
+  local: boolean,
+  read: InputReader = envReader,
+): boolean {
+  const raw = (read("NOX_STACK") ?? "").trim();
+  if (raw === "") {
+    if (!local) {
+      throw new Error(
+        'NOX_STACK is required off the local chain: "on" or "off".',
+      );
+    }
+    return false;
+  }
+  if (raw !== "on" && raw !== "off") {
+    throw new Error(`NOX_STACK=${raw} must be "on" or "off".`);
+  }
+  return raw === "on";
+}
+
+/**
+ * DarkPool's InitParams, built field by field from the compiled ABI: each `<circuit>Verifier` field takes the
+ * genesis verifier of the table's CIRCUIT_<CIRCUIT>, and every other field must be named in `named`. A field the
+ * table or `named` cannot fill, a plain circuit no field takes, or a named value no field reads is refused.
+ */
+export function darkPoolInitParams(
+  iface: Interface,
+  table: CircuitTable,
+  values: {
+    readonly verifierOf: (
+      slot: CircuitSlot & { verifier: VerifierArtifact },
+    ) => string;
+    readonly named: Readonly<Record<string, unknown>>;
+  },
+): Record<string, unknown> {
+  const fragment = iface.getFunction("initialize");
+  const tuple = fragment?.inputs[0];
+  if (fragment === null || tuple === undefined || tuple.components === null) {
+    throw new Error("DarkPool.initialize takes no InitParams tuple");
+  }
+  const byField = new Map(
+    table.slots
+      .filter(
+        (s): s is CircuitSlot & { verifier: VerifierArtifact } =>
+          s.verifier !== null,
+      )
+      .map((s) => [initFieldOf(s), s]),
+  );
+  const params: Record<string, unknown> = {};
+  const used = new Set<string>();
+  for (const component of tuple.components) {
+    const slot = byField.get(component.name);
+    if (slot !== undefined) {
+      params[component.name] = values.verifierOf(slot);
+      byField.delete(component.name);
+      continue;
+    }
+    if (component.name.endsWith("Verifier")) {
+      throw new Error(
+        `DarkPool InitParams.${component.name} names no live circuit of ${CIRCUIT_IDS_SOURCE}.`,
+      );
+    }
+    if (!(component.name in values.named)) {
+      throw new Error(
+        `DarkPool InitParams.${component.name} has no value in this deploy.`,
+      );
+    }
+    params[component.name] = values.named[component.name];
+    used.add(component.name);
+  }
+  if (byField.size > 0) {
+    throw new Error(
+      `circuit(s) ${[...byField.values()].map((s) => s.constant).join(", ")} have a generated verifier but no ` +
+        "DarkPool InitParams field.",
+    );
+  }
+  const unused = Object.keys(values.named).filter((name) => !used.has(name));
+  if (unused.length > 0) {
+    throw new Error(`DarkPool InitParams has no field ${unused.join(", ")}.`);
+  }
+  return params;
 }
 
 if (require.main === module) {
