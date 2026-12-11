@@ -175,6 +175,29 @@
         "type": "t_mapping(t_bytes32,t_bool)"
       }
     ],
+    "erc7201:hisoka.darkpool.outflow": [
+      {
+        "contract": "DarkPool",
+        "label": "queue",
+        "slot": "0",
+        "offset": 0,
+        "type": "t_address"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "limits",
+        "slot": "1",
+        "offset": 0,
+        "type": "t_mapping(t_address,t_struct(OutflowLimits)_storage)"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "windows",
+        "slot": "2",
+        "offset": 0,
+        "type": "t_mapping(t_address,t_struct(OutflowWindow)_storage)"
+      }
+    ],
     "erc7201:hisoka.darkpool.postings": [
       {
         "contract": "DarkPool",
@@ -325,6 +348,14 @@
     },
     "t_mapping(t_address,t_struct(HatchFlow)_storage)": {
       "label": "mapping(address => struct ExitControls.HatchFlow)",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_address,t_struct(OutflowLimits)_storage)": {
+      "label": "mapping(address => struct DarkPool.OutflowLimits)",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_address,t_struct(OutflowWindow)_storage)": {
+      "label": "mapping(address => struct DarkPool.OutflowWindow)",
       "numberOfBytes": "32"
     },
     "t_mapping(t_address,t_struct(SettlementModule)_storage)": {
@@ -649,6 +680,84 @@
         }
       ]
     },
+    "t_struct(OutflowLimits)_storage": {
+      "label": "struct DarkPool.OutflowLimits",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "label": "instant",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_uint128"
+        },
+        {
+          "label": "daily",
+          "slot": "0",
+          "offset": 16,
+          "type": "t_uint128"
+        }
+      ]
+    },
+    "t_struct(OutflowStorage)_storage": {
+      "label": "struct DarkPool.OutflowStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "label": "queue",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_address"
+        },
+        {
+          "label": "limits",
+          "slot": "1",
+          "offset": 0,
+          "type": "t_mapping(t_address,t_struct(OutflowLimits)_storage)"
+        },
+        {
+          "label": "windows",
+          "slot": "2",
+          "offset": 0,
+          "type": "t_mapping(t_address,t_struct(OutflowWindow)_storage)"
+        }
+      ]
+    },
+    "t_struct(OutflowWindow)_storage": {
+      "label": "struct DarkPool.OutflowWindow",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "label": "day",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_uint64"
+        },
+        {
+          "label": "base",
+          "slot": "0",
+          "offset": 8,
+          "type": "t_uint128"
+        },
+        {
+          "label": "instantOut",
+          "slot": "1",
+          "offset": 0,
+          "type": "t_uint128"
+        },
+        {
+          "label": "totalOut",
+          "slot": "1",
+          "offset": 16,
+          "type": "t_uint128"
+        },
+        {
+          "label": "inflow",
+          "slot": "2",
+          "offset": 0,
+          "type": "t_uint128"
+        }
+      ]
+    },
     "t_struct(PausableStorage)_storage": {
       "label": "struct PausableUpgradeable.PausableStorage",
       "numberOfBytes": "32",
@@ -828,6 +937,10 @@
           "type": "t_address"
         }
       ]
+    },
+    "t_uint128": {
+      "label": "uint128",
+      "numberOfBytes": "16"
     },
     "t_uint16": {
       "label": "uint16",

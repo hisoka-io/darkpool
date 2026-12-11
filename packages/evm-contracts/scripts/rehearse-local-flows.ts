@@ -55,6 +55,7 @@ import {
   OPEN_CONTEXT,
   STATEMENT_LENGTH,
 } from "../test/helpers/statement";
+import { poolGuards } from "../test/helpers/poolGuards";
 import {
   DarkPool__factory,
   MockERC20__factory,
@@ -292,7 +293,7 @@ async function exitState(pool: DarkPool) {
     ,
     closureEndsAt,
     suspendedExits,
-  ] = await pool.exitState();
+  ] = await poolGuards(pool).exitState();
   return { hardPausedUntil, nextHardPauseAt, closureEndsAt, suspendedExits };
 }
 
@@ -561,7 +562,7 @@ async function main(): Promise<void> {
   const cap = (poolBalance * HATCH_RATE_BPS) / BPS;
   check(
     "hatch allowance before the first hatch withdraw",
-    await pool.hatchRemaining(tokenAddr),
+    await poolGuards(pool).hatchRemaining(tokenAddr),
     cap,
   );
   const aliceBefore = await balanceOf(alice.address);
@@ -592,7 +593,7 @@ async function main(): Promise<void> {
   );
   check(
     "hatch allowance after the hatch withdraw",
-    await pool.hatchRemaining(tokenAddr),
+    await poolGuards(pool).hatchRemaining(tokenAddr),
     cap - HATCH_WITHDRAW,
   );
   aliceNote = await ownedAt(
@@ -769,7 +770,7 @@ async function main(): Promise<void> {
   check("pool paused under the hard pause", await pool.paused(), true);
   check(
     "hatch allowance under the hard pause",
-    await pool.hatchRemaining(tokenAddr),
+    await poolGuards(pool).hatchRemaining(tokenAddr),
     0n,
   );
   const lapsedArgs = {
@@ -811,7 +812,7 @@ async function main(): Promise<void> {
   check("pool unpaused once the hard pause lapsed", await pool.paused(), false);
   check(
     "hatch unlimited once the hard pause lapsed",
-    await pool.hatchRemaining(tokenAddr),
+    await poolGuards(pool).hatchRemaining(tokenAddr),
     ethers.MaxUint256,
   );
   // The keystore takes a proof time only inside its root window, so the same withdraw is proven again after the warp.

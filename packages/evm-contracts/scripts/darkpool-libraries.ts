@@ -10,6 +10,7 @@ import { keccak256, type Signer } from "ethers";
 export const DARK_POOL_LIBRARIES = {
   Poseidon2: "contracts/Poseidon/Poseidon2.sol",
   DarkPoolAdmin: "contracts/libraries/DarkPoolAdmin.sol",
+  OutflowLedger: "contracts/libraries/OutflowLedger.sol",
 } as const;
 
 export type DarkPoolLibraryName = keyof typeof DARK_POOL_LIBRARIES;
@@ -21,21 +22,27 @@ export type LinkReferences = Record<
   Record<string, readonly { readonly start: number; readonly length: number }[]>
 >;
 
-/** Deploys DarkPoolAdmin beside an already deployed Poseidon2, which it also links. */
+/** Deploys OutflowLedger, then DarkPoolAdmin linking it and an already deployed Poseidon2. */
 export async function deployDarkPoolLibraries(
   poseidon2: string,
   signer?: Signer,
 ): Promise<DarkPoolLibraries> {
+  const ledger = await (
+    await ethers.getContractFactory("OutflowLedger", { signer })
+  ).deploy();
+  await ledger.waitForDeployment();
+  const outflowLedger = await ledger.getAddress();
   const admin = await (
     await ethers.getContractFactory("DarkPoolAdmin", {
       signer,
-      libraries: { Poseidon2: poseidon2 },
+      libraries: { Poseidon2: poseidon2, OutflowLedger: outflowLedger },
     })
   ).deploy();
   await admin.waitForDeployment();
   return {
     Poseidon2: poseidon2,
     DarkPoolAdmin: await admin.getAddress(),
+    OutflowLedger: outflowLedger,
   };
 }
 

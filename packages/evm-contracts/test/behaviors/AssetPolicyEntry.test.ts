@@ -228,6 +228,35 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
         .withArgs(asset, 100n, 100n, 1n);
     });
 
+    it("the deposit cap bounds each entry on both paths and lets entries under it fill the pool cap", async function () {
+      const ctx = await loadFixture(allowlistPool);
+      const { darkPool, policy, token, alice } = ctx;
+      const asset = await token.getAddress();
+      await policy.allowAsset(asset);
+      await policy.setCaps(asset, 50n, 100n);
+
+      const proof = await depositProof(
+        ctx,
+        assetId(asset, ctx.rp.chainId),
+        51n,
+      );
+      await token.connect(alice).approve(await darkPool.getAddress(), 51n);
+      await expect(
+        darkPool
+          .connect(alice)
+          .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT),
+      )
+        .to.be.revertedWithCustomError(policy, "EntryAboveDepositCap")
+        .withArgs(asset, 50n, 51n);
+      await expect(payment(ctx, darkPool, token, alice, 51n, 5n))
+        .to.be.revertedWithCustomError(policy, "EntryAboveDepositCap")
+        .withArgs(asset, 50n, 51n);
+
+      await makeDeposit(ctx, token, 50n);
+      await payment(ctx, darkPool, token, alice, 50n, 6n);
+      expect(await token.balanceOf(await darkPool.getAddress())).to.equal(100n);
+    });
+
     // The deposit circuit outputs asset_id unbounded, so the pool's asset-id decoder is the layer that refuses it,
     // before the policy reads an address and before any token moves.
     it("an asset id above 2^232 is refused before the policy, so the address the policy checks is the note's asset", async function () {

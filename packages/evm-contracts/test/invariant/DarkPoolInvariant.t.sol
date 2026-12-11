@@ -14,9 +14,11 @@ import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 // solhint-disable-next-line max-line-length
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING} from "../../contracts/libraries/CircuitIds.sol";
 import {StubStatements} from "./StubStatements.sol";
+import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 uint256 constant FEE_TOKEN_BPS = 50;
+uint128 constant MAX128 = type(uint128).max;
 
 interface PoolVm {
     function warp(uint256 newTimestamp) external;
@@ -482,6 +484,11 @@ contract DarkPoolInvariant {
             300,
             NO_BOUND
         );
+        // This suite reconciles the pool's token sites; the outflow ledger's own invariants are OutflowLedgerInvariant.
+        IPoolGuards guards = IPoolGuards(address(pool));
+        guards.setOutflowLimits(address(tokenA), MAX128, MAX128);
+        guards.setOutflowLimits(address(tokenB), MAX128, MAX128);
+        guards.setOutflowLimits(address(feeToken), MAX128, MAX128);
         handler = new DarkPoolHandler(pool, tokenA, tokenB, feeToken, module);
     }
 

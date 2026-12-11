@@ -4,8 +4,7 @@ pragma solidity ^0.8.25;
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, KEYSTORE_SLOT, RULE_BIT, isCircuit, isExitCircuit, moduleContextIndex, moduleStatementLength, pairingKeyWord, proofWindow, statementLength, MODULE_OUTPUT_WORDS} from "./CircuitIds.sol";
-// solhint-disable-next-line max-line-length
-import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION, HATCH_WINDOW, HATCH_RATE_BPS, BPS} from "../exit/ExitControls.sol";
+import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
 import {IKeystore} from "../interfaces/IKeystore.sol";
@@ -15,6 +14,7 @@ import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
 import {NO_BOUND} from "../interfaces/IDarkPoolSettlement.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";
+import {OutflowLedger} from "./OutflowLedger.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
 import {Field} from "../Poseidon/Field.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -30,8 +30,8 @@ interface IExitSwitchRegistry {
 /**
  * @title DarkPoolAdmin
  * @notice DarkPool's cold code: initialization, verifier-slot writes, settlement-module
- *         and asset-policy administration, compliance-key and hook-root rotation, the exit hatch's outflow meter, the
- *         hard-pause bookkeeping and the kernel freeze; and the per-action statement checks every entrypoint shares
+ *         and asset-policy administration, compliance-key and hook-root rotation, the hard-pause bookkeeping and the
+ *         kernel freeze; and the per-action statement checks every entrypoint shares
  *         (bound parameters, root time, keystore root, hook root). Kept out of the pool's runtime code for EIP-170
  *         room.
  * @dev A linked public library: DarkPool delegatecalls it from entrypoints that have already checked the caller's
@@ -602,10 +602,12 @@ library DarkPoolAdmin {
         _verifyCanonical(verifier, p.proof, pi);
     }
 
-    /// @dev The one token-entry path, for deposits and escrows: the asset policy, then an exact pull from the caller. A
-    ///      policy revert, out-of-gas included, refuses this entry and nothing else; no spend or exit reaches it.
+    /// @dev The one token-entry path, for deposits and escrows: the asset policy, then an exact pull from the caller,
+    ///      then a credit to the outflow ledger's window. A policy revert, out-of-gas included, refuses this entry and
+    ///      nothing else; no spend or exit reaches it.
     function pullEntry(
         DarkPool.AssetPolicyStorage storage policy,
+        DarkPool.OutflowStorage storage outflow,
         address asset,
         uint256 value
     ) public {
@@ -615,6 +617,7 @@ library DarkPoolAdmin {
         IERC20(asset).safeTransferFrom(msg.sender, address(this), value);
         if (IERC20(asset).balanceOf(address(this)) - bal0 != value)
             revert DarkPool.FeeOnTransferUnsupported();
+        OutflowLedger.credit(outflow, asset, value, bal0);
     }
 
     /// @dev An escrow's leaf H_LEAF([core, asset_id, value]) (value below 2^128, asset id below 2^232), the posting's
@@ -663,7 +666,8 @@ library DarkPoolAdmin {
     function payPosting(
         bytes calldata args,
         DarkPool.PostingStorage storage $,
-        DarkPool.AssetPolicyStorage storage policy
+        DarkPool.AssetPolicyStorage storage policy,
+        DarkPool.OutflowStorage storage outflow
     ) external {
         (IDarkPool.PostingTerms memory t, uint256 value) = abi.decode(
             args,
@@ -682,7 +686,7 @@ library DarkPoolAdmin {
         (bytes32 id, bytes32 leaf, ) = _escrow(t, value);
         if ($.escrows[id] != 0) revert DarkPool.PostingEscrowUsed(id);
         $.escrows[id] = ESCROW_OPEN;
-        pullEntry(policy, NoteLib.localToken(t.assetId), value);
+        pullEntry(policy, outflow, NoteLib.localToken(t.assetId), value);
         emit DarkPool.PostingPaid(
             id,
             leaf,
@@ -726,10 +730,11 @@ library DarkPoolAdmin {
     }
 
     /// @dev DarkPool.refundPosting. `args` is (PostingTerms, value). Pays the escrowed value of the escrowed asset to
-    ///      the terms' refund address once, from REFUND_DELAY after the expiry.
+    ///      the terms' refund address once, from REFUND_DELAY after the expiry, through the outflow ledger.
     function refundPosting(
         bytes calldata args,
-        DarkPool.PostingStorage storage $
+        DarkPool.PostingStorage storage $,
+        DarkPool.OutflowStorage storage outflow
     ) external {
         (
             IDarkPool.PostingTerms memory t,
@@ -742,7 +747,12 @@ library DarkPoolAdmin {
         if (block.timestamp < opensAt)
             revert DarkPool.PostingRefundNotOpen(id, opensAt);
         $.escrows[id] = ESCROW_CLOSED;
-        IERC20(NoteLib.localToken(t.assetId)).safeTransfer(t.refundTo, value);
+        OutflowLedger.pay(
+            outflow,
+            NoteLib.localToken(t.assetId),
+            t.refundTo,
+            value
+        );
         emit DarkPool.PostingRefunded(id, leaf, t.refundTo, value);
     }
 
@@ -1054,38 +1064,6 @@ library DarkPoolAdmin {
         a.policy = newPolicy;
     }
 
-    /// @dev ExitControls calls this only while soft-paused, after `whenHatchOpen`.
-    function meterHatchOutflow(
-        ExitControls.ExitStorage storage $,
-        address asset,
-        uint256 value
-    ) external {
-        (uint256 base, uint256 used, uint256 cap) = _hatchFlow($, asset);
-        uint256 window = block.timestamp / HATCH_WINDOW;
-        uint256 total = used + value;
-        if (total > cap)
-            revert ExitControls.HatchOutflowCapped(
-                asset,
-                cap - used,
-                (window + 1) * HATCH_WINDOW
-            );
-        $.flows[asset] = ExitControls.HatchFlow({
-            base: base,
-            used: total,
-            epoch: $.pauseEpoch,
-            window: uint64(window)
-        });
-    }
-
-    /// @dev ExitControls calls this only while soft-paused and not hard-paused.
-    function hatchRemaining(
-        ExitControls.ExitStorage storage $,
-        address asset
-    ) external view returns (uint256) {
-        (, uint256 used, uint256 cap) = _hatchFlow($, asset);
-        return cap - used;
-    }
-
     /// @dev ExitControls has set the soft pause when the pool was not paused; a revert here undoes it.
     function startHardPause(
         ExitControls.ExitStorage storage $,
@@ -1165,27 +1143,6 @@ library DarkPoolAdmin {
         inputs[0] = Field.toField(domain);
         inputs[1] = Field.toField(block.chainid);
         return Field.toBytes32(Poseidon2.hash(inputs));
-    }
-
-    /// @dev The flow as of now: a new episode (or an unset base) re-snapshots the balance, a new window resets `used`.
-    ///      A base too small to yield a nonzero share releases in full, so dust never stays behind.
-    function _hatchFlow(
-        ExitControls.ExitStorage storage $,
-        address asset
-    ) private view returns (uint256 base, uint256 used, uint256 cap) {
-        ExitControls.HatchFlow storage f = $.flows[asset];
-        if (f.base != 0 && f.epoch == $.pauseEpoch) {
-            base = f.base;
-            if (f.window == block.timestamp / HATCH_WINDOW) used = f.used;
-        } else {
-            base = IERC20(asset).balanceOf(address(this));
-        }
-        cap =
-            (base / BPS) *
-            HATCH_RATE_BPS +
-            ((base % BPS) * HATCH_RATE_BPS) /
-            BPS;
-        if (cap == 0) cap = base;
     }
 
     function _registeredModule(

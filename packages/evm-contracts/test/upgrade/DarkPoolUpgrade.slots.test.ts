@@ -14,6 +14,7 @@ import type { DarkPool } from "../../typechain-types";
 import { DarkPool__factory } from "../../typechain-types";
 import { KEYSTORE_WINDOW } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { poolGuards } from "../helpers/poolGuards";
 
 const abi = AbiCoder.defaultAbiCoder();
 
@@ -36,6 +37,7 @@ const NS = {
   compliance: "hisoka.darkpool.compliance",
   settlement: "hisoka.darkpool.settlement",
   assetPolicy: "hisoka.darkpool.assetpolicy",
+  outflow: "hisoka.darkpool.outflow",
 } as const;
 
 // Values hardcoded as the *_LOCATION constants in DarkPool.sol; the JS formula must reproduce them.
@@ -52,6 +54,7 @@ const EXPECTED: Record<keyof typeof NS, string> = {
     "0x75aee5824eaef0474f0a9f0cefdca7b78967e2ca8426d4fe1fe0dd6f6af34700",
   assetPolicy:
     "0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700",
+  outflow: "0xf1873f010b3f36d1b9166501a06a32c3ea42fdfeb791e092060305378d8c3d00",
 };
 
 const VERIFIER_COUNT = 6;
@@ -206,7 +209,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     );
   });
 
-  it("computes the 7 namespace slot constants from the ERC-7201 formula", function () {
+  it("computes the 8 namespace slot constants from the ERC-7201 formula", function () {
     for (const key of Object.keys(NS) as (keyof typeof NS)[]) {
       expect(erc7201(NS[key]), `${NS[key]} slot`).to.equal(EXPECTED[key]);
     }
@@ -242,6 +245,35 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     );
     await governance.setAssetPolicy(ZeroAddress);
     expect(await slotValue(proxyAddr, EXPECTED.assetPolicy)).to.equal(0n);
+  });
+
+  it("keeps the outflow ledger at its namespace: the exit queue at the root, then the limits and windows mappings", async function () {
+    const governance = poolGuards(
+      darkpool.connect(await ethers.getSigner(upgrader)),
+    );
+    const queue = await (
+      await ethers.getContractFactory("ExitQueue")
+    ).deploy(proxyAddr, 3600n);
+    expect(await slotValue(proxyAddr, EXPECTED.outflow)).to.equal(0n);
+    await governance.setExitQueue(await queue.getAddress());
+    expect(await slotValue(proxyAddr, EXPECTED.outflow)).to.equal(
+      BigInt(await queue.getAddress()),
+    );
+    const asset = verifiers[0];
+    const limitsSlot = mappingSlot(
+      "address",
+      asset,
+      addSlot(EXPECTED.outflow, 1n),
+    );
+    await governance.setOutflowLimits(asset, 5n, 7n);
+    expect(await slotValue(proxyAddr, limitsSlot)).to.equal((7n << 128n) | 5n);
+    const windowSlot = mappingSlot(
+      "address",
+      asset,
+      addSlot(EXPECTED.outflow, 2n),
+    );
+    for (let i = 0n; i < 3n; i++)
+      expect(await slotValue(proxyAddr, addSlot(windowSlot, i))).to.equal(0n);
   });
 
   it("stores a registered settlement module as one packed word at its mapping slot in the settlement namespace", async function () {

@@ -21,6 +21,7 @@ import {
 import { KeystoreTree, type KeystoreLeaf } from "@hisoka/wallets/keystore";
 import type { DarkPool, Keystore, MockERC20 } from "../../typechain-types";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { unlimitedOutflow } from "./poolGuards";
 import {
   CIRCUIT,
   OPEN_CONTEXT,
@@ -123,7 +124,7 @@ export class RealProofPool {
   ) {}
 
   /** Deploys the six note verifiers, a Keystore on its two generated verifiers, the pool and one token that
-   *  `admin` holds and has approved to the pool. `registryFor`, when given, deploys the verifier registry for the
+   *  `admin` holds and has approved to the pool, with that token's outflow limits set past any balance a suite holds. `registryFor`, when given, deploys the verifier registry for the
    *  six verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
    *  `governor`, when given, takes the pool's admin and upgrader roles in place of `admin` and `upgrader`, as the
    *  Timelock does in production; `admin` still holds and approves the token. */
@@ -210,6 +211,11 @@ export class RealProofPool {
     ).deploy("Real", "REAL", 18)) as unknown as MockERC20;
     await token.mint(args.admin.address, 10n ** 24n);
     await token.connect(args.admin).approve(addresses.pool, 10n ** 24n);
+    await unlimitedOutflow(
+      pool,
+      await token.getAddress(),
+      args.governor ?? args.upgrader.address,
+    );
     return new RealProofPool(
       pool,
       keystore,

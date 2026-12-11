@@ -45,7 +45,8 @@ export const POOL_EVENTS = new Interface([
   "event PostingRefunded(bytes32 indexed escrow, bytes32 indexed leaf, address refundTo, uint256 value)",
 ]);
 
-/** The pool's other events: administration, pauses and deposits/withdrawals, which change no history row. Together with
+/** The pool's other events: administration, pauses, outflow-ledger settings and deposits/withdrawals, which change no
+ *  history row. Together with
  *  `POOL_EVENTS` this is every event DarkPool's ABI declares. */
 export const POOL_PASSIVE_EVENTS = new Interface([
   "event AssetPolicyUpdated(address previousPolicy, address policy)",
@@ -57,6 +58,7 @@ export const POOL_PASSIVE_EVENTS = new Interface([
   "event Deposited(address indexed depositor, address indexed asset, uint256 value)",
   "event ExitCircuitReopened(uint256 indexed circuitId)",
   "event ExitCircuitSuspended(uint256 indexed circuitId, uint256 until)",
+  "event ExitQueueSet(address previousQueue, address queue)",
   "event HardPaused(address indexed by, uint256 until)",
   "event HardPauseLifted(address indexed by)",
   "event HookRootChanged(uint256 previousHookRoot, uint256 hookRoot, uint64 previousExpiresAt)",
@@ -65,6 +67,7 @@ export const POOL_PASSIVE_EVENTS = new Interface([
   "event ModuleEnabled(address indexed controller)",
   "event ModuleRegistered(address indexed controller, address verifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture)",
   "event ModuleVerifierUpdated(address indexed controller, address verifier)",
+  "event OutflowLimitsSet(address indexed asset, uint128 instantBudget, uint128 dailyLimit)",
   "event Paused(address account)",
   "event PreviousComplianceKeyRevoked(uint256 version)",
   "event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole)",

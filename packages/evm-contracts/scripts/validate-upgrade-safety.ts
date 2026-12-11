@@ -7,11 +7,11 @@
  * DarkPool storage is incompatible with the pinned DarkPoolStorageBaseline (namespace-internal
  * reorder/retype included), if an unapproved unsafe flag or source annotation is used, if the
  * DarkPool external-library link set drifts from the pinned record, or if the source of DarkPoolAdmin,
- * NoteLib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
+ * OutflowLedger, NoteLib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
  *
  * The ONLY unsafe option permitted anywhere is `external-library-linking`, and only for
- * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin, which the
- * plugin does not validate. Their own source reaches the pool's storage only
+ * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin and
+ * OutflowLedger, which the plugin does not validate. Their own source reaches the pool's storage only
  * through the typed storage pointers DarkPool passes, which the scan below enforces. The scan reads
  * those files only: the assembly they inline from Field (Poseidon2 field casts) and OpenZeppelin
  * SafeERC20 (return-data checks) is reviewed code that touches no storage, and any new import into
@@ -34,6 +34,7 @@ import {
 const LINK_PLACEHOLDERS: DarkPoolLibraries = {
   Poseidon2: "0x0000000000000000000000000000000000000001",
   DarkPoolAdmin: "0x0000000000000000000000000000000000000002",
+  OutflowLedger: "0x0000000000000000000000000000000000000003",
 };
 // The storage-writing libraries DarkPool links, and the internal ones they inline, with what each may link itself.
 const SPLIT_LIBRARIES: {
@@ -44,7 +45,12 @@ const SPLIT_LIBRARIES: {
   {
     name: "DarkPoolAdmin",
     source: DARK_POOL_LIBRARIES.DarkPoolAdmin,
-    links: ["Poseidon2"],
+    links: ["Poseidon2", "OutflowLedger"],
+  },
+  {
+    name: "OutflowLedger",
+    source: DARK_POOL_LIBRARIES.OutflowLedger,
+    links: [],
   },
   {
     name: "NoteLib",
@@ -239,7 +245,7 @@ async function assertLibraryLinkPin(): Promise<void> {
       );
     }
     console.log(
-      "  [PASS] DarkPool link pin matches (Poseidon2, DarkPoolAdmin)",
+      "  [PASS] DarkPool link pin matches (Poseidon2, DarkPoolAdmin, OutflowLedger)",
     );
   } else {
     fs.mkdirSync(path.dirname(PIN_FILE), { recursive: true });

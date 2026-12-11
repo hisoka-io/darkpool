@@ -15,6 +15,7 @@ import {
   timeWord,
   withdrawActionParams,
 } from "../helpers/statement";
+import { poolGuards } from "../helpers/poolGuards";
 
 // contracts/libraries/CircuitIds.sol: a family's rule id is its plain id with bit 3 set; the dual proof (6) and the
 // rule posting (13) are reserved with no statement length; posting (5) is a circuit; every id is below 16.
@@ -228,7 +229,9 @@ describe("Rule slots: each family's rule id behind the same entrypoint", functio
     expect(await f.token.balanceOf(f.user.address)).to.equal(balance + 10n);
 
     await standIn.writeSlot(f.pool, RULE_WITHDRAW, ethers.ZeroAddress);
-    const [, , , , , closureEndsAt, suspended] = await f.darkPool.exitState();
+    const [, , , , , closureEndsAt, suspended] = await poolGuards(
+      f.darkPool,
+    ).exitState();
     expect(suspended).to.equal(1n << BigInt(RULE_WITHDRAW));
     expect(closureEndsAt <= BigInt(await time.latest()) + 72n * 3600n).to.equal(
       true,

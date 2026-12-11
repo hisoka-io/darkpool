@@ -8,6 +8,7 @@ import {Keystore} from "../../contracts/keystore/Keystore.sol";
 // solhint-disable-next-line max-line-length
 import {CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS, RULE_BIT} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
+import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {RevertingVerifier} from "../../contracts/verifiers-stub/RevertingVerifier.sol";
@@ -287,7 +288,7 @@ contract ExitBudgetHandler {
             ,
             uint256 closureEndsAt,
 
-        ) = pool.exitState();
+        ) = IPoolGuards(address(pool)).exitState();
         uint256 k = which % 6;
         uint256 target = k == 0
             ? closureEndsAt
@@ -396,8 +397,9 @@ contract ExitBudgetHandler {
     function isClosed(uint256 c) public returns (bool) {
         if (_entryClosed()) return true;
         if (c != CIRCUIT_RULE_WITHDRAW) return false;
-        (, , , , , uint256 closureEndsAt, uint256 suspendedExits) = pool
-            .exitState();
+        (, , , , , uint256 closureEndsAt, uint256 suspendedExits) = IPoolGuards(
+            address(pool)
+        ).exitState();
         return
             (suspendedExits >> c) & 1 != 0 && block.timestamp < closureEndsAt;
     }
@@ -681,9 +683,10 @@ contract ExitBudgetInvariant {
         (address k, , , ) = pool.spendContext();
         require(k == standby, "the council's failover did not switch spends");
         handler.hardPause(0);
-        (, , , , , uint256 endsAt, ) = pool.exitState();
+        (, , , , , uint256 endsAt, ) = IPoolGuards(address(pool)).exitState();
         handler.liftHardPause(0);
-        (, , , , , uint256 afterLift, ) = pool.exitState();
+        (, , , , , uint256 afterLift, ) = IPoolGuards(address(pool))
+            .exitState();
         require(
             afterLift == endsAt,
             "a lift ended an episode a failover holds"

@@ -24,6 +24,7 @@ import {
   type DarkPoolLibraries,
   type DarkPoolLibraryName,
 } from "../../scripts/darkpool-libraries";
+import { poolGuards } from "../helpers/poolGuards";
 
 const abi = AbiCoder.defaultAbiCoder();
 // 5*G on Grumpkin, a second on-curve key for the rotation case (the fixture key is 7*G).
@@ -450,7 +451,7 @@ describe("DarkPool library split", function () {
     const f = await loadFixture(deployLinkedPool);
     const exitWord = async (offset: bigint): Promise<bigint> =>
       word(f.poolAddr, EXIT + offset);
-    const sunset = (await f.darkPool.exitState()).kernelSunsetAt;
+    const sunset = (await poolGuards(f.darkPool).exitState()).kernelSunsetAt;
     const slot0 = (until: bigint, next: bigint, epoch: bigint): bigint =>
       until | (next << 64n) | (epoch << 128n) | (sunset << 192n);
 
@@ -529,7 +530,7 @@ describe("DarkPool library split", function () {
     expect(await word(poolAddr, flow + 1n)).to.equal(40n);
     // epoch 1 (the soft pause above) in the low 64 bits, the window above it.
     expect(await word(poolAddr, flow + 2n)).to.equal(1n | (window << 64n));
-    expect(await darkPool.hatchRemaining(tokenAddr)).to.equal(60n);
+    expect(await poolGuards(darkPool).hatchRemaining(tokenAddr)).to.equal(60n);
 
     await expect(
       darkPool

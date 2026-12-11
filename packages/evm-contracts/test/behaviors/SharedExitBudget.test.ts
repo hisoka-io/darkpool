@@ -21,6 +21,7 @@ import {
   spendStatement,
 } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { poolGuards } from "../helpers/poolGuards";
 
 const HOUR = 3600n;
 const BUDGET = 72n * HOUR;
@@ -254,7 +255,7 @@ async function closedExits(f: Fixture): Promise<number[]> {
 }
 
 async function state(f: Fixture) {
-  const s = await f.pool.exitState();
+  const s = await poolGuards(f.pool).exitState();
   return {
     hardPausedUntil: s[0],
     nextClosureAt: s[1],

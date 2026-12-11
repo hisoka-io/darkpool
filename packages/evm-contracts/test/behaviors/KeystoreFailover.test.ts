@@ -20,6 +20,7 @@ import {
 } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import { readPoolHistory } from "@hisoka/wallets/state";
+import { poolGuards } from "../helpers/poolGuards";
 
 const CLOSURE_BUDGET = 72 * 60 * 60;
 const HOUR = 60 * 60;
@@ -127,7 +128,7 @@ describe("Keystore failover and repoint", function () {
     await f.darkPool
       .connect(f.upgrader)
       .failoverKeystore(await f.successor.getAddress());
-    const [, , , , , closureEndsAt] = await f.darkPool.exitState();
+    const [, , , , , closureEndsAt] = await poolGuards(f.darkPool).exitState();
     await time.increaseTo(closureEndsAt - 1n);
     expect(await spendKeystore(f)).to.equal(await f.successor.getAddress());
     await time.increaseTo(closureEndsAt);
@@ -145,7 +146,7 @@ describe("Keystore failover and repoint", function () {
   it("shares one 72 h budget with a hard pause: it joins the running episode and ends with it", async function () {
     const f = await loadFixture(switchableFixture);
     await f.darkPool.connect(f.hardPauser).hardPause();
-    const [hardPausedUntil] = await f.darkPool.exitState();
+    const [hardPausedUntil] = await poolGuards(f.darkPool).exitState();
     await time.increase(10 * HOUR);
     await expect(
       f.darkPool
@@ -156,7 +157,7 @@ describe("Keystore failover and repoint", function () {
       .withArgs(await f.successor.getAddress(), hardPausedUntil);
     await time.increase(10 * HOUR);
     await f.darkPool.connect(f.hardPauser).liftHardPause();
-    const [, , , , , closureEndsAt] = await f.darkPool.exitState();
+    const [, , , , , closureEndsAt] = await poolGuards(f.darkPool).exitState();
     expect(closureEndsAt).to.equal(hardPausedUntil);
     expect(await spendKeystore(f)).to.equal(await f.successor.getAddress());
     await time.increaseTo(hardPausedUntil);
@@ -269,7 +270,7 @@ describe("Keystore failover and repoint", function () {
       exit(f, await exitStatement(f, await f.successor.currentRoot())),
     ).to.not.be.reverted;
 
-    const [, , , kernelSunsetAt] = await f.darkPool.exitState();
+    const [, , , kernelSunsetAt] = await poolGuards(f.darkPool).exitState();
     await time.increaseTo(kernelSunsetAt);
     await f.darkPool.connect(f.admin).freezeKernel();
     await expect(

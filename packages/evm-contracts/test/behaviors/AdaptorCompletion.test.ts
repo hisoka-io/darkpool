@@ -38,6 +38,7 @@ import {
   freshWord,
   spendStatement,
 } from "../helpers/statement";
+import { poolGuards, unlimitedOutflow } from "../helpers/poolGuards";
 
 const ANSWER = ethers.id("onAdaptorSpend(address,uint256,bytes)").slice(0, 10);
 const abi = ethers.AbiCoder.defaultAbiCoder();
@@ -860,9 +861,11 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
       });
     await f.darkPool.connect(f.pauser).pause();
     const inAddr = await f.token.getAddress();
-    const room = await f.darkPool.hatchRemaining(inAddr);
+    const room = await poolGuards(f.darkPool).hatchRemaining(inAddr);
     await f.send(await mk());
-    expect(await f.darkPool.hatchRemaining(inAddr)).to.equal(room - 10n);
+    expect(await poolGuards(f.darkPool).hatchRemaining(inAddr)).to.equal(
+      room - 10n,
+    );
     await f.darkPool.connect(f.hardPauser).hardPause();
     await expect(f.send(await mk())).to.be.revertedWithCustomError(
       f.darkPool,
@@ -919,7 +922,9 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
     await f.send(await mk(RULE_WITHDRAW));
 
     await standIn.writeSlot(f.pool, RULE_WITHDRAW, ethers.ZeroAddress);
-    const [, , , , , closureEndsAt, suspended] = await f.darkPool.exitState();
+    const [, , , , , closureEndsAt, suspended] = await poolGuards(
+      f.darkPool,
+    ).exitState();
     expect(suspended).to.equal(1n << BigInt(RULE_WITHDRAW));
     await expect(f.send(await mk(RULE_WITHDRAW)))
       .to.be.revertedWithCustomError(f.darkPool, "ExitSuspended")
@@ -958,6 +963,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
       await ethers.getContractFactory("AssetEntryPolicy")
     ).deploy(0, f.admin.address, f.user.address, 1);
     await policy.setCaps(inAddr, 10_000n, 10_000n);
+    await unlimitedOutflow(f.darkPool, inAddr, f.upgrader.address);
     await f.darkPool
       .connect(f.upgrader)
       .setAssetPolicy(await policy.getAddress());

@@ -27,6 +27,7 @@ import {
   depositStatement,
   freshWord,
 } from "../helpers/statement";
+import { poolGuards, unlimitedOutflow } from "../helpers/poolGuards";
 
 const TWO_POW_128 = 1n << 128n;
 const HOUR = 3600n;
@@ -69,6 +70,7 @@ async function fixture() {
   await f.token.mint(payer.address, 10n ** 24n);
   await f.token.connect(payer).approve(pool, ethers.MaxUint256);
   const [cx, cy] = await f.darkPool.complianceKey();
+  await unlimitedOutflow(f.darkPool, tokenAddr, f.upgrader.address);
 
   /** Terms a payee posts for `partial` in the seed token, refunded to the payer. */
   async function terms(
@@ -424,7 +426,7 @@ describe("DarkPool: public payers pay into a posted core", function () {
       f.darkPool,
       "PostingRefundNotOpen",
     );
-    const [hardPausedUntil] = await f.darkPool.exitState();
+    const [hardPausedUntil] = await poolGuards(f.darkPool).exitState();
     expect(hardPausedUntil).to.be.lessThan(t.expiry + REFUND_DELAY);
     await time.increaseTo(hardPausedUntil);
     await f.complete(partial, t, 600n);
@@ -464,7 +466,7 @@ describe("DarkPool: public payers pay into a posted core", function () {
       f.darkPool,
       "PostingRefundNotOpen",
     );
-    const [hardPausedUntil] = await f.darkPool.exitState();
+    const [hardPausedUntil] = await poolGuards(f.darkPool).exitState();
     expect(t.expiry + REFUND_DELAY - hardPausedUntil).to.be.greaterThanOrEqual(
       HARD_PAUSE - 1n,
     );

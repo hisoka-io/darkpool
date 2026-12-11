@@ -18,6 +18,7 @@ import {
   moduleStatementLength,
 } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { poolGuards } from "../helpers/poolGuards";
 
 const DELAY = 3600;
 const POST_FREEZE_MIN_DELAY = 30 * 24 * 3600;
@@ -196,7 +197,7 @@ function registerModuleCall(
 }
 
 async function freezeKernel(f: Fixture) {
-  const [, , , kernelSunsetAt] = await f.pool.exitState();
+  const [, , , kernelSunsetAt] = await poolGuards(f.pool).exitState();
   await time.increaseTo(kernelSunsetAt);
   await scheduleOn(
     f,
@@ -204,7 +205,7 @@ async function freezeKernel(f: Fixture) {
     f.pool.interface.encodeFunctionData("freezeKernel"),
     DELAY,
   );
-  const [, , , , frozen] = await f.pool.exitState();
+  const [, , , , frozen] = await poolGuards(f.pool).exitState();
   expect(frozen).to.equal(true);
 }
 
@@ -543,7 +544,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     const [spendKeystore] = await f.pool.spendContext();
     expect(spendKeystore).to.equal(standbyAddr);
     expect(spendKeystore).to.not.equal(permissiveAddr);
-    const [, , , , , closureEndsAt] = await f.pool.exitState();
+    const [, , , , , closureEndsAt] = await poolGuards(f.pool).exitState();
     expect(closureEndsAt).to.be.greaterThan(BigInt(await time.latest()));
   });
 
@@ -677,7 +678,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     );
     await time.increase(POST_FREEZE_MIN_DELAY - 2 * DELAY);
     await (await f.registry.connect(f.council).failoverKeystore()).wait();
-    const [, , , , , runningUntil] = await f.pool.exitState();
+    const [, , , , , runningUntil] = await poolGuards(f.pool).exitState();
     expect(runningUntil).to.be.greaterThan(BigInt(await time.latest()));
 
     await expect(govern(f, other))
@@ -690,7 +691,9 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       .and.to.emit(f.pool, "KeystoreAdopted")
       .withArgs(standbyAddr);
     const now = BigInt(await time.latest());
-    const [, nextClosureAt, , , , closureEndsAt] = await f.pool.exitState();
+    const [, nextClosureAt, , , , closureEndsAt] = await poolGuards(
+      f.pool,
+    ).exitState();
     expect(closureEndsAt).to.equal(now);
     expect(nextClosureAt).to.be.greaterThan(now);
     const [spendKeystore] = await f.pool.spendContext();
@@ -733,11 +736,11 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       "AdditionNotReady",
     );
     await time.increase(POST_FREEZE_MIN_DELAY);
-    const [, , , , , closureBefore] = await f.pool.exitState();
+    const [, , , , , closureBefore] = await poolGuards(f.pool).exitState();
     await expect(govern(f, data))
       .to.emit(f.pool, "KeystoreAdopted")
       .withArgs(standbyAddr);
-    const [, , , , , closureAfter] = await f.pool.exitState();
+    const [, , , , , closureAfter] = await poolGuards(f.pool).exitState();
     expect(closureAfter).to.equal(closureBefore);
     expect((await f.pool.spendContext())[0]).to.equal(standbyAddr);
     expect(await f.registry.standbyKeystore()).to.equal(ethers.ZeroAddress);

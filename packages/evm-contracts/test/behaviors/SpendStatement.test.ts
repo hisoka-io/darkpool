@@ -21,6 +21,7 @@ import {
   freshWord,
   spendStatement,
 } from "../helpers/statement";
+import { poolGuards } from "../helpers/poolGuards";
 
 type Spend = Exclude<CircuitId, 0>;
 const SPENDS: Spend[] = [
@@ -401,10 +402,10 @@ describe("Spend statements: hook root", function () {
     await f.darkPool.connect(f.hardPauser).hardPause();
     await expect(setHook(f, 5n)).to.emit(f.darkPool, "HookRootChanged");
 
-    const [, , , sunset] = await f.darkPool.exitState();
+    const [, , , sunset] = await poolGuards(f.darkPool).exitState();
     await time.increaseTo(sunset);
     await f.darkPool.connect(f.admin).freezeKernel();
-    expect((await f.darkPool.exitState())[4]).to.equal(true);
+    expect((await poolGuards(f.darkPool).exitState())[4]).to.equal(true);
     await time.increase(HOOK_ROOT_OVERLAP);
     await expect(setHook(f, 6n)).to.emit(f.darkPool, "HookRootChanged");
   });

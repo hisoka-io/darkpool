@@ -16,6 +16,7 @@ import { RealProofPool } from "../helpers/realProofPool";
 import { keySpender, type Spender } from "../helpers/noteActions";
 import { ULTRAHONK_PROOF_SYSTEM, verifierVkHash } from "../../scripts/deploy";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { poolGuards } from "../helpers/poolGuards";
 
 const DELAY = 3600;
 const VERIFIER_REGISTRY_ROLE = ethers.id("VERIFIER_REGISTRY_ROLE");
@@ -788,7 +789,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           replacement.verifier,
         ]),
       );
-      const [, nextClosureAt] = await f.pool.exitState();
+      const [, nextClosureAt] = await poolGuards(f.pool).exitState();
       await expect(f.registry.connect(f.council).suspend(replacement.verifier))
         .to.be.revertedWithCustomError(f.pool, "HardPauseCoolingDown")
         .withArgs(nextClosureAt);

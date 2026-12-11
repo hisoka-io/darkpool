@@ -5,6 +5,7 @@ pragma solidity ^0.8.25;
 import {AccessControlDefaultAdminRulesUpgradeable} from "@openzeppelin/contracts-upgradeable/access/extensions/AccessControlDefaultAdminRulesUpgradeable.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import {DarkPoolAdmin} from "../libraries/DarkPoolAdmin.sol";
+import {OutflowLedger} from "../libraries/OutflowLedger.sol";
 
 /// @dev The exit-closure budget: every hard pause and exit suspension of an episode ends by its start plus this.
 uint256 constant HARD_PAUSE_DURATION = 72 hours;
@@ -28,8 +29,9 @@ uint256 constant BPS = 10_000;
  *      starts until HARD_PAUSE_COOLDOWN after it ends. A hard pause started on an unpaused pool ends unpaused: the
  *      soft pause it sets lapses with it unless the pauser adopts it. An entrypoint that must stay outside every
  *      pause (a root checkpoint the hatch depends on, keystore recovery after a key theft) carries neither modifier.
- *      The outflow meter, the closure-episode bookkeeping and the kernel freeze run in the linked DarkPoolAdmin
- *      library on this storage.
+ *      The closure-episode bookkeeping and the kernel freeze run in the linked DarkPoolAdmin library on this storage,
+ *      the hatch meter in the linked OutflowLedger, which also serves the views `exitState` and `hatchRemaining`
+ *      (IPoolGuards) through DarkPool's fallback.
  */
 abstract contract ExitControls is
     AccessControlDefaultAdminRulesUpgradeable,
@@ -167,42 +169,6 @@ abstract contract ExitControls is
         DarkPoolAdmin.freezeKernel(_exitStorage());
     }
 
-    /// @notice Pause and freeze state: hard pause end, earliest next closure episode (hard pause or exit suspension),
-    ///         soft-pause episode counter, earliest kernel freeze, whether the kernel is frozen, the end of the running
-    ///         or last closure episode, and the exit circuits suspended in it (bit c is circuit c).
-    function exitState()
-        external
-        view
-        returns (
-            uint256 hardPausedUntil,
-            uint256 nextHardPauseAt,
-            uint256 pauseEpoch,
-            uint256 kernelSunsetAt,
-            bool kernelFrozen,
-            uint256 closureEndsAt,
-            uint256 suspendedExits
-        )
-    {
-        ExitStorage storage $ = _exitStorage();
-        return (
-            $.hardPausedUntil,
-            $.nextHardPauseAt,
-            $.pauseEpoch,
-            $.kernelSunsetAt,
-            $.kernelFrozen,
-            $.closureEndsAt,
-            $.suspendedExits
-        );
-    }
-
-    /// @notice What `asset` can still leave through the hatch in the current window: unlimited when not paused, zero
-    ///         while hard-paused.
-    function hatchRemaining(address asset) external view returns (uint256) {
-        if (block.timestamp < _exitStorage().hardPausedUntil) return 0;
-        if (!paused()) return type(uint256).max;
-        return DarkPoolAdmin.hatchRemaining(_exitStorage(), asset);
-    }
-
     /// @notice True under a soft pause, and under the soft pause a running hard pause set on an unpaused pool.
     function paused() public view override returns (bool) {
         if (!super.paused()) return false;
@@ -229,7 +195,7 @@ abstract contract ExitControls is
     /// @dev A no-op unless soft-paused; the caller has already passed `whenHatchOpen`.
     function _meterHatchOutflow(address asset, uint256 value) internal {
         if (!paused()) return;
-        DarkPoolAdmin.meterHatchOutflow(_exitStorage(), asset, value);
+        OutflowLedger.meterHatchOutflow(_exitStorage(), asset, value);
     }
 
     /// @dev One holder never carries both pause levels, at initialize or through any later grant, and the hard pause

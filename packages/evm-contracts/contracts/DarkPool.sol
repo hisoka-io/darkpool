@@ -3,6 +3,7 @@ pragma solidity ^0.8.25;
 
 import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
 import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
+import {OutflowLedger} from "./libraries/OutflowLedger.sol";
 import {NoteLib} from "./libraries/NoteLib.sol";
 // solhint-disable-next-line max-line-length
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, isCircuit, statementLength} from "./libraries/CircuitIds.sol";
@@ -13,14 +14,13 @@ import {ExitControls} from "./exit/ExitControls.sol";
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 /**
  * @title Hisoka DarkPool
  * @notice Verifies ZK spend proofs and manages the note tree, nullifiers, and compliance key.
  * @dev One helper per op-family, parameterized by circuitId. Registered settlement modules spend and mint through
- *      `settle`, verified by a verifier DarkPool holds per module.
+ *      `settle`, verified by a verifier DarkPool holds per module. Every token that leaves the pool passes the
+ *      OutflowLedger; the guard calls of IPoolGuards reach it through the fallback.
  */
 contract DarkPool is
     IDarkPoolSettlement,
@@ -28,7 +28,6 @@ contract DarkPool is
     UUPSUpgradeable,
     ExitControls
 {
-    using SafeERC20 for IERC20;
     using MerkleTreeLib for MerkleTreeLib.Tree;
 
     bytes32 public constant UPGRADER_ROLE = keccak256("UPGRADER_ROLE");
@@ -121,6 +120,20 @@ contract DarkPool is
     error PostingEscrowUsed(bytes32 escrow);
     error PostingNotOpen(bytes32 escrow);
     error PostingRefundNotOpen(bytes32 escrow, uint256 opensAt);
+    error DailyOutflowLimitReached(
+        address asset,
+        uint256 remaining,
+        uint256 nextWindowAt
+    );
+    error InstantOutflowSpent(
+        address asset,
+        uint256 remaining,
+        uint256 nextWindowAt
+    );
+    error ExitQueueUnset();
+    error ExitQueueNotBound(address queue);
+    error OutflowLimitsInverted(uint256 instantBudget, uint256 dailyLimit);
+    error UnknownSelector(bytes4 selector);
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -188,6 +201,12 @@ contract DarkPool is
         address verifier
     );
     event AssetPolicyUpdated(address previousPolicy, address policy);
+    event OutflowLimitsSet(
+        address indexed asset,
+        uint128 instantBudget,
+        uint128 dailyLimit
+    );
+    event ExitQueueSet(address previousQueue, address queue);
     event ComplianceKeyRotated(
         uint256 oldVersion,
         uint256 newVersion,
@@ -292,6 +311,32 @@ contract DarkPool is
         mapping(bytes32 => bytes32) escrows;
     }
 
+    /// @dev An asset's configured instant budget and daily limit, raw token units of net outflow per window; zero
+    ///      leaves the ledger's floor alone in force.
+    struct OutflowLimits {
+        uint128 instant;
+        uint128 daily;
+    }
+
+    /// @dev One asset's current window: its UTC day, the pool balance at its first touch, the outflow paid at once and
+    ///      in total (at once plus booked), and the entries it took in.
+    struct OutflowWindow {
+        uint64 day;
+        uint128 base;
+        uint128 instantOut;
+        uint128 totalOut;
+        uint128 inflow;
+    }
+
+    /// @dev The outflow ledger (OutflowLedger): the exit queue later bookings go to, and per asset its limits and
+    ///      current window.
+    /// @custom:storage-location erc7201:hisoka.darkpool.outflow
+    struct OutflowStorage {
+        address queue;
+        mapping(address => OutflowLimits) limits;
+        mapping(address => OutflowWindow) windows;
+    }
+
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.
     /// @custom:storage-location erc7201:openzeppelin.storage.ReentrancyGuard
     struct ReentrancyStorage {
@@ -325,6 +370,9 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.postings")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant POSTINGS_LOCATION =
         0x268d6170488ef83b46817702b5c224ecb3ecc7801729146ccfe2adc7e28aa600;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.outflow")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant OUTFLOW_LOCATION =
+        0xf1873f010b3f36d1b9166501a06a32c3ea42fdfeb791e092060305378d8c3d00;
     // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;
@@ -410,6 +458,12 @@ contract DarkPool is
     function _postingStorage() private pure returns (PostingStorage storage $) {
         assembly {
             $.slot := POSTINGS_LOCATION
+        }
+    }
+
+    function _outflowStorage() private pure returns (OutflowStorage storage $) {
+        assembly {
+            $.slot := OUTFLOW_LOCATION
         }
     }
 
@@ -502,6 +556,11 @@ contract DarkPool is
             COMPLIANCE_KEY_OVERLAP,
             ROOT_EPOCH
         );
+    }
+
+    /// @notice Serves the guard calls of IPoolGuards; any other unknown call reverts UnknownSelector.
+    fallback(bytes calldata input) external returns (bytes memory) {
+        return OutflowLedger.dispatch(_outflowStorage(), _exitStorage(), input);
     }
 
     /// @notice Saves a root over every pending leaf. Anyone may call it, it pays nothing, it is a no-op when
@@ -716,14 +775,20 @@ contract DarkPool is
         if (value == 0) revert ValueZero();
         address asset = NoteLib.localToken(uint256(_publicInputs[6]));
 
-        DarkPoolAdmin.pullEntry(_assetPolicyStorage(), asset, value);
+        DarkPoolAdmin.pullEntry(
+            _assetPolicyStorage(),
+            _outflowStorage(),
+            asset,
+            value
+        );
         emit Deposited(msg.sender, asset, value);
 
         _insertNote(_publicInputs, 3, 7);
     }
 
     /// @notice Withdraw private assets to a public address. The exit hatch: open under a soft pause (outflow-capped),
-    ///         shut only by a hard pause.
+    ///         shut only by a hard pause. Pays through the outflow ledger: at once, booked into the exit queue, or
+    ///         refused until the next window.
     /// @dev Layout: spend prefix [0..5]; [6] recipient; [7] value; [8] nullifier; [9] root; [10] asset_id;
     ///      [11] change leaf; [12] change eph_pub.x; [13..17] change ciphertext. Bits of [6] above 160 revert, and a
     ///      recipient without code takes only a zero intent, which it never reads. The code-gate covers
@@ -811,7 +876,7 @@ contract DarkPool is
         asset = NoteLib.localToken(uint256(_publicInputs[10]));
         if (value > 0) {
             _meterHatchOutflow(asset, value);
-            IERC20(asset).safeTransfer(recipient, value);
+            OutflowLedger.pay(_outflowStorage(), asset, recipient, value);
         }
         emit Withdrawal(nullifierHash, recipient, msg.sender);
     }
@@ -876,7 +941,8 @@ contract DarkPool is
         DarkPoolAdmin.payPosting(
             msg.data[4:],
             _postingStorage(),
-            _assetPolicyStorage()
+            _assetPolicyStorage(),
+            _outflowStorage()
         );
     }
 
@@ -903,12 +969,17 @@ contract DarkPool is
     ///         before the next, so whatever pause closures fall after the expiry, completion stays open for at least
     ///         HARD_PAUSE_DURATION of it before the refund opens. Two instant powers that restrict can leave an open
     ///         escrow to the refund alone, which pays the payer back: a removal of the posting verifier, and a
-    ///         revocation of the compliance key its core was minted under.
+    ///         revocation of the compliance key its core was minted under. Pays through the outflow ledger like every
+    ///         payout.
     function refundPosting(
         IDarkPool.PostingTerms calldata,
         uint256
     ) external nonReentrant {
-        DarkPoolAdmin.refundPosting(msg.data[4:], _postingStorage());
+        DarkPoolAdmin.refundPosting(
+            msg.data[4:],
+            _postingStorage(),
+            _outflowStorage()
+        );
     }
 
     /// @notice Spend one note into a private memo to a recipient plus self change.
