@@ -19,6 +19,14 @@ import {
 } from "./address.js";
 import { modOrder, mulBaseModOrder, xOnlyScalar } from "./curve.js";
 import { kdf, KEY_LABELS } from "./labels.js";
+import {
+  recoveryKeyOfRoot,
+  WOTS_KEYS_PER_ADDRESS,
+  wotsKeyPath,
+  wotsKeyRoot,
+  wotsPublicKey,
+  wotsSign,
+} from "./wots.js";
 
 export class KeyTreeError extends Error {
   constructor(message: string) {
@@ -129,12 +137,32 @@ export async function addressTweaks(
 }
 
 /**
- * Where an address's recovery word `R_d` comes from. The spending key derives it from its recovery branch; a group's
- * viewing key derives the group's closed word. No viewing or generation tier holds a recovery secret, so a tier
- * that makes addresses is handed the words it needs.
+ * Where an address's recovery word `R_d` comes from. The spending key derives it from its recovery branch for one
+ * pool deployment (`SpendingKey.recovery`); a group's viewing key derives the group's closed word. No viewing or
+ * generation tier holds a recovery secret, so a tier that makes addresses is handed the words it needs.
  */
 export interface RecoveryWords {
   recoveryWord(at: AddressIndex): Promise<bigint>;
+}
+
+/**
+ * The public half of an address's hash-only recovery key on one pool deployment: the WOTS+ public seed, the four
+ * one-time public keys, `rk_d` (their keccak root mod p) and `R_d = H_RECOVERY([rk_d, 0])`. All of it is revealed at
+ * the address's first hash exit; none of it opens a chain below its top.
+ */
+export interface RecoveryKey {
+  readonly pubSeed: bigint;
+  readonly publicKeys: readonly bigint[];
+  readonly rk: bigint;
+  readonly word: bigint;
+}
+
+/** One one-time signature by an address's recovery key, with the path that folds its public key to `rk_d`. */
+export interface RecoverySignature {
+  readonly pubSeed: bigint;
+  readonly key: number;
+  readonly keyPath: readonly [bigint, bigint];
+  readonly words: readonly bigint[];
 }
 
 /**
@@ -326,10 +354,11 @@ async function deriveFullViewingKey(
  * `acc_secret`. Its secrets sit in `#private` fields, so spreading, `Object.keys`, `structuredClone` and JSON never
  * reach them.
  */
-export class SpendingKey implements RecoveryWords {
+export class SpendingKey {
   #accountRoot: bigint;
   #ask: bigint;
   #recoveryRoot: bigint;
+  readonly #recoveryKeys = new Map<string, Promise<RecoveryKey>>();
   readonly account: bigint;
   readonly fullViewingKey: FullViewingKey;
 
@@ -357,16 +386,84 @@ export class SpendingKey implements RecoveryWords {
   }
 
   /**
-   * `R_d` of the address at `at`: `rs_d = H_DIV_RECOVERY([rs_root, chainId, d, accountId])` from the recovery root
-   * beside `ask`, so the key form and each account form of one index, and one index on two chains, get unrelated
-   * words; `rk_d = H_RECOVERY_COMMIT([rs_d])`; `R_d = H_RECOVERY([rk_d, 0])`. Only the spending key holds the
-   * recovery root, so no viewing tier can open an address's hash exit.
+   * The WOTS+ secret seed of the address at `at` on pool `pool`:
+   * `rs_d = H_DIV_RECOVERY([rs_root, chainId, pool, d, accountId])`, from the recovery root beside `ask`. The key form
+   * and each account form of one index, one index on two chains and one index on two deployments of one chain get
+   * unrelated seeds, so no one-time key ever signs for two payout domains. Hashes only: no curve value derives from
+   * it, so a Grumpkin discrete log does not reach it.
    */
-  async recoveryWord(at: AddressIndex): Promise<bigint> {
-    const words = indexWords(this.#recoveryRoot, at);
-    const rs = nonZero(await kdf(KEY_LABELS.DIV_RECOVERY, words), "rs_d");
-    const rk = nonZero(await kdf(KEY_LABELS.RECOVERY_COMMIT, [rs]), "rk_d");
-    return recoveryWord(rk, 0n);
+  async #recoverySeed(pool: string, at: AddressIndex): Promise<bigint> {
+    if (at.d < 0n) throw new KeyTreeError(`address index ${at.d} is negative`);
+    return nonZero(
+      await kdf(KEY_LABELS.DIV_RECOVERY, [
+        this.#recoveryRoot,
+        at.chainId,
+        BigInt(getAddress(pool)),
+        at.d,
+        at.account?.accountId ?? 0n,
+      ]),
+      "rs_d",
+    );
+  }
+
+  /**
+   * The recovery key of the address at `at` on pool `pool`: the WOTS+ public seed `H_RECOVERY_SEED([rs_d])`, the four
+   * one-time public keys under it, `rk_d` = their key root mod p and `R_d = H_RECOVERY([rk_d, 0])`. Only the spending
+   * key holds the recovery root, so no viewing tier can open an address's hash exit.
+   */
+  async recoveryKey(pool: string, at: AddressIndex): Promise<RecoveryKey> {
+    const id = `${getAddress(pool)}:${at.chainId}:${at.d}:${at.account?.accountId ?? "key"}`;
+    let key = this.#recoveryKeys.get(id);
+    if (key === undefined) {
+      key = this.#deriveRecoveryKey(pool, at);
+      this.#recoveryKeys.set(id, key);
+      key.catch(() => this.#recoveryKeys.delete(id));
+    }
+    return key;
+  }
+
+  async #deriveRecoveryKey(
+    pool: string,
+    at: AddressIndex,
+  ): Promise<RecoveryKey> {
+    const rs = await this.#recoverySeed(pool, at);
+    const pubSeed = nonZero(
+      await kdf(KEY_LABELS.RECOVERY_SEED, [rs]),
+      "recovery public seed",
+    );
+    const publicKeys = Array.from({ length: WOTS_KEYS_PER_ADDRESS }, (_, j) =>
+      wotsPublicKey(rs, pubSeed, j),
+    );
+    const rk = nonZero(recoveryKeyOfRoot(wotsKeyRoot(publicKeys)), "rk_d");
+    return { pubSeed, publicKeys, rk, word: await recoveryWord(rk, 0n) };
+  }
+
+  /** The recovery words of every address on one pool deployment, as `deriveAddress` takes them. */
+  recovery(pool: string): RecoveryWords {
+    return {
+      recoveryWord: async (at) => (await this.recoveryKey(pool, at)).word,
+    };
+  }
+
+  /**
+   * Signs `digest` with one-time key `key` of the address at `at` on pool `pool`. Each key signs one message in its
+   * life (the exit records which keys an address used and refuses a lower one): the caller signs the next unused key
+   * only, and re-sends the same message after a lost transaction.
+   */
+  async signRecovery(
+    pool: string,
+    at: AddressIndex,
+    key: number,
+    digest: bigint,
+  ): Promise<RecoverySignature> {
+    const rs = await this.#recoverySeed(pool, at);
+    const { pubSeed, publicKeys } = await this.recoveryKey(pool, at);
+    return {
+      pubSeed,
+      key,
+      keyPath: wotsKeyPath(publicKeys, key),
+      words: wotsSign(rs, pubSeed, key, digest),
+    };
   }
 
   /**

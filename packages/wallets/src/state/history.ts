@@ -98,6 +98,9 @@ export interface KeystoreLeafWritten {
 
 export interface PoolHistory {
   readonly chainId: bigint;
+  /** The pool deployment the history was read from. Every address's recovery key is per deployment, so a restore
+   *  derives the owners it looks for on this pool. */
+  readonly pool: string;
   readonly complianceKeys: readonly ComplianceKeyEpoch[];
   readonly actions: readonly PoolActionRow[];
   readonly keystore: {
@@ -169,6 +172,13 @@ function field(where: string, v: bigint): void {
  * run from `FIRST_NOTE_INDEX` up by one across the whole history, so no output is missing and none is out of order.
  */
 export function assertPoolHistory(history: PoolHistory): void {
+  try {
+    getAddress(history.pool);
+  } catch {
+    throw new PoolHistoryError(
+      `pool ${String(history.pool)} is not an address`,
+    );
+  }
   let nextLeaf = FIRST_NOTE_INDEX;
   history.actions.forEach((a, i) => {
     const shape = SHAPE[a.circuit];
@@ -288,6 +298,7 @@ export function poolHistoryToJson(history: PoolHistory): string {
   assertPoolHistory(history);
   const out: Json = {
     chainId: hex(history.chainId),
+    pool: getAddress(history.pool),
     complianceKeys: history.complianceKeys.map((e) => ({
       version: hex(e.version),
       x: hex(e.key.x),
@@ -331,8 +342,11 @@ export function poolHistoryFromJson(text: string): PoolHistory {
   const ks = obj(root.keystore, "keystore");
   if (typeof ks.address !== "string")
     throw new PoolHistoryError("keystore address is not a string");
+  if (typeof root.pool !== "string")
+    throw new PoolHistoryError("pool address is not a string");
   const history: PoolHistory = {
     chainId: word(root.chainId, "chainId"),
+    pool: getAddress(root.pool),
     complianceKeys: arr(root.complianceKeys, "complianceKeys").map((e, i) => {
       const o = obj(e, `compliance key ${i}`);
       return {

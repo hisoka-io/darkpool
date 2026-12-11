@@ -10,6 +10,7 @@ import {
   poolHistoryFromJson,
   poolHistoryToJson,
 } from "../state";
+import { TEST_POOL } from "./helpers/pool";
 
 describe("compliance key history", () => {
   it("keeps every announced key and finds a note's key by C_mint.x", async () => {
@@ -54,6 +55,7 @@ describe("pool history", () => {
     const word = (i: number) => BigInt(i + 1);
     return {
       chainId: 1n,
+      pool: TEST_POOL,
       complianceKeys: [{ version: 1n, key: await fixedBase(5n) }],
       actions: [
         {

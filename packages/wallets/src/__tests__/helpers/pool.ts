@@ -46,6 +46,11 @@ export const KEYSTORE = getAddress(
   "0x00000000000000000000000000000000000000a5",
 );
 
+/** The pool deployment every test address and restore is derived for (recovery keys are per deployment). */
+export const TEST_POOL = getAddress(
+  "0x00000000000000000000000000000000000000b1",
+);
+
 export interface LiveNote extends OwnedNote {
   readonly origin: NoteOrigin;
   readonly mintedIn: number;
@@ -153,6 +158,7 @@ export class SimulatedPool {
   history(): PoolHistory {
     return {
       chainId: this.chainId,
+      pool: TEST_POOL,
       complianceKeys: this.#keys.map((k) => ({
         version: k.version,
         key: { ...k.key },

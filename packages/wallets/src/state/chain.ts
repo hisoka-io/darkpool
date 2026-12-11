@@ -415,6 +415,7 @@ export async function readPoolHistory(
   }
   const history: PoolHistory = {
     chainId: range.chainId,
+    pool,
     complianceKeys,
     actions,
     keystore: {

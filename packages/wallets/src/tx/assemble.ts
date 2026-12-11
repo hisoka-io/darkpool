@@ -426,7 +426,7 @@ async function spenderParts(
   owned: OwnedNote,
   time: SpendTime,
   keystore: KeystoreView | null,
-  chainId: bigint,
+  pool: PoolBinding,
 ): Promise<{
   nk: bigint;
   ownerTag: bigint;
@@ -436,6 +436,7 @@ async function spenderParts(
   keystore: SpendKeystoreWitness;
 }> {
   const fvk = spending.fullViewingKey;
+  const { chainId } = pool;
   const at = ownedIndex(chainId, owned);
   const nk = await addressNullifierScalar(fvk, at);
   const NK = await mulBaseModOrder(nk, "address nullifier scalar");
@@ -444,7 +445,7 @@ async function spenderParts(
       circuit,
       `address ${owned.d} gives NK_d.x 0x${NK.x.toString(16)}, the note carries 0x${owned.nkX.toString(16)}`,
     );
-  const recovery = await spending.recoveryWord(at);
+  const recovery = (await spending.recoveryKey(pool.pool, at)).word;
   if (owned.holder.kind === "key") {
     const ak = await addressAuthority(fvk, at);
     if ((await keyOwner(ak, NK.x, recovery)) !== owned.note.owner)
@@ -589,7 +590,7 @@ export async function assembleDeposit(args: {
   amount("deposit", "value", args.value);
   const ours = await deriveAddress(
     addressGenerationKey(await incomingViewingKey(fvk)),
-    args.spending,
+    args.spending.recovery(args.at.pool),
     args.at.chainId,
     args.to.d,
     args.to.account ?? undefined,
@@ -690,7 +691,7 @@ export async function assembleWithdraw(
     input,
     time,
     args.keystore,
-    args.at.chainId,
+    args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
   const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
@@ -789,7 +790,7 @@ export async function assembleTransfer(
     input,
     time,
     args.keystore,
-    args.at.chainId,
+    args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
   const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
@@ -883,7 +884,7 @@ export async function assembleSplit(
     input,
     time,
     args.keystore,
-    args.at.chainId,
+    args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
   const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
@@ -969,16 +970,9 @@ export async function assembleJoin(
     a,
     time,
     args.keystore,
-    args.at.chainId,
+    args.at,
   );
-  await spenderParts(
-    circuit,
-    spending,
-    b,
-    time,
-    args.keystore,
-    args.at.chainId,
-  );
+  await spenderParts(circuit, spending, b, time, args.keystore, args.at);
   const inA = await inputWitness(circuit, view, a);
   const inB = await inputWitness(circuit, view, b);
   const nfA = await ownedNullifier(fvk, args.at.chainId, a, cMint);

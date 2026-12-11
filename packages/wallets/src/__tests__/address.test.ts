@@ -18,6 +18,7 @@ import {
   type PaymentAddress,
   SpendingKey,
 } from "../keys";
+import { TEST_POOL } from "./helpers/pool";
 
 const SK_ROOT =
   0x0b1e55ed5eed0f4a110001c0ffee000000000000000000000000000000000001n;
@@ -34,7 +35,7 @@ const REMOVED = [
 ];
 
 const GOLDEN_KEY_ADDRESS =
-  "hiso1qyqqqqqqqqqqqqgpyz92r3wq44sv7wkmf47aqu7w0hmk6m9ef8zqptyzqem4ynznecvd5q3qrx7mm5gewpagqetgem6d8zgj5zlgkky0eq2umy5c284rhga0u0zsxgqak7nlapcn54dq9xyfgps69t0d9jqn3zuclwd4kae2jmwp6edz0zqjqp8yz4evsst2g8t35ghvc43m2ntg3evlqast0jtjng3smyxp4gc6pv2ntz";
+  "hiso1qyqqqqqqqqqqqqgpyz92r3wq44sv7wkmf47aqu7w0hmk6m9ef8zqptyzqem4ynznecvd5q3qrx7mm5gewpagqetgem6d8zgj5zlgkky0eq2umy5c284rhga0u0zsxgqak7nlapcn54dq9xyfgps69t0d9jqn3zuclwd4kae2jmwp6edz0zqjqtyqjavef06tf2wdr0542m0cww6ced5knqlhjr6cl0pqafd5uhnj9nnerh";
 // The same address assembled by hand from the key tree's golden vectors: version 1, chain id 1, then AK_d.x with its
 // odd y in the top bit, NK_d.x, V_d.x and the recovery word R_d (item 0x81), each behind a type and a 32-byte length.
 const GOLDEN_KEY_PAYLOAD =
@@ -47,7 +48,7 @@ const GOLDEN_KEY_PAYLOAD =
   "0320" +
   "1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278" +
   "8120" +
-  "04e41572c8416a41d71a22ecc563b54d688e59f0760b7c9729a230d90c1aa31a";
+  "2c80975994bf4b4a9cd1be9556df873b58cb696983f790f58fbc20ea5b4e5e72";
 
 async function issuer() {
   const spending = await SpendingKey.derive(SK_ROOT, 0n);
@@ -82,10 +83,21 @@ function item(type: number, value: Uint8Array): number[] {
 describe("payment address string", () => {
   it("round-trips key and account addresses, pinned by a golden string", async () => {
     const { gen, spending } = await issuer();
-    const key = await deriveAddress(gen, spending, CHAIN, 0n);
-    const account = await deriveAddress(gen, spending, CHAIN, 0n, {
-      accountId: ACCOUNT_ID,
-    });
+    const key = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+    );
+    const account = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+      {
+        accountId: ACCOUNT_ID,
+      },
+    );
     const keyText = await encodeAddress(key.address);
     expect(keyText).toBe(GOLDEN_KEY_ADDRESS);
     expect(Buffer.from(payloadOf(keyText)).toString("hex")).toBe(
@@ -216,7 +228,7 @@ describe("payment address string", () => {
     for (const account of [undefined, { accountId: ACCOUNT_ID }]) {
       const { address } = await deriveAddress(
         gen,
-        spending,
+        spending.recovery(TEST_POOL),
         CHAIN,
         4n,
         account,
@@ -282,7 +294,12 @@ describe("payment address string", () => {
 
   it("a payer refuses an address for another chain or past its expiry", async () => {
     const { gen, spending } = await issuer();
-    const { address } = await deriveAddress(gen, spending, CHAIN, 6n);
+    const { address } = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      6n,
+    );
     const expiring: PaymentAddress = { ...address, expiry: 1_000n };
     const decoded = await decodeAddress(await encodeAddress(expiring));
     expect(decoded.expiry).toBe(1_000n);
@@ -301,7 +318,12 @@ describe("payment address string", () => {
 
   it("the encoder refuses an ignored item that is known, must-understand or repeated", async () => {
     const { gen, spending } = await issuer();
-    const { address } = await deriveAddress(gen, spending, CHAIN, 8n);
+    const { address } = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      8n,
+    );
     for (const type of [ADDRESS_ITEM.VIEW_X, 0x81, 0x00]) {
       await expect(
         encodeAddress({

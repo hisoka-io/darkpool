@@ -24,6 +24,7 @@ import {
   verifyInvoice,
 } from "../keys";
 import { decodeBech32m, encodeBech32m } from "../keys/bech32m";
+import { TEST_POOL } from "./helpers/pool";
 
 const CHAIN = 31337n;
 const ACCOUNT_ID = 0x0a11ce5n;
@@ -55,7 +56,13 @@ describe("invoices", () => {
   it("a payee signs an invoice at a key or account address, and a payer reads and verifies it from its string", async () => {
     const { spending, gen } = await payee(5n);
     for (const account of [undefined, { accountId: ACCOUNT_ID }]) {
-      const issued = await deriveAddress(gen, spending, CHAIN, 2n, account);
+      const issued = await deriveAddress(
+        gen,
+        spending.recovery(TEST_POOL),
+        CHAIN,
+        2n,
+        account,
+      );
       const signed = await signInvoice(spending, issued, TERMS);
       const text = await encodeInvoice(signed);
       expect(text.startsWith(`${INVOICE_PREFIX}1`)).toBe(true);
@@ -69,11 +76,27 @@ describe("invoices", () => {
 
   it("refuses altered terms, a swapped address item, another payee's key, an expired invoice or address and another chain", async () => {
     const { spending, gen } = await payee(5n);
-    const key = await deriveAddress(gen, spending, CHAIN, 2n);
-    const onAccount = await deriveAddress(gen, spending, CHAIN, 4n, {
-      accountId: ACCOUNT_ID,
-    });
-    const other = await deriveAddress(gen, spending, CHAIN, 3n);
+    const key = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
+    const onAccount = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      4n,
+      {
+        accountId: ACCOUNT_ID,
+      },
+    );
+    const other = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      3n,
+    );
     const signed = await signInvoice(spending, key, TERMS);
     const byAccount = await signInvoice(spending, onAccount, TERMS);
     const verify = (s: typeof signed, now = 0n) =>
@@ -153,7 +176,7 @@ describe("invoices", () => {
     const { spending, gen } = await payee(5n);
     const signed = await signInvoice(
       spending,
-      await deriveAddress(gen, spending, CHAIN, 2n),
+      await deriveAddress(gen, spending.recovery(TEST_POOL), CHAIN, 2n),
       TERMS,
     );
     const payload = decodeBech32m(await encodeInvoice(signed)).payload;
@@ -210,7 +233,12 @@ describe("invoices", () => {
 
   it("counts an invoice paid only for its id, address, asset, at least its amount and before its expiry, so a dust payment never pays it", async () => {
     const { spending, gen } = await payee(5n);
-    const issued = await deriveAddress(gen, spending, CHAIN, 2n);
+    const issued = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
     const { invoice } = await signInvoice(spending, issued, TERMS);
     const paid: InvoicePayment = {
       owner: await addressOwner(issued.address),
@@ -219,7 +247,12 @@ describe("invoices", () => {
       memo: invoiceMemo(invoice),
       landedAt: TERMS.expiry - 1n,
     };
-    const other = await deriveAddress(gen, spending, CHAIN, 3n);
+    const other = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      3n,
+    );
     expect(await matchInvoice(invoice, paid)).toBe("PAID");
     expect(
       await matchInvoice(invoice, { ...paid, value: TERMS.value + 1n }),
@@ -247,7 +280,12 @@ describe("invoices", () => {
 
   it("the invoice message has its own tag, apart from payment requests and every spend message", async () => {
     const { spending, gen } = await payee(5n);
-    const issued = await deriveAddress(gen, spending, CHAIN, 2n);
+    const issued = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
     const { invoice } = await signInvoice(spending, issued, TERMS);
     const words = [
       CHAIN,

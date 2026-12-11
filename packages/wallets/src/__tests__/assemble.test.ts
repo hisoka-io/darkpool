@@ -203,10 +203,10 @@ describe("spend assembly", () => {
     chain = await Chain.create(0xc0ffeen);
     const gen = async (s: SpendingKey) =>
       addressGenerationKey(await incomingViewingKey(s.fullViewingKey));
-    a0 = await deriveAddress(await gen(alice), alice, CHAIN, 0n);
+    a0 = await deriveAddress(await gen(alice), alice.recovery(POOL), CHAIN, 0n);
     bWrap = await deriveAddress(
       await gen(bob),
-      bob,
+      bob.recovery(POOL),
       CHAIN,
       await wrappedIndex(bob),
     );
@@ -484,7 +484,13 @@ describe("spend assembly", () => {
     const gen = addressGenerationKey(
       await incomingViewingKey(alice.fullViewingKey),
     );
-    const onAccount = await deriveAddress(gen, alice, CHAIN, 3n, reg.ref);
+    const onAccount = await deriveAddress(
+      gen,
+      alice.recovery(POOL),
+      CHAIN,
+      3n,
+      reg.ref,
+    );
     const held: KeystoreView = {
       account: () => ({
         registeredAt: KEYSTORE,
@@ -634,7 +640,7 @@ describe("spend assembly", () => {
     await chain.ks.set(18n, await leafHash(device.leaf));
     const onDevice = await depositTo(
       alice,
-      await deriveAddress(gen, alice, CHAIN, 4n, device.ref),
+      await deriveAddress(gen, alice.recovery(POOL), CHAIN, 4n, device.ref),
       30n,
       registeredOn(device.leaf, 1n, 18n),
     );
@@ -655,7 +661,7 @@ describe("spend assembly", () => {
     );
     const note = await depositTo(
       alice,
-      await deriveAddress(gen, alice, CHAIN, 6n, reg.ref),
+      await deriveAddress(gen, alice.recovery(POOL), CHAIN, 6n, reg.ref),
       40n,
       registeredOn(reg.leaf, 2n, 21n),
     );
@@ -699,7 +705,7 @@ describe("spend assembly", () => {
     );
     const onAccount = await depositTo(
       alice,
-      await deriveAddress(gen, alice, CHAIN, 7n, reg.ref),
+      await deriveAddress(gen, alice.recovery(POOL), CHAIN, 7n, reg.ref),
       30n,
       registeredOn(reg.leaf, 3n, 22n),
     );
@@ -755,13 +761,13 @@ describe("spend assembly", () => {
     const second = await seed.account(1n, 0n);
     const toOther = await deriveAddress(
       addressGenerationKey(await incomingViewingKey(second.fullViewingKey)),
-      second,
+      second.recovery(POOL),
       CHAIN,
       0n,
     );
     const toBob = await deriveAddress(
       addressGenerationKey(await incomingViewingKey(bob.fullViewingKey)),
-      bob,
+      bob.recovery(POOL),
       CHAIN,
       0n,
     );
@@ -799,9 +805,15 @@ describe("spend assembly", () => {
       await incomingViewingKey(alice.fullViewingKey),
     );
     const stranger = { ...reg.leaf, accountId: reg.leaf.accountId + 1n };
-    const onStranger = await deriveAddress(gen, alice, CHAIN, 3n, {
-      accountId: stranger.accountId,
-    });
+    const onStranger = await deriveAddress(
+      gen,
+      alice.recovery(POOL),
+      CHAIN,
+      3n,
+      {
+        accountId: stranger.accountId,
+      },
+    );
     const viewOf = (leaf: typeof reg.leaf): KeystoreView => ({
       account: () => ({
         registeredAt: KEYSTORE,
@@ -834,7 +846,13 @@ describe("spend assembly", () => {
     await expect(depositOn(onStranger, viewOf(stranger))).rejects.toThrow(
       /does not open account/,
     );
-    const own = await deriveAddress(gen, alice, CHAIN, 3n, reg.ref);
+    const own = await deriveAddress(
+      gen,
+      alice.recovery(POOL),
+      CHAIN,
+      3n,
+      reg.ref,
+    );
     expect((await depositOn(own, viewOf(reg.leaf))).witness.isAccount).toBe(
       true,
     );
@@ -879,7 +897,7 @@ describe("spend assembly", () => {
     );
     const onAccount = await depositTo(
       alice,
-      await deriveAddress(gen, alice, CHAIN, 8n, reg.ref),
+      await deriveAddress(gen, alice.recovery(POOL), CHAIN, 8n, reg.ref),
       30n,
       registeredOn(reg.leaf, 4n, 23n),
     );
@@ -1003,7 +1021,7 @@ describe("spend assembly", () => {
       alice,
       await deriveAddress(
         addressGenerationKey(await incomingViewingKey(alice.fullViewingKey)),
-        alice,
+        alice.recovery(POOL),
         CHAIN,
         1n,
       ),

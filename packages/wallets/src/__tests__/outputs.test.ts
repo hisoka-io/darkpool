@@ -19,6 +19,7 @@ import {
   ownedNullifier,
   selfOutputOf,
 } from "../tx/outputs";
+import { TEST_POOL } from "./helpers/pool";
 
 // The Noir mint fixtures (shared/src/mint.nr, standard circuit tests), as note.test.ts pins them.
 const C_SECRET = 0x0c0ffeen;
@@ -99,7 +100,13 @@ describe("outputs minted off circuit", () => {
     const C = await fixedBase(C_SECRET);
     const nf0 = 0x99n;
     for (const account of [undefined, { accountId: 0xacc0n }]) {
-      const issued = await deriveAddress(gen, spending, 1n, 3n, account);
+      const issued = await deriveAddress(
+        gen,
+        spending.recovery(TEST_POOL),
+        1n,
+        3n,
+        account,
+      );
       const input: OwnedNote = {
         note: (
           await mintSelfOutput(

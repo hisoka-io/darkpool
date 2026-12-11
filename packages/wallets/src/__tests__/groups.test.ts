@@ -57,6 +57,7 @@ import {
   runLocalGroupCreation,
   runLocalGroupDkg,
 } from "../unsafe-sim/index.js";
+import { TEST_POOL } from "./helpers/pool";
 
 const PARTICIPANTS = [1n, 2n, 3n];
 const T = 2;
@@ -500,7 +501,12 @@ describe("group creation", () => {
             (
               await addressViewingKey(
                 ivk,
-                await deriveAddress(agk, spending, AT.chainId, d),
+                await deriveAddress(
+                  agk,
+                  spending.recovery(TEST_POOL),
+                  AT.chainId,
+                  d,
+                ),
               )
             ).vd,
           );

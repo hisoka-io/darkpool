@@ -311,13 +311,14 @@ export async function restoreAccount(
   const accountRefs = keystoreAccounts.map((k) => ({
     accountId: k.leaf.accountId,
   }));
+  const words = spending.recovery(history.pool);
   const formsAt = new Map<bigint, IssuedAddress[]>();
   const addressScan = await scanToGap("address", async (d) => {
     const forms = [
-      await deriveAddress(gen, spending, history.chainId, d),
+      await deriveAddress(gen, words, history.chainId, d),
       ...(await Promise.all(
         accountRefs.map((ref) =>
-          deriveAddress(gen, spending, history.chainId, d, ref),
+          deriveAddress(gen, words, history.chainId, d, ref),
         ),
       )),
     ];

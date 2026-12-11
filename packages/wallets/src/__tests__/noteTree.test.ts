@@ -11,7 +11,7 @@ import {
   PoolHistoryError,
   restoreAccount,
 } from "../state";
-import { LiveWallet, SimulatedPool } from "./helpers/pool";
+import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
 
 const CHAIN = 31337n;
 const ASSET = 0xa11cen + CHAIN * (1n << 160n);
@@ -70,7 +70,12 @@ describe("note tree", () => {
         )
       ).account(0n, null),
     );
-    const a0 = await deriveAddress(w.gen, w.spending, CHAIN, 0n);
+    const a0 = await deriveAddress(
+      w.gen,
+      w.spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+    );
     const n = await pool.deposit(w, a0, 0n, 50n, ASSET);
     await pool.split(w, n, 20n);
     const history = pool.history();

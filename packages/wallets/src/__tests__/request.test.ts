@@ -18,6 +18,7 @@ import {
   SpendingKey,
   verifyPaymentRequest,
 } from "../keys";
+import { TEST_POOL } from "./helpers/pool";
 
 const CHAIN = 31337n;
 const ACCOUNT_ID = 0x0a11ce5n;
@@ -43,7 +44,13 @@ describe("payment requests", () => {
   it("a payee signs a request under its address's AK_d, for either owner kind, and a payer verifies it from the string", async () => {
     const { spending, gen } = await payee(5n);
     for (const account of [undefined, { accountId: ACCOUNT_ID }]) {
-      const issued = await deriveAddress(gen, spending, CHAIN, 2n, account);
+      const issued = await deriveAddress(
+        gen,
+        spending.recovery(TEST_POOL),
+        CHAIN,
+        2n,
+        account,
+      );
       const signed = await signPaymentRequest(spending, issued, TERMS);
       const address = await decodeAddress(await encodeAddress(issued.address));
       await expect(
@@ -54,7 +61,12 @@ describe("payment requests", () => {
 
   it("refuses altered terms, an expired request, another chain and another payee's signature", async () => {
     const { spending, gen } = await payee(5n);
-    const issued = await deriveAddress(gen, spending, CHAIN, 2n);
+    const issued = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
     const signed = await signPaymentRequest(spending, issued, TERMS);
     const r = signed.request;
     for (const altered of [
@@ -79,7 +91,12 @@ describe("payment requests", () => {
     await expect(
       verifyPaymentRequest({ ...issued.address, chainId: 1n }, signed, 0n),
     ).rejects.toThrow(/chain/);
-    const other = await deriveAddress(gen, spending, CHAIN, 3n);
+    const other = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      3n,
+    );
     await expect(
       verifyPaymentRequest(other.address, signed, 0n),
     ).rejects.toBeInstanceOf(PaymentRequestError);
@@ -95,12 +112,18 @@ describe("payment requests", () => {
   it("binds the owner, tag and expiry against replay; a rewritten account authority item changes the owner", async () => {
     const victim = await payee(5n);
     const attacker = await payee(6n);
-    const theirs = await deriveAddress(victim.gen, victim.spending, CHAIN, 2n, {
-      accountId: ACCOUNT_ID,
-    });
+    const theirs = await deriveAddress(
+      victim.gen,
+      victim.spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+      {
+        accountId: ACCOUNT_ID,
+      },
+    );
     const mine = await deriveAddress(
       attacker.gen,
-      attacker.spending,
+      attacker.spending.recovery(TEST_POOL),
       CHAIN,
       7n,
     );
@@ -150,7 +173,12 @@ describe("payment requests", () => {
       verifyPaymentRequest(rewritten, forged, 0n),
     ).resolves.toBeUndefined();
     expect(await addressOwner(rewritten)).not.toBe(theirs.owner);
-    const keyForm = await deriveAddress(victim.gen, victim.spending, CHAIN, 2n);
+    const keyForm = await deriveAddress(
+      victim.gen,
+      victim.spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
     expect(
       await addressOwner({
         ...keyForm.address,
@@ -161,7 +189,12 @@ describe("payment requests", () => {
 
   it("the signer draws the request id: uniform below p, never the caller's", async () => {
     const { spending, gen } = await payee(5n);
-    const issued = await deriveAddress(gen, spending, CHAIN, 2n);
+    const issued = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
     const ids = [];
     for (let i = 0; i < 8; i++)
       ids.push((await signPaymentRequest(spending, issued, TERMS)).request.id);
@@ -172,7 +205,12 @@ describe("payment requests", () => {
 
   it("the request message has its own tag, so no request signature is a spend signature", async () => {
     const { gen, spending } = await payee(5n);
-    const { address } = await deriveAddress(gen, spending, CHAIN, 2n);
+    const { address } = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
     const m = await requestMessage(address, REQUEST);
     const words = [
       REQUEST.chainId,

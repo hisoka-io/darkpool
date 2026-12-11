@@ -49,6 +49,16 @@ import {
   xOnlyScalar,
   samePoint,
 } from "../keys";
+import { TEST_POOL } from "./helpers/pool";
+import { AbiCoder, id as ethersId, keccak256 as ethersKeccak } from "ethers";
+import {
+  recoveryKeyOfRoot,
+  wotsKeyRoot,
+  wotsPublicKey,
+  wotsRecover,
+} from "../keys/wots";
+
+const ethersAbi = AbiCoder.defaultAbiCoder();
 
 // SK_ROOT and every derived value below; the Noir keytree_parity crate pins the same values.
 const SK_ROOT =
@@ -97,12 +107,12 @@ const GOLDEN = {
     },
     nkX: 0x19bdbdd119707a806568cef4d38912a0be8b588fc815cd929851ea3ba3afe3c5n,
     viewX: 0x1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278n,
-    owner: 0x08051dc703f71549ad58517a3a78c53b02ea076ecd8a9b5108d0b0e284ae6771n,
+    owner: 0x15c25b87a0540942ac44565de5d62133dbc5c974f6ea8174ea488c86833646a6n,
   },
   recovery0:
-    0x04e41572c8416a41d71a22ecc563b54d688e59f0760b7c9729a230d90c1aa31an,
+    0x2c80975994bf4b4a9cd1be9556df873b58cb696983f790f58fbc20ea5b4e5e72n,
   address3Owner:
-    0x131a8d495266acb971260522d7e864c0eb435e48fb086a3cfad71025c13ebdf5n,
+    0x17795da011feb3f5ac658eea40d91b05aec82bb2b893de6db93198f8b6a0dd50n,
   groupNk: 0x22ce469feefbf0cc6f1dfbaf616048b1b00c05673eb704febff18405b161ebban,
   groupV: 0x1ecfad3f4ed63c12c60e35483fa49ea4687ae380d62642062ecf08453d0864fan,
 };
@@ -207,7 +217,12 @@ describe("key tree", () => {
     expect((await addressTweaks(fvk.dk, K(0n))).rn).toBe(GOLDEN.rn0);
     expect(await addressNullifierScalar(fvk, K(0n))).toBe(GOLDEN.nk0);
     expect(await addressNullifierScalar(fvk, K(3n))).toBe(GOLDEN.nk3);
-    const a0 = await deriveAddress(gen, spending, CHAIN, 0n);
+    const a0 = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+    );
     expect({
       AK: a0.address.authority,
       nkX: a0.address.nkX,
@@ -218,9 +233,9 @@ describe("key tree", () => {
     expect(a0.owner).toBe(
       await keyOwner(a0.address.authority, a0.address.nkX, a0.ownerTag),
     );
-    expect((await deriveAddress(gen, spending, CHAIN, 3n)).owner).toBe(
-      GOLDEN.address3Owner,
-    );
+    expect(
+      (await deriveAddress(gen, spending.recovery(TEST_POOL), CHAIN, 3n)).owner,
+    ).toBe(GOLDEN.address3Owner);
     const group = await deriveGroupViewing(GROUP_SECRET, await fixedBase(42n));
     expect({ nk: group.nk, v: group.v }).toEqual({
       nk: GOLDEN.groupNk,
@@ -237,7 +252,12 @@ describe("key tree", () => {
       const witness = await addressNullifierScalar(fvk, K(d));
       expect(witness).toBe(accountNullifierScalar(fvk.nk, rn));
       expect(witness < FR_MODULUS).toBe(true);
-      const issued = await deriveAddress(gen, spending, CHAIN, d);
+      const issued = await deriveAddress(
+        gen,
+        spending.recovery(TEST_POOL),
+        CHAIN,
+        d,
+      );
       expect((await fixedBase(witness)).x).toBe(issued.address.nkX);
       if (fvk.nk + rn >= GRUMPKIN_ORDER) {
         wrapped++;
@@ -260,7 +280,12 @@ describe("key tree", () => {
       return found;
     };
     for (const d of [3n, 5n]) {
-      const issued = await deriveAddress(gen, spending, CHAIN, d);
+      const issued = await deriveAddress(
+        gen,
+        spending.recovery(TEST_POOL),
+        CHAIN,
+        d,
+      );
       const { rn, rv } = await addressTweaks(gen.dk, K(d));
       const { vd } = await addressViewingKey(ivk, issued);
       expect(await recover(vd, rv, gen.V)).toEqual([fvk.v]);
@@ -289,14 +314,16 @@ describe("key tree", () => {
     const issued = [];
     for (let d = 0n; d < 4n; d++)
       for (const chain of [CHAIN, 10n]) {
-        issued.push(await deriveAddress(gen, spending, chain, d));
         issued.push(
-          await deriveAddress(gen, spending, chain, d, {
+          await deriveAddress(gen, spending.recovery(TEST_POOL), chain, d),
+        );
+        issued.push(
+          await deriveAddress(gen, spending.recovery(TEST_POOL), chain, d, {
             accountId: ACCOUNT_ID,
           }),
         );
         issued.push(
-          await deriveAddress(gen, spending, chain, d, {
+          await deriveAddress(gen, spending.recovery(TEST_POOL), chain, d, {
             accountId: OTHER_ACCOUNT_ID,
           }),
         );
@@ -335,51 +362,104 @@ describe("key tree", () => {
     }
   });
 
-  it("the recovery word comes from the recovery root beside ask, per chain, index and form", async () => {
+  it("the recovery word comes from the recovery root beside ask, per chain, pool, index and form", async () => {
     const { spending, gen } = await fixture();
     const root = await kdf(KEY_LABELS.ACCOUNT, [SK_ROOT, 0n]);
     const rsRoot = await kdf(KEY_LABELS.RECOVERY_ROOT, [root]);
-    const byHand = async (chainId: bigint, d: bigint, accountId: bigint) =>
-      recoveryWord(
-        await kdf(KEY_LABELS.RECOVERY_COMMIT, [
-          await kdf(KEY_LABELS.DIV_RECOVERY, [rsRoot, chainId, d, accountId]),
-        ]),
-        0n,
-      );
+    const OTHER_POOL = "0x00000000000000000000000000000000000000b2";
+    const byHand = async (
+      chainId: bigint,
+      pool: string,
+      d: bigint,
+      accountId: bigint,
+    ) => {
+      const rs = await kdf(KEY_LABELS.DIV_RECOVERY, [
+        rsRoot,
+        chainId,
+        BigInt(pool),
+        d,
+        accountId,
+      ]);
+      const pubSeed = await kdf(KEY_LABELS.RECOVERY_SEED, [rs]);
+      const pks = [0, 1, 2, 3].map((j) => wotsPublicKey(rs, pubSeed, j));
+      return recoveryWord(recoveryKeyOfRoot(wotsKeyRoot(pks)), 0n);
+    };
+    const word = async (pool: string, at: AddressIndex) =>
+      (await spending.recoveryKey(pool, at)).word;
     const words = [
-      await spending.recoveryWord(K(0n)),
-      await spending.recoveryWord({ ...K(0n), chainId: 10n }),
-      await spending.recoveryWord({
-        ...K(0n),
-        account: { accountId: ACCOUNT_ID },
-      }),
-      await spending.recoveryWord({
+      await word(TEST_POOL, K(0n)),
+      await word(TEST_POOL, { ...K(0n), chainId: 10n }),
+      await word(TEST_POOL, { ...K(0n), account: { accountId: ACCOUNT_ID } }),
+      await word(TEST_POOL, {
         chainId: 10n,
         d: 0n,
         account: { accountId: ACCOUNT_ID },
       }),
+      await word(OTHER_POOL, K(0n)),
     ];
     expect(words[0]).toBe(GOLDEN.recovery0);
     expect(words).toEqual([
-      await byHand(CHAIN, 0n, 0n),
-      await byHand(10n, 0n, 0n),
-      await byHand(CHAIN, 0n, ACCOUNT_ID),
-      await byHand(10n, 0n, ACCOUNT_ID),
+      await byHand(CHAIN, TEST_POOL, 0n, 0n),
+      await byHand(10n, TEST_POOL, 0n, 0n),
+      await byHand(CHAIN, TEST_POOL, 0n, ACCOUNT_ID),
+      await byHand(10n, TEST_POOL, 0n, ACCOUNT_ID),
+      await byHand(CHAIN, OTHER_POOL, 0n, 0n),
     ]);
-    expect(new Set(words).size).toBe(4);
+    expect(new Set(words).size).toBe(5);
     expect(
-      (await deriveAddress(gen, spending, CHAIN, 0n)).address.recovery,
+      (await deriveAddress(gen, spending.recovery(TEST_POOL), CHAIN, 0n))
+        .address.recovery,
     ).toBe(words[0]);
     const other = await SpendingKey.derive(SK_ROOT, 1n);
-    expect(await other.recoveryWord(K(0n))).not.toBe(words[0]);
+    expect((await other.recoveryKey(TEST_POOL, K(0n))).word).not.toBe(words[0]);
+  });
+
+  it("each of the four one-time keys signs a payout digest that recovers to the address's rk_d", async () => {
+    const { spending } = await fixture();
+    const at = K(3n);
+    const key = await spending.recoveryKey(TEST_POOL, at);
+    expect(key.publicKeys.length).toBe(4);
+    expect(new Set(key.publicKeys).size).toBe(4);
+    expect(key.word).toBe(await recoveryWord(key.rk, 0n));
+    const digest = BigInt(ethersId("payout digest"));
+    for (const j of [0, 1, 2, 3]) {
+      const sig = await spending.signRecovery(TEST_POOL, at, j, digest);
+      expect(sig.pubSeed).toBe(key.pubSeed);
+      const pk = wotsRecover(sig.pubSeed, j, digest, sig.words);
+      expect(pk).toBe(key.publicKeys[j]);
+      const level1 = BigInt(
+        ethersKeccak(
+          ethersAbi.encode(
+            ["uint256", "uint256"],
+            j % 2 === 0 ? [pk, sig.keyPath[0]] : [sig.keyPath[0], pk],
+          ),
+        ),
+      );
+      const top = BigInt(
+        ethersKeccak(
+          ethersAbi.encode(
+            ["uint256", "uint256"],
+            j < 2 ? [level1, sig.keyPath[1]] : [sig.keyPath[1], level1],
+          ),
+        ),
+      );
+      expect(recoveryKeyOfRoot(top)).toBe(key.rk);
+      expect(wotsRecover(sig.pubSeed, j, digest ^ 1n, sig.words)).not.toBe(pk);
+    }
   });
 
   it("an account address commits to its handle and NK_d.x, with a per-address blind from dk", async () => {
     const { spending, gen } = await fixture();
-    const a = await deriveAddress(gen, spending, CHAIN, 3n, {
-      accountId: ACCOUNT_ID,
-    });
-    const k = await deriveAddress(gen, spending, CHAIN, 3n);
+    const a = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      3n,
+      {
+        accountId: ACCOUNT_ID,
+      },
+    );
+    const k = await deriveAddress(gen, spending.recovery(TEST_POOL), CHAIN, 3n);
     expect(a.address.authority).not.toEqual(k.address.authority);
     expect(a.address.nkX).not.toBe(k.address.nkX);
     expect(a.address.viewX).not.toBe(k.address.viewX);
@@ -402,9 +482,15 @@ describe("key tree", () => {
 
   it("each tier holds exactly its listed fields, and none holds ask, acc_secret or an account root", async () => {
     const { spending, fvk, ivk, gen } = await fixture();
-    const issued = await deriveAddress(gen, spending, CHAIN, 0n, {
-      accountId: ACCOUNT_ID,
-    });
+    const issued = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+      {
+        accountId: ACCOUNT_ID,
+      },
+    );
     const avk = await addressViewingKey(ivk, issued);
     expect(Object.keys(fvk).sort()).toEqual(
       ["AK", "dk", "int", "nk", "ovk", "v"].sort(),
@@ -448,7 +534,12 @@ describe("key tree", () => {
 
   it("no view tier can sign: only the spending key's signature verifies under AK_d", async () => {
     const { spending, fvk, ivk, gen } = await fixture();
-    const issued = await deriveAddress(gen, spending, CHAIN, 2n);
+    const issued = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      2n,
+    );
     const m = 0x5eedn;
     const sig = await spending.sign(m, { at: K(2n) });
     expect(
@@ -465,8 +556,18 @@ describe("key tree", () => {
 
   it("an address viewing key opens its own address and no other, and refuses an address it did not issue", async () => {
     const { spending, ivk, gen } = await fixture();
-    const i0 = await deriveAddress(gen, spending, CHAIN, 0n);
-    const i1 = await deriveAddress(gen, spending, CHAIN, 1n);
+    const i0 = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+    );
+    const i1 = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      1n,
+    );
     const k0 = await addressViewingKey(ivk, i0);
     const k1 = await addressViewingKey(ivk, i1);
     expect((await fixedBase(k0.vd)).x).toBe(i0.address.viewX);
@@ -487,7 +588,8 @@ describe("key tree", () => {
       const sig = await spending.sign(0x5eedn, { at: K(d), auxRand: 0x99n });
       const { ra } = await addressTweaks(gen.dk, K(d));
       expect(sig.AK).toEqual(
-        (await deriveAddress(gen, spending, CHAIN, d)).address.authority,
+        (await deriveAddress(gen, spending.recovery(TEST_POOL), CHAIN, d))
+          .address.authority,
       );
       expect(sig.AK).toEqual(await mulBaseModOrder(GOLDEN.ask + ra, "ask_d"));
       expect(sig.z > 0n && sig.z < FR_MODULUS).toBe(true);
@@ -551,7 +653,12 @@ describe("key tree", () => {
 
   it("a FROST response tweaked by e * ra_d verifies for AK_d, and a response outside (0, p) is refused", async () => {
     const { spending, gen } = await fixture();
-    const issued = await deriveAddress(gen, spending, CHAIN, 3n);
+    const issued = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      3n,
+    );
     const { ra } = await addressTweaks(gen.dk, K(3n));
     const message = 0x5eedn;
     for (let attempt = 1n; ; attempt++) {
@@ -625,8 +732,18 @@ describe("key tree", () => {
 
   it("the Janus check refuses a note found under an address's tag with another address's owner", async () => {
     const { spending, gen } = await fixture();
-    const a0 = await deriveAddress(gen, spending, CHAIN, 0n);
-    const a1 = await deriveAddress(gen, spending, CHAIN, 1n);
+    const a0 = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      0n,
+    );
+    const a1 = await deriveAddress(
+      gen,
+      spending.recovery(TEST_POOL),
+      CHAIN,
+      1n,
+    );
     expect(() => assertNoteMatchesAddress(a0, a0.owner)).not.toThrow();
     expect(() => assertNoteMatchesAddress(a0, a1.owner)).toThrow(
       AddressMismatchError,
