@@ -133,8 +133,8 @@ party, the module words, the nullifiers, the root, the outputs. `swap_settle` is
 
 | circuit     |   gates | LOG_N | public words |
 | ----------- | ------: | ----: | -----------: |
-| swap_intent |  15,152 |    14 |           26 |
-| swap_settle | 723,079 |    20 |           61 |
+| swap_intent |  15,150 |    14 |           26 |
+| swap_settle | 723,073 |    20 |           61 |
 
 Intent key: `INTENT_VK_HASH 0x2402..b337`, 115 key words, 458 proof words. Settle evm proof: 322 words.
 

@@ -130,8 +130,9 @@ as a key owner's does. Circuits take the tag as one witness word and never compu
   only the holder of `ask` can produce. The freed slot carries `R`, so every owner stays one permutation.
 - Every circuit recomputes every output's owner: from the payee's address for a payment and a solver fee, from the
   depositor's address for a deposit or posting, and from the spender's own tag for change, split, join, swap and
-  settlement outputs. So a payer cannot choose the tag of a note it pays to an address it does not control, and change
-  keeps the tag its input was opened with. A completion completes a posted core, which already commits the owner.
+  settlement outputs, and binds a non-zero tag into it. A payer that uses any tag but the one in the payee's address
+  computes a different owner, which the payee's wallet holds apart and never counts, and change keeps the tag its
+  input was opened with. A completion completes a posted core, which already commits the owner.
 - `address_owner` refuses a zero tag (one gate). An account owner's `W` is non-zero even when `R` is zero, so the
   wallet and `NoteLib.authorityWord` refuse `R = 0` before hashing `W`.
 - That the tag is the owner's own is a wallet rule: a wallet counts and spends a note only when its owner equals the
@@ -438,7 +439,7 @@ spend's `tau_int` and the core's index for an adaptor spend's; `docs/design/key-
 restore opens every completed core, and a payer pays only a core its payee handed it. A core a third party proved for
 the payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment request carries the payee's
 authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
-(4,724 against 4,806: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
+(4,722 against 4,804: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
 gates and an extra public input on every deposit; a shared-path flag was not measured. The separate circuit is
 chosen for its simplicity: no flag branch to get wrong.
 

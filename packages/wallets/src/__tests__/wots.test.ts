@@ -11,8 +11,9 @@ import {
   wotsSign,
 } from "../keys/wots";
 
-// Known answers computed by the exit contract's WOTS+ code (WotsKeccak.sol, publicKey and chainStep) and its test
-// helpers for the secret, the public key, the signature and the key root, under skSeed 0x5eed01 and pubSeed 0x5eed02.
+// Known answers computed by the Solidity reference verifier written for the exit (its publicKey and chainStep) and its
+// test helpers for the secret, the public key, the signature and the key root, under skSeed 0x5eed01 and pubSeed
+// 0x5eed02.
 // The wallet must reproduce them byte for byte, or an exit signature it makes recovers to another key.
 const SK_SEED = 0x5eed01n;
 const PUB_SEED = 0x5eed02n;

@@ -117,7 +117,7 @@ is distinct from all of them and reads zero.
 deposit statement and spent on the withdraw statement, with the plain leaf formula. Their verifiers are generated into
 `contracts/test/rule-examples`, outside every deploy path, with VK hashes pinned in `packages/prover/scripts/circuits.js`.
 The RuleExample suite proves both with real proofs through the reserved rule slots of the production pool. Gates
-(`bb gates`): rule deposit 5,087 (LOG_N 13), rule withdraw 13,382 (LOG_N 14), against 4,806 and 13,085 for the plain
+(`bb gates`): rule deposit 5,085 (LOG_N 13), rule withdraw 13,380 (LOG_N 14), against 4,804 and 13,083 for the plain
 circuits.
 
 ## 8. Exits

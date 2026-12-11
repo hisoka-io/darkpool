@@ -307,8 +307,8 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   proofs already bound, instead of two u32 casts, -745; one permutation for both owner forms -66 (on every spend,
   -132 on transfer, -70 on deposit and posting); owner equality for self outputs -295 (not taken: join fits
   without it; it stays in reserve). The key commitment `H_KS_KEY([account_id, K.x, K.y])` is one permutation already.
-  Totals: withdraw 13,085, transfer 16,081, split 15,134 and join 16,361 (LOG_N 14, join 18 under the 16,379
-  ceiling); deposit 4,806 and posting 4,724 (LOG_N 13). A per-address base-point relation would add 656 to every
+  Totals with the owner tag: withdraw 13,083, transfer 16,077, split 15,132 and join 16,359 (LOG_N 14, join 20 under
+  the 16,379 ceiling); deposit 4,804 and posting 4,722 (LOG_N 13). A per-address base-point relation would add 656 to every
   spend. Chain: `requireSpendable` as one cold external call cost 5,414 gas (current root) or 7,808 (superseded) on
   the earlier keystore build; re-measured with the pool wiring.
 

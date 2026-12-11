@@ -154,8 +154,9 @@ W_d      = H_OWNER_AUTHORITY([AK_d.x, AK_d.y, R_d])             an account owner
 In plain words: each address gets four one-time signing keys built from hashes alone, and the address names their
 root. The keys follow FIPS 205 section 5 (WOTS+ with n = 32 bytes, w = 16, 67 chains) with keccak256 as the hash, the
 key index inside every chain address, and each chain secret `keccak(rs_d, seed_d, j, chain)`. The wallet's
-derivation reproduces, byte for byte, the known answers of the exit contract's own WOTS+ code (test
-`reproduces the exit contract's public keys, key root, signature and recovery`). One key signs one message in its
+derivation reproduces, byte for byte, known answers from the Solidity reference verifier written for the exit (test
+`reproduces the exit contract's public keys, key root, signature and recovery`); a Solidity test pinning the same
+answers lands with the exit contract. One key signs one message in its
 life (the exit's payout binding); four keys let an owner bind a payout and re-bind it three times.
 
 The index words are those of every other tweak plus the pool address: the key form and each account form of one
