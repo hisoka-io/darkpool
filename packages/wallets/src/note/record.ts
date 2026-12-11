@@ -61,13 +61,15 @@ export async function senderRecord(
   return [s0, (s1 + x) % FR_MODULUS];
 }
 
-// The owner's reading: "foreign" when the record was not written under this ovk for this anchor and output.
+// The owner's reading: "foreign" when the record was not written under this ovk for this anchor and output. A half of
+// p or more is refused: no wallet writes one and the pool's dataHash refuses it, so it is not a record at all.
 export async function openSenderRecord(
   ovk: bigint,
   anchor: bigint,
   outLeaf: bigint,
   record: SenderRecord,
 ): Promise<{ payeeX: bigint | null } | "foreign"> {
+  record.forEach((h, i) => canonical(`sender record half ${i}`, h));
   const [s0, s1] = await recordStream(ovk, anchor, outLeaf);
   if (record[0] !== s0) return "foreign";
   const x = (((record[1] - s1) % FR_MODULUS) + FR_MODULUS) % FR_MODULUS;

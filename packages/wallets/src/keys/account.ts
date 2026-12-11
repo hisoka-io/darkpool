@@ -1,0 +1,432 @@
+import { getAddress } from "ethers";
+import {
+  type AffinePoint,
+  challenge,
+  FR_MODULUS,
+  GRUMPKIN_ORDER,
+  add,
+  fixedBase,
+} from "../note/grumpkin.js";
+import { accountNullifierScalar, addressHandle } from "../note/note.js";
+import { type PaymentAddress, addressOwner } from "./address.js";
+import { modOrder, mulBaseModOrder, xOnlyScalar } from "./curve.js";
+import { kdf, KEY_LABELS } from "./labels.js";
+
+export class KeyTreeError extends Error {
+  constructor(message: string) {
+    super(`key tree: ${message}`);
+    this.name = "KeyTreeError";
+  }
+}
+
+function nonZero(value: bigint, role: string): bigint {
+  if (value === 0n) throw new KeyTreeError(`${role} derived to zero`);
+  return value;
+}
+
+/**
+ * Reads every note of the account, sees its spends (holds `nk`) and its sent history (holds `ovk`); cannot sign.
+ * Every tier below is a plain object holding exactly its listed fields: nothing that signs (`ask`), registers a
+ * keystore account (`acc_secret`) or derives another account.
+ */
+export interface FullViewingKey {
+  readonly AK: AffinePoint;
+  readonly nk: bigint;
+  readonly v: bigint;
+  readonly dk: bigint;
+  readonly int: bigint;
+  readonly ovk: bigint;
+}
+
+/** Finds and opens payments to every address of the account; sees no change, no spends, no sent history. */
+export interface IncomingViewingKey {
+  readonly AK: AffinePoint;
+  readonly NK: AffinePoint;
+  readonly V: AffinePoint;
+  readonly v: bigint;
+  readonly dk: bigint;
+}
+
+/** Makes addresses; reads, finds, nullifies and spends nothing. */
+export interface AddressGenerationKey {
+  readonly AK: AffinePoint;
+  readonly NK: AffinePoint;
+  readonly V: AffinePoint;
+  readonly dk: bigint;
+}
+
+/** Opens payments to one address only: its view scalar (as the x-only scalar below p) and the address itself. Never
+ *  handed out with `dk`, which together with `vd` gives the account's `v`. */
+export interface AddressViewingKey {
+  readonly address: PaymentAddress;
+  readonly vd: bigint;
+}
+
+/** What makes an address an account address: the keystore account its handle commits to. Public to guardians. */
+export interface KeystoreAccountRef {
+  readonly accountId: bigint;
+}
+
+export interface AddressTweaks {
+  readonly ra: bigint;
+  readonly rn: bigint;
+  readonly rv: bigint;
+}
+
+/**
+ * Where an address sits in the account: its chain, its index `d` and the keystore account it belongs to (null for a
+ * key address). Every per-address tweak and blind absorbs all three, so the key form and each account form of one
+ * index, and one index on two chains, are unrelated addresses.
+ */
+export interface AddressIndex {
+  readonly chainId: bigint;
+  readonly d: bigint;
+  readonly account: KeystoreAccountRef | null;
+}
+
+/** An address the wallet issued: its index and, for an account address, the account and the blind its handle opens
+ *  with. */
+export interface IssuedAddress {
+  readonly d: bigint;
+  readonly address: PaymentAddress;
+  readonly owner: bigint;
+  readonly account: KeystoreAccountRef | null;
+  readonly blind: bigint | null;
+}
+
+export function indexOf(issued: IssuedAddress): AddressIndex {
+  return {
+    chainId: issued.address.chainId,
+    d: issued.d,
+    account: issued.account,
+  };
+}
+
+function indexWords(dk: bigint, at: AddressIndex): bigint[] {
+  if (at.d < 0n) throw new KeyTreeError(`address index ${at.d} is negative`);
+  return [dk, at.chainId, at.d, at.account?.accountId ?? 0n];
+}
+
+export async function addressTweaks(
+  dk: bigint,
+  at: AddressIndex,
+): Promise<AddressTweaks> {
+  const words = indexWords(dk, at);
+  return {
+    ra: nonZero(await kdf(KEY_LABELS.DIV_AK, words), "ra_d"),
+    rn: nonZero(await kdf(KEY_LABELS.DIV_NK, words), "rn_d"),
+    rv: nonZero(await kdf(KEY_LABELS.DIV_V, words), "rv_d"),
+  };
+}
+
+export async function addressBlind(
+  dk: bigint,
+  at: AddressIndex,
+): Promise<bigint> {
+  return nonZero(
+    await kdf(KEY_LABELS.DIV_BLIND, indexWords(dk, at)),
+    "blind_d",
+  );
+}
+
+async function tweak(base: AffinePoint, r: bigint, role: string) {
+  return add(base, await mulBaseModOrder(r, role));
+}
+
+/**
+ * Address `d` in form A: `AK_d = AK + ra_d*G`, `NK_d = NK + rn_d*G`, `V_d = V + rv_d*G` with independent tweaks
+ * from `dk`, the chain and the form, so no point and no difference of points repeats across addresses, forms or
+ * chains. An account address adds `handle_d = H_HANDLE([account_id, blind_d])` with its own blind and the owner
+ * commits to it instead of `AK_d`. Internal to the package: a wallet issues through `issueAddress`, which refuses an
+ * index a seed-only restore would not reach.
+ */
+export async function deriveAddress(
+  gen: AddressGenerationKey,
+  chainId: bigint,
+  d: bigint,
+  account?: KeystoreAccountRef,
+): Promise<IssuedAddress> {
+  const at: AddressIndex = { chainId, d, account: account ?? null };
+  const t = await addressTweaks(gen.dk, at);
+  const blind = account === undefined ? null : await addressBlind(gen.dk, at);
+  const handle =
+    account === undefined || blind === null
+      ? null
+      : await addressHandle(account.accountId, blind);
+  const address: PaymentAddress = {
+    chainId,
+    authority: await tweak(gen.AK, t.ra, "ra_d"),
+    nkX: (await tweak(gen.NK, t.rn, "rn_d")).x,
+    viewX: (await tweak(gen.V, t.rv, "rv_d")).x,
+    handle,
+    expiry: null,
+    ignoredItems: [],
+  };
+  return {
+    d,
+    address,
+    owner: await addressOwner(address),
+    account: account ?? null,
+    blind,
+  };
+}
+
+/** `AK_d` of the address at `at`: the key a key-owned note there is signed under (`SpendingKey.sign` with `at`). */
+export async function addressAuthority(
+  key: { readonly AK: AffinePoint; readonly dk: bigint },
+  at: AddressIndex,
+): Promise<AffinePoint> {
+  return tweak(key.AK, (await addressTweaks(key.dk, at)).ra, "ra_d");
+}
+
+/** The nullifier scalar a spend of a note at `at` proves: `nk + rn_d mod q`, below p (`accountNullifierScalar`, the
+ *  one witness rule for both owner kinds). */
+export async function addressNullifierScalar(
+  fvk: FullViewingKey,
+  at: AddressIndex,
+): Promise<bigint> {
+  const { rn } = await addressTweaks(fvk.dk, at);
+  return accountNullifierScalar(fvk.nk, rn);
+}
+
+export async function addressViewingKey(
+  ivk: IncomingViewingKey,
+  issued: IssuedAddress,
+): Promise<AddressViewingKey> {
+  const { rv } = await addressTweaks(ivk.dk, indexOf(issued));
+  const vd = xOnlyScalar(ivk.v + rv, "v_d");
+  if ((await fixedBase(vd)).x !== issued.address.viewX)
+    throw new KeyTreeError(
+      `address ${issued.d} was not issued by this incoming viewing key`,
+    );
+  return { address: issued.address, vd };
+}
+
+export async function incomingViewingKey(
+  fvk: FullViewingKey,
+): Promise<IncomingViewingKey> {
+  return {
+    AK: fvk.AK,
+    NK: await fixedBase(fvk.nk),
+    V: await fixedBase(fvk.v),
+    v: fvk.v,
+    dk: fvk.dk,
+  };
+}
+
+export function addressGenerationKey(
+  ivk: IncomingViewingKey,
+): AddressGenerationKey {
+  return { AK: ivk.AK, NK: ivk.NK, V: ivk.V, dk: ivk.dk };
+}
+
+/**
+ * Janus check: a payment found under an address's tag is a payment to that address only if its decrypted owner is
+ * the address's owner. A mismatch is a payer crossing one address's tag with another's owner to learn that both
+ * belong to one wallet; the wallet holds such a note apart (spendable on the user's explicit action) and never
+ * acknowledges it.
+ */
+export class AddressMismatchError extends Error {
+  constructor(d: bigint) {
+    super(
+      `note found under address ${d} carries another owner; hold it apart and do not acknowledge it`,
+    );
+    this.name = "AddressMismatchError";
+  }
+}
+
+export function assertNoteMatchesAddress(
+  issued: IssuedAddress,
+  decryptedOwner: bigint,
+): void {
+  if (decryptedOwner !== issued.owner) throw new AddressMismatchError(issued.d);
+}
+
+export interface SpendSignature {
+  readonly AK: AffinePoint;
+  readonly R: AffinePoint;
+  readonly z: bigint;
+}
+
+const MAX_SIGN_ATTEMPTS = 64n;
+
+function freshAuxRand(): bigint {
+  const bytes = new Uint8Array(64);
+  globalThis.crypto.getRandomValues(bytes);
+  let v = 0n;
+  for (const b of bytes) v = (v << 8n) | BigInt(b);
+  return v % FR_MODULUS;
+}
+
+async function deriveFullViewingKey(
+  accountRoot: bigint,
+  AK: AffinePoint,
+): Promise<FullViewingKey> {
+  return {
+    AK,
+    nk: nonZero(await kdf(KEY_LABELS.NK, [accountRoot]), "nk"),
+    v: nonZero(await kdf(KEY_LABELS.IVK, [accountRoot]), "v"),
+    dk: await kdf(KEY_LABELS.DK, [accountRoot]),
+    int: await kdf(KEY_LABELS.INT, [accountRoot]),
+    ovk: await kdf(KEY_LABELS.OVK, [accountRoot]),
+  };
+}
+
+/**
+ * The spending key of one account: the only object that signs, and the only one that derives a keystore account's
+ * `acc_secret`. Its secrets sit in `#private` fields, so spreading, `Object.keys`, `structuredClone` and JSON never
+ * reach them.
+ */
+export class SpendingKey {
+  #accountRoot: bigint;
+  #ask: bigint;
+  readonly account: bigint;
+  readonly fullViewingKey: FullViewingKey;
+
+  private constructor(
+    account: bigint,
+    accountRoot: bigint,
+    ask: bigint,
+    fvk: FullViewingKey,
+  ) {
+    this.account = account;
+    this.#accountRoot = accountRoot;
+    this.#ask = ask;
+    this.fullViewingKey = fvk;
+  }
+
+  /** Account `k` of the root secret: `account_k = H_ACCOUNT([sk_root, k])`, each key a keyed hash below it. */
+  static async derive(skRoot: bigint, account: bigint): Promise<SpendingKey> {
+    const root = await kdf(KEY_LABELS.ACCOUNT, [skRoot, account]);
+    const ask = nonZero(await kdf(KEY_LABELS.ASK, [root]), "ask");
+    const fvk = await deriveFullViewingKey(root, await fixedBase(ask));
+    return new SpendingKey(account, root, ask, fvk);
+  }
+
+  /**
+   * A keystore account's secret, fresh per chain, keystore deployment and registration number `n`, so a slot
+   * taken by someone else is answered by `n + 1` and no secret repeats across chains. Outside every viewing tier:
+   * whoever holds it with a slot and the live key spends account-owned notes.
+   */
+  async keystoreSecret(
+    chainId: bigint,
+    keystore: string,
+    n: bigint,
+  ): Promise<bigint> {
+    return nonZero(
+      await kdf(KEY_LABELS.KEYSTORE_SECRET, [
+        this.#accountRoot,
+        chainId,
+        BigInt(getAddress(keystore)),
+        n,
+      ]),
+      "acc_secret",
+    );
+  }
+
+  /**
+   * Signs `message` under `AK_d` of the address at `at`, or under the account's base `AK` when `at` is omitted (the key
+   * an account registers in its keystore leaf). The signer derives `AK_d` itself from the index, never takes a public
+   * key from its caller, so no caller can pair one nonce with two challenge keys (the double-public-key oracle of
+   * MystenLabs/ed25519-unsafe-libs). The nonce is hedged as in BIP 340: it absorbs the secret, `AK_d`, the message
+   * and fresh randomness.
+   */
+  async sign(
+    message: bigint,
+    options: { at?: AddressIndex; auxRand?: bigint } = {},
+  ): Promise<SpendSignature> {
+    if (message < 0n || message >= FR_MODULUS)
+      throw new KeyTreeError("signed message must be an element of Fr");
+    const askD =
+      options.at === undefined
+        ? this.#ask
+        : modOrder(
+            this.#ask +
+              (await addressTweaks(this.fullViewingKey.dk, options.at)).ra,
+          );
+    const AK = await mulBaseModOrder(askD, "ask_d");
+    const auxRand = options.auxRand ?? freshAuxRand();
+    for (let attempt = 0n; attempt < MAX_SIGN_ATTEMPTS; attempt++) {
+      const nonce = nonZero(
+        await kdf(KEY_LABELS.SIGN_NONCE, [
+          askD % FR_MODULUS,
+          AK.x,
+          AK.y,
+          message,
+          auxRand,
+          attempt,
+        ]),
+        "signing nonce",
+      );
+      const R = await fixedBase(nonce);
+      const e = await challenge(R, AK, message);
+      const z = (nonce + e * askD) % GRUMPKIN_ORDER;
+      if (z !== 0n && z < FR_MODULUS) return { AK, R, z };
+    }
+    throw new KeyTreeError(
+      `no response in (0, p) in ${MAX_SIGN_ATTEMPTS} attempts`,
+    );
+  }
+
+  toJSON(): never {
+    throw new KeyTreeError("refusing to serialise a spending key");
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    return `SpendingKey(account ${this.account}) <redacted>`;
+  }
+}
+
+/** FROST signing under address `d`: the quorum answers for the group key with the challenge over `AK_d`, and the
+ *  aggregator adds `e * ra_d` (the BIP 341 tweak applied to RFC 9591 FROST). Safe only with RFC 9591 round-one
+ *  nonces, committed before the challenge exists and used once; a single-key signer uses `SpendingKey.sign`. Null
+ *  when the response leaves (0, p), which the circuit's field-element `z` cannot carry: sign again. */
+export function tweakResponse(z: bigint, e: bigint, ra: bigint): bigint | null {
+  const zd = modOrder(z + e * ra);
+  return zd !== 0n && zd < FR_MODULUS ? zd : null;
+}
+
+const FIELD_BYTES = 32;
+const TOP_BYTE_MASK = 0x3f;
+const MAX_SAMPLE_ATTEMPTS = 64;
+
+function sampleBelowP(what: string): bigint {
+  for (let attempt = 0; attempt < MAX_SAMPLE_ATTEMPTS; attempt++) {
+    const bytes = globalThis.crypto.getRandomValues(
+      new Uint8Array(FIELD_BYTES),
+    );
+    bytes[0] &= TOP_BYTE_MASK;
+    let candidate = 0n;
+    for (const b of bytes) candidate = (candidate << 8n) | BigInt(b);
+    if (candidate !== 0n && candidate < FR_MODULUS) return candidate;
+  }
+  throw new KeyTreeError(
+    `no ${what} below p in ${MAX_SAMPLE_ATTEMPTS} draws; the random source is broken`,
+  );
+}
+
+/** A fresh uniform group secret below p, by rejection sampling. Each group, and each re-key after a member leaves,
+ *  starts from one drawn by a member who stays; it never derives from anyone's seed. */
+export function newGroupSecret(): bigint {
+  return sampleBelowP("group secret");
+}
+
+/** A fresh uniform id in [1, p) for a payment request or an invoice. Drawn by the signer, never chosen by its caller:
+ *  ids that count up would let two payers who compare them link two addresses to one payee. */
+export function newRequestId(): bigint {
+  return sampleBelowP("request id");
+}
+
+/** A group's viewing secrets: keyed by the group's fresh random secret and bound to its key `gpk`, never derived from
+ *  a member's seed, so no personal viewing key opens a group. */
+export async function deriveGroupViewing(
+  groupSecret: bigint,
+  gpk: AffinePoint,
+): Promise<FullViewingKey> {
+  const root = await kdf(KEY_LABELS.GROUP_ACCOUNT, [
+    nonZero(groupSecret, "group secret"),
+    gpk.x,
+    gpk.y,
+  ]);
+  return deriveFullViewingKey(root, gpk);
+}

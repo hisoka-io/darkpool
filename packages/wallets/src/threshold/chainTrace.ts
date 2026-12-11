@@ -2,7 +2,7 @@
 // action's outputs. Backward: a note to the notes it was made from, down to its deposit. The compliance key's one
 // operation is (c * P).x, answered by a threshold quorum (decrypt.ts) or a test that holds c.
 
-import { decryptWords, pointFromX } from "../note/cipher.js";
+import { decryptWords } from "../note/cipher.js";
 import {
   NoteFormatError,
   PARENTS_HIDDEN,
@@ -12,7 +12,7 @@ import {
   unpackHead,
   type Note,
 } from "../note/note.js";
-import { ecdhX, type AffinePoint } from "../note/grumpkin.js";
+import { ecdhX, pointFromX, type AffinePoint } from "../note/grumpkin.js";
 import { taggedHash } from "../note/sponge.js";
 import { TAG } from "../note/tags.js";
 import { combine, type Partial } from "./decrypt.js";

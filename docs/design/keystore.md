@@ -315,7 +315,8 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 ## 7. Recovery model and passkeys (design)
 
 - Recovery key: a cold key (one signer) or a FROST guardian group (t-of-n, the repository's FROST stack). Guardians
-  learn `account_id`, never `acc_secret`, `nk` or any blind, so they can neither spend nor recognise notes.
+  learn `account_id`, never `acc_secret`, `nk` or any blind, so they can neither spend nor recognise notes, as long as
+  no guardian also proves the account's spends (see delegated proving below).
 - What the recovery key holds. RECOVER schedules its key with the same 48 h delay as a rotation, and the live spend
   key can cancel it until the eta, so a lost spend key is recovered after 48 h and a hostile or compromised recovery
   key takes nothing from an owner who watches its slot: every RECOVER the owner did not request is cancelled within
@@ -341,6 +342,14 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   contest control: it can schedule its own key and cancel the owner's schedules. A wallet that detects a theft
   therefore sweeps every account-owned note to a key-owned address or to an account registered beforehand, one
   spend per note through the spend circuits (`planKeySweep` in `@hisoka/wallets/tx` plans the key-owned case).
+- Delegated proving. A witness of an account-held spend carries `acc_secret`, the input address's `w_d` and the
+  blinds, so any prover the wallet does not run (a remote prover, a hardware wallet's host) holds the second half of
+  spend authority from then on. That prover together with a stolen spend key, or with a hostile recovery that goes
+  live, spends the account's notes at once: the 48 h window protects only an account whose witnesses never left the
+  owner's devices. The wallet hands such a witness out only on an explicit `revealAccountSecret`
+  (`assertWitnessDelegable` in `@hisoka/wallets/tx`); an owner that delegated sweeps to a fresh account when it would
+  otherwise rely on the window. A per-spend commitment to `account_id` that keeps `acc_secret` from the prover is on
+  the format review list.
 - Viewing keys (`v`, `nk`) are account statics; the keystore rotates spend authority only. A leaked `nk` ends the
   privacy of that account's spends; the answer is a new account and a sweep.
 - Groups: a FROST group key as the spend key in the leaf; membership changes are one mutation.

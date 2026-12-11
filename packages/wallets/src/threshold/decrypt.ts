@@ -12,8 +12,8 @@ import {
   GRUMPKIN_ORDER,
   hashToGrumpkinScalar,
   isOnCurve,
+  pointFromX,
 } from "../note/grumpkin.js";
-import { pointFromX } from "../note/cipher.js";
 import { grumpkinCiphersuite as cs } from "../frost/ciphersuites/grumpkin.js";
 
 // Capacity-word tags, the top 8 bytes of keccak256(label). Off-circuit only.

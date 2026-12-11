@@ -1,0 +1,428 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { deriveAddress } from "../keys/account";
+import { addressOwner, ScanGapError, SeedRoot } from "../keys";
+import {
+  issueAddress,
+  poolHistoryFromJson,
+  poolHistoryToJson,
+  type RestoredAccount,
+  restoreAccount,
+  restoreSeed,
+} from "../state";
+import { LiveWallet, SimulatedPool } from "./helpers/pool";
+
+const ALICE =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const BOB =
+  "legal winner thank year wave sausage worth useful legal winner thank yellow";
+const CAROL =
+  "letter advice cage absurd amount doctor acoustic avoid letter advice cage above";
+const CHAIN = 31337n;
+const ASSET = 0xa11cen + CHAIN * (1n << 160n);
+const C1 = 0xc0ffeen;
+const C2 = 0xc0ffee2n;
+
+interface Scenario {
+  pool: SimulatedPool;
+  alice: LiveWallet;
+  aliceSecond: LiveWallet;
+  bob: LiveWallet;
+}
+
+// Two compliance keys, key and account addresses, two keystore accounts with a skipped registration number, two
+// deposit lanes with a burned counter and an unused lane between them, every spend circuit, payments both ways, a
+// crossed payment, a second account, and an unrelated wallet's traffic in between.
+async function scenario(): Promise<Scenario> {
+  const pool = await SimulatedPool.create(CHAIN, C1);
+  const aliceSeed = await SeedRoot.fromMnemonic(ALICE);
+  const alice = await LiveWallet.of(await aliceSeed.account(0n, null));
+  const aliceSecond = await LiveWallet.of(await aliceSeed.account(1n, 0n));
+  const bob = await LiveWallet.of(
+    await (await SeedRoot.fromMnemonic(BOB)).account(0n, null),
+  );
+  const carol = await LiveWallet.of(
+    await (await SeedRoot.fromMnemonic(CAROL)).account(0n, null),
+  );
+
+  const accountA = await pool.register(alice, 0n, 5n);
+  await pool.register(alice, 2n, 9n);
+  const bobAccount = await pool.register(bob, 0n, 11n);
+  await pool.schedule(accountA, 1_000n, 0x5eedn);
+
+  const a0 = await deriveAddress(alice.gen, CHAIN, 0n);
+  const a2 = await deriveAddress(alice.gen, CHAIN, 2n, {
+    accountId: accountA.leaf.accountId,
+  });
+  const big = await pool.deposit(alice, a0, 0n, 1_000n, ASSET);
+  const onAccount = await pool.deposit(alice, a2, 0n, 500n, ASSET);
+  await pool.failedDeposit(alice, 0n);
+  await pool.deposit(alice, a0, 0n, 70n, ASSET);
+  await pool.deposit(alice, a0, 2n, 30n, ASSET);
+
+  const c0 = await deriveAddress(carol.gen, CHAIN, 0n);
+  const carolNote = await pool.deposit(carol, c0, 0n, 900n, ASSET);
+  const b0 = await deriveAddress(bob.gen, CHAIN, 0n);
+  const carolChange = (
+    await pool.transfer(carol, carolNote, { wallet: bob, to: b0 }, 50n, [
+      1n,
+      1n,
+    ])
+  ).change;
+
+  const b4 = await deriveAddress(bob.gen, CHAIN, 4n);
+  const keyChange = (
+    await pool.transfer(alice, big, { wallet: bob, to: b4 }, 300n, [7n, 8n])
+  ).change;
+
+  await pool.rotateCompliance(C2);
+  const b1 = await deriveAddress(bob.gen, CHAIN, 1n, {
+    accountId: bobAccount.leaf.accountId,
+  });
+  const accountChange = (
+    await pool.transfer(alice, onAccount, { wallet: bob, to: b1 }, 200n, [
+      9n,
+      10n,
+    ])
+  ).change;
+  await pool.withdraw(alice, accountChange, 100n);
+  const [p, q] = await pool.split(alice, keyChange, 400n);
+  await pool.join(alice, p, q);
+
+  const a5 = await deriveAddress(alice.gen, CHAIN, 5n);
+  const a6 = await deriveAddress(alice.gen, CHAIN, 6n);
+  const crossed = {
+    ...a5,
+    address: { ...a5.address, authority: a6.address.authority },
+  };
+  const carolRest = (
+    await pool.transfer(carol, carolChange, { wallet: null, to: crossed }, 5n, [
+      0n,
+      0n,
+    ])
+  ).change;
+  await pool.withdraw(carol, carolRest, 10n);
+
+  const s0 = await deriveAddress(aliceSecond.gen, CHAIN, 0n);
+  await pool.deposit(aliceSecond, s0, 0n, 40n, ASSET);
+  return { pool, alice, aliceSecond, bob };
+}
+
+function liveView(w: LiveWallet) {
+  return [...w.notes.values()]
+    .sort((a, b) => (a.leafIndex < b.leafIndex ? -1 : 1))
+    .map((n) => ({
+      leafIndex: n.leafIndex,
+      note: n.note,
+      d: n.d,
+      nkX: n.nkX,
+      holder: n.holder,
+      origin: n.origin,
+      mintedIn: n.mintedIn,
+      spentIn: n.spentIn,
+      memo: n.memo,
+    }));
+}
+
+function restoredView(r: RestoredAccount) {
+  return r.notes.map((n) => ({
+    leafIndex: n.leafIndex,
+    note: n.note,
+    d: n.d,
+    nkX: n.nkX,
+    holder: n.holder,
+    origin: n.origin,
+    mintedIn: n.mintedIn,
+    spentIn: n.spentIn,
+    memo: n.memo,
+  }));
+}
+
+describe("seed-only restore", () => {
+  let s: Scenario;
+  let alice: RestoredAccount;
+  let aliceAll: RestoredAccount[];
+  let bob: RestoredAccount;
+
+  beforeAll(async () => {
+    s = await scenario();
+    const accounts = await restoreSeed(
+      await SeedRoot.fromMnemonic(ALICE),
+      s.pool.history(),
+    );
+    aliceAll = accounts;
+    alice = accounts[0];
+    bob = (
+      await restoreSeed(await SeedRoot.fromMnemonic(BOB), s.pool.history())
+    )[0];
+  }, 120_000);
+
+  it("restores received payments to key and account addresses, with memo", () => {
+    const received = (w: LiveWallet) =>
+      liveView(w).filter((n) => n.origin === "received");
+    expect(restoredView(bob).filter((n) => n.origin === "received")).toEqual(
+      received(s.bob),
+    );
+    expect(
+      received(s.bob)
+        .map((n) => n.holder.kind)
+        .sort(),
+    ).toEqual(["account", "key", "key"]);
+  });
+
+  it("restores change of every spend circuit, account change under its seed-derived blind", () => {
+    const change = liveView(s.alice).filter((n) => n.origin === "change");
+    expect(restoredView(alice).filter((n) => n.origin === "change")).toEqual(
+      change,
+    );
+    expect(change.length).toBe(6);
+    expect(change.some((n) => n.holder.kind === "account")).toBe(true);
+  });
+
+  it("restores deposits on every lane and the highest counter of each lane", async () => {
+    const deposits = liveView(s.alice).filter((n) => n.origin === "deposit");
+    expect(restoredView(alice).filter((n) => n.origin === "deposit")).toEqual(
+      deposits,
+    );
+    expect(alice.depositLanes).toEqual([
+      { lane: 0n, highestCounter: 3n },
+      { lane: 2n, highestCounter: 0n },
+    ]);
+    expect(await s.alice.lane(0n).state()).toEqual({
+      next: 4n,
+      landedHigh: 3n,
+    });
+  });
+
+  it("restores every sent payment with its payee's view key, owner, NK_d.x, value and memo", async () => {
+    expect(alice.sent.map((p) => p.leafIndex)).toEqual(
+      s.alice.sent.map((p) => p.leafIndex),
+    );
+    for (const [i, live] of s.alice.sent.entries()) {
+      const got = alice.sent[i];
+      expect(got.payeeViewX).toBe(live.payeeViewX);
+      expect(got.opened.note.owner).toBe(
+        await addressOwner(live.payee.address),
+      );
+      expect(got.opened.nkX).toBe(live.payee.address.nkX);
+      expect(got.opened.note.value).toBe(live.value);
+      expect(got.opened.memo).toEqual(live.memo);
+    }
+    expect(alice.sent.length).toBe(2);
+  });
+
+  it("restores which notes are spent and by which action", () => {
+    const spent = (v: { spentIn: number | null; leafIndex: bigint }[]) =>
+      v.map((n) => [n.leafIndex, n.spentIn]);
+    expect(spent(restoredView(alice))).toEqual(spent(liveView(s.alice)));
+    expect(restoredView(alice).filter((n) => n.spentIn === null).length).toBe(
+      4,
+    );
+  });
+
+  it("restores the issued addresses notes landed on and the next address index", () => {
+    const key = (a: { d: bigint; account: { accountId: bigint } | null }) =>
+      `${a.d}:${a.account?.accountId ?? "key"}`;
+    expect(alice.addresses.map(key).sort()).toEqual(
+      [...s.alice.issued.keys()].sort(),
+    );
+    expect(bob.addresses.map(key).sort()).toEqual(
+      [...s.bob.issued.keys()].sort(),
+    );
+    expect(alice.nextAddress).toBe(6n);
+    expect(bob.nextAddress).toBe(5n);
+  });
+
+  it("restores every keystore account past a skipped registration number, with its current leaf", () => {
+    expect(
+      alice.keystoreAccounts.map(({ n, slot, leaf }) => ({ n, slot, leaf })),
+    ).toEqual(s.alice.keystoreAccounts.map((a) => ({ ...a })));
+    expect(alice.keystoreAccounts.map((a) => a.leaf.version)).toEqual([2n, 1n]);
+    expect(bob.keystoreAccounts.map((a) => a.slot)).toEqual([11n]);
+    for (const a of [...alice.keystoreAccounts, ...bob.keystoreAccounts])
+      expect(a.keystore).toBe(s.pool.history().keystore.address);
+  });
+
+  it("marks a keystore account whose scheduled key the seed does not derive", () => {
+    expect(alice.keystoreAccounts.map((a) => a.seedKey)).toEqual([
+      { stored: true, scheduled: false },
+      { stored: true, scheduled: null },
+    ]);
+    expect(bob.keystoreAccounts.map((a) => a.seedKey)).toEqual([
+      { stored: true, scheduled: null },
+    ]);
+  });
+
+  it("holds a payment that crosses one address's tag with another owner apart and counts the address as used", () => {
+    expect(alice.heldApart).toEqual([
+      expect.objectContaining({ d: 5n, reason: "OWNER_NOT_THIS_ADDRESS" }),
+    ]);
+    expect(alice.notes.some((n) => n.d === 5n)).toBe(false);
+  });
+
+  it("finds the second account of the seed and nothing of a third", async () => {
+    expect(aliceAll.map((a) => a.account)).toEqual([0n, 1n]);
+    const seed = await SeedRoot.fromMnemonic(ALICE);
+    await expect(seed.account(2n, 0n)).rejects.toBeInstanceOf(ScanGapError);
+    await expect(seed.account(1n, null)).rejects.toBeInstanceOf(ScanGapError);
+    expect(restoredView(aliceAll[1])).toEqual(liveView(s.aliceSecond));
+    const third = await restoreAccount(
+      await (await SeedRoot.fromMnemonic(ALICE)).account(2n, 1n),
+      s.pool.history(),
+    );
+    expect(third.notes).toEqual([]);
+  });
+
+  it("restores the same from the recorded JSON history, which holds no secret", async () => {
+    const text = poolHistoryToJson(s.pool.history());
+    await expect(text).toMatchFileSnapshot("./vectors/restore-history.json");
+    const fromJson = await restoreAccount(
+      await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null),
+      poolHistoryFromJson(text),
+    );
+    expect(restoredView(fromJson)).toEqual(restoredView(alice));
+    expect(fromJson.sent).toEqual(alice.sent);
+    for (const secret of [
+      s.alice.fvk.ovk,
+      s.alice.fvk.nk,
+      s.alice.fvk.v,
+      s.alice.fvk.int,
+      C1,
+      C2,
+    ])
+      expect(text).not.toContain(secret.toString(16));
+  }, 60_000);
+
+  it("restores a join whose second input it found before its first", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await LiveWallet.of(
+      await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null),
+    );
+    const carol = await LiveWallet.of(
+      await (await SeedRoot.fromMnemonic(CAROL)).account(0n, null),
+    );
+    const a0 = await deriveAddress(w.gen, CHAIN, 0n);
+    const first = await pool.deposit(w, a0, 0n, 20n, ASSET);
+    const funds = await pool.deposit(
+      carol,
+      await deriveAddress(carol.gen, CHAIN, 0n),
+      0n,
+      100n,
+      ASSET,
+    );
+    const { payment } = await pool.transfer(
+      carol,
+      funds,
+      { wallet: w, to: a0 },
+      30n,
+      [0n, 0n],
+    );
+    const joined = await pool.join(w, first, w.noteAt(payment));
+    const found = await restoreAccount(w.spending, pool.history());
+    expect(found.notes.map((n) => [n.leafIndex, n.origin, n.spentIn])).toEqual(
+      liveView(w).map((n) => [n.leafIndex, n.origin, n.spentIn]),
+    );
+    expect(found.notes.at(-1)?.note).toEqual(joined.note);
+    expect(found.heldApart).toEqual([]);
+  });
+
+  it("misses an address past the restore window, which the issuer refuses to hand out", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await LiveWallet.of(
+      await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null),
+    );
+    const carol = await LiveWallet.of(
+      await (await SeedRoot.fromMnemonic(CAROL)).account(0n, null),
+    );
+    const a3 = await issueAddress(w.gen, CHAIN, 3n, null);
+    const funds = await pool.deposit(
+      carol,
+      await deriveAddress(carol.gen, CHAIN, 0n),
+      0n,
+      100n,
+      ASSET,
+    );
+    const { change } = await pool.transfer(
+      carol,
+      funds,
+      { wallet: w, to: a3 },
+      10n,
+      [0n, 0n],
+    );
+    await expect(issueAddress(w.gen, CHAIN, 24n, 3n)).rejects.toBeInstanceOf(
+      ScanGapError,
+    );
+    const last = await issueAddress(w.gen, CHAIN, 23n, 3n);
+    await pool.transfer(carol, change, { wallet: w, to: last }, 10n, [0n, 0n]);
+    const found = await restoreAccount(w.spending, pool.history());
+    expect(found.notes.map((n) => n.d)).toEqual([3n, 23n]);
+    const past = await deriveAddress(w.gen, CHAIN, 44n);
+    const pool2 = pool;
+    const more = carol.unspent()[0];
+    await pool2.transfer(carol, more, { wallet: null, to: past }, 10n, [
+      0n,
+      0n,
+    ]);
+    const again = await restoreAccount(w.spending, pool2.history());
+    expect(again.notes.map((n) => n.d)).toEqual([3n, 23n]);
+  }, 60_000);
+
+  it("restores both deposits two devices made on one counter of one lane", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const seed = await SeedRoot.fromMnemonic(ALICE);
+    const phone = await LiveWallet.of(await seed.account(0n, null));
+    const tablet = await LiveWallet.of(await seed.account(0n, null));
+    const a0 = await deriveAddress(phone.gen, CHAIN, 0n);
+    const a1 = await deriveAddress(phone.gen, CHAIN, 1n);
+    await pool.deposit(phone, a0, 0n, 100n, ASSET);
+    await pool.deposit(tablet, a1, 0n, 250n, ASSET);
+    const [first, second] = pool.history().actions;
+    expect(first.outputs[0].ephX).toBe(second.outputs[0].ephX);
+    const found = await restoreAccount(phone.spending, pool.history());
+    expect(found.notes.map((n) => [n.d, n.note.value])).toEqual([
+      [0n, 100n],
+      [1n, 250n],
+    ]);
+    expect(found.heldApart).toEqual([]);
+    expect(found.depositLanes).toEqual([{ lane: 0n, highestCounter: 0n }]);
+    expect(found.throughLeaf).toBe(2n);
+  });
+
+  it("refuses a keystore history that does not replay from the empty root, or whose last words do not hash to its leaf", async () => {
+    const history = s.pool.history();
+    const events = history.keystore.events;
+    const register = events.findIndex((e) => e.op === 4 && e.slot === 9n);
+    const missing = {
+      ...history,
+      keystore: {
+        ...history.keystore,
+        events: events.filter((_, i) => i !== register),
+      },
+    };
+    const spending = await (
+      await SeedRoot.fromMnemonic(ALICE)
+    ).account(0n, null);
+    await expect(restoreAccount(spending, missing)).rejects.toThrow(
+      /do not replay from the empty root/,
+    );
+    const cutAtTail = {
+      ...history,
+      keystore: { ...history.keystore, events: events.slice(0, register) },
+    };
+    await expect(restoreAccount(spending, cutAtTail)).rejects.toThrow(
+      /do not replay from the empty root to its root at the history's last block/,
+    );
+    const last = events.length - 1;
+    const tampered = {
+      ...history,
+      keystore: {
+        ...history.keystore,
+        events: events.map((e, i) =>
+          i === last ? { ...e, pendingEta: e.pendingEta + 1n } : e,
+        ),
+      },
+    };
+    await expect(restoreAccount(spending, tampered)).rejects.toThrow(
+      /do not hash to its leaf/,
+    );
+  });
+});
