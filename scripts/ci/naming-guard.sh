@@ -41,7 +41,6 @@ packages/evm-contracts/hardhat.config.ts /v[2] 1 the block explorer's API path (
 docs/design/keystore.md -v[2] 1 the Privacy Pools v2 repository name (third party)
 packages/circuits/shared/src/keystore.nr -v[2] 1 the Privacy Pools v2 repository name the keystore cites as its source (third party)
 packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts -v[2] 1 timelock salt naming the second pool implementation in an upgrade test (a contract upgrade, not the note format)
-packages/evm-contracts/test/nox/NoxMixnetE2E.test.ts [a-z0-9]v[2] 10 the Nox paid-quote wire types, version 2 of the Nox protocol's own quote message
 packages/evm-contracts/contracts/mocks/DarkPoolV2Mock.sol [a-z0-9]v[2]m 2 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 packages/evm-contracts/contracts/mocks/NoxRegistryV2Mock.sol [a-z0-9]v[2]m 2 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 packages/evm-contracts/contracts/mocks/NoxRewardPoolV2Mock.sol [a-z0-9]v[2]m 2 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
