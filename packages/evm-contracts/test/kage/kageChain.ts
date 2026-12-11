@@ -279,6 +279,7 @@ async function feeLeg(
     payeeAk: to.spender.ak,
     payeeHandle: 0n,
     payeeNkX: to.spender.nkPub.x,
+    payeeOwnerTag: to.spender.ownerTag,
     payeeView: to.view,
   };
 }

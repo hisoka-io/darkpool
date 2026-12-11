@@ -23,8 +23,20 @@ const TAG = {
 };
 const TOKEN = "0x1234567890123456789012345678901234567890";
 const ASSET = 0x11234567890123456789012345678901234567890n;
+// Noir keys.nr recovery_and_authority_known_answers and owner_known_answer: R = H_RECOVERY([0x7e5c0e, 0]),
+// W = H_OWNER_AUTHORITY([3G.x, 3G.y, R]) and the key owner of AK = G, nk = 8 under R; same literals in wallets
+// note.test.ts.
+const KAT_RK = 0x7e5c0en;
+const KAT_RECOVERY =
+  0x221b8757ee2cae023850ade2621e292302adc3a68359d1db9487eee6ae6838bcn;
+const KAT_AUTHORITY =
+  0x10202cc6c4e6b6240ef63455d7190343c0d178c9476085f14d3607afbc433855n;
+const G3 = {
+  x: 0x2941b0928df1b9480273773b36397da3e495430a2a7a3857661bc7a446c94f4dn,
+  y: 0x13ae7e938c892308bef0f45ee7386daa2d3b447349a7d0a11b5aa4cfbe69072cn,
+};
 const SPENDER_OWNER =
-  0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;
+  0x218595f2a66cc4fabc57e3898e10ce00add660e30ceccc089dc888bb5d4df0c1n;
 // Bound params vectors, the same literals as wallets bound.test.ts.
 const POOL = "0x000000000000000000000000000000000000dEaD";
 const SUBMITTER = "0x00000000000000000000000000000000000000b0";
@@ -77,9 +89,9 @@ const COMPLETION_ACTION_PARAMS =
   "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a";
 // The Kage fixture taker's salted terms (Noir kage_lib terms, wallets swapTerms).
 const SWAP_TERMS =
-  0x27f9be7c7a4dadc492228cf0be57a4e17bed6b2787a59ae47a76f660b5a27205n;
+  0x28abb7867d04f8b4c1a9244cc15c4e73f7ede820bdb07e5ddb1241cd05660007n;
 const SWAP_ACTION_PARAMS =
-  "0x4beb45b54fcd87074b0010acc2bdf57e562f5bb5245cd21f0f902ae606e04a15";
+  "0x61a9655f5f0ad2786dc4657049f4a7c4dfb2cb84a79cb13a1cc0ad601325beb6";
 const TIME_WORD = 0x713fa4f000000000713fb300n;
 const ZERO = ethers.ZeroHash;
 // The Noir note.nr KAT note: version 1, type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.
@@ -195,12 +207,12 @@ describe("NoteLib (note format, contract side)", () => {
     // The transfer fixture's payment output as a partial note: encrypted under its core with asset and value at
     // zero (Noir mint.nr, wallets note.test.ts).
     const partial = [
-      0x1a5fd6b1a71fb784d0eafc9ea61e76e6b3fb062e3c197901f230adff36b3e476n,
-      0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741cfn,
+      0x08e3cd31a30f20d87953f232189770027497ee96bf39fa292d36f5ddadcdbfd2n,
+      0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9ee2n,
     ] as const;
     const full = [
-      0x1a5fd6b1a71fb784d0eafc9fb852cd5f440d3a84b4a98b3648a93e116b0a5d06n,
-      0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741f7n,
+      0x08e3cd31a30f20d87953f2332acbc67b04aa22ed37ca0c5d83af85efe2243862n,
+      0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9f0an,
     ];
     expect(
       await lib.completeCiphertextHead(partial[0], partial[1], ASSET, 40n),
@@ -231,14 +243,14 @@ describe("NoteLib (note format, contract side)", () => {
     // the deposit fixture's note; wallets note.test.ts opens the same completed words.
     expect(
       await lib.completeCiphertextHead(
-        0x141370e76ebc060c951d63675022b07941f62a118f3ebb359be4c9227a644bfcn,
-        0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e597n,
+        0x21b4318d9dbc8555ac9f69c73ebbf31556a82d3ca6cf3d826e8dcdce9fcaded2n,
+        0x26a1ed892b1807663af7b62cb20a7654b8f73167136bbdb20b0a0b8b33c79909n,
         ASSET,
         100n,
       ),
     ).to.deep.equal([
-      0x141370e76ebc060c951d6368625706f1d2085e6807cecd69f25d5934aebac48cn,
-      0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e5fbn,
+      0x21b4318d9dbc8555ac9f69c850f0498de6ba61931f5f4fb6c5065de0d4215762n,
+      0x26a1ed892b1807663af7b62cb20a7654b8f73167136bbdb20b0a0b8b33c7996dn,
     ]);
   });
 
@@ -319,17 +331,51 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(FR + 2n);
   });
 
-  it("computes the owner hash from validated keys", async () => {
-    expect(await lib.owner(G.x, G.y, NK8.x, NK8.y)).to.equal(SPENDER_OWNER);
-    expect(await lib.owner(G.x, G.y, NK8.x, FR - NK8.y)).to.equal(
+  it("computes the recovery word and the account owner tag both other languages compute", async () => {
+    expect(await lib.recoveryWord(KAT_RK, 0n)).to.equal(KAT_RECOVERY);
+    expect(await lib.authorityWord(G3.x, G3.y, KAT_RECOVERY)).to.equal(
+      KAT_AUTHORITY,
+    );
+    expect(await lib.recoveryWord(KAT_RK, (1n << 160n) - 1n)).to.not.equal(
+      KAT_RECOVERY,
+    );
+    await expect(lib.recoveryWord(0n, 0n))
+      .to.be.revertedWithCustomError(lib, "RecoveryKeyOutOfRange")
+      .withArgs(0n);
+    await expect(lib.recoveryWord(FR, 0n))
+      .to.be.revertedWithCustomError(lib, "RecoveryKeyOutOfRange")
+      .withArgs(FR);
+    await expect(lib.recoveryWord(KAT_RK, 1n << 160n))
+      .to.be.revertedWithCustomError(lib, "RecoveryPayoutOutOfRange")
+      .withArgs(1n << 160n);
+    await expect(lib.authorityWord(G3.x, G3.y, 0n))
+      .to.be.revertedWithCustomError(lib, "OwnerTagOutOfRange")
+      .withArgs(0n);
+    await expect(lib.authorityWord(G3.x, G3.y + 1n, KAT_RECOVERY))
+      .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
+      .withArgs(G3.x, G3.y + 1n);
+  });
+
+  it("computes the owner hash from validated keys and the recovery word, over AK.x only", async () => {
+    expect(await lib.owner(G.x, G.y, NK8.x, NK8.y, KAT_RECOVERY)).to.equal(
       SPENDER_OWNER,
     );
-    await expect(lib.owner(G.x, G.y + 1n, NK8.x, NK8.y))
+    expect(
+      await lib.owner(G.x, FR - G.y, NK8.x, FR - NK8.y, KAT_RECOVERY),
+    ).to.equal(SPENDER_OWNER);
+    expect(
+      await lib.owner(G.x, G.y, NK8.x, NK8.y, KAT_RECOVERY + 1n),
+    ).to.not.equal(SPENDER_OWNER);
+    await expect(lib.owner(G.x, G.y + 1n, NK8.x, NK8.y, KAT_RECOVERY))
       .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
       .withArgs(G.x, G.y + 1n);
-    await expect(lib.owner(G.x, G.y, NK8.x, NK8.y + 1n))
+    await expect(lib.owner(G.x, G.y, NK8.x, NK8.y + 1n, KAT_RECOVERY))
       .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
       .withArgs(NK8.x, NK8.y + 1n);
+    for (const bad of [0n, FR])
+      await expect(lib.owner(G.x, G.y, NK8.x, NK8.y, bad))
+        .to.be.revertedWithCustomError(lib, "OwnerTagOutOfRange")
+        .withArgs(bad);
   });
 
   // The circuit fixtures' account owner (Noir keys.nr account_owner_known_answer, wallets keystore.test.ts):
@@ -346,17 +392,23 @@ describe("NoteLib (note format, contract side)", () => {
       0x11b602deb9dc0447a72666ea32c80cbaa1f502aa581b7e318c75cbde95984267n,
     );
     const expected =
-      0x16cf2487c4e373ffd0dda7a020133c45a45b816adb2911c15d0cbe9e4f886ce5n;
-    expect(await lib.accountOwner(handle, NK42.x, NK42.y)).to.equal(expected);
-    expect(await lib.accountOwner(handle, NK42.x, FR - NK42.y)).to.equal(
+      0x24cc0676b03f534315144c53a24d5fd82cc9e5ea8f505266032b47c4c876a6d2n;
+    const w = await lib.authorityWord(G3.x, G3.y, KAT_RECOVERY);
+    expect(await lib.accountOwner(handle, NK42.x, NK42.y, w)).to.equal(
       expected,
     );
-    expect(await lib.accountOwner(handle, NK42.x, NK42.y)).to.not.equal(
-      await lib.owner(G.x, G.y, NK42.x, NK42.y),
+    expect(await lib.accountOwner(handle, NK42.x, FR - NK42.y, w)).to.equal(
+      expected,
     );
-    await expect(lib.accountOwner(handle, NK42.x, NK42.y + 1n))
+    expect(await lib.accountOwner(handle, NK42.x, NK42.y, w)).to.not.equal(
+      await lib.owner(G.x, G.y, NK42.x, NK42.y, w),
+    );
+    await expect(lib.accountOwner(handle, NK42.x, NK42.y + 1n, w))
       .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
       .withArgs(NK42.x, NK42.y + 1n);
+    await expect(lib.accountOwner(handle, NK42.x, NK42.y, 0n))
+      .to.be.revertedWithCustomError(lib, "OwnerTagOutOfRange")
+      .withArgs(0n);
   });
 
   // The keystore KAT of the Noir keystore crates and wallets keystore.test.ts: slot 777, secret 0x0a11ce5ec2e7,
@@ -734,7 +786,7 @@ describe("NoteLib (note format, contract side)", () => {
   it("reports the gas of each check", async () => {
     const gas = {
       isOnGrumpkin: await lib.isOnGrumpkin.estimateGas(G.x, G.y),
-      owner: await lib.owner.estimateGas(G.x, G.y, NK8.x, NK8.y),
+      owner: await lib.owner.estimateGas(G.x, G.y, NK8.x, NK8.y, KAT_RECOVERY),
       localToken: await lib.localToken.estimateGas(
         await lib.assetId(TOKEN, (await ethers.provider.getNetwork()).chainId),
       ),

@@ -8,6 +8,7 @@ import {
   accountNullifierScalar,
   accountOwner,
   addressHandle,
+  authorityWord,
   fixedBase,
   joinMessage,
   keyOwner,
@@ -15,6 +16,7 @@ import {
   noteLeaf,
   nullifier,
   packParents,
+  recoveryWord,
   schnorrSignHedged,
   splitMessage,
   transferMessage,
@@ -46,6 +48,8 @@ export interface Spender {
   /** Nullifier scalar of this address. */
   readonly nk: bigint;
   readonly nkPub: AffinePoint;
+  /** The owner's third word: the address's recovery word R, or for an account address W over AK and R. */
+  readonly ownerTag: bigint;
   readonly owner: bigint;
   /** The quorum's signature over a spend message, for a spender with no single `ask`. */
   readonly signer?: (m: bigint) => Promise<SchnorrSignature>;
@@ -59,10 +63,24 @@ export interface Spender {
   };
 }
 
+/** A test address's recovery word: R = H_RECOVERY([rk, 0]) with rk the address's nullifier scalar, so every test
+ *  address carries its own word. */
+export function testRecovery(nk: bigint): Promise<bigint> {
+  return recoveryWord(nk, 0n);
+}
+
 export async function keySpender(ask: bigint, nk: bigint): Promise<Spender> {
   const ak = await fixedBase(ask);
   const nkPub = await fixedBase(nk);
-  return { ask, ak, nk, nkPub, owner: await keyOwner(ak, nkPub.x) };
+  const ownerTag = await testRecovery(nk);
+  return {
+    ask,
+    ak,
+    nk,
+    nkPub,
+    ownerTag,
+    owner: await keyOwner(ak, nkPub.x, ownerTag),
+  };
 }
 
 /** A diversified key address of `base`: the same AK, nullifier scalar (nk + rn) mod q. */
@@ -82,12 +100,18 @@ export async function accountSpender(args: {
   const ak = await fixedBase(args.ask);
   const nkPub = await fixedBase(args.nk);
   const id = await accountId(args.slot, args.accSecret);
+  const ownerTag = await authorityWord(ak, await testRecovery(args.nk));
   return {
     ask: args.ask,
     ak,
     nk: args.nk,
     nkPub,
-    owner: await accountOwner(await addressHandle(id, args.blind), nkPub.x),
+    ownerTag,
+    owner: await accountOwner(
+      await addressHandle(id, args.blind),
+      nkPub.x,
+      ownerTag,
+    ),
     account: {
       slot: args.slot,
       accSecret: args.accSecret,
@@ -103,6 +127,7 @@ export async function selfOwner(s: Spender, blind: bigint): Promise<bigint> {
   return accountOwner(
     await addressHandle(s.account.accountId, blind),
     s.nkPub.x,
+    s.ownerTag,
   );
 }
 

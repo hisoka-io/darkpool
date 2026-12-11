@@ -65,6 +65,7 @@ describe("Integration: Note-type invariants (STANDARD notes)", function () {
       ak: owner.ak,
       handle: 0n,
       nkPub: owner.nkPub,
+      ownerTag: owner.ownerTag,
       eph,
     });
     return ctx.darkPool

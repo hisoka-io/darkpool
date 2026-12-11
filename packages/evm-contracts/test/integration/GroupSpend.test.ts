@@ -92,6 +92,7 @@ describe("Group spends end to end with real proofs", function () {
       ak: key.authority,
       nk: key.nk,
       nkPub: await fixedBase(key.nk),
+      ownerTag: key.ownerTag,
       owner: key.owner,
       view: await pointFromX(issued.address.viewX),
       signer: async (m) => {

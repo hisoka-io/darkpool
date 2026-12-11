@@ -120,6 +120,7 @@ class LiveWallet {
   ): Promise<IssuedAddress> {
     const issued = await issueAddress(
       this.gen,
+      this.spending,
       chainId,
       d,
       this.highestAddress,
@@ -387,6 +388,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
                 kind: "account",
                 accountId: payee.to.account.accountId,
                 blind: payee.to.blind,
+                ownerTag: payee.to.ownerTag,
               },
       },
       "received",

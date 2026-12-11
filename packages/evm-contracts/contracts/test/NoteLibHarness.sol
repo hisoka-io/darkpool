@@ -69,9 +69,25 @@ contract NoteLibHarness {
         uint256 akX,
         uint256 akY,
         uint256 nkX,
-        uint256 nkY
+        uint256 nkY,
+        uint256 recovery
     ) external pure returns (uint256) {
-        return NoteLib.owner(akX, akY, nkX, nkY);
+        return NoteLib.owner(akX, akY, nkX, nkY, recovery);
+    }
+
+    function recoveryWord(
+        uint256 rk,
+        uint256 payout
+    ) external pure returns (uint256) {
+        return NoteLib.recoveryWord(rk, payout);
+    }
+
+    function authorityWord(
+        uint256 akX,
+        uint256 akY,
+        uint256 recovery
+    ) external pure returns (uint256) {
+        return NoteLib.authorityWord(akX, akY, recovery);
     }
 
     function handle(
@@ -84,9 +100,10 @@ contract NoteLibHarness {
     function accountOwner(
         uint256 handle_,
         uint256 nkX,
-        uint256 nkY
+        uint256 nkY,
+        uint256 ownerTag
     ) external pure returns (uint256) {
-        return NoteLib.accountOwner(handle_, nkX, nkY);
+        return NoteLib.accountOwner(handle_, nkX, nkY, ownerTag);
     }
 
     function boundParamsHash(

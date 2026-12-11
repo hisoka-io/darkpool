@@ -297,6 +297,7 @@ export class RealProofPool {
     return {
       ak: s.ak,
       nk: s.nk,
+      ownerTag: s.ownerTag,
       keystore: this.ksWitness(s),
       cMint,
       signature: await sign(s, m),
@@ -352,6 +353,7 @@ export class RealProofPool {
       ak: owner.ak,
       handle,
       nkPub: owner.nkPub,
+      ownerTag: owner.ownerTag,
       eph,
     });
     return { proof, note };
@@ -464,6 +466,7 @@ export class RealProofPool {
         payeeAk: payee.ak,
         payeeHandle: 0n,
         payeeNkX: payee.nkPub.x,
+        payeeOwnerTag: payee.ownerTag,
         payeeView: viewKey,
         memo,
       },
