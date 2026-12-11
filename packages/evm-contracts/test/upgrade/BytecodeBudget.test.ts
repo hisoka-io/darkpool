@@ -25,10 +25,11 @@ const BUDGETS: Record<string, number> = {
   "verifiers/KeystoreRotateVerifier.sol/HonkVerifier.json": 16717,
 };
 
-// Bench-only harnesses: never deployed, compiled hot to price code paths. Named one by one so a new oversized
-// artifact still fails the cap check.
+// Bench- and test-only harnesses: never deployed (the hash exit harness is DarkPool plus test-only entrypoints, run on
+// chains without the code-size limit). Named one by one so a new oversized artifact still fails the cap check.
 const BENCH_ONLY = new Set<string>([
   "test/BreakGlassCostHarness.sol/BreakGlassCostHarness.json",
+  "test/hash-exit/DarkPoolHashExitHarness.sol/DarkPoolHashExitHarness.json",
 ]);
 
 const WARN_RATIO = 0.95;
