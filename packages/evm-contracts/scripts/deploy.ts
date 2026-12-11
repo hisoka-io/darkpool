@@ -2223,7 +2223,7 @@ export async function deploy(
     const registry = await registryContract.getAddress();
     const settlementContract = await (
       await ethers.getContractFactory("KageSettlement")
-    ).deploy(darkPoolAddr, registry);
+    ).deploy(darkPoolAddr);
     await settlementContract.waitForDeployment();
     const settlement = await settlementContract.getAddress();
     kage = {
