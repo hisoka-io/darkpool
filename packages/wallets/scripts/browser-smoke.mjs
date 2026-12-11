@@ -1,5 +1,5 @@
-// Browser viability gate. Bundles the crypto core for a browser target, runs it in headless Chromium, and
-// asserts the leaf it computes is byte-identical to the one node computes.
+// Browser viability gate. Bundles the note core for a browser target, runs it in headless Chromium, and
+// asserts the note leaf it computes is byte-identical to the one node computes.
 //
 // It exists because "the SDK works in a browser" was an assumption nobody had executed. It does not: the
 // core needs three bundler shims, because `@aztec/foundation` imports node's `util` for `inspect.custom`,
@@ -35,21 +35,16 @@ const NOTE = {
   owner: 7n,
   psi: 9n,
   parents: 0n,
+  cMintX: 11n,
 };
+const NOTE_ENTRY = join(PKG, "dist/note/index.js");
+const noteLiteral = `{ ${Object.entries(NOTE)
+  .map(([k, v]) => `${k}: ${v}n`)
+  .join(", ")} }`;
 
 async function nodeLeaf() {
-  const w = await import(join(PKG, "dist/index.js"));
-  const out = await w.leaf({
-    noteVersion: w.toFr(NOTE.noteVersion),
-    assetId: w.toFr(NOTE.assetId),
-    noteType: w.toFr(NOTE.noteType),
-    conditionsHash: w.toFr(NOTE.conditionsHash),
-    value: NOTE.value,
-    owner: w.toFr(NOTE.owner),
-    psi: w.toFr(NOTE.psi),
-    parents: w.toFr(NOTE.parents),
-  });
-  return out.toString();
+  const note = await import(NOTE_ENTRY);
+  return (await note.noteLeaf(NOTE)).toString();
 }
 
 function findChrome() {
@@ -78,10 +73,8 @@ async function main() {
   const dir = await mkdtemp(join(tmpdir(), "howl-browser-smoke-"));
   await writeFile(
     join(dir, "probe.mjs"),
-    `import { toFr, leaf } from ${JSON.stringify(join(PKG, "dist/index.js"))};
-const out = await leaf({ noteVersion: toFr(${NOTE.noteVersion}n), assetId: toFr(${NOTE.assetId}n),
-  noteType: toFr(${NOTE.noteType}n), conditionsHash: toFr(${NOTE.conditionsHash}n), value: ${NOTE.value}n,
-  owner: toFr(${NOTE.owner}n), psi: toFr(${NOTE.psi}n), parents: toFr(${NOTE.parents}n) });
+    `import { noteLeaf } from ${JSON.stringify(NOTE_ENTRY)};
+const out = await noteLeaf(${noteLiteral});
 globalThis.__LEAF__ = out.toString();`,
   );
   await writeFile(
