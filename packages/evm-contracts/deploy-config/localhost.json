@@ -1,5 +1,5 @@
 {
-  "description": "Local anvil rehearsal (chain id 31337, scripts/rehearse-local.sh). The three Safes and the compliance ceremony transcript are products of the rehearsal run, read from the environment; every other value is fixed here.",
+  "description": "Local anvil rehearsal (chain id 31337, scripts/rehearse-local.sh). The three Safes, the compliance ceremony transcript, the two rehearsal tokens with their pool caps and the Kage preflight settle proof are products of the rehearsal run, read from the environment; every other value is fixed here.",
   "network": "localhost",
   "chainId": 31337,
   "inputs": {
@@ -12,6 +12,8 @@
     "COMPLIANCE_CEREMONY_FILE": { "fromEnv": "COMPLIANCE_CEREMONY_FILE" },
     "NOX_STACK": "off",
     "KAGE_MODULE": "on",
-    "ENTRY_POLICY": "off"
+    "KAGE_PREFLIGHT_FILE": { "fromEnv": "KAGE_PREFLIGHT_FILE" },
+    "ENTRY_POLICY": "allowlist",
+    "ENTRY_CAPS": { "fromEnv": "ENTRY_CAPS" }
   }
 }

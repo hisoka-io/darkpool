@@ -2,11 +2,12 @@
 # Rehearses a fresh deployment end to end on a local anvil chain (chain id 31337, no fork, nothing read from or sent
 # to any public network):
 #   canonical Safe v1.4.1 stack installed at its canonical addresses -> Gov (3-of-5), Guardian (2-of-3) and security
-#   council (3-of-5) Safes from create-safes.ts -> compliance key ceremony -> deploy.ts with the stage-0 governance
-#   delays (7 days) -> scripts/rehearse-local-flows.ts: deposit, private transfer, withdraw, guardian soft pause with a
-#   hatch withdraw, unpause through Gov Safe -> Timelock after its delay, council hard pause that lapses after 72 h,
-#   cooldown refusal, the guardian refused at every exit-closing switch, and a council exit suspension lifted early.
-#   Real verifiers, real proofs from the prover.
+#   council (3-of-5) Safes from create-safes.ts -> two HowlTestToken assets -> a Kage preflight settle proof on a
+#   scratch in-process chain -> compliance key ceremony -> deploy.ts with the stage-0 governance delays (7 days), the
+#   two assets listed with pool caps and the Kage module registration in its governance batch ->
+#   scripts/rehearse-local-flows.ts: the batch executed through Gov Safe -> Timelock and the pool's funding readiness,
+#   then every user and emergency flow (listed in that file's header). Real verifiers, real proofs from the prover; the
+#   Kage settle is proven on native bb (BB_NATIVE_PATH, default ~/.bb/bb).
 #
 # Every key is derived from the public anvil development mnemonic. The deployment is ephemeral, so deploy.ts asks for
 # no private backup.
@@ -15,7 +16,8 @@
 #
 # Usage: scripts/rehearse-local.sh <port> <output dir>
 # Env:
-#   NODE_BIN_DIR  directory holding a Node 20-22 binary, put first on PATH (package engines: >=20 <23)
+#   NODE_BIN_DIR    directory holding a Node 20-22 binary, put first on PATH (package engines: >=20 <23)
+#   BB_NATIVE_PATH  the native bb the Kage settle proves on (the prover's pinned version); ~/.bb/bb when unset
 #
 # Writes <output dir>/rehearsal.json (addresses, roles, gas per step, check count) and keeps the logs, the deployment
 # record and the rehearsal-only owner keys in <output dir>/work-<UTC>/. Exits non-zero on the first mismatch.
@@ -31,9 +33,11 @@ ANVIL_VERSION="1.3.2"
 # deploy.ts's default Timelock and DEFAULT_ADMIN transfer delays: the stage-0 exit window.
 STAGE0_DELAY=604800
 # Index 0 deploys and submits, 1-5 own the Gov Safe, 6-8 the Guardian Safe, 10-14 the security council Safe;
-# rehearse-local-flows.ts uses 15 and 16 as the two pool users.
+# rehearse-local-flows.ts uses 15 to 18 as pool users and the posting payer.
 MNEMONIC="test test test test test test test test test test test junk"
 ACCOUNTS=20
+# Pool-balance caps the entry policy starts the two rehearsal assets at, in raw units (6 decimals): 10,000 each.
+INITIAL_CAP=10000000000
 
 mkdir -p "$OUT_ARG"
 OUT_DIR="$(cd "$OUT_ARG" && pwd)"
@@ -72,7 +76,7 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "REHEARSAL FAILED: $*" >&2; exit 1; }
 
-echo "[1/8] Starting anvil on ${RPC} (chain id ${CHAIN_ID}, no fork)..."
+echo "[1/9] Starting anvil on ${RPC} (chain id ${CHAIN_ID}, no fork)..."
 anvil --port "$PORT" --chain-id "$CHAIN_ID" --accounts "$ACCOUNTS" --mnemonic "$MNEMONIC" >"$WORK/anvil.log" 2>&1 &
 ANVIL_PID=$!
 for _ in $(seq 1 60); do
@@ -109,6 +113,9 @@ RUN_ENV=(
   SKIP_DOTENV=1 DOTENV_CONFIG_QUIET=true SKIP_EXPLORER_VERIFY=true
   "LOCALHOST_RPC_URL=${RPC}" "DEPLOYMENTS_DIR=${DEPLOYMENTS_DIR}"
 )
+if [ -n "${BB_NATIVE_PATH:-}" ]; then
+  RUN_ENV+=("BB_NATIVE_PATH=${BB_NATIVE_PATH}")
+fi
 # hh <script> [VAR=value ...]
 hh() {
   local script="$1"
@@ -125,14 +132,14 @@ step_end() {
     '. + [{name: $n, fromBlock: $f, toBlock: $t}]' <<<"$STEPS")
 }
 
-echo "[2/8] Compiling..."
+echo "[2/9] Compiling..."
 env -i "${RUN_ENV[@]}" npx hardhat compile >"$WORK/compile.log" 2>&1 || fail "hardhat compile; see $WORK/compile.log"
 
-echo "[3/8] Installing the canonical Safe v1.4.1 stack..."
+echo "[3/9] Installing the canonical Safe v1.4.1 stack..."
 hh scripts/gov/install-safe-stack.ts | tee "$WORK/safe-stack.log" ||
   fail "Safe stack install; see $WORK/safe-stack.log"
 
-echo "[4/8] Creating Gov, Guardian and security council Safes..."
+echo "[4/9] Creating Gov, Guardian and security council Safes..."
 step_begin
 hh scripts/gov/create-safes.ts SAFE_OWNERS_FILE="$WORK/safe-owners.json" SAFES_OUT="$WORK/safes.json" |
   tee "$WORK/safes.log" || fail "create-safes; see $WORK/safes.log"
@@ -142,14 +149,28 @@ GOV=$(jq -r '.gov.address' "$WORK/safes.json")
 GUARD=$(jq -r '.guardian.address' "$WORK/safes.json")
 COUNCIL=$(jq -r '.council.address' "$WORK/safes.json")
 
-echo "[5/8] Compliance key ceremony, then the contract set with the stage-0 governance delays..."
+echo "[5/9] Rehearsal assets, and a Kage preflight settle proof on a scratch in-process chain..."
+step_begin
+hh scripts/rehearse-local-tokens.ts TOKENS_OUT="$WORK/tokens.json" | tee "$WORK/tokens.log" ||
+  fail "rehearsal tokens; see $WORK/tokens.log"
+step_end "tokens"
+GIVE_TOKEN=$(jq -r '.give' "$WORK/tokens.json")
+WANT_TOKEN=$(jq -r '.want' "$WORK/tokens.json")
+ENTRY_CAPS=$(jq -cn --arg g "$GIVE_TOKEN" --arg w "$WANT_TOKEN" --arg c "$INITIAL_CAP" '{($g): $c, ($w): $c}')
+env -i "${RUN_ENV[@]}" KAGE_PREFLIGHT_OUT="$WORK/kage-preflight.json" \
+  npx hardhat run --no-compile --network hardhat scripts/kage-preflight.ts | tee "$WORK/kage-preflight.log" ||
+  fail "Kage preflight proof; see $WORK/kage-preflight.log"
+[ -f "$WORK/kage-preflight.json" ] || fail "no Kage preflight proof at $WORK/kage-preflight.json"
+
+echo "[6/9] Compliance key ceremony, then the contract set with the stage-0 governance delays..."
 hh scripts/compliance-ceremony.ts COMPLIANCE_SHARES_DIR="$WORK/compliance-shares" \
   COMPLIANCE_CEREMONY_OUT="$WORK/compliance-ceremony.json" | tee "$WORK/ceremony.log" ||
   fail "compliance key ceremony; see $WORK/ceremony.log"
 grep -q "Compliance key ceremony complete" "$WORK/ceremony.log" || fail "compliance key ceremony"
 step_begin
 hh scripts/deploy.ts COMPLIANCE_CEREMONY_FILE="$WORK/compliance-ceremony.json" \
-  GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" SECURITY_COUNCIL_SAFE="$COUNCIL" | tee "$WORK/deploy.log" ||
+  GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" SECURITY_COUNCIL_SAFE="$COUNCIL" \
+  ENTRY_CAPS="$ENTRY_CAPS" KAGE_PREFLIGHT_FILE="$WORK/kage-preflight.json" | tee "$WORK/deploy.log" ||
   fail "deploy.ts; see $WORK/deploy.log"
 step_end "deploy"
 grep -q "Governance topology verified; proceeding to renounce." "$WORK/deploy.log" || fail "deploy preflight"
@@ -164,8 +185,9 @@ if grep -q "WARNING" "$WORK/deploy.log"; then
 fi
 RECORD="$DEPLOYMENTS_DIR/${NETWORK}-latest.json"
 [ -f "$RECORD" ] || fail "no deployment record at $RECORD"
+[ "$(jq -r '.kage.registrationQueued' "$RECORD")" = "true" ] || fail "the Kage module registration is not in the batch"
 
-echo "[6/8] Independent checks of the deployed roles..."
+echo "[7/9] Independent checks of the deployed roles..."
 check() {
   local label="$1" got="$2" want="$3"
   if [ "${got,,}" != "${want,,}" ]; then fail "$label: got $got, want $want"; fi
@@ -197,14 +219,14 @@ POOL_CODE=$(cast code "$POOL_IMPL" --rpc-url "$RPC")
 POOL_CODE_BYTES=$(( (${#POOL_CODE} - 2) / 2 ))
 echo "  DarkPool implementation ${POOL_IMPL}: ${POOL_CODE_BYTES} B deployed (EIP-170 limit 24576)"
 
-echo "[7/8] User and emergency flows with real proofs..."
+echo "[8/9] User and emergency flows with real proofs..."
 step_begin
 hh scripts/rehearse-local-flows.ts DEPLOYMENT_FILE="$RECORD" OWNER_KEYS_FILE="$WORK/owner-keys.json" \
-  FLOWS_OUT="$WORK/flows.json" | tee "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
+  TOKENS_FILE="$WORK/tokens.json" FLOWS_OUT="$WORK/flows.json" | tee "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
 step_end "flows"
 grep -q "FLOWS PASSED" "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
 
-echo "[8/8] Gas per step..."
+echo "[9/9] Gas per step..."
 step_gas() {
   local from="$1" to="$2" sum=0 txs=0 n
   for n in $(seq "$from" "$to"); do

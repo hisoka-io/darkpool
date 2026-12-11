@@ -7,12 +7,14 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 command -v jq >/dev/null || ci_fail "jq not found on PATH; the rehearsal writes and reads JSON with it"
+# The Kage settle the rehearsal registers and runs is proven on native bb.
+ci_require_native_bb
 cd "$REPO_ROOT"
 # An ephemeral port, so parallel local runs never collide on one port.
 port="$(node -e 'const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')"
 [[ "$port" =~ ^[0-9]+$ ]] || ci_fail "could not reserve a local port for anvil (got '$port')"
 out="$CI_TMP/rehearsal"
-ci_run bash packages/evm-contracts/scripts/rehearse-local.sh "$port" "$out"
+ci_run env BB_NATIVE_PATH="$CI_BB" bash packages/evm-contracts/scripts/rehearse-local.sh "$port" "$out"
 if [ "$CI_RC" -ne 0 ]; then
   # The compile and anvil output go only to files under $CI_TMP, which is removed on exit; the other stages stream.
   # anvil.log opens with the development keys, so only its error lines are shown.
