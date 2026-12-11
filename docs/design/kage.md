@@ -139,13 +139,14 @@ party, the module words, the nullifiers, the root, the outputs. `swap_settle` is
 Intent key: `INTENT_VK_HASH 0x1b94..3ddb`, 115 key words, 458 proof words. Settle evm proof: 322 words.
 
 Gas of one `settleSwap` with a real proof on a fresh pool (`KageSettlementGas.bench.ts`, hardhat network; a local
-anvil prices the verify about 8,100 gas lower):
+anvil prices the verify about 8,100 gas lower). The pool runs the settle body in its linked `DarkPoolAdmin` library,
+which keeps `DarkPool` inside its bytecode budget:
 
 | part                                   |       gas |
 | -------------------------------------- | --------: |
-| total                                  | 1,425,539 |
+| total                                  | 1,443,048 |
 | intrinsic                              |    21,000 |
-| calldata (proof, 61 words, two sides)  |   193,636 |
-| module checks (two bound hashes, etc.) |    21,286 |
-| verify (`KageVerifier`)                |   808,905 |
-| pool settle without verify             |   380,712 |
+| calldata (proof, 61 words, two sides)  |   193,576 |
+| module checks (two bound hashes, etc.) |    20,942 |
+| verify (`KageVerifier`)                |   808,922 |
+| pool settle without verify             |   398,608 |

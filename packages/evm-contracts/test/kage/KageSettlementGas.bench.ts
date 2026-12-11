@@ -21,16 +21,17 @@ const run = process.env.GAS_BENCH ? describe : describe.skip;
 
 const INTRINSIC = 21_000n;
 // Ceilings, not targets: one real swap on a fresh pool (the two inputs at leaves 1 and 2, the six outputs at 3 to 8),
-// measured on the hardhat network plus 1%, rounded up to the next thousand (settleSwap 1,425,539, module checks
-// 21,286, verify 808,905, pool settle 380,712). The two solver fee notes account for the step from the four-output
+// measured on the hardhat network plus 1%, rounded up to the next thousand (settleSwap 1,443,048, module checks
+// 20,942, verify 808,922, pool settle 398,608), with the settle body in the linked DarkPoolAdmin library, which keeps
+// DarkPool inside its bytecode budget. The two solver fee notes account for the step from the four-output
 // settlement: two more leaves in the pool settle, two fee-note events in the module, 18 more public words in calldata
 // and the verifier. Proof bytes differ per run and calldata prices zero and nonzero bytes differently, so a figure
 // moves by a few hundred gas. A breach is a regression to explain and re-pin deliberately, never a budget to widen.
 const GAS_CEILING = {
-  settleSwap: 1_440_000,
+  settleSwap: 1_458_000,
   moduleChecks: 22_000,
   verify: 818_000,
-  poolSettle: 385_000,
+  poolSettle: 403_000,
 };
 
 function calldataGas(data: string): bigint {
