@@ -17,6 +17,14 @@ that shape a deployment.
   network's own hardhat accounts are refused, so no key for a public chain sits in any config file.
 - The connected chain must be the chain the network file names.
 - Off the local chain every transaction carries the gas limit the file gives (`GAS_LIMITS`), never a node estimate.
+- One network value sits outside the network file: the Sepolia endpoint, `SEPOLIA_RPC_URL` in `hardhat.config.ts`
+  (a public keyless endpoint by default), so an operator can point the run at their own node.
+- `deploy.ts` treats Sepolia as a test chain: the Safe threshold and owner-disjointness rules relax to warnings, a
+  bare compliance public key is accepted in place of a ceremony transcript, and `ALLOW_SHORT_GOVERNANCE_DELAY` is
+  honoured. The committed `sepolia.json` uses the ceremony transcript; the pre-deploy checklist pins every other
+  relaxation as an explicit operator choice.
+- The guard inputs (`GUARD_*`) are read and recorded; a commit that carries the guard contracts installs them, and
+  any other commit refuses a set value. Deploy a network whose file sets them from a commit with the guards build.
 
 ## The verifier table and the keystore
 
@@ -25,23 +33,31 @@ that shape a deployment.
   The script compares the table with the deployed registry's own answers for every id before it goes on.
 - The pool spends through a `Keystore` on its two generated verifiers. A `SeededKeystore` starts from the root the
   live keystore holds and becomes the registry's standby, the only keystore the security council can fail over to.
-  A seed is a snapshot, so governance refreshes the standby with a newly seeded one as accounts register.
+  A seed is a snapshot: a failover serves the keys as they stood at the seed, so a key rotated or recovered after
+  it spends again while the failover runs. The readiness check below reports a standby whose seed the live keystore
+  has moved past for a root window as stale. A replacement standby set through the governor's delay arrives older
+  than the root window on any pool whose accounts rotate inside that delay; keeping the standby current on such a
+  pool is the next keystore milestone.
 
 ## The governance batch after the deploy
 
 Some additions belong to the governor alone and wait its delay: the registry's standby keystore, a settlement module
 (registered through the registry with a valid proof as preflight), and the entry policy's listings and its
 installation on the pool. The deploy writes them to the record as one Timelock batch with its operation id
-(`governance.queue`). The Governance Safe schedules that batch right after the deploy. Open the pool for funds once
-the batch has executed: then the standby is set, the caps hold and the Kage module is live.
+(`governance.queue`), and the batch ends with the pool's `unpause`. Right after the deploy, before anything else, the
+Guardian Safe soft-pauses the pool; the Governance Safe then schedules the batch. Between the deploy's last
+transaction and that pause the pool admits any asset uncapped, so the pause is the first runbook step. The unpause
+reverts on a pool that is not paused, so the batch executes only once the pause is in place, and the pool admits
+entries again only when the batch has run: then the standby is set, the caps hold and the Kage module is live.
 `scripts/check-kage-module.ts` builds the Kage registration from the record and a preflight settle proof, checks a
 scheduled operation before it executes, and checks the registered module after.
 `scripts/kage-preflight.ts` makes that preflight settle proof on a scratch pool on the in-process hardhat chain; the
 registry checks it against the Kage verifier alone, so one proof serves any deployment.
 `scripts/funding-readiness.ts` answers "may this pool take funds" from chain state against the record: the batch is
-done, the standby continues the live keystore from a root that is still recent there, every listed asset is admitted
-at its cap and the Kage module is registered. Once accounts register and the live keystore moves past the seed for a
-root window, the standby check reads stale; seed a fresh successor and set it as standby through the same delay.
+done, the registry holds a standby (the deploy's or a later replacement) that continues the live keystore from a
+root that is still recent there, every listed asset is admitted at its cap and the Kage module is registered. Once
+accounts register and the live keystore moves past the seed for a root window, the standby check reads stale.
+Announce the pool only after every check holds.
 
 ## Every pool is deployed fresh
 

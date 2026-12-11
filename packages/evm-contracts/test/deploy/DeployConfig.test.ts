@@ -9,6 +9,7 @@ import {
   parseDeployConfig,
   placeholders,
 } from "../../scripts/deploy-config";
+import { entryPolicyInputs } from "../../scripts/deploy";
 
 const doc = (
   inputs: Record<string, unknown>,
@@ -132,5 +133,21 @@ describe("deploy config", function () {
       DeployConfigError,
       "still the placeholder",
     );
+  });
+
+  it("refuses an entry cap of 0 off the local chain, where it would list the asset uncapped", function () {
+    const asset = "0x000000000000000000000000000000000000dEaD";
+    const read = (cap: string) => {
+      const inputs: Record<string, string> = {
+        ENTRY_POLICY: "allowlist",
+        ENTRY_CAPS: `{"${asset}":"${cap}"}`,
+      };
+      return (name: string): string | undefined => inputs[name];
+    };
+    expect(() => entryPolicyInputs(false, read("0"))).to.throw(
+      "would list the asset uncapped",
+    );
+    expect(entryPolicyInputs(false, read("1")).caps.get(asset)).to.equal(1n);
+    expect(entryPolicyInputs(true, read("0")).caps.get(asset)).to.equal(0n);
   });
 });

@@ -1,5 +1,5 @@
 {
-  "description": "Ethereum Sepolia testnet (chain id 11155111). Each [[JAY: ...]] value waits for Jay's choice; the deploy refuses to start while any input it reads still holds one. The compliance ceremony transcript and the Kage preflight proof are products of the deploy day, read from the environment. GAS_LIMITS are anvil-measured estimates with headroom, to be confirmed against Sepolia by the read-only simulation in the deploy package.",
+  "description": "Ethereum Sepolia testnet (chain id 11155111). Each [[JAY: ...]] value is a choice still to be made; the deploy refuses to start while any input it reads still holds one. The compliance ceremony transcript and the Kage preflight proof are products of the deploy day, read from the environment. GAS_LIMITS are anvil-measured estimates with headroom, to be confirmed against Sepolia by the read-only simulation in the deploy package.",
   "network": "sepolia",
   "chainId": 11155111,
   "inputs": {

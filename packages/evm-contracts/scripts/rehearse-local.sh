@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Rehearses a fresh deployment end to end on a local anvil chain (chain id 31337, no fork, nothing read from or sent
 # to any public network):
-#   canonical Safe v1.4.1 stack installed at its canonical addresses -> Gov (3-of-5), Guardian (2-of-3) and security
-#   council (3-of-5) Safes from create-safes.ts -> two HowlTestToken assets -> a Kage preflight settle proof on a
+#   a second local anvil reporting Sepolia's chain id, which a default deploy run (network localhost pointed at it, and
+#   network sepolia with no target flag) must refuse before any transaction -> canonical Safe v1.4.1 stack installed at its canonical addresses -> Gov (3-of-5), Guardian (2-of-3) and security
+#   council (3-of-5) Safes from create-safes.ts -> two MockERC20 assets -> a Kage preflight settle proof on a
 #   scratch in-process chain -> compliance key ceremony -> deploy.ts with the stage-0 governance delays (7 days), the
 #   two assets listed with pool caps and the Kage module registration in its governance batch ->
 #   scripts/rehearse-local-flows.ts: the batch executed through Gov Safe -> Timelock and the pool's funding readiness,
@@ -16,6 +17,7 @@
 #
 # Usage: scripts/rehearse-local.sh <port> <output dir>
 # Env:
+#   REFUSAL_PORT    the port of the second anvil the public-chain-id refusal step starts; <port> + 1 when unset
 #   NODE_BIN_DIR    directory holding a Node 20-22 binary, put first on PATH (package engines: >=20 <23)
 #   BB_NATIVE_PATH  the native bb the Kage settle proves on (the prover's pinned version); ~/.bb/bb when unset
 #
@@ -27,6 +29,7 @@ set -euo pipefail
 usage="usage: rehearse-local.sh <port> <output dir>"
 PORT="${1:?$usage}"
 OUT_ARG="${2:?$usage}"
+REFUSAL_PORT="${REFUSAL_PORT:-$((PORT + 1))}"
 CHAIN_ID=31337
 NETWORK=localhost
 ANVIL_VERSION="1.3.2"
@@ -68,15 +71,19 @@ chmod 700 "$WORK"
 echo "Rehearsal work dir: $WORK"
 
 ANVIL_PID=""
+PUBLIC_ANVIL_PID=""
 cleanup() {
-  if [ -n "$ANVIL_PID" ]; then
-    kill "$ANVIL_PID" 2>/dev/null || true
-  fi
+  local pid
+  for pid in "$ANVIL_PID" "$PUBLIC_ANVIL_PID"; do
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
 }
 trap cleanup EXIT
 fail() { echo "REHEARSAL FAILED: $*" >&2; exit 1; }
 
-echo "[1/9] Starting anvil on ${RPC} (chain id ${CHAIN_ID}, no fork)..."
+echo "[1/10] Starting anvil on ${RPC} (chain id ${CHAIN_ID}, no fork)..."
 anvil --port "$PORT" --chain-id "$CHAIN_ID" --accounts "$ACCOUNTS" --mnemonic "$MNEMONIC" >"$WORK/anvil.log" 2>&1 &
 ANVIL_PID=$!
 for _ in $(seq 1 60); do
@@ -132,14 +139,46 @@ step_end() {
     '. + [{name: $n, fromBlock: $f, toBlock: $t}]' <<<"$STEPS")
 }
 
-echo "[2/9] Compiling..."
+echo "[2/10] Compiling..."
 env -i "${RUN_ENV[@]}" npx hardhat compile >"$WORK/compile.log" 2>&1 || fail "hardhat compile; see $WORK/compile.log"
 
-echo "[3/9] Installing the canonical Safe v1.4.1 stack..."
+echo "[3/10] A default deploy run against a public chain id is refused before any transaction..."
+PUBLIC_CHAIN_ID=11155111
+PUBLIC_RPC="http://127.0.0.1:${REFUSAL_PORT}"
+if cast chain-id --rpc-url "$PUBLIC_RPC" >/dev/null 2>&1; then
+  fail "something already answers on port ${REFUSAL_PORT}; set REFUSAL_PORT to a free port"
+fi
+anvil --port "$REFUSAL_PORT" --chain-id "$PUBLIC_CHAIN_ID" --accounts 1 --mnemonic "$MNEMONIC" \
+  >"$WORK/anvil-public-id.log" 2>&1 &
+PUBLIC_ANVIL_PID=$!
+for _ in $(seq 1 60); do
+  cast chain-id --rpc-url "$PUBLIC_RPC" >/dev/null 2>&1 && break
+  kill -0 "$PUBLIC_ANVIL_PID" 2>/dev/null || fail "second anvil exited; see $WORK/anvil-public-id.log"
+  sleep 1
+done
+[ "$(cast chain-id --rpc-url "$PUBLIC_RPC")" = "$PUBLIC_CHAIN_ID" ] || fail "second anvil is not chain $PUBLIC_CHAIN_ID"
+# The local network pointed at that chain, and the sepolia network entry with no target flag: both are the default
+# invocation an operator could type, and both must stop before the first transaction.
+for target in localhost sepolia; do
+  if env -i "${RUN_ENV[@]}" "LOCALHOST_RPC_URL=${PUBLIC_RPC}" "SEPOLIA_RPC_URL=${PUBLIC_RPC}" \
+    npx hardhat run --no-compile --network "$target" scripts/deploy.ts >"$WORK/refusal-${target}.log" 2>&1; then
+    fail "a default deploy on network ${target} at chain id ${PUBLIC_CHAIN_ID} did not refuse"
+  fi
+  grep -q "DeployTargetError" "$WORK/refusal-${target}.log" ||
+    fail "network ${target} at chain id ${PUBLIC_CHAIN_ID} stopped without the target guard; see $WORK/refusal-${target}.log"
+  echo "  [ok] network ${target} at chain id ${PUBLIC_CHAIN_ID} refused: $(grep -m1 -o 'DeployTargetError: .\{0,90\}' "$WORK/refusal-${target}.log")"
+done
+[ "$(cast block-number --rpc-url "$PUBLIC_RPC")" = "0" ] || fail "the chain-id ${PUBLIC_CHAIN_ID} anvil mined a block"
+[ "$(cast nonce "$(address_at 0)" --rpc-url "$PUBLIC_RPC")" = "0" ] || fail "the deployer sent a transaction to chain id ${PUBLIC_CHAIN_ID}"
+echo "  [ok] chain id ${PUBLIC_CHAIN_ID}: block number 0, deployer nonce 0"
+kill "$PUBLIC_ANVIL_PID" 2>/dev/null || true
+PUBLIC_ANVIL_PID=""
+
+echo "[4/10] Installing the canonical Safe v1.4.1 stack..."
 hh scripts/gov/install-safe-stack.ts | tee "$WORK/safe-stack.log" ||
   fail "Safe stack install; see $WORK/safe-stack.log"
 
-echo "[4/9] Creating Gov, Guardian and security council Safes..."
+echo "[5/10] Creating Gov, Guardian and security council Safes..."
 step_begin
 hh scripts/gov/create-safes.ts SAFE_OWNERS_FILE="$WORK/safe-owners.json" SAFES_OUT="$WORK/safes.json" |
   tee "$WORK/safes.log" || fail "create-safes; see $WORK/safes.log"
@@ -149,7 +188,7 @@ GOV=$(jq -r '.gov.address' "$WORK/safes.json")
 GUARD=$(jq -r '.guardian.address' "$WORK/safes.json")
 COUNCIL=$(jq -r '.council.address' "$WORK/safes.json")
 
-echo "[5/9] Rehearsal assets, and a Kage preflight settle proof on a scratch in-process chain..."
+echo "[6/10] Rehearsal assets, and a Kage preflight settle proof on a scratch in-process chain..."
 step_begin
 hh scripts/rehearse-local-tokens.ts TOKENS_OUT="$WORK/tokens.json" | tee "$WORK/tokens.log" ||
   fail "rehearsal tokens; see $WORK/tokens.log"
@@ -162,7 +201,7 @@ env -i "${RUN_ENV[@]}" KAGE_PREFLIGHT_OUT="$WORK/kage-preflight.json" \
   fail "Kage preflight proof; see $WORK/kage-preflight.log"
 [ -f "$WORK/kage-preflight.json" ] || fail "no Kage preflight proof at $WORK/kage-preflight.json"
 
-echo "[6/9] Compliance key ceremony, then the contract set with the stage-0 governance delays..."
+echo "[7/10] Compliance key ceremony, then the contract set with the stage-0 governance delays..."
 hh scripts/compliance-ceremony.ts COMPLIANCE_SHARES_DIR="$WORK/compliance-shares" \
   COMPLIANCE_CEREMONY_OUT="$WORK/compliance-ceremony.json" | tee "$WORK/ceremony.log" ||
   fail "compliance key ceremony; see $WORK/ceremony.log"
@@ -187,7 +226,7 @@ RECORD="$DEPLOYMENTS_DIR/${NETWORK}-latest.json"
 [ -f "$RECORD" ] || fail "no deployment record at $RECORD"
 [ "$(jq -r '.kage.registrationQueued' "$RECORD")" = "true" ] || fail "the Kage module registration is not in the batch"
 
-echo "[7/9] Independent checks of the deployed roles..."
+echo "[8/10] Independent checks of the deployed roles..."
 check() {
   local label="$1" got="$2" want="$3"
   if [ "${got,,}" != "${want,,}" ]; then fail "$label: got $got, want $want"; fi
@@ -219,14 +258,14 @@ POOL_CODE=$(cast code "$POOL_IMPL" --rpc-url "$RPC")
 POOL_CODE_BYTES=$(( (${#POOL_CODE} - 2) / 2 ))
 echo "  DarkPool implementation ${POOL_IMPL}: ${POOL_CODE_BYTES} B deployed (EIP-170 limit 24576)"
 
-echo "[8/9] User and emergency flows with real proofs..."
+echo "[9/10] User and emergency flows with real proofs..."
 step_begin
 hh scripts/rehearse-local-flows.ts DEPLOYMENT_FILE="$RECORD" OWNER_KEYS_FILE="$WORK/owner-keys.json" \
   TOKENS_FILE="$WORK/tokens.json" FLOWS_OUT="$WORK/flows.json" | tee "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
 step_end "flows"
 grep -q "FLOWS PASSED" "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
 
-echo "[9/9] Gas per step..."
+echo "[10/10] Gas per step..."
 step_gas() {
   local from="$1" to="$2" sum=0 txs=0 n
   for n in $(seq "$from" "$to"); do

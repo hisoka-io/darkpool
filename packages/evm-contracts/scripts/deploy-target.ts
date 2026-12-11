@@ -134,18 +134,54 @@ export function resolveDeployTarget(inputs: TargetInputs): DeployTarget {
   );
 }
 
-function repositoryRoot(from: string): string | null {
+/**
+ * The checkout `from` sits in and, when that checkout is a linked worktree (its `.git` is a file naming a gitdir),
+ * the main checkout that holds the shared git directory: a key file in either is inside the repository.
+ */
+function repositoryRoots(from: string): string[] {
   let dir = path.resolve(from);
   for (;;) {
-    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    const dotGit = path.join(dir, ".git");
+    if (fs.existsSync(dotGit)) {
+      const roots = [fs.realpathSync(dir)];
+      if (fs.statSync(dotGit).isFile()) {
+        const main = mainCheckout(dotGit);
+        if (main !== null && !roots.includes(main)) roots.push(main);
+      }
+      return roots;
+    }
     const parent = path.dirname(dir);
-    if (parent === dir) return null;
+    if (parent === dir) return [];
     dir = parent;
   }
 }
 
+/** The main checkout behind a worktree's `.git` file (`gitdir: <dir>`, whose `commondir` names the shared .git). */
+function mainCheckout(dotGitFile: string): string | null {
+  const pointer = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGitFile, "utf8"));
+  if (pointer === null) {
+    throw new DeployTargetError(
+      `${dotGitFile} is a file without a gitdir line; cannot tell where the repository ends.`,
+    );
+  }
+  const gitDir = path.resolve(path.dirname(dotGitFile), pointer[1].trim());
+  const commonFile = path.join(gitDir, "commondir");
+  const commonDir = fs.existsSync(commonFile)
+    ? path.resolve(gitDir, fs.readFileSync(commonFile, "utf8").trim())
+    : gitDir;
+  if (!fs.existsSync(commonDir)) {
+    throw new DeployTargetError(
+      `${dotGitFile} points at ${commonDir}, which does not exist; cannot tell where the repository ends.`,
+    );
+  }
+  return path.basename(commonDir) === ".git"
+    ? fs.realpathSync(path.dirname(commonDir))
+    : null;
+}
+
 /**
- * Reads the key file of a key-file signer. The file must sit outside the repository, must not be a .env file, and
+ * Reads the key file of a key-file signer. The file must sit outside the repository (the main checkout included
+ * when the run starts in a linked worktree), must not be a .env file, and
  * must be readable by its owner only. The key never reaches a log or an error.
  */
 export function readSignerKey(
@@ -153,12 +189,11 @@ export function readSignerKey(
   repoFrom: string = __dirname,
 ): string {
   const resolved = fs.realpathSync(path.resolve(file));
-  const repo = repositoryRoot(repoFrom);
-  if (repo !== null) {
-    const rel = path.relative(fs.realpathSync(repo), resolved);
+  for (const repo of repositoryRoots(repoFrom)) {
+    const rel = path.relative(repo, resolved);
     if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
       throw new DeployTargetError(
-        `${KEY_FILE} ${resolved} is inside the repository; keep the key outside it.`,
+        `${KEY_FILE} ${resolved} is inside the repository (${repo}); keep the key outside it.`,
       );
     }
   }

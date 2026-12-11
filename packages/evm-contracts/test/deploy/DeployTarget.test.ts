@@ -190,6 +190,33 @@ describe("deploy target", function () {
       }
     });
 
+    it("refuses a key file in the main checkout when the run starts in a linked worktree", function () {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-wt-"));
+      const main = path.join(base, "main");
+      const gitDir = path.join(main, ".git", "worktrees", "wt");
+      fs.mkdirSync(gitDir, { recursive: true });
+      fs.writeFileSync(path.join(gitDir, "commondir"), "../..\n");
+      const worktree = path.join(base, "wt");
+      fs.mkdirSync(path.join(worktree, "scripts"), { recursive: true });
+      fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+      const inMain = path.join(main, "no-commit", "deployer.key");
+      fs.mkdirSync(path.dirname(inMain));
+      fs.writeFileSync(inMain, key, { mode: 0o600 });
+      fs.chmodSync(inMain, 0o600);
+      const from = path.join(worktree, "scripts");
+      try {
+        expect(() => readSignerKey(inMain, from)).to.throw(
+          DeployTargetError,
+          "is inside the repository",
+        );
+        expect(
+          readSignerKey(keyFile("deployer.key", 0o600, key), from),
+        ).to.equal(key);
+      } finally {
+        fs.rmSync(base, { recursive: true });
+      }
+    });
+
     it("never echoes the key in an error", function () {
       for (const [name, mode] of [
         ["deployer.key", 0o644],
