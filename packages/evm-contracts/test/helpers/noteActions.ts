@@ -90,17 +90,23 @@ export async function diversified(base: Spender, rn: bigint): Promise<Spender> {
   return keySpender(base.ask, accountNullifierScalar(base.nk, rn));
 }
 
+/** An account spender. `authority` is the address's request key `AK_d`, which the owner tag commits to; it defaults
+ *  to the spend key, and a rotated spend key passes the address's original one so the address stays the same. */
 export async function accountSpender(args: {
   ask: bigint;
   slot: bigint;
   accSecret: bigint;
   blind: bigint;
   nk: bigint;
+  authority?: AffinePoint;
 }): Promise<Spender> {
   const ak = await fixedBase(args.ask);
   const nkPub = await fixedBase(args.nk);
   const id = await accountId(args.slot, args.accSecret);
-  const ownerTag = await authorityWord(ak, await testRecovery(args.nk));
+  const ownerTag = await authorityWord(
+    args.authority ?? ak,
+    await testRecovery(args.nk),
+  );
   return {
     ask: args.ask,
     ak,

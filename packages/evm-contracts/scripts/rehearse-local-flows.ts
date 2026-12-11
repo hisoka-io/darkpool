@@ -1108,6 +1108,7 @@ async function main(): Promise<void> {
     );
     return { leaf: next, now };
   };
+  const accountAuthority = accountKey.ak;
   const accountOwnedBy = async (ask: bigint): Promise<Spender> =>
     accountSpender({
       ask,
@@ -1115,6 +1116,7 @@ async function main(): Promise<void> {
       accSecret: ACCOUNT.accSecret,
       blind: ACCOUNT.blind,
       nk: ACCOUNT.nk,
+      authority: accountAuthority,
     });
   const accountId = accountKey.account?.accountId;
   if (accountId === undefined) {
@@ -1265,6 +1267,7 @@ async function main(): Promise<void> {
             ak: bobKey.ak,
             handle: 0n,
             nkPub: bobKey.nkPub,
+            ownerTag: bobKey.ownerTag,
             eph,
           },
           "posting",
