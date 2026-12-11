@@ -1,11 +1,11 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import type { HDNodeWallet, TransactionReceipt } from "ethers";
 import { noteLeaf } from "@hisoka/wallets/note";
 import { RealProofPool } from "../helpers/realProofPool";
 import { keySpender, type Owned } from "../helpers/noteActions";
-import { OPEN_CONTEXT } from "../helpers/statement";
+import { OPEN_CONTEXT, assetId } from "../helpers/statement";
 
 const C_SECRET = 0x0be11a7en;
 
@@ -143,9 +143,16 @@ describe("DarkPool Behavior: open submission", function () {
       await token.connect(funder).approve(await pool.getAddress(), amount)
     ).wait();
     const escrow = await (
-      await pool
-        .connect(funder)
-        .publicTransfer(bobKey.ak.x, bobKey.ak.y, asset, amount, 0, 777n)
+      await pool.connect(funder).payPosting(
+        {
+          core: 777n,
+          assetId: assetId(asset, rp.chainId),
+          minValue: 0n,
+          refundTo: funder.address,
+          expiry: BigInt(await time.latest()) + 86_400n,
+        },
+        amount,
+      )
     ).wait();
     expect(senderOf(escrow)).to.equal(funder.address);
 

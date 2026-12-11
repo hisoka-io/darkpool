@@ -1,8 +1,6 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import { fixedBase } from "@hisoka/wallets/note";
-import { hashUniswapIntent, SwapType } from "@hisoka/adaptors";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import {
   deployController,
   deployStubbedPool,
@@ -13,16 +11,13 @@ import { keySpender } from "../helpers/noteActions";
 import {
   OPEN_CONTEXT,
   assetId,
-  b32,
   currentSpendWords,
   depositStatement,
   moduleStatement,
-  withdrawActionParams,
 } from "../helpers/statement";
 import { MockFeeOnTransferERC20 } from "../../typechain-types";
 
 const C_SECRET = 0xf07n;
-const NULLIFIER = 8;
 
 describe("DarkPool Behavior: fee-on-transfer rejection", function () {
   this.timeout(600_000);
@@ -37,8 +32,6 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
       hardPauser,
       complianceSecret: C_SECRET,
     });
-    // A real Grumpkin point: publicTransfer rejects an off-curve escrow destination, which would mask the fee check.
-    const fotOwner = await fixedBase(0x1234n);
     return {
       rp,
       darkPool: rp.pool,
@@ -46,7 +39,6 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
       admin,
       alice,
       owner: await keySpender(0xf0f0n, 0x0f0f0n),
-      fotOwner: [fotOwner.x, fotOwner.y] as const,
     };
   }
 
@@ -89,110 +81,25 @@ describe("DarkPool Behavior: fee-on-transfer rejection", function () {
     ).to.emit(darkPool, "Deposited");
   });
 
-  it("rejects a fee-on-transfer token at publicTransfer", async function () {
-    const { darkPool, alice, fotOwner } = await loadFixture(realPool);
+  it("rejects a fee-on-transfer token at payPosting", async function () {
+    const { rp, darkPool, alice } = await loadFixture(realPool);
     const fot = await deployFoT(100);
     const amount = ethers.parseEther("50");
     await fot.mint(alice.address, amount);
     await fot.connect(alice).approve(await darkPool.getAddress(), amount);
 
     await expect(
-      darkPool
-        .connect(alice)
-        .publicTransfer(
-          fotOwner[0],
-          fotOwner[1],
-          await fot.getAddress(),
-          amount,
-          0n,
-          12345n,
-        ),
-    ).to.be.revertedWithCustomError(darkPool, "FeeOnTransferUnsupported");
-  });
-
-  // The adaptor returns the router's reported amountOut through publicTransfer. Stray tokenOut already in the
-  // adaptor covers the router-leg fee, so only the pool's own balance-delta check stands between the fee and a
-  // memo worth more than arrived; it must abort the whole swap, withdraw included.
-  it("rejects a fee-on-transfer output token at the adaptor return and leaves the note unspent", async function () {
-    const { rp, darkPool, token, owner, fotOwner } = await realPool();
-    const darkPoolAddr = await darkPool.getAddress();
-    const tokenOut = await deployFoT(100);
-    const router = await (
-      await ethers.getContractFactory("MockSwapRouter")
-    ).deploy();
-    await tokenOut.mint(await router.getAddress(), 10n ** 24n);
-    const poseidon2 = await (
-      await ethers.getContractFactory("Poseidon2")
-    ).deploy();
-    const adaptor = await (
-      await ethers.getContractFactory("UniswapAdaptor", {
-        libraries: { Poseidon2: await poseidon2.getAddress() },
-      })
-    ).deploy(darkPoolAddr, await router.getAddress());
-    const adaptorAddr = await adaptor.getAddress();
-    await tokenOut.mint(adaptorAddr, 1_000n);
-
-    const assetIn = await token.getAddress();
-    const assetOut = await tokenOut.getAddress();
-    const amountIn = 10_000n;
-    const amountOutMin = 9_000n;
-    const fee = 3000;
-    const salt = 9n;
-    const deadline =
-      BigInt((await ethers.provider.getBlock("latest"))!.timestamp) + 600n;
-    const intentHash = await hashUniswapIntent(
-      {
-        type: SwapType.ExactInputSingle,
-        assetIn,
-        assetOut,
-        fee,
-        recipient: { ownerX: fotOwner[0], ownerY: fotOwner[1] },
-        amountOutMin,
-        salt,
-      },
-      deadline,
-    );
-
-    const dep = await rp.landDeposit("deposit", owner, 2n * amountIn);
-    const { proof } = await rp.withdrawProof({
-      input: dep,
-      value: amountIn,
-      recipient: adaptorAddr,
-      actionParams: withdrawActionParams(
-        adaptorAddr,
-        b32(intentHash.toBigInt()),
-      ),
-    });
-    const encoded = ethers.AbiCoder.defaultAbiCoder().encode(
-      [
-        "tuple(address assetIn,address assetOut,uint24 fee,tuple(uint256 ownerX,uint256 ownerY) recipient,uint256 amountOutMin,uint256 salt)",
-      ],
-      [
-        [
-          assetIn,
-          assetOut,
-          fee,
-          [fotOwner[0], fotOwner[1]],
-          amountOutMin,
-          salt,
-        ],
-      ],
-    );
-
-    await expect(
-      adaptor.executeSwap(
-        proof.proof,
-        proof.publicInputs,
-        OPEN_CONTEXT,
-        0,
-        encoded,
-        deadline,
+      darkPool.connect(alice).payPosting(
+        {
+          core: 12345n,
+          assetId: assetId(await fot.getAddress(), rp.chainId),
+          minValue: 0n,
+          refundTo: alice.address,
+          expiry: BigInt(await time.latest()) + 86_400n,
+        },
+        amount,
       ),
     ).to.be.revertedWithCustomError(darkPool, "FeeOnTransferUnsupported");
-    expect(
-      await darkPool.isNullifierSpent(proof.publicInputs[NULLIFIER]),
-    ).to.equal(false);
-    expect(await tokenOut.balanceOf(darkPoolAddr)).to.equal(0n);
   });
 
   // settle mints notes from spent notes only; no token crosses the pool boundary, so there is no amount a

@@ -13,6 +13,7 @@ import { b32, deployStubbedPool } from "../helpers/settlementFixtures";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
   CIRCUIT,
+  CIRCUIT_POSTING,
   KEYSTORE_WINDOW,
   OPEN_CONTEXT,
   STATEMENT_LENGTH,
@@ -21,7 +22,7 @@ import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 const DEPOSIT = CIRCUIT.DEPOSIT;
 const WITHDRAW = CIRCUIT.WITHDRAW;
-const CIRCUIT_COUNT = 5;
+const CIRCUIT_COUNT = CIRCUIT_POSTING + 1;
 const EXITS = [WITHDRAW] as const;
 const PROOF_SYSTEM = ethers.id("test.stub");
 const GAS = { gasLimit: 3_000_000 };
@@ -42,7 +43,7 @@ const genesisOf = (stubs: string[]) =>
   }));
 
 /**
- * A pool whose five circuit slots hold distinct accept-all stubs, reading a fresh stubbed keystore, administered by a zero-delay Timelock that is also the
+ * A pool whose six circuit slots hold distinct accept-all stubs, reading a fresh stubbed keystore, administered by a zero-delay Timelock that is also the
  * registry's governor, and bound to `registryAddr` once it is deployed by `buildRegistry`.
  */
 async function deployLockedPool<R>(

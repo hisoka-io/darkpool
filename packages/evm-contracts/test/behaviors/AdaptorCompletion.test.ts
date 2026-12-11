@@ -784,6 +784,38 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
     expect(paid.leaf).to.equal(await leafOf(payee.core, terms.assetId, 500n));
   });
 
+  it("completes a fee-on-transfer return at what arrived: below the minimum the whole spend reverts and the note stays unspent", async function () {
+    const f = await loadFixture(fixture);
+    const fot = await (
+      await ethers.getContractFactory("MockFeeOnTransferERC20")
+    ).deploy("FeeToken", "FEE", 18, 100);
+    const fotAddr = await fot.getAddress();
+    await fot.mint(f.adaptorAddr, 10_000n);
+    const short = await partialNote(freshWord());
+    const refused = await f.spend({
+      value: 100n,
+      data: adaptorData([fotAddr], [1_000n]),
+      cores: [{ partial: short, asset: fotAddr, minValue: 1_000n }],
+    });
+    await expect(f.send(refused))
+      .to.be.revertedWithCustomError(f.darkPool, "CompletionBelowMinimum")
+      .withArgs(b32(short.core), 990n, 1_000n);
+    expect(await f.darkPool.isNullifierSpent(refused.pi[8])).to.equal(false);
+    expect(await fot.balanceOf(f.pool)).to.equal(0n);
+
+    const partial = await partialNote(freshWord());
+    const s = await f.spend({
+      value: 100n,
+      data: adaptorData([fotAddr], [1_000n]),
+      cores: [{ partial, asset: fotAddr, minValue: 990n }],
+    });
+    const [done] = completions(f.darkPool, (await (await f.send(s)).wait())!);
+    expect(done.leaf).to.equal(
+      await leafOf(partial.core, assetId(fotAddr, f.chainId), 990n),
+    );
+    expect(await fot.balanceOf(f.pool)).to.equal(990n);
+  });
+
   it("refuses a token that reports 2^128 more than it sent", async function () {
     const f = await loadFixture(fixture);
     const inflating = await (
@@ -985,5 +1017,52 @@ describe("UniswapAdaptor as an adaptor spend target (mock router)", function () 
         encodeUniswapCall(params, await deadline()),
       ),
     ).to.be.revertedWithCustomError(f.uniswap, "NotTheDarkPool");
+  });
+
+  it("refuses an exact-input swap with no slippage bound, single hop or path", async function () {
+    const f = await loadFixture(fixture);
+    const inAddr = await f.token.getAddress();
+    const outAddr = await f.tokenOut.getAddress();
+    const when = await deadline();
+    for (const data of [
+      encodeUniswapCall(
+        {
+          type: SwapType.ExactInputSingle,
+          assetIn: inAddr,
+          assetOut: outAddr,
+          fee: 3000,
+          amountOutMin: 0n,
+        },
+        when,
+      ),
+      encodeUniswapCall(
+        {
+          type: SwapType.ExactInput,
+          path: ethers.solidityPacked(
+            ["address", "uint24", "address"],
+            [inAddr, 3000, outAddr],
+          ),
+          amountOutMin: 0n,
+        },
+        when,
+      ),
+    ]) {
+      const s = await f.spend({
+        value: 10n,
+        data,
+        target: f.uniswapAddr,
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: outAddr,
+            minValue: 1n,
+          },
+        ],
+      });
+      await expect(f.send(s)).to.be.revertedWithCustomError(
+        f.uniswap,
+        "ZeroSlippageBound",
+      );
+    }
   });
 });

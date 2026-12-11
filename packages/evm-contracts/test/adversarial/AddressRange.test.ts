@@ -46,13 +46,8 @@ async function fixture() {
   const executor = (await (
     await ethers.getContractFactory("BundleExecutor")
   ).deploy(await pool.darkPool.getAddress())) as unknown as BundleExecutor;
-  const poseidon2 = await (
-    await ethers.getContractFactory("Poseidon2")
-  ).deploy();
   const adaptor = await (
-    await ethers.getContractFactory("UniswapIntentHarness", {
-      libraries: { Poseidon2: await poseidon2.getAddress() },
-    })
+    await ethers.getContractFactory("UniswapAdaptor")
   ).deploy(await pool.darkPool.getAddress(), tokenAddr);
   const chainId = (await ethers.provider.getNetwork()).chainId;
   return { ...pool, executor, adaptor, asset: assetId(tokenAddr, chainId) };
@@ -143,40 +138,33 @@ describe("address words above 160 bits are refused, never truncated", function (
     await expect(run(base)).to.not.be.reverted;
   });
 
-  it("UniswapAdaptor: a lifted proof-recipient word reverts NonCanonicalAddress", async function () {
+  it("adaptor spend: a lifted recipient word reverts NonCanonicalRecipient before the target is read", async function () {
     const f = await loadFixture(fixture);
-    const { adaptor, token } = f;
-    const pi = await withdrawVector(
+    const { darkPool, adaptor } = f;
+    const base = await withdrawVector(
       f,
       await adaptor.getAddress(),
       1n,
       ethers.ZeroHash,
     );
-    pi[6] = lift(pi[6], BIT_160);
-    const params = ethers.AbiCoder.defaultAbiCoder().encode(
-      [
-        "tuple(address assetIn,address assetOut,uint24 fee,tuple(uint256 ownerX,uint256 ownerY) recipient,uint256 amountOutMin,uint256 salt)",
-      ],
-      [
-        [
-          await token.getAddress(),
-          "0x2222222222222222222222222222222222222222",
-          3000,
-          [111n, 222n],
-          1000n,
-          42n,
-        ],
-      ],
-    );
-    await expect(
-      adaptor.executeSwap(
-        "0x",
-        pi,
-        OPEN_CONTEXT,
-        0,
-        params,
-        (await time.latest()) + 600,
-      ),
-    ).to.be.revertedWithCustomError(adaptor, "NonCanonicalAddress");
+    const completion = {
+      data: "0x",
+      cores: [],
+      refund: ethers.ZeroAddress,
+      expiry: 0n,
+    };
+    const run = (pi: string[]) =>
+      darkPool.withdrawToAdaptor("0x", pi, OPEN_CONTEXT, completion, []);
+    for (const high of HIGH_BITS) {
+      const pi = [...base];
+      pi[6] = lift(pi[6], high);
+      await expect(
+        run(pi),
+        `recipient | ${bitName(high)}`,
+      ).to.be.revertedWithCustomError(darkPool, "NonCanonicalRecipient");
+    }
+    await expect(run(base))
+      .to.be.revertedWithCustomError(darkPool, "CompletionCoreCount")
+      .withArgs(0);
   });
 });

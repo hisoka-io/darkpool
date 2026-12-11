@@ -29,9 +29,16 @@ describe("DarkPool: soft pause halts every money entrypoint except the hatch (wi
       );
     }
     await expect(
-      darkPool
-        .connect(user)
-        .publicTransfer(1n, 2n, await token.getAddress(), 100n, 0n, 0n),
+      darkPool.connect(user).payPosting(
+        {
+          core: 1n,
+          assetId: BigInt(await token.getAddress()),
+          minValue: 0n,
+          refundTo: user.address,
+          expiry: 2n ** 63n,
+        },
+        100n,
+      ),
     ).to.be.revertedWithCustomError(darkPool, "EnforcedPause");
 
     // The hatch passes the pause check and fails later: withdraw on the empty input array, withdrawFee on the
