@@ -12,8 +12,8 @@ import { configFor, FakeChain, POOL } from "./fixtures/chain.js";
 
 const CONFIG = configFor(3, { kind: "depth", blocks: 0 }, 10);
 
-function memoSpent(chain: FakeChain, block: number, id: number): void {
-  chain.emit(block, "PublicMemoSpent", [
+function nullifierSpent(chain: FakeChain, block: number, id: number): void {
+  chain.emit(block, "NullifierSpent", [
     `0x${id.toString(16).padStart(64, "0")}`,
   ]);
 }
@@ -23,7 +23,7 @@ describe("log source", () => {
     const chain = new FakeChain(40);
     const source = RpcLogSource.over(chain.rpc, CONFIG);
     await source.logs({
-      topic0: [EVENT_TOPICS.NewPublicMemo, EVENT_TOPICS.PublicMemoSpent],
+      topic0: [EVENT_TOPICS.NoteCompleted, EVENT_TOPICS.NullifierSpent],
       fromBlock: 10,
       toBlock: 34,
     });
@@ -46,19 +46,19 @@ describe("log source", () => {
       const topics = f.topics as unknown[];
       expect(topics).toHaveLength(1);
       expect(new Set(topics[0] as string[])).toEqual(
-        new Set([EVENT_TOPICS.NewPublicMemo, EVENT_TOPICS.PublicMemoSpent]),
+        new Set([EVENT_TOPICS.NoteCompleted, EVENT_TOPICS.NullifierSpent]),
       );
     }
   });
 
   it("orders results by block and log index whatever order the node used", async () => {
     const chain = new FakeChain(20);
-    memoSpent(chain, 12, 1);
-    memoSpent(chain, 5, 2);
-    memoSpent(chain, 12, 3);
-    memoSpent(chain, 18, 4);
+    nullifierSpent(chain, 12, 1);
+    nullifierSpent(chain, 5, 2);
+    nullifierSpent(chain, 12, 3);
+    nullifierSpent(chain, 18, 4);
     const logs = await RpcLogSource.over(chain.rpc, CONFIG).logs({
-      topic0: [EVENT_TOPICS.PublicMemoSpent],
+      topic0: [EVENT_TOPICS.NullifierSpent],
       fromBlock: 0,
       toBlock: 20,
     });
@@ -72,7 +72,7 @@ describe("log source", () => {
 
   it("rejects a log from another address or outside the requested range", async () => {
     const chain = new FakeChain(20);
-    memoSpent(chain, 12, 1);
+    nullifierSpent(chain, 12, 1);
     const lying = async (
       method: string,
       params: readonly unknown[],
@@ -87,7 +87,7 @@ describe("log source", () => {
     };
     const err = await RpcLogSource.over(lying, CONFIG)
       .logs({
-        topic0: [EVENT_TOPICS.PublicMemoSpent],
+        topic0: [EVENT_TOPICS.NullifierSpent],
         fromBlock: 0,
         toBlock: 20,
       })
@@ -97,8 +97,8 @@ describe("log source", () => {
 
   it("never applies a removed log: the read restarts and succeeds once the node stops sending it", async () => {
     const chain = new FakeChain(20);
-    memoSpent(chain, 12, 1);
-    chain.emit(13, "PublicMemoSpent", [`0x${"00".repeat(31)}02`], true);
+    nullifierSpent(chain, 12, 1);
+    chain.emit(13, "NullifierSpent", [`0x${"00".repeat(31)}02`], true);
     const real = RpcLogSource.over(chain.rpc, CONFIG);
     let fetches = 0;
     let reads = 0;
@@ -106,7 +106,7 @@ describe("log source", () => {
       RpcChainReader.over(chain.rpc, CONFIG),
       async (_head, logsTo) => {
         reads += 1;
-        const logs = await logsTo([EVENT_TOPICS.PublicMemoSpent], 0);
+        const logs = await logsTo([EVENT_TOPICS.NullifierSpent], 0);
         return logs.map((l) => l.blockNumber);
       },
       {
@@ -192,7 +192,7 @@ describe("log source", () => {
       readAtStableHead(
         reader,
         async (head, logsTo) => {
-          await logsTo([EVENT_TOPICS.PublicMemoSpent], 0);
+          await logsTo([EVENT_TOPICS.NullifierSpent], 0);
           if (reorgs > 0) {
             reorgs -= 1;
             chain.reorgFrom(head.number - 1);

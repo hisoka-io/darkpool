@@ -29,7 +29,6 @@ export function configFor(
     },
     logRangeBlocks,
     maxReorgBlocks: 16,
-    maxOccurrencesPerTag: 100,
     rpcTimeoutMs: 5_000,
   });
 }

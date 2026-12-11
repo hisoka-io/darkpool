@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { newPlanId } from "../spend/entropy.js";
-import { CountingEntropy } from "./fixtures/env.js";
+import { newPlanId, type EntropyPort } from "../spend/entropy.js";
+
+/** Deterministic entropy: each call fills its bytes from a counter that never repeats. */
+class CountingEntropy implements EntropyPort {
+  private next = 0;
+
+  randomBytes(n: number): Uint8Array {
+    return Uint8Array.from({ length: n }, () => this.next++ & 0xff);
+  }
+}
 
 describe("entropy", () => {
   it("gives distinct plan ids", () => {

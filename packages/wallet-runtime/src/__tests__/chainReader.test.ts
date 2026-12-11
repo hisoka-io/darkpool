@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Fr } from "@aztec/foundation/fields";
 import { parseDeploymentRef } from "@hisoka/howl-protocol";
-import type { ChainView } from "@hisoka/wallets/tx";
 import { RpcChainReader } from "../chain/chainReader.js";
 import { HARDHAT_CHAIN_CONFIG } from "../config.js";
 import { WalletRuntimeError } from "../errors.js";
@@ -165,17 +164,11 @@ describe("chain reader", () => {
     const pinned = { number: 5, hash: hash32(5), timestamp: 1n };
     expect(await reader.isKnownRoot(ROOT)).toBe(true);
     const key = await reader.complianceKey(pinned);
-    expect(key).toEqual({ point: [7n, 8n], version: 2 });
+    expect(key).toEqual({ x: 7n, y: 8n, version: 2 });
     expect(calls[0]!.params[1]).toBe("latest");
     expect(calls[1]!.params[1]).toEqual({
       blockHash: pinned.hash,
       requireCanonical: true,
     });
-  });
-
-  it("serves the wallets ChainView port without an adapter", async () => {
-    const { rpc } = scriptedRpc({ eth_call: poolAt(9n, ROOT) });
-    const view: ChainView = RpcChainReader.over(rpc, CONFIG);
-    expect(await view.nextLeafIndex()).toBe(9);
   });
 });

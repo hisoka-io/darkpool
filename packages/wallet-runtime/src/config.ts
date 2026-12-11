@@ -1,5 +1,4 @@
 import { parseDeploymentRef, type DeploymentRef } from "@hisoka/howl-protocol";
-import { MAX_OCCURRENCES_PER_TAG } from "@hisoka/wallets";
 import { WalletRuntimeError, describeCause } from "./errors.js";
 
 /** How far behind `latest` a read is taken: a fixed block depth, or the node's own `safe`/`finalized` tag. */
@@ -15,7 +14,7 @@ export interface ChainConfig {
     readonly spendableNotes: ConfirmationPolicy;
     /**
      * Must be depth 0. A counter only moves forward, so a depth can only delay an advance, and an index reissued
-     * after an unconfirmed note used it reuses a DEM pad.
+     * after an unconfirmed note used it reuses that note's ephemeral key.
      */
     readonly counterAdvance: ConfirmationPolicy;
     /** Notes and cursors reach PSS only up to this head, so a shallower reorg never touches PSS. */
@@ -25,8 +24,6 @@ export interface ChainConfig {
   readonly logRangeBlocks: number;
   /** Deepest reorg this chain can have: a recorded block at least this far below the head that left the chain fails `REORG_TOO_DEEP`. */
   readonly maxReorgBlocks: number;
-  /** Matched positions per discovery tag above which discovery fails loud. */
-  readonly maxOccurrencesPerTag: number;
   readonly rpcTimeoutMs: number;
 }
 
@@ -37,17 +34,11 @@ const HARDHAT_LOG_RANGE_BLOCKS = 10_000;
 const HARDHAT_MAX_REORG_BLOCKS = 64;
 const HARDHAT_RPC_TIMEOUT_MS = 30_000;
 
-/** Public receiving indices derived per scan window, and the extension past the highest match. */
-export const PUBLIC_MEMO_INDEX_WINDOW = 20;
-/** Recognition derives one key per index, so the window is bounded. */
-export const MAX_PUBLIC_MEMO_INDEX = 1_000_000;
-
 const CONFIG_FIELDS = [
   "deployment",
   "confirmations",
   "logRangeBlocks",
   "maxReorgBlocks",
-  "maxOccurrencesPerTag",
   "rpcTimeoutMs",
 ] as const;
 const CONFIRMATION_FIELDS = [
@@ -187,12 +178,6 @@ export function validateChainConfig(input: unknown): ChainConfig {
     }),
     logRangeBlocks: integer(record.logRangeBlocks, "config.logRangeBlocks", 1),
     maxReorgBlocks: integer(record.maxReorgBlocks, "config.maxReorgBlocks", 0),
-    maxOccurrencesPerTag: integer(
-      record.maxOccurrencesPerTag,
-      "config.maxOccurrencesPerTag",
-      1,
-      MAX_OCCURRENCES_PER_TAG,
-    ),
     rpcTimeoutMs: integer(record.rpcTimeoutMs, "config.rpcTimeoutMs", 1),
   });
 }
@@ -216,7 +201,6 @@ export function HARDHAT_CHAIN_CONFIG(deployment: DeploymentRef): ChainConfig {
     },
     logRangeBlocks: HARDHAT_LOG_RANGE_BLOCKS,
     maxReorgBlocks: HARDHAT_MAX_REORG_BLOCKS,
-    maxOccurrencesPerTag: MAX_OCCURRENCES_PER_TAG,
     rpcTimeoutMs: HARDHAT_RPC_TIMEOUT_MS,
   });
 }

@@ -15,26 +15,6 @@ export interface SubmissionContext {
   readonly planId: string;
   readonly nullifiers: readonly Fr[];
   readonly commitments: readonly Fr[];
-  /** The fee note this action leased, when it pays a relayer from the pool (the Nox path). */
-  readonly fee?: FeeWithdrawProver;
-}
-
-/**
- * Proves the fee withdraw from the action's leased fee note through the runtime's own pipeline checks
- * (pinned witness, root check, self-mint preflight for the change, local verify, public-input binding).
- */
-export interface FeeWithdrawProver {
-  readonly nullifier: Fr;
-  readonly assetId: Fr;
-  readonly value: bigint;
-  prove(
-    amount: bigint,
-    recipient: string,
-    intentHash: Fr,
-  ): Promise<{
-    readonly proof: string;
-    readonly publicInputs: readonly string[];
-  }>;
 }
 
 export type SubmissionOutcome =

@@ -56,10 +56,6 @@ packages/evm-contracts/scripts/archive-deployment.sh _?multisi[g](note)? 21 arch
 packages/adaptors/src/executor/howl-payment.ts _?multisi[g](note)? 36 payment adapter client for the adapter's removed second instance, rewritten with the adapter port
 packages/adaptors/src/executor/howl-payment.test.ts _?multisi[g](note)? 55 tests the same payment adapter client, rewritten with it
 packages/pss-client/src/wire/payload.ts _?multisi[g](note)? 2 sync scope line per group member, rewritten with the group secret copy
-packages/wallet-runtime/src/submit/nox.ts _?multisi[g](note)? 1 reads the payment adapter's removed instance flag, rewritten with the wallet runtime
-packages/wallet-runtime/src/submit/noxQuote.ts _?multisi[g](note)? 3 fee quote profile of the adapter's removed second instance, rewritten with the wallet runtime
-packages/wallet-runtime/src/__tests__/noxQuote.test.ts _?multisi[g](note)? 4 tests the same fee quote profile, rewritten with it
-packages/wallet-runtime/src/__tests__/submit.test.ts _?multisi[g](note)? 3 tests the same instance flag read, rewritten with it
 EOF
 )
 

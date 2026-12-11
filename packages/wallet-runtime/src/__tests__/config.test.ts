@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { parseDeploymentRef } from "@hisoka/howl-protocol";
-import { MAX_OCCURRENCES_PER_TAG } from "@hisoka/wallets";
 import {
   HARDHAT_CHAIN_CONFIG,
   validateChainConfig,
@@ -25,7 +24,6 @@ function valid(): Record<string, unknown> {
     },
     logRangeBlocks: 2_000,
     maxReorgBlocks: 128,
-    maxOccurrencesPerTag: 1_000,
     rpcTimeoutMs: 15_000,
   };
 }
@@ -61,7 +59,6 @@ describe("chain config", () => {
     "confirmations",
     "logRangeBlocks",
     "maxReorgBlocks",
-    "maxOccurrencesPerTag",
     "rpcTimeoutMs",
   ])("rejects a config missing %s", (field: string) => {
     const input = valid();
@@ -96,13 +93,6 @@ describe("chain config", () => {
     const input = valid();
     (input.confirmations as Record<string, unknown>).counterAdvance = bad;
     rejects(input, "config.confirmations.counterAdvance");
-  });
-
-  it("rejects an occurrence cap above the wallets bound", () => {
-    rejects(
-      { ...valid(), maxOccurrencesPerTag: MAX_OCCURRENCES_PER_TAG + 1 },
-      "config.maxOccurrencesPerTag",
-    );
   });
 
   it.each([
