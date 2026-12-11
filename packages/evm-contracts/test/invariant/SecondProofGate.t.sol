@@ -157,6 +157,70 @@ contract SecondProofGateTest is GuardsFixture {
         );
     }
 
+    /// @dev A removal during the council's suspension ends it in the registry too, so no one can later lift it and
+    ///      have the pool read the empty slot's zero write as a fresh suspension that opens an episode.
+    function test_aRemovalEndsTheSuspensionSoNoLiftOpensAnEpisode() public {
+        vm.prank(COUNCIL);
+        registry.suspend(address(second));
+        vm.prank(governor);
+        registry.remove(address(second));
+        require(
+            registry.suspendedUntil(CIRCUIT_DUAL_PROOF) == 0,
+            "the removal left the suspension recorded"
+        );
+        (, uint256 nextHardPauseAt, , , , uint256 closureEndsAt, ) = guards
+            .exitState();
+        require(
+            closureEndsAt == block.timestamp,
+            "the removal did not end the episode it emptied"
+        );
+        vm.warp(nextHardPauseAt);
+        vm.prank(EOA);
+        (bool ok, ) = address(registry).call(
+            abi.encodeCall(
+                VerifierRegistry.liftSuspension,
+                (CIRCUIT_DUAL_PROOF)
+            )
+        );
+        require(!ok, "a stranger lifted a removed verifier's suspension");
+        (, , , , , uint256 endsAfter, ) = guards.exitState();
+        require(endsAfter == closureEndsAt, "a stranger opened an episode");
+        vm.prank(COUNCIL);
+        pool.hardPause();
+    }
+
+    /// @dev After the kernel freeze, switching the gate off needs the same public announcement as switching it on.
+    function test_removingTheLiveSecondVerifierAfterTheKernelFreezeNeedsItsAnnouncement()
+        public
+    {
+        vm.warp(block.timestamp + 731 days);
+        pool.freezeKernel();
+        bytes memory call = abi.encodeCall(
+            VerifierRegistry.remove,
+            (address(second))
+        );
+        vm.prank(governor);
+        (bool ok, bytes memory err) = address(registry).call(call);
+        require(
+            !ok &&
+                bytes4(err) == VerifierRegistry.AdditionNotAnnounced.selector,
+            "the gate was switched off unannounced after the kernel freeze"
+        );
+        vm.prank(governor);
+        registry.announce(keccak256(call));
+        vm.warp(block.timestamp + registry.POST_FREEZE_MIN_DELAY() - 1);
+        vm.prank(governor);
+        (ok, ) = address(registry).call(call);
+        require(!ok, "the gate was switched off before its announced delay");
+        vm.warp(block.timestamp + 1);
+        vm.prank(governor);
+        registry.remove(address(second));
+        require(
+            pool.verifier(CIRCUIT_DUAL_PROOF) == address(0),
+            "an announced removal left the gate on"
+        );
+    }
+
     function test_aReplacementVoidsTheOldVerifiersRecords() public {
         bytes32[] memory pi = withdrawStatement(EOA, 1_500e18);
         _record(pi);

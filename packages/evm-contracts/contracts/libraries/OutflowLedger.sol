@@ -4,7 +4,7 @@ pragma solidity ^0.8.25;
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
 import {ExitControls, BPS, FREEZE_POWER_LIFETIME, FREEZE_SPACING, FREEZE_WINDOW, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION, HATCH_RATE_BPS, HATCH_WINDOW} from "../exit/ExitControls.sol";
-import {ExitQueue} from "../exit/ExitQueue.sol";
+import {EXIT_QUEUE_MAX_DELAY, ExitQueue} from "../exit/ExitQueue.sol";
 import {IPoolGuards} from "../interfaces/IPoolGuards.sol";
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 import {CIRCUIT_DUAL_PROOF} from "./CircuitIds.sol";
@@ -41,6 +41,8 @@ library OutflowLedger {
     uint256 private constant MAX_AMOUNT = type(uint128).max;
     bytes32 private constant UPGRADER_ROLE = keccak256("UPGRADER_ROLE");
     bytes32 private constant FREEZER_ROLE = keccak256("FREEZER_ROLE");
+    bytes32 private constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+    bytes32 private constant HARD_PAUSER_ROLE = keccak256("HARD_PAUSER_ROLE");
 
     /// @dev Pay `value` of `asset` from the pool to `to`, at once or through the exit queue, or refuse it with the room
     ///      left and the next window's start. For a payout no proof stands behind (an escrow refund), so the
@@ -236,6 +238,8 @@ library OutflowLedger {
         DarkPool.FreezeState storage f = $.freeze;
         if (selector == IPoolGuards.freeze.selector) {
             _requireRole(FREEZER_ROLE);
+            if (_hasRole(PAUSER_ROLE) || _hasRole(HARD_PAUSER_ROLE))
+                revert ExitControls.FreezerHoldsPause(msg.sender);
             _requireFreezable(f);
             (bytes32 trigger, bytes32 evidenceHash) = abi.decode(
                 args,
@@ -303,7 +307,7 @@ library OutflowLedger {
             uint256 latest = f.sunsetAt == 0
                 ? block.timestamp + FREEZE_POWER_LIFETIME
                 : f.sunsetAt - 1;
-            if (sunsetAt > latest)
+            if (sunsetAt == 0 || sunsetAt > latest)
                 revert ExitControls.FreezeSunsetRefused(sunsetAt, latest);
             f.sunsetAt = uint64(sunsetAt);
             emit ExitControls.FreezeSunsetSet(sunsetAt);
@@ -358,7 +362,8 @@ library OutflowLedger {
             address queue = abi.decode(args, (address));
             if (
                 queue.code.length == 0 ||
-                ExitQueue(queue).pool() != address(this)
+                ExitQueue(queue).pool() != address(this) ||
+                ExitQueue(queue).delay() > EXIT_QUEUE_MAX_DELAY
             ) revert DarkPool.ExitQueueNotBound(queue);
             emit DarkPool.ExitQueueSet($.queue, queue);
             $.queue = queue;

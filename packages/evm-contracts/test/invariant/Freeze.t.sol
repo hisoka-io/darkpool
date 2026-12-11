@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
+import {DarkPool} from "../../contracts/DarkPool.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
+import {ExitQueue} from "../../contracts/exit/ExitQueue.sol";
 import {GuardsFixture} from "./GuardsFixture.sol";
 
 /**
@@ -284,6 +286,25 @@ contract FreezeTest is GuardsFixture {
         require(!pool.paused(), "an inner node froze the pool");
     }
 
+    /// @dev One holder never carries a pause level and the freeze: a pause holder granted FREEZER_ROLE is refused.
+    function test_aPauseHolderCannotFreeze() public {
+        address[2] memory holders = [GUARDIAN, COUNCIL];
+        for (uint256 i; i < holders.length; ++i) {
+            pool.grantRole(FREEZER_ROLE, holders[i]);
+            vm.prank(holders[i]);
+            (bool ok, bytes memory err) = address(pool).call(
+                abi.encodeCall(guards.freeze, (TRIGGER, EVIDENCE))
+            );
+            require(
+                !ok &&
+                    selectorOf(err) == ExitControls.FreezerHoldsPause.selector,
+                "a pause holder froze the pool"
+            );
+        }
+        require(!pool.paused(), "a refused freeze paused the pool");
+        _freeze();
+    }
+
     /// @dev Someone who copies a reveal can only raise the freeze its commitment bound: another trigger fails.
     function test_aRevealIsBoundToItsTriggerAndEvidence() public {
         guards.commitFreeze(commitment(3, TRIGGER, EVIDENCE));
@@ -336,5 +357,77 @@ contract FreezeSunsetTest is GuardsFixture {
         vm.prank(SAFE);
         guards.freeze(keccak256("C1"), bytes32(0));
         require(pool.paused(), "a freeze inside the power's life failed");
+    }
+
+    /// @dev Zero is the unset state, so once a sunset is set zero is refused: passing through it would let the next
+    ///      call take the first-time bound again and move the sunset later, or revive the power after it ended.
+    function test_aSetSunsetNeverReturnsToZeroOrMovesLater() public {
+        (bool ok, ) = address(pool).call(
+            abi.encodeCall(guards.setFreezeSunset, (uint64(0)))
+        );
+        require(!ok, "a zero sunset was accepted as the first");
+        uint64 first = uint64(block.timestamp + 200 days);
+        guards.setFreezeSunset(first);
+        vm.warp(block.timestamp + 100 days);
+        (ok, ) = address(pool).call(
+            abi.encodeCall(guards.setFreezeSunset, (uint64(0)))
+        );
+        require(!ok, "a set sunset returned to zero");
+        (ok, ) = address(pool).call(
+            abi.encodeCall(
+                guards.setFreezeSunset,
+                (uint64(block.timestamp + 365 days))
+            )
+        );
+        require(!ok, "a set sunset moved later");
+        vm.warp(first);
+        (ok, ) = address(pool).call(
+            abi.encodeCall(guards.setFreezeSunset, (uint64(0)))
+        );
+        require(!ok, "an ended power was reset to zero");
+        (ok, ) = address(pool).call(
+            abi.encodeCall(
+                guards.setFreezeSunset,
+                (uint64(block.timestamp + 365 days))
+            )
+        );
+        require(!ok, "an ended power was revived");
+        vm.prank(SAFE);
+        (ok, ) = address(pool).call(
+            abi.encodeCall(guards.freeze, (keccak256("C1"), bytes32(0)))
+        );
+        require(!ok, "a freeze started after the sunset");
+        (, , uint64 sunsetAt, ) = guards.freezeState();
+        require(sunsetAt == first, "the sunset moved");
+    }
+}
+
+/// @dev A queue that reports this pool but a delay past one closure episode, which ExitQueue's constructor refuses.
+contract LongDelayQueue {
+    address public immutable pool;
+    uint256 public constant delay = 72 hours + 1;
+
+    constructor(address pool_) {
+        pool = pool_;
+    }
+}
+
+/// @dev Governance binds only a queue of this pool whose delay is at most one closure episode.
+contract QueueBindingTest is GuardsFixture {
+    function test_aQueueAboveTheMaximumDelayIsRefused() public {
+        address longQueue = address(new LongDelayQueue(address(pool)));
+        (bool ok, bytes memory err) = address(pool).call(
+            abi.encodeCall(guards.setExitQueue, (longQueue))
+        );
+        require(
+            !ok && selectorOf(err) == DarkPool.ExitQueueNotBound.selector,
+            "a queue above the maximum delay was bound"
+        );
+        address atMax = address(new ExitQueue(address(pool), 72 hours));
+        guards.setExitQueue(atMax);
+        require(
+            guards.exitQueue() == atMax,
+            "a queue at the maximum delay was refused"
+        );
     }
 }

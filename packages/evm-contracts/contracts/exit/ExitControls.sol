@@ -84,6 +84,7 @@ abstract contract ExitControls is
     error FreezeRevealTooEarly(uint256 committedAtBlock);
     error FreezeSecretSpent(bytes32 leaf);
     error FreezeSecretUnknown(bytes32 leaf);
+    error FreezerHoldsPause(address account);
 
     event HardPaused(address indexed by, uint256 until);
     event HardPauseLifted(address indexed by);

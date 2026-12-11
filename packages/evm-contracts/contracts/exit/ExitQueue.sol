@@ -4,6 +4,8 @@ pragma solidity ^0.8.25;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
+uint256 constant EXIT_QUEUE_MAX_DELAY = 72 hours;
+
 /**
  * @title ExitQueue
  * @notice Holds the payouts the pool books past its instant outflow budget and pays each one to its recorded
@@ -19,7 +21,7 @@ contract ExitQueue {
     using SafeERC20 for IERC20;
 
     /// @notice The longest delay a queue may carry: one closure episode.
-    uint256 public constant MAX_DELAY = 72 hours;
+    uint256 public constant MAX_DELAY = EXIT_QUEUE_MAX_DELAY;
 
     /// @notice The only contract that may book a payout.
     address public immutable pool;

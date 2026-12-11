@@ -2,13 +2,14 @@
 pragma solidity ^0.8.25;
 
 /// @notice The guard calls DarkPool serves through its fallback (OutflowLedger.dispatch): the freeze, the second
-///         proof records, the outflow ledger's settings and views, and the exit views. Their errors and events are declared on DarkPool and
-///         ExitControls, whose address raises and emits them.
+///         proof records, the outflow ledger's settings and views, and the exit views. Their errors and events are
+///         declared on DarkPool and ExitControls, whose address raises and emits them.
 interface IPoolGuards {
     /// @notice Raise a freeze for FREEZE_WINDOW: deposits, transfers, splits, joins, settlements and escrowed payments
     ///         stop as under a soft pause, and exits and escrow completions are held only inside the shared closure
-    ///         episode, which this opens or joins. It lapses by itself. Refused after the power's sunset, before the spacing after the last freeze
-    ///         ends, and while one runs. FREEZER_ROLE only (the freeze Safe).
+    ///         episode, which this opens or joins. It lapses by itself. Refused after the power's sunset, before the
+    ///         spacing after the last freeze ends, and while one runs. FREEZER_ROLE only (the freeze Safe), and never
+    ///         a holder of PAUSER_ROLE or HARD_PAUSER_ROLE.
     /// @param trigger The published trigger condition this freeze answers.
     /// @param evidenceHash keccak256 of the evidence bundle the trigger note names.
     function freeze(bytes32 trigger, bytes32 evidenceHash) external;
@@ -35,7 +36,8 @@ interface IPoolGuards {
     function unfreeze() external;
 
     /// @notice Set the freeze power's sunset: at most FREEZE_POWER_LIFETIME from now the first time, then only
-    ///         earlier. Governance only (UPGRADER_ROLE, the timelock). Zero, the start, means no freeze can be raised.
+    ///         earlier, never zero. Governance only (UPGRADER_ROLE, the timelock). Until the first call the sunset is
+    ///         zero and no freeze can be raised.
     function setFreezeSunset(uint64 sunsetAt) external;
 
     /// @notice Set the Merkle root of the two-share one-time freeze secrets. Governance only (UPGRADER_ROLE).
@@ -76,8 +78,9 @@ interface IPoolGuards {
         uint128 dailyLimit
     ) external;
 
-    /// @notice Point later bookings at `queue`, an ExitQueue bound to this pool. Earlier bookings stay where they
-    ///         are. Governance only (UPGRADER_ROLE, the timelock).
+    /// @notice Point later bookings at `queue`, a queue bound to this pool whose delay is at most ExitQueue.MAX_DELAY.
+    ///         Earlier bookings stay where they are. Governance only (UPGRADER_ROLE, the timelock); the pool cannot
+    ///         check the queue's code, so this call carries the trust of an implementation upgrade.
     function setExitQueue(address queue) external;
 
     /// @notice The configured instant budget and daily limit of `asset`; zero means the floor alone.

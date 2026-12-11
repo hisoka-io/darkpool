@@ -424,8 +424,8 @@ contract VerifierRegistry {
 
     /// @notice Remove an entry for good. A live entry leaves its circuit held shut; an exit circuit's live entry
     ///         cannot be removed, only suspended or replaced through `activate`. The second proof's live entry is
-    ///         removed by the governor only, since its removal relaxes a check: the pool's slot empties and no second
-    ///         proof is required.
+    ///         removed by the governor only, under the same delay rules as an activation, since its removal relaxes
+    ///         a check: the pool's slot empties, any suspension of it ends, and no second proof is required.
     function remove(address verifier) external onlyGuardianOrGovernor {
         Entry storage e = entries[verifier];
         if (e.status != Status.Active) revert NotActive(verifier);
@@ -433,13 +433,16 @@ contract VerifierRegistry {
         bool wasLive = liveVerifier[c] == verifier;
         if (wasLive && isExitCircuit(c))
             revert ExitVerifierProtected(c, verifier);
-        if (wasLive && c == CIRCUIT_DUAL_PROOF && msg.sender != governor)
-            revert NotGovernor(msg.sender);
+        if (wasLive && c == CIRCUIT_DUAL_PROOF) {
+            if (msg.sender != governor) revert NotGovernor(msg.sender);
+            _requireGovernorDelay();
+        }
         e.status = Status.Removed;
         emit VerifierRemoved(verifier, c, wasLive, msg.sender);
         if (wasLive) {
             IVerifierSlots p = _boundPool();
             liveVerifier[c] = address(0);
+            suspendedUntil[c] = 0;
             p.setVerifier(c, heldShutVerifier);
         }
     }
@@ -606,8 +609,9 @@ contract VerifierRegistry {
 
     /// @notice Clear a suspension: the governor or the security council at any time, which reopens the circuit
     ///         early, and anyone once it has ended, when the pool has already reopened the circuit by itself.
-    /// @dev The pool reads a zero write as a suspension. A suspended circuit's live verifier is never zero
-    ///      (`suspend` needs it live and `remove` refuses an exit circuit's live entry), so this write only reopens.
+    /// @dev The pool reads a zero write as a suspension. A suspended circuit's live verifier is never zero (`suspend`
+    ///      needs it live, `remove` refuses an exit circuit's live entry and clears the suspension of the second
+    ///      proof's), so this write only reopens.
     function liftSuspension(uint256 circuitId) external {
         if (circuitId >= CIRCUIT_COUNT) revert UnknownCircuitId(circuitId);
         uint64 until = suspendedUntil[circuitId];

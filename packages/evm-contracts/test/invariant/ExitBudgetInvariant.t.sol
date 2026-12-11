@@ -20,6 +20,12 @@ import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {RevertingVerifier} from "../../contracts/verifiers-stub/RevertingVerifier.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
+/// @dev forge's invariant selector filter shape (forge-std StdInvariant.FuzzSelector).
+struct FuzzSelector {
+    address addr;
+    bytes4[] selectors;
+}
+
 interface Vm {
     function warp(uint256 newTimestamp) external;
 
@@ -163,6 +169,16 @@ contract ExitBudgetHandler {
     bool public freezeOutOfBounds;
     /// @dev The earliest next freeze as the rule states it, kept apart from the pool's own record.
     uint256 public ghostNextFreeze;
+    /// @dev The freeze power's sunset as the rule allows it to move: set once, then only earlier, never back to zero.
+    uint256 public ghostSunset;
+    bool public sunsetMovedLater;
+    bool public gateRemovalOutOfBounds;
+    bool public strayLiftOpenedAnEpisode;
+    bool public secretMisbehaved;
+    uint256 public secretFreezes;
+    uint256 public gateRemovals;
+    uint256 internal constant SECRETS = 4;
+    bool[SECRETS] internal secretSpent;
     constructor(
         DarkPool _pool,
         VerifierRegistry _registry,
@@ -432,11 +448,159 @@ contract ExitBudgetHandler {
 
     function liftGate(uint8 role) external power {
         bool before = _anyClosed();
+        bool gateLive = registry.liveVerifier(CIRCUIT_DUAL_PROOF) != address(0);
         vm.prank(_role(role));
         try registry.liftSuspension(CIRCUIT_DUAL_PROOF) {
+            if (!gateLive) strayLiftOpenedAnEpisode = true;
             _modelReopenGate();
         } catch {}
         _observe(before);
+    }
+
+    /// @dev Any role tries to remove the live second verifier: only the governor may, and the removal empties the
+    ///      pool's slot and ends the registry's record of any suspension, so no later lift reads it as a new one.
+    function removeGate(uint8 role) external power {
+        bool before = _anyClosed();
+        address live = registry.liveVerifier(CIRCUIT_DUAL_PROOF);
+        if (live == address(0)) return;
+        address caller = _role(role);
+        vm.prank(caller);
+        try registry.remove(live) {
+            ++gateRemovals;
+            if (
+                caller != governor ||
+                pool.verifier(CIRCUIT_DUAL_PROOF) != address(0) ||
+                registry.suspendedUntil(CIRCUIT_DUAL_PROOF) != 0
+            ) gateRemovalOutOfBounds = true;
+            _modelReopenGate();
+        } catch {}
+        _observe(before);
+    }
+
+    /// @dev Governance (or another role, which must fail) moves the freeze power's sunset to a fuzzed value: zero,
+    ///      later, the same, or rarely earlier, so most runs keep the power alive.
+    function setFreezeSunset(
+        uint8 role,
+        uint8 pick,
+        uint32 delta
+    ) external power {
+        (, , uint64 current, ) = IPoolGuards(address(pool)).freezeState();
+        uint256 target;
+        uint256 kind = pick % 16;
+        if (kind == 0) target = 0;
+        else if (kind < 6) target = uint256(current) + 1 + delta;
+        else if (kind < 11) target = current;
+        else if (kind < 15) target = block.timestamp + 365 days;
+        else if (current > 30 days + 1)
+            target = uint256(current) - 1 - (delta % 30 days);
+        else target = current;
+        vm.prank(_role(role));
+        try IPoolGuards(address(pool)).setFreezeSunset(uint64(target)) {
+            (, , uint64 sunsetAt, ) = IPoolGuards(address(pool)).freezeState();
+            uint256 prior = ghostSunset == 0 ? current : ghostSunset;
+            if (sunsetAt == 0 || sunsetAt >= prior || _role(role) != admin)
+                sunsetMovedLater = true;
+            ghostSunset = sunsetAt;
+        } catch {}
+    }
+
+    /// @dev Anyone commits and then reveals one of the four one-time secrets: it raises the freeze under the same
+    ///      window, spacing and sunset rules as the Safe's freeze, and never works twice.
+    function freezeBySecret(uint8 index, uint8 role) external power {
+        bool before = _anyClosed();
+        uint256 i = index % SECRETS;
+        (bytes32 one, bytes32 two) = secretShares(i);
+        IPoolGuards guards = IPoolGuards(address(pool));
+        guards.commitFreeze(
+            keccak256(abi.encode(one, two, keccak256("C2"), bytes32(0)))
+        );
+        vm.roll(block.number + 1);
+        (, , uint64 sunsetAt, ) = guards.freezeState();
+        (uint64 untilBefore, , , ) = guards.freezeState();
+        bool hardPauseRuns = modelHardPaused && block.timestamp < modelEnd;
+        vm.prank(_role(role));
+        try
+            guards.revealFreeze(
+                one,
+                two,
+                secretProof(i),
+                keccak256("C2"),
+                bytes32(0)
+            )
+        {
+            if (secretSpent[i]) secretMisbehaved = true;
+            secretSpent[i] = true;
+            (uint64 until, , , ) = guards.freezeState();
+            if (until == untilBefore) {
+                _observe(before);
+                return;
+            }
+            ++secretFreezes;
+            if (
+                block.timestamp < ghostNextFreeze ||
+                block.timestamp >= sunsetAt ||
+                until != block.timestamp + FREEZE_WINDOW
+            ) freezeOutOfBounds = true;
+            ghostNextFreeze = block.timestamp + FREEZE_WINDOW + FREEZE_SPACING;
+            if (
+                !hardPauseRuns &&
+                (block.timestamp < modelEnd || block.timestamp >= modelNext)
+            ) {
+                ++closingCalls;
+                _modelOpen();
+                modelHardPaused = true;
+            }
+        } catch {
+            if (!secretSpent[i]) secretMisbehaved = true;
+        }
+        _observe(before);
+    }
+
+    /// @dev Anyone records a second proof for a word no exit uses: the record moves nothing and pays nothing.
+    function recordStray(uint256 seed) external power {
+        address second = pool.verifier(CIRCUIT_DUAL_PROOF);
+        if (second == address(0)) return;
+        bytes32 word = bytes32(
+            uint256(keccak256(abi.encode(seed))) % SNARK_FIELD
+        );
+        try
+            IPoolGuards(address(pool)).recordSecondProof(
+                word,
+                SecondProofTestVerifier(second).proofFor(word)
+            )
+        {} catch {}
+    }
+
+    function secretShares(
+        uint256 i
+    ) public pure returns (bytes32 one, bytes32 two) {
+        one = keccak256(abi.encode("share one", i));
+        two = keccak256(abi.encode("share two", i));
+    }
+
+    function secretLeaf(uint256 i) public pure returns (bytes32) {
+        (bytes32 one, bytes32 two) = secretShares(i);
+        return keccak256(bytes.concat(keccak256(abi.encode(one, two))));
+    }
+
+    function secretRoot() public pure returns (bytes32) {
+        return
+            _hashPair(
+                _hashPair(secretLeaf(0), secretLeaf(1)),
+                _hashPair(secretLeaf(2), secretLeaf(3))
+            );
+    }
+
+    function secretProof(uint256 i) public pure returns (bytes32[] memory p) {
+        p = new bytes32[](2);
+        p[0] = secretLeaf(i ^ 1);
+        uint256 other = i < 2 ? 2 : 0;
+        p[1] = _hashPair(secretLeaf(other), secretLeaf(other + 1));
+    }
+
+    function _hashPair(bytes32 a, bytes32 b) internal pure returns (bytes32) {
+        return
+            a < b ? keccak256(abi.encode(a, b)) : keccak256(abi.encode(b, a));
     }
 
     /// @dev The governor makes a fresh second verifier live, which reopens a suspended gate.
@@ -969,6 +1133,7 @@ contract ExitBudgetInvariant {
         IPoolGuards(address(pool)).setFreezeSunset(
             uint64(block.timestamp + 300 days)
         );
+        IPoolGuards(address(pool)).setFreezeKeyRoot(handler.secretRoot());
         handler.wire(token, queue, address(new AcceptingRecipient()));
         handler.replace(1);
         require(
@@ -991,6 +1156,18 @@ contract ExitBudgetInvariant {
         targets[0] = address(handler);
     }
 
+    /// @dev `wire` runs once in setUp and refuses every later call, so fuzzing it only wastes calls.
+    function excludeSelectors()
+        public
+        view
+        returns (FuzzSelector[] memory excluded)
+    {
+        excluded = new FuzzSelector[](1);
+        bytes4[] memory selectors = new bytes4[](1);
+        selectors[0] = ExitBudgetHandler.wire.selector;
+        excluded[0] = FuzzSelector(address(handler), selectors);
+    }
+
     function invariant_noExitClosedPastItsEpisodeBudget() public view {
         require(
             !handler.overran(),
@@ -1005,8 +1182,9 @@ contract ExitBudgetInvariant {
         );
     }
 
-    /// @dev The guardian, which also holds the soft pause, the governor and the admin never close an exit; the
-    ///      freeze Safe closes exits only through the shared episode, which the episode model checks.
+    /// @dev Of the role holders, the guardian, which also holds the soft pause, the governor and the admin never
+    ///      close an exit through a suspension. The freeze Safe and anyone holding a freeze secret close exits only
+    ///      through the shared episode, which the episode model and the freeze invariant check.
     function invariant_onlyTheCouncilOrTheFreezeSafeClosesAnExit() public view {
         require(
             !handler.closedByNonCouncil(),
@@ -1020,10 +1198,12 @@ contract ExitBudgetInvariant {
         require(!handler.limitBreach(), "a window's outflow passed its budget");
     }
 
-    /// @dev No exit waits past its stated bound: every refusal is a closure inside the episode, the hatch under a
-    ///      pause, the window's room, or a missing or suspended second proof on a booking; and every booking pays
-    ///      once its fixed delay has passed.
-    function invariant_noExitWaitsPastItsBound() public view {
+    /// @dev Every refused exit is refused for a reason the model allows at that moment: a closure inside the
+    ///      episode, the hatch under a pause, the window's room, or a missing or suspended second proof on a booking;
+    ///      and every booking pays once its fixed delay has passed. This bounds why an exit waits, not how long: the
+    ///      wait follows from these reasons as docs/design/guards.md section 3 derives it, and a missing second
+    ///      proof waits for whoever produces one.
+    function invariant_everyExitRefusalHasAnAllowedReason() public view {
         require(
             !handler.exitRefusedOutsideItsBound(),
             "an exit was refused for a reason outside its bound"
@@ -1050,11 +1230,43 @@ contract ExitBudgetInvariant {
         );
     }
 
-    /// @dev Only the freeze Safe freezes, never before the spacing or after the sunset, always for FREEZE_WINDOW.
+    /// @dev Only the freeze Safe or a revealed secret freezes, never before the spacing or after the sunset, always
+    ///      for FREEZE_WINDOW; each secret works once.
     function invariant_freezeKeepsItsWindowSpacingAndSunset() public view {
         require(
             !handler.freezeOutOfBounds(),
             "a freeze broke its window, spacing, sunset or holder"
+        );
+        require(
+            !handler.secretMisbehaved(),
+            "a freeze secret worked twice or a fresh one was refused"
+        );
+    }
+
+    /// @dev Only governance moves the sunset, and only earlier: never later, never back to zero.
+    function invariant_freezeSunsetOnlyMovesEarlier() public view {
+        require(
+            !handler.sunsetMovedLater(),
+            "the freeze sunset moved later, returned to zero or moved by another holder"
+        );
+        uint256 ghost = handler.ghostSunset();
+        (, , uint64 sunsetAt, ) = IPoolGuards(address(pool)).freezeState();
+        require(
+            ghost == 0 || sunsetAt == ghost,
+            "the pool's sunset left the ghost's"
+        );
+    }
+
+    /// @dev Only the governor removes the live second verifier; the removal empties the slot and clears the
+    ///      registry's suspension record, and no lift ever succeeds with no live second verifier.
+    function invariant_gateRemovalEndsItsSuspension() public view {
+        require(
+            !handler.gateRemovalOutOfBounds(),
+            "a gate removal left its slot, its suspension or was made by another holder"
+        );
+        require(
+            !handler.strayLiftOpenedAnEpisode(),
+            "a lift with no live second verifier passed"
         );
     }
 
@@ -1096,6 +1308,51 @@ contract ExitBudgetInvariant {
                 "an exit circuit's slot left its live verifier"
             );
         }
+    }
+
+    /// @dev Drives the governance paths of the freeze and the gate once each, so the fuzzed runs are known to reach
+    ///      them: the sunset refused at zero and later and accepted earlier, a secret raise and its refused reuse, the
+    ///      gate suspended, its removal refused to the guardian and made by the governor, and a stray lift refused.
+    function test_handlerDrivesTheSunsetTheSecretAndTheGateRemoval() public {
+        (, , uint64 sunsetBefore, ) = IPoolGuards(address(pool)).freezeState();
+        handler.setFreezeSunset(4, 0, 0);
+        handler.setFreezeSunset(4, 1, 1);
+        handler.setFreezeSunset(4, 11, 0);
+        handler.setFreezeSunset(1, 15, 1);
+        handler.setFreezeSunset(4, 15, 1);
+        (, , uint64 sunsetAfter, ) = IPoolGuards(address(pool)).freezeState();
+        require(
+            handler.ghostSunset() == sunsetAfter &&
+                sunsetAfter == sunsetBefore - 2,
+            "only governance's earlier sunset landed"
+        );
+        handler.freezeBySecret(0, 7);
+        handler.freezeBySecret(0, 1);
+        require(
+            handler.secretFreezes() == 1 && handler.isClosed(CIRCUIT_WITHDRAW),
+            "a secret raise did not hold exits, or worked twice"
+        );
+        vm.warp(block.timestamp + FREEZE_WINDOW + 1);
+        handler.suspendGate(0);
+        handler.removeGate(1);
+        handler.removeGate(2);
+        handler.liftGate(7);
+        handler.recordStray(1);
+        require(
+            handler.gateRemovals() == 1 &&
+                pool.verifier(CIRCUIT_DUAL_PROOF) == address(0),
+            "the governor's removal did not empty the gate"
+        );
+        require(
+            !handler.sunsetMovedLater() &&
+                !handler.secretMisbehaved() &&
+                !handler.gateRemovalOutOfBounds() &&
+                !handler.strayLiftOpenedAnEpisode() &&
+                !handler.freezeOutOfBounds() &&
+                !handler.modelMismatch() &&
+                !handler.fundsMovedByAPower(),
+            "a governance path broke its rule"
+        );
     }
 
     function test_handlerSeesTheRuleExitAndTheWithdrawCoupling() public {
