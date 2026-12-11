@@ -4,7 +4,10 @@ import { ethers, upgrades } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import {
   DarkPool__factory,
+  type ActionBatcher,
   type DarkPool,
+  type Keystore,
+  type MockERC20,
   type PriorVerifierRegistry,
   type TimelockController,
   type VerifierRegistry,
@@ -17,6 +20,12 @@ import {
   KEYSTORE_WINDOW,
   OPEN_CONTEXT,
   STATEMENT_LENGTH,
+  assetId,
+  currentSpendWords,
+  depositStatement,
+  feeActionParams,
+  feeIntentHash,
+  spendStatement,
 } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
@@ -26,6 +35,9 @@ const CIRCUIT_COUNT = CIRCUIT_POSTING + 1;
 const EXITS = [WITHDRAW] as const;
 const PROOF_SYSTEM = ethers.id("test.stub");
 const GAS = { gasLimit: 3_000_000 };
+const FEE_DEPOSIT = 1_000n;
+const FEE = 7n;
+const PAYMENT_ID = ethers.id("relayer payment");
 
 async function deployContract(name: string, args: unknown[] = []) {
   const c = await (await ethers.getContractFactory(name)).deploy(...args);
@@ -584,6 +596,106 @@ describe("Exit lock B: an exit slot takes only the writing registry's live verif
     )
       .to.emit(f.pool, "VerifierUpdated")
       .withArgs(WITHDRAW, f.stubs[WITHDRAW], replacement);
+  });
+
+  it("checks a fee withdraw with the replacement withdraw verifier, refusing a proof only the old stub accepted", async function () {
+    const f = await loadFixture(deployCurrent);
+    const poolAddr = await f.pool.getAddress();
+    const token = (await deployContract("MockERC20", [
+      "Fee",
+      "FEE",
+      18,
+    ])) as unknown as MockERC20;
+    const tokenAddr = await token.getAddress();
+    const batcher = (await deployContract(
+      "ActionBatcher",
+    )) as unknown as ActionBatcher;
+    const recipient = await (
+      await deployContract("AcceptingRecipient")
+    ).getAddress();
+    await (await token.mint(await batcher.getAddress(), FEE_DEPOSIT)).wait();
+    const keystore = (await ethers.getContractAt(
+      "Keystore",
+      (await f.pool.spendContext())[0],
+    )) as unknown as Keystore;
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+
+    const depositPi = await depositStatement(f.pool, tokenAddr, FEE_DEPOSIT);
+    const intent = feeIntentHash(
+      BigInt(depositPi[0]),
+      BigInt(depositPi[3]),
+      PAYMENT_ID,
+    );
+    const w = await currentSpendWords(f.pool, keystore);
+    w.actionParams = feeActionParams(recipient, intent);
+    const fee = spendStatement(CIRCUIT.WITHDRAW, w, {
+      recipient,
+      value: FEE,
+      asset: assetId(tokenAddr, chainId),
+      intent,
+    });
+    expect(fee.length).to.equal(STATEMENT_LENGTH[CIRCUIT.WITHDRAW]);
+    const proof = ethers.hexlify(ethers.randomBytes(64));
+    const replacement = await (
+      await deployContract("PinnedProofVerifier", [
+        ethers.keccak256(proof),
+        ethers.keccak256(ethers.concat(fee)),
+      ])
+    ).getAddress();
+    await expect(
+      governBatch(f, [
+        await registryCall(
+          f,
+          f.registry.interface.encodeFunctionData("register", [
+            {
+              verifier: replacement,
+              circuitId: WITHDRAW,
+              statementVersion: 1,
+              proofSystem: PROOF_SYSTEM,
+              keyHash: ethers.id("fee replacement"),
+            },
+            proof,
+            fee,
+          ]),
+        ),
+        await registryCall(
+          f,
+          f.registry.interface.encodeFunctionData("activate", [replacement]),
+        ),
+      ]),
+    )
+      .to.emit(f.pool, "VerifierUpdated")
+      .withArgs(WITHDRAW, f.stubs[WITHDRAW], replacement);
+
+    const depositThenFee = (feeProof: string) =>
+      batcher.run(
+        [tokenAddr, poolAddr, poolAddr],
+        [
+          token.interface.encodeFunctionData("approve", [
+            poolAddr,
+            FEE_DEPOSIT,
+          ]),
+          f.pool.interface.encodeFunctionData("deposit", [
+            "0x",
+            depositPi,
+            OPEN_CONTEXT,
+          ]),
+          f.pool.interface.encodeFunctionData("withdrawFee", [
+            feeProof,
+            fee,
+            OPEN_CONTEXT,
+            PAYMENT_ID,
+          ]),
+        ],
+      );
+    await expect(
+      depositThenFee(ethers.hexlify(ethers.randomBytes(64))),
+    ).to.be.revertedWithCustomError(f.pool, "InvalidProof");
+    await expect(depositThenFee(proof)).to.changeTokenBalance(
+      token,
+      recipient,
+      FEE,
+    );
   });
 
   it("refuses a writer that reports another live verifier or cannot answer, and leaves non-exit slots to the role", async function () {
