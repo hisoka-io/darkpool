@@ -205,6 +205,33 @@ interface GasRow {
   readonly proveMs?: number;
 }
 
+/** A gas row, with whether its transaction also saved a tree root (the count-or-time checkpoint). */
+interface ReportedGasRow extends GasRow {
+  readonly rootCheckpoint: boolean;
+}
+
+/** Marks each row whose receipt carries the pool's CheckpointSaved, so rows compare only with the same flag. */
+async function withCheckpoints(
+  rows: readonly GasRow[],
+  poolAddr: string,
+): Promise<ReportedGasRow[]> {
+  const checkpointSaved = ethers.id("CheckpointSaved(bytes32,uint256)");
+  const reported: ReportedGasRow[] = [];
+  for (const row of rows) {
+    const receipt = await ethers.provider.getTransactionReceipt(row.txHash);
+    if (receipt === null) {
+      throw new RehearsalMismatch(`${row.step}: no receipt for ${row.txHash}`);
+    }
+    reported.push({
+      ...row,
+      rootCheckpoint: receipt.logs.some(
+        (log) => log.address === poolAddr && log.topics[0] === checkpointSaved,
+      ),
+    });
+  }
+  return reported;
+}
+
 const checks: Check[] = [];
 const gas: GasRow[] = [];
 
@@ -2238,7 +2265,7 @@ async function main(): Promise<void> {
       {
         chainId: Number(chainId),
         tokens: { give: tokenAddr, want: wantAddr },
-        gas,
+        gas: await withCheckpoints(gas, poolAddr),
         checks,
       },
       null,
