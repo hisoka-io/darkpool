@@ -349,11 +349,9 @@ fn a_minted_note_and_a_completed_one_use_different_streams() {
 }
 
 global KAT_ASSET: Field = 0x11234567890123456789012345678901234567890;
-// The payee's recovery word: keys.nr's KAT_TAG, H_RECOVERY([0x7e5c0e, 0]).
-global KAT_PAYEE_TAG: Field = 0x221b8757ee2cae023850ade2621e292302adc3a68359d1db9487eee6ae6838bc;
-global KAT_PARTIAL_CT_0: Field = 0x13bfae354deeb751fe55b58e9328159f20ad5b7c97d99b93ede77d4fc37dd630;
-global KAT_PARTIAL_CT_1: Field = 0x1429dd0d8613860539c628e68905b9149dc0855834f3953131301b8db6e8682c;
-global KAT_COMPLETED_CT_0: Field =
-    0x13bfae354deeb751fe55b58fa55c6c17b0bf8fd31069adc844600d61f7d44ec0;
-global KAT_COMPLETED_CT_1: Field =
-    0x1429dd0d8613860539c628e68905b9149dc0855834f3953131301b8db6e86854;
+// The payee's owner tag: the circuit fixtures' PAYEE_TAG, so the partial note is the transfer fixture's payment.
+global KAT_PAYEE_TAG: Field = 0x5e0002;
+global KAT_PARTIAL_CT_0: Field = 0x08e3cd31a30f20d87953f232189770027497ee96bf39fa292d36f5ddadcdbfd2;
+global KAT_PARTIAL_CT_1: Field = 0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9ee2;
+global KAT_COMPLETED_CT_0: Field = 0x08e3cd31a30f20d87953f2332acbc67b04aa22ed37ca0c5d83af85efe2243862;
+global KAT_COMPLETED_CT_1: Field = 0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9f0a;
