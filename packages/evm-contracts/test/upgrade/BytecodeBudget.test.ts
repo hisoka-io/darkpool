@@ -130,7 +130,7 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       );
     expect(tight).to.deep.equal([
       `Poseidon/Poseidon2.sol/Poseidon2.json = 24179 (98.4%)`,
-      `libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json = 24024 (97.8%)`,
+      `libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json = 24259 (98.7%)`,
     ]);
   });
 });
