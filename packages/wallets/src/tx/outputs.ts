@@ -51,6 +51,8 @@ export type NoteHolder =
       readonly kind: "account";
       readonly accountId: bigint;
       readonly blind: bigint;
+      /** `W_d` of the address the note sits at: every self output of a spend of it keeps this tag. */
+      readonly ownerTag: bigint;
     };
 
 /** A note this wallet owns, with what a spend of it needs: its place in the tree and the address `d` whose
@@ -200,13 +202,14 @@ export function holderOf(issued: IssuedAddress): NoteHolder {
     kind: "account",
     accountId: issued.account.accountId,
     blind: issued.blind,
+    ownerTag: issued.ownerTag,
   };
 }
 
 /**
  * A self output at statement position `position` of the action whose first input nullifier is `firstNullifier`,
  * owned as the circuit's `self_owner`: a key holder's own owner, or the spender's account under a fresh blind from
- * the internal key, with the spender's `NK_d.x`.
+ * the internal key, with the spender's `NK_d.x` and owner tag.
  */
 export async function selfOutputOf(
   fvk: FullViewingKey,
@@ -228,8 +231,9 @@ export async function selfOutputOf(
     owner = await accountOwner(
       await addressHandle(spender.holder.accountId, blind),
       spender.nkX,
+      spender.holder.ownerTag,
     );
-    holder = { kind: "account", accountId: spender.holder.accountId, blind };
+    holder = { ...spender.holder, blind };
   }
   const output = await mintSelfOutput(
     await changeEphemeral(tx, position),

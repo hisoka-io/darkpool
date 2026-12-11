@@ -314,9 +314,11 @@ export async function restoreAccount(
   const formsAt = new Map<bigint, IssuedAddress[]>();
   const addressScan = await scanToGap("address", async (d) => {
     const forms = [
-      await deriveAddress(gen, history.chainId, d),
+      await deriveAddress(gen, spending, history.chainId, d),
       ...(await Promise.all(
-        accountRefs.map((ref) => deriveAddress(gen, history.chainId, d, ref)),
+        accountRefs.map((ref) =>
+          deriveAddress(gen, spending, history.chainId, d, ref),
+        ),
       )),
     ];
     formsAt.set(d, forms);
@@ -477,13 +479,9 @@ export async function restoreAccount(
         const owner = await accountOwner(
           await addressHandle(spender.holder.accountId, blind),
           spender.nkX,
+          spender.holder.ownerTag,
         );
-        if (opened.note.owner === owner)
-          holder = {
-            kind: "account",
-            accountId: spender.holder.accountId,
-            blind,
-          };
+        if (opened.note.owner === owner) holder = { ...spender.holder, blind };
       }
       if (holder === null) hold(at, spender.d, "OWNER_NOT_THIS_ADDRESS");
       else accept({ opened, at, origin: "change" }, spender.d, null, holder);

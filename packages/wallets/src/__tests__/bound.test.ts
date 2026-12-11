@@ -46,7 +46,7 @@ const KAT_LEAF =
   0x17eef6ad7d0372bddde44726362c8d7200746a5a3c3b38d52bae26eb8a65aaben;
 const ASSET = 0x11234567890123456789012345678901234567890n;
 // One side of the Kage fixture swap (Noir kage_lib tests): give 60 of ASSET, a fee of 2 included, want at least 45 of
-// SWAP_WANT; the fee goes to the fixture solver (ask 5, nk 0x5e1, view key 0x71e5).
+// SWAP_WANT; the fee goes to the fixture solver (ask 5, nk 0x5e1, owner tag 0x5e0004, view key 0x71e5).
 async function swapFixture() {
   return {
     giveAssetId: ASSET,
@@ -57,6 +57,7 @@ async function swapFixture() {
     feePayeeOwner: await keyOwner(
       await fixedBase(5n),
       (await fixedBase(0x5e1n)).x,
+      0x5e0004n,
     ),
     feePayeeTag: (await fixedBase(0x71e5n)).x,
     salt: 0x5a17an,
@@ -98,9 +99,9 @@ const KAT = {
   completionActionParams:
     "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a",
   swapTerms:
-    0x27f9be7c7a4dadc492228cf0be57a4e17bed6b2787a59ae47a76f660b5a27205n,
+    0x28abb7867d04f8b4c1a9244cc15c4e73f7ede820bdb07e5ddb1241cd05660007n,
   swapActionParams:
-    "0x4beb45b54fcd87074b0010acc2bdf57e562f5bb5245cd21f0f902ae606e04a15",
+    "0x61a9655f5f0ad2786dc4657049f4a7c4dfb2cb84a79cb13a1cc0ad601325beb6",
   timeWord: 0x713fa4f000000000713fb300n,
 };
 

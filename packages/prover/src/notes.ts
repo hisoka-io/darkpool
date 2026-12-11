@@ -135,6 +135,7 @@ function spenderInput(circuit: string, s: Spender): InputMap {
   return {
     ak: point(s.ak),
     nk: field(circuit, "nk", s.nk),
+    owner_tag: field(circuit, "owner_tag", s.ownerTag),
     keystore: keystoreInput(circuit, s.keystore),
     c_mint: point(s.cMint),
     sig_r: point(s.signature.r),
@@ -153,6 +154,7 @@ export function depositInputs(i: DepositInputs, name = "deposit"): InputMap {
     ak: point(i.ak),
     handle: field(name, "handle", i.handle),
     nk_pub: point(i.nkPub),
+    owner_tag: field(name, "owner_tag", i.ownerTag),
     eph: field(name, "eph", i.eph),
   };
 }
@@ -203,6 +205,7 @@ export async function proveTransfer(i: TransferInputs): Promise<ProofData> {
     payee_ak: point(p.payeeAk),
     payee_handle: field(name, "payee handle", p.payeeHandle),
     payee_nk_x: field(name, "payee nk_x", p.payeeNkX),
+    payee_owner_tag: field(name, "payee owner_tag", p.payeeOwnerTag),
     payee_view: point(p.payeeView),
     payment_note: noteInput(name, "payment", p.note),
     payment_eph: field(name, "payment eph", p.eph),
@@ -247,6 +250,7 @@ export async function proveJoin(i: JoinInputs): Promise<ProofData> {
     ...contextInput(name, i.context),
     ak: s.ak,
     nk: s.nk,
+    owner_tag: s.owner_tag,
     keystore: s.keystore,
     c_mint: s.c_mint,
     note_a: noteInput(name, "input a", a.note),

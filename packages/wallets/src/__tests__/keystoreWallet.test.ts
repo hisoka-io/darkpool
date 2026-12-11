@@ -174,7 +174,7 @@ describe("keystore wallet rules", () => {
     const fvk = spending.fullViewingKey;
     const ivk = await incomingViewingKey(fvk);
     const gen = addressGenerationKey(ivk);
-    const issued = await deriveAddress(gen, 1n, 0n, reg.ref);
+    const issued = await deriveAddress(gen, spending, 1n, 0n, reg.ref);
     const avk = await addressViewingKey(ivk, issued);
     const reachable = [reg, fvk, ivk, gen, issued, avk].flatMap(bigints);
     for (const s of secrets) expect(reachable).not.toContain(s);

@@ -10,6 +10,7 @@ import {
   addressNullifierScalar,
   addressTweaks,
   deriveAddress,
+  groupRecoveryWords,
   incomingViewingKey,
   tweakResponse,
 } from "../keys/account.js";
@@ -37,6 +38,8 @@ export interface GroupSpendKey {
   readonly ra: bigint;
   /** `nk_g + rn_d mod q`: the nullifier scalar of every note at this address. */
   readonly nk: bigint;
+  /** The group address's closed recovery word: the owner tag every spend of its notes passes. */
+  readonly ownerTag: bigint;
   readonly owner: bigint;
 }
 
@@ -48,6 +51,7 @@ export async function groupAddress(
 ): Promise<IssuedAddress> {
   return deriveAddress(
     addressGenerationKey(await incomingViewingKey(viewing)),
+    groupRecoveryWords(viewing),
     chainId,
     d,
   );
@@ -65,7 +69,11 @@ export async function groupSpendKey(
   const { ra } = await addressTweaks(viewing.dk, at);
   const issued = await groupAddress(viewing, at.chainId, at.d);
   const nk = await addressNullifierScalar(viewing, at);
-  const owner = await keyOwner(issued.address.authority, issued.address.nkX);
+  const owner = await keyOwner(
+    issued.address.authority,
+    issued.address.nkX,
+    issued.address.recovery,
+  );
   if (owner !== issued.owner)
     throw new GroupError(
       "VIEW_MISMATCH",
@@ -76,7 +84,14 @@ export async function groupSpendKey(
       "VIEW_MISMATCH",
       `group address ${at.d}: the nullifier scalar does not match the address's NK_d`,
     );
-  return { at, authority: issued.address.authority, ra, nk, owner };
+  return {
+    at,
+    authority: issued.address.authority,
+    ra,
+    nk,
+    ownerTag: issued.address.recovery,
+    owner,
+  };
 }
 
 /** The 32-byte message each signer signs for spend message `m` (the quorum signs under `key.authority`). */

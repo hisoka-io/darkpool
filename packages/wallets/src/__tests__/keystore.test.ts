@@ -7,6 +7,8 @@ import {
   TAG_LABELS,
   accountNullifierScalar,
   accountOwner,
+  authorityWord,
+  recoveryWord,
   add,
   addressHandle,
   fixedBase,
@@ -87,7 +89,7 @@ const KAT = {
   addressNkX:
     0x1043dd984b697ba6c4861b6e33bd8bad627385a2598c7f669879663d8b521addn,
   accountOwner:
-    0x16cf2487c4e373ffd0dda7a020133c45a45b816adb2911c15d0cbe9e4f886ce5n,
+    0x24cc0676b03f534315144c53a24d5fd82cc9e5ea8f505266032b47c4c876a6d2n,
 };
 
 const tagOf = (label: string): bigint =>
@@ -431,7 +433,11 @@ describe("account owners and address points", () => {
     expect(handle).toBe(KAT.handle);
     const nkD = await fixedBase(42n);
     expect(nkD.x).toBe(KAT.addressNkX);
-    expect(await accountOwner(handle, nkD.x)).toBe(KAT.accountOwner);
+    const w = await authorityWord(
+      await fixedBase(3n),
+      await recoveryWord(0x7e5c0en, 0n),
+    );
+    expect(await accountOwner(handle, nkD.x, w)).toBe(KAT.accountOwner);
   });
 
   // Each address carries its own handle, NK_d and V_d, so two addresses of one account share no item.

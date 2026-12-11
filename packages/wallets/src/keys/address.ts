@@ -5,7 +5,7 @@ import {
   GrumpkinError,
   pointFromX,
 } from "../note/grumpkin.js";
-import { accountOwner, keyOwner } from "../note/note.js";
+import { accountOwner, authorityWord, keyOwner } from "../note/note.js";
 import { Bech32mError, decodeBech32m, encodeBech32m } from "./bech32m.js";
 import { isGrumpkinX } from "./curve.js";
 
@@ -17,6 +17,8 @@ import { isGrumpkinX } from "./curve.js";
  *   request is signed with, and the owner commits to `handle` instead.
  * - `nkX` is `NK_d.x`, word 4 of the payment ciphertext and the owner's nullifier point.
  * - `viewX` is `V_d.x`: the static discovery tag of every payment to this address and the CEK wrap key.
+ * - `recovery` is `R_d`, the address's recovery word. The owner commits to it (a key owner directly, an account owner
+ *   through `W = authorityWord(AK_d, R_d)`), so a payer that rewrites it computes an owner nobody can spend.
  */
 export interface PaymentAddress {
   readonly chainId: bigint;
@@ -24,6 +26,7 @@ export interface PaymentAddress {
   readonly nkX: bigint;
   readonly viewX: bigint;
   readonly handle: bigint | null;
+  readonly recovery: bigint;
   readonly expiry: bigint | null;
   /** Items of a type this wallet does not know and may ignore, kept so the string re-encodes exactly. */
   readonly ignoredItems: readonly AddressItem[];
@@ -34,10 +37,21 @@ export interface AddressItem {
   readonly value: Uint8Array;
 }
 
-export async function addressOwner(address: PaymentAddress): Promise<bigint> {
+/** The word the owner's third slot carries: `R_d` for a key address, `W_d = authorityWord(AK_d, R_d)` for an account
+ *  address. A witness builder passes it as the payee's (or spender's) owner tag. */
+export async function addressOwnerTag(
+  address: PaymentAddress,
+): Promise<bigint> {
   return address.handle === null
-    ? keyOwner(address.authority, address.nkX)
-    : accountOwner(address.handle, address.nkX);
+    ? address.recovery
+    : authorityWord(address.authority, address.recovery);
+}
+
+export async function addressOwner(address: PaymentAddress): Promise<bigint> {
+  const tag = await addressOwnerTag(address);
+  return address.handle === null
+    ? keyOwner(address.authority, address.nkX, tag)
+    : accountOwner(address.handle, address.nkX, tag);
 }
 
 /** The discovery tag of every payment to the address (one static tag per address). */
@@ -50,13 +64,15 @@ export const ADDRESS_VERSION = 1;
 
 // Item types, in the order a canonical string carries them. Types 0x80 to 0xff are must-understand: a wallet that
 // meets one it does not know refuses the address, so an address that asks for a behaviour (an expiry) is never paid
-// by a wallet that would ignore it. Unknown types below 0x80 are skipped.
+// by a wallet that would ignore it. Unknown types below 0x80 are skipped. RECOVERY is required and must-understand: a
+// payer that ignored it would compute an owner nobody can spend.
 export const ADDRESS_ITEM = {
   AUTHORITY: 0x01,
   NULLIFIER_X: 0x02,
   VIEW_X: 0x03,
   HANDLE: 0x04,
   EXPIRY: 0x80,
+  RECOVERY: 0x81,
 } as const;
 export const MUST_UNDERSTAND_FROM = 0x80;
 
@@ -188,6 +204,10 @@ export async function encodeAddress(address: PaymentAddress): Promise<string> {
   ];
   if (address.handle !== null)
     items.push([ADDRESS_ITEM.HANDLE, fieldItem("handle", address.handle)]);
+  items.push([
+    ADDRESS_ITEM.RECOVERY,
+    fieldItem("recovery word", address.recovery),
+  ]);
   if (address.expiry !== null) {
     if (address.expiry <= 0n || address.expiry >= TWO_POW_64)
       throw new AddressEncodeError("expiry must be in [1, 2^64)");
@@ -233,6 +253,7 @@ const FIXED_LENGTH: Record<number, number> = {
   [ADDRESS_ITEM.VIEW_X]: FIELD_BYTES,
   [ADDRESS_ITEM.HANDLE]: FIELD_BYTES,
   [ADDRESS_ITEM.EXPIRY]: EXPIRY_BYTES,
+  [ADDRESS_ITEM.RECOVERY]: FIELD_BYTES,
 };
 
 function decodedField(name: string, bytes: Uint8Array): bigint {
@@ -347,6 +368,10 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
   const viewX = decodedField("V.x", required(ADDRESS_ITEM.VIEW_X, "V.x"));
   await assertNamesPoint("NK.x", nkX);
   await assertNamesPoint("V.x", viewX);
+  const recovery = decodedField(
+    "recovery word",
+    required(ADDRESS_ITEM.RECOVERY, "recovery word"),
+  );
   const handleBytes = found.get(ADDRESS_ITEM.HANDLE);
   const expiryBytes = found.get(ADDRESS_ITEM.EXPIRY);
   const expiry = expiryBytes === undefined ? null : readBe(expiryBytes);
@@ -359,6 +384,7 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
     viewX,
     handle:
       handleBytes === undefined ? null : decodedField("handle", handleBytes),
+    recovery,
     expiry,
     ignoredItems,
   };

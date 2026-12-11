@@ -488,8 +488,8 @@ describe("group creation", () => {
     for (const seed of g.seeds) {
       const scalars: bigint[] = [];
       for (const k of [0n, 1n]) {
-        const fvk = (await seed.account(k, k === 0n ? null : 0n))
-          .fullViewingKey;
+        const spending = await seed.account(k, k === 0n ? null : 0n);
+        const fvk = spending.fullViewingKey;
         const ivk = await incomingViewingKey(fvk);
         const agk = addressGenerationKey(ivk);
         for (const tier of [fvk, ivk, agk])
@@ -500,7 +500,7 @@ describe("group creation", () => {
             (
               await addressViewingKey(
                 ivk,
-                await deriveAddress(agk, AT.chainId, d),
+                await deriveAddress(agk, spending, AT.chainId, d),
               )
             ).vd,
           );

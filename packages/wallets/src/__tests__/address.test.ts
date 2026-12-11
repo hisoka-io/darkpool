@@ -34,9 +34,9 @@ const REMOVED = [
 ];
 
 const GOLDEN_KEY_ADDRESS =
-  "hiso1qyqqqqqqqqqqqqgpyz92r3wq44sv7wkmf47aqu7w0hmk6m9ef8zqptyzqem4ynznecvd5q3qrx7mm5gewpagqetgem6d8zgj5zlgkky0eq2umy5c284rhga0u0zsxgqak7nlapcn54dq9xyfgps69t0d9jqn3zuclwd4kae2jmwp6edz0q9wa6py";
+  "hiso1qyqqqqqqqqqqqqgpyz92r3wq44sv7wkmf47aqu7w0hmk6m9ef8zqptyzqem4ynznecvd5q3qrx7mm5gewpagqetgem6d8zgj5zlgkky0eq2umy5c284rhga0u0zsxgqak7nlapcn54dq9xyfgps69t0d9jqn3zuclwd4kae2jmwp6edz0zqjqp8yz4evsst2g8t35ghvc43m2ntg3evlqast0jtjng3smyxp4gc6pv2ntz";
 // The same address assembled by hand from the key tree's golden vectors: version 1, chain id 1, then AK_d.x with its
-// odd y in the top bit, NK_d.x and V_d.x, each behind a type and a 32-byte length.
+// odd y in the top bit, NK_d.x, V_d.x and the recovery word R_d (item 0x81), each behind a type and a 32-byte length.
 const GOLDEN_KEY_PAYLOAD =
   "01" +
   "0000000000000001" +
@@ -45,13 +45,16 @@ const GOLDEN_KEY_PAYLOAD =
   "0220" +
   "19bdbdd119707a806568cef4d38912a0be8b588fc815cd929851ea3ba3afe3c5" +
   "0320" +
-  "1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278";
+  "1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278" +
+  "8120" +
+  "04e41572c8416a41d71a22ecc563b54d688e59f0760b7c9729a230d90c1aa31a";
 
 async function issuer() {
   const spending = await SpendingKey.derive(SK_ROOT, 0n);
-  return addressGenerationKey(
+  const gen = addressGenerationKey(
     await incomingViewingKey(spending.fullViewingKey),
   );
+  return { gen, spending };
 }
 
 async function reason(text: string): Promise<string> {
@@ -78,9 +81,9 @@ function item(type: number, value: Uint8Array): number[] {
 
 describe("payment address string", () => {
   it("round-trips key and account addresses, pinned by a golden string", async () => {
-    const gen = await issuer();
-    const key = await deriveAddress(gen, CHAIN, 0n);
-    const account = await deriveAddress(gen, CHAIN, 0n, {
+    const { gen, spending } = await issuer();
+    const key = await deriveAddress(gen, spending, CHAIN, 0n);
+    const account = await deriveAddress(gen, spending, CHAIN, 0n, {
       accountId: ACCOUNT_ID,
     });
     const keyText = await encodeAddress(key.address);
@@ -99,9 +102,12 @@ describe("payment address string", () => {
     expect(await decodeAddress(accountText.toUpperCase())).toEqual(
       account.address,
     );
-    // version, chain id, three 32-byte items with 2-byte headers, plus the handle for an account
-    expect(payloadOf(keyText).length).toBe(1 + 8 + 3 * 34);
-    expect(payloadOf(accountText).length).toBe(1 + 8 + 4 * 34);
+    // version, chain id, four 32-byte items with 2-byte headers (AK, NK, V, recovery word), plus the handle for an
+    // account: 145 and 179 bytes, 243 and 298 characters
+    expect(payloadOf(keyText).length).toBe(1 + 8 + 4 * 34);
+    expect(payloadOf(accountText).length).toBe(1 + 8 + 5 * 34);
+    expect(keyText.length).toBe(243);
+    expect(accountText.length).toBe(298);
   });
 
   it("refuses every string of the removed format, before parsing it as anything", async () => {
@@ -136,12 +142,13 @@ describe("payment address string", () => {
     expect(await reason(withPayload(v2))).toBe("VERSION");
     const mustUnderstand = Uint8Array.from([
       ...base,
-      ...item(0x81, Uint8Array.of(1)),
+      ...item(0x82, Uint8Array.of(1)),
     ]);
     expect(await reason(withPayload(mustUnderstand))).toBe("MUST_UNDERSTAND");
     const optional = Uint8Array.from([
       ...base.slice(0, 9 + 3 * 34),
       ...item(0x05, Uint8Array.of(7, 7)),
+      ...base.slice(9 + 3 * 34),
     ]);
     const decoded = await decodeAddress(withPayload(optional));
     expect(decoded.ignoredItems).toEqual([
@@ -153,7 +160,7 @@ describe("payment address string", () => {
   it("refuses out-of-order, repeated, short and missing items", async () => {
     const base = payloadOf(GOLDEN_KEY_ADDRESS);
     const head = base.slice(0, 9);
-    const [ak, nk, v] = [0, 1, 2].map((i) =>
+    const [ak, nk, v, rec] = [0, 1, 2, 3].map((i) =>
       Array.from(base.slice(9 + 34 * i, 9 + 34 * (i + 1))),
     );
     expect(
@@ -176,17 +183,44 @@ describe("payment address string", () => {
     ).toBe("LENGTH");
     const shortExpiry = [ADDRESS_ITEM.EXPIRY, 4, 0, 0, 0, 1];
     expect(
-      await reason(withPayload(Uint8Array.from([...base, ...shortExpiry]))),
+      await reason(
+        withPayload(
+          Uint8Array.from([
+            ...head,
+            ...ak,
+            ...nk,
+            ...v,
+            ...shortExpiry,
+            ...rec,
+          ]),
+        ),
+      ),
     ).toBe("LENGTH");
+    expect(
+      await reason(withPayload(Uint8Array.from([...head, ...ak, ...nk, ...v]))),
+    ).toBe("MISSING_ITEM");
+    expect(
+      await reason(
+        withPayload(
+          Uint8Array.from([...head, ...ak, ...nk, ...v, ...rec, ...rec]),
+        ),
+      ),
+    ).toBe("ITEM_ORDER");
     expect(await reason(withPayload(base.slice(0, 5)))).toBe("LENGTH");
   });
 
   it("refuses an NK.x or V.x that names no Grumpkin point, for both owner kinds, on decode and encode", async () => {
-    const gen = await issuer();
+    const { gen, spending } = await issuer();
     let offCurve = 5n;
     while (await isGrumpkinX(offCurve)) offCurve++;
     for (const account of [undefined, { accountId: ACCOUNT_ID }]) {
-      const { address } = await deriveAddress(gen, CHAIN, 4n, account);
+      const { address } = await deriveAddress(
+        gen,
+        spending,
+        CHAIN,
+        4n,
+        account,
+      );
       for (const bad of [
         { ...address, nkX: offCurve },
         { ...address, viewX: offCurve },
@@ -236,15 +270,19 @@ describe("payment address string", () => {
     zeroChain.fill(0, 1, 9);
     expect(await reason(withPayload(zeroChain))).toBe("NON_CANONICAL");
     const zeroExpiry = Uint8Array.from([
-      ...base,
+      ...base.slice(0, 9 + 3 * 34),
       ...item(ADDRESS_ITEM.EXPIRY, new Uint8Array(8)),
+      ...base.slice(9 + 3 * 34),
     ]);
     expect(await reason(withPayload(zeroExpiry))).toBe("NON_CANONICAL");
+    const zeroRecovery = Uint8Array.from(base);
+    zeroRecovery.fill(0, 9 + 3 * 34 + 2, 9 + 4 * 34);
+    expect(await reason(withPayload(zeroRecovery))).toBe("NON_CANONICAL");
   });
 
   it("a payer refuses an address for another chain or past its expiry", async () => {
-    const gen = await issuer();
-    const { address } = await deriveAddress(gen, CHAIN, 6n);
+    const { gen, spending } = await issuer();
+    const { address } = await deriveAddress(gen, spending, CHAIN, 6n);
     const expiring: PaymentAddress = { ...address, expiry: 1_000n };
     const decoded = await decodeAddress(await encodeAddress(expiring));
     expect(decoded.expiry).toBe(1_000n);
@@ -262,8 +300,8 @@ describe("payment address string", () => {
   });
 
   it("the encoder refuses an ignored item that is known, must-understand or repeated", async () => {
-    const gen = await issuer();
-    const { address } = await deriveAddress(gen, CHAIN, 8n);
+    const { gen, spending } = await issuer();
+    const { address } = await deriveAddress(gen, spending, CHAIN, 8n);
     for (const type of [ADDRESS_ITEM.VIEW_X, 0x81, 0x00]) {
       await expect(
         encodeAddress({

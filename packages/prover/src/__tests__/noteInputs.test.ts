@@ -36,6 +36,7 @@ const CONTEXT: SpendContext = {
 const SPENDER: Spender = {
   ak: G,
   nk: 8n,
+  ownerTag: 0x5e0001n,
   keystore: KEY_OWNER_KEYSTORE,
   cMint: G,
   signature: { r: G, z: 1n },

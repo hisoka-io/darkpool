@@ -43,7 +43,7 @@ describe("payment requests", () => {
   it("a payee signs a request under its address's AK_d, for either owner kind, and a payer verifies it from the string", async () => {
     const { spending, gen } = await payee(5n);
     for (const account of [undefined, { accountId: ACCOUNT_ID }]) {
-      const issued = await deriveAddress(gen, CHAIN, 2n, account);
+      const issued = await deriveAddress(gen, spending, CHAIN, 2n, account);
       const signed = await signPaymentRequest(spending, issued, TERMS);
       const address = await decodeAddress(await encodeAddress(issued.address));
       await expect(
@@ -54,7 +54,7 @@ describe("payment requests", () => {
 
   it("refuses altered terms, an expired request, another chain and another payee's signature", async () => {
     const { spending, gen } = await payee(5n);
-    const issued = await deriveAddress(gen, CHAIN, 2n);
+    const issued = await deriveAddress(gen, spending, CHAIN, 2n);
     const signed = await signPaymentRequest(spending, issued, TERMS);
     const r = signed.request;
     for (const altered of [
@@ -79,7 +79,7 @@ describe("payment requests", () => {
     await expect(
       verifyPaymentRequest({ ...issued.address, chainId: 1n }, signed, 0n),
     ).rejects.toThrow(/chain/);
-    const other = await deriveAddress(gen, CHAIN, 3n);
+    const other = await deriveAddress(gen, spending, CHAIN, 3n);
     await expect(
       verifyPaymentRequest(other.address, signed, 0n),
     ).rejects.toBeInstanceOf(PaymentRequestError);
@@ -92,13 +92,18 @@ describe("payment requests", () => {
     ).rejects.toThrow(/differs from the address's chain/);
   });
 
-  it("binds the owner, tag and expiry against replay; an account address's authority item stays unauthenticated", async () => {
+  it("binds the owner, tag and expiry against replay; a rewritten account authority item changes the owner", async () => {
     const victim = await payee(5n);
     const attacker = await payee(6n);
-    const theirs = await deriveAddress(victim.gen, CHAIN, 2n, {
+    const theirs = await deriveAddress(victim.gen, victim.spending, CHAIN, 2n, {
       accountId: ACCOUNT_ID,
     });
-    const mine = await deriveAddress(attacker.gen, CHAIN, 7n);
+    const mine = await deriveAddress(
+      attacker.gen,
+      attacker.spending,
+      CHAIN,
+      7n,
+    );
     const rewritten = await decodeAddress(
       await encodeAddress({
         ...theirs.address,
@@ -106,7 +111,7 @@ describe("payment requests", () => {
       }),
     );
     expect(rewritten.viewX).toBe(theirs.address.viewX);
-    expect(await addressOwner(rewritten)).toBe(theirs.owner);
+    expect(await addressOwner(rewritten)).not.toBe(theirs.owner);
     const honest = await signPaymentRequest(victim.spending, theirs, TERMS);
     await expect(
       verifyPaymentRequest(theirs.address, honest, 0n),
@@ -133,8 +138,9 @@ describe("payment requests", () => {
     await expect(
       verifyPaymentRequest({ ...theirs.address, expiry: 9n }, honest, 0n),
     ).rejects.toBeInstanceOf(PaymentRequestError);
-    // The known limit: whoever rewrote the authority item signs over the rewritten string, keeping the victim's owner
-    // and tag, and the request verifies. The string must come whole from a channel the payer trusts.
+    // The limit for a payer that pins only V_d.x: whoever rewrote the authority item signs over the rewritten string
+    // and the request verifies, but the owner it names is no longer the victim's, so a payer that pinned the victim's
+    // owner refuses the string before it pays.
     const forged = await signPaymentRequest(
       attacker.spending,
       { ...mine, address: rewritten },
@@ -143,7 +149,8 @@ describe("payment requests", () => {
     await expect(
       verifyPaymentRequest(rewritten, forged, 0n),
     ).resolves.toBeUndefined();
-    const keyForm = await deriveAddress(victim.gen, CHAIN, 2n);
+    expect(await addressOwner(rewritten)).not.toBe(theirs.owner);
+    const keyForm = await deriveAddress(victim.gen, victim.spending, CHAIN, 2n);
     expect(
       await addressOwner({
         ...keyForm.address,
@@ -154,7 +161,7 @@ describe("payment requests", () => {
 
   it("the signer draws the request id: uniform below p, never the caller's", async () => {
     const { spending, gen } = await payee(5n);
-    const issued = await deriveAddress(gen, CHAIN, 2n);
+    const issued = await deriveAddress(gen, spending, CHAIN, 2n);
     const ids = [];
     for (let i = 0; i < 8; i++)
       ids.push((await signPaymentRequest(spending, issued, TERMS)).request.id);
@@ -164,8 +171,8 @@ describe("payment requests", () => {
   });
 
   it("the request message has its own tag, so no request signature is a spend signature", async () => {
-    const { gen } = await payee(5n);
-    const { address } = await deriveAddress(gen, CHAIN, 2n);
+    const { gen, spending } = await payee(5n);
+    const { address } = await deriveAddress(gen, spending, CHAIN, 2n);
     const m = await requestMessage(address, REQUEST);
     const words = [
       REQUEST.chainId,

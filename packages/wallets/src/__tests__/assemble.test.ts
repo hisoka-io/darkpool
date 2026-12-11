@@ -203,8 +203,13 @@ describe("spend assembly", () => {
     chain = await Chain.create(0xc0ffeen);
     const gen = async (s: SpendingKey) =>
       addressGenerationKey(await incomingViewingKey(s.fullViewingKey));
-    a0 = await deriveAddress(await gen(alice), CHAIN, 0n);
-    bWrap = await deriveAddress(await gen(bob), CHAIN, await wrappedIndex(bob));
+    a0 = await deriveAddress(await gen(alice), alice, CHAIN, 0n);
+    bWrap = await deriveAddress(
+      await gen(bob),
+      bob,
+      CHAIN,
+      await wrappedIndex(bob),
+    );
     deposited = await depositTo(alice, a0, 1_000n);
   }, 60_000);
 
@@ -220,7 +225,8 @@ describe("spend assembly", () => {
       value: 5n,
     });
     const w = dep.witness;
-    expect(w.note.owner).toBe(await keyOwner(w.ak, w.nkPub.x));
+    expect(w.ownerTag).toBe(a0.ownerTag);
+    expect(w.note.owner).toBe(await keyOwner(w.ak, w.nkPub.x, w.ownerTag));
     expect(w.nkPub.x).toBe(a0.address.nkX);
     expect((await fixedBase(w.eph)).x).toBe(dep.output.output.ephX);
     expect(w.note.noteVersion).toBe(NOTE_VERSION);
@@ -267,7 +273,11 @@ describe("spend assembly", () => {
       true,
     );
     expect(
-      await keyOwner(w.spender.ak, (await fixedBase(w.spender.nk)).x),
+      await keyOwner(
+        w.spender.ak,
+        (await fixedBase(w.spender.nk)).x,
+        w.spender.ownerTag,
+      ),
     ).toBe(deposited.note.owner);
     expect(w.context.boundParamsHash).toBe(t.boundParamsHash);
     expect(w.payment.payeeNkX).toBe(bWrap.address.nkX);
@@ -474,7 +484,7 @@ describe("spend assembly", () => {
     const gen = addressGenerationKey(
       await incomingViewingKey(alice.fullViewingKey),
     );
-    const onAccount = await deriveAddress(gen, CHAIN, 3n, reg.ref);
+    const onAccount = await deriveAddress(gen, alice, CHAIN, 3n, reg.ref);
     const held: KeystoreView = {
       account: () => ({
         registeredAt: KEYSTORE,
@@ -521,6 +531,7 @@ describe("spend assembly", () => {
       await accountOwner(
         await addressHandle(reg.leaf.accountId, holder.blind),
         onAccount.address.nkX,
+        onAccount.ownerTag,
       ),
     );
     expect(out.witness.change.blind).toBe(holder.blind);
@@ -623,7 +634,7 @@ describe("spend assembly", () => {
     await chain.ks.set(18n, await leafHash(device.leaf));
     const onDevice = await depositTo(
       alice,
-      await deriveAddress(gen, CHAIN, 4n, device.ref),
+      await deriveAddress(gen, alice, CHAIN, 4n, device.ref),
       30n,
       registeredOn(device.leaf, 1n, 18n),
     );
@@ -644,7 +655,7 @@ describe("spend assembly", () => {
     );
     const note = await depositTo(
       alice,
-      await deriveAddress(gen, CHAIN, 6n, reg.ref),
+      await deriveAddress(gen, alice, CHAIN, 6n, reg.ref),
       40n,
       registeredOn(reg.leaf, 2n, 21n),
     );
@@ -688,7 +699,7 @@ describe("spend assembly", () => {
     );
     const onAccount = await depositTo(
       alice,
-      await deriveAddress(gen, CHAIN, 7n, reg.ref),
+      await deriveAddress(gen, alice, CHAIN, 7n, reg.ref),
       30n,
       registeredOn(reg.leaf, 3n, 22n),
     );
@@ -744,11 +755,13 @@ describe("spend assembly", () => {
     const second = await seed.account(1n, 0n);
     const toOther = await deriveAddress(
       addressGenerationKey(await incomingViewingKey(second.fullViewingKey)),
+      second,
       CHAIN,
       0n,
     );
     const toBob = await deriveAddress(
       addressGenerationKey(await incomingViewingKey(bob.fullViewingKey)),
+      bob,
       CHAIN,
       0n,
     );
@@ -786,7 +799,7 @@ describe("spend assembly", () => {
       await incomingViewingKey(alice.fullViewingKey),
     );
     const stranger = { ...reg.leaf, accountId: reg.leaf.accountId + 1n };
-    const onStranger = await deriveAddress(gen, CHAIN, 3n, {
+    const onStranger = await deriveAddress(gen, alice, CHAIN, 3n, {
       accountId: stranger.accountId,
     });
     const viewOf = (leaf: typeof reg.leaf): KeystoreView => ({
@@ -821,7 +834,7 @@ describe("spend assembly", () => {
     await expect(depositOn(onStranger, viewOf(stranger))).rejects.toThrow(
       /does not open account/,
     );
-    const own = await deriveAddress(gen, CHAIN, 3n, reg.ref);
+    const own = await deriveAddress(gen, alice, CHAIN, 3n, reg.ref);
     expect((await depositOn(own, viewOf(reg.leaf))).witness.isAccount).toBe(
       true,
     );
@@ -866,7 +879,7 @@ describe("spend assembly", () => {
     );
     const onAccount = await depositTo(
       alice,
-      await deriveAddress(gen, CHAIN, 8n, reg.ref),
+      await deriveAddress(gen, alice, CHAIN, 8n, reg.ref),
       30n,
       registeredOn(reg.leaf, 4n, 23n),
     );
@@ -990,6 +1003,7 @@ describe("spend assembly", () => {
       alice,
       await deriveAddress(
         addressGenerationKey(await incomingViewingKey(alice.fullViewingKey)),
+        alice,
         CHAIN,
         1n,
       ),
@@ -1012,16 +1026,19 @@ describe("spend assembly", () => {
         note,
         {
           ...deposited,
-          holder: { kind: "account", accountId: 1n, blind: 2n },
+          holder: { kind: "account", accountId: 1n, blind: 2n, ownerTag: 3n },
         },
       ]),
     ).rejects.toThrow(/two holders/);
     await expect(
       join([
-        { ...note, holder: { kind: "account", accountId: 1n, blind: 2n } },
+        {
+          ...note,
+          holder: { kind: "account", accountId: 1n, blind: 2n, ownerTag: 3n },
+        },
         {
           ...deposited,
-          holder: { kind: "account", accountId: 3n, blind: 2n },
+          holder: { kind: "account", accountId: 3n, blind: 2n, ownerTag: 3n },
         },
       ]),
     ).rejects.toThrow(/two holders/);

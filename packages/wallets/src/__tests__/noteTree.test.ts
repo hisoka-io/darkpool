@@ -70,7 +70,7 @@ describe("note tree", () => {
         )
       ).account(0n, null),
     );
-    const a0 = await deriveAddress(w.gen, CHAIN, 0n);
+    const a0 = await deriveAddress(w.gen, w.spending, CHAIN, 0n);
     const n = await pool.deposit(w, a0, 0n, 50n, ASSET);
     await pool.split(w, n, 20n);
     const history = pool.history();

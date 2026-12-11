@@ -39,6 +39,7 @@ describe("outputs minted off circuit", () => {
       nkX: (await fixedBase(13n)).x,
       viewX: (await fixedBase(17n)).x,
       handle: null,
+      recovery: 0x5e0002n,
       expiry: null,
       ignoredItems: [],
     };
@@ -50,14 +51,14 @@ describe("outputs minted off circuit", () => {
       MEMO,
     );
     expect(paid.leaf).toBe(
-      0x19d577e4b52c55ff4b6a781d516651e69fd8370dcbca9c505ecb53d9016e1ef8n,
+      0x222a28a4b053771ebbfc8109a03d8dc8b519a78e8b3d5696e848b24b082c2d42n,
     );
     expect(paid.cekWrap).toBe(
       0x06968438cfa3b83f544af27f20bd8b27fe1d68e3b2a5a0c197cd4af19117b576n,
     );
     expect([paid.ciphertext[0], paid.ciphertext[6]]).toEqual([
-      0x0c13d2487fe66eb3ee1cb1bdf0404e58c28ebf9466ff35c6d02d9b1e7df50082n,
-      0x19e3209b86c95b1026d73f933dd2bf84c02faf9840aa7d8336279d987b6694e1n,
+      0x1fc53e3357e2cb91d07e045606e180b1f4953199fce850bc68173bd533de1d04n,
+      0x05449c3777243b43b23d1883c142af46ac634adc984843c2fc79e7cb18815747n,
     ]);
     expect(paid.tag).toBe(payee.viewX);
     await expect(
@@ -74,17 +75,17 @@ describe("outputs minted off circuit", () => {
   it("a self output reproduces the Noir deposit KAT and refuses a zero owner", async () => {
     const C = await fixedBase(C_SECRET);
     const nkX = (await fixedBase(8n)).x;
-    const owner = await keyOwner(await fixedBase(1n), nkX);
+    const owner = await keyOwner(await fixedBase(1n), nkX, 0x5e0001n);
     const minted = await mintSelfOutput(CHANGE_EPH, C, owner, nkX, 0n, {
       assetId: ASSET,
       value: 100n,
     });
     expect(minted.leaf).toBe(
-      0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n,
+      0x030f7e7769f5732e8833acd1f9ea6be98a2cc677cc3c355c934551ea8fa2b870n,
     );
     expect([minted.ciphertext[0], minted.ciphertext[4]]).toEqual([
-      0x1833e5427fc1a1dd29ec61f5fcdd694ec3eb415da049cadde4e1cd3fe49b18afn,
-      0x2163a7e4e29b514870485bfe3ea17f0ab6b12ad0759ff1bf5b0ef619e6f83044n,
+      0x187e84ebcf8d6d1e22101a3e0389416c99e87d025bc9f1a11ec66bc59c2b57fen,
+      0x239f8846f2ff952d9604192f371b1906aeda691c7a84821f350ed087dfcb8e72n,
     ]);
     await expect(
       mintSelfOutput(CHANGE_EPH, C, 0n, nkX, 0n, { assetId: ASSET, value: 1n }),
@@ -98,7 +99,7 @@ describe("outputs minted off circuit", () => {
     const C = await fixedBase(C_SECRET);
     const nf0 = 0x99n;
     for (const account of [undefined, { accountId: 0xacc0n }]) {
-      const issued = await deriveAddress(gen, 1n, 3n, account);
+      const issued = await deriveAddress(gen, spending, 1n, 3n, account);
       const input: OwnedNote = {
         note: (
           await mintSelfOutput(
@@ -136,11 +137,17 @@ describe("outputs minted off circuit", () => {
         expect(output.note.owner).toBe(issued.owner);
       } else {
         const blind = await changeBlind(await transactionSecrets(fvk, nf0), 1n);
-        expect(holder).toEqual({ kind: "account", accountId: 0xacc0n, blind });
+        expect(holder).toEqual({
+          kind: "account",
+          accountId: 0xacc0n,
+          blind,
+          ownerTag: issued.ownerTag,
+        });
         expect(output.note.owner).toBe(
           await accountOwner(
             await addressHandle(0xacc0n, blind),
             issued.address.nkX,
+            issued.ownerTag,
           ),
         );
         expect(output.note.owner).not.toBe(issued.owner);

@@ -113,7 +113,13 @@ describe("payments, change and sent history", () => {
     const payee = await wallet(2n);
     const tx = await transactionSecrets(payer.fvk, NF0);
     for (const account of [undefined, { accountId: ACCOUNT_ID }]) {
-      const issued = await deriveAddress(payee.gen, CHAIN, 7n, account);
+      const issued = await deriveAddress(
+        payee.gen,
+        payee.spending,
+        CHAIN,
+        7n,
+        account,
+      );
       const eph = await paymentEphemeral(tx, 0n, issued.address.viewX);
       const { note, row, cek } = await mintPayment(issued, eph, 500n, [1n, 2n]);
       const avk = await addressViewingKey(payee.ivk, issued);
@@ -123,7 +129,7 @@ describe("payments, change and sent history", () => {
       expect(received.cek).toBe(cek);
       const other = await addressViewingKey(
         payee.ivk,
-        await deriveAddress(payee.gen, CHAIN, 8n, account),
+        await deriveAddress(payee.gen, payee.spending, CHAIN, 8n, account),
       );
       await expect(openPayment(other, row, 8n)).rejects.toThrow(/tag/);
     }
@@ -133,8 +139,8 @@ describe("payments, change and sent history", () => {
     const payer = await wallet(1n);
     const payee = await wallet(2n);
     const tx = await transactionSecrets(payer.fvk, NF0);
-    const a0 = await deriveAddress(payee.gen, CHAIN, 0n);
-    const a1 = await deriveAddress(payee.gen, CHAIN, 1n);
+    const a0 = await deriveAddress(payee.gen, payee.spending, CHAIN, 0n);
+    const a1 = await deriveAddress(payee.gen, payee.spending, CHAIN, 1n);
     const crossed: IssuedAddress = { ...a0, owner: a1.owner };
     const eph = await paymentEphemeral(tx, 0n, a0.address.viewX);
     const { row } = await mintPayment(crossed, eph, 5n, [0n, 0n]);
@@ -155,8 +161,8 @@ describe("payments, change and sent history", () => {
   it("ephemerals are keyed by the first nullifier and the payee: a rebuild to another payee gets another CEK", async () => {
     const payer = await wallet(1n);
     const payee = await wallet(2n);
-    const bob = await deriveAddress(payee.gen, CHAIN, 0n);
-    const carol = await deriveAddress(payee.gen, CHAIN, 1n);
+    const bob = await deriveAddress(payee.gen, payee.spending, CHAIN, 0n);
+    const carol = await deriveAddress(payee.gen, payee.spending, CHAIN, 1n);
     const tx = await transactionSecrets(payer.fvk, NF0);
     expect(await transactionSecrets(payer.fvk, NF0)).toEqual(tx);
     const other = await transactionSecrets(payer.fvk, NF0 + 1n);
@@ -198,7 +204,7 @@ describe("payments, change and sent history", () => {
 
   it("change under the internal key: its ephemeral and account blind come back from the seed", async () => {
     const owner = await wallet(3n);
-    const issued = await deriveAddress(owner.gen, CHAIN, 4n, {
+    const issued = await deriveAddress(owner.gen, owner.spending, CHAIN, 4n, {
       accountId: ACCOUNT_ID,
     });
     const tx = await transactionSecrets(owner.fvk, NF0);
@@ -206,6 +212,7 @@ describe("payments, change and sent history", () => {
     const changeOwner = await accountOwner(
       await addressHandle(ACCOUNT_ID, blind),
       issued.address.nkX,
+      issued.ownerTag,
     );
     const restored = await wallet(3n);
     const again = await transactionSecrets(restored.fvk, NF0);
@@ -224,7 +231,7 @@ describe("payments, change and sent history", () => {
   it("a different memo means a different first input: a memo-only retry repeats the stream and is refused", async () => {
     const payer = await wallet(1n);
     const payee = await wallet(2n);
-    const bob = await deriveAddress(payee.gen, CHAIN, 0n);
+    const bob = await deriveAddress(payee.gen, payee.spending, CHAIN, 0n);
     const tx = await transactionSecrets(payer.fvk, NF0);
     const eph = await paymentEphemeral(tx, 0n, bob.address.viewX);
     const first = await mintPayment(bob, eph, 9n, [100n, 7n]);
@@ -255,7 +262,7 @@ describe("payments, change and sent history", () => {
       firstNullifier: NF0 + 1n,
       memo: [130n, 7n],
     });
-    const carol = await deriveAddress(payee.gen, CHAIN, 1n);
+    const carol = await deriveAddress(payee.gen, payee.spending, CHAIN, 1n);
     await log.record({
       ...attempt,
       payeeViewX: carol.address.viewX,
@@ -265,7 +272,7 @@ describe("payments, change and sent history", () => {
 
   it("the memo rule holds across a restart and a second device over one durable store, and after a seed-only restore", async () => {
     const payee = await wallet(2n);
-    const bob = await deriveAddress(payee.gen, CHAIN, 0n);
+    const bob = await deriveAddress(payee.gen, payee.spending, CHAIN, 0n);
     const attempt = {
       firstNullifier: NF0,
       firstInputLeaf: 7n,
@@ -297,7 +304,7 @@ describe("payments, change and sent history", () => {
   it("the sender record names the payee for the wallet alone and recovers the sent note from seed and chain", async () => {
     const payer = await wallet(1n);
     const payee = await wallet(2n);
-    const bob = await deriveAddress(payee.gen, CHAIN, 3n, {
+    const bob = await deriveAddress(payee.gen, payee.spending, CHAIN, 3n, {
       accountId: ACCOUNT_ID,
     });
     const tx = await transactionSecrets(payer.fvk, NF0);
@@ -371,7 +378,7 @@ describe("payments, change and sent history", () => {
 
   it("a self output's CEK comes back from the seed, and the note opens under it", async () => {
     const owner = await wallet(4n);
-    const issued = await deriveAddress(owner.gen, CHAIN, 0n);
+    const issued = await deriveAddress(owner.gen, owner.spending, CHAIN, 0n);
     const tx = await transactionSecrets(owner.fvk, NF0);
     const C = await fixedBase(C_SECRET);
     const cek = await cekFor(await changeEphemeral(tx, 1n), C);
