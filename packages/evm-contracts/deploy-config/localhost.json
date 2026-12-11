@@ -1,0 +1,19 @@
+{
+  "description": "Local anvil rehearsal (chain id 31337, scripts/rehearse-local.sh). The three Safes, the compliance ceremony transcript, the two rehearsal tokens with their pool caps and the Kage preflight settle proof are products of the rehearsal run, read from the environment; every other value is fixed here.",
+  "network": "localhost",
+  "chainId": 31337,
+  "inputs": {
+    "GOV_SAFE": { "fromEnv": "GOV_SAFE" },
+    "GUARDIAN_SAFE": { "fromEnv": "GUARDIAN_SAFE" },
+    "SECURITY_COUNCIL_SAFE": { "fromEnv": "SECURITY_COUNCIL_SAFE" },
+    "TIMELOCK_MIN_DELAY_SECS": 604800,
+    "ADMIN_TRANSFER_DELAY_SECS": 604800,
+    "KEYSTORE_ROOT_WINDOW_SECS": 21600,
+    "COMPLIANCE_CEREMONY_FILE": { "fromEnv": "COMPLIANCE_CEREMONY_FILE" },
+    "NOX_STACK": "off",
+    "KAGE_MODULE": "on",
+    "KAGE_PREFLIGHT_FILE": { "fromEnv": "KAGE_PREFLIGHT_FILE" },
+    "ENTRY_POLICY": "allowlist",
+    "ENTRY_CAPS": { "fromEnv": "ENTRY_CAPS" }
+  }
+}

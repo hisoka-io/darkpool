@@ -51,8 +51,6 @@ packages/evm-contracts/test/upgrade/NoxUpgrade.slots.test.ts [a-z0-9]v[2]m 2 con
 packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts [a-z0-9]v[2]m 5 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts [a-z0-9]v[2]m 3 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 scripts/ci/naming-guard.sh [a-z0-9]v[2]m 3 this file's own allowlist entries for the three upgrade mock file names above
-packages/evm-contracts/scripts/deploy.ts _?multisi[g](note)? 49 deploy script's old hand-kept verifier table, which labels ids 6 to 9 by the removed threshold-signature circuits; the port that derives the table from CircuitIds.sol replaces it
-packages/evm-contracts/scripts/archive-deployment.sh _?multisi[g](note)? 21 archives the verifiers of the deploy script's old hand-kept table, replaced with the deploy script's port to CircuitIds.sol
 packages/adaptors/src/executor/howl-payment.ts _?multisi[g](note)? 36 payment adapter client for the adapter's removed second instance, rewritten with the adapter port
 packages/adaptors/src/executor/howl-payment.test.ts _?multisi[g](note)? 55 tests the same payment adapter client, rewritten with it
 packages/pss-client/src/wire/payload.ts _?multisi[g](note)? 2 sync scope line per group member, rewritten with the group secret copy
