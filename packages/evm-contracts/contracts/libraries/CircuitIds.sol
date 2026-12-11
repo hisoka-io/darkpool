@@ -36,7 +36,7 @@ uint256 constant KEYSTORE_SLOT = type(uint256).max;
 
 /// @dev The circuits funds leave through, as a bit mask over circuit ids: their live verifier is never removed, only
 ///      suspended inside the shared closure budget or replaced through the governor's delay. The rule withdraw is the
-///      exit of every rule note, so no rule note depends on a path a pause can close.
+///      exit of every rule note; a suspension of the plain withdraw holds it too, inside the same closure budget.
 uint256 constant EXIT_CIRCUITS = (1 << CIRCUIT_WITHDRAW) |
     (1 << CIRCUIT_RULE_WITHDRAW);
 

@@ -740,9 +740,9 @@ contract DarkPool is
     /// @notice Pay a relayer fee: a withdraw proven under the fee action domain, whose intent commits to the action it
     ///         pays for by that action's bound hash and its first input nullifier (a deposit: its leaf; a module
     ///         settlement: its first party's bound hash and first nullifier). It pays only when that action is the last
-    ///         deposit, withdraw, transfer, join, split, module settlement or fee this pool ran in the same transaction,
-    ///         so a relayer cannot take the fee and drop the action, and the fee's own action replaces it, so one action pays at
-    ///         most one fee. Same circuit, layout and hatch rules as withdraw.
+    ///         deposit, withdraw, transfer, join, split, module settlement or fee this pool ran in the same
+    ///         transaction, so a relayer cannot take the fee and drop the action, and the fee's own action replaces it,
+    ///         so one action pays at most one fee. Same circuit, layout and hatch rules as withdraw.
     function withdrawFee(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
@@ -900,8 +900,10 @@ contract DarkPool is
 
     /// @notice Pays an open escrow back to its refund address, exactly the escrowed value, once. Opens REFUND_DELAY
     ///         after the terms' expiry and runs under any pause. The delay is one closure episode plus the cooldown
-    ///         before the next, so whatever closures fall after the expiry, completion stays open for at least
-    ///         HARD_PAUSE_DURATION of it before the refund opens.
+    ///         before the next, so whatever pause closures fall after the expiry, completion stays open for at least
+    ///         HARD_PAUSE_DURATION of it before the refund opens. Two instant powers that restrict can leave an open
+    ///         escrow to the refund alone, which pays the payer back: a removal of the posting verifier, and a
+    ///         revocation of the compliance key its core was minted under.
     function refundPosting(
         IDarkPool.PostingTerms calldata,
         uint256
@@ -955,8 +957,8 @@ contract DarkPool is
     /// @inheritdoc IDarkPoolSettlement
     /// @dev Runs in DarkPoolAdmin.settle. Effects follow the proof check: nullifiers in vector order, then outputs in
     ///      vector order. No token moves, so a module can only re-shape value its verifier proved conserved. Like every
-    ///      other action, a settlement becomes the record a relayer fee pairs with: the first party's bound hash and the
-    ///      first nullifier.
+    ///      other action, a settlement becomes the record a relayer fee pairs with: the first party's bound hash and
+    ///      the first nullifier.
     function settle(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs
@@ -982,9 +984,10 @@ contract DarkPool is
     }
 
     /// @dev Checks a statement's length, context words and compliance key (DarkPoolAdmin.requireContext), then its
-    ///      proof under the circuit its bound hash names (the plain id or its family's rule id), which it returns. A mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend
-    ///      statement opens [0] bound_params_hash, [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key,
-    ///      and its note root sits at `rootIndex`.
+    ///      proof under the circuit its bound hash names (the plain id or its family's rule id), which it returns. A
+    ///      mint statement (`rootIndex` 0) opens [0] bound_params_hash, [1,2] the compliance key. Every spend statement
+    ///      opens [0] bound_params_hash, [1] time word, [2] ks_root, [3] hook_root, [4,5] the compliance key, and its
+    ///      note root sits at `rootIndex`.
     function _requireStatement(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,

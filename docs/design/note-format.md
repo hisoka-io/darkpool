@@ -392,18 +392,21 @@ The payer pays in two steps, so a payment never depends on the payee being onlin
 the value like a deposit (the asset policy, then an exact pull) and escrows it under the leaf
 `H_LEAF([core, asset_id, value])`, storing the posting's `action_params` over the terms. `completePosting(terms, value,
 posting)` takes the payee's posting proof over exactly those terms, closes the escrow and inserts the leaf; anyone may
-submit it. `refundPosting(terms, value)` pays exactly the escrowed value back to `refund_to` once, from 72 hours (one
-whole closure episode) after the expiry. A leaf escrows at most once and its escrow closes for good on completion or
-refund, so completion and refund exclude each other; there is no consumed-cores set, so a front-run of 1 wei is
-another leaf and burns nothing. Pause classes: a payment stops under a soft pause (an entry), a completion is hatch
-class (open under a soft pause, shut by a hard pause), and a refund runs under every pause; the 72 hour delay means a
-hard pause at the expiry never turns a payment into a refund before the payee could complete. A relayer fee pairs
-with a completion by the posting's bound hash and its core.
+submit it. `refundPosting(terms, value)` pays exactly the escrowed value back to `refund_to` once, from 144 hours
+after the expiry: one whole closure episode (72 hours) plus the cooldown before the next. A leaf escrows at most once
+and its escrow closes for good on completion or refund, so completion and refund exclude each other; there is no
+consumed-cores set, so a front-run of 1 wei is another leaf and burns nothing. Pause classes: a payment stops under a soft pause (an entry), a completion is hatch
+class (open under a soft pause, shut by a hard pause), and a refund runs under every pause; the delay keeps at least
+72 hours of completion time open after the expiry wherever pause closures fall, so no run of hard pauses turns a
+payment into a refund before the payee could complete. Two instant powers that restrict can leave an open escrow to
+the refund, which pays the payer back: a removal of the posting verifier, and a revocation of the compliance key the
+core was minted under. A relayer fee pairs with a completion by the posting's bound hash and its core.
 
-No signature: the owner's keys are public, so anyone can prove a core for them, but only under an ephemeral the
-owner's wallet never derives, so a payer pays only a core its payee handed it. A core a third party proved for the
-payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment request carries the payee's
-authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
+No signature in the posting: the owner's keys are public, so anyone can prove a core for them. The payee's wallet
+keeps the ephemeral of each core it proves with its payment request, and a payer pays only a core its payee handed
+it; seed-derived posting ephemerals, which let a seed-only restore open a completed core, are the next milestone. A
+core a third party proved for the payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment
+request carries the payee's authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
 (4,724 against 4,806: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
 gates and an extra public input on every deposit; a shared-path flag was not measured. The separate circuit is
 chosen for its simplicity: no flag branch to get wrong.
