@@ -3,7 +3,7 @@
 This note designs the keys a Howl wallet holds under the note format. It covers which key spends, which reads,
 which finds notes and which sees spends; how addresses are made; how a payer tags a payment; how a sender re-reads
 what it sent; how a group view key survives a member leaving; and how a hardware wallet signs. It is written against
-the note format (`docs/design/note-format.md`): Grumpkin keys, `owner = H_OWNER([AK.x, AK.y, NK.x])`,
+the note format (`docs/design/note-format.md`): Grumpkin keys, `owner = H_OWNER([AK.x, NK.x, R])`,
 `nf = H_NF([(nk * C_mint).x, psi, leaf_index])`, tagged Poseidon2 sponges. Each place where this design asks that
 format for something is listed in section 11.
 
@@ -123,7 +123,7 @@ Anyone holding the address generation key can make address `d` of account `k` on
 ra_d = KDF_DIV_AK(dk, chain_id, d, account_id)          AK_d = AK + ra_d * G
 rn_d = KDF_DIV_NK(dk, chain_id, d, account_id)          NK_d = NK + rn_d * G
 rv_d = KDF_DIV_V(dk, chain_id, d, account_id)           V_d  = V  + rv_d * G
-owner_d = H_OWNER([AK_d.x, AK_d.y, NK_d.x])                   the format's owner formula, unchanged
+owner_d = H_OWNER([AK_d.x, NK_d.x, R_d])                      the format's owner formula, with the recovery word
 ```
 
 The chain and the form enter every tweak, so the key form and each account form of one index, and one index on two
@@ -136,6 +136,26 @@ also carries `handle_d = H_HANDLE([account_id, blind_d])` with `blind_d = KDF_DI
 commits to the handle instead of `AK_d`; its `AK_d` is the key its payment requests are signed with (section 10). The owner computes `v_d = v + rv_d mod Q` and the nullifier witness of section 4. The
 spend circuit sees the witness and `AK_d` exactly as it sees an undiversified key, so **diversification costs zero
 gates**.
+
+**The recovery word.** Every address carries one more word, `R_d`, which its owner commits to (the note format's
+owner tag, `docs/design/note-format.md` section 4). It comes from a recovery branch beside `ask`, derived by keyed
+hashes only, so no curve point and no viewing tier reaches it:
+
+```
+rs_root = KDF_RECOVERY_ROOT(account_k)                  beside ask, nk, v and dk
+rs_d    = KDF_DIV_RECOVERY(rs_root, chain_id, d, account_id)
+rk_d    = KDF_RECOVERY_COMMIT(rs_d)                     the address's hash-only recovery key
+R_d     = H_RECOVERY([rk_d, 0])                         a key owner's tag
+W_d     = H_OWNER_AUTHORITY([AK_d.x, AK_d.y, R_d])      an account owner's tag
+```
+
+The index words are those of every other tweak, so the key form and each account form of one index, and one index on
+two chains, get unrelated words, and `R_d` (in clear in the address) links nothing. A wallet derives `R_d` from the
+seed alone, so a seed-only restore rebuilds every owner. A group address carries a closed word,
+`R_d = H_RECOVERY([KDF_GROUP_RECOVERY(dk_g, chain_id, d, 0), 0])`: a hash output that is no signature key, so the
+hash exit does not open for group notes, while anyone holding the group's `dk` rebuilds the owner. `rk_d` is a
+commitment to `rs_d` today; the hash exit's one-time signature root replaces it before the format freezes, as a
+wallet-only change. The recovery derivation and the address word are provisional until the format freezes.
 
 **Why three independent tweaks.** With one shared tweak `r_d`, `AK_d - NK_d = AK - NK` for every address, so two payers
 comparing addresses could link them with one subtraction. The test `two addresses share no item` checks, over
@@ -192,8 +212,10 @@ that proves for the account (and so sees `w_d`) an incoming viewing key or an ad
 **Janus check.** A note found under address `d`'s tag counts as a payment to `d` only if its decrypted owner equals
 `owner_d` and its word 4 equals `NK_d.x` (`openPayment`, which raises `AddressMismatchError`). This stops a payer from crossing one address's tag with another address's
 owner to learn that both belong to one wallet (Monero Carrot's Janus defence). The wallet holds a mismatched note
-apart: it stays spendable on the user's explicit action, and the wallet never acknowledges it, so the payer learns
-nothing. In form A the mint does not bind the owner to `V_d` in circuit, so this check is wallet-side only.
+apart and never acknowledges it, so the payer learns nothing. In form A the mint does not bind the owner to `V_d` in
+circuit, so this check is wallet-side only. The owner the wallet compares against is computed with its own `R_d`: a
+note whose owner carries a tag the payer planted is held apart the same way, never counted and never spent, since the
+wallet never takes an owner tag from a note, a memo or a payer.
 
 **Address index.** The address carries no index. The wallet records issued `d` values in PSS and restores the rest
 with a gap-limit scan over `d`, testing each index in its key form and in the form of every keystore account the
@@ -448,6 +470,7 @@ length (1 byte) || value` with types strictly ascending (`encodeAddress`, `decod
 | `0x03` | `V_d.x`                                         |    32 |
 | `0x04` | `handle_d` (account addresses only)             |    32 |
 | `0x80` | expiry, seconds (optional)                      |     8 |
+| `0x81` | `R_d`, the recovery word (required)             |    32 |
 
 Types `0x80` to `0xff` are must-understand (the ZIP 316 shape): a wallet that meets one it does not know refuses the
 address, so an address that asks for a behaviour such as an expiry is never paid by a wallet that would ignore it.
@@ -455,16 +478,18 @@ Unknown types below `0x80` are skipped and kept, so the string re-encodes exactl
 string its encoder writes: a wrong prefix, a bad checksum, mixed case, another version, an `NK.x` or `V.x` that is the
 x of no Grumpkin point (for both owner kinds), an authority x of p or more, a zero field or chain id, or items out of
 order are refused with a typed reason. A string of the removed `hiso_` and `hisopub_` formats is refused by its prefix
-before any parse. A payer also refuses an address for another chain or past its expiry (`assertPayable`). A key
-address is 111 bytes, an account address 145.
+before any parse. A payer also refuses an address for another chain or past its expiry (`assertPayable`). The
+recovery word is required and must-understand: a payer that ignored it would compute an owner nobody can spend, so a
+string without it, or with a zero word, is refused. A key address is 145 bytes (243 characters), an account address
+179 (298).
 
 **Payment requests.** A payee that hands a payer a posted core signs the core and the posting's terms (asset,
 minimum value, refund address, expiry) with a request id and the chain under `AK_d` (`signPaymentRequest`), over
 `H_REQUEST([chain_id, owner, V_d.x, address expiry or 0, core, asset_id, min_value, refund_to, expiry, id])`; the
 message has its own tag (`hisoka.howl.request`), so a request signature is never a spend signature. The address's
-owner and `V_d.x` are signed because an account address's owner commits to its handle rather than to the authority
-item: without them, a string whose authority item is swapped for someone else's keeps the owner and tag and passes
-that someone's request. The payer verifies it against the address string before completing the core
+owner and `V_d.x` are signed, and both owner kinds commit to `AK_d` (an account owner through `W_d`), so a string
+whose authority item is swapped for someone else's names another owner: a payer that pinned the payee's owner refuses
+it, and a payer that pinned only `V_d.x` takes the string from a channel it trusts. The payer verifies it against the address string before completing the core
 (`verifyPaymentRequest`): a core the payee did not issue would strand the payment, since only the payee's wallet
 knows that core's `psi`. The signer draws each request and invoice id uniformly below p (`newRequestId`), so ids
 never count up across addresses.

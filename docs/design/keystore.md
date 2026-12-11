@@ -252,7 +252,7 @@ identity and keep the sweep for plain-key addresses.
 
 **The self-mint owner pin.** A key owner's change, split and join outputs carry the input's own owner
 (`owner_out == owner_in`). An account owner's carry the spender's account under the input's own `NK_d.x` with a free
-blind, `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind_out]), NK_d.x])`, so each change owner differs while the pin
+blind, `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind_out]), NK_d.x, W_d])`, so each change owner differs while the pin
 binds the account; a join's second input opens the same way under its own blind. Measured: 147 gates per pinned
 output over plain owner equality (section 6).
 
@@ -262,9 +262,9 @@ The note format (`docs/design/note-format.md`) carries the owner in one typed sl
 value tells apart:
 
 ```
-key owner      = H_OWNER([AK_d.x, AK_d.y, NK_d.x])          tag hisoka.howl.owner            0x665812e0bacdba9a
+key owner      = H_OWNER([AK_d.x, NK_d.x, R_d])             tag hisoka.howl.owner            0x665812e0bacdba9a
 handle_d       = H_HANDLE([account_id, blind_d])            tag hisoka.howl.owner.handle     0x4577f17b553a6373
-account owner  = H_OWNER_ACCOUNT([handle_d, NK_d.x])        tag hisoka.howl.owner.account    0x1872ffb67dc742d1
+account owner  = H_OWNER_ACCOUNT([handle_d, NK_d.x, W_d])   tag hisoka.howl.owner.account    0x1872ffb67dc742d1
 NK_d           = NK + rn_d * G                              derived in the wallet (per-address nullifier point)
 ```
 

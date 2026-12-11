@@ -169,7 +169,7 @@ freeze.
 Break-glass is the proof-free exit after a declared cryptographic emergency: the owner reveals the note opening and
 signs with the spend key, and the contract checks what a proof would have. It is priced, not built; it lands before the
 freeze as linked libraries. `BreakGlassCostHarness` (test only) checks one key-owned note: core and leaf, the depth-32
-lean path against a root saved before the emergency, `owner = H_OWNER(AK.x, AK.y, NK.x)`, the nullifier
+lean path against a root saved before the emergency, `owner = H_OWNER(AK.x, NK.x, R)`, the nullifier
 `H_NF((w*C_mint).x, psi, leaf_index)` and a Grumpkin Schnorr signature by `AK`. The scalar `w` is either revealed
 (`w*G` must equal `NK`) or kept hidden behind a Chaum-Pedersen proof that `NK` and `w*C_mint` share a discrete log.
 It refuses a rule note. Gas from `BreakGlassCost.bench.ts` over two runs (random keys, so curve costs vary):
