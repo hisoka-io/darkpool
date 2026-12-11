@@ -397,10 +397,11 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     const declared = [...new Set(declaredNamespaces())].sort();
     expect(declared).to.deep.equal(
       [
-        ...Object.values(NS),
+        ...Object.values(NS).filter((ns) => ns !== NS.memos),
         "hisoka.darkpool.checkpoints",
         "hisoka.darkpool.context",
         "hisoka.darkpool.exit",
+        "hisoka.darkpool.postings",
         "hisoka.kage.registry",
         "hisoka.nox.registry",
         "hisoka.nox.rewardpool",

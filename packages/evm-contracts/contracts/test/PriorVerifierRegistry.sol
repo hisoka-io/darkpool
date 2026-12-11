@@ -2,7 +2,7 @@
 pragma solidity ^0.8.25;
 
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
-import {CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS} from "../libraries/CircuitIds.sol";
+import {CIRCUIT_POSTING, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS} from "../libraries/CircuitIds.sol";
 
 /// @notice The pool surface the registry drives: one live verifier slot per circuit.
 interface IPriorVerifierSlots {
@@ -69,8 +69,8 @@ contract PriorVerifierRegistry {
         bytes32 keyHash;
     }
 
-    /// @dev DarkPool circuit ids run from deposit (0) to split (4); the pool's own constants.
-    uint256 public constant CIRCUIT_COUNT = POOL_CIRCUIT_COUNT;
+    /// @dev The plain circuits, deposit (0) to posting (5): a registry from before the rule slots drives these alone.
+    uint256 public constant CIRCUIT_COUNT = CIRCUIT_POSTING + 1;
     /// @dev The circuits funds leave through, whose live verifier no removal may take away: withdraw (1).
     uint256 public constant EXIT_CIRCUITS = POOL_EXIT_CIRCUITS;
     /// @dev The public-input layout version DarkPool's entrypoints parse. Declared by the registration, so it guards

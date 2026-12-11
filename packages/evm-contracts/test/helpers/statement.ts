@@ -46,6 +46,9 @@ export const ACTION_WITHDRAW = ethers.id("hisoka.howl.action.withdraw");
 export const ACTION_FEE = ethers.id("hisoka.howl.action.fee");
 export const FEE_DOMAIN = ethers.id("hisoka.howl.fee");
 
+/** CircuitIds.sol RULE_BIT: a family's rule id is its plain id with this bit set, under the family's action_params. */
+export const RULE_BIT = 8;
+
 /** action_params of the actions with no parameters of their own: keccak256(abi.encode(ACTION_<kind>)). */
 export const PLAIN_ACTION_PARAMS: Readonly<Record<number, string>> = {
   0: ethers.keccak256(
@@ -111,7 +114,9 @@ export function boundParamsHash(p: BoundInputs): bigint {
       p.circuitId,
       p.ctx.submitter,
       p.ctx.expiry,
-      p.actionParams ?? PLAIN_ACTION_PARAMS[p.circuitId] ?? ethers.ZeroHash,
+      p.actionParams ??
+        PLAIN_ACTION_PARAMS[p.circuitId & ~RULE_BIT] ??
+        ethers.ZeroHash,
       dataHash(p.ctx.record),
     ],
   );
