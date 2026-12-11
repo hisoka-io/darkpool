@@ -53,7 +53,6 @@ packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts [a-z0-9]v[2]m 3 contra
 scripts/ci/naming-guard.sh [a-z0-9]v[2]m 3 this file's own allowlist entries for the three upgrade mock file names above
 packages/evm-contracts/scripts/deploy.ts _?multisi[g](note)? 49 deploy script for the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/evm-contracts/scripts/archive-deployment.sh _?multisi[g](note)? 21 archives the verifiers of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
-packages/evm-contracts/scripts/rehearse-local-flows.ts _?multisi[g](note)? 1 local rehearsal of the fixed circuit id table (ids 6 to 9 are unused slots) until the verifier router replaces it
 packages/adaptors/src/executor/howl-payment.ts _?multisi[g](note)? 36 payment adapter client for the adapter's removed second instance, rewritten with the adapter port
 packages/adaptors/src/executor/howl-payment.test.ts _?multisi[g](note)? 55 tests the same payment adapter client, rewritten with it
 packages/howl-protocol/src/internal/circuits.ts _?multisi[g](note)? 8 circuit id table of the deployment reference, rewritten with the verifier router
