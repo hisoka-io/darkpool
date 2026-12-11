@@ -11,9 +11,11 @@ import {IAssetPolicy} from "../interfaces/IAssetPolicy.sol";
  * @notice Launch asset list and per-asset deposit caps for the shielded pool. The pool consults it only when tokens
  *         enter (a deposit, an escrowed payment, an adaptor spend's return), never on a plain spend or an exit, so no
  *         answer here can hold value already inside the pool.
- * @dev A cap bounds the pool's own balance of the asset in raw token units, so no price oracle sits in the entry
- *      path. A denial wins over an allowlisting in both modes. The guardian can only restrict; everything that
- *      loosens entry is admin-only.
+ * @dev Two caps per asset in raw token units, so no price oracle sits in the entry path: the most one entry may bring
+ *      in (it bounds one entry, never one depositor, who can make many), and the most the pool may hold after an
+ *      entry. A denial wins over an allowlisting in both modes. The guardian can only restrict: it denies, disallows
+ *      and lowers caps at once; everything that loosens entry is admin-only, and the admin is the timelock, so every
+ *      step up of the published cap schedule is public for the whole timelock delay before it applies.
  */
 contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
     bytes32 public constant GUARDIAN_ROLE = keccak256("GUARDIAN_ROLE");
@@ -23,11 +25,14 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
         Denylist
     }
 
-    /// @dev One slot per asset. `cap` is the most the pool may hold of the asset after an entry; 0 is uncapped.
+    /// @dev Caps apply only once `capped` is set, so an asset never configured stays uncapped in denylist mode; a cap
+    ///      of zero refuses every entry of the asset.
     struct AssetRule {
         bool allowed;
         bool denied;
-        uint128 cap;
+        bool capped;
+        uint128 depositCap;
+        uint128 poolCap;
     }
 
     mapping(address => AssetRule) private _rules;
@@ -38,8 +43,10 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
     error ZeroAsset();
     error NotGuardianOrAdmin(address account);
     error CapsAlreadyLifted();
+    error CapRaiseRefused(address asset, uint256 depositCap, uint256 poolCap);
     error EntryDenied(address asset);
     error EntryNotAllowlisted(address asset);
+    error EntryAboveDepositCap(address asset, uint256 cap, uint256 amount);
     error EntryCapExceeded(
         address asset,
         uint256 cap,
@@ -47,11 +54,16 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
         uint256 amount
     );
 
-    event AssetAllowed(address indexed asset, uint128 cap);
+    event AssetAllowed(address indexed asset);
     event AssetDisallowed(address indexed asset, address by);
     event AssetDenied(address indexed asset, address by);
     event AssetUndenied(address indexed asset);
-    event AssetCapSet(address indexed asset, uint128 cap);
+    event AssetCapsSet(
+        address indexed asset,
+        uint128 depositCap,
+        uint128 poolCap,
+        address by
+    );
     event EntryModeSet(EntryMode mode);
     event CapsLifted();
 
@@ -82,7 +94,8 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
     }
 
     /// @inheritdoc IAssetPolicy
-    /// @dev The caller's balance already holds `amount`, so the cap bounds that balance as it stands.
+    /// @dev The caller's balance already holds `amount`, so the pool cap bounds that balance as it stands; the
+    ///      completion counts once, as one entry, against the deposit cap.
     function checkCompletion(address asset, uint256 amount) external view {
         _check(asset, amount, true);
     }
@@ -93,22 +106,21 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
         if (r.denied) revert EntryDenied(asset);
         if (mode == EntryMode.Allowlist && !r.allowed)
             revert EntryNotAllowlisted(asset);
-        if (r.cap == 0 || capsLifted) return;
+        if (!r.capped || capsLifted) return;
+        if (amount > r.depositCap)
+            revert EntryAboveDepositCap(asset, r.depositCap, amount);
         uint256 held = IERC20(asset).balanceOf(msg.sender);
-        if (amount > r.cap || held > (received ? r.cap : r.cap - amount))
-            revert EntryCapExceeded(asset, r.cap, held, amount);
+        if (
+            amount > r.poolCap ||
+            held > (received ? r.poolCap : r.poolCap - amount)
+        ) revert EntryCapExceeded(asset, r.poolCap, held, amount);
     }
 
-    /// @notice Put `asset` on the allowlist with a pool-balance cap in raw token units (0 = uncapped).
-    function allowAsset(
-        address asset,
-        uint128 cap
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    /// @notice Put `asset` on the allowlist. Its caps are set apart (setCaps), so listing never loosens them.
+    function allowAsset(address asset) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (asset == address(0)) revert ZeroAsset();
-        AssetRule storage r = _rules[asset];
-        r.allowed = true;
-        r.cap = cap;
-        emit AssetAllowed(asset, cap);
+        _rules[asset].allowed = true;
+        emit AssetAllowed(asset);
     }
 
     /// @notice Take `asset` off the allowlist. Restrict-only: in denylist mode it changes nothing.
@@ -129,14 +141,39 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
         emit AssetUndenied(asset);
     }
 
-    /// @notice Set the pool-balance cap of `asset` in raw token units (0 = uncapped).
-    function setCap(
+    /// @notice Set both caps of `asset` in raw token units, up or down: a step of the published cap schedule.
+    function setCaps(
         address asset,
-        uint128 cap
+        uint128 depositCap,
+        uint128 poolCap
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _setCaps(asset, depositCap, poolCap);
+    }
+
+    /// @notice Lower the caps of `asset` at once. Each new cap must be at most the one in force (any value is lower
+    ///         than an uncapped asset's), so this only restricts and the guardian may call it.
+    function lowerCaps(
+        address asset,
+        uint128 depositCap,
+        uint128 poolCap
+    ) external onlyGuardianOrAdmin {
+        AssetRule storage r = _rules[asset];
+        if (r.capped && (depositCap > r.depositCap || poolCap > r.poolCap))
+            revert CapRaiseRefused(asset, depositCap, poolCap);
+        _setCaps(asset, depositCap, poolCap);
+    }
+
+    function _setCaps(
+        address asset,
+        uint128 depositCap,
+        uint128 poolCap
+    ) private {
         if (asset == address(0)) revert ZeroAsset();
-        _rules[asset].cap = cap;
-        emit AssetCapSet(asset, cap);
+        AssetRule storage r = _rules[asset];
+        r.capped = true;
+        r.depositCap = depositCap;
+        r.poolCap = poolCap;
+        emit AssetCapsSet(asset, depositCap, poolCap, msg.sender);
     }
 
     /// @notice Switch between the allowlist and the denylist; denials hold in both.
@@ -145,14 +182,14 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
         emit EntryModeSet(newMode);
     }
 
-    /// @notice End the guarded launch: every cap stops applying, for good.
+    /// @notice End the guarded launch: every cap stops applying, for good. Denials and the list still apply.
     function liftCaps() external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (capsLifted) revert CapsAlreadyLifted();
         capsLifted = true;
         emit CapsLifted();
     }
 
-    /// @notice The stored rule of `asset`; an asset never configured reads all-zero.
+    /// @notice The stored rule of `asset`; an asset never configured reads all-zero and uncapped.
     function ruleOf(address asset) external view returns (AssetRule memory) {
         return _rules[asset];
     }

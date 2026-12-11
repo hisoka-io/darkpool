@@ -957,7 +957,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
     const policy = await (
       await ethers.getContractFactory("AssetEntryPolicy")
     ).deploy(0, f.admin.address, f.user.address, 1);
-    await policy.setCap(inAddr, 10_000n);
+    await policy.setCaps(inAddr, 10_000n, 10_000n);
     await f.darkPool
       .connect(f.upgrader)
       .setAssetPolicy(await policy.getAddress());

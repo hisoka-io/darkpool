@@ -178,7 +178,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       expect(await token.balanceOf(await darkPool.getAddress())).to.equal(0n);
       expect(await darkPool.getNextLeafIndex()).to.equal(leavesBefore);
 
-      await policy.allowAsset(asset, 0n);
+      await policy.allowAsset(asset);
       await expect(
         darkPool
           .connect(alice)
@@ -189,7 +189,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
     it("a public payment of an unlisted asset is refused, and admitted once listed", async function () {
       const ctx = await loadFixture(allowlistPool);
       const { darkPool, policy, token, other, alice } = ctx;
-      await policy.allowAsset(await token.getAddress(), 0n);
+      await policy.allowAsset(await token.getAddress());
       await expect(payment(ctx, darkPool, other, alice, 5n, 2n))
         .to.be.revertedWithCustomError(policy, "EntryNotAllowlisted")
         .withArgs(await other.getAddress());
@@ -203,7 +203,8 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       const ctx = await loadFixture(allowlistPool);
       const { darkPool, policy, token, alice } = ctx;
       const asset = await token.getAddress();
-      await policy.allowAsset(asset, 100n);
+      await policy.allowAsset(asset);
+      await policy.setCaps(asset, 100n, 100n);
 
       await payment(ctx, darkPool, token, alice, 60n, 3n);
       const proof = await depositProof(
@@ -233,7 +234,7 @@ describe("DarkPool asset policy: entry paths consult it, governance installs and
       const ctx = await loadFixture(allowlistPool);
       const { darkPool, policy, token, alice } = ctx;
       const asset = await token.getAddress();
-      await policy.allowAsset(asset, 0n);
+      await policy.allowAsset(asset);
       const aliased = assetId(asset, ctx.rp.chainId) + (1n << 232n);
       const proof = await depositProof(ctx, aliased, 7n);
       await token.connect(alice).approve(await darkPool.getAddress(), 7n);
