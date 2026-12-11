@@ -87,6 +87,16 @@ const HATCH_WITHDRAW = 50n * UNIT;
 const OVER_CAP_WITHDRAW = 60n * UNIT;
 const LAPSED_WITHDRAW = 100n * UNIT;
 const SUSPENDED_WITHDRAW = 50n * UNIT;
+const INSTANT_BUDGET = 200n * UNIT;
+const BOOKED_WITHDRAW = 300n * UNIT;
+const FREEZE_WINDOW = 8n * 24n * HOUR;
+const FREEZE_SUNSET_AHEAD = 300n * 24n * HOUR;
+const FREEZE_SHARES = [
+  ethers.id("rehearsal freeze share one"),
+  ethers.id("rehearsal freeze share two"),
+] as const;
+const FREEZE_TRIGGER = ethers.id("rehearsal trigger");
+const FREEZE_EVIDENCE = ethers.id("rehearsal evidence bundle");
 // Signer indices on the anvil development mnemonic: 0 deploys and submits, 1-13 own the Safes (scripts/rehearse-local.sh).
 const ALICE_INDEX = 15;
 const BOB_INDEX = 16;
@@ -432,8 +442,10 @@ async function main(): Promise<void> {
   const aliceKey = await keySpender(ALICE_KEYS.ask, ALICE_KEYS.nk);
   const bobKey = await keySpender(BOB_KEYS.ask, BOB_KEYS.nk);
 
-  // The token's limits equal the whole rehearsal deposit, so every exit below pays at once.
-  console.log("0. Outflow guard through the Timelock: exit queue and limits");
+  // The day's deposit credits its window, so every exit up to the last step pays at once; the last books.
+  console.log(
+    "0. Outflow guard through the Timelock: exit queue, limits, freeze sunset and secret root",
+  );
   const queue = await new ExitQueue__factory(submitter).deploy(
     poolAddr,
     QUEUE_DELAY,
@@ -441,6 +453,15 @@ async function main(): Promise<void> {
   await queue.waitForDeployment();
   const queueAddr = await queue.getAddress();
   const guardsIface = IPoolGuards__factory.createInterface();
+  const freezeLeaf = ethers.keccak256(
+    ethers.keccak256(
+      ethers.AbiCoder.defaultAbiCoder().encode(
+        ["bytes32", "bytes32"],
+        FREEZE_SHARES,
+      ),
+    ),
+  );
+  const freezeSunset = (await chainNow()) + FREEZE_SUNSET_AHEAD;
   const guardRun = (waitForDelay: boolean) =>
     executeThroughTimelock({
       safe: govSafe,
@@ -457,8 +478,22 @@ async function main(): Promise<void> {
             value: 0n,
             data: guardsIface.encodeFunctionData("setOutflowLimits", [
               tokenAddr,
+              INSTANT_BUDGET,
               DEPOSIT,
-              DEPOSIT,
+            ]),
+          },
+          {
+            to: poolAddr,
+            value: 0n,
+            data: guardsIface.encodeFunctionData("setFreezeSunset", [
+              freezeSunset,
+            ]),
+          },
+          {
+            to: poolAddr,
+            value: 0n,
+            data: guardsIface.encodeFunctionData("setFreezeKeyRoot", [
+              freezeLeaf,
             ]),
           },
         ],
@@ -490,8 +525,11 @@ async function main(): Promise<void> {
   const guards = poolGuards(readPool);
   check("exit queue bound to the pool", await guards.exitQueue(), queueAddr);
   const [instantBudget, dailyLimit] = await guards.outflowLimits(tokenAddr);
-  check("instant budget of the rehearsal token", instantBudget, DEPOSIT);
+  check("instant budget of the rehearsal token", instantBudget, INSTANT_BUDGET);
   check("daily limit of the rehearsal token", dailyLimit, DEPOSIT);
+  const [, , sunsetSet, rootSet] = await guards.freezeState();
+  check("freeze sunset set through the Timelock", sunsetSet, freezeSunset);
+  check("freeze secret root set through the Timelock", rootSet, freezeLeaf);
 
   console.log("1. Deposit");
   const [deposit, depositMs] = await timed(() =>
@@ -1165,11 +1203,194 @@ async function main(): Promise<void> {
     "bob reopened-withdraw change",
   );
 
+  console.log(
+    "8. Booked exit and its release, then a freeze raised by a one-time secret",
+  );
+  const queueBefore = await queue.payoutCount();
+  const [booked, bookedMs] = await timed(() =>
+    rp.withdrawProof({
+      input: aliceNote,
+      value: BOOKED_WITHDRAW,
+      recipient: alice.address,
+    }),
+  );
+  const aliceBeforeBooking = await balanceOf(alice.address);
+  const bookedReceipt = await sendWithdraw(pool, alice, booked.proof);
+  gas.push({
+    step: "withdraw past the instant budget (booked)",
+    gasUsed: bookedReceipt.gasUsed.toString(),
+    txHash: bookedReceipt.hash,
+    proveMs: bookedMs,
+  });
+  poolBalance -= BOOKED_WITHDRAW;
+  check(
+    "the exit booked one payout",
+    await queue.payoutCount(),
+    queueBefore + 1n,
+  );
+  check(
+    "booked exit paid nothing at once",
+    await balanceOf(alice.address),
+    aliceBeforeBooking,
+  );
+  check(
+    "queue holds the booked payout",
+    await balanceOf(queueAddr),
+    BOOKED_WITHDRAW,
+  );
+  check(
+    "pool balance after the booked exit",
+    await balanceOf(poolAddr),
+    poolBalance,
+  );
+  aliceNote = await ownedAt(
+    rp,
+    await rp.mirror.follow(bookedReceipt),
+    booked.change.note,
+    aliceKey,
+    "alice booked-exit change",
+  );
+  const bookedPayout = await queue.payout(queueBefore);
+  check("booked payout recipient", bookedPayout.recipient, alice.address);
+  check("booked payout value", bookedPayout.value, BOOKED_WITHDRAW);
+  check(
+    "booked payout due after the queue delay",
+    bookedPayout.releaseAt,
+    (await blockTime(bookedReceipt.hash)) + QUEUE_DELAY,
+  );
+  const earlyRelease = await revertName(
+    queue.connect(submitter).release.staticCall(queueBefore),
+    queue.interface,
+  );
+  check(
+    "release before the delay refused with",
+    earlyRelease.name,
+    "PayoutNotDue",
+  );
+  await warpTo(bookedPayout.releaseAt);
+  const releaseReceipt = await mined(
+    "release",
+    queue.connect(submitter).release(queueBefore),
+  );
+  gas.push({
+    step: "queue release (any sender)",
+    gasUsed: releaseReceipt.gasUsed.toString(),
+    txHash: releaseReceipt.hash,
+  });
+  check(
+    "release paid the recorded recipient",
+    (await balanceOf(alice.address)) - aliceBeforeBooking,
+    BOOKED_WITHDRAW,
+  );
+  check("queue empty after the release", await balanceOf(queueAddr), 0n);
+
+  const beforeFreeze = await exitState(pool);
+  await warpTo(beforeFreeze.nextHardPauseAt);
+  const freezeCommitment = ethers.keccak256(
+    ethers.AbiCoder.defaultAbiCoder().encode(
+      ["bytes32", "bytes32", "bytes32", "bytes32"],
+      [...FREEZE_SHARES, FREEZE_TRIGGER, FREEZE_EVIDENCE],
+    ),
+  );
+  const commitReceipt = await mined(
+    "commitFreeze",
+    poolGuards(pool).connect(submitter).commitFreeze(freezeCommitment),
+  );
+  gas.push({
+    step: "commitFreeze (any sender)",
+    gasUsed: commitReceipt.gasUsed.toString(),
+    txHash: commitReceipt.hash,
+  });
+  const revealReceipt = await mined(
+    "revealFreeze",
+    poolGuards(pool)
+      .connect(bob)
+      .revealFreeze(
+        FREEZE_SHARES[0],
+        FREEZE_SHARES[1],
+        [],
+        FREEZE_TRIGGER,
+        FREEZE_EVIDENCE,
+      ),
+  );
+  gas.push({
+    step: "revealFreeze (any sender)",
+    gasUsed: revealReceipt.gasUsed.toString(),
+    txHash: revealReceipt.hash,
+  });
+  const frozenAt = await blockTime(revealReceipt.hash);
+  check("pool paused by the freeze", await pool.paused(), true);
+  const [frozenUntil] = await poolGuards(pool).freezeState();
+  check("freeze runs its fixed window", frozenUntil, frozenAt + FREEZE_WINDOW);
+  const frozen = await exitState(pool);
+  check(
+    "freeze holds exits only inside the shared episode",
+    frozen.hardPausedUntil,
+    frozenAt + HARD_PAUSE_DURATION,
+  );
+  check(
+    "freeze opened the episode",
+    frozen.closureEndsAt,
+    frozenAt + HARD_PAUSE_DURATION,
+  );
+  const frozenDeposit = await revertName(
+    pool
+      .connect(alice)
+      .deposit.staticCall(
+        "0x",
+        new Array(STATEMENT_LENGTH[CIRCUIT.DEPOSIT]).fill(ethers.ZeroHash),
+        OPEN_CONTEXT,
+      ),
+    iface,
+  );
+  check(
+    "deposit under the freeze refused with",
+    frozenDeposit.name,
+    "EnforcedPause",
+  );
+  const frozenExit = await revertName(
+    pool
+      .connect(alice)
+      .withdraw.staticCall("0x", [], OPEN_CONTEXT, ethers.ZeroHash),
+    iface,
+  );
+  check(
+    "exit inside the freeze's episode refused with",
+    frozenExit.name,
+    "HardPauseActive",
+  );
+  const reuse = await revertName(
+    poolGuards(pool)
+      .connect(submitter)
+      .revealFreeze.staticCall(
+        FREEZE_SHARES[0],
+        FREEZE_SHARES[1],
+        [],
+        FREEZE_TRIGGER,
+        FREEZE_EVIDENCE,
+      ),
+    iface,
+  );
+  check(
+    "a revealed secret refused a second time with",
+    reuse.name,
+    "FreezeSecretSpent",
+  );
+  await warpTo(frozenAt + HARD_PAUSE_DURATION);
+  check(
+    "exit hold ended with the episode",
+    (await exitState(pool)).hardPausedUntil <= (await chainNow()),
+    true,
+  );
+  check("pool still paused after the episode", await pool.paused(), true);
+  await warpTo(frozenAt + FREEZE_WINDOW);
+  check("freeze lapsed by itself", await pool.paused(), false);
+
   console.log("Final accounting");
   check(
     "alice notes",
     aliceNote.note.value,
-    DEPOSIT - TRANSFER - HATCH_WITHDRAW,
+    DEPOSIT - TRANSFER - HATCH_WITHDRAW - BOOKED_WITHDRAW,
   );
   check(
     "bob notes",
