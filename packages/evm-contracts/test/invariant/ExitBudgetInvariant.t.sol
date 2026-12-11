@@ -6,7 +6,7 @@ import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_SPLIT, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS} from "../../contracts/libraries/CircuitIds.sol";
+import {CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
@@ -31,8 +31,8 @@ contract GovernorAccount {}
 /// @dev The exit circuits the model tracks: withdraw (index 0) and rule withdraw (index 1). Both share one suspension
 ///      mask and one episode; setUp makes a rule withdraw verifier live so its slot can be suspended and replaced.
 uint256 constant EXIT_COUNT = 2;
-/// @dev Genesis covers the plain circuits, ids 0 to CIRCUIT_SPLIT; rule slots start empty.
-uint256 constant PLAIN_CIRCUITS = CIRCUIT_SPLIT + 1;
+/// @dev Genesis covers the plain circuits, ids 0 to CIRCUIT_POSTING; rule slots start empty.
+uint256 constant PLAIN_CIRCUITS = CIRCUIT_POSTING + 1;
 
 /**
  * @dev Drives every switch that can close an exit (the hard pause and the registry's suspension of each exit circuit)
