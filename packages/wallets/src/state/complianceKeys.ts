@@ -1,3 +1,4 @@
+import { NoteDecryptError, openNote, type OpenedNote } from "../note/cipher.js";
 import { type AffinePoint, assertValidPoint } from "../note/grumpkin.js";
 
 export class ComplianceKeyError extends Error {
@@ -68,5 +69,39 @@ export class ComplianceKeyRing {
         `no announced key has x 0x${cMintX.toString(16)}; sync the pool's compliance key history first`,
       );
     return key;
+  }
+
+  /**
+   * Opens a minted row under each announced key in turn, with the content key `cekOf` gives for that key; null when
+   * it opens under none. A completed partial note also carries its `core`, the stream seed its completion names.
+   */
+  async open(
+    cekOf: (key: AffinePoint) => Promise<bigint>,
+    row: {
+      readonly ciphertext: readonly bigint[];
+      readonly leaf: bigint;
+      readonly core?: bigint;
+    },
+    expectNkX?: bigint,
+  ): Promise<{ opened: OpenedNote; cek: bigint } | null> {
+    for (const { key } of this.#epochs) {
+      const cek = await cekOf(key);
+      try {
+        const opened = await openNote(
+          cek,
+          key.x,
+          {
+            ciphertext: [...row.ciphertext],
+            leaf: row.leaf,
+            ...(row.core === undefined ? {} : { core: row.core }),
+          },
+          expectNkX,
+        );
+        return { opened, cek };
+      } catch (err) {
+        if (!(err instanceof NoteDecryptError)) throw err;
+      }
+    }
+    return null;
   }
 }

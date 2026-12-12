@@ -727,3 +727,56 @@ redone from the pool's deployment once those blocks finalize. `WalletRestore.tes
 history of deposits on two lanes, payments both ways (one to an address past Q), a keystore account and every spend
 circuit with real proofs on local anvil, wipes both wallets, restores each from its seed and the logs alone, compares
 every category with the live wallets and spends a restored note with a real proof.
+
+## 15. Auditor exports
+
+Scoped keys; after a revoke, new notes go to a fresh account. A wallet hands an auditor one of five read keys, each as
+its own string, and the auditor reads it with a viewer that takes only that string and the pool's public history
+(`@hisoka/wallets/keys` `exports.ts`, `@hisoka/wallets/state` `viewers.ts`, tests in `exports.test.ts`).
+
+| export               | prefix      | carries                                                                                      | the viewer shows                                                                                      |
+| -------------------- | ----------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| full viewing key     | `hisofvk`   | `AK, nk, v, dk, int, ovk`, each keystore account `(keystore, n, account_id)`, recovery words | every note, spend, sent payment, address, keystore account and deposit lane: the seed-only restore    |
+| incoming viewing key | `hisoivk`   | `AK, NK, v, dk`, a start leaf, the keystore account ids, recovery words                      | payments to every address of the account from the start leaf                                          |
+| address viewing key  | `hisoavk`   | `v_d` and the address string                                                                 | payments to that address                                                                              |
+| one transaction      | `hisotxk`   | the anchor nullifier, `tau_out`, `tau_int`, each payment's position and payee `V_d.x`        | that transaction's change, completed partial notes and named payments; any other output is held apart |
+| one note             | `hisonotek` | the note's content key and leaf index                                                        | that note                                                                                             |
+
+Each string is bech32m over `version || fields` under its own prefix, so no export decodes as another kind or as a
+payment address, and the decoder refuses anything its encoder would not write (another version, a trailing byte, a
+field of p or more, a point off Grumpkin, a view scalar that does not open its address).
+
+**Recovery words.** A viewer checks each note's owner against the address (the Janus check of section 3), and the
+owner commits to `R_d`, which only the spending key derives. `R_d` is public (every address string carries it) and is
+a hash of one-time public keys, so the two account-level exports carry the words of every address a restore of the
+account reaches at export time: indexes below `restoreWindowEnd("address", highest used)`, in the key form and in each
+keystore account's form. A note at an address past that window makes the full viewer fail with `ExportWindowError`
+instead of reading it unchecked; the wallet exports again. The full export also carries each keystore account's id
+and registration number, which guardians already see, since the full viewing key cannot derive them.
+
+**What each export reads, and what it does not.** The full viewer is `restoreFromView`, the seed-only restore with the
+spending key's three contributions supplied by the export: the account ids, the recovery words and the account
+number. It reads no group (group copy keys sit beside the accounts), no other account and no recovery secret. The
+incoming viewer reads payments from its start leaf under each address's tag and holds apart a note whose owner is
+not the address's; it sees no change, deposit, completed partial note or sent payment (keyed by `int` and `ovk`) and
+no spend (it holds no `nk`). The start leaf bounds what the viewer shows: the key itself opens every payment to the
+account, so an auditor scoped to a period gets an account opened at its start, or per-note and per-transaction
+exports. The address viewer reads payments to one address and never carries `dk`. The transaction viewer reads only
+the outputs whose ephemerals its two secrets give; in a settlement that is the exporting party's outputs. The note
+viewer opens one leaf with its content key, which gives `psi` but no nullifier (that needs `nk`).
+
+No export carries `ask`, `acc_secret`, the recovery root or any `rs_d`, a group copy key, an account root or the root
+secret, and no scalar in any export is the discrete log of `AK`, so none signs; only the full export carries `nk`.
+The tests check each of these against the account's real secrets, and that no export opens the group copy sealed to
+the account's seed.
+
+**The proving-party rule.** A party that proves for the account sees each spend's `w_d`, which with `dk` gives `nk`
+(section 3, known limits). `exportIncomingViewing` takes the recipient and refuses one that proves for the account; an
+address generation key is not an export. A witness reaches a prover the wallet does not run only through
+`assertWitnessDelegable` (section 9); no export carries a witness.
+
+**Revoke.** `planRevocation` opens the next unused account of the seed and lists the unspent notes to sweep to its
+address 0, which the wallet keeps for sweeps and never hands to a payer; payers get addresses from index 1. After the
+sweep, the old full viewing key reads the sweep's payments through its sent history (their values and that one
+address) and the zero-value change each sweep leaves, and nothing that lands at the fresh account's other addresses
+or spends from it. Every old export keeps what it already covered, as in every viewing-key system.
