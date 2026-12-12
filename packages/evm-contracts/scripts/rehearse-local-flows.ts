@@ -35,7 +35,10 @@
  *      secret after the spacing, its reuse refused, and its lapse,
  *  17. the second-proof gate: the test-only second verifier registered and activated through the Timelock; an exit
  *      inside the instant budget needs no second proof, a booked exit is refused without one, a wrong second proof is
- *      refused, the recorded one lets it book, and the booking releases after the delay.
+ *      refused, the recorded one lets it book, and the booking releases after the delay,
+ *  18. the main-door hold on the standing declaration: raised by anyone, the pool paused under it, governance's
+ *      unpause refused while it stands (past any exit hold it brought), ended by governance's release through Gov
+ *      Safe -> Timelock, and the released declaration refused a second hold.
  * At the end no escrow is open and the pool's balance of each asset equals its unspent notes. Every check compares
  * chain state with the expected value and throws on the first mismatch, so the run exits non-zero. Run by
  * scripts/rehearse-local.sh after deploy.ts.
@@ -2875,6 +2878,71 @@ async function main(): Promise<void> {
     (await balanceOf(alice.address)) - beforeGateRelease,
     booked,
   );
+
+  console.log("18. Main-door hold on the declaration, ended by release alone");
+  check("pool open before the hold", await pool.paused(), false);
+  const holdReceipt = await mined(
+    "holdMainDoor",
+    guards.connect(carol).holdMainDoor(),
+  );
+  gas.push({
+    step: "holdMainDoor (any sender)",
+    gasUsed: holdReceipt.gasUsed.toString(),
+    txHash: holdReceipt.hash,
+  });
+  const heldAt = await blockTime(holdReceipt.hash);
+  const [holdSince, holdKeyedOn, holdPaused] = await guards.mainDoorHold();
+  check("hold recorded at its block", holdSince, heldAt);
+  check("hold keyed on the declaration", holdKeyedOn, declaredAt);
+  check("the hold set the pause", holdPaused, true);
+  check("pool paused by the hold", await pool.paused(), true);
+  const { hardPausedUntil: holdExitsUntil } = await exitState(pool);
+  const pastExitHold = heldAt + HARD_PAUSE_DURATION;
+  await warpTo(holdExitsUntil > pastExitHold ? holdExitsUntil : pastExitHold);
+  check(
+    "pool still paused past the hold's exit hold",
+    await pool.paused(),
+    true,
+  );
+  const heldUnpause = await revertName(
+    readPool.unpause.staticCall({ from: timelock }),
+    iface,
+  );
+  check(
+    "governance unpause under the standing hold refused with",
+    heldUnpause.name,
+    "MainDoorStillHeld",
+  );
+  check("the refusal names the hold's start", heldUnpause.args[0], heldAt);
+  gas.push(
+    ...(await governThroughTimelock({
+      label: "main-door release",
+      batch: {
+        calls: [
+          {
+            to: poolAddr,
+            value: 0n,
+            data: guards.interface.encodeFunctionData("releaseMainDoor"),
+          },
+        ],
+        predecessor: ethers.ZeroHash,
+        salt: ethers.id("local-rehearsal-main-door-release"),
+      },
+    })),
+  );
+  const [releasedSince] = await guards.mainDoorHold();
+  check("hold ended by the release", releasedSince, 0n);
+  check("pool open after the release", await pool.paused(), false);
+  const reheld = await revertName(
+    guards.connect(carol).holdMainDoor.staticCall(),
+    iface,
+  );
+  check(
+    "a second hold on the released declaration refused with",
+    reheld.name,
+    "EmergencyHoldReleased",
+  );
+  check("the refusal names the declaration", reheld.args[0], declaredAt);
 
   console.log("Final accounting");
   check("alice joined note", aliceNote.note.value, DEPOSIT - TRANSFER);
