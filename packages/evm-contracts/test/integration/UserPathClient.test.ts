@@ -11,6 +11,7 @@ import {
   runUserPath,
 } from "@hisoka/wallet-runtime/client";
 import { LOCAL_PROVER } from "../../scripts/howl-client";
+import { poolGuards } from "../helpers/poolGuards";
 import { RealProofPool } from "../helpers/realProofPool";
 
 // The client a testnet user runs, on a real pool with real proofs: deposit, a transfer to a diversified address,
@@ -152,7 +153,7 @@ describe("User path client on a real pool, before and after a keystore failover"
     const client = await open();
     const state = await client.sync();
     expect(state.failoverUntil).to.equal(
-      (await rp.pool.exitState()).closureEndsAt,
+      (await poolGuards(rp.pool).exitState()).closureEndsAt,
     );
     const stranded = HowlClient.unspent(state).filter(
       (n) => !HowlClient.spendableNow(state, n),
@@ -199,7 +200,7 @@ describe("User path client on a real pool, before and after a keystore failover"
   });
 
   it("once the failover ends, every account note spends under the pool's own keystore again", async function () {
-    const { closureEndsAt } = await rp.pool.exitState();
+    const { closureEndsAt } = await poolGuards(rp.pool).exitState();
     await ethers.provider.send("evm_setNextBlockTimestamp", [
       Number(closureEndsAt) + 1,
     ]);
