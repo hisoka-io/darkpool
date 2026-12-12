@@ -3,6 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../../contracts/DarkPool.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
+import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import {GuardsFixture} from "./GuardsFixture.sol";
 
 /**
@@ -177,8 +178,28 @@ contract MainDoorHoldTest is GuardsFixture {
         _expectUnpauseHeld(t0);
         guards.releaseMainDoor();
         require(pool.paused(), "release lifted a pause the hold found");
+        vm.expectEmit(address(pool));
+        emit PausableUpgradeable.Unpaused(address(this));
         pool.unpause();
         require(!pool.paused(), "unpause after the release");
+    }
+
+    /// @dev A lapsing pause the hold found (a hard pause's) stops lapsing under the hold; past the episode the
+    ///      unpause is refused, and the release lifts that pause like one the hold set.
+    function test_releaseLiftsALapsingPauseTheHoldFound() public {
+        vm.prank(COUNCIL);
+        pool.hardPause();
+        _declare();
+        uint256 t0 = block.timestamp;
+        _hold();
+        (, , bool pausedByHold) = guards.mainDoorHold();
+        require(!pausedByHold, "the hard pause's pause is not the hold's");
+        vm.warp(t0 + EPISODE);
+        _expectUnpauseHeld(t0);
+        vm.expectEmit(address(pool));
+        emit PausableUpgradeable.Unpaused(address(this));
+        guards.releaseMainDoor();
+        require(!pool.paused(), "release left a lapsing pause the hold found");
     }
 
     /// @dev With no hold the unpause keeps its other refusals: under a running hard pause, and with no pause in force
@@ -216,6 +237,8 @@ contract MainDoorHoldTest is GuardsFixture {
         );
         vm.prank(GUARDIAN);
         pool.pause();
+        vm.expectEmit(address(pool));
+        emit PausableUpgradeable.Unpaused(address(this));
         pool.unpause();
         require(!pool.paused(), "unpause left the guardian's pause");
     }

@@ -22,6 +22,8 @@ interface GuardsVm {
     function roll(uint256 newHeight) external;
 
     function prank(address sender) external;
+
+    function expectEmit(address emitter) external;
 }
 
 /// @dev Gives the registry's governor an address with code; every governor call is pranked from it.
