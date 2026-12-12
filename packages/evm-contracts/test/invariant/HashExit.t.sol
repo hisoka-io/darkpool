@@ -2490,7 +2490,8 @@ contract HashExitTest {
         uint256 feeBps,
         address payout
     ) internal view {
-        bytes32 digest = pool.groupPayoutDigest(
+        bytes32 digest = HashExitLib.groupPayoutDigest(
+            address(pool),
             _groupRoot(d.threshold, d.doorKeys),
             payout,
             key,

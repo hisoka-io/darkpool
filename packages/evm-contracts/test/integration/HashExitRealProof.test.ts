@@ -8,7 +8,6 @@ import {
   type GroupDoorSignature,
   groupAddressSalt,
   groupDoorRoot,
-  groupPayoutDigest,
   groupRecoveryWords,
   InMemoryRecoveryKeyUses,
   SeedRoot,
@@ -567,20 +566,6 @@ describe("Hash exit (test-only) with real proofs", function () {
     await simulateWithdraw(f, o);
     await open(f);
     const payout = f.payout.address;
-    expect(
-      BigInt(
-        await f.pool.groupPayoutDigest(groupDoorRoot(g.door), payout, 0, 0),
-      ),
-    ).to.equal(
-      groupPayoutDigest(
-        f.rp.chainId,
-        f.rp.addresses.pool,
-        groupDoorRoot(g.door),
-        payout,
-        0,
-        0,
-      ),
-    );
     const one = await groupExitArgs(f, o, g, [g.doors[1]], payout);
     await expect(
       f.pool

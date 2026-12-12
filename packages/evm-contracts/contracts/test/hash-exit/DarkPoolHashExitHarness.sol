@@ -469,21 +469,4 @@ contract DarkPoolHashExitHarness is DarkPool {
     ) external view returns (bytes32) {
         return HashExitLib.payoutDigest(address(this), payout, key, feeBps);
     }
-
-    /// @notice The digest each signing member of group `rkG` signs with key `key` to bind `payout` at `feeBps` here.
-    function groupPayoutDigest(
-        uint256 rkG,
-        address payout,
-        uint256 key,
-        uint256 feeBps
-    ) external view returns (bytes32) {
-        return
-            HashExitLib.groupPayoutDigest(
-                address(this),
-                rkG,
-                payout,
-                key,
-                feeBps
-            );
-    }
 }
