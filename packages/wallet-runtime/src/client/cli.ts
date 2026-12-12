@@ -1,0 +1,238 @@
+/**
+ * howl-client: one wallet on one pool, from an RPC URL, a pool config and a seed phrase. `main` takes the prover the
+ * embedder wires in (packages/evm-contracts/scripts/howl-client.ts wires @hisoka/prover).
+ *
+ *   howl-client status --rpc <url> --pool <config.json> --seed-file <file> [signer] [--log-span <blocks>]
+ *   howl-client path   --rpc <url> --pool <config.json> --seed-file <file> [signer] --token <erc20> --amount <raw>
+ *                      [--recipient <address>] [--payee <encoded address>] [--log-span <blocks>] [--out <report.json>]
+ *
+ * Signer (one of):
+ *   --signer-key-file <file>  a file holding the sending account's 0x-prefixed private key (keep it mode 600, outside
+ *                             any repository)
+ *   --unlocked <address>      an account the node holds unlocked (a local development chain)
+ *
+ * The pool config is the deployment record deploy.ts writes, or { chainId, pool, keystore, startBlock }. The seed file
+ * holds the BIP-39 phrase alone. Progress goes to stderr; the JSON result to stdout or --out.
+ */
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  getAddress,
+  isAddress,
+  JsonRpcProvider,
+  type Signer,
+  Wallet,
+} from "ethers";
+import { SeedRoot } from "@hisoka/wallets/keys";
+import { type ClientProver, HowlClient } from "./client.js";
+import { DEFAULT_LOG_SPAN, poolConfigFromJson } from "./config.js";
+import { ClientError } from "./errors.js";
+import { MIN_PATH_AMOUNT, runUserPath } from "./path.js";
+
+/** How often and how long the client waits for a receipt. */
+export const RECEIPT_POLL_MS = 1_000;
+export const RECEIPT_TIMEOUT_MS = 300_000;
+
+const COMMANDS = ["status", "path"] as const;
+type Command = (typeof COMMANDS)[number];
+
+export interface CliArgs {
+  readonly command: Command;
+  readonly flags: ReadonlyMap<string, string>;
+}
+
+const FLAGS = new Set([
+  "rpc",
+  "pool",
+  "seed-file",
+  "signer-key-file",
+  "unlocked",
+  "token",
+  "amount",
+  "recipient",
+  "payee",
+  "log-span",
+  "out",
+]);
+
+export function parseArgs(argv: readonly string[]): CliArgs {
+  const [command, ...rest] = argv;
+  if (!COMMANDS.includes(command as Command))
+    throw new ClientError(
+      "CONFIG",
+      `the first argument is the command: ${COMMANDS.join(" or ")}`,
+      { got: String(command) },
+    );
+  const flags = new Map<string, string>();
+  for (let i = 0; i < rest.length; i += 2) {
+    const name = rest[i];
+    const value = rest[i + 1];
+    if (
+      name === undefined ||
+      !name.startsWith("--") ||
+      !FLAGS.has(name.slice(2))
+    )
+      throw new ClientError("CONFIG", `unknown flag ${String(name)}`, {
+        flag: String(name),
+      });
+    if (value === undefined || value.startsWith("--"))
+      throw new ClientError("CONFIG", `${name} needs a value`, { flag: name });
+    if (flags.has(name.slice(2)))
+      throw new ClientError("CONFIG", `${name} is given twice`, { flag: name });
+    flags.set(name.slice(2), value);
+  }
+  return { command: command as Command, flags };
+}
+
+function required(args: CliArgs, name: string): string {
+  const value = args.flags.get(name);
+  if (value === undefined)
+    throw new ClientError(
+      "CONFIG",
+      `--${name} is required for ${args.command}`,
+      {
+        flag: name,
+      },
+    );
+  return value;
+}
+
+function positiveInteger(name: string, text: string): bigint {
+  if (!/^[0-9]+$/.test(text) || BigInt(text) === 0n)
+    throw new ClientError("CONFIG", `--${name} must be a positive integer`, {
+      flag: name,
+      value: text,
+    });
+  return BigInt(text);
+}
+
+function addressFlag(name: string, text: string): string {
+  if (!isAddress(text))
+    throw new ClientError("CONFIG", `--${name} is not an address`, {
+      flag: name,
+      value: text,
+    });
+  return getAddress(text);
+}
+
+/** The sending account: a key file (refused when other users can read it) or a node-held account. */
+export async function signerFrom(
+  args: CliArgs,
+  provider: JsonRpcProvider,
+): Promise<Signer> {
+  const keyFile = args.flags.get("signer-key-file");
+  const unlocked = args.flags.get("unlocked");
+  if ((keyFile === undefined) === (unlocked === undefined))
+    throw new ClientError(
+      "CONFIG",
+      "name exactly one signer: --signer-key-file <file> or --unlocked <address>",
+    );
+  if (unlocked !== undefined)
+    return provider.getSigner(addressFlag("unlocked", unlocked));
+  const file = keyFile as string;
+  if ((statSync(file).mode & 0o077) !== 0)
+    throw new ClientError(
+      "CONFIG",
+      `${file} is readable by other users; chmod 600 it`,
+      { file },
+    );
+  const key = readFileSync(file, "utf8").trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(key))
+    throw new ClientError(
+      "CONFIG",
+      `${file} does not hold one 0x-prefixed 32-byte private key`,
+      { file },
+    );
+  return new Wallet(key, provider);
+}
+
+const json = (value: unknown): string =>
+  JSON.stringify(
+    value,
+    (_, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
+    2,
+  );
+
+export async function main(
+  argv: readonly string[],
+  prover: ClientProver,
+): Promise<number> {
+  const log = (line: string) => process.stderr.write(`${line}\n`);
+  const args = parseArgs(argv);
+  const provider = new JsonRpcProvider(required(args, "rpc"), undefined, {
+    staticNetwork: false,
+  });
+  const config = poolConfigFromJson(
+    readFileSync(required(args, "pool"), "utf8"),
+  );
+  const phrase = readFileSync(required(args, "seed-file"), "utf8").trim();
+  const logSpanText = args.flags.get("log-span");
+  const logSpan =
+    logSpanText === undefined
+      ? DEFAULT_LOG_SPAN
+      : Number(positiveInteger("log-span", logSpanText));
+  const signer = await signerFrom(args, provider);
+  const open = async () =>
+    HowlClient.open({
+      provider,
+      signer,
+      config,
+      seed: await SeedRoot.fromMnemonic(phrase),
+      prover,
+      logSpan,
+      receiptPollMs: RECEIPT_POLL_MS,
+      receiptTimeoutMs: RECEIPT_TIMEOUT_MS,
+      log,
+    });
+  const client = await open();
+  let result: unknown;
+  if (args.command === "status") {
+    const state = await client.sync();
+    result = {
+      block: state.block,
+      spendKeystore: state.spendKeystore,
+      notes: HowlClient.unspent(state).map((n) => ({
+        leafIndex: n.leafIndex,
+        assetId: `0x${n.note.assetId.toString(16)}`,
+        value: n.note.value,
+        holder: n.holder.kind,
+        origin: n.origin,
+      })),
+      keystoreAccounts: state.restored.keystoreAccounts.map((k) => ({
+        keystore: k.keystore,
+        heldIn: k.heldIn,
+        slot: k.slot,
+        n: k.n,
+      })),
+      nextAddress: state.restored.nextAddress,
+    };
+  } else {
+    const amount = positiveInteger("amount", required(args, "amount"));
+    if (amount < MIN_PATH_AMOUNT)
+      throw new ClientError(
+        "CONFIG",
+        `--amount must be at least ${MIN_PATH_AMOUNT}`,
+        { amount: amount.toString() },
+      );
+    const recipientText = args.flags.get("recipient");
+    const payee = args.flags.get("payee");
+    result = await runUserPath(
+      client,
+      open,
+      {
+        token: addressFlag("token", required(args, "token")),
+        amount,
+        recipient:
+          recipientText === undefined
+            ? client.sender
+            : addressFlag("recipient", recipientText),
+        ...(payee === undefined ? {} : { payee }),
+      },
+      log,
+    );
+  }
+  const out = args.flags.get("out");
+  if (out === undefined) process.stdout.write(`${json(result)}\n`);
+  else writeFileSync(out, `${json(result)}\n`);
+  if (args.command === "path") log("USER PATH PASSED");
+  return 0;
+}
