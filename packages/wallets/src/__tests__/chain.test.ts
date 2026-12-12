@@ -27,6 +27,7 @@ import { deriveAddress } from "../keys/account";
 import { SeedRoot } from "../keys";
 import { KEYSTORE_EVENTS } from "../state";
 import { getAddress, Interface } from "ethers";
+import { EMPTY_ROOT } from "../keystore/constants";
 
 const recorded = poolHistoryFromJson(
   readFileSync(join(__dirname, "vectors", "restore-history.json"), "utf8"),
@@ -404,7 +405,7 @@ describe("pool history from chain logs", () => {
     );
   });
 
-  it("refuses a keystore failover, after which spends read a keystore this reader does not", async () => {
+  it("reads a keystore failover only with the successor's root to check its events against", async () => {
     const successor = "0x00000000000000000000000000000000000000f5";
     const failover: ChainLog = {
       address: POOL,
@@ -413,13 +414,25 @@ describe("pool history from chain logs", () => {
       removed: false,
       ...POOL_EVENTS.encodeEventLog("KeystoreFailover", [successor, 99n]),
     };
+    const all = range(recorded, lastBlock(logs) + 1, 1_000);
     await expect(
-      readPoolHistory(logSource([...logs, failover], 1_000), {
-        ...range(recorded, lastBlock(logs) + 1, 1_000),
-      }),
+      readPoolHistory(logSource([...logs, failover], 1_000), all),
     ).rejects.toThrow(
-      /a KeystoreFailover to 0x0{38}[fF]5 at block \d+ log 0: spends read that keystore until 99/,
+      /the pool failed over to keystore 0x0{38}[fF]5; pass failoverKeystoreRoot/,
     );
+    const read = await readPoolHistory(logSource([...logs, failover], 1_000), {
+      ...all,
+      failoverKeystoreRoot: async () => EMPTY_ROOT,
+    });
+    expect(read.failoverKeystores).toEqual([
+      {
+        address: getAddress(successor),
+        until: [99n],
+        seededFrom: null,
+        root: EMPTY_ROOT,
+        events: [],
+      },
+    ]);
   });
 });
 

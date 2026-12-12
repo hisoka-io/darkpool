@@ -11,3 +11,4 @@ export * from "./noteTree.js";
 export * from "./restore.js";
 export * from "./chain.js";
 export * from "./groups.js";
+export * from "./keystores.js";

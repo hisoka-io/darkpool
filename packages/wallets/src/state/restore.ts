@@ -2,9 +2,10 @@
  * Seed-only restore: every note, address, deposit lane, keystore account and sent payment of an account, rebuilt from
  * the seed and the pool's public history alone (no PSS, no contact book, no saved state).
  *
- * - Keystore accounts: the keystore's events replayed from the empty root (each emitted root checked), then
- *   `acc_secret` for `n = 0, 1, ...` (gap `keystoreRegistration`) matched against each REGISTER event's leaf
- *   preimage; the slot's last event is the account's current leaf.
+ * - Keystore accounts: every keystore the pool trusted (the one set at initialize and each failover keystore, a seeded
+ *   one continuing its predecessor's tree) replayed from the empty root (each emitted root checked), then per
+ *   registration deployment `acc_secret` for `n = 0, 1, ...` (gap `keystoreRegistration`) matched against each
+ *   REGISTER event it emitted; the slot's last event in each tree holding the registration is the leaf there.
  * - Deposits and public payments: the deposit ephemeral and the payee posting ephemeral of each lane and counter
  *   (gaps `depositLane`, `depositCounter`) matched against every deposit row and every completed public-payment row
  *   with that `eph_pub.x`; a counter is used when either matched, even when the row does not open, and two rows under
@@ -53,8 +54,6 @@ import {
   transactionSecrets,
 } from "../keys/ephemeral.js";
 import { scanToGap } from "../keys/scan.js";
-import { KeystoreInputError } from "../keystore/errors.js";
-import { KeystoreTree } from "../keystore/tree.js";
 import type { SeedRoot } from "../keys/seed.js";
 import {
   readSenderRecord,
@@ -69,12 +68,14 @@ import {
   ownedNullifier,
 } from "../tx/outputs.js";
 import { ComplianceKeyRing } from "./complianceKeys.js";
+import { replayTrusted, trustedKeystores } from "./keystores.js";
 import type { RestoredDepositLane } from "./depositLanes.js";
 import {
   assertPoolHistory,
   type CompletedOutputRow,
   type FeeOutputRow,
   KEYSTORE_OP_REGISTER,
+  type KeystoreLeafWritten,
   MAX_COMPLETION_CORES,
   type OutputRow,
   type PaymentOutputRow,
@@ -128,12 +129,19 @@ export interface HeldApartRow {
   readonly reason: HeldApartReason;
 }
 
+/**
+ * A keystore account as one keystore tree the pool trusted holds it. An account registered before a failover to a
+ * keystore seeded past that registration appears once per tree holding it, each with that tree's current leaf: a
+ * spend takes the row whose `heldIn` is the keystore the pool reads at that time.
+ */
 export interface RestoredKeystoreAccount {
   /** The keystore deployment the account registered on, whose address its `acc_secret` absorbs. */
   readonly keystore: string;
+  /** The keystore whose tree holds `leaf`: the registration deployment, or a keystore seeded from it. */
+  readonly heldIn: string;
   readonly n: bigint;
   readonly slot: bigint;
-  /** The account's leaf after the slot's last event. */
+  /** The account's leaf after the slot's last event in `heldIn`'s tree. */
   readonly leaf: KeystoreLeaf;
   /**
    * Whether the leaf's stored key and its scheduled key (null: none scheduled) are this seed's spending key. After a
@@ -205,67 +213,79 @@ async function restoreKeystoreAccounts(
   spending: SpendingKey,
   history: PoolHistory,
 ): Promise<RestoredKeystoreAccount[]> {
-  const events = history.keystore.events;
-  try {
-    await KeystoreTree.fromEvents(events, history.keystore.root);
-  } catch (err) {
-    if (!(err instanceof KeystoreInputError)) throw err;
-    throw new PoolHistoryError(
-      `the keystore's events do not replay from the empty root to its root at the history's last block (${err.message}); read the keystore from its own deployment block to that block`,
-    );
-  }
-  const registrations = events.filter((e) => e.op === KEYSTORE_OP_REGISTER);
+  const trusted = trustedKeystores(history);
+  for (const t of trusted) await replayTrusted(t);
   const seedAK = spending.fullViewingKey.AK;
   const found: RestoredKeystoreAccount[] = [];
-  await scanToGap("keystoreRegistration", async (n) => {
-    const secret = await spending.keystoreSecret(
-      history.chainId,
-      history.keystore.address,
-      n,
-    );
-    let used = false;
-    for (const e of registrations) {
-      const id = await keystoreAccountId(e.slot, secret);
-      const registered = await leafHash({
-        accountId: id,
-        version: e.version,
-        spendCommit: e.spendCommit,
-        recoveryCommit: e.recoveryCommit,
-        pendingCommit: e.pendingCommit,
-        pendingEta: e.pendingEta,
+  const deployments = [...new Set(trusted.flatMap((t) => t.emitters))];
+  for (const deployment of deployments) {
+    const registrations = new Map<bigint, KeystoreLeafWritten>();
+    for (const t of trusted)
+      t.events.forEach((e, i) => {
+        if (e.op === KEYSTORE_OP_REGISTER && t.emitters[i] === deployment)
+          registrations.set(e.slot, e);
       });
-      if (registered !== e.leaf) continue;
-      const last = events.filter((x) => x.slot === e.slot).at(-1) ?? e;
-      const leaf: KeystoreLeaf = {
-        accountId: id,
-        version: last.version,
-        spendCommit: last.spendCommit,
-        recoveryCommit: last.recoveryCommit,
-        pendingCommit: last.pendingCommit,
-        pendingEta: last.pendingEta,
-      };
-      if ((await leafHash(leaf)) !== last.leaf)
-        throw new PoolHistoryError(
-          `keystore slot ${e.slot}: the last event's words do not hash to its leaf`,
-        );
-      const seedCommit = await keyCommit(id, seedAK);
-      found.push({
-        keystore: history.keystore.address,
+    await scanToGap("keystoreRegistration", async (n) => {
+      const secret = await spending.keystoreSecret(
+        history.chainId,
+        deployment,
         n,
-        slot: e.slot,
-        leaf,
-        seedKey: {
-          stored: leaf.spendCommit === seedCommit,
-          scheduled:
-            leaf.pendingCommit === 0n
-              ? null
-              : leaf.pendingCommit === seedCommit,
-        },
-      });
-      used = true;
-    }
-    return used;
-  });
+      );
+      let used = false;
+      for (const e of registrations.values()) {
+        const id = await keystoreAccountId(e.slot, secret);
+        const registered = await leafHash({
+          accountId: id,
+          version: e.version,
+          spendCommit: e.spendCommit,
+          recoveryCommit: e.recoveryCommit,
+          pendingCommit: e.pendingCommit,
+          pendingEta: e.pendingEta,
+        });
+        if (registered !== e.leaf) continue;
+        used = true;
+        const seedCommit = await keyCommit(id, seedAK);
+        for (const t of trusted) {
+          const holds = t.events.some(
+            (x, i) =>
+              t.emitters[i] === deployment &&
+              x.op === KEYSTORE_OP_REGISTER &&
+              x.slot === e.slot &&
+              x.leaf === e.leaf,
+          );
+          if (!holds) continue;
+          const last = t.events.filter((x) => x.slot === e.slot).at(-1) ?? e;
+          const leaf: KeystoreLeaf = {
+            accountId: id,
+            version: last.version,
+            spendCommit: last.spendCommit,
+            recoveryCommit: last.recoveryCommit,
+            pendingCommit: last.pendingCommit,
+            pendingEta: last.pendingEta,
+          };
+          if ((await leafHash(leaf)) !== last.leaf)
+            throw new PoolHistoryError(
+              `keystore ${t.address} slot ${e.slot}: the last event's words do not hash to its leaf`,
+            );
+          found.push({
+            keystore: deployment,
+            heldIn: t.address,
+            n,
+            slot: e.slot,
+            leaf,
+            seedKey: {
+              stored: leaf.spendCommit === seedCommit,
+              scheduled:
+                leaf.pendingCommit === 0n
+                  ? null
+                  : leaf.pendingCommit === seedCommit,
+            },
+          });
+        }
+      }
+      return used;
+    });
+  }
   return found;
 }
 
@@ -368,9 +388,9 @@ export async function restoreAccount(
   });
 
   const depositNkX = new Set(deposits.map((f) => f.opened.nkX));
-  const accountRefs = keystoreAccounts.map((k) => ({
-    accountId: k.leaf.accountId,
-  }));
+  const accountRefs = [
+    ...new Set(keystoreAccounts.map((k) => k.leaf.accountId)),
+  ].map((accountId) => ({ accountId }));
   const words = spending.recovery(history.pool);
   const formsAt = new Map<bigint, IssuedAddress[]>();
   const addressScan = await scanToGap("address", async (d) => {
