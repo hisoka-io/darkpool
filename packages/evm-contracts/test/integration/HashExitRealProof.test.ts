@@ -27,6 +27,13 @@ import {
   NOTE_VERSION,
   type Note,
 } from "@hisoka/wallets/note";
+import { groupDoorOf, groupSpendKey } from "@hisoka/wallets/frost";
+import {
+  groupCreation,
+  readGroupPosts,
+  restoreGroups,
+} from "@hisoka/wallets/state";
+import { runLocalGroupCreation } from "@hisoka/wallets/unsafe-sim";
 import { proveKeystoreRegister } from "@hisoka/prover";
 import {
   accountId,
@@ -43,6 +50,7 @@ import { OPEN_CONTEXT } from "../helpers/statement";
 import { poolGuards } from "../helpers/poolGuards";
 import type {
   DarkPoolHashExitHarness,
+  GroupBoard,
   HashExitLib,
   Poseidon2,
 } from "../../typechain-types";
@@ -636,6 +644,81 @@ describe("Hash exit (test-only) with real proofs", function () {
       f.pool.hashExitGroup.staticCall(e.o, e.siblings, e.k, e.n, e.g, payout),
     ).to.be.revertedWithCustomError(f.rp.pool, "NullifierAlreadySpent");
     expect(await f.rp.token.balanceOf(payout)).to.equal(0n);
+  });
+
+  it("a group posted on the board and restored from seed plus chain leaves by the door its restored post names", async function () {
+    const f = await fixture();
+    const board = (await (
+      await ethers.getContractFactory("GroupBoard")
+    ).deploy()) as unknown as GroupBoard;
+    const at = {
+      chainId: f.rp.chainId,
+      board: BigInt(await board.getAddress()),
+    };
+    const seeds = await Promise.all(
+      GROUP_PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
+    );
+    const doorOf = (s: SeedRoot) =>
+      s.groupDoorKey(0n, f.rp.chainId, f.rp.addresses.pool, null);
+    const created = await runLocalGroupCreation({
+      copyKeys: await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null))),
+      doorKeys: await Promise.all(seeds.map(doorOf)),
+      threshold: 2,
+      signers: [1n, 3n],
+      at,
+      context: 0x6703n,
+    });
+    const posting = await (
+      await board.post(groupCreation(created.post))
+    ).wait();
+    if (posting === null) throw new Error("board post: no receipt");
+    const posts = await readGroupPosts(ethers.provider, {
+      chainId: at.chainId,
+      board: await board.getAddress(),
+      fromBlock: 0,
+      toBlock: posting.blockNumber,
+      maxBlockSpan: 1000,
+    });
+    const restored = await restoreGroups(seeds[1], posts, at);
+    expect(restored.refused).to.deep.equal([]);
+    expect(restored.groups).to.have.length(1);
+    const { membership, copyIndex } = restored.groups[0];
+    const door = groupDoorOf(membership.post);
+    const addr: AddressIndex = { chainId: f.rp.chainId, d: 0n, account: null };
+    const key = await groupSpendKey(membership.viewing, door, addr);
+    const spender: Spender = {
+      ak: key.authority,
+      nk: key.nk,
+      nkPub: await fixedBase(key.nk),
+      ownerTag: key.ownerTag,
+      owner: key.owner,
+    };
+    const o = await f.rp.landDeposit("deposit", spender, VALUE);
+    await open(f);
+    const doors = await Promise.all(
+      seeds.map((s) =>
+        s.groupDoorKey(copyIndex, f.rp.chainId, door.pool, null),
+      ),
+    );
+    const g = {
+      doors,
+      door,
+      spender,
+      closed: await groupAddressSalt(membership.viewing.dk, addr),
+    };
+    const payout = f.payout.address;
+    const e = await groupExitArgs(f, o, g, [doors[0], doors[2]], payout);
+    const nf = await spendNullifier(o, f.rp.c);
+    await (
+      await f.pool
+        .connect(f.thief)
+        .hashExitGroup(e.o, e.siblings, e.k, e.n, e.g, payout)
+    ).wait();
+    expect(await f.pool.isNullifierSpent(hex32(nf))).to.equal(true);
+    expect(await f.rp.token.balanceOf(payout)).to.equal(VALUE);
+    expect((await f.pool.payoutBinding(groupDoorRoot(door))).payout).to.equal(
+      payout,
+    );
   });
 
   it("a note minted after the opening is refused", async function () {

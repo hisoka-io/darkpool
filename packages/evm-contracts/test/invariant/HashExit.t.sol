@@ -2975,6 +2975,90 @@ contract HashExitTest {
         _eq(token.balanceOf(PAYOUT), VALUE, "the well-formed door pays");
     }
 
+    /// @dev A door that repeats member 0's key at position 1: member 0's one key signing at both positions is one
+    ///      door key, refused; member 0 with member 2 is two distinct keys and pays.
+    function test_group_repeated_door_key_counts_once() public {
+        Group memory g = _group(218, 2, 3);
+        g.members[1] = g.members[0];
+        g.doorKeys[1] = g.doorKeys[0];
+        g.rkG = _groupRoot(2, g.doorKeys);
+        Exit memory e = _groupExitOf(g, 0x1C, 218, 0);
+        _deposit(e);
+        HashExitLib.GroupDoor memory d = _door(g, 0x1C);
+        _open();
+        _pathNow(e);
+        _quorum(g, d, _members(0, 1), 0, 0, THIEF);
+        vm.prank(THIEF);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DuplicateDoorKey.selector, 1)
+        );
+        _groupExit(e, d, THIEF);
+        _quorum(g, d, _members(0, 1, 2), 0, 0, THIEF);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DuplicateDoorKey.selector, 1)
+        );
+        _groupExit(e, d, THIEF);
+        require(
+            pool.payoutBinding(g.rkG).payout == address(0),
+            "nothing bound"
+        );
+        _quorum(g, d, _members(0, 2), 0, 0, PAYOUT);
+        _groupExit(e, d, PAYOUT);
+        _eq(token.balanceOf(THIEF), 0, "the repeated key took nothing");
+        _eq(token.balanceOf(PAYOUT), VALUE, "two distinct keys pay");
+    }
+
+    /// @dev The group door checks the note's terms as the individual door does: a rule note, an unknown version or
+    ///      type and a non-canonical core word are refused even under a valid quorum.
+    function test_group_door_refuses_rule_and_unknown_notes() public {
+        Group memory g = _group(219, 2, 3);
+        Exit memory rule = _groupExitOf(g, 0x1D, 1, 0);
+        rule.o.core[2] = 123;
+        Exit memory version = _groupExitOf(g, 0x1D, 2, 0);
+        version.o.core[0] = 2;
+        Exit memory kind = _groupExitOf(g, 0x1D, 3, 0);
+        kind.o.core[1] = 2;
+        Exit memory plain = _groupExitOf(g, 0x1D, 4, 0);
+        _deposit(rule);
+        _deposit(version);
+        _deposit(kind);
+        _deposit(plain);
+        HashExitLib.GroupDoor memory d = _door(g, 0x1D);
+        _quorum(g, d, _members(0, 1), 0, 0, PAYOUT);
+        _open();
+        _pathNow(rule);
+        _pathNow(version);
+        _pathNow(kind);
+        _pathNow(plain);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.RuleNoteRefused.selector, 123)
+        );
+        _groupExit(rule, d, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HashExitLib.UnsupportedNoteVersion.selector,
+                2
+            )
+        );
+        _groupExit(version, d, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.UnsupportedNoteType.selector, 2)
+        );
+        _groupExit(kind, d, PAYOUT);
+        plain.o.core[5] = plain.o.core[5] + FR;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HashExitLib.NonCanonical.selector,
+                plain.o.core[5]
+            )
+        );
+        _groupExit(plain, d, PAYOUT);
+        plain.o.core[5] = plain.o.core[5] - FR;
+        _eq(token.balanceOf(PAYOUT), 0, "no refused note paid");
+        _groupExit(plain, d, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "the plain note pays");
+    }
+
     /// @dev Every group-door entry under one access record: a first exit with a signed fee, a later address on the
     ///      stored binding, an exit into a 40 percent room, a rebind by another quorum and the release of the rest to
     ///      the rebinding. No address from 0x01 to 0x11 is touched.
@@ -3052,7 +3136,23 @@ contract HashExitTest {
         uint256 ceiling,
         string memory label
     ) internal {
-        Group memory g = _group(300 + 100 * t + n, t, n);
+        _gasGroupOf(
+            _group(300 + 100 * t + n, t, n),
+            depth,
+            later,
+            ceiling,
+            label
+        );
+    }
+
+    function _gasGroupOf(
+        Group memory g,
+        uint256 depth,
+        bool later,
+        uint256 ceiling,
+        string memory label
+    ) internal {
+        uint256 t = g.threshold;
         Exit memory e = _groupExitOf(
             g,
             0x61,
@@ -3126,6 +3226,21 @@ contract HashExitTest {
             false,
             3_700_000,
             "group 5 of 9, first exit, depth 32"
+        );
+    }
+
+    /// @dev The group's nullifier scalar with the most set bits, as the individual worst case: it bounds every group
+    ///      first exit of a 2 of 3 group at depth 32.
+    function test_gas_group_first_exit_2_of_3_worst_scalar_depth32() public {
+        Group memory g = _group(323, 2, 3);
+        g.w = W_WORST;
+        (g.nkX, ) = _mulG(W_WORST);
+        _gasGroupOf(
+            g,
+            32,
+            false,
+            3_450_000,
+            "group 2 of 3, first exit, scalar with 253 set bits, depth 32"
         );
     }
 
