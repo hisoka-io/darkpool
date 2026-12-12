@@ -14,9 +14,11 @@ that shape a deployment.
 - A default run reaches the local chain 31337 only. Any other chain needs `DEPLOY_TO_CHAIN_ID=<that chain id>` and a
   signer supplied at run time: `DEPLOY_SIGNER_KEY_FILE` (a mode-600 file outside the repository) or
   `DEPLOY_SIGNER_RPC_URL` with `DEPLOY_SIGNER_ADDRESS` (an external signer such as a hardware-wallet bridge). The
-  network's own hardhat accounts are refused, so no key for a public chain sits in any config file.
+  network's own hardhat accounts are refused, so no key for a public chain sits in any config file. The Sepolia
+  signer is `[[JAY: Sepolia signer]]`: a fresh key or a hardware wallet, supplied at run time.
 - The connected chain must be the chain the network file names.
 - Off the local chain every transaction carries the gas limit the file gives (`GAS_LIMITS`), never a node estimate.
+  `sepolia.json` gives each large contract creation its own labelled limit, sized by read-only simulation on Sepolia.
 - One network value sits outside the network file: the Sepolia endpoint, `SEPOLIA_RPC_URL` in `hardhat.config.ts`
   (a public keyless endpoint by default), so an operator can point the run at their own node.
 - `deploy.ts` treats Sepolia as a test chain: the Safe threshold and owner-disjointness rules relax to warnings, a
