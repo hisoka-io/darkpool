@@ -26,6 +26,8 @@ import {
 import { decodeBech32m, encodeBech32m } from "../keys/bech32m";
 import { TEST_POOL } from "./helpers/pool";
 
+const OTHER_POOL = "0x00000000000000000000000000000000000000b2";
+
 const CHAIN = 31337n;
 const ACCOUNT_ID = 0x0a11ce5n;
 const TERMS = {
@@ -69,7 +71,9 @@ describe("invoices", () => {
       const read = await decodeInvoice(text);
       expect(read).toEqual(signed);
       expect(await decodeInvoice(text.toUpperCase())).toEqual(signed);
-      await expect(verifyInvoice(read, CHAIN, 1_000n)).resolves.toBeUndefined();
+      await expect(
+        verifyInvoice(read, CHAIN, TEST_POOL, 1_000n),
+      ).resolves.toBeUndefined();
       expect(invoiceMemo(read.invoice, 7n)).toEqual([signed.invoice.id, 7n]);
     }
   });
@@ -100,7 +104,7 @@ describe("invoices", () => {
     const signed = await signInvoice(spending, key, TERMS);
     const byAccount = await signInvoice(spending, onAccount, TERMS);
     const verify = (s: typeof signed, now = 0n) =>
-      reason(verifyInvoice(s, CHAIN, now));
+      reason(verifyInvoice(s, CHAIN, TEST_POOL, now));
     const altered = (patch: Partial<typeof signed.invoice>) =>
       verify({ ...signed, invoice: { ...signed.invoice, ...patch } });
     expect(await altered({ assetId: TERMS.assetId + 1n })).toBe("SIGNATURE");
@@ -139,9 +143,28 @@ describe("invoices", () => {
     );
     expect(await verify(short, 5n)).toBe("EXPIRED");
     expect(await verify(short, 4n)).toBe("ACCEPTED");
-    expect(await reason(verifyInvoice(signed, CHAIN + 1n, 0n))).toBe(
+    expect(await reason(verifyInvoice(signed, CHAIN + 1n, TEST_POOL, 0n))).toBe(
       "WRONG_CHAIN",
     );
+    expect(await reason(verifyInvoice(signed, CHAIN, OTHER_POOL, 0n))).toBe(
+      "WRONG_POOL",
+    );
+    expect(
+      await reason(
+        verifyInvoice(
+          {
+            ...signed,
+            invoice: {
+              ...signed.invoice,
+              address: { ...key.address, pool: OTHER_POOL },
+            },
+          },
+          CHAIN,
+          OTHER_POOL,
+          0n,
+        ),
+      ),
+    ).toBe("SIGNATURE");
     const stranger = await payee(6n);
     expect(await reason(signInvoice(stranger.spending, key, TERMS))).toBe(
       "SIGNATURE",
@@ -296,6 +319,7 @@ describe("invoices", () => {
       TERMS.value,
       TERMS.expiry,
       invoice.id,
+      BigInt(issued.address.pool),
     ].map((w) => new Fr(w));
     const m = await invoiceMessage(invoice);
     expect(m).toBe(

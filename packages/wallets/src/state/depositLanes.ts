@@ -1,3 +1,4 @@
+import { MAX_REQUEST_LIFETIME } from "../keys/request.js";
 import { assertRestorable, type IndexFamily } from "../keys/scan.js";
 
 export class DepositLaneError extends Error {
@@ -19,8 +20,10 @@ const FAMILIES: Record<LaneKind, { lane: IndexFamily; counter: IndexFamily }> =
     posting: { lane: "postingLane", counter: "postingCounter" },
   };
 
-/** One lane's durable state: the next counter never handed out, and the highest counter seen landed on chain. */
+/** One lane's durable state: which kind of lane it is, the next counter never handed out, and the highest counter
+ *  seen landed on chain. A lane refuses a stored state of the other kind. */
 export interface DepositLaneState {
+  readonly kind: LaneKind;
   readonly next: bigint;
   readonly landedHigh: bigint | null;
 }
@@ -29,7 +32,9 @@ export interface DepositLaneState {
  * Durable storage behind the deposit counters, injected so the package stays free of storage dependencies (PSS or a
  * device store supplies it). `compareAndSet` must be durable before it resolves true: a counter handed out before its
  * advance is stored could be handed out again after a crash, and two deposits under one counter publish one
- * `eph_pub.x` and link. Deposit lanes and posting lanes each take a store of their own.
+ * `eph_pub.x` and link. Deposit lanes and posting lanes each take a store of their own: a lane refuses a stored state
+ * of the other kind, so one store shared by both kinds stops at the first write instead of moving a deposit counter
+ * past the deposit restore window.
  */
 export interface DepositCounterPersistence {
   read(lane: bigint): Promise<DepositLaneState | null>;
@@ -79,7 +84,7 @@ export class DepositReservation {
 const sameState = (a: DepositLaneState | null, b: DepositLaneState | null) =>
   a === null || b === null
     ? a === b
-    : a.next === b.next && a.landedHigh === b.landedHigh;
+    : a.kind === b.kind && a.next === b.next && a.landedHigh === b.landedHigh;
 
 const max = (a: bigint | null, b: bigint | null): bigint | null =>
   a === null ? b : b === null ? a : a > b ? a : b;
@@ -117,6 +122,39 @@ export class DepositLane {
     return DepositLane.#open(persistence, lane, highestUsedLane, "posting");
   }
 
+  /**
+   * The posting lane of a wallet restored from its seed alone, with no surviving counter store. A posting request the
+   * wiped device signed leaves nothing on chain until a payer pays it, so the restore cannot see it, and a counter
+   * reissued while it is still payable would publish its `eph_pub.x` and core twice. Every such request expires at
+   * most MAX_REQUEST_LIFETIME after the device was wiped, and the pool refuses a payment past its expiry. So this
+   * refuses until `scannedAt`, the chain time of the restore scan whose lanes `restored` holds, lies at least
+   * MAX_REQUEST_LIFETIME after `restoredAt`, the chain time of the first restore after the wipe; past it every request
+   * of the wiped device is paid (and in `restored`) or can no longer be paid. It then enrols the lane past every one
+   * the scan found, as deposits do.
+   */
+  static openPostingAfterSeedRestore(
+    persistence: DepositCounterPersistence,
+    restored: readonly RestoredDepositLane[],
+    restoredAt: bigint,
+    scannedAt: bigint,
+  ): DepositLane {
+    const opensAt = restoredAt + MAX_REQUEST_LIFETIME;
+    if (scannedAt < opensAt)
+      throw new DepositLaneError(
+        `a seed-only restore opens a posting lane from ${opensAt} (the restore at ${restoredAt} plus the longest request lifetime), after a fresh restore scan; this scan ran at ${scannedAt}. A request the wiped device signed may still be paid until then`,
+      );
+    const highest = restored.reduce<bigint | null>(
+      (h, r) => (h === null || r.lane > h ? r.lane : h),
+      null,
+    );
+    return DepositLane.#open(
+      persistence,
+      laneAfterSeedRestore(restored),
+      highest,
+      "posting",
+    );
+  }
+
   static #open(
     persistence: DepositCounterPersistence,
     lane: bigint,
@@ -129,16 +167,26 @@ export class DepositLane {
   }
 
   async state(): Promise<DepositLaneState> {
-    return (
-      (await this.persistence.read(this.lane)) ?? { next: 0n, landedHigh: null }
-    );
+    return this.#stored(await this.persistence.read(this.lane));
+  }
+
+  #stored(stored: DepositLaneState | null): DepositLaneState {
+    if (stored === null) return { kind: this.kind, next: 0n, landedHigh: null };
+    if (stored.kind !== this.kind)
+      throw new DepositLaneError(
+        `lane ${this.lane}'s store holds a ${stored.kind} lane, not a ${this.kind} lane; deposit and posting lanes each take a store of their own`,
+      );
+    return stored;
   }
 
   /** The counter for the next deposit or posting, durably consumed before it is returned. */
   async reserve(): Promise<DepositReservation> {
     const counter = await this.#update((s) => {
       assertRestorable(FAMILIES[this.kind].counter, s.next, s.landedHigh);
-      return [{ next: s.next + 1n, landedHigh: s.landedHigh }, s.next];
+      return [
+        { kind: this.kind, next: s.next + 1n, landedHigh: s.landedHigh },
+        s.next,
+      ];
     });
     return new DepositReservation(RESERVED, this.kind, this.lane, counter);
   }
@@ -160,7 +208,11 @@ export class DepositLane {
           `counter ${counter} on lane ${this.lane} was never reserved (next is ${s.next})`,
         );
       return [
-        { next: s.next, landedHigh: max(s.landedHigh, counter) },
+        {
+          kind: this.kind,
+          next: s.next,
+          landedHigh: max(s.landedHigh, counter),
+        },
         undefined,
       ];
     });
@@ -181,6 +233,7 @@ export class DepositLane {
     const seen = restored.highestCounter;
     await this.#update((s) => [
       {
+        kind: this.kind,
         next: s.next > seen ? s.next : seen + 1n,
         landedHigh: max(s.landedHigh, seen),
       },
@@ -193,7 +246,7 @@ export class DepositLane {
   ): Promise<T> {
     for (let attempt = 0; attempt < MAX_CONTENDED_WRITES; attempt++) {
       const stored = await this.persistence.read(this.lane);
-      const [next, result] = step(stored ?? { next: 0n, landedHigh: null });
+      const [next, result] = step(this.#stored(stored));
       if (sameState(stored, next)) return result;
       if (await this.persistence.compareAndSet(this.lane, stored, next))
         return result;

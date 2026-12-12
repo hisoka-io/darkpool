@@ -706,12 +706,13 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       ]);
       expect(
         await DepositLane.open(alice.counters, 0n, alice.highestLane).state(),
-      ).to.deep.equal({ next: 2n, landedHigh: 1n });
+      ).to.deep.equal({ kind: "deposit", next: 2n, landedHigh: 1n });
       // A device whose counter store survived resumes the restored lane past what the chain shows; a seed-only
       // restore enrols one past every restored lane.
       const resumed = DepositLane.open(new InMemoryDepositCounters(), 0n, 2n);
       await resumed.resume(restoredAlice.depositLanes[0]);
       expect(await resumed.state()).to.deep.equal({
+        kind: "deposit",
         next: 2n,
         landedHigh: 1n,
       });

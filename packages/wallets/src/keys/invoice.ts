@@ -1,3 +1,4 @@
+import { getAddress } from "ethers";
 import {
   type AffinePoint,
   FR_MODULUS,
@@ -57,6 +58,7 @@ export type InvoiceFailure =
   | "POINT"
   | "ADDRESS"
   | "WRONG_CHAIN"
+  | "WRONG_POOL"
   | "EXPIRED"
   | "SIGNATURE";
 
@@ -95,7 +97,7 @@ function inRange(name: string, v: bigint, low: bigint, high: bigint): bigint {
   return v;
 }
 
-/** `H_INVOICE([chain_id, owner, V_d.x, address expiry or 0, asset_id, value, expiry, id])` under its own tag. */
+/** `H_INVOICE([chain_id, owner, V_d.x, address expiry or 0, asset_id, value, expiry, id, pool])` under its own tag. */
 export async function invoiceMessage(inv: Invoice): Promise<bigint> {
   return kdf(KEY_LABELS.INVOICE, [
     inv.address.chainId,
@@ -106,6 +108,7 @@ export async function invoiceMessage(inv: Invoice): Promise<bigint> {
     inRange("value", inv.value, 1n, TWO_POW_128),
     inRange("expiry", inv.expiry, 1n, TWO_POW_64),
     inRange("invoice id", inv.id, 1n, FR_MODULUS),
+    BigInt(getAddress(inv.address.pool)),
   ]);
 }
 
@@ -134,11 +137,12 @@ export async function signInvoice(
   return { invoice, R: signature.R, z: signature.z };
 }
 
-/** What a payer checks before paying an invoice: this pool's chain, neither the invoice nor its address expired, and
- *  the address's authority key signed exactly these terms. */
+/** What a payer checks before paying an invoice on `pool`: this pool's chain and this pool, neither the invoice nor
+ *  its address expired, and the address's authority key signed exactly these terms. */
 export async function verifyInvoice(
   signed: SignedInvoice,
   chainId: bigint,
+  pool: string,
   now: bigint,
 ): Promise<void> {
   const { invoice } = signed;
@@ -146,6 +150,11 @@ export async function verifyInvoice(
     throw new InvoiceError(
       "WRONG_CHAIN",
       `invoice ${invoice.id} is for chain ${invoice.address.chainId}, the pool is on chain ${chainId}`,
+    );
+  if (BigInt(invoice.address.pool) !== BigInt(getAddress(pool)))
+    throw new InvoiceError(
+      "WRONG_POOL",
+      `invoice ${invoice.id} is for pool ${invoice.address.pool}, the payment is on pool ${getAddress(pool)}`,
     );
   if (now >= invoice.expiry)
     throw new InvoiceError(

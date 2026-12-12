@@ -125,6 +125,7 @@ describe("Kage settlement restored from the seed and the chain", function () {
         change: { assetId: amounts.give, value: amounts.change },
         received: { assetId: amounts.want, value: amounts.received },
         solver: a2.address,
+        at: { chainId: rp.chainId, pool: rp.addresses.pool, now: 0n },
         fee: { assetId: amounts.give, value: amounts.fee },
       });
     const takerSide = await side(t, "taker", {

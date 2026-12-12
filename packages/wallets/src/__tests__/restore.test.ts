@@ -239,6 +239,7 @@ describe("seed-only restore", () => {
       { lane: 2n, highestCounter: 0n },
     ]);
     expect(await s.alice.lane(0n).state()).toEqual({
+      kind: "deposit",
       next: 4n,
       landedHigh: 3n,
     });

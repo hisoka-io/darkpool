@@ -377,7 +377,7 @@ describe("spend assembly", () => {
       }),
     );
     const { invoice, ...signature } = await decodeInvoice(text);
-    await verifyInvoice({ invoice, ...signature }, CHAIN, NOW);
+    await verifyInvoice({ invoice, ...signature }, CHAIN, POOL, NOW);
     const t = await assembleTransfer({
       spending: alice,
       at: AT,

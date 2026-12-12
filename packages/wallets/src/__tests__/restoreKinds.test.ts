@@ -278,6 +278,27 @@ describe("seed-only restore of every note kind", () => {
     });
   }
 
+  it("a party refuses to mint its settlement fee to a solver address of another pool", async () => {
+    const s = await swapSetup();
+    const elsewhere = await deriveAddress(
+      s.carol.gen,
+      s.carol.spending.recovery("0x00000000000000000000000000000000000000b2"),
+      CHAIN,
+      2n,
+    );
+    await expect(
+      s.pool.settle({
+        taker: { w: s.alice, input: s.takerNote },
+        maker: { w: s.bob, input: s.makerNote },
+        give: 400n,
+        received: 2_000n,
+        takerFee: 4n,
+        makerFee: 20n,
+        solver: { wallet: s.carol, to: elsewhere },
+      }),
+    ).rejects.toThrow(/ask the payee for an address on this pool/);
+  });
+
   it("a settlement's taker and maker notes, each from its own nullifier, and each party's sent fee", async () => {
     const s = await swapSetup();
     const settled = await s.pool.settle({

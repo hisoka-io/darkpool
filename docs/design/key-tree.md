@@ -155,8 +155,8 @@ In plain words: each address gets four one-time signing keys built from hashes a
 root. The keys follow FIPS 205 section 5 (WOTS+ with n = 32 bytes, w = 16, 67 chains) with keccak256 as the hash, the
 key index inside every chain address, and each chain secret `keccak(rs_d, seed_d, j, chain)`. The wallet's
 derivation reproduces, byte for byte, known answers from the Solidity reference verifier written for the exit (test
-`reproduces the exit contract's public keys, key root, signature and recovery`); a Solidity test pinning the same
-answers lands with the exit contract. One key signs one message in its
+`reproduces the exit contract's public keys, key root, signature and recovery`), and the exit's forge suite pins the
+same answers (`HashExit.t.sol`, `test_wots_matches_the_wallet_known_answer`). One key signs one message in its
 life (the exit's payout binding); four keys let an owner bind a payout and re-bind it three times. The wallet
 records each key's message durably before it signs (`RecoveryKeyUses`) and refuses a second message under that key,
 while the same message signs again after a lost transaction.
@@ -167,6 +167,7 @@ word matters because a wallet counts `d` from 0 on every deployment, and a one-t
 deployments would reveal enough of its chains for a forger to sign a third. The cost is that the recovery word is per
 deployment: a wallet issues an address for the pool it will be paid on, and its restore of that pool derives that
 pool's words. The address string names that pool (item `0x82`, section 10), and a payer pays it only on that pool.
+The per-deployment pool word is provisional until the format freezes.
 
 A wallet derives every `R_d` from the seed alone, so a seed-only restore rebuilds every owner. Viewing and generation
 tiers hold no recovery secret; an address is made from a `RecoveryWords` source, which the spending key provides per
@@ -295,6 +296,8 @@ adaptor posting, core k:               eph = KDF_ADAPTOR_POSTING_EPH(tau_int, k)
 payee posting (no input):              eph = KDF_PAYEE_POSTING_EPH(int, chain_id, device_lane, counter)
 ```
 
+The two posting derivations are provisional until the format freezes.
+
 `j` is the output's position in its circuit's statement (transfer: payment 0, change 1; split: 0 and 1; withdraw and
 join: 0). An account-owned change keeps `NK_d.x` and takes a fresh handle under `blind`; the owner hash hides the
 blind, so it derives from the seed and the chain, never from fresh randomness, or a restored wallet could not spend
@@ -331,7 +334,14 @@ and the payee` checks both cases.
   counter on a posting lane of the device (`DepositLane.openPosting`), under its own label, with lanes, counters, a
   durable store and a restore scan of its own; a restore counts a posting counter used when a completed public payment
   landed under it. A request no payer ever pays burns its counter and holds back no deposit; a posting lane takes up
-  to 20 unpaid requests in a row, and the device then moves to its next posting lane. Anyone can still prove a core
+  to 20 unpaid requests in a row, and the device then moves to its next posting lane. The lane gap of 4 and the
+  counter gap of 20 bound a device to 80 outstanding unpaid requests while none of its postings is paid; past that
+  `reserve` refuses until a payment lands or the wallet waits out its requests. Every request expires at most
+  `MAX_REQUEST_LIFETIME` (7 days) after it is signed (`signPaymentRequest` refuses a later expiry), and the pool
+  refuses a posting payment past its expiry. A seed-only restore cannot see a request nobody has paid yet, so with no
+  surviving counter store it opens a posting lane only through `DepositLane.openPostingAfterSeedRestore`, from a
+  fresh restore scan at least `MAX_REQUEST_LIFETIME` after the first restore: by then every request of the wiped
+  device is paid, and so found, or can no longer be paid, and a counter issued again links nothing. Anyone can still prove a core
   for a payee's public keys under an ephemeral of their own; the payee's wallet does not derive it and never counts it.
 - **Settlements.** A Kage settlement spends one note of each party and mints six notes in one action: taker change,
   taker received, maker received, maker change, taker fee, maker fee. Each party derives its own notes from the
@@ -514,6 +524,8 @@ length (1 byte) || value` with types strictly ascending (`encodeAddress`, `decod
 | `0x81` | `R_d`, the recovery word (required)             |    32 |
 | `0x82` | the pool `R_d` belongs to (required)            |    20 |
 
+Item `0x82` is provisional until the format freezes.
+
 Types `0x80` to `0xff` are must-understand (the ZIP 316 shape): a wallet that meets one it does not know refuses the
 address, so an address that asks for a behaviour such as an expiry is never paid by a wallet that would ignore it.
 Unknown types below `0x80` are skipped and kept, so the string re-encodes exactly. The decoder accepts only the
@@ -528,11 +540,12 @@ its closed word is the same on every pool. A key address is 167 bytes (279 chara
 
 **Payment requests.** A payee that hands a payer a posted core signs the core and the posting's terms (asset,
 minimum value, refund address, expiry) with a request id and the chain under `AK_d` (`signPaymentRequest`), over
-`H_REQUEST([chain_id, owner, V_d.x, address expiry or 0, core, asset_id, min_value, refund_to, expiry, id])`; the
+`H_REQUEST([chain_id, owner, V_d.x, address expiry or 0, core, asset_id, min_value, refund_to, expiry, id, pool])`; the
 message has its own tag (`hisoka.howl.request`), so a request signature is never a spend signature. The address's
 owner and `V_d.x` are signed, and both owner kinds commit to `AK_d` (an account owner through `W_d`), so a string
 whose authority item is swapped for someone else's names another owner: a payer that pinned the payee's owner refuses
-it, and a payer that pinned only `V_d.x` takes the string from a channel it trusts. The payer verifies it against the address string before completing the core
+it, and a payer that pinned only `V_d.x` takes the string from a channel it trusts. The address's pool is signed too.
+The payer verifies it against the address string and the pool it pays on before completing the core
 (`verifyPaymentRequest`): a core the payee did not issue would strand the payment, since only the payee's wallet
 knows that core's `psi`. The signer draws each request and invoice id uniformly below p (`newRequestId`), so ids
 never count up across addresses.
@@ -540,8 +553,9 @@ never count up across addresses.
 **Invoices.** A payee asks a private payer for an amount at one of its addresses with an `hisoinv1` string: bech32m
 over `version || asset_id || value || id || expiry || R || z || the address payload`, signed under the address's
 `AK_d` (`signInvoice`, own tag `hisoka.howl.invoice`) over the chain, the address's owner, `V_d.x`, the address's
-expiry and the terms. The owner covers `NK_d.x` and the handle or `AK_d`, so a rewritten string that swaps any address
-item no longer verifies. The payer checks the chain, both expiries and the signature (`verifyInvoice`) and pays with
+expiry, the terms and the address's pool. The owner covers `NK_d.x` and the handle or `AK_d`, so a rewritten string
+that swaps any address item no longer verifies. The payer checks the chain, the pool, both expiries and the signature
+(`verifyInvoice`) and pays with
 the invoice id in memo word 0 (`invoiceMemo`). The payee counts the invoice paid only for a payment to that address,
 in its asset, of at least its value, carrying its id and landed before its expiry (`matchInvoice`), so a small payment
 that carries the id never marks it paid. The memo is encrypted to the payee and compliance, so nothing on chain links
@@ -695,7 +709,9 @@ device's own storage): `DepositLane.resume` moves past every counter the chain s
 surviving store the device enrols `laneAfterSeedRestore` (one past every restored lane) instead, since a deposit
 pending at the wipe may still land on a restored lane's next counter. A lane whose only deposit was still pending at
 the wipe shows nothing on chain, so it can be the lane this rule returns; the PSS lane row closes that case, and a
-seed-only restore leaves it as a known limit (one shared `eph_pub.x` between the two deposits). For the same reason the payment attempt log
+seed-only restore leaves it as a known limit (one shared `eph_pub.x` between the two deposits). Posting lanes take
+the stricter rule of section 6 (`openPostingAfterSeedRestore`), since a request nobody has paid leaves nothing on
+chain. For the same reason the payment attempt log
 opens with `lostThroughLeaf` (the last leaf the restore read): a note that existed by then pays no one until a split
 or a join, which carries no memo, has moved it, so a retry of an attempt the wipe forgot never repeats a stream. The
 rule covers what the read covered: a note that landed past the finalized block the restore read is outside it, so the
@@ -711,17 +727,21 @@ event by event, to the keystore's root at the last block read. The history carri
 to it, so a history served with its newest keystore events cut off fails instead of restoring without them. The reader
 refuses what would make a restore silently incomplete: a row before any record, a nullifier after an output, a shape
 no note circuit has, a gap in the leaf indexes, a keystore event missing or out of order, a log removed by a
-reorganisation, a genesis leaf that is not the chain's, a pool event it does not name, and every change of the spend
-keystore: a failover (`KeystoreFailover`), a standby adoption (`KeystoreAdopted`) and a reinitialization of the pool,
-the way a keystore repoint ships before the kernel freeze. After any of these, spends read a keystore this reader does
-not follow; multi-keystore restore is the next milestone. The reader decodes a module settlement (its nullifiers, its
-notes, then `ModuleSettled`), the partial notes an adaptor spend completes (`NoteCompleted`), and public escrows and
-refunds (`PostingPaid`, `PostingRefunded`), which write no leaf and spend no note. The restore holds apart, by reason,
-its own completed partial notes (`PARTIAL_NOTE`) and every output of a settlement that spent one of its notes
-(`SETTLEMENT_OUTPUT`), so neither reads as a balance and neither goes unseen. The next milestones open them from the
-seed: seed-derived ephemerals for each settlement party's outputs and the module's records for a solver's fee notes,
-seed-derived posting ephemerals for completed partial notes and received public payments, and a view-key restore of
-a group's own notes alongside the group spend builder. It is a pure read of the range it is given, so a
+reorganisation, a genesis leaf that is not the chain's, and a pool event it does not name. A keystore
+failover (`KeystoreFailover`) is read: the reader records each successor's episode, and the restore replays every
+keystore the pool trusted (the one set at initialize and each failover keystore, a seeded one continuing its
+predecessor's tree), so accounts registered on a failover keystore restore with the rest (`keystoreFailover.test.ts`,
+`UserPathClient.test.ts`). A standby adoption (`KeystoreAdopted`) and a reinitialization of the pool (the way a
+keystore repoint ships before the kernel freeze) are refused with the keystore they name; reading them is the next
+milestone. The reader decodes a module settlement (its nullifiers, its notes, then `ModuleSettled`), the partial notes
+an adaptor spend completes (`NoteCompleted`), and public escrows and refunds (`PostingPaid`, `PostingRefunded`),
+which write no leaf and spend no note. The restore opens each of these from the seed: each settlement party's self
+notes under its own `tau_int` and its fee through the module's records, a solver's fee notes under their tags,
+completed partial notes under the posting ephemeral of each core index, and received public payments under the payee
+posting ephemeral of each lane and counter (`restoreKinds.test.ts`, `KageSettlementRestore.test.ts`). A row of one of
+these kinds that does not open is held apart by reason (`PARTIAL_NOTE`, `SETTLEMENT_OUTPUT`), so it never reads as a
+balance and never goes unseen. A view-key restore of a group's own notes, alongside the group spend builder, is the
+next milestone. It is a pure read of the range it is given, so a
 wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read nearer the head is
 redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a
 history of deposits on two lanes, payments both ways (one to an address past Q), a keystore account and every spend

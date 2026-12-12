@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SCAN_GAP, ScanGapError } from "../keys";
+import { MAX_REQUEST_LIFETIME, SCAN_GAP, ScanGapError } from "../keys";
 import {
   assertLaneEnrollable,
   DepositLane,
@@ -31,7 +31,11 @@ describe("deposit lanes", () => {
     await lane.landed(second);
     const restarted = DepositLane.open(store, 1n, 1n);
     expect((await restarted.reserve()).counter).toBe(2n);
-    expect(await restarted.state()).toEqual({ next: 3n, landedHigh: 1n });
+    expect(await restarted.state()).toEqual({
+      kind: "deposit",
+      next: 3n,
+      landedHigh: 1n,
+    });
     const other = DepositLane.open(store, 0n, 1n);
     const elsewhere = await other.reserve();
     expect(elsewhere.counter).toBe(0n);
@@ -73,9 +77,17 @@ describe("deposit lanes", () => {
     const store = new InMemoryDepositCounters();
     const lane = DepositLane.open(store, 2n, null);
     await lane.resume({ lane: 2n, highestCounter: 6n });
-    expect(await lane.state()).toEqual({ next: 7n, landedHigh: 6n });
+    expect(await lane.state()).toEqual({
+      kind: "deposit",
+      next: 7n,
+      landedHigh: 6n,
+    });
     await lane.resume({ lane: 2n, highestCounter: 3n });
-    expect(await lane.state()).toEqual({ next: 7n, landedHigh: 6n });
+    expect(await lane.state()).toEqual({
+      kind: "deposit",
+      next: 7n,
+      landedHigh: 6n,
+    });
     await lane.resume(undefined);
     await expect(lane.resume({ lane: 1n, highestCounter: 0n })).rejects.toThrow(
       /not lane 2/,
@@ -97,10 +109,43 @@ describe("deposit lanes", () => {
     ).not.toThrow();
   });
 
+  it("refuses a store shared by a deposit lane and a posting lane at the first write", async () => {
+    const store = new InMemoryDepositCounters();
+    const deposits = DepositLane.open(store, 0n, null);
+    await deposits.landed(await deposits.reserve());
+    const postings = DepositLane.openPosting(store, 0n, null);
+    await expect(postings.reserve()).rejects.toThrow(
+      /holds a deposit lane, not a posting lane/,
+    );
+    await expect(postings.state()).rejects.toBeInstanceOf(DepositLaneError);
+    expect((await deposits.reserve()).counter).toBe(1n);
+  });
+
+  it("a seed-only restore opens a posting lane only once every request of the wiped device has expired", async () => {
+    const restoredAt = 1_000_000n;
+    const restored = [{ lane: 1n, highestCounter: 4n }];
+    expect(() =>
+      DepositLane.openPostingAfterSeedRestore(
+        new InMemoryDepositCounters(),
+        restored,
+        restoredAt,
+        restoredAt + MAX_REQUEST_LIFETIME - 1n,
+      ),
+    ).toThrow(/may still be paid until then/);
+    const lane = DepositLane.openPostingAfterSeedRestore(
+      new InMemoryDepositCounters(),
+      restored,
+      restoredAt,
+      restoredAt + MAX_REQUEST_LIFETIME,
+    );
+    expect(lane).toMatchObject({ kind: "posting", lane: 2n });
+  });
+
   it("gives up with a typed error when every write loses to another writer", async () => {
     let n = 0n;
     const racing: DepositCounterPersistence = {
       read: async (): Promise<DepositLaneState> => ({
+        kind: "deposit",
         next: n++,
         landedHigh: null,
       }),

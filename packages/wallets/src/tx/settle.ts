@@ -23,7 +23,11 @@ import {
 } from "../note/note.js";
 import type { SenderRecord } from "../note/record.js";
 import type { FullViewingKey } from "../keys/account.js";
-import { type PaymentAddress, addressOwner } from "../keys/address.js";
+import {
+  type PaymentAddress,
+  addressOwner,
+  assertPayable,
+} from "../keys/address.js";
 import { paymentEphemeral, transactionSecrets } from "../keys/ephemeral.js";
 import { writeSenderRecord } from "../keys/sent.js";
 import {
@@ -96,7 +100,8 @@ export interface SettleSide {
 
 /**
  * One party's notes: `change` in the asset it gives, `received` in the asset it wants (both owned as the circuit's
- * `self_owner` of `spender`), and its fee to `solver`.
+ * `self_owner` of `spender`), and its fee to `solver`, whose address must name the settling pool's chain and pool and
+ * be unexpired at `at.now`.
  */
 export async function settleSide(args: {
   fvk: FullViewingKey;
@@ -109,7 +114,9 @@ export async function settleSide(args: {
   received: OutputValue;
   solver: PaymentAddress;
   fee: OutputValue;
+  at: { chainId: bigint; pool: string; now: bigint };
 }): Promise<SettleSide> {
+  assertPayable(args.solver, args.at.chainId, args.at.pool, args.at.now);
   const at = SETTLE_POSITIONS[args.role];
   const self = (position: bigint, amount: OutputValue) =>
     selfOutputOf(

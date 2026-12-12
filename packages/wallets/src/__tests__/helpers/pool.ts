@@ -723,6 +723,7 @@ export class SimulatedPool {
             ? { assetId: wantAsset, value: args.received }
             : { assetId: giveAsset, value: args.give - args.takerFee },
         solver: args.solver.to.address,
+        at: { chainId: this.chainId, pool: TEST_POOL, now: 0n },
         fee:
           role === "taker"
             ? { assetId: giveAsset, value: args.takerFee }
