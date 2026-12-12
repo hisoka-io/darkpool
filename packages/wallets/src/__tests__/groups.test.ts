@@ -7,6 +7,7 @@ import {
   type GjkrTranscriptView,
   GroupError,
   type GroupPost,
+  InMemoryGroupAckRecord,
   type PedersenDeal,
   type UnsignedGroupPost,
   acceptGroupPost,
@@ -126,11 +127,16 @@ async function acksWithForgery(
   for (let i = 0; i < copySecrets.length; i++) {
     try {
       acks.push(
-        await acknowledgeGroupPost(post, AT, {
-          gpk: ceremony.keys[0].groupKey,
-          transcriptDigest: ceremony.digest,
-          copyKeySecret: copySecrets[i],
-        }),
+        await acknowledgeGroupPost(
+          post,
+          AT,
+          {
+            gpk: ceremony.keys[0].groupKey,
+            transcriptDigest: ceremony.digest,
+            copyKeySecret: copySecrets[i],
+          },
+          new InMemoryGroupAckRecord(),
+        ),
       );
     } catch (cause) {
       if (!(cause instanceof GroupError)) throw cause;
@@ -165,6 +171,7 @@ async function createGroup(
     post = await localSignGroupPost({
       dkg: ceremony,
       copyKeys,
+      acks: copyKeys.map(() => new InMemoryGroupAckRecord()),
       post: created.post,
       threshold: T,
       signers: [1n, 2n],
@@ -525,6 +532,86 @@ describe("group creation", () => {
   });
 });
 
+describe("one acknowledgement per copy key", () => {
+  it("a copy key acknowledges one creation: the same post signs again, another creation's is refused", async () => {
+    const ceremony = await honestDkg();
+    const seeds = await Promise.all(
+      PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
+    );
+    const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
+    const create = () =>
+      createGroupPost({
+        gpk: ceremony.keys[0].groupKey,
+        threshold: T,
+        transcriptDigest: ceremony.digest,
+        memberCopyKeys: keys.map((k) => k.publicKey),
+      });
+    const first = await create();
+    const second = await create();
+    const expect1 = {
+      gpk: ceremony.keys[0].groupKey,
+      transcriptDigest: ceremony.digest,
+      copyKeySecret: keys[1].secret,
+    };
+    const record = new InMemoryGroupAckRecord();
+    const ack = await acknowledgeGroupPost(first.post, AT, expect1, record);
+    const again = await acknowledgeGroupPost(first.post, AT, expect1, record);
+    const message = await groupAckMessage(
+      await groupBindingMessage(first.post, AT),
+      1,
+    );
+    expect(await schnorrVerify(keys[1].publicKey, ack, message)).toBe(true);
+    expect(await schnorrVerify(keys[1].publicKey, again, message)).toBe(true);
+    const refused = await acknowledgeGroupPost(
+      second.post,
+      AT,
+      expect1,
+      record,
+    ).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(GroupError);
+    expect((refused as GroupError).reason).toBe("ALREADY_ACKNOWLEDGED");
+    // Another member's copy key, and the same member under its next index, are records of their own.
+    const other = {
+      ...expect1,
+      copyKeySecret: keys[2].secret,
+    };
+    await acknowledgeGroupPost(second.post, AT, other, record);
+  });
+
+  it("members that keep their ack records never post two acknowledged creations under one copy key", async () => {
+    const ceremony = await honestDkg();
+    const seeds = await Promise.all(
+      PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
+    );
+    const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
+    const records = keys.map(() => new InMemoryGroupAckRecord());
+    const sign = async () => {
+      const created = await createGroupPost({
+        gpk: ceremony.keys[0].groupKey,
+        threshold: T,
+        transcriptDigest: ceremony.digest,
+        memberCopyKeys: keys.map((k) => k.publicKey),
+      });
+      return localSignGroupPost({
+        dkg: ceremony,
+        copyKeys: keys,
+        acks: records,
+        post: created.post,
+        threshold: T,
+        signers: [1n, 2n],
+        at: AT,
+      });
+    };
+    const posted = await sign();
+    const second = await sign().catch((e: unknown) => e);
+    expect(second).toBeInstanceOf(GroupError);
+    expect((second as GroupError).reason).toBe("ALREADY_ACKNOWLEDGED");
+    const restored = await restoreGroups(seeds[1], [posted], AT);
+    expect(restored.groups).toHaveLength(1);
+    expect(restored.refused).toEqual([]);
+  });
+});
+
 describe("group restore", () => {
   it("a member restores the group secret from seed plus chain alone", async () => {
     const g = await createGroup();
@@ -582,6 +669,7 @@ describe("group restore", () => {
       return localSignGroupPost({
         dkg: ceremony,
         copyKeys: keys,
+        acks: keys.map(() => new InMemoryGroupAckRecord()),
         post: created.post,
         threshold: T,
         signers: [1n, 3n],

@@ -31,6 +31,7 @@ import { randomGrumpkinScalar } from "./gjkrGrumpkin.js";
 export const MAX_GROUP_MEMBERS = 32;
 
 export type GroupRefusal =
+  | "ALREADY_ACKNOWLEDGED"
   | "MALFORMED"
   | "BAD_SIGNATURE"
   | "NOT_A_MEMBER"
@@ -350,17 +351,53 @@ async function memberCheck(
   );
 }
 
-/** Member, after the creator's post reaches it: its own copy must open to the committed secret, which must derive
- *  the posted points; only then does it sign its ack under its copy key. */
+/**
+ * The durable record of the one creation each copy key acknowledged, injected like the deposit counters' store (PSS
+ * or a device store supplies it). `claim` must be durable before it resolves: two acknowledged posts of different
+ * creations under one copy key make a seed-plus-chain restore refuse both.
+ */
+export interface GroupAckRecord {
+  /** Stores `binding` as the creation the copy key `copyKey` acknowledged unless one is stored already, and resolves
+   *  the stored binding. */
+  claim(copyKey: AffinePoint, binding: bigint): Promise<bigint>;
+}
+
+/** A reference record for tests and single-process wallets; it forgets everything on restart. */
+export class InMemoryGroupAckRecord implements GroupAckRecord {
+  readonly #acked = new Map<string, bigint>();
+
+  claim(copyKey: AffinePoint, binding: bigint): Promise<bigint> {
+    const id = `${copyKey.x}:${copyKey.y}`;
+    const stored = this.#acked.get(id);
+    if (stored !== undefined) return Promise.resolve(stored);
+    this.#acked.set(id, binding);
+    return Promise.resolve(binding);
+  }
+}
+
+/**
+ * Member, after the creator's post reaches it: its own copy must open to the committed secret, which must derive
+ * the posted points; only then does it sign its ack under its copy key. A copy key acknowledges one creation in its
+ * life: `acks` records the binding first, the same binding signs again (a post that was lost), and another creation's
+ * is refused with `ALREADY_ACKNOWLEDGED` (join it under the next copy key index).
+ */
 export async function acknowledgeGroupPost(
   post: UnsignedGroupPost,
   at: GroupDeployment,
   expect: MemberExpectation,
+  acks: GroupAckRecord,
 ): Promise<SchnorrSignature> {
   const { copy } = await memberCheck(post, expect);
+  const binding = await groupBindingMessage(post, at);
+  const copyKey = await fixedBase(expect.copyKeySecret);
+  if ((await acks.claim(copyKey, binding)) !== binding)
+    throw new GroupError(
+      "ALREADY_ACKNOWLEDGED",
+      "this copy key already acknowledged another group creation; a second ack would make a seed-plus-chain restore refuse both, so join under the next copy key index",
+    );
   return schnorrSignHedged(
     expect.copyKeySecret,
-    await groupAckMessage(await groupBindingMessage(post, at), copy),
+    await groupAckMessage(binding, copy),
   );
 }
 

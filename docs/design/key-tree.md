@@ -444,9 +444,12 @@ does, so a member that holds the checked `s_g` can prove every spend of the grou
 path). It carries no tag: a restore tries each of its copy keys against every post's copies and keeps a copy whose
 secret matches the post's commitment and that carries the key's own ack. Anyone can seal a secret to a copy public
 key and sign a post with a key of its own, but only the copy key's holder can ack, so such a post is refused
-(`UNACKNOWLEDGED`), marks no key used and displaces no group. A copy key is meant to ack one creation only: the
-restore refuses every acknowledged post under a key whose posts carry two different creations, and the member's PSS
-copy still restores the group. Holding the signer to one ack per copy key is the next milestone. The event payload names no member; the posting account is public,
+(`UNACKNOWLEDGED`), marks no key used and displaces no group. A copy key acks one creation in its life: the member's
+ack record (`GroupAckRecord`, kept beside the PSS copy) stores the binding before the ack is signed, signs the same
+binding again for a post that was lost, and refuses another creation's (`ALREADY_ACKNOWLEDGED`); the member then
+joins under its next copy key index. The restore still refuses every acknowledged post under a key whose posts carry
+two different creations (a record lost with the device), and the member's PSS copy still restores the group. The
+event payload names no member; the posting account is public,
 so a post goes through a relayer or an account unlinked to any member. The chain shows each group's member count. Each member also keeps its checked
 copy in PSS (`GroupSecretStore`), re-checked against the signed post on restore.
 
