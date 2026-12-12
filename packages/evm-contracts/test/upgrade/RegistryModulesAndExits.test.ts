@@ -430,7 +430,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       registerModuleCall(f, verifier, p),
       register,
       standbyKeystore,
-      f.registry.interface.encodeFunctionData("refreshStandbyKeystore"),
+      f.registry.interface.encodeFunctionData("refreshStandbyKeystore", [1n]),
     ]) {
       await expect(govern(f, data))
         .to.be.revertedWithCustomError(f.registry, "AdditionNotAnnounced")
@@ -815,6 +815,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     const f = await loadFixture(deployFixture);
     const refresh = f.registry.interface.encodeFunctionData(
       "refreshStandbyKeystore",
+      [1n],
     );
     await expect(govern(f, refresh)).to.be.revertedWithCustomError(
       f.registry,
@@ -854,7 +855,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
 
     for (const who of [f.gov, f.guardian, f.council, f.outsider]) {
       await expect(
-        f.registry.connect(who).refreshStandbyKeystore(),
+        f.registry.connect(who).refreshStandbyKeystore(1n),
       ).to.be.revertedWithCustomError(f.registry, "NotGovernor");
     }
     // Scheduled before the keystore moves again, executed after: the seed is the root at execution.
@@ -1019,6 +1020,158 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       .withArgs(await second.getAddress(), closureEndsAt);
   });
 
+  for (const hardPauseFirst of [false, true]) {
+    it(`a failover in a later episode reads a pool repointed to the last successor (hard pause first: ${hardPauseFirst})`, async function () {
+      const f = await loadFixture(deployFixture);
+      const s1 = await seededStandby(f);
+      const s1Addr = await s1.getAddress();
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("setStandbyKeystore", [s1Addr]),
+      );
+      await f.registry.connect(f.council).failoverKeystore();
+      const [, nextClosureAt, , , , closureEndsAt] = await poolGuards(
+        f.pool,
+      ).exitState();
+      await time.increaseTo(closureEndsAt);
+      const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
+      const impl = await (
+        await ethers.getContractFactory("DarkPoolRepointMock", {
+          libraries: await deployDarkPoolLibraries(await pos.getAddress()),
+        })
+      ).deploy();
+      await scheduleOn(
+        f,
+        await f.pool.getAddress(),
+        f.pool.interface.encodeFunctionData("upgradeToAndCall", [
+          await impl.getAddress(),
+          impl.interface.encodeFunctionData("repointKeystore", [s1Addr]),
+        ]),
+        DELAY,
+      );
+      expect((await f.pool.spendContext())[0]).to.equal(s1Addr);
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("refreshStandbyKeystore", [1n]),
+      );
+      const s2Addr = await f.registry.standbyKeystore();
+      const s2 = await ethers.getContractAt("SeededKeystore", s2Addr);
+      expect(await s2.predecessor()).to.equal(s1Addr);
+      await time.increaseTo(nextClosureAt);
+      if (hardPauseFirst) await f.pool.connect(f.council).hardPause();
+      const [, , , , , episodeEndsAt] = await poolGuards(f.pool).exitState();
+      const tx = f.registry.connect(f.council).failoverKeystore();
+      if (hardPauseFirst)
+        await expect(tx)
+          .to.emit(f.pool, "KeystoreFailover")
+          .withArgs(s2Addr, episodeEndsAt);
+      else await expect(tx).to.emit(f.pool, "KeystoreFailover");
+      expect((await f.pool.spendContext())[0]).to.equal(s2Addr);
+    });
+  }
+
+  it("after an adoption inside a hard-paused episode, the council fails over to a standby continuing the adopted keystore", async function () {
+    const f = await loadFixture(deployFixture);
+    const s1 = await seededStandby(f);
+    const s1Addr = await s1.getAddress();
+    const s2 = (await (
+      await ethers.getContractFactory("SeededKeystore")
+    ).deploy(
+      f.stub,
+      f.stub,
+      KEYSTORE_WINDOW,
+      s1Addr,
+      await s1.currentRoot(),
+    )) as unknown as SeededKeystore;
+    const s2Addr = await s2.getAddress();
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("setStandbyKeystore", [s1Addr]),
+    );
+    await freezeKernel(f);
+    const adopt = f.registry.interface.encodeFunctionData(
+      "adoptStandbyKeystore",
+      [s1Addr],
+    );
+    const setS2 = f.registry.interface.encodeFunctionData(
+      "setStandbyKeystore",
+      [s2Addr],
+    );
+    for (const data of [adopt, setS2])
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("announce", [
+          ethers.keccak256(data),
+        ]),
+      );
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await f.pool.connect(f.council).hardPause();
+    await f.registry.connect(f.council).failoverKeystore();
+    const [, , , , , closureEndsAt] = await poolGuards(f.pool).exitState();
+    await expect(govern(f, adopt))
+      .to.emit(f.pool, "KeystoreAdopted")
+      .withArgs(s1Addr);
+    // The hard pause still holds the episode, and the adopted keystore is the pool's own now.
+    expect((await poolGuards(f.pool).exitState())[5]).to.equal(closureEndsAt);
+    expect((await f.pool.spendContext())[0]).to.equal(s1Addr);
+    await govern(f, setS2);
+    await expect(f.registry.connect(f.council).failoverKeystore())
+      .to.emit(f.pool, "KeystoreFailover")
+      .withArgs(s2Addr, closureEndsAt);
+    expect((await f.pool.spendContext())[0]).to.equal(s2Addr);
+  });
+
+  it("after the kernel freeze, refreshes announced together each land once, and keep the failover current on a moving keystore", async function () {
+    const f = await loadFixture(deployFixture);
+    const s1 = await seededStandby(f);
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+        await s1.getAddress(),
+      ]),
+    );
+    await freezeKernel(f);
+    const refresh = (nonce: bigint) =>
+      f.registry.interface.encodeFunctionData("refreshStandbyKeystore", [
+        nonce,
+      ]);
+    for (const nonce of [1n, 2n])
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("announce", [
+          ethers.keccak256(refresh(nonce)),
+        ]),
+      );
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await registerOn(f.keystore, 1n);
+    await expect(govern(f, refresh(1n))).to.emit(
+      f.registry,
+      "StandbyKeystoreSet",
+    );
+    expect(
+      await (
+        await ethers.getContractAt(
+          "SeededKeystore",
+          await f.registry.standbyKeystore(),
+        )
+      ).seedRoot(),
+    ).to.equal(await f.keystore.currentRoot());
+    // Each announcement serves one refresh.
+    await expect(govern(f, refresh(1n)))
+      .to.be.revertedWithCustomError(f.registry, "AdditionNotAnnounced")
+      .withArgs(ethers.keccak256(refresh(1n)));
+    await registerOn(f.keystore, 2n);
+    await time.increase(KEYSTORE_WINDOW);
+    await expect(
+      f.registry.connect(f.council).failoverKeystore(),
+    ).to.be.revertedWithCustomError(f.registry, "StandbyKeystoreStale");
+    await govern(f, refresh(2n));
+    const refreshed = await f.registry.standbyKeystore();
+    await expect(f.registry.connect(f.council).failoverKeystore())
+      .to.emit(f.pool, "KeystoreFailover")
+      .withArgs(refreshed, (await time.latest()) + 1 + 72 * 3600);
+  });
+
   it("a restore after refresh, failover and adoption reads the adopted keystore: accounts from before the seed and from the standby", async function () {
     const f = await loadFixture(deployFixture);
     const tree = await KeystoreTree.create();
@@ -1031,7 +1184,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     );
     await govern(
       f,
-      f.registry.interface.encodeFunctionData("refreshStandbyKeystore"),
+      f.registry.interface.encodeFunctionData("refreshStandbyKeystore", [1n]),
     );
     const adoptedAddr = await f.registry.standbyKeystore();
     const adopted = (await ethers.getContractAt(

@@ -102,7 +102,9 @@ async function main(): Promise<void> {
       {
         to: registryAddr,
         value: 0n,
-        data: registry.interface.encodeFunctionData("refreshStandbyKeystore"),
+        data: registry.interface.encodeFunctionData("refreshStandbyKeystore", [
+          1n,
+        ]),
       },
     ],
     predecessor: ethers.ZeroHash,

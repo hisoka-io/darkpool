@@ -191,11 +191,17 @@ signature carries over, and one mutation lands per block.
   standby keystore that governance set in the verifier registry under the addition delay floors (after the kernel
   freeze, an announcement 30 days ahead); the council chooses when, never which keystore. The verifier registry
   fails the pool over only to a SeededKeystore that continues its keystore from a root that keystore still holds as
-  recent (`StandbyKeystoreStale` otherwise), so a failover serves every key mutation except those of the last root
-  window, whose superseded roots the keystore itself still accepts. The governor keeps the standby current through the
-  registry's `refreshStandbyKeystore`, an addition under the same delay floors: the registry deploys a successor with
-  the standby's verifiers and window, seeded at the keystore's root when the call executes, so a refresh scheduled
-  ahead lands current. A refresh is refused while a closure episode runs, when the newest roots may be forged ones.
+  recent (`StandbyKeystoreStale` otherwise). The standby carries every key mutation up to its seed; the mutations of
+  at most the last W before the failover are absent from it for the rest of the episode, up to 72 h, so a schedule
+  cancelled in that span can go live and a rotated-out key spends again there, cases `requireSpendable` refuses on
+  the live keystore. The governor keeps the standby current through the registry's `refreshStandbyKeystore(nonce)`,
+  an addition under the same delay floors: the registry deploys a successor with the standby's verifiers and window,
+  seeded at the keystore's root when the call executes, so a refresh scheduled ahead lands current. A refreshed
+  standby stays acceptable until W after the keystore's next mutation, so on an active pool a refresh executes at
+  least once every W; after the kernel freeze each refresh's calldata is announced 30 days ahead, and the nonce lets
+  the governor announce a run of them at once. A refresh is refused while a closure episode runs, when the newest
+  roots may be forged ones; the council fails over before it hard-pauses, because a hard pause opened first with a
+  stale standby keeps the failover shut until the episode and its cooldown end.
   After the kernel freeze an implementation upgrade can no longer repoint the pool, so the governor adopts that
   standby for good through the registry's `adoptStandbyKeystore`, again announced 30 days ahead; the adoption ends a
   running failover.

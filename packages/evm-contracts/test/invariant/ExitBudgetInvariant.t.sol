@@ -133,6 +133,9 @@ contract ExitBudgetHandler {
     address internal modelSuccessor;
     uint256 public refreshes;
     bool public refreshOutOfBounds;
+    uint256 public keystoreMoves;
+    uint256 public staleRefusals;
+    bool public refusedFailoverMovedState;
     bool[EXIT_COUNT] internal modelSuspended;
     uint256 public closingCalls;
     uint256 public replacements;
@@ -279,6 +282,7 @@ contract ExitBudgetHandler {
         address caller = _role(role);
         address current = registry.securityCouncil();
         address successor = registry.standbyKeystore();
+        bytes32 exitBefore = _exitStateHash();
         vm.prank(caller);
         try registry.failoverKeystore() {
             ++closingCalls;
@@ -287,8 +291,56 @@ contract ExitBudgetHandler {
             _modelOpen();
             modelFailover = true;
             modelSuccessor = successor;
-        } catch {}
+        } catch (bytes memory reason) {
+            if (
+                bytes4(reason) == VerifierRegistry.StandbyKeystoreStale.selector
+            ) ++staleRefusals;
+            if (_exitStateHash() != exitBefore)
+                refusedFailoverMovedState = true;
+        }
         _observe(before);
+    }
+
+    /// @dev Anyone lands a registration on the pool's own keystore (its register verifier accepts all), moving the
+    ///      root, so the standby goes stale a root window after its seed is superseded.
+    function advanceKeystore(uint8 slot) external power {
+        bool before = _anyClosed();
+        Keystore k = Keystore(original);
+        bytes32[] memory pi = new bytes32[](6);
+        pi[0] = bytes32(uint256(slot));
+        pi[1] = k.currentRoot();
+        pi[2] = bytes32(1_000_000 + ++keystoreMoves);
+        pi[3] = bytes32(uint256(slot) + 1);
+        pi[4] = bytes32(uint256(2));
+        pi[5] = bytes32(uint256(3));
+        k.register("", pi);
+        _observe(before);
+    }
+
+    function _exitStateHash() internal view returns (bytes32) {
+        (
+            uint256 hardPausedUntil,
+            uint256 nextHardPauseAt,
+            uint256 pauseEpoch,
+            uint256 kernelSunsetAt,
+            bool kernelFrozen,
+            uint256 closureEndsAt,
+            uint256 suspendedExits
+        ) = IPoolGuards(address(pool)).exitState();
+        (address spendKeystore, , , ) = pool.spendContext();
+        return
+            keccak256(
+                abi.encode(
+                    hardPausedUntil,
+                    nextHardPauseAt,
+                    pauseEpoch,
+                    kernelSunsetAt,
+                    kernelFrozen,
+                    closureEndsAt,
+                    suspendedExits,
+                    spendKeystore
+                )
+            );
     }
 
     /// @dev Any role tries to refresh the standby: only the governor may, never inside a closure episode, and a refresh
@@ -300,7 +352,7 @@ contract ExitBudgetHandler {
             .exitState();
         bool inEpisode = block.timestamp < closureEndsAt;
         vm.prank(caller);
-        try registry.refreshStandbyKeystore() {
+        try registry.refreshStandbyKeystore(refreshes) {
             ++refreshes;
             if (caller != governor || inEpisode) refreshOutOfBounds = true;
         } catch {}
@@ -1126,7 +1178,7 @@ contract ExitBudgetInvariant {
         heldShut = address(new RevertingVerifier());
         original = address(
             new Keystore(
-                IProofVerifier(heldShut),
+                IProofVerifier(address(new StubVerifier())),
                 IProofVerifier(heldShut),
                 6 hours
             )
@@ -1387,6 +1439,14 @@ contract ExitBudgetInvariant {
         );
     }
 
+    /// @dev A failover the registry refuses, a stale standby included, opens no episode and moves no exit state.
+    function invariant_refusedFailoverMovesNoExitState() public view {
+        require(
+            !handler.refusedFailoverMovedState(),
+            "a refused failover changed the pool's exit state"
+        );
+    }
+
     /// @dev A failover answers spends only inside the episode it opened or joined, inside the shared 72 h.
     function invariant_failoverKeystoreOnlyInsideItsEpisode() public view {
         require(
@@ -1537,6 +1597,29 @@ contract ExitBudgetInvariant {
                 !handler.modelMismatch() &&
                 !handler.closedByNonCouncil(),
             "the handler flagged a run that kept the budget"
+        );
+    }
+
+    function test_handlerStaleStandbyIsRefusedUntilARefresh() public {
+        handler.advanceKeystore(1);
+        vm.warp(block.timestamp + 6 hours);
+        (, , , , , uint256 closureBefore, ) = IPoolGuards(address(pool))
+            .exitState();
+        handler.failover(0);
+        require(handler.staleRefusals() == 1, "a stale standby was accepted");
+        require(handler.failovers() == 0, "a stale failover landed");
+        (, , , , , uint256 closureAfter, ) = IPoolGuards(address(pool))
+            .exitState();
+        require(closureAfter == closureBefore, "the refusal opened a closure");
+        handler.refreshStandby(2);
+        handler.failover(0);
+        require(
+            handler.failovers() == 1,
+            "the failover to the refreshed standby did not land"
+        );
+        require(
+            !handler.refusedFailoverMovedState() && !handler.keystoreMismatch(),
+            "the handler flagged the refusal or the failover against the model"
         );
     }
 
