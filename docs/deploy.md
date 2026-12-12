@@ -44,13 +44,13 @@ that shape a deployment.
   The script compares the table with the deployed registry's own answers for every id before it goes on.
 - The pool spends through a `Keystore` on its two generated verifiers. A `SeededKeystore` starts from the root the
   live keystore holds and becomes the registry's standby, the only keystore the security council can fail over to.
-  A seed is a snapshot, so the pool fails over only to a standby whose seed root the live keystore still holds as
-  recent, and refuses a stale one (`StandbyKeystoreStale`): a failover then serves every key mutation except those of
-  the last root window, whose superseded roots the live keystore itself still accepts. The governor keeps the standby
-  current with the registry's `refreshStandbyKeystore` through the Timelock: the registry deploys a successor with the
-  standby's verifiers and window, seeded at the live root when the call executes, so a refresh scheduled ahead lands
-  current. A refresh is refused while a closure episode runs. The readiness check below reports a standby whose seed
-  the live keystore has moved past for a root window as stale.
+  A seed is a snapshot, so the verifier registry fails the pool over only to a standby whose seed root the live keystore
+  still holds as recent, and refuses a stale one (`StandbyKeystoreStale`): a failover then serves every key mutation
+  except those of the last root window, whose superseded roots the live keystore itself still accepts. The governor
+  keeps the standby current with the registry's `refreshStandbyKeystore` through the Timelock: the registry deploys a
+  successor with the standby's verifiers and window, seeded at the live root when the call executes, so a refresh
+  scheduled ahead lands current. A refresh is refused while a closure episode runs. The readiness check below reports a
+  standby whose seed the live keystore has moved past for a root window as stale.
 
 ## The governance batch after the deploy
 

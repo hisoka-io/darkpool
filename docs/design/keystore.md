@@ -189,16 +189,16 @@ signature carries over, and one mutation lands per block.
   governance upgrade under the 48 h timelock, and in-flight proofs re-prove against the new keystore's current root
   (the timelock announcement is the notice). For one closure episode the security council can switch spends to the
   standby keystore that governance set in the verifier registry under the addition delay floors (after the kernel
-  freeze, an announcement 30 days ahead); the council chooses when, never which keystore. The pool takes a failover
-  only to a SeededKeystore that continues its keystore from a root that keystore still holds as recent
-  (`StandbyKeystoreStale` otherwise), so a failover serves every key mutation except those of the last root window,
-  whose superseded roots the keystore itself still accepts. The governor keeps the standby current through the
+  freeze, an announcement 30 days ahead); the council chooses when, never which keystore. The verifier registry
+  fails the pool over only to a SeededKeystore that continues its keystore from a root that keystore still holds as
+  recent (`StandbyKeystoreStale` otherwise), so a failover serves every key mutation except those of the last root
+  window, whose superseded roots the keystore itself still accepts. The governor keeps the standby current through the
   registry's `refreshStandbyKeystore`, an addition under the same delay floors: the registry deploys a successor with
   the standby's verifiers and window, seeded at the keystore's root when the call executes, so a refresh scheduled
   ahead lands current. A refresh is refused while a closure episode runs, when the newest roots may be forged ones.
-  After the kernel freeze
-  an implementation upgrade can no longer repoint the pool, so the governor adopts that standby for good through
-  the registry's `adoptStandbyKeystore`, again announced 30 days ahead; the adoption ends a running failover.
+  After the kernel freeze an implementation upgrade can no longer repoint the pool, so the governor adopts that
+  standby for good through the registry's `adoptStandbyKeystore`, again announced 30 days ahead; the adoption ends a
+  running failover.
 - **The one exception to the 72 h exit budget.** After the kernel freeze, a keystore that starts refusing spends
   holds exits for the time from the fault to the council's failover (detection), and, when the adoption outlasts
   one closure episode, for the cooldowns between failover episodes until it executes. Every hold inside an episode
