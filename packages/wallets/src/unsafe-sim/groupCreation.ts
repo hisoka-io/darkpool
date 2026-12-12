@@ -32,6 +32,7 @@ import {
   groupSpendSignature,
   groupSpendSigningMessage,
 } from "../frost/groupSpend.js";
+import type { GroupDoorKey } from "../keys/groupDoor.js";
 import type { GroupCopyKey } from "../keys/seed.js";
 import type { AffinePoint, SchnorrSignature } from "../note/grumpkin.js";
 
@@ -163,10 +164,11 @@ export interface LocalGroupCreation extends LocalGroupDkg {
 }
 
 /** Every member acks its copy under its own ack record (`acks`, in member order), then `signers` sign, each checking
- *  its copy and every member's ack first. */
+ *  its copy, its own door key and every member's ack first. */
 export async function localSignGroupPost(params: {
   dkg: LocalGroupDkg;
   copyKeys: readonly GroupCopyKey[];
+  doorKeys: readonly GroupDoorKey[];
   acks: readonly GroupAckRecord[];
   post: UnsignedGroupPost;
   threshold: number;
@@ -177,41 +179,51 @@ export async function localSignGroupPost(params: {
     throw new Error(
       `${params.acks.length} ack records for ${params.copyKeys.length} members; pass one per member`,
     );
+  if (params.doorKeys.length !== params.copyKeys.length)
+    throw new Error(
+      `${params.doorKeys.length} door keys for ${params.copyKeys.length} members; pass one per member`,
+    );
   const gpk = params.dkg.keys[0].groupKey;
-  const expectFor = (secret: bigint) => ({
+  const expectFor = (member: number) => ({
     gpk,
     transcriptDigest: params.dkg.digest,
-    copyKeySecret: secret,
+    copyKeySecret: params.copyKeys[member].secret,
+    pool: params.doorKeys[member].pool,
+    doorKey: params.doorKeys[member].doorKey,
   });
   const acks = [];
-  for (const [i, k] of params.copyKeys.entries())
+  for (let i = 0; i < params.copyKeys.length; i++)
     acks.push(
       await acknowledgeGroupPost(
         params.post,
         params.at,
-        expectFor(k.secret),
+        expectFor(i),
         params.acks[i],
       ),
     );
   const acknowledged = { ...params.post, acks };
   const memberCopyKeys = params.copyKeys.map((k) => k.publicKey);
+  const memberDoorKeys = params.doorKeys.map((k) => k.doorKey);
   const signature = await localFrostSign(
     params.dkg.keys,
     params.signers,
     params.threshold,
     (id) =>
       messageAfterCopyCheck(acknowledged, params.at, {
-        ...expectFor(params.copyKeys[Number(id) - 1].secret),
+        ...expectFor(Number(id) - 1),
         memberCopyKeys,
+        memberDoorKeys,
       }),
   );
   return { ...acknowledged, signature };
 }
 
-/** DKG, the creator's post (member 1 creates), every member's ack and the quorum's signature. Each member acks
- *  under `acks` when given (one record per member), else under a record of its own that starts empty. */
+/** DKG, the creator's post (member 1 creates) for the pool every door key names, every member's ack and the
+ *  quorum's signature. Each member acks under `acks` when given (one record per member), else under a record of its
+ *  own that starts empty. */
 export async function runLocalGroupCreation(params: {
   copyKeys: readonly GroupCopyKey[];
+  doorKeys: readonly GroupDoorKey[];
   threshold: number;
   signers: bigint[];
   at: GroupDeployment;
@@ -229,10 +241,13 @@ export async function runLocalGroupCreation(params: {
     threshold: params.threshold,
     transcriptDigest: dkg.digest,
     memberCopyKeys: params.copyKeys.map((k) => k.publicKey),
+    pool: params.doorKeys[0]?.pool ?? "",
+    memberDoorKeys: params.doorKeys.map((k) => k.doorKey),
   });
   const post = await localSignGroupPost({
     dkg,
     copyKeys: params.copyKeys,
+    doorKeys: params.doorKeys,
     acks:
       params.acks ?? params.copyKeys.map(() => new InMemoryGroupAckRecord()),
     post: created.post,

@@ -23,7 +23,7 @@
  *
  * `restoreViewing` runs the same restore from a full viewing key and a source of recovery words, with the keystore
  * part skipped (a viewing key derives no `acc_secret`): a viewing tier with its recovery table, or a group from its
- * viewing secrets and closed words. A note found at an index the words do not cover is held apart as unconfirmed, and
+ * viewing secrets and door words. A note found at an index the words do not cover is held apart as unconfirmed, and
  * its spends are still followed (the nullifier needs only `nk` and the address index): every output of such a spend is
  * held apart, its change as unconfirmed and followed in turn, so a gap in the words never hides a spend.
  */

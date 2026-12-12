@@ -14,6 +14,7 @@ import {
   incomingViewingKey,
   tweakResponse,
 } from "../keys/account.js";
+import type { GroupDoor } from "../keys/groupDoor.js";
 import {
   type AffinePoint,
   type SchnorrSignature,
@@ -38,22 +39,23 @@ export interface GroupSpendKey {
   readonly ra: bigint;
   /** `nk_g + rn_d mod q`: the nullifier scalar of every note at this address. */
   readonly nk: bigint;
-  /** The group address's closed recovery word: the owner tag every spend of its notes passes. */
+  /** The group address's recovery word (its door under the address's salt): the owner tag every spend of its notes
+   *  passes. */
   readonly ownerTag: bigint;
   readonly owner: bigint;
 }
 
-/** The group's key address `d` on `chainId` for pool `pool`: what a payer pays and what the group's own change goes
- *  to. The group's closed word is the same on every pool, so its owner is too; the string names `pool`. */
+/** The group's key address `d` on `chainId` on the pool its `door` names: what a payer pays and what the group's own
+ *  change goes to. The door is per pool, so the group's owners are too. */
 export async function groupAddress(
   viewing: FullViewingKey,
+  door: GroupDoor,
   chainId: bigint,
-  pool: string,
   d: bigint,
 ): Promise<IssuedAddress> {
   return deriveAddress(
     addressGenerationKey(await incomingViewingKey(viewing)),
-    groupRecoveryWords(viewing, pool),
+    groupRecoveryWords(viewing, door),
     chainId,
     d,
   );
@@ -61,7 +63,7 @@ export async function groupAddress(
 
 export async function groupSpendKey(
   viewing: FullViewingKey,
-  pool: string,
+  door: GroupDoor,
   at: AddressIndex,
 ): Promise<GroupSpendKey> {
   if (at.account !== null)
@@ -70,7 +72,7 @@ export async function groupSpendKey(
       "a group spends as a key owner; an account address has no group spend key",
     );
   const { ra } = await addressTweaks(viewing.dk, at);
-  const issued = await groupAddress(viewing, at.chainId, pool, at.d);
+  const issued = await groupAddress(viewing, door, at.chainId, at.d);
   const nk = await addressNullifierScalar(viewing, at);
   const owner = await keyOwner(
     issued.address.authority,

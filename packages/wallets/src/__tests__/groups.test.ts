@@ -13,6 +13,7 @@ import {
   acceptGroupPost,
   acknowledgeGroupPost,
   createGroupPost,
+  groupDoorOf,
   encodeGrumpkinMessage,
   gjkrAssertAgreement,
   gjkrDeal,
@@ -32,6 +33,7 @@ import {
 } from "../frost/index.js";
 import { deriveAddress } from "../keys/account.js";
 import {
+  type GroupDoorKey,
   SeedRoot,
   addressGenerationKey,
   addressViewingKey,
@@ -75,6 +77,23 @@ const PHRASES = [
   "legal winner thank year wave sausage worth useful legal winner thank yellow",
 ];
 
+/** Each seed's door key for the group it joins under copy key `index` on the test pool. */
+function doorKeysOf(
+  seeds: readonly SeedRoot[],
+  index: bigint = 0n,
+): Promise<GroupDoorKey[]> {
+  return Promise.all(
+    seeds.map((s) =>
+      s.groupDoorKey(
+        index,
+        AT.chainId,
+        TEST_POOL,
+        index === 0n ? null : index - 1n,
+      ),
+    ),
+  );
+}
+
 interface Ceremony {
   keys: GjkrKeyShare[];
   digest: bigint;
@@ -115,6 +134,7 @@ interface Group {
   seeds: SeedRoot[];
   copySecrets: bigint[];
   copyPublic: AffinePoint[];
+  doors: GroupDoorKey[];
   post: GroupPost;
   secret: bigint;
 }
@@ -124,6 +144,7 @@ async function acksWithForgery(
   post: UnsignedGroupPost,
   ceremony: Ceremony,
   copySecrets: bigint[],
+  doorKeys: readonly bigint[],
 ): Promise<GroupPost["acks"]> {
   const acks = [];
   for (let i = 0; i < copySecrets.length; i++) {
@@ -136,6 +157,8 @@ async function acksWithForgery(
             gpk: ceremony.keys[0].groupKey,
             transcriptDigest: ceremony.digest,
             copyKeySecret: copySecrets[i],
+            pool: TEST_POOL,
+            doorKey: doorKeys[i],
           },
           new InMemoryGroupAckRecord(),
         ),
@@ -161,11 +184,14 @@ async function createGroup(
   const copyKeys = await Promise.all(
     seeds.map((s) => s.groupCopyKey(0n, null)),
   );
+  const doors = await doorKeysOf(seeds);
   const created = await createGroupPost({
     gpk: ceremony.keys[0].groupKey,
     threshold: T,
     transcriptDigest: ceremony.digest,
     memberCopyKeys: copyKeys.map((k) => k.publicKey),
+    pool: TEST_POOL,
+    memberDoorKeys: doors.map((d) => d.doorKey),
   });
   const copySecrets = copyKeys.map((k) => k.secret);
   let post: GroupPost;
@@ -173,6 +199,7 @@ async function createGroup(
     post = await localSignGroupPost({
       dkg: ceremony,
       copyKeys,
+      doorKeys: doors,
       acks: copyKeys.map(() => new InMemoryGroupAckRecord()),
       post: created.post,
       threshold: T,
@@ -184,7 +211,12 @@ async function createGroup(
     const unsigned = await tamper(created.post, created.secret);
     const acknowledged = {
       ...unsigned,
-      acks: await acksWithForgery(unsigned, ceremony, copySecrets),
+      acks: await acksWithForgery(
+        unsigned,
+        ceremony,
+        copySecrets,
+        doors.map((d) => d.doorKey),
+      ),
     };
     const signature = await frostSign(ceremony.keys, [1n, 2n], () =>
       groupSigningMessage(acknowledged, AT),
@@ -196,6 +228,7 @@ async function createGroup(
     seeds,
     copySecrets,
     copyPublic: copyKeys.map((k) => k.publicKey),
+    doors,
     post,
     secret: created.secret,
   };
@@ -206,11 +239,17 @@ function expectation(g: Group, member: number) {
     gpk: g.ceremony.keys[0].groupKey,
     transcriptDigest: g.ceremony.digest,
     copyKeySecret: g.copySecrets[member],
+    pool: TEST_POOL,
+    doorKey: g.doors[member].doorKey,
   };
 }
 
 function signerExpectation(g: Group, member: number) {
-  return { ...expectation(g, member), memberCopyKeys: g.copyPublic };
+  return {
+    ...expectation(g, member),
+    memberCopyKeys: g.copyPublic,
+    memberDoorKeys: g.doors.map((d) => d.doorKey),
+  };
 }
 
 class MemoryGroupStore implements GroupSecretStore {
@@ -394,18 +433,17 @@ describe("group creation", () => {
       PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
     );
     const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
-    const real = await createGroupPost({
+    const doors = await doorKeysOf(seeds);
+    const params = {
       gpk: ceremony.keys[0].groupKey,
       threshold: T,
       transcriptDigest: ceremony.digest,
       memberCopyKeys: keys.map((k) => k.publicKey),
-    });
-    const other = await createGroupPost({
-      gpk: ceremony.keys[0].groupKey,
-      threshold: T,
-      transcriptDigest: ceremony.digest,
-      memberCopyKeys: keys.map((k) => k.publicKey),
-    });
+      pool: TEST_POOL,
+      memberDoorKeys: doors.map((d) => d.doorKey),
+    };
+    const real = await createGroupPost(params);
+    const other = await createGroupPost(params);
     // The view for member 2 only: its copy matches `other`, members 1 and 3 still hold `real`'s secret.
     const forged: UnsignedGroupPost = {
       ...other.post,
@@ -416,6 +454,9 @@ describe("group creation", () => {
       transcriptDigest: ceremony.digest,
       copyKeySecret: keys[m].secret,
       memberCopyKeys: keys.map((k) => k.publicKey),
+      pool: TEST_POOL,
+      doorKey: doors[m].doorKey,
+      memberDoorKeys: doors.map((d) => d.doorKey),
     });
     await expect(
       messageAfterCopyCheck({ ...forged, acks: [] }, AT, exp(0)),
@@ -446,17 +487,23 @@ describe("group creation", () => {
       PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
     );
     const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
+    const doors = await doorKeysOf(seeds);
     const created = await createGroupPost({
       gpk: ceremony.keys[0].groupKey,
       threshold: T,
       transcriptDigest: ceremony.digest,
       memberCopyKeys: keys.map((k) => k.publicKey),
+      pool: TEST_POOL,
+      memberDoorKeys: doors.map((d) => d.doorKey),
     });
     const exp = {
       gpk: ceremony.keys[0].groupKey,
       transcriptDigest: ceremony.digest,
       copyKeySecret: keys[0].secret,
       memberCopyKeys: keys.map((k) => k.publicKey),
+      pool: TEST_POOL,
+      doorKey: doors[0].doorKey,
+      memberDoorKeys: doors.map((d) => d.doorKey),
     };
     for (const swapped of [
       { ...created.post, NK: await fixedBase(11n) },
@@ -541,12 +588,15 @@ describe("one acknowledgement per copy key", () => {
       PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
     );
     const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
+    const doors = await doorKeysOf(seeds);
     const create = () =>
       createGroupPost({
         gpk: ceremony.keys[0].groupKey,
         threshold: T,
         transcriptDigest: ceremony.digest,
         memberCopyKeys: keys.map((k) => k.publicKey),
+        pool: TEST_POOL,
+        memberDoorKeys: doors.map((d) => d.doorKey),
       });
     const first = await create();
     const second = await create();
@@ -554,6 +604,8 @@ describe("one acknowledgement per copy key", () => {
       gpk: ceremony.keys[0].groupKey,
       transcriptDigest: ceremony.digest,
       copyKeySecret: keys[1].secret,
+      pool: TEST_POOL,
+      doorKey: doors[1].doorKey,
     };
     const record = new InMemoryGroupAckRecord();
     const ack = await acknowledgeGroupPost(first.post, AT, expect1, record);
@@ -576,6 +628,7 @@ describe("one acknowledgement per copy key", () => {
     const other = {
       ...expect1,
       copyKeySecret: keys[2].secret,
+      doorKey: doors[2].doorKey,
     };
     await acknowledgeGroupPost(second.post, AT, other, record);
   });
@@ -586,6 +639,7 @@ describe("one acknowledgement per copy key", () => {
       PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
     );
     const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
+    const doors = await doorKeysOf(seeds);
     const records = keys.map(() => new InMemoryGroupAckRecord());
     const sign = async () => {
       const created = await createGroupPost({
@@ -593,10 +647,13 @@ describe("one acknowledgement per copy key", () => {
         threshold: T,
         transcriptDigest: ceremony.digest,
         memberCopyKeys: keys.map((k) => k.publicKey),
+        pool: TEST_POOL,
+        memberDoorKeys: doors.map((d) => d.doorKey),
       });
       return localSignGroupPost({
         dkg: ceremony,
         copyKeys: keys,
+        doorKeys: doors,
         acks: records,
         post: created.post,
         threshold: T,
@@ -662,15 +719,23 @@ describe("group restore", () => {
         await seeds[1].groupCopyKey(i, i - 1n),
         await seeds[2].groupCopyKey(0n, null),
       ];
+      const doors = [
+        await seeds[0].groupDoorKey(0n, AT.chainId, TEST_POOL, null),
+        await seeds[1].groupDoorKey(i, AT.chainId, TEST_POOL, i - 1n),
+        await seeds[2].groupDoorKey(0n, AT.chainId, TEST_POOL, null),
+      ];
       const created = await createGroupPost({
         gpk: ceremony.keys[0].groupKey,
         threshold: T,
         transcriptDigest: ceremony.digest,
         memberCopyKeys: keys.map((k) => k.publicKey),
+        pool: TEST_POOL,
+        memberDoorKeys: doors.map((d) => d.doorKey),
       });
       return localSignGroupPost({
         dkg: ceremony,
         copyKeys: keys,
+        doorKeys: doors,
         acks: keys.map(() => new InMemoryGroupAckRecord()),
         post: created.post,
         threshold: T,
@@ -694,6 +759,8 @@ describe("group restore", () => {
         threshold: 1,
         transcriptDigest: own.digest,
         memberCopyKeys: [copyKey],
+        pool: TEST_POOL,
+        memberDoorKeys: [0xd00dn],
       });
       const acknowledged = {
         ...created.post,
@@ -701,6 +768,7 @@ describe("group restore", () => {
           created.post,
           { keys: [...own.keys], digest: own.digest },
           [newGroupSecret()],
+          [0xd00dn],
         ),
       };
       const signature = await localFrostSign(own.keys, [1n], 1, () =>
@@ -768,7 +836,7 @@ describe("group spends and removal", () => {
   it("any 2 of 3 sign a spend that verifies under the group address's authority; one member alone cannot", async () => {
     const g = await createGroup();
     const { viewing } = await acceptGroupPost(g.post, AT, expectation(g, 0));
-    const key = await groupSpendKey(viewing, TEST_POOL, SPEND_AT);
+    const key = await groupSpendKey(viewing, groupDoorOf(g.post), SPEND_AT);
     expect(key.authority).not.toEqual(g.post.gpk);
     for (const signers of [
       [1n, 2n],
@@ -804,12 +872,12 @@ describe("group spends and removal", () => {
     const g = await createGroup();
     const { viewing } = await acceptGroupPost(g.post, AT, expectation(g, 0));
     await expect(
-      groupSpendKey(viewing, TEST_POOL, {
+      groupSpendKey(viewing, groupDoorOf(g.post), {
         ...SPEND_AT,
         account: { accountId: 7n },
       }),
     ).rejects.toMatchObject({ reason: "MALFORMED" });
-    const key = await groupSpendKey(viewing, TEST_POOL, SPEND_AT);
+    const key = await groupSpendKey(viewing, groupDoorOf(g.post), SPEND_AT);
     await expect(
       groupSpendSignature(key, M, { R: { x: 1n, y: 1n }, z: 1n }),
     ).rejects.toMatchObject({ reason: "MALFORMED" });
@@ -826,6 +894,7 @@ describe("group spends and removal", () => {
     );
     const next = await runLocalGroupCreation({
       copyKeys: stayKeys,
+      doorKeys: await doorKeysOf(g.seeds.slice(0, 2), 1n),
       threshold: 2,
       signers: [1n, 2n],
       at: AT,
@@ -855,8 +924,16 @@ describe("group spends and removal", () => {
     });
     for (const field of ["nk", "v", "dk", "int", "ovk"] as const)
       expect(stay.viewing[field]).not.toBe(old.viewing[field]);
-    const newKey = await groupSpendKey(stay.viewing, TEST_POOL, SPEND_AT);
-    const oldKey = await groupSpendKey(old.viewing, TEST_POOL, SPEND_AT);
+    const newKey = await groupSpendKey(
+      stay.viewing,
+      groupDoorOf(next.post),
+      SPEND_AT,
+    );
+    const oldKey = await groupSpendKey(
+      old.viewing,
+      groupDoorOf(g.post),
+      SPEND_AT,
+    );
     expect(newKey.owner).not.toBe(oldKey.owner);
     expect(newKey.nk).not.toBe(oldKey.nk);
     await expect(
@@ -885,6 +962,7 @@ describe("group notes restored from seed plus chain", () => {
     );
     const next = await runLocalGroupCreation({
       copyKeys: stayKeys,
+      doorKeys: await doorKeysOf(g.seeds.slice(0, 2), 1n),
       threshold: 2,
       signers: [1n, 2n],
       at: AT,
@@ -905,8 +983,18 @@ describe("group notes restored from seed plus chain", () => {
     );
     const oldGroup = await LiveWallet.viewing(old.viewing);
     const newGroup = await LiveWallet.viewing(stay.viewing);
-    const oldAt = await groupAddress(old.viewing, AT.chainId, TEST_POOL, 0n);
-    const newAt = await groupAddress(stay.viewing, AT.chainId, TEST_POOL, 0n);
+    const oldAt = await groupAddress(
+      old.viewing,
+      groupDoorOf(g.post),
+      AT.chainId,
+      0n,
+    );
+    const newAt = await groupAddress(
+      stay.viewing,
+      groupDoorOf(next.post),
+      AT.chainId,
+      0n,
+    );
     const payerAt = await deriveAddress(
       payer.gen,
       payer.spending.recovery(TEST_POOL),
@@ -995,8 +1083,8 @@ describe("group notes restored from seed plus chain", () => {
     const group = await LiveWallet.viewing(opened.viewing);
     const groupAt = await groupAddress(
       opened.viewing,
+      groupDoorOf(g.post),
       AT.chainId,
-      TEST_POOL,
       0n,
     );
     const payerAt = await deriveAddress(
@@ -1037,5 +1125,112 @@ describe("group notes restored from seed plus chain", () => {
       [spend.payment, "DOES_NOT_OPEN"],
       [spend.change, "DOES_NOT_OPEN"],
     ]);
+  });
+});
+
+describe("the group's hash door in its creation", () => {
+  const SPEND_AT = { chainId: AT.chainId, d: 0n, account: null };
+  const OTHER_POOL = "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512";
+
+  it("a member refuses a post that swaps its door key or names another pool, and no honest signer signs it", async () => {
+    const swapped = await createGroup(async (post) => ({
+      ...post,
+      doorKeys: [post.doorKeys[0], 0xbadn, post.doorKeys[2]],
+    }));
+    await expect(
+      acceptGroupPost(swapped.post, AT, expectation(swapped, 1)),
+    ).rejects.toMatchObject({ reason: "DOOR_MISMATCH" });
+    for (const m of [0, 2])
+      await expect(
+        messageAfterCopyCheck(swapped.post, AT, signerExpectation(swapped, m)),
+      ).rejects.toMatchObject({ reason: "DOOR_MISMATCH" });
+    const moved = await createGroup(async (post) => ({
+      ...post,
+      pool: OTHER_POOL,
+    }));
+    for (const m of [0, 1, 2])
+      await expect(
+        acceptGroupPost(moved.post, AT, expectation(moved, m)),
+      ).rejects.toMatchObject({ reason: "DOOR_MISMATCH" });
+  });
+
+  it("the binding covers the pool and every door key, so a post with either changed loses the group's signature", async () => {
+    const g = await createGroup();
+    const binding = await groupBindingMessage(g.post, AT);
+    const keys = [...g.post.doorKeys];
+    keys[2] = keys[2] + 1n;
+    for (const changed of [
+      { ...g.post, doorKeys: keys },
+      { ...g.post, pool: OTHER_POOL },
+    ]) {
+      expect(await groupBindingMessage(changed, AT)).not.toBe(binding);
+      await expect(
+        acceptGroupPost(changed, AT, { copyKeySecret: g.copySecrets[0] }),
+      ).rejects.toMatchObject({ reason: "BAD_SIGNATURE" });
+    }
+  });
+
+  it("a seed-plus-chain restore refuses a post whose door key at the member's copy is not the seed's own", async () => {
+    const g = await createGroup();
+    const unsigned: UnsignedGroupPost = {
+      ...g.post,
+      doorKeys: [g.post.doorKeys[0], 0xbadn, g.post.doorKeys[2]],
+    };
+    const acks = [];
+    for (const m of [0, 1, 2])
+      acks.push(
+        await acknowledgeGroupPost(
+          unsigned,
+          AT,
+          { ...expectation(g, m), doorKey: unsigned.doorKeys[m] },
+          new InMemoryGroupAckRecord(),
+        ),
+      );
+    const acknowledged = { ...unsigned, acks };
+    const post: GroupPost = {
+      ...acknowledged,
+      signature: await frostSign(g.ceremony.keys, [1n, 2n], () =>
+        groupSigningMessage(acknowledged, AT),
+      ),
+    };
+    const restored = await restoreGroups(g.seeds[1], [post], AT);
+    expect(restored.groups).toEqual([]);
+    expect(restored.refused).toEqual([
+      { copyIndex: 0n, post: 0, reason: "DOOR_MISMATCH" },
+    ]);
+    expect((await restoreGroups(g.seeds[0], [post], AT)).groups).toHaveLength(
+      1,
+    );
+  });
+
+  it("a group's owners commit to its door, and a restore on another pool leaves the group out", async () => {
+    const g = await createGroup();
+    const { viewing } = await acceptGroupPost(g.post, AT, expectation(g, 0));
+    const door = groupDoorOf(g.post);
+    const owner = (await groupSpendKey(viewing, door, SPEND_AT)).owner;
+    // The pool reaches the owner through the members' door keys, which each member derives per pool.
+    const elsewhereKeys = (
+      await Promise.all(
+        g.seeds.map((s) => s.groupDoorKey(0n, AT.chainId, OTHER_POOL, null)),
+      )
+    ).map((d) => d.doorKey);
+    for (const other of [
+      { ...door, threshold: 1 },
+      { ...door, doorKeys: [...door.doorKeys].reverse() },
+      { ...door, pool: OTHER_POOL, doorKeys: elsewhereKeys },
+    ])
+      expect((await groupSpendKey(viewing, other, SPEND_AT)).owner).not.toBe(
+        owner,
+      );
+    const pool = await SimulatedPool.create(AT.chainId, 0xc0ffeen);
+    const history = pool.history();
+    expect(history.pool).toBe(TEST_POOL);
+    const here = await restoreGroupNotes(g.seeds[0], [g.post], AT, history);
+    expect(here.groups).toHaveLength(1);
+    const elsewhere = await restoreGroupNotes(g.seeds[0], [g.post], AT, {
+      ...history,
+      pool: OTHER_POOL,
+    });
+    expect(elsewhere.groups).toEqual([]);
   });
 });

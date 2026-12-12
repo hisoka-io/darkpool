@@ -2,11 +2,18 @@
 // the group's points. A member uses its copy only after checking it against the binding, so a creator that hands one
 // member a different secret is refused by that member instead of leaving it unable to prove the group's spends.
 
+import { getAddress } from "ethers";
 import {
   type FullViewingKey,
   deriveGroupViewing,
   newGroupSecret,
 } from "../keys/account.js";
+import {
+  assertGroupDoor,
+  type GroupDoor,
+  GroupDoorError,
+  MAX_GROUP_MEMBERS,
+} from "../keys/groupDoor.js";
 import { kdf, KEY_LABELS } from "../keys/labels.js";
 import {
   type AffinePoint,
@@ -28,12 +35,13 @@ import { type Signature, verify } from "./frost.js";
 import { randomGrumpkinScalar } from "./gjkrGrumpkin.js";
 
 /** The most members one creation posts; it bounds the restore's trial work per post and the post's calldata. */
-export const MAX_GROUP_MEMBERS = 32;
+export { MAX_GROUP_MEMBERS };
 
 export type GroupRefusal =
   | "ALREADY_ACKNOWLEDGED"
   | "MALFORMED"
   | "BAD_SIGNATURE"
+  | "DOOR_MISMATCH"
   | "NOT_A_MEMBER"
   | "SECRET_MISMATCH"
   | "UNACKNOWLEDGED"
@@ -73,6 +81,10 @@ export interface UnsignedGroupPost {
   readonly NK: AffinePoint;
   readonly V: AffinePoint;
   readonly copies: readonly GroupCopy[];
+  /** The pool the group's addresses belong to: its door, and so its owners, are per pool. */
+  readonly pool: string;
+  /** Member i's hash-only door key (`GroupDoorKey.doorKey`), in copy order. */
+  readonly doorKeys: readonly bigint[];
 }
 
 /** A post every member acknowledged: `acks[i]` is member i's Schnorr signature under its copy key over
@@ -139,6 +151,37 @@ function assertWellFormed(post: UnsignedGroupPost): void {
         `copy ${i} holds a word that is zero or not a canonical field element`,
       );
   });
+  if (post.doorKeys.length !== n)
+    throw new GroupError(
+      "MALFORMED",
+      `a post carries ${post.doorKeys.length} door keys for ${n} copies; each member brings one`,
+    );
+  try {
+    assertGroupDoor(groupDoorOf(post));
+  } catch (cause) {
+    if (cause instanceof GroupDoorError || cause instanceof TypeError)
+      throw new GroupError("MALFORMED", `the post's door: ${cause.message}`);
+    throw cause;
+  }
+}
+
+/** The group's hash-only door on its pool: what every group address's recovery word commits to. */
+export function groupDoorOf(post: UnsignedGroupPost): GroupDoor {
+  return {
+    pool: post.pool,
+    threshold: post.threshold,
+    doorKeys: post.doorKeys,
+  };
+}
+
+/** Folds the door keys in order, so the binding fixes every member's door key and its position. */
+export async function groupDoorKeysDigest(
+  doorKeys: readonly bigint[],
+): Promise<bigint> {
+  let acc = 0n;
+  for (const k of doorKeys)
+    acc = await kdf(KEY_LABELS.GROUP_DOOR_KEYS, [acc, k]);
+  return acc;
 }
 
 export async function groupSecretCommit(
@@ -158,7 +201,8 @@ export async function groupCopiesDigest(
   return acc;
 }
 
-/** The message the group key signs: the group's points, the secret's commitment, the copies and where they post. */
+/** The message the group key signs: the group's points, the secret's commitment, the copies, where they post, and
+ *  the group's door (its pool and every member's door key). */
 export async function groupBindingMessage(
   post: UnsignedGroupPost,
   at: GroupDeployment,
@@ -178,6 +222,8 @@ export async function groupBindingMessage(
     post.V.x,
     post.V.y,
     await groupCopiesDigest(post.copies),
+    BigInt(getAddress(post.pool)),
+    await groupDoorKeysDigest(post.doorKeys),
   ]);
 }
 
@@ -273,12 +319,15 @@ async function assertSecretMatchesPost(
   return viewing;
 }
 
-/** Creator: draws the secret and builds the unsigned post, one copy per member in the order given. */
+/** Creator: draws the secret and builds the unsigned post, one copy per member in the order given, with each
+ *  member's door key for `pool` in the same order. */
 export async function createGroupPost(params: {
   gpk: AffinePoint;
   threshold: number;
   transcriptDigest: bigint;
   memberCopyKeys: readonly AffinePoint[];
+  pool: string;
+  memberDoorKeys: readonly bigint[];
 }): Promise<{ post: UnsignedGroupPost; secret: bigint }> {
   if (!isOnCurve(params.gpk))
     throw new GroupError("MALFORMED", "the group key is not on Grumpkin");
@@ -295,6 +344,8 @@ export async function createGroupPost(params: {
     NK: await fixedBase(viewing.nk),
     V: await fixedBase(viewing.v),
     copies,
+    pool: params.pool,
+    doorKeys: params.memberDoorKeys,
   };
   assertWellFormed(post);
   return { post, secret };
@@ -306,12 +357,17 @@ export interface MemberExpectation {
   /** The transcript digest every participant agreed on. */
   readonly transcriptDigest: bigint;
   readonly copyKeySecret: bigint;
+  /** The pool this member joins the group on, and its own door key for it (`SeedRoot.groupDoorKey`). */
+  readonly pool: string;
+  readonly doorKey: bigint;
 }
 
 export interface SignerExpectation extends MemberExpectation {
   /** Every member's copy public key in post order, as each member broadcast it in the DKG round (not as the creator
    *  relays it): a signer checks every member's ack against these. */
   readonly memberCopyKeys: readonly AffinePoint[];
+  /** Every member's door key in post order, as each member broadcast it beside its copy key. */
+  readonly memberDoorKeys: readonly bigint[];
 }
 
 async function memberCheck(
@@ -338,6 +394,7 @@ async function memberCheck(
       expect.copyKeySecret,
     );
     if (secret === null) continue;
+    if ("gpk" in expect) assertOwnDoor(post, expect, i);
     return {
       secret,
       viewing: await assertSecretMatchesPost(post, secret),
@@ -349,6 +406,24 @@ async function memberCheck(
     "NOT_A_MEMBER",
     "no copy in the post opens under this member's copy key to the committed secret; refuse to sign or use the group",
   );
+}
+
+/** The post's pool is the one this member joins on, and its door key sits at its own copy's position. */
+function assertOwnDoor(
+  post: UnsignedGroupPost,
+  expect: MemberExpectation,
+  copy: number,
+): void {
+  if (getAddress(post.pool) !== getAddress(expect.pool))
+    throw new GroupError(
+      "DOOR_MISMATCH",
+      `the post names pool ${getAddress(post.pool)}; this member joins on ${getAddress(expect.pool)}`,
+    );
+  if (post.doorKeys[copy] !== expect.doorKey)
+    throw new GroupError(
+      "DOOR_MISMATCH",
+      `the post's door key at copy ${copy} is not this member's; a group whose door this member cannot sign for is refused`,
+    );
 }
 
 /**
@@ -416,6 +491,14 @@ export async function messageAfterCopyCheck(
     throw new GroupError(
       "MALFORMED",
       `the signer knows ${expect.memberCopyKeys.length} member copy keys but the post carries ${post.copies.length} copies`,
+    );
+  if (
+    expect.memberDoorKeys.length !== post.doorKeys.length ||
+    expect.memberDoorKeys.some((k, i) => k !== post.doorKeys[i])
+  )
+    throw new GroupError(
+      "DOOR_MISMATCH",
+      "the post's door keys differ from the ones the members broadcast; refuse to sign",
     );
   for (let i = 0; i < post.copies.length; i++)
     if (!(await groupAckHolds(post, at, i, expect.memberCopyKeys[i])))

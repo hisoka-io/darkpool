@@ -187,9 +187,12 @@ refuses (`RecoveryWordMissingError`), and a viewing restore (`restoreViewing`) h
 since the nullifier needs only `nk` and the address index: the held note shows the action that spent it, its change is
 held as `OWNER_UNCONFIRMED` and followed in turn, and every other output of that spend is held as
 `UNCONFIRMED_SPEND_OUTPUT`, so every note the seed restore places has a row in the viewing restore. A viewing restore
-refuses a table of another pool or chain (`recoveryTable.test.ts`). A group address carries a closed word,
-`R_d = H_RECOVERY([KDF_GROUP_RECOVERY(dk_g, chain_id, d, 0), 0])`: a hash output that is no signature key, so the
-hash exit does not open for group notes, while anyone holding the group's `dk` rebuilds the owner. A wallet that logs
+refuses a table of another pool or chain (`recoveryTable.test.ts`). A group address carries its group's door
+(section 8, "The group's hash door"): `R_d = H_RECOVERY([rk_d, 0])` with
+`rk_d = keccak(GROUP_RECOVERY, rk_g, closed_d) mod p`, where `closed_d = KDF_GROUP_RECOVERY(dk_g, chain_id, d, 0)` is
+the address's salt and `rk_g` commits to the threshold and every member's hash-only door key, so the hash exit opens
+for a group note under signatures by a threshold of members, and anyone holding the group's `dk` and its posted door
+rebuilds the owner. A wallet that logs
 in with a signature (`SeedRoot.fromSigner`) derives its seed from that signature, so its recovery keys rest on the
 signer's key as well as on hashes; a recovery phrase keeps them on hashes alone. The recovery derivation and the
 address word are provisional until the format freezes.
@@ -440,11 +443,14 @@ broadcast, so each member hashes everything it saw broadcast (`gjkrTranscriptDig
 every share check and is caught only here. Each member also broadcasts its fresh copy key `GCK_i` in that round. The
 creator then draws `s_g` and builds one post
 (`createGroupPost`): the group key, the threshold, the agreed transcript digest, `H_GROUP_SECRET([s_g, gpk.x, gpk.y])`,
-the points `NK_g = nk_g * G` and `V_g = v_g * G`, and one sealed copy per member. The quorum signs, with the group key,
+the points `NK_g = nk_g * G` and `V_g = v_g * G`, one sealed copy per member, the pool the group's addresses belong to
+and each member's door key `mk_i` (below). The quorum signs, with the group key,
 
 ```
-H_GROUP_BIND([chain_id, board, gpk.x, gpk.y, t, n, transcript_digest, H(s_g), NK_g.x, NK_g.y, V_g.x, V_g.y, copies])
-copies = fold of H_GROUP_COPIES([acc, eph.x, sealed]) over the copies in order, from acc = 0
+H_GROUP_BIND([chain_id, board, gpk.x, gpk.y, t, n, transcript_digest, H(s_g), NK_g.x, NK_g.y, V_g.x, V_g.y, copies,
+              pool, door_keys])
+copies    = fold of H_GROUP_COPIES([acc, eph.x, sealed]) over the copies in order, from acc = 0
+door_keys = fold of H_GROUP_DOOR_KEYS([acc, mk_i]) over the members in order, from acc = 0
 ```
 
 Every member, after the same checks on its own copy (`acknowledgeGroupPost`), signs
@@ -472,6 +478,30 @@ event payload names no member; the posting account is public,
 so a post goes through a relayer or an account unlinked to any member. The chain shows each group's member count. Each member also keeps its checked
 copy in PSS (`GroupSecretStore`), re-checked against the signed post on restore.
 
+**The group's hash door.** Each member brings one door key per group: a WOTS+ key set of four one-time keys, as an
+address's recovery key, from `gds_i = KDF_GROUP_DOOR(sk_root, i, chain_id, pool)` with `i` the member's copy key index
+for this group and public seed `KDF_RECOVERY_SEED(gds_i)` (`SeedRoot.groupDoorKey`). Its key root mod p is the door key
+`mk_i`, broadcast beside `GCK_i` in the GJKR round. The seed is a keyed hash of the member's own root on its own label:
+no group secret, copy key or other Grumpkin scalar enters it, so a Grumpkin discrete-log attacker who holds `s_g`,
+every copy key and every spend key holds no door key. The group's recovery key is
+
+```
+rk_g = keccak(GROUP_ROOT, t, keccak(mk_0 || ... || mk_{n-1}))
+rk_d = keccak(GROUP_RECOVERY, rk_g, closed_d) mod p       (groupRecoveryWords, keys/groupDoor.ts)
+```
+
+A member acks a post only when the post names the pool it joins on and carries its own door key at its copy's
+position, and a signer signs only when every door key equals the one its member broadcast (`DOOR_MISMATCH`); a seed
+plus chain restore refuses a post whose door key at the member's copy is not the seed's own. A payout binding on the
+hash exit needs `t` members' WOTS+ signatures, each by key `j` of its set, over one digest
+`keccak(GROUP_PAYOUT, chain_id, pool, rk_g, payout, j, fee_bps)` the member derives from the payout it approves
+(`GroupDoorKey.sign`, which records each key's message first, as `signRecovery` does). The exit stores the binding
+under `rk_g`, so one binding, and one rebind with key `j + 1`, serves every address of the group; later notes pay it
+with no signature. A copied signature set binds only the payout and fee it names. The door's keys are per pool and
+chain, so a group's owners are per pool, as an individual address's are. A member who logs in with a signature has a
+door key that rests on that signer's key as well, as for its own recovery keys. The formula, the board layout and the
+labels are provisional until the format freezes.
+
 **Spending.** A group spends through the standard circuits as a key owner. Group address `d` (`groupAddress`) has
 `AK_d = gpk + ra_d * G`, `NK_d = NK_g + rn_d * G` and `V_d = V_g + rv_d * G`, so a payer pays it like any key address and
 the members find the payment under `V_d.x` with the group's address viewing key. For a spend message `m` the quorum
@@ -493,7 +523,7 @@ group's viewing secrets exactly as a personal spend derives them from its full v
 the group's `int`, payments and the record under `tau_out` from `ovk_g`, both keyed by the spend's first nullifier. A
 member restores every note of a group whose spends follow this rule from its seed plus the chain
 (`restoreGroupNotes`): the groups from the board (`restoreGroups`), then each group's payments, change, sent payments
-and the removal sweep into the new group from the pool's history under the group's viewing secrets and closed words
+and the removal sweep into the new group from the pool's history under the group's viewing secrets and door words
 (`restoreViewing`, keystore part skipped). A removed member restores the old group and never the new group's notes.
 `groups.test.ts` runs this on the in-memory pool, whose group spends follow the rule. The transaction assemblers take a
 personal spending key, and the group signer seam that lets a quorum's spend on a real pool build its outputs under the
@@ -570,8 +600,8 @@ order are refused with a typed reason. A string of the removed `hiso_` and `hiso
 before any parse. A payer also refuses an address for another chain, for another pool or past its expiry
 (`assertPayable`). The recovery word and the pool are required and must-understand: a payer that ignored the word
 would compute an owner nobody can spend, and one that ignored the pool could pay a note the payee's wallet never
-counts, so a string without either, or with a zero word or pool, is refused. A group address names a pool too, though
-its closed word is the same on every pool. A key address is 167 bytes (279 characters), an account address 201 (333).
+counts, so a string without either, or with a zero word or pool, is refused. A group address names a pool too, and
+its word is per pool through its members' door keys. A key address is 167 bytes (279 characters), an account address 201 (333).
 
 **Payment requests.** A payee that hands a payer a posted core signs the core and the posting's terms (asset,
 minimum value, refund address, expiry) with a request id and the chain under `AK_d` (`signPaymentRequest`), over
@@ -732,7 +762,7 @@ re-derives (`assembleDeposit`), so no self note lands where neither side's resto
 | PSS state key, group copy keys                                   | seed              | `SeedRoot.stateKey`, `SeedRoot.groupCopyKey(i)`                                                             |
 | group secrets                                                    | seed + chain      | `restoreGroups`: posts tried under `groupCopyKey(i)` to gap 4, each checked against its signed post         |
 | group secrets                                                    | seed + PSS        | `restoreGroupsFromStore`: the stored copy, re-checked against its signed post                               |
-| group notes: payments, change, sent payments, the removal sweep  | seed + chain      | `restoreGroupNotes`: each restored group's viewing secrets and closed words through `restoreViewing`        |
+| group notes: payments, change, sent payments, the removal sweep  | seed + chain      | `restoreGroupNotes`: each restored group's viewing secrets and door words through `restoreViewing`          |
 | payee names                                                      | PSS only          | the chain holds each payee's address items, never a name                                                    |
 | addresses handed out and awaiting their first payment            | PSS only          | derivable; the chain shows an address only once a note lands on it                                          |
 | which device holds which deposit lane                            | PSS only          | the chain shows a lane from its first landed deposit on                                                     |

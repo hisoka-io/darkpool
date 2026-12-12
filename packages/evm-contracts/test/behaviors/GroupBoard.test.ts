@@ -12,6 +12,8 @@ import {
 import { runLocalGroupCreation } from "@hisoka/wallets/unsafe-sim";
 import type { GroupBoard } from "../../typechain-types";
 
+/** The pool the test group's door names; the board stores it as a word and checks only its range. */
+const POOL = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 const PHRASES = [
   "test test test test test test test test test test test junk",
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -34,6 +36,9 @@ describe("GroupBoard", function () {
     seeds = await Promise.all(PHRASES.map((p) => SeedRoot.fromMnemonic(p)));
     const created = await runLocalGroupCreation({
       copyKeys: await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null))),
+      doorKeys: await Promise.all(
+        seeds.map((s) => s.groupDoorKey(0n, chainId, POOL, null)),
+      ),
       threshold: 2,
       signers: [2n, 3n],
       at,
@@ -43,7 +48,7 @@ describe("GroupBoard", function () {
     secret = created.secret;
   });
 
-  it("posts a signed creation that every member restores from seed plus chain, showing only the member count", async () => {
+  it("posts a signed creation that every member restores from seed plus chain, showing the member count, the pool and the door keys", async () => {
     const tx = await board.post(groupCreation(post));
     const receipt = await tx.wait();
     if (receipt === null) throw new Error("no receipt");
@@ -52,6 +57,8 @@ describe("GroupBoard", function () {
     expect(parsed).to.have.length(1);
     expect(parsed[0]?.args[0].copies.length).to.equal(6);
     expect(parsed[0]?.args[0].acks.length).to.equal(9);
+    expect(parsed[0]?.args[0].pool).to.equal(BigInt(POOL));
+    expect(parsed[0]?.args[0].doorKeys).to.deep.equal([...post.doorKeys]);
     const posts = await readGroupPosts(ethers.provider, {
       chainId: at.chainId,
       board: await board.getAddress(),
@@ -83,8 +90,12 @@ describe("GroupBoard", function () {
       ...base,
       acks,
     });
+    const withDoorKeys = (doorKeys: bigint[]): GroupCreationWords => ({
+      ...base,
+      doorKeys,
+    });
     const set = (
-      field: keyof Omit<GroupCreationWords, "copies" | "acks">,
+      field: keyof Omit<GroupCreationWords, "copies" | "acks" | "doorKeys">,
       v: bigint,
     ) => ({ ...base, [field]: v }) as GroupCreationWords;
     const copies = base.copies;
@@ -103,6 +114,14 @@ describe("GroupBoard", function () {
       [withAcks(base.acks.slice(0, 8)), "AckWords"],
       [withAcks([...base.acks, 1n, 1n, 1n]), "AckWords"],
       [withAcks([...base.acks.slice(0, 8), FR_MODULUS]), "NonCanonicalWord"],
+      [set("pool", 0n), "PoolWord"],
+      [set("pool", 1n << 160n), "PoolWord"],
+      [withDoorKeys(base.doorKeys.slice(0, 2)), "DoorKeyWords"],
+      [withDoorKeys([...base.doorKeys, 1n]), "DoorKeyWords"],
+      [
+        withDoorKeys([...base.doorKeys.slice(0, 2), FR_MODULUS]),
+        "NonCanonicalWord",
+      ],
     ];
     for (const [tuple, error] of cases)
       await expect(board.post(tuple)).to.be.revertedWithCustomError(
@@ -114,9 +133,14 @@ describe("GroupBoard", function () {
         ...base,
         copies: Array.from({ length: 64 }, () => 1n),
         acks: Array.from({ length: 96 }, () => 1n),
+        doorKeys: Array.from({ length: 32 }, () => 1n),
       }),
     ).to.emit(board, "GroupCreated");
     await expect(board.post(set("sigZ", GRUMPKIN_ORDER - 1n))).to.emit(
+      board,
+      "GroupCreated",
+    );
+    await expect(board.post(set("pool", (1n << 160n) - 1n))).to.emit(
       board,
       "GroupCreated",
     );

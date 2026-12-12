@@ -18,6 +18,11 @@ import {
   addressOwnerTag,
 } from "./address.js";
 import { modOrder, mulBaseModOrder, xOnlyScalar } from "./curve.js";
+import {
+  type GroupDoor,
+  groupDoorRoot,
+  groupRecoveryKey,
+} from "./groupDoor.js";
 import { kdf, KEY_LABELS } from "./labels.js";
 import {
   recoveryKeyOfRoot,
@@ -138,8 +143,8 @@ export async function addressTweaks(
 
 /**
  * Where an address's recovery word `R_d` comes from. The spending key derives it from its recovery branch for one
- * pool deployment (`SpendingKey.recovery`); a group's viewing key derives the group's closed word. No viewing or
- * generation tier holds a recovery secret, so a tier that makes addresses is handed the words it needs.
+ * pool deployment (`SpendingKey.recovery`); a group's viewing key and its posted door derive the group's words. No
+ * viewing or generation tier holds a recovery secret, so a tier that makes addresses is handed the words it needs.
  */
 export interface RecoveryWords {
   /** The pool deployment the words belong to, checksummed: every address made from them names it. */
@@ -190,30 +195,40 @@ export interface RecoverySignature {
 }
 
 /**
- * A group address's closed recovery word: `rk_d = H_GROUP_RECOVERY([dk_g, chainId, d, 0])` is a hash output that is
- * no signature key, so nobody, members included, opens the hash exit for a group note; anyone holding the group's
- * `dk` rebuilds the owner. Groups have no account form.
+ * A group address's salt `closed_d = H_GROUP_RECOVERY([dk_g, chainId, d, 0])`: a hash output of the group's `dk`, so
+ * the recovery words of two group addresses share nothing a payer sees.
+ */
+export async function groupAddressSalt(
+  dk: bigint,
+  at: AddressIndex,
+): Promise<bigint> {
+  if (at.account !== null)
+    throw new KeyTreeError("a group address has no account form");
+  if (at.d < 0n) throw new KeyTreeError(`address index ${at.d} is negative`);
+  return nonZero(
+    await kdf(KEY_LABELS.GROUP_RECOVERY, [dk, at.chainId, at.d, 0n]),
+    "group closed_d",
+  );
+}
+
+/**
+ * A group address's recovery word on the pool its door names: `rk_d = keccak(GROUP_RECOVERY, rk_g, closed_d) mod p`,
+ * where `rk_g` commits to the threshold and every member's hash-only door key (keys/groupDoor.ts). The hash exit opens
+ * for a group note only under signatures by the threshold of members; anyone holding the group's `dk` and its posted
+ * door rebuilds the owner. Groups have no account form.
  */
 export function groupRecoveryWords(
   viewing: {
     readonly dk: bigint;
   },
-  pool: string,
+  door: GroupDoor,
 ): RecoveryWords {
+  const rkG = groupDoorRoot(door);
   return {
-    pool: getAddress(pool),
+    pool: getAddress(door.pool),
     async recoveryWord(at: AddressIndex): Promise<bigint> {
-      if (at.account !== null)
-        throw new KeyTreeError("a group address has no account form");
-      if (at.d < 0n)
-        throw new KeyTreeError(`address index ${at.d} is negative`);
       const rk = nonZero(
-        await kdf(KEY_LABELS.GROUP_RECOVERY, [
-          viewing.dk,
-          at.chainId,
-          at.d,
-          0n,
-        ]),
+        groupRecoveryKey(rkG, await groupAddressSalt(viewing.dk, at)),
         "group rk_d",
       );
       return recoveryWord(rk, 0n);

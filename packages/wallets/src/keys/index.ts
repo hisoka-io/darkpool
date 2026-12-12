@@ -19,6 +19,8 @@ export {
   addressViewingKey,
   assertNoteMatchesAddress,
   deriveGroupViewing,
+  groupAddressSalt,
+  groupRecoveryWords,
   type FullViewingKey,
   type IncomingViewingKey,
   incomingViewingKey,
@@ -46,5 +48,6 @@ export * from "./invoice.js";
 export * from "./keystoreAccount.js";
 export * from "./scan.js";
 export * from "./wots.js";
+export * from "./groupDoor.js";
 export * from "./exports.js";
 export * from "./recoveryTable.js";

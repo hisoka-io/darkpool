@@ -16,6 +16,7 @@ import {
   type GroupRefusal,
   groupAckHolds,
   groupBindingMessage,
+  groupDoorOf,
   openGroupCopy,
 } from "../frost/group.js";
 import { groupRecoveryWords } from "../keys/account.js";
@@ -28,7 +29,7 @@ import { type RestoredAccount, restoreViewing } from "./restore.js";
 
 /** GroupBoard.sol's one event. */
 export const GROUP_EVENTS = new Interface([
-  "event GroupCreated(tuple(uint256 gpkX, uint256 gpkY, uint256 threshold, uint256 transcriptDigest, uint256 secretCommit, uint256 nkX, uint256 nkY, uint256 vX, uint256 vY, uint256 sigRX, uint256 sigRY, uint256 sigZ, uint256[] copies, uint256[] acks) creation)",
+  "event GroupCreated(tuple(uint256 gpkX, uint256 gpkY, uint256 threshold, uint256 transcriptDigest, uint256 secretCommit, uint256 nkX, uint256 nkY, uint256 vX, uint256 vY, uint256 sigRX, uint256 sigRY, uint256 sigZ, uint256[] copies, uint256[] acks, uint256 pool, uint256[] doorKeys) creation)",
 ]);
 
 export interface GroupBoardRange {
@@ -40,7 +41,8 @@ export interface GroupBoardRange {
 }
 
 /** `GroupBoard.GroupCreation`: the calldata `post` takes and the event carries. `copies` is flat, two words a member;
- *  `acks` is flat, three words a member (`r.x`, `r.y`, `z`). */
+ *  `acks` is flat, three words a member (`r.x`, `r.y`, `z`); `pool` is the pool's address as a word; `doorKeys` is one
+ *  word a member. */
 export interface GroupCreationWords {
   gpkX: bigint;
   gpkY: bigint;
@@ -56,6 +58,8 @@ export interface GroupCreationWords {
   sigZ: bigint;
   copies: bigint[];
   acks: bigint[];
+  pool: bigint;
+  doorKeys: bigint[];
 }
 
 export function groupCreation(post: GroupPost): GroupCreationWords {
@@ -74,6 +78,8 @@ export function groupCreation(post: GroupPost): GroupCreationWords {
     sigZ: post.signature.z,
     copies: post.copies.flatMap((c) => [c.ephX, c.sealed]),
     acks: post.acks.flatMap((a) => [a.r.x, a.r.y, a.z]),
+    pool: BigInt(getAddress(post.pool)),
+    doorKeys: [...post.doorKeys],
   };
 }
 
@@ -106,6 +112,10 @@ function decodePost(log: ChainLog): GroupPost {
       r: { x: ackWords[i], y: ackWords[i + 1] },
       z: ackWords[i + 2],
     });
+  if (c.pool >> 160n !== 0n)
+    throw new PoolHistoryError(
+      `block ${log.blockNumber} log ${log.index} names pool word 0x${c.pool.toString(16)}, wider than an address`,
+    );
   return {
     gpk: { x: c.gpkX, y: c.gpkY },
     threshold: Number(c.threshold),
@@ -116,6 +126,8 @@ function decodePost(log: ChainLog): GroupPost {
     copies,
     acks,
     signature: { R: { x: c.sigRX, y: c.sigRY }, z: c.sigZ },
+    pool: getAddress(`0x${c.pool.toString(16).padStart(40, "0")}`),
+    doorKeys: [...c.doorKeys],
   };
 }
 
@@ -202,6 +214,8 @@ async function openingCopy(
  * sign the post with a key of its own, but only the key's holder can ack. Such a post is refused as `UNACKNOWLEDGED`
  * and neither marks the key used nor displaces a real group. Re-posts of one creation share its binding and restore
  * once. Acknowledged posts of two different creations under one key are all refused as conflicting.
+ * A post whose door key at the copy's position is not this seed's own for the post's pool is refused as
+ * `DOOR_MISMATCH`.
  */
 export async function restoreGroups(
   seed: SeedRoot,
@@ -228,6 +242,16 @@ export async function restoreGroups(
           continue;
         }
         used = true;
+        const door = await seed.groupDoorKey(
+          i,
+          at.chainId,
+          posts[p].pool,
+          highest,
+        );
+        if (posts[p].doorKeys[copy] !== door.doorKey) {
+          refused.push({ copyIndex: i, post: p, reason: "DOOR_MISMATCH" });
+          continue;
+        }
         accepted.push({
           post: p,
           binding: await groupBindingMessage(posts[p], at),
@@ -335,8 +359,9 @@ export interface RestoredGroupNotes extends RestoredGroup {
 }
 
 /**
- * Seed plus chain, no PSS: every group the seed's copy keys restore from the board's `posts`, each with its notes on
- * the pool `history` was read from, restored from the group's viewing secrets and its closed recovery words. Payments
+ * Seed plus chain, no PSS: every group the seed's copy keys restore from the board's `posts` whose door names the pool
+ * `history` was read from, each with its notes there, restored from the group's viewing secrets and its door's recovery
+ * words. A group's door is per pool, so a group posted for another pool has no address here and is left out. Payments
  * to the group's addresses, its change and its removal sweep come back as for a personal account; groups hold no
  * keystore account.
  */
@@ -352,14 +377,19 @@ export async function restoreGroupNotes(
 }> {
   const found = await restoreGroups(seed, posts, at);
   const groups: RestoredGroupNotes[] = [];
-  for (const g of found.groups)
+  for (const g of found.groups.filter(
+    (f) => getAddress(f.membership.post.pool) === getAddress(history.pool),
+  ))
     groups.push({
       ...g,
       notes: await restoreViewing(
         g.membership.viewing,
         {
           account: g.copyIndex,
-          words: groupRecoveryWords(g.membership.viewing, history.pool),
+          words: groupRecoveryWords(
+            g.membership.viewing,
+            groupDoorOf(g.membership.post),
+          ),
           accounts: [],
         },
         history,

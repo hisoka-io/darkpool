@@ -1,4 +1,5 @@
 import {
+  getAddress,
   Mnemonic,
   Signature,
   type TypedDataDomain,
@@ -7,6 +8,7 @@ import {
 import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
 import { SpendingKey } from "./account.js";
 import { constantTimeEqual } from "./constantTime.js";
+import { GroupDoorKey } from "./groupDoor.js";
 import { kdf, KEY_LABELS } from "./labels.js";
 import { assertRestorable } from "./scan.js";
 
@@ -181,6 +183,32 @@ export class SeedRoot {
     const secret = await kdf(KEY_LABELS.GROUP_COPY, [this.#root, index]);
     if (secret === 0n) throw new SeedError("group copy key derived to zero");
     return { index, secret, publicKey: await fixedBase(secret) };
+  }
+
+  /**
+   * The door key a member brings to the group it joins under copy key `index`, for pool `pool` on `chainId`:
+   * `gds = H_GROUP_DOOR([sk_root, index, chainId, pool])`, a keyed hash of the seed on its own label. Nothing from the
+   * group (its secret, its copy keys, any Grumpkin scalar) enters it, so the group's door rests on the members' hash
+   * keys alone. The restore window is the copy key's.
+   */
+  async groupDoorKey(
+    index: bigint,
+    chainId: bigint,
+    pool: string,
+    highestUsed: bigint | null,
+  ): Promise<GroupDoorKey> {
+    assertRestorable("groupCopy", index, highestUsed);
+    const seed = await kdf(KEY_LABELS.GROUP_DOOR, [
+      this.#root,
+      index,
+      chainId,
+      BigInt(getAddress(pool)),
+    ]);
+    if (seed === 0n) throw new SeedError("group door seed derived to zero");
+    const pubSeed = await kdf(KEY_LABELS.RECOVERY_SEED, [seed]);
+    if (pubSeed === 0n)
+      throw new SeedError("group door public seed derived to zero");
+    return GroupDoorKey.create(seed, pubSeed, index, chainId, pool);
   }
 
   toJSON(): never {

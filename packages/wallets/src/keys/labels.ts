@@ -34,6 +34,7 @@ export const KEY_LABELS = {
   SIGNER_ROOT: entry("SIGNER_ROOT", "hisoka.howl.key.signer", 3),
   STATE: entry("STATE", "hisoka.howl.key.state", 1),
   GROUP_COPY: entry("GROUP_COPY", "hisoka.howl.key.group.copy", 2),
+  GROUP_DOOR: entry("GROUP_DOOR", "hisoka.howl.key.group.door", 4),
   ACCOUNT: entry("ACCOUNT", "hisoka.howl.key.account", 2),
   ASK: entry("ASK", "hisoka.howl.key.ask", 1),
   NK: entry("NK", "hisoka.howl.key.nk", 1),
@@ -83,7 +84,8 @@ export const KEY_LABELS = {
   GROUP_SECRET: entry("GROUP_SECRET", "hisoka.howl.group.secret", 3),
   GROUP_COPIES: entry("GROUP_COPIES", "hisoka.howl.group.copies", 3),
   GROUP_COPY_PAD: entry("GROUP_COPY_PAD", "hisoka.howl.group.copy.pad", 3),
-  GROUP_BIND: entry("GROUP_BIND", "hisoka.howl.group.bind", 13),
+  GROUP_DOOR_KEYS: entry("GROUP_DOOR_KEYS", "hisoka.howl.group.door.keys", 2),
+  GROUP_BIND: entry("GROUP_BIND", "hisoka.howl.group.bind", 15),
   GROUP_ACK: entry("GROUP_ACK", "hisoka.howl.group.ack", 2),
 } as const;
 

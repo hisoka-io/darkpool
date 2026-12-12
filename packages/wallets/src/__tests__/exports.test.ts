@@ -1,6 +1,6 @@
 import { Mnemonic } from "ethers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { createGroupPost, openGroupCopy } from "../frost/group";
+import { createGroupPost, groupDoorOf, openGroupCopy } from "../frost/group";
 import {
   addressGenerationKey,
   addressNullifierScalar,
@@ -227,17 +227,20 @@ async function scenario(): Promise<Scenario> {
   const publicPaid = await pool.publicPayment(alice, a[1], 0n, ASSET, 44n);
 
   const gck = await aliceSeed.groupCopyKey(0n, null);
+  const door = await aliceSeed.groupDoorKey(0n, CHAIN, TEST_POOL, null);
   const gpk = await fixedBase(0x9a0bn);
   const { post: groupPost, secret: groupSecret } = await createGroupPost({
     gpk,
     threshold: 1,
     transcriptDigest: 1n,
     memberCopyKeys: [gck.publicKey],
+    pool: TEST_POOL,
+    memberDoorKeys: [door.doorKey],
   });
   const groupViewing = await deriveGroupViewing(groupSecret, gpk);
   const groupAddress = await deriveAddress(
     addressGenerationKey(await incomingViewingKey(groupViewing)),
-    groupRecoveryWords(groupViewing, TEST_POOL),
+    groupRecoveryWords(groupViewing, groupDoorOf(groupPost)),
     CHAIN,
     0n,
   );

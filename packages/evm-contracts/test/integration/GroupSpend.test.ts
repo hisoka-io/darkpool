@@ -8,6 +8,7 @@ import {
   GroupError,
   acceptGroupPost,
   groupAddress,
+  groupDoorOf,
   groupSpendKey,
 } from "@hisoka/wallets/frost";
 import {
@@ -81,17 +82,13 @@ describe("Group spends end to end with real proofs", function () {
     keys: readonly GjkrKeyShare[],
     signers: bigint[],
   ): Promise<{ spender: Spender; issued: IssuedAddress }> {
-    const key = await groupSpendKey(membership.viewing, rp.addresses.pool, {
+    const door = groupDoorOf(membership.post);
+    const key = await groupSpendKey(membership.viewing, door, {
       chainId: rp.chainId,
       d: 0n,
       account: null,
     });
-    const issued = await groupAddress(
-      membership.viewing,
-      rp.chainId,
-      rp.addresses.pool,
-      0n,
-    );
+    const issued = await groupAddress(membership.viewing, door, rp.chainId, 0n);
     const threshold = membership.post.threshold;
     const spender: Spender = {
       ak: key.authority,
@@ -238,6 +235,11 @@ describe("Group spends end to end with real proofs", function () {
     seeds = await Promise.all(PHRASES.map((p) => SeedRoot.fromMnemonic(p)));
     first = await runLocalGroupCreation({
       copyKeys: await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null))),
+      doorKeys: await Promise.all(
+        seeds.map((s) =>
+          s.groupDoorKey(0n, rp.chainId, rp.addresses.pool, null),
+        ),
+      ),
       threshold: 2,
       signers: [1n, 2n],
       at,
@@ -292,11 +294,15 @@ describe("Group spends end to end with real proofs", function () {
     const membership = await acceptGroupPost(first.post, at, {
       copyKeySecret: (await seeds[0].groupCopyKey(0n, null)).secret,
     });
-    const key = await groupSpendKey(membership.viewing, rp.addresses.pool, {
-      chainId: rp.chainId,
-      d: 0n,
-      account: null,
-    });
+    const key = await groupSpendKey(
+      membership.viewing,
+      groupDoorOf(membership.post),
+      {
+        chainId: rp.chainId,
+        d: 0n,
+        account: null,
+      },
+    );
     let refused: unknown;
     try {
       await localGroupSpendSign(first.keys, [1n], 1, key, 0x5e7dn);
@@ -313,6 +319,11 @@ describe("Group spends end to end with real proofs", function () {
     );
     second = await runLocalGroupCreation({
       copyKeys: stayKeys,
+      doorKeys: await Promise.all(
+        seeds
+          .slice(0, 2)
+          .map((s) => s.groupDoorKey(1n, rp.chainId, rp.addresses.pool, 0n)),
+      ),
       threshold: 2,
       signers: [1n, 2n],
       at,
@@ -377,8 +388,8 @@ describe("Group spends end to end with real proofs", function () {
     const oldMembership = restored.groups[0].membership;
     const oldIssued = await groupAddress(
       oldMembership.viewing,
+      groupDoorOf(oldMembership.post),
       rp.chainId,
-      rp.addresses.pool,
       0n,
     );
     if (removedView.receipt === undefined) throw new Error("sweep not landed");
@@ -387,7 +398,7 @@ describe("Group spends end to end with real proofs", function () {
     ).to.equal(null);
     const oldKey = await groupSpendKey(
       oldMembership.viewing,
-      rp.addresses.pool,
+      groupDoorOf(oldMembership.post),
       {
         chainId: rp.chainId,
         d: 0n,
@@ -413,7 +424,7 @@ describe("Group spends end to end with real proofs", function () {
     expect(restored.groups[0].membership.secret).to.equal(second.secret);
     const key = await groupSpendKey(
       restored.groups[0].membership.viewing,
-      rp.addresses.pool,
+      groupDoorOf(restored.groups[0].membership.post),
       {
         chainId: rp.chainId,
         d: 0n,

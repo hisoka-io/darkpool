@@ -5,12 +5,14 @@ pragma solidity ^0.8.25;
  * @title GroupBoard
  * @notice Public, append-only board for group creations. A creation carries the group's FROST key, the commitment to
  *         its random secret, the group's nullifier and viewing points, the GJKR transcript digest, one sealed copy of
- *         the secret per member, each member's acknowledgement under its copy key and the group key's Schnorr
- *         signature. The board holds no state and no funds and sits outside every spend path; it checks only shape
- *         and field range. Each member checks the signature, its own copy and its own acknowledgement off chain
- *         before using a group, so a post it never acknowledged is ignored, never trusted. The event payload shows
- *         each group's member count and nothing that names a member; the posting account is public, so a post goes
- *         through a relayer or an account unlinked to any member.
+ *         the secret per member, each member's acknowledgement under its copy key, the group key's Schnorr
+ *         signature, the pool the group's addresses belong to and one hash-only door key root per member (the
+ *         group's recovery key commits to the threshold and these roots). The board holds no state and no funds and
+ *         sits outside every spend path; it checks only shape and field range. Each member checks the signature, its
+ *         own copy, its own door key and its own acknowledgement off chain before using a group, so a post it never
+ *         acknowledged is ignored, never trusted. The event payload shows each group's member count and nothing
+ *         that names a member; the posting account is public, so a post goes through a relayer or an account
+ *         unlinked to any member.
  */
 contract GroupBoard {
     uint256 private constant BN254_FR =
@@ -24,7 +26,8 @@ contract GroupBoard {
 
     /// @dev `copies` is flat: member i's copy is `copies[2i]` (the ephemeral's x) and `copies[2i + 1]` (the sealed
     ///      secret). `acks` is flat: member i's acknowledgement is `acks[3i]`, `acks[3i + 1]` (its nonce point) and
-    ///      `acks[3i + 2]` (its response, a BN254 Fr element as the off-chain Schnorr form requires).
+    ///      `acks[3i + 2]` (its response, a BN254 Fr element as the off-chain Schnorr form requires). `pool` is the
+    ///      pool contract's address as a word; `doorKeys[i]` is member i's door key root, a field element.
     struct GroupCreation {
         uint256 gpkX;
         uint256 gpkY;
@@ -40,6 +43,8 @@ contract GroupBoard {
         uint256 sigZ;
         uint256[] copies;
         uint256[] acks;
+        uint256 pool;
+        uint256[] doorKeys;
     }
 
     error MemberCount(uint256 members);
@@ -49,6 +54,8 @@ contract GroupBoard {
     error ZeroEphemeral(uint256 member);
     error ResponseOutOfRange();
     error AckWords(uint256 words, uint256 members);
+    error PoolWord(uint256 pool);
+    error DoorKeyWords(uint256 words, uint256 members);
 
     event GroupCreated(GroupCreation creation);
 
@@ -80,6 +87,12 @@ contract GroupBoard {
         if (ackWords != 3 * members) revert AckWords(ackWords, members);
         for (uint256 i = 0; i < ackWords; ++i)
             _canonical(creation.acks[i], 12 + words + i);
+        if (creation.pool == 0 || creation.pool >> 160 != 0)
+            revert PoolWord(creation.pool);
+        if (creation.doorKeys.length != members)
+            revert DoorKeyWords(creation.doorKeys.length, members);
+        for (uint256 i = 0; i < members; ++i)
+            _canonical(creation.doorKeys[i], 12 + words + ackWords + i);
         emit GroupCreated(creation);
     }
 
