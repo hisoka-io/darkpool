@@ -3,7 +3,8 @@
  * and shows exactly the export's scope: nothing signs, and a viewer derives no key its export does not carry.
  *
  * Revocation is a fresh account plus a sweep (`planRevocation`): the old account's exports keep what they already
- * covered, as in every viewing-key system, and new notes go to the fresh account, which no old export reads.
+ * covered, as in every viewing-key system, and the wallet issues new addresses from the fresh account, which no old
+ * export reads. A payer who still holds an old address can pay it, and the old exports read that payment.
  */
 import { getAddress } from "ethers";
 import { cekFor, unwrapCek } from "../note/cipher.js";
@@ -18,6 +19,7 @@ import {
   type SpendingKey,
 } from "../keys/account.js";
 import { addressOwner, addressTag } from "../keys/address.js";
+import { restoreWindowEnd } from "../keys/scan.js";
 import {
   adaptorPostingEphemeral,
   changeEphemeral,
@@ -73,6 +75,18 @@ export interface ViewedNote {
 export interface ScopedView {
   readonly notes: readonly ViewedNote[];
   readonly heldApart: readonly HeldApartRow[];
+}
+
+/** What an incoming viewer covered: payments from `startLeaf` to address indexes below `addressesBelow`, in the key form
+ *  and in the form of each keystore account in `accountIds`. */
+export interface IncomingCoverage {
+  readonly startLeaf: bigint;
+  readonly addressesBelow: bigint;
+  readonly accountIds: readonly bigint[];
+}
+
+export interface IncomingView extends ScopedView {
+  readonly coverage: IncomingCoverage;
 }
 
 function assertDeployment(
@@ -180,16 +194,18 @@ async function openPayments(
 }
 
 /**
- * Payments to every address of the account from the export's start leaf: each address below the export's window, in
- * the key form and in the form of each keystore account it names, found under the address's tag, opened with its
- * `v_d` and kept only when its owner is the address's (the Janus check; anything else is held apart). It sees no
+ * Payments to the account's addresses from the export's start leaf: each address below the export's window, in the key
+ * form and in the form of each keystore account it names, found under the address's tag, opened with its `v_d` and
+ * kept only when its owner is the address's (the Janus check; anything else is held apart). It scans on past the
+ * window the way a seed-only restore does (a gap of unused indexes after the highest paid one), so a payment to an
+ * address the account issued after the export throws `ExportWindowError` instead of going unreported. It sees no
  * change, deposit, completed partial note or sent payment (those are keyed by `int` and `ovk`, which it lacks), and no
- * spend (it holds no `nk`).
+ * spend unless a nullifier scalar `w_d` of the account is public (`exportIncomingViewing`).
  */
 export async function viewIncoming(
   exp: IncomingViewingExport,
   history: PoolHistory,
-): Promise<ScopedView> {
+): Promise<IncomingView> {
   assertPoolHistory(history);
   assertDeployment(exp.chainId, exp.pool, history);
   const ring = ComplianceKeyRing.from(history.complianceKeys);
@@ -198,7 +214,12 @@ export async function viewIncoming(
   const byTag = paymentsByTag(history);
   const notes: ViewedNote[] = [];
   const heldApart: HeldApartRow[] = [];
-  for (let d = 0n; d < exp.recovery.window; d++) {
+  let highestPaid: bigint | null = null;
+  for (
+    let d = 0n;
+    d < exp.recovery.window || d < restoreWindowEnd("address", highestPaid);
+    d++
+  ) {
     for (const accountId of [null, ...exp.recovery.accountIds]) {
       const issued = await deriveAddress(
         gen,
@@ -207,9 +228,9 @@ export async function viewIncoming(
         d,
         accountId === null ? undefined : { accountId },
       );
-      const rows = (byTag.get(addressTag(issued.address)) ?? []).filter(
-        (at) => at.row.leafIndex >= exp.startLeaf,
-      );
+      const tagged = byTag.get(addressTag(issued.address)) ?? [];
+      if (tagged.length > 0) highestPaid = d;
+      const rows = tagged.filter((at) => at.row.leafIndex >= exp.startLeaf);
       if (rows.length === 0) continue;
       const { vd } = await addressViewingKey(exp.ivk, issued);
       await openPayments(
@@ -223,7 +244,15 @@ export async function viewIncoming(
       );
     }
   }
-  return { notes: notes.sort(byLeaf), heldApart: heldApart.sort(byLeaf) };
+  return {
+    notes: notes.sort(byLeaf),
+    heldApart: heldApart.sort(byLeaf),
+    coverage: {
+      startLeaf: exp.startLeaf,
+      addressesBelow: exp.recovery.window,
+      accountIds: [...exp.recovery.accountIds],
+    },
+  };
 }
 
 /** Payments to the one address the export names, under its tag, kept only when their owner is the address's. */
@@ -252,8 +281,10 @@ export async function viewAddress(
 /**
  * The outputs of the one transaction the export names, found by its anchor nullifier: each self output whose
  * ephemeral `tau_int` gives at its position, each completed partial note under a posting ephemeral of the spend, and
- * each payment to a payee the export names. In a settlement only the exporting party's outputs open; in any other
- * action an output that does not open is held apart, so the viewer never shows a transaction as smaller than it is.
+ * each payment to a payee the export names. `tau_out` also opens any other payment of the transaction for a holder who
+ * adds its payee's address, so the export's scope is every output of the transaction. In a settlement only the exporting party's
+ * outputs open; in any other action an output that does not open is held apart, so the viewer never shows a
+ * transaction as smaller than it is.
  */
 export async function viewTransaction(
   exp: TransactionExport,
@@ -373,11 +404,12 @@ export interface RevocationPlan {
 }
 
 /**
- * Revokes every export of account `restored.account` by moving to the next unused account of the seed. The sweep pays
- * address 0 of the fresh account, which the wallet keeps for sweeps and never hands to a payer: the old account's full
- * viewing key reads the sweep's payments through its sent history (their values and that address), and nothing that
- * lands at the fresh account's other addresses or spends from it. The wallet then issues addresses from index 1 of the
- * fresh account and stops issuing addresses of the old one.
+ * Plans the move away from account `restored.account`, whose exports are to be revoked: the next unused account of the
+ * seed and a sweep of every unspent note to its address 0. The old account's full viewing key reads the sweep's
+ * payments through its sent history (their values and that address), and nothing that lands at the fresh account's
+ * other addresses or spends from it. The caller keeps address 0 of the fresh account for sweeps, issues payer addresses
+ * from index 1, and stops issuing addresses of the old account. A payer who already holds an old address can still pay
+ * it; the old exports read such a payment, and the wallet sweeps it the same way.
  */
 export async function planRevocation(
   seed: SeedRoot,

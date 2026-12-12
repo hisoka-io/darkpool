@@ -3,10 +3,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createGroupPost, openGroupCopy } from "../frost/group";
 import {
   addressGenerationKey,
+  addressNullifierScalar,
+  addressTweaks,
   deriveAddress,
   deriveGroupViewing,
   groupRecoveryWords,
   incomingViewingKey,
+  indexOf,
   type IssuedAddress,
   SpendingKey,
 } from "../keys/account";
@@ -15,10 +18,12 @@ import {
   decodeAddress,
   encodeAddress,
   type AuditorExport,
+  canonicalViewScalar,
   decodeExport,
   encodeExport,
   EXPORT_PREFIX,
   ExportError,
+  type ExportFailure,
   exportAddressViewing,
   exportFullViewing,
   exportIncomingViewing,
@@ -27,6 +32,9 @@ import {
   ExportWindowError,
   kdf,
   KEY_LABELS,
+  MAX_EXPORT_ACCOUNTS,
+  MAX_EXPORT_PAYEES,
+  MAX_EXPORT_WINDOW,
   SeedRoot,
   type AddressViewingExport,
   type FullViewingExport,
@@ -35,7 +43,14 @@ import {
   type TransactionExport,
 } from "../keys";
 import { encodeBech32m, decodeBech32m } from "../keys/bech32m";
-import { fixedBase, FR_MODULUS } from "../note/grumpkin";
+import { modOrder } from "../keys/curve";
+import {
+  fixedBase,
+  FR_MODULUS,
+  GRUMPKIN_ORDER,
+  GrumpkinError,
+  pointFromX,
+} from "../note/grumpkin";
 import {
   ExportScopeError,
   planRevocation,
@@ -296,6 +311,47 @@ function seen(notes: readonly { leafIndex: bigint; note: unknown }[]) {
   return notes.map((n) => n.leafIndex);
 }
 
+async function refused(
+  attempt: Promise<unknown>,
+  reason: ExportFailure,
+  message: RegExp,
+): Promise<void> {
+  await expect(attempt).rejects.toThrow(message);
+  await expect(attempt).rejects.toMatchObject({ name: "ExportError", reason });
+}
+
+/** The export string with `bytes` written over its payload at `at` (or the payload cut at `at` and `bytes` appended,
+ *  when `cut`), under the original prefix and a valid checksum. */
+function forge(
+  text: string,
+  at: number,
+  bytes: readonly number[],
+  cut = false,
+): string {
+  const { hrp, payload } = decodeBech32m(text);
+  const out = cut
+    ? Uint8Array.from([...payload.slice(0, at), ...bytes])
+    : Uint8Array.from(payload);
+  if (!cut) out.set(bytes, at);
+  return encodeBech32m(hrp, out);
+}
+
+function be(v: bigint, bytes: number): number[] {
+  return Array.from({ length: bytes }, (_, i) =>
+    Number((v >> BigInt(8 * (bytes - 1 - i))) & 0xffn),
+  );
+}
+
+async function offCurveX(): Promise<bigint> {
+  for (let x = 1n; ; x++)
+    try {
+      await pointFromX(x);
+    } catch (err) {
+      if (err instanceof GrumpkinError) return x;
+      throw err;
+    }
+}
+
 async function roundTrip<T extends AuditorExport>(exp: T): Promise<T> {
   const text = await encodeExport(exp);
   expect(text.startsWith(`${EXPORT_PREFIX[exp.kind]}1`)).toBe(true);
@@ -409,6 +465,21 @@ describe("auditor exports", () => {
         expect(seen(second.notes)).not.toContain(leaf);
     });
 
+    it("names no keystore account from a claim on another keystore", async () => {
+      const elsewhere = await viewFull(
+        {
+          ...full,
+          keystoreAccounts: full.keystoreAccounts.map((k) => ({
+            ...k,
+            keystore: "0x00000000000000000000000000000000000000b3",
+          })),
+        },
+        history,
+      );
+      expect(elsewhere.keystoreAccounts).toEqual([]);
+      expect(seen(elsewhere.notes)).not.toContain(s.onAccount);
+    });
+
     it("refuses an address past its window instead of reading it without the owner check", async () => {
       const later = await deriveAddress(
         s.alice.gen,
@@ -461,6 +532,99 @@ describe("auditor exports", () => {
       expect(viewed.heldApart.map((h) => [h.leafIndex, h.reason])).toEqual([
         [s.crossed, "OWNER_NOT_THIS_ADDRESS"],
       ]);
+      expect(viewed.coverage).toEqual({
+        startLeaf: s.startLeaf,
+        addressesBelow: incoming.recovery.window,
+        accountIds: [s.accountId],
+      });
+    });
+
+    it("refuses a history in which the account's addresses reach past its window instead of leaving payments out", async () => {
+      const pool = await SimulatedPool.create(CHAIN, C1);
+      const alice = await LiveWallet.of(s.alice.spending);
+      const bob = await LiveWallet.of(s.bob.spending);
+      await pool.register(alice, 0n, SLOT);
+      const words = alice.spending.recovery(TEST_POOL);
+      const funds = await pool.deposit(
+        bob,
+        await deriveAddress(
+          bob.gen,
+          bob.spending.recovery(TEST_POOL),
+          CHAIN,
+          0n,
+        ),
+        0n,
+        50n,
+        ASSET,
+      );
+      const near = await pool.transfer(
+        bob,
+        funds,
+        { wallet: alice, to: s.a[2] },
+        5n,
+        [0n, 0n],
+      );
+      const inside = { ...incoming, startLeaf: 0n };
+      expect(seen((await viewIncoming(inside, pool.history())).notes)).toEqual([
+        near.payment,
+      ]);
+      const window = incoming.recovery.window;
+      for (const d of [window - 2n, window]) {
+        const later = await deriveAddress(alice.gen, words, CHAIN, d);
+        await pool.transfer(
+          bob,
+          bob.unspent()[0],
+          { wallet: alice, to: later },
+          5n,
+          [0n, 0n],
+        );
+      }
+      await expect(viewIncoming(inside, pool.history())).rejects.toThrow(
+        ExportWindowError,
+      );
+      await expect(viewFull(full, pool.history())).rejects.toThrow(
+        ExportWindowError,
+      );
+    }, 120_000);
+
+    it("holds apart a payment whose unauthenticated word 4 (NK.x) was altered in its event", async () => {
+      const altered: PoolHistory = {
+        ...history,
+        actions: history.actions.map((a) => ({
+          ...a,
+          outputs: a.outputs.map((row) =>
+            row.leafIndex === s.onKey
+              ? {
+                  ...row,
+                  ciphertext: row.ciphertext.map((w, i) =>
+                    i === 4 ? (w + 1n) % FR_MODULUS : w,
+                  ),
+                }
+              : row,
+          ),
+        })),
+      };
+      const viewed = await viewIncoming(incoming, altered);
+      expect(seen(viewed.notes)).toEqual([s.onAccount]);
+      expect(viewed.heldApart.map((h) => [h.leafIndex, h.reason])).toEqual([
+        [s.onKey, "DOES_NOT_OPEN"],
+        [s.crossed, "OWNER_NOT_THIS_ADDRESS"],
+      ]);
+    });
+
+    it("an incoming export with one published w_d gives nk: what a hash exit of any address of the account reveals", async () => {
+      const decoded = await decodeExport(await encodeExport(incoming));
+      if (decoded.kind !== "incoming") throw new Error("decoded another kind");
+      const at = indexOf(s.a[0]);
+      const published = await addressNullifierScalar(s.alice.fvk, at);
+      const { rn } = await addressTweaks(decoded.ivk.dk, at);
+      const recovered: bigint[] = [];
+      for (const nk of [modOrder(published - rn), modOrder(-published - rn)]) {
+        const NK = await fixedBase(nk);
+        if (NK.x === decoded.ivk.NK.x && NK.y === decoded.ivk.NK.y)
+          recovered.push(nk);
+      }
+      expect(recovered).toEqual([s.alice.fvk.nk]);
     });
 
     it("reads no payment below its start leaf, no change, deposit, partial note, sent payment or group note", async () => {
@@ -508,6 +672,29 @@ describe("auditor exports", () => {
       );
       expect(seen(atOne.notes)).toEqual([s.early]);
       expect(atOne.heldApart.map((h) => h.leafIndex)).toEqual([s.crossed]);
+    });
+
+    it("carries the smaller of the two view scalars that open its address, and the other string is refused", async () => {
+      const { vd } = exports.address.key;
+      const other = GRUMPKIN_ORDER - vd;
+      expect(canonicalViewScalar(other)).toBe(vd);
+      expect(vd < other && other < FR_MODULUS).toBe(true);
+      expect((await fixedBase(other)).x).toBe(s.a[0].address.viewX);
+      await refused(
+        encodeExport({
+          kind: "address",
+          key: { ...exports.address.key, vd: other },
+        }),
+        "FIELD",
+        /larger/,
+      );
+      await refused(
+        decodeExport(
+          forge(await encodeExport(exports.address), 1, be(other, 32)),
+        ),
+        "FIELD",
+        /larger/,
+      );
     });
 
     it("carries no dk, so it never yields the account's v", () => {
@@ -704,6 +891,209 @@ describe("auditor exports", () => {
         decodeExport(encodeBech32m(EXPORT_PREFIX.full, payload)),
       ).rejects.toThrow(ExportError);
     });
+
+    it("refuses upper case, and an embedded address not written as its encoder writes it", async () => {
+      const text = await encodeExport(exports.address);
+      await refused(decodeExport(text.toUpperCase()), "ENCODING", /lower case/);
+      const upper = new TextEncoder().encode(
+        (await encodeAddress(s.a[0].address)).toUpperCase(),
+      );
+      const forged = encodeBech32m(
+        EXPORT_PREFIX.address,
+        Uint8Array.from([
+          1,
+          ...be(exports.address.key.vd, 32),
+          ...be(BigInt(upper.length), 2),
+          ...upper,
+        ]),
+      );
+      await refused(decodeExport(forged), "MISMATCH", /as its encoder writes/);
+    });
+
+    it("refuses a zero chain or pool, a point off Grumpkin and a field of p or more in every kind", async () => {
+      const inc = await encodeExport(incoming);
+      const p = be(FR_MODULUS, 32);
+      const offCurve = be(await offCurveX(), 32);
+      await refused(
+        decodeExport(forge(inc, 1, be(0n, 8))),
+        "FIELD",
+        /chain id is zero/,
+      );
+      await refused(
+        decodeExport(forge(inc, 9, be(0n, 20))),
+        "FIELD",
+        /zero address/,
+      );
+      await refused(
+        decodeExport(forge(inc, 45, offCurve)),
+        "POINT",
+        /AK is not a Grumpkin point/,
+      );
+      await refused(
+        decodeExport(forge(inc, 77, offCurve)),
+        "POINT",
+        /NK is not a Grumpkin point/,
+      );
+      await refused(decodeExport(forge(inc, 109, p)), "FIELD", /v must be/);
+      const fullText = await encodeExport(full);
+      await refused(
+        decodeExport(forge(fullText, 37, offCurve)),
+        "POINT",
+        /AK is not/,
+      );
+      await refused(
+        decodeExport(forge(fullText, 69, p)),
+        "FIELD",
+        /nk must be/,
+      );
+      const tx = await encodeExport(exports.transaction);
+      await refused(decodeExport(forge(tx, 29, p)), "FIELD", /anchor must be/);
+      await refused(
+        decodeExport(forge(await encodeExport(exports.address), 1, p)),
+        "FIELD",
+        /v_d must be/,
+      );
+    });
+
+    it("refuses each count, window and payee bound, and a repeated account id, on decode", async () => {
+      const inc = await encodeExport(incoming);
+      const ids = 174;
+      const windowAt = ids + 32;
+      await refused(
+        decodeExport(forge(inc, 173, [MAX_EXPORT_ACCOUNTS + 1])),
+        "BOUND",
+        /keystore accounts; an export names at most/,
+      );
+      await refused(
+        decodeExport(
+          forge(
+            inc,
+            173,
+            [2, ...be(s.accountId, 32), ...be(s.accountId, 32)],
+            true,
+          ),
+        ),
+        "MISMATCH",
+        /account id repeats/,
+      );
+      await refused(
+        decodeExport(forge(inc, windowAt, be(0n, 4))),
+        "BOUND",
+        /window 0 is outside/,
+      );
+      await refused(
+        decodeExport(forge(inc, windowAt, be(MAX_EXPORT_WINDOW + 1n, 4))),
+        "BOUND",
+        /is outside 1\.\./,
+      );
+      const tx = await encodeExport(exports.transaction);
+      await refused(
+        decodeExport(forge(tx, 125, [MAX_EXPORT_PAYEES + 1])),
+        "BOUND",
+        /payees; at most/,
+      );
+    });
+
+    it("refuses on encode what the decoder refuses: bounds, repeated or unmatched account ids, a start leaf past u64", async () => {
+      const id = s.accountId;
+      const table = (window: bigint, accountIds: bigint[]) => ({
+        window,
+        accountIds,
+        words: Array.from(
+          { length: Number(window) * (1 + accountIds.length) },
+          () => 1n,
+        ),
+      });
+      await refused(
+        encodeExport({ ...incoming, recovery: table(3n, [id, id]) }),
+        "MISMATCH",
+        /account id repeats/,
+      );
+      await refused(
+        exportIncomingViewing(s.alice.spending, {
+          chainId: CHAIN,
+          pool: TEST_POOL,
+          startLeaf: 0n,
+          accountIds: [id, id],
+          highestUsedAddress: null,
+          recipient: { provesForAccount: false },
+        }),
+        "MISMATCH",
+        /account id repeats/,
+      );
+      await refused(
+        encodeExport({
+          ...incoming,
+          recovery: table(
+            1n,
+            Array.from({ length: MAX_EXPORT_ACCOUNTS + 1 }, (_, i) =>
+              BigInt(i + 1),
+            ),
+          ),
+        }),
+        "BOUND",
+        /at most/,
+      );
+      await refused(
+        encodeExport({ ...incoming, recovery: table(0n, []) }),
+        "BOUND",
+        /window 0 is outside/,
+      );
+      await refused(
+        encodeExport({
+          ...incoming,
+          recovery: table(MAX_EXPORT_WINDOW + 1n, []),
+        }),
+        "BOUND",
+        /is outside 1\.\./,
+      );
+      await refused(
+        encodeExport({ ...full, keystoreAccounts: [] }),
+        "MISMATCH",
+        /must be the export's keystore accounts/,
+      );
+      await refused(
+        exportFullViewing(s.alice.spending, {
+          chainId: CHAIN,
+          pool: TEST_POOL,
+          keystoreAccounts: [],
+          highestUsedAddress: MAX_EXPORT_WINDOW,
+        }),
+        "BOUND",
+        /an export covers fewer than/,
+      );
+      await refused(
+        exportIncomingViewing(s.alice.spending, {
+          chainId: CHAIN,
+          pool: TEST_POOL,
+          startLeaf: 1n << 64n,
+          accountIds: [],
+          highestUsedAddress: null,
+          recipient: { provesForAccount: false },
+        }),
+        "FIELD",
+        /start leaf must be a u64/,
+      );
+      const payees = Array.from({ length: MAX_EXPORT_PAYEES + 1 }, (_, i) => ({
+        position: BigInt(i),
+        payeeViewX: 1n,
+      }));
+      await refused(
+        exportTransaction(s.alice.fvk, {
+          chainId: CHAIN,
+          pool: TEST_POOL,
+          anchor: s.sent.anchor,
+          payees,
+        }),
+        "BOUND",
+        /a transaction export names at most/,
+      );
+      await refused(
+        encodeExport({ ...exports.transaction, payees }),
+        "BOUND",
+        /payees; at most/,
+      );
+    });
   });
 
   describe("forged strings", () => {
@@ -730,6 +1120,41 @@ describe("auditor exports", () => {
         s.sent.leaves[0],
       ]);
     });
+
+    it("refuses an anchor that is a join's second nullifier: a transaction is named by its first", async () => {
+      const pool = await SimulatedPool.create(CHAIN, C1);
+      const alice = await LiveWallet.of(s.alice.spending);
+      const x = await pool.deposit(alice, s.a[0], 0n, 10n, ASSET);
+      const y = await pool.deposit(alice, s.a[0], 1n, 20n, ASSET);
+      const anchors = await Promise.all(
+        [x, y].map((n) =>
+          ownedNullifier(alice.fvk, CHAIN, n, pool.ring().byX(n.note.cMintX)),
+        ),
+      );
+      const joined = await pool.join(alice, x, y);
+      const later = pool.history();
+      const byFirst = await viewTransaction(
+        await exportTransaction(alice.fvk, {
+          chainId: CHAIN,
+          pool: TEST_POOL,
+          anchor: anchors[0],
+          payees: [],
+        }),
+        later,
+      );
+      expect(seen(byFirst.notes)).toEqual([joined.leafIndex]);
+      await expect(
+        viewTransaction(
+          await exportTransaction(alice.fvk, {
+            chainId: CHAIN,
+            pool: TEST_POOL,
+            anchor: anchors[1],
+            payees: [],
+          }),
+          later,
+        ),
+      ).rejects.toThrow(ExportScopeError);
+    }, 120_000);
   });
 
   describe("revoke", () => {
@@ -786,6 +1211,24 @@ describe("auditor exports", () => {
       expect(freshRestore.notes.length).toBe(plan.sweep.length + 1);
       for (const n of freshRestore.notes)
         expect(seen(oldFull.notes)).not.toContain(n.leafIndex);
+
+      const toOld = await pool.transfer(
+        s.bob,
+        s.bob.unspent()[0],
+        { wallet: s.alice, to: s.a[1] },
+        7n,
+        [0n, 0n],
+      );
+      const afterOld = pool.history();
+      expect(seen((await viewFull(full, afterOld)).notes)).toContain(
+        toOld.payment,
+      );
+      expect(seen((await viewIncoming(incoming, afterOld)).notes)).toContain(
+        toOld.payment,
+      );
+      expect(
+        seen((await restoreAccount(plan.fresh, afterOld)).notes),
+      ).not.toContain(toOld.payment);
     }, 240_000);
   });
 });

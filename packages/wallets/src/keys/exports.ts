@@ -4,19 +4,22 @@
  *
  * - full: the account's full viewing key, its keystore accounts and the recovery words of its addresses. Reads every
  *   note, spend and sent payment of the account.
- * - incoming: the account's incoming viewing key from a start leaf. Reads payments to every address of the account.
+ * - incoming: the account's incoming viewing key from a start leaf. Reads payments to the account's addresses below its
+ *   recovery word window, and refuses a history in which the account's addresses reach past it.
  * - address: one address's viewing key. Reads payments to that address.
- * - transaction: one transaction's two secrets and its payees. Reads that transaction's outputs.
+ * - transaction: one transaction's two secrets and its payees. Reads that transaction's self outputs, and each payment
+ *   whose payee address the holder knows, named in the export or added by the holder.
  * - note: one note's content key and leaf index. Reads that note.
  *
- * Each string is bech32m (BIP 350, no length limit) over `version || fields`, under its own prefix, so a string of one
- * kind never decodes as another kind or as a payment address.
+ * Each string is bech32m (BIP 350, no length limit) over `version || fields`, in lower case, under its own prefix, so a
+ * string of one kind never decodes as another kind or as a payment address, and each export has exactly one string.
  */
 import { getAddress } from "ethers";
 import {
   type AffinePoint,
   FR_MODULUS,
   fixedBase,
+  GRUMPKIN_ORDER,
   GrumpkinError,
 } from "../note/grumpkin.js";
 import {
@@ -117,8 +120,8 @@ export interface RecoveryWordTable {
   readonly words: readonly bigint[];
 }
 
-/** Who receives an export. A party that also proves for the account sees each spend's `w_d`, which with `dk` gives
- *  `nk`; an incoming viewing export is refused to it. */
+/** Who receives an export, as the caller declares it. A party that also proves for the account sees each spend's `w_d`,
+ *  which with `dk` gives `nk`; an incoming viewing export is refused to a recipient the caller marks as proving. */
 export interface ExportRecipient {
   readonly provesForAccount: boolean;
 }
@@ -320,6 +323,11 @@ function readChainAndPool(r: Reader): { chainId: bigint; pool: string } {
   return { chainId, pool: r.pool() };
 }
 
+function assertDistinctIds(accountIds: readonly bigint[]): void {
+  if (new Set(accountIds).size !== accountIds.length)
+    throw new ExportError("MISMATCH", "an account id repeats");
+}
+
 function formsOf(table: RecoveryWordTable): number {
   return 1 + table.accountIds.length;
 }
@@ -335,6 +343,7 @@ function writeTable(w: Writer, table: RecoveryWordTable): void {
       "BOUND",
       `window ${table.window} is outside 1..${MAX_EXPORT_WINDOW}`,
     );
+  assertDistinctIds(table.accountIds);
   if (BigInt(table.words.length) !== table.window * BigInt(formsOf(table)))
     throw new ExportError(
       "MISMATCH",
@@ -356,8 +365,7 @@ function readTable(r: Reader): RecoveryWordTable {
   const accountIds = Array.from({ length: count }, (_, i) =>
     r.field(`account id ${i}`),
   );
-  if (new Set(accountIds).size !== accountIds.length)
-    throw new ExportError("MISMATCH", "an account id repeats");
+  assertDistinctIds(accountIds);
   const window = r.uint(WINDOW_BYTES, "window");
   if (window === 0n || window > MAX_EXPORT_WINDOW)
     throw new ExportError(
@@ -399,6 +407,7 @@ async function wordTable(
   accountIds: readonly bigint[],
   highestUsedAddress: bigint | null,
 ): Promise<RecoveryWordTable> {
+  assertDistinctIds(accountIds);
   const window = restoreWindowEnd("address", highestUsedAddress);
   if (window > MAX_EXPORT_WINDOW)
     throw new ExportError(
@@ -453,9 +462,14 @@ export async function exportFullViewing(
 }
 
 /**
- * The account's incoming viewing export from `startLeaf`: payments to every address of the account, in the key form
- * and in the form of each keystore account in `accountIds`. Refused to a party that also proves for the account: it
- * sees each spend's `w_d`, which with this key's `dk` gives `nk` (key-tree.md section 3, known limits).
+ * The account's incoming viewing export from `startLeaf`: payments to the account's addresses below the recovery word
+ * window, in the key form and in the form of each keystore account in `accountIds`.
+ *
+ * The export carries `dk`, so with any one nullifier scalar `w_d` of the account it gives `nk`, and with it the spend
+ * status of every note of the account (key-tree.md section 3, known limits). A party that proves for the account sees
+ * `w_d`, so the export is refused to a recipient the caller marks as proving. A hash exit publishes `w_d` in its
+ * calldata, so once any address of the account takes the hash exit, every holder of this export reads the account's
+ * spends: revoke (`planRevocation`) before a hash exit of an account with an incoming export outstanding.
  */
 export async function exportIncomingViewing(
   spending: SpendingKey,
@@ -492,17 +506,30 @@ export async function exportIncomingViewing(
   };
 }
 
+/** The one view scalar an address export carries: `v_d` and `q - v_d` open the same `V_d.x`, and the export writes the
+ *  smaller, so each address has exactly one export string. */
+export function canonicalViewScalar(vd: bigint): bigint {
+  const negated = GRUMPKIN_ORDER - vd;
+  return negated < vd ? negated : vd;
+}
+
 /** One address's viewing export: its view scalar and the address. Never carries `dk`, which with `v_d` gives the
  *  account's `v`. */
 export async function exportAddressViewing(
   ivk: IncomingViewingKey,
   issued: IssuedAddress,
 ): Promise<AddressViewingExport> {
-  return { kind: "address", key: await addressViewingKey(ivk, issued) };
+  const key = await addressViewingKey(ivk, issued);
+  return {
+    kind: "address",
+    key: { address: key.address, vd: canonicalViewScalar(key.vd) },
+  };
 }
 
 /** One transaction's disclosure: `tau_out` and `tau_int` keyed by `anchor` (its first input's nullifier, or a
- *  settlement party's own) and the payee of each payment output, which the wallet reads from its sent history. */
+ *  settlement party's own) and the payee of each payment output, which the wallet reads from its sent history.
+ *  `tau_out` opens every payment of the transaction to a holder who knows its payee's address, named or not; to
+ *  disclose fewer payments, give note exports instead. */
 export async function exportTransaction(
   fvk: FullViewingKey,
   params: {
@@ -586,6 +613,11 @@ export async function encodeExport(exp: AuditorExport): Promise<string> {
       writeTable(w, exp.recovery);
       break;
     case "address": {
+      if (exp.key.vd !== canonicalViewScalar(exp.key.vd))
+        throw new ExportError(
+          "FIELD",
+          "v_d is the larger of the two scalars that open the address; write q - v_d",
+        );
       w.field("v_d", exp.key.vd);
       const text = new TextEncoder().encode(
         await encodeAddress(exp.key.address),
@@ -637,6 +669,11 @@ function kindOfPrefix(hrp: string): ExportKind {
 
 /** Parses an export string, refusing anything its encoder would not write. */
 export async function decodeExport(text: string): Promise<AuditorExport> {
+  if (text !== text.toLowerCase())
+    throw new ExportError(
+      "ENCODING",
+      "an export string is written in lower case",
+    );
   let decoded: { hrp: string; payload: Uint8Array };
   try {
     decoded = decodeBech32m(text);
@@ -704,10 +741,19 @@ export async function decodeExport(text: string): Promise<AuditorExport> {
     }
     case "address": {
       const vd = r.field("v_d");
+      if (vd !== canonicalViewScalar(vd))
+        throw new ExportError(
+          "FIELD",
+          "v_d is the larger of the two scalars that open the address",
+        );
       const length = Number(r.uint(TEXT_LENGTH_BYTES, "address length"));
-      const address = await decodeAddress(
-        new TextDecoder().decode(r.take(length, "address")),
-      );
+      const addressText = new TextDecoder().decode(r.take(length, "address"));
+      const address = await decodeAddress(addressText);
+      if ((await encodeAddress(address)) !== addressText)
+        throw new ExportError(
+          "MISMATCH",
+          "the address is not written as its encoder writes it",
+        );
       if ((await fixedBase(vd)).x !== address.viewX)
         throw new ExportError(
           "MISMATCH",
