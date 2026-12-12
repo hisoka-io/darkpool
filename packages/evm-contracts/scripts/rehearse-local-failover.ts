@@ -89,7 +89,7 @@ async function main(): Promise<void> {
     if (error instanceof FailoverMismatch) throw error;
     const data = (error as { data?: unknown }).data;
     const parsed =
-      typeof data === "string" ? pool.interface.parseError(data) : null;
+      typeof data === "string" ? registry.interface.parseError(data) : null;
     if (parsed?.name !== "StandbyKeystoreStale")
       throw new FailoverMismatch(
         `the council's failover to the stale standby reverted with ${parsed?.name ?? String(error)}, not StandbyKeystoreStale`,

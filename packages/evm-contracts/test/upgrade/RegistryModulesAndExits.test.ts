@@ -586,7 +586,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       ]),
     );
     await expect(f.registry.connect(f.council).failoverKeystore())
-      .to.be.revertedWithCustomError(f.pool, "StandbyKeystoreNotSeeded")
+      .to.be.revertedWithCustomError(f.registry, "StandbyKeystoreNotSeeded")
       .withArgs(plainAddr);
 
     const standby = await seededStandby(f);
@@ -846,7 +846,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     await time.increase(KEYSTORE_WINDOW);
     const closureBefore = [...(await poolGuards(f.pool).exitState())];
     await expect(f.registry.connect(f.council).failoverKeystore())
-      .to.be.revertedWithCustomError(f.pool, "StandbyKeystoreStale")
+      .to.be.revertedWithCustomError(f.registry, "StandbyKeystoreStale")
       .withArgs(templateAddr, seed);
     expect([...(await poolGuards(f.pool).exitState())]).to.deep.equal(
       closureBefore,
@@ -910,6 +910,113 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     );
     expect(await next.predecessor()).to.equal(await f.keystore.getAddress());
     expect(await next.seedRoot()).to.equal(await f.keystore.currentRoot());
+  });
+
+  it("the council's failover takes a standby whose seed the pool's keystore superseded less than a root window ago", async function () {
+    const f = await loadFixture(deployFixture);
+    const standby = await seededStandby(f);
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+        await standby.getAddress(),
+      ]),
+    );
+    const seed = await standby.seedRoot();
+    await registerOn(f.keystore, 1n);
+    await time.setNextBlockTimestamp(
+      (await f.keystore.supersededAt(seed)) + KEYSTORE_WINDOW - 1n,
+    );
+    await expect(f.registry.connect(f.council).failoverKeystore()).to.emit(
+      f.pool,
+      "KeystoreFailover",
+    );
+    expect((await f.pool.spendContext())[0]).to.equal(
+      await standby.getAddress(),
+    );
+  });
+
+  it("refuses a stale standby at the root window's edge, and the refusal opens no closure", async function () {
+    const f = await loadFixture(deployFixture);
+    const standby = await seededStandby(f);
+    const standbyAddr = await standby.getAddress();
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+        standbyAddr,
+      ]),
+    );
+    const seed = await standby.seedRoot();
+    await registerOn(f.keystore, 1n);
+    const before = [...(await poolGuards(f.pool).exitState())];
+    await time.setNextBlockTimestamp(
+      (await f.keystore.supersededAt(seed)) + KEYSTORE_WINDOW,
+    );
+    await expect(f.registry.connect(f.council).failoverKeystore())
+      .to.be.revertedWithCustomError(f.registry, "StandbyKeystoreStale")
+      .withArgs(standbyAddr, seed);
+    expect([...(await poolGuards(f.pool).exitState())]).to.deep.equal(before);
+    expect((await f.pool.spendContext())[0]).to.equal(
+      await f.keystore.getAddress(),
+    );
+  });
+
+  it("refuses a standby seeded from another keystore, and checks a second failover in a running episode against the pool's keystore", async function () {
+    const f = await loadFixture(deployFixture);
+    const setStandby = (keystore: string) =>
+      govern(
+        f,
+        f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+          keystore,
+        ]),
+      );
+    const other = (await (
+      await ethers.getContractFactory("Keystore")
+    ).deploy(f.stub, f.stub, KEYSTORE_WINDOW)) as unknown as Keystore;
+    const seededFrom = async (k: Keystore) =>
+      (await (
+        await ethers.getContractFactory("SeededKeystore")
+      ).deploy(
+        f.stub,
+        f.stub,
+        KEYSTORE_WINDOW,
+        await k.getAddress(),
+        await k.currentRoot(),
+      )) as unknown as SeededKeystore;
+    const elsewhere = await seededFrom(other);
+    await setStandby(await elsewhere.getAddress());
+    await expect(f.registry.connect(f.council).failoverKeystore())
+      .to.be.revertedWithCustomError(
+        f.registry,
+        "StandbyKeystoreSeededElsewhere",
+      )
+      .withArgs(
+        await elsewhere.getAddress(),
+        await other.getAddress(),
+        await f.keystore.getAddress(),
+      );
+
+    const first = await seededStandby(f);
+    await setStandby(await first.getAddress());
+    await f.registry.connect(f.council).failoverKeystore();
+    const [, , , , , closureEndsAt] = await poolGuards(f.pool).exitState();
+    // The pool now reports the successor as its spend keystore; a standby continuing it is not one continuing the pool's.
+    const fromSuccessor = await seededFrom(first as unknown as Keystore);
+    await setStandby(await fromSuccessor.getAddress());
+    await expect(f.registry.connect(f.council).failoverKeystore())
+      .to.be.revertedWithCustomError(
+        f.registry,
+        "StandbyKeystoreSeededElsewhere",
+      )
+      .withArgs(
+        await fromSuccessor.getAddress(),
+        await first.getAddress(),
+        await f.keystore.getAddress(),
+      );
+    const second = await seededStandby(f);
+    await setStandby(await second.getAddress());
+    await expect(f.registry.connect(f.council).failoverKeystore())
+      .to.emit(f.pool, "KeystoreFailover")
+      .withArgs(await second.getAddress(), closureEndsAt);
   });
 
   it("a restore after refresh, failover and adoption reads the adopted keystore: accounts from before the seed and from the standby", async function () {

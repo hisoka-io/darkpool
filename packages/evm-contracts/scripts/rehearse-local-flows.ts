@@ -2368,7 +2368,7 @@ async function main(): Promise<void> {
   );
   const staleFailover = await revertName(
     readRegistry.failoverKeystore.staticCall({ from: councilSafe }),
-    pool.interface,
+    registry.interface,
   );
   check(
     "council failover to the stale standby refused with",
