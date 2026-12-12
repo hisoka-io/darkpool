@@ -5,9 +5,12 @@
  * next record. A completed partial note is a `NewNote` followed by the `NoteCompleted` naming its core. A settlement
  * module's action emits no record: its nullifiers, then its notes, then `ModuleSettled`; a nullifier that cannot
  * belong to the open action (it follows an output, or no record came yet) starts one. Public-payer escrows and refunds
- * write no leaf and spend no note: the reader decodes them and adds no row. A keystore failover or adoption, and a
- * reinitialization (the way a keystore repoint ships before the kernel freeze), are refused: spends then read a
- * keystore this reader does not follow. Every settlement module the pool registered (`ModuleRegistered`) is read too:
+ * write no leaf and spend no note: the reader decodes them and adds no row. Each keystore the pool fails over to
+ * (`KeystoreFailover`) is read too, from the keystore's deployment block: its `SeededFrom` and its own `LeafWritten`
+ * events, checked against its `currentRoot` at the last block read (`failoverKeystoreRoot`), so a restore finds the
+ * accounts of every keystore the pool's spends read. A keystore adoption and a reinitialization (the way a keystore
+ * repoint ships before the kernel freeze) are refused: spends then read a keystore this reader does not follow.
+ * Every settlement module the pool registered (`ModuleRegistered`) is read too:
  * its party `SenderRecord`s come before the pool's rows of the settlement and ride with it, and each `SolverFeeNote`
  * after it turns the note it names into a fee row with its tag and wrapped CEK; a module log the reader does not know,
  * a record no settlement follows, or a fee event naming no note of the last settlement is refused. Every other pool event is one the pool
@@ -18,11 +21,10 @@
  */
 import { getAddress, Interface } from "ethers";
 import { genesisLeaf } from "../merkle/genesis.js";
-import { KeystoreInputError } from "../keystore/errors.js";
-import { KeystoreTree } from "../keystore/tree.js";
 import type { ComplianceKeyEpoch } from "./complianceKeys.js";
 import {
   assertPoolHistory,
+  type FailoverKeystore,
   type KeystoreLeafWritten,
   type OutputRow,
   type PoolActionRow,
@@ -30,6 +32,7 @@ import {
   type PoolHistory,
   PoolHistoryError,
 } from "./history.js";
+import { replayTrusted, trustedKeystores } from "./keystores.js";
 
 /** The events a restore reads, as DarkPool.sol, ExitControls.sol (emitted by the pool) and Keystore.sol declare them. */
 export const POOL_EVENTS = new Interface([
@@ -103,7 +106,10 @@ const MODULE_REGISTERED = POOL_PASSIVE_EVENTS.getEvent("ModuleRegistered");
 
 export const KEYSTORE_EVENTS = new Interface([
   "event LeafWritten(uint256 indexed slot, uint8 op, bytes32 leaf, uint256 version, bytes32 spendCommit, bytes32 recoveryCommit, bytes32 pendingCommit, uint256 pendingEta, bytes32 newRoot)",
+  "event SeededFrom(address indexed predecessor, bytes32 seedRoot)",
 ]);
+
+const KEYSTORE_FAILOVER = POOL_EVENTS.getEvent("KeystoreFailover");
 
 /** The fields of a log the reader uses (an ethers `Log` has them). */
 export interface ChainLog {
@@ -138,6 +144,9 @@ export interface PoolChainRange {
   readonly keystoreRoot: bigint;
   /** The widest block range one `getLogs` call may ask for (providers cap it). */
   readonly maxBlockSpan: number;
+  /** The `currentRoot` at `toBlock` of a keystore the pool failed over to. Needed once the range holds a
+   *  `KeystoreFailover`: the replay of that keystore's events must end there, or an event is missing. */
+  readonly failoverKeystoreRoot?: (keystore: string) => Promise<bigint>;
 }
 
 const SHAPES: ReadonlyArray<{
@@ -242,14 +251,41 @@ export async function readPoolHistory(
     range.maxBlockSpan,
   );
   const modules = new Set<string>();
-  for (const log of logs)
-    if (
-      getAddress(log.address) === pool &&
-      log.topics[0] === MODULE_REGISTERED?.topicHash
-    ) {
-      const parsed = POOL_PASSIVE_EVENTS.parseLog(log);
-      if (parsed !== null) modules.add(getAddress(parsed.args.controller));
+  const successors = new Map<string, MutableFailover>();
+  for (const log of [...logs].sort(
+    (a, b) => a.blockNumber - b.blockNumber || a.index - b.index,
+  ))
+    if (getAddress(log.address) === pool) {
+      if (log.topics[0] === MODULE_REGISTERED?.topicHash) {
+        const parsed = POOL_PASSIVE_EVENTS.parseLog(log);
+        if (parsed !== null) modules.add(getAddress(parsed.args.controller));
+      } else if (log.topics[0] === KEYSTORE_FAILOVER?.topicHash) {
+        const parsed = POOL_EVENTS.parseLog(log);
+        const successor =
+          parsed === null ? null : getAddress(parsed.args.successor);
+        if (
+          successor !== null &&
+          successor !== keystore &&
+          !successors.has(successor)
+        )
+          successors.set(successor, {
+            address: successor,
+            until: [],
+            seededFrom: null,
+            events: [],
+          });
+      }
     }
+  if (successors.size > 0)
+    logs.push(
+      ...(await logsOf(
+        source,
+        [...successors.keys()],
+        range.keystoreFromBlock,
+        range.toBlock,
+        range.maxBlockSpan,
+      )),
+    );
   if (modules.size > 0)
     logs.push(
       ...(await logsOf(
@@ -287,20 +323,26 @@ export async function readPoolHistory(
       );
     const emitter = getAddress(log.address);
     if (emitter === keystore) {
+      const written = leafWritten(log);
+      if (written !== null) keystoreEvents.push(written);
+      continue;
+    }
+    const successor = successors.get(emitter);
+    if (successor !== undefined) {
       const parsed = KEYSTORE_EVENTS.parseLog(log);
-      if (parsed === null || parsed.name !== "LeafWritten") continue;
-      const a = parsed.args;
-      keystoreEvents.push({
-        slot: BigInt(a.slot),
-        op: Number(a.op),
-        leaf: BigInt(a.leaf),
-        version: BigInt(a.version),
-        spendCommit: BigInt(a.spendCommit),
-        recoveryCommit: BigInt(a.recoveryCommit),
-        pendingCommit: BigInt(a.pendingCommit),
-        pendingEta: BigInt(a.pendingEta),
-        newRoot: BigInt(a.newRoot),
-      });
+      if (parsed?.name === "SeededFrom") {
+        if (successor.seededFrom !== null || successor.events.length > 0)
+          throw new PoolHistoryError(
+            `failover keystore ${emitter} logs a SeededFrom at ${where(log)} after its first event; a SeededKeystore emits it once, at construction`,
+          );
+        successor.seededFrom = {
+          predecessor: getAddress(parsed.args.predecessor),
+          root: BigInt(parsed.args.seedRoot),
+        };
+      } else {
+        const written = leafWritten(log);
+        if (written !== null) successor.events.push(written);
+      }
       continue;
     }
     if (modules.has(emitter)) {
@@ -488,10 +530,11 @@ export async function readPoolHistory(
         lastSettlement = actions.length - 1;
         break;
       }
-      case "KeystoreFailover":
-        throw new PoolHistoryError(
-          `a KeystoreFailover to ${getAddress(a.successor)} at ${where(log)}: spends read that keystore until ${a.until}, and this reader reads only ${keystore}, so accounts registered or rotated there would be missing from the restore`,
-        );
+      case "KeystoreFailover": {
+        const to = getAddress(a.successor);
+        if (to !== keystore) successors.get(to)?.until.push(BigInt(a.until));
+        break;
+      }
       case "KeystoreAdopted":
         throw new PoolHistoryError(
           `a KeystoreAdopted of ${getAddress(a.keystore)} at ${where(log)}: spends read that keystore from then on, and this reader reads only ${keystore}, so accounts registered there would be missing from the restore`,
@@ -524,13 +567,16 @@ export async function readPoolHistory(
     throw new PoolHistoryError(
       `no GenesisSeeded from ${pool} in blocks ${range.fromBlock}..${range.toBlock}; start the range at the pool's deployment`,
     );
-  try {
-    await KeystoreTree.fromEvents(keystoreEvents, range.keystoreRoot);
-  } catch (err) {
-    if (!(err instanceof KeystoreInputError)) throw err;
-    throw new PoolHistoryError(
-      `keystore ${keystore} from block ${range.keystoreFromBlock}: ${err.message}`,
-    );
+  const failoverKeystores: FailoverKeystore[] = [];
+  for (const s of successors.values()) {
+    if (range.failoverKeystoreRoot === undefined)
+      throw new PoolHistoryError(
+        `the pool failed over to keystore ${s.address}; pass failoverKeystoreRoot so the reader can check that keystore's events against its current root at block ${range.toBlock}`,
+      );
+    failoverKeystores.push({
+      ...s,
+      root: await range.failoverKeystoreRoot(s.address),
+    });
   }
   const history: PoolHistory = {
     chainId: range.chainId,
@@ -542,7 +588,47 @@ export async function readPoolHistory(
       root: range.keystoreRoot,
       events: keystoreEvents,
     },
+    ...(failoverKeystores.length > 0 ? { failoverKeystores } : {}),
   };
   assertPoolHistory(history);
+  const trusted = trustedKeystores(history);
+  for (const [i, t] of trusted.entries()) {
+    try {
+      await replayTrusted(t);
+    } catch (err) {
+      if (!(err instanceof PoolHistoryError)) throw err;
+      if (i > 0)
+        throw new PoolHistoryError(
+          `failover keystore ${t.address} does not replay, so this reader stops; on chain, notes a key owns spend with no keystore and are unaffected: ${err.message}`,
+        );
+      throw new PoolHistoryError(
+        `keystore ${keystore} from block ${range.keystoreFromBlock}: ${err.message}`,
+      );
+    }
+  }
   return history;
+}
+
+interface MutableFailover {
+  readonly address: string;
+  readonly until: bigint[];
+  seededFrom: FailoverKeystore["seededFrom"];
+  readonly events: KeystoreLeafWritten[];
+}
+
+function leafWritten(log: ChainLog): KeystoreLeafWritten | null {
+  const parsed = KEYSTORE_EVENTS.parseLog(log);
+  if (parsed === null || parsed.name !== "LeafWritten") return null;
+  const a = parsed.args;
+  return {
+    slot: BigInt(a.slot),
+    op: Number(a.op),
+    leaf: BigInt(a.leaf),
+    version: BigInt(a.version),
+    spendCommit: BigInt(a.spendCommit),
+    recoveryCommit: BigInt(a.recoveryCommit),
+    pendingCommit: BigInt(a.pendingCommit),
+    pendingEta: BigInt(a.pendingEta),
+    newRoot: BigInt(a.newRoot),
+  };
 }

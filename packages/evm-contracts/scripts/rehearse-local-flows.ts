@@ -531,13 +531,24 @@ async function exitState(pool: DarkPool) {
   return { hardPausedUntil, nextHardPauseAt, closureEndsAt, suspendedExits };
 }
 
-/** Mines a block at `target` or later. anvil stamps a block at its clock plus the offset, which runs behind a chain
- *  that mined several blocks in one second, so the block time is set outright rather than by an offset. */
+/** Reads of "latest" the provider may answer from its short block cache before a mined block shows. */
+const FRESH_READS = 10;
+const FRESH_READ_MS = 300;
+
+/** Mines one block stamped `target` (or one second past the latest, if later), and waits until "latest" reads it,
+ *  so a proof built right after the warp takes its time from that block. */
 async function warpTo(target: bigint): Promise<void> {
-  if (target > (await chainNow())) {
-    await ethers.provider.send("evm_setNextBlockTimestamp", [Number(target)]);
-  }
+  const now = await chainNow();
+  const stamp = target > now ? target : now + 1n;
+  await ethers.provider.send("evm_setNextBlockTimestamp", [Number(stamp)]);
   await ethers.provider.send("evm_mine", []);
+  for (let i = 0; i < FRESH_READS; i++) {
+    if ((await chainNow()) >= stamp) return;
+    await new Promise((resolve) => setTimeout(resolve, FRESH_READ_MS));
+  }
+  throw new RehearsalMismatch(
+    `the block mined at ${stamp} is not the latest after ${FRESH_READS} reads`,
+  );
 }
 
 async function blockTime(txHash: string): Promise<bigint> {

@@ -7,8 +7,11 @@
 #   scratch in-process chain -> compliance key ceremony -> deploy.ts with the stage-0 governance delays (7 days), the
 #   two assets listed with pool caps and the Kage module registration in its governance batch ->
 #   scripts/rehearse-local-flows.ts: the batch executed through Gov Safe -> Timelock and the pool's funding readiness,
-#   then every user and emergency flow (listed in that file's header). Real verifiers, real proofs from the prover; the
-#   Kage settle is proven on native bb (BB_NATIVE_PATH, default ~/.bb/bb).
+#   then every user and emergency flow (listed in that file's header) -> the wallet client (scripts/howl-client.ts)
+#   on a fresh seed: its user path, a keystore failover to a freshly seeded standby (scripts/rehearse-local-failover.ts),
+#   then the path again, restoring the first run's keystore account from both keystores and spending under the
+#   successor. Real verifiers, real proofs from the prover; the Kage settle is proven on native bb (BB_NATIVE_PATH,
+#   default ~/.bb/bb).
 #
 # Every key is derived from the public anvil development mnemonic. The deployment is ephemeral, so deploy.ts asks for
 # no private backup.
@@ -49,6 +52,10 @@ FREEZE_KEY_ROOT=0x4f4d193c431dc7b46d1fb6a0bcb5d5effe59f01ef1c9293d10e3548595aa4b
 # Outflow limits the two assets open with: past any balance the rehearsal holds (2^128 - 1), so every flow pays at
 # once until the outflow step sets its own through the Timelock.
 OPEN_OUTFLOW=340282366920938463463374607431768211455
+# The wallet client's path amount and the give-asset balance minted to its sender (raw units): two runs of the path
+# take 1.25 x the amount each.
+CLIENT_AMOUNT=1000000
+CLIENT_FUNDS=5000000
 
 mkdir -p "$OUT_ARG"
 OUT_DIR="$(cd "$OUT_ARG" && pwd)"
@@ -91,7 +98,7 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "REHEARSAL FAILED: $*" >&2; exit 1; }
 
-echo "[1/10] Starting anvil on ${RPC} (chain id ${CHAIN_ID}, no fork)..."
+echo "[1/11] Starting anvil on ${RPC} (chain id ${CHAIN_ID}, no fork)..."
 anvil --port "$PORT" --chain-id "$CHAIN_ID" --accounts "$ACCOUNTS" --mnemonic "$MNEMONIC" >"$WORK/anvil.log" 2>&1 &
 ANVIL_PID=$!
 for _ in $(seq 1 60); do
@@ -149,10 +156,10 @@ step_end() {
     '. + [{name: $n, fromBlock: $f, toBlock: $t}]' <<<"$STEPS")
 }
 
-echo "[2/10] Compiling..."
+echo "[2/11] Compiling..."
 env -i "${RUN_ENV[@]}" npx hardhat compile >"$WORK/compile.log" 2>&1 || fail "hardhat compile; see $WORK/compile.log"
 
-echo "[3/10] A default deploy run against a public chain id is refused before any transaction..."
+echo "[3/11] A default deploy run against a public chain id is refused before any transaction..."
 PUBLIC_CHAIN_ID=11155111
 PUBLIC_RPC="http://127.0.0.1:${REFUSAL_PORT}"
 if cast chain-id --rpc-url "$PUBLIC_RPC" >/dev/null 2>&1; then
@@ -184,11 +191,11 @@ echo "  [ok] chain id ${PUBLIC_CHAIN_ID}: block number 0, deployer nonce 0"
 kill "$PUBLIC_ANVIL_PID" 2>/dev/null || true
 PUBLIC_ANVIL_PID=""
 
-echo "[4/10] Installing the canonical Safe v1.4.1 stack..."
+echo "[4/11] Installing the canonical Safe v1.4.1 stack..."
 hh scripts/gov/install-safe-stack.ts | tee "$WORK/safe-stack.log" ||
   fail "Safe stack install; see $WORK/safe-stack.log"
 
-echo "[5/10] Creating Gov, Guardian, security council and freeze Safes..."
+echo "[5/11] Creating Gov, Guardian, security council and freeze Safes..."
 step_begin
 hh scripts/gov/create-safes.ts SAFE_OWNERS_FILE="$WORK/safe-owners.json" SAFES_OUT="$WORK/safes.json" |
   tee "$WORK/safes.log" || fail "create-safes; see $WORK/safes.log"
@@ -199,7 +206,7 @@ GUARD=$(jq -r '.guardian.address' "$WORK/safes.json")
 COUNCIL=$(jq -r '.council.address' "$WORK/safes.json")
 FREEZE=$(jq -r '.freeze.address' "$WORK/safes.json")
 
-echo "[6/10] Rehearsal assets, and a Kage preflight settle proof on a scratch in-process chain..."
+echo "[6/11] Rehearsal assets, and a Kage preflight settle proof on a scratch in-process chain..."
 step_begin
 hh scripts/rehearse-local-tokens.ts TOKENS_OUT="$WORK/tokens.json" | tee "$WORK/tokens.log" ||
   fail "rehearsal tokens; see $WORK/tokens.log"
@@ -215,7 +222,7 @@ env -i "${RUN_ENV[@]}" KAGE_PREFLIGHT_OUT="$WORK/kage-preflight.json" \
   fail "Kage preflight proof; see $WORK/kage-preflight.log"
 [ -f "$WORK/kage-preflight.json" ] || fail "no Kage preflight proof at $WORK/kage-preflight.json"
 
-echo "[7/10] Compliance key ceremony, then the contract set with the stage-0 governance delays..."
+echo "[7/11] Compliance key ceremony, then the contract set with the stage-0 governance delays..."
 hh scripts/compliance-ceremony.ts COMPLIANCE_SHARES_DIR="$WORK/compliance-shares" \
   COMPLIANCE_CEREMONY_OUT="$WORK/compliance-ceremony.json" | tee "$WORK/ceremony.log" ||
   fail "compliance key ceremony; see $WORK/ceremony.log"
@@ -241,7 +248,7 @@ RECORD="$DEPLOYMENTS_DIR/${NETWORK}-latest.json"
 [ -f "$RECORD" ] || fail "no deployment record at $RECORD"
 [ "$(jq -r '.kage.registrationQueued' "$RECORD")" = "true" ] || fail "the Kage module registration is not in the batch"
 
-echo "[8/10] Independent checks of the deployed roles..."
+echo "[8/11] Independent checks of the deployed roles..."
 check() {
   local label="$1" got="$2" want="$3"
   if [ "${got,,}" != "${want,,}" ]; then fail "$label: got $got, want $want"; fi
@@ -275,14 +282,53 @@ POOL_CODE=$(cast code "$POOL_IMPL" --rpc-url "$RPC")
 POOL_CODE_BYTES=$(( (${#POOL_CODE} - 2) / 2 ))
 echo "  DarkPool implementation ${POOL_IMPL}: ${POOL_CODE_BYTES} B deployed (EIP-170 limit 24576)"
 
-echo "[9/10] User and emergency flows with real proofs..."
+echo "[9/11] User and emergency flows with real proofs..."
 step_begin
 hh scripts/rehearse-local-flows.ts DEPLOYMENT_FILE="$RECORD" OWNER_KEYS_FILE="$WORK/owner-keys.json" \
   TOKENS_FILE="$WORK/tokens.json" FLOWS_OUT="$WORK/flows.json" | tee "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
 step_end "flows"
 grep -q "FLOWS PASSED" "$WORK/flows.log" || fail "flows; see $WORK/flows.log"
 
-echo "[10/10] Gas per step..."
+echo "[10/11] The wallet client's user path, then a keystore failover, then the path again..."
+# A fresh seed (never reused), a node-held account (index 19) as the client's sender, holding the give asset.
+CLIENT=$(address_at 19)
+GIVE=$(jq -r '.give' "$WORK/tokens.json")
+node -e 'process.stdout.write(require("ethers").Wallet.createRandom().mnemonic.phrase)' >"$WORK/client-seed"
+chmod 600 "$WORK/client-seed"
+cast send "$GIVE" "mint(address,uint256)" "$CLIENT" "$CLIENT_FUNDS" --from "$DEPLOYER" --unlocked \
+  --rpc-url "$RPC" >"$WORK/client-mint.log" || fail "minting the client's asset; see $WORK/client-mint.log"
+client() {
+  env -i "${RUN_ENV[@]}" npx tsx scripts/howl-client.ts "$@" --rpc "$RPC" --pool "$RECORD" \
+    --seed-file "$WORK/client-seed" --unlocked "$CLIENT"
+}
+client_path() {
+  step_begin
+  client path --token "$GIVE" --amount "$CLIENT_AMOUNT" --out "$WORK/client-path-$1.json" 2>&1 |
+    tee "$WORK/client-path-$1.log" || fail "client path $1; see $WORK/client-path-$1.log"
+  step_end "client-path-$1"
+  grep -q "USER PATH PASSED" "$WORK/client-path-$1.log" || fail "client path $1; see $WORK/client-path-$1.log"
+}
+client_path 1
+[ "$(jq -r '.spendKeystore' "$WORK/client-path-1.json")" = "$(jq -r '.contracts.keystore' "$RECORD")" ] ||
+  fail "client path 1 did not run under the live keystore"
+step_begin
+hh scripts/rehearse-local-failover.ts DEPLOYMENT_FILE="$RECORD" OWNER_KEYS_FILE="$WORK/owner-keys.json" \
+  FAILOVER_OUT="$WORK/failover.json" | tee "$WORK/failover.log" || fail "keystore failover; see $WORK/failover.log"
+step_end "keystore-failover"
+grep -q "FAILOVER PASSED" "$WORK/failover.log" || fail "keystore failover; see $WORK/failover.log"
+SUCCESSOR=$(jq -r '.successor' "$WORK/failover.json")
+client_path 2
+[ "$(jq -r '.spendKeystore' "$WORK/client-path-2.json")" = "$SUCCESSOR" ] ||
+  fail "client path 2 did not run under the failover keystore $SUCCESSOR"
+jq -e '[.steps[].name] | index("withdraw from an earlier account") != null' "$WORK/client-path-2.json" >/dev/null ||
+  fail "client path 2 did not spend the first run's account note under the failover keystore"
+jq -e --arg live "$(jq -r '.contracts.keystore' "$RECORD")" --arg next "$SUCCESSOR" \
+  '[.restored.keystoreAccounts[] | select(.keystore == $live and .heldIn == $next)] | length >= 1' \
+  "$WORK/client-path-2.json" >/dev/null ||
+  fail "client path 2 did not restore the first run's account from the failover keystore"
+client status >"$WORK/client-status.json" 2>"$WORK/client-status.log" || fail "client status; see $WORK/client-status.log"
+
+echo "[11/11] Gas per step..."
 step_gas() {
   local from="$1" to="$2" sum=0 txs=0 n
   for n in $(seq "$from" "$to"); do
@@ -308,6 +354,9 @@ jq -n \
   --slurpfile safes "$WORK/safes.json" \
   --slurpfile record "$RECORD" \
   --slurpfile flows "$WORK/flows.json" \
+  --slurpfile client1 "$WORK/client-path-1.json" \
+  --slurpfile client2 "$WORK/client-path-2.json" \
+  --slurpfile failover "$WORK/failover.json" \
   '{
     rehearsal: {chainId: 31337, rpc: $rpc, anvil: $anvil, finishedAt: $finishedAt, workDir: $work},
     safes: {gov: $safes[0].gov, guardian: $safes[0].guardian, council: $safes[0].council, freeze: $safes[0].freeze},
@@ -318,7 +367,12 @@ jq -n \
     darkPoolImplementationBytes: $poolBytes,
     stepGas: $steps,
     flowGas: $flows[0].gas,
-    flowChecks: ($flows[0].checks | length)
+    flowChecks: ($flows[0].checks | length),
+    clientPath: {
+      beforeFailover: {steps: $client1[0].steps, checks: $client1[0].checks},
+      failover: $failover[0],
+      afterFailover: {steps: $client2[0].steps, checks: $client2[0].checks, keystoreAccounts: $client2[0].restored.keystoreAccounts}
+    }
   }' >"$OUT_DIR/rehearsal.json"
 
 echo

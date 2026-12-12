@@ -15,3 +15,16 @@ of a proven action to DarkPool.
 
 `validateChainConfig` takes every value from app config; `HARDHAT_CHAIN_CONFIG` is the one preset, for a local chain.
 Note discovery, restore and transaction planning live in `@hisoka/wallets` (`/state`, `/tx`).
+
+## `@hisoka/wallet-runtime/client`
+
+`HowlClient` is a whole wallet on one pool that keeps no state of its own: each action reads the pool's history,
+restores the wallet from the seed against it (every keystore the pool trusted included), assembles the action with
+`@hisoka/wallets`, proves it with the injected `ClientProver` and lands it through `DirectSubmitter`. `runUserPath`
+runs deposit, a transfer to a diversified address, split, join, withdraw and a keystore-account spend, then opens a
+second client from the seed alone and checks the restore against every note the run minted.
+`packages/evm-contracts/scripts/howl-client.ts` is the command line (`status`, `path`), with `@hisoka/prover` proving
+locally; the local deploy rehearsal runs it before and after a keystore failover. The command line acts on any chain
+other than the local development chain (31337) only when `--chain-id` names the pool config's chain. New keystore
+accounts go on the pool's own keystore, which its spends read again when a failover ends. An action whose state another
+user's transaction moved is rebuilt on a fresh sync, up to `RACE_ATTEMPTS` times.

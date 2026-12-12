@@ -117,6 +117,25 @@ export interface KeystoreLeafWritten {
   readonly newRoot: bigint;
 }
 
+/**
+ * A keystore the pool failed over to (`KeystoreFailover`): spends read it until the closure episode the failover opened
+ * or joined ends. A SeededKeystore names its predecessor and the root it starts from (`SeededFrom`); a keystore that
+ * emitted none starts from the empty root.
+ */
+export interface FailoverKeystore {
+  readonly address: string;
+  /** Every closure end the pool announced with a failover to it, in log order. */
+  readonly until: readonly bigint[];
+  readonly seededFrom: {
+    readonly predecessor: string;
+    readonly root: bigint;
+  } | null;
+  /** Its `currentRoot` at the history's last block. */
+  readonly root: bigint;
+  /** The `LeafWritten` events it emitted itself, in log order. */
+  readonly events: readonly KeystoreLeafWritten[];
+}
+
 export interface PoolHistory {
   readonly chainId: bigint;
   /** The pool deployment the history was read from. Every address's recovery key is per deployment, so a restore
@@ -131,6 +150,8 @@ export interface PoolHistory {
     readonly root: bigint;
     readonly events: readonly KeystoreLeafWritten[];
   };
+  /** The keystores the pool failed over to, in the order it first named them; absent or empty when it never did. */
+  readonly failoverKeystores?: readonly FailoverKeystore[];
 }
 
 /** DarkPoolAdmin MAX_COMPLETION_CORES: partial notes one adaptor spend completes. */
@@ -259,10 +280,55 @@ export function assertPoolHistory(history: PoolHistory): void {
       if (o.kind === "completed") field(where, o.core);
     });
   });
-  field("keystore root", history.keystore.root);
-  history.keystore.events.forEach((e, i) => {
+  assertKeystoreEvents(
+    "keystore",
+    history.keystore.root,
+    history.keystore.events,
+  );
+  const named = new Set([address("keystore", history.keystore.address)]);
+  (history.failoverKeystores ?? []).forEach((k, i) => {
+    const where = `failover keystore ${i}`;
+    const at = address(where, k.address);
+    if (named.has(at))
+      throw new PoolHistoryError(
+        `${where} ${at} is named twice; one entry carries every failover to it`,
+      );
+    if (k.until.length === 0)
+      throw new PoolHistoryError(`${where} ${at} carries no failover`);
+    k.until.forEach((u) => {
+      if (u < 0n || u >= 1n << 256n)
+        throw new PoolHistoryError(`${where} until ${u} is not a uint256`);
+    });
+    if (k.seededFrom !== null) {
+      const from = address(`${where} predecessor`, k.seededFrom.predecessor);
+      if (!named.has(from))
+        throw new PoolHistoryError(
+          `${where} ${at} is seeded from ${from}, which the history names nowhere before it`,
+        );
+      field(`${where} seed root`, k.seededFrom.root);
+    }
+    assertKeystoreEvents(where, k.root, k.events);
+    named.add(at);
+  });
+}
+
+function address(where: string, value: string): string {
+  try {
+    return getAddress(value);
+  } catch {
+    throw new PoolHistoryError(`${where} ${String(value)} is not an address`);
+  }
+}
+
+function assertKeystoreEvents(
+  where: string,
+  root: bigint,
+  events: readonly KeystoreLeafWritten[],
+): void {
+  field(`${where} root`, root);
+  events.forEach((e, i) => {
     if (!Number.isInteger(e.op) || e.op < 0 || e.op > KEYSTORE_OP_REGISTER)
-      throw new PoolHistoryError(`keystore event ${i} has op ${e.op}`);
+      throw new PoolHistoryError(`${where} event ${i} has op ${e.op}`);
     [
       e.slot,
       e.leaf,
@@ -272,7 +338,7 @@ export function assertPoolHistory(history: PoolHistory): void {
       e.pendingCommit,
       e.pendingEta,
       e.newRoot,
-    ].forEach((w) => field(`keystore event ${i}`, w));
+    ].forEach((w) => field(`${where} event ${i}`, w));
   });
 }
 
@@ -344,7 +410,7 @@ function actionJson(a: PoolActionRow): Json {
 
 export function poolHistoryToJson(history: PoolHistory): string {
   assertPoolHistory(history);
-  const out: Json = {
+  const out: { [k: string]: Json } = {
     chainId: hex(history.chainId),
     pool: getAddress(history.pool),
     complianceKeys: history.complianceKeys.map((e) => ({
@@ -356,20 +422,86 @@ export function poolHistoryToJson(history: PoolHistory): string {
     keystore: {
       address: getAddress(history.keystore.address),
       root: hex(history.keystore.root),
-      events: history.keystore.events.map((e) => ({
-        slot: hex(e.slot),
-        op: e.op,
-        leaf: hex(e.leaf),
-        version: hex(e.version),
-        spendCommit: hex(e.spendCommit),
-        recoveryCommit: hex(e.recoveryCommit),
-        pendingCommit: hex(e.pendingCommit),
-        pendingEta: hex(e.pendingEta),
-        newRoot: hex(e.newRoot),
-      })),
+      events: history.keystore.events.map(keystoreEventJson),
     },
   };
+  const failovers = history.failoverKeystores ?? [];
+  if (failovers.length > 0)
+    out.failoverKeystores = failovers.map((k) => ({
+      address: getAddress(k.address),
+      until: k.until.map(hex),
+      seededFrom:
+        k.seededFrom === null
+          ? null
+          : {
+              predecessor: getAddress(k.seededFrom.predecessor),
+              root: hex(k.seededFrom.root),
+            },
+      root: hex(k.root),
+      events: k.events.map(keystoreEventJson),
+    }));
   return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+function keystoreEventJson(e: KeystoreLeafWritten): Json {
+  return {
+    slot: hex(e.slot),
+    op: e.op,
+    leaf: hex(e.leaf),
+    version: hex(e.version),
+    spendCommit: hex(e.spendCommit),
+    recoveryCommit: hex(e.recoveryCommit),
+    pendingCommit: hex(e.pendingCommit),
+    pendingEta: hex(e.pendingEta),
+    newRoot: hex(e.newRoot),
+  };
+}
+
+function keystoreEventsFromJson(
+  v: Json | undefined,
+  where: string,
+): KeystoreLeafWritten[] {
+  return arr(v, `${where} events`).map((x, i) => {
+    const e = obj(x, `${where} event ${i}`);
+    const w = (k: string): bigint => word(e[k], `${where} event ${i} ${k}`);
+    if (typeof e.op !== "number")
+      throw new PoolHistoryError(`${where} event ${i} op is not a number`);
+    return {
+      slot: w("slot"),
+      op: e.op,
+      leaf: w("leaf"),
+      version: w("version"),
+      spendCommit: w("spendCommit"),
+      recoveryCommit: w("recoveryCommit"),
+      pendingCommit: w("pendingCommit"),
+      pendingEta: w("pendingEta"),
+      newRoot: w("newRoot"),
+    };
+  });
+}
+
+function failoverKeystoreFromJson(v: Json, i: number): FailoverKeystore {
+  const where = `failover keystore ${i}`;
+  const k = obj(v, where);
+  if (typeof k.address !== "string")
+    throw new PoolHistoryError(`${where} address is not a string`);
+  let seededFrom: FailoverKeystore["seededFrom"] = null;
+  if (k.seededFrom !== null) {
+    const s = obj(k.seededFrom, `${where} seededFrom`);
+    if (typeof s.predecessor !== "string")
+      throw new PoolHistoryError(`${where} predecessor is not a string`);
+    seededFrom = {
+      predecessor: getAddress(s.predecessor),
+      root: word(s.root, `${where} seed root`),
+    };
+  }
+  return {
+    address: getAddress(k.address),
+    until: arr(k.until, `${where} until`).map((u) => word(u, `${where} until`)),
+    seededFrom,
+    root: word(k.root, `${where} root`),
+    events: keystoreEventsFromJson(k.events, where),
+  };
 }
 
 export function poolHistoryFromJson(text: string): PoolHistory {
@@ -473,24 +605,16 @@ export function poolHistoryFromJson(text: string): PoolHistory {
     keystore: {
       address: getAddress(ks.address),
       root: word(ks.root, "keystore root"),
-      events: arr(ks.events, "keystore events").map((x, i) => {
-        const e = obj(x, `keystore event ${i}`);
-        const w = (k: string): bigint => word(e[k], `keystore event ${i} ${k}`);
-        if (typeof e.op !== "number")
-          throw new PoolHistoryError(`keystore event ${i} op is not a number`);
-        return {
-          slot: w("slot"),
-          op: e.op,
-          leaf: w("leaf"),
-          version: w("version"),
-          spendCommit: w("spendCommit"),
-          recoveryCommit: w("recoveryCommit"),
-          pendingCommit: w("pendingCommit"),
-          pendingEta: w("pendingEta"),
-          newRoot: w("newRoot"),
-        };
-      }),
+      events: keystoreEventsFromJson(ks.events, "keystore"),
     },
+    ...(root.failoverKeystores === undefined
+      ? {}
+      : {
+          failoverKeystores: arr(
+            root.failoverKeystores,
+            "failoverKeystores",
+          ).map(failoverKeystoreFromJson),
+        }),
   };
   assertPoolHistory(history);
   return history;

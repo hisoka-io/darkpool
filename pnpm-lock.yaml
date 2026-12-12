@@ -97,6 +97,9 @@ importers:
       '@hisoka/prover':
         specifier: workspace:^
         version: link:../prover
+      '@hisoka/wallet-runtime':
+        specifier: workspace:^
+        version: link:../wallet-runtime
       '@hisoka/wallets':
         specifier: workspace:^
         version: link:../wallets
