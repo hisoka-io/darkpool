@@ -815,7 +815,7 @@ contract ExitBudgetHandler {
         else if (sel == ExitControls.HatchOutflowCapped.selector)
             allowed = pool.paused();
         else if (sel == DarkPool.DailyOutflowLimitReached.selector)
-            allowed = w.totalOut + value > _capOf(DAILY, 1_000, w);
+            allowed = w.totalOut + value > _mainDoorDaily(w);
         else if (sel == DarkPool.InstantOutflowSpent.selector)
             allowed = recipient.code.length != 0 && books;
         else if (sel == DarkPool.SecondProofRequired.selector)
@@ -852,6 +852,14 @@ contract ExitBudgetHandler {
     ) internal view returns (uint256) {
         uint256 floor = (w.base * floorBps) / 10_000;
         return (configured > floor ? configured : floor) + w.inflow;
+    }
+
+    /// @dev The daily cap a proof-verified payout meets: the whole cap, less the hash exits' reserved half while a
+    ///      main-door hold stands.
+    function _mainDoorDaily(Window memory w) internal view returns (uint256) {
+        uint256 cap = _capOf(DAILY, 1_000, w);
+        (uint256 since, , ) = IPoolGuards(address(pool)).mainDoorHold();
+        return since == 0 ? cap : cap - (cap * 5_000) / 10_000;
     }
 
     function _capOf(

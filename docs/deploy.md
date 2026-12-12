@@ -131,8 +131,8 @@ The deployment record keeps `governance.securityCouncilSafe`, every Safe's owner
 
 ## Manual Safe check before a launch deploy
 
-The script hands every role to `GOV_SAFE`, `GUARDIAN_SAFE` and `SECURITY_COUNCIL_SAFE` in the same run, so this check
-comes first. For each of the three Safes:
+The script hands every role to `GOV_SAFE`, `GUARDIAN_SAFE`, `SECURITY_COUNCIL_SAFE` and, with the freeze configured,
+`GUARD_FREEZE_SAFE` in the same run, so this check comes first. For each of these Safes:
 
 1. Read `getOwners()` and `getThreshold()` from the chain yourself (for example `cast call <safe> "getOwners()"`) and
    compare them with the intended signer list and threshold for that body.
@@ -140,9 +140,12 @@ comes first. For each of the three Safes:
    `data`.
 3. Read `nonce()` and expect 0. For a Safe that has already executed transactions, review each one since creation
    and confirm every call used operation 0 (call), none operation 1 (delegatecall).
-4. Confirm each owner is a key held by a member of that body. Where an owner is a contract (a nested Safe or another
-   smart account), read its own signers and check them against the other two Safes the same way; no owner is one of
-   the three Safes or the Timelock.
+4. Read `getModulesPaginated(0x0000000000000000000000000000000000000001, 10)` and expect an empty list, and read the
+   guard slot (`cast storage <safe> 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8`) and expect
+   zero: a module or a guard acts outside the threshold.
+5. Confirm each owner is a key held by a member of that body. Where an owner is a contract (a nested Safe or another
+   smart account), read its own signers and check them against the other Safes the same way; no owner is one of the
+   Safes above or the Timelock.
 
 Record every result in the launch log. The script's own checks prove each Safe runs the official proxy over an
 official singleton, and they read owners and threshold through the Safe's getters. Those getters read the storage the
