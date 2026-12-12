@@ -1,5 +1,5 @@
 {
-  "description": "Local anvil rehearsal (chain id 31337, scripts/rehearse-local.sh). The four Safes, the compliance ceremony transcript, the two rehearsal tokens with their pool caps and outflow limits, and the Kage preflight settle proof are products of the rehearsal run, read from the environment; every other value is fixed here.",
+  "description": "Local anvil rehearsal (chain id 31337, scripts/rehearse-local.sh). The four Safes, the compliance ceremony transcript, the two rehearsal tokens with their pool caps and outflow limits, the root of the rehearsal's one-time freeze secret, and the Kage preflight settle proof are products of the rehearsal run, read from the environment; every other value is fixed here.",
   "network": "localhost",
   "chainId": 31337,
   "inputs": {
@@ -21,6 +21,6 @@
     "GUARD_FREEZE_SAFE": { "fromEnv": "GUARD_FREEZE_SAFE" },
     "GUARD_FREEZE_TRIGGERS": "local rehearsal: the draft trigger list",
     "GUARD_FREEZE_SUNSET_SECS": 25920000,
-    "GUARD_FREEZE_KEY_ROOT": "0x4f4d193c431dc7b46d1fb6a0bcb5d5effe59f01ef1c9293d10e3548595aa4bf8"
+    "GUARD_FREEZE_KEY_ROOT": { "fromEnv": "GUARD_FREEZE_KEY_ROOT" }
   }
 }

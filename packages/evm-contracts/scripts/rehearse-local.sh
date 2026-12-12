@@ -43,6 +43,9 @@ ACCOUNTS=23
 INITIAL_CAP=10000000000
 # The most one deposit of each rehearsal asset may bring in, raw units: 9,500.
 PER_DEPOSIT_CAP=9500000000
+# The Merkle root of the rehearsal's one public one-time freeze secret (rehearse-local-flows.ts FREEZE_SHARES): the
+# double keccak of the two shares, a one-leaf tree.
+FREEZE_KEY_ROOT=0x4f4d193c431dc7b46d1fb6a0bcb5d5effe59f01ef1c9293d10e3548595aa4bf8
 # Outflow limits the two assets open with: past any balance the rehearsal holds (2^128 - 1), so every flow pays at
 # once until the outflow step sets its own through the Timelock.
 OPEN_OUTFLOW=340282366920938463463374607431768211455
@@ -221,7 +224,7 @@ step_begin
 hh scripts/deploy.ts COMPLIANCE_CEREMONY_FILE="$WORK/compliance-ceremony.json" \
   GOV_SAFE="$GOV" GUARDIAN_SAFE="$GUARD" SECURITY_COUNCIL_SAFE="$COUNCIL" \
   ENTRY_CAPS="$ENTRY_CAPS" GUARD_OUTFLOW_LIMITS="$OUTFLOW_LIMITS" GUARD_PER_DEPOSIT_CAPS="$DEPOSIT_CAPS" \
-  GUARD_FREEZE_SAFE="$FREEZE" KAGE_PREFLIGHT_FILE="$WORK/kage-preflight.json" | tee "$WORK/deploy.log" ||
+  GUARD_FREEZE_SAFE="$FREEZE" GUARD_FREEZE_KEY_ROOT="$FREEZE_KEY_ROOT" KAGE_PREFLIGHT_FILE="$WORK/kage-preflight.json" | tee "$WORK/deploy.log" ||
   fail "deploy.ts; see $WORK/deploy.log"
 step_end "deploy"
 grep -q "Governance topology verified; proceeding to renounce." "$WORK/deploy.log" || fail "deploy preflight"

@@ -185,7 +185,7 @@ const QUEUE_DELAY = 24n * HOUR;
 const OUTFLOW_INSTANT_BPS = 300n;
 const OUTFLOW_DAILY_BPS = 1_500n;
 // The freeze (ExitControls FREEZE_WINDOW and FREEZE_SPACING), and the one-time secret whose root the deploy sets
-// (deploy-config/localhost.json GUARD_FREEZE_KEY_ROOT: the double keccak of the two shares, a one-leaf tree).
+// (scripts/rehearse-local.sh FREEZE_KEY_ROOT: the double keccak of the two shares, a one-leaf tree).
 const FREEZE_WINDOW = 8n * 24n * HOUR;
 const FREEZE_SPACING = 7n * 24n * HOUR;
 const FREEZER_ROLE = ethers.id("FREEZER_ROLE");

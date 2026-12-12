@@ -72,6 +72,8 @@ export const POOL_PASSIVE_EVENTS = new Interface([
   "event HardPauseLifted(address indexed by)",
   "event HookRootChanged(uint256 previousHookRoot, uint256 hookRoot, uint64 previousExpiresAt)",
   "event KernelFrozen(address indexed by)",
+  "event MainDoorHeld(address indexed by, uint256 declaredAt, uint256 exitsHeldUntil)",
+  "event MainDoorReleased(address indexed by)",
   "event ModuleDisabled(address indexed controller, address by)",
   "event ModuleEnabled(address indexed controller)",
   "event ModuleRegistered(address indexed controller, address verifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture)",
