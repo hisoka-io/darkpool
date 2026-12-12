@@ -1,5 +1,5 @@
 {
-  "description": "Ethereum Sepolia testnet (chain id 11155111). Each [[JAY: ...]] value is a choice still to be made; the deploy refuses to start while any input it reads still holds one. The compliance ceremony transcript and the Kage preflight proof are products of the deploy day, read from the environment. GAS_LIMITS are anvil-measured estimates with headroom, to be confirmed against Sepolia by the read-only simulation in the deploy package.",
+  "description": "Ethereum Sepolia testnet (chain id 11155111). Each [[JAY: ...]] value is a choice still to be made; the deploy refuses to start while any input it reads still holds one. The compliance ceremony transcript and the Kage preflight proof are products of the deploy day, read from the environment. GAS_LIMITS are per transaction label, sized from read-only eth_simulateV1 against Sepolia; each large contract creation carries its own limit.",
   "network": "sepolia",
   "chainId": 11155111,
   "inputs": {
@@ -23,6 +23,23 @@
     "GUARD_FREEZE_SAFE": "[[JAY: role holders]]",
     "GUARD_FREEZE_TRIGGERS": "[[JAY: freeze triggers]]",
     "GUARD_FREEZE_SUNSET_SECS": "[[JAY: freeze triggers]]",
-    "GAS_LIMITS": { "default": 16000000 }
+    "GAS_LIMITS": {
+      "default": 16000000,
+      "Poseidon2": 45500000,
+      "DarkPoolAdmin": 44000000,
+      "DepositVerifier": 32000000,
+      "WithdrawVerifier": 32000000,
+      "TransferVerifier": 32000000,
+      "JoinVerifier": 32000000,
+      "SplitVerifier": 32000000,
+      "PostingVerifier": 32000000,
+      "KeystoreRegisterVerifier": 31000000,
+      "KeystoreRotateVerifier": 32000000,
+      "KageVerifier": 34500000,
+      "VerifierRegistry": 31000000,
+      "DarkPool": 38500000,
+      "KageRegistry": 23500000,
+      "OutflowLedger": 27000000
+    }
   }
 }
