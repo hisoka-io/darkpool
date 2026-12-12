@@ -6,10 +6,11 @@
  * module's action emits no record: its nullifiers, then its notes, then `ModuleSettled`; a nullifier that cannot
  * belong to the open action (it follows an output, or no record came yet) starts one. Public-payer escrows and refunds
  * write no leaf and spend no note: the reader decodes them and adds no row. Each keystore the pool fails over to
- * (`KeystoreFailover`) is read too, from the keystore's deployment block: its `SeededFrom` and its own `LeafWritten`
- * events, checked against its `currentRoot` at the last block read (`failoverKeystoreRoot`), so a restore finds the
- * accounts of every keystore the pool's spends read. A keystore adoption and a reinitialization (the way a keystore
- * repoint ships before the kernel freeze) are refused: spends then read a keystore this reader does not follow.
+ * (`KeystoreFailover`) or adopts after the kernel freeze (`KeystoreAdopted`) is read too, from the keystore's
+ * deployment block: its `SeededFrom` and its own `LeafWritten` events, checked against its `currentRoot` at the last
+ * block read (`failoverKeystoreRoot`), so a restore finds the accounts of every keystore the pool's spends read. A
+ * reinitialization (the way a keystore repoint ships before the kernel freeze) is refused: spends then read a keystore
+ * this reader does not follow.
  * Every settlement module the pool registered (`ModuleRegistered`) is read too:
  * its party `SenderRecord`s come before the pool's rows of the settlement and ride with it, and each `SolverFeeNote`
  * after it turns the note it names into a fee row with its tag and wrapped CEK; a module log the reader does not know,
@@ -110,6 +111,7 @@ export const KEYSTORE_EVENTS = new Interface([
 ]);
 
 const KEYSTORE_FAILOVER = POOL_EVENTS.getEvent("KeystoreFailover");
+const KEYSTORE_ADOPTED = POOL_EVENTS.getEvent("KeystoreAdopted");
 
 /** The fields of a log the reader uses (an ethers `Log` has them). */
 export interface ChainLog {
@@ -144,8 +146,9 @@ export interface PoolChainRange {
   readonly keystoreRoot: bigint;
   /** The widest block range one `getLogs` call may ask for (providers cap it). */
   readonly maxBlockSpan: number;
-  /** The `currentRoot` at `toBlock` of a keystore the pool failed over to. Needed once the range holds a
-   *  `KeystoreFailover`: the replay of that keystore's events must end there, or an event is missing. */
+  /** The `currentRoot` at `toBlock` of a keystore the pool failed over to or adopted. Needed once the range holds a
+   *  `KeystoreFailover` or `KeystoreAdopted` naming a keystore other than `keystore`: the replay of that keystore's
+   *  events must end there, or an event is missing. */
   readonly failoverKeystoreRoot?: (keystore: string) => Promise<bigint>;
 }
 
@@ -259,10 +262,19 @@ export async function readPoolHistory(
       if (log.topics[0] === MODULE_REGISTERED?.topicHash) {
         const parsed = POOL_PASSIVE_EVENTS.parseLog(log);
         if (parsed !== null) modules.add(getAddress(parsed.args.controller));
-      } else if (log.topics[0] === KEYSTORE_FAILOVER?.topicHash) {
+      } else if (
+        log.topics[0] === KEYSTORE_FAILOVER?.topicHash ||
+        log.topics[0] === KEYSTORE_ADOPTED?.topicHash
+      ) {
         const parsed = POOL_EVENTS.parseLog(log);
         const successor =
-          parsed === null ? null : getAddress(parsed.args.successor);
+          parsed === null
+            ? null
+            : getAddress(
+                parsed.name === "KeystoreAdopted"
+                  ? parsed.args.keystore
+                  : parsed.args.successor,
+              );
         if (
           successor !== null &&
           successor !== keystore &&
@@ -301,6 +313,7 @@ export async function readPoolHistory(
   const complianceKeys: ComplianceKeyEpoch[] = [];
   const actions: PoolActionRow[] = [];
   const keystoreEvents: KeystoreLeafWritten[] = [];
+  const adoptedKeystores: string[] = [];
   let open: OpenAction | null = null;
   let settling: OpenSettlement | null = null;
   let partyRecords: { at: string; record: [bigint, bigint] }[] = [];
@@ -536,9 +549,8 @@ export async function readPoolHistory(
         break;
       }
       case "KeystoreAdopted":
-        throw new PoolHistoryError(
-          `a KeystoreAdopted of ${getAddress(a.keystore)} at ${where(log)}: spends read that keystore from then on, and this reader reads only ${keystore}, so accounts registered there would be missing from the restore`,
-        );
+        adoptedKeystores.push(getAddress(a.keystore));
+        break;
       case "Initialized":
         if (BigInt(a.version) !== 1n)
           throw new PoolHistoryError(
@@ -571,7 +583,7 @@ export async function readPoolHistory(
   for (const s of successors.values()) {
     if (range.failoverKeystoreRoot === undefined)
       throw new PoolHistoryError(
-        `the pool failed over to keystore ${s.address}; pass failoverKeystoreRoot so the reader can check that keystore's events against its current root at block ${range.toBlock}`,
+        `the pool failed over to or adopted keystore ${s.address}; pass failoverKeystoreRoot so the reader can check that keystore's events against its current root at block ${range.toBlock}`,
       );
     failoverKeystores.push({
       ...s,
@@ -589,6 +601,7 @@ export async function readPoolHistory(
       events: keystoreEvents,
     },
     ...(failoverKeystores.length > 0 ? { failoverKeystores } : {}),
+    ...(adoptedKeystores.length > 0 ? { adoptedKeystores } : {}),
   };
   assertPoolHistory(history);
   const trusted = trustedKeystores(history);
@@ -599,7 +612,7 @@ export async function readPoolHistory(
       if (!(err instanceof PoolHistoryError)) throw err;
       if (i > 0)
         throw new PoolHistoryError(
-          `failover keystore ${t.address} does not replay, so this reader stops; on chain, notes a key owns spend with no keystore and are unaffected: ${err.message}`,
+          `failover or adopted keystore ${t.address} does not replay, so this reader stops; on chain, notes a key owns spend with no keystore and are unaffected: ${err.message}`,
         );
       throw new PoolHistoryError(
         `keystore ${keystore} from block ${range.keystoreFromBlock}: ${err.message}`,

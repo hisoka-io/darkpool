@@ -118,13 +118,14 @@ export interface KeystoreLeafWritten {
 }
 
 /**
- * A keystore the pool failed over to (`KeystoreFailover`): spends read it until the closure episode the failover opened
- * or joined ends. A SeededKeystore names its predecessor and the root it starts from (`SeededFrom`); a keystore that
- * emitted none starts from the empty root.
+ * A keystore the pool named after initialize: one it failed over to (`KeystoreFailover`, spends read it until the
+ * closure episode the failover opened or joined ends), one it adopted (`KeystoreAdopted`, spends read it from then on),
+ * or both. A SeededKeystore names its predecessor and the root it starts from (`SeededFrom`); a keystore that emitted
+ * none starts from the empty root.
  */
 export interface FailoverKeystore {
   readonly address: string;
-  /** Every closure end the pool announced with a failover to it, in log order. */
+  /** Every closure end the pool announced with a failover to it, in log order; empty for a keystore only adopted. */
   readonly until: readonly bigint[];
   readonly seededFrom: {
     readonly predecessor: string;
@@ -150,8 +151,12 @@ export interface PoolHistory {
     readonly root: bigint;
     readonly events: readonly KeystoreLeafWritten[];
   };
-  /** The keystores the pool failed over to, in the order it first named them; absent or empty when it never did. */
+  /** The keystores the pool failed over to or adopted, in the order it first named them; absent or empty when it
+   *  never did. */
   readonly failoverKeystores?: readonly FailoverKeystore[];
+  /** Every keystore adoption, in log order: the keystore set at initialize or one of `failoverKeystores`. The last is
+   *  the keystore spends read outside a failover. Absent or empty when the pool never adopted one. */
+  readonly adoptedKeystores?: readonly string[];
 }
 
 /** DarkPoolAdmin MAX_COMPLETION_CORES: partial notes one adaptor spend completes. */
@@ -286,6 +291,9 @@ export function assertPoolHistory(history: PoolHistory): void {
     history.keystore.events,
   );
   const named = new Set([address("keystore", history.keystore.address)]);
+  const adopted = (history.adoptedKeystores ?? []).map((a, i) =>
+    address(`adopted keystore ${i}`, a),
+  );
   (history.failoverKeystores ?? []).forEach((k, i) => {
     const where = `failover keystore ${i}`;
     const at = address(where, k.address);
@@ -293,8 +301,10 @@ export function assertPoolHistory(history: PoolHistory): void {
       throw new PoolHistoryError(
         `${where} ${at} is named twice; one entry carries every failover to it`,
       );
-    if (k.until.length === 0)
-      throw new PoolHistoryError(`${where} ${at} carries no failover`);
+    if (k.until.length === 0 && !adopted.includes(at))
+      throw new PoolHistoryError(
+        `${where} ${at} carries no failover and was never adopted`,
+      );
     k.until.forEach((u) => {
       if (u < 0n || u >= 1n << 256n)
         throw new PoolHistoryError(`${where} until ${u} is not a uint256`);
@@ -309,6 +319,12 @@ export function assertPoolHistory(history: PoolHistory): void {
     }
     assertKeystoreEvents(where, k.root, k.events);
     named.add(at);
+  });
+  adopted.forEach((a, i) => {
+    if (!named.has(a))
+      throw new PoolHistoryError(
+        `adopted keystore ${i} ${a} is neither the keystore set at initialize nor a failover keystore entry, so its tree is missing from the history`,
+      );
   });
 }
 
@@ -440,6 +456,9 @@ export function poolHistoryToJson(history: PoolHistory): string {
       root: hex(k.root),
       events: k.events.map(keystoreEventJson),
     }));
+  const adopted = history.adoptedKeystores ?? [];
+  if (adopted.length > 0)
+    out.adoptedKeystores = adopted.map((a) => getAddress(a));
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 
@@ -614,6 +633,19 @@ export function poolHistoryFromJson(text: string): PoolHistory {
             root.failoverKeystores,
             "failoverKeystores",
           ).map(failoverKeystoreFromJson),
+        }),
+    ...(root.adoptedKeystores === undefined
+      ? {}
+      : {
+          adoptedKeystores: arr(root.adoptedKeystores, "adoptedKeystores").map(
+            (a, i) => {
+              if (typeof a !== "string")
+                throw new PoolHistoryError(
+                  `adopted keystore ${i} is not a string`,
+                );
+              return address(`adopted keystore ${i}`, a);
+            },
+          ),
         }),
   };
   assertPoolHistory(history);

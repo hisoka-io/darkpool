@@ -32,6 +32,7 @@ import {
 import { KS_DEPTH, type KeystoreTree } from "@hisoka/wallets/keystore";
 import { assetId } from "@hisoka/wallets/note";
 import {
+  baseKeystore,
   ComplianceKeyRing,
   DepositLane,
   InMemoryDepositCounters,
@@ -134,7 +135,8 @@ export interface ClientState {
   /** The keystore the pool's spends read at `block`. */
   readonly spendKeystore: string;
   readonly keystoreTree: KeystoreTree;
-  /** The keystore the pool was initialised with, which its spends read again when a failover ends. */
+  /** The keystore the pool's spends read outside a failover, and again when one ends: the last it adopted, else the
+   *  one it was initialised with. */
   readonly baseKeystore: string;
   /** While the pool reads a failover keystore: the unix time it reads the base keystore again. */
   readonly failoverUntil: bigint | null;
@@ -324,7 +326,7 @@ export class HowlClient {
     })) as [string];
     const keystoreTree = await keystoreTreeOf(history, spendKeystore);
     const reads = getAddress(spendKeystore);
-    const base = getAddress(config.keystore);
+    const base = baseKeystore(history);
     let failoverUntil: bigint | null = null;
     if (reads !== base) {
       const exit = new Contract(config.pool, POOL_EXIT_ABI, provider);

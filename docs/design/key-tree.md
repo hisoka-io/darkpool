@@ -731,12 +731,12 @@ to it, so a history served with its newest keystore events cut off fails instead
 refuses what would make a restore silently incomplete: a row before any record, a nullifier after an output, a shape
 no note circuit has, a gap in the leaf indexes, a keystore event missing or out of order, a log removed by a
 reorganisation, a genesis leaf that is not the chain's, and a pool event it does not name. A keystore
-failover (`KeystoreFailover`) is read: the reader records each successor's episode, and the restore replays every
-keystore the pool trusted (the one set at initialize and each failover keystore, a seeded one continuing its
-predecessor's tree), so accounts registered on a failover keystore restore with the rest (`keystoreFailover.test.ts`,
-`UserPathClient.test.ts`). A standby adoption (`KeystoreAdopted`) and a reinitialization of the pool (the way a
-keystore repoint ships before the kernel freeze) are refused with the keystore they name; reading them is the next
-milestone. The reader decodes a module settlement (its nullifiers, its notes, then `ModuleSettled`), the partial notes
+failover (`KeystoreFailover`) and a standby adoption after the kernel freeze (`KeystoreAdopted`) are read: the reader
+records each successor's episodes and each adoption, and the restore replays every keystore the pool trusted (the one
+set at initialize and each failover or adopted keystore, a seeded one continuing its predecessor's tree), so accounts
+registered on such a keystore restore with the rest (`keystoreFailover.test.ts`, `UserPathClient.test.ts`). The last
+adoption names the keystore spends read outside a failover (`baseKeystore`). A reinitialization of the pool (the way a
+keystore repoint ships before the kernel freeze) is refused with the version it names. The reader decodes a module settlement (its nullifiers, its notes, then `ModuleSettled`), the partial notes
 an adaptor spend completes (`NoteCompleted`), and public escrows and refunds (`PostingPaid`, `PostingRefunded`),
 which write no leaf and spend no note. The restore opens each of these from the seed: each settlement party's self
 notes under its own `tau_int` and its fee through the module's records, a solver's fee notes under their tags,

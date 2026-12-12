@@ -5,6 +5,7 @@ import { KeystoreTree } from "../keystore/tree";
 import { EMPTY_ROOT, KeystoreOp } from "../keystore/constants";
 import { registerKeystoreAccount, SeedRoot, type SpendingKey } from "../keys";
 import {
+  baseKeystore,
   type ChainLog,
   type FailoverKeystore,
   KEYSTORE_EVENTS,
@@ -314,7 +315,7 @@ describe("restore after a keystore failover", () => {
         ...s.history,
         failoverKeystores: [{ ...k, until: [] }],
       }),
-    ).toThrow(/carries no failover/);
+    ).toThrow(/carries no failover and was never adopted/);
     expect(() =>
       poolHistoryToJson({
         ...s.history,
@@ -456,5 +457,127 @@ describe("the chain reader follows a keystore failover", () => {
       toBlock: last + 1,
     });
     expect(read.failoverKeystores).toBeUndefined();
+  });
+});
+
+describe("the chain reader follows a keystore adoption", () => {
+  let s: Scenario;
+  let base: ChainLog[];
+  let last: number;
+
+  const hex32 = (v: bigint) => `0x${v.toString(16).padStart(64, "0")}`;
+
+  // The successor's own logs and the pool's adoption (and, when `failover` holds a closure end, a failover to it
+  // first) in one block after the base history.
+  const successorLogs = (failover: bigint | null): ChainLog[] => {
+    const block = last + 1;
+    const out: ChainLog[] = [];
+    const at = (address: string, e: { topics: string[]; data: string }) =>
+      out.push({
+        address,
+        blockNumber: block,
+        index: out.length,
+        removed: false,
+        ...e,
+      });
+    at(
+      SUCCESSOR,
+      KEYSTORE_EVENTS.encodeEventLog("SeededFrom", [
+        KEYSTORE,
+        hex32(s.seedRoot),
+      ]),
+    );
+    if (failover !== null)
+      at(
+        POOL,
+        POOL_EVENTS.encodeEventLog("KeystoreFailover", [SUCCESSOR, failover]),
+      );
+    for (const e of s.successor.events)
+      at(
+        SUCCESSOR,
+        KEYSTORE_EVENTS.encodeEventLog("LeafWritten", [
+          e.slot,
+          e.op,
+          hex32(e.leaf),
+          e.version,
+          hex32(e.spendCommit),
+          hex32(e.recoveryCommit),
+          hex32(e.pendingCommit),
+          e.pendingEta,
+          hex32(e.newRoot),
+        ]),
+      );
+    at(POOL, POOL_EVENTS.encodeEventLog("KeystoreAdopted", [SUCCESSOR]));
+    return out;
+  };
+
+  const read = (logs: ChainLog[], roots = true) =>
+    readPoolHistory(logSource(logs, 1_000), {
+      chainId: s.history.chainId,
+      pool: POOL,
+      keystore: KEYSTORE,
+      fromBlock: POOL_BLOCK,
+      keystoreFromBlock: KEYSTORE_BLOCK,
+      toBlock: last + 1,
+      keystoreRoot: s.base.root(),
+      maxBlockSpan: 1_000,
+      ...(roots
+        ? { failoverKeystoreRoot: async () => s.successor.root() }
+        : {}),
+    });
+
+  beforeAll(async () => {
+    s = await scenario();
+    const { failoverKeystores: _, ...withoutFailover } = s.history;
+    base = await historyLogs(withoutFailover);
+    last = Math.max(...base.map((l) => l.blockNumber));
+  });
+
+  it("reads an adopted keystore's seed and events, and the restore finds the accounts registered there", async () => {
+    const history = await read([...base, ...successorLogs(null)]);
+    expect(history.adoptedKeystores).toEqual([SUCCESSOR]);
+    expect(history.failoverKeystores).toEqual([
+      { ...failover(s.history), until: [] },
+    ]);
+    expect(baseKeystore(history)).toBe(SUCCESSOR);
+    const found = await restoreAccount(s.alice, history);
+    expect(
+      found.keystoreAccounts
+        .filter((a) => a.heldIn === SUCCESSOR)
+        .map((a) => [a.keystore, a.slot, a.leaf]),
+    ).toEqual([
+      [KEYSTORE, 3n, s.leaves.aliceRotated],
+      [SUCCESSOR, 9n, s.leaves.aliceOnSuccessor],
+    ]);
+    expect((await keystoreTreeOf(history, SUCCESSOR)).root()).toBe(
+      s.successor.root(),
+    );
+  });
+
+  it("reads a failover followed by the adoption of the same keystore as one entry", async () => {
+    const history = await read([...base, ...successorLogs(99n)]);
+    expect(history.failoverKeystores).toEqual(s.history.failoverKeystores);
+    expect(history.adoptedKeystores).toEqual([SUCCESSOR]);
+    expect(baseKeystore(history)).toBe(SUCCESSOR);
+    expect(baseKeystore(s.history)).toBe(KEYSTORE);
+  });
+
+  it("refuses an adoption without a way to read the adopted keystore's root", async () => {
+    await expect(
+      read([...base, ...successorLogs(null)], false),
+    ).rejects.toThrow(
+      /failed over to or adopted keystore 0x0+[aA]6; pass failoverKeystoreRoot/,
+    );
+  });
+
+  it("round-trips the adoptions through JSON and refuses an adoption the history cannot rebuild", async () => {
+    const history = await read([...base, ...successorLogs(null)]);
+    expect(poolHistoryFromJson(poolHistoryToJson(history))).toEqual(history);
+    expect(() =>
+      poolHistoryToJson({ ...history, adoptedKeystores: [SUCCESSOR, PLAIN] }),
+    ).toThrow(/adopted keystore 1 0x0+[aA]7 is neither the keystore set/);
+    expect(() =>
+      poolHistoryToJson({ ...history, adoptedKeystores: undefined }),
+    ).toThrow(/carries no failover and was never adopted/);
   });
 });
