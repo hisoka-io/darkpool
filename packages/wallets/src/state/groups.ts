@@ -1,6 +1,9 @@
 /**
  * Group secrets a member restores: from its PSS copy (seed plus PSS, no chain) or from the group board's posts (seed
- * plus chain, no PSS). Both paths check the group key's signed binding before a group is returned.
+ * plus chain, no PSS). Both paths check the group key's signed binding before a group is returned. With the pool's
+ * history the member then restores each group's notes (`restoreGroupNotes`): a group spends as a key owner and derives
+ * its change, payments and sender records from its own viewing secrets exactly as a personal account does from its
+ * full viewing key (`tau_int` and `tau_out` keyed by the spend's first nullifier), so the same restore finds them.
  */
 import { getAddress, Interface } from "ethers";
 import {
@@ -15,11 +18,13 @@ import {
   groupBindingMessage,
   openGroupCopy,
 } from "../frost/group.js";
+import { groupRecoveryWords } from "../keys/account.js";
 import { type SeedRoot } from "../keys/seed.js";
 import { scanToGap } from "../keys/scan.js";
 import { GrumpkinError } from "../note/grumpkin.js";
 import type { ChainLog, LogSource } from "./chain.js";
-import { PoolHistoryError } from "./history.js";
+import { type PoolHistory, PoolHistoryError } from "./history.js";
+import { type RestoredAccount, restoreViewing } from "./restore.js";
 
 /** GroupBoard.sol's one event. */
 export const GROUP_EVENTS = new Interface([
@@ -322,4 +327,43 @@ export async function storeGroup(
     post: membership.post,
     at,
   });
+}
+
+/** One restored group with its notes on one pool: its `account` is the copy key index the member joined under. */
+export interface RestoredGroupNotes extends RestoredGroup {
+  readonly notes: RestoredAccount;
+}
+
+/**
+ * Seed plus chain, no PSS: every group the seed's copy keys restore from the board's `posts`, each with its notes on
+ * the pool `history` was read from, restored from the group's viewing secrets and its closed recovery words. Payments
+ * to the group's addresses, its change and its removal sweep come back as for a personal account; groups hold no
+ * keystore account.
+ */
+export async function restoreGroupNotes(
+  seed: SeedRoot,
+  posts: readonly GroupPost[],
+  at: GroupDeployment,
+  history: PoolHistory,
+): Promise<{
+  groups: RestoredGroupNotes[];
+  refused: readonly RefusedGroupCopy[];
+  nextCopyIndex: bigint;
+}> {
+  const found = await restoreGroups(seed, posts, at);
+  const groups: RestoredGroupNotes[] = [];
+  for (const g of found.groups)
+    groups.push({
+      ...g,
+      notes: await restoreViewing(
+        g.membership.viewing,
+        {
+          account: g.copyIndex,
+          words: groupRecoveryWords(g.membership.viewing, history.pool),
+          accounts: [],
+        },
+        history,
+      ),
+    });
+  return { groups, refused: found.refused, nextCopyIndex: found.nextCopyIndex };
 }

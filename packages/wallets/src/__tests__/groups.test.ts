@@ -24,6 +24,7 @@ import {
   groupBindingMessage,
   groupSigningMessage,
   messageAfterCopyCheck,
+  groupAddress,
   groupSpendKey,
   groupSpendSignature,
   openGroupCopy,
@@ -45,6 +46,7 @@ import {
   type GroupRecord,
   type GroupSecretStore,
   readGroupPosts,
+  restoreGroupNotes,
   restoreGroups,
   restoreGroupsFromStore,
   storeGroup,
@@ -58,7 +60,7 @@ import {
   runLocalGroupCreation,
   runLocalGroupDkg,
 } from "../unsafe-sim/index.js";
-import { TEST_POOL } from "./helpers/pool";
+import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
 
 const PARTICIPANTS = [1n, 2n, 3n];
 const T = 2;
@@ -871,5 +873,109 @@ describe("group spends and removal", () => {
       next.secret,
     ]);
     expect(stayed.nextCopyIndex).toBe(2n);
+  });
+});
+
+describe("group notes restored from seed plus chain", () => {
+  it("a member gets back a payment to the group, the group's change and the removal sweep into the new group", async () => {
+    const g = await createGroup();
+    const old = await acceptGroupPost(g.post, AT, expectation(g, 0));
+    const stayKeys = await Promise.all(
+      g.seeds.slice(0, 2).map((s) => s.groupCopyKey(1n, 0n)),
+    );
+    const next = await runLocalGroupCreation({
+      copyKeys: stayKeys,
+      threshold: 2,
+      signers: [1n, 2n],
+      at: AT,
+      context: CONTEXT + 1n,
+    });
+    const stay = await acceptGroupPost(next.post, AT, {
+      copyKeySecret: stayKeys[0].secret,
+    });
+
+    const asset = 0xa11cen + AT.chainId * (1n << 160n);
+    const pool = await SimulatedPool.create(AT.chainId, 0xc0ffeen);
+    const payer = await LiveWallet.of(
+      await (
+        await SeedRoot.fromMnemonic(
+          "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+        )
+      ).account(0n, null),
+    );
+    const oldGroup = await LiveWallet.viewing(old.viewing);
+    const newGroup = await LiveWallet.viewing(stay.viewing);
+    const oldAt = await groupAddress(old.viewing, AT.chainId, TEST_POOL, 0n);
+    const newAt = await groupAddress(stay.viewing, AT.chainId, TEST_POOL, 0n);
+    const payerAt = await deriveAddress(
+      payer.gen,
+      payer.spending.recovery(TEST_POOL),
+      AT.chainId,
+      0n,
+    );
+    const funds = await pool.deposit(payer, payerAt, 0n, 1_000n, asset);
+    const paid = await pool.transfer(
+      payer,
+      funds,
+      { wallet: oldGroup, to: oldAt },
+      600n,
+      [7n, 8n],
+    );
+    const intoGroup = oldGroup.noteAt(paid.payment);
+    const back = await pool.transfer(
+      oldGroup,
+      intoGroup,
+      { wallet: payer, to: payerAt },
+      100n,
+      [0n, 0n],
+    );
+    const sweep = await pool.transfer(
+      oldGroup,
+      back.change,
+      { wallet: newGroup, to: newAt },
+      500n,
+      [0n, 0n],
+    );
+    const history = pool.history();
+
+    for (const member of [g.seeds[0], g.seeds[1]]) {
+      const restored = await restoreGroupNotes(
+        member,
+        [g.post, next.post],
+        AT,
+        history,
+      );
+      expect(restored.refused).toEqual([]);
+      expect(restored.groups.map((r) => r.copyIndex)).toEqual([0n, 1n]);
+      const [was, now] = restored.groups.map((r) => r.notes);
+      expect(was.heldApart).toEqual([]);
+      expect(now.heldApart).toEqual([]);
+      expect(
+        was.notes.map((n) => [n.leafIndex, n.origin, n.note.value, n.spentIn]),
+      ).toEqual([
+        [paid.payment, "received", 600n, back.change.mintedIn],
+        [back.change.leafIndex, "change", 500n, sweep.change.mintedIn],
+        [sweep.change.leafIndex, "change", 0n, null],
+      ]);
+      expect(was.sent.map((x) => [x.leafIndex, x.payeeViewX])).toEqual([
+        [back.payment, payerAt.address.viewX],
+        [sweep.payment, newAt.address.viewX],
+      ]);
+      expect(
+        now.notes.map((n) => [n.leafIndex, n.origin, n.note.value]),
+      ).toEqual([[sweep.payment, "received", 500n]]);
+      expect(now.notes[0].note).toEqual(newGroup.noteAt(sweep.payment).note);
+    }
+
+    const removed = await restoreGroupNotes(
+      g.seeds[2],
+      [g.post, next.post],
+      AT,
+      history,
+    );
+    expect(removed.groups).toHaveLength(1);
+    expect(removed.groups[0].notes.notes.map((n) => n.leafIndex)).not.toContain(
+      sweep.payment,
+    );
   });
 });

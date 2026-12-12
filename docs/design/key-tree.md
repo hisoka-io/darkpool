@@ -171,7 +171,14 @@ The per-deployment pool word is provisional until the format freezes.
 
 A wallet derives every `R_d` from the seed alone, so a seed-only restore rebuilds every owner. Viewing and generation
 tiers hold no recovery secret; an address is made from a `RecoveryWords` source, which the spending key provides per
-pool (`SpendingKey.recovery(pool)`). A group address carries a closed word,
+pool (`SpendingKey.recovery(pool)`). A tier gets its words as a table the spending wallet computes for one pool and
+chain (`RecoveryWordTable`, public words only): an address generation tier gets the indexes it may issue, from the
+first unused index to one scan gap ahead (`generationRecoveryTable`), and a viewing tier every index a seed-only
+restore reaches, every issued index plus one gap (`viewingRecoveryTable`), each in the key form and the form of every
+keystore account listed. The address viewing key carries its one word inside its address. An index outside a table
+has no word: issuing there refuses (`RecoveryWordMissingError`), and a viewing restore (`restoreViewing`) holds a
+note found there apart as `OWNER_UNCONFIRMED`, never counted, until the wallet hands the tier a refilled table
+(`recoveryTable.test.ts`). A group address carries a closed word,
 `R_d = H_RECOVERY([KDF_GROUP_RECOVERY(dk_g, chain_id, d, 0), 0])`: a hash output that is no signature key, so the
 hash exit does not open for group notes, while anyone holding the group's `dk` rebuilds the owner. A wallet that logs
 in with a signature (`SeedRoot.fromSigner`) derives its seed from that signature, so its recovery keys rest on the
@@ -469,6 +476,14 @@ sweeps the old group's note to the new group's address with a zero change; the r
 new post and restores only the old group; the new quorum spends the swept note. The test's sweep uses counter
 ephemerals, so it does not exercise the `ovk_g` rule above; the wallet's group signer seam carries that rule.
 
+**Restoring a group's notes.** A group's spend derives its outputs and sender record from the group's viewing secrets
+exactly as a personal spend derives them from its full viewing key: change under `tau_int` from the group's `int`,
+payments and the record under `tau_out` from `ovk_g`, both keyed by the spend's first nullifier. So a member restores
+every note of every group it belongs to from its seed plus the chain (`restoreGroupNotes`): the groups from the board
+(`restoreGroups`), then each group's payments, change, sent payments and the removal sweep into the new group from the
+pool's history under the group's viewing secrets and closed words (`restoreViewing`, keystore part skipped). A removed
+member restores the old group and never the new group's notes (`groups.test.ts`).
+
 ## 9. Hardware-wallet signing
 
 Ledger and Trezor do not sign Grumpkin natively. Measured (section 13):
@@ -700,6 +715,7 @@ re-derives (`assembleDeposit`), so no self note lands where neither side's resto
 | PSS state key, group copy keys                                   | seed              | `SeedRoot.stateKey`, `SeedRoot.groupCopyKey(i)`                                                             |
 | group secrets                                                    | seed + chain      | `restoreGroups`: posts tried under `groupCopyKey(i)` to gap 4, each checked against its signed post         |
 | group secrets                                                    | seed + PSS        | `restoreGroupsFromStore`: the stored copy, re-checked against its signed post                               |
+| group notes: payments, change, sent payments, the removal sweep  | seed + chain      | `restoreGroupNotes`: each restored group's viewing secrets and closed words through `restoreViewing`        |
 | payee names                                                      | PSS only          | the chain holds each payee's address items, never a name                                                    |
 | addresses handed out and awaiting their first payment            | PSS only          | derivable; the chain shows an address only once a note lands on it                                          |
 | which device holds which deposit lane                            | PSS only          | the chain shows a lane from its first landed deposit on                                                     |
@@ -743,8 +759,8 @@ notes under its own `tau_int` and its fee through the module's records, a solver
 completed partial notes under the posting ephemeral of each core index, and received public payments under the payee
 posting ephemeral of each lane and counter (`restoreKinds.test.ts`, `KageSettlementRestore.test.ts`). A row of one of
 these kinds that does not open is held apart by reason (`PARTIAL_NOTE`, `SETTLEMENT_OUTPUT`), so it never reads as a
-balance and never goes unseen. A view-key restore of a group's own notes, alongside the group spend builder, is the
-next milestone. It is a pure read of the range it is given, so a
+balance and never goes unseen. A group's own notes restore through the same reader under the group's viewing
+secrets (`restoreGroupNotes`, section 8). It is a pure read of the range it is given, so a
 wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read nearer the head is
 redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a
 history of deposits on two lanes, payments both ways (one to an address past Q), a keystore account and every spend

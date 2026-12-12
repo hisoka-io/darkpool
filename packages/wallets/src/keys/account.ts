@@ -235,6 +235,35 @@ async function tweak(base: AffinePoint, r: bigint, role: string) {
   return add(base, await mulBaseModOrder(r, role));
 }
 
+/** The points of the address at `at` without its recovery word: what a payment's tag (`V_d.x`) and a self note's
+ *  `NK_d.x` are matched against, and all a tier can compute for an index its recovery table does not cover. */
+export interface AddressPoints {
+  readonly authority: AffinePoint;
+  readonly nkX: bigint;
+  readonly viewX: bigint;
+  /** `H_HANDLE([account_id, blind_d])` of an account form, null for the key form. */
+  readonly handle: bigint | null;
+  readonly blind: bigint | null;
+}
+
+export async function addressPoints(
+  gen: AddressGenerationKey,
+  at: AddressIndex,
+): Promise<AddressPoints> {
+  const t = await addressTweaks(gen.dk, at);
+  const blind = at.account === null ? null : await addressBlind(gen.dk, at);
+  return {
+    authority: await tweak(gen.AK, t.ra, "ra_d"),
+    nkX: (await tweak(gen.NK, t.rn, "rn_d")).x,
+    viewX: (await tweak(gen.V, t.rv, "rv_d")).x,
+    handle:
+      at.account === null || blind === null
+        ? null
+        : await addressHandle(at.account.accountId, blind),
+    blind,
+  };
+}
+
 /**
  * Address `d` in form A: `AK_d = AK + ra_d*G`, `NK_d = NK + rn_d*G`, `V_d = V + rv_d*G` with independent tweaks
  * from `dk`, the chain and the form, so no point and no difference of points repeats across addresses, forms or
@@ -250,18 +279,13 @@ export async function deriveAddress(
   account?: KeystoreAccountRef,
 ): Promise<IssuedAddress> {
   const at: AddressIndex = { chainId, d, account: account ?? null };
-  const t = await addressTweaks(gen.dk, at);
-  const blind = account === undefined ? null : await addressBlind(gen.dk, at);
-  const handle =
-    account === undefined || blind === null
-      ? null
-      : await addressHandle(account.accountId, blind);
+  const points = await addressPoints(gen, at);
   const address: PaymentAddress = {
     chainId,
-    authority: await tweak(gen.AK, t.ra, "ra_d"),
-    nkX: (await tweak(gen.NK, t.rn, "rn_d")).x,
-    viewX: (await tweak(gen.V, t.rv, "rv_d")).x,
-    handle,
+    authority: points.authority,
+    nkX: points.nkX,
+    viewX: points.viewX,
+    handle: points.handle,
     recovery: await words.recoveryWord(at),
     pool: words.pool,
     expiry: null,
@@ -273,7 +297,7 @@ export async function deriveAddress(
     owner: await addressOwner(address),
     ownerTag: await addressOwnerTag(address),
     account: account ?? null,
-    blind,
+    blind: points.blind,
   };
 }
 
@@ -295,12 +319,20 @@ export async function addressNullifierScalar(
   return accountNullifierScalar(fvk.nk, rn);
 }
 
+/** `v_d` of the address at `at` as the x-only scalar below p: what unwraps a payment's CEK under its tag. */
+export async function addressViewScalar(
+  ivk: { readonly v: bigint; readonly dk: bigint },
+  at: AddressIndex,
+): Promise<bigint> {
+  const { rv } = await addressTweaks(ivk.dk, at);
+  return xOnlyScalar(ivk.v + rv, "v_d");
+}
+
 export async function addressViewingKey(
   ivk: IncomingViewingKey,
   issued: IssuedAddress,
 ): Promise<AddressViewingKey> {
-  const { rv } = await addressTweaks(ivk.dk, indexOf(issued));
-  const vd = xOnlyScalar(ivk.v + rv, "v_d");
+  const vd = await addressViewScalar(ivk, indexOf(issued));
   if ((await fixedBase(vd)).x !== issued.address.viewX)
     throw new KeyTreeError(
       `address ${issued.d} was not issued by this incoming viewing key`,

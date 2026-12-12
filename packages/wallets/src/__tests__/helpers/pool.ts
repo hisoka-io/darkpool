@@ -88,18 +88,39 @@ export class LiveWallet {
   highestLane: bigint | null = null;
   highestPostingLane: bigint | null = null;
 
+  readonly #spending: SpendingKey | null;
+
   private constructor(
-    readonly spending: SpendingKey,
+    spending: SpendingKey | null,
+    fvk: FullViewingKey,
     readonly gen: AddressGenerationKey,
   ) {
-    this.fvk = spending.fullViewingKey;
+    this.#spending = spending;
+    this.fvk = fvk;
   }
 
   static async of(spending: SpendingKey): Promise<LiveWallet> {
     return new LiveWallet(
       spending,
+      spending.fullViewingKey,
       addressGenerationKey(await incomingViewingKey(spending.fullViewingKey)),
     );
+  }
+
+  /** A wallet that holds only viewing secrets, as a group does: it mints and spends through the same derivations,
+   *  and registers no keystore account. */
+  static async viewing(fvk: FullViewingKey): Promise<LiveWallet> {
+    return new LiveWallet(
+      null,
+      fvk,
+      addressGenerationKey(await incomingViewingKey(fvk)),
+    );
+  }
+
+  get spending(): SpendingKey {
+    if (this.#spending === null)
+      throw new Error("a viewing wallet holds no spending key");
+    return this.#spending;
   }
 
   lane(lane: bigint): DepositLane {
