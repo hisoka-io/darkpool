@@ -39,6 +39,9 @@ import type { AffinePoint, SchnorrSignature } from "../note/grumpkin.js";
 export interface LocalGroupDkg {
   readonly keys: readonly GjkrKeyShare[];
   readonly digest: bigint;
+  /** The t and n the run used: what each member expects of the post. */
+  readonly threshold: number;
+  readonly members: number;
 }
 
 function fresh32(): Uint8Array {
@@ -82,7 +85,7 @@ export async function runLocalGroupDkg(
   const reported = new Map(participants.map((j) => [j, digest]));
   for (const j of participants)
     gjkrAssertAgreement(j, digest, participants, reported);
-  return { keys, digest };
+  return { keys, digest, threshold: t, members: participants.length };
 }
 
 /** FROST signing by `signers`; each signer takes its message from `messageFor`, so each can refuse on its own. The
@@ -187,6 +190,8 @@ export async function localSignGroupPost(params: {
   const expectFor = (member: number) => ({
     gpk,
     transcriptDigest: params.dkg.digest,
+    threshold: params.dkg.threshold,
+    members: params.dkg.members,
     copyKeySecret: params.copyKeys[member].secret,
     pool: params.doorKeys[member].pool,
     doorKey: params.doorKeys[member].doorKey,
@@ -230,6 +235,11 @@ export async function runLocalGroupCreation(params: {
   context: bigint;
   acks?: readonly GroupAckRecord[];
 }): Promise<LocalGroupCreation> {
+  const pool = params.doorKeys[0]?.pool;
+  if (pool === undefined)
+    throw new Error(
+      "a local group creation needs one door key per member, and none was passed",
+    );
   const participants = params.copyKeys.map((_, i) => BigInt(i + 1));
   const dkg = await runLocalGroupDkg(
     participants,
@@ -241,7 +251,7 @@ export async function runLocalGroupCreation(params: {
     threshold: params.threshold,
     transcriptDigest: dkg.digest,
     memberCopyKeys: params.copyKeys.map((k) => k.publicKey),
-    pool: params.doorKeys[0]?.pool ?? "",
+    pool,
     memberDoorKeys: params.doorKeys.map((k) => k.doorKey),
   });
   const post = await localSignGroupPost({

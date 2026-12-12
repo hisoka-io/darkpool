@@ -57,6 +57,7 @@ library HashExitLib {
     error QuorumShort(uint256 signers, uint256 threshold);
     error SignerOutOfOrder(uint256 position, uint256 member);
     error DoorKeyMismatch(uint256 member);
+    error DuplicateDoorKey(uint256 member);
     error OwnerMismatch();
     error ZeroRecoveryWord();
     error PayoutNotAuthorised();
@@ -323,8 +324,9 @@ library HashExitLib {
         recorded = _record(s.bindingOf[rk], a.key, payout, a.feeBps);
     }
 
-    /// @dev Every signer's key `g.key` must recover the door key root at its member position; positions strictly
-    ///      increase, so t signatures are t distinct members.
+    /// @dev Every signer's key `g.key` must recover the door key root at its member position. Positions strictly
+    ///      increase and no two signers hold one door key root, so t signatures are t distinct door keys even when a
+    ///      door repeats a key at two positions.
     function _bindGroup(
         Layout storage s,
         GroupDoor calldata g,
@@ -354,10 +356,12 @@ library HashExitLib {
             if (d.member < next || d.member >= members)
                 revert SignerOutOfOrder(i, d.member);
             next = d.member + 1;
-            if (
-                _keyRootOf(d.seed, g.key, digest, d.keyPath, d.sig) !=
-                g.doorKeys[d.member]
-            ) revert DoorKeyMismatch(d.member);
+            uint256 root = g.doorKeys[d.member];
+            for (uint256 j; j < i; ++j)
+                if (g.doorKeys[g.signers[j].member] == root)
+                    revert DuplicateDoorKey(d.member);
+            if (_keyRootOf(d.seed, g.key, digest, d.keyPath, d.sig) != root)
+                revert DoorKeyMismatch(d.member);
         }
         recorded = _record(s.bindingOf[rkG], g.key, payout, g.feeBps);
     }

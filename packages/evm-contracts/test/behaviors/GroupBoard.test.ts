@@ -133,7 +133,7 @@ describe("GroupBoard", function () {
         ...base,
         copies: Array.from({ length: 64 }, () => 1n),
         acks: Array.from({ length: 96 }, () => 1n),
-        doorKeys: Array.from({ length: 32 }, () => 1n),
+        doorKeys: Array.from({ length: 32 }, (_, i) => BigInt(i + 1)),
       }),
     ).to.emit(board, "GroupCreated");
     await expect(board.post(set("sigZ", GRUMPKIN_ORDER - 1n))).to.emit(
@@ -144,5 +144,30 @@ describe("GroupBoard", function () {
       board,
       "GroupCreated",
     );
+  });
+
+  it("refuses a creation that carries one door key at two positions", async () => {
+    const base = groupCreation(post);
+    const [k0, k1, k2] = base.doorKeys;
+    for (const [doorKeys, first, second] of [
+      [[k0, k0, k2], 0, 1],
+      [[k0, k1, k0], 0, 2],
+      [[k0, k2, k2], 1, 2],
+    ] as const)
+      await expect(board.post({ ...base, doorKeys: [...doorKeys] }))
+        .to.be.revertedWithCustomError(board, "DuplicateDoorKey")
+        .withArgs(first, second);
+    const keys = Array.from({ length: 32 }, (_, i) => BigInt(i + 1));
+    keys[31] = keys[30];
+    await expect(
+      board.post({
+        ...base,
+        copies: Array.from({ length: 64 }, () => 1n),
+        acks: Array.from({ length: 96 }, () => 1n),
+        doorKeys: keys,
+      }),
+    )
+      .to.be.revertedWithCustomError(board, "DuplicateDoorKey")
+      .withArgs(30, 31);
   });
 });

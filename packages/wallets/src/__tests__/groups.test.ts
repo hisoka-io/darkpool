@@ -97,6 +97,8 @@ function doorKeysOf(
 interface Ceremony {
   keys: GjkrKeyShare[];
   digest: bigint;
+  threshold: number;
+  members: number;
 }
 
 function viewOf(
@@ -118,7 +120,7 @@ function viewOf(
 
 async function honestDkg(): Promise<Ceremony> {
   const dkg = await runLocalGroupDkg(PARTICIPANTS, T, CONTEXT);
-  return { keys: [...dkg.keys], digest: dkg.digest };
+  return { ...dkg, keys: [...dkg.keys] };
 }
 
 function frostSign(
@@ -156,6 +158,8 @@ async function acksWithForgery(
           {
             gpk: ceremony.keys[0].groupKey,
             transcriptDigest: ceremony.digest,
+            threshold: ceremony.threshold,
+            members: ceremony.members,
             copyKeySecret: copySecrets[i],
             pool: TEST_POOL,
             doorKey: doorKeys[i],
@@ -238,6 +242,8 @@ function expectation(g: Group, member: number) {
   return {
     gpk: g.ceremony.keys[0].groupKey,
     transcriptDigest: g.ceremony.digest,
+    threshold: g.ceremony.threshold,
+    members: g.ceremony.members,
     copyKeySecret: g.copySecrets[member],
     pool: TEST_POOL,
     doorKey: g.doors[member].doorKey,
@@ -452,6 +458,8 @@ describe("group creation", () => {
     const exp = (m: number) => ({
       gpk: ceremony.keys[0].groupKey,
       transcriptDigest: ceremony.digest,
+      threshold: ceremony.threshold,
+      members: ceremony.members,
       copyKeySecret: keys[m].secret,
       memberCopyKeys: keys.map((k) => k.publicKey),
       pool: TEST_POOL,
@@ -499,6 +507,8 @@ describe("group creation", () => {
     const exp = {
       gpk: ceremony.keys[0].groupKey,
       transcriptDigest: ceremony.digest,
+      threshold: ceremony.threshold,
+      members: ceremony.members,
       copyKeySecret: keys[0].secret,
       memberCopyKeys: keys.map((k) => k.publicKey),
       pool: TEST_POOL,
@@ -603,6 +613,8 @@ describe("one acknowledgement per copy key", () => {
     const expect1 = {
       gpk: ceremony.keys[0].groupKey,
       transcriptDigest: ceremony.digest,
+      threshold: ceremony.threshold,
+      members: ceremony.members,
       copyKeySecret: keys[1].secret,
       pool: TEST_POOL,
       doorKey: doors[1].doorKey,
@@ -766,7 +778,7 @@ describe("group restore", () => {
         ...created.post,
         acks: await acksWithForgery(
           created.post,
-          { keys: [...own.keys], digest: own.digest },
+          { ...own, keys: [...own.keys] },
           [newGroupSecret()],
           [0xd00dn],
         ),
@@ -1152,6 +1164,96 @@ describe("the group's hash door in its creation", () => {
       await expect(
         acceptGroupPost(moved.post, AT, expectation(moved, m)),
       ).rejects.toMatchObject({ reason: "DOOR_MISMATCH" });
+  });
+
+  it("every member and every signer refuses a door quorum other than the t and n of its DKG run, so the creator alone cannot set it", async () => {
+    const g = await createGroup();
+    const copyKeys = await Promise.all(
+      g.seeds.map((s) => s.groupCopyKey(0n, null)),
+    );
+    for (const threshold of [1, 3]) {
+      const { post } = await createGroupPost({
+        gpk: g.ceremony.keys[0].groupKey,
+        threshold,
+        transcriptDigest: g.ceremony.digest,
+        memberCopyKeys: g.copyPublic,
+        pool: TEST_POOL,
+        memberDoorKeys: g.doors.map((d) => d.doorKey),
+      });
+      for (const m of [0, 1, 2]) {
+        await expect(
+          acknowledgeGroupPost(
+            post,
+            AT,
+            expectation(g, m),
+            new InMemoryGroupAckRecord(),
+          ),
+        ).rejects.toMatchObject({ reason: "QUORUM_MISMATCH" });
+        await expect(
+          messageAfterCopyCheck(
+            { ...post, acks: [] },
+            AT,
+            signerExpectation(g, m),
+          ),
+        ).rejects.toMatchObject({ reason: "QUORUM_MISMATCH" });
+      }
+      await expect(
+        localSignGroupPost({
+          dkg: g.ceremony,
+          copyKeys,
+          doorKeys: g.doors,
+          acks: copyKeys.map(() => new InMemoryGroupAckRecord()),
+          post,
+          threshold: T,
+          signers: [1n, 2n],
+          at: AT,
+        }),
+      ).rejects.toMatchObject({ reason: "QUORUM_MISMATCH" });
+    }
+    for (const view of [{ threshold: 1 }, { threshold: 3 }, { members: 4 }])
+      await expect(
+        acceptGroupPost(g.post, AT, { ...expectation(g, 0), ...view }),
+      ).rejects.toMatchObject({ reason: "QUORUM_MISMATCH" });
+    expect((await acceptGroupPost(g.post, AT, expectation(g, 0))).copy).toBe(0);
+  });
+
+  it("one door key at two positions is refused by the creator, every member, every signer and the restore", async () => {
+    const g = await createGroup();
+    const [k0, , k2] = g.doors.map((d) => d.doorKey);
+    const repeatedKeys = [k0, k0, k2];
+    await expect(
+      createGroupPost({
+        gpk: g.ceremony.keys[0].groupKey,
+        threshold: T,
+        transcriptDigest: g.ceremony.digest,
+        memberCopyKeys: g.copyPublic,
+        pool: TEST_POOL,
+        memberDoorKeys: repeatedKeys,
+      }),
+    ).rejects.toMatchObject({ reason: "MALFORMED" });
+    const repeated: GroupPost = { ...g.post, doorKeys: repeatedKeys };
+    for (const m of [0, 1, 2]) {
+      await expect(
+        acknowledgeGroupPost(
+          repeated,
+          AT,
+          { ...expectation(g, m), doorKey: repeatedKeys[m] },
+          new InMemoryGroupAckRecord(),
+        ),
+      ).rejects.toMatchObject({ reason: "MALFORMED" });
+      await expect(
+        messageAfterCopyCheck(repeated, AT, {
+          ...signerExpectation(g, m),
+          doorKey: repeatedKeys[m],
+          memberDoorKeys: repeatedKeys,
+        }),
+      ).rejects.toMatchObject({ reason: "MALFORMED" });
+    }
+    for (const seed of g.seeds) {
+      const restored = await restoreGroups(seed, [repeated], AT);
+      expect(restored.groups).toEqual([]);
+      expect(restored.refused.map((r) => r.reason)).toEqual(["MALFORMED"]);
+    }
   });
 
   it("the binding covers the pool and every door key, so a post with either changed loses the group's signature", async () => {

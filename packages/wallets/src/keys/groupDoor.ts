@@ -66,6 +66,11 @@ export function assertGroupDoor(door: GroupDoor): void {
       throw new GroupDoorError(
         `member ${i}'s door key is zero or not a canonical field element`,
       );
+    const first = door.doorKeys.indexOf(k);
+    if (first !== i)
+      throw new GroupDoorError(
+        `members ${first} and ${i} carry one door key; it would count one member twice toward the threshold`,
+      );
   });
   if (BigInt(getAddress(door.pool)) === 0n)
     throw new GroupDoorError("the door names the zero address as its pool");

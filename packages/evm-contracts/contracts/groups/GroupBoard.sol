@@ -8,11 +8,12 @@ pragma solidity ^0.8.25;
  *         the secret per member, each member's acknowledgement under its copy key, the group key's Schnorr
  *         signature, the pool the group's addresses belong to and one hash-only door key root per member (the
  *         group's recovery key commits to the threshold and these roots). The board holds no state and no funds and
- *         sits outside every spend path; it checks only shape and field range. Each member checks the signature, its
- *         own copy, its own door key and its own acknowledgement off chain before using a group, so a post it never
- *         acknowledged is ignored, never trusted. The event payload shows each group's member count and nothing
- *         that names a member; the posting account is public, so a post goes through a relayer or an account
- *         unlinked to any member.
+ *         sits outside every spend path; it checks only shape, field range and that no door key repeats. Each
+ *         member checks the signature, its own copy, its own door key, the threshold and member count its DKG run
+ *         fixed, and its own acknowledgement off chain before using a group, so a post it never acknowledged is
+ *         ignored, never trusted. The event payload shows each group's member count and nothing that names a
+ *         member; the posting account is public, so a post goes through a relayer or an account unlinked to any
+ *         member.
  */
 contract GroupBoard {
     uint256 private constant BN254_FR =
@@ -56,6 +57,7 @@ contract GroupBoard {
     error AckWords(uint256 words, uint256 members);
     error PoolWord(uint256 pool);
     error DoorKeyWords(uint256 words, uint256 members);
+    error DuplicateDoorKey(uint256 first, uint256 second);
 
     event GroupCreated(GroupCreation creation);
 
@@ -91,8 +93,12 @@ contract GroupBoard {
             revert PoolWord(creation.pool);
         if (creation.doorKeys.length != members)
             revert DoorKeyWords(creation.doorKeys.length, members);
-        for (uint256 i = 0; i < members; ++i)
-            _canonical(creation.doorKeys[i], 12 + words + ackWords + i);
+        for (uint256 i = 0; i < members; ++i) {
+            uint256 key = creation.doorKeys[i];
+            _canonical(key, 12 + words + ackWords + i);
+            for (uint256 j = 0; j < i; ++j)
+                if (creation.doorKeys[j] == key) revert DuplicateDoorKey(j, i);
+        }
         emit GroupCreated(creation);
     }
 

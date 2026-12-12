@@ -257,6 +257,27 @@ describe("signing a group binding", () => {
     );
   });
 
+  it("refuses a door that carries one member's key at two positions, and no member signs for it", async () => {
+    const doors = await doorsOf();
+    const [k0, , k2] = doors.map((d) => d.doorKey);
+    const repeated: GroupDoor = {
+      pool: POOL,
+      threshold: 2,
+      doorKeys: [k0, k0, k2],
+    };
+    expect(() => assertGroupDoor(repeated)).toThrow(
+      "members 0 and 1 carry one door key",
+    );
+    expect(() => groupDoorRoot(repeated)).toThrow("carry one door key");
+    for (const d of [doors[0], doors[2]])
+      await expect(
+        d.sign(repeated, PAYOUT, 0, 0, new InMemoryRecoveryKeyUses()),
+      ).rejects.toThrow("carry one door key");
+    expect(() =>
+      assertGroupDoor({ pool: POOL, threshold: 2, doorKeys: [k2, k0, k2] }),
+    ).toThrow("members 0 and 2 carry one door key");
+  });
+
   it("refuses a malformed door and out-of-range terms", () => {
     const keys = [1n, 2n, 3n];
     for (const bad of [

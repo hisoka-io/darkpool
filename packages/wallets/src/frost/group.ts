@@ -43,6 +43,7 @@ export type GroupRefusal =
   | "BAD_SIGNATURE"
   | "DOOR_MISMATCH"
   | "NOT_A_MEMBER"
+  | "QUORUM_MISMATCH"
   | "SECRET_MISMATCH"
   | "UNACKNOWLEDGED"
   | "VIEW_MISMATCH"
@@ -356,6 +357,10 @@ export interface MemberExpectation {
   readonly gpk: AffinePoint;
   /** The transcript digest every participant agreed on. */
   readonly transcriptDigest: bigint;
+  /** The threshold t and participant count n this member's DKG run used. The post's threshold is the hash door's
+   *  quorum inside every group owner, so a member acks and signs only the t and n its own run fixed. */
+  readonly threshold: number;
+  readonly members: number;
   readonly copyKeySecret: bigint;
   /** The pool this member joins the group on, and its own door key for it (`SeedRoot.groupDoorKey`). */
   readonly pool: string;
@@ -385,6 +390,14 @@ async function memberCheck(
       throw new GroupError(
         "WRONG_GROUP_KEY",
         "the post's transcript digest differs from the one this member agreed on",
+      );
+    if (
+      post.threshold !== expect.threshold ||
+      post.copies.length !== expect.members
+    )
+      throw new GroupError(
+        "QUORUM_MISMATCH",
+        `the post is ${post.threshold} of ${post.copies.length}; this member's DKG run fixed ${expect.threshold} of ${expect.members}, and the post's threshold is the hash door's quorum`,
       );
   }
   for (let i = 0; i < post.copies.length; i++) {

@@ -492,7 +492,11 @@ rk_d = keccak(GROUP_RECOVERY, rk_g, closed_d) mod p       (groupRecoveryWords, k
 
 A member acks a post only when the post names the pool it joins on and carries its own door key at its copy's
 position, and a signer signs only when every door key equals the one its member broadcast (`DOOR_MISMATCH`); a seed
-plus chain restore refuses a post whose door key at the member's copy is not the seed's own. A payout binding on the
+plus chain restore refuses a post whose door key at the member's copy is not the seed's own. The post's threshold is
+the `t` inside `rk_g`, so a member acks and a signer signs only a post whose threshold and member count equal the `t`
+and `n` of its own DKG run (`QUORUM_MISMATCH`): the door's quorum is the FROST quorum, never a value the creator picks.
+No door key may repeat: the wallet refuses such a door, the board refuses such a post, and the exit counts signers by
+distinct door keys, so one member's key at two positions counts once. A payout binding on the
 hash exit needs `t` members' WOTS+ signatures, each by key `j` of its set, over one digest
 `keccak(GROUP_PAYOUT, chain_id, pool, rk_g, payout, j, fee_bps)` the member derives from the payout it approves
 (`GroupDoorKey.sign`, which records each key's message first, as `signRecovery` does). The exit stores the binding
@@ -759,7 +763,7 @@ re-derives (`assembleDeposit`), so no self note lands where neither side's resto
 | a keystore account's live spend key after a rotation or recovery | wherever it lives | `seedKey` marks a stored or scheduled key the seed does not derive; its notes need that key once it is live |
 | keystore paths and note Merkle paths                             | chain             | `KeystoreTree.fromEvents`; `LeanIMT` over the output rows' leaves                                           |
 | compliance keys                                                  | chain             | `ComplianceKeyRotated` history (`ComplianceKeyRing`)                                                        |
-| PSS state key, group copy keys                                   | seed              | `SeedRoot.stateKey`, `SeedRoot.groupCopyKey(i)`                                                             |
+| PSS state key, group copy keys, group door keys                  | seed              | `SeedRoot.stateKey`, `SeedRoot.groupCopyKey(i)`, `SeedRoot.groupDoorKey(i, chain_id, pool)`                 |
 | group secrets                                                    | seed + chain      | `restoreGroups`: posts tried under `groupCopyKey(i)` to gap 4, each checked against its signed post         |
 | group secrets                                                    | seed + PSS        | `restoreGroupsFromStore`: the stored copy, re-checked against its signed post                               |
 | group notes: payments, change, sent payments, the removal sweep  | seed + chain      | `restoreGroupNotes`: each restored group's viewing secrets and door words through `restoreViewing`          |
