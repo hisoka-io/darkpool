@@ -6,6 +6,7 @@ import {
 } from "ethers";
 import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
 import { SpendingKey } from "./account.js";
+import { constantTimeEqual } from "./constantTime.js";
 import { kdf, KEY_LABELS } from "./labels.js";
 import { assertRestorable } from "./scan.js";
 
@@ -82,15 +83,6 @@ function signatureBytes(signature: string): Uint8Array {
   return bytes;
 }
 
-// The signature is the root secret, so the comparison must not leak where the two first differ.
-function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  }
-  return diff === 0;
-}
-
 /** A key that receives a group secret's on-chain copy (groups wrap one copy to each member). */
 export interface GroupCopyKey {
   readonly index: bigint;
@@ -150,6 +142,7 @@ export class SeedRoot {
     };
     const first = await sign(1);
     const second = await sign(2);
+    // The signature is the root secret, so the comparison must not leak where the two first differ.
     if (!constantTimeEqual(first, second)) {
       throw new SignerLoginError(
         "NON_DETERMINISTIC_SIGNER",

@@ -7,6 +7,7 @@ import {
   type GjkrTranscriptView,
   GroupError,
   type GroupPost,
+  InMemoryGroupAckRecord,
   type PedersenDeal,
   type UnsignedGroupPost,
   acceptGroupPost,
@@ -23,6 +24,7 @@ import {
   groupBindingMessage,
   groupSigningMessage,
   messageAfterCopyCheck,
+  groupAddress,
   groupSpendKey,
   groupSpendSignature,
   openGroupCopy,
@@ -44,6 +46,7 @@ import {
   type GroupRecord,
   type GroupSecretStore,
   readGroupPosts,
+  restoreGroupNotes,
   restoreGroups,
   restoreGroupsFromStore,
   storeGroup,
@@ -57,7 +60,7 @@ import {
   runLocalGroupCreation,
   runLocalGroupDkg,
 } from "../unsafe-sim/index.js";
-import { TEST_POOL } from "./helpers/pool";
+import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
 
 const PARTICIPANTS = [1n, 2n, 3n];
 const T = 2;
@@ -126,11 +129,16 @@ async function acksWithForgery(
   for (let i = 0; i < copySecrets.length; i++) {
     try {
       acks.push(
-        await acknowledgeGroupPost(post, AT, {
-          gpk: ceremony.keys[0].groupKey,
-          transcriptDigest: ceremony.digest,
-          copyKeySecret: copySecrets[i],
-        }),
+        await acknowledgeGroupPost(
+          post,
+          AT,
+          {
+            gpk: ceremony.keys[0].groupKey,
+            transcriptDigest: ceremony.digest,
+            copyKeySecret: copySecrets[i],
+          },
+          new InMemoryGroupAckRecord(),
+        ),
       );
     } catch (cause) {
       if (!(cause instanceof GroupError)) throw cause;
@@ -165,6 +173,7 @@ async function createGroup(
     post = await localSignGroupPost({
       dkg: ceremony,
       copyKeys,
+      acks: copyKeys.map(() => new InMemoryGroupAckRecord()),
       post: created.post,
       threshold: T,
       signers: [1n, 2n],
@@ -525,6 +534,86 @@ describe("group creation", () => {
   });
 });
 
+describe("one acknowledgement per copy key", () => {
+  it("a copy key acknowledges one creation: the same post signs again, another creation's is refused", async () => {
+    const ceremony = await honestDkg();
+    const seeds = await Promise.all(
+      PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
+    );
+    const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
+    const create = () =>
+      createGroupPost({
+        gpk: ceremony.keys[0].groupKey,
+        threshold: T,
+        transcriptDigest: ceremony.digest,
+        memberCopyKeys: keys.map((k) => k.publicKey),
+      });
+    const first = await create();
+    const second = await create();
+    const expect1 = {
+      gpk: ceremony.keys[0].groupKey,
+      transcriptDigest: ceremony.digest,
+      copyKeySecret: keys[1].secret,
+    };
+    const record = new InMemoryGroupAckRecord();
+    const ack = await acknowledgeGroupPost(first.post, AT, expect1, record);
+    const again = await acknowledgeGroupPost(first.post, AT, expect1, record);
+    const message = await groupAckMessage(
+      await groupBindingMessage(first.post, AT),
+      1,
+    );
+    expect(await schnorrVerify(keys[1].publicKey, ack, message)).toBe(true);
+    expect(await schnorrVerify(keys[1].publicKey, again, message)).toBe(true);
+    const refused = await acknowledgeGroupPost(
+      second.post,
+      AT,
+      expect1,
+      record,
+    ).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(GroupError);
+    expect((refused as GroupError).reason).toBe("ALREADY_ACKNOWLEDGED");
+    // Another member's copy key, and the same member under its next index, are records of their own.
+    const other = {
+      ...expect1,
+      copyKeySecret: keys[2].secret,
+    };
+    await acknowledgeGroupPost(second.post, AT, other, record);
+  });
+
+  it("members that keep their ack records never post two acknowledged creations under one copy key", async () => {
+    const ceremony = await honestDkg();
+    const seeds = await Promise.all(
+      PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
+    );
+    const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
+    const records = keys.map(() => new InMemoryGroupAckRecord());
+    const sign = async () => {
+      const created = await createGroupPost({
+        gpk: ceremony.keys[0].groupKey,
+        threshold: T,
+        transcriptDigest: ceremony.digest,
+        memberCopyKeys: keys.map((k) => k.publicKey),
+      });
+      return localSignGroupPost({
+        dkg: ceremony,
+        copyKeys: keys,
+        acks: records,
+        post: created.post,
+        threshold: T,
+        signers: [1n, 2n],
+        at: AT,
+      });
+    };
+    const posted = await sign();
+    const second = await sign().catch((e: unknown) => e);
+    expect(second).toBeInstanceOf(GroupError);
+    expect((second as GroupError).reason).toBe("ALREADY_ACKNOWLEDGED");
+    const restored = await restoreGroups(seeds[1], [posted], AT);
+    expect(restored.groups).toHaveLength(1);
+    expect(restored.refused).toEqual([]);
+  });
+});
+
 describe("group restore", () => {
   it("a member restores the group secret from seed plus chain alone", async () => {
     const g = await createGroup();
@@ -582,6 +671,7 @@ describe("group restore", () => {
       return localSignGroupPost({
         dkg: ceremony,
         copyKeys: keys,
+        acks: keys.map(() => new InMemoryGroupAckRecord()),
         post: created.post,
         threshold: T,
         signers: [1n, 3n],
@@ -783,5 +873,169 @@ describe("group spends and removal", () => {
       next.secret,
     ]);
     expect(stayed.nextCopyIndex).toBe(2n);
+  });
+});
+
+describe("group notes restored from seed plus chain", () => {
+  it("a member gets back a payment to the group, the group's change and the removal sweep into the new group", async () => {
+    const g = await createGroup();
+    const old = await acceptGroupPost(g.post, AT, expectation(g, 0));
+    const stayKeys = await Promise.all(
+      g.seeds.slice(0, 2).map((s) => s.groupCopyKey(1n, 0n)),
+    );
+    const next = await runLocalGroupCreation({
+      copyKeys: stayKeys,
+      threshold: 2,
+      signers: [1n, 2n],
+      at: AT,
+      context: CONTEXT + 1n,
+    });
+    const stay = await acceptGroupPost(next.post, AT, {
+      copyKeySecret: stayKeys[0].secret,
+    });
+
+    const asset = 0xa11cen + AT.chainId * (1n << 160n);
+    const pool = await SimulatedPool.create(AT.chainId, 0xc0ffeen);
+    const payer = await LiveWallet.of(
+      await (
+        await SeedRoot.fromMnemonic(
+          "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+        )
+      ).account(0n, null),
+    );
+    const oldGroup = await LiveWallet.viewing(old.viewing);
+    const newGroup = await LiveWallet.viewing(stay.viewing);
+    const oldAt = await groupAddress(old.viewing, AT.chainId, TEST_POOL, 0n);
+    const newAt = await groupAddress(stay.viewing, AT.chainId, TEST_POOL, 0n);
+    const payerAt = await deriveAddress(
+      payer.gen,
+      payer.spending.recovery(TEST_POOL),
+      AT.chainId,
+      0n,
+    );
+    const funds = await pool.deposit(payer, payerAt, 0n, 1_000n, asset);
+    const paid = await pool.transfer(
+      payer,
+      funds,
+      { wallet: oldGroup, to: oldAt },
+      600n,
+      [7n, 8n],
+    );
+    const intoGroup = oldGroup.noteAt(paid.payment);
+    const back = await pool.transfer(
+      oldGroup,
+      intoGroup,
+      { wallet: payer, to: payerAt },
+      100n,
+      [0n, 0n],
+    );
+    const sweep = await pool.transfer(
+      oldGroup,
+      back.change,
+      { wallet: newGroup, to: newAt },
+      500n,
+      [0n, 0n],
+    );
+    const history = pool.history();
+
+    for (const member of [g.seeds[0], g.seeds[1]]) {
+      const restored = await restoreGroupNotes(
+        member,
+        [g.post, next.post],
+        AT,
+        history,
+      );
+      expect(restored.refused).toEqual([]);
+      expect(restored.groups.map((r) => r.copyIndex)).toEqual([0n, 1n]);
+      expect(restored.groups.map((r) => r.notes.account)).toEqual([0n, 1n]);
+      const [was, now] = restored.groups.map((r) => r.notes);
+      expect(was.heldApart).toEqual([]);
+      expect(now.heldApart).toEqual([]);
+      expect(
+        was.notes.map((n) => [n.leafIndex, n.origin, n.note.value, n.spentIn]),
+      ).toEqual([
+        [paid.payment, "received", 600n, back.change.mintedIn],
+        [back.change.leafIndex, "change", 500n, sweep.change.mintedIn],
+        [sweep.change.leafIndex, "change", 0n, null],
+      ]);
+      expect(was.sent.map((x) => [x.leafIndex, x.payeeViewX])).toEqual([
+        [back.payment, payerAt.address.viewX],
+        [sweep.payment, newAt.address.viewX],
+      ]);
+      expect(
+        now.notes.map((n) => [n.leafIndex, n.origin, n.note.value]),
+      ).toEqual([[sweep.payment, "received", 500n]]);
+      expect(now.notes[0].note).toEqual(newGroup.noteAt(sweep.payment).note);
+    }
+
+    const removed = await restoreGroupNotes(
+      g.seeds[2],
+      [g.post, next.post],
+      AT,
+      history,
+    );
+    expect(removed.groups).toHaveLength(1);
+    expect(removed.groups[0].notes.notes.map((n) => n.leafIndex)).not.toContain(
+      sweep.payment,
+    );
+  });
+
+  it("a group spend built outside the output rule restores as the spent input plus every output held apart, none counted", async () => {
+    const g = await createGroup();
+    const opened = await acceptGroupPost(g.post, AT, expectation(g, 0));
+    const asset = 0xa11cen + AT.chainId * (1n << 160n);
+    const pool = await SimulatedPool.create(AT.chainId, 0xc0ffeen);
+    const payer = await LiveWallet.of(
+      await (
+        await SeedRoot.fromMnemonic(
+          "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+        )
+      ).account(0n, null),
+    );
+    const group = await LiveWallet.viewing(opened.viewing);
+    const groupAt = await groupAddress(
+      opened.viewing,
+      AT.chainId,
+      TEST_POOL,
+      0n,
+    );
+    const payerAt = await deriveAddress(
+      payer.gen,
+      payer.spending.recovery(TEST_POOL),
+      AT.chainId,
+      0n,
+    );
+    const funds = await pool.deposit(payer, payerAt, 0n, 1_000n, asset);
+    const paid = await pool.transfer(
+      payer,
+      funds,
+      { wallet: group, to: groupAt },
+      600n,
+      [7n, 8n],
+    );
+    const spend = await pool.transferWithEphemerals(
+      group,
+      group.noteAt(paid.payment),
+      payerAt,
+      100n,
+      [0x5e1n, 0x5e2n],
+      payer.fvk,
+    );
+
+    const restored = await restoreGroupNotes(
+      g.seeds[0],
+      [g.post],
+      AT,
+      pool.history(),
+    );
+    const [notes] = restored.groups.map((r) => r.notes);
+    expect(
+      notes.notes.map((n) => [n.leafIndex, n.note.value, n.spentIn]),
+    ).toEqual([[paid.payment, 600n, spend.action]]);
+    expect(notes.sent).toEqual([]);
+    expect(notes.heldApart.map((h) => [h.leafIndex, h.reason])).toEqual([
+      [spend.payment, "DOES_NOT_OPEN"],
+      [spend.change, "DOES_NOT_OPEN"],
+    ]);
   });
 });

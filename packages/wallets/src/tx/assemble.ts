@@ -6,11 +6,16 @@
  * prover's inputs (`@hisoka/prover` `proveDeposit` .. `proveJoin`).
  */
 import { Fr } from "@aztec/foundation/fields";
-import { getAddress, ZeroAddress } from "ethers";
+import { getAddress, keccak256, ZeroAddress } from "ethers";
 import {
   assertDelegable,
   BoundParamsError,
   boundParamsHash,
+  completionActionParams,
+  type CoreBound,
+  postingActionParams,
+  swapActionParams,
+  swapTerms,
   timeWord,
   withdrawActionParams,
 } from "../note/bound.js";
@@ -18,6 +23,8 @@ import { type AffinePoint, FR_MODULUS, pointFromX } from "../note/grumpkin.js";
 import {
   joinMessage,
   splitMessage,
+  swapIntentMessage,
+  swapSettleMessage,
   transferMessage,
   withdrawMessage,
 } from "../note/message.js";
@@ -56,6 +63,7 @@ import {
 } from "../keys/account.js";
 import {
   AddressDecodeError,
+  addressOwner,
   addressOwnerTag,
   assertPayable,
   type PaymentAddress,
@@ -69,8 +77,13 @@ import { writeSenderRecord } from "../keys/sent.js";
 import { foldPath } from "../state/noteTree.js";
 import type { ComplianceKeyRing } from "../state/complianceKeys.js";
 import type { DepositReservation } from "../state/depositLanes.js";
+import { MAX_COMPLETION_CORES } from "../state/history.js";
+import { type SettleRole, type SettleSide, settleSide } from "./settle.js";
 import {
+  adaptorPostingOutput,
   depositOutput,
+  type MintedPartial,
+  payeePostingOutput,
   type MintedOutput,
   type MintedPayment,
   type NoteHolder,
@@ -88,7 +101,11 @@ export const CIRCUIT_ID = {
   transfer: 2n,
   join: 3n,
   split: 4n,
+  posting: 5n,
 } as const;
+
+/** The pool circuits and one side of a Kage swap (whose settle id the settlement context names). */
+export type AssemblyCircuit = keyof typeof CIRCUIT_ID | "swap";
 
 /** The pool's note tree depth (Noir `TREE_DEPTH`): every input path has this many siblings. */
 export const NOTE_PATH_DEPTH = 32;
@@ -96,7 +113,7 @@ export const NOTE_PATH_DEPTH = 32;
 const U128_MAX = (1n << 128n) - 1n;
 
 export class AssemblyError extends Error {
-  constructor(circuit: keyof typeof CIRCUIT_ID, message: string) {
+  constructor(circuit: AssemblyCircuit, message: string) {
     super(`${circuit} assembly: ${message}`);
     this.name = "AssemblyError";
   }
@@ -361,7 +378,7 @@ function selfWitness(o: AssembledSelfOutput): SelfOutputWitness {
 }
 
 async function inputWitness(
-  circuit: keyof typeof CIRCUIT_ID,
+  circuit: AssemblyCircuit,
   view: SpendChainView,
   owned: OwnedNote,
 ): Promise<InputWitness> {
@@ -389,7 +406,7 @@ async function inputWitness(
  * `acc_secret` the seed derives for its registration deployment and number opens it (`H(slot, acc_secret) == id`).
  */
 async function openHeldAccount(
-  circuit: keyof typeof CIRCUIT_ID,
+  circuit: AssemblyCircuit,
   spending: SpendingKey,
   keystore: KeystoreView,
   id: bigint,
@@ -421,7 +438,7 @@ async function openHeldAccount(
  * open the leaf's account id, as the circuit checks. Returns the key that signs and the keystore witness.
  */
 async function spenderParts(
-  circuit: keyof typeof CIRCUIT_ID,
+  circuit: AssemblyCircuit,
   spending: SpendingKey,
   owned: OwnedNote,
   time: SpendTime,
@@ -556,14 +573,64 @@ async function spenderWitness(
   };
 }
 
-function amount(
-  circuit: keyof typeof CIRCUIT_ID,
-  role: string,
-  v: bigint,
-): bigint {
+function amount(circuit: AssemblyCircuit, role: string, v: bigint): bigint {
   if (v < 0n || v > U128_MAX)
     throw new AssemblyError(circuit, `${role} ${v} does not fit u128`);
   return v;
+}
+
+/**
+ * `to` re-derived from this spending key, refused unless it is the address the key issues there: a self note minted
+ * to an address the key did not issue (another account of the seed, or a stranger's) is a note no restore of either
+ * side finds. An account address's account must be one this key holds (`keystore` places it and the seed's
+ * `acc_secret` opens it).
+ */
+async function ownAddress(
+  circuit: "deposit" | "posting",
+  args: {
+    spending: SpendingKey;
+    at: PoolBinding;
+    to: IssuedAddress;
+    keystore: KeystoreView | null;
+  },
+): Promise<IssuedAddress> {
+  const ours = await deriveAddress(
+    addressGenerationKey(
+      await incomingViewingKey(args.spending.fullViewingKey),
+    ),
+    args.spending.recovery(args.at.pool),
+    args.at.chainId,
+    args.to.d,
+    args.to.account ?? undefined,
+  );
+  const same = (x: PaymentAddress, y: PaymentAddress) =>
+    x.chainId === y.chainId &&
+    x.authority.x === y.authority.x &&
+    x.authority.y === y.authority.y &&
+    x.nkX === y.nkX &&
+    x.viewX === y.viewX &&
+    x.handle === y.handle &&
+    x.recovery === y.recovery;
+  if (!same(ours.address, args.to.address))
+    throw new AssemblyError(
+      circuit,
+      `address ${args.to.d} on chain ${args.at.chainId} was not issued by this spending key; ${circuit === "deposit" ? "deposit" : "post"} only to the wallet's own addresses`,
+    );
+  if (ours.account !== null) {
+    if (args.keystore === null)
+      throw new AssemblyError(
+        circuit,
+        `address ${args.to.d} belongs to keystore account 0x${ours.account.accountId.toString(16)}; pass the keystore view that holds it`,
+      );
+    await openHeldAccount(
+      circuit,
+      args.spending,
+      args.keystore,
+      ours.account.accountId,
+      args.at.chainId,
+    );
+  }
+  return ours;
 }
 
 /**
@@ -593,40 +660,7 @@ export async function assembleDeposit(args: {
   if (args.value === 0n)
     throw new AssemblyError("deposit", "a deposit value must be non-zero");
   amount("deposit", "value", args.value);
-  const ours = await deriveAddress(
-    addressGenerationKey(await incomingViewingKey(fvk)),
-    args.spending.recovery(args.at.pool),
-    args.at.chainId,
-    args.to.d,
-    args.to.account ?? undefined,
-  );
-  const same = (x: PaymentAddress, y: PaymentAddress) =>
-    x.chainId === y.chainId &&
-    x.authority.x === y.authority.x &&
-    x.authority.y === y.authority.y &&
-    x.nkX === y.nkX &&
-    x.viewX === y.viewX &&
-    x.handle === y.handle &&
-    x.recovery === y.recovery;
-  if (!same(ours.address, args.to.address))
-    throw new AssemblyError(
-      "deposit",
-      `address ${args.to.d} on chain ${args.at.chainId} was not issued by this spending key; deposit only to the wallet's own addresses`,
-    );
-  if (ours.account !== null) {
-    if (args.keystore === null)
-      throw new AssemblyError(
-        "deposit",
-        `address ${args.to.d} belongs to keystore account 0x${ours.account.accountId.toString(16)}; pass the keystore view that holds it`,
-      );
-    await openHeldAccount(
-      "deposit",
-      args.spending,
-      args.keystore,
-      ours.account.accountId,
-      args.at.chainId,
-    );
-  }
+  const ours = await ownAddress("deposit", args);
   const output = await depositOutput(
     fvk,
     args.reservation.lane,
@@ -1010,6 +1044,497 @@ export async function assembleJoin(
     boundParamsHash: bd.hash,
     nullifiers: [nfA, nfB],
     output,
+  };
+}
+
+/** The posting circuit takes a deposit's witness words: the partial note, its owner's keys and its ephemeral. */
+export type PostingWitness = DepositWitness;
+
+/** What a public payer escrows under and the payee's posting proves (IDarkPool.PostingTerms). */
+export interface PostingTerms {
+  readonly core: bigint;
+  readonly assetId: bigint;
+  readonly minValue: bigint;
+  /** Who takes the escrow back once the refund opens; the zero address inside an adaptor spend's completion. */
+  readonly refundTo: string;
+  readonly expiry: bigint;
+}
+
+/** A posting proof to build (`witness`) and land with its context, the partial note it posts and its terms. */
+export interface AssembledPosting extends Assembled<PostingWitness> {
+  readonly output: { output: MintedPartial; holder: NoteHolder };
+  readonly terms: PostingTerms;
+}
+
+async function postingOf(
+  at: PoolBinding,
+  fvk: SpendingKey["fullViewingKey"],
+  compliance: AffinePoint,
+  to: IssuedAddress,
+  posted: { output: MintedPartial; holder: NoteHolder },
+  terms: Omit<PostingTerms, "core">,
+): Promise<AssembledPosting> {
+  const core = posted.output.core;
+  const record = await writeSenderRecord(fvk, { kind: "posting", core }, null);
+  let params: string;
+  try {
+    params = postingActionParams(
+      core,
+      terms.assetId,
+      terms.minValue,
+      getAddress(terms.refundTo),
+      terms.expiry,
+    );
+  } catch (err) {
+    if (err instanceof BoundParamsError)
+      throw new AssemblyError("posting", err.message);
+    throw err;
+  }
+  const b = bound("posting", at, record, params);
+  return {
+    witness: {
+      boundParamsHash: b.hash,
+      compliancePk: compliance,
+      note: posted.output.note,
+      isAccount: to.address.handle !== null,
+      ak: to.address.authority,
+      handle: to.address.handle ?? 0n,
+      nkPub: await pointFromX(to.address.nkX),
+      ownerTag: to.ownerTag,
+      eph: posted.output.eph,
+    },
+    context: b.context,
+    boundParamsHash: b.hash,
+    nullifiers: [],
+    output: posted,
+    terms: { ...terms, core, refundTo: getAddress(terms.refundTo) },
+  };
+}
+
+/**
+ * A payee's posting for a public payer: a partial note to the wallet's own address `to`, under a counter its posting
+ * lane reserved (`DepositLane.openPosting`, then `reserve`), proven over the terms the payer escrows under: the asset,
+ * the least value the payee accepts, the payer's refund address and the time the posting is due by. The payee hands
+ * the payer the terms; the payer escrows (`payPosting`) and anyone lands the posting (`completePosting`). A seed-only
+ * restore finds the completed note under the posting lane's ephemeral.
+ */
+export async function assemblePayeePosting(args: {
+  spending: SpendingKey;
+  at: PoolBinding;
+  compliance: AffinePoint;
+  to: IssuedAddress;
+  keystore: KeystoreView | null;
+  reservation: DepositReservation;
+  assetId: bigint;
+  minValue: bigint;
+  refundTo: string;
+  expiry: bigint;
+}): Promise<AssembledPosting> {
+  if (args.reservation.kind !== "posting")
+    throw new AssemblyError(
+      "posting",
+      `a payee posting takes a posting lane's counter, not a ${args.reservation.kind} lane's (lane ${args.reservation.lane}, counter ${args.reservation.counter})`,
+    );
+  let refundTo: string;
+  try {
+    refundTo = getAddress(args.refundTo);
+  } catch {
+    throw new AssemblyError(
+      "posting",
+      `the refund address ${args.refundTo} is not an EVM address`,
+    );
+  }
+  if (refundTo === ZeroAddress)
+    throw new AssemblyError(
+      "posting",
+      "a public payer's refund address must be non-zero",
+    );
+  if (args.expiry === 0n)
+    throw new AssemblyError(
+      "posting",
+      "a public payer's posting needs an expiry, after which the payer's refund opens",
+    );
+  const ours = await ownAddress("posting", args);
+  const posted = await payeePostingOutput(
+    args.spending.fullViewingKey,
+    args.reservation,
+    ours,
+    args.compliance,
+  );
+  return postingOf(
+    args.at,
+    args.spending.fullViewingKey,
+    args.compliance,
+    ours,
+    posted,
+    {
+      assetId: args.assetId,
+      minValue: args.minValue,
+      refundTo,
+      expiry: args.expiry,
+    },
+  );
+}
+
+/** What `withdrawToAdaptor` takes besides the withdraw proof: the completion and one posting per core. */
+export interface AdaptorCompletion {
+  readonly data: string;
+  readonly cores: readonly CoreBound[];
+  readonly refund: string;
+  readonly expiry: bigint;
+}
+
+/**
+ * Withdraws `value` of `input` to the adaptor `target`, which `data` instructs, and completes one partial note per
+ * entry of `cores` (in core order, each asset once) from what the adaptor returns, keeping the rest as change at
+ * position 0. Core `k`'s posting goes to `to`, the address `input` sits at in its form, under the spend's posting
+ * ephemeral `k`, so a seed-only restore opens every completed note. `expiry` bounds the completion (0: none).
+ */
+export async function assembleAdaptorSpend(
+  args: SpendArgs & {
+    input: OwnedNote;
+    value: bigint;
+    target: string;
+    data: string;
+    cores: readonly { assetId: bigint; minValue: bigint }[];
+    to: IssuedAddress;
+    expiry: bigint;
+  },
+): Promise<
+  Assembled<WithdrawWitness> & {
+    change: AssembledSelfOutput;
+    completion: AdaptorCompletion;
+    postings: readonly AssembledPosting[];
+  }
+> {
+  const circuit = "withdraw";
+  const { spending, view, input } = args;
+  const fvk = spending.fullViewingKey;
+  amount(circuit, "withdraw value", args.value);
+  if (args.value > input.note.value)
+    throw new AssemblyError(
+      circuit,
+      `withdraw value ${args.value} exceeds the note's ${input.note.value}`,
+    );
+  const target = getAddress(args.target);
+  if (target === ZeroAddress)
+    throw new AssemblyError(circuit, "the adaptor must be non-zero");
+  if (args.cores.length === 0 || args.cores.length > MAX_COMPLETION_CORES)
+    throw new AssemblyError(
+      circuit,
+      `a completion takes 1 to ${MAX_COMPLETION_CORES} cores, got ${args.cores.length}`,
+    );
+  if (new Set(args.cores.map((c) => c.assetId)).size !== args.cores.length)
+    throw new AssemblyError(
+      circuit,
+      "two cores name one asset, whose gain the pool would count for both",
+    );
+  const cMint = view.ring.byX(input.note.cMintX);
+  const time = spendTime(view);
+  const parts = await spenderParts(
+    circuit,
+    spending,
+    input,
+    time,
+    args.keystore,
+    args.at,
+  );
+  const inWitness = await inputWitness(circuit, view, input);
+  const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
+  const postings: AssembledPosting[] = [];
+  for (const [k, c] of args.cores.entries())
+    postings.push(
+      await postingOf(
+        args.at,
+        fvk,
+        view.compliance,
+        args.to,
+        await adaptorPostingOutput(
+          fvk,
+          nf,
+          BigInt(k),
+          input,
+          args.to,
+          view.compliance,
+        ),
+        {
+          assetId: c.assetId,
+          minValue: c.minValue,
+          refundTo: ZeroAddress,
+          expiry: args.expiry,
+        },
+      ),
+    );
+  const change = await selfOutputOf(
+    fvk,
+    nf,
+    0n,
+    input,
+    view.compliance,
+    packParents(input.leafIndex, 0n),
+    { assetId: input.note.assetId, value: input.note.value - args.value },
+  );
+  assertDistinctCeks([
+    change.output.eph,
+    ...postings.map((p) => p.output.output.eph),
+  ]);
+  const completion: AdaptorCompletion = {
+    data: args.data,
+    cores: postings.map((p) => ({
+      core: p.terms.core,
+      assetId: p.terms.assetId,
+      minValue: p.terms.minValue,
+    })),
+    refund: ZeroAddress,
+    expiry: args.expiry,
+  };
+  let params: string;
+  try {
+    params = completionActionParams(
+      target,
+      keccak256(args.data),
+      [...completion.cores],
+      completion.refund,
+      completion.expiry,
+    );
+  } catch (err) {
+    if (err instanceof BoundParamsError)
+      throw new AssemblyError(circuit, err.message);
+    throw err;
+  }
+  const record = await writeSenderRecord(
+    fvk,
+    { kind: "spend", firstNullifier: nf, firstOutputLeaf: change.output.leaf },
+    null,
+  );
+  const b = bound(circuit, args.at, record, params);
+  const message = await withdrawMessage(
+    nf,
+    change.output.leaf,
+    args.value,
+    input.note.assetId,
+    b.hash,
+  );
+  return {
+    witness: {
+      context: contextWitness(view, time, b.hash),
+      recipient: BigInt(target),
+      withdrawValue: args.value,
+      spender: await spenderWitness(spending, parts, cMint, message),
+      input: inWitness,
+      change: selfWitness(change),
+    },
+    context: b.context,
+    boundParamsHash: b.hash,
+    nullifiers: [nf],
+    change,
+    completion,
+    postings,
+  };
+}
+
+/** What both sides of one Kage settlement sign alike (the prover's `SwapSettlementContext`). */
+export interface SwapSettlementWords {
+  readonly chainId: bigint;
+  readonly pool: string;
+  readonly settleCircuitId: bigint;
+  /** The settlement module: the only submitter either side's bound hash names. */
+  readonly settlementModule: string;
+  /** Keystore.rootWindow in seconds: a side's expiry lies within it of its proof time. */
+  readonly keystoreWindow: bigint;
+}
+
+/** A party's input and spend authority, signed over its side of the swap (the prover's `SwapSpend`). */
+export interface SwapSpendWitness {
+  readonly noteIn: Note;
+  readonly ak: AffinePoint;
+  readonly nk: bigint;
+  readonly ownerTag: bigint;
+  readonly keystore: SpendKeystoreWitness;
+  readonly cMint: AffinePoint;
+  readonly index: bigint;
+  readonly path: readonly bigint[];
+  readonly signature: { readonly r: AffinePoint; readonly z: bigint };
+}
+
+/** One side's solver fee as the settle mints it (the prover's `SwapFee`). */
+export type SwapFeeWitness = Omit<PaymentOutputWitness, "memo">;
+
+/**
+ * One party's side of a Kage swap, from the wallet's own keys: its notes (`side`, the same `settleSide` a restore
+ * re-derives), the spend it signs, its salted terms and bound hash. The taker proves its intent from `context`,
+ * `spend`, `giveValue`, `change` and `received` and hands the maker `fee` (its fee leg); the maker's settle takes its
+ * own `spend`, `received`, `change` and `fee`, both sides' minimum returns and salts. The module lands each side's
+ * `expiry` and `record`.
+ */
+export interface AssembledSwapSide {
+  readonly role: SettleRole;
+  readonly side: SettleSide;
+  readonly context: SpendContextWitness;
+  readonly spend: SwapSpendWitness;
+  readonly change: SelfOutputWitness;
+  readonly received: SelfOutputWitness;
+  readonly fee: SwapFeeWitness;
+  readonly giveValue: bigint;
+  readonly minReturn: bigint;
+  readonly salt: bigint;
+  readonly termsCommitment: bigint;
+  readonly expiry: bigint;
+  readonly record: SenderRecord;
+}
+
+/**
+ * One party's side of a Kage swap: it gives `giveValue` of `input`'s asset (its fee of `feeValue` included), takes
+ * `receivedValue` of `wantAssetId` and accepts no less than `minReturn`, and pays its fee to `solver`. `salt` must be
+ * fresh and non-zero per order (`newRequestId`); `life` is how long the side stays valid after its proof time, at
+ * most the keystore window. An account-held input spends under the account's live keystore key, and its notes keep
+ * the account's owner tag under fresh blinds, as every self output of an account spend does.
+ */
+export async function assembleSwapSide(args: {
+  spending: SpendingKey;
+  settlement: SwapSettlementWords;
+  view: SpendChainView;
+  keystore: KeystoreView | null;
+  role: SettleRole;
+  input: OwnedNote;
+  giveValue: bigint;
+  wantAssetId: bigint;
+  receivedValue: bigint;
+  minReturn: bigint;
+  feeValue: bigint;
+  solver: PaymentAddress;
+  salt: bigint;
+  life: bigint;
+}): Promise<AssembledSwapSide> {
+  const circuit = "swap";
+  const { spending, view, input, settlement } = args;
+  const fvk = spending.fullViewingKey;
+  amount(circuit, "give value", args.giveValue);
+  if (args.giveValue === 0n || args.giveValue > input.note.value)
+    throw new AssemblyError(
+      circuit,
+      `give value ${args.giveValue} must be in [1, ${input.note.value}]`,
+    );
+  if (args.life <= 0n || args.life > settlement.keystoreWindow)
+    throw new AssemblyError(
+      circuit,
+      `a side's life ${args.life} s must be in (0, keystore window ${settlement.keystoreWindow} s]`,
+    );
+  const at: PoolBinding = {
+    chainId: settlement.chainId,
+    pool: settlement.pool,
+    submitter: settlement.settlementModule,
+    expiry: 0n,
+  };
+  const cMint = view.ring.byX(input.note.cMintX);
+  const time = spendTime(view);
+  const parts = await spenderParts(
+    circuit,
+    spending,
+    input,
+    time,
+    args.keystore,
+    at,
+  );
+  const inWitness = await inputWitness(circuit, view, input);
+  const nf = await ownedNullifier(fvk, settlement.chainId, input, cMint);
+  let side: SettleSide;
+  let termsCommitment: bigint;
+  try {
+    side = await settleSide({
+      fvk,
+      role: args.role,
+      nullifier: nf,
+      spender: input,
+      compliance: view.compliance,
+      parents: packParents(input.leafIndex, 0n),
+      change: {
+        assetId: input.note.assetId,
+        value: input.note.value - args.giveValue,
+      },
+      received: { assetId: args.wantAssetId, value: args.receivedValue },
+      solver: args.solver,
+      fee: { assetId: input.note.assetId, value: args.feeValue },
+      at: { chainId: settlement.chainId, pool: settlement.pool, now: time.now },
+    });
+    termsCommitment = await swapTerms({
+      giveAssetId: input.note.assetId,
+      giveValue: args.giveValue,
+      wantAssetId: args.wantAssetId,
+      minReturn: args.minReturn,
+      feeValue: args.feeValue,
+      feePayeeOwner: await addressOwner(args.solver),
+      feePayeeTag: args.solver.viewX,
+      salt: args.salt,
+    });
+  } catch (err) {
+    if (err instanceof BoundParamsError || err instanceof AddressDecodeError)
+      throw new AssemblyError(circuit, err.message);
+    throw err;
+  }
+  assertDistinctCeks([
+    side.change.output.eph,
+    side.received.output.eph,
+    side.fee.eph,
+  ]);
+  const expiry = time.now + args.life;
+  const hash = boundParamsHash({
+    chainId: settlement.chainId,
+    pool: getAddress(settlement.pool),
+    circuitId: settlement.settleCircuitId,
+    submitter: getAddress(settlement.settlementModule),
+    expiry,
+    actionParams: swapActionParams(termsCommitment),
+    dataHash: dataHash(side.record),
+  });
+  const message =
+    args.role === "taker"
+      ? await swapIntentMessage(
+          nf,
+          side.change.output.leaf,
+          side.received.output.leaf,
+          hash,
+        )
+      : await swapSettleMessage(
+          nf,
+          side.received.output.leaf,
+          side.change.output.leaf,
+          hash,
+        );
+  const signed = await spenderWitness(spending, parts, cMint, message);
+  return {
+    role: args.role,
+    side,
+    context: contextWitness(view, time, hash),
+    spend: {
+      noteIn: inWitness.note,
+      ak: signed.ak,
+      nk: signed.nk,
+      ownerTag: signed.ownerTag,
+      keystore: signed.keystore,
+      cMint: signed.cMint,
+      index: inWitness.index,
+      path: inWitness.path,
+      signature: signed.signature,
+    },
+    change: selfWitness(side.change),
+    received: selfWitness(side.received),
+    fee: {
+      note: side.fee.note,
+      eph: side.fee.eph,
+      payeeIsAccount: args.solver.handle !== null,
+      payeeAk: args.solver.authority,
+      payeeHandle: args.solver.handle ?? 0n,
+      payeeNkX: args.solver.nkX,
+      payeeOwnerTag: await addressOwnerTag(args.solver),
+      payeeView: await pointFromX(args.solver.viewX),
+    },
+    giveValue: args.giveValue,
+    minReturn: args.minReturn,
+    salt: args.salt,
+    termsCommitment,
+    expiry,
+    record: side.record,
   };
 }
 

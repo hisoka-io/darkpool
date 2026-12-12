@@ -1,8 +1,17 @@
 import { Fr } from "@aztec/foundation/fields";
+import { keccak256 } from "ethers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { newSeededTree } from "../merkle/genesis";
 import type { LeanIMT } from "../merkle/LeanIMT";
-import { boundParamsHash, timeWord, withdrawActionParams } from "../note/bound";
+import {
+  boundParamsHash,
+  completionActionParams,
+  postingActionParams,
+  swapActionParams,
+  swapTerms,
+  timeWord,
+  withdrawActionParams,
+} from "../note/bound";
 import { NOW_GRID } from "../keystore/constants";
 import {
   fixedBase,
@@ -13,6 +22,8 @@ import {
 import {
   joinMessage,
   splitMessage,
+  swapIntentMessage,
+  swapSettleMessage,
   transferMessage,
   withdrawMessage,
 } from "../note/message";
@@ -20,6 +31,7 @@ import {
   accountOwner,
   addressHandle,
   keyOwner,
+  noteCore,
   NOTE_VERSION,
 } from "../note/note";
 import { dataHash } from "../note/record";
@@ -59,8 +71,11 @@ import {
   InMemoryDepositCounters,
 } from "../state";
 import {
+  assembleAdaptorSpend,
   assembleDeposit,
   assembleJoin,
+  assemblePayeePosting,
+  assembleSwapSide,
   assembleSplit,
   assembleTransfer,
   assembleWithdraw,
@@ -71,8 +86,15 @@ import {
   type KeystoreView,
   type OwnedNote,
   type PoolBinding,
+  SETTLE_POSITIONS,
   type SpendChainView,
 } from "../tx";
+import {
+  adaptorPostingEphemeral,
+  changeEphemeral,
+  payeePostingEphemeral,
+  transactionSecrets,
+} from "../keys/ephemeral";
 
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -1157,5 +1179,370 @@ describe("spend assembly", () => {
     await expect(
       join([note, { ...deposited, note: { ...deposited.note, assetId: 7n } }]),
     ).rejects.toThrow(/two assets/);
+  });
+
+  it("a payee posting proves a partial note to its own address under its posting lane's ephemeral, over the payer's terms", async () => {
+    const lane = DepositLane.openPosting(
+      new InMemoryDepositCounters(),
+      0n,
+      null,
+    );
+    const reservation = await lane.reserve();
+    const refundTo = "0x00000000000000000000000000000000000000cc";
+    const posting = await assemblePayeePosting({
+      spending: alice,
+      at: AT,
+      compliance: chain.ring.current().key,
+      to: a0,
+      keystore: null,
+      reservation,
+      assetId: ASSET,
+      minValue: 25n,
+      refundTo,
+      expiry: NOW + 3_600n,
+    });
+    const w = posting.witness;
+    expect(w.note.assetId).toBe(0n);
+    expect(w.note.value).toBe(0n);
+    expect(w.note.parents).toBe(0n);
+    expect(w.note.owner).toBe(a0.owner);
+    expect(w.ownerTag).toBe(a0.ownerTag);
+    expect(w.eph).toBe(
+      await payeePostingEphemeral(alice.fullViewingKey, CHAIN, 0n, 0n),
+    );
+    expect(posting.terms.core).toBe(await noteCore(w.note));
+    expect(w.boundParamsHash).toBe(
+      boundParamsHash({
+        chainId: CHAIN,
+        pool: POOL,
+        circuitId: CIRCUIT_ID.posting,
+        submitter: AT.submitter,
+        expiry: 0n,
+        actionParams: postingActionParams(
+          posting.terms.core,
+          ASSET,
+          25n,
+          refundTo,
+          NOW + 3_600n,
+        ),
+        dataHash: dataHash(posting.context.record),
+      }),
+    );
+    const base = {
+      spending: alice,
+      at: AT,
+      compliance: chain.ring.current().key,
+      to: a0,
+      keystore: null,
+      assetId: ASSET,
+      minValue: 25n,
+      refundTo,
+      expiry: NOW + 3_600n,
+    };
+    await expect(
+      assemblePayeePosting({
+        ...base,
+        reservation: await laneOf(alice).reserve(),
+      }),
+    ).rejects.toThrow(/takes a posting lane's counter, not a deposit lane's/);
+    await expect(
+      assemblePayeePosting({
+        ...base,
+        reservation: await lane.reserve(),
+        refundTo: "0x0000000000000000000000000000000000000000",
+      }),
+    ).rejects.toThrow(/refund address must be non-zero/);
+    await expect(
+      assemblePayeePosting({
+        ...base,
+        reservation: await lane.reserve(),
+        refundTo: "0x12",
+      }),
+    ).rejects.toThrow(/refund address 0x12 is not an EVM address/);
+    await expect(
+      assemblePayeePosting({
+        ...base,
+        reservation: await lane.reserve(),
+        expiry: 0n,
+      }),
+    ).rejects.toThrow(/needs an expiry/);
+    await expect(
+      assemblePayeePosting({
+        ...base,
+        reservation: await lane.reserve(),
+        to: bWrap,
+      }),
+    ).rejects.toThrow(/was not issued by this spending key; post only/);
+  });
+
+  it("an adaptor spend posts each core to the spender's own address under the spend's posting ephemerals, bound by its completion", async () => {
+    const target = "0x00000000000000000000000000000000000000a9";
+    const data = "0x1234";
+    const OTHER = ASSET + 1n;
+    const spend = await assembleAdaptorSpend({
+      spending: alice,
+      at: AT,
+      view: chain.view(),
+      keystore: null,
+      input: deposited,
+      value: 400n,
+      target,
+      data,
+      cores: [
+        { assetId: OTHER, minValue: 7n },
+        { assetId: ASSET, minValue: 0n },
+      ],
+      to: a0,
+      expiry: 0n,
+    });
+    const tx = await transactionSecrets(
+      alice.fullViewingKey,
+      spend.nullifiers[0],
+    );
+    for (const [k, p] of spend.postings.entries()) {
+      expect(p.witness.eph).toBe(await adaptorPostingEphemeral(tx, BigInt(k)));
+      expect(p.witness.note.owner).toBe(a0.owner);
+      expect(p.terms.refundTo).toBe(
+        "0x0000000000000000000000000000000000000000",
+      );
+      expect(p.context.record).not.toEqual(spend.context.record);
+    }
+    expect(spend.completion.cores.map((c) => c.assetId)).toEqual([
+      OTHER,
+      ASSET,
+    ]);
+    expect(spend.witness.recipient).toBe(BigInt(target));
+    expect(spend.witness.change.eph).toBe(await changeEphemeral(tx, 0n));
+    expect(spend.witness.change.note.value).toBe(deposited.note.value - 400n);
+    const b = boundParamsHash({
+      chainId: CHAIN,
+      pool: POOL,
+      circuitId: CIRCUIT_ID.withdraw,
+      submitter: AT.submitter,
+      expiry: 0n,
+      actionParams: completionActionParams(
+        target,
+        keccak256(data),
+        [...spend.completion.cores],
+        "0x0000000000000000000000000000000000000000",
+        0n,
+      ),
+      dataHash: dataHash(spend.context.record),
+    });
+    expect(spend.boundParamsHash).toBe(b);
+    const m = await withdrawMessage(
+      spend.nullifiers[0],
+      spend.change.output.leaf,
+      400n,
+      ASSET,
+      b,
+    );
+    expect(
+      await schnorrVerify(
+        spend.witness.spender.ak,
+        {
+          r: spend.witness.spender.signature.r,
+          z: spend.witness.spender.signature.z,
+        },
+        m,
+      ),
+    ).toBe(true);
+    const base = {
+      spending: alice,
+      at: AT,
+      view: chain.view(),
+      keystore: null,
+      input: deposited,
+      value: 1n,
+      target,
+      data,
+      to: a0,
+      expiry: 0n,
+    };
+    await expect(assembleAdaptorSpend({ ...base, cores: [] })).rejects.toThrow(
+      /takes 1 to 4 cores, got 0/,
+    );
+    await expect(
+      assembleAdaptorSpend({
+        ...base,
+        cores: [1n, 2n, 3n, 4n, 5n].map((assetId) => ({
+          assetId,
+          minValue: 0n,
+        })),
+      }),
+    ).rejects.toThrow(/takes 1 to 4 cores, got 5/);
+    await expect(
+      assembleAdaptorSpend({
+        ...base,
+        cores: [
+          { assetId: ASSET, minValue: 0n },
+          { assetId: ASSET, minValue: 1n },
+        ],
+      }),
+    ).rejects.toThrow(/two cores name one asset/);
+    await expect(
+      assembleAdaptorSpend({
+        ...base,
+        cores: [{ assetId: ASSET, minValue: 0n }],
+        to: bWrap,
+      }),
+    ).rejects.toThrow(/an adaptor posting goes to the spender's own address/);
+  });
+
+  it("a swap side from an account-held note: the keystore spend, the account's owner tag on its notes, and the signed side", async () => {
+    const reg = await registerKeystoreAccount(
+      alice,
+      { chainId: CHAIN, keystore: KEYSTORE, n: 3n, slot: 29n },
+      2n,
+    );
+    await chain.ks.set(29n, await leafHash(reg.leaf));
+    const onAccount = await deriveAddress(
+      addressGenerationKey(await incomingViewingKey(alice.fullViewingKey)),
+      alice.recovery(POOL),
+      CHAIN,
+      6n,
+      reg.ref,
+    );
+    const held: KeystoreView = {
+      account: () => ({
+        registeredAt: KEYSTORE,
+        n: 3n,
+        slot: 29n,
+        leaf: reg.leaf,
+        path: chain.ks.path(29n),
+      }),
+    };
+    const note = await depositTo(alice, onAccount, 90n, held);
+    const settlement = {
+      chainId: CHAIN,
+      pool: POOL,
+      settleCircuitId: 32n,
+      settlementModule: "0x00000000000000000000000000000000000000d7",
+      keystoreWindow: 21_600n,
+    };
+    const WANT = ASSET + 9n;
+    const side = (role: "taker" | "maker", life = 3_600n) =>
+      assembleSwapSide({
+        spending: alice,
+        settlement,
+        view: chain.view(),
+        keystore: held,
+        role,
+        input: note,
+        giveValue: 60n,
+        wantAssetId: WANT,
+        receivedValue: 40n,
+        minReturn: 35n,
+        feeValue: 2n,
+        solver: bWrap.address,
+        salt: 0x5a17n,
+        life,
+      });
+    const taker = await side("taker");
+    expect(taker.spend.keystore.isAccount).toBe(true);
+    expect(taker.spend.keystore.accSecret).toBe(
+      await alice.keystoreSecret(CHAIN, KEYSTORE, 3n),
+    );
+    expect(taker.spend.ownerTag).toBe(onAccount.ownerTag);
+    for (const [o, w] of [
+      [taker.side.change, taker.change],
+      [taker.side.received, taker.received],
+    ] as const) {
+      if (o.holder.kind !== "account") throw new Error("left the account");
+      expect(o.holder.ownerTag).toBe(onAccount.ownerTag);
+      expect(w.blind).toBe(o.holder.blind);
+      expect(w.note.owner).toBe(
+        await accountOwner(
+          await addressHandle(reg.leaf.accountId, o.holder.blind),
+          onAccount.address.nkX,
+          onAccount.ownerTag,
+        ),
+      );
+    }
+    expect(taker.change.note.value).toBe(30n);
+    expect(taker.received.note).toMatchObject({ assetId: WANT, value: 40n });
+    expect(taker.fee.note).toMatchObject({ assetId: ASSET, value: 2n });
+    const tx = await transactionSecrets(
+      alice.fullViewingKey,
+      taker.side.nullifier,
+    );
+    expect(taker.change.eph).toBe(
+      await changeEphemeral(tx, SETTLE_POSITIONS.taker.change),
+    );
+    const terms = await swapTerms({
+      giveAssetId: ASSET,
+      giveValue: 60n,
+      wantAssetId: WANT,
+      minReturn: 35n,
+      feeValue: 2n,
+      feePayeeOwner: bWrap.owner,
+      feePayeeTag: bWrap.address.viewX,
+      salt: 0x5a17n,
+    });
+    expect(taker.termsCommitment).toBe(terms);
+    expect(taker.expiry).toBe(NOW + 3_600n);
+    const bound = boundParamsHash({
+      chainId: CHAIN,
+      pool: POOL,
+      circuitId: 32n,
+      submitter: settlement.settlementModule,
+      expiry: NOW + 3_600n,
+      actionParams: swapActionParams(terms),
+      dataHash: dataHash(taker.record),
+    });
+    expect(taker.context.boundParamsHash).toBe(bound);
+    const signed = (m: bigint) =>
+      schnorrVerify(
+        taker.spend.ak,
+        { r: taker.spend.signature.r, z: taker.spend.signature.z },
+        m,
+      );
+    expect(
+      await signed(
+        await swapIntentMessage(
+          taker.side.nullifier,
+          taker.side.change.output.leaf,
+          taker.side.received.output.leaf,
+          bound,
+        ),
+      ),
+    ).toBe(true);
+    const maker = await side("maker");
+    expect(maker.change.eph).toBe(
+      await changeEphemeral(tx, SETTLE_POSITIONS.maker.change),
+    );
+    expect(
+      await schnorrVerify(
+        maker.spend.ak,
+        { r: maker.spend.signature.r, z: maker.spend.signature.z },
+        await swapSettleMessage(
+          maker.side.nullifier,
+          maker.side.received.output.leaf,
+          maker.side.change.output.leaf,
+          maker.context.boundParamsHash,
+        ),
+      ),
+    ).toBe(true);
+    await expect(side("taker", 21_601n)).rejects.toThrow(
+      /life 21601 s must be in \(0, keystore window 21600 s\]/,
+    );
+    await expect(
+      assembleSwapSide({
+        spending: alice,
+        settlement,
+        view: chain.view(),
+        keystore: null,
+        role: "taker",
+        input: note,
+        giveValue: 60n,
+        wantAssetId: WANT,
+        receivedValue: 40n,
+        minReturn: 35n,
+        feeValue: 2n,
+        solver: bWrap.address,
+        salt: 0x5a17n,
+        life: 3_600n,
+      }),
+    ).rejects.toThrow(/pass the keystore view/);
   });
 });

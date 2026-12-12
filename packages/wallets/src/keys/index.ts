@@ -10,8 +10,11 @@ export {
   addressGenerationKey,
   AddressMismatchError,
   addressNullifierScalar,
+  type AddressPoints,
+  addressPoints,
   type AddressTweaks,
   addressTweaks,
+  addressViewScalar,
   type AddressViewingKey,
   addressViewingKey,
   assertNoteMatchesAddress,
@@ -44,3 +47,4 @@ export * from "./keystoreAccount.js";
 export * from "./scan.js";
 export * from "./wots.js";
 export * from "./exports.js";
+export * from "./recoveryTable.js";

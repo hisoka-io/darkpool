@@ -50,6 +50,16 @@ export const KEY_LABELS = {
   DIV_RECOVERY: entry("DIV_RECOVERY", "hisoka.howl.div.recovery", 5),
   RECOVERY_SEED: entry("RECOVERY_SEED", "hisoka.howl.key.recovery.seed", 1),
   GROUP_RECOVERY: entry("GROUP_RECOVERY", "hisoka.howl.group.recovery", 4),
+  RECOVERY_TABLE_HEAD: entry(
+    "RECOVERY_TABLE_HEAD",
+    "hisoka.howl.recovery.table.head",
+    6,
+  ),
+  RECOVERY_TABLE_STEP: entry(
+    "RECOVERY_TABLE_STEP",
+    "hisoka.howl.recovery.table.step",
+    3,
+  ),
   TX_OUT: entry("TX_OUT", "hisoka.howl.tx.out", 2),
   TX_INT: entry("TX_INT", "hisoka.howl.tx.int", 2),
   OUT_EPH: entry("OUT_EPH", "hisoka.howl.eph.out", 3),

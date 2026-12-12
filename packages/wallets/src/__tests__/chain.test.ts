@@ -376,7 +376,7 @@ describe("pool history from chain logs", () => {
     ).toEqual(recorded);
   });
 
-  it("refuses a keystore adoption and a reinitialization, after which spends may read a keystore this reader does not", async () => {
+  it("refuses a reinitialization, after which spends may read a keystore this reader does not, and reads an adoption only with the adopted keystore's root", async () => {
     const next = lastBlock(logs) + 1;
     const at = (index: number, name: string, args: unknown[]): ChainLog => ({
       address: POOL,
@@ -398,7 +398,7 @@ describe("pool history from chain logs", () => {
         ]),
       ]),
     ).rejects.toThrow(
-      /a KeystoreAdopted of 0x0{38}[fF]5 at block \d+ log 0: spends read that keystore from then on/,
+      /adopted keystore 0x0{38}[fF]5; pass failoverKeystoreRoot/,
     );
     await expect(read([at(0, "Initialized", [3n])])).rejects.toThrow(
       /the pool reinitialized to version 3 at block \d+ log 0/,
@@ -418,7 +418,7 @@ describe("pool history from chain logs", () => {
     await expect(
       readPoolHistory(logSource([...logs, failover], 1_000), all),
     ).rejects.toThrow(
-      /the pool failed over to keystore 0x0{38}[fF]5; pass failoverKeystoreRoot/,
+      /the pool failed over to or adopted keystore 0x0{38}[fF]5; pass failoverKeystoreRoot/,
     );
     const read = await readPoolHistory(logSource([...logs, failover], 1_000), {
       ...all,
@@ -439,7 +439,7 @@ describe("pool history from chain logs", () => {
         failoverKeystoreRoot: async () => EMPTY_ROOT + 1n,
       }),
     ).rejects.toThrow(
-      /failover keystore 0x0{38}[fF]5 does not replay, so this reader stops; on chain, notes a key owns spend with no keystore and are unaffected/,
+      /failover or adopted keystore 0x0{38}[fF]5 does not replay, so this reader stops; on chain, notes a key owns spend with no keystore and are unaffected/,
     );
   });
 });

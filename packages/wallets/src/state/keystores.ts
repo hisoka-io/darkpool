@@ -1,6 +1,7 @@
 /**
  * Every keystore a pool's spends have read: the keystore set at initialize, then each keystore the pool failed over to
- * (`KeystoreFailover`). A failover keystore that is a SeededKeystore continues its predecessor's tree from `seedRoot`,
+ * (`KeystoreFailover`) or adopted (`KeystoreAdopted`). A successor that is a SeededKeystore continues its predecessor's
+ * tree from `seedRoot`,
  * so its tree is the predecessor's events up to the one that wrote that root, then its own events. Accounts keep their
  * slot and leaf across that continuation; an account registered on the successor exists there alone.
  */
@@ -29,7 +30,7 @@ export interface TrustedKeystore {
 
 /**
  * The keystores the history trusted, in the order the pool first named them: the keystore set at initialize, then each
- * failover keystore. Refuses a failover keystore seeded from a keystore the pool never trusted, or from a root its
+ * failover or adopted keystore. Refuses a failover keystore seeded from a keystore the pool never trusted, or from a root its
  * predecessor never wrote, since its tree could not be rebuilt from the history.
  */
 export function trustedKeystores(history: PoolHistory): TrustedKeystore[] {
@@ -76,6 +77,14 @@ export function trustedKeystores(history: PoolHistory): TrustedKeystore[] {
     });
   }
   return out;
+}
+
+/** The keystore the pool's spends read outside a failover at the history's last block: the last one it adopted, else
+ *  the one set at initialize. */
+export function baseKeystore(history: PoolHistory): string {
+  return getAddress(
+    history.adoptedKeystores?.at(-1) ?? history.keystore.address,
+  );
 }
 
 /** The tree of `keystore` at the history's last block, checked against its root: the path source for a spend while

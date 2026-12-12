@@ -20,6 +20,12 @@
  *   that is the wallet's, at any position: that party's self notes under its own `tau_int` at their statement
  *   positions, its fee through the module's party records; a settlement in which none of them opens is held apart.
  *   A fee note paid to one of the wallet's addresses is found under its tag like any payment.
+ *
+ * `restoreViewing` runs the same restore from a full viewing key and a source of recovery words, with the keystore
+ * part skipped (a viewing key derives no `acc_secret`): a viewing tier with its recovery table, or a group from its
+ * viewing secrets and closed words. A note found at an index the words do not cover is held apart as unconfirmed, and
+ * its spends are still followed (the nullifier needs only `nk` and the address index): every output of such a spend is
+ * held apart, its change as unconfirmed and followed in turn, so a gap in the words never hides a spend.
  */
 import { getAddress } from "ethers";
 import {
@@ -29,7 +35,7 @@ import {
   unwrapCek,
 } from "../note/cipher.js";
 import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
-import { accountOwner, addressHandle } from "../note/note.js";
+import { accountOwner, addressHandle, nullifier } from "../note/note.js";
 import {
   accountId as keystoreAccountId,
   keyCommit,
@@ -37,15 +43,23 @@ import {
   leafHash,
 } from "../keystore/leaf.js";
 import {
+  type AddressIndex,
   addressGenerationKey,
-  addressViewingKey,
+  addressNullifierScalar,
+  addressPoints,
+  addressViewScalar,
   deriveAddress,
   type FullViewingKey,
   incomingViewingKey,
   type IssuedAddress,
+  type KeystoreAccountRef,
   type RecoveryWords,
   type SpendingKey,
 } from "../keys/account.js";
+import {
+  RecoveryWordMissingError,
+  RecoveryWordTable,
+} from "../keys/recoveryTable.js";
 import {
   adaptorPostingEphemeral,
   changeBlind,
@@ -119,12 +133,17 @@ export interface RestoredSentPayment {
  *  for that spend's cores (a posting another tool proved), so its leaf is found and held here. `SETTLEMENT_OUTPUT`:
  *  an output of a module settlement that spent one of this wallet's notes, when none of the action's notes opens under
  *  that note's own seed-derived ephemerals (a party that did not derive them): every output is held, so the spent
- *  input never reads as a silent loss. */
+ *  input never reads as a silent loss. `OWNER_UNCONFIRMED`: a note found at an address whose recovery word the restore
+ *  was not given (a viewing tier's table does not cover it), so its owner cannot be checked: found, never counted.
+ *  `UNCONFIRMED_SPEND_OUTPUT`: an output of a spend of an `OWNER_UNCONFIRMED` note that is not its own change (a
+ *  payment, a fee, a completed note, another party's settlement note): the restore cannot place it, so it is held. */
 export type HeldApartReason =
   | "OWNER_NOT_THIS_ADDRESS"
+  | "OWNER_UNCONFIRMED"
   | "DOES_NOT_OPEN"
   | "PARTIAL_NOTE"
-  | "SETTLEMENT_OUTPUT";
+  | "SETTLEMENT_OUTPUT"
+  | "UNCONFIRMED_SPEND_OUTPUT";
 
 /** A row found under one of the wallet's tags or ephemerals that is not a plain note of it: a payer crossing tags
  *  (the Janus check), a row that does not open, or a note to an account the restore did not find. Never shown as a
@@ -135,6 +154,8 @@ export interface HeldApartRow {
   readonly leafIndex: bigint;
   readonly d: bigint | null;
   readonly reason: HeldApartReason;
+  /** For an `OWNER_UNCONFIRMED` note the restore found spent: the action that spent it. */
+  readonly spentIn?: number;
 }
 
 /**
@@ -350,19 +371,65 @@ export interface AccountView {
   readonly words: RecoveryWords;
 }
 
+/** What a viewing restore reads the history under: the number it reports as `account` (a seed account, or a group's
+ *  copy key index), the recovery words of its addresses on the history's pool, and the keystore accounts whose address
+ *  forms it scans. */
+export interface ViewingScope {
+  readonly account: bigint;
+  readonly words: RecoveryWords;
+  readonly accounts: readonly KeystoreAccountRef[];
+}
+
+/** An address form the scan derived: its index and points, and the issued address when its recovery word is known. */
+interface ScannedForm {
+  readonly at: AddressIndex;
+  readonly nkX: bigint;
+  readonly viewX: bigint;
+  readonly issued: IssuedAddress | null;
+}
+
+// The words a restore reads `history` under must name its pool, and a recovery table its chain.
+function assertWordsFor(words: RecoveryWords, history: PoolHistory): void {
+  assertPoolHistory(history);
+  if (getAddress(words.pool) !== getAddress(history.pool))
+    throw new PoolHistoryError(
+      `the recovery words belong to pool ${getAddress(words.pool)}, the history to pool ${getAddress(history.pool)}`,
+    );
+  if (
+    words instanceof RecoveryWordTable &&
+    words.scope.chainId !== history.chainId
+  )
+    throw new PoolHistoryError(
+      `the recovery table covers chain ${words.scope.chainId}, the history is of chain ${history.chainId}`,
+    );
+}
+
+function scopeOf(
+  account: bigint,
+  words: RecoveryWords,
+  keystoreAccounts: readonly RestoredKeystoreAccount[],
+): ViewingScope {
+  return {
+    account,
+    words,
+    accounts: [...new Set(keystoreAccounts.map((k) => k.leaf.accountId))].map(
+      (accountId) => ({ accountId }),
+    ),
+  };
+}
+
 export async function restoreAccount(
   spending: SpendingKey,
   history: PoolHistory,
 ): Promise<RestoredAccount> {
-  assertPoolHistory(history);
-  return restoreFromView(
-    {
-      account: spending.account,
-      fvk: spending.fullViewingKey,
-      words: spending.recovery(history.pool),
-    },
-    await restoreKeystoreAccounts(spending, history),
+  const words = spending.recovery(history.pool);
+  assertWordsFor(words, history);
+  const keystoreAccounts = await restoreKeystoreAccounts(spending, history);
+  return restoreNotes(
+    spending.fullViewingKey,
+    scopeOf(spending.account, words, keystoreAccounts),
     history,
+    keystoreAccounts,
   );
 }
 
@@ -376,13 +443,35 @@ export async function restoreFromView(
   keystoreAccounts: readonly RestoredKeystoreAccount[],
   history: PoolHistory,
 ): Promise<RestoredAccount> {
-  assertPoolHistory(history);
-  if (getAddress(view.words.pool) !== getAddress(history.pool))
-    throw new PoolHistoryError(
-      `the recovery words are for pool ${getAddress(view.words.pool)}, the history was read from ${getAddress(history.pool)}`,
-    );
+  assertWordsFor(view.words, history);
+  return restoreNotes(
+    view.fvk,
+    scopeOf(view.account, view.words, keystoreAccounts),
+    history,
+    keystoreAccounts,
+  );
+}
+
+/**
+ * The restore of `restoreAccount` from a full viewing key: notes, addresses, deposit and posting lanes and sent
+ * payments, with no keystore accounts. `scope.words` must name the history's pool.
+ */
+export async function restoreViewing(
+  fvk: FullViewingKey,
+  scope: ViewingScope,
+  history: PoolHistory,
+): Promise<RestoredAccount> {
+  assertWordsFor(scope.words, history);
+  return restoreNotes(fvk, scope, history, []);
+}
+
+async function restoreNotes(
+  fvk: FullViewingKey,
+  scope: ViewingScope,
+  history: PoolHistory,
+  keystoreAccounts: readonly RestoredKeystoreAccount[],
+): Promise<RestoredAccount> {
   const ring = ComplianceKeyRing.from(history.complianceKeys);
-  const fvk: FullViewingKey = view.fvk;
   const ivk = await incomingViewingKey(fvk);
   const gen = addressGenerationKey(ivk);
 
@@ -466,24 +555,44 @@ export async function restoreFromView(
   });
 
   const depositNkX = new Set(deposits.map((f) => f.opened.nkX));
-  const accountRefs = [
-    ...new Set(keystoreAccounts.map((k) => k.leaf.accountId)),
-  ].map((accountId) => ({ accountId }));
-  const words = view.words;
-  const formsAt = new Map<bigint, IssuedAddress[]>();
+  const formOf = async (
+    d: bigint,
+    ref?: KeystoreAccountRef,
+  ): Promise<ScannedForm> => {
+    const at: AddressIndex = {
+      chainId: history.chainId,
+      d,
+      account: ref ?? null,
+    };
+    try {
+      const issued = await deriveAddress(
+        gen,
+        scope.words,
+        history.chainId,
+        d,
+        ref,
+      );
+      return {
+        at,
+        nkX: issued.address.nkX,
+        viewX: issued.address.viewX,
+        issued,
+      };
+    } catch (err) {
+      if (!(err instanceof RecoveryWordMissingError)) throw err;
+      const points = await addressPoints(gen, at);
+      return { at, nkX: points.nkX, viewX: points.viewX, issued: null };
+    }
+  };
+  const formsAt = new Map<bigint, ScannedForm[]>();
   const addressScan = await scanToGap("address", async (d) => {
     const forms = [
-      await deriveAddress(gen, words, history.chainId, d),
-      ...(await Promise.all(
-        accountRefs.map((ref) =>
-          deriveAddress(gen, words, history.chainId, d, ref),
-        ),
-      )),
+      await formOf(d),
+      ...(await Promise.all(scope.accounts.map((ref) => formOf(d, ref)))),
     ];
     formsAt.set(d, forms);
     return forms.some(
-      (f) =>
-        paymentsByTag.has(f.address.viewX) || depositNkX.has(f.address.nkX),
+      (f) => paymentsByTag.has(f.viewX) || depositNkX.has(f.nkX),
     );
   });
 
@@ -514,29 +623,30 @@ export async function restoreFromView(
     return note;
   };
 
+  const unconfirmed: { found: FoundNote; form: ScannedForm }[] = [];
   for (const d of addressScan.used) {
     for (const form of formsAt.get(d) ?? []) {
+      const issued = form.issued;
       const place = (found: FoundNote) => {
-        if (found.opened.note.owner !== form.owner)
+        if (issued === null) {
+          hold(found.at, d, "OWNER_UNCONFIRMED");
+          unconfirmed.push({ found, form });
+        } else if (found.opened.note.owner !== issued.owner)
           hold(found.at, d, "OWNER_NOT_THIS_ADDRESS");
-        else accept(found, d, form, holderOf(form));
+        else accept(found, d, issued, holderOf(issued));
       };
-      const payments = paymentsByTag.get(form.address.viewX) ?? [];
+      const payments = paymentsByTag.get(form.viewX) ?? [];
       if (payments.length > 0) {
-        const { vd } = await addressViewingKey(ivk, form);
+        const vd = await addressViewScalar(ivk, form.at);
         for (const at of payments) {
           const cek = await unwrapCek(at.row.cekWrap, vd, at.row.ephX);
-          const opened = await ring.open(
-            async () => cek,
-            at.row,
-            form.address.nkX,
-          );
+          const opened = await ring.open(async () => cek, at.row, form.nkX);
           if (opened === null) hold(at, d, "DOES_NOT_OPEN");
           else place({ ...opened, at, origin: "received" });
         }
       }
       for (const found of deposits)
-        if (found.opened.nkX === form.address.nkX) place(found);
+        if (found.opened.nkX === form.nkX) place(found);
     }
   }
   const placedDeposits = new Set(notes.map((n) => n.leafIndex));
@@ -692,11 +802,11 @@ export async function restoreFromView(
       if (row.kind === "completed") {
         const form = (formsAt.get(spender.d) ?? []).find(
           (f) =>
-            (f.account?.accountId ?? null) ===
+            (f.at.account?.accountId ?? null) ===
             (spender.holder.kind === "account"
               ? spender.holder.accountId
               : null),
-        );
+        )?.issued;
         let posted: bigint | null = null;
         for (let k = 0n; k < BigInt(MAX_COMPLETION_CORES); k++) {
           const eph = await adaptorPostingEphemeral(tx, k);
@@ -704,6 +814,10 @@ export async function restoreFromView(
         }
         if (posted === null || form === undefined) {
           hold(at, spender.d, "PARTIAL_NOTE");
+          continue;
+        }
+        if (form === null) {
+          hold(at, spender.d, "OWNER_UNCONFIRMED");
           continue;
         }
         const eph = posted;
@@ -738,11 +852,79 @@ export async function restoreFromView(
     }
   }
 
+  const heldSpentIn = new Map<bigint, number>();
+  const placed = (leafIndex: bigint) =>
+    notes.some((n) => n.leafIndex === leafIndex) ||
+    sent.some((x) => x.leafIndex === leafIndex) ||
+    heldApart.some((h) => h.leafIndex === leafIndex);
+  // A spend another input leads: its outputs follow that input, and once every queued note is followed the rows it
+  // left unplaced are held.
+  const ledByAnother: { i: number; d: bigint }[] = [];
+  for (let next = 0; next < unconfirmed.length; next++) {
+    const { found, form } = unconfirmed[next];
+    const d = form.at.d;
+    const nf = await nullifier(
+      await addressNullifierScalar(fvk, form.at),
+      ring.byX(found.opened.note.cMintX),
+      found.opened.note.psi,
+      found.at.row.leafIndex,
+    );
+    const i = spentBy.get(nf);
+    if (i === undefined) continue;
+    heldSpentIn.set(found.at.row.leafIndex, i);
+    const action = history.actions[i];
+    const settle = action.circuit === "settle";
+    if (!settle && action.nullifiers[0] !== nf) {
+      ledByAnother.push({ i, d });
+      continue;
+    }
+    const tx = await transactionSecrets(fvk, nf);
+    const rest: OutputRow[] = [];
+    let own = 0;
+    for (const row of action.outputs) {
+      if (placed(row.leafIndex)) continue;
+      if (row.kind === "self") {
+        const eph = await changeEphemeral(tx, row.position);
+        if ((await fixedBase(eph)).x === row.ephX) {
+          const at = { action: i, row };
+          const change = await ring.open(
+            (key) => cekFor(eph, key),
+            row,
+            form.nkX,
+          );
+          own++;
+          if (change === null) hold(at, d, "DOES_NOT_OPEN");
+          else {
+            hold(at, d, "OWNER_UNCONFIRMED");
+            unconfirmed.push({
+              found: {
+                ...change,
+                at,
+                origin: settle ? "settlement" : "change",
+              },
+              form,
+            });
+          }
+          continue;
+        }
+      }
+      rest.push(row);
+    }
+    // In a settlement the rows that are not this party's own belong to the other party once one of its own opened.
+    if (!settle || own === 0)
+      for (const row of rest)
+        hold({ action: i, row }, d, "UNCONFIRMED_SPEND_OUTPUT");
+  }
+  for (const { i, d } of ledByAnother)
+    for (const row of history.actions[i].outputs)
+      if (!placed(row.leafIndex))
+        hold({ action: i, row }, d, "UNCONFIRMED_SPEND_OUTPUT");
+
   const byLeaf = (a: { leafIndex: bigint }, b: { leafIndex: bigint }) =>
     a.leafIndex < b.leafIndex ? -1 : a.leafIndex > b.leafIndex ? 1 : 0;
   const lastOutput = history.actions.flatMap((a) => a.outputs).at(-1);
   return {
-    account: view.account,
+    account: scope.account,
     throughLeaf: lastOutput?.leafIndex ?? 0n,
     addresses: [...formsSeen.values()].sort((a, b) =>
       a.d < b.d ? -1 : a.d > b.d ? 1 : 0,
@@ -752,7 +934,14 @@ export async function restoreFromView(
       .map((n) => ({ ...n, spentIn: spentIn.get(n.leafIndex) ?? null }))
       .sort(byLeaf),
     sent: sent.sort(byLeaf),
-    heldApart: heldApart.sort(byLeaf),
+    heldApart: heldApart
+      .map((h) => {
+        const spent = heldSpentIn.get(h.leafIndex);
+        return spent === undefined || h.reason !== "OWNER_UNCONFIRMED"
+          ? h
+          : { ...h, spentIn: spent };
+      })
+      .sort(byLeaf),
     keystoreAccounts: [...keystoreAccounts],
     depositLanes,
     postingLanes,

@@ -4,6 +4,7 @@
 import {
   type Commitment,
   type FeldmanReveal,
+  type GroupAckRecord,
   type GjkrKeyShare,
   type GroupDeployment,
   type GroupPost,
@@ -21,6 +22,7 @@ import {
   gjkrReveal,
   gjkrTranscriptDigest,
   groupCommitment,
+  InMemoryGroupAckRecord,
   grumpkinCiphersuite as cs,
   messageAfterCopyCheck,
   signShare,
@@ -160,15 +162,21 @@ export interface LocalGroupCreation extends LocalGroupDkg {
   readonly secret: bigint;
 }
 
-/** Every member acks its copy, then `signers` sign, each checking its copy and every member's ack first. */
+/** Every member acks its copy under its own ack record (`acks`, in member order), then `signers` sign, each checking
+ *  its copy and every member's ack first. */
 export async function localSignGroupPost(params: {
   dkg: LocalGroupDkg;
   copyKeys: readonly GroupCopyKey[];
+  acks: readonly GroupAckRecord[];
   post: UnsignedGroupPost;
   threshold: number;
   signers: bigint[];
   at: GroupDeployment;
 }): Promise<GroupPost> {
+  if (params.acks.length !== params.copyKeys.length)
+    throw new Error(
+      `${params.acks.length} ack records for ${params.copyKeys.length} members; pass one per member`,
+    );
   const gpk = params.dkg.keys[0].groupKey;
   const expectFor = (secret: bigint) => ({
     gpk,
@@ -176,9 +184,14 @@ export async function localSignGroupPost(params: {
     copyKeySecret: secret,
   });
   const acks = [];
-  for (const k of params.copyKeys)
+  for (const [i, k] of params.copyKeys.entries())
     acks.push(
-      await acknowledgeGroupPost(params.post, params.at, expectFor(k.secret)),
+      await acknowledgeGroupPost(
+        params.post,
+        params.at,
+        expectFor(k.secret),
+        params.acks[i],
+      ),
     );
   const acknowledged = { ...params.post, acks };
   const memberCopyKeys = params.copyKeys.map((k) => k.publicKey);
@@ -195,13 +208,15 @@ export async function localSignGroupPost(params: {
   return { ...acknowledged, signature };
 }
 
-/** DKG, the creator's post (member 1 creates), every member's ack and the quorum's signature. */
+/** DKG, the creator's post (member 1 creates), every member's ack and the quorum's signature. Each member acks
+ *  under `acks` when given (one record per member), else under a record of its own that starts empty. */
 export async function runLocalGroupCreation(params: {
   copyKeys: readonly GroupCopyKey[];
   threshold: number;
   signers: bigint[];
   at: GroupDeployment;
   context: bigint;
+  acks?: readonly GroupAckRecord[];
 }): Promise<LocalGroupCreation> {
   const participants = params.copyKeys.map((_, i) => BigInt(i + 1));
   const dkg = await runLocalGroupDkg(
@@ -218,6 +233,8 @@ export async function runLocalGroupCreation(params: {
   const post = await localSignGroupPost({
     dkg,
     copyKeys: params.copyKeys,
+    acks:
+      params.acks ?? params.copyKeys.map(() => new InMemoryGroupAckRecord()),
     post: created.post,
     threshold: params.threshold,
     signers: params.signers,

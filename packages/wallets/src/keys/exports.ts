@@ -114,7 +114,7 @@ export interface KeystoreAccountClaim {
  * keys, so it opens no exit; no viewing tier can derive it, so a viewer needs it to check a note's owner.
  * `words[d * (1 + accountIds.length) + f]` is form `f` (0: the key form) of address `d`.
  */
-export interface RecoveryWordTable {
+export interface ExportWordWindow {
   readonly window: bigint;
   readonly accountIds: readonly bigint[];
   readonly words: readonly bigint[];
@@ -133,7 +133,7 @@ export interface FullViewingExport {
   readonly account: bigint;
   readonly fvk: FullViewingKey;
   readonly keystoreAccounts: readonly KeystoreAccountClaim[];
-  readonly recovery: RecoveryWordTable;
+  readonly recovery: ExportWordWindow;
 }
 
 export interface IncomingViewingExport {
@@ -144,7 +144,7 @@ export interface IncomingViewingExport {
   readonly ivk: IncomingViewingKey;
   /** The first leaf the export covers: a viewer shows no payment below it. */
   readonly startLeaf: bigint;
-  readonly recovery: RecoveryWordTable;
+  readonly recovery: ExportWordWindow;
 }
 
 export interface AddressViewingExport {
@@ -328,11 +328,11 @@ function assertDistinctIds(accountIds: readonly bigint[]): void {
     throw new ExportError("MISMATCH", "an account id repeats");
 }
 
-function formsOf(table: RecoveryWordTable): number {
+function formsOf(table: ExportWordWindow): number {
   return 1 + table.accountIds.length;
 }
 
-function writeTable(w: Writer, table: RecoveryWordTable): void {
+function writeTable(w: Writer, table: ExportWordWindow): void {
   if (table.accountIds.length > MAX_EXPORT_ACCOUNTS)
     throw new ExportError(
       "BOUND",
@@ -355,7 +355,7 @@ function writeTable(w: Writer, table: RecoveryWordTable): void {
   table.words.forEach((word, i) => w.field(`recovery word ${i}`, word));
 }
 
-function readTable(r: Reader): RecoveryWordTable {
+function readTable(r: Reader): ExportWordWindow {
   const count = Number(r.uint(COUNT_BYTES, "account count"));
   if (count > MAX_EXPORT_ACCOUNTS)
     throw new ExportError(
@@ -380,7 +380,7 @@ function readTable(r: Reader): RecoveryWordTable {
 
 /** The recovery words a viewer derives addresses with: a lookup in the table, which refuses an index past it. */
 export function recoveryWordsFromTable(
-  table: RecoveryWordTable,
+  table: ExportWordWindow,
   pool: string,
 ): RecoveryWords {
   return {
@@ -406,7 +406,7 @@ async function wordTable(
   pool: string,
   accountIds: readonly bigint[],
   highestUsedAddress: bigint | null,
-): Promise<RecoveryWordTable> {
+): Promise<ExportWordWindow> {
   assertDistinctIds(accountIds);
   const window = restoreWindowEnd("address", highestUsedAddress);
   if (window > MAX_EXPORT_WINDOW)

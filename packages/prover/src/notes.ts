@@ -8,6 +8,7 @@ import {
   type JoinWitness,
   KEY_OWNER_KEYSTORE,
   type PaymentOutputWitness,
+  type PostingWitness,
   type SelfOutputWitness,
   type SpendContextWitness,
   type SpenderWitness,
@@ -22,6 +23,7 @@ import { circuit as withdrawCircuit } from "./generated/withdraw_circuit.js";
 import { circuit as transferCircuit } from "./generated/transfer_circuit.js";
 import { circuit as splitCircuit } from "./generated/split_circuit.js";
 import { circuit as joinCircuit } from "./generated/join_circuit.js";
+import { circuit as postingCircuit } from "./generated/posting_circuit.js";
 import { ProofInputError } from "./errors.js";
 import type { ProofData } from "./types.js";
 import type { GrumpkinPoint } from "./keystore.js";
@@ -36,6 +38,7 @@ export type SpendInput = InputWitness;
 export type SelfOutput = SelfOutputWitness;
 export type PaymentOutput = PaymentOutputWitness;
 export type DepositInputs = DepositWitness;
+export type PostingInputs = PostingWitness;
 export type WithdrawInputs = WithdrawWitness;
 export type TransferInputs = TransferWitness;
 export type SplitInputs = SplitWitness;
@@ -162,6 +165,12 @@ export function depositInputs(i: DepositInputs, name = "deposit"): InputMap {
 /** Public inputs: [bound, C.x, C.y, leaf, eph_x, value, asset_id, ciphertext x5]. */
 export async function proveDeposit(i: DepositInputs): Promise<ProofData> {
   return generateProof("deposit", depositCircuit, depositInputs(i));
+}
+
+/** Public inputs: [bound, C.x, C.y, core, eph_x, ciphertext x5]. The posting circuit takes a deposit's witness
+ *  words over a partial note (asset and value zero). */
+export async function provePosting(i: PostingInputs): Promise<ProofData> {
+  return generateProof("posting", postingCircuit, depositInputs(i, "posting"));
 }
 
 /** The withdraw circuit's private and public inputs, also the prefix of a withdraw-statement rule circuit's. */

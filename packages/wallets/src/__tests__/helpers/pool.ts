@@ -26,6 +26,8 @@ import {
   payeePostingOutput,
   type MintedOutput,
   type MintedPayment,
+  mintPaymentOutput,
+  mintSelfOutput,
   type NoteHolder,
   type OwnedNote,
   ownedNullifier,
@@ -88,18 +90,39 @@ export class LiveWallet {
   highestLane: bigint | null = null;
   highestPostingLane: bigint | null = null;
 
+  readonly #spending: SpendingKey | null;
+
   private constructor(
-    readonly spending: SpendingKey,
+    spending: SpendingKey | null,
+    fvk: FullViewingKey,
     readonly gen: AddressGenerationKey,
   ) {
-    this.fvk = spending.fullViewingKey;
+    this.#spending = spending;
+    this.fvk = fvk;
   }
 
   static async of(spending: SpendingKey): Promise<LiveWallet> {
     return new LiveWallet(
       spending,
+      spending.fullViewingKey,
       addressGenerationKey(await incomingViewingKey(spending.fullViewingKey)),
     );
+  }
+
+  /** A wallet that holds only viewing secrets, as a group does: it mints and spends through the same derivations,
+   *  and registers no keystore account. */
+  static async viewing(fvk: FullViewingKey): Promise<LiveWallet> {
+    return new LiveWallet(
+      null,
+      fvk,
+      addressGenerationKey(await incomingViewingKey(fvk)),
+    );
+  }
+
+  get spending(): SpendingKey {
+    if (this.#spending === null)
+      throw new Error("a viewing wallet holds no spending key");
+    return this.#spending;
   }
 
   lane(lane: bigint): DepositLane {
@@ -383,6 +406,56 @@ export class SimulatedPool {
       action,
     );
     return { payment: paymentRow.leafIndex, change };
+  }
+
+  /** A transfer whose payment and change take the given ephemerals and whose sender record is written under
+   *  `recordKey`, as a spend built outside the wallet's output rules does (the counter ephemerals of a quorum's spend
+   *  on a real pool). The spender's live state tracks nothing: no rule derives these outputs back. */
+  async transferWithEphemerals(
+    w: LiveWallet,
+    input: LiveNote,
+    to: IssuedAddress,
+    value: bigint,
+    ephemerals: [bigint, bigint],
+    recordKey: FullViewingKey,
+  ): Promise<{ payment: bigint; change: bigint; action: number }> {
+    const nf = await this.#spend(w, input);
+    const C = this.compliance;
+    const assetId = input.note.assetId;
+    const paid = await mintPaymentOutput(
+      ephemerals[0],
+      C,
+      to.address,
+      { assetId, value },
+      [0n, 0n],
+    );
+    const changed = await mintSelfOutput(
+      ephemerals[1],
+      C,
+      input.note.owner,
+      input.nkX,
+      packParents(input.leafIndex, 0n),
+      { assetId, value: input.note.value - value },
+    );
+    const paymentRow = this.#payment(paid, 0n);
+    const changeRow = this.#self(changed, 1n);
+    const record = await writeSenderRecord(
+      recordKey,
+      { kind: "spend", firstNullifier: nf, firstOutputLeaf: paid.leaf },
+      { leaf: paid.leaf, payeeViewX: to.address.viewX },
+    );
+    const action = this.#land(
+      "transfer",
+      [nf],
+      [paymentRow, changeRow],
+      record,
+    );
+    input.spentIn = action;
+    return {
+      payment: paymentRow.leafIndex,
+      change: changeRow.leafIndex,
+      action,
+    };
   }
 
   async withdraw(
