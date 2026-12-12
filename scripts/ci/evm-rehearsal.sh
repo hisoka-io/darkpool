@@ -7,12 +7,20 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 command -v jq >/dev/null || ci_fail "jq not found on PATH; the rehearsal writes and reads JSON with it"
+# The Kage settle the rehearsal registers and runs is proven on native bb.
+ci_require_native_bb
 cd "$REPO_ROOT"
-# An ephemeral port, so parallel local runs never collide on one port.
-port="$(node -e 'const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')"
+# Ephemeral ports, so parallel local runs never collide: the rehearsal chain, and the second anvil whose public chain
+# id a default deploy run must refuse.
+free_port() { node -e 'const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });'; }
+port="$(free_port)"
+refusal_port="$(free_port)"
 [[ "$port" =~ ^[0-9]+$ ]] || ci_fail "could not reserve a local port for anvil (got '$port')"
+[[ "$refusal_port" =~ ^[0-9]+$ && "$refusal_port" != "$port" ]] \
+  || ci_fail "could not reserve a second local port for the refusal anvil (got '$refusal_port')"
 out="$CI_TMP/rehearsal"
-ci_run bash packages/evm-contracts/scripts/rehearse-local.sh "$port" "$out"
+ci_run env BB_NATIVE_PATH="$CI_BB" REFUSAL_PORT="$refusal_port" \
+  bash packages/evm-contracts/scripts/rehearse-local.sh "$port" "$out"
 if [ "$CI_RC" -ne 0 ]; then
   # The compile and anvil output go only to files under $CI_TMP, which is removed on exit; the other stages stream.
   # anvil.log opens with the development keys, so only its error lines are shown.

@@ -17,6 +17,7 @@ import {
   type Note,
   NOTE_TYPE_SINGLE,
   NOTE_VERSION,
+  noteCore,
   noteLeaf,
   nullifier,
   PARENTS_HIDDEN,
@@ -29,10 +30,13 @@ import {
   type IssuedAddress,
 } from "../keys/account.js";
 import { type PaymentAddress, addressOwner } from "../keys/address.js";
+import type { DepositReservation } from "../state/depositLanes.js";
 import {
+  adaptorPostingEphemeral,
   changeBlind,
   changeEphemeral,
   depositEphemeral,
+  payeePostingEphemeral,
   paymentEphemeral,
   transactionSecrets,
 } from "../keys/ephemeral.js";
@@ -51,6 +55,8 @@ export type NoteHolder =
       readonly kind: "account";
       readonly accountId: bigint;
       readonly blind: bigint;
+      /** `W_d` of the address the note sits at: every self output of a spend of it keeps this tag. */
+      readonly ownerTag: bigint;
     };
 
 /** A note this wallet owns, with what a spend of it needs: its place in the tree and the address `d` whose
@@ -189,6 +195,105 @@ export async function depositOutput(
   return { output, holder: holderOf(to) };
 }
 
+/** A partial note as the posting circuit mints it: asset and value zero, no parents, the stream keyed by its core.
+ *  The pool supplies asset and value at completion by adding them to ciphertext words 0 and 1. */
+export interface MintedPartial {
+  readonly eph: bigint;
+  readonly note: Note;
+  readonly core: bigint;
+  readonly ephX: bigint;
+  readonly cek: bigint;
+  readonly ciphertext: bigint[];
+}
+
+async function mintPartial(
+  eph: bigint,
+  compliance: AffinePoint,
+  to: IssuedAddress,
+): Promise<{ output: MintedPartial; holder: NoteHolder }> {
+  const m = await mintedNote(eph, compliance, to.owner, 0n, {
+    assetId: 0n,
+    value: 0n,
+  });
+  const core = await noteCore(m.note);
+  return {
+    output: {
+      eph: m.eph,
+      note: m.note,
+      core,
+      ephX: m.ephX,
+      cek: m.cek,
+      ciphertext: await encryptWords(
+        m.cek,
+        { core },
+        selfPlaintext(m.note, to.address.nkX),
+      ),
+    },
+    holder: holderOf(to),
+  };
+}
+
+/**
+ * The posting an adaptor spend names as core `coreIndex`, under the spend's `tau_int`, to `to`: the address `spender`
+ * (the spend's first input) sits at, in the spender's form. A seed-only restore opens a completed note only at that
+ * address, so any other address is refused.
+ */
+export async function adaptorPostingOutput(
+  fvk: FullViewingKey,
+  firstNullifier: bigint,
+  coreIndex: bigint,
+  spender: OwnedNote,
+  to: IssuedAddress,
+  compliance: AffinePoint,
+): Promise<{ output: MintedPartial; holder: NoteHolder }> {
+  const spenderAccount =
+    spender.holder.kind === "account" ? spender.holder.accountId : null;
+  const sameForm =
+    spender.holder.kind === "account"
+      ? to.ownerTag === spender.holder.ownerTag
+      : to.owner === spender.note.owner;
+  if (
+    to.d !== spender.d ||
+    (to.account?.accountId ?? null) !== spenderAccount ||
+    !sameForm
+  )
+    throw new OutputError(
+      `an adaptor posting goes to the spender's own address (d ${spender.d}, ${spenderAccount === null ? "key form" : `account ${spenderAccount}`}); address d ${to.d} in ${to.account === null ? "key form" : `account ${to.account.accountId}`} is another, which a seed-only restore would not open`,
+    );
+  return mintPartial(
+    await adaptorPostingEphemeral(
+      await transactionSecrets(fvk, firstNullifier),
+      coreIndex,
+    ),
+    compliance,
+    to,
+  );
+}
+
+/** A payee's posting for a public payer, to its own address `to`, under a counter its device's posting lane
+ *  reserved (`DepositLane.openPosting`, then `reserve`). */
+export async function payeePostingOutput(
+  fvk: FullViewingKey,
+  reservation: DepositReservation,
+  to: IssuedAddress,
+  compliance: AffinePoint,
+): Promise<{ output: MintedPartial; holder: NoteHolder }> {
+  if (reservation.kind !== "posting")
+    throw new OutputError(
+      `a posting takes a posting lane's counter, not a ${reservation.kind} lane's (lane ${reservation.lane}, counter ${reservation.counter})`,
+    );
+  return mintPartial(
+    await payeePostingEphemeral(
+      fvk,
+      to.address.chainId,
+      reservation.lane,
+      reservation.counter,
+    ),
+    compliance,
+    to,
+  );
+}
+
 /** The holder an issued address gives a note sent or deposited to it. */
 export function holderOf(issued: IssuedAddress): NoteHolder {
   if (issued.address.handle === null) return { kind: "key" };
@@ -200,13 +305,14 @@ export function holderOf(issued: IssuedAddress): NoteHolder {
     kind: "account",
     accountId: issued.account.accountId,
     blind: issued.blind,
+    ownerTag: issued.ownerTag,
   };
 }
 
 /**
  * A self output at statement position `position` of the action whose first input nullifier is `firstNullifier`,
  * owned as the circuit's `self_owner`: a key holder's own owner, or the spender's account under a fresh blind from
- * the internal key, with the spender's `NK_d.x`.
+ * the internal key, with the spender's `NK_d.x` and owner tag.
  */
 export async function selfOutputOf(
   fvk: FullViewingKey,
@@ -228,8 +334,9 @@ export async function selfOutputOf(
     owner = await accountOwner(
       await addressHandle(spender.holder.accountId, blind),
       spender.nkX,
+      spender.holder.ownerTag,
     );
-    holder = { kind: "account", accountId: spender.holder.accountId, blind };
+    holder = { ...spender.holder, blind };
   }
   const output = await mintSelfOutput(
     await changeEphemeral(tx, position),

@@ -6,15 +6,16 @@
 # Env: DEPLOYMENTS_DIR  where deploy.ts wrote the record (default deployments/); the archive lands in its archives/.
 #
 # Archives: deployment JSON, the compliance ceremony transcript (or an older run's secrets file), circuit artifacts, verifier sources (generated and stub) and their compiled
-#           artifacts, ABIs (incl. the settlement hook interface), the verifier and payment-adapter identity
+#           artifacts, ABIs (incl. the settlement hook interface), the verifier, keystore and adapter identity
 #           (identity.json), and version metadata to a local directory, plus the network's
 #           SOKA record (<network>-soka-latest.json), Safe record (<network>-safes.json), the Kage
-#           module (contracts, ABIs, registration call) when the record has one,
+#           module (contracts, ABIs, layout) when the record has one,
 #           and, when REGISTER_RESULT points at one, the register-nodes result.
-# Refuses unless every circuit artifact hashes to the record's circuitHashes, every verifier source carries the
-# record's vkHashes entry, and every deployed verifier's compiled runtime code hashes to the code hash the record
-# took from the chain (verifierSlots[].codeHash, contractCodeHashes.kageVerifier), checked on the working tree and
-# again on the archived copies.
+# The circuits and verifiers come from the record itself (circuitHashes and vkHashes, which deploy.ts derives from
+# CircuitIds.sol), so the archive covers exactly what was deployed. Refuses unless every circuit artifact hashes to
+# the record's circuitHashes, every verifier source carries the record's vkHashes entry, and every deployed
+# verifier's compiled runtime code hashes to the code hash the record took from the chain (contractCodeHashes),
+# checked on the working tree and again on the archived copies.
 # Pushing to the private backup repo is a manual step; the script prints the commands.
 
 set -euo pipefail
@@ -28,17 +29,21 @@ ARCHIVE_BASE="${DEPLOYMENTS_DIR}/archives"
 ARCHIVE_DIR="${ARCHIVE_BASE}/${DEPLOYMENT_NAME}"
 DEPLOYMENT_FILE="${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.json"
 NETWORK_NAME="${DEPLOYMENT_NAME%%-*}"
-CIRCUITS=(deposit withdraw transfer join split public_claim withdraw_multisig transfer_multisig split_multisig join_multisig swap_intent swap_settle)
-VERIFIERS=(DepositVerifier WithdrawVerifier TransferVerifier JoinVerifier SplitVerifier PublicClaimVerifier WithdrawMultisigVerifier TransferMultisigVerifier SplitMultisigVerifier JoinMultisigVerifier KageVerifier)
 STUB_VERIFIERS=(RevertingVerifier)
-ABIS=(DarkPool IDarkPoolSettlement IProofVerifier RevertingVerifier VerifierRegistry KageRegistry KageSettlement IKageRegistry NoxRegistry NoxRewardPool NoxExecutionSandbox NoxEntryPoint HowlPaymentAdapter BundleExecutor ComplianceRegistry MockERC20 SokaToken TimelockController)
-MULTISIG_VERIFIER_NAMES=(WithdrawMultisigVerifier TransferMultisigVerifier SplitMultisigVerifier JoinMultisigVerifier)
-CIRCUIT_SLOTS=10
+ABIS=(DarkPool IDarkPoolSettlement IProofVerifier IKeystore Keystore SeededKeystore RevertingVerifier VerifierRegistry KageRegistry KageSettlement IKageRegistry AssetEntryPolicy GroupBoard NoxRegistry NoxRewardPool NoxExecutionSandbox NoxEntryPoint HowlPaymentAdapter BundleExecutor ComplianceRegistry MockERC20 SokaToken TimelockController)
 
 if [ ! -f "${DEPLOYMENT_FILE}" ]; then
   echo "ERROR: deployment record not found: ${DEPLOYMENT_FILE}" >&2
   exit 1
 fi
+mapfile -t CIRCUITS < <(jq -r '(.circuitHashes // {}) | keys[]' "${DEPLOYMENT_FILE}")
+mapfile -t VERIFIERS < <(jq -r '(.vkHashes // {}) | keys[]' "${DEPLOYMENT_FILE}")
+if [ "${#CIRCUITS[@]}" -eq 0 ] || [ "${#VERIFIERS[@]}" -eq 0 ]; then
+  echo "ERROR: ${DEPLOYMENT_FILE} lists no circuitHashes or vkHashes; it is not a record deploy.ts wrote" >&2
+  exit 1
+fi
+# The record's key for a contract: its name with the first letter lowered (deploy.ts recordKey).
+record_key() { echo "$(echo "${1:0:1}" | tr '[:upper:]' '[:lower:]')${1:1}"; }
 if [ -e "${ARCHIVE_DIR}" ]; then
   echo "ERROR: archive target already exists: ${ARCHIVE_DIR}" >&2
   exit 1
@@ -78,27 +83,33 @@ for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do
     exit 1
   fi
 done
-# The record must name the payment adapter with its constructor arguments, identify every circuit slot by
-# address and runtime code hash, and identify every library the DarkPool implementation links; an archive without
-# them cannot show what governs fees, proofs or the code the pool delegatecalls.
-record_problems=$(jq -r --argjson slots "${CIRCUIT_SLOTS}" '
+# The record must identify every circuit slot (a live one by address and runtime code hash, a held-shut one as such),
+# the keystore and its standby, every library the DarkPool implementation links, and the payment adapter with its
+# constructor arguments when it carries the Nox stack; an archive without them cannot show what governs proofs,
+# spends, fees or the code the pool delegatecalls.
+record_problems=$(jq -r '
   def addr: type == "string" and test("^0x[0-9a-fA-F]{40}$");
   def hash: type == "string" and test("^0x[0-9a-fA-F]{64}$");
   [
-    (["howlPaymentAdapter", "darkPool"][] as $k
+    (["darkPool", "verifierRegistry", "keystore", "standbyKeystore"][] as $k
       | select((.contracts[$k] | addr) | not) | "contracts.\($k) missing"),
-    (["howlPaymentAdapter"][] as $k
-      | select((.constructorArgs[$k] | type) != "array") | "constructorArgs.\($k) missing"),
-    (select((.verifierSlots | type) != "array" or (.verifierSlots | length) != $slots)
-      | "verifierSlots must list \($slots) circuit slots"),
-    ((.verifierSlots // [])[] | select((.address | addr | not) or (.codeHash | hash | not))
+    (select((.verifierSlots | type) != "array" or (.verifierSlots | length) == 0)
+      | "verifierSlots must list the circuit table"),
+    ((.verifierSlots // [])[] | select(.heldShut != true)
+      | select((.address | addr | not) or (.codeHash | hash | not))
       | "verifierSlots[\(.circuitId)] lacks an address or code hash"),
-    (["poseidon2", "darkPoolAdmin"][] as $k
+    ((.verifierSlots // [])[] | select(.heldShut == true and .address != null)
+      | "verifierSlots[\(.circuitId)] is held shut but names an address"),
+    (["poseidon2", "darkPoolAdmin", "revertingVerifier"][] as $k
       | select((.contracts[$k] | addr | not) or (.contractCodeHashes[$k] | hash | not))
       | "contracts.\($k) lacks an address or code hash"),
-    (.kage // empty | select((.registry | addr | not) or (.settlement | addr | not)
-      or (.moduleLayout.maxPast != 0) or ((.moduleRegistration.data | type) != "string"))
-      | "kage section lacks its contracts, its registration call, or maxPast 0")
+    (.nox // empty | select((.contracts.howlPaymentAdapter | addr | not)
+      or ((.constructorArgs.howlPaymentAdapter | type) != "array"))
+      | "the Nox stack lacks its payment adapter or its constructor arguments"),
+    (select((.governance.queue.batch.operationId | hash) | not) | "governance.queue lacks its batch"),
+    (.kage // empty | select((.registry | addr | not) or (.settlement | addr | not) or (.verifier | addr | not)
+      or ((.moduleLayout.maxPast // 0) != 4294967295) or ((.moduleLayout.maxFuture // 0) != 4294967295))
+      | "kage section lacks its contracts or its open timestamp bounds")
   ] | .[]' "${DEPLOYMENT_FILE}")
 if [ -n "${record_problems}" ]; then
   echo "ERROR: deployment record ${DEPLOYMENT_FILE} is incomplete:" >&2
@@ -106,12 +117,9 @@ if [ -n "${record_problems}" ]; then
   exit 1
 fi
 # Prints one line per circuit artifact or verifier source under <circuits dir> and <verifiers dir> that is not the
-# build the record names. A verifier the record does not list is accepted only as a multisig verifier left
-# undeployed behind the stub.
+# build the record names.
 build_identity_problems() {
   local circuits_dir="$1" verifiers_dir="$2" circuit verifier actual expected
-  local multisig_stub
-  multisig_stub=$(jq -r '.multisigVerifiers // "real"' "${DEPLOYMENT_FILE}")
   for circuit in "${CIRCUITS[@]}"; do
     actual=$(sha256sum "${circuits_dir}/${circuit}.json" | cut -d' ' -f1)
     expected=$(jq -r --arg c "${circuit}" '.circuitHashes[$c] // "missing"' "${DEPLOYMENT_FILE}")
@@ -123,10 +131,6 @@ build_identity_problems() {
     actual=$(grep -oE 'uint256 constant VK_HASH = 0x[0-9a-fA-F]{64};' "${verifiers_dir}/${verifier}.sol" \
       | grep -oE '0x[0-9a-fA-F]{64}' || true)
     expected=$(jq -r --arg v "${verifier}" '.vkHashes[$v] // "missing"' "${DEPLOYMENT_FILE}")
-    if [ "${expected}" = "missing" ] && [ "${multisig_stub}" = "stub" ] \
-      && [[ " ${MULTISIG_VERIFIER_NAMES[*]} " == *" ${verifier} "* ]]; then
-      continue
-    fi
     if [ -z "${actual}" ] || [ "$(echo "${actual}" | wc -l)" -ne 1 ] || [ "${actual}" != "${expected}" ]; then
       echo "${verifier}.sol VK_HASH ${actual:-missing}, record vkHashes.${verifier} ${expected}"
     fi
@@ -166,11 +170,13 @@ verifier_code_problems() {
   # Tab-separated with @tsv escaping, so a record value holding spaces stays one field and cannot shift its code
   # hash out of the comparison; an empty value reads as "missing" because read collapses adjacent tabs, and a value
   # that is not a scalar makes jq fail.
-  if ! deployed=$(jq -r '
-    ((.verifierSlots // [])[] | [.verifier, .codeHash, "verifierSlots[\(.circuitId)]"]),
-    ["KageVerifier", .contractCodeHashes.kageVerifier, "contractCodeHashes.kageVerifier"]
+  local -a keys=()
+  for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do keys+=("${verifier}" "$(record_key "${verifier}")"); done
+  if ! deployed=$(jq -r --args '
+    . as $r | $ARGS.positional | [range(0; length; 2) as $i | [.[$i], .[$i + 1]]][]
+    | [.[0], $r.contractCodeHashes[.[1]], "contractCodeHashes.\(.[1])"]
     | map(if . == null or . == "" then "missing" else . end) | @tsv
-  ' "${DEPLOYMENT_FILE}"); then
+  ' "${keys[@]}" <"${DEPLOYMENT_FILE}"); then
     echo "cannot read the deployed verifier code hashes from ${DEPLOYMENT_FILE}"
     return
   fi
@@ -293,16 +299,18 @@ done
 echo "[5/7] Writing identity.json..."
 jq '{
   darkPool: .contracts.darkPool,
-  settlementHook: {contract: .contracts.darkPool, entrypoint: "settle(bytes,bytes32[])", modules: [.kage // empty | {controller: .settlement, verifier, layout: .moduleLayout, registration: .moduleRegistration}]},
+  keystore: .keystore,
+  governanceQueue: .governance.queue,
+  settlementHook: {contract: .contracts.darkPool, entrypoint: "settle(bytes,bytes32[])", modules: [.kage // empty | {controller: .settlement, verifier, layout: .moduleLayout}]},
   kage: (.kage // null),
-  multisigVerifiers: (.multisigVerifiers // "real"),
+  circuitIds: .circuitIds,
   verifierSlots: .verifierSlots,
   darkPoolLibraries: {
     Poseidon2: {address: .contracts.poseidon2, codeHash: .contractCodeHashes.poseidon2},
     DarkPoolAdmin: {address: .contracts.darkPoolAdmin, codeHash: .contractCodeHashes.darkPoolAdmin}
   },
   verifierRegistry: {address: .contracts.verifierRegistry, codeHash: .contractCodeHashes.verifierRegistry, constructorArgs: .constructorArgs.verifierRegistry},
-  paymentAdapter: {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter}
+  paymentAdapter: (if .nox == null then null else {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter} end)
 }' "${DEPLOYMENT_FILE}" > "${ARCHIVE_DIR}/identity.json"
 echo "  identity.json written"
 

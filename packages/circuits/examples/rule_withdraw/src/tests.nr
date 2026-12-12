@@ -64,6 +64,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, Field, [Field; 5]) {
         w.old,
         fixtures::spender_ak(),
         fixtures::SPENDER_NK,
+        fixtures::SPENDER_TAG,
         fixtures::key_keystore(),
         c,
         INDEX,

@@ -127,7 +127,9 @@ export class RealProofPool {
    *  `admin` holds and has approved to the pool, with that token's outflow limits set past any balance a suite holds. `registryFor`, when given, deploys the verifier registry for the
    *  six verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
    *  `governor`, when given, takes the pool's admin and upgrader roles in place of `admin` and `upgrader`, as the
-   *  Timelock does in production; `admin` still holds and approves the token. */
+   *  Timelock does in production; `admin` still holds and approves the token. `implementation`, when given, names a
+   *  test-only subclass of DarkPool to put behind the proxy (it runs DarkPool.initialize), with its constructor
+   *  arguments and the libraries it links beyond DarkPool's. */
   static async deploy(args: {
     admin: HardhatEthersSigner;
     pauser: HardhatEthersSigner;
@@ -136,6 +138,11 @@ export class RealProofPool {
     complianceSecret: bigint;
     registryFor?: (verifiers: readonly string[]) => Promise<string>;
     governor?: string;
+    implementation?: {
+      name: string;
+      constructorArgs: readonly unknown[];
+      libraries: Readonly<Record<string, string>>;
+    };
   }): Promise<RealProofPool> {
     assertProverFresh();
     const chainId = (await ethers.provider.getNetwork()).chainId;
@@ -174,9 +181,15 @@ export class RealProofPool {
             ),
           );
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
-    const Factory = await ethers.getContractFactory("DarkPool", {
-      libraries: await deployDarkPoolLibraries(await pos.getAddress()),
-    });
+    const Factory = await ethers.getContractFactory(
+      args.implementation?.name ?? "DarkPool",
+      {
+        libraries: {
+          ...(await deployDarkPoolLibraries(await pos.getAddress())),
+          ...args.implementation?.libraries,
+        },
+      },
+    );
     const pool = (await upgrades.deployProxy(
       Factory,
       [
@@ -198,11 +211,23 @@ export class RealProofPool {
           args.hardPauser.address,
         ],
       ],
-      {
-        kind: "uups",
-        initializer: "initialize",
-        unsafeAllow: ["external-library-linking"],
-      },
+      args.implementation === undefined
+        ? {
+            kind: "uups",
+            initializer: "initialize",
+            unsafeAllow: ["external-library-linking"],
+          }
+        : {
+            kind: "uups",
+            initializer: "initialize",
+            constructorArgs: [...args.implementation.constructorArgs],
+            unsafeAllow: [
+              "external-library-linking",
+              "constructor",
+              "state-variable-immutable",
+              "missing-initializer",
+            ],
+          },
     )) as unknown as DarkPool;
     addresses.pool = await pool.getAddress();
     addresses.keystore = await keystore.getAddress();
@@ -303,6 +328,7 @@ export class RealProofPool {
     return {
       ak: s.ak,
       nk: s.nk,
+      ownerTag: s.ownerTag,
       keystore: this.ksWitness(s),
       cMint,
       signature: await sign(s, m),
@@ -335,8 +361,8 @@ export class RealProofPool {
     ctx: BoundContext = OPEN_CONTEXT,
     boundOverride?: bigint,
     asset: bigint = this.asset,
+    eph: bigint = freshEph(),
   ): Promise<{ proof: ProofData; note: Owned["note"] }> {
-    const eph = freshEph();
     const note = await outputNote({
       c: this.c,
       eph,
@@ -358,17 +384,20 @@ export class RealProofPool {
       ak: owner.ak,
       handle,
       nkPub: owner.nkPub,
+      ownerTag: owner.ownerTag,
       eph,
     });
     return { proof, note };
   }
 
-  /** Proves and lands a deposit of `asset` from the token holder; returns the minted note. */
+  /** Proves and lands a deposit of `asset` from the token holder, under `eph` (a fresh one when omitted); returns the
+   *  minted note. */
   async landDeposit(
     label: string,
     owner: Spender,
     value: bigint,
     asset: bigint = this.asset,
+    eph?: bigint,
   ): Promise<Owned> {
     const { proof, note } = await this.depositProof(
       owner,
@@ -376,6 +405,7 @@ export class RealProofPool {
       OPEN_CONTEXT,
       undefined,
       asset,
+      eph,
     );
     const [index] = await this.land(
       label,
@@ -470,6 +500,7 @@ export class RealProofPool {
         payeeAk: payee.ak,
         payeeHandle: 0n,
         payeeNkX: payee.nkPub.x,
+        payeeOwnerTag: payee.ownerTag,
         payeeView: viewKey,
         memo,
       },

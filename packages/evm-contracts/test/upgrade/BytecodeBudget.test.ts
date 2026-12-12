@@ -11,26 +11,27 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
   "DarkPool.sol/DarkPool.json": 20421,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 23111,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 23346,
   "libraries/OutflowLedger.sol/OutflowLedger.json": 11287,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
   "governance/VerifierRegistry.sol/VerifierRegistry.json": 14527,
-  "verifiers/DepositVerifier.sol/HonkVerifier.json": 16716,
+  "verifiers/DepositVerifier.sol/HonkVerifier.json": 16718,
   "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16928,
-  "verifiers/TransferVerifier.sol/HonkVerifier.json": 16929,
-  "verifiers/JoinVerifier.sol/HonkVerifier.json": 16928,
-  "verifiers/SplitVerifier.sol/HonkVerifier.json": 16927,
-  "verifiers/PostingVerifier.sol/HonkVerifier.json": 16717,
+  "verifiers/TransferVerifier.sol/HonkVerifier.json": 16928,
+  "verifiers/JoinVerifier.sol/HonkVerifier.json": 16929,
+  "verifiers/SplitVerifier.sol/HonkVerifier.json": 16928,
+  "verifiers/PostingVerifier.sol/HonkVerifier.json": 16718,
   "verifiers/KageVerifier.sol/HonkVerifier.json": 18257,
   "kage/KageSettlement.sol/KageSettlement.json": 3112,
   "verifiers/KeystoreRegisterVerifier.sol/HonkVerifier.json": 16313,
   "verifiers/KeystoreRotateVerifier.sol/HonkVerifier.json": 16717,
 };
 
-// Bench-only harnesses: never deployed, compiled hot to price code paths. Named one by one so a new oversized
-// artifact still fails the cap check.
+// Bench- and test-only harnesses: never deployed (the hash exit harness is DarkPool plus test-only entrypoints, run on
+// chains without the code-size limit). Named one by one so a new oversized artifact still fails the cap check.
 const BENCH_ONLY = new Set<string>([
   "test/BreakGlassCostHarness.sol/BreakGlassCostHarness.json",
+  "test/hash-exit/DarkPoolHashExitHarness.sol/DarkPoolHashExitHarness.json",
 ]);
 
 const WARN_RATIO = 0.95;

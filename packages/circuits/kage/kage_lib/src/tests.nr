@@ -73,6 +73,7 @@ fn run_intent(t: SwapSide, give_value: u128) -> [Field; INTENT_OUT_LEN] {
         t.note_in,
         t.ak,
         t.nk,
+        t.owner_tag,
         t.ks,
         fixtures::compliance_pk(),
         t.index,
@@ -113,6 +114,7 @@ fn solver() -> Payee {
         ak: fixtures::solver_ak(),
         handle: 0,
         nk_x: fixtures::solver_nk_x(),
+        owner_tag: fixtures::SOLVER_TAG,
         view: fixtures::solver_view(),
     }
 }
@@ -185,6 +187,7 @@ fn run_settle_fees(
         mk.note_in,
         mk.ak,
         mk.nk,
+        mk.owner_tag,
         mk.ks,
         fixtures::compliance_pk(),
         mk.index,
@@ -351,6 +354,7 @@ fn a_keystore_account_can_take_and_make() {
     let mut t = taker_unsigned();
     t.nk = fixtures::account_nk_d();
     t.ks = fixtures::account_keystore();
+    t.owner_tag = fixtures::account_tag();
     t.note_in.owner = fixtures::account_owner();
     t.out_a.owner = fixtures::account_owner_with(BLIND_C);
     t.blind_a = BLIND_C;
@@ -368,6 +372,7 @@ fn a_keystore_account_can_take_and_make() {
     a.ak = fixtures::spender_ak();
     a.nk = fixtures::account_nk_d();
     a.ks = fixtures::account_keystore();
+    a.owner_tag = fixtures::account_tag();
     a.out_a.owner = fixtures::account_owner_with(BLIND_R);
     a.blind_a = BLIND_R;
     a.out_b.owner = fixtures::account_owner_with(BLIND_C);
@@ -441,6 +446,25 @@ fn intent_refuses_change_to_another_owner() {
     let _ = run_intent(taker_signed(t), 60);
 }
 
+// The spender's own keys under another owner tag name another owner: a swap output keeps the tag its input opened with.
+fn self_owner_under_tag(s: SwapSide, owner_tag: Field) -> Field {
+    keys::owner(s.ak, grumpkin::fixed_base(s.nk).x, owner_tag)
+}
+
+#[test(should_fail_with = "swap outputs must return to the spender")]
+fn intent_refuses_a_received_output_under_another_owner_tag() {
+    let mut t = taker_unsigned();
+    t.out_b.owner = self_owner_under_tag(t, t.owner_tag + 1);
+    let _ = run_intent(taker_signed(t), 60);
+}
+
+#[test(should_fail_with = "swap outputs must return to the spender")]
+fn intent_refuses_change_under_another_owner_tag() {
+    let mut t = taker_unsigned();
+    t.out_a.owner = self_owner_under_tag(t, t.owner_tag + 1);
+    let _ = run_intent(taker_signed(t), 60);
+}
+
 #[test(should_fail_with = "received parents not bound to input")]
 fn intent_refuses_unbound_received_parents() {
     let mut t = taker_unsigned();
@@ -495,9 +519,11 @@ fn intent_refuses_a_key_outside_the_account_leaf() {
     let mut t = taker_unsigned();
     t.nk = fixtures::account_nk_d();
     t.ks = fixtures::account_keystore();
+    t.owner_tag = fixtures::account_tag();
     t.note_in.owner = keys::account_owner(
         keys::handle(fixtures::account_id(), fixtures::ACCOUNT_BLIND),
         grumpkin::fixed_base(fixtures::account_nk_d()).x,
+        fixtures::account_tag(),
     );
     t.ak = fixtures::maker_ak();
     t.out_a.owner = fixtures::account_owner_with(BLIND_C);
@@ -577,14 +603,28 @@ fn settle_refuses_a_maker_minimum_above_its_receipt() {
 #[test(should_fail_with = "swap outputs must return to the spender")]
 fn settle_refuses_a_maker_receipt_to_a_third_owner() {
     let mut mk = maker_unsigned();
-    mk.out_a.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    mk.out_a.owner = fixtures::payee_owner();
     let _ = run_settle(maker_signed(mk));
 }
 
 #[test(should_fail_with = "swap outputs must return to the spender")]
 fn settle_refuses_maker_change_to_a_third_owner() {
     let mut mk = maker_unsigned();
-    mk.out_b.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    mk.out_b.owner = fixtures::payee_owner();
+    let _ = run_settle(maker_signed(mk));
+}
+
+#[test(should_fail_with = "swap outputs must return to the spender")]
+fn settle_refuses_a_maker_receipt_under_another_owner_tag() {
+    let mut mk = maker_unsigned();
+    mk.out_a.owner = self_owner_under_tag(mk, mk.owner_tag + 1);
+    let _ = run_settle(maker_signed(mk));
+}
+
+#[test(should_fail_with = "swap outputs must return to the spender")]
+fn settle_refuses_maker_change_under_another_owner_tag() {
+    let mut mk = maker_unsigned();
+    mk.out_b.owner = self_owner_under_tag(mk, mk.owner_tag + 1);
     let _ = run_settle(maker_signed(mk));
 }
 
@@ -738,6 +778,7 @@ fn each_fee_note_carries_its_own_payees_tag() {
     let mut f = maker_fee();
     f.payee.ak = fixtures::maker_ak();
     f.payee.nk_x = grumpkin::fixed_base(MAKER_NK).x;
+    f.payee.owner_tag = fixtures::MAKER_TAG;
     f.payee.view = grumpkin::fixed_base(SOLVER_VIEW + 1);
     f.note.owner = maker_owner();
     let out = run_settle_fees(
@@ -759,6 +800,7 @@ fn a_redirected_taker_fee_moves_the_taker_terms() {
     let mut f = taker_fee();
     f.payee.ak = fixtures::maker_ak();
     f.payee.nk_x = grumpkin::fixed_base(MAKER_NK).x;
+    f.payee.owner_tag = fixtures::MAKER_TAG;
     f.note.owner = maker_owner();
     let out = run_settle_fees(
         honest_intent(),
@@ -839,6 +881,59 @@ fn settle_refuses_a_fee_note_owned_by_someone_other_than_its_payee() {
         f,
         maker_fee(),
     );
+}
+
+// A fee leg under a zero tag is refused even when its owner is computed under that zero tag.
+#[test(should_fail_with = "owner tag must be non-zero")]
+fn settle_refuses_a_fee_leg_with_a_zero_owner_tag() {
+    let mut f = taker_fee();
+    f.payee.owner_tag = 0;
+    f.note.owner = keys::owner(fixtures::solver_ak(), fixtures::solver_nk_x(), 0);
+    let _ = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        f,
+        maker_fee(),
+    );
+}
+
+// A fee minted to the solver's keys under a tag the maker chose proves, but the terms word of that leg's party moves,
+// so the module refuses the settlement.
+#[test]
+fn a_fee_under_a_planted_owner_tag_moves_its_partys_terms() {
+    let honest = run_settle(maker_signed(maker_unsigned()));
+    let planted = fixtures::SOLVER_TAG + 1;
+    let planted_owner = keys::owner(fixtures::solver_ak(), fixtures::solver_nk_x(), planted);
+    let mut tf = taker_fee();
+    tf.payee.owner_tag = planted;
+    tf.note.owner = planted_owner;
+    let out = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        tf,
+        maker_fee(),
+    );
+    assert(out[4] != honest_taker_terms());
+    assert(out[4] != honest[4]);
+    assert(out[5] == honest[5]);
+    let mut mf = maker_fee();
+    mf.payee.owner_tag = planted;
+    mf.note.owner = planted_owner;
+    let out = run_settle_fees(
+        honest_intent(),
+        maker_signed(maker_unsigned()),
+        TAKER_MIN,
+        MAKER_MIN,
+        taker_fee(),
+        mf,
+    );
+    assert(out[4] == honest[4]);
+    assert(out[5] != honest_maker_terms());
+    assert(out[5] != honest[5]);
 }
 
 #[test(should_fail_with = "taker fee asset mismatch")]
@@ -953,4 +1048,4 @@ fn settle_refuses_a_rule_on_a_fee_note() {
     );
 }
 
-global KAT_TERMS: Field = 0x27f9be7c7a4dadc492228cf0be57a4e17bed6b2787a59ae47a76f660b5a27205;
+global KAT_TERMS: Field = 0x28abb7867d04f8b4c1a9244cc15c4e73f7ede820bdb07e5ddb1241cd05660007;

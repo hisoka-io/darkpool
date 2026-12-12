@@ -117,7 +117,7 @@ is distinct from all of them and reads zero.
 deposit statement and spent on the withdraw statement, with the plain leaf formula. Their verifiers are generated into
 `contracts/test/rule-examples`, outside every deploy path, with VK hashes pinned in `packages/prover/scripts/circuits.js`.
 The RuleExample suite proves both with real proofs through the reserved rule slots of the production pool. Gates
-(`bb gates`): rule deposit 5,087 (LOG_N 13), rule withdraw 13,382 (LOG_N 14), against 4,806 and 13,085 for the plain
+(`bb gates`): rule deposit 5,085 (LOG_N 13), rule withdraw 13,380 (LOG_N 14), against 4,804 and 13,083 for the plain
 circuits.
 
 ## 8. Exits
@@ -169,7 +169,7 @@ freeze.
 Break-glass is the proof-free exit after a declared cryptographic emergency: the owner reveals the note opening and
 signs with the spend key, and the contract checks what a proof would have. It is priced, not built; it lands before the
 freeze as linked libraries. `BreakGlassCostHarness` (test only) checks one key-owned note: core and leaf, the depth-32
-lean path against a root saved before the emergency, `owner = H_OWNER(AK.x, AK.y, NK.x)`, the nullifier
+lean path against a root saved before the emergency, `owner = H_OWNER(AK.x, NK.x, R)`, the nullifier
 `H_NF((w*C_mint).x, psi, leaf_index)` and a Grumpkin Schnorr signature by `AK`. The scalar `w` is either revealed
 (`w*G` must equal `NK`) or kept hidden behind a Chaum-Pedersen proof that `NK` and `w*C_mint` share a discrete log.
 It refuses a rule note. Gas from `BreakGlassCost.bench.ts` over two runs (random keys, so curve costs vary):

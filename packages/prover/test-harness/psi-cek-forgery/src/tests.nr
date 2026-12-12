@@ -7,6 +7,8 @@ global C_SECRET: Field = 0x0c0ffee;
 global EPH: Field = 0x1c8;
 global EPH_FORGE: Field = 0xdeadbeef;
 global NK: Field = 8;
+// The recovery word of the shared owner known answer (shared keys.nr).
+global OWNER_TAG: Field = 0x221b8757ee2cae023850ade2621e292302adc3a68359d1db9487eee6ae6838bc;
 global INDEX: Field = 5;
 
 fn c_pub() -> EmbeddedCurvePoint {
@@ -21,7 +23,7 @@ fn note_with_psi(psi: Field) -> Note {
         note_type: 0,
         conditions_hash: 0,
         value: 100,
-        owner: keys::owner(grumpkin::fixed_base(1), nk_x),
+        owner: keys::owner(grumpkin::fixed_base(1), nk_x, OWNER_TAG),
         psi,
         parents: 0,
         c_mint_x: c_pub().x,

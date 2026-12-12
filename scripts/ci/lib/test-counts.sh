@@ -5,7 +5,7 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=118
-  [wallets]=298
+  [wallets]=323
   [adaptors]=68
   [prover]=32
   [wallet-runtime]=72
@@ -22,17 +22,17 @@ KAGE_NATIVE_TESTS=2
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
 declare -A NARGO_CRATE_TESTS=(
-  [shared]=87
+  [shared]=94
   [fixtures]=15
-  [withdraw]=30
-  [transfer]=32
-  [join]=25
-  [deposit]=16
-  [split]=21
-  [posting]=17
+  [withdraw]=33
+  [transfer]=36
+  [join]=27
+  [deposit]=19
+  [split]=23
+  [posting]=20
   [keystore_register]=9
   [keystore_rotate]=51
-  [kage_lib]=64
+  [kage_lib]=70
   [swap_intent]=3
   [swap_settle]=3
   [rule_deposit]=5
@@ -52,7 +52,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=887
+  [test:fast]=941
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
@@ -66,6 +66,6 @@ declare -A GAS_BENCH_PASSING=(
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )
-FORGE_INVARIANT_TESTS=96
+FORGE_INVARIANT_TESTS=163
 # Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
-REHEARSAL_FLOW_CHECKS=92
+REHEARSAL_FLOW_CHECKS=256

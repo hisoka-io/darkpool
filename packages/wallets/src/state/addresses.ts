@@ -3,6 +3,7 @@ import {
   deriveAddress,
   type IssuedAddress,
   type KeystoreAccountRef,
+  type RecoveryWords,
 } from "../keys/account.js";
 import { assertRestorable } from "../keys/scan.js";
 
@@ -10,11 +11,12 @@ import { assertRestorable } from "../keys/scan.js";
  *  with a landed note). */
 export async function issueAddress(
   gen: AddressGenerationKey,
+  words: RecoveryWords,
   chainId: bigint,
   d: bigint,
   highestUsed: bigint | null,
   account?: KeystoreAccountRef,
 ): Promise<IssuedAddress> {
   assertRestorable("address", d, highestUsed);
-  return deriveAddress(gen, chainId, d, account);
+  return deriveAddress(gen, words, chainId, d, account);
 }

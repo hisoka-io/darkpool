@@ -251,6 +251,108 @@ describe("NoxEntryPoint", function () {
     expect(await entryPoint.executionId(baseQuote)).to.equal(expected);
   });
 
+  const exitApproval = (id: string) =>
+    ethers.solidityPackedKeccak256(
+      ["string", "bytes32"],
+      ["exit approves", id],
+    );
+
+  async function contractExit(f: Awaited<ReturnType<typeof deployFixture>>) {
+    const exit = await (
+      await ethers.getContractFactory("ContractExit")
+    ).deploy();
+    const quote: Quote = {
+      ...f.baseQuote,
+      exitAddress: await exit.getAddress(),
+    };
+    const relay = (signature: string) =>
+      exit.relay(
+        f.entryPoint,
+        f.entryPoint.interface.encodeFunctionData("execute", [
+          quote,
+          signature,
+          f.actionData,
+          [],
+          "0x",
+        ]),
+        { gasLimit: quote.maximumTransactionGas + 200_000n },
+      );
+    return { quote, relay };
+  }
+
+  it("accepts a quote a contract exit signs through ERC-1271", async function () {
+    const f = await loadFixture(deployFixture);
+    const { quote, relay } = await contractExit(f);
+    const id = await f.entryPoint.executionId(quote);
+    await expect(relay(exitApproval(id))).to.emit(
+      f.entryPoint,
+      "PaidExecutionSettled",
+    );
+  });
+
+  it("refuses a quote a contract exit does not approve", async function () {
+    const f = await loadFixture(deployFixture);
+    const { relay } = await contractExit(f);
+    await expect(
+      relay(exitApproval(ethers.ZeroHash)),
+    ).to.be.revertedWithCustomError(f.entryPoint, "InvalidQuoteSigner");
+  });
+
+  async function delegatedExit(f: Awaited<ReturnType<typeof deployFixture>>) {
+    const delegate = await (
+      await ethers.getContractFactory("ContractExit")
+    ).deploy();
+    const exit = ethers.Wallet.createRandom(ethers.provider);
+    await f.admin.sendTransaction({
+      to: exit.address,
+      value: ethers.parseEther("1"),
+    });
+    // The exit sends its own authorization, so the tuple carries the nonce after this transaction's.
+    const authorization = await exit.authorize({
+      address: await delegate.getAddress(),
+      nonce: (await exit.getNonce()) + 1,
+    });
+    await (
+      await exit.sendTransaction({
+        type: 4,
+        to: f.admin.address,
+        authorizationList: [authorization],
+      })
+    ).wait();
+    const quote: Quote = { ...f.baseQuote, exitAddress: exit.address };
+    const signature = await exit.signTypedData(
+      {
+        name: "NoxEntryPoint",
+        version: "1",
+        chainId: quote.chainId,
+        verifyingContract: await f.entryPoint.getAddress(),
+      },
+      QUOTE_TYPES,
+      quote,
+    );
+    const send = (sig: string) =>
+      f.entryPoint.connect(exit).execute(quote, sig, f.actionData, [], "0x", {
+        gasLimit: quote.maximumTransactionGas,
+      });
+    return { quote, signature, send };
+  }
+
+  it("keeps the ECDSA path for an EIP-7702 delegated exit", async function () {
+    const f = await loadFixture(deployFixture);
+    const { signature, send } = await delegatedExit(f);
+    await expect(send(signature)).to.emit(f.entryPoint, "PaidExecutionSettled");
+  });
+
+  it("does not ask an EIP-7702 delegated exit's code to sign", async function () {
+    const f = await loadFixture(deployFixture);
+    const { quote, send } = await delegatedExit(f);
+    const id = await f.entryPoint.executionId(quote);
+    await expect(send(exitApproval(id))).to.be.revertedWithCustomError(
+      f.entryPoint,
+      "InvalidQuoteSigner",
+    );
+  });
+
   it("normalizes malformed signatures to InvalidQuoteSigner", async function () {
     const { entryPoint, exit, baseQuote, actionData } =
       await loadFixture(deployFixture);

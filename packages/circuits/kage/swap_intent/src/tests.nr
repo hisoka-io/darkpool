@@ -26,6 +26,7 @@ fn run(t: SwapSide, hook_root: Field) -> [Field; INTENT_OUT_LEN] {
         t.note_in,
         t.ak,
         t.nk,
+        t.owner_tag,
         t.ks,
         c,
         t.index,
@@ -85,10 +86,10 @@ fn rejects_a_signature_under_another_bound() {
 }
 
 global KAT_NF: Field = 0x03f3c44a2b70b4e554157c4098e0ff5b01c90d76d61826adec6ba5a6def561c6;
-global KAT_ROOT: Field = 0x245f96b774e01bb526f16955f17b96385e41b1bf7ee16872820a5023b27b0bb2;
-global KAT_CHANGE_LEAF: Field = 0x261869e1242a78f9ddfc4a2e3efbc8f35f62dd5afe30bf963eb688ba63d65c17;
-global KAT_CHANGE_CT_0: Field = 0x02faeada92967fccd1108c3cc86945f489fb57ab3fc24ba15f857f1eb875dc42;
+global KAT_ROOT: Field = 0x0248de6e06a9770e338a4fc6c731e7f19c0bb15b8e3d8f30913f8dd8b9b0241a;
+global KAT_CHANGE_LEAF: Field = 0x0be42fec2d5b10dc35d0a62a09fd745726c4314b794d1976bd0a3cedc87974b9;
+global KAT_CHANGE_CT_0: Field = 0x1e9fef2b53e392b14f41e5c1bd4027f485a31212092c046eb7940f87e671fb09;
 global KAT_RECEIVED_LEAF: Field =
-    0x0b5f5fdba7d45f02730a627a0a1ba85ba3d568e85b76e0fd952cdb50bce16ba2;
+    0x12c31c0b1c5e1672cb7cb948935b3589b5eb4e4ef36ef326aa0b5ca9c082b165;
 global KAT_RECEIVED_CT_0: Field =
-    0x2ecff8b32961f912986263a822138f3586a47326c06dced68b07a2c04e45b1d8;
+    0x2532091d32ad6198e01f53e92675113eb610366c16fdb6fe95af4244f4d8ee12;

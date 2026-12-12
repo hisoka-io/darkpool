@@ -42,6 +42,10 @@ uint256 constant KEYSTORE_SLOT = type(uint256).max;
 uint256 constant EXIT_CIRCUITS = (1 << CIRCUIT_WITHDRAW) |
     (1 << CIRCUIT_RULE_WITHDRAW);
 
+/// @dev Circuit ids no generated verifier fills at deployment, as a bit mask: governance installs a second proof
+///      system's verifier there through the registry, and until then the slot stays empty.
+uint256 constant EMPTY_AT_GENESIS = 1 << CIRCUIT_DUAL_PROOF;
+
 /// @dev Byte c is the public-input count DarkPool parses for circuit c, which is the count its verifier checks:
 ///      deposit 12, withdraw 18, transfer 26, join 16, split 22, posting 10, the second proof 1, and the family's
 ///      length for each rule id except rule posting. 0 = not a circuit.

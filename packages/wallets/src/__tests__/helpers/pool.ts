@@ -2,8 +2,8 @@
 // publish (outputs in statement order, sender record, nullifiers) and the keystore writes the events Keystore.sol
 // emits. Each wallet keeps its live state as it acts, which a restore from the seed must reproduce.
 import { getAddress } from "ethers";
-import { type AffinePoint, fixedBase } from "../../note/grumpkin";
-import { packParents } from "../../note/note";
+import { type AffinePoint, fixedBase, FR_MODULUS } from "../../note/grumpkin";
+import { noteLeaf, packParents } from "../../note/note";
 import { type KeystoreLeaf, leafHash, nextLeaf } from "../../keystore/leaf";
 import { KeystoreTree } from "../../keystore/tree";
 import { EMPTY_ROOT, KeystoreOp } from "../../keystore/constants";
@@ -17,9 +17,13 @@ import {
   type SpendingKey,
   writeSenderRecord,
 } from "../../keys";
+import { settleSide } from "../../tx/settle";
 import {
+  adaptorPostingOutput,
   depositOutput,
   holderOf,
+  type MintedPartial,
+  payeePostingOutput,
   type MintedOutput,
   type MintedPayment,
   type NoteHolder,
@@ -44,6 +48,11 @@ import {
 
 export const KEYSTORE = getAddress(
   "0x00000000000000000000000000000000000000a5",
+);
+
+/** The pool deployment every test address and restore is derived for (recovery keys are per deployment). */
+export const TEST_POOL = getAddress(
+  "0x00000000000000000000000000000000000000b1",
 );
 
 export interface LiveNote extends OwnedNote {
@@ -75,7 +84,9 @@ export class LiveWallet {
   readonly issued = new Map<string, IssuedAddress>();
   readonly keystoreAccounts: LiveKeystoreAccount[] = [];
   readonly counters = new InMemoryDepositCounters();
+  readonly postingCounters = new InMemoryDepositCounters();
   highestLane: bigint | null = null;
+  highestPostingLane: bigint | null = null;
 
   private constructor(
     readonly spending: SpendingKey,
@@ -93,6 +104,14 @@ export class LiveWallet {
 
   lane(lane: bigint): DepositLane {
     return DepositLane.open(this.counters, lane, this.highestLane);
+  }
+
+  postingLane(lane: bigint): DepositLane {
+    return DepositLane.openPosting(
+      this.postingCounters,
+      lane,
+      this.highestPostingLane,
+    );
   }
 
   highestRegistration(): bigint | null {
@@ -153,6 +172,7 @@ export class SimulatedPool {
   history(): PoolHistory {
     return {
       chainId: this.chainId,
+      pool: TEST_POOL,
       complianceKeys: this.#keys.map((k) => ({
         version: k.version,
         key: { ...k.key },
@@ -470,6 +490,324 @@ export class SimulatedPool {
   }
 
   /** Joins two notes of one address under one compliance key, lower leaf index first, as the join circuit takes them. */
+  #completed(
+    posted: MintedPartial,
+    position: bigint,
+    assetId: bigint,
+    value: bigint,
+  ): Promise<{ row: OutputRow; minted: MintedOutput }> {
+    const note = { ...posted.note, assetId, value };
+    return noteLeaf(note).then((leaf) => {
+      const ciphertext = [...posted.ciphertext];
+      ciphertext[0] = (ciphertext[0] + assetId) % FR_MODULUS;
+      ciphertext[1] = (ciphertext[1] + value) % FR_MODULUS;
+      return {
+        row: {
+          kind: "completed",
+          position,
+          leafIndex: this.#nextLeaf++,
+          leaf,
+          ephX: posted.ephX,
+          ciphertext,
+          core: posted.core,
+        },
+        minted: {
+          eph: posted.eph,
+          note,
+          leaf,
+          ephX: posted.ephX,
+          cek: posted.cek,
+          ciphertext,
+        },
+      };
+    });
+  }
+
+  /**
+   * A withdraw of `value` to an adaptor that completes one posting per entry of `gains` (in core order; a zero gain
+   * completes nothing, as the pool skips it). The spender proves each posting to `to` (its own address) under the
+   * spend's seed-derived posting ephemerals and logs their records before the spend's own.
+   */
+  async adaptorSpend(
+    w: LiveWallet,
+    input: LiveNote,
+    value: bigint,
+    to: IssuedAddress,
+    gains: readonly { assetId: bigint; value: bigint }[],
+  ): Promise<{ change: LiveNote; completed: LiveNote[] }> {
+    const nf = await this.#spend(w, input);
+    const C = this.compliance;
+    const postings = [];
+    for (let k = 0; k < gains.length; k++) {
+      const posted = await adaptorPostingOutput(
+        w.fvk,
+        nf,
+        BigInt(k),
+        input,
+        to,
+        C,
+      );
+      postings.push(posted);
+      this.#land(
+        "posting",
+        [],
+        [],
+        await writeSenderRecord(
+          w.fvk,
+          { kind: "posting", core: posted.output.core },
+          null,
+        ),
+      );
+    }
+    const changed = await selfOutputOf(
+      w.fvk,
+      nf,
+      0n,
+      input,
+      C,
+      packParents(input.leafIndex, 0n),
+      { assetId: input.note.assetId, value: input.note.value - value },
+    );
+    const changeRow = this.#self(changed.output, 0n);
+    const rows: OutputRow[] = [changeRow];
+    const minted: {
+      row: OutputRow;
+      minted: MintedOutput;
+      holder: NoteHolder;
+    }[] = [];
+    for (let k = 0; k < gains.length; k++) {
+      if (gains[k].value === 0n) continue;
+      const c = await this.#completed(
+        postings[k].output,
+        BigInt(rows.length),
+        gains[k].assetId,
+        gains[k].value,
+      );
+      rows.push(c.row);
+      minted.push({ ...c, holder: postings[k].holder });
+    }
+    const action = this.#land(
+      "adaptor",
+      [nf],
+      rows,
+      await writeSenderRecord(
+        w.fvk,
+        {
+          kind: "spend",
+          firstNullifier: nf,
+          firstOutputLeaf: changed.output.leaf,
+        },
+        null,
+      ),
+    );
+    input.spentIn = action;
+    this.#issued(w, to);
+    const change = this.#keep(
+      w,
+      changeRow,
+      changed.output,
+      input.d,
+      input.nkX,
+      changed.holder,
+      "change",
+      action,
+    );
+    const completed = minted.map((m) =>
+      this.#keep(
+        w,
+        m.row,
+        m.minted,
+        to.d,
+        to.address.nkX,
+        m.holder,
+        "completed",
+        action,
+      ),
+    );
+    return { change, completed };
+  }
+
+  /** A public payer's escrow of `value` into a posting the payee proved to its own address `to` on the device lane
+   *  `lane`, completed by the pool: the posting's record, then the completed note. */
+  async publicPayment(
+    w: LiveWallet,
+    to: IssuedAddress,
+    lane: bigint,
+    assetId: bigint,
+    value: bigint,
+  ): Promise<LiveNote> {
+    const reservation = await w.postingLane(lane).reserve();
+    const posted = await payeePostingOutput(
+      w.fvk,
+      reservation,
+      to,
+      this.compliance,
+    );
+    const c = await this.#completed(posted.output, 0n, assetId, value);
+    const action = this.#land(
+      "publicPayment",
+      [],
+      [c.row],
+      await writeSenderRecord(
+        w.fvk,
+        { kind: "posting", core: posted.output.core },
+        null,
+      ),
+    );
+    await w.postingLane(lane).landed(reservation);
+    if (w.highestPostingLane === null || lane > w.highestPostingLane)
+      w.highestPostingLane = lane;
+    this.#issued(w, to);
+    return this.#keep(
+      w,
+      c.row,
+      c.minted,
+      to.d,
+      to.address.nkX,
+      posted.holder,
+      "completed",
+      action,
+    );
+  }
+
+  #fee(o: MintedPayment, position: bigint): OutputRow {
+    return {
+      kind: "fee",
+      position,
+      leafIndex: this.#nextLeaf++,
+      leaf: o.leaf,
+      tag: o.tag,
+      ephX: o.ephX,
+      cekWrap: o.cekWrap,
+      ciphertext: o.ciphertext,
+    };
+  }
+
+  /**
+   * A Kage settlement: the taker gives `give` of its note's asset (its fee included) for `received` of the maker's;
+   * each party's notes come from its own seed and nullifier (`settleSide`), each fee is paid to `solver`, and the
+   * module's party records (maker first, as the module emits them) ride with the action.
+   */
+  async settle(args: {
+    taker: { w: LiveWallet; input: LiveNote };
+    maker: { w: LiveWallet; input: LiveNote };
+    give: bigint;
+    received: bigint;
+    takerFee: bigint;
+    makerFee: bigint;
+    solver: { wallet: LiveWallet | null; to: IssuedAddress };
+  }): Promise<{ action: number; taker: LiveNote[]; maker: LiveNote[] }> {
+    const C = this.compliance;
+    const giveAsset = args.taker.input.note.assetId;
+    const wantAsset = args.maker.input.note.assetId;
+    const side = async (
+      p: { w: LiveWallet; input: LiveNote },
+      role: "taker" | "maker",
+    ) =>
+      settleSide({
+        fvk: p.w.fvk,
+        role,
+        nullifier: await this.#spend(p.w, p.input),
+        spender: p.input,
+        compliance: C,
+        parents: packParents(p.input.leafIndex, 0n),
+        change:
+          role === "taker"
+            ? { assetId: giveAsset, value: p.input.note.value - args.give }
+            : {
+                assetId: wantAsset,
+                value: p.input.note.value - args.received - args.makerFee,
+              },
+        received:
+          role === "taker"
+            ? { assetId: wantAsset, value: args.received }
+            : { assetId: giveAsset, value: args.give - args.takerFee },
+        solver: args.solver.to.address,
+        fee:
+          role === "taker"
+            ? { assetId: giveAsset, value: args.takerFee }
+            : { assetId: wantAsset, value: args.makerFee },
+      });
+    const t = await side(args.taker, "taker");
+    const m = await side(args.maker, "maker");
+    const rows = [
+      this.#self(t.change.output, 0n),
+      this.#self(t.received.output, 1n),
+      this.#self(m.received.output, 2n),
+      this.#self(m.change.output, 3n),
+      this.#fee(t.fee, 4n),
+      this.#fee(m.fee, 5n),
+    ];
+    this.actions.push({
+      circuit: "settle",
+      nullifiers: [t.nullifier, m.nullifier],
+      outputs: rows,
+      record: null,
+      moduleRecords: [m.record, t.record],
+    });
+    const action = this.actions.length - 1;
+    args.taker.input.spentIn = action;
+    args.maker.input.spentIn = action;
+    const keep = (
+      p: { w: LiveWallet; input: LiveNote },
+      o: { output: MintedOutput; holder: NoteHolder },
+      row: OutputRow,
+    ) =>
+      this.#keep(
+        p.w,
+        row,
+        o.output,
+        p.input.d,
+        p.input.nkX,
+        o.holder,
+        "settlement",
+        action,
+      );
+    const sentFee = (
+      p: { w: LiveWallet },
+      fee: MintedPayment,
+      row: OutputRow,
+    ) =>
+      p.w.sent.push({
+        action,
+        leafIndex: row.leafIndex,
+        payeeViewX: args.solver.to.address.viewX,
+        payee: args.solver.to,
+        value: fee.note.value,
+        memo: [0n, 0n],
+      });
+    sentFee(args.taker, t.fee, rows[4]);
+    sentFee(args.maker, m.fee, rows[5]);
+    if (args.solver.wallet !== null) {
+      this.#issued(args.solver.wallet, args.solver.to);
+      for (const [fee, row] of [
+        [t.fee, rows[4]],
+        [m.fee, rows[5]],
+      ] as const)
+        this.#keep(
+          args.solver.wallet,
+          row,
+          fee,
+          args.solver.to.d,
+          args.solver.to.address.nkX,
+          holderOf(args.solver.to),
+          "received",
+          action,
+        );
+    }
+    return {
+      action,
+      taker: [
+        keep(args.taker, t.change, rows[0]),
+        keep(args.taker, t.received, rows[1]),
+      ],
+      maker: [
+        keep(args.maker, m.received, rows[2]),
+        keep(args.maker, m.change, rows[3]),
+      ],
+    };
+  }
+
   async join(w: LiveWallet, x: LiveNote, y: LiveNote): Promise<LiveNote> {
     const [a, b] = x.leafIndex < y.leafIndex ? [x, y] : [y, x];
     if (

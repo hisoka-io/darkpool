@@ -24,6 +24,7 @@ import {
 import {
   accountOwner,
   addressHandle,
+  authorityWord,
   keyOwner,
   type Note,
   packParents,
@@ -55,6 +56,7 @@ import {
 } from "../keys/account.js";
 import {
   AddressDecodeError,
+  addressOwnerTag,
   assertPayable,
   type PaymentAddress,
 } from "../keys/address.js";
@@ -172,10 +174,13 @@ export interface SpendContextWitness {
   readonly compliancePk: AffinePoint;
 }
 
-/** The spender: authority key, the input address's nullifier scalar, the keystore witness and the signature. */
+/** The spender: authority key, the input address's nullifier scalar and owner tag, the keystore witness and the
+ *  signature. */
 export interface SpenderWitness {
   readonly ak: AffinePoint;
   readonly nk: bigint;
+  /** The input owner's third word: `R_d` for a key owner, `W_d` for an account owner. */
+  readonly ownerTag: bigint;
   readonly keystore: SpendKeystoreWitness;
   /** The compliance key every input was minted under. */
   readonly cMint: AffinePoint;
@@ -202,6 +207,8 @@ export interface PaymentOutputWitness {
   readonly payeeAk: AffinePoint;
   readonly payeeHandle: bigint;
   readonly payeeNkX: bigint;
+  /** `R_d` (key address) or `W_d` (account address), read from the payee's address. */
+  readonly payeeOwnerTag: bigint;
   readonly payeeView: AffinePoint;
   readonly memo: readonly [bigint, bigint];
 }
@@ -216,6 +223,8 @@ export interface DepositWitness {
   /** Read only for an account address. */
   readonly handle: bigint;
   readonly nkPub: AffinePoint;
+  /** The address owner's third word: `R_d` for a key address, `W_d` for an account address. */
+  readonly ownerTag: bigint;
   readonly eph: bigint;
 }
 
@@ -417,15 +426,17 @@ async function spenderParts(
   owned: OwnedNote,
   time: SpendTime,
   keystore: KeystoreView | null,
-  chainId: bigint,
+  pool: PoolBinding,
 ): Promise<{
   nk: bigint;
+  ownerTag: bigint;
   /** The address whose `AK_d` signs, or undefined for the account's base key. */
   signWith: AddressIndex | undefined;
   ak: AffinePoint;
   keystore: SpendKeystoreWitness;
 }> {
   const fvk = spending.fullViewingKey;
+  const { chainId } = pool;
   const at = ownedIndex(chainId, owned);
   const nk = await addressNullifierScalar(fvk, at);
   const NK = await mulBaseModOrder(nk, "address nullifier scalar");
@@ -434,23 +445,40 @@ async function spenderParts(
       circuit,
       `address ${owned.d} gives NK_d.x 0x${NK.x.toString(16)}, the note carries 0x${owned.nkX.toString(16)}`,
     );
+  const recovery = (await spending.recoveryKey(pool.pool, at)).word;
   if (owned.holder.kind === "key") {
     const ak = await addressAuthority(fvk, at);
-    if ((await keyOwner(ak, NK.x)) !== owned.note.owner)
+    if ((await keyOwner(ak, NK.x, recovery)) !== owned.note.owner)
       throw new AssemblyError(
         circuit,
-        `leaf ${owned.leafIndex} is not owned by the key form of address ${owned.d}`,
+        `leaf ${owned.leafIndex} is not owned by the key form of address ${owned.d} under this wallet's recovery word`,
       );
-    return { nk, signWith: at, ak, keystore: KEY_OWNER_KEYSTORE };
+    return {
+      nk,
+      ownerTag: recovery,
+      signWith: at,
+      ak,
+      keystore: KEY_OWNER_KEYSTORE,
+    };
   }
   if (keystore === null)
     throw new AssemblyError(
       circuit,
       `leaf ${owned.leafIndex} is held by keystore account 0x${owned.holder.accountId.toString(16)}; pass the keystore view`,
     );
+  const ownerTag = await authorityWord(
+    await addressAuthority(fvk, at),
+    recovery,
+  );
+  if (ownerTag !== owned.holder.ownerTag)
+    throw new AssemblyError(
+      circuit,
+      `leaf ${owned.leafIndex} is recorded under another owner tag than address ${owned.d} of account 0x${owned.holder.accountId.toString(16)} gives`,
+    );
   const owner = await accountOwner(
     await addressHandle(owned.holder.accountId, owned.holder.blind),
     NK.x,
+    ownerTag,
   );
   if (owner !== owned.note.owner)
     throw new AssemblyError(
@@ -490,6 +518,7 @@ async function spenderParts(
     );
   return {
     nk,
+    ownerTag,
     signWith: undefined,
     ak: fvk.AK,
     keystore: {
@@ -520,6 +549,7 @@ async function spenderWitness(
   return {
     ak: sig.AK,
     nk: parts.nk,
+    ownerTag: parts.ownerTag,
     keystore: parts.keystore,
     cMint,
     signature: { r: sig.R, z: sig.z },
@@ -555,11 +585,17 @@ export async function assembleDeposit(args: {
   value: bigint;
 }): Promise<Assembled<DepositWitness> & { output: AssembledSelfOutput }> {
   const fvk = args.spending.fullViewingKey;
+  if (args.reservation.kind !== "deposit")
+    throw new AssemblyError(
+      "deposit",
+      `a deposit takes a deposit lane's counter, not a ${args.reservation.kind} lane's (lane ${args.reservation.lane}, counter ${args.reservation.counter})`,
+    );
   if (args.value === 0n)
     throw new AssemblyError("deposit", "a deposit value must be non-zero");
   amount("deposit", "value", args.value);
   const ours = await deriveAddress(
     addressGenerationKey(await incomingViewingKey(fvk)),
+    args.spending.recovery(args.at.pool),
     args.at.chainId,
     args.to.d,
     args.to.account ?? undefined,
@@ -570,7 +606,8 @@ export async function assembleDeposit(args: {
     x.authority.y === y.authority.y &&
     x.nkX === y.nkX &&
     x.viewX === y.viewX &&
-    x.handle === y.handle;
+    x.handle === y.handle &&
+    x.recovery === y.recovery;
   if (!same(ours.address, args.to.address))
     throw new AssemblyError(
       "deposit",
@@ -613,6 +650,7 @@ export async function assembleDeposit(args: {
       ak: ours.address.authority,
       handle: ours.address.handle ?? 0n,
       nkPub: await pointFromX(ours.address.nkX),
+      ownerTag: ours.ownerTag,
       eph: output.output.eph,
     },
     context: b.context,
@@ -658,7 +696,7 @@ export async function assembleWithdraw(
     input,
     time,
     args.keystore,
-    args.at.chainId,
+    args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
   const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
@@ -730,7 +768,7 @@ export async function assembleTransfer(
     );
   const time = spendTime(view);
   try {
-    assertPayable(payee, args.at.chainId, time.now);
+    assertPayable(payee, args.at.chainId, args.at.pool, time.now);
   } catch (err) {
     if (err instanceof AddressDecodeError)
       throw new AssemblyError(
@@ -757,7 +795,7 @@ export async function assembleTransfer(
     input,
     time,
     args.keystore,
-    args.at.chainId,
+    args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
   const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
@@ -813,6 +851,7 @@ export async function assembleTransfer(
         payeeAk: payee.authority,
         payeeHandle: payee.handle ?? 0n,
         payeeNkX: payee.nkX,
+        payeeOwnerTag: await addressOwnerTag(payee),
         payeeView: await pointFromX(payee.viewX),
         memo: args.memo,
       },
@@ -850,7 +889,7 @@ export async function assembleSplit(
     input,
     time,
     args.keystore,
-    args.at.chainId,
+    args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
   const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
@@ -936,16 +975,9 @@ export async function assembleJoin(
     a,
     time,
     args.keystore,
-    args.at.chainId,
+    args.at,
   );
-  await spenderParts(
-    circuit,
-    spending,
-    b,
-    time,
-    args.keystore,
-    args.at.chainId,
-  );
+  await spenderParts(circuit, spending, b, time, args.keystore, args.at);
   const inA = await inputWitness(circuit, view, a);
   const inB = await inputWitness(circuit, view, b);
   const nfA = await ownedNullifier(fvk, args.at.chainId, a, cMint);

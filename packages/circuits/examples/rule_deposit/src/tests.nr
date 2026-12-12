@@ -36,6 +36,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, [Field; 5]) {
         fixtures::spender_ak(),
         0,
         w.nk_pub,
+        fixtures::SPENDER_TAG,
         EPH,
         w.words,
     )
@@ -93,4 +94,4 @@ fn refuses_a_stray_word() {
 
 // Same literals in evm-contracts RuleExample.test.ts.
 global KAT_RULE: Field = 0x0509f5b899e6134b46de3980f80f388fc875bdf56a1b61aa958b4bebc48d0388;
-global KAT_RULE_LEAF: Field = 0x304edd782bad6502f81d6d225b6b535dd0c2099ceb900933529463e916c54138;
+global KAT_RULE_LEAF: Field = 0x1efdbdc9825f7ebf70c686b6f7cbe682d8d213c036b48ee6cd4a9ff4d9fcb88e;

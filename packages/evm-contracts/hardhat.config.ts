@@ -27,6 +27,9 @@ const ARB_SEPOLIA_FORK_URL =
 const ARB_SEPOLIA_FORK_PRIVATE_KEY =
   process.env.ARB_SEPOLIA_FORK_PRIVATE_KEY || "";
 
+const SEPOLIA_RPC_URL =
+  process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
+
 // Avalanche Fuji (43113) pre-freeze test build. The deployer key is read from a mode-600 file outside the repo and
 // never from the environment, so it cannot reach a shell history or a process listing. The fork network signs with
 // the same key so a rehearsal reproduces the live addresses; it only ever talks to a local anvil.
@@ -261,6 +264,10 @@ const config: HardhatUserConfig = {
       "contracts/libraries/OutflowLedger.sol": DARK_POOL_SETTINGS,
       // Priced as a runtime-tuned linked library would run it; the bench reports this cost.
       "contracts/test/BreakGlassCostHarness.sol": solc(RUNTIME_TUNED_RUNS),
+      // The test-only hash exit runs DarkPool's settings, as forge's profile does, so both report one gas figure.
+      "contracts/test/hash-exit/HashExitLib.sol": DARK_POOL_SETTINGS,
+      "contracts/test/hash-exit/DarkPoolHashExitHarness.sol":
+        DARK_POOL_SETTINGS,
       "contracts/Poseidon/Poseidon2.sol": {
         version: "0.8.28",
         settings: {
@@ -314,6 +321,13 @@ const config: HardhatUserConfig = {
         ? [ARB_SEPOLIA_FORK_PRIVATE_KEY]
         : [],
       chainId: 421614,
+    },
+    // Ethereum Sepolia. No accounts: scripts/deploy.ts signs only with a signer supplied at run time
+    // (scripts/deploy-target.ts), so no key for this network sits in any config or environment file.
+    sepolia: {
+      url: SEPOLIA_RPC_URL,
+      accounts: [],
+      chainId: 11155111,
     },
     fuji: {
       url: FUJI_RPC_URL,

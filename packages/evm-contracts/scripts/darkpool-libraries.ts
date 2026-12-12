@@ -26,6 +26,7 @@ export type LinkReferences = Record<
 export async function deployDarkPoolLibraries(
   poseidon2: string,
   signer?: Signer,
+  overrides: { gasLimit?: bigint } = {},
 ): Promise<DarkPoolLibraries> {
   const ledger = await (
     await ethers.getContractFactory("OutflowLedger", { signer })
@@ -37,7 +38,7 @@ export async function deployDarkPoolLibraries(
       signer,
       libraries: { Poseidon2: poseidon2, OutflowLedger: outflowLedger },
     })
-  ).deploy();
+  ).deploy(overrides);
   await admin.waitForDeployment();
   return {
     Poseidon2: poseidon2,

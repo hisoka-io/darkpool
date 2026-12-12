@@ -18,6 +18,7 @@ fn main(
     compliance_pubkey_y: pub Field,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     keystore: KeystoreWitness,
     c_mint: EmbeddedCurvePoint,
     note_a: Note,
@@ -37,7 +38,7 @@ fn main(
     let compliance_pk = EmbeddedCurvePoint { x: compliance_pubkey_x, y: compliance_pubkey_y };
     grumpkin::assert_valid_point(compliance_pk, "compliance key not on Grumpkin");
 
-    let spender = spend::authorize(ak, nk, keystore, ks_root, time_word);
+    let spender = spend::authorize(ak, nk, owner_tag, keystore, ks_root, time_word);
     let key = spend::input_key(nk, c_mint);
     let (nullifier_a, root_a) = spend::open_input_with(note_a, spender.owner, key, index_a, path_a);
     let (nullifier_b, root_b) =

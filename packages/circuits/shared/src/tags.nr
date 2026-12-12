@@ -4,6 +4,10 @@ pub global LEAF: Field = 0x450c025ae6a1c343; // "hisoka.howl.leaf"
 pub global OWNER: Field = 0x665812e0bacdba9a; // "hisoka.howl.owner"
 pub global HANDLE: Field = 0x4577f17b553a6373; // "hisoka.howl.owner.handle"
 pub global OWNER_ACCOUNT: Field = 0x1872ffb67dc742d1; // "hisoka.howl.owner.account"
+// The owner tag's two preimages, hashed by the wallet, NoteLib and the hash exit, never inside a circuit; listed here
+// so the distinctness tests cover them.
+pub global RECOVERY: Field = 0x5e73e7b8605f2c29; // "hisoka.howl.recovery"
+pub global OWNER_AUTHORITY: Field = 0x321263f55cacb2d1; // "hisoka.howl.owner.authority"
 pub global NF: Field = 0xf70de79c250c01e8; // "hisoka.howl.nf"
 pub global PSI: Field = 0x210fd2280b370d7e; // "hisoka.howl.psi"
 pub global ENC: Field = 0x92ce6d9c6c1cfd4a; // "hisoka.howl.enc"
@@ -31,12 +35,14 @@ pub global MSG_KEYSTORE: Field = 0x1a54c96f63ad84e3; // "hisoka.keystore.msg"
 pub global SCHNORR_DOMAIN: Field =
     0x1aed2865f0df5d7c4317dd156de4b3a2a106b6068226a33f8a762d135fd0e932;
 
-global ALL: [Field; 26] = [
+global ALL: [Field; 28] = [
     CORE,
     LEAF,
     OWNER,
     HANDLE,
     OWNER_ACCOUNT,
+    RECOVERY,
+    OWNER_AUTHORITY,
     NF,
     PSI,
     ENC,
@@ -64,12 +70,14 @@ global ALL: [Field; 26] = [
 // bare tag (OUT keys the wallet's sender record, which no circuit computes). The capacity word count * 2^64 + tag
 // must differ between sites, so no two sites share a permutation input. Rows with tag 0 are the untagged Merkle node
 // of both trees (notes and keystore) and the Schnorr challenge.
-global SITES: [(Field, Field); 26] = [
+global SITES: [(Field, Field); 28] = [
     (CORE, 7),
     (LEAF, 3),
     (OWNER, 3),
     (HANDLE, 2),
-    (OWNER_ACCOUNT, 2),
+    (OWNER_ACCOUNT, 3),
+    (RECOVERY, 2),
+    (OWNER_AUTHORITY, 3),
     (NF, 3),
     (PSI, 1),
     (WRAP, 1),

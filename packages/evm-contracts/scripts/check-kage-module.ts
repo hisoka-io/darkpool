@@ -1,20 +1,25 @@
 /**
- * Checks the Kage settlement module against the layout deploy.ts registers it with. A controller can never
- * re-register, so the check runs twice:
- *   - before execution, with KAGE_OPERATION_ID set: decodes the call the Timelock holds under that operation id and
- *     refuses unless it is exactly the registration of the recorded KageSettlement with the Kage verifier and the
- *     Kage layout (2 nullifiers, 4 outputs, 0 module words, maxPast 0, maxFuture unbounded);
- *   - after execution, without it: reads the module DarkPool holds.
+ * The Kage settlement module's registration, checked against the record deploy.ts wrote. The module registers through
+ * the VerifierRegistry (governor only, behind its delay and a live settle proof as preflight), so the script has three
+ * modes:
+ *   - with KAGE_PREFLIGHT_FILE set: prints the registration call (target, calldata) built from the record and a valid
+ *     settle proof, for a deploy that queued no registration;
+ *   - with KAGE_OPERATION_ID set: decodes the calls the Timelock holds under that operation id and refuses unless
+ *     exactly one of them registers the recorded KageSettlement with the Kage verifier and the module's own layout
+ *     (counts read from the module, both timestamp bounds open);
+ *   - with neither: reads the module DarkPool holds and the registry's record of its verifier, after execution.
  * Exits non-zero on any mismatch.
  *
  * Env:
  *   DEPLOYMENT_RECORD  record written by deploy.ts with KAGE_MODULE=on (default deployments/<network>-latest.json)
+ *   KAGE_PREFLIGHT_FILE  { "proof": "0x..", "publicInputs": [..] }: a valid settle proof for the Kage verifier
  *   KAGE_OPERATION_ID  the Timelock operation id (bytes32) of the scheduled registration
  *   KAGE_SCHEDULE_FROM_BLOCK  first block searched for the operation's CallScheduled events (default: the record's
  *                      startBlock); the search ends at the latest block
  *   LOG_RANGE_BLOCKS   blocks per eth_getLogs request (default 10000); set it to the provider's range cap
  *
  * Usage:
+ *   KAGE_PREFLIGHT_FILE=<file> npx hardhat run scripts/check-kage-module.ts --network <net>
  *   KAGE_OPERATION_ID=0x.. npx hardhat run scripts/check-kage-module.ts --network <net>
  *   npx hardhat run scripts/check-kage-module.ts --network <net>
  */
@@ -23,15 +28,23 @@ import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
 import {
-  KAGE_MODULE_LAYOUT,
+  NO_BOUND,
+  decodeModuleRegistration,
+  kageModuleLayout,
   kageModuleProblems,
   kageModuleRegistration,
+  readModulePreflight,
+  type GovernanceCall,
+  type ModuleLayout,
 } from "./deploy";
 
 interface KageRecordView {
   readonly meta: { readonly startBlock: number };
   readonly governance: { readonly timelock: string };
-  readonly contracts: { readonly darkPool: string };
+  readonly contracts: {
+    readonly darkPool: string;
+    readonly verifierRegistry: string;
+  };
   readonly kage: {
     readonly settlement: string;
     readonly verifier: string;
@@ -45,9 +58,6 @@ export interface ScheduledCall {
   readonly data: string;
 }
 
-const REGISTER_MODULE = new ethers.Interface([
-  "function registerSettlementModule(address controller, address moduleVerifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture)",
-]);
 const OPERATION_ID_RE = /^0x[0-9a-fA-F]{64}$/;
 const DEFAULT_LOG_RANGE_BLOCKS = 10_000;
 
@@ -129,67 +139,75 @@ function readKageRecord(recordFile: string): KageRecordView & {
   return { ...record, kage: record.kage };
 }
 
+/** The layout the recorded module declares, read from its own constants on chain. */
+async function recordedLayout(settlement: string): Promise<ModuleLayout> {
+  return kageModuleLayout(
+    await ethers.getContractAt("KageSettlement", settlement),
+  );
+}
+
 /**
- * Compares the calls of a scheduled operation with the one Kage registration call. The operation must hold that
- * call alone, so nothing else rides on the same approval, and its calldata must be the canonical encoding.
+ * Compares the calls of a scheduled operation with the Kage registration. Exactly one call may register a settlement
+ * module; it must go to the recorded registry, carry no value, and name the recorded module, its verifier and the
+ * module's own layout with both timestamp bounds open. The registry checks the preflight proof itself on execution.
  */
 export function scheduledKageRegistrationProblems(
   calls: readonly ScheduledCall[],
-  darkPool: string,
+  registry: string,
   settlement: string,
   kageVerifier: string,
+  layout: ModuleLayout,
 ): string[] {
-  if (calls.length !== 1) {
+  const registrations = calls
+    .map((call) => ({ call, decoded: decodeModuleRegistration(call.data) }))
+    .filter((c) => c.decoded !== null);
+  if (registrations.length !== 1) {
     return [
-      `operation holds ${calls.length} calls; the Kage registration must be scheduled as a single call`,
+      `operation holds ${registrations.length} settlement-module registrations; the Kage module needs exactly one`,
     ];
   }
-  const [call] = calls;
+  const [{ call, decoded }] = registrations;
+  if (decoded === null) return ["unreachable: a registration failed to decode"];
   const problems: string[] = [];
-  if (ethers.getAddress(call.target) !== ethers.getAddress(darkPool)) {
-    problems.push(`target is ${call.target}, expected DarkPool ${darkPool}`);
+  if (ethers.getAddress(call.target) !== ethers.getAddress(registry)) {
+    problems.push(
+      `target is ${call.target}, expected VerifierRegistry ${registry}`,
+    );
   }
   if (call.value !== 0n) problems.push(`value is ${call.value}, expected 0`);
-  const fragment = REGISTER_MODULE.getFunction("registerSettlementModule");
-  const selector = ethers.dataSlice(call.data, 0, 4);
-  if (fragment === null || selector !== fragment.selector) {
+  if (decoded.controller !== ethers.getAddress(settlement)) {
     problems.push(
-      `calldata selector ${selector} is not registerSettlementModule`,
+      `controller is ${decoded.controller}, expected ${settlement}`,
     );
-    return problems;
   }
-  const args = REGISTER_MODULE.decodeFunctionData(fragment, call.data);
-  if (ethers.getAddress(args[0]) !== ethers.getAddress(settlement)) {
-    problems.push(`controller is ${args[0]}, expected ${settlement}`);
+  if (decoded.verifier !== ethers.getAddress(kageVerifier)) {
+    problems.push(
+      `module verifier is ${decoded.verifier}, expected ${kageVerifier}`,
+    );
   }
-  if (ethers.getAddress(args[1]) !== ethers.getAddress(kageVerifier)) {
-    problems.push(`module verifier is ${args[1]}, expected ${kageVerifier}`);
-  }
-  const fields = [
-    "nullifierCount",
-    "outputCount",
-    "extraCount",
-    "maxPast",
-    "maxFuture",
-  ] as const;
-  fields.forEach((field, i) => {
-    const actual = BigInt(args[2 + i]);
-    if (actual !== KAGE_MODULE_LAYOUT[field]) {
+  for (const field of Object.keys(layout) as (keyof ModuleLayout)[]) {
+    if (decoded.layout[field] !== layout[field]) {
       problems.push(
-        `${field} is ${actual}, expected ${KAGE_MODULE_LAYOUT[field]}`,
+        `${field} is ${decoded.layout[field]}, expected ${layout[field]}`,
       );
     }
-  });
-  const canonical = kageModuleRegistration(darkPool, settlement, kageVerifier);
-  if (
-    problems.length === 0 &&
-    call.data.toLowerCase() !== canonical.data.toLowerCase()
-  ) {
-    problems.push(
-      "calldata decodes to the Kage registration but is not its canonical encoding",
-    );
   }
   return problems;
+}
+
+export async function registrationFromRecord(
+  recordFile: string,
+  preflightFile: string,
+): Promise<GovernanceCall> {
+  const record = readKageRecord(recordFile);
+  const layout = await recordedLayout(record.kage.settlement);
+  return kageModuleRegistration(
+    record.contracts.verifierRegistry,
+    record.kage.settlement,
+    record.kage.verifier,
+    layout,
+    readModulePreflight(preflightFile, layout),
+  );
 }
 
 export async function checkScheduledKageRegistration(
@@ -252,9 +270,10 @@ export async function checkScheduledKageRegistration(
   }));
   const problems = scheduledKageRegistrationProblems(
     calls,
-    record.contracts.darkPool,
+    record.contracts.verifierRegistry,
     record.kage.settlement,
     record.kage.verifier,
+    await recordedLayout(record.kage.settlement),
   );
   if (problems.length > 0) {
     throw new Error(
@@ -263,8 +282,8 @@ export async function checkScheduledKageRegistration(
     );
   }
   console.log(
-    `Timelock operation ${operationId} registers Kage module ${record.kage.settlement} with the Kage verifier ` +
-      "and layout (maxPast 0).",
+    `Timelock operation ${operationId} registers Kage module ${record.kage.settlement} through the registry with ` +
+      `the Kage verifier and the module's layout (timestamp bounds ${NO_BOUND}).`,
   );
 }
 
@@ -274,10 +293,16 @@ export async function checkKageModule(recordFile: string): Promise<void> {
     "DarkPool",
     record.contracts.darkPool,
   );
+  const registry = await ethers.getContractAt(
+    "VerifierRegistry",
+    record.contracts.verifierRegistry,
+  );
   const problems = await kageModuleProblems(
     darkPool,
+    registry,
     record.kage.settlement,
     record.kage.verifier,
+    await recordedLayout(record.kage.settlement),
   );
   if (problems.length > 0) {
     throw new Error(
@@ -285,7 +310,7 @@ export async function checkKageModule(recordFile: string): Promise<void> {
     );
   }
   console.log(
-    `Kage module ${record.kage.settlement} matches the registered layout (maxPast 0).`,
+    `Kage module ${record.kage.settlement} is registered with the Kage verifier and the module's layout.`,
   );
 }
 
@@ -294,10 +319,19 @@ if (require.main === module) {
     process.env.DEPLOYMENT_RECORD ??
     path.join(__dirname, "../deployments", `${network.name}-latest.json`);
   const operationId = (process.env.KAGE_OPERATION_ID ?? "").trim();
-  (operationId === ""
-    ? checkKageModule(recordFile)
-    : checkScheduledKageRegistration(recordFile, operationId)
-  )
+  const preflightFile = (process.env.KAGE_PREFLIGHT_FILE ?? "").trim();
+  const action =
+    preflightFile !== ""
+      ? registrationFromRecord(recordFile, preflightFile).then((call) => {
+          console.log(
+            `${call.label}: target ${call.target} value ${call.value}`,
+          );
+          console.log(`data ${call.data}`);
+        })
+      : operationId === ""
+        ? checkKageModule(recordFile)
+        : checkScheduledKageRegistration(recordFile, operationId);
+  action
     .then(() => process.exit(0))
     .catch((error) => {
       console.error(error);

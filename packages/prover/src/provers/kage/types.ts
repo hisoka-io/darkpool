@@ -10,6 +10,8 @@ export interface SwapSpend {
   noteIn: Note;
   ak: AffinePoint;
   nk: bigint;
+  /** The input owner's third word: `R_d` for a key owner, `W_d` for an account owner. */
+  ownerTag: bigint;
   keystore: SpendKeystore;
   cMint: AffinePoint;
   index: bigint;

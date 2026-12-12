@@ -29,6 +29,9 @@ export const STATEMENT_LENGTH: Record<CircuitId, number> = {
 export const CIRCUIT_POSTING = 5;
 export const POSTING_LENGTH = 10;
 
+/** The second-proof slot: a second proof system's verifier over one word, filled by governance after deployment. */
+export const CIRCUIT_DUAL_PROOF = 6;
+
 /** Where each spend statement keeps its note root. */
 export const ROOT_INDEX: Record<Exclude<CircuitId, 0>, number> = {
   [CIRCUIT.WITHDRAW]: 9,

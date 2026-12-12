@@ -8,6 +8,9 @@
  * - `depositLane`: a device's deposit lane; a lane counts as used once any deposit on it lands.
  * - `depositCounter`: a deposit's counter within its lane; a counter reserved for a deposit that never lands is
  *   skipped for good, so the gap also bounds how many failed deposits may sit between two landed ones.
+ * - `postingLane`, `postingCounter`: the same for a payee's postings for public payers, on lanes and counters of their
+ *   own. A posting lands only when a payer pays it, so the counter gap bounds how many unpaid requests in a row a lane
+ *   takes; they never hold back a deposit.
  * - `keystoreRegistration`: the registration number `n` of a keystore account; a registration that loses its slot to
  *   another registrant is answered by `n + 1`.
  * - `account`: account `k` of the seed; account `k + 1` is opened only once account `k` has activity (BIP 44).
@@ -18,6 +21,8 @@ export const SCAN_GAP = {
   address: 20n,
   depositLane: 4n,
   depositCounter: 20n,
+  postingLane: 4n,
+  postingCounter: 20n,
   keystoreRegistration: 4n,
   account: 1n,
   groupCopy: 4n,

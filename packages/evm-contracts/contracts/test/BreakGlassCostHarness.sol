@@ -10,7 +10,7 @@ import {Field} from "../Poseidon/Field.sol";
  * @title BreakGlassCostHarness
  * @notice Gas bench only, never deployed: what a proof-free exit of one key-owned note costs on chain with the note
  *         format of docs/design/note-format.md. It recomputes core and leaf, walks the depth-32 lean path against a
- *         root saved before the emergency, checks the owner H_OWNER(AK.x, AK.y, NK.x), derives the nullifier
+ *         root saved before the emergency, checks the owner H_OWNER(AK.x, NK.x, R), derives the nullifier
  *         H_NF((w*C_mint).x, psi, leaf_index) and checks a Grumpkin Schnorr signature by AK over the exit. The
  *         nullifier scalar is either revealed (`exit`: w*G must name NK) or kept hidden behind a Chaum-Pedersen
  *         proof that log_G(NK) == log_C(X) (`exitHidden`).
@@ -55,6 +55,7 @@ contract BreakGlassCostHarness {
     struct Keys {
         uint256[2] ak;
         uint256[2] nk;
+        uint256 recovery;
     }
 
     struct Signature {
@@ -177,8 +178,10 @@ contract BreakGlassCostHarness {
         Keys calldata k
     ) private view {
         if (o.core[2] != 0) revert RuleNoteRefused();
-        if (NoteLib.owner(k.ak[0], k.ak[1], k.nk[0], k.nk[1]) != o.core[3])
-            revert OwnerMismatch();
+        if (
+            NoteLib.owner(k.ak[0], k.ak[1], k.nk[0], k.nk[1], k.recovery) !=
+            o.core[3]
+        ) revert OwnerMismatch();
         if (!NoteLib.isOnGrumpkin(o.core[6], o.cMintY)) revert NotOnCurve();
         uint256 root = _root(
             NoteLib.noteLeaf(NoteLib.noteCore(o.core), o.asset, o.value),

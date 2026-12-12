@@ -7,10 +7,26 @@ import {
   add,
   fixedBase,
 } from "../note/grumpkin.js";
-import { accountNullifierScalar, addressHandle } from "../note/note.js";
-import { type PaymentAddress, addressOwner } from "./address.js";
+import {
+  accountNullifierScalar,
+  addressHandle,
+  recoveryWord,
+} from "../note/note.js";
+import {
+  type PaymentAddress,
+  addressOwner,
+  addressOwnerTag,
+} from "./address.js";
 import { modOrder, mulBaseModOrder, xOnlyScalar } from "./curve.js";
 import { kdf, KEY_LABELS } from "./labels.js";
+import {
+  recoveryKeyOfRoot,
+  WOTS_KEYS_PER_ADDRESS,
+  wotsKeyPath,
+  wotsKeyRoot,
+  wotsPublicKey,
+  wotsSign,
+} from "./wots.js";
 
 export class KeyTreeError extends Error {
   constructor(message: string) {
@@ -85,11 +101,12 @@ export interface AddressIndex {
 }
 
 /** An address the wallet issued: its index and, for an account address, the account and the blind its handle opens
- *  with. */
+ *  with. `ownerTag` is the owner's third word (`R_d` or `W_d`), computed from the wallet's own recovery word. */
 export interface IssuedAddress {
   readonly d: bigint;
   readonly address: PaymentAddress;
   readonly owner: bigint;
+  readonly ownerTag: bigint;
   readonly account: KeystoreAccountRef | null;
   readonly blind: bigint | null;
 }
@@ -119,6 +136,91 @@ export async function addressTweaks(
   };
 }
 
+/**
+ * Where an address's recovery word `R_d` comes from. The spending key derives it from its recovery branch for one
+ * pool deployment (`SpendingKey.recovery`); a group's viewing key derives the group's closed word. No viewing or
+ * generation tier holds a recovery secret, so a tier that makes addresses is handed the words it needs.
+ */
+export interface RecoveryWords {
+  /** The pool deployment the words belong to, checksummed: every address made from them names it. */
+  readonly pool: string;
+  recoveryWord(at: AddressIndex): Promise<bigint>;
+}
+
+/**
+ * The public half of an address's hash-only recovery key on one pool deployment: the WOTS+ public seed, the four
+ * one-time public keys, `rk_d` (their keccak root mod p) and `R_d = H_RECOVERY([rk_d, 0])`. All of it is revealed at
+ * the address's first hash exit; none of it opens a chain below its top.
+ */
+export interface RecoveryKey {
+  readonly pubSeed: bigint;
+  readonly publicKeys: readonly bigint[];
+  readonly rk: bigint;
+  readonly word: bigint;
+}
+
+/**
+ * The durable record of the one message each one-time recovery key has signed, injected like the deposit counters'
+ * store (PSS or a device store supplies it). `claim` must be durable before it resolves: a second, different digest
+ * under one key reveals chain positions a forger can sign with, even when that transaction never mines.
+ */
+export interface RecoveryKeyUses {
+  /** Stores `digest` as the message of key `use` unless one is stored already, and resolves the stored message. */
+  claim(use: string, digest: bigint): Promise<bigint>;
+}
+
+/** A reference record for tests and single-process wallets; it forgets everything on restart. */
+export class InMemoryRecoveryKeyUses implements RecoveryKeyUses {
+  readonly #signed = new Map<string, bigint>();
+
+  claim(use: string, digest: bigint): Promise<bigint> {
+    const stored = this.#signed.get(use);
+    if (stored !== undefined) return Promise.resolve(stored);
+    this.#signed.set(use, digest);
+    return Promise.resolve(digest);
+  }
+}
+
+/** One one-time signature by an address's recovery key, with the path that folds its public key to `rk_d`. */
+export interface RecoverySignature {
+  readonly pubSeed: bigint;
+  readonly key: number;
+  readonly keyPath: readonly [bigint, bigint];
+  readonly words: readonly bigint[];
+}
+
+/**
+ * A group address's closed recovery word: `rk_d = H_GROUP_RECOVERY([dk_g, chainId, d, 0])` is a hash output that is
+ * no signature key, so nobody, members included, opens the hash exit for a group note; anyone holding the group's
+ * `dk` rebuilds the owner. Groups have no account form.
+ */
+export function groupRecoveryWords(
+  viewing: {
+    readonly dk: bigint;
+  },
+  pool: string,
+): RecoveryWords {
+  return {
+    pool: getAddress(pool),
+    async recoveryWord(at: AddressIndex): Promise<bigint> {
+      if (at.account !== null)
+        throw new KeyTreeError("a group address has no account form");
+      if (at.d < 0n)
+        throw new KeyTreeError(`address index ${at.d} is negative`);
+      const rk = nonZero(
+        await kdf(KEY_LABELS.GROUP_RECOVERY, [
+          viewing.dk,
+          at.chainId,
+          at.d,
+          0n,
+        ]),
+        "group rk_d",
+      );
+      return recoveryWord(rk, 0n);
+    },
+  };
+}
+
 export async function addressBlind(
   dk: bigint,
   at: AddressIndex,
@@ -137,11 +239,12 @@ async function tweak(base: AffinePoint, r: bigint, role: string) {
  * Address `d` in form A: `AK_d = AK + ra_d*G`, `NK_d = NK + rn_d*G`, `V_d = V + rv_d*G` with independent tweaks
  * from `dk`, the chain and the form, so no point and no difference of points repeats across addresses, forms or
  * chains. An account address adds `handle_d = H_HANDLE([account_id, blind_d])` with its own blind and the owner
- * commits to it instead of `AK_d`. Internal to the package: a wallet issues through `issueAddress`, which refuses an
- * index a seed-only restore would not reach.
+ * commits to it instead of `AK_d`. Every address carries its recovery word `R_d` from `words`. Internal to the
+ * package: a wallet issues through `issueAddress`, which refuses an index a seed-only restore would not reach.
  */
 export async function deriveAddress(
   gen: AddressGenerationKey,
+  words: RecoveryWords,
   chainId: bigint,
   d: bigint,
   account?: KeystoreAccountRef,
@@ -159,6 +262,8 @@ export async function deriveAddress(
     nkX: (await tweak(gen.NK, t.rn, "rn_d")).x,
     viewX: (await tweak(gen.V, t.rv, "rv_d")).x,
     handle,
+    recovery: await words.recoveryWord(at),
+    pool: words.pool,
     expiry: null,
     ignoredItems: [],
   };
@@ -166,6 +271,7 @@ export async function deriveAddress(
     d,
     address,
     owner: await addressOwner(address),
+    ownerTag: await addressOwnerTag(address),
     account: account ?? null,
     blind,
   };
@@ -222,9 +328,9 @@ export function addressGenerationKey(
 
 /**
  * Janus check: a payment found under an address's tag is a payment to that address only if its decrypted owner is
- * the address's owner. A mismatch is a payer crossing one address's tag with another's owner to learn that both
- * belong to one wallet; the wallet holds such a note apart (spendable on the user's explicit action) and never
- * acknowledges it.
+ * the address's owner, computed with the wallet's own recovery word. A mismatch is a payer crossing one address's tag
+ * with another's owner, or planting its own owner tag; the wallet holds such a note apart, never counts or spends it
+ * (it never takes an owner tag from a note, a memo or a payer), and never acknowledges it.
  */
 export class AddressMismatchError extends Error {
   constructor(d: bigint) {
@@ -280,6 +386,8 @@ async function deriveFullViewingKey(
 export class SpendingKey {
   #accountRoot: bigint;
   #ask: bigint;
+  #recoveryRoot: bigint;
+  readonly #recoveryKeys = new Map<string, Promise<RecoveryKey>>();
   readonly account: bigint;
   readonly fullViewingKey: FullViewingKey;
 
@@ -287,11 +395,13 @@ export class SpendingKey {
     account: bigint,
     accountRoot: bigint,
     ask: bigint,
+    recoveryRoot: bigint,
     fvk: FullViewingKey,
   ) {
     this.account = account;
     this.#accountRoot = accountRoot;
     this.#ask = ask;
+    this.#recoveryRoot = recoveryRoot;
     this.fullViewingKey = fvk;
   }
 
@@ -299,8 +409,99 @@ export class SpendingKey {
   static async derive(skRoot: bigint, account: bigint): Promise<SpendingKey> {
     const root = await kdf(KEY_LABELS.ACCOUNT, [skRoot, account]);
     const ask = nonZero(await kdf(KEY_LABELS.ASK, [root]), "ask");
+    const recoveryRoot = await kdf(KEY_LABELS.RECOVERY_ROOT, [root]);
     const fvk = await deriveFullViewingKey(root, await fixedBase(ask));
-    return new SpendingKey(account, root, ask, fvk);
+    return new SpendingKey(account, root, ask, recoveryRoot, fvk);
+  }
+
+  /**
+   * The WOTS+ secret seed of the address at `at` on pool `pool`:
+   * `rs_d = H_DIV_RECOVERY([rs_root, chainId, pool, d, accountId])`, from the recovery root beside `ask`. The key form
+   * and each account form of one index, one index on two chains and one index on two deployments of one chain get
+   * unrelated seeds, so no one-time key ever signs for two payout domains. Hashes only: no curve value derives from
+   * it, so a Grumpkin discrete log does not reach it.
+   */
+  async #recoverySeed(pool: string, at: AddressIndex): Promise<bigint> {
+    if (at.d < 0n) throw new KeyTreeError(`address index ${at.d} is negative`);
+    return nonZero(
+      await kdf(KEY_LABELS.DIV_RECOVERY, [
+        this.#recoveryRoot,
+        at.chainId,
+        BigInt(getAddress(pool)),
+        at.d,
+        at.account?.accountId ?? 0n,
+      ]),
+      "rs_d",
+    );
+  }
+
+  /**
+   * The recovery key of the address at `at` on pool `pool`: the WOTS+ public seed `H_RECOVERY_SEED([rs_d])`, the four
+   * one-time public keys under it, `rk_d` = their key root mod p and `R_d = H_RECOVERY([rk_d, 0])`. Only the spending
+   * key holds the recovery root, so no viewing tier can open an address's hash exit.
+   */
+  async recoveryKey(pool: string, at: AddressIndex): Promise<RecoveryKey> {
+    const id = `${getAddress(pool)}:${at.chainId}:${at.d}:${at.account?.accountId ?? "key"}`;
+    let key = this.#recoveryKeys.get(id);
+    if (key === undefined) {
+      key = this.#deriveRecoveryKey(pool, at);
+      this.#recoveryKeys.set(id, key);
+      key.catch(() => this.#recoveryKeys.delete(id));
+    }
+    return key;
+  }
+
+  async #deriveRecoveryKey(
+    pool: string,
+    at: AddressIndex,
+  ): Promise<RecoveryKey> {
+    const rs = await this.#recoverySeed(pool, at);
+    const pubSeed = nonZero(
+      await kdf(KEY_LABELS.RECOVERY_SEED, [rs]),
+      "recovery public seed",
+    );
+    const publicKeys = Array.from({ length: WOTS_KEYS_PER_ADDRESS }, (_, j) =>
+      wotsPublicKey(rs, pubSeed, j),
+    );
+    const rk = nonZero(recoveryKeyOfRoot(wotsKeyRoot(publicKeys)), "rk_d");
+    return { pubSeed, publicKeys, rk, word: await recoveryWord(rk, 0n) };
+  }
+
+  /** The recovery words of every address on one pool deployment, as `deriveAddress` takes them. */
+  recovery(pool: string): RecoveryWords {
+    return {
+      pool: getAddress(pool),
+      recoveryWord: async (at) => (await this.recoveryKey(pool, at)).word,
+    };
+  }
+
+  /**
+   * Signs `digest` with one-time key `key` of the address at `at` on pool `pool`. Each key signs one message in its
+   * life (the exit records which keys an address used and refuses a lower one): `uses` records the message first and
+   * refuses a different one under the same key, while the same message signs again after a lost transaction.
+   */
+  async signRecovery(
+    pool: string,
+    at: AddressIndex,
+    key: number,
+    digest: bigint,
+    uses: RecoveryKeyUses,
+  ): Promise<RecoverySignature> {
+    const rs = await this.#recoverySeed(pool, at);
+    const { pubSeed, publicKeys } = await this.recoveryKey(pool, at);
+    const keyPath = wotsKeyPath(publicKeys, key);
+    const use = `${getAddress(pool)}:${at.chainId}:${at.d}:${at.account?.accountId ?? "key"}:${key}`;
+    const signed = await uses.claim(use, digest);
+    if (signed !== digest)
+      throw new KeyTreeError(
+        `one-time recovery key ${key} of address ${at.d} on pool ${getAddress(pool)} already signed another message; sign with the next unused key`,
+      );
+    return {
+      pubSeed,
+      key,
+      keyPath,
+      words: wotsSign(rs, pubSeed, key, digest),
+    };
   }
 
   /**

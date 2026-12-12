@@ -21,6 +21,7 @@ fn main(
     old_note: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     keystore: KeystoreWitness,
     c_mint: EmbeddedCurvePoint,
     old_note_index: Field,
@@ -39,7 +40,7 @@ fn main(
     rule::assert_timelock_open(rule_words, time_word);
     let conditions = rule::rule_hash(rule::KIND_TIMELOCK, rule_words);
 
-    let spender = spend::authorize(ak, nk, keystore, ks_root, time_word);
+    let spender = spend::authorize(ak, nk, owner_tag, keystore, ks_root, time_word);
     let (nullifier, root) = spend::open_input_under_rule(
         old_note,
         spender.owner,

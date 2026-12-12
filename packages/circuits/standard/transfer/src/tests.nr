@@ -14,6 +14,8 @@ global INPUT_PSI: Field = 0x0a11ce;
 global CHANGE_BLIND: Field = 0x0c0b;
 // The handle an account address hands a payer: the payer never sees the account id behind it.
 global PAYEE_HANDLE: Field = 0x4a4d;
+// The account address's owner tag W, read by the payer from the address like its handle.
+global PAYEE_ACCOUNT_TAG: Field = 0x5e0006;
 // "hi" as a type-1 (UTF-8 text) memo: byte 0 is the memo type.
 global MEMO: [Field; 2] = [0x1686900000000000000000000000000000000000000000000000000000000, 0];
 
@@ -24,6 +26,7 @@ struct Witness {
     old: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     ks: KeystoreWitness,
     ks_root: Field,
     c_mint: EmbeddedCurvePoint,
@@ -35,6 +38,7 @@ struct Witness {
     payee_ak: EmbeddedCurvePoint,
     payee_handle: Field,
     payee_nk_x: Field,
+    payee_owner_tag: Field,
     payee_view: EmbeddedCurvePoint,
     payment: Note,
     payment_eph: Field,
@@ -47,7 +51,7 @@ struct Witness {
 fn unsigned(payment_value: u128) -> Witness {
     let c = fixtures::compliance_pk();
     let owner = fixtures::spender_owner();
-    let payee_owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    let payee_owner = fixtures::payee_owner();
     let mut path: [Field; TREE_DEPTH] = [0; TREE_DEPTH];
     path[0] = SIBLING;
     Witness {
@@ -57,6 +61,7 @@ fn unsigned(payment_value: u128) -> Witness {
         old: fixtures::note(100, owner, INPUT_PSI, 0, c.x),
         ak: fixtures::spender_ak(),
         nk: fixtures::SPENDER_NK,
+        owner_tag: fixtures::SPENDER_TAG,
         ks: fixtures::key_keystore(),
         ks_root: fixtures::ks_root(),
         c_mint: c,
@@ -68,6 +73,7 @@ fn unsigned(payment_value: u128) -> Witness {
         payee_ak: fixtures::payee_ak(),
         payee_handle: 0,
         payee_nk_x: fixtures::payee_nk_x(),
+        payee_owner_tag: fixtures::PAYEE_TAG,
         payee_view: fixtures::payee_view(),
         payment: fixtures::output_note(payment_value, payee_owner, PARENTS_HIDDEN, PAYMENT_EPH),
         payment_eph: PAYMENT_EPH,
@@ -88,19 +94,21 @@ fn from_account(w: Witness) -> Witness {
     let mut a = w;
     a.nk = fixtures::account_nk_d();
     a.ks = fixtures::account_keystore();
+    a.owner_tag = fixtures::account_tag();
     a.old.owner = fixtures::account_owner();
     a.change.owner = fixtures::account_owner_with(CHANGE_BLIND);
     a.change_blind = CHANGE_BLIND;
     a
 }
 
-// A payment to an account address: the owner is H_OWNER_ACCOUNT([handle, NK.x]) and no AK is involved.
+// A payment to an account address: the owner is H_OWNER_ACCOUNT([handle, NK.x, W]) and no AK is involved.
 fn to_account(w: Witness) -> Witness {
     let mut a = w;
     a.payee_is_account = true;
     a.payee_handle = PAYEE_HANDLE;
     a.payee_ak = EmbeddedCurvePoint { x: 0, y: 0 };
-    a.payment.owner = keys::account_owner(PAYEE_HANDLE, w.payee_nk_x);
+    a.payee_owner_tag = PAYEE_ACCOUNT_TAG;
+    a.payment.owner = keys::account_owner(PAYEE_HANDLE, w.payee_nk_x, PAYEE_ACCOUNT_TAG);
     a
 }
 
@@ -138,6 +146,7 @@ fn run(
         w.old,
         w.ak,
         w.nk,
+        w.owner_tag,
         w.ks,
         w.c_mint,
         w.index,
@@ -148,6 +157,7 @@ fn run(
         w.payee_ak,
         w.payee_handle,
         w.payee_nk_x,
+        w.payee_owner_tag,
         w.payee_view,
         w.payment,
         w.payment_eph,
@@ -372,13 +382,13 @@ fn rejects_a_rule_on_the_change() {
 }
 
 global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
-global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fd;
-global KAT_PAYMENT_LEAF: Field = 0x19d577e4b52c55ff4b6a781d516651e69fd8370dcbca9c505ecb53d9016e1ef8;
+global KAT_ROOT: Field = 0x14cf41c7cd9c034ebee7e77c9e89279c1ac85f61776fa0b12643f24958532e90;
+global KAT_PAYMENT_LEAF: Field = 0x222a28a4b053771ebbfc8109a03d8dc8b519a78e8b3d5696e848b24b082c2d42;
 global KAT_WRAP: Field = 0x06968438cfa3b83f544af27f20bd8b27fe1d68e3b2a5a0c197cd4af19117b576;
-global KAT_PAYMENT_CT_0: Field = 0x0c13d2487fe66eb3ee1cb1bdf0404e58c28ebf9466ff35c6d02d9b1e7df50082;
-global KAT_PAYMENT_CT_6: Field = 0x19e3209b86c95b1026d73f933dd2bf84c02faf9840aa7d8336279d987b6694e1;
-global KAT_CHANGE_LEAF: Field = 0x05dbd9f1f3cefa3347499b3af0df0af8e4e751be1deec72ae21fe7e443384e8d;
-global KAT_CHANGE_CT_4: Field = 0x0939a738a8768d069e94f6d1409152753dd3fef037e4bfa8b7d97f165d56ed69;
+global KAT_PAYMENT_CT_0: Field = 0x1fc53e3357e2cb91d07e045606e180b1f4953199fce850bc68173bd533de1d04;
+global KAT_PAYMENT_CT_6: Field = 0x05449c3777243b43b23d1883c142af46ac634adc984843c2fc79e7cb18815747;
+global KAT_CHANGE_LEAF: Field = 0x06b89ddfc3a12ebec1c82342970aecc9de93172e8c00400dd0ad879bcd52cee9;
+global KAT_CHANGE_CT_4: Field = 0x2ed6b69879e45cdacad8e910a2c14b65da42ef5f9fbd3061cf950c1b8a622380;
 
 global BIG_EPH: Field = 0x2000000000000000000000000000000000000000000000000000000000000000;
 global Q_MINUS_P: Field = 147946756881789318990833708069417712966;
@@ -447,13 +457,17 @@ fn a_payment_to_an_account_address_opens_to_its_handle() {
         p_leaf,
         p_ct,
     );
-    assert(pt[3] == keys::account_owner(PAYEE_HANDLE, fixtures::payee_nk_x()));
+    assert(pt[3] == keys::account_owner(PAYEE_HANDLE, fixtures::payee_nk_x(), PAYEE_ACCOUNT_TAG));
 }
 
 #[test(should_fail_with = "payment owner is not the payee's")]
 fn a_payment_to_an_account_address_refuses_a_key_owner() {
     let mut w = to_account(unsigned(40));
-    w.payment.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    w.payment.owner = keys::owner(
+        fixtures::payee_ak(),
+        fixtures::payee_nk_x(),
+        PAYEE_ACCOUNT_TAG,
+    );
     let _ = run(signed(w));
 }
 
@@ -461,7 +475,8 @@ fn a_payment_to_an_account_address_refuses_a_key_owner() {
 fn a_payment_to_a_key_address_refuses_an_account_owner() {
     let mut w = unsigned(40);
     w.payee_handle = PAYEE_HANDLE;
-    w.payment.owner = keys::account_owner(PAYEE_HANDLE, fixtures::payee_nk_x());
+    w.payment.owner =
+        keys::account_owner(PAYEE_HANDLE, fixtures::payee_nk_x(), fixtures::PAYEE_TAG);
     let _ = run(signed(w));
 }
 
@@ -479,6 +494,47 @@ fn account_change_to_another_account_is_refused() {
     w.change.owner = keys::account_owner(
         keys::handle(fixtures::account_id() + 1, CHANGE_BLIND),
         grumpkin::fixed_base(fixtures::account_nk_d()).x,
+        fixtures::account_tag(),
+    );
+    let _ = run(signed(w));
+}
+
+// The payer computes the payee's owner from the address, tag included: a payment under a tag the address does not
+// carry is refused, so a payer cannot plant its own tag in a payee's note.
+#[test(should_fail_with = "payment owner is not the payee's")]
+fn a_payment_refuses_a_tag_the_payee_address_does_not_carry() {
+    let mut w = unsigned(40);
+    w.payment.owner = keys::owner(
+        fixtures::payee_ak(),
+        fixtures::payee_nk_x(),
+        fixtures::SPENDER_TAG,
+    );
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "payment owner is not the payee's")]
+fn a_payment_to_an_account_address_refuses_another_tag() {
+    let mut w = to_account(unsigned(40));
+    w.payment.owner =
+        keys::account_owner(PAYEE_HANDLE, fixtures::payee_nk_x(), PAYEE_ACCOUNT_TAG + 1);
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "owner tag must be non-zero")]
+fn a_payment_refuses_a_zero_payee_tag() {
+    let mut w = unsigned(40);
+    w.payee_owner_tag = 0;
+    w.payment.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x(), 0);
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "change must return to the spender")]
+fn change_under_another_owner_tag_is_refused() {
+    let mut w = unsigned(40);
+    w.change.owner = keys::owner(
+        fixtures::spender_ak(),
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::SPENDER_TAG + 1,
     );
     let _ = run(signed(w));
 }

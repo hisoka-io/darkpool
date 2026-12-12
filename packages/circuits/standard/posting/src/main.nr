@@ -18,6 +18,7 @@ fn main(
     ak: EmbeddedCurvePoint,
     handle: Field,
     nk_pub: EmbeddedCurvePoint,
+    owner_tag: Field,
     eph: Field,
 ) -> pub (Field, Field, [Field; 5]) {
     let _ = bound_params_hash;
@@ -25,7 +26,7 @@ fn main(
     grumpkin::assert_valid_point(compliance_pk, "compliance key not on Grumpkin");
     grumpkin::assert_valid_point(nk_pub, "nullifier key not on Grumpkin");
     assert(
-        note.owner == keys::address_owner(is_account, ak, handle, nk_pub.x),
+        note.owner == keys::address_owner(is_account, ak, handle, nk_pub.x, owner_tag),
         "posting owner does not match its keys",
     );
     assert(note.parents == 0, "posting parents must be zero");

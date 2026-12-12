@@ -156,11 +156,20 @@ export function unpackHead(w0: bigint, w1: bigint): DecodedHead {
 // account owner commits to a keystore account through a blinded handle, and the account's keystore leaf names the key.
 // Both owner forms refuse a key that names no point: AK off Grumpkin, or an NK.x that is the x of no point. Notes owned
 // that way could never be spent, since a spend derives NK from its scalar in circuit.
-export async function keyOwner(ak: AffinePoint, nkX: bigint): Promise<bigint> {
+//
+// The third word is the owner tag: the address's recovery word R for a key owner, W = authorityWord(AK_d, R) for an
+// account owner. A key owner commits to AK.x only, so AK and -AK name one owner; a signature under -AK needs -ask,
+// which only the holder of ask can produce. A zero tag is refused: a note under it could never use the hash exit.
+export async function keyOwner(
+  ak: AffinePoint,
+  nkX: bigint,
+  ownerTag: bigint,
+): Promise<bigint> {
   assertValidPoint(ak, "owner authority key AK");
   await pointFromX(nkX);
+  nonZeroTag(ownerTag, "key owner tag R");
   return (
-    await taggedHash(TAG.OWNER, [fr(ak.x), fr(ak.y), fr(nkX)])
+    await taggedHash(TAG.OWNER, [fr(ak.x), fr(nkX), fr(ownerTag)])
   ).toBigInt();
 }
 
@@ -174,11 +183,52 @@ export async function addressHandle(
 export async function accountOwner(
   handle: bigint,
   nkX: bigint,
+  ownerTag: bigint,
 ): Promise<bigint> {
   await pointFromX(nkX);
+  nonZeroTag(ownerTag, "account owner tag W");
   return (
-    await taggedHash(TAG.OWNER_ACCOUNT, [fr(handle), fr(nkX)])
+    await taggedHash(TAG.OWNER_ACCOUNT, [fr(handle), fr(nkX), fr(ownerTag)])
   ).toBigInt();
+}
+
+const PAYOUT_LIMIT = 1n << 160n;
+
+/** `R = H_RECOVERY([rk, payout])`: the recovery word an address carries. `rk` is the address's hash-only recovery
+ *  key; `payout` is 0 or a 160-bit address bound in advance. */
+export async function recoveryWord(
+  rk: bigint,
+  payout: bigint,
+): Promise<bigint> {
+  if (rk <= 0n || rk >= FR_MODULUS)
+    throw new NoteFormatError(
+      `recovery key 0x${rk.toString(16)} must be a non-zero element of Fr`,
+    );
+  if (payout < 0n || payout >= PAYOUT_LIMIT)
+    throw new NoteFormatError(
+      `recovery payout 0x${payout.toString(16)} must be 0 or a 160-bit address`,
+    );
+  return (await taggedHash(TAG.RECOVERY, [fr(rk), fr(payout)])).toBigInt();
+}
+
+/** `W = H_OWNER_AUTHORITY([AK_d.x, AK_d.y, R])`: an account owner's tag, committing to the address's request key
+ *  `AK_d` and its recovery word. Refuses `R = 0`, which the circuit cannot see through `W`. */
+export async function authorityWord(
+  akD: AffinePoint,
+  recovery: bigint,
+): Promise<bigint> {
+  assertValidPoint(akD, "account address authority key AK_d");
+  nonZeroTag(recovery, "account recovery word R");
+  return (
+    await taggedHash(TAG.OWNER_AUTHORITY, [fr(akD.x), fr(akD.y), fr(recovery)])
+  ).toBigInt();
+}
+
+function nonZeroTag(tag: bigint, role: string): void {
+  if (tag <= 0n || tag >= FR_MODULUS)
+    throw new NoteFormatError(
+      `${role} 0x${tag.toString(16)} must be a non-zero element of Fr`,
+    );
 }
 
 function modQ(v: bigint): bigint {

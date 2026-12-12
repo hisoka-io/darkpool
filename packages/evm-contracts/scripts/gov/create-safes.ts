@@ -1,12 +1,14 @@
 /**
- * Creates the Gov Safe, the Guardian Safe and the security council Safe from the canonical Safe v1.4.1 deployments
+ * Creates the Gov Safe, the Guardian Safe, the security council Safe and, when listed, the freeze Safe from the
+ * canonical Safe v1.4.1 deployments
  * (SafeL2 singleton, SafeProxyFactory, CompatibilityFallbackHandler), or adopts them when they already exist with
  * exactly this configuration. Safe addresses are CREATE2-deterministic in (owners, threshold, SAFE_SALT_NONCE).
  *
  * Required env:
  *   SAFE_OWNERS_FILE  JSON: { "gov": { "threshold": 3, "owners": [5 addresses] },
  *                             "guardian": { "threshold": 2, "owners": [3 addresses] },
- *                             "council": { "threshold": 3, "owners": [5 addresses] } }
+ *                             "council": { "threshold": 3, "owners": [5 addresses] },
+ *                             "freeze": { "threshold": 2, "owners": [3 addresses] } }   ("freeze" optional)
  * Optional env:
  *   SAFE_SALT_NONCE   uint256 salt nonce (default 0)
  *   SAFES_OUT         output path (default <DEPLOYMENTS_DIR or deployments/>/<network>-safes.json)
@@ -31,7 +33,7 @@ import {
 
 function safeConfig(
   owners: Record<string, unknown>,
-  key: "gov" | "guardian" | "council",
+  key: "gov" | "guardian" | "council" | "freeze",
 ): SafeConfig {
   const entry = owners[key];
   if (typeof entry !== "object" || entry === null) {
@@ -75,6 +77,8 @@ async function main(): Promise<void> {
   const gov = safeConfig(owners, "gov");
   const guardian = safeConfig(owners, "guardian");
   const council = safeConfig(owners, "council");
+  const freeze =
+    owners.freeze === undefined ? null : safeConfig(owners, "freeze");
   const nonce = saltNonce();
   const out =
     process.env.SAFES_OUT ??
@@ -91,6 +95,9 @@ async function main(): Promise<void> {
     `  Guardian:  ${guardian.threshold}-of-${guardian.owners.length}`,
   );
   console.log(`  Council:   ${council.threshold}-of-${council.owners.length}`);
+  if (freeze !== null) {
+    console.log(`  Freeze:    ${freeze.threshold}-of-${freeze.owners.length}`);
+  }
   for (const [name, safe, otherName, other] of [
     ["Gov", gov, "Guardian", guardian],
     ["Council", council, "Guardian", guardian],
@@ -126,13 +133,19 @@ async function main(): Promise<void> {
     "Security council Safe",
     log,
   );
-  if (
-    new Set([govSafe.address, guardianSafe.address, councilSafe.address])
-      .size !== 3
-  ) {
+  const freezeSafe =
+    freeze === null
+      ? null
+      : await ensureSafe(submitter, freeze, nonce, "Freeze Safe", log);
+  const addresses = [
+    govSafe.address,
+    guardianSafe.address,
+    councilSafe.address,
+    ...(freezeSafe === null ? [] : [freezeSafe.address]),
+  ];
+  if (new Set(addresses).size !== addresses.length) {
     throw new Error(
-      `Gov ${govSafe.address}, Guardian ${guardianSafe.address} and council ${councilSafe.address} Safes are not ` +
-        "three distinct addresses.",
+      `The Safes ${addresses.join(", ")} are not ${addresses.length} distinct addresses.`,
     );
   }
 
@@ -170,6 +183,18 @@ async function main(): Promise<void> {
       txHash: councilSafe.txHash,
       gasUsed: councilSafe.gasUsed.toString(),
     },
+    ...(freeze === null || freezeSafe === null
+      ? {}
+      : {
+          freeze: {
+            address: freezeSafe.address,
+            threshold: freeze.threshold,
+            owners: freeze.owners,
+            created: freezeSafe.created,
+            txHash: freezeSafe.txHash,
+            gasUsed: freezeSafe.gasUsed.toString(),
+          },
+        }),
   };
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify(record, null, 2));
@@ -177,6 +202,8 @@ async function main(): Promise<void> {
   console.log(`GOV_SAFE=${govSafe.address}`);
   console.log(`GUARDIAN_SAFE=${guardianSafe.address}`);
   console.log(`SECURITY_COUNCIL_SAFE=${councilSafe.address}`);
+  if (freezeSafe !== null)
+    console.log(`GUARD_FREEZE_SAFE=${freezeSafe.address}`);
   console.log(`Record: ${out}`);
 }
 

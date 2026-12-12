@@ -5,6 +5,8 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
+import {Delegation} from "../libraries/Delegation.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {NoxExecutionSandbox} from "./NoxExecutionSandbox.sol";
@@ -306,18 +308,34 @@ contract NoxEntryPoint is EIP712, ReentrancyGuard {
         }
 
         id = executionId(quote);
-        (address signer, ECDSA.RecoverError recoverError, ) = ECDSA.tryRecover(
-            id,
-            exitSignature
-        );
-        if (
-            recoverError != ECDSA.RecoverError.NoError ||
-            signer != quote.exitAddress
-        ) revert InvalidQuoteSigner();
+        if (!_exitSigned(quote.exitAddress, id, exitSignature))
+            revert InvalidQuoteSigner();
         if (isExecutionConsumed[id]) revert ExecutionAlreadyConsumed();
         if (isPaymentConsumed[quote.paymentId]) revert PaymentAlreadyConsumed();
         if (isClientIntentConsumed[quote.clientIntentId])
             revert ClientIntentAlreadyConsumed();
+    }
+
+    /// @dev An exit whose ECDSA key still authorises it (no code, or an EIP-7702 indicator) signs with ECDSA. Any
+    ///      other exit, an EIP-7851 ECDSA-disabled account or a contract, signs through ERC-1271 with the full
+    ///      signature: this contract never takes ECDSA directly for such an exit, and the exit's code decides
+    ///      which signatures it accepts.
+    function _exitSigned(
+        address exit,
+        bytes32 id,
+        bytes calldata signature
+    ) private view returns (bool) {
+        if (Delegation.holdsEcdsaKey(exit)) {
+            (address signer, ECDSA.RecoverError recoverError, ) = ECDSA
+                .tryRecover(id, signature);
+            return recoverError == ECDSA.RecoverError.NoError && signer == exit;
+        }
+        return
+            SignatureChecker.isValidERC1271SignatureNowCalldata(
+                exit,
+                id,
+                signature
+            );
     }
 
     function _callPaymentAdapter(

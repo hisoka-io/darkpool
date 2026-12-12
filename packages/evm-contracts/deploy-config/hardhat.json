@@ -1,0 +1,17 @@
+{
+  "description": "The in-process hardhat chain (chain id 31337), for a deploy driven from a test or a dry read of this script. Role holders and the ceremony transcript come from the environment of the run.",
+  "network": "hardhat",
+  "chainId": 31337,
+  "inputs": {
+    "GOV_SAFE": { "fromEnv": "GOV_SAFE" },
+    "GUARDIAN_SAFE": { "fromEnv": "GUARDIAN_SAFE" },
+    "SECURITY_COUNCIL_SAFE": { "fromEnv": "SECURITY_COUNCIL_SAFE" },
+    "TIMELOCK_MIN_DELAY_SECS": 604800,
+    "ADMIN_TRANSFER_DELAY_SECS": 604800,
+    "KEYSTORE_ROOT_WINDOW_SECS": 21600,
+    "COMPLIANCE_CEREMONY_FILE": { "fromEnv": "COMPLIANCE_CEREMONY_FILE" },
+    "NOX_STACK": "off",
+    "KAGE_MODULE": "on",
+    "ENTRY_POLICY": "off"
+  }
+}

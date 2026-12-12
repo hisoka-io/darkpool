@@ -62,6 +62,10 @@ export const MAKER_FEE = 3n;
 const SOLVER_ASK = 5n;
 const SOLVER_NK = 0x5e1n;
 export const SOLVER_VIEW = 0x71e5n;
+// Owner tags of the circuit fixtures (fixtures/src/lib.nr): free words to the circuit.
+export const SPENDER_TAG = 0x5e0001n;
+export const MAKER_TAG = 0x5e0003n;
+export const SOLVER_TAG = 0x5e0004n;
 const SPENDER_ASK = 1n;
 const SPENDER_NK = 8n;
 const MAKER_ASK = 2n;
@@ -194,7 +198,7 @@ async function fee(
     note: note(
       assetId,
       value,
-      await keyOwner(payeeAk, payeeNkX),
+      await keyOwner(payeeAk, payeeNkX, SOLVER_TAG),
       psi,
       PARENTS_HIDDEN,
       c.x,
@@ -204,6 +208,7 @@ async function fee(
     payeeAk,
     payeeHandle: 0n,
     payeeNkX,
+    payeeOwnerTag: SOLVER_TAG,
     payeeView: await fixedBase(SOLVER_VIEW),
   };
 }
@@ -251,8 +256,8 @@ export async function swapFixture(
   const makerNkX = (await fixedBase(MAKER_NK)).x;
   const takerAk = await fixedBase(SPENDER_ASK);
   const makerAk = await fixedBase(MAKER_ASK);
-  const takerOwner = await keyOwner(takerAk, takerNkX);
-  const makerOwner = await keyOwner(makerAk, makerNkX);
+  const takerOwner = await keyOwner(takerAk, takerNkX, SPENDER_TAG);
+  const makerOwner = await keyOwner(makerAk, makerNkX, MAKER_TAG);
   const takerIn = note(ASSET, 100n, takerOwner, TAKER_PSI, 0n, c.x);
   const makerIn = note(SWAP_WANT, 80n, makerOwner, MAKER_PSI, 0n, c.x);
   const takerLeaf = await noteLeaf(takerIn);
@@ -313,6 +318,7 @@ export async function swapFixture(
       noteIn: takerIn,
       ak: takerAk,
       nk: SPENDER_NK,
+      ownerTag: SPENDER_TAG,
       keystore: keyKeystore(),
       cMint: c,
       index: 0n,
@@ -328,6 +334,7 @@ export async function swapFixture(
       noteIn: makerIn,
       ak: makerAk,
       nk: MAKER_NK,
+      ownerTag: MAKER_TAG,
       keystore: keyKeystore(),
       cMint: c,
       index: 1n,

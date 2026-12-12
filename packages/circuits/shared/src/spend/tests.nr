@@ -18,6 +18,8 @@ global TWO_POW_253: Field = 0x20000000000000000000000000000000000000000000000000
 global NK_BASE: Field = TWO_POW_253;
 global RN: Field = TWO_POW_252 + 5;
 global NK_D: Field = NK_BASE + RN;
+// The account address's owner tag W; the circuit only carries it into the owner.
+global TAG: Field = 0x7a6;
 
 fn key(sk: Field) -> EmbeddedCurvePoint {
     grumpkin::fixed_base(sk)
@@ -70,6 +72,7 @@ fn spend(spend_sk: Field, now: u64, leaf: Leaf) -> Field {
     authorize(
         key(spend_sk),
         NK_D,
+        TAG,
         witness(leaf),
         root_of(leaf),
         time_word(now),
@@ -95,7 +98,7 @@ fn account_note(honest_nk: Field) -> Note {
         note_type: 0,
         conditions_hash: 0,
         value: 5,
-        owner: keys::account_owner(keys::handle(acc(), BLIND), key(honest_nk).x),
+        owner: keys::account_owner(keys::handle(acc(), BLIND), key(honest_nk).x, TAG),
         psi: 0x77,
         parents: 0,
         c_mint_x: c.x,
@@ -105,7 +108,14 @@ fn account_note(honest_nk: Field) -> Note {
 // Spends `note` with the nullifier scalar nk under the account's live key; returns the nullifier.
 fn nullifier_of(note: Note, nk: Field) -> Field {
     let leaf = leaf_for(key_commit(acc(), key(2)), 0, 0, 0);
-    let spender = authorize(key(2), nk, witness(leaf), root_of(leaf), time_word(NOW));
+    let spender = authorize(
+        key(2),
+        nk,
+        TAG,
+        witness(leaf),
+        root_of(leaf),
+        time_word(NOW),
+    );
     let (nf, _) = open_input(note, spender.owner, nk, key(C_SECRET), 0, [0; TREE_DEPTH]);
     nf
 }
@@ -195,8 +205,8 @@ fn two_addresses_of_one_account_share_no_item() {
         items[i] = [keys::handle(acc(), blinds[i]), key(nk_d).x, key(v_base + rvs[i]).x];
         let mut ks = witness(leaf);
         ks.blind = blinds[i];
-        let spender = authorize(key(2), nk_d, ks, root_of(leaf), time_word(NOW));
-        assert(spender.owner == keys::account_owner(items[i][0], items[i][1]));
+        let spender = authorize(key(2), nk_d, TAG, ks, root_of(leaf), time_word(NOW));
+        assert(spender.owner == keys::account_owner(items[i][0], items[i][1], TAG));
     }
     for a in 0..3 {
         for b in 0..3 {
@@ -225,9 +235,9 @@ fn a_key_owner_ignores_the_keystore_witness() {
         },
         path: [0; KS_DEPTH],
     };
-    let a = authorize(key(1), 8, ks, 0x1234, time_word(NOW));
-    let b = authorize(key(1), 8, ks, 0x5678, time_word(NOW + 1));
-    assert(a.owner == keys::owner(key(1), key(8).x));
+    let a = authorize(key(1), 8, TAG, ks, 0x1234, time_word(NOW));
+    let b = authorize(key(1), 8, TAG, ks, 0x5678, time_word(NOW + 1));
+    assert(a.owner == keys::owner(key(1), key(8).x, TAG));
     assert(a.owner == b.owner);
     assert(a.self_owner(0x99) == a.owner);
 }
@@ -244,7 +254,7 @@ fn spend_rejects_the_same_secret_at_another_slot() {
     let leaf = fresh();
     let mut ks = witness(leaf);
     ks.slot = SLOT + 1;
-    let _ = authorize(key(2), NK_D, ks, root_of(leaf), time_word(NOW));
+    let _ = authorize(key(2), NK_D, TAG, ks, root_of(leaf), time_word(NOW));
 }
 
 #[test(should_fail_with = "key not authorised by the keystore")]
@@ -263,6 +273,7 @@ fn spend_rejects_a_root_without_the_leaf() {
     let _ = authorize(
         key(2),
         NK_D,
+        TAG,
         witness(leaf),
         root_of(leaf) + 1,
         time_word(NOW),
@@ -306,5 +317,68 @@ fn stored_key_rejected_from_eta() {
 fn the_live_key_reads_now_from_the_time_word() {
     let leaf = scheduled();
     let tw = time_word(NOW + 100) + 0x713fa4f0 * crate::sponge::TWO_POW_64;
-    let _ = authorize(key(3), NK_D, witness(leaf), root_of(leaf), tw);
+    let _ = authorize(key(3), NK_D, TAG, witness(leaf), root_of(leaf), tw);
+}
+
+// A self output keeps the tag the input was opened with, in both owner kinds; a spend under another tag names another
+// owner, so the input does not open.
+#[test]
+fn self_outputs_keep_the_spenders_owner_tag() {
+    let leaf = leaf_for(key_commit(acc(), key(2)), 0, 0, 0);
+    let spender = authorize(
+        key(2),
+        NK_D,
+        TAG,
+        witness(leaf),
+        root_of(leaf),
+        time_word(NOW),
+    );
+    assert(
+        spender.self_owner(0x99)
+            == keys::account_owner(keys::handle(acc(), 0x99), key(NK_D).x, TAG),
+    );
+    let other = authorize(
+        key(2),
+        NK_D,
+        TAG + 1,
+        witness(leaf),
+        root_of(leaf),
+        time_word(NOW),
+    );
+    assert(other.owner != spender.owner);
+    assert(other.self_owner(0x99) != spender.self_owner(0x99));
+}
+
+#[test(should_fail_with = "spender does not own this note")]
+fn an_account_input_does_not_open_under_another_tag() {
+    let leaf = leaf_for(key_commit(acc(), key(2)), 0, 0, 0);
+    let spender = authorize(
+        key(2),
+        NK_D,
+        TAG + 1,
+        witness(leaf),
+        root_of(leaf),
+        time_word(NOW),
+    );
+    let _ = open_input(
+        account_note(NK_D),
+        spender.owner,
+        NK_D,
+        key(C_SECRET),
+        0,
+        [0; TREE_DEPTH],
+    );
+}
+
+#[test(should_fail_with = "owner tag must be non-zero")]
+fn a_spend_refuses_a_zero_owner_tag() {
+    let leaf = leaf_for(key_commit(acc(), key(2)), 0, 0, 0);
+    let _ = authorize(
+        key(2),
+        NK_D,
+        0,
+        witness(leaf),
+        root_of(leaf),
+        time_word(NOW),
+    );
 }

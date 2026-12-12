@@ -25,13 +25,19 @@ pub struct Spender {
     pub nk_x: Field,
     is_account: bool,
     account_id: Field,
+    // the owner tag the input was opened with; every self output keeps it
+    owner_tag: Field,
 }
 
 impl Spender {
     // A self output (change, split and join outputs) and a join's second input: for a key owner the spender's own
     // owner; for an account owner the spender's account and NK_d.x under any blind.
     pub fn self_owner(self, blind: Field) -> Field {
-        let by_account = keys::account_owner(keys::handle(self.account_id, blind), self.nk_x);
+        let by_account = keys::account_owner(
+            keys::handle(self.account_id, blind),
+            self.nk_x,
+            self.owner_tag,
+        );
         if self.is_account {
             by_account
         } else {
@@ -48,6 +54,7 @@ impl Spender {
 pub fn authorize(
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     ks: KeystoreWitness,
     ks_root: Field,
     time_word: Field,
@@ -56,7 +63,13 @@ pub fn authorize(
     grumpkin::assert_valid_point(ak, "authority key not on Grumpkin");
     let nk_pub = grumpkin::fixed_base(nk);
     let account = keystore::account_id(ks.slot, ks.acc_secret);
-    let owner = keys::address_owner(ks.is_account, ak, keys::handle(account, ks.blind), nk_pub.x);
+    let owner = keys::address_owner(
+        ks.is_account,
+        ak,
+        keys::handle(account, ks.blind),
+        nk_pub.x,
+        owner_tag,
+    );
     let (now, _) = context::split_time_word(time_word);
     let key_ok = keystore::key_commit(account, ak) == ks.leaf.live_spend_commit(now);
     let root = keystore::sparse_root(ks.leaf.hash(), ks.slot, ks.path);
@@ -65,7 +78,7 @@ pub fn authorize(
         assert(key_ok, "key not authorised by the keystore");
         assert(root == ks_root, "keystore leaf not under the keystore root");
     }
-    Spender { owner, nk_x: nk_pub.x, is_account: ks.is_account, account_id: account }
+    Spender { owner, nk_x: nk_pub.x, is_account: ks.is_account, account_id: account, owner_tag }
 }
 
 // The spender's nullifier secret under one compliance key: C_mint checked on the curve and (nk * C_mint).x computed

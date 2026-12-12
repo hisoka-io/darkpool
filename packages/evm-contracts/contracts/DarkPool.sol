@@ -820,8 +820,8 @@ contract DarkPool is
     ///         refused until the next window.
     /// @dev Layout: spend prefix [0..5]; [6] recipient; [7] value; [8] nullifier; [9] root; [10] asset_id;
     ///      [11] change leaf; [12] change eph_pub.x; [13..17] change ciphertext. Bits of [6] above 160 revert, and a
-    ///      recipient without code takes only a zero intent, which it never reads. The code-gate covers
-    ///      EIP-7702-delegated EOAs, not just contracts.
+    ///      recipient without code takes only a zero intent, which it never reads. A delegated EOA
+    ///      (EIP-7702 or EIP-7851) takes a zero intent like an EOA; its delegate affirms a nonzero one.
     function withdraw(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,

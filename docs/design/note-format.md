@@ -54,7 +54,9 @@ Poseidon2 t = 4 (eprint 2023/323). With `tag = 0` this is exactly the plain Pose
 | LEAF            | `hisoka.howl.leaf`            | `0x450c025ae6a1c343` | 3                                       |
 | OWNER           | `hisoka.howl.owner`           | `0x665812e0bacdba9a` | 3                                       |
 | HANDLE          | `hisoka.howl.owner.handle`    | `0x4577f17b553a6373` | 2                                       |
-| OWNER_ACCOUNT   | `hisoka.howl.owner.account`   | `0x1872ffb67dc742d1` | 2                                       |
+| OWNER_ACCOUNT   | `hisoka.howl.owner.account`   | `0x1872ffb67dc742d1` | 3                                       |
+| RECOVERY        | `hisoka.howl.recovery`        | `0x5e73e7b8605f2c29` | 2 (owner tag, outside every circuit)    |
+| OWNER_AUTHORITY | `hisoka.howl.owner.authority` | `0x321263f55cacb2d1` | 3 (owner tag, outside every circuit)    |
 | NF              | `hisoka.howl.nf`              | `0xf70de79c250c01e8` | 3                                       |
 | PSI             | `hisoka.howl.psi`             | `0x210fd2280b370d7e` | 1                                       |
 | ENC             | `hisoka.howl.enc`             | `0x92ce6d9c6c1cfd4a` | keystream, leaf seed (s. 8)             |
@@ -101,7 +103,7 @@ leaf = H_LEAF([core, asset_id, value])
 | `note_type`       | 0 single key, 1 group                                                                                                     |
 | `conditions_hash` | `H_RULE` of a typed rule struct; 0 = no rule (the only value the circuits accept)                                         |
 | `value`           | `u128`                                                                                                                    |
-| `owner`           | a key owner `H_OWNER([AK.x, AK.y, NK.x])` or an account owner `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind]), NK.x])`    |
+| `owner`           | a key owner `H_OWNER([AK.x, NK.x, R])` or an account owner `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind]), NK.x, W])`    |
 | `psi`             | `H_PSI([cek])`                                                                                                            |
 | `parents`         | two u32 leaf indexes packed `a + b * 2^32`, or `PARENTS_HIDDEN = 2^64` on payment outputs; values from `2^65` up reserved |
 | `c_mint_x`        | x of the compliance key the note was minted under                                                                         |
@@ -116,14 +118,40 @@ languages, so a field added to either preimage fails them.
 compare it by equality, and the chain id rides inside it, so a proof for one chain never matches another chain's
 asset. The packed form also leaves the first ciphertext word room for the version and kind bytes (section 8).
 
+### The owner tag
+
+The owner's third word is the owner tag, a property of the address, never of a note. A key address carries a
+recovery word `R = H_RECOVERY([rk, payout])`, where `rk` is the address's hash-only recovery key (derived from the
+seed by keyed hashes alone, `docs/design/key-tree.md`) and `payout` is 0 or a 160-bit address bound in advance. An
+account address carries `W = H_OWNER_AUTHORITY([AK_d.x, AK_d.y, R])`, so its owner commits to its request key `AK_d`
+as a key owner's does. Circuits take the tag as one witness word and never compute `R` or `W`.
+
+- A key owner commits to `AK.x` only: `AK` and `-AK` name one owner, and a signature under `-AK` needs `-ask`, which
+  only the holder of `ask` can produce. The freed slot carries `R`, so every owner stays one permutation.
+- Every circuit recomputes every output's owner: from the payee's address for a payment and a solver fee, from the
+  depositor's address for a deposit or posting, and from the spender's own tag for change, split, join, swap and
+  settlement outputs, and binds a non-zero tag into it. A payer that uses any tag but the one in the payee's address
+  computes a different owner, which the payee's wallet holds apart and never counts, and change keeps the tag its
+  input was opened with. A completion completes a posted core, which already commits the owner.
+- `address_owner` refuses a zero tag (one gate). An account owner's `W` is non-zero even when `R` is zero, so the
+  wallet and `NoteLib.authorityWord` refuse `R = 0` before hashing `W`.
+- That the tag is the owner's own is a wallet rule: a wallet counts and spends a note only when its owner equals the
+  owner it computes with its own recovery word, and never takes a tag from a note, a memo or a payer.
+- `rk` is the keccak root, reduced mod p, of four one-time WOTS+ public keys that the wallet derives from its seed for
+  that address and that pool deployment (`docs/design/key-tree.md` section 3). The exit that opens with them checks a
+  WOTS+ signature over the payout with keccak alone.
+- Core, leaf, nullifier, ciphertext layout and every public input are unchanged by the tag.
+
+The owner tag is provisional until the format freezes.
+
 ## 5. Nullifier
 
 ```
 nf = H_NF([(nk * C_mint).x, psi, leaf_index])
 ```
 
-- The spender derives `NK = nk * G` inside the circuit and proves the owner from `NK.x`: `H_OWNER([AK.x, AK.y, NK.x])`
-  for a key owner, `H_OWNER_ACCOUNT([handle, NK.x])` for a keystore account (`docs/design/keystore.md` section 6);
+- The spender derives `NK = nk * G` inside the circuit and proves the owner from `NK.x`: `H_OWNER([AK.x, NK.x, R])`
+  for a key owner, `H_OWNER_ACCOUNT([handle, NK.x, W])` for a keystore account (`docs/design/keystore.md` section 6);
   `nk` is never a free witness beside a free `NK`. `NK` is the point of the note's own address, for both owner kinds,
   and the nullifier reads `nk` alone.
 - `C_mint` is a witness point, checked on the curve and equal in x to the leaf's `c_mint_x`, so a compliance key
@@ -198,7 +226,8 @@ point (each input under its own handle blind); wallets join per key. Both inputs
 circuit computes `(nk * C_mint).x` once for both nullifiers; a note minted before a compliance key rotation joins a
 newer one after a split or transfer to self, which mints under the current key. For a keystore account the signing key is the
 one its keystore leaf names as live at `now`, not a key in the owner. A deposit and a posting carry no signature: each
-proves the owner hash matches the owner's address (`AK` or handle) and on-curve `NK`, which binds the `NK.x` word.
+proves the owner hash matches the owner's address (`AK` or handle), its owner tag and on-curve `NK`, which binds the
+`NK.x` word.
 
 ## 7. Bound parameters
 
@@ -348,7 +377,9 @@ data_hash = keccak256(record[0] || record[1] || rule blob)      no blob: keccak2
 ```
 
 - `anchor` is the action's first input nullifier; for a deposit, its output leaf; for a posting, its posted core
-  (the same key as a fee's `paired_key`, section 7). `out_leaf` is the leaf of the payment output the record
+  (the same key as a fee's `paired_key`, section 7). A Kage settlement carries one record per party, anchored at the
+  nullifier of the note that party spends and describing its solver fee; each party signs its own in its bound hash,
+  and the settlement module emits both (maker first) before the pool's rows of the settlement. `out_leaf` is the leaf of the payment output the record
   describes, otherwise the anchor's output (the deposit leaf or the posted core). A rebuilt payment to another
   payee has another leaf, so its record shares nothing with the first attempt's.
 - The record rides as event data outside the proof. `data_hash` is the last word of the signed bound hash
@@ -403,11 +434,12 @@ the refund, which pays the payer back: a removal of the posting verifier, and a 
 core was minted under. A relayer fee pairs with a completion by the posting's bound hash and its core.
 
 No signature in the posting: the owner's keys are public, so anyone can prove a core for them. The payee's wallet
-keeps the ephemeral of each core it proves with its payment request, and a payer pays only a core its payee handed
-it; seed-derived posting ephemerals, which let a seed-only restore open a completed core, are the next milestone. A
-core a third party proved for the payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment
-request carries the payee's authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
-(4,724 against 4,806: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
+derives the ephemeral of every core it proves from its seed (a counter on a posting lane for a payee's posting, the
+spend's `tau_int` and the core's index for an adaptor spend's; `docs/design/key-tree.md` section 6), so a seed-only
+restore opens every completed core, and a payer pays only a core its payee handed it. A core a third party proved for
+the payee's keys strands what is paid into it (the payee lacks its `psi`), so a payment request carries the payee's
+authentication of the core and its terms before a payer completes it. A posting costs fewer gates than a deposit
+(4,722 against 4,804: no leaf). A naive posting flag on the deposit circuit that runs both mint paths measured 6,649
 gates and an extra public input on every deposit; a shared-path flag was not measured. The separate circuit is
 chosen for its simplicity: no flag branch to get wrong.
 

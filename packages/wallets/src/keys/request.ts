@@ -56,9 +56,10 @@ function inRange(name: string, v: bigint, low: bigint, high: bigint): bigint {
  * `H_REQUEST([chain_id, owner, V_d.x, address expiry or 0, core, asset_id, min_value, refund_to, expiry, id])`; the
  * tag keeps it apart from every spend message, so a request signature never authorises a spend. The address's owner,
  * `V_d.x` and expiry are signed too, so an honest request does not verify against a string with any of them rewritten.
- * They do not authenticate the authority item of an account address: its owner commits to the handle, not to `AK_d`,
- * so whoever rewrites that item can sign a request over the rewritten string that verifies. A payer takes an account
- * address whole from a channel it trusts; a key address's owner commits to `AK_d`, so a rewrite changes its owner.
+ * Both owner kinds commit to `AK_d` (a key owner directly, an account owner through `W_d`), so rewriting the authority
+ * item changes the owner the payer computes: a payer that pinned the payee's owner refuses the rewritten string. A
+ * payer that pinned only `V_d.x` is still fooled by a string rewritten whole, signed by whoever rewrote it, so a payer
+ * takes the string from a channel it trusts or pins the owner.
  */
 export async function requestMessage(
   address: PaymentAddress,
@@ -105,8 +106,9 @@ export async function signPaymentRequest(
 }
 
 /** What a payer checks before completing the core: same chain as the address, not expired, and signed by the
- *  address's authority key. It shows the request came from whoever holds the string's `AK_d`; for an account address
- *  that ties it to the payee only when the string itself came from the payee (see `requestMessage`). */
+ *  address's authority key. It shows the request came from whoever holds the string's `AK_d`, which the owner commits
+ *  to; it ties the request to the payee when the payer pinned the payee's owner or took the string from the payee
+ *  (see `requestMessage`). */
 export async function verifyPaymentRequest(
   address: PaymentAddress,
   signed: SignedPaymentRequest,

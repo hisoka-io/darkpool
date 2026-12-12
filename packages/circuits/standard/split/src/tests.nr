@@ -19,6 +19,7 @@ struct Witness {
     note_in: Note,
     ak: EmbeddedCurvePoint,
     nk: Field,
+    owner_tag: Field,
     ks: KeystoreWitness,
     ks_root: Field,
     c_mint: EmbeddedCurvePoint,
@@ -46,6 +47,7 @@ fn unsigned() -> Witness {
         note_in: fixtures::note(100, owner, 0x0a11ce, 0, c.x),
         ak: fixtures::spender_ak(),
         nk: fixtures::SPENDER_NK,
+        owner_tag: fixtures::SPENDER_TAG,
         ks: fixtures::key_keystore(),
         ks_root: fixtures::ks_root(),
         c_mint: c,
@@ -79,6 +81,7 @@ fn account(w: Witness) -> Witness {
     let mut a = w;
     a.nk = fixtures::account_nk_d();
     a.ks = fixtures::account_keystore();
+    a.owner_tag = fixtures::account_tag();
     a.note_in.owner = fixtures::account_owner();
     a.out_1.owner = fixtures::account_owner_with(BLIND_1);
     a.blind_1 = BLIND_1;
@@ -98,6 +101,7 @@ fn run(w: Witness) -> (Field, Field, Field, Field, [Field; 5], Field, Field, [Fi
         w.note_in,
         w.ak,
         w.nk,
+        w.owner_tag,
         w.ks,
         w.c_mint,
         w.index,
@@ -162,7 +166,7 @@ fn rejects_outputs_swapped_after_signing() {
 #[test(should_fail_with = "split outputs must return to the spender")]
 fn rejects_second_output_to_another_owner() {
     let mut w = unsigned();
-    w.out_2.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    w.out_2.owner = fixtures::payee_owner();
     let _ = run(signed(w));
 }
 
@@ -183,7 +187,7 @@ fn rejects_first_output_asset_swap() {
 #[test(should_fail_with = "split outputs must return to the spender")]
 fn rejects_first_output_to_another_owner() {
     let mut w = unsigned();
-    w.out_1.owner = keys::owner(fixtures::payee_ak(), fixtures::payee_nk_x());
+    w.out_1.owner = fixtures::payee_owner();
     let _ = run(signed(w));
 }
 
@@ -252,11 +256,11 @@ fn rejects_a_rule_on_the_second_output() {
 }
 
 global KAT_NF: Field = 0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
-global KAT_ROOT: Field = 0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fd;
-global KAT_LEAF_1: Field = 0x2f6a7f6684d8f71ea0a39d6688f6a901fabd0d13f73e9b847a0d7fc04bd25f84;
-global KAT_LEAF_2: Field = 0x2c758595db801b8a0c40d24a427239ed4f1c8e8948649db336b419cb4c20d253;
-global KAT_CT_1_0: Field = 0x2fe8ab50cac589b5450ce14bd2158c41c8533d5eb4c908c8718ceffb69e585ed;
-global KAT_CT_2_0: Field = 0x223872b4da185404fbe74fd8797b95e7e0dcaa1fc6ac86c77e8c0df174595113;
+global KAT_ROOT: Field = 0x14cf41c7cd9c034ebee7e77c9e89279c1ac85f61776fa0b12643f24958532e90;
+global KAT_LEAF_1: Field = 0x2d5c47b4b2b42d8cda650146700e88d14c470d74f7fe6a415871083362827eae;
+global KAT_LEAF_2: Field = 0x2e07390ba28e5bdf45fb41361816c8cdb220ab197820a569403a01d029f2f04b;
+global KAT_CT_1_0: Field = 0x1db0b131061e6c4b7b47045d9ef0311c5fa1a8284938546f4b74e02a8a7f383b;
+global KAT_CT_2_0: Field = 0x19ce178582ce83491a828650b0fabe47cf7908eda91920f9b8372709b3318cff;
 
 global BIG_EPH: Field = 0x2000000000000000000000000000000000000000000000000000000000000000;
 global Q_MINUS_P: Field = 147946756881789318990833708069417712966;
@@ -338,6 +342,30 @@ fn an_account_output_to_another_account_is_refused() {
     w.out_2.owner = keys::account_owner(
         keys::handle(fixtures::account_id() + 1, BLIND_2),
         grumpkin::fixed_base(fixtures::account_nk_d()).x,
+        fixtures::account_tag(),
+    );
+    let _ = run(signed(w));
+}
+
+// Split outputs keep the owner tag the input was opened with.
+#[test(should_fail_with = "split outputs must return to the spender")]
+fn an_output_under_another_owner_tag_is_refused() {
+    let mut w = unsigned();
+    w.out_2.owner = keys::owner(
+        fixtures::spender_ak(),
+        grumpkin::fixed_base(fixtures::SPENDER_NK).x,
+        fixtures::SPENDER_TAG + 1,
+    );
+    let _ = run(signed(w));
+}
+
+#[test(should_fail_with = "split outputs must return to the spender")]
+fn an_account_output_under_another_owner_tag_is_refused() {
+    let mut w = account(unsigned());
+    w.out_2.owner = keys::account_owner(
+        keys::handle(fixtures::account_id(), BLIND_2),
+        grumpkin::fixed_base(fixtures::account_nk_d()).x,
+        fixtures::account_tag() + 1,
     );
     let _ = run(signed(w));
 }

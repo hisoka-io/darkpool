@@ -1,8 +1,63 @@
 # Deploying a pool
 
 `packages/evm-contracts/scripts/deploy.ts` deploys the whole contract set under governance in one run and checks
-every role before the deploying key gives up its power. Its header lists every input; this page states the rules
+every role before the deploying key gives up its power. Its header lists what it deploys; this page states the rules
 that shape a deployment.
+
+## Inputs, target and signer
+
+- Every network value sits in one file per network, `packages/evm-contracts/deploy-config/<network>.json`: role
+  holders, delays, the compliance key source, entry caps, the Kage and Nox switches and gas limits.
+  `scripts/deploy-config.ts` lists every input. A value still marked `[[JAY: ...]]` stops the run before its first
+  transaction, and an input set in the environment instead of the file is refused. Run products, such as the Safes a
+  local rehearsal creates or the compliance ceremony transcript, are named in the file as `{"fromEnv": "<VAR>"}`.
+- A default run reaches the local chain 31337 only. Any other chain needs `DEPLOY_TO_CHAIN_ID=<that chain id>` and a
+  signer supplied at run time: `DEPLOY_SIGNER_KEY_FILE` (a mode-600 file outside the repository) or
+  `DEPLOY_SIGNER_RPC_URL` with `DEPLOY_SIGNER_ADDRESS` (an external signer such as a hardware-wallet bridge). The
+  network's own hardhat accounts are refused, so no key for a public chain sits in any config file.
+- The connected chain must be the chain the network file names.
+- Off the local chain every transaction carries the gas limit the file gives (`GAS_LIMITS`), never a node estimate.
+- One network value sits outside the network file: the Sepolia endpoint, `SEPOLIA_RPC_URL` in `hardhat.config.ts`
+  (a public keyless endpoint by default), so an operator can point the run at their own node.
+- `deploy.ts` treats Sepolia as a test chain: the Safe threshold and owner-disjointness rules relax to warnings, a
+  bare compliance public key is accepted in place of a ceremony transcript, and `ALLOW_SHORT_GOVERNANCE_DELAY` is
+  honoured. The committed `sepolia.json` uses the ceremony transcript; the pre-deploy checklist pins every other
+  relaxation as an explicit operator choice.
+- The guard inputs (`GUARD_*`) are read and recorded; a commit that carries the guard contracts installs them, and
+  any other commit refuses a set value. Deploy a network whose file sets them from a commit with the guards build.
+
+## The verifier table and the keystore
+
+- The circuit verifiers come from `contracts/libraries/CircuitIds.sol` (`scripts/circuit-table.ts`): every id with a
+  statement length is a circuit; each plain circuit gets its generated verifier, and each rule id starts held shut.
+  The script compares the table with the deployed registry's own answers for every id before it goes on.
+- The pool spends through a `Keystore` on its two generated verifiers. A `SeededKeystore` starts from the root the
+  live keystore holds and becomes the registry's standby, the only keystore the security council can fail over to.
+  A seed is a snapshot: a failover serves the keys as they stood at the seed, so a key rotated or recovered after
+  it spends again while the failover runs. The readiness check below reports a standby whose seed the live keystore
+  has moved past for a root window as stale. A replacement standby set through the governor's delay arrives older
+  than the root window on any pool whose accounts rotate inside that delay; keeping the standby current on such a
+  pool is the next keystore milestone.
+
+## The governance batch after the deploy
+
+Some additions belong to the governor alone and wait its delay: the registry's standby keystore, a settlement module
+(registered through the registry with a valid proof as preflight), and the entry policy's listings and its
+installation on the pool. The deploy writes them to the record as one Timelock batch with its operation id
+(`governance.queue`), and the batch ends with the pool's `unpause`. Right after the deploy, before anything else, the
+Guardian Safe soft-pauses the pool; the Governance Safe then schedules the batch. Between the deploy's last
+transaction and that pause the pool admits any asset uncapped, so the pause is the first runbook step. The unpause
+reverts on a pool that is not paused, so the batch executes only once the pause is in place, and the pool admits
+entries again only when the batch has run: then the standby is set, the caps hold and the Kage module is live.
+`scripts/check-kage-module.ts` builds the Kage registration from the record and a preflight settle proof, checks a
+scheduled operation before it executes, and checks the registered module after.
+`scripts/kage-preflight.ts` makes that preflight settle proof on a scratch pool on the in-process hardhat chain; the
+registry checks it against the Kage verifier alone, so one proof serves any deployment.
+`scripts/funding-readiness.ts` answers "may this pool take funds" from chain state against the record: the batch is
+done, the registry holds a standby (the deploy's or a later replacement) that continues the live keystore from a
+root that is still recent there, every listed asset is admitted at its cap and the Kage module is registered. Once
+accounts register and the live keystore moves past the seed for a root window, the standby check reads stale.
+Announce the pool only after every check holds.
 
 ## Every pool is deployed fresh
 
@@ -13,7 +68,7 @@ cooldown.
 - Any future pool is a fresh deployment.
 - A live pool is never upgraded in place across the shared exit budget. An upgraded pool keeps the registry it was
   deployed with, because `VERIFIER_REGISTRY_ROLE` administers itself. DarkPool writes an exit circuit's slot
-  (withdraw, public claim) only with the calling registry's `liveVerifier` for that circuit, so it
+  (withdraw, rule withdraw) only with the calling registry's `liveVerifier` for that circuit, so it
   refuses an older registry's suspension, which swaps in a reverting verifier on its own clock
   (`ExitVerifierNotLive`). An upgraded pool also records no bound registry, so it grants `HARD_PAUSER_ROLE` to no
   one (`RegistryUnreadable`).
@@ -28,7 +83,7 @@ cooldown.
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | Governance Safe (3-of-5)                               | Timelock proposer, executor and canceller                                                                                     | upgrades and replacements wait the Timelock delay                       |
 | Guardian Safe (2-of-3)                                 | DarkPool soft pause, registry guardian (remove an entry, declare a cryptographic emergency, burn launch control), Nox slasher | exits stay open: withdraw and memo claims run through the metered hatch |
-| Security council Safe (threshold above the guardian's) | DarkPool hard pause, registry exit-verifier suspension                                                                        | closes exits for at most 72 h per episode, then a 72 h cooldown         |
+| Security council Safe (threshold above the guardian's) | DarkPool hard pause, registry exit-verifier suspension, keystore failover to the standby                                      | closes exits for at most 72 h per episode, then a 72 h cooldown         |
 | Timelock (governor)                                    | DEFAULT_ADMIN, UPGRADER, registry governor                                                                                    | opens only: lifts a suspension early, activates a replacement           |
 
 The security council is the one body that can block an exit. The registry refuses a council that is the guardian or

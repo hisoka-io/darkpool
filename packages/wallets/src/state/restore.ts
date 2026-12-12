@@ -5,16 +5,20 @@
  * - Keystore accounts: the keystore's events replayed from the empty root (each emitted root checked), then
  *   `acc_secret` for `n = 0, 1, ...` (gap `keystoreRegistration`) matched against each REGISTER event's leaf
  *   preimage; the slot's last event is the account's current leaf.
- * - Deposits: the ephemeral of each lane and counter (gaps `depositLane`, `depositCounter`) matched against every
- *   deposit row with that `eph_pub.x`; a matched row counts as used even when it does not open, and two rows under one
- *   ephemeral (two devices on one lane) both restore.
+ * - Deposits and public payments: the deposit ephemeral and the payee posting ephemeral of each lane and counter
+ *   (gaps `depositLane`, `depositCounter`) matched against every deposit row and every completed public-payment row
+ *   with that `eph_pub.x`; a counter is used when either matched, even when the row does not open, and two rows under
+ *   one ephemeral (two devices on one lane) both restore.
  * - Addresses: `d = 0, 1, ...` (gap `address`), each in its key form and in the form of every keystore account found;
  *   an index is used when a payment row carries a form's tag or a found deposit carries a form's `NK_d.x`. Payments
  *   open with that form's `v_d`, and every note's owner must be that form's owner (the Janus check); a note that is
  *   not is held apart.
  * - Spends: each found note's nullifier; for an action this wallet spent first, its change opens from `tau_int` and
- *   its payment from the sender record (`recoverSentPayment`), and the change joins the notes to check. A module
- *   settlement this wallet was a party to, at any nullifier position, has its outputs held apart.
+ *   its payment from the sender record (`recoverSentPayment`), its completed notes from the posting ephemeral of
+ *   each core index, and the change joins the notes to check. A module settlement is read once per nullifier of it
+ *   that is the wallet's, at any position: that party's self notes under its own `tau_int` at their statement
+ *   positions, its fee through the module's party records; a settlement in which none of them opens is held apart.
+ *   A fee note paid to one of the wallet's addresses is found under its tag like any payment.
  */
 import {
   cekFor,
@@ -41,16 +45,23 @@ import {
   type SpendingKey,
 } from "../keys/account.js";
 import {
+  adaptorPostingEphemeral,
   changeBlind,
   changeEphemeral,
   depositEphemeral,
+  payeePostingEphemeral,
   transactionSecrets,
 } from "../keys/ephemeral.js";
 import { scanToGap } from "../keys/scan.js";
 import { KeystoreInputError } from "../keystore/errors.js";
 import { KeystoreTree } from "../keystore/tree.js";
 import type { SeedRoot } from "../keys/seed.js";
-import { recoverSentPayment, SentHistoryError } from "../keys/sent.js";
+import {
+  readSenderRecord,
+  recoverSentPayment,
+  SentHistoryError,
+} from "../keys/sent.js";
+import type { SenderRecord } from "../note/record.js";
 import {
   holderOf,
   type NoteHolder,
@@ -61,7 +72,10 @@ import { ComplianceKeyRing } from "./complianceKeys.js";
 import type { RestoredDepositLane } from "./depositLanes.js";
 import {
   assertPoolHistory,
+  type CompletedOutputRow,
+  type FeeOutputRow,
   KEYSTORE_OP_REGISTER,
+  MAX_COMPLETION_CORES,
   type OutputRow,
   type PaymentOutputRow,
   type PoolHistory,
@@ -69,7 +83,12 @@ import {
   type SelfOutputRow,
 } from "./history.js";
 
-export type NoteOrigin = "received" | "deposit" | "change";
+export type NoteOrigin =
+  | "received"
+  | "deposit"
+  | "change"
+  | "completed"
+  | "settlement";
 
 export interface RestoredNote extends OwnedNote {
   readonly origin: NoteOrigin;
@@ -87,11 +106,11 @@ export interface RestoredSentPayment {
   readonly opened: OpenedNote;
 }
 
-/** `PARTIAL_NOTE`: a partial note this wallet's spend completed through an adaptor. It opens with the posting's
- *  ephemeral, which the wallet keeps with the spend and does not derive from the seed, so a seed-only restore finds
- *  its leaf and holds it here. `SETTLEMENT_OUTPUT`: an output of a module settlement that spent one of this wallet's
- *  notes. A settlement's outputs open with ephemerals the seed does not derive yet, and the outputs of every party sit
- *  in one action, so each is held here: the spent input never reads as a silent loss. */
+/** `PARTIAL_NOTE`: a note this wallet's adaptor spend completed whose posting ephemeral is none the seed derives
+ *  for that spend's cores (a posting another tool proved), so its leaf is found and held here. `SETTLEMENT_OUTPUT`:
+ *  an output of a module settlement that spent one of this wallet's notes, when none of the action's notes opens under
+ *  that note's own seed-derived ephemerals (a party that did not derive them): every output is held, so the spent
+ *  input never reads as a silent loss. */
 export type HeldApartReason =
   | "OWNER_NOT_THIS_ADDRESS"
   | "DOES_NOT_OPEN"
@@ -140,6 +159,8 @@ export interface RestoredAccount {
   readonly heldApart: readonly HeldApartRow[];
   readonly keystoreAccounts: readonly RestoredKeystoreAccount[];
   readonly depositLanes: readonly RestoredDepositLane[];
+  /** Posting lanes with a paid posting, each with its highest paid counter. */
+  readonly postingLanes: readonly RestoredDepositLane[];
 }
 
 interface Located<R> {
@@ -149,14 +170,16 @@ interface Located<R> {
 
 interface FoundNote {
   readonly opened: OpenedNote;
-  readonly at: Located<SelfOutputRow | PaymentOutputRow>;
+  readonly at: Located<
+    SelfOutputRow | PaymentOutputRow | CompletedOutputRow | FeeOutputRow
+  >;
   readonly origin: NoteOrigin;
 }
 
 async function openUnderRing(
   ring: ComplianceKeyRing,
   cekOf: (key: AffinePoint) => Promise<bigint>,
-  row: SelfOutputRow | PaymentOutputRow,
+  row: SelfOutputRow | PaymentOutputRow | CompletedOutputRow | FeeOutputRow,
   expectNkX?: bigint,
 ): Promise<OpenedNote | null> {
   for (const { key } of ring.epochs) {
@@ -164,7 +187,11 @@ async function openUnderRing(
       return await openNote(
         await cekOf(key),
         key.x,
-        { ciphertext: [...row.ciphertext], leaf: row.leaf },
+        {
+          ciphertext: [...row.ciphertext],
+          leaf: row.leaf,
+          ...(row.kind === "completed" ? { core: row.core } : {}),
+        },
         expectNkX,
       );
     } catch (err) {
@@ -252,13 +279,17 @@ export async function restoreAccount(
   const ivk = await incomingViewingKey(fvk);
   const gen = addressGenerationKey(ivk);
 
-  const paymentsByTag = new Map<bigint, Located<PaymentOutputRow>[]>();
+  const paymentsByTag = new Map<
+    bigint,
+    Located<PaymentOutputRow | FeeOutputRow>[]
+  >();
   const depositsByEphX = new Map<bigint, Located<SelfOutputRow>[]>();
+  const publicPaymentsByEphX = new Map<bigint, Located<CompletedOutputRow>[]>();
   const spentBy = new Map<bigint, number>();
   history.actions.forEach((a, i) => {
     a.nullifiers.forEach((n) => spentBy.set(n, i));
     for (const row of a.outputs) {
-      if (row.kind === "payment") {
+      if (row.kind === "payment" || row.kind === "fee") {
         const list = paymentsByTag.get(row.tag) ?? [];
         list.push({ action: i, row });
         paymentsByTag.set(row.tag, list);
@@ -266,6 +297,10 @@ export async function restoreAccount(
         const list = depositsByEphX.get(row.ephX) ?? [];
         list.push({ action: i, row });
         depositsByEphX.set(row.ephX, list);
+      } else if (a.circuit === "publicPayment" && row.kind === "completed") {
+        const list = publicPaymentsByEphX.get(row.ephX) ?? [];
+        list.push({ action: i, row });
+        publicPaymentsByEphX.set(row.ephX, list);
       }
     }
   });
@@ -306,17 +341,45 @@ export async function restoreAccount(
       depositLanes.push({ lane, highestCounter: counters.highest });
     return counters.highest !== null;
   });
+  const postingLanes: RestoredDepositLane[] = [];
+  await scanToGap("postingLane", async (lane) => {
+    const counters = await scanToGap("postingCounter", async (counter) => {
+      const posted = await payeePostingEphemeral(
+        fvk,
+        history.chainId,
+        lane,
+        counter,
+      );
+      const paid = publicPaymentsByEphX.get((await fixedBase(posted)).x) ?? [];
+      for (const at of paid) {
+        const opened = await openUnderRing(
+          ring,
+          (key) => cekFor(posted, key),
+          at.row,
+        );
+        if (opened === null) hold(at, null, "DOES_NOT_OPEN");
+        else deposits.push({ opened, at, origin: "completed" });
+      }
+      return paid.length > 0;
+    });
+    if (counters.highest !== null)
+      postingLanes.push({ lane, highestCounter: counters.highest });
+    return counters.highest !== null;
+  });
 
   const depositNkX = new Set(deposits.map((f) => f.opened.nkX));
   const accountRefs = keystoreAccounts.map((k) => ({
     accountId: k.leaf.accountId,
   }));
+  const words = spending.recovery(history.pool);
   const formsAt = new Map<bigint, IssuedAddress[]>();
   const addressScan = await scanToGap("address", async (d) => {
     const forms = [
-      await deriveAddress(gen, history.chainId, d),
+      await deriveAddress(gen, words, history.chainId, d),
       ...(await Promise.all(
-        accountRefs.map((ref) => deriveAddress(gen, history.chainId, d, ref)),
+        accountRefs.map((ref) =>
+          deriveAddress(gen, words, history.chainId, d, ref),
+        ),
       )),
     ];
     formsAt.set(d, forms);
@@ -388,7 +451,97 @@ export async function restoreAccount(
 
   const sent: RestoredSentPayment[] = [];
   const spentIn = new Map<bigint, number>();
-  const processed = new Set<number>();
+  const processed = new Set<string>();
+  const settledRows = new Set<bigint>();
+
+  // A self output of the spend of `spender` keyed by `tx`: "foreign" when its ephemeral is not the one the spend's
+  // `tau_int` gives its statement position.
+  const ownSelf = async (
+    i: number,
+    row: SelfOutputRow,
+    tx: Awaited<ReturnType<typeof transactionSecrets>>,
+    spender: RestoredNote,
+    origin: NoteOrigin,
+  ): Promise<"mine" | "foreign"> => {
+    const at = { action: i, row };
+    const eph = await changeEphemeral(tx, row.position);
+    if ((await fixedBase(eph)).x !== row.ephX) return "foreign";
+    const opened = await openUnderRing(
+      ring,
+      (key) => cekFor(eph, key),
+      row,
+      spender.nkX,
+    );
+    if (opened === null) {
+      hold(at, spender.d, "DOES_NOT_OPEN");
+      return "mine";
+    }
+    let holder: NoteHolder | null = null;
+    if (spender.holder.kind === "key") {
+      if (opened.note.owner === spender.note.owner) holder = spender.holder;
+    } else {
+      const blind = await changeBlind(tx, row.position);
+      const owner = await accountOwner(
+        await addressHandle(spender.holder.accountId, blind),
+        spender.nkX,
+        spender.holder.ownerTag,
+      );
+      if (opened.note.owner === owner) holder = { ...spender.holder, blind };
+    }
+    if (holder === null) hold(at, spender.d, "OWNER_NOT_THIS_ADDRESS");
+    else accept({ opened, at, origin }, spender.d, null, holder);
+    return "mine";
+  };
+
+  // A payment or fee the spend whose nullifier is `nf` paid: "foreign" when none of `records` names this row under the
+  // wallet's ovk. A record that names it and does not rebuild the note holds the row apart.
+  const ownSent = async (
+    i: number,
+    row: PaymentOutputRow | FeeOutputRow,
+    nf: bigint,
+    records: readonly SenderRecord[],
+    d: bigint,
+  ): Promise<"mine" | "foreign"> => {
+    const at = { action: i, row };
+    const anchor = {
+      kind: "spend" as const,
+      firstNullifier: nf,
+      firstOutputLeaf: row.leaf,
+    };
+    for (const record of records) {
+      const reading = await readSenderRecord(fvk, anchor, row.leaf, record);
+      if (reading.kind === "foreign") continue;
+      let recovered: Awaited<ReturnType<typeof recoverSentPayment>> = null;
+      for (const { key } of ring.epochs) {
+        try {
+          recovered = await recoverSentPayment(
+            fvk,
+            nf,
+            row.position,
+            { ...row, ciphertext: [...row.ciphertext] },
+            record,
+            key,
+          );
+          break;
+        } catch (err) {
+          if (err instanceof SentHistoryError) break;
+          if (!(err instanceof NoteDecryptError)) throw err;
+        }
+      }
+      if (recovered === null) hold(at, d, "DOES_NOT_OPEN");
+      else
+        sent.push({
+          action: i,
+          position: row.position,
+          leafIndex: row.leafIndex,
+          payeeViewX: recovered.payeeViewX,
+          opened: recovered.opened,
+        });
+      return "mine";
+    }
+    return "foreign";
+  };
+
   for (let next = 0; next < notes.length; next++) {
     const spender = notes[next];
     const nf = await ownedNullifier(
@@ -401,92 +554,94 @@ export async function restoreAccount(
     if (i === undefined) continue;
     spentIn.set(spender.leafIndex, i);
     const action = history.actions[i];
+    const tx = await transactionSecrets(fvk, nf);
+
     if (action.circuit === "settle") {
-      if (processed.has(i)) continue;
-      processed.add(i);
-      for (const row of action.outputs)
-        hold({ action: i, row }, spender.d, "SETTLEMENT_OUTPUT");
+      // Every party of a settlement derives its notes from its own nullifier, at any position of the action.
+      if (processed.has(`${i}:${nf}`)) continue;
+      processed.add(`${i}:${nf}`);
+      let mine = 0;
+      for (const row of action.outputs) {
+        if (settledRows.has(row.leafIndex)) continue;
+        let found: "mine" | "foreign" = "foreign";
+        if (row.kind === "self")
+          found = await ownSelf(i, row, tx, spender, "settlement");
+        else if (row.kind === "fee")
+          found = await ownSent(
+            i,
+            row,
+            nf,
+            action.moduleRecords ?? [],
+            spender.d,
+          );
+        if (found === "mine") {
+          mine++;
+          settledRows.add(row.leafIndex);
+        }
+      }
+      if (mine === 0)
+        for (const row of action.outputs)
+          if (
+            !settledRows.has(row.leafIndex) &&
+            !notes.some((n) => n.leafIndex === row.leafIndex)
+          ) {
+            settledRows.add(row.leafIndex);
+            hold({ action: i, row }, spender.d, "SETTLEMENT_OUTPUT");
+          }
       continue;
     }
-    if (action.nullifiers[0] !== nf || processed.has(i)) continue;
-    processed.add(i);
-    const tx = await transactionSecrets(fvk, nf);
+
+    if (action.nullifiers[0] !== nf || processed.has(`${i}`)) continue;
+    processed.add(`${i}`);
     for (const row of action.outputs) {
-      if (row.kind === "completed") {
-        hold({ action: i, row }, spender.d, "PARTIAL_NOTE");
-        continue;
-      }
       const at = { action: i, row };
-      if (row.kind === "payment") {
-        if (action.record === null) {
-          hold(at, spender.d, "DOES_NOT_OPEN");
-          continue;
-        }
-        let recovered:
-          | Awaited<ReturnType<typeof recoverSentPayment>>
-          | undefined;
-        for (const { key } of ring.epochs) {
-          try {
-            recovered = await recoverSentPayment(
-              fvk,
-              nf,
-              row.position,
-              { ...row, ciphertext: [...row.ciphertext] },
-              action.record,
-              key,
-            );
-            break;
-          } catch (err) {
-            if (err instanceof SentHistoryError) break;
-            if (!(err instanceof NoteDecryptError)) throw err;
-          }
-        }
-        if (recovered === undefined || recovered === null) {
-          hold(at, spender.d, "DOES_NOT_OPEN");
-          continue;
-        }
-        sent.push({
-          action: i,
-          position: row.position,
-          leafIndex: row.leafIndex,
-          payeeViewX: recovered.payeeViewX,
-          opened: recovered.opened,
-        });
-        continue;
-      }
-      const eph = await changeEphemeral(tx, row.position);
-      if ((await fixedBase(eph)).x !== row.ephX) {
-        hold(at, spender.d, "DOES_NOT_OPEN");
-        continue;
-      }
-      const opened = await openUnderRing(
-        ring,
-        (key) => cekFor(eph, key),
-        row,
-        spender.nkX,
-      );
-      if (opened === null) {
-        hold(at, spender.d, "DOES_NOT_OPEN");
-        continue;
-      }
-      let holder: NoteHolder | null = null;
-      if (spender.holder.kind === "key") {
-        if (opened.note.owner === spender.note.owner) holder = spender.holder;
-      } else {
-        const blind = await changeBlind(tx, row.position);
-        const owner = await accountOwner(
-          await addressHandle(spender.holder.accountId, blind),
-          spender.nkX,
+      if (row.kind === "completed") {
+        const form = (formsAt.get(spender.d) ?? []).find(
+          (f) =>
+            (f.account?.accountId ?? null) ===
+            (spender.holder.kind === "account"
+              ? spender.holder.accountId
+              : null),
         );
-        if (opened.note.owner === owner)
-          holder = {
-            kind: "account",
-            accountId: spender.holder.accountId,
-            blind,
-          };
+        let posted: bigint | null = null;
+        for (let k = 0n; k < BigInt(MAX_COMPLETION_CORES); k++) {
+          const eph = await adaptorPostingEphemeral(tx, k);
+          if ((await fixedBase(eph)).x === row.ephX) posted = eph;
+        }
+        if (posted === null || form === undefined) {
+          hold(at, spender.d, "PARTIAL_NOTE");
+          continue;
+        }
+        const eph = posted;
+        const opened = await openUnderRing(
+          ring,
+          (key) => cekFor(eph, key),
+          row,
+          form.address.nkX,
+        );
+        if (opened === null) hold(at, spender.d, "DOES_NOT_OPEN");
+        else if (opened.note.owner !== form.owner)
+          hold(at, spender.d, "OWNER_NOT_THIS_ADDRESS");
+        else
+          accept(
+            { opened, at, origin: "completed" },
+            spender.d,
+            form,
+            holderOf(form),
+          );
+        continue;
       }
-      if (holder === null) hold(at, spender.d, "OWNER_NOT_THIS_ADDRESS");
-      else accept({ opened, at, origin: "change" }, spender.d, null, holder);
+      const found =
+        row.kind === "self"
+          ? await ownSelf(i, row, tx, spender, "change")
+          : await ownSent(
+              i,
+              row,
+              nf,
+              action.record === null ? [] : [action.record],
+              spender.d,
+            );
+      if (found === "foreign") hold(at, spender.d, "DOES_NOT_OPEN");
     }
   }
 
@@ -507,6 +662,7 @@ export async function restoreAccount(
     heldApart: heldApart.sort(byLeaf),
     keystoreAccounts,
     depositLanes,
+    postingLanes,
   };
 }
 
@@ -516,6 +672,7 @@ function hasActivity(r: RestoredAccount): boolean {
     r.heldApart.length > 0 ||
     r.keystoreAccounts.length > 0 ||
     r.depositLanes.length > 0 ||
+    r.postingLanes.length > 0 ||
     r.nextAddress > 0n
   );
 }

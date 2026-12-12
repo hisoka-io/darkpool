@@ -36,8 +36,11 @@ import {
   negate,
   nullifier,
   nullifierFromCompliance,
+  accountOwner,
+  authorityWord,
   keyOwner,
   openNote,
+  recoveryWord,
   pointFromX,
   packParents,
   packedHead,
@@ -64,6 +67,9 @@ const SPENDER_NK = 8n;
 const PAYEE_ASK = 11n;
 const PAYEE_NK = 13n;
 const PAYEE_VIEW = 17n;
+// Owner tags of the circuit fixtures (fixtures/src/lib.nr): free words to the circuit.
+const SPENDER_TAG = 0x5e0001n;
+const PAYEE_TAG = 0x5e0002n;
 const ASSET = 0x11234567890123456789012345678901234567890n;
 const BOUND = 0x0b0bn;
 const NONCE = 0x0d0dn;
@@ -352,9 +358,17 @@ describe("note cipher: keyed by the CEK and the leaf, or the core for a partial 
   }
 
   const spenderOwner = async () =>
-    keyOwner(await fixedBase(SPENDER_ASK), (await fixedBase(SPENDER_NK)).x);
+    keyOwner(
+      await fixedBase(SPENDER_ASK),
+      (await fixedBase(SPENDER_NK)).x,
+      SPENDER_TAG,
+    );
   const payeeOwner = async () =>
-    keyOwner(await fixedBase(PAYEE_ASK), (await fixedBase(PAYEE_NK)).x);
+    keyOwner(
+      await fixedBase(PAYEE_ASK),
+      (await fixedBase(PAYEE_NK)).x,
+      PAYEE_TAG,
+    );
 
   // The payment output of the transfer fixture, and its partial form under the core seed.
   async function payment() {
@@ -481,12 +495,12 @@ describe("note cipher: keyed by the CEK and the leaf, or the core for a partial 
       selfPlaintext(pay.n, pay.nkX),
     );
     expect(partial.slice(0, 2)).toEqual([
-      0x1a5fd6b1a71fb784d0eafc9ea61e76e6b3fb062e3c197901f230adff36b3e476n,
-      0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741cfn,
+      0x08e3cd31a30f20d87953f232189770027497ee96bf39fa292d36f5ddadcdbfd2n,
+      0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9ee2n,
     ]);
     expect(full.slice(0, 2)).toEqual([
-      0x1a5fd6b1a71fb784d0eafc9fb852cd5f440d3a84b4a98b3648a93e116b0a5d06n,
-      0x15dac3595bb800f0c7b8b965228f77b22142de1b98c5e16297a179a13dd741f7n,
+      0x08e3cd31a30f20d87953f2332acbc67b04aa22ed37ca0c5d83af85efe2243862n,
+      0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9f0an,
     ]);
     expect((partial[0] + ASSET) % FR_MODULUS).toBe(full[0]);
     expect((partial[1] + 40n) % FR_MODULUS).toBe(full[1]);
@@ -695,7 +709,7 @@ describe("note circuit golden vectors", () => {
     const c = await fixedBase(COMPLIANCE_SECRET);
     const ak = await fixedBase(SPENDER_ASK);
     const nk = await fixedBase(SPENDER_NK);
-    return { c, ak, nkX: nk.x, owner: await keyOwner(ak, nk.x) };
+    return { c, ak, nkX: nk.x, owner: await keyOwner(ak, nk.x, SPENDER_TAG) };
   }
 
   async function changeNote(
@@ -720,7 +734,7 @@ describe("note circuit golden vectors", () => {
       0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n,
     );
     expect(await node3(SIBLING, await noteLeaf(old), 0n)).toBe(
-      0x0df081879bbbf7f1a5aa45bc76db7648ad64977c21637df7fb02f63021af15fdn,
+      0x14cf41c7cd9c034ebee7e77c9e89279c1ac85f61776fa0b12643f24958532e90n,
     );
     const change = await changeNote(
       60n,
@@ -730,7 +744,7 @@ describe("note circuit golden vectors", () => {
     );
     const changeLeaf = await noteLeaf(change);
     expect(changeLeaf).toBe(
-      0x05dbd9f1f3cefa3347499b3af0df0af8e4e751be1deec72ae21fe7e443384e8dn,
+      0x06b89ddfc3a12ebec1c82342970aecc9de93172e8c00400dd0ad879bcd52cee9n,
     );
     const cek = await ecdhX(CHANGE_EPH, s.c);
     const ct = await encryptWords(
@@ -739,8 +753,8 @@ describe("note circuit golden vectors", () => {
       selfPlaintext(change, s.nkX),
     );
     expect([ct[0], ct[4]]).toEqual([
-      0x0f2953b92f875f59c203505692261a93d112cba36b158d168c12cb80cab35c6an,
-      0x0939a738a8768d069e94f6d1409152753dd3fef037e4bfa8b7d97f165d56ed69n,
+      0x1656c2c7586c30ac79a42bacfb1b7b316bca6059a42a955054b42da17b14979bn,
+      0x2ed6b69879e45cdacad8e910a2c14b65da42ef5f9fbd3061cf950c1b8a622380n,
     ]);
     const m = await withdrawMessage(nf, changeLeaf, 40n, ASSET, BOUND);
     const sig = await schnorrSign(SPENDER_ASK, NONCE, m);
@@ -754,13 +768,13 @@ describe("note circuit golden vectors", () => {
     const view = await fixedBase(PAYEE_VIEW);
     const payment = await changeNote(
       40n,
-      await keyOwner(payeeAk, payeeNk.x),
+      await keyOwner(payeeAk, payeeNk.x, PAYEE_TAG),
       PARENTS_HIDDEN,
       PAYMENT_EPH,
     );
     const paymentLeaf = await noteLeaf(payment);
     expect(paymentLeaf).toBe(
-      0x19d577e4b52c55ff4b6a781d516651e69fd8370dcbca9c505ecb53d9016e1ef8n,
+      0x222a28a4b053771ebbfc8109a03d8dc8b519a78e8b3d5696e848b24b082c2d42n,
     );
     const cek = await ecdhX(PAYMENT_EPH, s.c);
     const wrap = await wrapCek(cek, PAYMENT_EPH, view);
@@ -773,8 +787,8 @@ describe("note circuit golden vectors", () => {
       paymentPlaintext(payment, payeeNk.x, MEMO),
     );
     expect([ct[0], ct[6]]).toEqual([
-      0x0c13d2487fe66eb3ee1cb1bdf0404e58c28ebf9466ff35c6d02d9b1e7df50082n,
-      0x19e3209b86c95b1026d73f933dd2bf84c02faf9840aa7d8336279d987b6694e1n,
+      0x1fc53e3357e2cb91d07e045606e180b1f4953199fce850bc68173bd533de1d04n,
+      0x05449c3777243b43b23d1883c142af46ac634adc984843c2fc79e7cb18815747n,
     ]);
     const ephX = (await fixedBase(PAYMENT_EPH)).x;
     const recovered = await unwrapCek(wrap, PAYEE_VIEW, ephX);
@@ -823,7 +837,7 @@ describe("note circuit golden vectors", () => {
     );
     const n0 = await node3(SIBLING, await noteLeaf(a), 0n);
     expect(await node3(n0, await noteLeaf(b), 1n)).toBe(
-      0x11fb865471ce29f736620f382c482b74797b8a0559d18e2f4d40ca3538703a5en,
+      0x0eb3b17f146a4922c917d687b65bf7e3d29e999f03f59e402c923b9009c7bf58n,
     );
     const out = await changeNote(
       100n,
@@ -833,7 +847,7 @@ describe("note circuit golden vectors", () => {
     );
     const outLeaf = await noteLeaf(out);
     expect(outLeaf).toBe(
-      0x2fdd5b69e09afa3cb4357a7c4d424235f6c75c8e50756c37600a58b84abd94b5n,
+      0x0c9e8d0f7927d0a45cc6a620faef4eee6e31f75b375a643208d3ade864f4788fn,
     );
     const cek = await ecdhX(CHANGE_EPH, s.c);
     expect(cek).toBe(
@@ -843,7 +857,7 @@ describe("note circuit golden vectors", () => {
       (
         await encryptWords(cek, { leaf: outLeaf }, selfPlaintext(out, s.nkX))
       )[4],
-    ).toBe(0x0c4aedb3acdc8a4e2a89128a7d3bdde7483cee6d4c796e5183ec320aff4ae197n);
+    ).toBe(0x0851b449b72c1e32da91712688bf770438d401f24e3ecf0bc940b43cf53380c4n);
     const m = await joinMessage(nfA, nfB, await noteLeaf(out), BOUND);
     expect(
       await schnorrVerify(s.ak, await schnorrSign(SPENDER_ASK, NONCE, m), m),
@@ -860,7 +874,7 @@ describe("note circuit golden vectors", () => {
       );
     const deposit = await changeNote(100n, s.owner, 0n, CHANGE_EPH);
     expect(await noteLeaf(deposit)).toBe(
-      0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n,
+      0x030f7e7769f5732e8833acd1f9ea6be98a2cc677cc3c355c934551ea8fa2b870n,
     );
     const out1 = await changeNote(
       30n,
@@ -875,21 +889,21 @@ describe("note circuit golden vectors", () => {
       PAYMENT_EPH,
     );
     expect(await noteLeaf(out1)).toBe(
-      0x2f6a7f6684d8f71ea0a39d6688f6a901fabd0d13f73e9b847a0d7fc04bd25f84n,
+      0x2d5c47b4b2b42d8cda650146700e88d14c470d74f7fe6a415871083362827eaen,
     );
     expect(await noteLeaf(out2)).toBe(
-      0x2c758595db801b8a0c40d24a427239ed4f1c8e8948649db336b419cb4c20d253n,
+      0x2e07390ba28e5bdf45fb41361816c8cdb220ab197820a569403a01d029f2f04bn,
     );
     const depositCt = await self(deposit, CHANGE_EPH);
     expect([depositCt[0], depositCt[4]]).toEqual([
-      0x1833e5427fc1a1dd29ec61f5fcdd694ec3eb415da049cadde4e1cd3fe49b18afn,
-      0x2163a7e4e29b514870485bfe3ea17f0ab6b12ad0759ff1bf5b0ef619e6f83044n,
+      0x187e84ebcf8d6d1e22101a3e0389416c99e87d025bc9f1a11ec66bc59c2b57fen,
+      0x239f8846f2ff952d9604192f371b1906aeda691c7a84821f350ed087dfcb8e72n,
     ]);
     expect((await self(out1, CHANGE_EPH))[0]).toBe(
-      0x2fe8ab50cac589b5450ce14bd2158c41c8533d5eb4c908c8718ceffb69e585edn,
+      0x1db0b131061e6c4b7b47045d9ef0311c5fa1a8284938546f4b74e02a8a7f383bn,
     );
     expect((await self(out2, PAYMENT_EPH))[0]).toBe(
-      0x223872b4da185404fbe74fd8797b95e7e0dcaa1fc6ac86c77e8c0df174595113n,
+      0x19ce178582ce83491a828650b0fabe47cf7908eda91920f9b8372709b3318cffn,
     );
     const nf = await nullifier(SPENDER_NK, s.c, INPUT_PSI, 1n);
     const m = await splitMessage(
@@ -938,8 +952,12 @@ describe("note circuit golden vectors", () => {
   });
 
   it("contract vectors: the owner matches NoteLib", async () => {
-    const s = await spender();
-    expect(s.owner).toBe(KAT_SPENDER_OWNER);
+    const r = await recoveryWord(KAT_RK, 0n);
+    expect(r).toBe(KAT_RECOVERY);
+    const nkX = (await fixedBase(SPENDER_NK)).x;
+    expect(await keyOwner(await fixedBase(SPENDER_ASK), nkX, r)).toBe(
+      KAT_KEY_OWNER,
+    );
   });
 });
 
@@ -947,20 +965,79 @@ const KAT_CORE =
   0x15a902478071f70c9d4a62584831a0c955e50d6abc2570830179d8a5f4227ad4n;
 // Noir posting tests.nr: the deposit fixture's note with asset and value left to the pool.
 const KAT_POSTING_CORE =
-  0x2caf6420e90465891cb9a618b10f56da97243085e42dd0e2795e2af516a0bc64n;
+  0x2852ba3d7eb240b45e753a59dfdb8959196d42f9fbe1bd3b560fe1fb88f6300an;
 const KAT_POSTING_CT = [
-  0x141370e76ebc060c951d63675022b07941f62a118f3ebb359be4c9227a644bfcn,
-  0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e597n,
-  0x050934b5ee49281fad670dbd6be2a9cb25f50f44d137cfbe205aca7dee3bfbe7n,
-  0x204a03fb9e9e69a760b4c42a27f585dc597231a1c93620fd57c16b9f36e7f2b3n,
-  0x146387deac87d3e9835d89daddfdba8e41983e9947e2237b87829b713a5bba82n,
+  0x21b4318d9dbc8555ac9f69c73ebbf31556a82d3ca6cf3d826e8dcdce9fcaded2n,
+  0x26a1ed892b1807663af7b62cb20a7654b8f73167136bbdb20b0a0b8b33c79909n,
+  0x0546ce5326382f4f3d5af29998c5fada2ef1a6412b91d9f1c3e658545b3d751an,
+  0x0afd4df2936e2d748a0665583b965eadf0307fad5ce19cacdd5d0f9d964e8799n,
+  0x01d9245e652460de989f8fa463a3ce432b2d3e3ed27a613dc6372dd821887597n,
 ];
 // Same literals in evm note-lib.test.ts (NoteLib.completeCiphertextHead with ASSET and 100).
 const KAT_POSTING_COMPLETED_HEAD = [
-  0x141370e76ebc060c951d6368625706f1d2085e6807cecd69f25d5934aebac48cn,
-  0x2fb59cbb3727a0321ac20a08b879b631b9f80177bb3f24877abc923ecae8e5fbn,
+  0x21b4318d9dbc8555ac9f69c850f0498de6ba61931f5f4fb6c5065de0d4215762n,
+  0x26a1ed892b1807663af7b62cb20a7654b8f73167136bbdb20b0a0b8b33c7996dn,
 ];
 const KAT_DEPOSIT_LEAF =
-  0x144d98653117687bc9751dc7b040d562f550d4bdbb8aa45bced31b012e458cb9n;
-const KAT_SPENDER_OWNER =
-  0x2f35088193b9a464f26346ef451b61a71666082d2fd6fd9b1d231e5bcd9238c8n;
+  0x030f7e7769f5732e8833acd1f9ea6be98a2cc677cc3c355c934551ea8fa2b870n;
+const KAT_KEY_OWNER =
+  0x218595f2a66cc4fabc57e3898e10ce00add660e30ceccc089dc888bb5d4df0c1n;
+
+// Noir keys.nr recovery_and_authority_known_answers and the owner known answers; the same literals in evm
+// note-lib.test.ts.
+const KAT_RK = 0x7e5c0en;
+const KAT_RECOVERY =
+  0x221b8757ee2cae023850ade2621e292302adc3a68359d1db9487eee6ae6838bcn;
+const KAT_AUTHORITY =
+  0x10202cc6c4e6b6240ef63455d7190343c0d178c9476085f14d3607afbc433855n;
+const KAT_ACCOUNT_HANDLE =
+  0x11b602deb9dc0447a72666ea32c80cbaa1f502aa581b7e318c75cbde95984267n;
+const KAT_ACCOUNT_OWNER =
+  0x24cc0676b03f534315144c53a24d5fd82cc9e5ea8f505266032b47c4c876a6d2n;
+
+describe("owner tag", () => {
+  it("R, W and both owner forms reproduce the Noir known answers", async () => {
+    const r = await recoveryWord(KAT_RK, 0n);
+    expect(r).toBe(KAT_RECOVERY);
+    expect(r).toBe(
+      (await taggedHash(TAG.RECOVERY, [fr(KAT_RK), fr(0n)])).toBigInt(),
+    );
+    const akD = await fixedBase(3n);
+    const w = await authorityWord(akD, r);
+    expect(w).toBe(KAT_AUTHORITY);
+    expect(
+      await accountOwner(KAT_ACCOUNT_HANDLE, (await fixedBase(42n)).x, w),
+    ).toBe(KAT_ACCOUNT_OWNER);
+    expect(
+      await keyOwner(await fixedBase(1n), (await fixedBase(8n)).x, r),
+    ).toBe(KAT_KEY_OWNER);
+  });
+
+  it("a key owner commits to AK.x only, and the tag moves both owner forms", async () => {
+    const ak = await fixedBase(3n);
+    const nkX = (await fixedBase(8n)).x;
+    const owner = await keyOwner(ak, nkX, KAT_RECOVERY);
+    expect(await keyOwner(negate(ak), nkX, KAT_RECOVERY)).toBe(owner);
+    expect(await keyOwner(ak, nkX, KAT_RECOVERY + 1n)).not.toBe(owner);
+    expect(await accountOwner(0x11n, nkX, KAT_AUTHORITY)).not.toBe(
+      await accountOwner(0x11n, nkX, KAT_AUTHORITY + 1n),
+    );
+  });
+
+  it("refuses a zero tag, a zero recovery word under W, a zero rk and an over-wide payout", async () => {
+    const ak = await fixedBase(3n);
+    const nkX = (await fixedBase(8n)).x;
+    await expect(keyOwner(ak, nkX, 0n)).rejects.toThrow(NoteFormatError);
+    await expect(accountOwner(0x11n, nkX, 0n)).rejects.toThrow(NoteFormatError);
+    await expect(authorityWord(ak, 0n)).rejects.toThrow(
+      /account recovery word R/,
+    );
+    await expect(recoveryWord(0n, 0n)).rejects.toThrow(NoteFormatError);
+    await expect(recoveryWord(KAT_RK, 1n << 160n)).rejects.toThrow(
+      /160-bit address/,
+    );
+    expect(await recoveryWord(KAT_RK, (1n << 160n) - 1n)).not.toBe(
+      KAT_RECOVERY,
+    );
+  });
+});

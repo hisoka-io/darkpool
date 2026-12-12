@@ -15,6 +15,11 @@ pub global SPENDER_NK: Field = 8;
 pub global PAYEE_ASK: Field = 11;
 pub global PAYEE_NK: Field = 13;
 pub global PAYEE_VIEW: Field = 17;
+// Owner tags: each key address's recovery word R (a free word to the circuit), and the account address's W =
+// H_OWNER_AUTHORITY([AK_d.x, AK_d.y, R]) over the account's AK_d = spender_ak().
+pub global SPENDER_TAG: Field = 0x5e0001;
+pub global PAYEE_TAG: Field = 0x5e0002;
+pub global ACCOUNT_RECOVERY: Field = 0x5e0005;
 pub global ASSET: Field = 0x11234567890123456789012345678901234567890;
 // Spend statement context words: now 1,900,000,000 with a root stamped an hour earlier, and the launch hook root.
 pub global TIME_WORD: Field = 0x713fa4f000000000713fb300;
@@ -59,10 +64,16 @@ pub fn ks_root() -> Field {
     keystore::sparse_root(account_leaf().hash(), ACCOUNT_SLOT, account_path())
 }
 
+pub fn account_tag() -> Field {
+    let ak = spender_ak();
+    sponge::hash(tags::OWNER_AUTHORITY, [ak.x, ak.y, ACCOUNT_RECOVERY])
+}
+
 pub fn account_owner_with(blind: Field) -> Field {
     keys::account_owner(
         keys::handle(account_id(), blind),
         grumpkin::fixed_base(account_nk_d()).x,
+        account_tag(),
     )
 }
 
@@ -109,7 +120,11 @@ pub fn spender_ak() -> EmbeddedCurvePoint {
 }
 
 pub fn spender_owner() -> Field {
-    keys::owner(spender_ak(), grumpkin::fixed_base(SPENDER_NK).x)
+    keys::owner(
+        spender_ak(),
+        grumpkin::fixed_base(SPENDER_NK).x,
+        SPENDER_TAG,
+    )
 }
 
 pub fn payee_ak() -> EmbeddedCurvePoint {
@@ -118,6 +133,10 @@ pub fn payee_ak() -> EmbeddedCurvePoint {
 
 pub fn payee_nk_x() -> Field {
     grumpkin::fixed_base(PAYEE_NK).x
+}
+
+pub fn payee_owner() -> Field {
+    keys::owner(payee_ak(), payee_nk_x(), PAYEE_TAG)
 }
 
 pub fn payee_view() -> EmbeddedCurvePoint {
@@ -278,6 +297,7 @@ pub fn sign(sk: u8, m: Field, k: Field) -> (EmbeddedCurvePoint, Field) {
 pub global SWAP_WANT: Field = 0x2bcdefabcdefabcdefabcdefabcdefabcdefabcd;
 pub global MAKER_ASK: u8 = 2;
 pub global MAKER_NK: Field = 21;
+pub global MAKER_TAG: Field = 0x5e0003;
 pub global TAKER_INDEX: Field = 0;
 pub global MAKER_INDEX: Field = 1;
 pub global TAKER_BOUND: Field = 0x0b0a;
@@ -290,6 +310,7 @@ pub global MAKER_FEE: u128 = 3;
 pub global SOLVER_ASK: Field = 5;
 pub global SOLVER_NK: Field = 0x5e1;
 pub global SOLVER_VIEW: Field = 0x71e5;
+pub global SOLVER_TAG: Field = 0x5e0004;
 global TAKER_PSI: Field = 0x0a11ce;
 global MAKER_PSI: Field = 0x0b0b1e;
 
@@ -299,6 +320,7 @@ pub struct SwapSide {
     pub note_in: Note,
     pub ak: EmbeddedCurvePoint,
     pub nk: Field,
+    pub owner_tag: Field,
     pub ks: KeystoreWitness,
     pub index: Field,
     pub path: [Field; TREE_DEPTH],
@@ -317,7 +339,7 @@ pub fn maker_ak() -> EmbeddedCurvePoint {
 }
 
 pub fn maker_owner() -> Field {
-    keys::owner(maker_ak(), grumpkin::fixed_base(MAKER_NK).x)
+    keys::owner(maker_ak(), grumpkin::fixed_base(MAKER_NK).x, MAKER_TAG)
 }
 
 pub fn swap_taker_note() -> Note {
@@ -348,6 +370,7 @@ pub fn swap_taker() -> SwapSide {
         note_in: swap_taker_note(),
         ak: spender_ak(),
         nk: SPENDER_NK,
+        owner_tag: SPENDER_TAG,
         ks: key_keystore(),
         index: TAKER_INDEX,
         path: path_with(swap_maker_note().leaf()),
@@ -368,6 +391,7 @@ pub fn swap_maker() -> SwapSide {
         note_in: swap_maker_note(),
         ak: maker_ak(),
         nk: MAKER_NK,
+        owner_tag: MAKER_TAG,
         ks: key_keystore(),
         index: MAKER_INDEX,
         path: path_with(swap_taker_note().leaf()),
@@ -395,7 +419,7 @@ pub fn solver_view() -> EmbeddedCurvePoint {
 }
 
 pub fn solver_owner() -> Field {
-    keys::owner(solver_ak(), solver_nk_x())
+    keys::owner(solver_ak(), solver_nk_x(), SOLVER_TAG)
 }
 
 // A solver fee note: a payment to the solver, parents hidden like every payment.
