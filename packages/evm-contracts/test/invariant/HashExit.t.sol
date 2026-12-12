@@ -1230,13 +1230,20 @@ contract HashExitTest {
         _hashExit(e, PAYOUT);
     }
 
-    function test_group_note_without_bound_payout_is_refused() public {
+    /// @dev `note_type` is a wallet hint: a note marked GROUP at a key address leaves under its owner's own
+    ///      signature, and the group door refuses it, because the owner preimage selects the door.
+    function test_note_type_selects_no_door() public {
         Exit memory e = _exitOf(_wallet(27, W_BIG), Spec(1, false, 0, 1), 0);
         _deposit(e);
         _open();
         _pathNow(e);
-        vm.expectRevert(HashExitLib.GroupNoteNeedsBoundPayout.selector);
+        Group memory g = _group(27, 2, 3);
+        HashExitLib.GroupDoor memory d = _door(g, 5);
+        _quorum(g, d, _members(0, 1), 0, 0, PAYOUT);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        pool.hashExitGroup(e.o, e.siblings, e.k, e.n, d, PAYOUT);
         _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid under its owner's signature");
     }
 
     function test_group_note_pays_its_bound_payout() public {
@@ -1834,10 +1841,17 @@ contract HashExitTest {
         uint256 depth
     ) internal returns (Exit memory e) {
         e = _exitOf(wl, sp, leafIndex);
+        _deepen(e, depth);
+    }
+
+    /// @dev Puts the note `e` opens on a synthetic path of `depth` non-zero siblings salted by its psi, as `_deep`.
+    function _deepen(Exit memory e, uint256 depth) internal {
+        uint256 leafIndex = e.o.leafIndex;
         e.siblings = new uint256[](depth);
         uint256 node = _leafOf(e);
         for (uint256 i; i < depth; ++i) {
-            uint256 s = uint256(keccak256(abi.encode("sib", sp.psi, i))) % FR;
+            uint256 s = uint256(keccak256(abi.encode("sib", e.o.core[4], i))) %
+                FR;
             e.siblings[i] = s;
             node = (leafIndex >> i) & 1 == 1
                 ? LibPoseidon2Yul.hash_3(s, node, i)
@@ -1922,7 +1936,8 @@ contract HashExitTest {
     }
 
     /// @dev The first exit runs two scalar multiplications by the address's nullifier scalar; a wallet's scalar is
-    ///      uniform (about 127 set bits), and this one has the most, so it bounds every first exit at depth 32.
+    ///      uniform (about 127 set bits), and this one has the most, so it bounds every first exit at depth 32. The
+    ///      ceiling leaves room for the selector dispatch of the group door's entries in the same harness and library.
     function test_gas_key_first_exit_worst_scalar_depth32() public {
         Exit memory e = _deep(
             _wallet(49, W_WORST),
@@ -1936,7 +1951,7 @@ contract HashExitTest {
             e,
             PAYOUT,
             _measure(e, PAYOUT),
-            3_200_000
+            3_210_000
         );
     }
 
@@ -2340,5 +2355,787 @@ contract HashExitTest {
             }
         }
         vm.etch(at, code);
+    }
+
+    // ---- the group door: t of n hash-only member keys ----
+
+    bytes32 internal constant GROUP_ROOT_DOMAIN =
+        keccak256("hisoka.howl.exit.group.root");
+    bytes32 internal constant GROUP_RECOVERY_DOMAIN =
+        keccak256("hisoka.howl.exit.group.recovery");
+
+    /// @dev A group address's keys. `members` hold each member's door keys (only the WOTS+ fields and `rk`, the door
+    ///      key root mod p, are set); `w`, `nkX` and `akX` are the group address's Grumpkin side.
+    struct Group {
+        Wallet[] members;
+        uint256 threshold;
+        uint256[] doorKeys;
+        uint256 rkG;
+        uint256 w;
+        uint256 nkX;
+        uint256 akX;
+    }
+
+    function _doorMember(uint256 salt) internal pure returns (Wallet memory m) {
+        m.skSeed = keccak256(abi.encode("door-sk", salt));
+        m.pubSeed = keccak256(abi.encode("door-pub", salt));
+        for (uint256 j; j < 4; ++j)
+            m.keyPk[j] = _wotsPk(m.skSeed, m.pubSeed, j);
+        m.rk = uint256(_keyRoot(m.keyPk)) % FR;
+    }
+
+    function _groupRoot(
+        uint256 t,
+        uint256[] memory doorKeys
+    ) internal pure returns (uint256) {
+        return
+            uint256(
+                keccak256(
+                    abi.encode(
+                        GROUP_ROOT_DOMAIN,
+                        t,
+                        keccak256(abi.encodePacked(doorKeys))
+                    )
+                )
+            );
+    }
+
+    function _group(
+        uint256 salt,
+        uint256 t,
+        uint256 n
+    ) internal pure returns (Group memory g) {
+        g.members = new Wallet[](n);
+        g.doorKeys = new uint256[](n);
+        for (uint256 i; i < n; ++i) {
+            g.members[i] = _doorMember(salt * 64 + i);
+            g.doorKeys[i] = g.members[i].rk;
+        }
+        g.threshold = t;
+        g.rkG = _groupRoot(t, g.doorKeys);
+        g.w = W_BIG;
+        (g.nkX, ) = _mulG(W_BIG);
+        (g.akX, ) = _mulG(
+            uint256(keccak256(abi.encode("group-ak", salt))) % Grumpkin.Q
+        );
+    }
+
+    /// @dev A note at the group's address with salt `closed`, minted under the pool's compliance key.
+    function _groupExitOf(
+        Group memory g,
+        uint256 closed,
+        uint256 psi,
+        uint256 leafIndex
+    ) internal view returns (Exit memory e) {
+        uint256 rkD = uint256(
+            keccak256(abi.encode(GROUP_RECOVERY_DOMAIN, g.rkG, closed))
+        ) % FR;
+        uint256 r = _h(NoteLib.TAG_RECOVERY, rkD, 0, 0, 2);
+        (e.k.first, e.k.nkX) = (g.akX, g.nkX);
+        uint256 owner = _h(NoteLib.TAG_OWNER, g.akX, g.nkX, r, 3);
+        e.o.core = [uint256(1), 0, 0, owner, psi, 0, cX];
+        (e.o.assetId, e.o.value, e.o.leafIndex) = (asset, VALUE, leafIndex);
+        (uint256 sharedX, ) = _mul(cX, cY, g.w);
+        e.n = HashExitLib.NullifierWitness({
+            w: g.w,
+            cMintY: cY,
+            sharedX: sharedX
+        });
+    }
+
+    /// @dev The door of the group's address `closed` with no signer: the binding stored under rk_g pays.
+    function _door(
+        Group memory g,
+        uint256 closed
+    ) internal pure returns (HashExitLib.GroupDoor memory d) {
+        (d.threshold, d.doorKeys, d.rkG, d.closed) = (
+            g.threshold,
+            g.doorKeys,
+            g.rkG,
+            closed
+        );
+    }
+
+    function _members(
+        uint256 a,
+        uint256 b
+    ) internal pure returns (uint256[] memory m) {
+        m = new uint256[](2);
+        (m[0], m[1]) = (a, b);
+    }
+
+    function _members(
+        uint256 a,
+        uint256 b,
+        uint256 c
+    ) internal pure returns (uint256[] memory m) {
+        m = new uint256[](3);
+        (m[0], m[1], m[2]) = (a, b, c);
+    }
+
+    function _firstMembers(
+        uint256 t
+    ) internal pure returns (uint256[] memory m) {
+        m = new uint256[](t);
+        for (uint256 i; i < t; ++i) m[i] = i;
+    }
+
+    /// @dev Members `who` of `g`, in the order given, sign key `key`'s binding of `payout` at `feeBps` for the group
+    ///      root `d` names (its threshold and door keys), as the exit recomputes it.
+    function _quorum(
+        Group memory g,
+        HashExitLib.GroupDoor memory d,
+        uint256[] memory who,
+        uint256 key,
+        uint256 feeBps,
+        address payout
+    ) internal view {
+        bytes32 digest = pool.groupPayoutDigest(
+            _groupRoot(d.threshold, d.doorKeys),
+            payout,
+            key,
+            feeBps
+        );
+        (d.key, d.feeBps) = (key, feeBps);
+        d.signers = new HashExitLib.DoorSignature[](who.length);
+        for (uint256 i; i < who.length; ++i) {
+            Wallet memory m = g.members[who[i]];
+            d.signers[i] = HashExitLib.DoorSignature({
+                member: who[i],
+                seed: m.pubSeed,
+                keyPath: _keyPath(m.keyPk, key),
+                sig: _wotsSign(m.skSeed, m.pubSeed, key, digest)
+            });
+        }
+    }
+
+    /// @dev A deposited note of a fresh t-of-n group at its address `closed`, and that address's door.
+    function _groupNote(
+        uint256 salt,
+        uint256 t,
+        uint256 n,
+        uint256 closed
+    )
+        internal
+        returns (Exit memory e, Group memory g, HashExitLib.GroupDoor memory d)
+    {
+        g = _group(salt, t, n);
+        e = _groupExitOf(g, closed, salt, 0);
+        _deposit(e);
+        d = _door(g, closed);
+    }
+
+    function _groupExit(
+        Exit memory e,
+        HashExitLib.GroupDoor memory d,
+        address payout
+    ) internal returns (uint256) {
+        return pool.hashExitGroup(e.o, e.siblings, e.k, e.n, d, payout);
+    }
+
+    function groupRootOf(
+        uint256 t,
+        uint256[] calldata doorKeys
+    ) external pure returns (uint256) {
+        return HashExitLib.groupRoot(t, doorKeys);
+    }
+
+    /// @dev The same literals as packages/wallets/src/__tests__/groupDoor.test.ts: member 0's door key root is the
+    ///      WOTS+ known answer's rk above.
+    function test_group_door_matches_the_wallet_known_answer() public view {
+        uint256[] memory keys = new uint256[](3);
+        keys[
+            0
+        ] = 0x1ea42940befde0d9797808f520a6d3e9fbc0e11b0e249dccf513d0c40572ac46;
+        keys[1] = 0x0b0b;
+        keys[2] = 0x0c0c;
+        uint256 rkG = this.groupRootOf(2, keys);
+        _eq(
+            rkG,
+            0x167e212a06219a3f32cfaa0415fb365e3268d499c7aa2fdd03bad5b253ab225d,
+            "rk_g"
+        );
+        _eq(_groupRoot(2, keys), rkG, "the test's own rk_g");
+        _eq(
+            HashExitLib.groupRecoveryKey(rkG, 0x0a0a),
+            0x0b9e7ea45c0dd74e80384bada192768bac5b7dcb73d452b4c6c0f1831fca61be,
+            "rk_d"
+        );
+        require(
+            HashExitLib.groupPayoutDigest(
+                address(0xF0),
+                rkG,
+                address(0xBEEF),
+                1,
+                30
+            ) ==
+                0x952315e7417a39f1c554a46a9a0152794afcf0e1369b932cd1a966062a9e4ed1,
+            "group payout digest"
+        );
+    }
+
+    function test_group_two_of_three_quorum_pays() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(201, 2, 3, 0x11);
+        _open();
+        _pathNow(e);
+        _quorum(g, d, _members(0, 2), 0, 0, PAYOUT);
+        vm.prank(RELAYER);
+        _groupExit(e, d, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid to the quorum's payout");
+        HashExitLib.Binding memory b = pool.payoutBinding(g.rkG);
+        require(b.payout == PAYOUT && b.nextKey == 1, "bound under rk_g");
+    }
+
+    function test_group_three_of_five_quorum_pays() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(202, 3, 5, 0x12);
+        _open();
+        _pathNow(e);
+        _quorum(g, d, _members(1, 2, 4), 0, 0, PAYOUT);
+        _groupExit(e, d, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "paid to the quorum's payout");
+    }
+
+    function test_group_one_signer_short_is_refused() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(203, 2, 3, 0x13);
+        _open();
+        _pathNow(e);
+        _quorum(g, d, _firstMembers(1), 0, 0, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.QuorumShort.selector, 1, 2)
+        );
+        _groupExit(e, d, PAYOUT);
+        Group memory five = _group(204, 3, 5);
+        HashExitLib.GroupDoor memory d5 = _door(five, 0);
+        _quorum(five, d5, _members(0, 4), 0, 0, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.QuorumShort.selector, 2, 3)
+        );
+        pool.bindGroupPayout(d5, PAYOUT);
+        require(
+            pool.payoutBinding(g.rkG).payout == address(0) &&
+                pool.payoutBinding(five.rkG).payout == address(0),
+            "nothing bound"
+        );
+    }
+
+    /// @dev One member rewrites the door: a lower threshold over the same keys, or the other members' keys swapped
+    ///      for its own. Either is another rk_g, so the owner does not match.
+    function test_group_member_cannot_rewrite_the_door() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(205, 2, 3, 0x14);
+        _open();
+        _pathNow(e);
+        d.threshold = 1;
+        _quorum(g, d, _firstMembers(1), 0, 0, THIEF);
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _groupExit(e, d, THIEF);
+
+        Group memory rogue = _group(206, 2, 3);
+        rogue.members[0] = g.members[0];
+        rogue.doorKeys[0] = g.doorKeys[0];
+        HashExitLib.GroupDoor memory swapped = _door(g, 0x14);
+        swapped.doorKeys = rogue.doorKeys;
+        _quorum(rogue, swapped, _members(0, 1), 0, 0, THIEF);
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _groupExit(e, swapped, THIEF);
+    }
+
+    function test_group_member_counted_once_and_in_order() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(207, 2, 3, 0x15);
+        _open();
+        _pathNow(e);
+        _quorum(g, d, _members(1, 1), 0, 0, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.SignerOutOfOrder.selector, 1, 1)
+        );
+        _groupExit(e, d, PAYOUT);
+        _quorum(g, d, _members(2, 0), 0, 0, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.SignerOutOfOrder.selector, 1, 0)
+        );
+        _groupExit(e, d, PAYOUT);
+        _quorum(g, d, _members(0, 2), 0, 0, PAYOUT);
+        d.signers[1].member = 3;
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.SignerOutOfOrder.selector, 1, 3)
+        );
+        _groupExit(e, d, PAYOUT);
+    }
+
+    function test_group_non_member_key_is_refused() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(208, 2, 3, 0x16);
+        _open();
+        _pathNow(e);
+        g.members[1] = _doorMember(9_999);
+        _quorum(g, d, _members(0, 1), 0, 0, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DoorKeyMismatch.selector, 1)
+        );
+        _groupExit(e, d, PAYOUT);
+    }
+
+    /// @dev A copied signature set binds only the payout, fee and key it names, on this pool and chain.
+    function test_group_front_runner_cannot_change_the_signed_terms() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(209, 2, 3, 0x17);
+        _open();
+        _pathNow(e);
+        _quorum(g, d, _members(0, 1), 0, 30, PAYOUT);
+        vm.prank(THIEF);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DoorKeyMismatch.selector, 0)
+        );
+        _groupExit(e, d, THIEF);
+        d.feeBps = 500;
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DoorKeyMismatch.selector, 0)
+        );
+        _groupExit(e, d, PAYOUT);
+        (d.feeBps, d.key) = (30, 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DoorKeyMismatch.selector, 0)
+        );
+        _groupExit(e, d, PAYOUT);
+
+        DarkPoolHashExitHarness here = pool;
+        pool = _deployPool(address(0x08), KAT_C);
+        _quorum(g, d, _members(0, 1), 0, 0, PAYOUT);
+        pool = here;
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DoorKeyMismatch.selector, 0)
+        );
+        _groupExit(e, d, PAYOUT);
+        vm.chainId(43114);
+        _quorum(g, d, _members(0, 1), 0, 0, PAYOUT);
+        vm.chainId(31337);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DoorKeyMismatch.selector, 0)
+        );
+        _groupExit(e, d, PAYOUT);
+        _eq(token.balanceOf(THIEF), 0, "thief");
+    }
+
+    /// @dev The attacker holds every Grumpkin discrete log (the group secret, every member's copy key, AK_d, NK_d, w,
+    ///      the compliance key) and reads rk_g, the salt and the door keys off the board, but no member's door seed.
+    function test_group_curve_attacker_without_member_door_seeds_is_refused()
+        public
+    {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(210, 2, 3, 0x18);
+        _open();
+        _pathNow(e);
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.PayoutNotAuthorised.selector);
+        _groupExit(e, d, THIEF);
+        Group memory own = _group(211, 2, 3);
+        _quorum(own, d, _members(0, 1), 0, 0, THIEF);
+        vm.prank(THIEF);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.DoorKeyMismatch.selector, 0)
+        );
+        _groupExit(e, d, THIEF);
+        HashExitLib.GroupDoor memory forged = _door(own, 0x18);
+        _quorum(own, forged, _members(0, 1), 0, 0, THIEF);
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _groupExit(e, forged, THIEF);
+        pool.bindGroupPayout(forged, THIEF);
+        forged.rkG = own.rkG;
+        delete forged.signers;
+        vm.prank(THIEF);
+        vm.expectRevert(HashExitLib.OwnerMismatch.selector);
+        _groupExit(e, forged, THIEF);
+        _quorum(g, d, _members(1, 2), 0, 0, PAYOUT);
+        _groupExit(e, d, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "the group's own quorum");
+        _eq(token.balanceOf(THIEF), 0, "thief");
+    }
+
+    function test_group_later_address_pays_the_group_binding() public {
+        Group memory g = _group(212, 2, 3);
+        Exit memory e1 = _groupExitOf(g, 0x21, 1, 0);
+        Exit memory e2 = _groupExitOf(g, 0x22, 2, 0);
+        _deposit(e1);
+        _deposit(e2);
+        _open();
+        _pathNow(e1);
+        _pathNow(e2);
+        HashExitLib.GroupDoor memory d1 = _door(g, 0x21);
+        HashExitLib.GroupDoor memory d2 = _door(g, 0x22);
+        vm.expectRevert(HashExitLib.PayoutNotAuthorised.selector);
+        _groupExit(e2, d2, PAYOUT);
+        _quorum(g, d1, _members(0, 1), 0, 0, PAYOUT);
+        _groupExit(e1, d1, PAYOUT);
+        vm.prank(THIEF);
+        _groupExit(e2, d2, THIEF);
+        _eq(
+            token.balanceOf(PAYOUT),
+            2 * VALUE,
+            "both addresses to the binding"
+        );
+        _eq(token.balanceOf(THIEF), 0, "submitter");
+    }
+
+    /// @dev A rebind by another quorum with key 1 moves every address of the group; no key-0 set, the landed one or
+    ///      a fresh one, binds again, and key 1 binds nothing else.
+    function test_group_rebind_moves_every_address() public {
+        Group memory g = _group(213, 2, 3);
+        Exit memory e1 = _groupExitOf(g, 0x31, 1, 0);
+        Exit memory e2 = _groupExitOf(g, 0x32, 2, 0);
+        Exit memory e3 = _groupExitOf(g, 0x33, 3, 0);
+        _deposit(e1);
+        _deposit(e2);
+        _deposit(e3);
+        _open();
+        _pathNow(e1);
+        _pathNow(e2);
+        _pathNow(e3);
+        HashExitLib.GroupDoor memory d1 = _door(g, 0x31);
+        _quorum(g, d1, _members(0, 1), 0, 0, PAYOUT);
+        _groupExit(e1, d1, PAYOUT);
+
+        HashExitLib.GroupDoor memory rebind = _door(g, 0);
+        _quorum(g, rebind, _members(1, 2), 1, 0, PAYOUT2);
+        pool.bindGroupPayout(rebind, PAYOUT2);
+        HashExitLib.Binding memory b = pool.payoutBinding(g.rkG);
+        require(b.payout == PAYOUT2 && b.nextKey == 2, "rebound under rk_g");
+        _groupExit(e2, _door(g, 0x32), address(0));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.KeyAlreadyUsed.selector, 0, 2)
+        );
+        pool.bindGroupPayout(d1, PAYOUT);
+        HashExitLib.GroupDoor memory stale = _door(g, 0);
+        _quorum(g, stale, _members(0, 2), 0, 0, THIEF);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.KeyAlreadyUsed.selector, 0, 2)
+        );
+        pool.bindGroupPayout(stale, THIEF);
+        _quorum(g, stale, _members(0, 2), 1, 0, THIEF);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.KeyAlreadyUsed.selector, 1, 2)
+        );
+        pool.bindGroupPayout(stale, THIEF);
+
+        _groupExit(e3, _door(g, 0x33), address(0));
+        _eq(token.balanceOf(PAYOUT), VALUE, "before the rebind");
+        _eq(token.balanceOf(PAYOUT2), 2 * VALUE, "after the rebind");
+        _eq(token.balanceOf(THIEF), 0, "thief");
+    }
+
+    /// @dev The quorum signs a 5 percent fee. A front-runner copies the set into a bind first: the group's exit still
+    ///      lands with no fee, the set presented again with the group's other address pays no fee either, and the
+    ///      same key with another fee is refused.
+    function test_group_signature_set_copied_or_presented_again_pays_no_fee()
+        public
+    {
+        Group memory g = _group(214, 2, 3);
+        Exit memory e1 = _groupExitOf(g, 0x41, 1, 0);
+        Exit memory e2 = _groupExitOf(g, 0x42, 2, 0);
+        _deposit(e1);
+        _deposit(e2);
+        _open();
+        _pathNow(e1);
+        _pathNow(e2);
+        HashExitLib.GroupDoor memory d = _door(g, 0x41);
+        _quorum(g, d, _members(0, 2), 0, 500, PAYOUT);
+        vm.prank(THIEF);
+        pool.bindGroupPayout(d, PAYOUT);
+        vm.prank(RELAYER);
+        _groupExit(e1, d, PAYOUT);
+        d.closed = 0x42;
+        vm.prank(THIEF);
+        _groupExit(e2, d, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), 2 * VALUE, "both notes in full");
+        _eq(
+            token.balanceOf(RELAYER) + token.balanceOf(THIEF),
+            0,
+            "no fee once the binding is recorded"
+        );
+        _quorum(g, d, _members(0, 2), 0, 0, PAYOUT);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.KeyAlreadyUsed.selector, 0, 1)
+        );
+        pool.bindGroupPayout(d, PAYOUT);
+    }
+
+    function test_group_signed_fee_pays_the_recording_submitter() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(215, 2, 3, 0x19);
+        _open();
+        _pathNow(e);
+        _quorum(g, d, _members(0, 1), 0, 30, PAYOUT);
+        vm.prank(RELAYER);
+        _groupExit(e, d, PAYOUT);
+        _eq(token.balanceOf(RELAYER), 0.003 ether, "submitter fee");
+        _eq(token.balanceOf(PAYOUT), 0.997 ether, "group payout");
+    }
+
+    function test_group_door_refuses_malformed_terms() public {
+        (
+            Exit memory e,
+            Group memory g,
+            HashExitLib.GroupDoor memory d
+        ) = _groupNote(216, 2, 3, 0x1A);
+        _open();
+        _pathNow(e);
+        _quorum(g, d, _members(0, 1), 0, 0, PAYOUT);
+        d.threshold = 0;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HashExitLib.GroupDoorMalformed.selector,
+                0,
+                3
+            )
+        );
+        _groupExit(e, d, PAYOUT);
+        d.threshold = 4;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HashExitLib.GroupDoorMalformed.selector,
+                4,
+                3
+            )
+        );
+        _groupExit(e, d, PAYOUT);
+        d.threshold = 2;
+        uint256[] memory keys = d.doorKeys;
+        d.doorKeys = new uint256[](33);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                HashExitLib.GroupDoorMalformed.selector,
+                2,
+                33
+            )
+        );
+        _groupExit(e, d, PAYOUT);
+        d.doorKeys = keys;
+        vm.expectRevert(HashExitLib.PayoutNotAuthorised.selector);
+        _groupExit(e, d, address(0));
+        d.feeBps = 501;
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.FeeTooHigh.selector, 501)
+        );
+        _groupExit(e, d, PAYOUT);
+        (d.feeBps, d.key) = (0, 4);
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.NonCanonical.selector, 4)
+        );
+        _groupExit(e, d, PAYOUT);
+        d.key = 0;
+        d.closed = FR;
+        vm.expectRevert(
+            abi.encodeWithSelector(HashExitLib.NonCanonical.selector, FR)
+        );
+        _groupExit(e, d, PAYOUT);
+        d.closed = 0x1A;
+        e.k.isAccount = true;
+        vm.expectRevert(HashExitLib.GroupOwnerForm.selector);
+        _groupExit(e, d, PAYOUT);
+        (e.k.isAccount, e.k.payoutWord) = (false, 0x5AFE);
+        vm.expectRevert(HashExitLib.GroupOwnerForm.selector);
+        _groupExit(e, d, PAYOUT);
+        e.k.payoutWord = 0;
+        _groupExit(e, d, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "the well-formed door pays");
+    }
+
+    /// @dev Every group-door entry under one access record: a first exit with a signed fee, a later address on the
+    ///      stored binding, an exit into a 40 percent room, a rebind by another quorum and the release of the rest to
+    ///      the rebinding. No address from 0x01 to 0x11 is touched.
+    function test_group_door_touches_no_precompile() public {
+        Group memory g = _group(217, 2, 3);
+        Exit memory e1 = _groupExitOf(g, 0x51, 1, 0);
+        Exit memory e2 = _groupExitOf(g, 0x52, 2, 0);
+        Exit memory e3 = _groupExitOf(g, 0x53, 3, 0);
+        _deposit(e1);
+        _deposit(e2);
+        _deposit(e3);
+        _pathNow(e1);
+        _pathNow(e2);
+        _pathNow(e3);
+        _later(e2);
+        HashExitLib.GroupDoor memory d1 = _door(g, 0x51);
+        _quorum(g, d1, _members(0, 2), 0, 30, PAYOUT);
+        HashExitLib.GroupDoor memory rebind = _door(g, 0);
+        _quorum(g, rebind, _members(0, 1), 1, 0, PAYOUT2);
+        HashExitLib.GroupDoor memory d2 = _door(g, 0x52);
+        HashExitLib.GroupDoor memory d3 = _door(g, 0x53);
+        uint256 nf3 = _nullifierOf(e3);
+
+        vm.startStateDiffRecording();
+        _open();
+        vm.prank(RELAYER);
+        _groupExit(e1, d1, PAYOUT);
+        _groupExit(e2, d2, address(0));
+        _room(0.4 ether);
+        _groupExit(e3, d3, address(0));
+        pool.bindGroupPayout(rebind, PAYOUT2);
+        _room(type(uint128).max);
+        pool.releaseClaim(nf3, g.rkG, address(0), asset, 0.6 ether);
+        HashExitVm.AccountAccess[] memory acc = vm.stopAndReturnStateDiff();
+
+        for (uint256 i; i < acc.length; ++i)
+            require(
+                uint160(acc[i].account) > 0x11 || acc[i].account == address(0),
+                "precompile touched"
+            );
+        _eq(token.balanceOf(RELAYER), 0.003 ether, "the recording exit's fee");
+        _eq(token.balanceOf(PAYOUT), 2.397 ether, "before the rebind");
+        _eq(token.balanceOf(PAYOUT2), 0.6 ether, "released to the rebinding");
+    }
+
+    function _reportGroup(
+        string memory label,
+        Exit memory e,
+        HashExitLib.GroupDoor memory d,
+        address payout,
+        uint256 execGas,
+        uint256 ceiling
+    ) internal view {
+        bytes memory cd = abi.encodeCall(
+            pool.hashExitGroup,
+            (e.o, e.siblings, e.k, e.n, d, payout)
+        );
+        uint256 intrinsic = 21000;
+        for (uint256 i; i < cd.length; ++i) intrinsic += cd[i] == 0 ? 4 : 16;
+        GasLog.log(label);
+        GasLog.log("  calldata bytes", cd.length);
+        GasLog.log("  execution gas", execGas);
+        GasLog.log("  21000 + calldata gas", intrinsic);
+        GasLog.log("  transaction estimate", execGas + intrinsic);
+        require(execGas + intrinsic <= ceiling, "gas above its ceiling");
+    }
+
+    /// @dev The group's first exit at `depth`, signed by members 0 to t - 1; with `later`, a second address of the
+    ///      group then exits on the stored binding and the cached shared x, and that exit is the one reported.
+    function _gasGroup(
+        uint256 t,
+        uint256 n,
+        uint256 depth,
+        bool later,
+        uint256 ceiling,
+        string memory label
+    ) internal {
+        Group memory g = _group(300 + 100 * t + n, t, n);
+        Exit memory e = _groupExitOf(
+            g,
+            0x61,
+            depth,
+            0xA5A5A5A5 >> (32 - depth)
+        );
+        Exit memory e2 = _groupExitOf(
+            g,
+            0x62,
+            depth + 1,
+            0xA5A5A5A4 >> (32 - depth)
+        );
+        _deepen(e, depth);
+        _deepen(e2, depth);
+        _later(e2);
+        HashExitLib.GroupDoor memory d = _door(g, 0x61);
+        _quorum(g, d, _firstMembers(t), 0, 0, PAYOUT);
+        _open();
+        uint256 gas = gasleft();
+        _groupExit(e, d, PAYOUT);
+        gas -= gasleft();
+        if (!later) {
+            _reportGroup(label, e, d, PAYOUT, gas, ceiling);
+            return;
+        }
+        HashExitLib.GroupDoor memory d2 = _door(g, 0x62);
+        gas = gasleft();
+        _groupExit(e2, d2, address(0));
+        gas -= gasleft();
+        _reportGroup(label, e2, d2, address(0), gas, ceiling);
+    }
+
+    function test_gas_group_first_exit_2_of_3_depth20() public {
+        _gasGroup(
+            2,
+            3,
+            20,
+            false,
+            2_600_000,
+            "group 2 of 3, first exit, depth 20"
+        );
+    }
+
+    function test_gas_group_first_exit_2_of_3_depth32() public {
+        _gasGroup(
+            2,
+            3,
+            32,
+            false,
+            3_000_000,
+            "group 2 of 3, first exit, depth 32"
+        );
+    }
+
+    function test_gas_group_first_exit_3_of_5_depth32() public {
+        _gasGroup(
+            3,
+            5,
+            32,
+            false,
+            3_200_000,
+            "group 3 of 5, first exit, depth 32"
+        );
+    }
+
+    function test_gas_group_first_exit_5_of_9_depth32() public {
+        _gasGroup(
+            5,
+            9,
+            32,
+            false,
+            3_700_000,
+            "group 5 of 9, first exit, depth 32"
+        );
+    }
+
+    function test_gas_group_later_address_depth32() public {
+        _gasGroup(
+            2,
+            3,
+            32,
+            true,
+            1_410_000,
+            "group, later address on the stored binding, depth 32"
+        );
     }
 }

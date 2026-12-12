@@ -289,17 +289,62 @@ contract DarkPoolHashExitHarness is DarkPool {
         address payout
     ) external nonReentrant returns (uint256 nf) {
         HashExitStorage storage $ = _hashExit();
-        HashExitLib.Checked memory c = HashExitLib.check(
-            $.layout,
-            $.openedAt != 0,
-            $.cutoffLeafCount,
-            o,
-            siblings,
-            k,
-            n,
-            a,
-            payout
-        );
+        return
+            _settle(
+                HashExitLib.check(
+                    $.layout,
+                    $.openedAt != 0,
+                    $.cutoffLeafCount,
+                    o,
+                    siblings,
+                    k,
+                    n,
+                    a,
+                    payout
+                ),
+                o,
+                k.payoutWord != 0
+            );
+    }
+
+    /// @notice Takes a note of a group address out by the hash-only door: as `hashExit`, with the group's door in
+    ///         place of one owner's signature. On the group's first exit (or a rebind) at least its threshold of
+    ///         members sign one binding of `payout` for every address of the group; later notes pay that binding.
+    function hashExitGroup(
+        HashExitLib.NoteOpening calldata o,
+        uint256[] calldata siblings,
+        HashExitLib.OwnerOpening calldata k,
+        HashExitLib.NullifierWitness calldata n,
+        HashExitLib.GroupDoor calldata g,
+        address payout
+    ) external nonReentrant returns (uint256 nf) {
+        HashExitStorage storage $ = _hashExit();
+        return
+            _settle(
+                HashExitLib.checkGroup(
+                    $.layout,
+                    $.openedAt != 0,
+                    $.cutoffLeafCount,
+                    o,
+                    siblings,
+                    k,
+                    n,
+                    g,
+                    payout
+                ),
+                o,
+                false
+            );
+    }
+
+    /// @dev Checks the root against the emergency, spends the nullifier, pays what the room allows and books the rest
+    ///      as a claim keyed by the binding's rk (or the payout bound in R).
+    function _settle(
+        HashExitLib.Checked memory c,
+        HashExitLib.NoteOpening calldata o,
+        bool boundInWord
+    ) private returns (uint256 nf) {
+        HashExitStorage storage $ = _hashExit();
         (uint64 savedAt, ) = _poolTree().rootStamp(bytes32(c.root));
         if (savedAt == 0) revert UnknownRoot(c.root);
         if (
@@ -318,7 +363,7 @@ contract DarkPoolHashExitHarness is DarkPool {
             $.claimOf[nf] = keccak256(
                 abi.encode(
                     c.rk,
-                    k.payoutWord == 0 ? address(0) : c.to,
+                    boundInWord ? c.to : address(0),
                     o.assetId,
                     owed
                 )
@@ -357,6 +402,15 @@ contract DarkPoolHashExitHarness is DarkPool {
     ) external returns (uint256 rk) {
         rk = HashExitLib.bind(_hashExit().layout, a, payout);
         emit PayoutBound(rk, payout);
+    }
+
+    /// @notice A group's quorum binds (or rebinds, with a later key) where every address of the group pays.
+    function bindGroupPayout(
+        HashExitLib.GroupDoor calldata g,
+        address payout
+    ) external returns (uint256 rkG) {
+        rkG = HashExitLib.bindGroup(_hashExit().layout, g, payout);
+        emit PayoutBound(rkG, payout);
     }
 
     /// @dev Pays through the pool's outflow guards (OutflowLedger.payHashExit): what fits the window, the signed fee
@@ -414,5 +468,22 @@ contract DarkPoolHashExitHarness is DarkPool {
         uint256 feeBps
     ) external view returns (bytes32) {
         return HashExitLib.payoutDigest(address(this), payout, key, feeBps);
+    }
+
+    /// @notice The digest each signing member of group `rkG` signs with key `key` to bind `payout` at `feeBps` here.
+    function groupPayoutDigest(
+        uint256 rkG,
+        address payout,
+        uint256 key,
+        uint256 feeBps
+    ) external view returns (bytes32) {
+        return
+            HashExitLib.groupPayoutDigest(
+                address(this),
+                rkG,
+                payout,
+                key,
+                feeBps
+            );
     }
 }

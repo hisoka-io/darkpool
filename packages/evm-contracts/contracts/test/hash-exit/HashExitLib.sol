@@ -16,8 +16,13 @@ import {GrumpkinNoPrecompile as Grumpkin} from "./GrumpkinNoPrecompile.sol";
  *      H_OWNER_ACCOUNT([handle, NK.x, W]) with W = H_OWNER_AUTHORITY([AK_d.x, AK_d.y, R]);
  *      R = H_RECOVERY([rk, payout_word]). With payout_word 0, rk is the keccak root of KEYS one-time WOTS+ public
  *      keys reduced mod Fr (packages/wallets/src/keys/wots.ts); key j may bind the payout once, and only a key above
- *      the last one used may rebind it. Nullifier nf = H_NF([(w * C_mint).x, psi, leaf_index]) as
- *      circuits/shared/src/keys.nr, with w checked against NK.x.
+ *      the last one used may rebind it. A group address is a key owner whose rk is
+ *      rk_d = keccak(GROUP_RECOVERY_DOMAIN, rk_g, closed_d) mod Fr, where closed_d is the address's salt and
+ *      rk_g = keccak(GROUP_ROOT_DOMAIN, t, keccak(mk_0 || ... || mk_{n-1})) commits to the threshold and one WOTS+ key
+ *      root per member (packages/wallets/src/keys/groupDoor.ts); t members sign one group digest per binding, which is
+ *      stored under rk_g so one rebind moves every address of the group. `note_type` is a wallet hint and selects
+ *      nothing here: the owner preimage decides which door a note uses. Nullifier nf = H_NF([(w * C_mint).x, psi,
+ *      leaf_index]) as circuits/shared/src/keys.nr, with w checked against NK.x.
  */
 library HashExitLib {
     uint256 internal constant FR = NoteLib.FR;
@@ -32,6 +37,14 @@ library HashExitLib {
     uint256 internal constant MAX_FEE_BPS = 500;
     bytes32 internal constant PAYOUT_DOMAIN =
         keccak256("hisoka.howl.exit.payout");
+    bytes32 internal constant GROUP_PAYOUT_DOMAIN =
+        keccak256("hisoka.howl.exit.group.payout");
+    bytes32 internal constant GROUP_ROOT_DOMAIN =
+        keccak256("hisoka.howl.exit.group.root");
+    bytes32 internal constant GROUP_RECOVERY_DOMAIN =
+        keccak256("hisoka.howl.exit.group.recovery");
+    /// @dev GroupBoard.MAX_MEMBERS.
+    uint256 internal constant MAX_MEMBERS = 32;
 
     error EmergencyNotDeclared();
     error LeafAfterCutoff(uint256 leafIndex, uint256 cutoff);
@@ -39,7 +52,11 @@ library HashExitLib {
     error UnsupportedNoteVersion(uint256 version);
     error UnsupportedNoteType(uint256 noteType);
     error RuleNoteRefused(uint256 conditionsHash);
-    error GroupNoteNeedsBoundPayout();
+    error GroupDoorMalformed(uint256 threshold, uint256 members);
+    error GroupOwnerForm();
+    error QuorumShort(uint256 signers, uint256 threshold);
+    error SignerOutOfOrder(uint256 position, uint256 member);
+    error DoorKeyMismatch(uint256 member);
     error OwnerMismatch();
     error ZeroRecoveryWord();
     error PayoutNotAuthorised();
@@ -88,6 +105,27 @@ library HashExitLib {
         bytes32[] sig;
     }
 
+    /// @dev One member's WOTS+ signature over the group digest: `member` is its position in `doorKeys`.
+    struct DoorSignature {
+        uint256 member;
+        bytes32 seed;
+        bytes32[KEY_LEVELS] keyPath;
+        bytes32[] sig;
+    }
+
+    /// @dev A group address's door. With `signers` given (at least `threshold`, members strictly increasing), key
+    ///      `key` of each binds `payout` at `feeBps` for every address of the group, under rk_g recomputed from
+    ///      `threshold` and `doorKeys`. With `signers` empty, the binding stored under `rkG` pays.
+    struct GroupDoor {
+        uint256 threshold;
+        uint256[] doorKeys;
+        uint256 rkG;
+        uint256 closed;
+        uint256 key;
+        uint256 feeBps;
+        DoorSignature[] signers;
+    }
+
     /// @dev One slot: where the address's notes pay, the fee rate of the signature that set it (kept only to recognise
     ///      that signature when it is presented again), the next usable key.
     struct Binding {
@@ -129,6 +167,55 @@ library HashExitLib {
             );
     }
 
+    /// @notice The message every signing member of a group signs to bind `payout` at `feeBps` with key `key`.
+    function groupPayoutDigest(
+        address pool,
+        uint256 rkG,
+        address payout,
+        uint256 key,
+        uint256 feeBps
+    ) internal view returns (bytes32) {
+        return
+            keccak256(
+                abi.encode(
+                    GROUP_PAYOUT_DOMAIN,
+                    block.chainid,
+                    pool,
+                    rkG,
+                    payout,
+                    key,
+                    feeBps
+                )
+            );
+    }
+
+    /// @notice rk_g: the threshold and the members' door key roots, in member order.
+    function groupRoot(
+        uint256 threshold,
+        uint256[] calldata doorKeys
+    ) internal pure returns (uint256) {
+        return
+            uint256(
+                keccak256(
+                    abi.encode(
+                        GROUP_ROOT_DOMAIN,
+                        threshold,
+                        keccak256(abi.encodePacked(doorKeys))
+                    )
+                )
+            );
+    }
+
+    /// @notice rk_d of one group address: rk_g under the address's salt, reduced to the field the owner absorbs.
+    function groupRecoveryKey(
+        uint256 rkG,
+        uint256 closed
+    ) internal pure returns (uint256) {
+        return
+            uint256(keccak256(abi.encode(GROUP_RECOVERY_DOMAIN, rkG, closed))) %
+            FR;
+    }
+
     /// @notice Every check of a hash exit except the root lookup and the nullifier set, which the caller owns.
     ///         Records a signed payout binding and the shared x on first use. Only the exit that records a signature's
     ///         binding pays its signed fee: a stored binding, or a signature presented again, pays none.
@@ -146,8 +233,6 @@ library HashExitLib {
         if (!opened) revert EmergencyNotDeclared();
         if (o.leafIndex >= cutoff) revert LeafAfterCutoff(o.leafIndex, cutoff);
         _checkTerms(o);
-        if (o.core[1] == NOTE_TYPE_GROUP && k.payoutWord == 0)
-            revert GroupNoteNeedsBoundPayout();
 
         if (k.payoutWord != 0) {
             if (k.payoutWord >> 160 != 0) revert NonCanonical(k.payoutWord);
@@ -168,6 +253,50 @@ library HashExitLib {
         c.nf = _nullifier(s, o, k.nkX, n);
     }
 
+    /// @notice The group door: as `check`, for a note at a group address (a key owner whose rk is rk_d). The binding,
+    ///         its key record and any owed claim sit under rk_g, so a quorum binds once for every address of the group.
+    function checkGroup(
+        Layout storage s,
+        bool opened,
+        uint256 cutoff,
+        NoteOpening calldata o,
+        uint256[] calldata siblings,
+        OwnerOpening calldata k,
+        NullifierWitness calldata n,
+        GroupDoor calldata g,
+        address payout
+    ) external returns (Checked memory c) {
+        if (!opened) revert EmergencyNotDeclared();
+        if (o.leafIndex >= cutoff) revert LeafAfterCutoff(o.leafIndex, cutoff);
+        _checkTerms(o);
+        if (k.isAccount || k.payoutWord != 0) revert GroupOwnerForm();
+        if (g.signers.length != 0) {
+            bool recorded;
+            (c.rk, recorded) = _bindGroup(s, g, payout);
+            c.to = payout;
+            if (recorded) c.feeBps = g.feeBps;
+        } else {
+            address bound = s.bindingOf[g.rkG].payout;
+            if (bound == address(0)) revert PayoutNotAuthorised();
+            (c.rk, c.to) = (g.rkG, bound);
+        }
+        if (g.closed >= FR) revert NonCanonical(g.closed);
+        if (_owner(k, groupRecoveryKey(c.rk, g.closed)) != o.core[3])
+            revert OwnerMismatch();
+
+        c.root = _root(_leaf(o), o.leafIndex, siblings);
+        c.nf = _nullifier(s, o, k.nkX, n);
+    }
+
+    /// @notice A quorum binds (or rebinds, with a later key) a group's payout with no note. Returns rk_g.
+    function bindGroup(
+        Layout storage s,
+        GroupDoor calldata g,
+        address payout
+    ) external returns (uint256 rkG) {
+        (rkG, ) = _bindGroup(s, g, payout);
+    }
+
     /// @notice Bind (or rebind, with a later key) an address's payout with no note: the owner's only way to move
     ///         where its unpaid claims go. Returns rk.
     function bind(
@@ -183,38 +312,104 @@ library HashExitLib {
         PayoutSignature calldata a,
         address payout
     ) private returns (uint256 rk, bool recorded) {
-        if (payout == address(0)) revert PayoutNotAuthorised();
-        if (a.feeBps > MAX_FEE_BPS) revert FeeTooHigh(a.feeBps);
-        if (a.key >= KEYS) revert NonCanonical(a.key);
-        if (a.sig.length != WotsKeccak.LEN) revert PayoutNotAuthorised();
-        bytes32 node = WotsKeccak.publicKey(
+        _checkTermsOfBinding(payout, a.key, a.feeBps);
+        rk = _keyRootOf(
             a.seed,
             a.key,
             payoutDigest(address(this), payout, a.key, a.feeBps),
+            a.keyPath,
             a.sig
         );
-        for (uint256 i; i < KEY_LEVELS; ++i) {
-            node = (a.key >> i) & 1 == 1
-                ? keccak256(abi.encode(a.keyPath[i], node))
-                : keccak256(abi.encode(node, a.keyPath[i]));
-        }
-        rk = uint256(node) % FR;
-        Binding storage b = s.bindingOf[rk];
-        if (a.key < b.nextKey) {
-            // The last recorded signature, presented again (copied into bind, or replayed): the binding stands.
+        recorded = _record(s.bindingOf[rk], a.key, payout, a.feeBps);
+    }
+
+    /// @dev Every signer's key `g.key` must recover the door key root at its member position; positions strictly
+    ///      increase, so t signatures are t distinct members.
+    function _bindGroup(
+        Layout storage s,
+        GroupDoor calldata g,
+        address payout
+    ) private returns (uint256 rkG, bool recorded) {
+        _checkTermsOfBinding(payout, g.key, g.feeBps);
+        uint256 members = g.doorKeys.length;
+        if (
+            members == 0 ||
+            members > MAX_MEMBERS ||
+            g.threshold == 0 ||
+            g.threshold > members
+        ) revert GroupDoorMalformed(g.threshold, members);
+        if (g.signers.length < g.threshold)
+            revert QuorumShort(g.signers.length, g.threshold);
+        rkG = groupRoot(g.threshold, g.doorKeys);
+        bytes32 digest = groupPayoutDigest(
+            address(this),
+            rkG,
+            payout,
+            g.key,
+            g.feeBps
+        );
+        uint256 next;
+        for (uint256 i; i < g.signers.length; ++i) {
+            DoorSignature calldata d = g.signers[i];
+            if (d.member < next || d.member >= members)
+                revert SignerOutOfOrder(i, d.member);
+            next = d.member + 1;
             if (
-                a.key + 1 != b.nextKey ||
-                b.payout != payout ||
-                b.feeBps != a.feeBps
-            ) revert KeyAlreadyUsed(a.key, b.nextKey);
-            return (rk, false);
+                _keyRootOf(d.seed, g.key, digest, d.keyPath, d.sig) !=
+                g.doorKeys[d.member]
+            ) revert DoorKeyMismatch(d.member);
+        }
+        recorded = _record(s.bindingOf[rkG], g.key, payout, g.feeBps);
+    }
+
+    function _checkTermsOfBinding(
+        address payout,
+        uint256 key,
+        uint256 feeBps
+    ) private pure {
+        if (payout == address(0)) revert PayoutNotAuthorised();
+        if (feeBps > MAX_FEE_BPS) revert FeeTooHigh(feeBps);
+        if (key >= KEYS) revert NonCanonical(key);
+    }
+
+    /// @dev The WOTS+ public key `sig` recovers over `digest`, folded along `keyPath` to its key root, mod p.
+    function _keyRootOf(
+        bytes32 seed,
+        uint256 key,
+        bytes32 digest,
+        bytes32[KEY_LEVELS] calldata keyPath,
+        bytes32[] calldata sig
+    ) private pure returns (uint256) {
+        if (sig.length != WotsKeccak.LEN) revert PayoutNotAuthorised();
+        bytes32 node = WotsKeccak.publicKey(seed, key, digest, sig);
+        for (uint256 i; i < KEY_LEVELS; ++i) {
+            node = (key >> i) & 1 == 1
+                ? keccak256(abi.encode(keyPath[i], node))
+                : keccak256(abi.encode(node, keyPath[i]));
+        }
+        return uint256(node) % FR;
+    }
+
+    /// @dev Records key `key`'s binding unless a later key is in use. The last recorded binding presented again
+    ///      (copied into a bind, or replayed) stands and records nothing.
+    function _record(
+        Binding storage b,
+        uint256 key,
+        address payout,
+        uint256 feeBps
+    ) private returns (bool) {
+        if (key < b.nextKey) {
+            if (
+                key + 1 != b.nextKey || b.payout != payout || b.feeBps != feeBps
+            ) revert KeyAlreadyUsed(key, b.nextKey);
+            return false;
         }
         (b.payout, b.feeBps, b.nextKey) = (
             payout,
-            uint16(a.feeBps),
-            uint8(a.key + 1)
+            uint16(feeBps),
+            uint8(key + 1)
         );
-        recorded = true;
+        return true;
     }
 
     function _checkTerms(NoteOpening calldata o) private pure {

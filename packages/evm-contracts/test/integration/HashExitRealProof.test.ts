@@ -2,7 +2,16 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { AbiCoder, ZeroHash, keccak256, toBeHex } from "ethers";
 import {
+  deriveGroupViewing,
+  type GroupDoor,
+  type GroupDoorKey,
+  type GroupDoorSignature,
+  groupAddressSalt,
+  groupDoorRoot,
+  groupPayoutDigest,
+  groupRecoveryWords,
   InMemoryRecoveryKeyUses,
+  SeedRoot,
   SpendingKey,
   type AddressIndex,
 } from "@hisoka/wallets/keys";
@@ -59,6 +68,11 @@ const STAMP_KNOWN = 1n;
 const STAMP_TIME_SHIFT = 2n;
 
 const hex32 = (v: bigint): string => toBeHex(v, 32);
+const GROUP_PHRASES = [
+  "test test test test test test test test test test test junk",
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+  "legal winner thank year wave sausage worth useful legal winner thank yellow",
+];
 
 interface ExitArgs {
   o: {
@@ -432,6 +446,211 @@ describe("Hash exit (test-only) with real proofs", function () {
       "NullifierAlreadySpent",
     );
     expect(await f.rp.token.balanceOf(f.recipient.address)).to.equal(0n);
+  });
+
+  /** A 2-of-3 group's address 0 on this pool: its door from the members' seeds, its recovery word from the wallet's
+   *  group derivation, and a key-owner spender whose AK the circuit checks as it checks a quorum's `AK_d`. */
+  async function groupAddressOf(f: Fixture) {
+    const seeds = await Promise.all(
+      GROUP_PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
+    );
+    const doors = await Promise.all(
+      seeds.map((s) =>
+        s.groupDoorKey(0n, f.rp.chainId, f.rp.addresses.pool, null),
+      ),
+    );
+    const door: GroupDoor = {
+      pool: f.rp.addresses.pool,
+      threshold: 2,
+      doorKeys: doors.map((d) => d.doorKey),
+    };
+    const viewing = await deriveGroupViewing(
+      0x6a7e5ecn,
+      await fixedBase(0x9a0bn),
+    );
+    const at: AddressIndex = { chainId: f.rp.chainId, d: 0n, account: null };
+    const word = await groupRecoveryWords(viewing, door).recoveryWord(at);
+    // Full-width scalars, as walletAddress takes them, so the receipt is comparable with a key address's.
+    const scalar = (role: string) =>
+      BigInt(keccak256(AbiCoder.defaultAbiCoder().encode(["string"], [role]))) %
+      GRUMPKIN_ORDER;
+    const ask = scalar("group ask");
+    const nk = scalar("group nk_d");
+    const ak = await fixedBase(ask);
+    const nkPub = await fixedBase(nk);
+    const spender: Spender = {
+      ask,
+      ak,
+      nk,
+      nkPub,
+      ownerTag: word,
+      owner: await keyOwner(ak, nkPub.x, word),
+    };
+    return {
+      doors,
+      door,
+      spender,
+      closed: await groupAddressSalt(viewing.dk, at),
+    };
+  }
+
+  function doorSigner(sig: GroupDoorSignature) {
+    return {
+      member: sig.member,
+      seed: hex32(sig.pubSeed),
+      keyPath: [hex32(sig.keyPath[0]), hex32(sig.keyPath[1])] as [
+        string,
+        string,
+      ],
+      sig: sig.words.map(hex32),
+    };
+  }
+
+  /** The group exit of `o` to `payout`, signed by `signers` with door key 0. */
+  async function groupExitArgs(
+    f: Fixture,
+    o: Owned,
+    g: Awaited<ReturnType<typeof groupAddressOf>>,
+    signers: GroupDoorKey[],
+    payout: string,
+  ) {
+    const note = o.note;
+    const sigs = [];
+    for (const d of signers)
+      sigs.push(doorSigner(await d.sign(g.door, payout, 0, 0, f.uses)));
+    return {
+      o: {
+        core: [
+          note.noteVersion,
+          note.noteType,
+          note.conditionsHash,
+          note.owner,
+          note.psi,
+          note.parents,
+          note.cMintX,
+        ] as ExitArgs["o"]["core"],
+        assetId: note.assetId,
+        value: note.value,
+        leafIndex: o.index,
+      },
+      siblings: leanPath(f, o.index),
+      k: {
+        isAccount: false,
+        first: g.spender.ak.x,
+        authorityX: 0n,
+        authorityY: 0n,
+        nkX: g.spender.nkPub.x,
+        payoutWord: 0n,
+        rk: 0n,
+      },
+      n: {
+        w: g.spender.nk,
+        cMintY: f.rp.c.y,
+        sharedX: await ecdhX(g.spender.nk, f.rp.c),
+      },
+      g: {
+        threshold: g.door.threshold,
+        doorKeys: [...g.door.doorKeys],
+        rkG: 0n,
+        closed: g.closed,
+        key: 0,
+        feeBps: 0,
+        signers: sigs,
+      },
+    };
+  }
+
+  it("a group note minted by a deposit proof leaves under two members' door signatures, and its withdraw proof is then refused", async function () {
+    const f = await fixture();
+    const g = await groupAddressOf(f);
+    const o = await f.rp.landDeposit("deposit", g.spender, VALUE);
+    await simulateWithdraw(f, o);
+    await open(f);
+    const payout = f.payout.address;
+    expect(
+      BigInt(
+        await f.pool.groupPayoutDigest(groupDoorRoot(g.door), payout, 0, 0),
+      ),
+    ).to.equal(
+      groupPayoutDigest(
+        f.rp.chainId,
+        f.rp.addresses.pool,
+        groupDoorRoot(g.door),
+        payout,
+        0,
+        0,
+      ),
+    );
+    const one = await groupExitArgs(f, o, g, [g.doors[1]], payout);
+    await expect(
+      f.pool
+        .connect(f.thief)
+        .hashExitGroup.staticCall(
+          one.o,
+          one.siblings,
+          one.k,
+          one.n,
+          one.g,
+          payout,
+        ),
+    ).to.be.revertedWithCustomError(f.lib, "QuorumShort");
+    const e = await groupExitArgs(f, o, g, [g.doors[0], g.doors[2]], payout);
+    const nf = await spendNullifier(o, f.rp.c);
+    const exit = f.pool.connect(f.thief);
+    expect(
+      await exit.hashExitGroup.staticCall(
+        e.o,
+        e.siblings,
+        e.k,
+        e.n,
+        e.g,
+        payout,
+      ),
+    ).to.equal(nf);
+    const receipt = await (
+      await exit.hashExitGroup(e.o, e.siblings, e.k, e.n, e.g, payout)
+    ).wait();
+    console.log(
+      `      hash exit, 2 of 3 group address, first exit, tree depth ${e.siblings.length}: ${receipt?.gasUsed} gas`,
+    );
+    expect(await f.pool.isNullifierSpent(hex32(nf))).to.equal(true);
+    expect(await f.rp.token.balanceOf(payout)).to.equal(VALUE);
+    expect((await f.pool.payoutBinding(groupDoorRoot(g.door))).payout).to.equal(
+      payout,
+    );
+    await releaseHold(f);
+    await expect(simulateWithdraw(f, o)).to.be.revertedWithCustomError(
+      f.rp.pool,
+      "NullifierAlreadySpent",
+    );
+    expect(await f.rp.token.balanceOf(f.recipient.address)).to.equal(0n);
+  });
+
+  it("a group note a withdraw proof spent can no longer leave by the group door", async function () {
+    const f = await fixture();
+    const g = await groupAddressOf(f);
+    const o = await f.rp.landDeposit("deposit", g.spender, VALUE);
+    const { proof } = await f.rp.withdrawProof({
+      input: o,
+      value: VALUE,
+      recipient: f.recipient.address,
+    });
+    await f.rp.land(
+      "withdraw",
+      f.rp.pool.withdraw(
+        proof.proof,
+        proof.publicInputs,
+        OPEN_CONTEXT,
+        ZeroHash,
+      ),
+    );
+    await open(f);
+    const payout = f.payout.address;
+    const e = await groupExitArgs(f, o, g, [g.doors[0], g.doors[1]], payout);
+    await expect(
+      f.pool.hashExitGroup.staticCall(e.o, e.siblings, e.k, e.n, e.g, payout),
+    ).to.be.revertedWithCustomError(f.rp.pool, "NullifierAlreadySpent");
+    expect(await f.rp.token.balanceOf(payout)).to.equal(0n);
   });
 
   it("a note minted after the opening is refused", async function () {
