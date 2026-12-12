@@ -757,7 +757,11 @@ an adaptor spend completes (`NoteCompleted`), and public escrows and refunds (`P
 which write no leaf and spend no note. The restore opens each of these from the seed: each settlement party's self
 notes under its own `tau_int` and its fee through the module's records, a solver's fee notes under their tags,
 completed partial notes under the posting ephemeral of each core index, and received public payments under the payee
-posting ephemeral of each lane and counter (`restoreKinds.test.ts`, `KageSettlementRestore.test.ts`). A row of one of
+posting ephemeral of each lane and counter (`restoreKinds.test.ts`, `KageSettlementRestore.test.ts`). The wallet
+builds each of these itself: a payee's posting (`assemblePayeePosting`), an adaptor spend with its postings
+(`assembleAdaptorSpend`) and each side of a settlement, an account-held side included (`assembleSwapSide`); real-pool
+tests land each with real proofs and restore it from the seed (`WalletPostingRestore.test.ts`,
+`KageSettlementRestore.test.ts`). A row of one of
 these kinds that does not open is held apart by reason (`PARTIAL_NOTE`, `SETTLEMENT_OUTPUT`), so it never reads as a
 balance and never goes unseen. A group's own notes restore through the same reader under the group's viewing
 secrets (`restoreGroupNotes`, section 8). It is a pure read of the range it is given, so a
