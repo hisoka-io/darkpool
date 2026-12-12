@@ -280,12 +280,41 @@ so a forger gains up to three more windows of L (about 3L) on the first column, 
 
 Role holders: `[[JAY: role holders]]`. Timelock and admin-transfer delays: `[[JAY: testnet delays]]`.
 
+## 9a. The main-door hold and the hash-only exit's pay path
+
+The hash-only exit (a test-only prototype today) protects a note's owner from a curve or proof-system attacker only
+while the main door refuses that attacker's proofs. The pool carries that part in production code:
+
+- **The hold.** Once the verifier registry declares a cryptographic emergency, anyone may call `holdMainDoor()`. The
+  soft pause then stands for as long as the hold does (a lapsing pause found in force stops lapsing), and
+  proof-verified exits wait to the end of the shared closure episode the hold opens or joins, inside the 72 h budget;
+  in the episode's cooldown the hold holds non-exits only. One hold per declaration: a second call while it runs
+  changes nothing, and a released declaration never raises it again. Governance alone (the timelock) ends it with
+  `releaseMainDoor()`: a pause the hold set lifts, or lapses with a hard pause or freeze still running. The hash door's
+  other openings (the council's, a Grumpkin canary solved in public) raise the same hold; the pairing canary does not,
+  since the verifiers already fail closed without the pairing.
+- **The pay path.** A hash exit pays through `payHashExit`, on the same per-asset window as every payout and on the
+  hatch meter under a soft pause outside a hard pause, but on no closure budget: no pause, freeze or hold stops it.
+  The part inside the instant budget pays at once (the signed relayer fee comes out of that part); the rest, up to the
+  daily limit, books into the exit queue for the same payout, and only after the same call paid that payout at once,
+  so a payout that cannot receive never sits in the queue. What does not fit stays owed, and anyone may release it as
+  room frees up. No second proof applies (a hash exit has no proof statement) and no recipient code gate (the owner
+  bound the payout). A refused transfer pays nothing and leaves the note's claim owed and rebindable.
+- **The stated wait.** With hash exits an asset's only outflow, an owed amount A has left after at most ceil(A / L)
+  windows, L the asset's daily limit as the window computes it, and its booked parts pay one queue delay (at most
+  72 h) after their window. The prototype's forge suite shows a 1-unit note against a 0.1-unit window leave in exactly
+  ten windows, the first at once.
+- **Closing and re-arming** (prototype). The governor closes a declared or council opening, which releases the hold;
+  anyone closes a pairing-canary opening once the pairing answers again; a Grumpkin-canary opening never closes. The
+  next opening starts a new record with its own cutoff.
+
 ## 10. Where the code lives
 
 - **`OutflowLedger`**, a linked library on the pool's own namespace `hisoka.darkpool.outflow`: `pay` and `payProven`
   for every payout, `credit` for every entry (from the entry path in `DarkPoolAdmin.pullEntry`), the hatch meter, the
   shared closure episode (opened and ended for the hard pause, the suspensions and the failover), the freeze, the
-  second proof records, and `dispatch`. The freeze and the second proof records live in the same namespace.
+  second proof records, the main-door hold, `payHashExit`, and `dispatch`. The freeze, the second proof records and the
+  hold live in the same namespace.
 - **DarkPool's fallback** hands every selector DarkPool does not define to `OutflowLedger.dispatch`, which serves the
   calls of `IPoolGuards` (the freeze, the second proof records, the ledger's settings and views, and the exit views
   `exitState` and `hatchRemaining`) and refuses everything else with `UnknownSelector`.

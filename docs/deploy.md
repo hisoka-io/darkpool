@@ -23,8 +23,17 @@ that shape a deployment.
   bare compliance public key is accepted in place of a ceremony transcript, and `ALLOW_SHORT_GOVERNANCE_DELAY` is
   honoured. The committed `sepolia.json` uses the ceremony transcript; the pre-deploy checklist pins every other
   relaxation as an explicit operator choice.
-- The guard inputs (`GUARD_*`) are read and recorded; a commit that carries the guard contracts installs them, and
-  any other commit refuses a set value. Deploy a network whose file sets them from a commit with the guards build.
+- The guard inputs install the guards (`docs/design/guards.md`). `ENTRY_CAPS` gives each listed asset its pool cap
+  and `GUARD_PER_DEPOSIT_CAPS` its per-deposit cap (raw units, at most the pool cap); `GUARD_OUTFLOW_LIMITS` gives
+  each asset `"<instant budget>,<daily limit>"` in raw units; `GUARD_EXIT_QUEUE_DELAY_SECS` (at most 72 h) is the
+  delay of the `ExitQueue` the deploy creates for the pool; `GUARD_FREEZE_SAFE` is the 2-of-3 freeze Safe (its own
+  Safe, never a governance, guardian or council one), `GUARD_FREEZE_TRIGGERS` where the published triggers live,
+  `GUARD_FREEZE_SUNSET_SECS` the freeze power's lifetime from the deploy (above the Timelock delay, at most 365
+  days), and `GUARD_FREEZE_KEY_ROOT` the optional root of the one-time freeze secrets. Off the local chain every
+  listed asset needs both caps and an outflow limit, and the freeze needs its Safe, triggers and sunset. The
+  deploy queues every guard call in the opening batch (listings and caps, the exit queue, the outflow limits, the
+  freeze grant, sunset and root) before the pool's unpause, and `scripts/funding-readiness.ts` checks each one on
+  chain. The second-proof slot (`EMPTY_AT_GENESIS` in `CircuitIds.sol`) starts empty: governance fills it later.
 
 ## The verifier table and the keystore
 
