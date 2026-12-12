@@ -22,15 +22,17 @@ export type LinkReferences = Record<
   Record<string, readonly { readonly start: number; readonly length: number }[]>
 >;
 
-/** Deploys OutflowLedger, then DarkPoolAdmin linking it and an already deployed Poseidon2. */
+/** Deploys OutflowLedger, then DarkPoolAdmin linking it and an already deployed Poseidon2; `overrides` apply to
+ *  DarkPoolAdmin and `ledgerOverrides` to OutflowLedger, so a deploy off the local chain gives each its own limit. */
 export async function deployDarkPoolLibraries(
   poseidon2: string,
   signer?: Signer,
   overrides: { gasLimit?: bigint } = {},
+  ledgerOverrides: { gasLimit?: bigint } = {},
 ): Promise<DarkPoolLibraries> {
   const ledger = await (
     await ethers.getContractFactory("OutflowLedger", { signer })
-  ).deploy();
+  ).deploy(ledgerOverrides);
   await ledger.waitForDeployment();
   const outflowLedger = await ledger.getAddress();
   const admin = await (

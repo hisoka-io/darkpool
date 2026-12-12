@@ -2654,6 +2654,7 @@ export async function deploy(
     poseidon2Addr,
     deployer,
     ov("DarkPoolAdmin"),
+    ov("OutflowLedger"),
   );
   console.log(`  Poseidon2: ${poseidon2Addr}`);
   console.log(`  DarkPoolAdmin: ${darkPoolLibraries.DarkPoolAdmin}`);
