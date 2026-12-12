@@ -947,6 +947,7 @@ describe("group notes restored from seed plus chain", () => {
       );
       expect(restored.refused).toEqual([]);
       expect(restored.groups.map((r) => r.copyIndex)).toEqual([0n, 1n]);
+      expect(restored.groups.map((r) => r.notes.account)).toEqual([0n, 1n]);
       const [was, now] = restored.groups.map((r) => r.notes);
       expect(was.heldApart).toEqual([]);
       expect(now.heldApart).toEqual([]);
@@ -977,5 +978,64 @@ describe("group notes restored from seed plus chain", () => {
     expect(removed.groups[0].notes.notes.map((n) => n.leafIndex)).not.toContain(
       sweep.payment,
     );
+  });
+
+  it("a group spend built outside the output rule restores as the spent input plus every output held apart, none counted", async () => {
+    const g = await createGroup();
+    const opened = await acceptGroupPost(g.post, AT, expectation(g, 0));
+    const asset = 0xa11cen + AT.chainId * (1n << 160n);
+    const pool = await SimulatedPool.create(AT.chainId, 0xc0ffeen);
+    const payer = await LiveWallet.of(
+      await (
+        await SeedRoot.fromMnemonic(
+          "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+        )
+      ).account(0n, null),
+    );
+    const group = await LiveWallet.viewing(opened.viewing);
+    const groupAt = await groupAddress(
+      opened.viewing,
+      AT.chainId,
+      TEST_POOL,
+      0n,
+    );
+    const payerAt = await deriveAddress(
+      payer.gen,
+      payer.spending.recovery(TEST_POOL),
+      AT.chainId,
+      0n,
+    );
+    const funds = await pool.deposit(payer, payerAt, 0n, 1_000n, asset);
+    const paid = await pool.transfer(
+      payer,
+      funds,
+      { wallet: group, to: groupAt },
+      600n,
+      [7n, 8n],
+    );
+    const spend = await pool.transferWithEphemerals(
+      group,
+      group.noteAt(paid.payment),
+      payerAt,
+      100n,
+      [0x5e1n, 0x5e2n],
+      payer.fvk,
+    );
+
+    const restored = await restoreGroupNotes(
+      g.seeds[0],
+      [g.post],
+      AT,
+      pool.history(),
+    );
+    const [notes] = restored.groups.map((r) => r.notes);
+    expect(
+      notes.notes.map((n) => [n.leafIndex, n.note.value, n.spentIn]),
+    ).toEqual([[paid.payment, 600n, spend.action]]);
+    expect(notes.sent).toEqual([]);
+    expect(notes.heldApart.map((h) => [h.leafIndex, h.reason])).toEqual([
+      [spend.payment, "DOES_NOT_OPEN"],
+      [spend.change, "DOES_NOT_OPEN"],
+    ]);
   });
 });

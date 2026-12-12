@@ -562,6 +562,23 @@ describe("the chain reader follows a keystore adoption", () => {
     expect(baseKeystore(s.history)).toBe(KEYSTORE);
   });
 
+  it("names the last adoption as the base keystore, a later adoption back to the initialize keystore included", async () => {
+    const adopted = successorLogs(null);
+    const back: ChainLog = {
+      address: POOL,
+      blockNumber: last + 1,
+      index: adopted.length,
+      removed: false,
+      ...POOL_EVENTS.encodeEventLog("KeystoreAdopted", [KEYSTORE]),
+    };
+    const history = await read([...base, ...adopted, back]);
+    expect(history.adoptedKeystores).toEqual([SUCCESSOR, KEYSTORE]);
+    expect(baseKeystore(history)).toBe(KEYSTORE);
+    expect(
+      baseKeystore({ ...history, adoptedKeystores: [KEYSTORE, SUCCESSOR] }),
+    ).toBe(SUCCESSOR);
+  });
+
   it("refuses an adoption without a way to read the adopted keystore's root", async () => {
     await expect(
       read([...base, ...successorLogs(null)], false),

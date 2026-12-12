@@ -175,10 +175,19 @@ pool (`SpendingKey.recovery(pool)`). A tier gets its words as a table the spendi
 chain (`RecoveryWordTable`, public words only): an address generation tier gets the indexes it may issue, from the
 first unused index to one scan gap ahead (`generationRecoveryTable`), and a viewing tier every index a seed-only
 restore reaches, every issued index plus one gap (`viewingRecoveryTable`), each in the key form and the form of every
-keystore account listed. The address viewing key carries its one word inside its address. An index outside a table
-has no word: issuing there refuses (`RecoveryWordMissingError`), and a viewing restore (`restoreViewing`) holds a
-note found there apart as `OWNER_UNCONFIRMED`, never counted, until the wallet hands the tier a refilled table
-(`recoveryTable.test.ts`). A group address carries a closed word,
+keystore account listed. A tier cannot recompute a word, so each table carries a tag: a keyed chain of Poseidon2 calls
+over its pool, chain, range, accounts and words under the account's `dk`, which the spending wallet and both tiers
+hold. A tier imports a table only with its own key (`RecoveryWordTable.fromJSON`), which refuses an altered word, a
+changed scope, a table tagged for another account or one with no tag (`RecoveryTableAuthError`), so a table can travel
+over any channel or sit in any store and a substituted word never reaches an owner check. One table covers at most 4,096
+address forms and the bound is checked before any word is derived; a wider scope is split into tables of that size.
+The address viewing key carries its one word inside its address. An index outside a table has no word: issuing there
+refuses (`RecoveryWordMissingError`), and a viewing restore (`restoreViewing`) holds a note found there apart as
+`OWNER_UNCONFIRMED`, never counted, until the wallet hands the tier a refilled table. Its spends are still followed,
+since the nullifier needs only `nk` and the address index: the held note shows the action that spent it, its change is
+held as `OWNER_UNCONFIRMED` and followed in turn, and every other output of that spend is held as
+`UNCONFIRMED_SPEND_OUTPUT`, so every note the seed restore places has a row in the viewing restore. A viewing restore
+refuses a table of another pool or chain (`recoveryTable.test.ts`). A group address carries a closed word,
 `R_d = H_RECOVERY([KDF_GROUP_RECOVERY(dk_g, chain_id, d, 0), 0])`: a hash output that is no signature key, so the
 hash exit does not open for group notes, while anyone holding the group's `dk` rebuilds the owner. A wallet that logs
 in with a signature (`SeedRoot.fromSigner`) derives its seed from that signature, so its recovery keys rest on the
@@ -452,7 +461,7 @@ path). It carries no tag: a restore tries each of its copy keys against every po
 secret matches the post's commitment and that carries the key's own ack. Anyone can seal a secret to a copy public
 key and sign a post with a key of its own, but only the copy key's holder can ack, so such a post is refused
 (`UNACKNOWLEDGED`), marks no key used and displaces no group. A copy key acks one creation in its life: the member's
-ack record (`GroupAckRecord`, kept beside the PSS copy) stores the binding before the ack is signed, signs the same
+ack record (`GroupAckRecord`, a durable store the caller provides, such as the device's storage or its PSS) stores the binding before the ack is signed, signs the same
 binding again for a post that was lost, and refuses another creation's (`ALREADY_ACKNOWLEDGED`); the member then
 joins under its next copy key index. The restore still refuses every acknowledged post under a key whose posts carry
 two different creations (a record lost with the device), and the member's PSS copy still restores the group. The
@@ -474,15 +483,20 @@ group, give an aggregate that fails this check (`BAD_SIGNATURE`).
 two signers; a new ceremony without the third member posts a new secret under fresh copy indexes; the old quorum
 sweeps the old group's note to the new group's address with a zero change; the removed member opens no copy of the
 new post and restores only the old group; the new quorum spends the swept note. The test's sweep uses counter
-ephemerals, so it does not exercise the `ovk_g` rule above; the wallet's group signer seam carries that rule.
+ephemerals; the group signer seam in the transaction assemblers, the next milestone, carries the `ovk_g` rule above.
 
-**Restoring a group's notes.** A group's spend derives its outputs and sender record from the group's viewing secrets
-exactly as a personal spend derives them from its full viewing key: change under `tau_int` from the group's `int`,
-payments and the record under `tau_out` from `ovk_g`, both keyed by the spend's first nullifier. So a member restores
-every note of every group it belongs to from its seed plus the chain (`restoreGroupNotes`): the groups from the board
-(`restoreGroups`), then each group's payments, change, sent payments and the removal sweep into the new group from the
-pool's history under the group's viewing secrets and closed words (`restoreViewing`, keystore part skipped). A removed
-member restores the old group and never the new group's notes (`groups.test.ts`).
+**Restoring a group's notes.** The restore rule for a group spend: it derives its outputs and sender record from the
+group's viewing secrets exactly as a personal spend derives them from its full viewing key, change under `tau_int` from
+the group's `int`, payments and the record under `tau_out` from `ovk_g`, both keyed by the spend's first nullifier. A
+member restores every note of a group whose spends follow this rule from its seed plus the chain
+(`restoreGroupNotes`): the groups from the board (`restoreGroups`), then each group's payments, change, sent payments
+and the removal sweep into the new group from the pool's history under the group's viewing secrets and closed words
+(`restoreViewing`, keystore part skipped). A removed member restores the old group and never the new group's notes.
+`groups.test.ts` runs this on the in-memory pool, whose group spends follow the rule. The transaction assemblers take a
+personal spending key, and the group signer seam that lets a quorum's spend on a real pool build its outputs under the
+rule is the next milestone. Until then a group spend built another way, such as with the counter ephemerals of
+`GroupSpend.test.ts`, restores as the spent input plus each of its outputs held apart (`DOES_NOT_OPEN`), so a member
+sees every output of the spend and counts none of them (`groups.test.ts`).
 
 ## 9. Hardware-wallet signing
 
@@ -764,7 +778,7 @@ tests land each with real proofs and restore it from the seed (`WalletPostingRes
 `KageSettlementRestore.test.ts`). A row of one of
 these kinds that does not open is held apart by reason (`PARTIAL_NOTE`, `SETTLEMENT_OUTPUT`), so it never reads as a
 balance and never goes unseen. A group's own notes restore through the same reader under the group's viewing
-secrets (`restoreGroupNotes`, section 8). It is a pure read of the range it is given, so a
+secrets (`restoreGroupNotes`, section 8), for spends built under the group output rule of that section. It is a pure read of the range it is given, so a
 wallet passes a finalized block as `toBlock` for a result no reorganisation can undo, and a read nearer the head is
 redone from the pool's deployment once those blocks finalize. `WalletRestore.test.ts` runs a
 history of deposits on two lanes, payments both ways (one to an address past Q), a keystore account and every spend

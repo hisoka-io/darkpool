@@ -23,7 +23,9 @@
  *
  * `restoreViewing` runs the same restore from a full viewing key and a source of recovery words, with the keystore
  * part skipped (a viewing key derives no `acc_secret`): a viewing tier with its recovery table, or a group from its
- * viewing secrets and closed words. A note found at an index the words do not cover is held apart as unconfirmed.
+ * viewing secrets and closed words. A note found at an index the words do not cover is held apart as unconfirmed, and
+ * its spends are still followed (the nullifier needs only `nk` and the address index): every output of such a spend is
+ * held apart, its change as unconfirmed and followed in turn, so a gap in the words never hides a spend.
  */
 import {
   cekFor,
@@ -33,7 +35,7 @@ import {
   unwrapCek,
 } from "../note/cipher.js";
 import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
-import { accountOwner, addressHandle } from "../note/note.js";
+import { accountOwner, addressHandle, nullifier } from "../note/note.js";
 import {
   accountId as keystoreAccountId,
   keyCommit,
@@ -44,6 +46,7 @@ import { getAddress } from "ethers";
 import {
   type AddressIndex,
   addressGenerationKey,
+  addressNullifierScalar,
   addressPoints,
   addressViewScalar,
   deriveAddress,
@@ -54,7 +57,10 @@ import {
   type RecoveryWords,
   type SpendingKey,
 } from "../keys/account.js";
-import { RecoveryWordMissingError } from "../keys/recoveryTable.js";
+import {
+  RecoveryWordMissingError,
+  RecoveryWordTable,
+} from "../keys/recoveryTable.js";
 import {
   adaptorPostingEphemeral,
   changeBlind,
@@ -122,13 +128,16 @@ export interface RestoredSentPayment {
  *  an output of a module settlement that spent one of this wallet's notes, when none of the action's notes opens under
  *  that note's own seed-derived ephemerals (a party that did not derive them): every output is held, so the spent
  *  input never reads as a silent loss. `OWNER_UNCONFIRMED`: a note found at an address whose recovery word the restore
- *  was not given (a viewing tier's table does not cover it), so its owner cannot be checked: found, never counted. */
+ *  was not given (a viewing tier's table does not cover it), so its owner cannot be checked: found, never counted.
+ *  `UNCONFIRMED_SPEND_OUTPUT`: an output of a spend of an `OWNER_UNCONFIRMED` note that is not its own change (a
+ *  payment, a fee, a completed note, another party's settlement note): the restore cannot place it, so it is held. */
 export type HeldApartReason =
   | "OWNER_NOT_THIS_ADDRESS"
   | "OWNER_UNCONFIRMED"
   | "DOES_NOT_OPEN"
   | "PARTIAL_NOTE"
-  | "SETTLEMENT_OUTPUT";
+  | "SETTLEMENT_OUTPUT"
+  | "UNCONFIRMED_SPEND_OUTPUT";
 
 /** A row found under one of the wallet's tags or ephemerals that is not a plain note of it: a payer crossing tags
  *  (the Janus check), a row that does not open, or a note to an account the restore did not find. Never shown as a
@@ -139,6 +148,8 @@ export interface HeldApartRow {
   readonly leafIndex: bigint;
   readonly d: bigint | null;
   readonly reason: HeldApartReason;
+  /** For an `OWNER_UNCONFIRMED` note the restore found spent: the action that spent it. */
+  readonly spentIn?: number;
 }
 
 /**
@@ -352,6 +363,13 @@ export async function restoreViewing(
     throw new PoolHistoryError(
       `the recovery words belong to pool ${getAddress(scope.words.pool)}, the history to pool ${getAddress(history.pool)}`,
     );
+  if (
+    scope.words instanceof RecoveryWordTable &&
+    scope.words.scope.chainId !== history.chainId
+  )
+    throw new PoolHistoryError(
+      `the recovery table covers chain ${scope.words.scope.chainId}, the history is of chain ${history.chainId}`,
+    );
   return restoreNotes(fvk, scope, history, []);
 }
 
@@ -520,12 +538,15 @@ async function restoreNotes(
     return note;
   };
 
+  const unconfirmed: { found: FoundNote; form: ScannedForm }[] = [];
   for (const d of addressScan.used) {
     for (const form of formsAt.get(d) ?? []) {
       const issued = form.issued;
       const place = (found: FoundNote) => {
-        if (issued === null) hold(found.at, d, "OWNER_UNCONFIRMED");
-        else if (found.opened.note.owner !== issued.owner)
+        if (issued === null) {
+          hold(found.at, d, "OWNER_UNCONFIRMED");
+          unconfirmed.push({ found, form });
+        } else if (found.opened.note.owner !== issued.owner)
           hold(found.at, d, "OWNER_NOT_THIS_ADDRESS");
         else accept(found, d, issued, holderOf(issued));
       };
@@ -756,6 +777,71 @@ async function restoreNotes(
     }
   }
 
+  const heldSpentIn = new Map<bigint, number>();
+  const placed = (leafIndex: bigint) =>
+    notes.some((n) => n.leafIndex === leafIndex) ||
+    sent.some((x) => x.leafIndex === leafIndex) ||
+    heldApart.some((h) => h.leafIndex === leafIndex);
+  // A spend another input leads: its outputs follow that input, and once every queued note is followed the rows it
+  // left unplaced are held.
+  const ledByAnother: { i: number; d: bigint }[] = [];
+  for (let next = 0; next < unconfirmed.length; next++) {
+    const { found, form } = unconfirmed[next];
+    const d = form.at.d;
+    const nf = await nullifier(
+      await addressNullifierScalar(fvk, form.at),
+      ring.byX(found.opened.note.cMintX),
+      found.opened.note.psi,
+      found.at.row.leafIndex,
+    );
+    const i = spentBy.get(nf);
+    if (i === undefined) continue;
+    heldSpentIn.set(found.at.row.leafIndex, i);
+    const action = history.actions[i];
+    const settle = action.circuit === "settle";
+    if (!settle && action.nullifiers[0] !== nf) {
+      ledByAnother.push({ i, d });
+      continue;
+    }
+    const tx = await transactionSecrets(fvk, nf);
+    const rest: OutputRow[] = [];
+    let own = 0;
+    for (const row of action.outputs) {
+      if (placed(row.leafIndex)) continue;
+      if (row.kind === "self") {
+        const eph = await changeEphemeral(tx, row.position);
+        if ((await fixedBase(eph)).x === row.ephX) {
+          const at = { action: i, row };
+          const opened = await openUnderRing(
+            ring,
+            (key) => cekFor(eph, key),
+            row,
+            form.nkX,
+          );
+          own++;
+          if (opened === null) hold(at, d, "DOES_NOT_OPEN");
+          else {
+            hold(at, d, "OWNER_UNCONFIRMED");
+            unconfirmed.push({
+              found: { opened, at, origin: settle ? "settlement" : "change" },
+              form,
+            });
+          }
+          continue;
+        }
+      }
+      rest.push(row);
+    }
+    // In a settlement the rows that are not this party's own belong to the other party once one of its own opened.
+    if (!settle || own === 0)
+      for (const row of rest)
+        hold({ action: i, row }, d, "UNCONFIRMED_SPEND_OUTPUT");
+  }
+  for (const { i, d } of ledByAnother)
+    for (const row of history.actions[i].outputs)
+      if (!placed(row.leafIndex))
+        hold({ action: i, row }, d, "UNCONFIRMED_SPEND_OUTPUT");
+
   const byLeaf = (a: { leafIndex: bigint }, b: { leafIndex: bigint }) =>
     a.leafIndex < b.leafIndex ? -1 : a.leafIndex > b.leafIndex ? 1 : 0;
   const lastOutput = history.actions.flatMap((a) => a.outputs).at(-1);
@@ -770,7 +856,14 @@ async function restoreNotes(
       .map((n) => ({ ...n, spentIn: spentIn.get(n.leafIndex) ?? null }))
       .sort(byLeaf),
     sent: sent.sort(byLeaf),
-    heldApart: heldApart.sort(byLeaf),
+    heldApart: heldApart
+      .map((h) => {
+        const spent = heldSpentIn.get(h.leafIndex);
+        return spent === undefined || h.reason !== "OWNER_UNCONFIRMED"
+          ? h
+          : { ...h, spentIn: spent };
+      })
+      .sort(byLeaf),
     keystoreAccounts,
     depositLanes,
     postingLanes,
