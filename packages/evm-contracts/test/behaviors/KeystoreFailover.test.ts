@@ -31,12 +31,22 @@ interface Fixture extends StubbedPool {
   asset: bigint;
 }
 
-async function deploySuccessor(): Promise<Keystore> {
+/** A SeededKeystore continuing `predecessor` from `seedRoot`, on accept-all verifiers. */
+async function deploySuccessor(
+  predecessor: string,
+  seedRoot: string,
+): Promise<Keystore> {
   const stub = await (await ethers.getContractFactory("StubVerifier")).deploy();
   const stubAddr = await stub.getAddress();
   return (await (
-    await ethers.getContractFactory("Keystore")
-  ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)) as unknown as Keystore;
+    await ethers.getContractFactory("SeededKeystore")
+  ).deploy(
+    stubAddr,
+    stubAddr,
+    KEYSTORE_WINDOW,
+    predecessor,
+    seedRoot,
+  )) as unknown as Keystore;
 }
 
 async function withDeposit(f: StubbedPool): Promise<bigint> {
@@ -59,10 +69,14 @@ async function switchableFixture(): Promise<Fixture> {
     spendKeystore: await switchable.getAddress(),
   });
   const asset = await withDeposit(f);
-  return { ...f, switchable, successor: await deploySuccessor(), asset };
+  const successor = await deploySuccessor(
+    await switchable.getAddress(),
+    b32(freshWord()),
+  );
+  return { ...f, switchable, successor, asset };
 }
 
-/** The default pool on a real keystore that has moved past its empty root, and a fresh successor. */
+/** The default pool on a real keystore that has moved past its empty root, and a successor seeded at that root. */
 async function movedKeystoreFixture(): Promise<Fixture> {
   const f = await deployStubbedPool();
   const asset = await withDeposit(f);
@@ -78,7 +92,23 @@ async function movedKeystoreFixture(): Promise<Fixture> {
   const switchable = (await (
     await ethers.getContractFactory("SwitchableKeystore")
   ).deploy()) as unknown as SwitchableKeystore;
-  return { ...f, switchable, successor: await deploySuccessor(), asset };
+  const successor = await deploySuccessor(
+    await f.keystore.getAddress(),
+    await f.keystore.currentRoot(),
+  );
+  return { ...f, switchable, successor, asset };
+}
+
+/** One more registration on the pool's keystore, so its root moves past the successor's seed. */
+async function moveKeystore(f: Fixture): Promise<void> {
+  await f.keystore.register("0x", [
+    b32(2n),
+    await f.keystore.currentRoot(),
+    b32(freshWord()),
+    b32(freshWord()),
+    b32(freshWord()),
+    b32(freshWord()),
+  ]);
 }
 
 /** A hatch-sized withdraw against the pool's latest root and the given keystore root. */
@@ -205,6 +235,8 @@ describe("Keystore failover and repoint", function () {
 
   it("ends in-flight proofs on the old keystore's roots at a failover: no overlap", async function () {
     const f = await loadFixture(movedKeystoreFixture);
+    // A root written after the successor's seed: the successor never holds it.
+    await moveKeystore(f);
     const oldRoot = await f.keystore.currentRoot();
     const inFlight = await exitStatement(f, oldRoot);
     const landed = await exitStatement(f, oldRoot);
@@ -223,6 +255,7 @@ describe("Keystore failover and repoint", function () {
 
   it("repoints by implementation upgrade with no overlap, and never after the kernel freeze", async function () {
     const f = await loadFixture(movedKeystoreFixture);
+    await moveKeystore(f);
     const oldRoot = await f.keystore.currentRoot();
     const inFlight = await exitStatement(f, oldRoot);
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
@@ -278,10 +311,108 @@ describe("Keystore failover and repoint", function () {
         .connect(f.upgrader)
         .upgradeToAndCall(await impl.getAddress(), repoint),
     ).to.be.revertedWithCustomError(f.darkPool, "KernelUpgradesFrozen");
+    const next = await deploySuccessor(
+      successor,
+      await f.successor.currentRoot(),
+    );
+    await expect(
+      f.darkPool.connect(f.upgrader).failoverKeystore(await next.getAddress()),
+    ).to.emit(f.darkPool, "KeystoreFailover");
+  });
+
+  it("accepts a standby whose seed the pool's keystore superseded less than a root window ago", async function () {
+    const f = await loadFixture(movedKeystoreFixture);
+    const seed = await f.keystore.currentRoot();
+    await moveKeystore(f);
+    const supersededAt = await f.keystore.supersededAt(seed);
+    await time.setNextBlockTimestamp(supersededAt + KEYSTORE_WINDOW - 1n);
     await expect(
       f.darkPool
         .connect(f.upgrader)
-        .failoverKeystore(await f.keystore.getAddress()),
+        .failoverKeystore(await f.successor.getAddress()),
     ).to.emit(f.darkPool, "KeystoreFailover");
+    expect(await spendKeystore(f)).to.equal(await f.successor.getAddress());
+  });
+
+  it("refuses a stale standby at the root window's edge, and the refusal opens no closure", async function () {
+    const f = await loadFixture(movedKeystoreFixture);
+    const seed = await f.keystore.currentRoot();
+    await moveKeystore(f);
+    const supersededAt = await f.keystore.supersededAt(seed);
+    const before = await poolGuards(f.darkPool).exitState();
+    await time.setNextBlockTimestamp(supersededAt + KEYSTORE_WINDOW);
+    const successor = await f.successor.getAddress();
+    await expect(f.darkPool.connect(f.upgrader).failoverKeystore(successor))
+      .to.be.revertedWithCustomError(f.darkPool, "StandbyKeystoreStale")
+      .withArgs(successor, seed);
+    expect([...(await poolGuards(f.darkPool).exitState())]).to.deep.equal([
+      ...before,
+    ]);
+    expect(await spendKeystore(f)).to.equal(await f.keystore.getAddress());
+  });
+
+  it("refuses a standby that is not seeded, or is seeded from a keystore other than the pool's", async function () {
+    const f = await loadFixture(movedKeystoreFixture);
+    const stub = await (
+      await ethers.getContractFactory("StubVerifier")
+    ).deploy();
+    const stubAddr = await stub.getAddress();
+    const plain = await (
+      await ethers.getContractFactory("Keystore")
+    ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW);
+    await expect(
+      f.darkPool.connect(f.upgrader).failoverKeystore(await plain.getAddress()),
+    )
+      .to.be.revertedWithCustomError(f.darkPool, "StandbyKeystoreNotSeeded")
+      .withArgs(await plain.getAddress());
+    const elsewhere = await deploySuccessor(
+      await plain.getAddress(),
+      await plain.currentRoot(),
+    );
+    await expect(
+      f.darkPool
+        .connect(f.upgrader)
+        .failoverKeystore(await elsewhere.getAddress()),
+    )
+      .to.be.revertedWithCustomError(
+        f.darkPool,
+        "StandbyKeystoreSeededElsewhere",
+      )
+      .withArgs(
+        await elsewhere.getAddress(),
+        await plain.getAddress(),
+        await f.keystore.getAddress(),
+      );
+  });
+
+  it("checks a second failover in a running episode against the pool's own keystore, not the running successor", async function () {
+    const f = await loadFixture(movedKeystoreFixture);
+    await f.darkPool
+      .connect(f.upgrader)
+      .failoverKeystore(await f.successor.getAddress());
+    const [, , , , , closureEndsAt] = await poolGuards(f.darkPool).exitState();
+    const fromSuccessor = await deploySuccessor(
+      await f.successor.getAddress(),
+      await f.successor.currentRoot(),
+    );
+    await expect(
+      f.darkPool
+        .connect(f.upgrader)
+        .failoverKeystore(await fromSuccessor.getAddress()),
+    ).to.be.revertedWithCustomError(
+      f.darkPool,
+      "StandbyKeystoreSeededElsewhere",
+    );
+    const replacement = await deploySuccessor(
+      await f.keystore.getAddress(),
+      await f.keystore.currentRoot(),
+    );
+    await expect(
+      f.darkPool
+        .connect(f.upgrader)
+        .failoverKeystore(await replacement.getAddress()),
+    )
+      .to.emit(f.darkPool, "KeystoreFailover")
+      .withArgs(await replacement.getAddress(), closureEndsAt);
   });
 });

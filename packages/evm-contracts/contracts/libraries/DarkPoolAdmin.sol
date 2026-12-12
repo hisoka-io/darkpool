@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
-import {DarkPool} from "../DarkPool.sol";
+import {DarkPool, CONTEXT_LOCATION} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_DUAL_PROOF, KEYSTORE_SLOT, RULE_BIT, isCircuit, isSuspendable, moduleContextIndex, moduleStatementLength, pairingKeyWord, proofWindow, statementLength, MODULE_OUTPUT_WORDS} from "./CircuitIds.sol";
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
 import {IKeystore} from "../interfaces/IKeystore.sol";
+import {Keystore} from "../keystore/Keystore.sol";
+import {SeededKeystore} from "../keystore/SeededKeystore.sol";
 import {IAssetPolicy} from "../interfaces/IAssetPolicy.sol";
 import {IAdaptor} from "../interfaces/IAdaptor.sol";
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
@@ -885,15 +887,44 @@ library DarkPoolAdmin {
     /// @dev Opens or joins the closure episode, so the failover counts in the shared exit budget with every hard pause
     ///      and suspension of that episode, and lapses with it. The registry passes only its governor-set standby; a
     ///      later call in the same episode replaces the successor. Before the kernel freeze the base keystore changes
-    ///      only through an implementation upgrade; after it, through the registry's standby adoption.
+    ///      only through an implementation upgrade; after it, through the registry's standby adoption. The successor
+    ///      must continue the base keystore from a root the base still holds as recent, so the failover drops only key
+    ///      mutations of the base's last root window, whose superseded roots the base itself still accepts.
     function failoverKeystore(
         ExitControls.ExitStorage storage $,
         address successor
     ) external {
         if (successor.code.length == 0) revert DarkPool.KeystoreHasNoCode();
+        DarkPool.ContextStorage storage c;
+        bytes32 location = CONTEXT_LOCATION;
+        assembly {
+            c.slot := location
+        }
+        _requireFreshStandby(c.keystore, successor);
         uint256 until = OutflowLedger.openClosure($);
         $.failoverKeystore = successor;
         emit ExitControls.KeystoreFailover(successor, until);
+    }
+
+    function _requireFreshStandby(
+        address base,
+        address successor
+    ) private view {
+        Keystore predecessor;
+        try SeededKeystore(successor).predecessor() returns (Keystore p) {
+            predecessor = p;
+        } catch {
+            revert ExitControls.StandbyKeystoreNotSeeded(successor);
+        }
+        if (address(predecessor) != base)
+            revert ExitControls.StandbyKeystoreSeededElsewhere(
+                successor,
+                address(predecessor),
+                base
+            );
+        bytes32 seedRoot = SeededKeystore(successor).seedRoot();
+        if (!IKeystore(base).isRecentRoot(seedRoot))
+            revert ExitControls.StandbyKeystoreStale(successor, seedRoot);
     }
 
     /// @dev Refuses unless `account` is the bound registry's security council. A registry that is unset (a pool

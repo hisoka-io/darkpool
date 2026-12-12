@@ -32,7 +32,9 @@ contract AcceptingRecipient is IWithdrawRecipient {
     }
 }
 
-/// @dev Test-only keystore whose spend check the test switches between accepting every root and reverting.
+/// @dev Test-only keystore whose spend check the test switches between accepting every root and reverting. It vouches for
+///      every root either way, as a keystore that refuses spends still holds its current root, so a standby seeded from
+///      it stays current.
 contract SwitchableKeystore {
     error KeystoreDown();
 
@@ -42,8 +44,8 @@ contract SwitchableKeystore {
         down = down_;
     }
 
-    function isRecentRoot(bytes32) external view returns (bool) {
-        return !down;
+    function isRecentRoot(bytes32) external pure returns (bool) {
+        return true;
     }
 
     function requireSpendable(bytes32, uint256) external view {

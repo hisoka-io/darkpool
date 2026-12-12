@@ -11,6 +11,7 @@ import {StubStatements} from "./StubStatements.sol";
 import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
+import {SeededKeystore} from "../../contracts/keystore/SeededKeystore.sol";
 // solhint-disable-next-line max-line-length
 import {CIRCUIT_DEPOSIT, CIRCUIT_DUAL_PROOF, CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS, RULE_BIT} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
@@ -129,6 +130,9 @@ contract ExitBudgetHandler {
     bool internal modelFailover;
     bool public keystoreMismatch;
     uint256 public failovers;
+    address internal modelSuccessor;
+    uint256 public refreshes;
+    bool public refreshOutOfBounds;
     bool[EXIT_COUNT] internal modelSuspended;
     uint256 public closingCalls;
     uint256 public replacements;
@@ -274,6 +278,7 @@ contract ExitBudgetHandler {
         bool before = _anyClosed();
         address caller = _role(role);
         address current = registry.securityCouncil();
+        address successor = registry.standbyKeystore();
         vm.prank(caller);
         try registry.failoverKeystore() {
             ++closingCalls;
@@ -281,6 +286,23 @@ contract ExitBudgetHandler {
             if (caller != current) closedByNonCouncil = true;
             _modelOpen();
             modelFailover = true;
+            modelSuccessor = successor;
+        } catch {}
+        _observe(before);
+    }
+
+    /// @dev Any role tries to refresh the standby: only the governor may, never inside a closure episode, and a refresh
+    ///      opens and moves nothing.
+    function refreshStandby(uint8 role) external power {
+        bool before = _anyClosed();
+        address caller = _role(role);
+        (, , , , , uint256 closureEndsAt, ) = IPoolGuards(address(pool))
+            .exitState();
+        bool inEpisode = block.timestamp < closureEndsAt;
+        vm.prank(caller);
+        try registry.refreshStandbyKeystore() {
+            ++refreshes;
+            if (caller != governor || inEpisode) refreshOutOfBounds = true;
         } catch {}
         _observe(before);
     }
@@ -1000,7 +1022,10 @@ contract ExitBudgetHandler {
 
     /// @dev The keystore spends read: the standby exactly while a failover placed in the running episode holds it.
     function modelKeystore() public view returns (address) {
-        return block.timestamp < modelEnd && modelFailover ? standby : original;
+        return
+            block.timestamp < modelEnd && modelFailover
+                ? modelSuccessor
+                : original;
     }
 
     function _observe(bool closedBefore) internal {
@@ -1107,10 +1132,12 @@ contract ExitBudgetInvariant {
             )
         );
         standby = address(
-            new Keystore(
+            new SeededKeystore(
                 IProofVerifier(heldShut),
                 IProofVerifier(heldShut),
-                6 hours
+                6 hours,
+                Keystore(original),
+                Keystore(original).currentRoot()
             )
         );
         VerifierRegistry.Registration[]
@@ -1349,6 +1376,17 @@ contract ExitBudgetInvariant {
         );
     }
 
+    /// @dev Only the governor refreshes the standby, and never while a closure episode runs.
+    function invariant_standbyRefreshOnlyByGovernorOutsideAnEpisode()
+        public
+        view
+    {
+        require(
+            !handler.refreshOutOfBounds(),
+            "a refresh landed from another role or inside an episode"
+        );
+    }
+
     /// @dev A failover answers spends only inside the episode it opened or joined, inside the shared 72 h.
     function invariant_failoverKeystoreOnlyInsideItsEpisode() public view {
         require(
@@ -1499,6 +1537,38 @@ contract ExitBudgetInvariant {
                 !handler.modelMismatch() &&
                 !handler.closedByNonCouncil(),
             "the handler flagged a run that kept the budget"
+        );
+    }
+
+    function test_handlerRefreshesTheStandbyOnlyOutsideAnEpisode() public {
+        handler.refreshStandby(0);
+        handler.refreshStandby(1);
+        require(handler.refreshes() == 0, "a council or guardian refreshed");
+        handler.refreshStandby(2);
+        require(
+            handler.refreshes() == 1,
+            "the governor's refresh did not land"
+        );
+        address refreshed = registry.standbyKeystore();
+        require(refreshed != standby, "the refresh kept the old standby");
+        require(
+            address(SeededKeystore(refreshed).predecessor()) == original,
+            "the refresh is not seeded from the pool's keystore"
+        );
+        handler.failover(0);
+        (address k, , , ) = pool.spendContext();
+        require(
+            k == refreshed,
+            "the failover did not reach the refreshed standby"
+        );
+        handler.refreshStandby(2);
+        require(
+            handler.refreshes() == 1,
+            "a refresh landed inside the episode"
+        );
+        require(
+            !handler.keystoreMismatch() && !handler.refreshOutOfBounds(),
+            "the handler flagged a refresh or failover against the model"
         );
     }
 

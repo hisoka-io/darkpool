@@ -2366,6 +2366,15 @@ async function main(): Promise<void> {
     staleStandby === undefined ? "missing" : staleStandby.ok ? "ok" : "stale",
     "stale",
   );
+  const staleFailover = await revertName(
+    readRegistry.failoverKeystore.staticCall({ from: councilSafe }),
+    pool.interface,
+  );
+  check(
+    "council failover to the stale standby refused with",
+    staleFailover.name,
+    "StandbyKeystoreStale",
+  );
 
   console.log(
     "15. Outflow limit: an exit paid at once, two booked into the queue, one past the day refused, releases in order",

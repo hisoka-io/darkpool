@@ -85,6 +85,15 @@ abstract contract ExitControls is
     error FreezeSecretSpent(bytes32 leaf);
     error FreezeSecretUnknown(bytes32 leaf);
     error FreezerHoldsPause(address account);
+    error StandbyKeystoreNotSeeded(address keystore);
+    error StandbyKeystoreSeededElsewhere(
+        address keystore,
+        address predecessor,
+        address baseKeystore
+    );
+    /// @dev The base keystore no longer holds the standby's seed root as recent: a failover would revive every key
+    ///      rotated or recovered since that seed. The governor refreshes the standby through the verifier registry.
+    error StandbyKeystoreStale(address keystore, bytes32 seedRoot);
 
     event HardPaused(address indexed by, uint256 until);
     event HardPauseLifted(address indexed by);

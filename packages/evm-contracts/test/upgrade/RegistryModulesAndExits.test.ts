@@ -8,6 +8,8 @@ import {
 } from "@nomicfoundation/hardhat-network-helpers";
 import type {
   DarkPool,
+  Keystore,
+  SeededKeystore,
   TimelockController,
   VerifierRegistry,
 } from "../../typechain-types";
@@ -18,6 +20,12 @@ import {
   moduleStatementLength,
 } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { KeystoreTree } from "@hisoka/wallets/keystore";
+import {
+  baseKeystore,
+  keystoreTreeOf,
+  readPoolHistory,
+} from "@hisoka/wallets/state";
 import { poolGuards } from "../helpers/poolGuards";
 
 const DELAY = 3600;
@@ -105,9 +113,9 @@ async function deployFixture() {
   const stub = await (
     await (await ethers.getContractFactory("StubVerifier")).deploy()
   ).getAddress();
-  const keystore = await (
+  const keystore = (await (
     await ethers.getContractFactory("Keystore")
-  ).deploy(stub, stub, KEYSTORE_WINDOW);
+  ).deploy(stub, stub, KEYSTORE_WINDOW)) as unknown as Keystore;
   const poseidon = await (
     await ethers.getContractFactory("Poseidon2")
   ).deploy();
@@ -151,6 +159,7 @@ async function deployFixture() {
     pool,
     genesis,
     stub,
+    keystore,
     controller: await controller.getAddress(),
   };
 }
@@ -207,6 +216,51 @@ async function freezeKernel(f: Fixture) {
   );
   const [, , , , frozen] = await poolGuards(f.pool).exitState();
   expect(frozen).to.equal(true);
+}
+
+/** A SeededKeystore continuing the pool's keystore from the root it holds now. */
+async function seededStandby(f: Fixture): Promise<SeededKeystore> {
+  return (await (
+    await ethers.getContractFactory("SeededKeystore")
+  ).deploy(
+    f.stub,
+    f.stub,
+    KEYSTORE_WINDOW,
+    await f.keystore.getAddress(),
+    await f.keystore.currentRoot(),
+  )) as unknown as SeededKeystore;
+}
+
+/** A registration through accept-all verifiers that only moves the keystore's root. */
+async function registerOn(keystore: Keystore, slot: bigint): Promise<void> {
+  await keystore.register("0x", [
+    b32(slot),
+    await keystore.currentRoot(),
+    b32(1000n + slot),
+    b32(2000n + slot),
+    b32(3000n + slot),
+    b32(4000n + slot),
+  ]);
+}
+
+/** A registration whose new root is the depth-20 tree's real root, so a wallet can replay it; returns the leaf. */
+async function registerReal(
+  keystore: Keystore,
+  tree: KeystoreTree,
+  slot: bigint,
+): Promise<bigint> {
+  const leaf = 5000n + slot;
+  const oldRoot = await keystore.currentRoot();
+  const newRoot = await tree.set(slot, leaf);
+  await keystore.register("0x", [
+    b32(slot),
+    oldRoot,
+    b32(newRoot),
+    b32(leaf),
+    b32(6000n + slot),
+    b32(7000n + slot),
+  ]);
+  return leaf;
 }
 
 async function raiseDelay(f: Fixture, delay: number) {
@@ -376,6 +430,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       registerModuleCall(f, verifier, p),
       register,
       standbyKeystore,
+      f.registry.interface.encodeFunctionData("refreshStandbyKeystore"),
     ]) {
       await expect(govern(f, data))
         .to.be.revertedWithCustomError(f.registry, "AdditionNotAnnounced")
@@ -520,9 +575,21 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       .to.be.revertedWithCustomError(f.registry, "NoCode")
       .withArgs(f.outsider.address);
 
-    const standby = await (
+    const plain = await (
       await ethers.getContractFactory("Keystore")
     ).deploy(f.stub, f.stub, KEYSTORE_WINDOW);
+    const plainAddr = await plain.getAddress();
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+        plainAddr,
+      ]),
+    );
+    await expect(f.registry.connect(f.council).failoverKeystore())
+      .to.be.revertedWithCustomError(f.pool, "StandbyKeystoreNotSeeded")
+      .withArgs(plainAddr);
+
+    const standby = await seededStandby(f);
     const standbyAddr = await standby.getAddress();
     await expect(
       govern(
@@ -616,9 +683,7 @@ describe("Verifier registry: exits from one source, modules under the delay floo
 
   it("after the freeze the governor adopts the standby keystore for good, only after its notice, ending a running failover", async function () {
     const f = await loadFixture(deployFixture);
-    const standby = await (
-      await ethers.getContractFactory("Keystore")
-    ).deploy(f.stub, f.stub, KEYSTORE_WINDOW);
+    const standby = await seededStandby(f);
     const standbyAddr = await standby.getAddress();
     const [original] = await f.pool.spendContext();
     const adopt = (keystore: string) =>
@@ -744,6 +809,164 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     expect(closureAfter).to.equal(closureBefore);
     expect((await f.pool.spendContext())[0]).to.equal(standbyAddr);
     expect(await f.registry.standbyKeystore()).to.equal(ethers.ZeroAddress);
+  });
+
+  it("the governor refreshes a stale standby from the pool keystore's root at execution, and the council's failover then finds it current", async function () {
+    const f = await loadFixture(deployFixture);
+    const refresh = f.registry.interface.encodeFunctionData(
+      "refreshStandbyKeystore",
+    );
+    await expect(govern(f, refresh)).to.be.revertedWithCustomError(
+      f.registry,
+      "NoStandbyKeystore",
+    );
+    // The template's verifiers and window differ from the pool keystore's, so the copy is visible.
+    const templateVerifier = await (
+      await (await ethers.getContractFactory("StubVerifier")).deploy()
+    ).getAddress();
+    const window = 2n * KEYSTORE_WINDOW;
+    const template = (await (
+      await ethers.getContractFactory("SeededKeystore")
+    ).deploy(
+      templateVerifier,
+      templateVerifier,
+      window,
+      await f.keystore.getAddress(),
+      await f.keystore.currentRoot(),
+    )) as unknown as SeededKeystore;
+    const templateAddr = await template.getAddress();
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+        templateAddr,
+      ]),
+    );
+    const seed = await template.seedRoot();
+    await registerOn(f.keystore, 1n);
+    await time.increase(KEYSTORE_WINDOW);
+    const closureBefore = [...(await poolGuards(f.pool).exitState())];
+    await expect(f.registry.connect(f.council).failoverKeystore())
+      .to.be.revertedWithCustomError(f.pool, "StandbyKeystoreStale")
+      .withArgs(templateAddr, seed);
+    expect([...(await poolGuards(f.pool).exitState())]).to.deep.equal(
+      closureBefore,
+    );
+
+    for (const who of [f.gov, f.guardian, f.council, f.outsider]) {
+      await expect(
+        f.registry.connect(who).refreshStandbyKeystore(),
+      ).to.be.revertedWithCustomError(f.registry, "NotGovernor");
+    }
+    // Scheduled before the keystore moves again, executed after: the seed is the root at execution.
+    const salt = ethers.id("refresh");
+    const registryAddr = await f.registry.getAddress();
+    await f.timelock
+      .connect(f.gov)
+      .schedule(registryAddr, 0, refresh, ethers.ZeroHash, salt, DELAY);
+    await registerOn(f.keystore, 2n);
+    const liveRoot = await f.keystore.currentRoot();
+    await time.increase(DELAY);
+    const tx = f.timelock
+      .connect(f.gov)
+      .execute(registryAddr, 0, refresh, ethers.ZeroHash, salt);
+    await expect(tx).to.emit(f.registry, "StandbyKeystoreSet");
+    const refreshedAddr = await f.registry.standbyKeystore();
+    expect(refreshedAddr).to.not.equal(templateAddr);
+    const refreshed = (await ethers.getContractAt(
+      "SeededKeystore",
+      refreshedAddr,
+    )) as unknown as SeededKeystore;
+    expect(await refreshed.predecessor()).to.equal(
+      await f.keystore.getAddress(),
+    );
+    expect(await refreshed.seedRoot()).to.equal(liveRoot);
+    expect(await refreshed.currentRoot()).to.equal(liveRoot);
+    expect(await refreshed.registerVerifier()).to.equal(templateVerifier);
+    expect(await refreshed.rotateVerifier()).to.equal(templateVerifier);
+    expect(await refreshed.rootWindow()).to.equal(window);
+
+    // The failover lands inside the shared budget: one episode of at most 72 h, the cooldown after it.
+    await expect(f.registry.connect(f.council).failoverKeystore()).to.emit(
+      f.pool,
+      "KeystoreFailover",
+    );
+    const start = BigInt(await time.latest());
+    const [, nextClosureAt, , , , closureEndsAt] = await poolGuards(
+      f.pool,
+    ).exitState();
+    expect(closureEndsAt).to.equal(start + 72n * 3600n);
+    expect(nextClosureAt).to.equal(closureEndsAt + 72n * 3600n);
+    expect((await f.pool.spendContext())[0]).to.equal(refreshedAddr);
+
+    // During the episode the keystore's newest roots may be forged, so no refresh lands.
+    await expect(govern(f, refresh))
+      .to.be.revertedWithCustomError(f.registry, "StandbyRefreshDuringClosure")
+      .withArgs(closureEndsAt);
+    await time.increaseTo(closureEndsAt);
+    await expect(govern(f, refresh)).to.emit(f.registry, "StandbyKeystoreSet");
+    const next = await ethers.getContractAt(
+      "SeededKeystore",
+      await f.registry.standbyKeystore(),
+    );
+    expect(await next.predecessor()).to.equal(await f.keystore.getAddress());
+    expect(await next.seedRoot()).to.equal(await f.keystore.currentRoot());
+  });
+
+  it("a restore after refresh, failover and adoption reads the adopted keystore: accounts from before the seed and from the standby", async function () {
+    const f = await loadFixture(deployFixture);
+    const tree = await KeystoreTree.create();
+    const before = await registerReal(f.keystore, tree, 3n);
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+        await (await seededStandby(f)).getAddress(),
+      ]),
+    );
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("refreshStandbyKeystore"),
+    );
+    const adoptedAddr = await f.registry.standbyKeystore();
+    const adopted = (await ethers.getContractAt(
+      "SeededKeystore",
+      adoptedAddr,
+    )) as unknown as SeededKeystore;
+    await f.registry.connect(f.council).failoverKeystore();
+    const during = await registerReal(adopted as unknown as Keystore, tree, 7n);
+
+    await freezeKernel(f);
+    const adopt = f.registry.interface.encodeFunctionData(
+      "adoptStandbyKeystore",
+      [adoptedAddr],
+    );
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("announce", [
+        ethers.keccak256(adopt),
+      ]),
+    );
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await expect(govern(f, adopt))
+      .to.emit(f.pool, "KeystoreAdopted")
+      .withArgs(adoptedAddr);
+
+    const history = await readPoolHistory(ethers.provider, {
+      chainId: (await ethers.provider.getNetwork()).chainId,
+      pool: await f.pool.getAddress(),
+      keystore: await f.keystore.getAddress(),
+      fromBlock: 0,
+      keystoreFromBlock: 0,
+      toBlock: await ethers.provider.getBlockNumber(),
+      keystoreRoot: BigInt(await f.keystore.currentRoot()),
+      maxBlockSpan: 1_000,
+      failoverKeystoreRoot: async (k) =>
+        BigInt(await (await ethers.getContractAt("Keystore", k)).currentRoot()),
+    });
+    expect(baseKeystore(history)).to.equal(adoptedAddr);
+    const restored = await keystoreTreeOf(history, adoptedAddr);
+    expect(restored.root()).to.equal(BigInt(await adopted.currentRoot()));
+    expect(restored.leaf(3n)).to.equal(before);
+    expect(restored.leaf(7n)).to.equal(during);
   });
 
   it("a settle verifier held by a module cannot also be registered for a pool circuit", async function () {

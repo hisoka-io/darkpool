@@ -15,6 +15,10 @@ import {ExitControls} from "./exit/ExitControls.sol";
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
+// keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.context")) - 1)) & ~bytes32(uint256(0xff)); file level so
+// DarkPoolAdmin reads the base keystore without the pool passing a pointer.
+bytes32 constant CONTEXT_LOCATION = 0xd777158ad33e2ceaf6661c7edba2dcca45fac87c84c9317860176be52cd12600;
+
 /**
  * @title Hisoka DarkPool
  * @notice Verifies ZK spend proofs and manages the note tree, nullifiers, and compliance key.
@@ -403,9 +407,6 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.assetpolicy")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant ASSET_POLICY_LOCATION =
         0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700;
-    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.context")) - 1)) & ~bytes32(uint256(0xff))
-    bytes32 private constant CONTEXT_LOCATION =
-        0xd777158ad33e2ceaf6661c7edba2dcca45fac87c84c9317860176be52cd12600;
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.postings")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant POSTINGS_LOCATION =
         0x268d6170488ef83b46817702b5c224ecb3ecc7801729146ccfe2adc7e28aa600;
@@ -652,7 +653,9 @@ contract DarkPool is
     ///         the closure episode this starts or joins, so a keystore that holds spends (a reverting or forged
     ///         instance) is answered inside the shared exit budget. Only the verifier registry calls this, when the
     ///         security council switches to the standby keystore the governor announced there under the addition
-    ///         delay floors; the council cannot pick the successor. Not stopped by any pause or the freeze.
+    ///         delay floors; the council cannot pick the successor. Not stopped by any pause or the freeze. The
+    ///         successor must be a SeededKeystore continuing the base keystore from a root the base still holds as
+    ///         recent (`StandbyKeystoreStale` otherwise).
     function failoverKeystore(
         address successor
     ) external onlyRole(VERIFIER_REGISTRY_ROLE) {

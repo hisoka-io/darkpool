@@ -44,11 +44,13 @@ that shape a deployment.
   The script compares the table with the deployed registry's own answers for every id before it goes on.
 - The pool spends through a `Keystore` on its two generated verifiers. A `SeededKeystore` starts from the root the
   live keystore holds and becomes the registry's standby, the only keystore the security council can fail over to.
-  A seed is a snapshot: a failover serves the keys as they stood at the seed, so a key rotated or recovered after
-  it spends again while the failover runs. The readiness check below reports a standby whose seed the live keystore
-  has moved past for a root window as stale. A replacement standby set through the governor's delay arrives older
-  than the root window on any pool whose accounts rotate inside that delay; keeping the standby current on such a
-  pool is the next keystore milestone.
+  A seed is a snapshot, so the pool fails over only to a standby whose seed root the live keystore still holds as
+  recent, and refuses a stale one (`StandbyKeystoreStale`): a failover then serves every key mutation except those of
+  the last root window, whose superseded roots the live keystore itself still accepts. The governor keeps the standby
+  current with the registry's `refreshStandbyKeystore` through the Timelock: the registry deploys a successor with the
+  standby's verifiers and window, seeded at the live root when the call executes, so a refresh scheduled ahead lands
+  current. A refresh is refused while a closure episode runs. The readiness check below reports a standby whose seed
+  the live keystore has moved past for a root window as stale.
 
 ## The governance batch after the deploy
 
@@ -67,7 +69,8 @@ registry checks it against the Kage verifier alone, so one proof serves any depl
 `scripts/funding-readiness.ts` answers "may this pool take funds" from chain state against the record: the batch is
 done, the registry holds a standby (the deploy's or a later replacement) that continues the live keystore from a
 root that is still recent there, every listed asset is admitted at its cap and the Kage module is registered. Once
-accounts register and the live keystore moves past the seed for a root window, the standby check reads stale.
+accounts register and the live keystore moves past the seed for a root window, the standby check reads stale until a
+refresh lands.
 Announce the pool only after every check holds.
 
 ## Every pool is deployed fresh
