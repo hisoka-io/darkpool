@@ -5,7 +5,7 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
 declare -A VITEST_PASSED=(
   [howl-protocol]=118
-  [wallets]=333
+  [wallets]=338
   [adaptors]=68
   [prover]=32
   [wallet-runtime]=79
@@ -68,4 +68,4 @@ declare -A GAS_BENCH_PASSING=(
 )
 FORGE_INVARIANT_TESTS=181
 # Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
-REHEARSAL_FLOW_CHECKS=256
+REHEARSAL_FLOW_CHECKS=257

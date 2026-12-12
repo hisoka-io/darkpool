@@ -278,6 +278,7 @@ describe("deploy.ts on the in-process chain", function () {
       "pool pays through the recorded exit queue",
       `asset ${token} outflow limits as recorded`,
       "the recorded freeze Safe holds the freeze",
+      "the freeze power ends at the recorded sunset, still ahead",
     ]);
 
     await timelock
@@ -373,6 +374,12 @@ describe("deploy.ts on the in-process chain", function () {
       "pool spends through the recorded keystore",
       "standby continues the keystore the pool spends through",
     ]);
+
+    // Once chain time reaches the sunset, the freeze power is spent and readiness reads it as open.
+    await time.increaseTo(BigInt(record.guards.freezeSunsetAt ?? "0"));
+    expect(await open()).to.include(
+      "the freeze power ends at the recorded sunset, still ahead",
+    );
   });
 
   it("deploys one Kage module on the pool and records its layout from the module", async function () {

@@ -531,7 +531,7 @@ export function assertNoSafeOwnsAnother(
   }
   if (hits.length > 0 && !isTestChain(chainId)) {
     throw new Error(
-      `${hits.join("; ")}: no Safe may list GOV_SAFE, GUARDIAN_SAFE or SECURITY_COUNCIL_SAFE as an owner.`,
+      `${hits.join("; ")}: no Safe may list GOV_SAFE, GUARDIAN_SAFE, SECURITY_COUNCIL_SAFE or GUARD_FREEZE_SAFE as an owner.`,
     );
   }
   return hits;
@@ -2406,6 +2406,9 @@ export async function deploy(
       ["GOV_SAFE", govSafe],
       ["GUARDIAN_SAFE", guardianSafe],
       ["SECURITY_COUNCIL_SAFE", councilSafe],
+      ...(guards.freezeSafe === null
+        ? []
+        : ([["GUARD_FREEZE_SAFE", guards.freezeSafe]] as const)),
     ]),
   );
   if (nested.length > 0) {
@@ -3115,11 +3118,15 @@ export async function deploy(
     ])
   ).getAddress();
   console.log(`  ExitQueue: ${exitQueueAddr}`);
-  const freezeSunsetAt =
-    guards.freezeSunsetSecs === null
-      ? null
-      : BigInt((await ethers.provider.getBlock("latest"))?.timestamp ?? 0) +
-        guards.freezeSunsetSecs;
+  let freezeSunsetAt: bigint | null = null;
+  if (guards.freezeSunsetSecs !== null) {
+    const latest = await ethers.provider.getBlock("latest");
+    if (latest === null)
+      throw new Error(
+        "the provider returned no latest block; the freeze sunset is counted from chain time, so the deploy stops here.",
+      );
+    freezeSunsetAt = BigInt(latest.timestamp) + guards.freezeSunsetSecs;
+  }
   console.log();
 
   // Every addition the deployer cannot make itself waits the governance delay as one Timelock batch: the standby

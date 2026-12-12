@@ -63,6 +63,7 @@ export interface ReadinessRecord {
       { readonly instant: bigint; readonly daily: bigint }
     >;
     readonly freezeSafe: string | null;
+    readonly freezeSunsetAt: bigint | null;
   };
   readonly kage: {
     readonly settlement: string;
@@ -209,6 +210,13 @@ export function readinessRecord(doc: Record<string, unknown>): ReadinessRecord {
         field(doc, "guards.freezeSafe") === null
           ? null
           : address(doc, "guards.freezeSafe"),
+      freezeSunsetAt:
+        field(doc, "guards.freezeSunsetAt") === null
+          ? null
+          : rawUnits(
+              "guards.freezeSunsetAt",
+              field(doc, "guards.freezeSunsetAt"),
+            ),
     },
     kage,
   };
@@ -310,6 +318,21 @@ export async function fundingReadiness(
         await pool.hasRole(ethers.id("FREEZER_ROLE"), record.guards.freezeSafe),
       ),
       "true",
+    );
+  }
+  if (record.guards.freezeSunsetAt !== null) {
+    const [, , sunsetAt] = await guards.freezeState();
+    const latest = await provider.getBlock("latest");
+    if (latest === null)
+      throw new ReadinessRecordError(
+        "the provider returned no latest block; the freeze sunset cannot be checked against chain time.",
+      );
+    add(
+      "the freeze power ends at the recorded sunset, still ahead",
+      sunsetAt > BigInt(latest.timestamp)
+        ? sunsetAt.toString()
+        : `${sunsetAt} (not after the latest block's ${latest.timestamp})`,
+      record.guards.freezeSunsetAt.toString(),
     );
   }
   if (record.kage !== null) {

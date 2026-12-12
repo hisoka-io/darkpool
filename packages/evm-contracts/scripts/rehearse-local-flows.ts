@@ -769,7 +769,7 @@ async function main(): Promise<void> {
   check(
     "funding readiness before the batch: every check but the keystore wiring open",
     openBefore.length,
-    11,
+    12,
   );
   check(
     "funding readiness before the batch: the guards among the open checks",
@@ -778,6 +778,7 @@ async function main(): Promise<void> {
       `asset ${tokenAddr} outflow limits as recorded`,
       `asset ${wantAddr} outflow limits as recorded`,
       "the recorded freeze Safe holds the freeze",
+      "the freeze power ends at the recorded sunset, still ahead",
     ].every((label) => openBefore.includes(label)),
     true,
   );

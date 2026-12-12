@@ -199,7 +199,7 @@ describe("deploy target", function () {
       const worktree = path.join(base, "wt");
       fs.mkdirSync(path.join(worktree, "scripts"), { recursive: true });
       fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${gitDir}\n`);
-      const inMain = path.join(main, "no-commit", "deployer.key");
+      const inMain = path.join(main, "keys", "deployer.key");
       fs.mkdirSync(path.dirname(inMain));
       fs.writeFileSync(inMain, key, { mode: 0o600 });
       fs.chmodSync(inMain, 0o600);
