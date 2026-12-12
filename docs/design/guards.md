@@ -282,31 +282,52 @@ Role holders: `[[JAY: role holders]]`. Timelock and admin-transfer delays: `[[JA
 
 ## 9a. The main-door hold and the hash-only exit's pay path
 
-The hash-only exit (a test-only prototype today) protects a note's owner from a curve or proof-system attacker only
-while the main door refuses that attacker's proofs. The pool carries that part in production code:
+The hash-only exit (a test-only prototype today) protects a note's owner from a curve or proof-system attacker as far
+as the main door holds back that attacker's proofs. The pool carries that part in production code: for the closure
+episode the main door pays no proof-verified exit, and for as long as the hold stands after it, proof-verified payouts
+take at most half of each window, so the hash exits always have the other half:
 
 - **The hold.** Once the verifier registry declares a cryptographic emergency, anyone may call `holdMainDoor()`. The
   soft pause then stands for as long as the hold does (a lapsing pause found in force stops lapsing), and
   proof-verified exits wait to the end of the shared closure episode the hold opens or joins, inside the 72 h budget;
   in the episode's cooldown the hold holds non-exits only. One hold per declaration: a second call while it runs
   changes nothing, and a released declaration never raises it again. Governance alone (the timelock) ends it with
-  `releaseMainDoor()`: a pause the hold set lifts, or lapses with a hard pause or freeze still running. The hash door's
-  other openings (the council's, a Grumpkin canary solved in public) raise the same hold; the pairing canary does not,
-  since the verifiers already fail closed without the pairing.
+  `releaseMainDoor()`: a pause the hold set lifts, or lapses with a hard pause or freeze still running. The release
+  keys on the hold's own record of whether it set the pause, so a pause the guardian raised afresh during the hold
+  (after governance lifted the hold's pause) lifts with the release too; governance unpauses either way, so this moves
+  no funds. The hash door's other openings (the council's, a Grumpkin canary solved in public) raise the same hold; the
+  pairing canary does not, since the verifiers already fail closed without the pairing.
+- **The reserved half.** While the hold stands, a proof-verified payout (withdraw, withdrawFee, an adaptor withdraw)
+  may fill a window only up to half its daily limit (`HASH_EXIT_RESERVE_BPS`, 5,000); a hash exit may fill all of it.
+  Past the closure episode a forger who goes first in every window therefore takes at most L / 2 per window, and the
+  owners leaving by the hash door take at least the other L / 2. Without the hold, every payout shares the full window
+  first-come, as section 5 states.
 - **The pay path.** A hash exit pays through `payHashExit`, on the same per-asset window as every payout and on the
   hatch meter under a soft pause outside a hard pause, but on no closure budget: no pause, freeze or hold stops it.
   The part inside the instant budget pays at once (the signed relayer fee comes out of that part); the rest, up to the
-  daily limit, books into the exit queue for the same payout, and only after the same call paid that payout at once,
-  so a payout that cannot receive never sits in the queue. What does not fit stays owed, and anyone may release it as
+  daily limit, books into the exit queue for the same payout, and only after the same call made a transfer to that
+  payout (the at-once part, or a zero-value transfer once the instant budget is spent), so a payout that cannot
+  receive never sits in the queue. An exit that only books pays its relayer no fee. What does not fit stays owed, and anyone may release it as
   room frees up. No second proof applies (a hash exit has no proof statement) and no recipient code gate (the owner
   bound the payout). A refused transfer pays nothing and leaves the note's claim owed and rebindable.
 - **The stated wait.** With hash exits an asset's only outflow, an owed amount A has left after at most ceil(A / L)
   windows, L the asset's daily limit as the window computes it, and its booked parts pay one queue delay (at most
-  72 h) after their window. The prototype's forge suite shows a 1-unit note against a 0.1-unit window leave in exactly
-  ten windows, the first at once.
+  72 h) after their window. Beside a forger's proof-verified payouts under a hold, L / 2 takes the place of L. For a
+  token that refuses zero-value transfers, the instant budget I takes the place of L once the first exit of a window
+  has spent it. The prototype's forge suite shows a 1-unit note against a 0.1-unit window leave in exactly ten
+  windows, the first at once, a second owner book a whole note once a first has spent the instant budget, and a
+  forger refused past half the window while the hold stands.
 - **Closing and re-arming** (prototype). The governor closes a declared or council opening, which releases the hold;
   anyone closes a pairing-canary opening once the pairing answers again; a Grumpkin-canary opening never closes. The
-  next opening starts a new record with its own cutoff.
+  next opening starts a new record with its own cutoff. A declaration opens the door once: if governance releases its
+  hold before anyone opens the door (a false alarm), that declaration neither raises the hold nor opens the door
+  again, and the registry declares once. The council's opening and the Grumpkin canary remain the routes to the door
+  from then on.
+- **The council's opening** (prototype) raises a hold no declaration keys, which governance alone ends. While the
+  door stays in the test-only harness the council may close and reopen it at will, and each opening holds deposits,
+  transfers and settlements again; exits stay open under the hatch and the hash door. Before the door moves toward
+  production, council openings take a spacing and a sunset like the freeze's, and the power joins the table in
+  section 9.
 
 ## 10. Where the code lives
 

@@ -1709,6 +1709,107 @@ contract HashExitTest {
         _eq(token.balanceOf(PAYOUT), VALUE, "the owed rest");
     }
 
+    /// @dev Two owners in one window: the first takes the instant budget, the second books its whole note inside the
+    ///      daily limit, so the window carries L of hash exits, not I.
+    function test_second_hash_exit_books_once_the_instant_budget_is_spent()
+        public
+    {
+        (Exit memory first, ) = _note(126, 1);
+        (Exit memory second, ) = _note(127, 2);
+        first.a = _signed(_wallet(126, W_BIG), 0, 0, PAYOUT2);
+        ExitQueue queue = new ExitQueue(address(pool), 1 days);
+        IPoolGuards(address(pool)).setExitQueue(address(queue));
+        _open();
+        _releaseHold();
+        vm.warp((block.timestamp / 1 days + 1) * 1 days);
+        IPoolGuards(address(pool)).setOutflowLimits(
+            address(token),
+            0.5 ether,
+            5 ether
+        );
+        _pathNow(first);
+        _hashExit(first, PAYOUT2);
+        _pathNow(second);
+        uint256 nf = _hashExit(second, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), 0, "the instant budget is spent");
+        _eq(queue.payoutCount(), 2, "the second exit booked");
+        ExitQueue.Payout memory booked = queue.payout(1);
+        _eq(uint160(booked.recipient), uint160(PAYOUT), "for its payout");
+        _eq(booked.value, VALUE, "the whole note inside the daily limit");
+        require(pool.claimOf(nf) == bytes32(0), "nothing left owed");
+    }
+
+    /// @dev With the instant budget spent, a payout its token refuses books nothing: the zero-value transfer is
+    ///      refused and the claim stays owed in full.
+    function test_blocked_payout_books_nothing_past_the_instant_budget()
+        public
+    {
+        (Exit memory first, ) = _note(128, 1);
+        (Exit memory second, ) = _note(129, 2);
+        first.a = _signed(_wallet(128, W_BIG), 0, 0, PAYOUT2);
+        ExitQueue queue = new ExitQueue(address(pool), 1 days);
+        IPoolGuards(address(pool)).setExitQueue(address(queue));
+        _open();
+        _releaseHold();
+        vm.warp((block.timestamp / 1 days + 1) * 1 days);
+        IPoolGuards(address(pool)).setOutflowLimits(
+            address(token),
+            0.5 ether,
+            5 ether
+        );
+        _pathNow(first);
+        _hashExit(first, PAYOUT2);
+        token.setFrozen(PAYOUT, true);
+        _pathNow(second);
+        uint256 nf = _hashExit(second, PAYOUT);
+        _eq(queue.payoutCount(), 1, "no booking for a blocked payout");
+        require(pool.claimOf(nf) != bytes32(0), "still owed");
+    }
+
+    /// @dev Past the hold's closure episode the main door reopens under the soft pause; while the hold stands a
+    ///      proof-verified payout fills at most half the window, and the hash exits take the rest.
+    function test_hold_reserves_half_the_window_for_hash_exits() public {
+        (Exit memory e, ) = _note(130, 1);
+        for (uint256 i; i < 20; ++i) _note(1300 + i, 2 + i);
+        ExitQueue queue = new ExitQueue(address(pool), 1 days);
+        IPoolGuards(address(pool)).setExitQueue(address(queue));
+        IPoolGuards(address(pool)).setOutflowLimits(address(token), 0, 0);
+        _open();
+        (uint256 heldUntil, , , , , , ) = IPoolGuards(address(pool))
+            .exitState();
+        vm.warp((heldUntil / 1 days + 1) * 1 days + 1);
+        require(pool.paused(), "the hold stands");
+        (, uint256 dailyRoom, ) = IPoolGuards(address(pool)).outflowRemaining(
+            address(token)
+        );
+        uint256 mainShare = dailyRoom - dailyRoom / 2;
+        bytes32[] memory pi = _withdrawStatement(
+            uint256(keccak256("forged-full")) % FR
+        );
+        pi[7] = bytes32(mainShare + 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DarkPool.DailyOutflowLimitReached.selector,
+                address(token),
+                mainShare,
+                (block.timestamp / 1 days + 1) * 1 days
+            )
+        );
+        _withdraw(pi);
+        pi = _withdrawStatement(uint256(keccak256("forged-half")) % FR);
+        pi[7] = bytes32(mainShare);
+        _withdraw(pi);
+        _pathNow(e);
+        uint256 nf = _hashExit(e, PAYOUT);
+        uint256 bookedToOwner = queue.payout(queue.payoutCount() - 1).value;
+        _eq(
+            token.balanceOf(PAYOUT) + bookedToOwner,
+            VALUE,
+            "the owner leaves in the same window"
+        );
+        require(pool.claimOf(nf) == bytes32(0), "nothing left owed");
+    }
+
     function _powMod(
         uint256 b,
         uint256 x,

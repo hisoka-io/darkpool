@@ -2,6 +2,8 @@
 pragma solidity ^0.8.25;
 
 import {DarkPool} from "../../contracts/DarkPool.sol";
+import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
+import {OutflowLedger} from "../../contracts/libraries/OutflowLedger.sol";
 import {ExitQueue} from "../../contracts/exit/ExitQueue.sol";
 import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
 import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
@@ -13,6 +15,35 @@ import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW} from "../../contracts/libraries/CircuitIds.sol";
 import {StubStatements} from "./StubStatements.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+
+/// @dev The pool with the hash exit's pay path exposed, so the ledger's invariants see the hash-exit share of a window.
+///      The exit's own checks live in DarkPoolHashExitHarness; here only its payout through the guards runs.
+contract HashExitPayerPool is DarkPool {
+    // DarkPool's private OUTFLOW_LOCATION, recomputed by the same ERC-7201 rule.
+    bytes32 private constant POOL_OUTFLOW_LOCATION =
+        0xf1873f010b3f36d1b9166501a06a32c3ea42fdfeb791e092060305378d8c3d00;
+
+    function payHashExit(
+        address token,
+        address to,
+        uint256 amount
+    ) external returns (uint256) {
+        DarkPool.OutflowStorage storage o;
+        assembly {
+            o.slot := POOL_OUTFLOW_LOCATION
+        }
+        return
+            OutflowLedger.payHashExit(
+                o,
+                _exitStorage(),
+                token,
+                to,
+                amount,
+                msg.sender,
+                0
+            );
+    }
+}
 
 interface LedgerVm {
     function warp(uint256 newTimestamp) external;
@@ -77,7 +108,17 @@ contract OutflowLedgerHandler {
     bool public releasedEarly;
     bool public outsiderMovedFunds;
     uint256 public payouts;
+    uint256 public hashExitsPaid;
+    uint256 public refunds;
     uint256 internal nonce;
+
+    struct Escrow {
+        IDarkPool.PostingTerms terms;
+        uint256 value;
+        bool closed;
+    }
+
+    Escrow[] internal escrows;
 
     constructor(
         DarkPool _pool,
@@ -138,24 +179,104 @@ contract OutflowLedgerHandler {
         pi[12] = _fresh();
         uint256 count = queue.payoutCount();
         try pool.withdraw("", pi, StubStatements.openContext(), bytes32(0)) {
-            Window storage w = _touch(held);
-            w.totalOut += value;
             bool wasBooked = queue.payoutCount() == count + 1;
-            if (wasBooked) {
-                bookings.push(
-                    Booking(recipient, value, block.timestamp, false)
-                );
-                booked += value;
-                if (recipient.code.length != 0) contractBooked = true;
-            } else {
-                w.instantOut += value;
-                paidAtOnce += value;
-                if (w.instantOut > _cap(instantLimit, 200, w))
-                    limitBreach = true;
-            }
-            if (w.totalOut > _cap(dailyLimit, 1_000, w)) limitBreach = true;
-            payouts += 1;
+            _account(
+                held,
+                recipient,
+                wasBooked ? 0 : value,
+                wasBooked ? value : 0
+            );
+            if (wasBooked && recipient.code.length != 0) contractBooked = true;
         } catch {} // solhint-disable-line no-empty-blocks
+    }
+
+    /// @dev A public payer escrows for a partial note: an entry the window credits, refundable after its delay.
+    function payPosting(uint256 valueSeed, uint8 refundSeed) external {
+        uint256 value = (valueSeed % MAX_VALUE) + 1;
+        token.mint(address(this), value);
+        token.approve(address(pool), value);
+        IDarkPool.PostingTerms memory t = IDarkPool.PostingTerms({
+            core: uint256(_fresh()),
+            assetId: uint256(StubStatements.assetId(address(token))),
+            minValue: 1,
+            refundTo: refundSeed % 2 == 0 ? EOA_A : EOA_B,
+            expiry: uint64(block.timestamp + 1 hours)
+        });
+        uint256 before = token.balanceOf(address(pool));
+        try pool.payPosting(t, value) {
+            Window storage w = _touch(before);
+            w.inflow += value;
+            valueIn += value;
+            escrows.push(Escrow(t, value, false));
+        } catch {
+            token.approve(address(pool), 0);
+        }
+    }
+
+    /// @dev An escrow refund pays through the same ledger as a withdraw, with no proof behind it.
+    function refundPosting(uint256 indexSeed) external {
+        if (escrows.length == 0) return;
+        Escrow storage e = escrows[indexSeed % escrows.length];
+        uint256 held = token.balanceOf(address(pool));
+        uint256 count = queue.payoutCount();
+        try pool.refundPosting(e.terms, e.value) {
+            if (e.closed) limitBreach = true;
+            e.closed = true;
+            bool wasBooked = queue.payoutCount() == count + 1;
+            _account(
+                held,
+                e.terms.refundTo,
+                wasBooked ? 0 : e.value,
+                wasBooked ? e.value : 0
+            );
+            refunds += 1;
+        } catch {} // solhint-disable-line no-empty-blocks
+    }
+
+    /// @dev A hash exit's payout through the guards: part at once, part booked, the rest left owed. Never more than
+    ///      asked, and the at-once and booked parts are what the payout and the queue received.
+    function hashExit(uint256 valueSeed, uint8 recipientSeed) external {
+        uint256 held = token.balanceOf(address(pool));
+        if (held == 0) return;
+        uint256 value = (valueSeed % held) + 1;
+        address recipient = recipientSeed % 2 == 0 ? EOA_A : EOA_B;
+        uint256 count = queue.payoutCount();
+        uint256 before = token.balanceOf(recipient);
+        uint256 paid = HashExitPayerPool(payable(address(pool))).payHashExit(
+            address(token),
+            recipient,
+            value
+        );
+        uint256 atOnce = token.balanceOf(recipient) - before;
+        uint256 inQueue = queue.payoutCount() == count + 1
+            ? queue.payout(count).value
+            : 0;
+        if (paid > value || paid != atOnce + inQueue) limitBreach = true;
+        if (paid == 0) return;
+        _account(held, recipient, atOnce, inQueue);
+        hashExitsPaid += paid;
+    }
+
+    /// @dev Mirrors one payout into the window's ghost and checks it against the caps in force.
+    function _account(
+        uint256 held,
+        address recipient,
+        uint256 atOnce,
+        uint256 inQueue
+    ) internal {
+        Window storage w = _touch(held);
+        w.totalOut += atOnce + inQueue;
+        if (inQueue != 0) {
+            bookings.push(Booking(recipient, inQueue, block.timestamp, false));
+            booked += inQueue;
+        }
+        if (atOnce != 0) {
+            w.instantOut += atOnce;
+            paidAtOnce += atOnce;
+            if (w.instantOut > _cap(instantLimit, 200, w)) limitBreach = true;
+        }
+        if (w.totalOut > _cap(dailyLimit, 1_000, w)) limitBreach = true;
+        payouts += 1;
     }
 
     function release(uint256 idSeed) external {
@@ -299,7 +420,7 @@ contract OutflowLedgerInvariant {
         pool = DarkPool(
             address(
                 new ERC1967Proxy(
-                    address(new DarkPool()),
+                    address(new HashExitPayerPool()),
                     abi.encodeCall(DarkPool.initialize, (p))
                 )
             )
@@ -405,6 +526,26 @@ contract OutflowLedgerInvariant {
                 handler.paidAtOnce() == 500e18,
             "a handler vector did not land as expected"
         );
+    }
+
+    /// @dev The hash-exit and refund handlers land too: a hash exit at once, one split across the instant budget and
+    ///      the queue, one booked whole once the instant budget is spent, and an escrow refund after its delay.
+    function test_hashExitAndRefundVectorsLand() public {
+        handler.deposit(4_000e18 - 1);
+        handler.payPosting(100e18 - 1, 0);
+        handler.warp(1 days);
+        handler.hashExit(500e18 - 1, 0);
+        handler.hashExit(1_500e18 - 1, 1);
+        handler.hashExit(1_000e18 - 1, 0);
+        require(
+            handler.hashExitsPaid() == 3_000e18 &&
+                handler.bookingCount() == 2 &&
+                handler.booked() == 2_000e18,
+            "a hash exit vector did not land as expected"
+        );
+        for (uint256 i; i < 6; ++i) handler.warp(25 hours);
+        handler.refundPosting(0);
+        require(handler.refunds() == 1, "the refund did not land");
     }
 
     /// @dev An adversary with notes worth B takes the whole daily limit at the start of every window; an honest exit

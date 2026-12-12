@@ -45,6 +45,9 @@ library OutflowLedger {
     uint256 internal constant WINDOW = 1 days;
     uint256 internal constant INSTANT_FLOOR_BPS = 200;
     uint256 internal constant DAILY_FLOOR_BPS = 1_000;
+    /// @dev The share of each window's daily limit proof-verified payouts leave to hash exits while a main-door hold
+    ///      stands, so a forged proof never takes a window ahead of the owners leaving by the hash door.
+    uint256 internal constant HASH_EXIT_RESERVE_BPS = 5_000;
     uint256 private constant MAX_AMOUNT = type(uint128).max;
     bytes32 private constant UPGRADER_ROLE = keccak256("UPGRADER_ROLE");
     bytes32 private constant FREEZER_ROLE = keccak256("FREEZER_ROLE");
@@ -60,7 +63,7 @@ library OutflowLedger {
         address to,
         uint256 value
     ) external {
-        if (_meter($, asset, to, value)) _book($, asset, to, value);
+        if (_meter($, asset, to, value, false)) _book($, asset, to, value);
     }
 
     /// @dev As `pay`, for a payout a verified statement of `circuitId` stands behind. While the second-proof gate is
@@ -77,7 +80,7 @@ library OutflowLedger {
         uint256 circuitId,
         bytes32[] calldata inputs
     ) external {
-        if (!_meter($, asset, to, value)) return;
+        if (!_meter($, asset, to, value, true)) return;
         address second = v.verifiers[CIRCUIT_DUAL_PROOF];
         if (second != address(0)) {
             _requireSecondProofOpen(e);
@@ -93,12 +96,15 @@ library OutflowLedger {
     ///      never reverting for lack of room. It draws on the asset's window like every payout, and on the hatch meter
     ///      under a soft pause outside a hard pause, but on no closure budget: no pause, freeze or hold stops it. The
     ///      part inside the instant budget pays at once, `feeBps` of that part to `feeTo`; the rest, up to the daily
-    ///      limit, is booked into the exit queue for `to`, but only after the same call paid `to` at once, so a payout
-    ///      that cannot receive never sits in the queue. A refused transfer to `to` pays nothing and returns 0. No
-    ///      second proof applies (a hash exit has no proof statement) and no recipient code gate (the owner bound the
-    ///      payout). Wait bound: with hash exits the asset's only outflow, an owed amount A has left after at most
-    ///      ceil(A / L) windows, L the asset's daily limit as the window computes it, and its booked parts pay one
-    ///      queue delay (at most 72 h) after their window.
+    ///      limit, is booked into the exit queue for `to`, but only after the same call made a transfer to `to` (the
+    ///      at-once part, or a zero-value transfer once the instant budget is spent), so a payout that cannot receive
+    ///      never sits in the queue. A refused transfer to `to` pays nothing and returns 0. No second proof applies (a
+    ///      hash exit has no proof statement) and no recipient code gate (the owner bound the payout). While a
+    ///      main-door hold stands, proof-verified payouts leave HASH_EXIT_RESERVE_BPS of each window's daily limit to
+    ///      hash exits. Wait bound: with hash exits the asset's only outflow, an owed amount A has left after at most
+    ///      ceil(A / L) windows, L the asset's daily limit as the window computes it (ceil(A / I) for a token that
+    ///      refuses zero-value transfers, I its instant budget), and its booked parts pay one queue delay (at most
+    ///      72 h) after their window. Beside proof-verified payouts under a hold, L is at least the reserved share.
     function payHashExit(
         DarkPool.OutflowStorage storage $,
         ExitControls.ExitStorage storage e,
@@ -116,7 +122,7 @@ library OutflowLedger {
             asset,
             amount
         );
-        if (atOnce == 0) return 0;
+        if (part == 0) return 0;
         uint256 fee = (atOnce * feeBps) / BPS;
         if (!_tryTransfer(asset, to, atOnce - fee)) return 0;
         uint256 booked = $.queue == address(0) ? 0 : part - atOnce;
@@ -208,12 +214,14 @@ library OutflowLedger {
     }
 
     /// @dev Pays at once inside the instant budget and returns false, or counts the payout and returns true for the
-    ///      caller to book it, or refuses it.
+    ///      caller to book it, or refuses it. A `proven` payout while a main-door hold stands may fill the window only
+    ///      up to the daily limit less the hash exits' reserved share.
     function _meter(
         DarkPool.OutflowStorage storage $,
         address asset,
         address to,
-        uint256 value
+        uint256 value,
+        bool proven
     ) private returns (bool) {
         DarkPool.OutflowWindow storage w = $.windows[asset];
         _touch(w, IERC20(asset).balanceOf(address(this)));
@@ -222,6 +230,8 @@ library OutflowLedger {
             w.base,
             w.inflow
         );
+        if (proven && $.hold.since != 0)
+            dailyCap -= (dailyCap * HASH_EXIT_RESERVE_BPS) / BPS;
         uint256 total = w.totalOut + value;
         if (total > dailyCap)
             revert DarkPool.DailyOutflowLimitReached(
