@@ -19,6 +19,7 @@ import {
   readPoolHistory,
   restoreAccount,
   trustedKeystores,
+  viewKeystoreAccounts,
 } from "../state";
 import type { KeystoreLeaf } from "../keystore/leaf";
 import {
@@ -223,6 +224,30 @@ describe("restore after a keystore failover", () => {
       [KEYSTORE, 5n],
       [SUCCESSOR, 5n],
     ]);
+  });
+
+  it("rebuilds from a full viewing export's claims the same rows the seed restore finds, in every trusted tree", async () => {
+    const found = await restoreAccount(s.alice, s.history);
+    const claims = [
+      ...new Map(
+        found.keystoreAccounts.map((a) => [
+          `${a.keystore}:${a.n}`,
+          { keystore: a.keystore, n: a.n, accountId: a.leaf.accountId },
+        ]),
+      ).values(),
+    ];
+    expect(claims).toHaveLength(3);
+    expect(
+      await viewKeystoreAccounts(s.alice.fullViewingKey.AK, claims, s.history),
+    ).toEqual(found.keystoreAccounts);
+    const elsewhere = getAddress("0x00000000000000000000000000000000000000a8");
+    expect(
+      await viewKeystoreAccounts(
+        s.alice.fullViewingKey.AK,
+        claims.map((c) => ({ ...c, keystore: elsewhere })),
+        s.history,
+      ),
+    ).toEqual([]);
   });
 
   it("builds the successor's tree as the predecessor's prefix up to the seed root, then its own events", async () => {

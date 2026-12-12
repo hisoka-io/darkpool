@@ -43,3 +43,4 @@ export * from "./invoice.js";
 export * from "./keystoreAccount.js";
 export * from "./scan.js";
 export * from "./wots.js";
+export * from "./exports.js";
