@@ -261,22 +261,22 @@ so a forger gains up to three more windows of L (about 3L) on the first column, 
 
 ## 9. Who holds what
 
-| power                                                            | holder                                      | effect                                                          | how it ends                                   |
-| ---------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------- |
-| cap step up, `liftCaps`                                          | governance (timelock)                       | loosens entry                                                   | public for the whole timelock delay first     |
-| cap step down, deny an asset                                     | guardian                                    | restricts entry                                                 | lifted by governance                          |
-| outflow limits, the exit queue                                   | governance (timelock)                       | sets the rule                                                   | public for the whole timelock delay first     |
-| freeze sunset, freeze key root                                   | governance (timelock)                       | sets the freeze power's end and its secrets                     | the sunset only moves earlier, never to zero  |
-| second verifier: add, activate, remove                           | governor (registry, through its delay)      | turns the second proof gate on, replaces it, or turns it off    | public for the governor's delay first         |
-| soft pause                                                       | guardian (`PAUSER_ROLE`)                    | holds non-exits; exits run under the hatch meter                | lifted by governance                          |
-| unpause                                                          | governance (`DEFAULT_ADMIN_ROLE`, timelock) | ends a soft pause; refused while a hard pause runs              | public for the whole timelock delay first     |
-| hard pause, exit-verifier suspension, second-verifier suspension | security council                            | closes exits (the second verifier: holds booked outflow)        | inside the shared 72 h episode                |
-| lift a hard pause or a freeze's exit hold                        | security council                            | reopens exits early                                             | takes effect at once                          |
-| freeze                                                           | freeze Safe (2-of-3), or a two-share secret | holds non-exits for its window, exits inside the shared episode | lapses by itself; 7-day spacing; dated sunset |
-| end a freeze early (`unfreeze`)                                  | freeze Safe, or governance (timelock)       | ends the window; the exit hold runs to the episode's end        | Safe: 7-day spacing; governance: none         |
-| commit a freeze secret                                           | anyone                                      | records a commitment for a later reveal                         | a commitment raises nothing by itself         |
-| queue release                                                    | anyone                                      | pays a due payout to its recorded recipient                     | none needed                                   |
-| second proof record                                              | anyone with a valid second proof            | lets one booked payout through the gate                         | consumed on use                               |
+| power                                                            | holder                                      | effect                                                                 | how it ends                                   |
+| ---------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------- |
+| cap step up, `liftCaps`                                          | governance (timelock)                       | loosens entry                                                          | public for the whole timelock delay first     |
+| cap step down, deny an asset                                     | guardian                                    | restricts entry                                                        | lifted by governance                          |
+| outflow limits, the exit queue                                   | governance (timelock)                       | sets the rule                                                          | public for the whole timelock delay first     |
+| freeze sunset, freeze key root                                   | governance (timelock)                       | sets the freeze power's end and its secrets                            | the sunset only moves earlier, never to zero  |
+| second verifier: add, activate, remove                           | governor (registry, through its delay)      | turns the second proof gate on, replaces it, or turns it off           | public for the governor's delay first         |
+| soft pause                                                       | guardian (`PAUSER_ROLE`)                    | holds non-exits; exits run under the hatch meter                       | lifted by governance                          |
+| unpause                                                          | governance (`DEFAULT_ADMIN_ROLE`, timelock) | ends a soft pause; refused while a hard pause or a main-door hold runs | public for the whole timelock delay first     |
+| hard pause, exit-verifier suspension, second-verifier suspension | security council                            | closes exits (the second verifier: holds booked outflow)               | inside the shared 72 h episode                |
+| lift a hard pause or a freeze's exit hold                        | security council                            | reopens exits early                                                    | takes effect at once                          |
+| freeze                                                           | freeze Safe (2-of-3), or a two-share secret | holds non-exits for its window, exits inside the shared episode        | lapses by itself; 7-day spacing; dated sunset |
+| end a freeze early (`unfreeze`)                                  | freeze Safe, or governance (timelock)       | ends the window; the exit hold runs to the episode's end               | Safe: 7-day spacing; governance: none         |
+| commit a freeze secret                                           | anyone                                      | records a commitment for a later reveal                                | a commitment raises nothing by itself         |
+| queue release                                                    | anyone                                      | pays a due payout to its recorded recipient                            | none needed                                   |
+| second proof record                                              | anyone with a valid second proof            | lets one booked payout through the gate                                | consumed on use                               |
 
 Role holders: `[[JAY: role holders]]`. Timelock and admin-transfer delays: `[[JAY: testnet delays]]`.
 
@@ -292,10 +292,9 @@ take at most half of each window, so the hash exits always have the other half:
   proof-verified exits wait to the end of the shared closure episode the hold opens or joins, inside the 72 h budget;
   in the episode's cooldown the hold holds non-exits only. One hold per declaration: a second call while it runs
   changes nothing, and a released declaration never raises it again. Governance alone (the timelock) ends it with
-  `releaseMainDoor()`: a pause the hold set lifts, or lapses with a hard pause or freeze still running. The release
-  keys on the hold's own record of whether it set the pause, so a pause the guardian raised afresh during the hold
-  (after governance lifted the hold's pause) lifts with the release too; governance unpauses either way, so this moves
-  no funds. The hash door's other openings (the council's, a Grumpkin canary solved in public) raise the same hold; the
+  `releaseMainDoor()`: a pause the hold set lifts, or lapses with a hard pause or freeze still running, and a pause
+  the hold found in force stays. `unpause` is refused while the hold stands (`MainDoorStillHeld`), so a standing hold
+  always keeps the pool paused and the release is the one way to end it. The hash door's other openings (the council's, a Grumpkin canary solved in public) raise the same hold; the
   pairing canary does not, since the verifiers already fail closed without the pairing.
 - **The reserved half.** While the hold stands, a proof-verified payout (withdraw, withdrawFee, an adaptor withdraw)
   may fill a window only up to half its daily limit (`HASH_EXIT_RESERVE_BPS`, 5,000); a hash exit may fill all of it.

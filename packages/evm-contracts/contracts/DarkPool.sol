@@ -140,6 +140,7 @@ contract DarkPool is
     error NoEmergencyDeclared();
     error EmergencyHoldReleased(uint256 declaredAt);
     error MainDoorNotHeld();
+    error MainDoorStillHeld(uint256 since);
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -617,6 +618,15 @@ contract DarkPool is
     ///         nothing is pending, and no pause stops it: the exit path needs roots over the newest notes.
     function checkpoint() external nonReentrant {
         _treeStorage().tree.checkpoint(_checkpointStorage(), ROOT_EPOCH);
+    }
+
+    /// @dev The soft pause lifts through the linked OutflowLedger, which also keeps a standing main-door hold in force.
+    function _unpause() internal override {
+        OutflowLedger.unpause(
+            _outflowStorage(),
+            _exitStorage(),
+            _pausableStorage()
+        );
     }
 
     function _requireSecurityCouncil(address account) internal view override {

@@ -204,6 +204,24 @@ library OutflowLedger {
         _holdMainDoor($.hold, e, p, declaredAt);
     }
 
+    /// @dev ExitControls.unpause on the pool: lifts the soft pause as `_unpause` does, refused while a hard pause runs
+    ///      or a main-door hold stands, so the hold ends only through `releaseMainDoor` and a standing hold always
+    ///      keeps the pool paused.
+    function unpause(
+        DarkPool.OutflowStorage storage $,
+        ExitControls.ExitStorage storage e,
+        PausableUpgradeable.PausableStorage storage p
+    ) external {
+        uint256 until = e.hardPausedUntil;
+        if (block.timestamp < until) revert ExitControls.HardPauseActive(until);
+        uint256 since = $.hold.since;
+        if (since != 0) revert DarkPool.MainDoorStillHeld(since);
+        if (!DarkPool(payable(address(this))).paused())
+            revert PausableUpgradeable.ExpectedPause();
+        p._paused = false;
+        emit PausableUpgradeable.Unpaused(msg.sender);
+    }
+
     /// @dev Ends the main-door hold for a closed hash-door opening; returns false when none runs.
     function releaseMainDoorFor(
         DarkPool.OutflowStorage storage $,

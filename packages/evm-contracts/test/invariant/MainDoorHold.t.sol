@@ -8,7 +8,7 @@ import {GuardsFixture} from "./GuardsFixture.sol";
 /**
  * @dev The main-door hold on a stub-verified pool bound to a real verifier registry: raised by anyone once the
  *      registry declares a cryptographic emergency, once per declaration; non-exits held while it runs, exits inside
- *      the shared closure episode; ended by governance alone.
+ *      the shared closure episode; ended by governance alone, through the release and never through an unpause.
  */
 contract MainDoorHoldTest is GuardsFixture {
     uint256 internal constant EPISODE = 72 hours;
@@ -106,6 +106,118 @@ contract MainDoorHoldTest is GuardsFixture {
             !ok && selectorOf(err) == DarkPool.MainDoorNotHeld.selector,
             "released twice"
         );
+    }
+
+    function _expectUnpauseHeld(uint256 since) internal {
+        (bool ok, bytes memory err) = address(pool).call(
+            abi.encodeCall(pool.unpause, ())
+        );
+        require(
+            !ok &&
+                keccak256(err) ==
+                keccak256(
+                    abi.encodeWithSelector(
+                        DarkPool.MainDoorStillHeld.selector,
+                        since
+                    )
+                ),
+            "governance unpaused under a standing hold"
+        );
+        require(pool.paused(), "the pool left its pause under the hold");
+    }
+
+    /// @dev Past the episode no hard pause refuses the unpause; the standing hold does, and only the release ends it.
+    function test_unpauseRefusedWhileTheHoldStands() public {
+        _declare();
+        uint256 t0 = block.timestamp;
+        _hold();
+        vm.warp(t0 + EPISODE);
+        _expectUnpauseHeld(t0);
+        require(
+            selectorOf(tryDeposit(1e18)) ==
+                bytes4(keccak256("EnforcedPause()")),
+            "a deposit passed the hold after the refused unpause"
+        );
+        guards.releaseMainDoor();
+        require(!pool.paused(), "release left the hold's pause");
+        require(
+            tryDeposit(1e18).length == 0,
+            "a deposit refused after release"
+        );
+    }
+
+    /// @dev A hold raised in the episode's cooldown holds no exit, so no hard pause stands to refuse the unpause.
+    function test_unpauseRefusedForAHoldInTheCooldown() public {
+        vm.prank(COUNCIL);
+        pool.hardPause();
+        vm.prank(COUNCIL);
+        pool.liftHardPause();
+        _declare();
+        uint256 t0 = block.timestamp;
+        _hold();
+        require(
+            withdrawErr(EOA, 1e18).length == 0,
+            "the cooldown hold held an exit"
+        );
+        _expectUnpauseHeld(t0);
+        guards.releaseMainDoor();
+        require(!pool.paused(), "release left the hold's pause");
+    }
+
+    /// @dev A pause the hold found stays through the hold and the release; the unpause then ends it as before.
+    function test_unpauseRefusedOverAPauseTheHoldFound() public {
+        vm.prank(GUARDIAN);
+        pool.pause();
+        _declare();
+        uint256 t0 = block.timestamp;
+        _hold();
+        (, , bool pausedByHold) = guards.mainDoorHold();
+        require(!pausedByHold, "the guardian's pause is not the hold's");
+        vm.warp(t0 + EPISODE);
+        _expectUnpauseHeld(t0);
+        guards.releaseMainDoor();
+        require(pool.paused(), "release lifted a pause the hold found");
+        pool.unpause();
+        require(!pool.paused(), "unpause after the release");
+    }
+
+    /// @dev With no hold the unpause keeps its other refusals: under a running hard pause, and with no pause in force
+    ///      (a hard pause's lapsed soft pause included).
+    function test_unpauseKeepsTheHardPauseAndNeedsAPause() public {
+        bytes4 expectedPause = bytes4(keccak256("ExpectedPause()"));
+        (bool ok, bytes memory err) = address(pool).call(
+            abi.encodeCall(pool.unpause, ())
+        );
+        require(
+            !ok && selectorOf(err) == expectedPause,
+            "unpaused an unpaused pool"
+        );
+        uint256 t0 = block.timestamp;
+        vm.prank(COUNCIL);
+        pool.hardPause();
+        (ok, err) = address(pool).call(abi.encodeCall(pool.unpause, ()));
+        require(
+            !ok &&
+                keccak256(err) ==
+                keccak256(
+                    abi.encodeWithSelector(
+                        ExitControls.HardPauseActive.selector,
+                        t0 + EPISODE
+                    )
+                ),
+            "unpaused under a running hard pause"
+        );
+        require(pool.paused(), "the hard pause's soft pause lifted");
+        vm.warp(t0 + EPISODE);
+        (ok, err) = address(pool).call(abi.encodeCall(pool.unpause, ()));
+        require(
+            !ok && selectorOf(err) == expectedPause,
+            "unpaused a lapsed pause"
+        );
+        vm.prank(GUARDIAN);
+        pool.pause();
+        pool.unpause();
+        require(!pool.paused(), "unpause left the guardian's pause");
     }
 
     /// @dev Released while the episode it opened still runs: the pause lapses with the exit hold instead of lifting
