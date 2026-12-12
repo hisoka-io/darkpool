@@ -156,6 +156,9 @@ export interface RegisteredAccount extends LandedAction {
   readonly slot: bigint;
 }
 
+/** Head reads, one receipt poll apart, a sync waits for the node to reach this session's last landed block. */
+const HEAD_READS = 30;
+
 const randomSlot = (): bigint => {
   const bytes = new Uint8Array(4);
   globalThis.crypto.getRandomValues(bytes);
@@ -171,6 +174,8 @@ export class HowlClient {
   readonly #submitter: DirectSubmitter;
   readonly #from: string;
   #attempts: PaymentAttemptLog | null = null;
+  /** The highest block an action of this session landed in: a sync reads at least to it. */
+  #landedThrough = 0;
 
   private constructor(
     deps: ClientDeps,
@@ -245,10 +250,31 @@ export class HowlClient {
     return new Contract(address, KEYSTORE_ABI, this.#deps.provider);
   }
 
+  /** The chain head read straight from the node (a provider's cached block number can trail a receipt it just
+   *  returned), waiting while it trails `floor`. */
+  async #headAtLeast(floor: number): Promise<number> {
+    for (let read = 0; read < HEAD_READS; read++) {
+      const head = Number(
+        BigInt(
+          (await this.#deps.provider.send("eth_blockNumber", [])) as string,
+        ),
+      );
+      if (head >= floor) return head;
+      await new Promise((resolve) =>
+        setTimeout(resolve, this.#deps.receiptPollMs),
+      );
+    }
+    throw new ClientError(
+      "CHAIN_STATE",
+      `the node's head stays below block ${floor}, where this session's last action landed; check the RPC serves one chain`,
+      { block: floor.toString() },
+    );
+  }
+
   /** Reads the history to the latest block and restores the wallet from the seed against it. */
   async sync(): Promise<ClientState> {
     const { config, provider, logSpan } = this.#deps;
-    const block = await provider.getBlockNumber();
+    const block = await this.#headAtLeast(this.#landedThrough);
     const rootAt = async (keystore: string): Promise<bigint> =>
       BigInt(
         await this.#keystore(keystore).getFunction("currentRoot")({
@@ -415,6 +441,7 @@ export class HowlClient {
         `${what} transaction ${tx.hash} did not succeed`,
         { txHash: tx.hash },
       );
+    this.#landedThrough = Math.max(this.#landedThrough, receipt.blockNumber);
     return {
       txHash: tx.hash,
       blockNumber: receipt.blockNumber,
@@ -472,6 +499,7 @@ export class HowlClient {
         `no receipt for the included ${statement} ${outcome.txHash}`,
         { txHash: outcome.txHash },
       );
+    this.#landedThrough = Math.max(this.#landedThrough, outcome.blockNumber);
     return {
       action: statement,
       txHash: outcome.txHash,

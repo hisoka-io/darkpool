@@ -488,12 +488,24 @@ async function exitState(pool: DarkPool) {
   return { hardPausedUntil, nextHardPauseAt, closureEndsAt, suspendedExits };
 }
 
+/** Reads of "latest" the provider may answer from its short block cache before a mined block shows. */
+const FRESH_READS = 10;
+const FRESH_READ_MS = 300;
+
+/** Mines one block stamped `target` (or one second past the latest, if later), and waits until "latest" reads it,
+ *  so a proof built right after the warp takes its time from that block. */
 async function warpTo(target: bigint): Promise<void> {
-  const delta = target - (await chainNow());
-  if (delta > 0n) {
-    await ethers.provider.send("evm_increaseTime", [Number(delta)]);
-  }
+  const now = await chainNow();
+  const stamp = target > now ? target : now + 1n;
+  await ethers.provider.send("evm_setNextBlockTimestamp", [Number(stamp)]);
   await ethers.provider.send("evm_mine", []);
+  for (let i = 0; i < FRESH_READS; i++) {
+    if ((await chainNow()) >= stamp) return;
+    await new Promise((resolve) => setTimeout(resolve, FRESH_READ_MS));
+  }
+  throw new RehearsalMismatch(
+    `the block mined at ${stamp} is not the latest after ${FRESH_READS} reads`,
+  );
 }
 
 async function blockTime(txHash: string): Promise<bigint> {
