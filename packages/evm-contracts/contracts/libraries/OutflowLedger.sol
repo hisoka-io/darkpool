@@ -16,6 +16,11 @@ import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol"
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 
+/// @dev The verifier registry's declaration the main-door hold keys on.
+interface IEmergencyDeclaration {
+    function cryptographicEmergencySince() external view returns (uint64);
+}
+
 /**
  * @title OutflowLedger
  * @notice The pool's exit guards: the outflow meters, the shared closure episode and the freeze. The always-on
@@ -24,7 +29,9 @@ import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/Pau
  *         it, up to the daily limit, the payout is booked into the exit queue and paid after the queue's fixed delay;
  *         beyond the daily limit it waits for the next window. Every entry credits its window, so capital that leaves
  *         and comes back in the same window frees the room it took. The meter counts the window's cumulative outflow,
- *         never the size of one payout. Under a soft pause the hatch meter also applies (`meterHatchOutflow`).
+ *         never the size of one payout. Under a soft pause the hatch meter also applies (`meterHatchOutflow`). A
+ *         declared cryptographic emergency holds the main door (`holdMainDoor`), and the hash-only exit pays through
+ *         the same windows (`payHashExit`).
  * @dev A linked library DarkPool and DarkPoolAdmin delegatecall, on the typed storage pointers DarkPool passes. Floors:
  *      whatever governance configures, the instant budget is at least INSTANT_FLOOR_BPS and the daily limit at least
  *      DAILY_FLOOR_BPS of the asset's pool balance at the window's first touch. A recipient with code (an adaptor, a
@@ -80,6 +87,124 @@ library OutflowLedger {
             delete $.secondProofs[word];
         }
         _book($, asset, to, value);
+    }
+
+    /// @dev Pays a hash-only exit's `amount` of `asset` to `to` as far as the guards allow and returns what it paid,
+    ///      never reverting for lack of room. It draws on the asset's window like every payout, and on the hatch meter
+    ///      under a soft pause outside a hard pause, but on no closure budget: no pause, freeze or hold stops it. The
+    ///      part inside the instant budget pays at once, `feeBps` of that part to `feeTo`; the rest, up to the daily
+    ///      limit, is booked into the exit queue for `to`, but only after the same call paid `to` at once, so a payout
+    ///      that cannot receive never sits in the queue. A refused transfer to `to` pays nothing and returns 0. No
+    ///      second proof applies (a hash exit has no proof statement) and no recipient code gate (the owner bound the
+    ///      payout). Wait bound: with hash exits the asset's only outflow, an owed amount A has left after at most
+    ///      ceil(A / L) windows, L the asset's daily limit as the window computes it, and its booked parts pay one
+    ///      queue delay (at most 72 h) after their window.
+    function payHashExit(
+        DarkPool.OutflowStorage storage $,
+        ExitControls.ExitStorage storage e,
+        address asset,
+        address to,
+        uint256 amount,
+        address feeTo,
+        uint256 feeBps
+    ) external returns (uint256 paid) {
+        DarkPool.OutflowWindow storage w = $.windows[asset];
+        (uint256 atOnce, uint256 part, bool hatch) = _hashExitRoom(
+            $,
+            e,
+            w,
+            asset,
+            amount
+        );
+        if (atOnce == 0) return 0;
+        uint256 fee = (atOnce * feeBps) / BPS;
+        if (!_tryTransfer(asset, to, atOnce - fee)) return 0;
+        uint256 booked = $.queue == address(0) ? 0 : part - atOnce;
+        paid = atOnce + booked;
+        w.instantOut = SafeCast.toUint128(w.instantOut + atOnce);
+        w.totalOut = SafeCast.toUint128(w.totalOut + paid);
+        if (hatch) _countHatch(e, asset, paid);
+        if (fee != 0) IERC20(asset).safeTransfer(feeTo, fee);
+        if (booked != 0) _book($, asset, to, booked);
+    }
+
+    /// @dev A hash exit's share of the window: what pays at once (inside the instant budget), what it may take in all
+    ///      (inside the daily limit and, under a soft pause outside a hard pause, the hatch), and whether the hatch
+    ///      applies.
+    function _hashExitRoom(
+        DarkPool.OutflowStorage storage $,
+        ExitControls.ExitStorage storage e,
+        DarkPool.OutflowWindow storage w,
+        address asset,
+        uint256 amount
+    ) private returns (uint256 atOnce, uint256 part, bool hatch) {
+        _touch(w, IERC20(asset).balanceOf(address(this)));
+        (uint256 instantCap, uint256 dailyCap) = _caps(
+            $.limits[asset],
+            w.base,
+            w.inflow
+        );
+        part = _min(amount, _room(dailyCap, w.totalOut));
+        hatch =
+            block.timestamp >= e.hardPausedUntil &&
+            DarkPool(payable(address(this))).paused();
+        if (hatch) {
+            (, uint256 used, uint256 cap) = _hatchFlow(e, asset);
+            part = _min(part, cap - used);
+        }
+        atOnce = _min(part, _room(instantCap, w.instantOut));
+    }
+
+    function _countHatch(
+        ExitControls.ExitStorage storage e,
+        address asset,
+        uint256 value
+    ) private {
+        (uint256 base, uint256 used, ) = _hatchFlow(e, asset);
+        e.flows[asset] = ExitControls.HatchFlow({
+            base: base,
+            used: used + value,
+            epoch: e.pauseEpoch,
+            window: uint64(block.timestamp / HATCH_WINDOW)
+        });
+    }
+
+    /// @dev A transfer that reports refusal instead of reverting: a call that fails, returns false, or reaches no code.
+    function _tryTransfer(
+        address asset,
+        address to,
+        uint256 value
+    ) private returns (bool) {
+        (bool ok, bytes memory ret) = asset.call(
+            abi.encodeCall(IERC20.transfer, (to, value))
+        );
+        return
+            ok &&
+            (
+                ret.length == 0
+                    ? asset.code.length != 0
+                    : abi.decode(ret, (bool))
+            );
+    }
+
+    /// @dev Holds the main door for a hash-door opening: keyed on the registry's declaration `declaredAt` when the
+    ///      opening comes from it, zero for an opening no declaration keys (the council's, a canary's).
+    function holdMainDoorFor(
+        DarkPool.OutflowStorage storage $,
+        ExitControls.ExitStorage storage e,
+        PausableUpgradeable.PausableStorage storage p,
+        uint64 declaredAt
+    ) external {
+        _holdMainDoor($.hold, e, p, declaredAt);
+    }
+
+    /// @dev Ends the main-door hold for a closed hash-door opening; returns false when none runs.
+    function releaseMainDoorFor(
+        DarkPool.OutflowStorage storage $,
+        ExitControls.ExitStorage storage e,
+        PausableUpgradeable.PausableStorage storage p
+    ) external returns (bool) {
+        return _releaseMainDoor($.hold, $.freeze, e, p);
     }
 
     /// @dev Pays at once inside the instant budget and returns false, or counts the payout and returns true for the
@@ -320,6 +445,23 @@ library OutflowLedger {
             emit ExitControls.FreezeKeyRootSet(keyRoot);
             return "";
         }
+        if (selector == IPoolGuards.holdMainDoor.selector) {
+            uint64 declaredAt = IEmergencyDeclaration(v.registry)
+                .cryptographicEmergencySince();
+            if (declaredAt == 0) revert DarkPool.NoEmergencyDeclared();
+            _holdMainDoor($.hold, e, p, declaredAt);
+            return "";
+        }
+        if (selector == IPoolGuards.releaseMainDoor.selector) {
+            _requireRole(UPGRADER_ROLE);
+            if (!_releaseMainDoor($.hold, f, e, p))
+                revert DarkPool.MainDoorNotHeld();
+            return "";
+        }
+        if (selector == IPoolGuards.mainDoorHold.selector) {
+            DarkPool.MainDoorHold storage h = $.hold;
+            return abi.encode(h.since, h.declaredAt, h.pausedByHold);
+        }
         if (selector == IPoolGuards.outflowRemaining.selector)
             return _outflowRemaining($, abi.decode(args, (address)));
         if (selector == IPoolGuards.hatchRemaining.selector)
@@ -453,6 +595,73 @@ library OutflowLedger {
                 f.nextAt,
                 f.until
             );
+    }
+
+    /// @dev Raises the hold: the soft pause stands while it runs (a lapsing pause found in force stops lapsing), and
+    ///      proof-verified exits wait to the end of the closure episode it opens or joins, unless a hard pause already
+    ///      holds them or the episode's cooldown runs. A declaration's hold is raised once: while it runs a second
+    ///      call changes nothing, and once released that declaration never raises it again.
+    function _holdMainDoor(
+        DarkPool.MainDoorHold storage h,
+        ExitControls.ExitStorage storage e,
+        PausableUpgradeable.PausableStorage storage p,
+        uint64 declaredAt
+    ) private {
+        if (declaredAt != 0) {
+            if (h.declaredAt == declaredAt) {
+                if (h.since != 0) return;
+                revert DarkPool.EmergencyHoldReleased(declaredAt);
+            }
+            h.declaredAt = declaredAt;
+        }
+        if (h.since != 0) return;
+        h.since = uint64(block.timestamp);
+        if (DarkPool(payable(address(this))).paused()) {
+            h.pausedByHold = false;
+            h.foundLapsing = e.softPauseLapses;
+        } else {
+            p._paused = true;
+            unchecked {
+                ++e.pauseEpoch;
+            }
+            emit PausableUpgradeable.Paused(msg.sender);
+            h.pausedByHold = true;
+            h.foundLapsing = false;
+        }
+        e.softPauseLapses = false;
+        if (
+            block.timestamp >= e.hardPausedUntil &&
+            (block.timestamp < e.closureEndsAt ||
+                block.timestamp >= e.nextHardPauseAt)
+        ) _holdExits(e);
+        emit DarkPool.MainDoorHeld(msg.sender, declaredAt, e.hardPausedUntil);
+    }
+
+    /// @dev Ends the hold. A pause the hold set, or a lapsing one it found, lapses with a hard pause or freeze still
+    ///      running and otherwise lifts now; any other pause stays. Returns false when no hold runs.
+    function _releaseMainDoor(
+        DarkPool.MainDoorHold storage h,
+        DarkPool.FreezeState storage f,
+        ExitControls.ExitStorage storage e,
+        PausableUpgradeable.PausableStorage storage p
+    ) private returns (bool) {
+        if (h.since == 0) return false;
+        bool lapsing = h.pausedByHold || h.foundLapsing;
+        h.since = 0;
+        h.pausedByHold = false;
+        h.foundLapsing = false;
+        if (lapsing) {
+            if (
+                block.timestamp < e.hardPausedUntil || block.timestamp < f.until
+            ) {
+                e.softPauseLapses = true;
+            } else if (p._paused) {
+                p._paused = false;
+                emit PausableUpgradeable.Unpaused(msg.sender);
+            }
+        }
+        emit DarkPool.MainDoorReleased(msg.sender);
+        return true;
     }
 
     /// @dev Opens or joins the closure episode and holds every exit to its end.
@@ -591,6 +800,10 @@ library OutflowLedger {
 
     function _max(uint256 a, uint256 b) private pure returns (uint256) {
         return a > b ? a : b;
+    }
+
+    function _min(uint256 a, uint256 b) private pure returns (uint256) {
+        return a < b ? a : b;
     }
 
     function _capped(uint256 amount) private pure returns (uint256) {

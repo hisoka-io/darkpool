@@ -17,6 +17,10 @@ import {LibPoseidon2Yul} from "../../contracts/Poseidon/LibPoseidon2Yul.sol";
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER} from "../../contracts/libraries/CircuitIds.sol";
 import {HonkVerifier} from "../../contracts/verifiers/KeystoreRegisterVerifier.sol";
 import {StubStatements} from "./StubStatements.sol";
+import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
+import {ExitQueue} from "../../contracts/exit/ExitQueue.sol";
+import {ExitControls} from "../../contracts/exit/ExitControls.sol";
+import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 interface HashExitVm {
@@ -132,6 +136,19 @@ contract PrecompileUser {
     }
 }
 
+/// @dev A pairing precompile whose answer a test sets: 0 is a wrong answer, 1 the right one.
+contract SetPairing {
+    uint256 public answer;
+
+    function set(uint256 a) external {
+        answer = a;
+    }
+
+    fallback(bytes calldata) external returns (bytes memory) {
+        return abi.encode(answer);
+    }
+}
+
 /// @dev A pairing precompile that answers 0 to a valid pairing.
 contract WrongPairing {
     fallback(bytes calldata) external returns (bytes memory) {
@@ -175,6 +192,13 @@ contract HashExitTest {
     /// @dev The scalar below Grumpkin's order with the most set bits (253): the dearest double-and-add.
     uint256 internal constant W_WORST = (uint256(1) << 253) - 1;
     uint256 internal constant VALUE = 1 ether;
+    /// @dev DarkPoolHashExitHarness.CANARY_X and CANARY_Y, the canary point a deployment uses.
+    uint256 internal constant CANARY_X =
+        13903906268057218735437516819473073097403025106818911175966298069762925047388;
+    uint256 internal constant CANARY_Y =
+        3443558202865421321508759487088398039420622876972449810127795010152347510614;
+    /// @dev The log of the canary point a test harness takes instead, so the opening can be shown.
+    uint256 internal constant TEST_CANARY_LOG = 0x5eed;
 
     bytes32 internal constant TREE_LOCATION =
         0xbdd00c81e71bd165e3ff2099ca204334ffd58a8d7225a33b4761542b7a86e200;
@@ -248,6 +272,16 @@ contract HashExitTest {
         address pairing,
         uint256 c
     ) internal returns (DarkPoolHashExitHarness p) {
+        return _deployPool(pairing, c, CANARY_X);
+    }
+
+    /// @dev A harness on `pairing` with compliance scalar `c` and canary x `canaryX`; its outflow limits for the test
+    ///      token are past any balance a test holds, so a test that is not about the room pays in full.
+    function _deployPool(
+        address pairing,
+        uint256 c,
+        uint256 canaryX
+    ) internal returns (DarkPoolHashExitHarness p) {
         cScalar = c;
         (cX, cY) = _mulG(c);
         DarkPool.InitParams memory init = DarkPool.InitParams({
@@ -274,7 +308,7 @@ contract HashExitTest {
             hardPauser: COUNCIL
         });
         address impl = address(
-            new DarkPoolHashExitHarness(address(registry), pairing)
+            new DarkPoolHashExitHarness(address(registry), pairing, canaryX)
         );
         p = DarkPoolHashExitHarness(
             address(
@@ -284,6 +318,30 @@ contract HashExitTest {
                 )
             )
         );
+        IPoolGuards(address(p)).setOutflowLimits(
+            address(token),
+            type(uint128).max,
+            type(uint128).max
+        );
+    }
+
+    /// @dev Opens the next outflow window with `r` as both its instant budget and its daily limit, which a test's
+    ///      pool balance keeps above both floors.
+    function _room(uint128 r) internal {
+        vm.warp((block.timestamp / 1 days + 1) * 1 days);
+        IPoolGuards(address(pool)).setOutflowLimits(address(token), r, r);
+        (uint256 instant, uint256 total, ) = IPoolGuards(address(pool))
+            .outflowRemaining(address(token));
+        require(instant == r && total == r, "room above a floor");
+    }
+
+    /// @dev Ends the main-door hold the opening raised (governance) and moves past the end of the closure episode it
+    ///      opened, leaving the opening standing: the pool takes notes again and the main door pays.
+    function _releaseHold() internal {
+        IPoolGuards(address(pool)).releaseMainDoor();
+        (uint256 heldUntil, , , , , , ) = IPoolGuards(address(pool))
+            .exitState();
+        if (heldUntil > block.timestamp) vm.warp(heldUntil);
     }
 
     // ---- wallet side (test only; packages/wallets/src/keys/wots.ts is the production form) ----
@@ -716,15 +774,16 @@ contract HashExitTest {
         _pathNow(e);
         uint256 nf = _hashExit(e, PAYOUT);
         _eq(nf, _nullifierOf(e), "the circuit's nullifier");
+        _later(e);
+        vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
+        _hashExit(e, PAYOUT);
+        _releaseHold();
         bytes32[] memory w = _withdrawStatement(nf);
         bytes32[] memory t = _transferStatement(nf);
         vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
         _withdraw(w);
         vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
         _transfer(t);
-        _later(e);
-        vm.expectRevert(DarkPool.NullifierAlreadySpent.selector);
-        _hashExit(e, PAYOUT);
         _eq(token.balanceOf(WITHDRAW_TO), 0, "main door paid nothing");
         _eq(token.balanceOf(PAYOUT), VALUE, "paid once");
     }
@@ -770,6 +829,7 @@ contract HashExitTest {
     function test_note_inserted_after_the_opening_is_refused() public {
         _note(7, 1);
         _open();
+        _releaseHold();
         (Exit memory e, ) = _note(8, 2);
         pool.checkpoint();
         _pathNow(e);
@@ -785,6 +845,7 @@ contract HashExitTest {
         (Exit memory e, ) = _note(9, 1);
         _open();
         (uint64 openedAt, , ) = pool.hashExitOpening();
+        _releaseHold();
         vm.warp(block.timestamp + 1 hours);
         _note(10, 2);
         pool.checkpoint();
@@ -807,6 +868,7 @@ contract HashExitTest {
     function test_cutoff_never_moves_later() public {
         _note(11, 1);
         _open();
+        _releaseHold();
         _note(12, 2);
         vm.warp(block.timestamp + 1 days);
         _open();
@@ -887,7 +949,7 @@ contract HashExitTest {
     // ---- who opens the door ----
 
     function test_registry_declaration_opens_the_door() public {
-        vm.expectRevert(DarkPoolHashExitHarness.NoEmergencyDeclared.selector);
+        vm.expectRevert(DarkPool.NoEmergencyDeclared.selector);
         pool.openFromRegistry();
         vm.prank(THIEF);
         vm.expectRevert();
@@ -1088,10 +1150,10 @@ contract HashExitTest {
         _hashExit(e1, PAYOUT);
         _eq(token.balanceOf(RELAYER), 0.05 ether, "the signed exit's fee");
         _later(e2);
-        pool.setExitRoom(true, 0.4 ether);
+        _room(0.4 ether);
         vm.prank(THIEF);
         uint256 nf = _hashExit(e2, address(0));
-        pool.setExitRoom(false, 0);
+        _room(type(uint128).max);
         vm.prank(THIEF);
         pool.releaseClaim(nf, wl.rk, address(0), asset, 0.6 ether);
         _eq(token.balanceOf(THIEF), 0, "no fee off the stored binding");
@@ -1261,6 +1323,7 @@ contract HashExitTest {
         e.n.sharedX = mulmod(x, _invMod(mulmod(z, z, FR)), FR);
         vm.expectRevert(HashExitLib.SharedPointMismatch.selector);
         _hashExit(e, PAYOUT);
+        _releaseHold();
         _withdraw(_withdrawStatement(honest));
         _eq(token.balanceOf(PAYOUT), 0, "hash door paid nothing");
         _eq(token.balanceOf(WITHDRAW_TO), VALUE, "paid once, by the main door");
@@ -1396,20 +1459,29 @@ contract HashExitTest {
 
     // ---- the window: a note larger than the room still leaves ----
 
+    /// @dev The window's room pays at once and the rest stays owed; with the hash door the asset's only outflow,
+    ///      the rest leaves within ceil(owed / L) windows (L = 0.1 here), the bound payHashExit states.
     function test_note_larger_than_the_room_leaves_in_parts() public {
         (Exit memory e, Wallet memory wl) = _note(37, 1);
         _open();
+        _releaseHold();
         _pathNow(e);
-        pool.setExitRoom(true, 0);
+        _room(0.1 ether);
         uint256 nf = _hashExit(e, PAYOUT);
-        require(pool.isNullifierSpent(bytes32(nf)), "secured with no room");
-        uint256 owed = VALUE;
-        for (uint256 day; day < 10; ++day) {
-            pool.setExitRoom(true, 0.1 ether);
+        require(pool.isNullifierSpent(bytes32(nf)), "secured");
+        _eq(token.balanceOf(PAYOUT), 0.1 ether, "the window's room at once");
+        uint256 owed = VALUE - 0.1 ether;
+        pool.releaseClaim(nf, wl.rk, address(0), asset, owed);
+        _eq(token.balanceOf(PAYOUT), 0.1 ether, "a spent window pays no more");
+        uint256 windows;
+        while (owed != 0) {
+            _room(0.1 ether);
             vm.prank(RELAYER);
             pool.releaseClaim(nf, wl.rk, address(0), asset, owed);
-            owed -= 0.1 ether;
+            owed = VALUE - token.balanceOf(PAYOUT);
+            ++windows;
         }
+        _eq(windows, 9, "ceil(0.9 / 0.1) windows");
         _eq(token.balanceOf(PAYOUT), VALUE, "paid in full");
         require(pool.claimOf(nf) == bytes32(0), "claim cleared");
         vm.expectRevert(
@@ -1425,9 +1497,9 @@ contract HashExitTest {
         (Exit memory e, Wallet memory wl) = _note(38, 1);
         _open();
         _pathNow(e);
-        pool.setExitRoom(true, 0.4 ether);
+        _room(0.4 ether);
         uint256 nf = _hashExit(e, PAYOUT);
-        pool.setExitRoom(false, 0);
+        _room(type(uint128).max);
         vm.expectRevert(
             abi.encodeWithSelector(
                 DarkPoolHashExitHarness.ClaimMismatch.selector,
@@ -1459,6 +1531,194 @@ contract HashExitTest {
         pool.bindPayout(_signed(wl, 1, 0, PAYOUT2), PAYOUT2);
         pool.releaseClaim(nf, wl.rk, address(0), asset, VALUE);
         _eq(token.balanceOf(PAYOUT2), VALUE, "rebound payout");
+    }
+
+    // ---- the main-door hold, the canaries, closing and re-arming ----
+
+    function test_council_opening_holds_the_main_door() public {
+        (Exit memory e, ) = _note(120, 1);
+        (Exit memory kept, ) = _note(121, 2);
+        _open();
+        (uint256 since, uint256 declaredAt, bool pausedByHold) = IPoolGuards(
+            address(pool)
+        ).mainDoorHold();
+        _eq(since, block.timestamp, "held from the opening");
+        _eq(declaredAt, 0, "no declaration keys the council's hold");
+        require(pausedByHold && pool.paused(), "non-exits held");
+        bytes32[] memory t = _transferStatement(_nullifierOf(kept));
+        bytes32[] memory w = _withdrawStatement(_nullifierOf(kept));
+        (uint256 heldUntil, , , , , , ) = IPoolGuards(address(pool))
+            .exitState();
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        _transfer(t);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ExitControls.HardPauseActive.selector,
+                heldUntil
+            )
+        );
+        _withdraw(w);
+        _pathNow(e);
+        _hashExit(e, PAYOUT);
+        _eq(
+            token.balanceOf(PAYOUT),
+            VALUE,
+            "the hash door pays under the hold"
+        );
+        vm.prank(COUNCIL);
+        vm.expectRevert();
+        IPoolGuards(address(pool)).releaseMainDoor();
+        _releaseHold();
+        require(!pool.paused(), "the hold's pause lifts");
+        vm.expectRevert(DarkPool.MainDoorNotHeld.selector);
+        _releaseHold();
+    }
+
+    function test_registry_opening_keys_the_hold_on_its_declaration() public {
+        _note(122, 1);
+        registry.declareCryptographicEmergency();
+        uint256 since = block.timestamp;
+        vm.prank(THIEF);
+        pool.openFromRegistry();
+        (uint256 heldSince, uint256 declaredAt, ) = IPoolGuards(address(pool))
+            .mainDoorHold();
+        _eq(heldSince, block.timestamp, "held");
+        _eq(declaredAt, since, "keyed on the declaration");
+        pool.openFromRegistry();
+        vm.prank(THIEF);
+        vm.expectRevert();
+        pool.closeHashDoor();
+        pool.closeHashDoor();
+        (heldSince, , ) = IPoolGuards(address(pool)).mainDoorHold();
+        _eq(heldSince, 0, "closing released the hold");
+        (uint64 openedAt, , ) = pool.hashExitOpening();
+        _eq(openedAt, 0, "closed");
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DarkPool.EmergencyHoldReleased.selector,
+                since
+            )
+        );
+        pool.openFromRegistry();
+    }
+
+    function test_governor_close_rearms_with_a_new_cutoff() public {
+        _note(123, 1);
+        _open();
+        (, , uint64 first) = pool.hashExitOpening();
+        pool.closeHashDoor();
+        (uint256 heldUntil, , , , , , ) = IPoolGuards(address(pool))
+            .exitState();
+        vm.warp(heldUntil);
+        (Exit memory later, ) = _note(124, 2);
+        _open();
+        (, , uint64 second) = pool.hashExitOpening();
+        require(second > first, "a new record with its own cutoff");
+        _releaseHold();
+        _pathNow(later);
+        _hashExit(later, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), VALUE, "a note between openings leaves");
+    }
+
+    function test_grumpkin_canary_point_is_the_documented_hash_to_curve()
+        public
+        pure
+    {
+        uint256 p = Grumpkin.P;
+        uint256 seed = uint256(keccak256("hisoka.howl.canary")) % p;
+        for (uint256 i; i < 4; ++i) {
+            uint256 x = seed + i;
+            uint256 rhs = addmod(mulmod(mulmod(x, x, p), x, p), p - 17, p);
+            require(_powMod(rhs, (p - 1) / 2, p) == p - 1, "a lower i fits");
+        }
+        _eq(seed + 4, CANARY_X, "x = seed + 4");
+        require(Grumpkin.isOnCurve(CANARY_X, CANARY_Y), "on the curve");
+        _eq(CANARY_Y % 2, 0, "even root");
+    }
+
+    function test_grumpkin_canary_opens_on_a_shown_log_and_never_closes()
+        public
+    {
+        (uint256 hx, ) = _mulG(TEST_CANARY_LOG);
+        DarkPoolHashExitHarness p = _deployPool(address(0x08), KAT_C, hx);
+        vm.expectRevert(DarkPoolHashExitHarness.NotACanarySolution.selector);
+        p.openOnGrumpkinCanary(TEST_CANARY_LOG + 1);
+        vm.prank(THIEF);
+        p.openOnGrumpkinCanary(TEST_CANARY_LOG);
+        (uint64 openedAt, uint8 by, ) = p.hashExitOpening();
+        require(openedAt != 0, "opened");
+        _eq(by, p.OPENED_BY_GRUMPKIN_CANARY(), "kind");
+        require(p.paused(), "the main door held");
+        vm.expectRevert(DarkPoolHashExitHarness.DoorStaysOpen.selector);
+        p.closeHashDoor();
+        vm.expectRevert(DarkPoolHashExitHarness.NotACanarySolution.selector);
+        pool.openOnGrumpkinCanary(TEST_CANARY_LOG);
+    }
+
+    function test_pairing_canary_opening_closes_once_the_pairing_answers()
+        public
+    {
+        SetPairing pairing = new SetPairing();
+        DarkPoolHashExitHarness p = _deployPool(address(pairing), KAT_C);
+        p.openOnMissingPairing{gas: 1_000_000}();
+        require(!p.paused(), "no hold: the verifiers already fail closed");
+        vm.prank(THIEF);
+        vm.expectRevert(DarkPoolHashExitHarness.PairingStillMissing.selector);
+        p.closeHashDoor();
+        pairing.set(1);
+        vm.prank(THIEF);
+        p.closeHashDoor();
+        (uint64 openedAt, , ) = p.hashExitOpening();
+        _eq(openedAt, 0, "closed by anyone once the pairing answers");
+        vm.expectRevert(DarkPoolHashExitHarness.DoorShut.selector);
+        p.closeHashDoor();
+        vm.expectRevert(DarkPoolHashExitHarness.PairingAnswers.selector);
+        p.openOnMissingPairing{gas: 1_000_000}();
+    }
+
+    /// @dev Past the instant budget the exit books into the exit queue for the payout, up to the daily limit; the
+    ///      rest stays owed.
+    function test_hash_exit_books_past_the_instant_budget() public {
+        (Exit memory e, Wallet memory wl) = _note(125, 1);
+        ExitQueue queue = new ExitQueue(address(pool), 1 days);
+        IPoolGuards(address(pool)).setExitQueue(address(queue));
+        _open();
+        _releaseHold();
+        _pathNow(e);
+        vm.warp((block.timestamp / 1 days + 1) * 1 days);
+        IPoolGuards(address(pool)).setOutflowLimits(
+            address(token),
+            0.3 ether,
+            0.8 ether
+        );
+        uint256 nf = _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), 0.3 ether, "the instant budget at once");
+        _eq(queue.payoutCount(), 1, "one booking");
+        ExitQueue.Payout memory booked = queue.payout(0);
+        _eq(
+            uint160(booked.recipient),
+            uint160(PAYOUT),
+            "booked for the payout"
+        );
+        _eq(booked.value, 0.5 ether, "booked up to the daily limit");
+        vm.warp(booked.releaseAt);
+        queue.release(0);
+        _eq(token.balanceOf(PAYOUT), 0.8 ether, "the booking released");
+        _room(type(uint128).max);
+        pool.releaseClaim(nf, wl.rk, address(0), asset, 0.2 ether);
+        _eq(token.balanceOf(PAYOUT), VALUE, "the owed rest");
+    }
+
+    function _powMod(
+        uint256 b,
+        uint256 x,
+        uint256 m
+    ) internal pure returns (uint256 r) {
+        r = 1;
+        for (; x != 0; x >>= 1) {
+            if (x & 1 == 1) r = mulmod(r, b, m);
+            b = mulmod(b, b, m);
+        }
     }
 
     // ---- gas at depth 20 and 32 ----
@@ -1553,7 +1813,7 @@ contract HashExitTest {
     }
 
     function test_gas_key_first_exit_depth20() public {
-        _gasFirst(20, 0xA5A5A, 2_350_000);
+        _gasFirst(20, 0xA5A5A, 2_360_000);
     }
 
     function test_gas_key_first_exit_depth32() public {
@@ -1623,7 +1883,7 @@ contract HashExitTest {
             e,
             PAYOUT,
             _measure(e, PAYOUT),
-            2_790_000
+            2_800_000
         );
     }
 
@@ -1640,7 +1900,7 @@ contract HashExitTest {
             e,
             PAYOUT,
             _measure(e, PAYOUT),
-            2_380_000
+            2_390_000
         );
     }
 
@@ -1658,7 +1918,7 @@ contract HashExitTest {
             e,
             address(0),
             _measure(e, address(0)),
-            2_590_000
+            2_600_000
         );
     }
 
@@ -1666,7 +1926,7 @@ contract HashExitTest {
         Wallet memory wl = _wallet(73, W_BIG);
         Exit memory e = _deep(wl, Spec(6, false, 0, 0), 0xA5A5A5A5, 32);
         _open();
-        pool.setExitRoom(true, 0.4 ether);
+        _room(0.4 ether);
         uint256 g = gasleft();
         uint256 nf = _hashExit(e, PAYOUT);
         g -= gasleft();
@@ -1677,13 +1937,13 @@ contract HashExitTest {
             g,
             2_780_000
         );
-        pool.setExitRoom(false, 0);
+        _room(type(uint128).max);
         vm.prank(RELAYER);
         g = gasleft();
         pool.releaseClaim(nf, wl.rk, address(0), asset, 0.6 ether);
         g -= gasleft();
         GasLog.log("release of the owed rest (anyone)", g);
-        require(g <= 20_000, "release gas above its ceiling");
+        require(g <= 45_000, "release gas above its ceiling");
         _eq(token.balanceOf(PAYOUT), VALUE, "paid in full");
     }
 
@@ -1782,7 +2042,11 @@ contract HashExitTest {
                 kind == HashExitVm.AccountAccessKind.CallCode
             ) calls++;
         }
-        _eq(calls, 4, "exit, proxy delegatecall, library and token transfer");
+        _eq(
+            calls,
+            6,
+            "exit, proxy delegatecall, exit library, outflow library, balance read and token transfer"
+        );
     }
 
     /// @dev Every hash-door entry under one access record: the council opening, a first exit with a signed fee, a
@@ -1819,10 +2083,10 @@ contract HashExitTest {
         _hashExit(e1, PAYOUT);
         _hashExit(e2, address(0));
         _hashExit(eg, address(0));
-        pool.setExitRoom(true, 0.4 ether);
+        _room(0.4 ether);
         _hashExit(e3, PAYOUT);
         pool.bindPayout(rebind, PAYOUT2);
-        pool.setExitRoom(false, 0);
+        _room(type(uint128).max);
         pool.releaseClaim(uint256(nf3), wl3.rk, address(0), asset, 0.6 ether);
         HashExitVm.AccountAccess[] memory acc = vm.stopAndReturnStateDiff();
 

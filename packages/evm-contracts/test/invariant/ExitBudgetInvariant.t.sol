@@ -161,6 +161,8 @@ contract ExitBudgetHandler {
     uint256 public payouts;
     uint256 public gatedPayouts;
     uint256 public freezes;
+    bool public holdOutOfBounds;
+    bool internal holdReleased;
     bool public limitBreach;
     bool public exitRefusedOutsideItsBound;
     bytes4 public strayRefusal;
@@ -413,6 +415,51 @@ contract ExitBudgetHandler {
                 _modelOpen();
                 modelHardPaused = true;
             }
+        } catch {}
+        _observe(before);
+    }
+
+    /// @dev The guardian (or any other role, which must fail) declares a cryptographic emergency in the registry.
+    function declare(uint8 role) external power {
+        bool before = _anyClosed();
+        vm.prank(_role(role));
+        try registry.declareCryptographicEmergency() {} catch {}
+        _observe(before);
+    }
+
+    /// @dev Anyone raises the main-door hold once a declaration stands: its exit hold joins or opens the episode
+    ///      like a freeze, unless a hard pause already holds exits or the episode's cooldown runs; one hold per
+    ///      declaration, never again once released.
+    function holdMainDoor(uint8 role) external power {
+        bool before = _anyClosed();
+        bool hardPauseRuns = modelHardPaused && block.timestamp < modelEnd;
+        (uint256 heldSince, , ) = IPoolGuards(address(pool)).mainDoorHold();
+        vm.prank(_role(role));
+        try IPoolGuards(address(pool)).holdMainDoor() {
+            uint64 declaredAt = registry.cryptographicEmergencySince();
+            if (declaredAt == 0 || (holdReleased && heldSince == 0))
+                holdOutOfBounds = true;
+            if (
+                heldSince == 0 &&
+                !hardPauseRuns &&
+                (block.timestamp < modelEnd || block.timestamp >= modelNext)
+            ) {
+                ++closingCalls;
+                _modelOpen();
+                modelHardPaused = true;
+            }
+        } catch {}
+        _observe(before);
+    }
+
+    /// @dev Governance (or any other role, which must fail) ends the hold; the exit hold keeps to its episode.
+    function releaseMainDoor(uint8 role) external power {
+        bool before = _anyClosed();
+        address caller = _role(role);
+        vm.prank(caller);
+        try IPoolGuards(address(pool)).releaseMainDoor() {
+            if (caller != admin) holdOutOfBounds = true;
+            holdReleased = true;
         } catch {}
         _observe(before);
     }
@@ -1019,8 +1066,8 @@ contract ExitBudgetHandler {
 }
 
 /**
- * @dev One 72 h budget across the hard pause, every exit-verifier suspension, the freeze's exit hold and the
- *      second verifier's suspension. No exit is seen closed at or after
+ * @dev One 72 h budget across the hard pause, every exit-verifier suspension, the freeze's exit hold, the
+ *      main-door hold's exit hold and the second verifier's suspension. No exit is seen closed at or after
  *      its episode's start plus 72 h, no episode starts within HARD_PAUSE_COOLDOWN of the last episode's end (its
  *      expiry, or the moment its last closure was lifted), and an exit is seen closed exactly while a hard pause or
  *      a suspension of that circuit placed in the running episode holds it.
@@ -1230,6 +1277,15 @@ contract ExitBudgetInvariant {
         );
     }
 
+    /// @dev The main-door hold rises only on a standing declaration, once per declaration, and only governance ends
+    ///      it; its exit hold stays inside the shared episode, which the episode invariants check.
+    function invariant_mainDoorHoldKeyedOnTheDeclaration() public view {
+        require(
+            !handler.holdOutOfBounds(),
+            "a main-door hold outside its rules"
+        );
+    }
+
     /// @dev Only the freeze Safe or a revealed secret freezes, never before the spacing or after the sunset, always
     ///      for FREEZE_WINDOW; each secret works once.
     function invariant_freezeKeepsItsWindowSpacingAndSunset() public view {
@@ -1378,6 +1434,23 @@ contract ExitBudgetInvariant {
             !handler.modelMismatch() && handler.episodes() == 2,
             "the model drifted from the pool"
         );
+    }
+
+    function test_handlerHoldsTheMainDoorOnADeclaration() public {
+        handler.holdMainDoor(7);
+        require(!handler.isClosed(1), "a hold without a declaration");
+        handler.declare(7);
+        handler.declare(1);
+        handler.holdMainDoor(7);
+        require(handler.isClosed(1), "the hold left withdraw open");
+        require(handler.episodes() == 1, "the hold opened no episode");
+        handler.releaseMainDoor(1);
+        handler.releaseMainDoor(4);
+        require(handler.isClosed(1), "release ended the episode early");
+        vm.warp(handler.episodeStart() + BUDGET);
+        require(!handler.isClosed(1), "the hold outlived its episode");
+        handler.holdMainDoor(3);
+        require(!handler.holdOutOfBounds(), "a hold outside its rules");
     }
 
     function test_handlerSeesAClosureAndItsEnd() public {

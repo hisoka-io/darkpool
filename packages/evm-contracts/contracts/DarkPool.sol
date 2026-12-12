@@ -137,6 +137,9 @@ contract DarkPool is
     error SecondProofRequired(bytes32 word);
     error SecondProofSuspended(uint256 until);
     error SecondProofOff();
+    error NoEmergencyDeclared();
+    error EmergencyHoldReleased(uint256 declaredAt);
+    error MainDoorNotHeld();
 
     event NewNote(
         uint256 indexed leafIndex,
@@ -211,6 +214,12 @@ contract DarkPool is
     );
     event ExitQueueSet(address previousQueue, address queue);
     event SecondProofRecorded(bytes32 indexed word, address verifier);
+    event MainDoorHeld(
+        address indexed by,
+        uint256 declaredAt,
+        uint256 exitsHeldUntil
+    );
+    event MainDoorReleased(address indexed by);
     event ComplianceKeyRotated(
         uint256 oldVersion,
         uint256 newVersion,
@@ -344,8 +353,19 @@ contract DarkPool is
         mapping(bytes32 => uint256) commitBlock;
     }
 
+    /// @dev The main-door hold a cryptographic emergency raises (OutflowLedger): held since `since` (zero while not
+    ///      held), the registry declaration it was last raised for (one hold per declaration), whether the hold set the
+    ///      soft pause, and whether the pause it found was a lapsing one.
+    struct MainDoorHold {
+        uint64 since;
+        uint64 declaredAt;
+        bool pausedByHold;
+        bool foundLapsing;
+    }
+
     /// @dev The pool's guards (OutflowLedger): the exit queue later bookings go to, per asset its limits and current
-    ///      window, the freeze, and the recorded second proofs: statement word to the second verifier that checked it.
+    ///      window, the freeze, the recorded second proofs (statement word to the second verifier that checked it), and
+    ///      the main-door hold.
     /// @custom:storage-location erc7201:hisoka.darkpool.outflow
     struct OutflowStorage {
         address queue;
@@ -353,6 +373,7 @@ contract DarkPool is
         mapping(address => OutflowWindow) windows;
         FreezeState freeze;
         mapping(bytes32 => address) secondProofs;
+        MainDoorHold hold;
     }
 
     /// @dev Inlined OZ ReentrancyGuard on OZ's canonical namespace, for storage-compat if the base returns.

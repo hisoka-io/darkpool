@@ -119,4 +119,21 @@ interface IPoolGuards {
             uint256 closureEndsAt,
             uint256 suspendedExits
         );
+
+    /// @notice Hold the main door once the verifier registry has declared a cryptographic emergency: the soft pause
+    ///         stands while the hold does, and proof-verified exits wait to the end of the shared closure episode this
+    ///         opens or joins (none while the episode's cooldown runs). Anyone may call it; one hold per declaration,
+    ///         and a call while that declaration's hold runs changes nothing.
+    function holdMainDoor() external;
+
+    /// @notice End the main-door hold. Governance only (UPGRADER_ROLE, the timelock). A soft pause the hold set lifts,
+    ///         or lapses with a hard pause or freeze still running; a running exit hold keeps to its episode end.
+    function releaseMainDoor() external;
+
+    /// @notice The main-door hold: since when it runs (0 while not held), the declaration it was last raised for, and
+    ///         whether it set the soft pause.
+    function mainDoorHold()
+        external
+        view
+        returns (uint256 since, uint256 declaredAt, bool pausedByHold);
 }

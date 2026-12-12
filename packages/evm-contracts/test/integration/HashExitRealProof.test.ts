@@ -32,6 +32,7 @@ import {
   type Spender,
 } from "../helpers/noteActions";
 import { OPEN_CONTEXT } from "../helpers/statement";
+import { poolGuards } from "../helpers/poolGuards";
 import type {
   DarkPoolHashExitHarness,
   HashExitLib,
@@ -48,6 +49,9 @@ const C_SECRET = 0x4a5e417n;
 const SK_ROOT = 0x5eed4a5e417n;
 const VALUE = 10n ** 18n;
 const PAIRING_PRECOMPILE = "0x0000000000000000000000000000000000000008";
+// The harness's default Grumpkin canary point x (DarkPoolHashExitHarness.CANARY_X).
+const CANARY_X =
+  13903906268057218735437516819473073097403025106818911175966298069762925047388n;
 // DarkPool's tree namespace (erc7201:hisoka.darkpool.tree): nextLeafIndex at +2, rootStamps at +4.
 const TREE_LOCATION =
   0xbdd00c81e71bd165e3ff2099ca204334ffd58a8d7225a33b4761542b7a86e200n;
@@ -107,7 +111,7 @@ describe("Hash exit (test-only) with real proofs", function () {
       complianceSecret: C_SECRET,
       implementation: {
         name: "DarkPoolHashExitHarness",
-        constructorArgs: [upgrader.address, PAIRING_PRECOMPILE],
+        constructorArgs: [upgrader.address, PAIRING_PRECOMPILE, CANARY_X],
         libraries: { HashExitLib: await lib.getAddress() },
       },
     });
@@ -122,6 +126,7 @@ describe("Hash exit (test-only) with real proofs", function () {
       lib,
       wallet,
       uses: new InMemoryRecoveryKeyUses(),
+      upgrader,
       council,
       payout,
       thief,
@@ -279,15 +284,38 @@ describe("Hash exit (test-only) with real proofs", function () {
     await (await f.pool.connect(f.council).openByCouncil()).wait();
   }
 
-  it("a circuit-made note leaves by the hash door, and its withdraw proof is then refused", async function () {
-    const f = await fixture();
-    const addr = await walletAddress(f, 0n, false);
-    const o = await f.rp.landDeposit("deposit", addr.spender, VALUE);
+  /** Governance ends the main-door hold the opening raised, then the chain moves past the closure episode it opened:
+   *  the opening stands, and the pool takes notes and pays proof-verified exits again. */
+  async function releaseHold(f: Fixture): Promise<void> {
+    const guards = poolGuards(f.pool);
+    await (await guards.connect(f.upgrader).releaseMainDoor()).wait();
+    const [heldUntil] = await guards.exitState();
+    await ethers.provider.send("evm_setNextBlockTimestamp", [
+      Number(heldUntil),
+    ]);
+    await ethers.provider.send("evm_mine", []);
+  }
+
+  /** A fresh withdraw proof of `o` to the recipient, simulated: proofs carry their time, so each is proven when used. */
+  async function simulateWithdraw(f: Fixture, o: Owned) {
     const { proof } = await f.rp.withdrawProof({
       input: o,
       value: VALUE,
       recipient: f.recipient.address,
     });
+    return f.rp.pool.withdraw.staticCall(
+      proof.proof,
+      proof.publicInputs,
+      OPEN_CONTEXT,
+      ZeroHash,
+    );
+  }
+
+  it("a circuit-made note leaves by the hash door, and its withdraw proof is then refused", async function () {
+    const f = await fixture();
+    const addr = await walletAddress(f, 0n, false);
+    const o = await f.rp.landDeposit("deposit", addr.spender, VALUE);
+    await simulateWithdraw(f, o);
     await open(f);
     const e = await exitArgs(f, o, addr, f.payout.address);
     const nf = await spendNullifier(o, f.rp.c);
@@ -298,14 +326,11 @@ describe("Hash exit (test-only) with real proofs", function () {
     );
     expect(await f.pool.isNullifierSpent(hex32(nf))).to.equal(true);
     expect(await f.rp.token.balanceOf(f.payout.address)).to.equal(VALUE);
-    await expect(
-      f.rp.pool.withdraw.staticCall(
-        proof.proof,
-        proof.publicInputs,
-        OPEN_CONTEXT,
-        ZeroHash,
-      ),
-    ).to.be.revertedWithCustomError(f.rp.pool, "NullifierAlreadySpent");
+    await releaseHold(f);
+    await expect(simulateWithdraw(f, o)).to.be.revertedWithCustomError(
+      f.rp.pool,
+      "NullifierAlreadySpent",
+    );
     expect(await f.rp.token.balanceOf(f.recipient.address)).to.equal(0n);
   });
 
@@ -392,18 +417,7 @@ describe("Hash exit (test-only) with real proofs", function () {
     await f.rp.ksTree.set(slot, await leafHash(accountLeaf));
     f.rp.accountLeaf = accountLeaf;
     const o = await f.rp.landDeposit("deposit", s, VALUE);
-    const { proof } = await f.rp.withdrawProof({
-      input: o,
-      value: VALUE,
-      recipient: f.recipient.address,
-    });
-    const withdraw = () =>
-      f.rp.pool.withdraw.staticCall(
-        proof.proof,
-        proof.publicInputs,
-        OPEN_CONTEXT,
-        ZeroHash,
-      );
+    const withdraw = () => simulateWithdraw(f, o);
     await withdraw();
     await open(f);
     const e = await exitArgs(f, o, addr, f.payout.address);
@@ -412,6 +426,7 @@ describe("Hash exit (test-only) with real proofs", function () {
     );
     await (await send(f, e, f.payout.address)).wait();
     expect(await f.rp.token.balanceOf(f.payout.address)).to.equal(VALUE);
+    await releaseHold(f);
     await expect(withdraw()).to.be.revertedWithCustomError(
       f.rp.pool,
       "NullifierAlreadySpent",
@@ -423,6 +438,7 @@ describe("Hash exit (test-only) with real proofs", function () {
     const f = await fixture();
     const addr = await walletAddress(f, 4n, false);
     await open(f);
+    await releaseHold(f);
     const o = await f.rp.landDeposit("deposit", addr.spender, VALUE);
     await (await f.rp.pool.checkpoint()).wait();
     const e = await exitArgs(f, o, addr, f.payout.address);

@@ -210,6 +210,13 @@
         "slot": "7",
         "offset": 0,
         "type": "t_mapping(t_bytes32,t_address)"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "hold",
+        "slot": "8",
+        "offset": 0,
+        "type": "t_struct(MainDoorHold)_storage"
       }
     ],
     "erc7201:hisoka.darkpool.postings": [
@@ -728,6 +735,36 @@
         }
       ]
     },
+    "t_struct(MainDoorHold)_storage": {
+      "label": "struct DarkPool.MainDoorHold",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "label": "since",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_uint64"
+        },
+        {
+          "label": "declaredAt",
+          "slot": "0",
+          "offset": 8,
+          "type": "t_uint64"
+        },
+        {
+          "label": "pausedByHold",
+          "slot": "0",
+          "offset": 16,
+          "type": "t_bool"
+        },
+        {
+          "label": "foundLapsing",
+          "slot": "0",
+          "offset": 17,
+          "type": "t_bool"
+        }
+      ]
+    },
     "t_struct(NullifierStorage)_storage": {
       "label": "struct DarkPool.NullifierStorage",
       "numberOfBytes": "32",
@@ -760,7 +797,7 @@
     },
     "t_struct(OutflowStorage)_storage": {
       "label": "struct DarkPool.OutflowStorage",
-      "numberOfBytes": "256",
+      "numberOfBytes": "288",
       "members": [
         {
           "label": "queue",
@@ -791,6 +828,12 @@
           "slot": "7",
           "offset": 0,
           "type": "t_mapping(t_bytes32,t_address)"
+        },
+        {
+          "label": "hold",
+          "slot": "8",
+          "offset": 0,
+          "type": "t_struct(MainDoorHold)_storage"
         }
       ]
     },
