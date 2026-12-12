@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { getAddress, JsonRpcProvider, Wallet } from "ethers";
 import { describe, expect, it } from "vitest";
 import {
+  assertChainChosen,
   ClientError,
   parseArgs,
   poolConfigFromJson,
+  readOwnerOnlyFile,
   signerFrom,
 } from "../client/index.js";
 
@@ -131,5 +133,48 @@ describe("client command line", () => {
       signerFrom(parseArgs(["status", "--signer-key-file", notKey]), provider),
     ).rejects.toThrow(ClientError);
     provider.destroy();
+  });
+
+  it("refuses a seed file other users can read, as it does the key file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "howl-client-"));
+    const seedFile = join(dir, "seed");
+    writeFileSync(seedFile, "zoo zoo wrong\n", { mode: 0o600 });
+    expect(readOwnerOnlyFile("seed-file", seedFile)).toBe("zoo zoo wrong");
+    chmodSync(seedFile, 0o640);
+    expect(() => readOwnerOnlyFile("seed-file", seedFile)).toThrow(
+      /--seed-file\) is readable by other users/,
+    );
+    chmodSync(seedFile, 0o604);
+    expect(() => readOwnerOnlyFile("seed-file", seedFile)).toThrow(ClientError);
+  });
+
+  it("acts on the local chain by default and on any other chain only when --chain-id names it", () => {
+    const at = (chainId: bigint) => ({
+      chainId,
+      pool: getAddress(POOL),
+      keystore: getAddress(KEYSTORE),
+      startBlock: 0,
+    });
+    expect(() =>
+      assertChainChosen(parseArgs(["status"]), at(31337n)),
+    ).not.toThrow();
+    expect(() =>
+      assertChainChosen(parseArgs(["status"]), at(11155111n)),
+    ).toThrow(/add --chain-id 11155111 to act on it/);
+    expect(() =>
+      assertChainChosen(
+        parseArgs(["status", "--chain-id", "11155111"]),
+        at(11155111n),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertChainChosen(parseArgs(["path", "--chain-id", "1"]), at(11155111n)),
+    ).toThrow(/--chain-id 1 is not the pool config's chain 11155111/);
+    expect(() =>
+      assertChainChosen(parseArgs(["path", "--chain-id", "1"]), at(31337n)),
+    ).toThrow(/not the pool config's chain 31337/);
+    expect(() =>
+      assertChainChosen(parseArgs(["path", "--chain-id", "0x1"]), at(1n)),
+    ).toThrow(ClientError);
   });
 });

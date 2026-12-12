@@ -2,9 +2,14 @@
  * howl-client: one wallet on one pool, from an RPC URL, a pool config and a seed phrase. `main` takes the prover the
  * embedder wires in (packages/evm-contracts/scripts/howl-client.ts wires @hisoka/prover).
  *
- *   howl-client status --rpc <url> --pool <config.json> --seed-file <file> [signer] [--log-span <blocks>]
- *   howl-client path   --rpc <url> --pool <config.json> --seed-file <file> [signer] --token <erc20> --amount <raw>
- *                      [--recipient <address>] [--payee <encoded address>] [--log-span <blocks>] [--out <report.json>]
+ *   howl-client status --rpc <url> --pool <config.json> --seed-file <file> [signer] [--chain-id <id>]
+ *                      [--log-span <blocks>]
+ *   howl-client path   --rpc <url> --pool <config.json> --seed-file <file> [signer] [--chain-id <id>] --token <erc20>
+ *                      --amount <raw> [--recipient <address>] [--payee <encoded address>] [--log-span <blocks>]
+ *                      [--out <report.json>]
+ *
+ * Any chain other than the local development chain (31337) needs --chain-id naming the pool config's chain, so a
+ * public-chain config never runs by default.
  *
  * Signer (one of):
  *   --signer-key-file <file>  a file holding the sending account's 0x-prefixed private key (keep it mode 600, outside
@@ -12,7 +17,7 @@
  *   --unlocked <address>      an account the node holds unlocked (a local development chain)
  *
  * The pool config is the deployment record deploy.ts writes, or { chainId, pool, keystore, startBlock }. The seed file
- * holds the BIP-39 phrase alone. Progress goes to stderr; the JSON result to stdout or --out.
+ * holds the BIP-39 phrase alone and, like the key file, is refused when other users can read it. Progress goes to stderr; the JSON result to stdout or --out.
  */
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import {
@@ -24,7 +29,12 @@ import {
 } from "ethers";
 import { SeedRoot } from "@hisoka/wallets/keys";
 import { type ClientProver, HowlClient } from "./client.js";
-import { DEFAULT_LOG_SPAN, poolConfigFromJson } from "./config.js";
+import {
+  DEFAULT_LOG_SPAN,
+  LOCAL_CHAIN_ID,
+  type PoolConfig,
+  poolConfigFromJson,
+} from "./config.js";
 import { ClientError } from "./errors.js";
 import { MIN_PATH_AMOUNT, runUserPath } from "./path.js";
 
@@ -52,6 +62,7 @@ const FLAGS = new Set([
   "payee",
   "log-span",
   "out",
+  "chain-id",
 ]);
 
 export function parseArgs(argv: readonly string[]): CliArgs {
@@ -114,6 +125,41 @@ function addressFlag(name: string, text: string): string {
   return getAddress(text);
 }
 
+/** Reads a secret file, refusing one that users other than its owner can read. */
+export function readOwnerOnlyFile(flag: string, file: string): string {
+  if ((statSync(file).mode & 0o077) !== 0)
+    throw new ClientError(
+      "CONFIG",
+      `${file} (--${flag}) is readable by other users; chmod 600 it`,
+      { flag, file },
+    );
+  return readFileSync(file, "utf8").trim();
+}
+
+/** Refuses a pool config on any chain but the local development chain unless `--chain-id` names that chain. */
+export function assertChainChosen(args: CliArgs, config: PoolConfig): void {
+  const named = args.flags.get("chain-id");
+  if (
+    named !== undefined &&
+    (!/^[0-9]+$/.test(named) || BigInt(named) !== config.chainId)
+  )
+    throw new ClientError(
+      "CONFIG",
+      `--chain-id ${named} is not the pool config's chain ${config.chainId}`,
+      {
+        flag: "chain-id",
+        value: named,
+        configChainId: config.chainId.toString(),
+      },
+    );
+  if (config.chainId !== LOCAL_CHAIN_ID && named === undefined)
+    throw new ClientError(
+      "CONFIG",
+      `the pool config names chain ${config.chainId}, not the local chain ${LOCAL_CHAIN_ID}; add --chain-id ${config.chainId} to act on it`,
+      { configChainId: config.chainId.toString() },
+    );
+}
+
 /** The sending account: a key file (refused when other users can read it) or a node-held account. */
 export async function signerFrom(
   args: CliArgs,
@@ -129,13 +175,7 @@ export async function signerFrom(
   if (unlocked !== undefined)
     return provider.getSigner(addressFlag("unlocked", unlocked));
   const file = keyFile as string;
-  if ((statSync(file).mode & 0o077) !== 0)
-    throw new ClientError(
-      "CONFIG",
-      `${file} is readable by other users; chmod 600 it`,
-      { file },
-    );
-  const key = readFileSync(file, "utf8").trim();
+  const key = readOwnerOnlyFile("signer-key-file", file);
   if (!/^0x[0-9a-fA-F]{64}$/.test(key))
     throw new ClientError(
       "CONFIG",
@@ -164,7 +204,8 @@ export async function main(
   const config = poolConfigFromJson(
     readFileSync(required(args, "pool"), "utf8"),
   );
-  const phrase = readFileSync(required(args, "seed-file"), "utf8").trim();
+  assertChainChosen(args, config);
+  const phrase = readOwnerOnlyFile("seed-file", required(args, "seed-file"));
   const logSpanText = args.flags.get("log-span");
   const logSpan =
     logSpanText === undefined
@@ -190,12 +231,15 @@ export async function main(
     result = {
       block: state.block,
       spendKeystore: state.spendKeystore,
+      baseKeystore: state.baseKeystore,
+      failoverUntil: state.failoverUntil,
       notes: HowlClient.unspent(state).map((n) => ({
         leafIndex: n.leafIndex,
         assetId: `0x${n.note.assetId.toString(16)}`,
         value: n.note.value,
         holder: n.holder.kind,
         origin: n.origin,
+        spendableNow: HowlClient.spendableNow(state, n),
       })),
       keystoreAccounts: state.restored.keystoreAccounts.map((k) => ({
         keystore: k.keystore,

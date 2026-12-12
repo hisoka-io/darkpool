@@ -66,12 +66,15 @@ import type { AffinePoint } from "@hisoka/wallets/note";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import { DirectSubmitter } from "../submit/direct.js";
 import { type PoolStatement, preparePoolCall } from "../submit/poolCall.js";
-import type { PoolConfig } from "./config.js";
+import { type PoolConfig, RACE_ATTEMPTS } from "./config.js";
 import { ClientError } from "./errors.js";
 
 const KEYSTORE_ABI = [
   "function currentRoot() view returns (bytes32)",
   "function register(bytes proof, bytes32[] publicInputs)",
+];
+const POOL_EXIT_ABI = [
+  "function exitState() view returns (uint256 hardPausedUntil, uint256 nextHardPauseAt, uint256 pauseEpoch, uint256 kernelSunsetAt, bool kernelFrozen, uint256 closureEndsAt, uint256 suspendedExits)",
 ];
 const ERC20_ABI = [
   "function allowance(address owner, address spender) view returns (uint256)",
@@ -131,6 +134,10 @@ export interface ClientState {
   /** The keystore the pool's spends read at `block`. */
   readonly spendKeystore: string;
   readonly keystoreTree: KeystoreTree;
+  /** The keystore the pool was initialised with, which its spends read again when a failover ends. */
+  readonly baseKeystore: string;
+  /** While the pool reads a failover keystore: the unix time it reads the base keystore again. */
+  readonly failoverUntil: bigint | null;
 }
 
 /** A note the action minted for this wallet, as the assembly built it (not as a restore read it back). */
@@ -149,6 +156,12 @@ export interface LandedAction {
   readonly minted: readonly MintedForWallet[];
 }
 
+interface SentTransaction {
+  readonly txHash: string;
+  readonly blockNumber: number;
+  readonly gasUsed: bigint;
+}
+
 export interface RegisteredAccount extends LandedAction {
   readonly accountId: bigint;
   readonly keystore: string;
@@ -165,6 +178,16 @@ const randomSlot = (): bigint => {
   const word = bytes.reduce((acc, b) => (acc << 8n) | BigInt(b), 0n);
   return word % (1n << BigInt(KS_DEPTH));
 };
+
+/** The node's own words for a failed call or transaction, without ethers' request dump. */
+const nodeReason = (cause: unknown): string => {
+  if (!(cause instanceof Error)) return String(cause);
+  const short = (cause as Error & { shortMessage?: unknown }).shortMessage;
+  return typeof short === "string" ? short : cause.message;
+};
+
+const isoTime = (unix: bigint): string =>
+  new Date(Number(unix) * 1000).toISOString();
 
 export class HowlClient {
   readonly #deps: ClientDeps;
@@ -300,12 +323,24 @@ export class HowlClient {
       blockTag: block,
     })) as [string];
     const keystoreTree = await keystoreTreeOf(history, spendKeystore);
+    const reads = getAddress(spendKeystore);
+    const base = getAddress(config.keystore);
+    let failoverUntil: bigint | null = null;
+    if (reads !== base) {
+      const exit = new Contract(config.pool, POOL_EXIT_ABI, provider);
+      const state = (await exit.getFunction("exitState")({
+        blockTag: block,
+      })) as { closureEndsAt: bigint };
+      failoverUntil = state.closureEndsAt;
+    }
     return {
       block,
       history,
       restored,
-      spendKeystore: getAddress(spendKeystore),
+      spendKeystore: reads,
       keystoreTree,
+      baseKeystore: base,
+      failoverUntil,
     };
   }
 
@@ -339,6 +374,29 @@ export class HowlClient {
     );
   }
 
+  /** The keystore accounts held both in the keystore the pool reads now and in the base keystore: their notes stay
+   *  spendable when a failover ends. Outside a failover, every account in the spend keystore. */
+  static durableAccounts(state: ClientState): RestoredKeystoreAccount[] {
+    const inBase = new Set(
+      state.restored.keystoreAccounts
+        .filter((a) => a.heldIn === state.baseKeystore)
+        .map((a) => a.leaf.accountId),
+    );
+    return HowlClient.accountsInSpendKeystore(state).filter((a) =>
+      inBase.has(a.leaf.accountId),
+    );
+  }
+
+  /** Whether the pool's spends can take `note` now: a key-owned note always; an account note while the keystore the
+   *  pool reads holds its account. */
+  static spendableNow(state: ClientState, note: RestoredNote): boolean {
+    if (note.holder.kind !== "account") return true;
+    const id = note.holder.accountId;
+    return HowlClient.accountsInSpendKeystore(state).some(
+      (a) => a.leaf.accountId === id,
+    );
+  }
+
   #keystoreView(state: ClientState): KeystoreView {
     return {
       account: (accountId) => {
@@ -367,13 +425,13 @@ export class HowlClient {
     const pool = this.#pool();
     const tree = await noteTreeFromHistory(state.history);
     const treeRoot = tree.getRoot().toBigInt();
-    const latest = async () =>
-      (await pool.getFunction("latestCheckpoint")()) as [
+    const latest = async (blockTag: number | "latest") =>
+      (await pool.getFunction("latestCheckpoint")({ blockTag })) as [
         string,
         bigint,
         bigint,
       ];
-    let [root, leafCount] = await latest();
+    let [root, leafCount] = await latest(state.block);
     if (BigInt(root) !== treeRoot) {
       this.#deps.log("  saving a checkpoint over the newest leaves");
       await this.#send(
@@ -381,12 +439,12 @@ export class HowlClient {
         DARK_POOL_INTERFACE.encodeFunctionData("checkpoint"),
         "checkpoint",
       );
-      [root, leafCount] = await latest();
+      [root, leafCount] = await latest("latest");
     }
     if (BigInt(root) !== treeRoot || leafCount !== BigInt(tree.nextLeafIndex))
       throw new ClientError(
-        "CHAIN_STATE",
-        `the pool's latest checkpoint (${root}, ${leafCount} leaves) is not the tree read from its logs (0x${treeRoot.toString(16)}, ${tree.nextLeafIndex} leaves); sync again`,
+        "RACE",
+        `the pool's latest checkpoint (${root}, ${leafCount} leaves) is not the tree read at block ${state.block} (0x${treeRoot.toString(16)}, ${tree.nextLeafIndex} leaves): other transactions landed meanwhile`,
         { checkpointRoot: root, leafCount: leafCount.toString() },
       );
     const [savedAt] = (await pool.getFunction("rootStamp")(root)) as [bigint];
@@ -398,8 +456,8 @@ export class HowlClient {
     );
     if (ksRoot !== state.keystoreTree.root())
       throw new ClientError(
-        "CHAIN_STATE",
-        `keystore ${state.spendKeystore} moved since the sync (root 0x${ksRoot.toString(16)}); sync again`,
+        "RACE",
+        `keystore ${state.spendKeystore} moved since block ${state.block} (root 0x${ksRoot.toString(16)})`,
         { keystore: state.spendKeystore },
       );
     const [, hookRoot] = (await pool.getFunction("spendContext")()) as [
@@ -422,31 +480,71 @@ export class HowlClient {
     to: string | Promise<string>,
     data: string,
     what: string,
-  ): Promise<{ txHash: string; blockNumber: number; gasUsed: bigint }> {
+  ): Promise<SentTransaction> {
     const target = await to;
-    const gasLimit = await this.#deps.provider.estimateGas({
-      from: this.#from,
-      to: target,
-      data,
-    });
-    const tx = await this.#deps.signer.sendTransaction({
-      to: target,
-      data,
-      gasLimit,
-    });
-    const receipt = await tx.wait();
-    if (receipt === null || receipt.status !== 1)
+    let gasLimit: bigint;
+    try {
+      gasLimit = await this.#deps.provider.estimateGas({
+        from: this.#from,
+        to: target,
+        data,
+      });
+    } catch (cause) {
       throw new ClientError(
         "SUBMISSION",
-        `${what} transaction ${tx.hash} did not succeed`,
-        { txHash: tx.hash },
+        `${what}: the node's gas estimate reverts, so nothing was sent (${nodeReason(cause)})`,
+        { step: what, to: target },
+        cause,
       );
-    this.#landedThrough = Math.max(this.#landedThrough, receipt.blockNumber);
-    return {
-      txHash: tx.hash,
-      blockNumber: receipt.blockNumber,
-      gasUsed: receipt.gasUsed,
-    };
+    }
+    let txHash: string | null = null;
+    try {
+      const tx = await this.#deps.signer.sendTransaction({
+        to: target,
+        data,
+        gasLimit,
+      });
+      txHash = tx.hash;
+      const receipt = await tx.wait();
+      if (receipt === null || receipt.status !== 1)
+        throw new Error(`receipt status ${String(receipt?.status)}`);
+      this.#landedThrough = Math.max(this.#landedThrough, receipt.blockNumber);
+      return {
+        txHash: tx.hash,
+        blockNumber: receipt.blockNumber,
+        gasUsed: receipt.gasUsed,
+      };
+    } catch (cause) {
+      throw new ClientError(
+        "SUBMISSION",
+        txHash === null
+          ? `${what}: the transaction failed before the node returned its hash (${nodeReason(cause)})`
+          : `${what}: transaction ${txHash} reverted on chain, and its gas is spent (${nodeReason(cause)})`,
+        { step: what, ...(txHash === null ? {} : { txHash }) },
+        cause,
+      );
+    }
+  }
+
+  /** Runs `action` again on a fresh sync when another user's transaction moved the state it was built on. */
+  async #retrying<T>(what: string, action: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await action();
+      } catch (err) {
+        if (!(err instanceof ClientError) || err.code !== "RACE") throw err;
+        if (attempt >= RACE_ATTEMPTS)
+          throw new ClientError(
+            "RACE",
+            `${what}: other transactions moved the pool's state ${attempt} times in a row; run it again later (${err.message})`,
+            { ...err.context, attempts: attempt.toString() },
+            err,
+          );
+        this.#deps.log(
+          `  ${what}: ${err.message}; building it again (attempt ${attempt + 1} of ${RACE_ATTEMPTS})`,
+        );
+      }
+    }
   }
 
   async #land(
@@ -530,56 +628,77 @@ export class HowlClient {
     value: bigint,
     to?: IssuedAddress,
   ): Promise<LandedAction> {
-    const state = await this.sync();
-    const recipient = to ?? (await this.nextAddress(state));
-    const lanes = state.restored.depositLanes;
-    const lane = DepositLane.open(
-      new InMemoryDepositCounters(),
-      laneAfterSeedRestore(lanes),
-      lanes.length === 0
-        ? null
-        : lanes.reduce((h, l) => (l.lane > h ? l.lane : h), 0n),
-    );
-    const reservation = await lane.reserve();
-    const erc20 = new Contract(
-      getAddress(token),
-      ERC20_ABI,
-      this.#deps.provider,
-    );
-    const allowance = (await erc20.getFunction("allowance")(
-      this.#from,
-      this.#deps.config.pool,
-    )) as bigint;
-    if (allowance < value)
-      await this.#send(
-        erc20.getAddress(),
-        erc20.interface.encodeFunctionData("approve", [
-          this.#deps.config.pool,
-          value,
-        ]),
-        "approve",
+    return this.#retrying("deposit", async () => {
+      const state = await this.sync();
+      const recipient = to ?? (await this.nextAddress(state));
+      const account = recipient.account;
+      if (
+        account !== null &&
+        !HowlClient.durableAccounts(state).some(
+          (a) => a.leaf.accountId === account.accountId,
+        )
+      )
+        throw new ClientError(
+          "NOTE_SELECTION",
+          `keystore account 0x${account.accountId.toString(16)} is not held in both the keystore the pool reads now (${state.spendKeystore}) and the pool's own keystore (${state.baseKeystore}); a deposit to it could stay unspendable once a failover ends`,
+          {
+            accountId: account.accountId.toString(),
+            spendKeystore: state.spendKeystore,
+            baseKeystore: state.baseKeystore,
+          },
+        );
+      const lanes = state.restored.depositLanes;
+      const lane = DepositLane.open(
+        new InMemoryDepositCounters(),
+        laneAfterSeedRestore(lanes),
+        lanes.length === 0
+          ? null
+          : lanes.reduce((h, l) => (l.lane > h ? l.lane : h), 0n),
       );
-    const ring = ComplianceKeyRing.from(state.history.complianceKeys);
-    const asset = assetId(BigInt(getAddress(token)), this.#deps.config.chainId);
-    const a = await assembleDeposit({
-      spending: this.#spending,
-      at: this.#at,
-      compliance: ring.current().key,
-      to: recipient,
-      keystore: this.#keystoreView(state),
-      reservation,
-      assetId: asset,
-      value,
+      const reservation = await lane.reserve();
+      const erc20 = new Contract(
+        getAddress(token),
+        ERC20_ABI,
+        this.#deps.provider,
+      );
+      const allowance = (await erc20.getFunction("allowance")(
+        this.#from,
+        this.#deps.config.pool,
+      )) as bigint;
+      if (allowance < value)
+        await this.#send(
+          erc20.getAddress(),
+          erc20.interface.encodeFunctionData("approve", [
+            this.#deps.config.pool,
+            value,
+          ]),
+          "approve",
+        );
+      const ring = ComplianceKeyRing.from(state.history.complianceKeys);
+      const asset = assetId(
+        BigInt(getAddress(token)),
+        this.#deps.config.chainId,
+      );
+      const a = await assembleDeposit({
+        spending: this.#spending,
+        at: this.#at,
+        compliance: ring.current().key,
+        to: recipient,
+        keystore: this.#keystoreView(state),
+        reservation,
+        assetId: asset,
+        value,
+      });
+      const landed = await this.#land(
+        "deposit",
+        await this.#deps.prover.deposit(a.witness),
+        a.context,
+        [{ leaf: a.output.output.leaf, value, assetId: asset }],
+        [],
+      );
+      await lane.landed(reservation);
+      return landed;
     });
-    const landed = await this.#land(
-      "deposit",
-      await this.#deps.prover.deposit(a.witness),
-      a.context,
-      [{ leaf: a.output.output.leaf, value, assetId: asset }],
-      [],
-    );
-    await lane.landed(reservation);
-    return landed;
   }
 
   /** Pays `value` from the note at `leafIndex` to `payee`; the change stays with the wallet. */
@@ -589,94 +708,100 @@ export class HowlClient {
     value: bigint,
     memo: [bigint, bigint],
   ): Promise<LandedAction & { readonly payment: MintedForWallet }> {
-    const state = await this.sync();
-    const input = this.#note(state, leafIndex);
-    const attempts = this.#attempts;
-    if (attempts === null)
-      throw new ClientError("CHAIN_STATE", "no restore opened this session");
-    const a = await assembleTransfer({
-      spending: this.#spending,
-      at: this.#at,
-      view: await this.#chainView(state),
-      keystore: this.#keystoreView(state),
-      input,
-      payee,
-      value,
-      memo,
-      attempts,
+    return this.#retrying("transfer", async () => {
+      const state = await this.sync();
+      const input = this.#note(state, leafIndex);
+      const attempts = this.#attempts;
+      if (attempts === null)
+        throw new ClientError("CHAIN_STATE", "no restore opened this session");
+      const a = await assembleTransfer({
+        spending: this.#spending,
+        at: this.#at,
+        view: await this.#chainView(state),
+        keystore: this.#keystoreView(state),
+        input,
+        payee,
+        value,
+        memo,
+        attempts,
+      });
+      const asset = input.note.assetId;
+      const payment = { leaf: a.payment.leaf, value, assetId: asset };
+      const landed = await this.#land(
+        "transfer",
+        await this.#deps.prover.transfer(a.witness),
+        a.context,
+        [
+          {
+            leaf: a.change.output.leaf,
+            value: input.note.value - value,
+            assetId: asset,
+          },
+        ],
+        a.nullifiers,
+      );
+      return { ...landed, payment };
     });
-    const asset = input.note.assetId;
-    const payment = { leaf: a.payment.leaf, value, assetId: asset };
-    const landed = await this.#land(
-      "transfer",
-      await this.#deps.prover.transfer(a.witness),
-      a.context,
-      [
-        {
-          leaf: a.change.output.leaf,
-          value: input.note.value - value,
-          assetId: asset,
-        },
-      ],
-      a.nullifiers,
-    );
-    return { ...landed, payment };
   }
 
   /** Splits the note at `leafIndex` into `first` and the rest, both the wallet's. */
   async split(leafIndex: bigint, first: bigint): Promise<LandedAction> {
-    const state = await this.sync();
-    const input = this.#note(state, leafIndex);
-    const a = await assembleSplit({
-      spending: this.#spending,
-      at: this.#at,
-      view: await this.#chainView(state),
-      keystore: this.#keystoreView(state),
-      input,
-      first,
+    return this.#retrying("split", async () => {
+      const state = await this.sync();
+      const input = this.#note(state, leafIndex);
+      const a = await assembleSplit({
+        spending: this.#spending,
+        at: this.#at,
+        view: await this.#chainView(state),
+        keystore: this.#keystoreView(state),
+        input,
+        first,
+      });
+      const asset = input.note.assetId;
+      return this.#land(
+        "split",
+        await this.#deps.prover.split(a.witness),
+        a.context,
+        [
+          { leaf: a.outputs[0].output.leaf, value: first, assetId: asset },
+          {
+            leaf: a.outputs[1].output.leaf,
+            value: input.note.value - first,
+            assetId: asset,
+          },
+        ],
+        a.nullifiers,
+      );
     });
-    const asset = input.note.assetId;
-    return this.#land(
-      "split",
-      await this.#deps.prover.split(a.witness),
-      a.context,
-      [
-        { leaf: a.outputs[0].output.leaf, value: first, assetId: asset },
-        {
-          leaf: a.outputs[1].output.leaf,
-          value: input.note.value - first,
-          assetId: asset,
-        },
-      ],
-      a.nullifiers,
-    );
   }
 
   /** Joins two notes of one address into one. */
   async join(first: bigint, second: bigint): Promise<LandedAction> {
-    const state = await this.sync();
-    const x = this.#note(state, first);
-    const y = this.#note(state, second);
-    const a = await assembleJoin({
-      spending: this.#spending,
-      at: this.#at,
-      view: await this.#chainView(state),
-      keystore: this.#keystoreView(state),
-      inputs: [x, y],
+    return this.#retrying("join", async () => {
+      const state = await this.sync();
+      const x = this.#note(state, first);
+      const y = this.#note(state, second);
+      const a = await assembleJoin({
+        spending: this.#spending,
+        at: this.#at,
+        view: await this.#chainView(state),
+        keystore: this.#keystoreView(state),
+        inputs: [x, y],
+      });
+      return this.#land(
+        "join",
+        await this.#deps.prover.join(a.witness),
+        a.context,
+        [
+          {
+            leaf: a.output.output.leaf,
+            value: x.note.value + y.note.value,
+            assetId: x.note.assetId,
+          },
+        ],
+        a.nullifiers,
+      );
     });
-    return this.#land(
-      "join",
-      await this.#deps.prover.join(a.witness),
-      a.context,
-      [
-        {
-          leaf: a.output.output.leaf,
-          value: x.note.value + y.note.value,
-          assetId: x.note.assetId,
-        },
-      ],
-      a.nullifiers,
-    );
   }
 
   /** Withdraws `value` of the note at `leafIndex` to `recipient` (an account without code: no withdraw intent). */
@@ -685,95 +810,121 @@ export class HowlClient {
     value: bigint,
     recipient: string,
   ): Promise<LandedAction> {
-    const state = await this.sync();
-    const input = this.#note(state, leafIndex);
-    const a = await assembleWithdraw({
-      spending: this.#spending,
-      at: this.#at,
-      view: await this.#chainView(state),
-      keystore: this.#keystoreView(state),
-      input,
-      value,
-      recipient,
-      intentHash: ZeroHash,
+    return this.#retrying("withdraw", async () => {
+      const state = await this.sync();
+      const input = this.#note(state, leafIndex);
+      const a = await assembleWithdraw({
+        spending: this.#spending,
+        at: this.#at,
+        view: await this.#chainView(state),
+        keystore: this.#keystoreView(state),
+        input,
+        value,
+        recipient,
+        intentHash: ZeroHash,
+      });
+      return this.#land(
+        "withdraw",
+        await this.#deps.prover.withdraw(a.witness),
+        a.context,
+        [
+          {
+            leaf: a.change.output.leaf,
+            value: input.note.value - value,
+            assetId: input.note.assetId,
+          },
+        ],
+        a.nullifiers,
+        ZeroHash,
+      );
     });
-    return this.#land(
-      "withdraw",
-      await this.#deps.prover.withdraw(a.witness),
-      a.context,
-      [
-        {
-          leaf: a.change.output.leaf,
-          value: input.note.value - value,
-          assetId: input.note.assetId,
-        },
-      ],
-      a.nullifiers,
-      ZeroHash,
-    );
   }
 
   /** Registers a keystore account on the keystore the pool's spends read now, at a free slot (random unless named),
    *  under the wallet's next registration number there. */
   async registerAccount(slot?: bigint): Promise<RegisteredAccount> {
-    const state = await this.sync();
-    const keystore = state.spendKeystore;
-    const tree = state.keystoreTree;
-    let at = slot ?? randomSlot();
-    if (slot === undefined) while (tree.leaf(at) !== 0n) at = randomSlot();
-    else if (tree.leaf(at) !== 0n)
-      throw new ClientError(
-        "NOTE_SELECTION",
-        `keystore slot ${slot} on ${keystore} is taken; name another slot or omit it`,
-        { slot: slot.toString(), keystore },
+    return this.#retrying("registerAccount", async () => {
+      const state = await this.sync();
+      const keystore = state.spendKeystore;
+      if (state.failoverUntil !== null)
+        throw new ClientError(
+          "CHAIN_STATE",
+          `the pool reads failover keystore ${keystore} until ${isoTime(state.failoverUntil)} and then its own keystore ${state.baseKeystore} again; an account registered on the failover keystore would be unspendable after that, so register after that time`,
+          {
+            failoverKeystore: keystore,
+            baseKeystore: state.baseKeystore,
+            until: state.failoverUntil.toString(),
+          },
+        );
+      const tree = state.keystoreTree;
+      let at = slot ?? randomSlot();
+      if (slot === undefined) while (tree.leaf(at) !== 0n) at = randomSlot();
+      else if (tree.leaf(at) !== 0n)
+        throw new ClientError(
+          "NOTE_SELECTION",
+          `keystore slot ${slot} on ${keystore} is taken; name another slot or omit it`,
+          { slot: slot.toString(), keystore },
+        );
+      const here = state.restored.keystoreAccounts.filter(
+        (a) => a.keystore === keystore,
       );
-    const here = state.restored.keystoreAccounts.filter(
-      (a) => a.keystore === keystore,
-    );
-    const highest = here.reduce<bigint | null>(
-      (h, a) => (h === null || a.n > h ? a.n : h),
-      null,
-    );
-    const n = highest === null ? 0n : highest + 1n;
-    const location = {
-      chainId: this.#deps.config.chainId,
-      keystore,
-      n,
-      slot: at,
-    };
-    const reg = await registerKeystoreAccount(
-      this.#spending,
-      location,
-      highest,
-    );
-    const proof = await this.#deps.prover.keystoreRegister({
-      slot: at,
-      path: tree.path(at),
-      accSecret: await this.#spending.keystoreSecret(
-        location.chainId,
+      const highest = here.reduce<bigint | null>(
+        (h, a) => (h === null || a.n > h ? a.n : h),
+        null,
+      );
+      const n = highest === null ? 0n : highest + 1n;
+      const location = {
+        chainId: this.#deps.config.chainId,
         keystore,
         n,
-      ),
-      spendKey: this.#spending.fullViewingKey.AK,
+        slot: at,
+      };
+      const reg = await registerKeystoreAccount(
+        this.#spending,
+        location,
+        highest,
+      );
+      const proof = await this.#deps.prover.keystoreRegister({
+        slot: at,
+        path: tree.path(at),
+        accSecret: await this.#spending.keystoreSecret(
+          location.chainId,
+          keystore,
+          n,
+        ),
+        spendKey: this.#spending.fullViewingKey.AK,
+      });
+      const ks = this.#keystore(keystore);
+      let sent: SentTransaction;
+      try {
+        sent = await this.#send(
+          ks.getAddress(),
+          ks.interface.encodeFunctionData("register", [
+            hexlify(proof.proof),
+            proof.publicInputs,
+          ]),
+          "keystore register",
+        );
+      } catch (err) {
+        const now = BigInt(await ks.getFunction("currentRoot")());
+        if (now === tree.root()) throw err;
+        throw new ClientError(
+          "RACE",
+          `keystore ${keystore} moved from the root the registration proved against (now 0x${now.toString(16)}): ${err instanceof Error ? err.message : String(err)}`,
+          { keystore },
+          err,
+        );
+      }
+      return {
+        action: "register",
+        ...sent,
+        nullifiers: [],
+        minted: [],
+        accountId: reg.leaf.accountId,
+        keystore,
+        n,
+        slot: at,
+      };
     });
-    const ks = this.#keystore(keystore);
-    const sent = await this.#send(
-      ks.getAddress(),
-      ks.interface.encodeFunctionData("register", [
-        hexlify(proof.proof),
-        proof.publicInputs,
-      ]),
-      "keystore register",
-    );
-    return {
-      action: "register",
-      ...sent,
-      nullifiers: [],
-      minted: [],
-      accountId: reg.leaf.accountId,
-      keystore,
-      n,
-      slot: at,
-    };
   }
 }

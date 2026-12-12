@@ -2,7 +2,9 @@
  * The user path a testnet user runs end to end, in this order: a deposit; a transfer to a diversified address (the
  * wallet's own next address unless a payee is named); a split of the change and a join of the halves; a withdraw; a
  * keystore-account spend (a note of an account the wallet already holds in the keystore the pool reads now, when it
- * has one, then a new account registered there, a deposit to it and a withdraw from it); then a wipe: a second client
+ * has one, then a deposit to an account and a withdraw from it: a new account registered on the pool's own keystore,
+ * or during a failover an account both keystores already hold, since the client registers no account on a failover
+ * keystore the pool stops reading when the failover ends); then a wipe: a second client
  * opened from the seed alone restores the wallet from the chain, every note the session minted is checked against what
  * the assembly built, and a restored note is spent.
  */
@@ -168,8 +170,27 @@ export async function runUserPath(
       `spent account note ${earlier.leafIndex} under keystore ${before.spendKeystore}`,
     );
   }
-  const account = await client.registerAccount();
-  step("register account", account);
+  let account: { readonly accountId: bigint; readonly slot: bigint };
+  if (before.failoverUntil === null) {
+    const registered = await client.registerAccount();
+    step("register account", registered);
+    account = registered;
+  } else {
+    const held = HowlClient.durableAccounts(before)[0];
+    if (held === undefined)
+      throw new ClientError(
+        "CHAIN_STATE",
+        `the pool reads failover keystore ${before.spendKeystore} until ${new Date(Number(before.failoverUntil) * 1000).toISOString()}, and the wallet holds no account that keystore shares with the pool's own keystore ${before.baseKeystore}; run the path again after that time`,
+        {
+          failoverKeystore: before.spendKeystore,
+          until: before.failoverUntil.toString(),
+        },
+      );
+    log(
+      `  the pool reads failover keystore ${before.spendKeystore} until ${new Date(Number(before.failoverUntil) * 1000).toISOString()}: no new account; using the account at slot ${held.slot}, which both keystores hold`,
+    );
+    account = { accountId: held.leaf.accountId, slot: held.slot };
+  }
   const onAccount = await client.deposit(
     token,
     amount / 4n,

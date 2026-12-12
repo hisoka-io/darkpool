@@ -6,6 +6,8 @@ export {
   main as runCli,
   parseArgs,
   signerFrom,
+  readOwnerOnlyFile,
+  assertChainChosen,
   RECEIPT_POLL_MS,
   RECEIPT_TIMEOUT_MS,
 } from "./cli.js";

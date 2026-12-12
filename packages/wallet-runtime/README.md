@@ -24,4 +24,7 @@ restores the wallet from the seed against it (every keystore the pool trusted in
 runs deposit, a transfer to a diversified address, split, join, withdraw and a keystore-account spend, then opens a
 second client from the seed alone and checks the restore against every note the run minted.
 `packages/evm-contracts/scripts/howl-client.ts` is the command line (`status`, `path`), with `@hisoka/prover` proving
-locally; the local deploy rehearsal runs it before and after a keystore failover.
+locally; the local deploy rehearsal runs it before and after a keystore failover. The command line acts on any chain
+other than the local development chain (31337) only when `--chain-id` names the pool config's chain. New keystore
+accounts go on the pool's own keystore, which its spends read again when a failover ends. An action whose state another
+user's transaction moved is rebuilt on a fresh sync, up to `RACE_ATTEMPTS` times.

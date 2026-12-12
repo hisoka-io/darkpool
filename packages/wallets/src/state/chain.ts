@@ -583,7 +583,11 @@ export async function readPoolHistory(
     try {
       await replayTrusted(t);
     } catch (err) {
-      if (!(err instanceof PoolHistoryError) || i > 0) throw err;
+      if (!(err instanceof PoolHistoryError)) throw err;
+      if (i > 0)
+        throw new PoolHistoryError(
+          `failover keystore ${t.address} does not replay, so this reader stops; on chain, notes a key owns spend with no keystore and are unaffected: ${err.message}`,
+        );
       throw new PoolHistoryError(
         `keystore ${keystore} from block ${range.keystoreFromBlock}: ${err.message}`,
       );

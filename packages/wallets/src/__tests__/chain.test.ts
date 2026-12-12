@@ -433,6 +433,14 @@ describe("pool history from chain logs", () => {
         events: [],
       },
     ]);
+    await expect(
+      readPoolHistory(logSource([...logs, failover], 1_000), {
+        ...all,
+        failoverKeystoreRoot: async () => EMPTY_ROOT + 1n,
+      }),
+    ).rejects.toThrow(
+      /failover keystore 0x0{38}[fF]5 does not replay, so this reader stops; on chain, notes a key owns spend with no keystore and are unaffected/,
+    );
   });
 });
 
