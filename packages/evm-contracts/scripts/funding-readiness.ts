@@ -274,6 +274,11 @@ export async function fundingReadiness(
       String(await live.isRecentRoot(await seeded.seedRoot())),
       "true",
     );
+    add(
+      "the security council may refresh the standby",
+      String(await registry.standbyRefreshable()),
+      "true",
+    );
   }
   if (record.entryPolicy !== null) {
     add(

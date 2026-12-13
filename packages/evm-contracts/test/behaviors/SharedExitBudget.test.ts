@@ -156,7 +156,7 @@ async function deployBudgetPool() {
   const target = await registry.getAddress();
   const setStandby = registry.interface.encodeFunctionData(
     "setStandbyKeystore",
-    [await standby.getAddress()],
+    [await standby.getAddress(), true],
   );
   await (
     await timelock

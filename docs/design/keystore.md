@@ -190,18 +190,16 @@ signature carries over, and one mutation lands per block.
   (the timelock announcement is the notice). For one closure episode the security council can switch spends to the
   standby keystore that governance set in the verifier registry under the addition delay floors (after the kernel
   freeze, an announcement 30 days ahead); the council chooses when, never which keystore. The verifier registry
-  fails the pool over only to a SeededKeystore that continues its keystore from a root that keystore still holds as
-  recent (`StandbyKeystoreStale` otherwise). The standby carries every key mutation up to its seed; the mutations of
-  at most the last W before the failover are absent from it for the rest of the episode, up to 72 h, so a schedule
-  cancelled in that span can go live and a rotated-out key spends again there, cases `requireSpendable` refuses on
-  the live keystore. The governor keeps the standby current through the registry's `refreshStandbyKeystore(nonce)`,
-  an addition under the same delay floors: the registry deploys a successor with the standby's verifiers and window,
-  seeded at the keystore's root when the call executes, so a refresh scheduled ahead lands current. A refreshed
-  standby stays acceptable until W after the keystore's next mutation, so on an active pool a refresh executes at
-  least once every W; after the kernel freeze each refresh's calldata is announced 30 days ahead, and the nonce lets
-  the governor announce a run of them at once. A refresh is refused while a closure episode runs, when the newest
-  roots may be forged ones; the council fails over before it hard-pauses, because a hard pause opened first with a
-  stale standby keeps the failover shut until the episode and its cooldown end.
+  fails the pool over only to a SeededKeystore that continues the pool's keystore, whatever the age of its seed. The
+  standby carries every key mutation up to its seed; the mutations since the seed are absent from it for the rest of
+  the episode, up to 72 h, so a schedule cancelled in that span can go live and a rotated-out key spends again there,
+  cases `requireSpendable` refuses on the live keystore. The security council keeps a refreshable standby current
+  through the registry's `refreshStandbyKeystore()`, with no delay: the registry deploys a successor with the
+  standby's verifiers and window, seeded at the keystore's root at the call, so the council chooses no code and no
+  root, and its cadence bounds what a failover undoes. A refresh is refused while a closure episode or a freeze runs
+  and from a cryptographic emergency declaration on, the times the newest roots may be forged ones. A standby the
+  governor sets as not refreshable, such as one seeded at the last honest root, stays until the governor
+  replaces it.
   After the kernel freeze an implementation upgrade can no longer repoint the pool, so the governor adopts that
   standby for good through the registry's `adoptStandbyKeystore`, again announced 30 days ahead; the adoption ends a
   running failover.
@@ -217,9 +215,9 @@ signature carries over, and one mutation lands per block.
   Runbook: (1) find the first `LeafWritten` the honest circuits could not have produced; R* is the `newRoot` of the
   event before it, a replay of public data anyone can check; (2) deploy a successor seeded with R* and fixed
   verifiers; (3) repoint DarkPool under the 48 h timelock (after the kernel freeze: set it as the registry's standby,
-  fail over to it and adopt it, each addition announced 30 days ahead; the seeded constructor and the failover take R*
-  while it is recent in the keystore, within W of its supersession, and a governance-vouched seed for an older R* is
-  the next keystore milestone); (4) re-land the honest mutations after R* on the
+  fail over to it and adopt it, each addition announced 30 days ahead, the standby set as not refreshable; the seeded
+  constructor takes R* while it is recent in the keystore, within W of its supersession, and a governance-vouched
+  seed for an older R* is the next keystore milestone); (4) re-land the honest mutations after R* on the
   successor with their original signatures, which bind leaves, not roots. A root the pool trusts is half of an
   account's spend authority: under a forged root, whoever holds `acc_secret`, `nk` and the note blind spends without
   the spend key. That is why only governance, under its delay floors, chooses the keystore the pool trusts, and the

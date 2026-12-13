@@ -1,9 +1,9 @@
 /**
- * A keystore failover on the local rehearsal's deployment, the way it runs on a live pool: the council's failover to
- * the deploy's standby, refused once the live keystore has moved past its seed for a root window; the registry's
- * standby refresh through Gov Safe -> Timelock (refused before the Timelock delay, executed after it), which deploys a
- * SeededKeystore at the live keystore's root at execution; then the security council Safe switching the pool's spends
- * to it. Run by
+ * A keystore failover on the local rehearsal's deployment after the flows' cryptographic emergency declaration, the
+ * way it runs on a live pool: the council's standby refresh is refused once an emergency is declared (and refused to
+ * the Timelock and the Gov Safe at any time), so a SeededKeystore started from the live keystore's current root is
+ * set as a pinned standby through Gov Safe -> Timelock (refused before the Timelock delay, executed after it), then
+ * the security council Safe switches the pool's spends to it. Run by
  * scripts/rehearse-local.sh between two runs of the wallet client, so the second run restores the client's keystore
  * account from both keystores and spends its note under the successor. Local development chain only.
  *
@@ -76,41 +76,69 @@ async function main(): Promise<void> {
   const live = Keystore__factory.connect(liveAddr, submitter);
   const gas: { step: string; gasUsed: string; txHash: string }[] = [];
 
-  const staleStandby = await registry.standbyKeystore();
-  try {
-    await VerifierRegistry__factory.connect(
-      registryAddr,
-      ethers.provider,
-    ).failoverKeystore.staticCall({ from: councilSafe });
-    throw new FailoverMismatch(
-      `the council's failover to the stale standby ${staleStandby} did not revert`,
-    );
-  } catch (error) {
-    if (error instanceof FailoverMismatch) throw error;
-    const data = (error as { data?: unknown }).data;
-    const parsed =
-      typeof data === "string" ? registry.interface.parseError(data) : null;
-    if (parsed?.name !== "StandbyKeystoreStale")
+  const refreshCall = registry.interface.encodeFunctionData(
+    "refreshStandbyKeystore",
+  );
+  for (const [who, from, expected] of [
+    ["the Timelock", timelock, "NotSecurityCouncil"],
+    ["the Gov Safe", govSafe, "NotSecurityCouncil"],
+    ["the council Safe", councilSafe, "StandbyRefreshAfterEmergency"],
+  ] as const) {
+    try {
+      await ethers.provider.call({ to: registryAddr, data: refreshCall, from });
       throw new FailoverMismatch(
-        `the council's failover to the stale standby reverted with ${parsed?.name ?? String(error)}, not StandbyKeystoreStale`,
+        `a standby refresh from ${who} did not revert`,
       );
+    } catch (error) {
+      if (error instanceof FailoverMismatch) throw error;
+      const data = (error as { data?: unknown }).data;
+      const parsed =
+        typeof data === "string" ? registry.interface.parseError(data) : null;
+      if (parsed?.name !== expected)
+        throw new FailoverMismatch(
+          `a standby refresh from ${who} reverted with ${parsed?.name ?? String(error)}, not ${expected}`,
+        );
+    }
   }
-  log(`Failover to the stale standby ${staleStandby} refused`);
+  log(
+    "Standby refresh refused to the Timelock and the Gov Safe, and to the council after the declaration",
+  );
+
+  const seedRoot = await live.currentRoot();
+  const successor = await new SeededKeystore__factory(submitter).deploy(
+    await live.registerVerifier(),
+    await live.rotateVerifier(),
+    await live.rootWindow(),
+    liveAddr,
+    seedRoot,
+  );
+  const deployTx = successor.deploymentTransaction();
+  const successorAddr = await successor.getAddress();
+  const deployed = await deployTx?.wait();
+  if (deployed === null || deployed === undefined)
+    throw new FailoverMismatch("the seeded keystore deployment has no receipt");
+  gas.push({
+    step: "seeded standby keystore deploy",
+    gasUsed: deployed.gasUsed.toString(),
+    txHash: deployed.hash,
+  });
+  log(`Seeded standby ${successorAddr} from root ${seedRoot}`);
 
   const batch = {
     calls: [
       {
         to: registryAddr,
         value: 0n,
-        data: registry.interface.encodeFunctionData("refreshStandbyKeystore", [
-          1n,
+        data: registry.interface.encodeFunctionData("setStandbyKeystore", [
+          successorAddr,
+          false,
         ]),
       },
     ],
     predecessor: ethers.ZeroHash,
-    salt: ethers.id("local-rehearsal-standby-refresh"),
+    salt: ethers.id("local-rehearsal-fresh-standby"),
   };
-  const refreshRun = (waitForDelay: boolean) =>
+  const standbyRun = (waitForDelay: boolean) =>
     executeThroughTimelock({
       safe: govSafe,
       timelock,
@@ -119,22 +147,22 @@ async function main(): Promise<void> {
       submitter,
       dryRun: false,
       waitForDelay,
-      label: "gov standby refresh",
+      label: "gov fresh standby",
       log,
     });
-  const scheduled = await refreshRun(false);
+  const scheduled = await standbyRun(false);
   if (scheduled.outcome !== "scheduled" || scheduled.readyAt === null)
     throw new FailoverMismatch(
-      `the refresh batch was ${scheduled.outcome}, not scheduled`,
+      `the standby batch was ${scheduled.outcome}, not scheduled`,
     );
   for (const e of scheduled.safeExecutions)
     if (e.txHash !== null)
       gas.push({
-        step: "standby refresh schedule (Gov Safe -> Timelock)",
+        step: "standby schedule (Gov Safe -> Timelock)",
         gasUsed: e.gasUsed.toString(),
         txHash: e.txHash,
       });
-  if ((await registry.standbyKeystore()) !== staleStandby)
+  if ((await registry.standbyKeystore()) === successorAddr)
     throw new FailoverMismatch("the standby moved before the Timelock delay");
   const head = await ethers.provider.getBlock("latest");
   if (head === null) throw new FailoverMismatch("no latest block");
@@ -143,32 +171,25 @@ async function main(): Promise<void> {
       Number(scheduled.readyAt),
     ]);
   await ethers.provider.send("evm_mine", []);
-  const executed = await refreshRun(true);
+  const executed = await standbyRun(true);
   if (executed.outcome !== "executed")
     throw new FailoverMismatch(
-      `the refresh batch was ${executed.outcome} after its delay, not executed`,
+      `the standby batch was ${executed.outcome} after its delay, not executed`,
     );
   for (const e of executed.safeExecutions)
     if (e.txHash !== null)
       gas.push({
-        step: "standby refresh execute (Gov Safe -> Timelock)",
+        step: "standby execute (Gov Safe -> Timelock)",
         gasUsed: e.gasUsed.toString(),
         txHash: e.txHash,
       });
-  const successorAddr = ethers.getAddress(await registry.standbyKeystore());
-  if (successorAddr === ethers.getAddress(staleStandby))
-    throw new FailoverMismatch("the refresh left the stale standby in place");
-  const successor = SeededKeystore__factory.connect(successorAddr, submitter);
-  const seedRoot = await successor.seedRoot();
-  if (ethers.getAddress(await successor.predecessor()) !== liveAddr)
+  if ((await registry.standbyKeystore()) !== successorAddr)
+    throw new FailoverMismatch("the registry does not name the new standby");
+  if (await registry.standbyRefreshable())
     throw new FailoverMismatch(
-      `the refreshed standby ${successorAddr} does not continue the live keystore ${liveAddr}`,
+      "the governor's pinned standby is open to the council's refresh",
     );
-  if (seedRoot !== (await live.currentRoot()))
-    throw new FailoverMismatch(
-      `the refreshed standby's seed ${seedRoot} is not the live keystore's root`,
-    );
-  log(`Registry standby is ${successorAddr}, seeded from root ${seedRoot}`);
+  log(`Registry standby is ${successorAddr}`);
 
   const failover = await execSafeTransaction({
     safe: councilSafe,

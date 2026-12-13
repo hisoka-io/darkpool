@@ -43,27 +43,24 @@ that shape a deployment.
   statement length is a circuit; each plain circuit gets its generated verifier, and each rule id starts held shut.
   The script compares the table with the deployed registry's own answers for every id before it goes on.
 - The pool spends through a `Keystore` on its two generated verifiers. A `SeededKeystore` starts from the root the
-  live keystore holds and becomes the registry's standby, the only keystore the security council can fail over to.
-  A seed is a snapshot, so the verifier registry fails the pool over only to a standby whose seed root the live keystore
-  holds as recent (current, or superseded less than the root window W ago) and answers a stale one with
-  `StandbyKeystoreStale`. The standby carries every key mutation up to its seed. A schedule, recovery, cancel or
-  recovery-key change the live keystore landed after the seed, at most W before the failover, is absent from the
-  standby for the rest of the closure episode, up to 72 h: a cancelled schedule whose eta falls in the episode goes live
-  there, and a rotated-out key spends again. The readiness check below reports a standby whose seed the live keystore
-  has moved past for a root window as stale.
-- Keeping the failover ready. A refreshed standby stays acceptable until W after the live keystore's next mutation, so
-  on a pool whose accounts register or rotate every hour the Governance Safe executes a refresh at least once every W
-  (6 h at the deploy default). A larger W, up to the 48 h ceiling, spaces the refreshes out and lets a failover undo
-  more mutations, in equal measure. `refreshStandbyKeystore(nonce)` deploys a successor with the standby's verifiers
-  and window, seeded at the live root when the call executes, so refreshes scheduled ahead through the Timelock, each
-  with its own salt, sit ready and land current. After the kernel freeze each refresh also needs its calldata announced
-  30 days ahead; the nonce makes each call distinct, so the governor announces a run of nonces at once and each
-  announcement serves one refresh. A refresh is refused while a closure episode runs, when the keystore's newest roots
-  may be forged ones. A freeze or a declared emergency outside an episode leaves the refresh open, so the Governance
-  Safe holds refreshes while a forgery is suspected.
-- The council's order in an incident: fail over first, then hard-pause if exits need holding. The failover joins an
-  episode a hard pause opened only while the standby is current. With a stale standby, a hard pause opened first keeps
-  both the refresh and the failover shut until the episode ends and its 72 h cooldown passes, 144 h after the pause.
+  live keystore holds and becomes the registry's standby, the only keystore the security council can fail over to;
+  the governance batch sets it as refreshable. The verifier registry fails the pool over to a standby that continues
+  the pool's own keystore, whatever the age of its seed, so an honest standby stays available however late a forged
+  mutation is found. The standby carries every key mutation up to its seed. A schedule, recovery, cancel or
+  recovery-key change the live keystore landed after the seed is absent from the standby for the rest of the closure
+  episode, up to 72 h: a cancelled schedule whose eta falls in the episode goes live there, and a rotated-out key
+  spends again. The readiness check below reports a standby whose seed the live keystore has moved past for a root
+  window as stale.
+- Keeping the standby current. The Security Council Safe calls `refreshStandbyKeystore()` as routine: the registry
+  deploys a successor with the standby's verifiers and window, seeded at the live keystore's root at the call, so the
+  council chooses no code and no root. A refresh takes no delay and no announcement, after the kernel freeze too, and
+  its cadence bounds what a failover undoes: the key mutations since the last refresh. The registry refuses a refresh
+  while a closure episode runs, while a freeze runs, and from a cryptographic emergency declaration on, the times the
+  keystore's newest roots may be forged; from a declaration on the governor sets the standby.
+- A standby the governor sets with `refreshable` false, such as one seeded at the last honest root of a forged
+  keystore, stays until the governor replaces it: the council's refresh answers it with `StandbyKeystorePinned`. In
+  an incident the council fails over and hard-pauses in either order; the failover joins the episode a hard pause
+  opened.
 
 ## The governance batch after the deploy
 
@@ -81,9 +78,9 @@ scheduled operation before it executes, and checks the registered module after.
 registry checks it against the Kage verifier alone, so one proof serves any deployment.
 `scripts/funding-readiness.ts` answers "may this pool take funds" from chain state against the record: the batch is
 done, the registry holds a standby (the deploy's or a later replacement) that continues the live keystore from a
-root that is still recent there, every listed asset is admitted at its cap and the Kage module is registered. Once
-accounts register and the live keystore moves past the seed for a root window, the standby check reads stale until a
-refresh lands.
+root that is still recent there and that the security council may refresh, every listed asset is admitted at its cap
+and the Kage module is registered. Once accounts register and the live keystore moves past the seed for a root window,
+the standby check reads stale until the council's next refresh lands.
 Announce the pool only after every check holds.
 
 ## Every pool is deployed fresh
