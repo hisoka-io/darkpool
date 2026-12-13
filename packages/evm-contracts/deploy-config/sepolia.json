@@ -49,7 +49,7 @@
       "KeystoreRegisterVerifier": 31000000,
       "KeystoreRotateVerifier": 32000000,
       "KageVerifier": 34500000,
-      "VerifierRegistry": 31000000,
+      "VerifierRegistry": 42000000,
       "DarkPool": 38500000,
       "KageRegistry": 23500000,
       "OutflowLedger": 27000000
