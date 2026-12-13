@@ -188,7 +188,8 @@ abstract contract ExitControls is
         _pause();
     }
 
-    /// @notice Lift the soft pause. Refused while a hard pause runs, so the two levels end in order.
+    /// @notice Lift the soft pause. Refused while a hard pause runs, so the two levels end in order, and while a
+    ///         main-door hold stands, which governance ends with `releaseMainDoor`.
     function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
         _unpause();
     }
@@ -237,8 +238,9 @@ abstract contract ExitControls is
         }
     }
 
-    /// @dev Keeps a running hard pause inside a soft pause on every unpause path.
-    function _unpause() internal override {
+    /// @dev Keeps a running hard pause inside a soft pause on every unpause path. DarkPool overrides it to keep a
+    ///      standing main-door hold in force too.
+    function _unpause() internal virtual override {
         _requireNotHardPaused();
         super._unpause();
     }

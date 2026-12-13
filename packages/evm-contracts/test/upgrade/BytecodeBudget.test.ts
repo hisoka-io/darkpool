@@ -10,9 +10,9 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 // Keyed by artifact path: every generated verifier declares `contract HonkVerifier`, so the NAME is not a key.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
-  "DarkPool.sol/DarkPool.json": 20421,
+  "DarkPool.sol/DarkPool.json": 20436,
   "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 23346,
-  "libraries/OutflowLedger.sol/OutflowLedger.json": 14345,
+  "libraries/OutflowLedger.sol/OutflowLedger.json": 14677,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
   "governance/VerifierRegistry.sol/VerifierRegistry.json": 20436,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16718,

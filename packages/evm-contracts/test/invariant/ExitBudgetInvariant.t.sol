@@ -1385,6 +1385,15 @@ contract ExitBudgetInvariant {
         );
     }
 
+    /// @dev A standing main-door hold keeps the pool paused: no unpause ends it, only the release.
+    function invariant_aStandingHoldKeepsThePoolPaused() public view {
+        (uint256 since, , ) = IPoolGuards(address(pool)).mainDoorHold();
+        require(
+            since == 0 || pool.paused(),
+            "a standing hold with the pool unpaused"
+        );
+    }
+
     /// @dev Only the freeze Safe or a revealed secret freezes, never before the spacing or after the sunset, always
     ///      for FREEZE_WINDOW; each secret works once.
     function invariant_freezeKeepsItsWindowSpacingAndSunset() public view {
