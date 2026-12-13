@@ -1,7 +1,9 @@
 /**
- * A keystore failover on the local rehearsal's deployment, the way it runs on a live pool: a SeededKeystore started
- * from the live keystore's current root, announced as the standby through Gov Safe -> Timelock (refused before the
- * Timelock delay, executed after it), then the security council Safe switching the pool's spends to it. Run by
+ * A keystore failover on the local rehearsal's deployment after the flows' cryptographic emergency declaration, the
+ * way it runs on a live pool: the council's standby refresh is refused once an emergency is declared (and refused to
+ * the Timelock and the Gov Safe at any time), so a SeededKeystore started from the live keystore's current root is
+ * set as a pinned standby through Gov Safe -> Timelock (refused before the Timelock delay, executed after it), then
+ * the security council Safe switches the pool's spends to it. Run by
  * scripts/rehearse-local.sh between two runs of the wallet client, so the second run restores the client's keystore
  * account from both keystores and spends its note under the successor. Local development chain only.
  *
@@ -74,6 +76,34 @@ async function main(): Promise<void> {
   const live = Keystore__factory.connect(liveAddr, submitter);
   const gas: { step: string; gasUsed: string; txHash: string }[] = [];
 
+  const refreshCall = registry.interface.encodeFunctionData(
+    "refreshStandbyKeystore",
+  );
+  for (const [who, from, expected] of [
+    ["the Timelock", timelock, "NotSecurityCouncil"],
+    ["the Gov Safe", govSafe, "NotSecurityCouncil"],
+    ["the council Safe", councilSafe, "StandbyRefreshAfterEmergency"],
+  ] as const) {
+    try {
+      await ethers.provider.call({ to: registryAddr, data: refreshCall, from });
+      throw new FailoverMismatch(
+        `a standby refresh from ${who} did not revert`,
+      );
+    } catch (error) {
+      if (error instanceof FailoverMismatch) throw error;
+      const data = (error as { data?: unknown }).data;
+      const parsed =
+        typeof data === "string" ? registry.interface.parseError(data) : null;
+      if (parsed?.name !== expected)
+        throw new FailoverMismatch(
+          `a standby refresh from ${who} reverted with ${parsed?.name ?? String(error)}, not ${expected}`,
+        );
+    }
+  }
+  log(
+    "Standby refresh refused to the Timelock and the Gov Safe, and to the council after the declaration",
+  );
+
   const seedRoot = await live.currentRoot();
   const successor = await new SeededKeystore__factory(submitter).deploy(
     await live.registerVerifier(),
@@ -101,6 +131,7 @@ async function main(): Promise<void> {
         value: 0n,
         data: registry.interface.encodeFunctionData("setStandbyKeystore", [
           successorAddr,
+          false,
         ]),
       },
     ],
@@ -154,6 +185,10 @@ async function main(): Promise<void> {
       });
   if ((await registry.standbyKeystore()) !== successorAddr)
     throw new FailoverMismatch("the registry does not name the new standby");
+  if (await registry.standbyRefreshable())
+    throw new FailoverMismatch(
+      "the governor's pinned standby is open to the council's refresh",
+    );
   log(`Registry standby is ${successorAddr}`);
 
   const failover = await execSafeTransaction({

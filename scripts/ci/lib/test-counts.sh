@@ -52,7 +52,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=948
+  [test:fast]=958
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
@@ -66,6 +66,6 @@ declare -A GAS_BENCH_PASSING=(
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )
-FORGE_INVARIANT_TESTS=181
+FORGE_INVARIANT_TESTS=186
 # Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
-REHEARSAL_FLOW_CHECKS=257
+REHEARSAL_FLOW_CHECKS=260

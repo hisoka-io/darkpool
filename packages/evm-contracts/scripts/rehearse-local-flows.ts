@@ -127,6 +127,7 @@ import {
   KageSettlement__factory,
   Keystore__factory,
   MockERC20__factory,
+  SeededKeystore__factory,
   SecondProofTestVerifier__factory,
   TimelockController__factory,
   VerifierRegistry__factory,
@@ -2286,7 +2287,41 @@ async function main(): Promise<void> {
   );
 
   console.log(
-    "14. Cryptographic emergency declaration, and the standby keystore gone stale",
+    "14. The standby keystore gone stale and refreshed by the council, then a cryptographic emergency declaration",
+  );
+  const staleStandby = (
+    await fundingReadiness(readiness, ethers.provider)
+  ).find(
+    (c) => c.label === "standby seed root is still recent in the live keystore",
+  );
+  check(
+    "readiness names the standby stale once the live keystore moved past its seed",
+    staleStandby === undefined ? "missing" : staleStandby.ok ? "ok" : "stale",
+    "stale",
+  );
+  const refreshCall = registry.interface.encodeFunctionData(
+    "refreshStandbyKeystore",
+  );
+  const refreshTx = await safeCall(
+    "council standby refresh",
+    councilSafe,
+    registryAddr,
+    refreshCall,
+    keys,
+    submitter,
+  );
+  gas.push({
+    step: "refreshStandbyKeystore (council Safe)",
+    ...asRow(refreshTx),
+  });
+  const refreshed = SeededKeystore__factory.connect(
+    await registry.standbyKeystore(),
+    submitter,
+  );
+  check(
+    "the refreshed standby is seeded at the live keystore's root",
+    await refreshed.seedRoot(),
+    await keystore.currentRoot(),
   );
   const declare = registry.interface.encodeFunctionData(
     "declareCryptographicEmergency",
@@ -2356,15 +2391,14 @@ async function main(): Promise<void> {
     "EmergencyAlreadyDeclared",
   );
   check("second refusal names the first", secondDeclare.args[0], declaredAt);
-  const staleStandby = (
-    await fundingReadiness(readiness, ethers.provider)
-  ).find(
-    (c) => c.label === "standby seed root is still recent in the live keystore",
+  const lateRefresh = await revertName(
+    readRegistry.refreshStandbyKeystore.staticCall({ from: councilSafe }),
+    registry.interface,
   );
   check(
-    "readiness names the standby stale once the live keystore moved past its seed",
-    staleStandby === undefined ? "missing" : staleStandby.ok ? "ok" : "stale",
-    "stale",
+    "council standby refresh after the declaration refused with",
+    lateRefresh.name,
+    "StandbyRefreshAfterEmergency",
   );
 
   console.log(

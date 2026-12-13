@@ -353,7 +353,7 @@ describe("deploy.ts on the in-process chain", function () {
     const refreshedAddr = await refreshed.getAddress();
     const setStandby = registry.interface.encodeFunctionData(
       "setStandbyKeystore",
-      [refreshedAddr],
+      [refreshedAddr, true],
     );
     const salt = ethers.id("refresh the standby");
     const target = await registry.getAddress();

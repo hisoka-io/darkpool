@@ -3141,6 +3141,7 @@ export async function deploy(
       value: "0",
       data: registryIface.encodeFunctionData("setStandbyKeystore", [
         successorAddr,
+        true,
       ]),
     },
   ];

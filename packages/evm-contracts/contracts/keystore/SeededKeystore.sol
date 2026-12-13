@@ -10,9 +10,10 @@ import {Keystore} from "./Keystore.sol";
  *         registered there keeps its slot and its keys here. The verifier registry holds one as the standby the
  *         security council may fail the pool over to; an empty standby would let anyone holding an account's
  *         `acc_secret` register that slot first.
- * @dev The seed is a snapshot: a mutation the predecessor applies after it is absent here, so governance replaces
- *      the standby with a freshly seeded one through the registry's delay. Readers rebuild this tree from the
- *      predecessor's LeafWritten events up to `seedRoot`, then from this contract's own.
+ * @dev The seed is a snapshot: a mutation the predecessor applies after it is absent here, so the security council
+ *      refreshes the standby through the verifier registry, which replaces it with one seeded at the predecessor's
+ *      current root. Readers rebuild this tree from the predecessor's LeafWritten events up to `seedRoot`, then from
+ *      this contract's own.
  */
 contract SeededKeystore is Keystore {
     /// @notice The keystore whose tree this one continues.

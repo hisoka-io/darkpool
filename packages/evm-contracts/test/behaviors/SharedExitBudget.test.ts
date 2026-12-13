@@ -55,10 +55,12 @@ async function deployBudgetPool() {
     stubs[0],
     KEYSTORE_WINDOW,
   ])) as unknown as Keystore;
-  const standby = (await deployContract("Keystore", [
+  const standby = (await deployContract("SeededKeystore", [
     stubs[0],
     stubs[0],
     KEYSTORE_WINDOW,
+    await keystore.getAddress(),
+    await keystore.currentRoot(),
   ])) as unknown as Keystore;
   const heldShut = await (
     await deployContract("RevertingVerifier")
@@ -154,7 +156,7 @@ async function deployBudgetPool() {
   const target = await registry.getAddress();
   const setStandby = registry.interface.encodeFunctionData(
     "setStandbyKeystore",
-    [await standby.getAddress()],
+    [await standby.getAddress(), true],
   );
   await (
     await timelock

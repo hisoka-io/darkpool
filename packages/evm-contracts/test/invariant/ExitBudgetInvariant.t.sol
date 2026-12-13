@@ -11,6 +11,7 @@ import {StubStatements} from "./StubStatements.sol";
 import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
+import {SeededKeystore} from "../../contracts/keystore/SeededKeystore.sol";
 // solhint-disable-next-line max-line-length
 import {CIRCUIT_DEPOSIT, CIRCUIT_DUAL_PROOF, CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS, RULE_BIT} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
@@ -129,6 +130,12 @@ contract ExitBudgetHandler {
     bool internal modelFailover;
     bool public keystoreMismatch;
     uint256 public failovers;
+    address internal modelSuccessor;
+    uint256 public refreshes;
+    bool public refreshOutOfBounds;
+    uint256 public keystoreMoves;
+    uint256 public staleFailovers;
+    bool public refusedFailoverMovedState;
     bool[EXIT_COUNT] internal modelSuspended;
     uint256 public closingCalls;
     uint256 public replacements;
@@ -274,13 +281,92 @@ contract ExitBudgetHandler {
         bool before = _anyClosed();
         address caller = _role(role);
         address current = registry.securityCouncil();
+        address successor = registry.standbyKeystore();
+        bool stale = successor != address(0) &&
+            SeededKeystore(successor).seedRoot() !=
+            Keystore(original).currentRoot();
+        bytes32 exitBefore = _exitStateHash();
         vm.prank(caller);
         try registry.failoverKeystore() {
             ++closingCalls;
             ++failovers;
+            if (stale) ++staleFailovers;
             if (caller != current) closedByNonCouncil = true;
             _modelOpen();
             modelFailover = true;
+            modelSuccessor = successor;
+        } catch {
+            if (_exitStateHash() != exitBefore)
+                refusedFailoverMovedState = true;
+        }
+        _observe(before);
+    }
+
+    /// @dev Anyone lands a registration on the pool's own keystore (its register verifier accepts all), moving the
+    ///      root, so the standby's seed falls behind it.
+    function advanceKeystore(uint8 slot) external power {
+        bool before = _anyClosed();
+        Keystore k = Keystore(original);
+        bytes32[] memory pi = new bytes32[](6);
+        pi[0] = bytes32(uint256(slot));
+        pi[1] = k.currentRoot();
+        pi[2] = bytes32(1_000_000 + ++keystoreMoves);
+        pi[3] = bytes32(uint256(slot) + 1);
+        pi[4] = bytes32(uint256(2));
+        pi[5] = bytes32(uint256(3));
+        k.register("", pi);
+        _observe(before);
+    }
+
+    function _exitStateHash() internal view returns (bytes32) {
+        (
+            uint256 hardPausedUntil,
+            uint256 nextHardPauseAt,
+            uint256 pauseEpoch,
+            uint256 kernelSunsetAt,
+            bool kernelFrozen,
+            uint256 closureEndsAt,
+            uint256 suspendedExits
+        ) = IPoolGuards(address(pool)).exitState();
+        (address spendKeystore, , , ) = pool.spendContext();
+        return
+            keccak256(
+                abi.encode(
+                    hardPausedUntil,
+                    nextHardPauseAt,
+                    pauseEpoch,
+                    kernelSunsetAt,
+                    kernelFrozen,
+                    closureEndsAt,
+                    suspendedExits,
+                    spendKeystore
+                )
+            );
+    }
+
+    /// @dev Any role tries to refresh the standby: only the council may, never while a closure episode or a freeze
+    ///      runs or once an emergency is declared; a refresh seeds at the pool keystore's root and moves no exit state.
+    function refreshStandby(uint8 role) external power {
+        bool before = _anyClosed();
+        address caller = _role(role);
+        (, , , , , uint256 closureEndsAt, ) = IPoolGuards(address(pool))
+            .exitState();
+        (uint64 frozenUntil, , , ) = IPoolGuards(address(pool)).freezeState();
+        bool incident = block.timestamp < closureEndsAt ||
+            block.timestamp < frozenUntil ||
+            registry.cryptographicEmergencySince() != 0;
+        address council = registry.securityCouncil();
+        bytes32 exitBefore = _exitStateHash();
+        vm.prank(caller);
+        try registry.refreshStandbyKeystore() returns (address successor) {
+            ++refreshes;
+            if (
+                caller != council ||
+                incident ||
+                SeededKeystore(successor).seedRoot() !=
+                Keystore(original).currentRoot() ||
+                _exitStateHash() != exitBefore
+            ) refreshOutOfBounds = true;
         } catch {}
         _observe(before);
     }
@@ -1000,7 +1086,10 @@ contract ExitBudgetHandler {
 
     /// @dev The keystore spends read: the standby exactly while a failover placed in the running episode holds it.
     function modelKeystore() public view returns (address) {
-        return block.timestamp < modelEnd && modelFailover ? standby : original;
+        return
+            block.timestamp < modelEnd && modelFailover
+                ? modelSuccessor
+                : original;
     }
 
     function _observe(bool closedBefore) internal {
@@ -1101,16 +1190,18 @@ contract ExitBudgetInvariant {
         heldShut = address(new RevertingVerifier());
         original = address(
             new Keystore(
-                IProofVerifier(heldShut),
+                IProofVerifier(address(new StubVerifier())),
                 IProofVerifier(heldShut),
                 6 hours
             )
         );
         standby = address(
-            new Keystore(
+            new SeededKeystore(
                 IProofVerifier(heldShut),
                 IProofVerifier(heldShut),
-                6 hours
+                6 hours,
+                Keystore(original),
+                Keystore(original).currentRoot()
             )
         );
         VerifierRegistry.Registration[]
@@ -1164,7 +1255,7 @@ contract ExitBudgetInvariant {
         );
         registry.bindPool(IVerifierSlots(address(pool)));
         vm.prank(governor);
-        registry.setStandbyKeystore(standby);
+        registry.setStandbyKeystore(standby, true);
         handler = new ExitBudgetHandler(
             pool,
             registry,
@@ -1349,6 +1440,25 @@ contract ExitBudgetInvariant {
         );
     }
 
+    /// @dev Only the council refreshes the standby, at the pool keystore's root, and never during an incident.
+    function invariant_standbyRefreshOnlyByCouncilOutsideAnIncident()
+        public
+        view
+    {
+        require(
+            !handler.refreshOutOfBounds(),
+            "a refresh landed from another role, during an incident or at another root"
+        );
+    }
+
+    /// @dev A failover the registry refuses, a stale standby included, opens no episode and moves no exit state.
+    function invariant_refusedFailoverMovesNoExitState() public view {
+        require(
+            !handler.refusedFailoverMovedState(),
+            "a refused failover changed the pool's exit state"
+        );
+    }
+
     /// @dev A failover answers spends only inside the episode it opened or joined, inside the shared 72 h.
     function invariant_failoverKeystoreOnlyInsideItsEpisode() public view {
         require(
@@ -1500,6 +1610,90 @@ contract ExitBudgetInvariant {
                 !handler.closedByNonCouncil(),
             "the handler flagged a run that kept the budget"
         );
+    }
+
+    function test_handlerStaleStandbyIsTakenByTheFailover() public {
+        handler.advanceKeystore(1);
+        vm.warp(block.timestamp + 7 hours);
+        handler.failover(0);
+        require(
+            handler.failovers() == 1 && handler.staleFailovers() == 1,
+            "the failover refused a standby seeded behind the pool's keystore"
+        );
+        (address k, , , ) = pool.spendContext();
+        require(k == standby, "the failover did not reach the standby");
+        require(
+            !handler.refusedFailoverMovedState() && !handler.keystoreMismatch(),
+            "the handler flagged the failover against the model"
+        );
+    }
+
+    function test_handlerRefreshesTheStandbyOnlyByTheCouncilOutsideAnEpisode()
+        public
+    {
+        handler.advanceKeystore(1);
+        handler.refreshStandby(1);
+        handler.refreshStandby(2);
+        handler.refreshStandby(6);
+        require(
+            handler.refreshes() == 0,
+            "the guardian, governor or freezer refreshed"
+        );
+        handler.refreshStandby(0);
+        require(handler.refreshes() == 1, "the council's refresh did not land");
+        address refreshed = registry.standbyKeystore();
+        require(refreshed != standby, "the refresh kept the old standby");
+        require(
+            address(SeededKeystore(refreshed).predecessor()) == original &&
+                SeededKeystore(refreshed).seedRoot() ==
+                Keystore(original).currentRoot(),
+            "the refresh is not seeded at the pool keystore's root"
+        );
+        handler.failover(0);
+        (address k, , , ) = pool.spendContext();
+        require(
+            k == refreshed,
+            "the failover did not reach the refreshed standby"
+        );
+        handler.refreshStandby(0);
+        require(
+            handler.refreshes() == 1,
+            "a refresh landed inside the episode"
+        );
+        require(
+            !handler.keystoreMismatch() && !handler.refreshOutOfBounds(),
+            "the handler flagged a refresh or failover against the model"
+        );
+    }
+
+    function test_handlerRefreshIsRefusedDuringAFreezeAndAfterAnEmergency()
+        public
+    {
+        handler.freeze(6);
+        (, , , , , uint256 closureEndsAt, ) = IPoolGuards(address(pool))
+            .exitState();
+        (uint64 frozenUntil, , , ) = IPoolGuards(address(pool)).freezeState();
+        require(closureEndsAt < frozenUntil, "the freeze outlasts no episode");
+        vm.warp(closureEndsAt);
+        handler.refreshStandby(0);
+        require(handler.refreshes() == 0, "a refresh landed during the freeze");
+        vm.warp(frozenUntil);
+        handler.refreshStandby(0);
+        require(
+            handler.refreshes() == 1,
+            "the refresh after the freeze did not land"
+        );
+        handler.declare(1);
+        require(
+            registry.cryptographicEmergencySince() != 0,
+            "no emergency declared"
+        );
+        handler.refreshStandby(0);
+        require(
+            handler.refreshes() == 1,
+            "a refresh landed after the declaration"
+        );
+        require(!handler.refreshOutOfBounds(), "the handler flagged a refresh");
     }
 
     function test_handlerFailoverHoldsTheEpisodeAndLapses() public {

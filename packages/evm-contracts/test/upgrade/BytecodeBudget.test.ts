@@ -14,7 +14,7 @@ const BUDGETS: Record<string, number> = {
   "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 23346,
   "libraries/OutflowLedger.sol/OutflowLedger.json": 14345,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 14527,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 20436,
   "verifiers/DepositVerifier.sol/HonkVerifier.json": 16718,
   "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16928,
   "verifiers/TransferVerifier.sol/HonkVerifier.json": 16928,

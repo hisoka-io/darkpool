@@ -1088,6 +1088,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           "enableSettlementModule",
           "failoverKeystore",
           "liftSuspension",
+          "refreshStandbyKeystore",
           "register",
           "registerSettlementModule",
           "remove",

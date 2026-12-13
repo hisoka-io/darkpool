@@ -2,6 +2,9 @@
 pragma solidity ^0.8.25;
 
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
+import {IPoolGuards} from "../interfaces/IPoolGuards.sol";
+import {Keystore} from "../keystore/Keystore.sol";
+import {SeededKeystore} from "../keystore/SeededKeystore.sol";
 // solhint-disable-next-line max-line-length
 import {CIRCUIT_DUAL_PROOF, CIRCUIT_RULE_WITHDRAW, RULE_BIT, isCircuit as poolIsCircuit, proofWindow as poolProofWindow, CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, isSuspendable as poolSuspendable, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
 
@@ -46,6 +49,16 @@ interface IVerifierSlots {
     function enableModule(address controller) external;
 
     function failoverKeystore(address successor) external;
+
+    function spendContext()
+        external
+        view
+        returns (
+            address keystore,
+            uint256 hookRoot,
+            uint256 previousHookRoot,
+            uint64 previousHookRootExpiresAt
+        );
 
     function settlementModule(
         address controller
@@ -92,8 +105,10 @@ interface IGovernorDelay {
  *         kernel is frozen, every addition must have been announced here at least POST_FREEZE_MIN_DELAY earlier, on
  *         this contract's clock, so raising the governor's delay in the same batch cannot shorten the notice. The
  *         council's keystore failover switches the pool only to the standby keystore the governor set here under the
- *         same rules, never to a contract of the council's choosing, and after the freeze the governor may adopt that
- *         standby for good, again as an announced addition. A settle verifier serves one settlement module at most.
+ *         same rules, or to a refresh of it, never to a contract of the council's choosing, and only while that
+ *         standby continues the pool's own keystore. The council keeps a refreshable standby current with
+ *         `refreshStandbyKeystore` outside every incident; after the freeze the governor may adopt the standby for
+ *         good, as an announced addition. A settle verifier serves one settlement module at most.
  *         A rule verifier declares the rule kinds it opens or mints. It goes live only for kinds the live rule withdraw
  *         opens, and the rule withdraw is replaced only by one that opens every kind the live one opens, so every rule
  *         note a live verifier can mint keeps its exit.
@@ -179,6 +194,16 @@ contract VerifierRegistry {
     mapping(address => bool) public suspensionUsed;
     /// @notice The keystore the security council may switch the pool's spends to for one closure episode; zero if none.
     address public standbyKeystore;
+    /// @notice Whether the council's refresh may replace the standby: set by the governor with the standby, true for
+    ///         every standby a refresh made. A standby the governor set with this false (a root it chose) stays until
+    ///         the governor replaces it.
+    bool public standbyRefreshable;
+    /// @dev The keystore the last failover switched the pool's spends to, and the end of the closure episode it holds;
+    ///      both cleared by an adoption. While that episode runs the pool reports the successor as its spend keystore,
+    ///      and the successor's predecessor is the pool's own keystore. A later episode never matches, so a pool
+    ///      repointed to the successor by an upgrade is read as it is.
+    address private failoverSuccessor;
+    uint64 private failoverEpisodeEndsAt;
     /// @notice When the governor announced an addition, keyed by keccak256 of the addition's calldata; zero if not.
     mapping(bytes32 => uint256) public announcedAt;
     /// @notice The settlement module a verifier serves, disabled modules included; zero if none. The pool reads no
@@ -247,6 +272,16 @@ contract VerifierRegistry {
     error AdditionNotReady(bytes32 operation, uint256 readyAt);
     error ModuleVerifierTaken(address verifier, address module);
     error NotStandbyKeystore(address keystore, address standby);
+    error StandbyRefreshDuringClosure(uint256 closureEndsAt);
+    error StandbyRefreshDuringFreeze(uint256 frozenUntil);
+    error StandbyRefreshAfterEmergency(uint64 declaredAt);
+    error StandbyKeystorePinned(address keystore);
+    error StandbyKeystoreNotSeeded(address keystore);
+    error StandbyKeystoreSeededElsewhere(
+        address keystore,
+        address predecessor,
+        address poolKeystore
+    );
 
     event PoolBound(address indexed pool);
     event VerifierRegistered(
@@ -518,19 +553,70 @@ contract VerifierRegistry {
 
     /// @notice Set the keystore the security council may fail the pool over to. An addition: it waits the delay
     ///         floors, and after the kernel freeze its announcement. The zero address withdraws the standby.
-    function setStandbyKeystore(address keystore) external onlyGovernor {
+    /// @param refreshable Whether the council's refresh may replace it: true for a template the council keeps current,
+    ///        false for a standby seeded at a root the governor chose, such as the last honest root of a forgery.
+    function setStandbyKeystore(
+        address keystore,
+        bool refreshable
+    ) external onlyGovernor {
         _requireGovernorDelay();
         if (keystore != address(0)) _requireCode(keystore);
         standbyKeystore = keystore;
+        standbyRefreshable = refreshable && keystore != address(0);
         emit StandbyKeystoreSet(keystore);
     }
 
+    /// @notice Replace a refreshable standby with a SeededKeystore this registry deploys: the standby's verifiers and
+    ///         root window, continuing the pool's keystore from the root it holds now. The council's alone, with no
+    ///         delay; it chooses no code and no root. Refused while a closure episode or a freeze runs and once a
+    ///         cryptographic emergency is declared, when the keystore's newest roots may be forged: from then on only
+    ///         the governor sets the standby.
+    function refreshStandbyKeystore()
+        external
+        onlySecurityCouncil
+        returns (address successor)
+    {
+        address standby = standbyKeystore;
+        if (standby == address(0)) revert NoStandbyKeystore();
+        if (!standbyRefreshable) revert StandbyKeystorePinned(standby);
+        uint64 declaredAt = cryptographicEmergencySince;
+        if (declaredAt != 0) revert StandbyRefreshAfterEmergency(declaredAt);
+        IVerifierSlots p = _boundPool();
+        (, , , , , uint256 closureEndsAt, ) = p.exitState();
+        if (block.timestamp < closureEndsAt)
+            revert StandbyRefreshDuringClosure(closureEndsAt);
+        (uint64 frozenUntil, , , ) = IPoolGuards(address(p)).freezeState();
+        if (block.timestamp < frozenUntil)
+            revert StandbyRefreshDuringFreeze(frozenUntil);
+        (address base, , , ) = p.spendContext();
+        Keystore template = Keystore(standby);
+        successor = address(
+            new SeededKeystore(
+                template.registerVerifier(),
+                template.rotateVerifier(),
+                template.rootWindow(),
+                Keystore(base),
+                Keystore(base).currentRoot()
+            )
+        );
+        standbyKeystore = successor;
+        emit StandbyKeystoreSet(successor);
+    }
+
     /// @notice Switch the pool's spends to the standby keystore until the end of the closure episode this starts or
-    ///         joins, inside the shared exit budget. The council's alone.
+    ///         joins, inside the shared exit budget. The council's alone. Refused unless the standby is a
+    ///         SeededKeystore continuing the pool's keystore; its seed may be of any age. Key mutations the keystore
+    ///         landed after the seed are absent from the standby: for the rest of the episode a schedule, recovery,
+    ///         cancel or recovery-key change since the seed is undone, so the council refreshes the standby as routine.
     function failoverKeystore() external onlySecurityCouncil {
         address standby = standbyKeystore;
         if (standby == address(0)) revert NoStandbyKeystore();
-        _boundPool().failoverKeystore(standby);
+        IVerifierSlots p = _boundPool();
+        _requireContinuingStandby(_poolKeystore(p), standby);
+        p.failoverKeystore(standby);
+        (, , , , , uint256 closureEndsAt, ) = p.exitState();
+        failoverSuccessor = standby;
+        failoverEpisodeEndsAt = uint64(closureEndsAt);
     }
 
     /// @notice After the pool's kernel freeze, make the standby keystore the pool's spend keystore for good, ending any
@@ -544,6 +630,9 @@ contract VerifierRegistry {
         if (keystore == address(0) || keystore != standby)
             revert NotStandbyKeystore(keystore, standby);
         standbyKeystore = address(0);
+        standbyRefreshable = false;
+        failoverSuccessor = address(0);
+        failoverEpisodeEndsAt = 0;
         emit StandbyKeystoreSet(address(0));
         emit StandbyKeystoreAdopted(keystore);
         _boundPool().setVerifier(KEYSTORE_SLOT, keystore);
@@ -840,6 +929,39 @@ contract VerifierRegistry {
         if (block.timestamp < readyAt)
             revert AdditionNotReady(operation, readyAt);
         delete announcedAt[operation];
+    }
+
+    /// @dev The keystore the pool's spends read outside a failover. While a failover this registry made holds the
+    ///      running episode, the pool reports that successor instead, so its predecessor answers.
+    function _poolKeystore(
+        IVerifierSlots p
+    ) private view returns (address keystore) {
+        (keystore, , , ) = p.spendContext();
+        (, , , , , uint256 closureEndsAt, ) = p.exitState();
+        if (
+            block.timestamp < closureEndsAt &&
+            closureEndsAt == failoverEpisodeEndsAt &&
+            keystore == failoverSuccessor &&
+            keystore != address(0)
+        ) keystore = address(SeededKeystore(keystore).predecessor());
+    }
+
+    function _requireContinuingStandby(
+        address poolKeystore,
+        address standby
+    ) private view {
+        Keystore predecessor;
+        try SeededKeystore(standby).predecessor() returns (Keystore k) {
+            predecessor = k;
+        } catch {
+            revert StandbyKeystoreNotSeeded(standby);
+        }
+        if (address(predecessor) != poolKeystore)
+            revert StandbyKeystoreSeededElsewhere(
+                standby,
+                address(predecessor),
+                poolKeystore
+            );
     }
 
     function _boundPool() private view returns (IVerifierSlots p) {
