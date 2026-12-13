@@ -142,7 +142,7 @@ as a key owner's does. Circuits take the tag as one witness word and never compu
   WOTS+ signature over the payout with keccak alone.
 - Core, leaf, nullifier, ciphertext layout and every public input are unchanged by the tag.
 
-The owner tag is provisional until the format freezes.
+The owner tag is decided and freezes with the format.
 
 ## 5. Nullifier
 

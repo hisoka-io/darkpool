@@ -167,7 +167,7 @@ word matters because a wallet counts `d` from 0 on every deployment, and a one-t
 deployments would reveal enough of its chains for a forger to sign a third. The cost is that the recovery word is per
 deployment: a wallet issues an address for the pool it will be paid on, and its restore of that pool derives that
 pool's words. The address string names that pool (item `0x82`, section 10), and a payer pays it only on that pool.
-The per-deployment pool word is provisional until the format freezes.
+The per-deployment pool word is decided and freezes with the format.
 
 A wallet derives every `R_d` from the seed alone, so a seed-only restore rebuilds every owner. Viewing and generation
 tiers hold no recovery secret; an address is made from a `RecoveryWords` source, which the spending key provides per
@@ -189,10 +189,12 @@ held as `OWNER_UNCONFIRMED` and followed in turn, and every other output of that
 `UNCONFIRMED_SPEND_OUTPUT`, so every note the seed restore places has a row in the viewing restore. A viewing restore
 refuses a table of another pool or chain (`recoveryTable.test.ts`). A group address carries a closed word,
 `R_d = H_RECOVERY([KDF_GROUP_RECOVERY(dk_g, chain_id, d, 0), 0])`: a hash output that is no signature key, so the
-hash exit does not open for group notes, while anyone holding the group's `dk` rebuilds the owner. A wallet that logs
+hash exit does not open for group notes, while anyone holding the group's `dk` rebuilds the owner. Group notes leave
+by the main door in this format; before the mainnet format freeze, a group address binds its payout inside `R_d` to
+a Safe its members hold. A wallet that logs
 in with a signature (`SeedRoot.fromSigner`) derives its seed from that signature, so its recovery keys rest on the
 signer's key as well as on hashes; a recovery phrase keeps them on hashes alone. The recovery derivation and the
-address word are provisional until the format freezes.
+address word are decided and freeze with the format.
 
 **Why three independent tweaks.** With one shared tweak `r_d`, `AK_d - NK_d = AK - NK` for every address, so two payers
 comparing addresses could link them with one subtraction. The test `two addresses share no item` checks, over
@@ -245,9 +247,10 @@ account's nullifier key, and with it the spend status of every note the account 
 infrastructure the user controls; never give an auditor scoped to one address `dk` as well, and never give a party
 that proves for the account (and so sees `w_d`) an incoming viewing key or an address generation key. A hash exit
 publishes `w_d` in its calldata, so after any address of an account takes the hash exit, every holder of that
-account's `dk` reads its spends; an account with an incoming viewing key outstanding moves to a fresh account first
-(section 15, revoke). The test `known limits of additive tweaks` pins both recoveries, and
-`an incoming export with one published w_d gives nk` pins the hash-exit case.
+account's `dk` reads its spends. The rule today: an account with an incoming viewing key outstanding is revoked
+(section 15) before any of its addresses takes the hash exit. The fix is scheduled before mainnet: the hash exit proves
+knowledge of `w_d` with a Chaum-Pedersen DLEQ proof instead of publishing it. The test `known limits of additive
+tweaks` pins both recoveries, and `an incoming export with one published w_d gives nk` pins the hash-exit case.
 
 **Janus check.** A note found under address `d`'s tag counts as a payment to `d` only if its decrypted owner equals
 `owner_d` and its word 4 equals `NK_d.x` (`openPayment`, which raises `AddressMismatchError`). This stops a payer from crossing one address's tag with another address's
@@ -315,7 +318,7 @@ adaptor posting, core k:               eph = KDF_ADAPTOR_POSTING_EPH(tau_int, k)
 payee posting (no input):              eph = KDF_PAYEE_POSTING_EPH(int, chain_id, device_lane, counter)
 ```
 
-The two posting derivations are provisional until the format freezes.
+The two posting derivations are decided and freeze with the format.
 
 `j` is the output's position in its circuit's statement (transfer: payment 0, change 1; split: 0 and 1; withdraw and
 join: 0). An account-owned change keeps `NK_d.x` and takes a fresh handle under `blind`; the owner hash hides the
@@ -559,7 +562,7 @@ length (1 byte) || value` with types strictly ascending (`encodeAddress`, `decod
 | `0x81` | `R_d`, the recovery word (required)             |    32 |
 | `0x82` | the pool `R_d` belongs to (required)            |    20 |
 
-Item `0x82` is provisional until the format freezes.
+Item `0x82` is decided and freezes with the format.
 
 Types `0x80` to `0xff` are must-understand (the ZIP 316 shape): a wallet that meets one it does not know refuses the
 address, so an address that asks for a behaviour such as an expiry is never paid by a wallet that would ignore it.

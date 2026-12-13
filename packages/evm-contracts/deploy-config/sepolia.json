@@ -1,28 +1,41 @@
 {
-  "description": "Ethereum Sepolia testnet (chain id 11155111). Each [[JAY: ...]] value is a choice still to be made; the deploy refuses to start while any input it reads still holds one. The compliance ceremony transcript and the Kage preflight proof are products of the deploy day, read from the environment. GAS_LIMITS are per transaction label, sized from read-only eth_simulateV1 against Sepolia; each large contract creation carries its own limit.",
+  "description": "Ethereum Sepolia testnet (chain id 11155111), the Howl test pool. The four Safes are Safe v1.4.1 at the CREATE2 addresses scripts/gov/create-safes.ts gives their owner sets (docs/deploy.md lists them) at salt nonce 0. hUSD and hETH are HowlTestTokens the deployer creates at its nonces 0 and 1, owned by the faucet key. The compliance ceremony transcript and the Kage preflight proof are products of the deploy day, read from the environment. GAS_LIMITS are per transaction label, sized from read-only eth_simulateV1 against Sepolia; each large contract creation carries its own limit.",
   "network": "sepolia",
   "chainId": 11155111,
   "inputs": {
-    "GOV_SAFE": "[[JAY: role holders]]",
-    "GUARDIAN_SAFE": "[[JAY: role holders]]",
-    "SECURITY_COUNCIL_SAFE": "[[JAY: role holders]]",
-    "TIMELOCK_MIN_DELAY_SECS": "[[JAY: testnet delays]]",
-    "ADMIN_TRANSFER_DELAY_SECS": "[[JAY: testnet delays]]",
-    "ALLOW_SHORT_GOVERNANCE_DELAY": "[[JAY: testnet delays]]",
+    "GOV_SAFE": "0x8873E7c029287805C19BAA1b2B295926445FeBd1",
+    "GUARDIAN_SAFE": "0x84e12d21Bc14418d7e09d44C5e726fB327446F53",
+    "SECURITY_COUNCIL_SAFE": "0x68CDD0EafeA847C823635Ab3d66519932123E4C9",
+    "TIMELOCK_MIN_DELAY_SECS": 3600,
+    "ADMIN_TRANSFER_DELAY_SECS": 3600,
+    "ALLOW_SHORT_GOVERNANCE_DELAY": "1",
     "KEYSTORE_ROOT_WINDOW_SECS": 21600,
-    "COMPLIANCE_CEREMONY_FILE": { "fromEnv": "COMPLIANCE_CEREMONY_FILE" },
+    "COMPLIANCE_CEREMONY_FILE": {
+      "fromEnv": "COMPLIANCE_CEREMONY_FILE"
+    },
     "NOX_STACK": "off",
     "KAGE_MODULE": "on",
-    "KAGE_STAKING_TOKEN": "[[JAY: testnet assets]]",
-    "KAGE_PREFLIGHT_FILE": { "fromEnv": "KAGE_PREFLIGHT_FILE" },
+    "KAGE_STAKING_TOKEN": "0x3EDc4CdE13C5A1784E7e2b427094C473210356c8",
+    "KAGE_PREFLIGHT_FILE": {
+      "fromEnv": "KAGE_PREFLIGHT_FILE"
+    },
     "ENTRY_POLICY": "allowlist",
-    "ENTRY_CAPS": "[[JAY: cap amounts]]",
-    "GUARD_PER_DEPOSIT_CAPS": "[[JAY: cap amounts]]",
-    "GUARD_OUTFLOW_LIMITS": "[[JAY: outflow limit]]",
-    "GUARD_EXIT_QUEUE_DELAY_SECS": "[[JAY: outflow limit]]",
-    "GUARD_FREEZE_SAFE": "[[JAY: role holders]]",
-    "GUARD_FREEZE_TRIGGERS": "[[JAY: freeze triggers]]",
-    "GUARD_FREEZE_SUNSET_SECS": "[[JAY: freeze triggers]]",
+    "ENTRY_CAPS": {
+      "0x3EDc4CdE13C5A1784E7e2b427094C473210356c8": "25000000000",
+      "0x2426267d9458EA3BC88b01D23fB2A211A9da8E4A": "8000000000000000000"
+    },
+    "GUARD_PER_DEPOSIT_CAPS": {
+      "0x3EDc4CdE13C5A1784E7e2b427094C473210356c8": "1000000000",
+      "0x2426267d9458EA3BC88b01D23fB2A211A9da8E4A": "300000000000000000"
+    },
+    "GUARD_OUTFLOW_LIMITS": {
+      "0x3EDc4CdE13C5A1784E7e2b427094C473210356c8": "1250000000,6250000000",
+      "0x2426267d9458EA3BC88b01D23fB2A211A9da8E4A": "400000000000000000,2000000000000000000"
+    },
+    "GUARD_EXIT_QUEUE_DELAY_SECS": 86400,
+    "GUARD_FREEZE_SAFE": "0x37871De5407cadAa2Efc3Ec63dD6DB026bbcAff6",
+    "GUARD_FREEZE_TRIGGERS": "docs/freeze-triggers.md in github.com/hisoka-io/darkpool, sha256 86a7b4964d03e8f2ce54bffbc45bb437916db088343f0f41a2124b6b039c0335",
+    "GUARD_FREEZE_SUNSET_SECS": 15552000,
     "GAS_LIMITS": {
       "default": 16000000,
       "Poseidon2": 45500000,

@@ -54,7 +54,9 @@ balance.
 | 2     | about $25k  | about $2.5M | `[[JAY: cap amounts]]`          |
 | 3     | about $100k | about $25M  | with the second proof gate live |
 
-Values in raw units: `[[JAY: cap amounts]]`. Assets: `[[JAY: testnet assets]]`.
+Raw units per asset sit in each network's config. The Sepolia test pool lists two test tokens at stage 0: hUSD (6
+decimals) at 1,000 per deposit and 25,000 per pool, and hETH (18 decimals) at 0.3 per deposit and 8 per pool. The
+mainnet assets and amounts: `[[JAY: cap amounts]]`.
 
 ## 3. The outflow limit
 
@@ -67,7 +69,8 @@ meter.
 amount. Capital that leaves and comes back in the same window frees the room it took, so holding the limit against
 other people takes new value out of the pool.
 
-Three numbers per asset, `[[JAY: outflow limit]]`:
+Three numbers per asset (the Sepolia test pool: T = P/20, L = P/4 and D = 24 hours, so per window hUSD 1,250 and
+6,250, hETH 0.4 and 2):
 
 - **Instant budget (T):** net outflow in the window up to this amount pays at once.
 - **Daily limit (L):** net outflow above the instant budget, up to this amount, is booked into the exit queue.
@@ -137,8 +140,8 @@ its episode, so it adds at most 72 hours, inside the same budget.
 
 ## 6. The freeze
 
-A freeze is held by a 2-of-3 Safe (`FREEZER_ROLE`, `[[JAY: role holders]]`) and follows the published trigger note,
-`[[JAY: freeze triggers]]`.
+A freeze is held by a 2-of-3 Safe (`FREEZER_ROLE`, named in each network's config) and follows the published trigger
+note: for the Sepolia test pool `docs/freeze-triggers.md`, conditions C1 to C5, power sunset 180 days after the deploy.
 
 **What a freeze is.** A soft pause that ends by itself. The freeze raises the soft pause the way `pause()` does (a fresh
 pause episode, so the hatch meter takes a fresh base) and marks it to lapse at the freeze's end, the same lapse the hard
@@ -207,9 +210,9 @@ removal of the posting verifier, and a revocation of the compliance key the escr
 note names both.
 
 **When the hash-only exit is live for every note.** Then a freeze may hold proof-verified exits for its whole window,
-because every owner can still leave through the hash-only door. That step is planned as new implementation code through
-the timelock, once that exit covers every note the pool holds; the current code keeps the exit hold inside the shared
-episode.
+because every owner can still leave through the hash-only door. That step is planned for the capped mainnet as new
+implementation code through the timelock, once that exit covers every note the pool holds. The Sepolia test pool runs
+the current code, which keeps the exit hold inside the shared episode.
 
 ## 7. The second proof gate
 
@@ -278,7 +281,9 @@ so a forger gains up to three more windows of L (about 3L) on the first column, 
 | queue release                                                    | anyone                                      | pays a due payout to its recorded recipient                            | none needed                                   |
 | second proof record                                              | anyone with a valid second proof            | lets one booked payout through the gate                                | consumed on use                               |
 
-Role holders: `[[JAY: role holders]]`. Timelock and admin-transfer delays: `[[JAY: testnet delays]]`.
+Role holders: the four Safes each network's config names (the Sepolia ones in `docs/deploy.md`); mainnet:
+`[[JAY: role holders]]`. Timelock and admin-transfer delays: 3,600 s on the Sepolia test pool; mainnet:
+`[[JAY: mainnet delays]]`.
 
 ## 9a. The main-door hold and the hash-only exit's pay path
 

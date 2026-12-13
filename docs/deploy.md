@@ -15,7 +15,8 @@ that shape a deployment.
   signer supplied at run time: `DEPLOY_SIGNER_KEY_FILE` (a mode-600 file outside the repository) or
   `DEPLOY_SIGNER_RPC_URL` with `DEPLOY_SIGNER_ADDRESS` (an external signer such as a hardware-wallet bridge). The
   network's own hardhat accounts are refused, so no key for a public chain sits in any config file. The Sepolia
-  signer is `[[JAY: Sepolia signer]]`: a fresh key or a hardware wallet, supplied at run time.
+  test pool's signer is the deployer `0x8f5180dC1774d16777e8E2fbB124eCaAB0902f5C`, whose key the operator holds
+  outside the repository and passes as `DEPLOY_SIGNER_KEY_FILE`.
 - The connected chain must be the chain the network file names.
 - Off the local chain every transaction carries the gas limit the file gives (`GAS_LIMITS`), never a node estimate.
   `sepolia.json` gives each large contract creation its own labelled limit, sized by read-only simulation on Sepolia.
@@ -61,6 +62,36 @@ that shape a deployment.
   keystore, stays until the governor replaces it: the council's refresh answers it with `StandbyKeystorePinned`. In
   an incident the council fails over and hard-pauses in either order; the failover joins the episode a hard pause
   opened.
+
+## The Sepolia test pool
+
+`deploy-config/sepolia.json` holds every value of the Ethereum Sepolia test pool; a later redeploy on another test
+chain copies the file under that network's name and changes the addresses. Every key below is a testnet key held by
+one person and serves this test pool only; mainnet names a separate holder per key.
+
+| Role                                                | Safe v1.4.1                                  | Threshold | Owners                                                                                                                                                                                                                               |
+| --------------------------------------------------- | -------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Governance (Timelock proposer, executor, canceller) | `0x8873E7c029287805C19BAA1b2B295926445FeBd1` | 3-of-5    | `0x938C3C66aDf5955DD14D494e9236cAf028A43FAF`, `0x6B969AF63611E6F2DC279A94936529BCC5f26C18`, `0x5534f4376DE1ad7EA703741Dc4849903044C86c2`, `0x65575Ac2Ae849Ba382833b65c62Abe776da89e2B`, `0x6f9Fc7A399eefB6Fb738F393552D51e48084363E` |
+| Guardian                                            | `0x84e12d21Bc14418d7e09d44C5e726fB327446F53` | 2-of-3    | `0x600a0187c5386C905A50F16FdD879dc1E0d516D9`, `0x84ee95c196EDe7d9AF107EE06DB5c26D692a2D69`, `0x33F6E95c60a644F38AfE079B01E13d72b50051d0`                                                                                             |
+| Security council                                    | `0x68CDD0EafeA847C823635Ab3d66519932123E4C9` | 3-of-5    | `0xf4ff4b801EBA22a7920e1A4ed14aCF2CB8f277D8`, `0xcB8C812C717E6142d5a94F14d05b6D11cA54A312`, `0xaBFC522097ed620a2B26C8667B840B638E721EfB`, `0xACbaadD955a28E40F44dAcF53f587Bc3aB173A28`, `0xe382942814422fd11a0c25Ef1BC501dC5A4Afb62` |
+| Freeze                                              | `0x37871De5407cadAa2Efc3Ec63dD6DB026bbcAff6` | 2-of-3    | `0x3e85e9499c80A2B362dafeef897E8720604E5ef4`, `0x525eEf2e6c47289C184BB640FF2379a7309b0162`, `0xF6a6b7ef7946Daa624132F8aEB172fd783a12CB3`                                                                                             |
+
+- The Safe addresses are the CREATE2 addresses `scripts/gov/create-safes.ts` gives these owner sets at salt nonce 0
+  on the canonical Safe v1.4.1 deployments; the script creates each Safe there, or adopts one that already holds
+  exactly that configuration. `test/deploy/DeployConfig.test.ts` recomputes all four.
+- Test assets: two `HowlTestToken`s owned by the faucet key `0x07Fbc21f4297A498885d021CE0dCDCe5f5ce02bc`, created by
+  the deployer as its first two transactions: hUSD (6 decimals) at `0x3EDc4CdE13C5A1784E7e2b427094C473210356c8`
+  (nonce 0) and hETH (18 decimals) at `0x2426267d9458EA3BC88b01D23fB2A211A9da8E4A` (nonce 1). hUSD is also the Kage
+  staking token. A deployer that has sent any other transaction first creates them elsewhere, and the config then
+  takes the addresses it reports.
+- Delays: Timelock and admin transfer 3,600 s (`ALLOW_SHORT_GOVERNANCE_DELAY`, honoured on test chains only); keystore
+  root window 6 h.
+- Caps (stage 0): hUSD 1,000 per deposit and 25,000 per pool; hETH 0.3 per deposit and 8 per pool.
+- Outflow: instant budget P/20 and daily limit P/4 of each pool cap P (hUSD 1,250 and 6,250, hETH 0.4 and 2 per UTC
+  day), exit queue delay 24 h.
+- Freeze: the freeze Safe above, the published conditions C1 to C5 of `docs/freeze-triggers.md` (the config records
+  its sha256), and a power sunset 180 days after the deploy. The test pool holds exits inside the shared 72 h
+  episode only (`docs/design/guards.md` section 6).
 
 ## The governance batch after the deploy
 
