@@ -21,6 +21,6 @@
     "@noble/hashes": "1.8.0",
     "@types/node": "^24.10.0",
     "typescript": "5.9.2",
-    "vitest": "^1.6.0"
+    "vitest": "4.1.12"
   }
 }
