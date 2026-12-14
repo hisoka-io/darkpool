@@ -4,7 +4,7 @@ pragma solidity ^0.8.25;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {ISwapRouter} from "@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol";
+import {ISwapRouter} from "./interfaces/ISwapRouter.sol";
 import {IDarkPool} from "../../interfaces/IDarkPool.sol";
 import {IWithdrawRecipient} from "../../interfaces/IWithdrawRecipient.sol";
 import {Poseidon2} from "../../Poseidon/Poseidon2.sol";

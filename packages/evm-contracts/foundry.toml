@@ -23,7 +23,6 @@ skip = [
 ]
 remappings = [
   "@openzeppelin/=node_modules/@openzeppelin/",
-  "@uniswap/=node_modules/@uniswap/",
 ]
 
 # 256 runs of 128 calls per invariant reach multi-note ledger states the old 64 x 32 budget did not; the Merkle

@@ -23,5 +23,8 @@ packages/evm-contracts/.storage-layout
 # Vendored third-party Solidity (zemse/poseidon2-evm, incl. inline Yul)
 packages/evm-contracts/contracts/Poseidon
 
+# Vendored third-party Solidity (Uniswap v3 router interfaces)
+packages/evm-contracts/contracts/adaptors/uniswap/interfaces
+
 # Gitignored AI context / archived docs
 no-commit
