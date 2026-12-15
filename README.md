@@ -57,7 +57,7 @@ valid witness and asserts the constraint system rejects it. The frozen seams (ve
 public-input layout, tree depth) are pinned by tests that fail on drift. The crypto libraries are vendored
 in-tree at audited commits, so a moved upstream tag cannot silently change a circuit.
 
-This code has not had an external audit. Do not use it with real funds.
+Testnet only: use test tokens, never real funds. External audit planned ahead of mainnet.
 
 ## Related repos
 
