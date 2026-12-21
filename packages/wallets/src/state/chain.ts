@@ -20,7 +20,7 @@
  * keystore's events replay from the empty root to the keystore's root at the last block read, so a missing or
  * reordered log fails here.
  */
-import { getAddress, Interface } from "ethers";
+import { type EventFragment, getAddress, Interface, type Result } from "ethers";
 import { genesisLeaf } from "../merkle/genesis.js";
 import type { ComplianceKeyEpoch } from "./complianceKeys.js";
 import {
@@ -227,6 +227,39 @@ function closeAction(open: OpenAction): PoolActionRow {
 
 const words = (v: readonly string[]): bigint[] => v.map((w) => BigInt(w));
 
+interface ParsedLog {
+  readonly name: string;
+  readonly args: Result;
+}
+
+/** `Interface.parseLog` and `getAddress` for one read. ethers hashes an interface's event signatures again for every
+ *  log it matches and an address again for every checksum, so each distinct topic and address is worked out once. */
+class LogParser {
+  readonly #events = new Map<Interface, Map<string, EventFragment | null>>();
+  readonly #addresses = new Map<string, string>();
+
+  parse(face: Interface, log: ChainLog): ParsedLog | null {
+    const topic = log.topics[0];
+    let events = this.#events.get(face);
+    if (events === undefined) this.#events.set(face, (events = new Map()));
+    let event = events.get(topic);
+    if (event === undefined) events.set(topic, (event = face.getEvent(topic)));
+    return event === null
+      ? null
+      : {
+          name: event.name,
+          args: face.decodeEventLog(event, log.data, log.topics),
+        };
+  }
+
+  address(raw: string): string {
+    let checksummed = this.#addresses.get(raw);
+    if (checksummed === undefined)
+      this.#addresses.set(raw, (checksummed = getAddress(raw)));
+    return checksummed;
+  }
+}
+
 /** Reads the pool's history from `range.fromBlock` to `range.toBlock` and checks it as a restore needs it. */
 export async function readPoolHistory(
   source: LogSource,
@@ -253,20 +286,21 @@ export async function readPoolHistory(
     range.toBlock,
     range.maxBlockSpan,
   );
+  const parser = new LogParser();
   const modules = new Set<string>();
   const successors = new Map<string, MutableFailover>();
   for (const log of [...logs].sort(
     (a, b) => a.blockNumber - b.blockNumber || a.index - b.index,
   ))
-    if (getAddress(log.address) === pool) {
+    if (parser.address(log.address) === pool) {
       if (log.topics[0] === MODULE_REGISTERED?.topicHash) {
-        const parsed = POOL_PASSIVE_EVENTS.parseLog(log);
+        const parsed = parser.parse(POOL_PASSIVE_EVENTS, log);
         if (parsed !== null) modules.add(getAddress(parsed.args.controller));
       } else if (
         log.topics[0] === KEYSTORE_FAILOVER?.topicHash ||
         log.topics[0] === KEYSTORE_ADOPTED?.topicHash
       ) {
-        const parsed = POOL_EVENTS.parseLog(log);
+        const parsed = parser.parse(POOL_EVENTS, log);
         const successor =
           parsed === null
             ? null
@@ -334,15 +368,15 @@ export async function readPoolHistory(
       throw new PoolHistoryError(
         `log at ${where(log)} was removed by a reorganisation; read again past the reorganised blocks`,
       );
-    const emitter = getAddress(log.address);
+    const emitter = parser.address(log.address);
     if (emitter === keystore) {
-      const written = leafWritten(log);
+      const written = leafWritten(parser, log);
       if (written !== null) keystoreEvents.push(written);
       continue;
     }
     const successor = successors.get(emitter);
     if (successor !== undefined) {
-      const parsed = KEYSTORE_EVENTS.parseLog(log);
+      const parsed = parser.parse(KEYSTORE_EVENTS, log);
       if (parsed?.name === "SeededFrom") {
         if (successor.seededFrom !== null || successor.events.length > 0)
           throw new PoolHistoryError(
@@ -353,13 +387,13 @@ export async function readPoolHistory(
           root: BigInt(parsed.args.seedRoot),
         };
       } else {
-        const written = leafWritten(log);
+        const written = leafWritten(parser, log);
         if (written !== null) successor.events.push(written);
       }
       continue;
     }
     if (modules.has(emitter)) {
-      const parsed = MODULE_EVENTS.parseLog(log);
+      const parsed = parser.parse(MODULE_EVENTS, log);
       if (parsed === null)
         throw new PoolHistoryError(
           `settlement module ${emitter} log at ${where(log)} has topic ${log.topics[0] ?? "(none)"}, an event this reader does not know; update the reader to the module's ABI`,
@@ -402,9 +436,9 @@ export async function readPoolHistory(
       continue;
     }
     if (emitter !== pool) continue;
-    const parsed = POOL_EVENTS.parseLog(log);
+    const parsed = parser.parse(POOL_EVENTS, log);
     if (parsed === null) {
-      if (POOL_PASSIVE_EVENTS.parseLog(log) !== null) continue;
+      if (parser.parse(POOL_PASSIVE_EVENTS, log) !== null) continue;
       throw new PoolHistoryError(
         `pool log at ${where(log)} has topic ${log.topics[0] ?? "(none)"}, an event this reader does not know; update the reader to the pool's ABI`,
       );
@@ -629,8 +663,11 @@ interface MutableFailover {
   readonly events: KeystoreLeafWritten[];
 }
 
-function leafWritten(log: ChainLog): KeystoreLeafWritten | null {
-  const parsed = KEYSTORE_EVENTS.parseLog(log);
+function leafWritten(
+  parser: LogParser,
+  log: ChainLog,
+): KeystoreLeafWritten | null {
+  const parsed = parser.parse(KEYSTORE_EVENTS, log);
   if (parsed === null || parsed.name !== "LeafWritten") return null;
   const a = parsed.args;
   return {
