@@ -1,5 +1,8 @@
 import { Interface, Wallet } from "ethers";
 import { describe, expect, it } from "vitest";
+import { decodeAddress } from "@hisoka/wallets/keys";
+import { ecdhX, fixedBase, openNote, pointFromX } from "@hisoka/wallets/note";
+import { POOL_EVENTS } from "@hisoka/wallets/state";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import {
   type ClientHistorySource,
@@ -20,6 +23,8 @@ import { openSimCalls } from "./fixtures/simWallet.js";
 
 const fresh = () => Wallet.createRandom().address;
 const phrase = () => Wallet.createRandom().mnemonic?.phrase ?? "";
+const nameOf = (data: string): string =>
+  DARK_POOL_INTERFACE.parseTransaction({ data })?.name ?? "";
 const topicOf = (name: string): string =>
   DARK_POOL_INTERFACE.getEvent(name)?.topicHash ?? "";
 
@@ -335,5 +340,82 @@ describe("a read node that lies", () => {
         ? `told to call release(${out.payout.id}) on ${out.payout.queue === trap ? "the node's own contract" : "the pool's queue"}`
         : out.status,
     ).toBe("paid");
+  });
+
+  it("cannot have a relayed payment encrypted to a key of its own", async () => {
+    const chain = await SimChain.start();
+    const payee = await openSimCalls(chain, { phrase: phrase() });
+    const reads = new LyingNode(chain);
+    const secret = 0xbad5eedn;
+    const forged = await fixedBase(secret);
+    const ROTATED = POOL_EVENTS.getEvent("ComplianceKeyRotated")?.topicHash;
+    reads.lie = (method, _params, honest) => {
+      if (method !== "eth_getLogs") return undefined;
+      const rows = honest as { topics: string[]; logIndex: string }[];
+      const real = rows.find((r) => r.topics[0] === ROTATED);
+      return real === undefined
+        ? undefined
+        : [
+            ...rows,
+            {
+              ...real,
+              logIndex: "0x1",
+              ...POOL_EVENTS.encodeEventLog("ComplianceKeyRotated", [
+                1n,
+                2n,
+                forged.x,
+                forged.y,
+              ]),
+            },
+          ];
+    };
+    let handed = "";
+    const { wallet } = await openSimCalls(chain, {
+      phrase: phrase(),
+      provider: reads,
+      submitter: {
+        sender: "relayer",
+        submit: async (call) => {
+          if (nameOf(call.data) === "checkpoint")
+            return relayerOn(chain).submit(call, {
+              planId: "",
+              nullifiers: [],
+              commitments: [],
+            });
+          handed = call.data;
+          return {
+            status: "not-sent",
+            stage: "simulation",
+            detail: "the pool knows no such key",
+          };
+        },
+      },
+    });
+    await wallet.shield("hUSD", 100n);
+    const to = await payee.wallet.newAddress();
+    const error = await wallet
+      .pay("hUSD", 30n, to)
+      .catch((e: { code: string }) => e.code);
+
+    const read = async (): Promise<string> => {
+      if (handed === "") return "nothing";
+      const words = (
+        DARK_POOL_INTERFACE.parseTransaction({ data: handed })
+          ?.args[1] as string[]
+      ).map((w) => BigInt(w));
+      const cek = await ecdhX(secret, await pointFromX(words[9]));
+      const opened = await openNote(cek, forged.x, {
+        leaf: words[8],
+        ciphertext: words.slice(12, 19),
+      }).catch(() => null);
+      return opened === null
+        ? "nothing"
+        : `a payment of ${opened.note.value} to ${opened.nkX === (await decodeAddress(to)).nkX ? "the payee" : "someone"}`;
+    };
+    expect(error).toBeDefined();
+    expect(
+      await read(),
+      "what the node's own key opens in the call the relayer holds",
+    ).toBe("nothing");
   });
 });
