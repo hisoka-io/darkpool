@@ -1,0 +1,834 @@
+[
+  {
+    "id": "core-tag",
+    "target": "lib/note.circom",
+    "find": "Hash(tagCore(), 7)",
+    "replace": "Hash(tagLeaf(), 7)",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {}
+  },
+  {
+    "id": "core-word-0-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[0] <== note[0];",
+    "replace": "h.in[0] <-- note[0];",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {
+      "main.note[0]": "123456789"
+    }
+  },
+  {
+    "id": "core-word-1-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[1] <== note[2];",
+    "replace": "h.in[1] <-- note[2];",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {
+      "main.note[2]": "123456789"
+    }
+  },
+  {
+    "id": "core-word-2-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[2] <== note[3];",
+    "replace": "h.in[2] <-- note[3];",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {
+      "main.note[3]": "123456789"
+    }
+  },
+  {
+    "id": "core-word-3-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[3] <== note[5];",
+    "replace": "h.in[3] <-- note[5];",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {
+      "main.note[5]": "123456789"
+    }
+  },
+  {
+    "id": "core-word-4-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[4] <== note[6];",
+    "replace": "h.in[4] <-- note[6];",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {
+      "main.note[6]": "123456789"
+    }
+  },
+  {
+    "id": "core-word-5-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[5] <== note[7];",
+    "replace": "h.in[5] <-- note[7];",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {
+      "main.note[7]": "123456789"
+    }
+  },
+  {
+    "id": "core-word-6-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[6] <== note[8];",
+    "replace": "h.in[6] <-- note[8];",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {
+      "main.note[8]": "123456789"
+    }
+  },
+  {
+    "id": "core-output-unbound",
+    "target": "lib/note.circom",
+    "find": "core <== h.out;",
+    "replace": "core <-- h.out;",
+    "template": "NoteCore",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ]
+    },
+    "forged": {
+      "main.core": "123456789"
+    }
+  },
+  {
+    "id": "leaf-tag",
+    "target": "lib/note.circom",
+    "find": "Hash(tagLeaf(), 3)",
+    "replace": "Hash(tagNf(), 3)",
+    "template": "NoteLeaf",
+    "input": {
+      "core": "0x60b7e37c88b28a7c9e91e4c4e593befe0228032b6bcc37764ecaf82f386fe024",
+      "asset_id": "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+      "value": "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465"
+    },
+    "forged": {}
+  },
+  {
+    "id": "leaf-core-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[0] <== core;",
+    "replace": "h.in[0] <-- core;",
+    "template": "NoteLeaf",
+    "input": {
+      "core": "0x60b7e37c88b28a7c9e91e4c4e593befe0228032b6bcc37764ecaf82f386fe024",
+      "asset_id": "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+      "value": "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465"
+    },
+    "forged": {
+      "main.core": "123456789"
+    }
+  },
+  {
+    "id": "leaf-asset-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[1] <== asset_id;",
+    "replace": "h.in[1] <-- asset_id;",
+    "template": "NoteLeaf",
+    "input": {
+      "core": "0x60b7e37c88b28a7c9e91e4c4e593befe0228032b6bcc37764ecaf82f386fe024",
+      "asset_id": "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+      "value": "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465"
+    },
+    "forged": {
+      "main.asset_id": "123456789"
+    }
+  },
+  {
+    "id": "leaf-value-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[2] <== value;",
+    "replace": "h.in[2] <-- value;",
+    "template": "NoteLeaf",
+    "input": {
+      "core": "0x60b7e37c88b28a7c9e91e4c4e593befe0228032b6bcc37764ecaf82f386fe024",
+      "asset_id": "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+      "value": "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465"
+    },
+    "forged": {
+      "main.value": "123456789"
+    }
+  },
+  {
+    "id": "head-type-shift",
+    "target": "lib/note.circom",
+    "find": "note[2] * (2 ** 232)",
+    "replace": "note[2] * (2 ** 231)",
+    "template": "NoteHead",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ],
+      "nk_x": "0x4451a84efcd5dea03edc97af378ea3483571ebac5c656447c97e089406a8586b"
+    },
+    "forged": {}
+  },
+  {
+    "id": "head-parents-shift",
+    "target": "lib/note.circom",
+    "find": "note[7] * (2 ** 128)",
+    "replace": "note[7] * (2 ** 127)",
+    "template": "NoteHead",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ],
+      "nk_x": "0x4451a84efcd5dea03edc97af378ea3483571ebac5c656447c97e089406a8586b"
+    },
+    "forged": {}
+  },
+  {
+    "id": "head-word-0-unbound",
+    "target": "lib/note.circom",
+    "find": "head[0] <== note[1] + note[2] * (2 ** 232) + note[0] * (2 ** 240);",
+    "replace": "head[0] <-- note[1] + note[2] * (2 ** 232) + note[0] * (2 ** 240);",
+    "template": "NoteHead",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ],
+      "nk_x": "0x4451a84efcd5dea03edc97af378ea3483571ebac5c656447c97e089406a8586b"
+    },
+    "forged": {
+      "main.head[0]": "123456789"
+    }
+  },
+  {
+    "id": "head-word-1-unbound",
+    "target": "lib/note.circom",
+    "find": "head[1] <== note[4] + note[7] * (2 ** 128);",
+    "replace": "head[1] <-- note[4] + note[7] * (2 ** 128);",
+    "template": "NoteHead",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ],
+      "nk_x": "0x4451a84efcd5dea03edc97af378ea3483571ebac5c656447c97e089406a8586b"
+    },
+    "forged": {
+      "main.head[1]": "123456789"
+    }
+  },
+  {
+    "id": "head-word-2-unbound",
+    "target": "lib/note.circom",
+    "find": "head[2] <== note[3];",
+    "replace": "head[2] <-- note[3];",
+    "template": "NoteHead",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ],
+      "nk_x": "0x4451a84efcd5dea03edc97af378ea3483571ebac5c656447c97e089406a8586b"
+    },
+    "forged": {
+      "main.head[2]": "123456789",
+      "main.note[3]": "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9"
+    }
+  },
+  {
+    "id": "head-word-3-unbound",
+    "target": "lib/note.circom",
+    "find": "head[3] <== note[5];",
+    "replace": "head[3] <-- note[5];",
+    "template": "NoteHead",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ],
+      "nk_x": "0x4451a84efcd5dea03edc97af378ea3483571ebac5c656447c97e089406a8586b"
+    },
+    "forged": {
+      "main.head[3]": "123456789",
+      "main.note[5]": "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5"
+    }
+  },
+  {
+    "id": "head-word-4-unbound",
+    "target": "lib/note.circom",
+    "find": "head[4] <== nk_x;",
+    "replace": "head[4] <-- nk_x;",
+    "template": "NoteHead",
+    "input": {
+      "note": [
+        "0x803551d79d1a3613c74180d8702f4ee4bf283e895abeb3d5de366ae8887aa01",
+        "0xb4c5d2bccdc2615b755cfdf39b573a5f7e8613248a43eaef04f8d4cc5583e75",
+        "0x2945373d89576e682c75374e9435321edae6938fc6706ecf57aa68ab9b2ebd25",
+        "0xff9ba82c2d923be9fe9038ad2dc4cbfd71605f5bbd6f312dc42f47d6cbd47f9",
+        "0x479bc7a6908985a395c9653cc76c95f63bfe772f5f17213d89a1620acbc40465",
+        "0x14e8a9bb884f06137966e31740575177fa9aab4fced1ef261495321b50c6daa5",
+        "0x667341c7756bb79ffa0f0e19b02197e466dc698d4fe3ba7a6bb1142d99dc876",
+        "0x69794b075807770c5622c1ca1a6663df2c0d5a7b7c8615411c0787c8b40ec43c",
+        "0x53f691024489c69e24532840e70f81ae5c6c173616f0271fb95c5f0cbf363f87"
+      ],
+      "nk_x": "0x4451a84efcd5dea03edc97af378ea3483571ebac5c656447c97e089406a8586b"
+    },
+    "forged": {
+      "main.head[4]": "123456789",
+      "main.nk_x": "0x4451a84efcd5dea03edc97af378ea3483571ebac5c656447c97e089406a8586b"
+    }
+  },
+  {
+    "id": "handle-tag",
+    "target": "lib/note.circom",
+    "find": "Hash(tagHandle(), 2)",
+    "replace": "Hash(tagKsAccount(), 2)",
+    "template": "Handle",
+    "input": {
+      "account_id": "0x237950f4ac620ce565db01f41f4038b20b854f40cd539d6c823439fd3e201356",
+      "blind": "0x1570bde613fa1ae9c8883a03ef16cedb400630edcb3a2015bfa8ab490233804b"
+    },
+    "forged": {}
+  },
+  {
+    "id": "handle-account-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[0] <== account_id;",
+    "replace": "h.in[0] <-- account_id;",
+    "template": "Handle",
+    "input": {
+      "account_id": "0x237950f4ac620ce565db01f41f4038b20b854f40cd539d6c823439fd3e201356",
+      "blind": "0x1570bde613fa1ae9c8883a03ef16cedb400630edcb3a2015bfa8ab490233804b"
+    },
+    "forged": {
+      "main.account_id": "123456789"
+    }
+  },
+  {
+    "id": "handle-blind-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[1] <== blind;",
+    "replace": "h.in[1] <-- blind;",
+    "template": "Handle",
+    "input": {
+      "account_id": "0x237950f4ac620ce565db01f41f4038b20b854f40cd539d6c823439fd3e201356",
+      "blind": "0x1570bde613fa1ae9c8883a03ef16cedb400630edcb3a2015bfa8ab490233804b"
+    },
+    "forged": {
+      "main.blind": "123456789"
+    }
+  },
+  {
+    "id": "account-owner-tag",
+    "target": "lib/note.circom",
+    "find": "Hash(tagOwnerAccount(), 3)",
+    "replace": "Hash(tagOwner(), 3)",
+    "template": "AccountOwner",
+    "input": {
+      "handle": "0x1ed6f595b6f5500a15001bdb8d0da6c24aba6eb76032403b365a6df08c42ab81",
+      "nk_x": "0x20de07c268bd78ebb6c65a6e79f3a7e7a3f4c43f3e21a127e195bbc9d5bd4b18",
+      "owner_tag": "0x701fb00d473f6581d9beede40c02cf183f52aa04998d4f39261f283737f3085f"
+    },
+    "forged": {}
+  },
+  {
+    "id": "account-owner-handle-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[0] <== handle;",
+    "replace": "h.in[0] <-- handle;",
+    "template": "AccountOwner",
+    "input": {
+      "handle": "0x1ed6f595b6f5500a15001bdb8d0da6c24aba6eb76032403b365a6df08c42ab81",
+      "nk_x": "0x20de07c268bd78ebb6c65a6e79f3a7e7a3f4c43f3e21a127e195bbc9d5bd4b18",
+      "owner_tag": "0x701fb00d473f6581d9beede40c02cf183f52aa04998d4f39261f283737f3085f"
+    },
+    "forged": {
+      "main.handle": "123456789"
+    }
+  },
+  {
+    "id": "account-owner-nk-x-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[1] <== nk_x;",
+    "replace": "h.in[1] <-- nk_x;",
+    "template": "AccountOwner",
+    "input": {
+      "handle": "0x1ed6f595b6f5500a15001bdb8d0da6c24aba6eb76032403b365a6df08c42ab81",
+      "nk_x": "0x20de07c268bd78ebb6c65a6e79f3a7e7a3f4c43f3e21a127e195bbc9d5bd4b18",
+      "owner_tag": "0x701fb00d473f6581d9beede40c02cf183f52aa04998d4f39261f283737f3085f"
+    },
+    "forged": {
+      "main.nk_x": "123456789"
+    }
+  },
+  {
+    "id": "account-owner-owner-tag-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[2] <== owner_tag;",
+    "replace": "h.in[2] <-- owner_tag;",
+    "template": "AccountOwner",
+    "input": {
+      "handle": "0x1ed6f595b6f5500a15001bdb8d0da6c24aba6eb76032403b365a6df08c42ab81",
+      "nk_x": "0x20de07c268bd78ebb6c65a6e79f3a7e7a3f4c43f3e21a127e195bbc9d5bd4b18",
+      "owner_tag": "0x701fb00d473f6581d9beede40c02cf183f52aa04998d4f39261f283737f3085f"
+    },
+    "forged": {
+      "main.owner_tag": "123456789"
+    }
+  },
+  {
+    "id": "owner-tags-swapped",
+    "target": "lib/note.circom",
+    "find": "Hash3Or3(tagOwner(), tagOwnerAccount())",
+    "replace": "Hash3Or3(tagOwnerAccount(), tagOwner())",
+    "template": "AddressOwnerHash",
+    "input": {
+      "is_account": "0",
+      "ak_x": "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+      "handle": "0x375e75d574b85ea675b48f28c04e1ad0b63a329c68716629500e2ceb35e86210",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {}
+  },
+  {
+    "id": "owner-kind-unbound",
+    "target": "lib/note.circom",
+    "find": "h.pick <== is_account;",
+    "replace": "h.pick <-- is_account;",
+    "template": "AddressOwnerHash",
+    "input": {
+      "is_account": "0",
+      "ak_x": "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+      "handle": "0x375e75d574b85ea675b48f28c04e1ad0b63a329c68716629500e2ceb35e86210",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.is_account": "1"
+    }
+  },
+  {
+    "id": "owner-ak-unbound",
+    "target": "lib/note.circom",
+    "find": "h.a[0] <== ak_x;",
+    "replace": "h.a[0] <-- ak_x;",
+    "template": "AddressOwnerHash",
+    "input": {
+      "is_account": "0",
+      "ak_x": "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+      "handle": "0x375e75d574b85ea675b48f28c04e1ad0b63a329c68716629500e2ceb35e86210",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.ak_x": "123456789"
+    }
+  },
+  {
+    "id": "owner-key-nk-unbound",
+    "target": "lib/note.circom",
+    "find": "h.a[1] <== nk_x;",
+    "replace": "h.a[1] <-- nk_x;",
+    "template": "AddressOwnerHash",
+    "input": {
+      "is_account": "0",
+      "ak_x": "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+      "handle": "0x375e75d574b85ea675b48f28c04e1ad0b63a329c68716629500e2ceb35e86210",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.nk_x": "5"
+    }
+  },
+  {
+    "id": "owner-handle-unbound",
+    "target": "lib/note.circom",
+    "find": "h.b[0] <== handle;",
+    "replace": "h.b[0] <-- handle;",
+    "template": "AddressOwnerHash",
+    "input": {
+      "is_account": "1",
+      "ak_x": "0",
+      "handle": "0x5e251b82834180a5b7b58cd9791d10a41e14a273b92079447f0ae9b8e8b87c1f",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.handle": "123456789"
+    }
+  },
+  {
+    "id": "owner-account-nk-unbound",
+    "target": "lib/note.circom",
+    "find": "h.b[1] <== nk_x;",
+    "replace": "h.b[1] <-- nk_x;",
+    "template": "AddressOwnerHash",
+    "input": {
+      "is_account": "1",
+      "ak_x": "0",
+      "handle": "0x5e251b82834180a5b7b58cd9791d10a41e14a273b92079447f0ae9b8e8b87c1f",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.nk_x": "5"
+    }
+  },
+  {
+    "id": "owner-key-point-unchecked",
+    "target": "lib/note.circom",
+    "find": "    component key = GatedSubgroupPoint();\n    key.enable <== 1 - is_account;\n    key.p[0] <== ak[0];\n    key.p[1] <== ak[1];\n    key.eighth[0] <== ak_eighth[0];\n    key.eighth[1] <== ak_eighth[1];\n",
+    "replace": "",
+    "template": "AddressOwner",
+    "input": {
+      "is_account": "0x0",
+      "ak": [
+        "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+        "0x7395b0498cd682bad510e0f567b59bf5c56a90c059480816fd4a72003d7e69e5"
+      ],
+      "ak_eighth": [
+        "0x4e8f02085f01ba65528cd46aefc84d2b8721b9e162c303621a74cd2a47992e0c",
+        "0xc3958846ed44cac63117a2b10d4a68a46b13e47c16acc08eb29b6ad064fce46"
+      ],
+      "handle": "0x375e75d574b85ea675b48f28c04e1ad0b63a329c68716629500e2ceb35e86210",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.ak[1]": "0x7395b0498cd682bad510e0f567b59bf5c56a90c059480816fd4a72003d7e69e6"
+    }
+  },
+  {
+    "id": "owner-key-gate-reversed",
+    "target": "lib/note.circom",
+    "find": "key.enable <== 1 - is_account;",
+    "replace": "key.enable <== is_account;",
+    "template": "AddressOwner",
+    "input": {
+      "is_account": "0x0",
+      "ak": [
+        "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+        "0x7395b0498cd682bad510e0f567b59bf5c56a90c059480816fd4a72003d7e69e5"
+      ],
+      "ak_eighth": [
+        "0x4e8f02085f01ba65528cd46aefc84d2b8721b9e162c303621a74cd2a47992e0c",
+        "0xc3958846ed44cac63117a2b10d4a68a46b13e47c16acc08eb29b6ad064fce46"
+      ],
+      "handle": "0x375e75d574b85ea675b48f28c04e1ad0b63a329c68716629500e2ceb35e86210",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.ak[1]": "0x7395b0498cd682bad510e0f567b59bf5c56a90c059480816fd4a72003d7e69e6"
+    }
+  },
+  {
+    "id": "owner-hash-reads-ak-y",
+    "target": "lib/note.circom",
+    "find": "h.ak_x <== ak[0];",
+    "replace": "h.ak_x <== ak[1];",
+    "template": "AddressOwner",
+    "input": {
+      "is_account": "0x0",
+      "ak": [
+        "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+        "0x7395b0498cd682bad510e0f567b59bf5c56a90c059480816fd4a72003d7e69e5"
+      ],
+      "ak_eighth": [
+        "0x4e8f02085f01ba65528cd46aefc84d2b8721b9e162c303621a74cd2a47992e0c",
+        "0xc3958846ed44cac63117a2b10d4a68a46b13e47c16acc08eb29b6ad064fce46"
+      ],
+      "handle": "0x375e75d574b85ea675b48f28c04e1ad0b63a329c68716629500e2ceb35e86210",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {}
+  },
+  {
+    "id": "owner-kind-constant",
+    "target": "lib/note.circom",
+    "find": "h.is_account <== is_account;",
+    "replace": "h.is_account <== 0;",
+    "template": "AddressOwner",
+    "input": {
+      "is_account": "0x1",
+      "ak": ["0x0", "0x0"],
+      "ak_eighth": ["0x1", "0x0"],
+      "handle": "0x5e251b82834180a5b7b58cd9791d10a41e14a273b92079447f0ae9b8e8b87c1f",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {}
+  },
+  {
+    "id": "psi-tag",
+    "target": "lib/note.circom",
+    "find": "Hash(tagPsi(), 1)",
+    "replace": "Hash(tagWrap(), 1)",
+    "template": "Psi",
+    "input": {
+      "cek": "0x2880087f3b998aa18dffa4306d97e2e7a8c24206f5f1c23eff7ce4038f5acd33"
+    },
+    "forged": {}
+  },
+  {
+    "id": "psi-cek-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[0] <== cek;",
+    "replace": "h.in[0] <-- cek;",
+    "template": "Psi",
+    "input": {
+      "cek": "0x2880087f3b998aa18dffa4306d97e2e7a8c24206f5f1c23eff7ce4038f5acd33"
+    },
+    "forged": {
+      "main.cek": "123456789"
+    }
+  },
+  {
+    "id": "nullifier-tag",
+    "target": "lib/note.circom",
+    "find": "Hash(tagNf(), 3)",
+    "replace": "Hash(tagLeaf(), 3)",
+    "template": "Nullifier",
+    "input": {
+      "shared_x": "0x465a6e3418b541e9164aec1e02e49faff923af70ffd40e3d2d3515e4f6c5094e",
+      "psi": "0x6b8a6b8170502f9fe4f99fb57f4c109dfcf2a371e5adcd0214cb1cfd1a45c247",
+      "index": "0xffffffff"
+    },
+    "forged": {}
+  },
+  {
+    "id": "nullifier-shared-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[0] <== shared_x;",
+    "replace": "h.in[0] <-- shared_x;",
+    "template": "Nullifier",
+    "input": {
+      "shared_x": "0x465a6e3418b541e9164aec1e02e49faff923af70ffd40e3d2d3515e4f6c5094e",
+      "psi": "0x6b8a6b8170502f9fe4f99fb57f4c109dfcf2a371e5adcd0214cb1cfd1a45c247",
+      "index": "0xffffffff"
+    },
+    "forged": {
+      "main.shared_x": "123456789"
+    }
+  },
+  {
+    "id": "nullifier-psi-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[1] <== psi;",
+    "replace": "h.in[1] <-- psi;",
+    "template": "Nullifier",
+    "input": {
+      "shared_x": "0x465a6e3418b541e9164aec1e02e49faff923af70ffd40e3d2d3515e4f6c5094e",
+      "psi": "0x6b8a6b8170502f9fe4f99fb57f4c109dfcf2a371e5adcd0214cb1cfd1a45c247",
+      "index": "0xffffffff"
+    },
+    "forged": {
+      "main.psi": "123456789"
+    }
+  },
+  {
+    "id": "nullifier-index-unbound",
+    "target": "lib/note.circom",
+    "find": "h.in[2] <== index;",
+    "replace": "h.in[2] <-- index;",
+    "template": "Nullifier",
+    "input": {
+      "shared_x": "0x465a6e3418b541e9164aec1e02e49faff923af70ffd40e3d2d3515e4f6c5094e",
+      "psi": "0x6b8a6b8170502f9fe4f99fb57f4c109dfcf2a371e5adcd0214cb1cfd1a45c247",
+      "index": "0xffffffff"
+    },
+    "forged": {
+      "main.index": "123456789"
+    }
+  },
+  {
+    "id": "owner-key-tag-unbound",
+    "target": "lib/note.circom",
+    "find": "h.a[2] <== owner_tag;",
+    "replace": "h.a[2] <-- owner_tag;",
+    "template": "AddressOwnerHash",
+    "input": {
+      "is_account": "0",
+      "ak_x": "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+      "handle": "0x375e75d574b85ea675b48f28c04e1ad0b63a329c68716629500e2ceb35e86210",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.owner_tag": "5",
+      "main.tag_nonzero.inv": "31461525105075714287668644304911579502614331500316582693562195219963148710708"
+    }
+  },
+  {
+    "id": "owner-account-tag-unbound",
+    "target": "lib/note.circom",
+    "find": "h.b[2] <== owner_tag;",
+    "replace": "h.b[2] <-- owner_tag;",
+    "template": "AddressOwnerHash",
+    "input": {
+      "is_account": "1",
+      "ak_x": "0",
+      "handle": "0x5e251b82834180a5b7b58cd9791d10a41e14a273b92079447f0ae9b8e8b87c1f",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.owner_tag": "5",
+      "main.tag_nonzero.inv": "31461525105075714287668644304911579502614331500316582693562195219963148710708"
+    }
+  }
+]

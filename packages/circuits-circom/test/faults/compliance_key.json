@@ -1,0 +1,283 @@
+[
+  {
+    "id": "eighth-equality-x",
+    "target": "lib/jubjub.circom",
+    "find": "    p[0] === oct.out[0];\n",
+    "replace": "",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e9",
+      "main.compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "main.compliance_pubkey_x": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e9",
+      "main.compliance_pubkey_y": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "main.key.nz.inv": "0x1c2206f15dd8e5cc1926ced820d21e8b7c1bdbc9fbe69f04889f2eac2eb4f44"
+    }
+  },
+  {
+    "id": "eighth-equality-y",
+    "target": "lib/jubjub.circom",
+    "find": "    p[1] === oct.out[1];\n",
+    "replace": "",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "main.compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2e",
+      "main.compliance_pubkey_x": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "main.compliance_pubkey_y": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2e",
+      "main.key.nz.inv": "0x285c06b21ad5fbc09e3812116eff14ca27d1eea967a8fcc8f7a5c548ffdfd69c"
+    }
+  },
+  {
+    "id": "eighth-equality-off-curve",
+    "target": "lib/jubjub.circom",
+    "find": "    p[0] === oct.out[0];\n    p[1] === oct.out[1];\n",
+    "replace": "",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "main.compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2e",
+      "main.compliance_pubkey_x": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "main.compliance_pubkey_y": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2e",
+      "main.key.nz.inv": "0x285c06b21ad5fbc09e3812116eff14ca27d1eea967a8fcc8f7a5c548ffdfd69c"
+    }
+  },
+  {
+    "id": "eighth-equality-order-4",
+    "target": "lib/jubjub.circom",
+    "find": "    p[0] === oct.out[0];\n    p[1] === oct.out[1];\n",
+    "replace": "",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x0",
+      "main.compliance_pubkey_y_in": "0x73eda753299d7d47a5e80b39939ed33467baa40089fb5bfefffeffff00000001",
+      "main.compliance_pubkey_x": "0x0",
+      "main.compliance_pubkey_y": "0x73eda753299d7d47a5e80b39939ed33467baa40089fb5bfefffeffff00000001",
+      "main.key.nz.inv": "0x8d51ccce760304d0ec030002760300000001000000000000"
+    }
+  },
+  {
+    "id": "eighth-equality-order-8",
+    "target": "lib/jubjub.circom",
+    "find": "    p[0] === oct.out[0];\n    p[1] === oct.out[1];\n",
+    "replace": "",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x2a94e9a11036e51a1c98a7d25c54659ec2b6b5720c79b75d00f2df96100b6924",
+      "main.compliance_pubkey_y_in": "0x218c81a6eff03d4488ef781683bbf33d919893ec24fd67c26d19585d8dff2be",
+      "main.compliance_pubkey_x": "0x2a94e9a11036e51a1c98a7d25c54659ec2b6b5720c79b75d00f2df96100b6924",
+      "main.compliance_pubkey_y": "0x218c81a6eff03d4488ef781683bbf33d919893ec24fd67c26d19585d8dff2be",
+      "main.key.nz.inv": "0x4c6bf1b3983cde8e3a7bb74c451271537fd550c20ef9051aa3d0288441c131a2"
+    }
+  },
+  {
+    "id": "eighth-equality-g-plus-order-2",
+    "target": "lib/jubjub.circom",
+    "find": "    p[0] === oct.out[0];\n    p[1] === oct.out[1];\n",
+    "replace": "",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x569b6a614bf26330a026a98f413b17421596e9a63ddd5d2733c078f0a62d6d57",
+      "main.compliance_pubkey_y_in": "0x6212a8f605bc5bc7ac96724e69e29ac96c8e390582dee99cc194f8ea6d2eedd6",
+      "main.compliance_pubkey_x": "0x569b6a614bf26330a026a98f413b17421596e9a63ddd5d2733c078f0a62d6d57",
+      "main.compliance_pubkey_y": "0x6212a8f605bc5bc7ac96724e69e29ac96c8e390582dee99cc194f8ea6d2eedd6",
+      "main.key.nz.inv": "0x22e345679ddc37886477042b8f2328659022fb8909ddbb00595c121fbec5653f"
+    }
+  },
+  {
+    "id": "identity-check",
+    "target": "lib/jubjub.circom",
+    "find": "    component nz = NotIdentity();\n    nz.p <== p;\n    out <== p;\n",
+    "replace": "    out <== p;\n",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x1",
+      "main.compliance_pubkey_x": "0x1",
+      "main.compliance_pk_eighth[0]": "0x2a94e9a11036e51a1c98a7d25c54659ec2b6b5720c79b75d00f2df96100b6924",
+      "main.compliance_pk_eighth[1]": "0x218c81a6eff03d4488ef781683bbf33d919893ec24fd67c26d19585d8dff2be",
+      "main.key.oct.on.xx": "0x6f8aead564dcb2baf2ad5a8c9ab277bcdce13872d272a17c0ac39e6055debda2",
+      "main.key.oct.on.yy": "0x462bc7dc4c0ca8d408c7d7b6eef604876dc6b902d8bba82f53c619eaa21425f",
+      "main.key.oct.dbl[0].xx": "0x6f8aead564dcb2baf2ad5a8c9ab277bcdce13872d272a17c0ac39e6055debda2",
+      "main.key.oct.dbl[0].yy": "0x462bc7dc4c0ca8d408c7d7b6eef604876dc6b902d8bba82f53c619eaa21425f",
+      "main.key.oct.dbl[0].sq": "0x19a375106908402c14e8c1c05005b0705f087706015231ef690737d1a12e0322",
+      "main.key.oct.dbl[0].out[0]": "0x0",
+      "main.key.oct.dbl[0].out[1]": "0x73eda753299d7d47a5e80b39939ed33467baa40089fb5bfefffeffff00000001",
+      "main.key.oct.dbl[1].xx": "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
+      "main.key.oct.dbl[1].yy": "0x0",
+      "main.key.oct.dbl[1].sq": "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
+      "main.key.oct.dbl[1].out[0]": "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
+      "main.key.oct.dbl[1].out[1]": "0x0",
+      "main.key.oct.dbl[2].xx": "0x0",
+      "main.key.oct.dbl[2].yy": "0x1",
+      "main.key.oct.dbl[2].sq": "0x1",
+      "main.key.oct.dbl[2].out[0]": "0x1",
+      "main.key.oct.dbl[2].out[1]": "0x0",
+      "main.compliance_pubkey_y_in": "0x0",
+      "main.compliance_pubkey_y": "0x0"
+    }
+  },
+  {
+    "id": "equality-and-identity-order-2",
+    "target": "lib/jubjub.circom",
+    "find": "    p[0] === oct.out[0];\n    p[1] === oct.out[1];\n    component nz = NotIdentity();\n    nz.p <== p;\n    out <== p;\n",
+    "replace": "    out <== p;\n",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
+      "main.compliance_pubkey_y_in": "0x0",
+      "main.compliance_pubkey_x": "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
+      "main.compliance_pubkey_y": "0x0"
+    }
+  },
+  {
+    "id": "eighth-on-curve",
+    "target": "lib/jubjub.circom",
+    "find": "    xx * (jubjubD() * yy) === yy - xx - 1;\n",
+    "replace": "",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x_in": "0x383d5027cf200d98dd7a993b5f8269e540942c40a52d41a2be7c60e7b60d2e21",
+      "main.compliance_pubkey_x": "0x383d5027cf200d98dd7a993b5f8269e540942c40a52d41a2be7c60e7b60d2e21",
+      "main.compliance_pk_eighth[0]": "0x2",
+      "main.compliance_pk_eighth[1]": "0x3",
+      "main.key.oct.on.xx": "0x9",
+      "main.key.oct.on.yy": "0x4",
+      "main.key.oct.dbl[0].xx": "0x9",
+      "main.key.oct.dbl[0].yy": "0x4",
+      "main.key.oct.dbl[0].sq": "0x19",
+      "main.key.oct.dbl[0].out[0]": "0x52ce52f2424bebc5db7275bc992a75baa9877526b6da41b624924923db6db6de",
+      "main.key.oct.dbl[0].out[1]": "0x5cbe1f75bae46439c294acd33ae7e00442fe1ccf3331e3326666666599999998",
+      "main.key.oct.dbl[1].xx": "0x37a546137022a2890e59347ebcf18668f4fede15eb84551e3d70a3d68f5c28fc",
+      "main.key.oct.dbl[1].yy": "0x46f9fdf438d35c6072f464eacc6d897b6cbd3fd80a71ef2e687d63434e5e0a77",
+      "main.key.oct.dbl[1].sq": "0x761adde01d0597aabb30459f47e1471302c420821dab2798ffca804f3ab927f",
+      "main.key.oct.dbl[1].out[0]": "0x56aa96c82204fb7eee80135f0f016714b4e250706123f44e2bb99d0280129d5d",
+      "main.key.oct.dbl[1].out[1]": "0x5ccab3de30dd01cda3b6649323789762f102ad995319004c9afe19dbeed19c5e",
+      "main.key.oct.dbl[2].xx": "0xd9efaedaf4bc2587b6cd1b047520e2a468e20952e1a9dd1ee672d693302e9a8",
+      "main.key.oct.dbl[2].yy": "0x2c5ab0a2a0ebc0be8bbc6a4d0173970bc7c65f5a74b8223a5a59677e4a4c8220",
+      "main.key.oct.dbl[2].sq": "0x6c99a0120757732039d477d409c677cd1d73731a74acf525af52d0b02bc35adb",
+      "main.key.oct.dbl[2].out[0]": "0x383d5027cf200d98dd7a993b5f8269e540942c40a52d41a2be7c60e7b60d2e21",
+      "main.key.oct.dbl[2].out[1]": "0x13f8459bcb88cc74a8f810e3fde64e1ad4ffb769524234be8631b0c81e368c2f",
+      "main.compliance_pubkey_y_in": "0x13f8459bcb88cc74a8f810e3fde64e1ad4ffb769524234be8631b0c81e368c2f",
+      "main.compliance_pubkey_y": "0x13f8459bcb88cc74a8f810e3fde64e1ad4ffb769524234be8631b0c81e368c2f",
+      "main.key.nz.inv": "0x227b3976d71e19e0f832c6f946a5fc658236da2f09404b368dbc17784cefbd73"
+    }
+  },
+  {
+    "id": "output-x",
+    "target": "compliance_key.circom",
+    "find": "    compliance_pubkey_x <== key.out[0];\n",
+    "replace": "    compliance_pubkey_x <-- key.out[0];\n",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_x": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e9"
+    }
+  },
+  {
+    "id": "output-y",
+    "target": "compliance_key.circom",
+    "find": "    compliance_pubkey_y <== key.out[1];\n",
+    "replace": "    compliance_pubkey_y <-- key.out[1];\n",
+    "file": "compliance_key",
+    "template": "ComplianceKey",
+    "input": {
+      "compliance_pubkey_x_in": "0x3702b6bde78a219add9be695de18697feacff59966414b3c480a3d280cdd53e8",
+      "compliance_pubkey_y_in": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2d",
+      "compliance_pk_eighth": [
+        "0x4eda3466c38de509d593ed2bccd25a5ce37eb853d898e235309f73ef6704682c",
+        "0x310acd44ac2060657cfd0670b4caa7ea5184d4bc0b9ab27f5ba88f42725b6eac"
+      ]
+    },
+    "forged": {
+      "main.compliance_pubkey_y": "0xaad0978c9e53e67234ddbb81f0a0d61d91cd7aa243ceb5a962c73f5f3ce4a2e"
+    }
+  }
+]

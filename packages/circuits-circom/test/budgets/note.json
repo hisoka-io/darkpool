@@ -1,0 +1,19 @@
+{
+  "opt": "O2",
+  "templates": [
+    { "template": "NoteCore", "params": [], "nonlinear": 792, "linear": 0 },
+    { "template": "NoteLeaf", "params": [], "nonlinear": 264, "linear": 0 },
+    { "template": "NoteHead", "params": [], "nonlinear": 0, "linear": 0 },
+    { "template": "Handle", "params": [], "nonlinear": 264, "linear": 0 },
+    { "template": "AccountOwner", "params": [], "nonlinear": 264, "linear": 0 },
+    {
+      "template": "AddressOwnerHash",
+      "params": [],
+      "nonlinear": 266,
+      "linear": 0
+    },
+    { "template": "AddressOwner", "params": [], "nonlinear": 288, "linear": 0 },
+    { "template": "Psi", "params": [], "nonlinear": 264, "linear": 0 },
+    { "template": "Nullifier", "params": [], "nonlinear": 264, "linear": 0 }
+  ]
+}

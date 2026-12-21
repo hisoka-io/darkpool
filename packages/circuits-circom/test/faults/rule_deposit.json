@@ -1,0 +1,137 @@
+[
+  {
+    "id": "compliance-key-unchecked",
+    "target": "rule_deposit.circom",
+    "find": "component compliance_pk = SubgroupPoint();",
+    "replace": "component compliance_pk = TagOnly();      ",
+    "append": "\n// assumes nothing; ensures out = p under the subgroup tag with no check at all: the planted fault.\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    _ <== eighth;\n    out <== p;\n}\n",
+    "cases": ["compliance_key", "052"]
+  },
+  {
+    "id": "nk-pub-unchecked",
+    "target": "rule_deposit.circom",
+    "find": "component nk_point = SubgroupPoint();",
+    "replace": "component nk_point = TagOnly();      ",
+    "append": "\n// assumes nothing; ensures out = p under the subgroup tag with no check at all: the planted fault.\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    _ <== eighth;\n    out <== p;\n}\n",
+    "cases": ["nk_pub"]
+  },
+  {
+    "id": "ak-unchecked",
+    "target": "lib/jubjub.circom",
+    "find": "    enable * (p[0] - oct.out[0]) === 0;\n    enable * (p[1] - oct.out[1]) === 0;",
+    "replace": "//  enable * (p[0] - oct.out[0]) === 0;\n//  enable * (p[1] - oct.out[1]) === 0;",
+    "cases": ["ak"]
+  },
+  {
+    "id": "owner-unchecked",
+    "target": "rule_deposit.circom",
+    "find": "    note[5] === address.owner;",
+    "replace": "//  note[5] === address.owner;",
+    "cases": ["owner", "account_owner"]
+  },
+  {
+    "id": "parents-unchecked",
+    "target": "rule_deposit.circom",
+    "find": "    note[7] === 0;",
+    "replace": "//  note[7] === 0;",
+    "cases": ["parents"]
+  },
+  {
+    "id": "timelock-words-unchecked",
+    "target": "rule_deposit.circom",
+    "find": "    component words = TimelockWords();\n    words.rule_words <== rule_words;",
+    "replace": "//  component words = TimelockWords();\n//  words.rule_words <== rule_words;",
+    "cases": ["stray_word", "wide_t_abs", "wide_delta"]
+  },
+  {
+    "id": "stray-rule-word-unchecked",
+    "target": "lib/rule.circom",
+    "find": "        rule_words[i] === 0;",
+    "replace": "//      rule_words[i] === 0;",
+    "cases": ["stray_word"]
+  },
+  {
+    "id": "t-abs-range-unchecked",
+    "target": "lib/rule.circom",
+    "find": "    component t_abs = Range(64);\n    t_abs.in <== rule_words[0];",
+    "replace": "//  component t_abs = Range(64);\n//  t_abs.in <== rule_words[0];",
+    "cases": ["wide_t_abs"]
+  },
+  {
+    "id": "delta-range-unchecked",
+    "target": "lib/rule.circom",
+    "find": "    component delta = Range(64);\n    delta.in <== rule_words[1];",
+    "replace": "//  component delta = Range(64);\n//  delta.in <== rule_words[1];",
+    "cases": ["wide_delta"]
+  },
+  {
+    "id": "rule-unbound",
+    "target": "rule_deposit.circom",
+    "find": "    minted.rule <== conditions.out;",
+    "replace": "    minted.rule <== note[3]       ;",
+    "cases": ["other_words", "other_kind", "053"]
+  },
+  {
+    "id": "value-range-unchecked",
+    "target": "lib/mint.circom",
+    "find": "    Range(128)(note[4]);",
+    "replace": "//  Range(128)(note[4]);",
+    "cases": ["wide_value"]
+  },
+  {
+    "id": "statement-compliance-key-unbound",
+    "target": "rule_deposit.circom",
+    "find": "compliance_pk.p <== [compliance_pubkey_x_in, compliance_pubkey_y_in];",
+    "replace": "compliance_pk.p <-- [compliance_pubkey_x_in, compliance_pubkey_y_in];",
+    "forged": {
+      "main.compliance_pubkey_x": "5",
+      "main.compliance_pubkey_y": "7"
+    }
+  },
+  {
+    "id": "statement-leaf-unbound",
+    "target": "rule_deposit.circom",
+    "find": "leaf <== minted.leaf;",
+    "replace": "leaf <-- minted.leaf;",
+    "forged": {
+      "main.leaf": "5"
+    }
+  },
+  {
+    "id": "statement-eph-x-unbound",
+    "target": "rule_deposit.circom",
+    "find": "eph_x <== minted.eph_x;",
+    "replace": "eph_x <-- minted.eph_x;",
+    "forged": {
+      "main.eph_x": "5"
+    }
+  },
+  {
+    "id": "statement-value-unbound",
+    "target": "rule_deposit.circom",
+    "find": "value <== note[4];",
+    "replace": "value <-- note[4];",
+    "forged": {
+      "main.value": "999"
+    }
+  },
+  {
+    "id": "statement-asset-unbound",
+    "target": "rule_deposit.circom",
+    "find": "asset_id <== note[1];",
+    "replace": "asset_id <-- note[1];",
+    "forged": {
+      "main.asset_id": "5"
+    }
+  },
+  {
+    "id": "statement-ciphertext-unbound",
+    "target": "rule_deposit.circom",
+    "find": "ct <== minted.ct;",
+    "replace": "ct <-- minted.ct;",
+    "forged": {
+      "main.ct[0]": "5",
+      "main.ct[4]": "7"
+    }
+  }
+]

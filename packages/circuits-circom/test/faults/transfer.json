@@ -1,0 +1,187 @@
+[
+  {
+    "id": "compliance-key-unchecked",
+    "target": "transfer.circom",
+    "find": "component compliance_pk = SubgroupPoint();",
+    "replace": "component compliance_pk = TagOnly();      ",
+    "append": "\n// assumes nothing; ensures out = p under the subgroup tag with no check at all: the planted fault.\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    _ <== eighth;\n    out <== p;\n}\n",
+    "cases": ["compliance_key"]
+  },
+  {
+    "id": "statement-key-unbound",
+    "target": "transfer.circom",
+    "find": "compliance_pk.p <== [",
+    "replace": "compliance_pk.p <-- [",
+    "forged": {
+      "main.compliance_pubkey_x": "7"
+    }
+  },
+  {
+    "id": "ks-root-unbound",
+    "target": "transfer.circom",
+    "find": "spender.ks_root <== ks_root_in;",
+    "replace": "spender.ks_root <-- ks_root_in;",
+    "forged": {
+      "main.ks_root": "7"
+    },
+    "owner": "account"
+  },
+  {
+    "id": "time-word-unbound",
+    "target": "transfer.circom",
+    "find": "spender.time_word <== time_word_in;",
+    "replace": "spender.time_word <-- time_word_in;",
+    "forged": {
+      "main.time_word": "7"
+    }
+  },
+  {
+    "id": "input-owner-unchecked",
+    "target": "transfer.circom",
+    "find": "    opened.owner <== spender.owner;",
+    "replace": "    opened.owner <== old_note[5]  ;",
+    "cases": ["foreign_note"]
+  },
+  {
+    "id": "input-rule-unchecked",
+    "target": "lib/spend.circom",
+    "find": "    note[3] === rule;",
+    "replace": "//  note[3] === rule;",
+    "cases": ["ruled_note"]
+  },
+  {
+    "id": "second-nullifier-by-another-c-mint",
+    "target": "transfer.circom",
+    "find": "    opened.c_mint_x <== c_mint[0];",
+    "replace": "  opened.c_mint_x <== old_note[8];",
+    "cases": ["second_nullifier"]
+  },
+  {
+    "id": "second-nullifier-by-c-mint-torsion",
+    "target": "lib/spend.circom",
+    "find": "ScalarMul()(nk_u, SubgroupPoint()(c_mint, c_mint_eighth));",
+    "replace": "ScalarMul()(nk_u, TagOnly()(c_mint, c_mint_eighth));      ",
+    "append": "\n// assumes nothing; ensures out = p under the subgroup tag with no check at all: the planted fault.\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    _ <== eighth;\n    out <== p;\n}\n",
+    "cases": ["torsion_nullifier"]
+  },
+  {
+    "id": "second-nullifier-by-an-index-alias",
+    "target": "lib/tree.circom",
+    "find": "    index === packed;",
+    "replace": "//  index === packed;",
+    "cases": ["014"]
+  },
+  {
+    "id": "wrong-root-by-skipping-the-top-level",
+    "target": "lib/tree.circom",
+    "find": "signal inv <-- sib != 0 ? 1 / sib : 0;",
+    "replace": "signal inv <-- LEVEL>30 ? 0 : 1 / sib;",
+    "more": [
+      {
+        "target": "lib/tree.circom",
+        "find": "    sib * skip === 0;",
+        "replace": "//  sib * skip === 0;"
+      }
+    ],
+    "forged": {}
+  },
+  {
+    "id": "change-asset-unchecked",
+    "target": "transfer.circom",
+    "find": "    change_note[1] === old_note[1];",
+    "replace": "//  change_note[1] === old_note[1];",
+    "cases": ["change_asset"]
+  },
+  {
+    "id": "change-owner-unchecked",
+    "target": "transfer.circom",
+    "find": "    change_note[5] === change_owner.out;",
+    "replace": "//  change_note[5] === change_owner.out;",
+    "cases": ["change_owner", "account_change_owner"]
+  },
+  {
+    "id": "change-parents-unchecked",
+    "target": "transfer.circom",
+    "find": "    change_note[7] === old_note_index;",
+    "replace": "//  change_note[7] === old_note_index;",
+    "cases": ["change_parents"]
+  },
+  {
+    "id": "change-value-range-unchecked",
+    "target": "lib/mint.circom",
+    "find": "    Range(128)(note[4]);",
+    "replace": "//  Range(128)(note[4]);",
+    "cases": ["negative_change"]
+  },
+  {
+    "id": "signature-unchecked",
+    "target": "transfer.circom",
+    "find": "    component signed = SchnorrVerify();\n    signed.ak <== spender.ak_sub;\n    signed.sig_r <== sig_r;\n    signed.sig_z_bits <== sig_z_bits;\n    signed.m <== message.out;",
+    "replace": "//  component signed = SchnorrVerify();\n//  signed.ak <== spender.ak_sub;\n//  signed.sig_r <== sig_r;\n//  signed.sig_z_bits <== sig_z_bits;\n//  signed.m <== message.out;",
+    "cases": ["signature"]
+  },
+  {
+    "id": "message-omits-the-bound-params",
+    "target": "transfer.circom",
+    "find": "bound_params_hash_in];",
+    "replace": "0];                   ",
+    "cases": ["unsigned_params"]
+  },
+  {
+    "id": "keystore-root-unchecked",
+    "target": "lib/spend.circom",
+    "find": "    keystore_is_account * (root - ks_root) === 0;",
+    "replace": "//  keystore_is_account * (root - ks_root) === 0;",
+    "cases": ["013"],
+    "owner": "account"
+  },
+  {
+    "id": "amount-not-conserved",
+    "target": "transfer.circom",
+    "find": "    component conserved = Conservation(1, 2);\n    conserved.ins <== [old_note[4]];\n    conserved.outs <== [payment_note[4], change_note[4]];\n    conserved.public_out <== 0;",
+    "replace": "//  component conserved = Conservation(1, 2);\n//  conserved.ins <== [old_note[4]];\n//  conserved.outs <== [payment_note[4], change_note[4]];\n//  conserved.public_out <== 0;",
+    "cases": ["008"]
+  },
+  {
+    "id": "payment-asset-unchecked",
+    "target": "transfer.circom",
+    "find": "    payment_note[1] === old_note[1];",
+    "replace": "//  payment_note[1] === old_note[1];",
+    "cases": ["payment_asset"]
+  },
+  {
+    "id": "payment-may-be-zero",
+    "target": "transfer.circom",
+    "find": "    component paid = NonZero();\n    paid.in <== payment_note[4];",
+    "replace": "//  component paid = NonZero();\n//  paid.in <== payment_note[4];",
+    "cases": ["zero_payment"]
+  },
+  {
+    "id": "one-key-stream-for-both-outputs",
+    "target": "transfer.circom",
+    "find": "    component distinct = NonZero();\n    distinct.in <== payment_note[6] - change_note[6];",
+    "replace": "//  component distinct = NonZero();\n//  distinct.in <== payment_note[6] - change_note[6];",
+    "cases": ["same_cek"]
+  },
+  {
+    "id": "payment-owner-unchecked",
+    "target": "lib/mint.circom",
+    "find": "    note[5] === payee.owner;",
+    "replace": "//  note[5] === payee.owner;",
+    "cases": ["payment_owner"]
+  },
+  {
+    "id": "payment-parents-unchecked",
+    "target": "lib/mint.circom",
+    "find": "    note[7] === paymentParents();",
+    "replace": "//  note[7] === paymentParents();",
+    "cases": ["payment_parents"]
+  },
+  {
+    "id": "message-omits-the-memo",
+    "target": "transfer.circom",
+    "find": "payment.tag, memo[0], memo[1], change.leaf",
+    "replace": "payment.tag, 0      , 0      , change.leaf",
+    "cases": ["unsigned_memo"]
+  }
+]

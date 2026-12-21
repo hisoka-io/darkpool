@@ -1,0 +1,51 @@
+{
+  "opt": "O2",
+  "templates": [
+    { "template": "Hash", "params": ["0", "0"], "nonlinear": 0, "linear": 1 },
+    { "template": "Hash", "params": ["0", "1"], "nonlinear": 264, "linear": 0 },
+    { "template": "Hash", "params": ["0", "2"], "nonlinear": 264, "linear": 0 },
+    { "template": "Hash", "params": ["0", "3"], "nonlinear": 264, "linear": 0 },
+    { "template": "Hash", "params": ["0", "4"], "nonlinear": 528, "linear": 0 },
+    { "template": "Hash", "params": ["0", "5"], "nonlinear": 528, "linear": 0 },
+    { "template": "Hash", "params": ["0", "6"], "nonlinear": 528, "linear": 0 },
+    { "template": "Hash", "params": ["0", "7"], "nonlinear": 792, "linear": 0 },
+    { "template": "Hash", "params": ["0", "8"], "nonlinear": 792, "linear": 0 },
+    { "template": "Hash", "params": ["0", "9"], "nonlinear": 792, "linear": 0 },
+    {
+      "template": "Hash",
+      "params": ["0xa9d4f7b128b7a98a", "7"],
+      "nonlinear": 792,
+      "linear": 0
+    },
+    {
+      "template": "Hash3Or3",
+      "params": ["0x665812e0bacdba9a", "0x1872ffb67dc742d1"],
+      "nonlinear": 267,
+      "linear": 0
+    },
+    {
+      "template": "Keystream",
+      "params": ["0x92ce6d9c6c1cfd4a", "5"],
+      "nonlinear": 528,
+      "linear": 0
+    },
+    {
+      "template": "Keystream",
+      "params": ["0x92ce6d9c6c1cfd4a", "7"],
+      "nonlinear": 792,
+      "linear": 0
+    },
+    {
+      "template": "Encrypt",
+      "params": ["0x92ce6d9c6c1cfd4a", "5"],
+      "nonlinear": 528,
+      "linear": 0
+    },
+    {
+      "template": "Encrypt",
+      "params": ["0x92ce6d9c6c1cfd4a", "7"],
+      "nonlinear": 792,
+      "linear": 0
+    }
+  ]
+}

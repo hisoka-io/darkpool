@@ -1,0 +1,12 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "Split",
+      "params": [],
+      "nonlinear": 32971,
+      "linear": 0,
+      "ceiling": 35000
+    }
+  ]
+}

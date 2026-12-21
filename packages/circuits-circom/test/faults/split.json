@@ -1,0 +1,213 @@
+[
+  {
+    "id": "compliance-key-not-in-subgroup",
+    "target": "split.circom",
+    "find": "compliance_pk = SubgroupPoint();",
+    "replace": "compliance_pk = TagOnly();      ",
+    "more": [
+      {
+        "target": "split.circom",
+        "find": "    SchnorrVerify()(spender.ak_sub, sig_r, sig_z_bits, message);\n}\n",
+        "replace": "    SchnorrVerify()(spender.ak_sub, sig_r, sig_z_bits, message);\n}\n\n// ensures out = p and nothing else\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    out <== p;\n}\n"
+      }
+    ],
+    "case": "compliance_key",
+    "stops": "SubgroupPoint"
+  },
+  {
+    "id": "compliance-key-of-the-statement-unbound",
+    "target": "split.circom",
+    "find": "compliance_pk.p <== [",
+    "replace": "compliance_pk.p <-- [",
+    "forged": {
+      "main.compliance_pubkey_x": "5",
+      "main.compliance_pubkey_y": "7"
+    }
+  },
+  {
+    "id": "ks-root-unbound",
+    "target": "split.circom",
+    "find": "spender.ks_root <== ks_root_in;",
+    "replace": "spender.ks_root <-- ks_root_in;",
+    "forged": {
+      "main.ks_root": "5"
+    }
+  },
+  {
+    "id": "time-word-unbound",
+    "target": "split.circom",
+    "find": "spender.time_word <== time_word_in;",
+    "replace": "spender.time_word <-- time_word_in;",
+    "forged": {
+      "main.time_word": "5"
+    }
+  },
+  {
+    "id": "input-owner-unchecked",
+    "target": "split.circom",
+    "find": "opened.owner <== spender.owner;",
+    "replace": "opened.owner <== note_in[5];   ",
+    "case": "foreign_note",
+    "stops": "OpenInput"
+  },
+  {
+    "id": "input-rule-unchecked",
+    "target": "split.circom",
+    "find": "    opened.rule <== 0;\n    nullifier <== opened.nullifier;",
+    "replace": "opened.rule<==note_in[3];\nnullifier<==opened.nullifier;   ",
+    "case": "ruled_note",
+    "stops": "OpenInput"
+  },
+  {
+    "id": "second-nullifier-by-another-c-mint",
+    "target": "split.circom",
+    "find": "opened.c_mint_x <== c_mint[0];",
+    "replace": "opened.c_mint_x<==note_in[8]; ",
+    "case": "second_nullifier",
+    "stops": "OpenInput"
+  },
+  {
+    "id": "nullifier-unbound",
+    "target": "split.circom",
+    "find": "nullifier <== opened.nullifier;",
+    "replace": "nullifier <-- hook_root_in;    ",
+    "case": "free_nullifier",
+    "stops": "SchnorrVerify"
+  },
+  {
+    "id": "root-unbound",
+    "target": "split.circom",
+    "find": "root <== opened.root;",
+    "replace": "root <-- opened.root;",
+    "forged": {
+      "main.root": "5"
+    }
+  },
+  {
+    "id": "asset-1-unchecked",
+    "target": "split.circom",
+    "find": "    note_out_1[1] === note_in[1];\n",
+    "replace": "                                 \n",
+    "case": "asset_1",
+    "stops": "Split"
+  },
+  {
+    "id": "asset-2-unchecked",
+    "target": "split.circom",
+    "find": "    note_out_2[1] === note_in[1];\n",
+    "replace": "                                 \n",
+    "case": "asset_2",
+    "stops": "Split"
+  },
+  {
+    "id": "one-key-stream-for-both-outputs",
+    "target": "split.circom",
+    "find": "    NonZero()(note_out_1[6] - note_out_2[6]);\n",
+    "replace": "                                             \n",
+    "case": "same_cek",
+    "stops": "NonZero"
+  },
+  {
+    "id": "owner-1-unchecked",
+    "target": "split.circom",
+    "find": "    note_out_1[5] === owner_1;\n",
+    "replace": "                              \n",
+    "case": "owner_1",
+    "stops": "Split"
+  },
+  {
+    "id": "owner-2-unchecked",
+    "target": "split.circom",
+    "find": "    note_out_2[5] === owner_2;\n",
+    "replace": "                              \n",
+    "case": "owner_2",
+    "stops": "Split"
+  },
+  {
+    "id": "account-owner-1-unchecked",
+    "target": "split.circom",
+    "find": "    note_out_1[5] === owner_1;\n",
+    "replace": "                              \n",
+    "case": "account_owner_1",
+    "stops": "Split"
+  },
+  {
+    "id": "parents-1-unchecked",
+    "target": "split.circom",
+    "find": "    note_out_1[7] === index_in;\n",
+    "replace": "                               \n",
+    "case": "parents_1",
+    "stops": "Split"
+  },
+  {
+    "id": "parents-2-unchecked",
+    "target": "split.circom",
+    "find": "    note_out_2[7] === index_in;\n",
+    "replace": "                               \n",
+    "case": "parents_2",
+    "stops": "Split"
+  },
+  {
+    "id": "amount-not-conserved",
+    "target": "split.circom",
+    "find": "    Conservation(1, 2)([note_in[4]], [note_out_1[4], note_out_2[4]], 0);\n",
+    "replace": "                                                                        \n",
+    "case": "amount",
+    "stops": "Conservation"
+  },
+  {
+    "id": "amount-wraps-past-2-128",
+    "target": "split.circom",
+    "find": "    Conservation(1, 2)([note_in[4]], [note_out_1[4], note_out_2[4]], 0);\n",
+    "replace": "                                                                        \n",
+    "case": "048",
+    "stops": "Conservation"
+  },
+  {
+    "id": "signature-unchecked",
+    "target": "split.circom",
+    "find": "    SchnorrVerify()(spender.ak_sub, sig_r, sig_z_bits, message);\n",
+    "replace": "                                                                \n",
+    "case": "signature",
+    "stops": "SchnorrVerify"
+  },
+  {
+    "id": "second-nullifier-by-c-mint-torsion",
+    "target": "lib/spend.circom",
+    "find": "ScalarMul()(nk_u, SubgroupPoint()(c_mint, c_mint_eighth));",
+    "replace": "ScalarMul()(nk_u, TagOnly()(c_mint, c_mint_eighth));      ",
+    "more": [
+      {
+        "target": "lib/spend.circom",
+        "find": "    total_in === total_out;\n}\n",
+        "replace": "    total_in === total_out;\n}\n\n// ensures out = p and nothing else\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    out <== p;\n}\n"
+      }
+    ],
+    "case": "torsion_nullifier",
+    "stops": "SubgroupPoint"
+  },
+  {
+    "id": "keystore-root-unchecked",
+    "target": "lib/spend.circom",
+    "find": "    keystore_is_account * (root - ks_root) === 0;\n",
+    "replace": "                                                 \n",
+    "case": "029",
+    "stops": "Authorize"
+  },
+  {
+    "id": "negative-amount",
+    "target": "lib/mint.circom",
+    "find": "    Range(128)(note[4]);\n",
+    "replace": "                        \n",
+    "case": "negative_amount",
+    "stops": "Bits"
+  },
+  {
+    "id": "second-nullifier-by-index-plus-2-32",
+    "target": "lib/tree.circom",
+    "find": "    index === packed;\n",
+    "replace": "                     \n",
+    "case": "030",
+    "stops": "LeanRoot"
+  }
+]

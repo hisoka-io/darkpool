@@ -1,0 +1,12 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "Posting",
+      "params": [],
+      "nonlinear": 4199,
+      "linear": 0,
+      "ceiling": 5000
+    }
+  ]
+}

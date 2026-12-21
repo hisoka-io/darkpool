@@ -1,0 +1,44 @@
+[
+  {
+    "id": "response-bits-unchecked",
+    "target": "lib/schnorr.circom",
+    "find": "ScalarBits()(sig_z_bits)",
+    "replace": "sig_z_bits",
+    "forgery": "nonBooleanResponse"
+  },
+  {
+    "id": "challenge-split-not-canonical",
+    "target": "lib/schnorr.circom",
+    "find": "signal c_bits[255] <== CanonicalBits255()(c);",
+    "replace": "signal c_bits[255];\n    var c_sum = 0;\n    for (var i = 0; i < 255; i++) {\n        c_bits[i] <-- 1 - (((2 ** 255 - c - 1) >> i) & 1);\n        c_bits[i] * (c_bits[i] - 1) === 0;\n        c_sum += c_bits[i] * 2 ** i;\n    }\n    c_sum === c;",
+    "forgery": "aliasChallenge"
+  },
+  {
+    "id": "commitment-x-unchecked",
+    "target": "lib/schnorr.circom",
+    "find": "sig_r[0] === r_calc[0];",
+    "replace": "",
+    "forgery": "wrongCommitmentX"
+  },
+  {
+    "id": "commitment-y-unchecked",
+    "target": "lib/schnorr.circom",
+    "find": "sig_r[1] === r_calc[1];",
+    "replace": "",
+    "forgery": "wrongCommitmentY"
+  },
+  {
+    "id": "challenge-omits-commitment",
+    "target": "lib/schnorr.circom",
+    "find": "sig_r[0], sig_r[1], ak[0], ak[1], m]);",
+    "replace": "0, 0, ak[0], ak[1], m]);",
+    "forgery": "keylessSignature"
+  },
+  {
+    "id": "key-subgroup-unchecked",
+    "target": "schnorr_main.circom",
+    "find": "    component key = SubgroupPoint();\n    key.p <== ak;\n    key.eighth <== ak_eighth;\n",
+    "replace": "    component key = SchnorrTagOnly();\n    key.p <== ak;\n",
+    "forgery": "tornKey"
+  }
+]

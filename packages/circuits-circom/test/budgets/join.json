@@ -1,0 +1,12 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "Join",
+      "params": [],
+      "nonlinear": 38857,
+      "linear": 0,
+      "ceiling": 41000
+    }
+  ]
+}

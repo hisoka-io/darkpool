@@ -1,0 +1,46 @@
+{
+  "opt": "O2",
+  "templates": [
+    { "template": "Bool", "params": [], "nonlinear": 1, "linear": 0 },
+    { "template": "Bits", "params": ["1"], "nonlinear": 1, "linear": 0 },
+    { "template": "Bits", "params": ["8"], "nonlinear": 8, "linear": 0 },
+    { "template": "Bits", "params": ["64"], "nonlinear": 64, "linear": 0 },
+    { "template": "Bits", "params": ["128"], "nonlinear": 128, "linear": 0 },
+    { "template": "Bits", "params": ["254"], "nonlinear": 254, "linear": 0 },
+    { "template": "Range", "params": ["64"], "nonlinear": 64, "linear": 0 },
+    { "template": "Range", "params": ["128"], "nonlinear": 128, "linear": 0 },
+    { "template": "Range", "params": ["254"], "nonlinear": 254, "linear": 0 },
+    {
+      "template": "CanonicalBits255",
+      "params": [],
+      "nonlinear": 431,
+      "linear": 0
+    },
+    {
+      "template": "BitsLeConst",
+      "params": ["255", "-1"],
+      "nonlinear": 176,
+      "linear": 0
+    },
+    {
+      "template": "BitsLeConst",
+      "params": ["4", "10"],
+      "nonlinear": 3,
+      "linear": 0
+    },
+    { "template": "NonZero", "params": [], "nonlinear": 1, "linear": 0 },
+    { "template": "IsZero", "params": [], "nonlinear": 2, "linear": 0 },
+    { "template": "IsEqual", "params": [], "nonlinear": 2, "linear": 0 },
+    { "template": "Mux", "params": [], "nonlinear": 1, "linear": 0 },
+    { "template": "GreaterEq", "params": ["64"], "nonlinear": 65, "linear": 0 },
+    { "template": "GreaterEq", "params": ["65"], "nonlinear": 66, "linear": 0 },
+    { "template": "GreaterEq", "params": ["66"], "nonlinear": 67, "linear": 0 },
+    {
+      "template": "GreaterEq",
+      "params": ["252"],
+      "nonlinear": 253,
+      "linear": 0
+    },
+    { "template": "ScalarBits", "params": [], "nonlinear": 252, "linear": 0 }
+  ]
+}

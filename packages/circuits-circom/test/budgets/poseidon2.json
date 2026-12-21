@@ -1,0 +1,6 @@
+{
+  "opt": "O2",
+  "templates": [
+    { "template": "Poseidon2Perm", "params": [], "nonlinear": 264, "linear": 0 }
+  ]
+}

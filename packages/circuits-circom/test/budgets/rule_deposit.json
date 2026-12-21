@@ -1,0 +1,12 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "RuleDeposit",
+      "params": [],
+      "nonlinear": 5512,
+      "linear": 0,
+      "ceiling": 5600
+    }
+  ]
+}

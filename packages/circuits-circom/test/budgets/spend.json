@@ -1,0 +1,34 @@
+{
+  "opt": "O2",
+  "templates": [
+    { "template": "TimeWord", "params": [], "nonlinear": 128, "linear": 0 },
+    { "template": "Authorize", "params": [], "nonlinear": 7949, "linear": 0 },
+    { "template": "SelfOwner", "params": [], "nonlinear": 529, "linear": 0 },
+    { "template": "InputKey", "params": [], "nonlinear": 1547, "linear": 0 },
+    { "template": "OpenInput", "params": [], "nonlinear": 10088, "linear": 0 },
+    {
+      "template": "Conservation",
+      "params": ["1", "1"],
+      "nonlinear": 0,
+      "linear": 0
+    },
+    {
+      "template": "Conservation",
+      "params": ["1", "2"],
+      "nonlinear": 0,
+      "linear": 0
+    },
+    {
+      "template": "Conservation",
+      "params": ["2", "1"],
+      "nonlinear": 0,
+      "linear": 0
+    },
+    {
+      "template": "Conservation",
+      "params": ["1", "3"],
+      "nonlinear": 0,
+      "linear": 0
+    }
+  ]
+}

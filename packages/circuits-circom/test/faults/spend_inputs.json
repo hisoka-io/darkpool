@@ -1,0 +1,107 @@
+[
+  {
+    "id": "ak-subgroup",
+    "target": "lib/spend.circom",
+    "find": "    ak_sub <== SubgroupPoint()(ak, ak_eighth);\n",
+    "replace": "    ak_sub <== ak;\n"
+  },
+  {
+    "id": "nk-identity",
+    "target": "lib/spend.circom",
+    "find": "    NotIdentity()(nk_pub);\n",
+    "replace": ""
+  },
+  {
+    "id": "nk-bits",
+    "target": "lib/spend.circom",
+    "find": "nk_u <== ScalarBits()(nk_bits);",
+    "replace": "nk_u <== nk_bits;"
+  },
+  {
+    "id": "is-account-bool",
+    "target": "lib/spend.circom",
+    "find": "    Bool()(keystore_is_account);\n",
+    "replace": ""
+  },
+  {
+    "id": "slot-range",
+    "target": "lib/spend.circom",
+    "find": "signal slot_bit[20] <== Bits(20)(keystore_slot);",
+    "replace": "signal slot_wide[21] <== Bits(21)(keystore_slot);\n    signal slot_bit[20];\n    for (var i = 0; i < 20; i++) {\n        slot_bit[i] <== slot_wide[i];\n    }"
+  },
+  {
+    "id": "slot-second-split",
+    "target": "lib/spend.circom",
+    "find": "    signal root <== SparseRoot(20)(leaf_hash, slot_bit, keystore_path);\n",
+    "replace": "    signal other_bit[20];\n    for (var i = 0; i < 20; i++) {\n        other_bit[i] <-- ((keystore_slot + 1) >> i) & 1;\n        other_bit[i] * (other_bit[i] - 1) === 0;\n    }\n    signal root <== SparseRoot(20)(leaf_hash, other_bit, keystore_path);\n",
+    "honest": "key-20261221"
+  },
+  {
+    "id": "leaf-account",
+    "target": "lib/spend.circom",
+    "find": "    keystore_is_account * (keystore_leaf[0] - account_id) === 0;\n",
+    "replace": ""
+  },
+  {
+    "id": "leaf-key",
+    "target": "lib/spend.circom",
+    "find": "    keystore_is_account * (key_commit - live) === 0;\n",
+    "replace": ""
+  },
+  {
+    "id": "keystore-root",
+    "target": "lib/spend.circom",
+    "find": "    keystore_is_account * (root - ks_root) === 0;\n",
+    "replace": ""
+  },
+  {
+    "id": "time-range",
+    "target": "lib/spend.circom",
+    "find": "signal bit[128] <== Bits(128)(time_word);",
+    "replace": "signal wide[129] <== Bits(129)(time_word);\n    signal bit[128];\n    for (var i = 0; i < 128; i++) {\n        bit[i] <== wide[i];\n    }"
+  },
+  { "id": "eta-range", "from": "keystore/eta-range" },
+  {
+    "id": "c-mint-subgroup",
+    "target": "lib/spend.circom",
+    "find": "    signal shared[2] <== ScalarMul()(nk_u, SubgroupPoint()(c_mint, c_mint_eighth));\n",
+    "replace": "    signal {subgroup} unchecked[2] <== c_mint;\n    signal shared[2] <== ScalarMul()(nk_u, unchecked);\n"
+  },
+  {
+    "id": "note-version",
+    "target": "lib/spend.circom",
+    "find": "    note[0] === 1;\n",
+    "replace": ""
+  },
+  {
+    "id": "note-owner",
+    "target": "lib/spend.circom",
+    "find": "    note[5] === owner;\n",
+    "replace": ""
+  },
+  {
+    "id": "note-rule",
+    "target": "lib/spend.circom",
+    "find": "    note[3] === rule;\n",
+    "replace": ""
+  },
+  {
+    "id": "note-c-mint",
+    "target": "lib/spend.circom",
+    "find": "    note[8] === c_mint_x;\n",
+    "replace": ""
+  },
+  {
+    "id": "value-range",
+    "target": "lib/spend.circom",
+    "find": "    Range(128)(note[4]);\n",
+    "replace": ""
+  },
+  { "id": "index-range", "from": "tree/lean-index-unbound" },
+  {
+    "id": "conservation",
+    "target": "lib/spend.circom",
+    "find": "    total_in === total_out;\n",
+    "replace": ""
+  }
+]

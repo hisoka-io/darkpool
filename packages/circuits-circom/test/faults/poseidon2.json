@@ -1,0 +1,79 @@
+[
+  {
+    "id": "full-square",
+    "target": "lib/poseidon2.circom",
+    "find": "x2[k] <== (s[i] + RC[r][i]) * (s[i] + RC[r][i]);\n                x4[k] <== x2[k] * x2[k];\n                x5[k] <== x4[k] * (s[i] + RC[r][i]);",
+    "replace": "x2[k] <-- (s[i] + RC[r][i]) * (s[i] + RC[r][i]) + (k == 0 ? 1 : 0);\n                x4[k] <== x2[k] * x2[k];\n                x5[k] <== x4[k] * (s[i] + RC[r][i]);",
+    "template": "Poseidon2Perm",
+    "input": {
+      "in": ["0", "1", "2", "3"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "full-fourth",
+    "target": "lib/poseidon2.circom",
+    "find": "x2[k] <== (s[i] + RC[r][i]) * (s[i] + RC[r][i]);\n                x4[k] <== x2[k] * x2[k];\n                x5[k] <== x4[k] * (s[i] + RC[r][i]);",
+    "replace": "x2[k] <== (s[i] + RC[r][i]) * (s[i] + RC[r][i]);\n                x4[k] <-- x2[k] * x2[k] + (k == 3 ? 1 : 0);\n                x5[k] <== x4[k] * (s[i] + RC[r][i]);",
+    "template": "Poseidon2Perm",
+    "input": {
+      "in": ["0", "1", "2", "3"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "full-fifth",
+    "target": "lib/poseidon2.circom",
+    "find": "x2[k] <== (s[i] + RC[r][i]) * (s[i] + RC[r][i]);\n                x4[k] <== x2[k] * x2[k];\n                x5[k] <== x4[k] * (s[i] + RC[r][i]);",
+    "replace": "x2[k] <== (s[i] + RC[r][i]) * (s[i] + RC[r][i]);\n                x4[k] <== x2[k] * x2[k];\n                x5[k] <-- x4[k] * (s[i] + RC[r][i]) + (k == 87 ? 1 : 0);",
+    "template": "Poseidon2Perm",
+    "input": {
+      "in": ["0", "1", "2", "3"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "partial-square",
+    "target": "lib/poseidon2.circom",
+    "find": "x2[k] <== (s[0] + RC[r][0]) * (s[0] + RC[r][0]);\n            x4[k] <== x2[k] * x2[k];\n            x5[k] <== x4[k] * (s[0] + RC[r][0]);",
+    "replace": "x2[k] <-- (s[0] + RC[r][0]) * (s[0] + RC[r][0]) + (k == 16 ? 1 : 0);\n            x4[k] <== x2[k] * x2[k];\n            x5[k] <== x4[k] * (s[0] + RC[r][0]);",
+    "template": "Poseidon2Perm",
+    "input": {
+      "in": ["0", "1", "2", "3"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "partial-fourth",
+    "target": "lib/poseidon2.circom",
+    "find": "x2[k] <== (s[0] + RC[r][0]) * (s[0] + RC[r][0]);\n            x4[k] <== x2[k] * x2[k];\n            x5[k] <== x4[k] * (s[0] + RC[r][0]);",
+    "replace": "x2[k] <== (s[0] + RC[r][0]) * (s[0] + RC[r][0]);\n            x4[k] <-- x2[k] * x2[k] + (k == 40 ? 1 : 0);\n            x5[k] <== x4[k] * (s[0] + RC[r][0]);",
+    "template": "Poseidon2Perm",
+    "input": {
+      "in": ["0", "1", "2", "3"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "partial-fifth",
+    "target": "lib/poseidon2.circom",
+    "find": "x2[k] <== (s[0] + RC[r][0]) * (s[0] + RC[r][0]);\n            x4[k] <== x2[k] * x2[k];\n            x5[k] <== x4[k] * (s[0] + RC[r][0]);",
+    "replace": "x2[k] <== (s[0] + RC[r][0]) * (s[0] + RC[r][0]);\n            x4[k] <== x2[k] * x2[k];\n            x5[k] <-- x4[k] * (s[0] + RC[r][0]) + (k == 71 ? 1 : 0);",
+    "template": "Poseidon2Perm",
+    "input": {
+      "in": ["0", "1", "2", "3"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "output-pin",
+    "target": "lib/poseidon2.circom",
+    "find": "out[i] <== s[i];",
+    "replace": "out[i] <-- s[i] + (i == 0 ? 1 : 0);",
+    "template": "Poseidon2Perm",
+    "input": {
+      "in": ["0", "1", "2", "3"]
+    },
+    "forged": {}
+  }
+]

@@ -1,0 +1,121 @@
+[
+  {
+    "id": "mint-eph-bits",
+    "target": "lib/mint.circom",
+    "find": "    component word = ScalarBits();\n    word.in <== eph_bits;\n    eph_u <== word.out;\n",
+    "replace": "    eph_u <== eph_bits;\n",
+    "templates": ["MintSelf"]
+  },
+  {
+    "id": "mint-eph-identity",
+    "target": "lib/mint.circom",
+    "find": "    component live = NotIdentity();\n    live.p <== eph_pub.out;\n",
+    "replace": "",
+    "templates": ["MintSelf"]
+  },
+  {
+    "id": "mint-version",
+    "target": "lib/mint.circom",
+    "find": "    note[0] === mintNoteVersion();\n",
+    "replace": "",
+    "templates": ["MintSelf"]
+  },
+  {
+    "id": "mint-type",
+    "target": "lib/mint.circom",
+    "find": "    component kind = Bool();\n    kind.in <== note[2];\n",
+    "replace": "",
+    "templates": ["MintSelf"]
+  },
+  {
+    "id": "mint-rule",
+    "target": "lib/mint.circom",
+    "find": "    note[3] === rule;\n",
+    "replace": "",
+    "templates": ["MintSelf", "MintSelfUnderRule"]
+  },
+  {
+    "id": "mint-owner",
+    "target": "lib/mint.circom",
+    "find": "    component owned = NonZero();\n    owned.in <== note[5];\n",
+    "replace": "",
+    "templates": ["MintSelf"]
+  },
+  {
+    "id": "mint-cmint",
+    "target": "lib/mint.circom",
+    "find": "    note[8] === k[0];\n",
+    "replace": "",
+    "templates": ["MintSelf"]
+  },
+  {
+    "id": "mint-psi",
+    "target": "lib/mint.circom",
+    "find": "    note[6] === bound.psi;\n",
+    "replace": "",
+    "templates": ["MintSelf"]
+  },
+  {
+    "id": "mint-value-range",
+    "target": "lib/mint.circom",
+    "find": "    Range(128)(note[4]);\n",
+    "replace": "",
+    "templates": ["MintSelf"]
+  },
+  {
+    "id": "rule-nonzero",
+    "target": "lib/mint.circom",
+    "find": "    component ruled = NonZero();\n    ruled.in <== rule;\n",
+    "replace": "",
+    "templates": ["MintSelfUnderRule"]
+  },
+  {
+    "id": "partial-asset",
+    "target": "lib/mint.circom",
+    "find": "    note[1] === 0;\n",
+    "replace": "",
+    "templates": ["MintPartial"]
+  },
+  {
+    "id": "partial-value",
+    "target": "lib/mint.circom",
+    "find": "    note[4] === 0;\n",
+    "replace": "",
+    "templates": ["MintPartial"]
+  },
+  {
+    "id": "payment-owner",
+    "target": "lib/mint.circom",
+    "find": "    note[5] === payee.owner;\n",
+    "replace": "",
+    "templates": ["MintPayment2"]
+  },
+  {
+    "id": "payment-parents",
+    "target": "lib/mint.circom",
+    "find": "    note[7] === paymentParents();\n",
+    "replace": "",
+    "templates": ["MintPayment0"]
+  },
+  {
+    "id": "payment-view-subgroup",
+    "target": "lib/mint.circom",
+    "find": "    component view = SubgroupPoint();\n    view.p <== payee_view;\n    view.eighth <== payee_view_eighth;\n",
+    "replace": "    component view = MintTagOnly();\n    view.p <== payee_view;\n",
+    "templates": ["MintPayment2"]
+  },
+  {
+    "id": "payment-address-check",
+    "target": "lib/mint.circom",
+    "find": "    component payee = AddressOwner();\n    payee.is_account <== payee_is_account;\n    payee.ak <== payee_ak;\n    payee.ak_eighth <== payee_ak_eighth;\n",
+    "replace": "    component payee = AddressOwnerHash();\n    payee.is_account <== payee_is_account;\n    payee.ak_x <== payee_ak[0];\n",
+    "templates": ["MintPayment2"]
+  },
+  {
+    "id": "mint-key-subgroup",
+    "target": "mint_main.circom",
+    "find": "    component key = SubgroupPoint();\n    key.p <== k;\n    key.eighth <== k_eighth;\n    component m = MintSelf();\n",
+    "replace": "    component key = MintTagOnly();\n    key.p <== k;\n    component m = MintSelf();\n",
+    "templates": ["MintSelf"]
+  }
+]

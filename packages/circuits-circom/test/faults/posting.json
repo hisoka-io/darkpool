@@ -1,0 +1,145 @@
+[
+  {
+    "id": "compliance-key-torsion",
+    "target": "posting.circom",
+    "find": "compliance_key = SubgroupPoint();",
+    "replace": "compliance_key = TagOnly();      ",
+    "append": "\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    out <== p;\n}\n"
+  },
+  {
+    "id": "nullifier-key-torsion",
+    "target": "posting.circom",
+    "find": "nk_point = SubgroupPoint();",
+    "replace": "nk_point = TagOnly();      ",
+    "append": "\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    out <== p;\n}\n"
+  },
+  {
+    "id": "owner-not-derived",
+    "target": "posting.circom",
+    "find": "note[5] === owner;",
+    "replace": "                  "
+  },
+  {
+    "id": "parents-not-zero",
+    "target": "posting.circom",
+    "find": "note[7] === 0;",
+    "replace": "              "
+  },
+  {
+    "id": "asset-not-zero",
+    "target": "lib/mint.circom",
+    "find": "note[1] === 0;",
+    "replace": "              "
+  },
+  {
+    "id": "value-not-zero",
+    "target": "lib/mint.circom",
+    "find": "note[4] === 0;",
+    "replace": "              "
+  },
+  {
+    "id": "eph-identity",
+    "target": "lib/mint.circom",
+    "find": "live = NotIdentity();",
+    "replace": "live = AnyPoint();   ",
+    "append": "\ntemplate AnyPoint() {\n    signal input p[2];\n}\n"
+  },
+  {
+    "id": "note-version",
+    "target": "lib/mint.circom",
+    "find": "note[0] === mintNoteVersion();",
+    "replace": "                              "
+  },
+  {
+    "id": "note-type",
+    "target": "lib/mint.circom",
+    "find": "kind = Bool();",
+    "replace": "kind = Any(); ",
+    "append": "\ntemplate Any() {\n    signal input in;\n}\n"
+  },
+  {
+    "id": "conditions-not-zero",
+    "target": "lib/mint.circom",
+    "find": "note[3] === rule;",
+    "replace": "                 "
+  },
+  {
+    "id": "c-mint-not-compliance-key",
+    "target": "lib/mint.circom",
+    "find": "note[8] === k[0];",
+    "replace": "                 "
+  },
+  {
+    "id": "psi-not-derived",
+    "target": "lib/mint.circom",
+    "find": "note[6] === bound.psi;",
+    "replace": "                      "
+  },
+  {
+    "id": "is-account-not-boolean",
+    "target": "lib/field.circom",
+    "find": "in * (in - 1) === 0;",
+    "replace": "                    "
+  },
+  {
+    "id": "auth-key-torsion",
+    "target": "lib/jubjub.circom",
+    "find": "    enable * (p[0] - oct.out[0]) === 0;\n    enable * (p[1] - oct.out[1]) === 0;\n",
+    "replace": "                                       \n                                       \n"
+  },
+  {
+    "id": "owner-tag-zero",
+    "target": "lib/note.circom",
+    "find": "tag_nonzero = NonZero();",
+    "replace": "tag_nonzero = Any();    ",
+    "append": "\ntemplate Any() {\n    signal input in;\n}\n"
+  },
+  {
+    "id": "mint-key-not-the-compliance-key",
+    "target": "posting.circom",
+    "find": "posted.k <== compliance_key.out;",
+    "replace": "posted.k <== nk_point.out;"
+  },
+  {
+    "id": "mint-note-unbound",
+    "target": "posting.circom",
+    "find": "posted.note <== note;",
+    "replace": "for (var i = 0; i < 9; i++) { posted.note[i] <-- i == 5 ? 9 : note[i]; }"
+  },
+  {
+    "id": "head-nk-x-unbound",
+    "target": "posting.circom",
+    "find": "posted.nk_x <== nk_point.out[0];",
+    "replace": "posted.nk_x <-- 5;"
+  },
+  {
+    "id": "statement-key-x-unbound",
+    "target": "posting.circom",
+    "find": "compliance_pubkey_x <== compliance_pubkey_x_in;",
+    "replace": "compliance_pubkey_x <-- 5;                     "
+  },
+  {
+    "id": "statement-key-y-unbound",
+    "target": "posting.circom",
+    "find": "compliance_pubkey_y <== compliance_pubkey_y_in;",
+    "replace": "compliance_pubkey_y <-- 5;                     "
+  },
+  {
+    "id": "core-unbound",
+    "target": "posting.circom",
+    "find": "core <== posted.core;",
+    "replace": "core <-- 5;"
+  },
+  {
+    "id": "eph-x-unbound",
+    "target": "posting.circom",
+    "find": "eph_x <== posted.eph_x;",
+    "replace": "eph_x <-- 5;"
+  },
+  {
+    "id": "ct-unbound",
+    "target": "posting.circom",
+    "find": "ct <== posted.ct;",
+    "replace": "for (var i = 0; i < 5; i++) { ct[i] <-- i; }"
+  }
+]

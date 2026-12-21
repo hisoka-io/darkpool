@@ -1,0 +1,220 @@
+[
+  {
+    "id": "compliance-key-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "component compliance_pk = SubgroupPoint();",
+    "replace": "component compliance_pk = TagOnly();      ",
+    "append": "\n// assumes nothing; ensures out = p under the subgroup tag with no check at all: the planted fault.\ntemplate TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    _ <== eighth;\n    out <== p;\n}\n",
+    "cases": ["compliance_key"]
+  },
+  {
+    "id": "timelock-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "    component lock = TimelockOpen();\n    lock.rule_words <== rule_words;\n    lock.now <== spender.now;\n    lock.root_time <== spender.root_time;",
+    "replace": "//  component lock = TimelockOpen();\n//  lock.rule_words <== rule_words;\n//  lock.now <== spender.now;\n//  lock.root_time <== spender.root_time;",
+    "cases": [
+      "early_absolute",
+      "early_relative",
+      "054",
+      "young_root",
+      "wrapping_sum",
+      "unstamped_root",
+      "stray_word",
+      "negative_t_abs",
+      "negative_delta"
+    ]
+  },
+  {
+    "id": "input-rule-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "    opened.rule <== conditions.out;",
+    "replace": "    opened.rule <== old_note[3]   ;",
+    "cases": ["plain_note", "other_kind"]
+  },
+  {
+    "id": "input-owner-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "    opened.owner <== spender.owner;",
+    "replace": "    opened.owner <== old_note[5]  ;",
+    "cases": ["foreign_note"]
+  },
+  {
+    "id": "second-nullifier-by-another-c-mint",
+    "target": "rule_withdraw.circom",
+    "find": "    opened.c_mint_x <== c_mint[0];",
+    "replace": "  opened.c_mint_x <== old_note[8];",
+    "cases": ["second_nullifier"]
+  },
+  {
+    "id": "second-nullifier-by-an-index-alias",
+    "target": "lib/tree.circom",
+    "find": "    index === packed;",
+    "replace": "//  index === packed;",
+    "cases": ["index_alias", "046"]
+  },
+  {
+    "id": "change-rule-unchecked",
+    "target": "lib/mint.circom",
+    "find": "    note[3] === rule;",
+    "replace": "//  note[3] === rule;",
+    "cases": ["change_rule"]
+  },
+  {
+    "id": "change-asset-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "    change_note[1] === old_note[1];",
+    "replace": "//  change_note[1] === old_note[1];",
+    "cases": ["change_asset"]
+  },
+  {
+    "id": "change-owner-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "    change_note[5] === change_owner.out;",
+    "replace": "//  change_note[5] === change_owner.out;",
+    "cases": ["change_owner", "account_change_owner"]
+  },
+  {
+    "id": "change-parents-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "    change_note[7] === old_note_index;",
+    "replace": "//  change_note[7] === old_note_index;",
+    "cases": ["change_parents"]
+  },
+  {
+    "id": "amount-not-conserved",
+    "target": "rule_withdraw.circom",
+    "find": "    component conserved = Conservation(1, 1);\n    conserved.ins <== [old_note[4]];\n    conserved.outs <== [change_note[4]];\n    conserved.public_out <== withdraw_value_in;",
+    "replace": "//  component conserved = Conservation(1, 1);\n//  conserved.ins <== [old_note[4]];\n//  conserved.outs <== [change_note[4]];\n//  conserved.public_out <== withdraw_value_in;",
+    "cases": ["amount", "040"]
+  },
+  {
+    "id": "withdraw-value-range-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "    component amount = Range(128);\n    amount.in <== withdraw_value_in;",
+    "replace": "//  component amount = Range(128);\n//  amount.in <== withdraw_value_in;",
+    "cases": ["negative_amount"]
+  },
+  {
+    "id": "change-value-range-unchecked",
+    "target": "lib/mint.circom",
+    "find": "    Range(128)(note[4]);",
+    "replace": "//  Range(128)(note[4]);",
+    "cases": ["negative_change"]
+  },
+  {
+    "id": "signature-unchecked",
+    "target": "rule_withdraw.circom",
+    "find": "    component signed = SchnorrVerify();\n    signed.ak <== spender.ak_sub;\n    signed.sig_r <== sig_r;\n    signed.sig_z_bits <== sig_z_bits;\n    signed.m <== message.out;",
+    "replace": "//  component signed = SchnorrVerify();\n//  signed.ak <== spender.ak_sub;\n//  signed.sig_r <== sig_r;\n//  signed.sig_z_bits <== sig_z_bits;\n//  signed.m <== message.out;",
+    "cases": ["signature"]
+  },
+  {
+    "id": "keystore-root-unchecked",
+    "target": "lib/spend.circom",
+    "find": "    keystore_is_account * (root - ks_root) === 0;",
+    "replace": "//  keystore_is_account * (root - ks_root) === 0;",
+    "cases": ["045"]
+  },
+  {
+    "id": "statement-compliance-key-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "compliance_pk.p <== [compliance_pubkey_x_in, compliance_pubkey_y_in];",
+    "replace": "compliance_pk.p <-- [compliance_pubkey_x_in, compliance_pubkey_y_in];",
+    "forged": {
+      "main.compliance_pubkey_x": "5",
+      "main.compliance_pubkey_y": "7"
+    }
+  },
+  {
+    "id": "statement-bound-params-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "bound_params_hash <== bound_params_hash_in;",
+    "replace": "bound_params_hash <-- bound_params_hash_in;",
+    "forged": {
+      "main.bound_params_hash": "5"
+    }
+  },
+  {
+    "id": "statement-time-word-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "spender.time_word <== time_word_in;",
+    "replace": "spender.time_word <-- time_word_in;",
+    "forged": {
+      "main.time_word": "5"
+    }
+  },
+  {
+    "id": "statement-ks-root-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "spender.ks_root <== ks_root_in;",
+    "replace": "spender.ks_root <-- ks_root_in;",
+    "forged": {
+      "main.ks_root": "5"
+    },
+    "owner": "account"
+  },
+  {
+    "id": "statement-withdraw-value-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "withdraw_value <== withdraw_value_in;",
+    "replace": "withdraw_value <-- withdraw_value_in;",
+    "forged": {
+      "main.withdraw_value": "5"
+    }
+  },
+  {
+    "id": "statement-nullifier-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "nullifier <== opened.nullifier;",
+    "replace": "nullifier <-- opened.nullifier;",
+    "forged": {
+      "main.nullifier": "5"
+    }
+  },
+  {
+    "id": "statement-root-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "root <== opened.root;",
+    "replace": "root <-- opened.root;",
+    "forged": {
+      "main.root": "5"
+    }
+  },
+  {
+    "id": "statement-asset-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "asset_id <== old_note[1];",
+    "replace": "asset_id <-- old_note[1];",
+    "forged": {
+      "main.asset_id": "5"
+    }
+  },
+  {
+    "id": "statement-change-leaf-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "change_leaf <== change.leaf;",
+    "replace": "change_leaf <-- change.leaf;",
+    "forged": {
+      "main.change_leaf": "5"
+    }
+  },
+  {
+    "id": "statement-change-eph-x-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "change_eph_x <== change.eph_x;",
+    "replace": "change_eph_x <-- change.eph_x;",
+    "forged": {
+      "main.change_eph_x": "5"
+    }
+  },
+  {
+    "id": "statement-change-ciphertext-unbound",
+    "target": "rule_withdraw.circom",
+    "find": "change_ct <== change.ct;",
+    "replace": "change_ct <-- change.ct;",
+    "forged": {
+      "main.change_ct[0]": "5",
+      "main.change_ct[4]": "7"
+    }
+  }
+]

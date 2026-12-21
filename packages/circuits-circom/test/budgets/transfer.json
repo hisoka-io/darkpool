@@ -1,0 +1,12 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "Transfer",
+      "params": [],
+      "nonlinear": 35070,
+      "linear": 0,
+      "ceiling": 37000
+    }
+  ]
+}

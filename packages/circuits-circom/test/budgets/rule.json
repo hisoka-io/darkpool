@@ -1,0 +1,13 @@
+{
+  "opt": "O2",
+  "templates": [
+    { "template": "RuleHash", "params": ["1"], "nonlinear": 792, "linear": 0 },
+    {
+      "template": "TimelockWords",
+      "params": [],
+      "nonlinear": 128,
+      "linear": 0
+    },
+    { "template": "TimelockOpen", "params": [], "nonlinear": 264, "linear": 0 }
+  ]
+}

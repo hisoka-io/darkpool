@@ -1,0 +1,18 @@
+{
+  "opt": "O2",
+  "templates": [
+    { "template": "LeanLevel", "params": ["5"], "nonlinear": 270, "linear": 0 },
+    {
+      "template": "LeanRoot",
+      "params": ["32"],
+      "nonlinear": 8640,
+      "linear": 0
+    },
+    {
+      "template": "SparseRoot",
+      "params": ["20"],
+      "nonlinear": 5300,
+      "linear": 0
+    }
+  ]
+}

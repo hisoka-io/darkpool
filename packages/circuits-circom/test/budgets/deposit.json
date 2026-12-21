@@ -1,0 +1,12 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "Deposit",
+      "params": [],
+      "nonlinear": 4591,
+      "linear": 0,
+      "ceiling": 5000
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+[
+  {
+    "id": "words-first-stray-word-unchecked",
+    "template": "TimelockWords",
+    "target": "lib/rule.circom",
+    "find": "    for (var i = 2; i < 8; i++) {",
+    "replace": "    for (var i = 3; i < 8; i++) {",
+    "forged": {
+      "main.rule_words[2]": "1"
+    }
+  },
+  {
+    "id": "words-last-stray-word-unchecked",
+    "template": "TimelockWords",
+    "target": "lib/rule.circom",
+    "find": "    for (var i = 2; i < 8; i++) {",
+    "replace": "    for (var i = 2; i < 7; i++) {",
+    "forged": {
+      "main.rule_words[7]": "1"
+    }
+  },
+  {
+    "id": "words-stray-words-unchecked",
+    "template": "TimelockWords",
+    "target": "lib/rule.circom",
+    "find": "        rule_words[i] === 0;",
+    "replace": "//      rule_words[i] === 0;",
+    "forged": {
+      "main.rule_words[5]": "1"
+    }
+  },
+  {
+    "id": "words-t-abs-range-unchecked",
+    "template": "TimelockWords",
+    "target": "lib/rule.circom",
+    "find": "    component t_abs = Range(64);\n    t_abs.in <== rule_words[0];",
+    "replace": "//  component t_abs = Range(64);\n//  t_abs.in <== rule_words[0];",
+    "forged": {
+      "main.rule_words[0]": "18446744073709551616"
+    }
+  },
+  {
+    "id": "words-delta-range-unchecked",
+    "template": "TimelockWords",
+    "target": "lib/rule.circom",
+    "find": "    component delta = Range(64);\n    delta.in <== rule_words[1];",
+    "replace": "//  component delta = Range(64);\n//  delta.in <== rule_words[1];",
+    "forged": {
+      "main.rule_words[1]": "18446744073709551616"
+    }
+  },
+  {
+    "id": "open-absolute-lock-unchecked",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    reached.out === 1;",
+    "replace": "//  reached.out === 1;",
+    "cases": ["early_absolute", "early_absolute_widest"]
+  },
+  {
+    "id": "open-relative-lock-unchecked",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    (1 - no_delta.out) * (1 - aged.out) === 0;",
+    "replace": "//  (1 - no_delta.out) * (1 - aged.out) === 0;",
+    "cases": ["early_relative", "young_root", "wrapping_sum"]
+  },
+  {
+    "id": "open-unstamped-root-unchecked",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    (1 - no_delta.out) * no_stamp.out === 0;",
+    "replace": "//  (1 - no_delta.out) * no_stamp.out === 0;",
+    "cases": ["unstamped_root", "unstamped_root_widest"]
+  },
+  {
+    "id": "open-t-abs-range-unchecked",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    component t_abs = Range(64);\n    t_abs.in <== rule_words[0];",
+    "replace": "//  component t_abs = Range(64);\n//  t_abs.in <== rule_words[0];",
+    "cases": ["negative_t_abs"]
+  },
+  {
+    "id": "open-delta-range-unchecked",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    component delta = Range(64);\n    delta.in <== rule_words[1];",
+    "replace": "//  component delta = Range(64);\n//  delta.in <== rule_words[1];",
+    "cases": ["negative_delta"]
+  },
+  {
+    "id": "open-stray-words-unchecked",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "        rule_words[i] === 0;",
+    "replace": "//      rule_words[i] === 0;",
+    "cases": ["stray_word"]
+  }
+]

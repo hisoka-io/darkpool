@@ -1,0 +1,12 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "RuleWithdraw",
+      "params": [],
+      "nonlinear": 29360,
+      "linear": 0,
+      "ceiling": 31000
+    }
+  ]
+}

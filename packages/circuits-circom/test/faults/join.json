@@ -1,0 +1,190 @@
+[
+  {
+    "id": "compliance-key-not-in-subgroup",
+    "target": "join.circom",
+    "find": "component compliance_pk = SubgroupPoint();",
+    "replace": "component compliance_pk = JoinTagOnly();",
+    "more": [
+      {
+        "target": "join.circom",
+        "find": "include \"lib/spend.circom\";\n",
+        "replace": "include \"lib/spend.circom\";\n\ntemplate JoinTagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    out <== p;\n}\n"
+      }
+    ],
+    "cases": [
+      "statement-key:key",
+      "rule:only the statement's compliance key has a part of order 8"
+    ],
+    "stops": "SubgroupPoint Join",
+    "at": "compliance_pk.eighth <== compliance_pk_eighth;"
+  },
+  {
+    "id": "compliance-words-unbound",
+    "target": "join.circom",
+    "find": "compliance_pk.p <== [compliance_pubkey_x_in, compliance_pubkey_y_in];",
+    "replace": "compliance_pk.p <-- [compliance_pubkey_x_in, compliance_pubkey_y_in];",
+    "forged": {
+      "main.compliance_pubkey_x": "5",
+      "main.compliance_pubkey_y": "7"
+    }
+  },
+  {
+    "id": "ks-root-unbound",
+    "target": "join.circom",
+    "find": "spender.ks_root <== ks_root_in;",
+    "replace": "spender.ks_root <-- ks_root_in;",
+    "forged": {
+      "main.ks_root": "5"
+    }
+  },
+  {
+    "id": "time-word-unbound",
+    "target": "join.circom",
+    "find": "spender.time_word <== time_word_in;",
+    "replace": "spender.time_word <-- time_word_in;",
+    "forged": {
+      "main.time_word": "5"
+    }
+  },
+  {
+    "id": "bound-params-not-signed",
+    "target": "join.circom",
+    "find": "minted.leaf, bound_params_hash_in]);",
+    "replace": "minted.leaf, signed_hash]);",
+    "more": [
+      {
+        "target": "join.circom",
+        "find": "    signal message <== Hash(",
+        "replace": "    signal signed_hash <-- bound_params_hash_in;\n    signal message <== Hash("
+      }
+    ],
+    "forged": {
+      "main.bound_params_hash": "5"
+    }
+  },
+  {
+    "id": "input-a-owner-unbound",
+    "target": "join.circom",
+    "find": "open_a.owner <== spender.owner;",
+    "replace": "open_a.owner <== note_a[5];",
+    "cases": ["owner-a:key"],
+    "stops": "OpenInput Join",
+    "at": "open_a.rule <== 0;"
+  },
+  {
+    "id": "input-b-owner-unbound",
+    "target": "join.circom",
+    "find": "open_b.owner <== owner_b;",
+    "replace": "open_b.owner <== note_b[5];",
+    "cases": ["owner-b:account"],
+    "stops": "OpenInput Join",
+    "at": "open_b.rule <== 0;"
+  },
+  {
+    "id": "input-a-key-unbound",
+    "target": "join.circom",
+    "find": "open_a.c_mint_x <== c_mint[0];",
+    "replace": "open_a.c_mint_x <== note_a[8];",
+    "cases": ["c-mint-a:account"],
+    "stops": "OpenInput Join",
+    "at": "open_a.rule <== 0;",
+    "moves": "nullifier_a"
+  },
+  {
+    "id": "input-b-key-unbound",
+    "target": "join.circom",
+    "find": "open_b.c_mint_x <== c_mint[0];",
+    "replace": "open_b.c_mint_x <== note_b[8];",
+    "cases": ["c-mint-b:key"],
+    "stops": "OpenInput Join",
+    "at": "open_b.rule <== 0;",
+    "moves": "nullifier_b"
+  },
+  {
+    "id": "input-a-rule-unbound",
+    "target": "join.circom",
+    "find": "open_a.rule <== 0;",
+    "replace": "open_a.rule <== note_a[3];",
+    "cases": ["rule-a:account"],
+    "stops": "OpenInput Join",
+    "at": "open_a.rule <== 0;"
+  },
+  {
+    "id": "input-b-rule-unbound",
+    "target": "join.circom",
+    "find": "open_b.rule <== 0;",
+    "replace": "open_b.rule <== note_b[3];",
+    "cases": ["rule-b:key"],
+    "stops": "OpenInput Join",
+    "at": "open_b.rule <== 0;"
+  },
+  {
+    "id": "roots-not-compared",
+    "target": "join.circom",
+    "find": "    open_b.root === open_a.root;\n",
+    "replace": "",
+    "cases": ["vector:first input from another tree", "other-tree:account"],
+    "stops": "Join"
+  },
+  {
+    "id": "order-not-checked",
+    "target": "join.circom",
+    "find": "    Range(64)(index_b - index_a - 1);\n",
+    "replace": "",
+    "cases": [
+      "vector:one note used as both inputs",
+      "same-note:account",
+      "wrong-order:key",
+      "wrong-order:account"
+    ],
+    "stops": "Range Join"
+  },
+  {
+    "id": "input-assets-not-compared",
+    "target": "join.circom",
+    "find": "    note_b[1] === note_a[1];\n",
+    "replace": "",
+    "cases": ["assets-differ:key"],
+    "stops": "Join"
+  },
+  {
+    "id": "output-asset-not-compared",
+    "target": "join.circom",
+    "find": "    note_out[1] === note_a[1];\n",
+    "replace": "",
+    "cases": ["out-asset:account"],
+    "stops": "Join"
+  },
+  {
+    "id": "output-owner-not-checked",
+    "target": "join.circom",
+    "find": "    note_out[5] === owner_out;\n",
+    "replace": "",
+    "cases": ["out-owner:account"],
+    "stops": "Join"
+  },
+  {
+    "id": "output-parents-not-checked",
+    "target": "join.circom",
+    "find": "    note_out[7] === index_a + index_b * 2 ** 32;\n",
+    "replace": "",
+    "cases": ["out-parents:key"],
+    "stops": "Join"
+  },
+  {
+    "id": "value-not-conserved",
+    "target": "join.circom",
+    "find": "    Conservation(2, 1)([note_a[4], note_b[4]], [note_out[4]], 0);\n",
+    "replace": "",
+    "cases": ["vector:one more than the note holds", "amount:account"],
+    "stops": "Conservation Join"
+  },
+  {
+    "id": "signature-not-verified",
+    "target": "join.circom",
+    "find": "    component signature = SchnorrVerify();\n    signature.ak <== spender.ak_sub;\n    signature.sig_r <== sig_r;\n    signature.sig_z_bits <== sig_z_bits;\n    signature.m <== message;\n",
+    "replace": "",
+    "cases": ["derived:bad-signature"],
+    "stops": "SchnorrVerify Join"
+  }
+]

@@ -1,0 +1,24 @@
+{
+  "opt": "O2",
+  "templates": [
+    { "template": "OnCurve", "params": [], "nonlinear": 3, "linear": 0 },
+    { "template": "EdAdd", "params": [], "nonlinear": 6, "linear": 0 },
+    { "template": "EdDouble", "params": [], "nonlinear": 5, "linear": 0 },
+    { "template": "EdTimesEight", "params": [], "nonlinear": 18, "linear": 0 },
+    { "template": "NotIdentity", "params": [], "nonlinear": 1, "linear": 0 },
+    { "template": "SubgroupPoint", "params": [], "nonlinear": 19, "linear": 0 },
+    {
+      "template": "GatedSubgroupPoint",
+      "params": [],
+      "nonlinear": 21,
+      "linear": 0
+    },
+    { "template": "EdToMont", "params": [], "nonlinear": 2, "linear": 0 },
+    { "template": "MontToEd", "params": [], "nonlinear": 2, "linear": 0 },
+    { "template": "MontAdd", "params": [], "nonlinear": 3, "linear": 0 },
+    { "template": "MontDouble", "params": [], "nonlinear": 4, "linear": 0 },
+    { "template": "MontDoubleAdd", "params": [], "nonlinear": 5, "linear": 0 },
+    { "template": "ScalarBaseG", "params": [], "nonlinear": 506, "linear": 0 },
+    { "template": "ScalarMul", "params": [], "nonlinear": 1528, "linear": 0 }
+  ]
+}

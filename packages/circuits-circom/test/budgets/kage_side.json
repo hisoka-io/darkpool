@@ -1,0 +1,12 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "KageSide",
+      "params": [],
+      "nonlinear": 40260,
+      "linear": 0,
+      "ceiling": 43000
+    }
+  ]
+}

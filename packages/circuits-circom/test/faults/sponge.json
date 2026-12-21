@@ -1,0 +1,212 @@
+[
+  {
+    "id": "hash-absorb",
+    "target": "lib/sponge.circom",
+    "find": "p[c].in[j] <== prev + in[3 * c + j];",
+    "replace": "p[c].in[j] <-- prev + in[3 * c + j] + (c == 1 ? 1 : 0);",
+    "template": "Hash",
+    "params": ["0", "4"],
+    "input": {
+      "in": ["1", "2", "3", "4"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "hash-state",
+    "target": "lib/sponge.circom",
+    "find": "p[c].in[j] <== prev;",
+    "replace": "p[c].in[j] <-- prev + (c == 1 && j == 2 ? 1 : 0);",
+    "template": "Hash",
+    "params": ["0", "4"],
+    "input": {
+      "in": ["1", "2", "3", "4"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "hash-capacity",
+    "target": "lib/sponge.circom",
+    "find": "p[c].in[j] <== prev;",
+    "replace": "p[c].in[j] <-- prev + (c == 0 && j == 3 ? 2 ** 64 : 0);",
+    "template": "Hash",
+    "params": ["0", "4"],
+    "input": {
+      "in": ["1", "2", "3", "4"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "hash-output",
+    "target": "lib/sponge.circom",
+    "find": "out <== p[NP - 1].out[0];",
+    "replace": "out <-- p[NP - 1].out[1];",
+    "template": "Hash",
+    "params": ["0", "4"],
+    "input": {
+      "in": ["1", "2", "3", "4"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "hash3or3-select",
+    "target": "lib/sponge.circom",
+    "find": "w[i] <== a[i] + pick * (b[i] - a[i]);",
+    "replace": "w[i] <-- i == 0 ? b[i] : a[i];",
+    "template": "Hash3Or3",
+    "params": ["0x665812e0bacdba9a", "0x1872ffb67dc742d1"],
+    "input": {
+      "pick": "0",
+      "a": ["1", "2", "3"],
+      "b": ["4", "5", "6"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "hash3or3-wire",
+    "target": "lib/sponge.circom",
+    "find": "p.in[i] <== w[i];",
+    "replace": "p.in[i] <-- i == 0 ? b[i] : w[i];",
+    "template": "Hash3Or3",
+    "params": ["0x665812e0bacdba9a", "0x1872ffb67dc742d1"],
+    "input": {
+      "pick": "0",
+      "a": ["1", "2", "3"],
+      "b": ["4", "5", "6"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "hash3or3-capacity",
+    "target": "lib/sponge.circom",
+    "find": "p.in[3] <== 3 * 2 ** 64 + TAG_A + pick * (TAG_B - TAG_A);",
+    "replace": "p.in[3] <-- 3 * 2 ** 64 + TAG_B;",
+    "template": "Hash3Or3",
+    "params": ["0x665812e0bacdba9a", "0x1872ffb67dc742d1"],
+    "input": {
+      "pick": "0",
+      "a": ["1", "2", "3"],
+      "b": ["4", "5", "6"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "hash3or3-output",
+    "target": "lib/sponge.circom",
+    "find": "out <== p.out[0];",
+    "replace": "out <-- p.out[1];",
+    "template": "Hash3Or3",
+    "params": ["0x665812e0bacdba9a", "0x1872ffb67dc742d1"],
+    "input": {
+      "pick": "0",
+      "a": ["1", "2", "3"],
+      "b": ["4", "5", "6"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "keystream-key",
+    "target": "lib/sponge.circom",
+    "find": "p[c].in[0] <== cek;",
+    "replace": "p[c].in[0] <-- cek + 1;",
+    "template": "Keystream",
+    "params": ["1", "5"],
+    "input": {
+      "cek": "4660",
+      "seed": "22136"
+    },
+    "forged": {}
+  },
+  {
+    "id": "keystream-seed",
+    "target": "lib/sponge.circom",
+    "find": "p[c].in[1] <== seed;",
+    "replace": "p[c].in[1] <-- seed + 1;",
+    "template": "Keystream",
+    "params": ["1", "5"],
+    "input": {
+      "cek": "4660",
+      "seed": "22136"
+    },
+    "forged": {}
+  },
+  {
+    "id": "keystream-zero",
+    "target": "lib/sponge.circom",
+    "find": "p[c].in[2] <== 0;",
+    "replace": "p[c].in[2] <-- 1;",
+    "template": "Keystream",
+    "params": ["1", "5"],
+    "input": {
+      "cek": "4660",
+      "seed": "22136"
+    },
+    "forged": {}
+  },
+  {
+    "id": "keystream-capacity",
+    "target": "lib/sponge.circom",
+    "find": "p[c].in[3] <== TAG;",
+    "replace": "p[c].in[3] <-- TAG + 2 ** 64;",
+    "template": "Keystream",
+    "params": ["1", "5"],
+    "input": {
+      "cek": "4660",
+      "seed": "22136"
+    },
+    "forged": {}
+  },
+  {
+    "id": "keystream-chain",
+    "target": "lib/sponge.circom",
+    "find": "p[c].in <== p[c - 1].out;",
+    "replace": "for (var j = 0; j < 4; j++) p[c].in[j] <-- p[c - 1].out[j] + (j == 0 ? 1 : 0);",
+    "template": "Keystream",
+    "params": ["1", "5"],
+    "input": {
+      "cek": "4660",
+      "seed": "22136"
+    },
+    "forged": {}
+  },
+  {
+    "id": "keystream-output",
+    "target": "lib/sponge.circom",
+    "find": "for (var i = 0; i < N; i++) out[i] <== p[i \\ 3].out[i % 3];",
+    "replace": "for (var i = 0; i < N; i++) out[i] <-- p[i \\ 3].out[i % 3] + (i == 4 ? 1 : 0);",
+    "template": "Keystream",
+    "params": ["1", "5"],
+    "input": {
+      "cek": "4660",
+      "seed": "22136"
+    },
+    "forged": {}
+  },
+  {
+    "id": "encrypt-stream",
+    "target": "lib/sponge.circom",
+    "find": "signal ks[N] <== Keystream(TAG, N)(cek, seed);",
+    "replace": "signal ks[N];\n    signal stream[N] <== Keystream(TAG, N)(cek, seed);\n    for (var i = 0; i < N; i++) ks[i] <-- stream[i] + (i == 0 ? 1 : 0);",
+    "template": "Encrypt",
+    "params": ["1", "5"],
+    "input": {
+      "cek": "4660",
+      "seed": "22136",
+      "pt": ["1", "2", "3", "4", "5"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "encrypt-sum",
+    "target": "lib/sponge.circom",
+    "find": "ct[i] <== pt[i] + ks[i];",
+    "replace": "ct[i] <-- pt[i] + ks[i] + (i == 0 ? 1 : 0);",
+    "template": "Encrypt",
+    "params": ["1", "5"],
+    "input": {
+      "cek": "4660",
+      "seed": "22136",
+      "pt": ["1", "2", "3", "4", "5"]
+    },
+    "forged": {}
+  }
+]

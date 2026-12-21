@@ -1,0 +1,302 @@
+[
+  {
+    "id": "compliance-key-outside-the-subgroup",
+    "target": "kage_side.circom",
+    "find": "component compliance_pk = SubgroupPoint();",
+    "replace": "component compliance_pk = TagOnly();",
+    "more": [
+      {
+        "target": "kage_side.circom",
+        "find": "template KageSide() {",
+        "replace": "template TagOnly() {\n    signal input p[2];\n    signal input eighth[2];\n    signal output {subgroup} out[2];\n    out <== p;\n}\n\ntemplate KageSide() {"
+      }
+    ],
+    "case": "compliance_key"
+  },
+  {
+    "id": "compliance-key-words-unbound",
+    "target": "kage_side.circom",
+    "find": "compliance_pk.p <== [compliance_pubkey_x_in, compliance_pubkey_y_in];",
+    "replace": "compliance_pk.p <-- [compliance_pubkey_x_in, compliance_pubkey_y_in];",
+    "forged": {
+      "main.compliance_pubkey_x": "5",
+      "main.compliance_pubkey_y": "7"
+    }
+  },
+  {
+    "id": "ks-root-unbound",
+    "target": "kage_side.circom",
+    "find": "spender.ks_root <== ks_root_in;",
+    "replace": "spender.ks_root <-- ks_root_in;",
+    "forged": {
+      "main.ks_root": "5"
+    }
+  },
+  {
+    "id": "time-word-unbound",
+    "target": "kage_side.circom",
+    "find": "spender.time_word <== time_word_in;",
+    "replace": "spender.time_word <-- time_word_in;",
+    "forged": {
+      "main.time_word": "5"
+    }
+  },
+  {
+    "id": "bound-params-hash-word-unbound",
+    "target": "kage_side.circom",
+    "find": "bound_params_hash <== bound_params_hash_in;",
+    "replace": "bound_params_hash <-- bound_params_hash_in;",
+    "forged": {
+      "main.bound_params_hash": "5"
+    }
+  },
+  {
+    "id": "partner-word-unbound",
+    "target": "kage_side.circom",
+    "find": "partner <== partner_in;",
+    "replace": "partner <-- partner_in;",
+    "forged": {
+      "main.partner": "5"
+    }
+  },
+  {
+    "id": "input-owner-unchecked",
+    "target": "kage_side.circom",
+    "find": "opened.owner <== spender.owner;",
+    "replace": "opened.owner <== note_in[5];",
+    "case": "foreign_note"
+  },
+  {
+    "id": "input-rule-unchecked",
+    "target": "kage_side.circom",
+    "find": "opened.rule <== 0;",
+    "replace": "opened.rule <== note_in[3];",
+    "case": "ruled_note"
+  },
+  {
+    "id": "second-nullifier-by-another-c-mint",
+    "target": "kage_side.circom",
+    "find": "opened.c_mint_x <== c_mint[0];",
+    "replace": "opened.c_mint_x <== note_in[8];",
+    "case": "second_nullifier"
+  },
+  {
+    "id": "nullifier-unbound",
+    "target": "kage_side.circom",
+    "find": "nullifier <== opened.nullifier;",
+    "replace": "nullifier <-- opened.nullifier + 1;",
+    "case": "free_nullifier"
+  },
+  {
+    "id": "root-unbound",
+    "target": "kage_side.circom",
+    "find": "root <== opened.root;",
+    "replace": "root <-- opened.root;",
+    "forged": {
+      "main.root": "5"
+    }
+  },
+  {
+    "id": "change-asset-unchecked",
+    "target": "kage_side.circom",
+    "find": "    change_note[1] === note_in[1];\n",
+    "replace": "",
+    "case": "change_asset"
+  },
+  {
+    "id": "fee-asset-unchecked",
+    "target": "kage_side.circom",
+    "find": "    fee_note[1] === note_in[1];\n",
+    "replace": "",
+    "case": "fee_asset"
+  },
+  {
+    "id": "value-not-conserved",
+    "target": "kage_side.circom",
+    "find": "    component conserved = Conservation(1, 2);\n    conserved.ins <== [note_in[4]];\n    conserved.outs <== [change_note[4], fee_note[4]];\n    conserved.public_out <== give_value;\n",
+    "replace": "",
+    "case": "conservation"
+  },
+  {
+    "id": "give-value-unranged",
+    "target": "kage_side.circom",
+    "find": "    component give_range = Range(128);\n    give_range.in <== give_value;\n",
+    "replace": "",
+    "case": "give_wraps"
+  },
+  {
+    "id": "equal-assets-allowed",
+    "target": "kage_side.circom",
+    "find": "    component assets_differ = NonZero();\n    assets_differ.in <== received_note[1] - note_in[1];\n",
+    "replace": "",
+    "case": "equal_assets"
+  },
+  {
+    "id": "zero-give-allowed",
+    "target": "kage_side.circom",
+    "find": "    component give_nonzero = NonZero();\n    give_nonzero.in <== give_value;\n",
+    "replace": "",
+    "case": "zero_give"
+  },
+  {
+    "id": "zero-received-allowed",
+    "target": "kage_side.circom",
+    "find": "    component received_nonzero = NonZero();\n    received_nonzero.in <== received_note[4];\n",
+    "replace": "",
+    "case": "zero_received"
+  },
+  {
+    "id": "change-owner-unchecked",
+    "target": "kage_side.circom",
+    "find": "    change_note[5] === change_owner.out;\n",
+    "replace": "",
+    "case": "change_owner"
+  },
+  {
+    "id": "received-owner-unchecked",
+    "target": "kage_side.circom",
+    "find": "    received_note[5] === received_owner.out;\n",
+    "replace": "",
+    "case": "received_owner"
+  },
+  {
+    "id": "change-parents-unchecked",
+    "target": "kage_side.circom",
+    "find": "    change_note[7] === index_in;\n",
+    "replace": "",
+    "case": "change_parents"
+  },
+  {
+    "id": "received-parents-unchecked",
+    "target": "kage_side.circom",
+    "find": "    received_note[7] === index_in;\n",
+    "replace": "",
+    "case": "received_parents"
+  },
+  {
+    "id": "fee-owner-unchecked",
+    "target": "lib/mint.circom",
+    "find": "    note[5] === payee.owner;\n",
+    "replace": "",
+    "case": "fee_owner"
+  },
+  {
+    "id": "one-key-stream-for-change-and-received",
+    "target": "kage_side.circom",
+    "find": "    component psi_change_received = NonZero();\n    psi_change_received.in <== change_note[6] - received_note[6];\n",
+    "replace": "",
+    "case": "same_eph_change_received"
+  },
+  {
+    "id": "one-key-stream-for-change-and-fee",
+    "target": "kage_side.circom",
+    "find": "    component psi_change_fee = NonZero();\n    psi_change_fee.in <== change_note[6] - fee_note[6];\n",
+    "replace": "",
+    "case": "opposite_eph_change_fee"
+  },
+  {
+    "id": "one-key-stream-for-received-and-fee",
+    "target": "kage_side.circom",
+    "find": "    component psi_received_fee = NonZero();\n    psi_received_fee.in <== received_note[6] - fee_note[6];\n",
+    "replace": "",
+    "case": "same_eph_received_fee"
+  },
+  {
+    "id": "give-leg-of-another-asset",
+    "target": "kage_side.circom",
+    "find": "give.in <== [note_in[1], give_value, salt];",
+    "replace": "give.in <== [note_in[1] + 1, give_value, salt];",
+    "case": "give_leg_asset"
+  },
+  {
+    "id": "give-leg-of-another-value",
+    "target": "kage_side.circom",
+    "find": "give.in <== [note_in[1], give_value, salt];",
+    "replace": "give.in <== [note_in[1], give_value + 1, salt];",
+    "case": "give_leg_value"
+  },
+  {
+    "id": "want-leg-of-another-asset",
+    "target": "kage_side.circom",
+    "find": "want.in <== [received_note[1], received_note[4], salt];",
+    "replace": "want.in <== [received_note[1] - 1, received_note[4], salt];",
+    "case": "want_leg_asset"
+  },
+  {
+    "id": "want-leg-of-another-value",
+    "target": "kage_side.circom",
+    "find": "want.in <== [received_note[1], received_note[4], salt];",
+    "replace": "want.in <== [received_note[1], received_note[4] - 1, salt];",
+    "case": "want_leg_value"
+  },
+  {
+    "id": "signature-unchecked",
+    "target": "kage_side.circom",
+    "find": "    component signature = SchnorrVerify();\n    signature.ak <== spender.ak_sub;\n    signature.sig_r <== sig_r;\n    signature.sig_z_bits <== sig_z_bits;\n    signature.m <== message.out;\n",
+    "replace": "",
+    "case": "signature"
+  },
+  {
+    "id": "message-without-nullifier",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [0, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "case": "unsigned_nullifier"
+  },
+  {
+    "id": "message-without-change-leaf",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [nullifier, 0, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "case": "unsigned_change_leaf"
+  },
+  {
+    "id": "message-without-received-leaf",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [nullifier, change_leaf, 0, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "case": "unsigned_received_leaf"
+  },
+  {
+    "id": "message-without-fee-leaf",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [nullifier, change_leaf, received_leaf, 0, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "case": "unsigned_fee_leaf"
+  },
+  {
+    "id": "message-without-fee-tag",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, 0, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "case": "unsigned_fee_tag"
+  },
+  {
+    "id": "message-without-give-leg",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, 0, want_leg, partner_in, bound_params_hash_in];",
+    "case": "unsigned_give_leg"
+  },
+  {
+    "id": "message-without-want-leg",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, 0, partner_in, bound_params_hash_in];",
+    "case": "unsigned_want_leg"
+  },
+  {
+    "id": "message-without-partner",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, 0, bound_params_hash_in];",
+    "case": "unsigned_partner"
+  },
+  {
+    "id": "message-without-bound-params-hash",
+    "target": "kage_side.circom",
+    "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
+    "replace": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, 0];",
+    "case": "unsigned_bound_params_hash"
+  }
+]

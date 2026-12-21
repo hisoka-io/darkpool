@@ -1,0 +1,11 @@
+{
+  "opt": "O2",
+  "templates": [
+    {
+      "template": "SchnorrVerify",
+      "params": [],
+      "nonlinear": 3251,
+      "linear": 0
+    }
+  ]
+}
