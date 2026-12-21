@@ -1,15 +1,13 @@
 // A local fork of Sepolia with a funded relayer on it, for the check scripts beside this file.
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { poolConfigFromJson } from "@hisoka/wallet-runtime/client";
+import { HOWL_SEPOLIA } from "@hisoka/wallet-runtime/client";
 import { JsonRpcProvider, parseEther, toBeHex } from "ethers";
 
-export const config = poolConfigFromJson(
-  readFileSync(process.argv[2]!, "utf8"),
-);
-export const HUSD = "0x3EDc4CdE13C5A1784E7e2b427094C473210356c8";
+export const { config } = HOWL_SEPOLIA;
+export const HUSD = HOWL_SEPOLIA.tokens[0]!.address;
 const FAUCET = "0x07Fbc21f4297A498885d021CE0dCDCe5f5ce02bc";
 const forkPort = Number(process.env.FORK_PORT ?? "18910");
 const relayerPort = Number(process.env.RELAYER_PORT ?? "18911");

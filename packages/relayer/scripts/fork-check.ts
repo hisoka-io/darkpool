@@ -1,7 +1,7 @@
 // The relayer against a local fork of Sepolia, end to end. Passes only if the visitor's account sends nothing after the
 // shield, the relayer sends each spend, the payee gets the exact amount, a repeat costs nothing, junk is refused with no
 // gas spent, a second drip is refused, and each ceiling pauses and passes.
-// Usage: tsx scripts/fork-check.ts <deployment record>   env: FORK_RPC, FORK_PORT (18910), RELAYER_PORT (18911)
+// Usage: tsx scripts/fork-check.ts   env: FORK_RPC, FORK_PORT (18910), RELAYER_PORT (18911)
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openTransport } from "@hisoka/nox-transport";

@@ -1,20 +1,22 @@
-// The wallet in a browser page, through the transport and the relayer: test money, a shield, then withdraws. Three ways:
-//   default            on a local fork, switched off
-//   READ=1             on Sepolia, switched on: opens the wallet and reads the pool, sends nothing
+// The wallet in a browser page and its worker, through the transport and the relayer. Three ways:
+//   default            on a local fork, switched off: test money, a shield, then cash outs
+//   READ=1             on Sepolia, switched on: opens the wallet, reads the pool, flips the switch and reads both ways
 //   RELAYER_URL=<url>  on Sepolia, switched on, with the live relayer; spends the relayer's test money
-// Passes only if the relayer sent every withdraw, the payee got the exact amount, the visitor's account sent nothing
+// Passes only if the relayer sent every cash out, the payee got the exact amount, the visitor's account sent nothing
 // after the shield, and, switched on, the page itself asked no host but its own; the worker dials the entry nodes.
-// Usage: tsx scripts/page-check.ts <deployment record>
-//   env: N (withdraws: 2 on the fork, 5 live), PORT (18900), FORK_PORT, RELAYER_PORT, RPC, SPARE, SRS_DIR, CHROMIUM,
+// Usage: tsx scripts/page-check.ts
+//   env: N (cash outs: 2 on the fork, 5 live), PORT (18900), FORK_PORT, RELAYER_PORT, RPC, SPARE, SRS_DIR, CHROMIUM,
 //   BLOCK_S (the fork's block time, 2; Sepolia's is 12), TRACE=1 (lists each request to an RPC server)
-import { readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { Contract, JsonRpcProvider } from "ethers";
-import { runPage, servePages } from "../../nox-transport/road/serve.mjs";
+import {
+  pointFiles,
+  runPage,
+  servePages,
+} from "../../nox-transport/road/serve.mjs";
 import {
   check,
-  config,
   fund,
   HUSD,
   relayerUrl,
@@ -23,19 +25,19 @@ import {
   say,
   startFork,
   startRelayer,
+  stateDir,
   until,
 } from "./fork.js";
 
 interface Seen {
   error?: string;
   isolated: boolean;
-  read: { block: number; leaves: number; ms: number };
+  openMs: number;
+  reads: { block: number; held: string; ms: number }[];
   visitor: string;
   payee: string;
   nonce: number;
-  openMs: number;
-  withdraws: { txHash: string; block: number; ms: number }[];
-  left: string[];
+  cashOuts: { txHash: string; status: string; ms: number }[];
   seen: string[];
 }
 
@@ -43,15 +45,24 @@ const { env } = process;
 const onFork = env.READ !== "1" && env.RELAYER_URL === undefined;
 const relayerAt = env.READ === "1" ? null : (env.RELAYER_URL ?? relayerUrl);
 const n = Number(env.N ?? (onFork ? "2" : "5"));
-const srs = env.SRS_DIR ?? join(homedir(), ".howl-srs");
-const points = (prefix: string) =>
-  join(srs, readdirSync(srs).find((f) => f.startsWith(prefix)) ?? "");
+
+/** The pool's older rows, as a page serves them, so a first visit reads the newest blocks alone. */
+function rowsFile(): string {
+  const file = join(stateDir, "howl-rows.json");
+  const script = join(
+    import.meta.dirname,
+    "../../wallet-runtime/scripts/pool-rows.mjs",
+  );
+  say(execFileSync("node", [script, file], { encoding: "utf8" }).trim());
+  return file;
+}
 
 run("PAGE CHECK", async () => {
   const rpc = onFork
     ? rpcUrl
     : (env.RPC ?? "https://ethereum-sepolia-rpc.publicnode.com");
   let chain = new JsonRpcProvider(rpc, undefined, { staticNetwork: true });
+  const rows = rowsFile();
   if (onFork) {
     chain = await startFork();
     startRelayer();
@@ -71,16 +82,11 @@ run("PAGE CHECK", async () => {
 
   const pages = await servePages({
     port: Number(env.PORT ?? "18900"),
-    files: {
-      "/crs/g1_compressed.dat": points("bn254_g1_compressed"),
-      "/crs/g2.dat": points("bn254_g2"),
-    },
+    files: { ...pointFiles(), "/howl-rows.json": rows },
   });
   const query = new URLSearchParams({
     mode: onFork ? "direct" : "nox",
     rpc,
-    config: JSON.stringify({ ...config, chainId: String(config.chainId) }),
-    token: HUSD,
     n: String(n),
   });
   if (relayerAt !== null) query.append("relayer", relayerAt);
@@ -98,38 +104,45 @@ run("PAGE CHECK", async () => {
   check("the page is isolated", result.isolated);
   const own = new URL(pages.origin).host;
   const others = Object.keys(hosts).filter((h) => h !== own);
-  const wanted = onFork ? [rpcUrl, relayerUrl].map((u) => new URL(u).host) : [];
+  const wanted = onFork
+    ? [rpcUrl, relayerUrl].map((u) => new URL(u).host)
+    : relayerAt === null
+      ? // The check flips the switch off once, for one read.
+        [new URL(rpc).host]
+      : [];
   check(
     onFork
-      ? "off, the page contacted the server and the relayer"
-      : "on, the page itself asked no host but its own",
+      ? "off, the page asked the server and the relayer"
+      : relayerAt === null
+        ? "the page asked the server itself only while switched off"
+        : "on, the page itself asked no host but its own",
     JSON.stringify(others.sort()) === JSON.stringify(wanted.sort()),
     others,
   );
-  const pool = new Contract(
-    config.pool,
-    ["function getNextLeafIndex() view returns (uint256)"],
-    chain,
-  );
-  const leaves = (await pool.getNextLeafIndex!({
-    blockTag: result.read.block,
-  })) as bigint;
+  const head = await chain.getBlockNumber();
   check(
-    `the wallet read all ${leaves} notes in ${result.read.ms} ms`,
-    BigInt(result.read.leaves) === leaves,
-    result.read.leaves,
+    `the wallet read the pool up to the newest blocks, in ${result.reads.map((r) => r.ms).join(", ")} ms`,
+    result.reads.length > 0 && head - result.reads.at(-1)!.block < 20,
+    result.reads.map((r) => r.block),
   );
-  if (relayerAt === null) return;
+  if (relayerAt === null) {
+    check("on, off and on again", result.reads.length === 3);
+    return;
+  }
 
   say(
-    `open ${result.openMs} ms; from there to the first withdraw, then each withdraw: ${result.withdraws.map((w) => w.ms).join(", ")} ms`,
+    `open ${result.openMs} ms; from there to the first cash out, then each cash out: ${result.cashOuts.map((w) => w.ms).join(", ")} ms`,
   );
-  check(`${n} withdraws landed`, result.withdraws.length === n);
+  check(
+    `${n} cash outs landed and were paid`,
+    result.cashOuts.length === n &&
+      result.cashOuts.every((w) => w.status === "paid"),
+  );
   check(
     "each within two minutes, the first with test money and shield within four",
-    result.withdraws.every((w, i) => w.ms < (i === 0 ? 240_000 : 120_000)),
+    result.cashOuts.every((w, i) => w.ms < (i === 0 ? 240_000 : 120_000)),
   );
-  for (const { txHash } of result.withdraws) {
+  for (const { txHash } of result.cashOuts) {
     const [tx, receipt] = await Promise.all([
       chain.getTransaction(txHash),
       chain.getTransactionReceipt(txHash),
@@ -153,8 +166,7 @@ run("PAGE CHECK", async () => {
   );
   check(
     "the wallet keeps the rest",
-    result.left.reduce((sum, v) => sum + BigInt(v), 0n) ===
-      90_000_000n - BigInt(n) * 10_000_000n,
-    result.left,
+    BigInt(result.reads.at(-1)!.held) === 90_000_000n - BigInt(n) * 10_000_000n,
+    result.reads.at(-1)!.held,
   );
 });

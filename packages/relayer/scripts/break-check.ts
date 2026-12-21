@@ -1,6 +1,6 @@
 // Parts of the road break while a real note is being spent, on a local fork. In every case the page's own fetch is never
 // used, a note is spent by one transaction, and the wallet is told how it ended.
-// Usage: tsx scripts/break-check.ts <deployment record>   env: as fork-check.ts
+// Usage: tsx scripts/break-check.ts   env: as fork-check.ts
 import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createTransport, type MixWorker } from "@hisoka/nox-transport/testing";

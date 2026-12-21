@@ -1,17 +1,17 @@
 // Runs the sync page: ten syncs with the switch on, each equal to a direct one at the same block.
-// Usage: node road/sync.mjs <deployment record>   env: PORT (18900), N (10), SPAN (50000), RPC, CHROMIUM
-import fs from "node:fs";
+// Usage: node road/sync.mjs   env: PORT (18900), N (10), SPAN (50000), RPC, CHROMIUM
+import { HOWL_SEPOLIA } from "@hisoka/wallet-runtime/client";
 import { report, RPC_URL, runPage, servePages } from "./serve.mjs";
 
-const { contracts, meta } = JSON.parse(fs.readFileSync(process.argv[2]));
+const { pool, keystore, startBlock } = HOWL_SEPOLIA.config;
 const n = Number(process.env.N ?? "10");
 const pages = await servePages({ port: Number(process.env.PORT ?? "18900") });
 const query = new URLSearchParams({
   rpc: RPC_URL,
   spare: process.env.SPARE ?? "https://rpc.sepolia.ethpandaops.io",
-  pool: contracts.darkPool,
-  keystore: contracts.keystore,
-  from: meta.startBlock,
+  pool,
+  keystore,
+  from: startBlock,
   n,
   span: process.env.SPAN ?? "50000",
 });

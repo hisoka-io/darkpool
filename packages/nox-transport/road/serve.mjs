@@ -55,6 +55,20 @@ export async function servePages({ port, files = {}, isolated = true, root }) {
   return { origin: `http://127.0.0.1:${port}`, close: () => server.close() };
 }
 
+/** The prover's setup points, from the folder `SRS_DIR` names (the guide's two curl lines fill one) or the prover's own. */
+export function pointFiles() {
+  const dir = process.env.SRS_DIR ?? path.join(os.homedir(), ".howl-srs");
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  const files = {};
+  for (const name of ["g1_compressed.dat", "g2.dat"]) {
+    const found = names.find((f) => f === name || f === `bn254_${name}`);
+    if (found === undefined)
+      throw new Error(`${dir} holds no ${name}; the guide says how to get it`);
+    files[`/crs/${name}`] = path.join(dir, found);
+  }
+  return files;
+}
+
 export const openBrowser = () =>
   chromium.launch({
     headless: true,
