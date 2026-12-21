@@ -38,3 +38,18 @@ export async function openWallet(
   });
   return { transport, wallet };
 }
+
+/** A visitor's first minutes: test money once, a shield from their own account, a withdraw that the relayer lands. */
+export async function firstVisit(
+  { transport, wallet }: Awaited<ReturnType<typeof openWallet>>,
+  token: string,
+  payee: string,
+) {
+  await transport.relayer!.drip(wallet.sender);
+  // The ETH is the second half of the gift, so the tokens are there when it is.
+  while ((await transport.account.getBalance(wallet.sender)) === 0n)
+    await new Promise((ok) => setTimeout(ok, 3_000));
+  await wallet.deposit(token, 90_000_000n);
+  const [note] = HowlClient.unspent(await wallet.sync());
+  return wallet.withdraw(note!.leafIndex, 10_000_000n, payee);
+}

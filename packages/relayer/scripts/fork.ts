@@ -79,7 +79,7 @@ export async function startFork(): Promise<JsonRpcProvider> {
         "--port",
         String(forkPort),
         "--block-time",
-        "2",
+        process.env.BLOCK_S ?? "2",
         "--silent",
       ],
       { stdio: "ignore" },

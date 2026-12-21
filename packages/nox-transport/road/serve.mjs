@@ -77,6 +77,10 @@ export async function runPage(url, name, timeoutMs) {
       if (/^https?:$/.test(protocol)) hosts[host] = (hosts[host] ?? 0) + 1;
     });
     const page = await context.newPage();
+    page.on("websocket", (socket) => {
+      const { host } = new URL(socket.url());
+      hosts[host] = (hosts[host] ?? 0) + 1;
+    });
     if (process.env.VERBOSE)
       page.on("console", (message) => console.error("page:", message.text()));
     const broken = new Promise((ok) =>

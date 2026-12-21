@@ -3,10 +3,10 @@
 //   READ=1             on Sepolia, switched on: opens the wallet and reads the pool, sends nothing
 //   RELAYER_URL=<url>  on Sepolia, switched on, with the live relayer; spends the relayer's test money
 // Passes only if the relayer sent every withdraw, the payee got the exact amount, the visitor's account sent nothing
-// after the shield, and, switched on, the page contacted no host but its own.
+// after the shield, and, switched on, the page itself asked no host but its own; the worker dials the entry nodes.
 // Usage: tsx scripts/page-check.ts <deployment record>
 //   env: N (withdraws: 2 on the fork, 5 live), PORT (18900), FORK_PORT, RELAYER_PORT, RPC, SPARE, SRS_DIR, CHROMIUM,
-//   TRACE=1 (lists each request to an RPC server)
+//   BLOCK_S (the fork's block time, 2; Sepolia's is 12), TRACE=1 (lists each request to an RPC server)
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -34,8 +34,6 @@ interface Seen {
   payee: string;
   nonce: number;
   openMs: number;
-  giftMs: number;
-  shieldMs: number;
   withdraws: { txHash: string; block: number; ms: number }[];
   left: string[];
   seen: string[];
@@ -104,7 +102,7 @@ run("PAGE CHECK", async () => {
   check(
     onFork
       ? "off, the page contacted the server and the relayer"
-      : "on, the page contacted no host but its own",
+      : "on, the page itself asked no host but its own",
     JSON.stringify(others.sort()) === JSON.stringify(wanted.sort()),
     others,
   );
@@ -124,12 +122,12 @@ run("PAGE CHECK", async () => {
   if (relayerAt === null) return;
 
   say(
-    `open ${result.openMs} ms, test money at ${result.giftMs}, shield at ${result.shieldMs}, withdraws ${result.withdraws.map((w) => w.ms).join(", ")} ms`,
+    `open ${result.openMs} ms; from there to the first withdraw, then each withdraw: ${result.withdraws.map((w) => w.ms).join(", ")} ms`,
   );
   check(`${n} withdraws landed`, result.withdraws.length === n);
   check(
-    "each within two minutes",
-    result.withdraws.every((w) => w.ms < 120_000),
+    "each within two minutes, the first with test money and shield within four",
+    result.withdraws.every((w, i) => w.ms < (i === 0 ? 240_000 : 120_000)),
   );
   for (const { txHash } of result.withdraws) {
     const [tx, receipt] = await Promise.all([

@@ -5,11 +5,12 @@
 import {
   BrowserStore,
   HowlClient,
+  type LandedAction,
   type PoolConfig,
 } from "@hisoka/wallet-runtime/browser";
 import { SeedRoot } from "@hisoka/wallets/keys";
-import { Contract, Wallet } from "ethers";
-import { openWallet } from "./example.js";
+import { Wallet } from "ethers";
+import { firstVisit, openWallet } from "./example.js";
 
 const q = new URLSearchParams(location.search);
 const need = (name: string): string => {
@@ -18,7 +19,6 @@ const need = (name: string): string => {
   return value;
 };
 const units = (n: number) => BigInt(n) * 1_000_000n;
-const MONEY_MS = 120_000;
 
 async function run() {
   const t0 = performance.now();
@@ -29,7 +29,7 @@ async function run() {
   const show = (line: string) => {
     if (seen.at(-1)?.endsWith(line) !== true) seen.push(`${at()} ${line}`);
   };
-  const { transport, wallet } = await openWallet(
+  const opened = await openWallet(
     {
       mode: need("mode") as "nox" | "direct",
       relayerUrl: q.get("relayer"),
@@ -50,6 +50,7 @@ async function run() {
         `network ${network}, rpc ${rpc[0]}, relayer ${relayer}, spend ${spend}`,
       ),
   );
+  const { transport, wallet } = opened;
   if (q.has("trace"))
     transport.providers.forEach((provider, i) =>
       provider.on("debug", (now: { action: string; payload?: unknown }) => {
@@ -66,38 +67,18 @@ async function run() {
     return { isolated: crossOriginIsolated, openMs, read, seen };
   }
 
-  const { txHashes: gift } = await transport.relayer.drip(visitor.address);
-  const token = new Contract(
-    need("token"),
-    ["function balanceOf(address) view returns (uint256)"],
-    transport.account,
-  );
-  for (const end = at() + MONEY_MS; ; ) {
-    const money = (await token.getFunction("balanceOf")(
-      visitor.address,
-    )) as bigint;
-    const gas = await transport.account.getBalance(visitor.address);
-    if (money > 0n && gas > 0n) break;
-    if (at() > end) throw new Error("the test money did not arrive");
-    await new Promise((ok) => setTimeout(ok, 3_000));
-  }
-  const giftMs = at();
-
-  await wallet.deposit(need("token"), units(90));
-  const shieldMs = at();
-  const nonce = await transport.account.getTransactionCount(visitor.address);
-
   const payee = Wallet.createRandom().address;
-  const withdraws = [];
-  for (let i = 0; i < Number(need("n")); i++) {
-    const start = at();
-    const [note] = HowlClient.unspent(await wallet.sync());
-    const landed = await wallet.withdraw(note!.leafIndex, units(10), payee);
-    withdraws.push({
-      txHash: landed.txHash,
-      block: landed.blockNumber,
-      ms: at() - start,
-    });
+  const withdraws: { txHash: string; block: number; ms: number }[] = [];
+  let start = at();
+  const note = ({ txHash, blockNumber }: LandedAction) => {
+    withdraws.push({ txHash, block: blockNumber, ms: at() - start });
+    start = at();
+  };
+  note(await firstVisit(opened, need("token"), payee));
+  const nonce = await transport.account.getTransactionCount(visitor.address);
+  while (withdraws.length < Number(need("n"))) {
+    const [unspent] = HowlClient.unspent(await wallet.sync());
+    note(await wallet.withdraw(unspent!.leafIndex, units(10), payee));
   }
   const left = HowlClient.unspent(await wallet.sync()).map((n) =>
     String(n.note.value),
@@ -109,10 +90,7 @@ async function run() {
     visitor: visitor.address,
     payee,
     nonce,
-    gift,
     openMs,
-    giftMs,
-    shieldMs,
     withdraws,
     left,
     seen,
