@@ -80,10 +80,6 @@ export async function openPageWallet(
     worker.terminate();
     wallet.break(new ClientError("CONFIG", why));
   };
-  // A browser can keep a page the user left, with its worker and the wallet's lock; no other tab could open the wallet.
-  globalThis.addEventListener?.("pagehide", () =>
-    close("the wallet closed when the page was left; reload the page"),
-  );
   worker.addEventListener("error", ({ message }) =>
     wallet.break(
       new ClientError(

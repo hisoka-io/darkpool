@@ -58,12 +58,10 @@ const STEPS = {
     await sleep(50);
     await closed.close();
     const stalled = make({ srsHosts: [`${location.origin}/stall`, SRS_HOST] });
+    const after = await told(closed.deposit(deposit));
+    // Else the first prover's cached points answer for the host.
     await caches.delete("howl-srs");
-    return {
-      cut: await cut,
-      after: await told(closed.deposit(deposit)),
-      stalled: await told(stalled.warmUp()),
-    };
+    return { cut: await cut, after, stalled: await told(stalled.warmUp()) };
   },
 
   /** The prover's own worker script is out of reach at first. */

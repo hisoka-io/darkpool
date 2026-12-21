@@ -340,17 +340,14 @@ async function page() {
       (await second.page.evaluate(() => window.result)).value,
       "ok",
     );
-    await first.page.goBack({ waitUntil: "commit" });
+    await first.page.goBack();
     expect(
-      "a page brought back by the back button, on its next call",
-      await first.page.evaluate(async () => [
-        window.same,
-        await window.wallet.balance().then(
-          () => "ok",
-          (err) => err.code,
-        ),
-      ]),
-      [true, "CONFIG"],
+      "the first page, brought back by the back button while the second tab holds the wallet",
+      await first.page.evaluate(async () => ({
+        sameDocument: window.same === true,
+        opened: (await window.result).value,
+      })),
+      { sameDocument: false, opened: "STORE_LOCKED" },
     );
 
     expect("the prover", (await open(context, at("prover"))).value, {
