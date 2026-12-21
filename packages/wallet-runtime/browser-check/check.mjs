@@ -1,7 +1,7 @@
 // Runs the browser checks in headless Chromium. Needs a workspace build (`pnpm build`), `npm ci` here, and native
 // nargo artifacts plus bb 5.3.0 (BB_NATIVE_PATH) for the prover check.
 //
-// Usage: node check.mjs prover|store
+// Usage: node check.mjs prover|store|restore
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import {
@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { build } from "vite";
 
@@ -272,7 +272,83 @@ async function store() {
   if (failures.length > 0) throw new Error(failures.join("; "));
 }
 
-const CHECKS = { prover, store };
+/** Each pool's restored account, history and note tree, as one digest: a faster restore must read the same wallet. */
+const POOLS = [
+  {
+    notes: 0,
+    payers: 1,
+    digest:
+      "0xcf66e8232eda4cabd61ec1bac33c5273717cbb7d07f197a1586da7d7cbf94785",
+  },
+  {
+    notes: 100,
+    payers: 50,
+    digest:
+      "0xf6f91292a378dbe77518d59286f2a9e99cc4900836d8870c767bd60a8f85318b",
+  },
+  {
+    notes: 500,
+    payers: 250,
+    digest:
+      "0xd05f8645a94f7a3450f003e9f8258a650b5b4e1c990fc3cfc2ee93266a050571",
+  },
+  {
+    notes: 500,
+    payers: 10,
+    digest:
+      "0xab9cccc2da8880bedcc0ec4618dcaa4dde71af0964daf357ff54c3a5f3c47d5d",
+  },
+];
+
+/** A sync's local work in the page and in Node: times to read, and the same account from every pool. */
+async function restore(browser) {
+  if (process.env.SKIP_BUILD !== "1")
+    await build({
+      root: HERE,
+      configFile: false,
+      logLevel: "warn",
+      ssr: { external: true },
+      build: { ssr: "src/restore.js", outDir: join(DIST, "node") },
+    });
+  const { measure } = await import(
+    pathToFileURL(join(DIST, "node/restore.js")).href
+  );
+  const site = await serve(true, PORT);
+  const failures = [];
+  try {
+    for (const { digest, ...shape } of POOLS) {
+      const { page, value } = await open(
+        browser,
+        `${site.url}?check=restore&${new URLSearchParams(shape)}`,
+      );
+      await page.close();
+      const results = { Chromium: value, Node: await measure(shape) };
+      console.log(
+        `${value.notes} notes at ${value.addresses} addresses, ${value.sent} paid out, ${value.leaves} leaves, ${value.logs} logs; ms, with the longest block of the thread in brackets`,
+      );
+      for (const [where, r] of Object.entries(results)) {
+        console.log(
+          `  ${where.padEnd(8)} ${Object.entries(r.times)
+            .map(([k, t]) => `${k} ${t.ms.toFixed(0)} (${t.block.toFixed(0)})`)
+            .join(", ")}`,
+        );
+        if (
+          r.notes !== shape.notes ||
+          r.digests.length !== 1 ||
+          r.digests[0] !== digest
+        )
+          failures.push(
+            `${where}, ${shape.notes} notes from ${shape.payers} payers: read ${r.notes} notes, digest ${r.digests.join(" and ")}, want ${digest}`,
+          );
+      }
+    }
+  } finally {
+    site.close();
+  }
+  if (failures.length > 0) throw new Error(failures.join("; "));
+}
+
+const CHECKS = { prover, store, restore };
 const name = process.argv[2];
 if (CHECKS[name] === undefined) {
   console.error(`usage: node check.mjs ${Object.keys(CHECKS).join("|")}`);

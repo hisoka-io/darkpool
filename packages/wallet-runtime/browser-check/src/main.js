@@ -4,6 +4,7 @@ import "./globals.js";
 const CHECKS = {
   prover: () => import("./prover.js"),
   store: () => import("./store.js"),
+  restore: () => import("./restore.js"),
 };
 
 const query = new URLSearchParams(location.search);

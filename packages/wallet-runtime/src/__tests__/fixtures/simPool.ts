@@ -42,7 +42,12 @@ import {
   POOL_EVENTS,
   POOL_PASSIVE_EVENTS,
 } from "@hisoka/wallets/state";
-import type { SpendContextWitness, SpenderWitness } from "@hisoka/wallets/tx";
+import type {
+  MintedOutput,
+  MintedPayment,
+  SpendContextWitness,
+  SpenderWitness,
+} from "@hisoka/wallets/tx";
 import { DARK_POOL_INTERFACE } from "../../abi.js";
 import type { ClientProver, ProvedStatement } from "../../client/client.js";
 
@@ -175,6 +180,11 @@ export class SimChain {
     return this.#tree.nextLeafIndex;
   }
 
+  /** The compliance key every note of this pool is minted under. */
+  get compliance(): AffinePoint {
+    return this.#compliance;
+  }
+
   balanceOf(token: string, holder: string): bigint {
     return (
       this.#balances.get(`${getAddress(token)}:${getAddress(holder)}`) ?? 0n
@@ -206,6 +216,42 @@ export class SimChain {
       await this.#insert(0xf0_0000n + n, n, [n, n, n, n, n]);
       this.#checkpointIfDue();
     }
+  }
+
+  /** Logs a deposit as the pool would, with no proof, allowance or cap: a large pool sets up fast. */
+  async landDeposit(note: MintedOutput, from: string): Promise<void> {
+    this.mine();
+    this.#emit("SenderRecord", [note.leaf, note.ephX]);
+    this.#emit("Deposited", [from, SIM_TOKEN, note.note.value]);
+    await this.#insert(note.leaf, note.ephX, note.ciphertext);
+    this.#checkpointIfDue();
+  }
+
+  /** Logs a transfer the same way: `spend` is this wallet's side of it, null when another user pays. */
+  async landTransfer(
+    payment: MintedPayment,
+    spend: {
+      readonly nullifier: bigint;
+      readonly record: readonly [bigint, bigint];
+      readonly change: MintedOutput;
+    } | null,
+  ): Promise<void> {
+    this.mine();
+    const n = ++this.#foreign;
+    this.#emit(
+      "SenderRecord",
+      spend === null ? [n, n + 1n] : [...spend.record],
+    );
+    this.#emit("NullifierSpent", [word(spend?.nullifier ?? 0xf1_0000n + n)]);
+    await this.#insert(payment.leaf, payment.ephX, payment.ciphertext, payment);
+    if (spend === null) await this.#insert(0xf0_0000n + n, n, [n, n, n, n, n]);
+    else
+      await this.#insert(
+        spend.change.leaf,
+        spend.change.ephX,
+        spend.change.ciphertext,
+      );
+    this.#checkpointIfDue();
   }
 
   /** Lands every held transaction, each in a block of its own. */
