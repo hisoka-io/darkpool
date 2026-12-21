@@ -13,7 +13,7 @@ import type { ServerWatch } from "./status.js";
 export const READ_TIMEOUT_MS = 26_000;
 
 /** Calls one HTTP request carries at most; both default nodes take this many. */
-const BATCH = 10;
+export const BATCH = 10;
 
 /**
  * Error codes by which a server says it cannot serve this call now: a machine of it that dropped old history (4444), a

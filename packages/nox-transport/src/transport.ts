@@ -29,6 +29,7 @@ export interface TransportOptions {
 
 export interface Transport {
   readonly mode: "nox" | "direct";
+  readonly chainId: bigint;
   /** One provider per RPC URL, in order. The transport never moves a request from one to another. */
   readonly providers: readonly JsonRpcProvider[];
   /**
@@ -149,6 +150,7 @@ export function createTransport(
 
   return {
     mode,
+    chainId,
     providers,
     account,
     rpc: servers[0]!.request,

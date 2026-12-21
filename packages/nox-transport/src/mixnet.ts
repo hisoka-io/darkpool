@@ -24,12 +24,13 @@ const START_LIMIT_MS = 60_000;
 /**
  * The worker's words when no exit opened a tunnel for a request, which therefore never left. It leaves an exit alone for
  * ten minutes after one open that took too long, so a short break in the visitor's own network can use up every exit.
+ * Matched whole: an exit's own words can stand further on in a message.
  */
 const NO_EXIT =
-  /No exit offers TLS tunnels|did not answer the open within \d+ ms/;
+  /^(NoTunnelExitError: )?No exit offers TLS tunnels$|^TunnelOpenTimeoutError: The tunnel exit did not answer the open within \d+ ms$/;
 
 /** The exit could not reach the server: it refused the tunnel's first exchange, which carries no part of the request. */
-const NOT_OPENED = /tunnel exit refused seq 0:/;
+const NOT_OPENED = /^TunnelRejectedError: The tunnel exit refused seq 0:/;
 
 /** While no request gets through, fresh workers come this far apart: at once, then after 15 s, 30 s and each minute. */
 const FIRST_REST_MS = 15_000;
@@ -47,6 +48,8 @@ interface Run {
   readonly worker: MixWorker;
   busy: number;
   started: boolean;
+  /** Its worker ended by itself, or never loaded: nothing given to it now can leave. */
+  dead: boolean;
   /** Another run took over; this one ends with its last request. */
   retired: boolean;
 }
@@ -97,10 +100,17 @@ export class MixRoad {
 
   /**
    * A request that found no exit runs once more on a fresh worker, and fails as `unsent` when that has none either, or
-   * when the exits cannot reach its server. Any other failure is the caller's: the request may have left.
+   * when the exits cannot reach its server. Any other failure is the caller's: the request may have left. A worker that
+   * ended is replaced by the next request.
    */
   async fetch(input: string | URL | Request, init: MixInit): Promise<Response> {
-    for (let again = false; ; again = true) {
+    let again = false;
+    if (this.#run.dead && this.#runs.size > 0) {
+      if (!this.#renew(this.#run))
+        throw unsent(new Error("the mixnet worker ended"));
+      again = true;
+    }
+    for (; ; again = true) {
       const run = this.#run;
       run.busy++;
       try {
@@ -146,6 +156,7 @@ export class MixRoad {
     run.retired = true;
     this.show("connecting");
     this.#run = this.#open();
+    if (run.busy === 0) this.#end(run);
     return true;
   }
 
@@ -163,7 +174,13 @@ export class MixRoad {
 
   #open(): Run {
     const worker = this.start(this.url, this.config);
-    const run: Run = { worker, busy: 0, started: false, retired: false };
+    const run: Run = {
+      worker,
+      busy: 0,
+      started: false,
+      dead: false,
+      retired: false,
+    };
     this.#runs.add(run);
     clearTimeout(this.#alarm);
     const alarm = setTimeout(
@@ -171,21 +188,20 @@ export class MixRoad {
       NO_ENTRY_MS,
     );
     this.#alarm = alarm;
-    worker.ready.then(
-      () => {
-        run.started = true;
-        // A fresh worker has its entry node; the request that asked for it shows whether an exit answers too.
-        if (this.#fresh === 0) this.#through(run);
-      },
-      () => {
-        clearTimeout(alarm);
-        this.#tell(run, "failed");
-      },
-    );
+    const died = () => {
+      run.dead = true;
+      clearTimeout(alarm);
+      this.#tell(run, "failed");
+    };
+    worker.ready.then(() => {
+      run.started = true;
+      // A fresh worker has its entry node; the request that asked for it shows whether an exit answers too.
+      if (this.#fresh === 0) this.#through(run);
+    }, died);
     // The harness says nothing when a running worker dies, except that its log ends.
     void (async () => {
       for (;;) await worker.acceptLog();
-    })().catch(() => this.#tell(run, "failed"));
+    })().catch(died);
     return run;
   }
 

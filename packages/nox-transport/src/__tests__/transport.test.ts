@@ -155,7 +155,7 @@ describe("the switch", () => {
       all
         .filter((r) => r.status === "fulfilled")
         .map((r) => (r as any).value.status),
-    ).toEqual(["unknown"]);
+    ).toEqual(["not-sent"]);
     expect(mixed.length).toBeGreaterThan(7);
     expect(paged).toEqual([]);
   });
@@ -409,9 +409,11 @@ describe("tries", () => {
     expect(transport.status.spend).toBe("idle");
   });
 
-  it("a spend nobody can account for ends unknown, with the hash to ask about later", async () => {
+  it("a spend nobody can account for ends unknown", async () => {
     const { transport, mixed } = open({}, (s) =>
-      s.url.startsWith(RELAYER) ? new Error("gone") : undefined,
+      s.url.endsWith("/v1/submit") || s.url.includes("/v1/status")
+        ? new Error("gone")
+        : undefined,
     );
     await transport.ready;
     await expect(
@@ -425,6 +427,27 @@ describe("tries", () => {
     ).toHaveLength(1);
     expect(transport.status.relayer).toBe("unreachable");
   });
+
+  it.each([
+    ["gives no answer", new Error("gone")],
+    ["is down behind its proxy", { status: 502, json: {} }],
+  ])(
+    "a spend stays here when a relayer %s to the question before it",
+    async (_: string, fault: Answer) => {
+      const { transport, mixed } = open({}, (s) =>
+        s.url.startsWith(RELAYER) ? fault : undefined,
+      );
+      await transport.ready;
+      await expect(
+        transport.relayer!.submit(CALL, CONTEXT),
+      ).resolves.toMatchObject({ status: "not-sent", stage: "network" });
+      const asked = mixed.filter((s) => s.url.startsWith(RELAYER));
+      expect(new Set(asked.map((s) => s.url))).toEqual(
+        new Set([`${RELAYER}/v1/info`]),
+      );
+      expect(new Set(asked.map((s) => s.lane))).toEqual(new Set(["spends"]));
+    },
+  );
 
   it("a refusal is final: the pool's error name comes through, the relayer's own word does not pose as one", async () => {
     for (const [error, name] of [
@@ -440,7 +463,7 @@ describe("tries", () => {
       const outcome = await transport.relayer!.submit(CALL, CONTEXT);
       expect(outcome).toMatchObject({ status: "not-sent", stage: "relayer" });
       expect((outcome as { errorName?: string }).errorName).toBe(name);
-      expect(mixed.filter((s) => s.url.startsWith(RELAYER))).toHaveLength(1);
+      expect(mixed.filter((s) => s.url.endsWith("/v1/submit"))).toHaveLength(1);
       expect(transport.status.relayer).toBe(
         error === "paused" ? "paused" : "ok",
       );
