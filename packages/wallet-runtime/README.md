@@ -24,7 +24,9 @@ restores the wallet from the seed against it (every keystore the pool trusted in
 runs deposit, a transfer to a diversified address, split, join, withdraw and a keystore-account spend, then opens a
 second client from the seed alone and checks the restore against every note the run minted.
 `@hisoka/wallet-runtime/browser` is the same client for a page: `scripts/browser-bundle.mjs` bundles it for a browser
-target with the shims of `packages/wallets/browser-shims`. The command line is its own entry,
+target with the shims of `packages/wallets/browser-shims`, and `@hisoka/prover/browser` is the prover that goes with it.
+`browser-check/` runs both in a real Chromium (`npm ci`, then `node check.mjs prover`): its `vite.config.js` holds the
+bundler settings a page needs. The command line is its own entry,
 `@hisoka/wallet-runtime/cli`; `packages/evm-contracts/scripts/howl-client.ts` runs it (`status`, `path`) with
 `@hisoka/prover` proving locally; the local deploy rehearsal runs it before and after a keystore failover. The command line acts on any chain
 other than the local development chain (31337) only when `--chain-id` names the pool config's chain. New keystore

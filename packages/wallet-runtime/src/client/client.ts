@@ -98,7 +98,8 @@ export interface ClientProver {
   split(witness: SplitWitness): Promise<ProvedStatement>;
   join(witness: JoinWitness): Promise<ProvedStatement>;
   withdraw(witness: WithdrawWitness): Promise<ProvedStatement>;
-  keystoreRegister(inputs: {
+  /** Needed only to register a keystore account; a browser wallet leaves it out. */
+  keystoreRegister?(inputs: {
     readonly slot: bigint;
     readonly path: readonly bigint[];
     readonly accSecret: bigint;
@@ -845,6 +846,13 @@ export class HowlClient {
   /** Registers a keystore account on the keystore the pool's spends read now, at a free slot (random unless named),
    *  under the wallet's next registration number there. */
   async registerAccount(slot?: bigint): Promise<RegisteredAccount> {
+    const { prover } = this.#deps;
+    if (prover.keystoreRegister === undefined)
+      throw new ClientError(
+        "CONFIG",
+        "this wallet's prover has no keystore registration circuit; register the account with the command-line client",
+      );
+    const proveRegistration = prover.keystoreRegister.bind(prover);
     return this.#retrying("registerAccount", async () => {
       const state = await this.sync();
       const keystore = state.spendKeystore;
@@ -886,7 +894,7 @@ export class HowlClient {
         location,
         highest,
       );
-      const proof = await this.#deps.prover.keystoreRegister({
+      const proof = await proveRegistration({
         slot: at,
         path: tree.path(at),
         accSecret: await this.#spending.keystoreSecret(

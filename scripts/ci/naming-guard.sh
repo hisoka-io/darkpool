@@ -34,7 +34,7 @@ TEXT_SCOPE=(
 
 # <path> <matched text as a full ERE, lower case> <exact count> <reason>
 ALLOWLIST=$(cat <<'EOF'
-packages/prover/src/config.ts _v[2] 1 barretenberg's published Grumpkin CRS file name (third party)
+packages/prover/src/srs-pins.ts _v[2] 1 barretenberg's published Grumpkin CRS file name (third party)
 packages/prover/src/srs.ts _v[2] 2 barretenberg's published Grumpkin CRS file name (third party)
 .github/workflows/nox-paid-e2e.yml -v[2] 1 the x86-64 level-2 CPU target in the Nox build flags (third party)
 packages/evm-contracts/hardhat.config.ts /v[2] 1 the block explorer's API path (third party)
