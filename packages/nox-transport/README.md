@@ -2,22 +2,72 @@
 
 One switch for a wallet page on the Sepolia test pool. On: every read, private lookup and private spend leaves the browser through the Nox mixnet. Off: the same requests leave from the page. Testnet only.
 
-```ts
-import { openTransport } from "@hisoka/nox-transport";
-import { HowlClient } from "@hisoka/wallet-runtime/browser";
+`road/example.ts` opens a wallet with it:
 
-const transport = openTransport({
-  mode: "nox", // or "direct"
-  relayerUrl: "https://relay-sepolia.hisoka.io",
-  rpcUrls: [
-    "https://ethereum-sepolia-rpc.publicnode.com",
-    "https://rpc.sepolia.ethpandaops.io",
-  ],
-  workerUrl: "/anon-rpc-worker.js",
-});
-transport.subscribe((status) => showStatus(status));
-await transport.ready;
+```ts
+import "./globals.js";
+import { BrowserProver } from "@hisoka/prover/browser";
+import {
+  type ClientDeps,
+  DEFAULT_LOG_SPAN,
+  HowlClient,
+} from "@hisoka/wallet-runtime/browser";
+import type { Provider, Signer } from "ethers";
+import { openTransport, type TransportOptions } from "@hisoka/nox-transport";
+import { noirWasm } from "./noir.js";
+
+type Own = Pick<ClientDeps, "config" | "seed" | "store" | "progress">;
+
+export async function openWallet(
+  road: TransportOptions,
+  account: (provider: Provider) => Signer,
+  own: Own,
+  show: Parameters<ReturnType<typeof openTransport>["subscribe"]>[0],
+) {
+  const transport = openTransport(road);
+  transport.subscribe(show);
+  await transport.ready;
+  const [provider, spare] = transport.providers;
+  const wallet = await HowlClient.open({
+    ...own,
+    provider: provider!,
+    spare,
+    signer: account(transport.account),
+    submitter: transport.relayer ?? undefined,
+    prover: new BrowserProver({
+      noirWasm,
+      srsHosts: [`${location.origin}/crs`],
+    }),
+    logSpan: DEFAULT_LOG_SPAN,
+    receiptPollMs: 3_000,
+    receiptTimeoutMs: 120_000,
+    log: () => undefined,
+  });
+  return { transport, wallet };
+}
 ```
+
+```ts
+const { transport, wallet } = await openWallet(
+  {
+    mode: "nox", // or "direct"
+    relayerUrl: "https://relay-sepolia.hisoka.io",
+    rpcUrls: [
+      "https://ethereum-sepolia-rpc.publicnode.com",
+      "https://rpc.sepolia.ethpandaops.io",
+    ],
+  },
+  (provider) => new Wallet(visitorKey, provider),
+  { config, seed: await SeedRoot.fromMnemonic(phrase), store },
+  (status) => showStatus(status),
+);
+await transport.relayer.drip(wallet.sender); // test money, once
+await wallet.deposit(hUSD, 90_000_000n); // from the visitor's account
+const [note] = HowlClient.unspent(await wallet.sync());
+await wallet.withdraw(note.leafIndex, 10_000_000n, payee); // the relayer lands it
+```
+
+With a browser wallet, `account` returns that wallet's own signer; its app then picks the server and the fee for shields. When the relayer rests for long, `wallet.sendOpenAction()` lands the waiting spend from the visitor's account.
 
 | It gives you          | For                                                                                                                                                                 |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -86,4 +136,12 @@ node road/run.mjs <circuit artifacts dir>   # headers, worker and a threaded pro
 node road/sync.mjs <deployment record>      # ten live syncs, each equal to a direct one at the same block
 node road/break.mjs                         # no entry, a refusing server, no relayer
 node road/close.mjs                         # a quick close leaves nothing running
+```
+
+The visitor's whole path in a browser, from `packages/relayer` after a build of both packages and `vite build road`:
+
+```bash
+pnpm exec tsx scripts/page-check.ts <deployment record>         # on a local fork, switched off
+READ=1 pnpm exec tsx scripts/page-check.ts <deployment record>  # live, switched on: opens and reads, sends nothing
+RELAYER_URL=https://relay-sepolia.hisoka.io pnpm exec tsx scripts/page-check.ts <deployment record>  # live, sends
 ```
