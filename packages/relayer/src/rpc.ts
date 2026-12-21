@@ -50,6 +50,21 @@ export const isRevert = (cause: unknown): boolean =>
     (typeof cause.data === "string" && /^0x[0-9a-f]*$/i.test(cause.data)) ||
     /revert/i.test(cause.message));
 
+/** A server whose newest block is older than this has fallen behind; the chain makes one every 12 seconds. */
+const OLD_BLOCK_S = 120;
+
+function refuseOldBlock(
+  url: string,
+  params: readonly unknown[],
+  answer: unknown,
+) {
+  const { timestamp } = (answer ?? {}) as { timestamp?: string };
+  if (params[0] !== "latest" || timestamp === undefined) return;
+  const age = Math.round(Date.now() / 1000 - Number(timestamp));
+  if (age > OLD_BLOCK_S)
+    throw new Error(`${new URL(url).host} is ${age} seconds behind`);
+}
+
 /** Asks the servers until one answers or reports a revert, starting with the one that answered last. */
 export function rpcOver(urls: readonly string[]): JsonRpc {
   let first = 0;
@@ -65,6 +80,8 @@ export function rpcOver(urls: readonly string[]): JsonRpc {
           params,
           last ? TIMEOUT_MS : FIRST_TIMEOUT_MS,
         );
+        if (method === "eth_getBlockByNumber")
+          refuseOldBlock(urls[at]!, params, answer);
         first = at;
         return answer;
       } catch (cause) {

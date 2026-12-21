@@ -41,7 +41,8 @@ a caller whose answer was lost can still ask.
 ## Run it
 
 `compose.example.yml` starts one container with a read-only file system, a volume for its state, and no published
-port. A reverse proxy on the same network adds TLS. From this folder:
+port. A reverse proxy on the same network adds TLS and must limit requests per caller: each submitted call costs the
+relayer a simulation. From this folder:
 
 ```bash
 export COMPOSE_FILE=compose.example.yml

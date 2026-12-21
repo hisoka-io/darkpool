@@ -6,7 +6,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { keccak256, solidityPacked } from "ethers";
@@ -46,6 +46,7 @@ const KEEP_MS = 7 * 24 * 3_600_000;
 export class Store {
   readonly #file: string;
   readonly #state: State;
+  #failing = false;
 
   constructor(stateDir: string) {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -69,21 +70,44 @@ export class Store {
     return sent[id] ?? sent[keys[id] ?? ""];
   }
 
-  add(sent: Sent, keys: readonly string[]): void {
-    for (const [hash, old] of Object.entries(this.#state.sent))
-      if (old.state !== "pending" && sent.at - old.at > KEEP_MS)
-        delete this.#state.sent[hash];
-    for (const [key, hash] of Object.entries(this.#state.keys))
-      if (this.#state.sent[hash] === undefined) delete this.#state.keys[key];
-    this.#state.sent[sent.txHash] = sent;
-    for (const key of keys) this.#state.keys[key.toLowerCase()] = sent.txHash;
-    this.save();
+  /** Records transactions signed together. When the disk refuses, none of them is on record and none may be sent. */
+  add(together: readonly Sent[], keys: readonly string[]): void {
+    const { sent, keys: carriers } = this.#state;
+    const now = together[0]?.at ?? 0;
+    for (const [hash, old] of Object.entries(sent))
+      if (old.state !== "pending" && now - old.at > KEEP_MS) delete sent[hash];
+    for (const [key, hash] of Object.entries(carriers))
+      if (sent[hash] === undefined) delete carriers[key];
+    const before = keys.map(
+      (key) => [key.toLowerCase(), carriers[key.toLowerCase()]] as const,
+    );
+    for (const one of together) {
+      sent[one.txHash] = one;
+      for (const [key] of before) carriers[key] = one.txHash;
+    }
+    try {
+      this.save();
+    } catch (cause) {
+      for (const { txHash } of together) delete sent[txHash];
+      for (const [key, hash] of before)
+        if (hash === undefined) delete carriers[key];
+        else carriers[key] = hash;
+      throw cause;
+    }
   }
 
-  /** Forgets a transaction every server refused, so its note can be sent again. */
-  drop(txHash: string): void {
-    delete this.#state.sent[txHash];
-    this.save();
+  /** Forgets transactions so their notes can be sent again; `false` when the disk still holds them, so they stay. */
+  drop(txHashes: readonly string[]): boolean {
+    const { sent } = this.#state;
+    const gone = txHashes.flatMap((hash) => sent[hash] ?? []);
+    for (const { txHash } of gone) delete sent[txHash];
+    try {
+      this.save();
+      return true;
+    } catch {
+      for (const one of gone) sent[one.txHash] = one;
+      return false;
+    }
   }
 
   pending(): Sent[] {
@@ -120,8 +144,14 @@ export class Store {
   }
 
   addDrip(address: string, at: number): void {
-    this.#state.drips[this.#blind(address)] = at;
-    this.save();
+    const key = this.#blind(address);
+    this.#state.drips[key] = at;
+    try {
+      this.save();
+    } catch (cause) {
+      delete this.#state.drips[key];
+      throw cause;
+    }
   }
 
   /** Forgets an address nothing was sent to, so it can ask again. */
@@ -134,16 +164,23 @@ export class Store {
     return Object.values(this.#state.drips).filter((t) => t > at).length;
   }
 
-  /** On the disk itself before the old record goes, so a power cut leaves one whole record or the other. */
+  /** The disk refused the last record, so nothing new may be signed. */
+  get failing(): boolean {
+    return this.#failing;
+  }
+
+  /** On the disk itself before the old record goes, so a power cut or a full disk leaves one whole record. */
   save(): void {
+    this.#failing = true;
     const file = openSync(`${this.#file}.new`, "w", 0o600);
     try {
-      writeSync(file, JSON.stringify(this.#state));
+      writeFileSync(file, JSON.stringify(this.#state));
       fsyncSync(file);
     } finally {
       closeSync(file);
     }
     renameSync(`${this.#file}.new`, this.#file);
+    this.#failing = false;
   }
 
   #blind(address: string): string {

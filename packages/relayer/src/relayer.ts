@@ -308,6 +308,7 @@ export class Relayer {
     this.#upkeep = true;
     try {
       const { store, now } = this.deps;
+      if (store.failing) store.save();
       for (const sent of store.pending()) {
         await this.#settle(sent);
         if (sent.state === "pending" && now() - sent.at > 30_000 && sent.raw)
@@ -488,7 +489,7 @@ export class Relayer {
         throw new Refusal("paused", "this hour's spends are used", 503);
       const taken = this.#nonces();
       let next = Math.max(Number(count), this.#nextNonce);
-      const signed: Transaction[] = [];
+      const signed: Sent[] = [];
       for (const call of calls) {
         if (call.gas === undefined)
           throw new Error("the call has no gas limit");
@@ -507,28 +508,27 @@ export class Relayer {
             maxPriorityFeePerGas: tip < price ? tip : price,
           }),
         );
-        signed.push(tx);
-        store.add(
-          {
-            txHash: tx.hash!,
-            raw: tx.serialized,
-            nonce,
-            at: now(),
-            wei: (call.gas * price).toString(),
-            kind,
-            state: "pending",
-            blockNumber: null,
-            tries,
-          },
-          keys,
-        );
+        signed.push({
+          txHash: tx.hash!,
+          raw: tx.serialized,
+          nonce,
+          at: now(),
+          wei: (call.gas * price).toString(),
+          kind,
+          state: "pending",
+          blockNumber: null,
+          tries,
+        });
       }
-      for (const tx of signed) {
+      store.add(signed, keys);
+      for (const { raw, txHash } of signed) {
         try {
-          await this.deps.broadcast(tx.serialized);
+          await this.deps.broadcast(raw!);
         } catch (cause) {
-          if (tx !== signed[0]) break;
-          for (const { hash } of signed) store.drop(hash!);
+          const none =
+            txHash === signed[0]!.txHash &&
+            store.drop(signed.map((s) => s.txHash));
+          if (!none) break;
           throw new Refusal(
             "trouble",
             `no server took the transaction: ${(cause as Error).message}`,
@@ -537,7 +537,7 @@ export class Relayer {
         }
       }
       this.#nextNonce = next;
-      return signed.map((tx) => tx.hash!);
+      return signed.map((s) => s.txHash);
     });
     this.#signing = turn.catch(() => undefined);
     return turn;
@@ -593,7 +593,7 @@ export class Relayer {
       for (const sent of old()) {
         const passed = sent.nonce < next;
         if (!passed && now() - sent.at < GIVE_UP_MS) continue;
-        store.drop(sent.txHash);
+        store.drop([sent.txHash]);
         if (!passed) this.#nextNonce = 0;
         log({ event: sent.kind, result: "given-up" });
       }
@@ -607,6 +607,7 @@ export class Relayer {
     const { config, store, now } = this.deps;
     if (existsSync(join(config.stateDir, "pause")))
       return "paused by the operator";
+    if (store.failing) return "the relayer cannot write its record";
     if (store.spendsSince(now() - HOUR) >= config.maxSpendsPerHour)
       return "this hour's spends are used";
     if (store.weiSince(now() - DAY) >= config.maxWeiPerDay)
