@@ -111,9 +111,10 @@ export class FakeChain {
   readonly #receipts = new Map<string, unknown>();
   #mined = 0;
 
+  /** One transaction a nonce: a later one took the place of the one before. */
   get waiting(): Transaction[] {
-    const once = new Map(this.taken.map((tx) => [tx.hash!, tx]));
-    return [...once.values()].filter((tx) => !this.#receipts.has(tx.hash!));
+    const last = new Map(this.taken.map((tx) => [tx.nonce, tx]));
+    return [...last.values()].filter((tx) => !this.#receipts.has(tx.hash!));
   }
 
   readonly rpc: JsonRpc = async (method, params) => {
@@ -249,7 +250,7 @@ export function setUp(
     ...settings,
   };
   const logs: Readonly<Record<string, string | number>>[] = [];
-  const restart = () => {
+  const restart = (changed: Partial<RelayerDeps> = {}) => {
     const store = new Store(config.stateDir);
     const relayer = new Relayer({
       config,
@@ -260,6 +261,7 @@ export function setUp(
       now: () => chain.time,
       log: (event) => logs.push(event),
       ...deps,
+      ...changed,
     });
     return { store, relayer };
   };

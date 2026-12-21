@@ -59,6 +59,12 @@ const TOKEN = new Interface([
   "function transfer(address,uint256) returns (bool)",
 ]);
 
+/** Whom one half of a gift pays: ETH goes to the address itself, the token by a call to its contract. */
+const giftedTo = (tx: Transaction): string =>
+  tx.data === "0x"
+    ? tx.to!
+    : (TOKEN.decodeFunctionData("transfer", tx.data)[0] as string);
+
 type OutgoingCall = PoolCall & { readonly value?: bigint };
 
 export type Log = (event: Readonly<Record<string, string | number>>) => void;
@@ -109,10 +115,15 @@ export type CallStatus =
 export class Relayer {
   readonly address: string;
   /** Calls being simulated and signed, by call hash and by each nullifier: a second one waits for the first. */
-  readonly #inHand = new Map<string, Promise<string>>();
+  readonly #inHand = new Map<
+    string,
+    { readonly landing: Promise<string>; readonly notes: string }
+  >();
   readonly #refusals = new Map<string, Refusal>();
   /** Another proof for a note already sent, to the transaction that carries the note. */
   readonly #others = new Map<string, string>();
+  /** Addresses whose test money is being signed. */
+  readonly #giving = new Set<string>();
   #calls = 0;
   /** Signing runs one at a time, so no two transactions share a nonce. */
   #signing: Promise<unknown> = Promise.resolve();
@@ -174,9 +185,15 @@ export class Relayer {
       throw cause;
     }
     const keys = [call.hash, ...call.nullifiers];
+    const notes = call.nullifiers.join();
     for (const key of keys) {
       const running = this.#inHand.get(key);
-      if (running !== undefined) return running;
+      if (running === undefined) continue;
+      if (running.notes === notes) return running.landing;
+      throw new Refusal(
+        "note-on-its-way",
+        "another transaction that spends one of these notes is on its way",
+      );
     }
     const before = this.#sentBefore(call);
     if (before !== null) {
@@ -184,9 +201,11 @@ export class Relayer {
       return before;
     }
     const landing = this.#land(call);
-    for (const key of keys) this.#inHand.set(key, landing);
+    for (const key of keys) this.#inHand.set(key, { landing, notes });
     try {
-      return await landing;
+      const txHash = await landing;
+      this.#refusals.delete(call.hash);
+      return txHash;
     } catch (cause) {
       const refusal =
         cause instanceof Refusal
@@ -234,6 +253,7 @@ export class Relayer {
       store.find(this.#others.get(hash.toLowerCase()) ?? "");
     if (sent !== undefined) {
       if (sent.state === "pending") await this.#settle(sent);
+      if (sent.state === "gone") return { state: "unknown" };
       return sent.state === "pending"
         ? { state: "pending", txHash: sent.txHash }
         : {
@@ -250,7 +270,7 @@ export class Relayer {
       : { state: "refused", error: refusal.error, detail: refusal.detail };
   }
 
-  /** Test money, once per address, for one that holds neither the token nor ETH. */
+  /** Test money, once per address: the token, ETH, or both, whichever the address lacks. */
   async drip(body: unknown): Promise<string[]> {
     const { drip } = this.deps.config;
     const { store, now, log } = this.deps;
@@ -264,7 +284,7 @@ export class Relayer {
     if (drip === null)
       return refuse("no-drip", "this relayer gives no test money", 404);
     const to = getAddress(given);
-    if (store.hadDrip(to))
+    if (store.hadDrip(to) || this.#giving.has(to))
       return refuse("already-given", "this address had its test money");
     const paused = await this.#paused();
     if (paused !== null) return refuse("paused", paused, 503);
@@ -276,28 +296,25 @@ export class Relayer {
       this.#balance(to),
       this.#tokens(to),
     ]);
-    if (wei > 0n || units > 0n)
+    const calls: OutgoingCall[] = [];
+    if (units === 0n)
+      calls.push({
+        to: drip.token,
+        data: TOKEN.encodeFunctionData("transfer", [to, drip.tokenAmount]),
+        gas: 100_000n,
+      });
+    if (wei < drip.wei)
+      calls.push({ to, data: "0x", gas: 21_000n, value: drip.wei });
+    if (calls.length === 0)
       return refuse("holds-money", "the address already holds test money");
-    if (store.hadDrip(to))
+    if (store.hadDrip(to) || this.#giving.has(to))
       return refuse("already-given", "this address had its test money");
-    if (store.dripsSince(now() - DAY) >= drip.perDay)
+    if (store.dripsSince(now() - DAY) + this.#giving.size >= drip.perDay)
       return refuse("used-up-today", "today's test money is given", 429);
-    store.addDrip(to, now());
-    const hashes = await this.#send(
-      [
-        {
-          to: drip.token,
-          data: TOKEN.encodeFunctionData("transfer", [to, drip.tokenAmount]),
-          gas: 100_000n,
-        },
-        { to, data: "0x", gas: 21_000n, value: drip.wei },
-      ],
-      "drip",
-      [],
-    ).catch((cause: unknown) => {
-      store.dropDrip(to);
-      throw cause;
-    });
+    this.#giving.add(to);
+    const hashes = await this.#send(calls, "drip", [], 1, to).finally(() =>
+      this.#giving.delete(to),
+    );
     log({ event: "drip", result: "given" });
     return hashes;
   }
@@ -468,6 +485,7 @@ export class Relayer {
     kind: Sent["kind"],
     keys: readonly string[],
     tries = 1,
+    gift?: string,
   ): Promise<string[]> {
     const turn = this.#signing.then(async () => {
       const { config, wallet, store, now } = this.deps;
@@ -520,14 +538,17 @@ export class Relayer {
           tries,
         });
       }
-      store.add(signed, keys);
+      store.add(signed, keys, gift);
       for (const { raw, txHash } of signed) {
         try {
           await this.deps.broadcast(raw!);
         } catch (cause) {
           const none =
             txHash === signed[0]!.txHash &&
-            store.drop(signed.map((s) => s.txHash));
+            store.drop(
+              signed.map((s) => s.txHash),
+              gift,
+            );
           if (!none) break;
           throw new Refusal(
             "trouble",
@@ -590,16 +611,59 @@ export class Relayer {
         this.address,
         "latest",
       ]);
+      const base = await this.#baseFee();
       for (const sent of old()) {
         const passed = sent.nonce < next;
-        if (!passed && now() - sent.at < GIVE_UP_MS) continue;
-        store.drop([sent.txHash]);
-        if (!passed) this.#nextNonce = 0;
+        const tx = Transaction.from(sent.raw!);
+        const cheap = tx.maxFeePerGas! < base;
+        if (!passed && !cheap && now() - sent.at < GIVE_UP_MS) continue;
+        if (passed) store.close(sent);
+        else if (tx.from === this.address) await this.#outbid(tx, base);
+        else store.drop([sent.txHash]);
+        if (sent.kind === "drip") store.dropDrip(giftedTo(tx));
         log({ event: sent.kind, result: "given-up" });
       }
     });
     this.#signing = turn.catch(() => undefined);
     return turn;
+  }
+
+  /**
+   * Takes the place of a transaction given up with a transfer of nothing to itself at a price that replaces it: what waits
+   * behind it lands, and it never can.
+   */
+  async #outbid(old: Transaction, base: bigint): Promise<void> {
+    const { config, wallet, store, now } = this.deps;
+    const more = (wei: bigint) => (wei * 12n) / 10n + 1n;
+    const tip = more(old.maxPriorityFeePerGas!);
+    const roomy = base * PRICE_ROOM + tip;
+    const capped =
+      roomy < config.maxGasPriceWei ? roomy : config.maxGasPriceWei;
+    const least = more(old.maxFeePerGas!);
+    const price = capped > least ? capped : least;
+    const tx = Transaction.from(
+      await wallet.signTransaction({
+        chainId: SEPOLIA_CHAIN_ID,
+        type: 2,
+        nonce: old.nonce,
+        to: this.address,
+        gasLimit: 21_000n,
+        maxFeePerGas: price,
+        maxPriorityFeePerGas: tip,
+      }),
+    );
+    const filler: Sent = {
+      txHash: tx.hash!,
+      raw: tx.serialized,
+      nonce: old.nonce,
+      at: now(),
+      wei: (21_000n * price).toString(),
+      kind: "filler",
+      state: "pending",
+      blockNumber: null,
+    };
+    store.replace(old.hash!, filler);
+    await this.deps.broadcast(tx.serialized).catch(() => undefined);
   }
 
   /** Why nothing is being landed now, or `null`. Each reason but the operator's passes by itself. */
@@ -664,17 +728,19 @@ export class Relayer {
       this.#tokens(this.address),
     ]);
     const spare = wei > drip.keepWei ? wei - drip.keepWei : 0n;
-    const byMoney = [spare / drip.wei, units / drip.tokenAmount];
     // Money on its way out still shows in the balance.
-    const leaving = Math.ceil(
-      this.deps.store.pending().filter((p) => p.kind === "drip").length / 2,
-    );
+    const leaving = this.deps.store
+      .pending()
+      .filter((p) => p.kind === "drip")
+      .map((p) => Transaction.from(p.raw!).data === "0x");
+    const ofEth = leaving.filter(Boolean).length;
+    const byMoney = [
+      Number(spare / drip.wei) - ofEth,
+      Number(units / drip.tokenAmount) - (leaving.length - ofEth),
+    ];
     const today =
       drip.perDay - this.deps.store.dripsSince(this.deps.now() - DAY);
-    return Math.max(
-      0,
-      Math.min(today, ...byMoney.map((n) => Number(n) - leaving)),
-    );
+    return Math.max(0, Math.min(today, ...byMoney));
   }
 
   #balance(address: string): Promise<bigint> {

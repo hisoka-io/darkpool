@@ -8,18 +8,20 @@ It is for testnet: it checks every RPC server at start and runs on Ethereum Sepo
 
 ## Routes
 
-Answers are JSON. A refusal is `{"error": "...", "detail": "..."}`, where `error` is the pool's own error name or one
-of the relayer's lower-case words, such as `paused`, `busy`, `already-given`, `ends-too-soon`
-(the proof must hold for two minutes more), `payee-is-a-contract` (it pays plain accounts), `too-much-gas` (a call may
-use 3,000,000) or `trouble` (the RPC servers are out of reach). A refused spend was never sent: when a server's answer
-leaves that open, the spend counts as sent.
+Answers are JSON. A refusal is `{"error": "...", "detail": "..."}`, and a refused spend was never sent: when a server's
+answer leaves that open, the spend counts as sent. `error` is the pool's own error name or one of the relayer's words:
+
+- For any request: `paused`, `busy`, `trouble` (the RPC servers are out of reach).
+- For a spend: `ends-too-soon` (its proof must hold for two minutes more), `payee-is-a-contract` (the relayer pays plain
+  accounts), `note-on-its-way`, `reverted-twice`, `too-much-gas` (a call may use 3,000,000).
+- For test money: `already-given`, `holds-money` (the address has both), `used-up-today`, `used-up`.
 
 | Route                   | What it does                                                                         |
 | ----------------------- | ------------------------------------------------------------------------------------ |
 | `GET /v1/info`          | The relayer's address, its limits, why it is paused (or `null`), and test money left |
 | `POST /v1/submit`       | Lands a withdraw, private send, split, join or checkpoint; answers with the hash     |
 | `GET /v1/status/<hash>` | `pending`, `included`, `reverted`, `refused` or `unknown`                            |
-| `POST /v1/drip`         | Sends 100 hUSD and 0.0001 Sepolia ETH to an address that holds neither, once         |
+| `POST /v1/drip`         | Gives an address 100 hUSD and 0.0001 Sepolia ETH, or the one it lacks, once          |
 
 ```bash
 curl https://relayer.example/v1/info
@@ -76,7 +78,8 @@ Environment variables:
 
 Past a gas or spend limit the relayer answers `paused` and goes on by itself once there is room again. The daily limit
 counts each transaction at the highest price it was signed for until it lands, then at what it cost; test money comes on
-top. A transaction that no server takes for an hour is given up, so the ones behind it land.
+top. A transaction that has waited for an hour, or for ten minutes at a price below the base fee, gives way to a transfer
+of nothing at its nonce, so the ones behind it land.
 
 ## Operate it
 

@@ -20,8 +20,10 @@ export interface Sent {
   readonly at: number;
   /** Gas money counted for it: a bound until it lands, then what it cost. */
   wei: string;
-  readonly kind: "spend" | "upkeep" | "drip";
-  state: "pending" | "included" | "reverted";
+  /** `filler`: a transfer of nothing in the place of a transaction given up. */
+  readonly kind: "spend" | "upkeep" | "drip" | "filler";
+  /** `gone`: its nonce is used and no server shows a receipt; it counts in the books and answers for no call. */
+  state: "pending" | "included" | "reverted" | "gone";
   blockNumber: number | null;
   /** When it was first seen in a block. */
   landedAt?: number;
@@ -67,11 +69,15 @@ export class Store {
   find(key: string): Sent | undefined {
     const { sent, keys } = this.#state;
     const id = key.toLowerCase();
-    return sent[id] ?? sent[keys[id] ?? ""];
+    const one: Sent | undefined = sent[id] ?? sent[keys[id] ?? ""];
+    return one?.state === "gone" ? undefined : one;
   }
 
-  /** Records transactions signed together. When the disk refuses, none of them is on record and none may be sent. */
-  add(together: readonly Sent[], keys: readonly string[]): void {
+  /**
+   * Records transactions signed together, and the address they are a gift to. When the disk refuses, none of them is on
+   * record and none may be sent.
+   */
+  add(together: readonly Sent[], keys: readonly string[], gift?: string): void {
     const { sent, keys: carriers } = this.#state;
     const now = together[0]?.at ?? 0;
     for (const [hash, old] of Object.entries(sent))
@@ -85,9 +91,12 @@ export class Store {
       sent[one.txHash] = one;
       for (const [key] of before) carriers[key] = one.txHash;
     }
+    const blind = gift === undefined ? null : this.#blind(gift);
+    if (blind !== null) this.#state.drips[blind] = now;
     try {
       this.save();
     } catch (cause) {
+      if (blind !== null) delete this.#state.drips[blind];
       for (const { txHash } of together) delete sent[txHash];
       for (const [key, hash] of before)
         if (hash === undefined) delete carriers[key];
@@ -97,8 +106,11 @@ export class Store {
   }
 
   /** Forgets transactions so their notes can be sent again; `false` when the disk still holds them, so they stay. */
-  drop(txHashes: readonly string[]): boolean {
-    const { sent } = this.#state;
+  drop(txHashes: readonly string[], gift?: string): boolean {
+    const { sent, drips } = this.#state;
+    const blind = gift === undefined ? null : this.#blind(gift);
+    const at = blind === null ? undefined : drips[blind];
+    if (blind !== null) delete drips[blind];
     const gone = txHashes.flatMap((hash) => sent[hash] ?? []);
     for (const { txHash } of gone) delete sent[txHash];
     try {
@@ -106,7 +118,30 @@ export class Store {
       return true;
     } catch {
       for (const one of gone) sent[one.txHash] = one;
+      if (blind !== null && at !== undefined) drips[blind] = at;
       return false;
+    }
+  }
+
+  /** Its nonce went to a transaction nobody shows a receipt for: its cost stays on the books. */
+  close(one: Sent): void {
+    one.state = "gone";
+    one.raw = null;
+    this.save();
+  }
+
+  /** Puts one transaction in the place of another, in one write. */
+  replace(old: string, one: Sent): void {
+    const { sent } = this.#state;
+    const was = sent[old];
+    delete sent[old];
+    sent[one.txHash] = one;
+    try {
+      this.save();
+    } catch (cause) {
+      delete sent[one.txHash];
+      if (was !== undefined) sent[old] = was;
+      throw cause;
     }
   }
 
@@ -141,17 +176,6 @@ export class Store {
 
   hadDrip(address: string): boolean {
     return this.#state.drips[this.#blind(address)] !== undefined;
-  }
-
-  addDrip(address: string, at: number): void {
-    const key = this.#blind(address);
-    this.#state.drips[key] = at;
-    try {
-      this.save();
-    } catch (cause) {
-      delete this.#state.drips[key];
-      throw cause;
-    }
   }
 
   /** Forgets an address nothing was sent to, so it can ask again. */
