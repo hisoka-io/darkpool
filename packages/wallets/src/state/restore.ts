@@ -385,7 +385,7 @@ interface ScannedForm {
   readonly at: AddressIndex;
   readonly nkX: bigint;
   readonly viewX: bigint;
-  readonly issued: IssuedAddress | null;
+  readonly issued: () => Promise<IssuedAddress | null>;
 }
 
 // The words a restore reads `history` under must name its pool, and a recovery table its chain.
@@ -430,6 +430,7 @@ export async function restoreAccount(
     scopeOf(spending.account, words, keystoreAccounts),
     history,
     keystoreAccounts,
+    { wordForEveryIndex: true },
   );
 }
 
@@ -470,6 +471,7 @@ async function restoreNotes(
   scope: ViewingScope,
   history: PoolHistory,
   keystoreAccounts: readonly RestoredKeystoreAccount[],
+  options: { readonly wordForEveryIndex?: boolean } = {},
 ): Promise<RestoredAccount> {
   const ring = ComplianceKeyRing.from(history.complianceKeys);
   const ivk = await incomingViewingKey(fvk);
@@ -564,24 +566,27 @@ async function restoreNotes(
       d,
       account: ref ?? null,
     };
+    const issue = () =>
+      deriveAddress(gen, scope.words, history.chainId, d, ref);
+    // The spending key has a word for every index and each costs thousands of hashes, so only an address some row
+    // names derives one. A table is asked for every index scanned: it refuses one past its window.
+    if (options.wordForEveryIndex) {
+      const { nkX, viewX } = await addressPoints(gen, at);
+      let issued: Promise<IssuedAddress> | undefined;
+      return { at, nkX, viewX, issued: () => (issued ??= issue()) };
+    }
     try {
-      const issued = await deriveAddress(
-        gen,
-        scope.words,
-        history.chainId,
-        d,
-        ref,
-      );
+      const issued = await issue();
       return {
         at,
         nkX: issued.address.nkX,
         viewX: issued.address.viewX,
-        issued,
+        issued: () => Promise.resolve(issued),
       };
     } catch (err) {
       if (!(err instanceof RecoveryWordMissingError)) throw err;
-      const points = await addressPoints(gen, at);
-      return { at, nkX: points.nkX, viewX: points.viewX, issued: null };
+      const { nkX, viewX } = await addressPoints(gen, at);
+      return { at, nkX, viewX, issued: () => Promise.resolve(null) };
     }
   };
   const formsAt = new Map<bigint, ScannedForm[]>();
@@ -626,7 +631,9 @@ async function restoreNotes(
   const unconfirmed: { found: FoundNote; form: ScannedForm }[] = [];
   for (const d of addressScan.used) {
     for (const form of formsAt.get(d) ?? []) {
-      const issued = form.issued;
+      const payments = paymentsByTag.get(form.viewX) ?? [];
+      if (payments.length === 0 && !depositNkX.has(form.nkX)) continue;
+      const issued = await form.issued();
       const place = (found: FoundNote) => {
         if (issued === null) {
           hold(found.at, d, "OWNER_UNCONFIRMED");
@@ -635,7 +642,6 @@ async function restoreNotes(
           hold(found.at, d, "OWNER_NOT_THIS_ADDRESS");
         else accept(found, d, issued, holderOf(issued));
       };
-      const payments = paymentsByTag.get(form.viewX) ?? [];
       if (payments.length > 0) {
         const vd = await addressViewScalar(ivk, form.at);
         for (const at of payments) {
@@ -800,22 +806,23 @@ async function restoreNotes(
     for (const row of action.outputs) {
       const at = { action: i, row };
       if (row.kind === "completed") {
-        const form = (formsAt.get(spender.d) ?? []).find(
+        const scanned = (formsAt.get(spender.d) ?? []).find(
           (f) =>
             (f.at.account?.accountId ?? null) ===
             (spender.holder.kind === "account"
               ? spender.holder.accountId
               : null),
-        )?.issued;
+        );
         let posted: bigint | null = null;
         for (let k = 0n; k < BigInt(MAX_COMPLETION_CORES); k++) {
           const eph = await adaptorPostingEphemeral(tx, k);
           if ((await fixedBase(eph)).x === row.ephX) posted = eph;
         }
-        if (posted === null || form === undefined) {
+        if (posted === null || scanned === undefined) {
           hold(at, spender.d, "PARTIAL_NOTE");
           continue;
         }
+        const form = await scanned.issued();
         if (form === null) {
           hold(at, spender.d, "OWNER_UNCONFIRMED");
           continue;
