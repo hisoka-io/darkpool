@@ -1,4 +1,5 @@
 import {
+  FeeData,
   type JsonRpcPayload,
   JsonRpcProvider,
   type JsonRpcResult,
@@ -19,6 +20,11 @@ const BATCH = 10;
  * spent allowance (-32005). Another of its machines, or a moment later, may answer.
  */
 const NOT_NOW = new Set([4444, -32005]);
+
+/** The tip a transaction of the visitor's account offers, whatever the server suggests: nodes suggest from 2 wei, which
+ *  waits, to 1 gwei, which the visitor's test money cannot pay. */
+export const LEAST_TIP_WEI = 10_000_000n;
+export const MOST_TIP_WEI = 30_000_000n;
 
 /** Codes that speak of the call itself; an answer with revert data does too. Any other error is the server's own. */
 const ABOUT_THE_CALL = new Set([3, -32600, -32601, -32602]);
@@ -141,6 +147,20 @@ export class RoadProvider extends JsonRpcProvider {
     });
     // An off-chain name lookup would leave by the page's own fetch, to an address the server picks.
     this.disableCcipRead = true;
+  }
+
+  /** What a signer on this provider pays: twice the base fee, and a tip within the bounds above. */
+  override async getFeeData(): Promise<FeeData> {
+    const data = await super.getFeeData();
+    const { gasPrice, maxFeePerGas, maxPriorityFeePerGas: asked } = data;
+    if (maxFeePerGas === null || asked === null) return data;
+    const tip =
+      asked < LEAST_TIP_WEI
+        ? LEAST_TIP_WEI
+        : asked > MOST_TIP_WEI
+          ? MOST_TIP_WEI
+          : asked;
+    return new FeeData(gasPrice, maxFeePerGas - asked + tip, tip);
   }
 
   /** ethers types this as results only and reads an `error` entry all the same. */
