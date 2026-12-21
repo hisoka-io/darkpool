@@ -48,4 +48,18 @@ describe("sealed store", () => {
     expect(await stranger.get("b")).toBeNull();
     expect(await walletIdOf(KEY)).not.toBe(await walletIdOf(OTHER));
   });
+
+  it("keeps the later of two writes to one row when the first batch is larger", async () => {
+    const store = await SealedStore.open(new MemoryStore(), "p", KEY);
+    await Promise.all([
+      store.setMany([
+        ["history", "x".repeat(2_000_000)],
+        ["counter", "1"],
+      ]),
+      store.setMany([["counter", "2"]]),
+    ]);
+    expect(await store.get("counter")).toBe("2");
+    await store.set("text", "\ufeffmemo");
+    expect(await store.get("text")).toBe("\ufeffmemo");
+  });
 });

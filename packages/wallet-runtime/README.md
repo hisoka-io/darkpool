@@ -35,13 +35,72 @@ proves it with the injected `ClientProver` against the pool's last saved root, a
   counted, the account counters and the action in flight. That action is written before it is sent, so a reload finds it
   and the wallet refuses a second one until the first has landed or lapsed.
 
-`runUserPath`
-runs deposit, a transfer to a diversified address, split, join, withdraw and a keystore-account spend, then opens a
+`HowlWallet` is the client by amount, the calls a page makes (`WalletCalls`): `newAddress`, `balance`, `shield`, `pay`,
+`cashOut`, `pending`, `sendPending` and `connect`. It picks the notes over `planSpend`, merges them when one does not
+cover the amount, splits a restored wallet's old note before that note pays anyone, and says so in its progress events.
+It reads the pool's caps and what can still leave today before it proves anything, and answers a cash out with "paid" or
+with the time the payout queue releases it. A repeat of a call whose result was open is held back once when the first one
+landed.
+
+## In a page
+
+A restore of 100 notes takes about 2 seconds of hashing, so a page runs the wallet in a worker:
+
+```js
+// wallet.worker.js
+import {
+  HOWL_SEPOLIA,
+  openBrowserWallet,
+  serveWallet,
+} from "@hisoka/wallet-runtime/browser";
+import { BrowserProver } from "@hisoka/prover/browser";
+
+const prover = new BrowserProver({ noirWasm });
+serveWallet(
+  (ask) => openBrowserWallet({ network: HOWL_SEPOLIA, prover, ...ask }),
+  self,
+);
+```
+
+```js
+// the page
+import {
+  openPageWallet,
+  savedPhrase,
+  newPhrase,
+} from "@hisoka/wallet-runtime/page";
+
+const wallet = await openPageWallet({
+  worker: new Worker(new URL("./wallet.worker.js", import.meta.url), {
+    type: "module",
+  }),
+  phrase: (await savedPhrase()) ?? newPhrase(),
+  progress: (at) => show(at),
+});
+await wallet.connect(
+  await new BrowserProvider(window.ethereum, "any").getSigner(),
+);
+```
+
+- `@hisoka/wallet-runtime/browser`: the whole wallet, for the worker. `scripts/browser-bundle.mjs` bundles it for a browser
+  target with the shims of `packages/wallets/browser-shims`, and `@hisoka/prover/browser` is the prover that goes with it.
+- `@hisoka/wallet-runtime/page`: the page's side, without proving code.
+- `@hisoka/wallet-runtime/fake`: `FakeWallet`, the same calls in memory, for building screens offline. One test holds the
+  wallet, the wallet in a worker and the stand-in to the same answers.
+
+`browser-check/` runs the parts in a real Chromium (`npm ci`, then `node check.mjs prover`, `store`, `page` or
+`live`); its
+`vite.config.js` holds the bundler settings a page needs, and `src/wallet.worker.js` is such a worker. `live` shields, pays
+and cashes out on the deployed Sepolia pool (testnet only) over a local anvil fork with fresh keys; `run-live.mjs` lists
+its settings. `page` holds what a browser does around the wallet: two tabs on a first visit, the back button, a prover
+closed halfway. `scripts/pool-rows.mjs` writes the pool's older rows to a file a page can serve, so a first visit asks the
+node for the newest blocks alone. `HOWL_SEPOLIA` is a testnet deployment with test tokens.
+
+## The command line
+
+`runUserPath` runs deposit, a transfer to a diversified address, split, join, withdraw and a keystore-account spend, then opens a
 second client from the seed alone and checks the restore against every note the run minted.
-`@hisoka/wallet-runtime/browser` is the same client for a page: `scripts/browser-bundle.mjs` bundles it for a browser
-target with the shims of `packages/wallets/browser-shims`, and `@hisoka/prover/browser` is the prover that goes with it.
-`browser-check/` runs both in a real Chromium (`npm ci`, then `node check.mjs prover` or `store`): its `vite.config.js` holds the
-bundler settings a page needs. The command line is its own entry,
+The command line is its own entry,
 `@hisoka/wallet-runtime/cli`; `packages/evm-contracts/scripts/howl-client.ts` runs it (`status`, `path`) with
 `@hisoka/prover` proving locally; the local deploy rehearsal runs it before and after a keystore failover. The command line acts on any chain
 other than the local development chain (31337) only when `--chain-id` names the pool config's chain. New keystore

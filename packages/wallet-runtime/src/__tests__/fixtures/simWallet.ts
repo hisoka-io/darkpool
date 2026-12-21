@@ -1,9 +1,12 @@
 import { Wallet } from "ethers";
 import { SeedRoot } from "@hisoka/wallets/keys";
+import { ERC20_INTERFACE } from "../../abi.js";
 import {
   type ClientDeps,
   type ClientProver,
   HowlClient,
+  HowlWallet,
+  type WalletProgress,
 } from "../../client/index.js";
 import {
   SIM_CHAIN_ID,
@@ -41,23 +44,31 @@ export interface SimWallet {
   readonly lines: string[];
 }
 
-export async function openSimWallet(
+export const approveData = (value: bigint): string =>
+  ERC20_INTERFACE.encodeFunctionData("approve", [SIM_POOL, value]);
+
+export const SIM_HUSD = { symbol: "hUSD", address: SIM_TOKEN, decimals: 6 };
+
+type SimOptions = Partial<ClientDeps> & {
+  readonly phrase?: string;
+  readonly key?: string;
+  readonly prover?: ClientProver;
+  /** Opens without a public account. */
+  readonly noAccount?: boolean;
+};
+
+async function simDeps(
   chain: SimChain,
-  options: Partial<ClientDeps> & {
-    readonly phrase?: string;
-    readonly key?: string;
-    readonly prover?: ClientProver;
-  } = {},
-): Promise<SimWallet> {
-  const { phrase, key, ...deps } = options;
-  const reads = (deps.provider as SimNode | undefined) ?? new SimNode(chain);
+  options: SimOptions,
+): Promise<{ deps: ClientDeps } & Omit<SimWallet, "client">> {
+  const { phrase, key, noAccount, ...rest } = options;
+  const reads = (rest.provider as SimNode | undefined) ?? new SimNode(chain);
   const own = new SimNode(chain);
   const signer = new Wallet(key ?? Wallet.createRandom().privateKey, own);
   if (chain.balanceOf(SIM_TOKEN, signer.address) === 0n)
     chain.mint(SIM_TOKEN, signer.address, PURSE);
   const lines: string[] = [];
-  const client = await HowlClient.open({
-    signer,
+  const deps: ClientDeps = {
     config: SIM_CONFIG,
     seed: await SeedRoot.fromMnemonic(phrase ?? PHRASE),
     prover: simProver,
@@ -65,8 +76,37 @@ export async function openSimWallet(
     receiptPollMs: 1,
     receiptTimeoutMs: 400,
     log: (line) => lines.push(line),
-    ...deps,
+    ...rest,
+    ...(noAccount === true ? {} : { signer }),
     provider: reads,
+  };
+  return { deps, reads, own, account: signer.address, lines };
+}
+
+/** The same wallet by amount, with every progress event it told. */
+export async function openSimCalls(
+  chain: SimChain,
+  options: SimOptions = {},
+): Promise<
+  Omit<SimWallet, "client"> & {
+    readonly wallet: HowlWallet;
+    readonly told: WalletProgress[];
+  }
+> {
+  const { deps, ...rest } = await simDeps(chain, options);
+  const told: WalletProgress[] = [];
+  const wallet = await HowlWallet.open({
+    ...deps,
+    tokens: [SIM_HUSD],
+    progress: (at) => told.push(at),
   });
-  return { client, reads, own, account: signer.address, lines };
+  return { ...rest, wallet, told };
+}
+
+export async function openSimWallet(
+  chain: SimChain,
+  options: SimOptions = {},
+): Promise<SimWallet> {
+  const { deps, ...rest } = await simDeps(chain, options);
+  return { ...rest, client: await HowlClient.open(deps) };
 }

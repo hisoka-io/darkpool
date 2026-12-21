@@ -19,6 +19,10 @@ export interface OpenAction {
   readonly txHash: string | null;
   /** Whether it went through the relayer and anyone may land it, or only this wallet's account can. */
   readonly relayed: boolean;
+  /** The first block it can be in. */
+  readonly fromBlock: number;
+  /** Whether it only moves notes inside the wallet and pays nobody. */
+  readonly internal: boolean;
 }
 
 const bigintOrNull = (v: string | null): bigint | null =>
@@ -110,6 +114,16 @@ export class WalletRows {
     },
   };
 
+  /** The last block an action of this wallet landed in: a new session reads at least to it. */
+  async landedThrough(): Promise<number> {
+    return Number((await this.store.get("landed.through")) ?? "0");
+  }
+
+  async landedIn(block: number): Promise<void> {
+    if (block > (await this.landedThrough()))
+      await this.store.set("landed.through", block.toString());
+  }
+
   async openAction(): Promise<OpenAction | null> {
     const held = await this.store.get("action");
     if (held === null) return null;
@@ -134,6 +148,8 @@ export class WalletRows {
         expiry: a.expiry.toString(),
         txHash: a.txHash,
         relayed: a.relayed,
+        fromBlock: a.fromBlock,
+        internal: a.internal,
       }),
     );
   }

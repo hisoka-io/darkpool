@@ -8,6 +8,8 @@ export default defineConfig({
     client: "src/client/index.ts",
     cli: "src/client/cli.ts",
     browser: "src/client/browser.ts",
+    page: "src/client/page.ts",
+    fake: "src/fake/index.ts",
   },
   format: ["cjs", "esm"],
   dts: true,

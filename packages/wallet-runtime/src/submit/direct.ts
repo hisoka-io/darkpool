@@ -6,7 +6,7 @@ import {
   parseSafeNumber,
   type JsonRpc,
 } from "../chain/rpc.js";
-import { describeCause } from "../errors.js";
+import { nodeReason } from "../errors.js";
 import type {
   PoolCall,
   SubmissionContext,
@@ -83,7 +83,8 @@ const USER_REJECTED_CODES: ReadonlySet<unknown> = new Set([
   "ACTION_REJECTED",
 ]);
 
-function refusedBeforeSigning(error: unknown): boolean {
+/** Whether the user refused to sign, wherever a client library put the code. */
+export function isDeclined(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (
@@ -125,11 +126,18 @@ export class DirectSubmitter implements SubmitterPort {
         "latest",
       ]);
     } catch (cause) {
-      const errorName = errorNameOf(revertData(cause));
+      const data = revertData(cause);
+      if (data === null && !/revert/i.test(nodeReason(cause)))
+        return {
+          status: "not-sent",
+          stage: "node",
+          detail: `the node did not run the call first: ${nodeReason(cause)}`,
+        };
+      const errorName = errorNameOf(data);
       return {
         status: "not-sent",
         stage: "simulation",
-        detail: `eth_call reverted: ${errorName ?? describeCause(cause)}`,
+        detail: `eth_call reverted: ${errorName ?? nodeReason(cause)}`,
         ...(errorName === null ? {} : { errorName }),
       };
     }
@@ -141,24 +149,24 @@ export class DirectSubmitter implements SubmitterPort {
       return {
         status: "not-sent",
         stage: "gas",
-        detail: `gas limit for the pool call: ${describeCause(cause)}`,
+        detail: `gas limit for the pool call: ${nodeReason(cause)}`,
       };
     }
     let txHash: string;
     try {
       txHash = await this.deps.sendTransaction({ ...call, gas });
     } catch (cause) {
-      if (refusedBeforeSigning(cause)) {
+      if (isDeclined(cause)) {
         return {
           status: "not-sent",
           stage: "send",
-          detail: describeCause(cause),
+          detail: nodeReason(cause),
         };
       }
       // The signer may have broadcast before it failed, so the notes stay leased until the sweep settles it.
       return {
         status: "unknown",
-        detail: `sending failed after the call may have been broadcast: ${describeCause(cause)}`,
+        detail: `sending failed after the call may have been broadcast: ${nodeReason(cause)}`,
         resumeToken: null,
       };
     }
@@ -172,7 +180,7 @@ export class DirectSubmitter implements SubmitterPort {
       } catch (cause) {
         return {
           status: "unknown",
-          detail: `receipt read for ${txHash} failed: ${describeCause(cause)}`,
+          detail: `receipt read for ${txHash} failed: ${nodeReason(cause)}`,
           resumeToken: txHash,
         };
       }

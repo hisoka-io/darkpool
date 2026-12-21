@@ -509,7 +509,11 @@ export class SimChain {
   #call(from: string, to: string, data: string, tag: unknown): string {
     const target = getAddress(to);
     const pool = DARK_POOL_INTERFACE.parseTransaction({ data });
-    if (target === SIM_POOL && pool !== null) {
+    if (
+      target === SIM_POOL &&
+      pool !== null &&
+      VIEWS.getFunction(pool.name) === null
+    ) {
       const cp = this.#view(tag).checkpoint;
       const result = (values: unknown[]) =>
         DARK_POOL_INTERFACE.encodeFunctionResult(pool.name, values);
