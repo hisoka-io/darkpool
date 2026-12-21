@@ -11,7 +11,7 @@ import {
   StatusFeed,
   type TransportStatus,
 } from "./status.js";
-import { startWorker, type WorkerConfig } from "./worker.js";
+import { OPEN_TIMEOUT_MS, startWorker, type WorkerConfig } from "./worker.js";
 
 export const SEPOLIA_CHAIN_ID = 11_155_111n;
 
@@ -81,7 +81,7 @@ export function createTransport(
     const mixnet = new MixRoad(
       deps.startWorker,
       options.workerUrl ?? "/anon-rpc-worker.js",
-      options.worker ?? {},
+      { tlsOpenTimeoutMs: OPEN_TIMEOUT_MS, ...options.worker },
       (network) => feed.set({ network }),
     );
     lane = (name) => (input, init) =>

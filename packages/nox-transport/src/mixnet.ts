@@ -1,3 +1,4 @@
+import { TransportError } from "./errors.js";
 import { NO_ENTRY_MS, type NetworkState } from "./status.js";
 import type { WorkerConfig } from "./worker.js";
 
@@ -27,6 +28,18 @@ const START_LIMIT_MS = 60_000;
 const NO_EXIT =
   /No exit offers TLS tunnels|did not answer the open within \d+ ms/;
 
+/** While no request gets through, fresh workers come this far apart: at once, then after 15 s, 30 s and each minute. */
+const FIRST_REST_MS = 15_000;
+const MOST_REST_MS = 60_000;
+
+const unsent = (cause: unknown) =>
+  new TransportError(
+    "unsent",
+    "no exit opened a connection, so the request never left",
+    undefined,
+    { cause },
+  );
+
 interface Run {
   readonly worker: MixWorker;
   busy: number;
@@ -35,12 +48,38 @@ interface Run {
   retired: boolean;
 }
 
+/** Waits for a fresh worker's entry node. A request that ends before then never left. */
+function opened(
+  run: Run,
+  closed: AbortSignal,
+  signal?: AbortSignal | null,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const end = () =>
+      reject(
+        signal?.reason?.name === "TimeoutError"
+          ? unsent(signal.reason)
+          : signal?.reason,
+      );
+    if (signal?.aborted) return end();
+    signal?.addEventListener("abort", end, { once: true });
+    closed.addEventListener("abort", () => reject(closed.reason), {
+      once: true,
+    });
+    run.worker.ready.then(resolve, (cause) => reject(unsent(cause)));
+  });
+}
+
 /** The road through the mixnet: one worker at a time, and a fresh one when the present one has no exit left. */
 export class MixRoad {
   readonly ready: Promise<void>;
   readonly #runs = new Set<Run>();
+  readonly #closed = new AbortController();
   #run: Run;
   #alarm: ReturnType<typeof setTimeout> | undefined;
+  /** Fresh workers since a request last got through, and when the last of them started. */
+  #fresh = 0;
+  #freshAt = 0;
 
   constructor(
     private readonly start: (url: string, config: WorkerConfig) => MixWorker,
@@ -53,20 +92,30 @@ export class MixRoad {
     this.ready.catch(() => undefined);
   }
 
-  /** A request that found no exit runs once more on a fresh worker; any other failure is the caller's. */
+  /**
+   * A request that found no exit runs once more on a fresh worker, and fails as `unsent` when that has none either. Any
+   * other failure is the caller's: the request may have left.
+   */
   async fetch(input: string | URL | Request, init: MixInit): Promise<Response> {
     for (let again = false; ; again = true) {
       const run = this.#run;
       run.busy++;
       try {
-        return await run.worker.fetch(
+        if (again) await opened(run, this.#closed.signal, init.signal);
+        const answer = await run.worker.fetch(
           input instanceof Request ? input.clone() : input,
           init,
         );
+        this.#through(run);
+        return answer;
       } catch (cause) {
-        const lost = NO_EXIT.test(String((cause as Error)?.message));
-        if (again || !lost || this.#runs.size === 0) throw cause;
-        if (run === this.#run) this.#renew(run);
+        if (cause instanceof TransportError || this.#runs.size === 0)
+          throw cause;
+        if (!NO_EXIT.test(String((cause as Error)?.message))) throw cause;
+        if (again || (run === this.#run && !this.#renew(run))) {
+          if (run === this.#run) this.#tell(run, "no-exit");
+          throw unsent(cause);
+        }
       } finally {
         run.busy--;
         if (run.retired && run.busy === 0) this.#end(run);
@@ -76,40 +125,62 @@ export class MixRoad {
 
   close(): void {
     clearTimeout(this.#alarm);
+    this.#closed.abort(new TransportError("closed", "the transport is closed"));
     for (const run of [...this.#runs]) this.#end(run);
   }
 
-  #renew(run: Run): void {
+  /** Starts a fresh worker, unless the last one is too recent. */
+  #renew(run: Run): boolean {
+    const rest =
+      this.#fresh === 0
+        ? 0
+        : Math.min(FIRST_REST_MS * 2 ** (this.#fresh - 1), MOST_REST_MS);
+    if (Date.now() - this.#freshAt < rest) return false;
+    this.#fresh++;
+    this.#freshAt = Date.now();
     run.retired = true;
     this.show("connecting");
     this.#run = this.#open();
+    return true;
+  }
+
+  /** A request got through: the road works. */
+  #through(run: Run): void {
+    if (run !== this.#run) return;
+    this.#fresh = 0;
+    clearTimeout(this.#alarm);
+    this.#tell(run, "ready");
+  }
+
+  #tell(run: Run, network: NetworkState): void {
+    if (!run.retired && this.#runs.has(run)) this.show(network);
   }
 
   #open(): Run {
     const worker = this.start(this.url, this.config);
     const run: Run = { worker, busy: 0, started: false, retired: false };
     this.#runs.add(run);
-    const tell = (network: NetworkState) => {
-      if (!run.retired && this.#runs.has(run)) this.show(network);
-    };
     clearTimeout(this.#alarm);
-    const alarm = setTimeout(() => tell("no-entry"), NO_ENTRY_MS);
+    const alarm = setTimeout(
+      () => this.#tell(run, run.started ? "no-exit" : "no-entry"),
+      NO_ENTRY_MS,
+    );
     this.#alarm = alarm;
     worker.ready.then(
       () => {
         run.started = true;
-        clearTimeout(alarm);
-        tell("ready");
+        // A fresh worker has its entry node; the request that asked for it shows whether an exit answers too.
+        if (this.#fresh === 0) this.#through(run);
       },
       () => {
         clearTimeout(alarm);
-        tell("failed");
+        this.#tell(run, "failed");
       },
     );
     // The harness says nothing when a running worker dies, except that its log ends.
     void (async () => {
       for (;;) await worker.acceptLog();
-    })().catch(() => tell("failed"));
+    })().catch(() => this.#tell(run, "failed"));
     return run;
   }
 

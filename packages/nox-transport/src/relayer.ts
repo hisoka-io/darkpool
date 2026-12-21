@@ -82,6 +82,12 @@ const LANDING_MS = 180_000;
 /** Time the relayer gets to say what became of a call whose answer was lost. */
 const LOST_MS = 60_000;
 
+const NOTHING_LEFT: SubmissionOutcome = {
+  status: "not-sent",
+  stage: "network",
+  detail: "no way through the mixnet answers, so nothing was sent",
+};
+
 export class RelayerClient implements SubmitterPort {
   readonly sender = "relayer";
 
@@ -115,48 +121,48 @@ export class RelayerClient implements SubmitterPort {
   }
 
   /**
-   * Sends the call once. When the answer is lost the call is not sent again: the relayer is asked about it by the hash
+   * Sends the call once, and once more only when the road says it never left. When the answer is lost the call is not sent again: the relayer is asked about it by the hash
    * of its call data until it names a transaction, or the outcome is `unknown`.
    */
   async submit(
     call: PoolCall,
     _context: SubmissionContext,
   ): Promise<SubmissionOutcome> {
-    if (!(await this.deps.roadSettled()))
-      return {
-        status: "not-sent",
-        stage: "network",
-        detail: "no entry node answers, so nothing was sent",
-      };
+    if (!(await this.deps.roadSettled())) return NOTHING_LEFT;
     this.#spends++;
     try {
       this.deps.spend("sending");
-      let hash = keccak256(call.data);
-      let known = false;
-      try {
-        const { txHash } = (await this.#ask(
-          this.deps.spends,
-          "POST",
-          "/v1/submit",
-          { to: call.to, data: call.data },
-          SUBMIT_TIMEOUT_MS,
-        )) as { txHash: string };
-        hash = txHash;
-        known = true;
-      } catch (cause) {
-        if (cause instanceof RelayerRefusal) return refusal(cause);
+      for (let again = false; ; again = true) {
+        try {
+          const { txHash } = (await this.#ask(
+            this.deps.spends,
+            "POST",
+            "/v1/submit",
+            { to: call.to, data: call.data },
+            SUBMIT_TIMEOUT_MS,
+          )) as { txHash: string };
+          return await this.#landed(txHash, true);
+        } catch (cause) {
+          if (cause instanceof RelayerRefusal) return refusal(cause);
+          const unsent =
+            cause instanceof TransportError && cause.code === "unsent";
+          if (!unsent) return await this.#landed(keccak256(call.data), false);
+          if (again || !(await this.deps.roadSettled())) return NOTHING_LEFT;
+        }
       }
-      return await this.#landed(hash, known);
     } finally {
       if (--this.#spends === 0) this.deps.spend("idle");
     }
   }
 
-  /** Follows a spend whose outcome was `unknown`, by its `resumeToken`. Sends nothing but questions. */
-  async outcome(resumeToken: string): Promise<SubmissionOutcome> {
+  /**
+   * Follows a spend whose outcome was `unknown`, by its transaction's hash or the keccak-256 of its call data. Sends
+   * nothing but questions.
+   */
+  async outcome(hash: string): Promise<SubmissionOutcome> {
     this.#spends++;
     try {
-      return await this.#landed(resumeToken, false);
+      return await this.#landed(hash, false);
     } finally {
       if (--this.#spends === 0) this.deps.spend("idle");
     }
@@ -166,7 +172,8 @@ export class RelayerClient implements SubmitterPort {
     const { clock, spend } = this.deps;
     const start = clock.now();
     spend(known ? "landing" : "checking");
-    let token = hash;
+    // Only a transaction's own hash: a wallet shows this one to its user.
+    let token = known ? hash : null;
     let last = "";
     while (clock.now() - start < (known ? LANDING_MS : LOST_MS)) {
       try {

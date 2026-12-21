@@ -89,10 +89,72 @@ describe("when the worker has no exit left", () => {
     expect(workers.map((w) => w.asked)).toEqual([["call"], ["call"]]);
   });
 
-  it("it is tried once more, not for ever", async () => {
-    const { road, workers } = setUp([gone]);
-    await expect(road.fetch(URL_A, LANE)).rejects.toThrow(/No exit/);
+  it("it is tried once more, then told as never sent", async () => {
+    const { road, workers, states } = setUp([gone]);
+    await road.ready;
+    await expect(road.fetch(URL_A, LANE)).rejects.toMatchObject({
+      code: "unsent",
+    });
     expect(workers).toHaveLength(2);
+    expect(states).toEqual(["ready", "connecting", "no-exit"]);
+  });
+
+  it("while no exit answers, fresh workers come ever further apart and the page is told", async () => {
+    vi.useFakeTimers();
+    const { road, workers, states } = setUp([gone]);
+    await road.ready;
+    const at: number[] = [];
+    const start = Date.now();
+    for (let s = 0; s < 600; s += 3) {
+      const before = workers.length;
+      await road.fetch(URL_A, LANE).catch(() => undefined);
+      expect(states.at(-1)).toBe("no-exit");
+      if (workers.length > before) at.push((Date.now() - start) / 1_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+    }
+    expect(at.slice(0, 5)).toEqual([0, 15, 45, 105, 165]);
+    expect(workers.length).toBeLessThan(15);
+    expect(workers.filter((w) => w.closed() === 0)).toHaveLength(1);
+  });
+
+  it("goes on by itself once an exit answers again, and then renews at once", async () => {
+    vi.useFakeTimers();
+    let up = false;
+    const answer = (): Promise<Response> | Error => (up ? fine() : gone());
+    const { road, workers, states } = setUp([answer]);
+    await road.ready;
+    await road.fetch(URL_A, LANE).catch(() => undefined);
+    up = true;
+    await road.fetch(URL_A, LANE);
+    expect(states.at(-1)).toBe("ready");
+    expect(workers).toHaveLength(2);
+    up = false;
+    await road.fetch(URL_A, LANE).catch(() => undefined);
+    expect(workers).toHaveLength(3);
+  });
+
+  it("a request that runs out of time before the fresh worker is open never left", async () => {
+    const { road, workers } = setUp([gone, fine], false);
+    workers[0]!.start();
+    await expect(
+      road.fetch(URL_A, { ...LANE, signal: AbortSignal.timeout(20) }),
+    ).rejects.toMatchObject({ code: "unsent" });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(new Error("the caller's own words")), 5);
+    await expect(
+      road.fetch(URL_A, { ...LANE, signal: stop.signal }),
+    ).resolves.toBeDefined();
+    expect(workers[1]!.asked).toHaveLength(1);
+  });
+
+  it("a close ends a request that waits for a fresh worker", async () => {
+    const { road, workers } = setUp([gone, fine], false);
+    workers[0]!.start();
+    const waiting = road.fetch(URL_A, LANE);
+    await new Promise((ok) => setTimeout(ok, 5));
+    road.close();
+    await expect(waiting).rejects.toMatchObject({ code: "closed" });
+    expect(workers[1]!.asked).toHaveLength(0);
   });
 
   it("requests that fail together share one fresh worker", async () => {
@@ -143,14 +205,25 @@ describe("when the worker has no exit left", () => {
     expect(workers).toHaveLength(1);
   });
 
-  it("a fresh worker that finds no entry is reported after 20 s", async () => {
-    vi.useFakeTimers();
-    const { road, workers, states } = setUp([gone, fine], false);
-    workers[0]!.start();
-    await road.fetch(URL_A, LANE);
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(states).toEqual(["ready", "connecting", "no-entry"]);
-  });
+  it.each([
+    [false, "no-entry"],
+    [true, "no-exit"],
+  ])(
+    "a fresh worker that gets nowhere is reported after 20 s: with an entry %s, %s",
+    async (entry: boolean, told: string) => {
+      vi.useFakeTimers();
+      const { road, workers, states } = setUp(
+        [gone, () => new Promise<Response>(() => {})],
+        false,
+      );
+      workers[0]!.start();
+      void road.fetch(URL_A, LANE).catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      if (entry) workers[1]!.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(states).toEqual(["ready", "connecting", told]);
+    },
+  );
 });
 
 it("a spend made while the road is opened again waits for it and leaves once", async () => {
@@ -186,14 +259,45 @@ it("a spend made while the road is opened again waits for it and leaves once", a
     },
   );
   await transport.ready;
-  await transport.rpc("eth_chainId", []);
+  const read = transport.rpc("eth_chainId", []);
+  await new Promise((ok) => setTimeout(ok, 5));
   expect(transport.status.network).toBe("connecting");
-  sent.length = 0;
   const landed = transport.relayer!.submit(call, context);
   await new Promise((ok) => setTimeout(ok, 5));
   expect(sent).toEqual([]);
   open();
   await expect(landed).resolves.toMatchObject({ status: "included" });
+  await expect(read).resolves.toBe("0xaa36a7");
   expect(sent.filter((url) => url.endsWith("/v1/submit"))).toHaveLength(1);
+  transport.close();
+});
+
+it("a spend is told not-sent when no exit took it, and is not looked for", async () => {
+  const asked: string[] = [];
+  const transport = createTransport(
+    { mode: "nox", relayerUrl: "https://r.example", rpcUrls: [URL_A] },
+    {
+      startWorker: () => ({
+        ready: Promise.resolve(),
+        fetch: async (input) => {
+          asked.push(String(input));
+          throw gone();
+        },
+        acceptLog: () => new Promise(() => {}),
+        close: () => {},
+      }),
+      pageFetch: () => Promise.reject(new Error("the page's own fetch")),
+      clock: { now: () => 0, sleep: async () => {} },
+    },
+  );
+  await transport.ready;
+  await expect(
+    transport.relayer!.submit(
+      { to: `0x${"17".repeat(20)}`, data: "0xc2c4c5c1" },
+      { planId: "p", nullifiers: [], commitments: [] },
+    ),
+  ).resolves.toMatchObject({ status: "not-sent", stage: "network" });
+  expect(new Set(asked)).toEqual(new Set(["https://r.example/v1/submit"]));
+  expect(transport.status.network).toBe("no-exit");
   transport.close();
 });

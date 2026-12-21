@@ -39,6 +39,28 @@ describe("asking the servers", () => {
     expect(first.asked).toHaveLength(1);
   });
 
+  it("leaves a server that fell behind for the spare", async () => {
+    const block = (age: number) => ({
+      result: {
+        timestamp: `0x${Math.floor(Date.now() / 1000 - age).toString(16)}`,
+      },
+    });
+    const stuck = await rpcServer(() => block(200));
+    const spare = await rpcServer(() => block(12));
+    const rpc = rpcOver([stuck.url, spare.url]);
+    expect(await rpc("eth_getBlockByNumber", ["latest", false])).toMatchObject(
+      block(12).result,
+    );
+    await rpc("eth_getBlockByNumber", ["0x1", false]);
+    expect(stuck.asked).toHaveLength(1);
+    await expect(
+      rpcOver([stuck.url])("eth_getBlockByNumber", ["latest", false]),
+    ).rejects.toThrow(/behind/);
+    await expect(
+      rpcOver([stuck.url])("eth_getBlockByNumber", ["0x1", false]),
+    ).resolves.toBeDefined();
+  });
+
   it("leaves a silent server for the spare after 4 s", async () => {
     const silent = await rpcServer(() => "hang");
     const spare = await rpcServer(() => ({ result: "0x2" }));

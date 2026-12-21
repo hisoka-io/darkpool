@@ -1,7 +1,9 @@
+import { mkdirSync, rmdirSync } from "node:fs";
+import { join } from "node:path";
 import { getAddress, ZeroHash } from "ethers";
 import { afterEach, describe, expect, it } from "vitest";
 import { serve } from "../http.js";
-import { broadcast } from "../rpc.js";
+import { broadcast, RpcError } from "../rpc.js";
 import {
   CHECKPOINT,
   DAY,
@@ -117,6 +119,57 @@ describe("one note, one transaction", () => {
     const first = await live.submit(withdraw(1));
     expect(await live.submit(withdraw(1))).toBe(first);
     expect(new Set(chain.taken.map((tx) => tx.hash))).toEqual(new Set([first]));
+  });
+});
+
+describe("a disk that takes no more", () => {
+  it("lands nothing it told was not sent, says it is paused, and goes on once there is room", async () => {
+    const { chain, config, relayer, restart } = setUp();
+    const landed = await relayer.submit(withdraw(1));
+    const inTheWay = join(config.stateDir, "state.json.new");
+    mkdirSync(inTheWay);
+    await expect(relayer.submit(withdraw(2))).rejects.toMatchObject({
+      error: "trouble",
+    });
+    await expect(relayer.drip({ address: PAYEE })).rejects.toMatchObject({
+      error: "paused",
+    });
+    expect((await relayer.info()).paused).toContain("record");
+    chain.time += 31_000;
+    await relayer.tend().catch(() => undefined);
+    expect(new Set(chain.taken.map((tx) => tx.hash))).toEqual(
+      new Set([landed]),
+    );
+    expect(await restart().relayer.submit(withdraw(1))).toBe(landed);
+
+    rmdirSync(inTheWay);
+    await relayer.tend();
+    expect((await relayer.info()).paused).toBeNull();
+    await expect(relayer.submit(withdraw(2))).resolves.toMatch(/^0x/);
+    await expect(relayer.drip({ address: PAYEE })).resolves.toHaveLength(2);
+    expect(new Set(chain.taken.map((tx) => tx.nonce))).toEqual(
+      new Set([0, 1, 2, 3]),
+    );
+  });
+
+  it("an address whose gift could not be written down can ask again", async () => {
+    const { chain, config, relayer } = setUp();
+    const inTheWay = join(config.stateDir, "state.json.new");
+    mkdirSync(inTheWay);
+    await expect(relayer.drip({ address: PAYEE })).rejects.toBeDefined();
+    expect(chain.taken).toEqual([]);
+    rmdirSync(inTheWay);
+    await relayer.tend();
+    await expect(relayer.drip({ address: PAYEE })).resolves.toHaveLength(2);
+  });
+
+  it("a refused transaction it cannot forget stays on its way, and is told so", async () => {
+    const { chain, config, relayer } = setUp();
+    chain.refuses = new RpcError(-32000, "nonce too low");
+    chain.onBroadcast = () =>
+      mkdirSync(join(config.stateDir, "state.json.new"));
+    const txHash = await relayer.submit(withdraw(1));
+    expect(await relayer.status(txHash)).toMatchObject({ state: "pending" });
   });
 });
 

@@ -8,10 +8,18 @@ export const WORKER_HASH =
 const HASH_SELECTOR = id("workerHash()").slice(0, 10);
 const RESOLVERS_SELECTOR = id("workerResolvers()").slice(0, 10);
 
+/**
+ * The worker's own 5 s is short for a line that loses packets: with one packet in nine lost, four of four runs ran out
+ * of exits, and one of four at 8 s. Three opens of 8 s still fit the 25 s a call has.
+ */
+export const OPEN_TIMEOUT_MS = 8_000;
+
 /** Worker settings this package sets; every other one keeps the worker's default. */
 export interface WorkerConfig {
   /** KPS addresses (`<ip>:<port>:<certhash>`). When set, the worker dials only these. */
   readonly bridges?: string[];
+  /** How long an exit gets to answer an open, in milliseconds. */
+  readonly tlsOpenTimeoutMs?: number;
   readonly logLevel?: "debug" | "info" | "warn" | "error";
 }
 
