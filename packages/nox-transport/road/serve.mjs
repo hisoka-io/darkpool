@@ -21,6 +21,7 @@ const workerFile = createRequire(import.meta.url).resolve(
   "@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js",
 );
 
+/** @param {{port: number, files?: Record<string, string>, isolated?: boolean, root?: string}} options */
 export async function servePages({ port, files = {}, isolated = true, root }) {
   const known = { "/anon-rpc-worker.js": workerFile, ...files };
   const dist = root ?? path.join(import.meta.dirname, "dist");

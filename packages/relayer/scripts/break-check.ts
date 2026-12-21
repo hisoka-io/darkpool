@@ -64,17 +64,11 @@ async function main(): Promise<void> {
   const { relayer: address } = await until("the relayer", () => relayer.info());
   await fund(chain, address);
 
-  const v = await openVisitor(
-    transport,
-    config,
-    HUSD,
-    address,
-    () => undefined,
-  );
+  const v = await openVisitor(transport, config, HUSD, () => undefined);
   const { txHashes } = await relayer.drip(v.wallet.address);
   for (const hash of txHashes)
     await until("the drip", () => chain.getTransactionReceipt(hash));
-  await v.shields.deposit(HUSD, 80_000_000n);
+  await v.client.deposit(HUSD, 80_000_000n);
   say("shielded 80 hUSD");
   const payee = Wallet.createRandom().address;
   const spentBy = async () => {
@@ -109,8 +103,8 @@ async function main(): Promise<void> {
     await wait(8_000);
     return (await chain.getTransactionCount(address)) === count;
   }
-  const first = await v.spends.withdraw(
-    await noteWorth(v.spends, 80_000_000n),
+  const first = await v.client.withdraw(
+    await noteWorth(v.client, 80_000_000n),
     10_000_000n,
     payee,
   );
@@ -136,8 +130,8 @@ async function main(): Promise<void> {
     await stop(service, "SIGKILL");
     throw new Error("the relayer died");
   };
-  const dying = v.spends
-    .withdraw(await noteWorth(v.spends, 70_000_000n), 10_000_000n, payee)
+  const dying = v.client
+    .withdraw(await noteWorth(v.client, 70_000_000n), 10_000_000n, payee)
     .catch((e: Error) => e);
   await until("the relayer to die", async () => fault === null, 60_000);
   await wait(6_000);

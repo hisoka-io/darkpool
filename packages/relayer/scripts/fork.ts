@@ -28,7 +28,8 @@ export function check(name: string, ok: boolean, seen?: unknown): void {
   say(`${ok ? "true " : "FALSE"} ${name}${ok ? "" : `: ${String(seen)}`}`);
   if (!ok) failures.push(name);
 }
-export const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+export const wait = (ms: number) =>
+  new Promise<void>((ok) => setTimeout(ok, ms));
 export async function until<T>(
   what: string,
   read: () => Promise<T | null | undefined | false>,

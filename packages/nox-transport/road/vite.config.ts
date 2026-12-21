@@ -32,6 +32,7 @@ export default defineConfig({
         "road/sync.html",
         "road/open.html",
         "road/break.html",
+        "road/wallet.html",
       ],
     },
   },

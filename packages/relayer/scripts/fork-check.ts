@@ -53,7 +53,7 @@ async function main(): Promise<void> {
     await paused(),
   );
 
-  const v = await openVisitor(transport, config, HUSD, address, (line) =>
+  const v = await openVisitor(transport, config, HUSD, (line) =>
     say(line.trim()),
   );
   const units = (n: number) => BigInt(n) * 1_000_000n;
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
     second,
   );
 
-  await v.shields.deposit(HUSD, units(90));
+  await v.client.deposit(HUSD, units(90));
   const nonce = await chain.getTransactionCount(v.wallet.address);
   const purse = await chain.getBalance(v.wallet.address);
   say(`shielded 90 hUSD; the visitor's account has sent ${nonce} transactions`);
@@ -93,20 +93,20 @@ async function main(): Promise<void> {
     landed.push({ name, txHash });
     say(`${name} landed in ${((Date.now() - t) / 1000).toFixed(1)}s`);
   };
-  const leaf = (n: number) => noteWorth(v.spends, units(n));
+  const leaf = (n: number) => noteWorth(v.client, units(n));
   await spend("withdraw", async () =>
-    v.spends.withdraw(await leaf(90), units(20), payee),
+    v.client.withdraw(await leaf(90), units(20), payee),
   );
   await spend("private send", async () => {
-    const next = await v.spends.nextAddress(await v.spends.sync());
-    return v.spends.transfer(await leaf(70), next.address, units(30), [1n, 2n]);
+    const next = await v.client.nextAddress(await v.client.sync());
+    return v.client.transfer(await leaf(70), next.address, units(30), [1n, 2n]);
   });
-  await spend("split", async () => v.spends.split(await leaf(40), units(15)));
+  await spend("split", async () => v.client.split(await leaf(40), units(15)));
   await spend("join", async () => {
-    return v.spends.join(await leaf(15), await leaf(25));
+    return v.client.join(await leaf(15), await leaf(25));
   });
   await spend("withdraw", async () =>
-    v.spends.withdraw(await leaf(40), units(7), payee),
+    v.client.withdraw(await leaf(40), units(7), payee),
   );
 
   check(
