@@ -11,20 +11,46 @@ export class NoteTreeError extends Error {
   }
 }
 
-/** The pool's note tree rebuilt from its history: the genesis leaf, then every output leaf in leaf-index order. */
+/** The pool's note tree rebuilt from its history: the genesis leaf, then every output leaf in leaf-index order. Every
+ *  leaf but the last is laid in level by level, so each inner node is hashed once; inserting the last one computes the
+ *  root over them as the pool did. */
 export async function noteTreeFromHistory(
   history: PoolHistory,
 ): Promise<LeanIMT> {
   const tree = await newSeededTree(history.chainId);
+  const leaves = [...tree.levels[0]];
   for (const action of history.actions)
     for (const row of action.outputs) {
-      if (BigInt(tree.nextLeafIndex) !== row.leafIndex)
+      if (BigInt(leaves.length) !== row.leafIndex)
         throw new PoolHistoryError(
-          `output leaf index ${row.leafIndex} arrives when the tree holds ${tree.nextLeafIndex} leaves`,
+          `output leaf index ${row.leafIndex} arrives when the tree holds ${leaves.length} leaves`,
         );
-      await tree.insert(new Fr(row.leaf));
+      if (row.leaf === 0n) throw new Error("leaf must be non-zero");
+      leaves.push(new Fr(row.leaf));
     }
+  const last = leaves.pop();
+  if (last === undefined || leaves.length === 0) return tree;
+  tree.nextLeafIndex = leaves.length;
+  let nodes = leaves;
+  for (let level = 0; level < tree.depth; level++) {
+    tree.levels[level] = nodes;
+    nodes = await parentsOf(nodes, level);
+  }
+  await tree.insert(last);
   return tree;
+}
+
+/** The level above `nodes`: a node with no right sibling passes up unhashed. */
+async function parentsOf(nodes: readonly Fr[], level: number): Promise<Fr[]> {
+  const height = new Fr(BigInt(level));
+  const parents: Fr[] = [];
+  for (let i = 0; i < nodes.length; i += 2)
+    parents.push(
+      i + 1 < nodes.length
+        ? await Poseidon.hash([nodes[i], nodes[i + 1], height])
+        : nodes[i],
+    );
+  return parents;
 }
 
 /**

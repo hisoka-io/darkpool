@@ -108,5 +108,19 @@ describe("note tree", () => {
     await expect(noteTreeFromHistory(gapped)).rejects.toBeInstanceOf(
       PoolHistoryError,
     );
+    const grown = new LeanIMT(32);
+    await grown.insert(await genesisLeaf(CHAIN));
+    const outputs: (typeof split.outputs)[number][] = [];
+    for (let i = 1n; i <= 18n; i++) {
+      const rebuilt = await noteTreeFromHistory({
+        ...history,
+        actions: [{ ...split, outputs }],
+      });
+      expect(rebuilt.nextLeafIndex).toBe(grown.nextLeafIndex);
+      expect(rebuilt.levels, `${i} leaves`).toEqual(grown.levels);
+      expect(rebuilt.getRoot().equals(grown.getRoot())).toBe(true);
+      outputs.push({ ...split.outputs[0], leafIndex: i, leaf: 1000n + i });
+      await grown.insert(fr(1000n + i));
+    }
   });
 });
