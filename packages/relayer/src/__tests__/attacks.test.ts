@@ -1,6 +1,6 @@
 import { mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { getAddress, ZeroHash } from "ethers";
+import { getAddress, keccak256, ZeroHash } from "ethers";
 import { afterEach, describe, expect, it } from "vitest";
 import { serve } from "../http.js";
 import { broadcast, RpcError } from "../rpc.js";
@@ -9,6 +9,7 @@ import {
   DAY,
   HOUR,
   POOL,
+  poolData,
   removeTempDirs,
   setUp,
   withdraw,
@@ -119,6 +120,28 @@ describe("one note, one transaction", () => {
     const first = await live.submit(withdraw(1));
     expect(await live.submit(withdraw(1))).toBe(first);
     expect(new Set(chain.taken.map((tx) => tx.hash))).toEqual(new Set([first]));
+  });
+});
+
+describe("two calls at the same moment", () => {
+  it("a join beside a withdraw of one of its notes never gets the withdraw's hash", async () => {
+    const { chain, relayer } = setUp();
+    const joined = {
+      to: POOL,
+      data: poolData("join", { nullifiers: [1, 2] }),
+    };
+    const [one, other] = await Promise.allSettled([
+      relayer.submit(withdraw(1)),
+      relayer.submit(joined),
+    ]);
+    expect(one).toMatchObject({
+      status: "fulfilled",
+      value: chain.taken[0]!.hash,
+    });
+    expect(other).toMatchObject({
+      status: "rejected",
+      reason: { error: "note-on-its-way" },
+    });
   });
 });
 
@@ -241,10 +264,91 @@ describe("it gets going again by itself", () => {
     expect(store.pending()).toHaveLength(1);
     chain.time += 2 * MINUTE;
     await relayer.tend();
-    expect(store.pending()).toHaveLength(0);
+    // A transfer of nothing to itself takes its nonce, so the first can never land.
+    expect(store.pending()).toMatchObject([{ kind: "filler", nonce: 0 }]);
     stuck = false;
     await relayer.submit(withdraw(2));
-    expect(chain.taken.map((tx) => tx.nonce)).toEqual([0]);
+    chain.time += MINUTE;
+    await relayer.tend();
+    expect(new Set(chain.taken.map((tx) => tx.nonce))).toEqual(new Set([0, 1]));
+    expect(chain.taken.find((tx) => tx.nonce === 0)).toMatchObject({
+      to: relayer.address,
+      value: 0n,
+      data: "0x",
+    });
+  });
+
+  it("a transaction priced below a climbed base fee gives way after ten minutes, at a price that replaces it", async () => {
+    const { chain, relayer, store } = setUp();
+    await relayer.submit(withdraw(1));
+    const [old] = chain.taken;
+    chain.baseFee *= 20n;
+    chain.time += 9 * MINUTE;
+    await relayer.tend();
+    expect(store.pending()[0]!.kind).toBe("spend");
+    chain.time += 2 * MINUTE;
+    await relayer.tend();
+    const filler = chain.taken.at(-1)!;
+    expect(filler).toMatchObject({ nonce: 0, to: relayer.address });
+    for (const fee of ["maxFeePerGas", "maxPriorityFeePerGas"] as const)
+      expect(filler[fee]! * 10n).toBeGreaterThanOrEqual(old![fee]! * 12n);
+    expect(filler.maxFeePerGas).toBeGreaterThan(chain.baseFee);
+    await relayer.submit(withdraw(2));
+    expect(chain.taken.at(-1)!.nonce).toBe(1);
+  });
+
+  it("spends whose receipts no server shows stay on the hour's books", async () => {
+    const { chain, relayer } = setUp({ maxSpendsPerHour: 2 });
+    chain.hide = true;
+    for (const n of [1, 2]) await relayer.submit(withdraw(n));
+    chain.mine();
+    chain.time += 11 * MINUTE;
+    await relayer.tend();
+    await expect(relayer.submit(withdraw(3))).rejects.toMatchObject({
+      error: "paused",
+    });
+    chain.time += HOUR;
+    await expect(relayer.submit(withdraw(3))).resolves.toMatch(/^0x/);
+  });
+
+  it("a restart while a gift is being signed does not cost the visitor the gift", async () => {
+    const { chain, restart } = setUp();
+    let stopped = false;
+    const { relayer } = restart({
+      rpc: (method, params) => {
+        stopped ||= method === "eth_getTransactionCount";
+        return stopped ? new Promise(() => {}) : chain.rpc(method, params);
+      },
+    });
+    void relayer.drip({ address: PAYEE });
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(stopped).toBe(true);
+    await expect(
+      restart().relayer.drip({ address: PAYEE }),
+    ).resolves.toHaveLength(2);
+  });
+
+  it("a gift no server took for an hour can be asked for again", async () => {
+    const { chain, restart } = setUp();
+    const { relayer } = restart({ broadcast: async () => {} });
+    await relayer.drip({ address: PAYEE });
+    chain.time += 61 * MINUTE;
+    await relayer.tend();
+    await expect(relayer.drip({ address: PAYEE })).resolves.toHaveLength(2);
+  });
+
+  it("a call refused once and then sent is never called refused while it can land", async () => {
+    const { chain, relayer } = setUp();
+    const call = withdraw(1);
+    chain.down = true;
+    await relayer.submit(call).catch(() => undefined);
+    chain.down = false;
+    await relayer.submit(call);
+    chain.time += 61 * MINUTE;
+    await relayer.tend();
+    expect(await relayer.status(keccak256(call.data))).toEqual({
+      state: "unknown",
+    });
   });
 
   it("two old transactions given up at different times leave no nonce used twice", async () => {
@@ -268,7 +372,7 @@ describe("it gets going again by itself", () => {
     chain.time += MINUTE;
     await relayer.tend();
     const nonces = new Map(chain.taken.map((tx) => [tx.hash, tx.nonce]));
-    expect([...nonces.values()].sort()).toEqual([0, 1, 2]);
+    expect([...nonces.values()].sort()).toEqual([0, 1, 2, 3]);
   });
 
   it("the record survives a week of service", async () => {

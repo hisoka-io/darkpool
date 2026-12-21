@@ -45,17 +45,35 @@ describe("test money", () => {
     expect(chain.taken).toHaveLength(2);
   });
 
-  it.each(["wei", "units"] as const)(
-    "refuses an address that holds some %s",
-    async (purse: "wei" | "units") => {
+  it.each([
+    ["ETH", "wei", "units"],
+    ["the token", "units", "wei"],
+  ] as const)(
+    "gives an address that holds %s the other half alone, once",
+    async (_: string, held: "wei" | "units", missing: "wei" | "units") => {
       const { chain, relayer } = setUp();
-      chain[purse].set(ALICE, 1n);
+      chain[held].set(ALICE, 10n ** 18n);
+      await expect(relayer.drip({ address: ALICE })).resolves.toHaveLength(1);
+      chain.mine();
+      expect(chain[held].get(ALICE)).toBe(10n ** 18n);
+      expect(chain[missing].get(ALICE)).toBe(
+        missing === "wei" ? DRIP.wei : DRIP.tokenAmount,
+      );
       await expect(relayer.drip({ address: ALICE })).rejects.toMatchObject({
-        error: "holds-money",
+        error: "already-given",
       });
-      expect(chain.taken).toEqual([]);
     },
   );
+
+  it("refuses an address that holds both", async () => {
+    const { chain, relayer } = setUp();
+    chain.wei.set(ALICE, DRIP.wei);
+    chain.units.set(ALICE, 1n);
+    await expect(relayer.drip({ address: ALICE })).rejects.toMatchObject({
+      error: "holds-money",
+    });
+    expect(chain.taken).toEqual([]);
+  });
 
   it("stops at the number a day and goes on the next day", async () => {
     const { chain, relayer } = setUp({ drip: { ...DRIP, perDay: 1 } });
