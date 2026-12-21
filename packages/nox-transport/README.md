@@ -198,7 +198,7 @@ Time and amount can link a shield to a withdraw while few people use the pool, a
 
 - The pool's older rows at `/howl-rows.json`, made anew each morning: `node packages/wallet-runtime/scripts/pool-rows.mjs public/howl-rows.json`. The wallet checks them against the chain and reads the newest blocks itself. With them the first read through Nox took 16 s in our runs, and about 30 s without.
 - Under a content security policy: `script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-Ym3P8QZAOfAK6j+zXubnGqDWrzVmA+sAoh1BfdRj0+s='`. The hash is the start script of the worker's hidden frame, from `@anon-rpc/browser-harness` 0.4.0. `connect-src` needs `'self' data:`, since the prover carries its own program as a data URL; for the switch's off side add the RPC, relayer and lookup servers. The page check serves its page under this policy.
-- The built files. The bundler needs `util` and `tty` aliased to `packages/wallets/browser-shims`, as in `road/vite.config.ts`. Work on the page with `vite build` and `vite preview`: Vite's dev server bundles dependencies in a way that stops the prover's worker.
+- For Vite, take `resolve`, `optimizeDeps` and `worker` from `road/vite.config.ts`: `util` and `tty` point to `packages/wallets/browser-shims`, and the dev server leaves the prover's workers alone. It reloads the page once on its first start. `@hisoka/wallets` must be a dependency of your page.
 
 ethers' `waitForTransaction` can wait for ever after a failed read; give it a timeout.
 

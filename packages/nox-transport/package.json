@@ -28,7 +28,7 @@
     "typecheck": "tsc --noEmit && tsc -p road",
     "lint": "eslint 'src/**/*.ts'",
     "lint:fix": "eslint 'src/**/*.ts' --fix",
-    "road": "vite build road && node road/run.mjs"
+    "road": "vite build road"
   },
   "author": "hisoka-io",
   "license": "Apache-2.0",

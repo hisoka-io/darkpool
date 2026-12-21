@@ -36,5 +36,26 @@ export default defineConfig({
       ],
     },
   },
+  // For Vite's dev server: the prover's workers and WASM break when it bundles them ahead, and three of its CommonJS parts
+  // need it.
+  optimizeDeps: {
+    exclude: [
+      "@aztec/bb.js",
+      "@aztec/foundation",
+      "@noir-lang/noir_js",
+      "@noir-lang/acvm_js",
+      "@noir-lang/noirc_abi",
+    ],
+    include: ["pino", "sha3", "hash.js"].map(
+      (name) => `@hisoka/wallets > @aztec/foundation > ${name}`,
+    ),
+    esbuildOptions: { target: "esnext" },
+  },
+  server: {
+    headers: {
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-embedder-policy": "require-corp",
+    },
+  },
   worker: { format: "es", plugins: () => [localSetupPoints()] },
 });
