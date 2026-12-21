@@ -188,6 +188,20 @@ const plain = (l: ChainLog): ChainLog => ({
   data: l.data,
 });
 
+/** The pool's finalized rows as a store keeps them, to hand a new visitor: public, and the same for everyone. */
+export type PoolRows = readonly (readonly [key: string, value: string])[];
+
+const ROWS = "logs.";
+
+/** The pool's rows in everything a store holds. Nothing of the wallet that read them is among them. */
+export const poolRowsIn = (
+  held: Iterable<readonly [string, string]>,
+): PoolRows =>
+  [...held].flatMap(([key, value]) => {
+    const at = key.indexOf(`.${ROWS}`);
+    return at < 0 ? [] : [[key.slice(at + 1), value] as const];
+  });
+
 /**
  * The pool's plain logs from the read nodes, asked for by contract address and block range alone: tags, leaves and
  * nullifiers are indexed topics, and a filter naming one would tell the node which notes are this wallet's. Rows up to
@@ -207,6 +221,15 @@ export class NodeLogs implements LogSource {
     private readonly store: RuntimeStore | null,
   ) {
     this.#spans = Array.from({ length: nodes.count }, () => span);
+  }
+
+  /** Takes over rows someone else read, unless the store has some. They are held to the chain like any other. */
+  async take(rows: PoolRows): Promise<void> {
+    const { store } = this;
+    const given = rows.filter(([key]) => key.startsWith(ROWS));
+    if (store === null || given.length === 0) return;
+    for (const [key] of given) if ((await store.get(key)) !== null) return;
+    await store.setMany(given);
   }
 
   /** Starts a read: the finalized block is asked for afresh, and rows not yet kept are dropped. */
@@ -236,7 +259,7 @@ export class NodeLogs implements LogSource {
     const { store } = this;
     if (store === null || filter.fromBlock !== this.config.startBlock)
       return this.#fetch(filter);
-    const key = `logs.${filter.address.map((a) => a.toLowerCase()).join("+")}`;
+    const key = `${ROWS}${filter.address.map((a) => a.toLowerCase()).join("+")}`;
     this.#touched.add(key);
     const index = await store.get(key);
     const held: StoredRange =

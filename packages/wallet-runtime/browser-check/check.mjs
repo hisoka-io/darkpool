@@ -1,7 +1,7 @@
 // Runs the browser checks in headless Chromium. Needs a workspace build (`pnpm build`), `npm ci` here, and native
 // nargo artifacts plus bb 5.3.0 (BB_NATIVE_PATH) for the prover check.
 //
-// Usage: node check.mjs prover|store|live (run-live.mjs lists the settings of the live check)
+// Usage: node check.mjs prover|store|page|live (run-live.mjs lists the settings of the live check)
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import {
@@ -12,7 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -29,10 +29,24 @@ const MIME = {
   ".wasm": "application/wasm",
 };
 
-/** Serves the built page, with the two isolation headers or without them. */
+/** The reference points as the native prover keeps them, by the names the browser prover asks for. */
+const SRS = join(process.env.SRS_DIR ?? join(homedir(), ".howl-srs"));
+const POINTS = {
+  "/srs/g1_compressed.dat": "bn254_g1_compressed.dat",
+  "/srs/g2.dat": "bn254_g2.dat",
+};
+const G1_BYTES = 4_194_304;
+
+/** Serves the built page, with the two isolation headers or without them. A path under /stall/ never answers. */
 async function serve(isolated, port) {
   const server = createServer((req, res) => {
     const path = new URL(req.url, "http://x").pathname;
+    if (path.startsWith("/stall/")) return;
+    if (POINTS[path] !== undefined) {
+      const points = readFileSync(join(SRS, POINTS[path]));
+      res.writeHead(200).end(points.subarray(0, G1_BYTES));
+      return;
+    }
     const file = join(DIST, path === "/" ? "index.html" : normalize(path));
     try {
       const body = readFileSync(file);
@@ -273,9 +287,105 @@ async function store() {
   if (failures.length > 0) throw new Error(failures.join("; "));
 }
 
+/** What a visitor's browser does around the wallet: two tabs on a first visit, a page left for another and returned to,
+ *  a prover closed in the middle, a host that stalls and a worker script out of reach. Nothing may hang, and no phrase
+ *  may be lost. */
+async function page() {
+  const site = await serve(true, PORT);
+  const at = (step) => `${site.url}?check=page&step=${step}`;
+  const failures = [];
+  const expect = (what, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    console.log(`${ok ? "ok  " : "FAIL"} ${what}: ${JSON.stringify(got)}`);
+    if (!ok) failures.push(what);
+  };
+  // Playwright turns the back/forward cache off; a visitor's browser has it.
+  const browser = await chromium.launch({
+    channel: "chromium",
+    ignoreDefaultArgs: ["--disable-back-forward-cache"],
+  });
+  try {
+    const context = await browser.newContext();
+    const waiting = [];
+    await context.exposeFunction(
+      "bothReady",
+      () =>
+        new Promise((go) => {
+          waiting.push(go);
+          if (waiting.length === 2) for (const next of waiting) next();
+        }),
+    );
+    const tabs = await Promise.all(
+      [1, 2].map(() => open(context, at("first"))),
+    );
+    expect(
+      "two tabs make a wallet each on a first visit: one is kept, and its tab opens it",
+      tabs.map((t) => t.value).sort((a, b) => a.kept - b.kept),
+      [
+        { outcome: "STORE_LOCKED", kept: false },
+        { outcome: "ok", kept: true },
+      ],
+    );
+    for (const t of tabs) await t.page.close();
+
+    const first = await open(context, at("open"));
+    expect("the kept wallet opens again", first.value, "ok");
+    const second = await open(context, at("open"));
+    expect("in a second tab", second.value, "STORE_LOCKED");
+    await first.page.evaluate(() => (window.same = true));
+    await first.page.goto(at("nothing"), { waitUntil: "commit" });
+    await second.page.reload();
+    expect(
+      "in the second tab once the first went to another page",
+      (await second.page.evaluate(() => window.result)).value,
+      "ok",
+    );
+    await first.page.goBack({ waitUntil: "commit" });
+    expect(
+      "a page brought back by the back button, on its next call",
+      await first.page.evaluate(async () => [
+        window.same,
+        await window.wallet.balance().then(
+          () => "ok",
+          (err) => err.code,
+        ),
+      ]),
+      [true, "CONFIG"],
+    );
+
+    expect("the prover", (await open(context, at("prover"))).value, {
+      cut: "proof failed for deposit: the prover was closed",
+      after: "ok",
+      stalled: "ok",
+    });
+    const cutOff = await context.newPage();
+    let reachable = false;
+    await cutOff.exposeFunction("heal", () => {
+      reachable = true;
+    });
+    await cutOff.route("**/main.worker-*.js", (route) =>
+      reachable ? route.continue() : route.abort(),
+    );
+    await cutOff.goto(at("unreachable"));
+    expect(
+      "a proof while the prover's worker script is out of reach, and the next one",
+      (await cutOff.evaluate(() => window.result)).value,
+      {
+        first: "start: the prover gave no answer in 4 s; try again",
+        next: "ok",
+      },
+    );
+  } finally {
+    await browser.close();
+    site.close();
+  }
+  if (failures.length > 0) throw new Error(failures.join("; "));
+}
+
 const CHECKS = {
   prover,
   store,
+  page,
   live: (browser) => live(browser, serve, PORT),
 };
 const name = process.argv[2];

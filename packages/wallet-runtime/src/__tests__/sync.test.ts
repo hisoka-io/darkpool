@@ -3,6 +3,7 @@ import {
   type ClientHistorySource,
   type ClientState,
   HowlClient,
+  poolRowsIn,
 } from "../client/index.js";
 import { MemoryStore } from "../store/memoryStore.js";
 import {
@@ -56,6 +57,41 @@ describe("sync keeps what it read", () => {
     expect(tail.restored).toEqual(fresh.restored);
     expect(tail.history).toEqual(fresh.history);
     expect(values(tail)).toEqual([100n]);
+  });
+
+  it("a new visitor with a file of older rows asks for the rest alone; a wrong file costs a full read and no more", async () => {
+    const { chain } = await shieldedPool();
+    const store = new MemoryStore();
+    const full = await (await openSimWallet(chain, { store })).client.sync();
+    const rows = poolRowsIn(store.rows);
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.every(([key]) => key.startsWith("logs."))).toBe(true);
+    await chain.foreignDeposit(1);
+    const visitor = await openSimWallet(chain, {
+      rows: () => Promise.resolve(rows),
+    });
+    expect(values(await visitor.client.sync())).toEqual([100n]);
+    expect(ranges(visitor.reads)).toEqual([
+      [full.block - SIM_FINALITY + 1, chain.head],
+    ]);
+    const short = rows.map(
+      ([key, value]) =>
+        [
+          key,
+          key.endsWith(".0")
+            ? JSON.stringify((JSON.parse(value) as unknown[]).slice(0, -2))
+            : value,
+        ] as const,
+    );
+    const misled = await openSimWallet(chain, {
+      rows: () => Promise.resolve(short),
+    });
+    expect(values(await misled.client.sync())).toEqual([100n]);
+    expect(ranges(misled.reads).at(-1)).toEqual([SIM_START_BLOCK, chain.head]);
+    const without = await openSimWallet(chain, {
+      rows: () => Promise.reject(new Error("HTTP 404")),
+    });
+    expect(values(await without.client.sync())).toEqual([100n]);
   });
 
   it("asks by contract address alone, never by a topic", async () => {
@@ -131,9 +167,10 @@ describe("a history source beside the plain logs", () => {
   const source = (
     node: SimNode,
     fault: (logs: readonly unknown[]) => readonly unknown[] = (l) => l,
+    behind = 0,
   ): ClientHistorySource => ({
     read: async ({ build, restore }) => {
-      const block = node.chain.head;
+      const block = node.chain.head - behind;
       const history = await build(
         {
           getLogs: async (f) =>
@@ -157,6 +194,8 @@ describe("a history source beside the plain logs", () => {
     expect(served.servedReason).toBeUndefined();
     expect(served.restored).toEqual(plain.restored);
     expect(reads.count("eth_getLogs")).toBe(asked);
+    const trailing = source(new SimNode(chain), undefined, 3);
+    expect((await client.sync(trailing)).servedBy).toBe("raven");
   });
 
   it("ends on plain logs, with the reason and the same balance, when it throws, drops rows or trails the wallet", async () => {
@@ -178,6 +217,10 @@ describe("a history source beside the plain logs", () => {
           },
         },
         /did not check/,
+      ],
+      [
+        source(new SimNode(chain), undefined, 17),
+        /it stops at block \d+, and the chain is past block \d+/,
       ],
     ];
     for (const [bad, reason] of cases) {

@@ -36,6 +36,9 @@ export async function walletIdOf(stateKey: Uint8Array): Promise<string> {
  * built from a nullifier or a payee gives neither away. `prefix` stays readable: the deployment and the wallet id.
  */
 export class SealedStore implements RuntimeStore {
+  /** Sealing takes longer for a larger batch: each write waits for the one before, so the later one wins. */
+  #written: Promise<void> = Promise.resolve();
+
   private constructor(
     private readonly inner: RuntimeStore,
     private readonly prefix: string,
@@ -89,7 +92,7 @@ export class SealedStore implements RuntimeStore {
         utf8(name),
         bytes.slice(GCM_NONCE_BYTES),
       );
-      return new TextDecoder().decode(opened);
+      return new TextDecoder("utf-8", { ignoreBOM: true }).decode(opened);
     } catch (cause) {
       throw new WalletRuntimeError(
         "STORE_UNREADABLE",
@@ -107,16 +110,19 @@ export class SealedStore implements RuntimeStore {
   async setMany(
     entries: readonly (readonly [string, string | null])[],
   ): Promise<void> {
-    await this.inner.setMany(
-      await Promise.all(
-        entries.map(async ([key, value]) => {
-          const name = await this.#name(key);
-          return [
-            name,
-            value === null ? null : await this.#seal(name, value),
-          ] as const;
-        }),
-      ),
+    const sealed = Promise.all(
+      entries.map(async ([key, value]) => {
+        const name = await this.#name(key);
+        return [
+          name,
+          value === null ? null : await this.#seal(name, value),
+        ] as const;
+      }),
     );
+    const written = this.#written.then(async () =>
+      this.inner.setMany(await sealed),
+    );
+    this.#written = written.catch(() => undefined);
+    await written;
   }
 }

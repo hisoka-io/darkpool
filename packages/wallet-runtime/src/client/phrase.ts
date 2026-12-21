@@ -26,3 +26,8 @@ export const savedPhrase = (): Promise<string | null> =>
 /** Forgets the kept phrase. Whoever has not written it down loses that wallet. */
 export const forgetPhrase = (): Promise<void> =>
   withStore((store) => store.forgetPhrase());
+
+/** The way out of `STORE_UNREADABLE`: the wallet starts again from its phrase. It forgets an action in flight, so wait
+ *  half an hour before paying again. */
+export const clearRows = (): Promise<void> =>
+  withStore((store) => store.clear());

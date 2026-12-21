@@ -82,6 +82,7 @@ import {
   type PoolConfig,
   RACE_ATTEMPTS,
   SOURCE_TIMEOUT_MS,
+  SOURCE_TRAIL_BLOCKS,
 } from "./config.js";
 import { nodeReason } from "../errors.js";
 import { ClientError } from "./errors.js";
@@ -91,6 +92,7 @@ import {
   type HistorySource,
   NodeLogs,
   type NoteTree,
+  type PoolRows,
   shortReason,
 } from "./history.js";
 import { PoolLimits } from "./limits.js";
@@ -193,6 +195,9 @@ export interface ClientDeps {
   readonly prover: ClientProver;
   /** Where the pool's log rows and the wallet's own sealed rows are kept between sessions. */
   readonly store?: RuntimeStore;
+  /** The pool's older rows from a file, for a store that has none yet: a first visit then asks the node for the rest
+   *  alone. Checked against the chain like the node's own, and read again from the node when they do not match. */
+  readonly rows?: () => Promise<PoolRows>;
   /** Asked first on every sync; plain logs take over when it cannot serve. */
   readonly history?: ClientHistorySource;
   /** The widest block range one log read asks for; halved for a node that refuses it. */
@@ -297,12 +302,16 @@ const LEAF_EVENTS = new Set(
 );
 
 /** The pool's refusals that a node a block or two behind gives a good action: the saved root it proves against is not
- *  there yet. A refused gas estimate counts too, since the same call had just passed. */
+ *  there yet. So do a node that did not answer, and a gas estimate it refuses for a call that had just passed. */
 const TRAILING = new Set(["InvalidRoot", "RootTimeMismatch"]);
 const trailsBehind = (o: SubmissionOutcome): boolean =>
   o.status === "not-sent" &&
   (o.stage === "gas" ||
+    o.stage === "node" ||
     (o.errorName !== undefined && TRAILING.has(o.errorName)));
+
+/** Marks a retry that follows a root the wallet had saved itself. */
+const ROOT_SAVED = "rootSaved";
 
 /** How a token refuses a deposit whose approval the node has not seen. */
 const UNAPPROVED: ReadonlySet<string | undefined> = new Set([
@@ -352,6 +361,7 @@ export class HowlClient {
   readonly #rows: WalletRows;
   #account: OwnAccount | null = null;
   #attempts: PaymentAttemptLog | null = null;
+  #rowsTaken = false;
   /** The highest block an action of this session landed in: a sync reads at least to it. */
   #landedThrough = 0;
   /** The action this session is running: one at a time. */
@@ -567,7 +577,11 @@ export class HowlClient {
     let servedReason: string | undefined;
     if (source !== undefined)
       try {
-        const read = await this.#fromSource(source, minBlock);
+        const head = await this.#headAtLeast(minBlock);
+        const read = await this.#fromSource(
+          source,
+          Math.max(minBlock, head - SOURCE_TRAIL_BLOCKS),
+        );
         return await this.#stateAt(read.block, read.history, read.restored, {
           servedBy: "raven",
         });
@@ -615,11 +629,22 @@ export class HowlClient {
         throw new Error("it returned a history this wallet did not check");
       if (read.block < minBlock)
         throw new Error(
-          `it stops at block ${read.block}, before this wallet's last transaction in block ${minBlock}`,
+          `it stops at block ${read.block}, and the chain is past block ${minBlock}`,
         );
       return read;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  async #takeRows(): Promise<void> {
+    const { rows, log } = this.#deps;
+    if (rows === undefined || this.#rowsTaken) return;
+    this.#rowsTaken = true;
+    try {
+      await this.#logs.take(await rows());
+    } catch (cause) {
+      log(`  the file of older rows is away (${shortReason(cause)})`);
     }
   }
 
@@ -629,6 +654,7 @@ export class HowlClient {
     minBlock: number,
   ): Promise<{ block: number; checked: CheckedHistory }> {
     const { config, logSpan, receiptPollMs } = this.#deps;
+    await this.#takeRows();
     for (let read = 1; ; read++) {
       const block = await this.#headAtLeast(minBlock);
       const logs =
@@ -828,7 +854,7 @@ export class HowlClient {
       throw new ClientError(
         "RACE",
         "the note was newer than the pool's last saved root, and a new root is saved now",
-        { leafCount: leafCount.toString() },
+        { leafCount: leafCount.toString(), [ROOT_SAVED]: "yes" },
       );
     }
     const [savedAt] = await this.#view<[bigint]>("rootStamp", [root], "latest");
@@ -1071,11 +1097,17 @@ export class HowlClient {
 
   /** Runs `action` again on a fresh sync when another user's transaction moved the state it was built on. */
   async #retrying<T>(what: string, action: () => Promise<T>): Promise<T> {
+    let saves = 0;
     for (let attempt = 1; ; attempt++) {
       try {
         return await action();
       } catch (err) {
         if (!(err instanceof ClientError) || err.code !== "RACE") throw err;
+        // The wallet's own step, not a lost race: it costs no attempt.
+        if (ROOT_SAVED in err.context && saves++ < RACE_ATTEMPTS) {
+          attempt--;
+          continue;
+        }
         if (attempt >= RACE_ATTEMPTS)
           throw new ClientError(
             "RACE",

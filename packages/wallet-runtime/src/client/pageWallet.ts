@@ -76,6 +76,14 @@ export async function openPageWallet(
         throw new ClientError("CONFIG", `the page has no answer for ${name}`);
     }
   });
+  const close = (why: string): void => {
+    worker.terminate();
+    wallet.break(new ClientError("CONFIG", why));
+  };
+  // A browser can keep a page the user left, with its worker and the wallet's lock; no other tab could open the wallet.
+  globalThis.addEventListener?.("pagehide", () =>
+    close("the wallet closed when the page was left; reload the page"),
+  );
   worker.addEventListener("error", ({ message }) =>
     wallet.break(
       new ClientError(
@@ -115,11 +123,11 @@ export async function openPageWallet(
       sendPending: () => wallet.ask("sendPending") as Promise<Sent>,
       close: async () => {
         await wallet.ask("close");
-        worker.terminate();
+        close("the wallet is closed");
       },
     };
   } catch (cause) {
-    worker.terminate();
+    close("the wallet did not open");
     throw cause;
   }
 }

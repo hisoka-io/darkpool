@@ -60,6 +60,13 @@ type NoteCircuit = keyof typeof CIRCUITS;
 /** Threads past this add little to a circuit of this size and cost memory. */
 export const MAX_BROWSER_THREADS = 8;
 
+/** A proof takes seconds even on a slow phone. bb.js does not say when its worker is gone: past this it is. */
+export const ANSWER_TIMEOUT_MS = 90_000;
+/** A worker that is gone cannot be stopped either. */
+const CLOSE_TIMEOUT_MS = 5_000;
+/** A host that sends nothing for this long gives way to the next one. */
+const HOST_STALL_MS = 15_000;
+
 /** One pinned chunk covers the five note circuits (log2 15 at most, blinded). */
 const SRS_POINTS = SRS_G1_CHUNK_POINTS;
 const G1_COMPRESSED_POINT_BYTES = 32;
@@ -73,12 +80,63 @@ export interface BrowserProverOptions {
   readonly threads?: number;
   /** Where the reference points are served; the page's own origin works too. Every byte is checked against its pin. */
   readonly srsHosts?: readonly string[];
+  /** How long the worker may take over one proof or its start before it counts as gone; `ANSWER_TIMEOUT_MS` unless set. */
+  readonly answerTimeoutMs?: number;
 }
 
 const hex = (bytes: ArrayBuffer): string =>
   Array.from(new Uint8Array(bytes), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
+
+/** Settles with `work`, or fails once `ms` pass without it. */
+function within<T>(
+  work: Promise<T>,
+  ms: number,
+  late: () => Error,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(late()), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** The first `bytes` of `url`, given up when the host goes quiet. */
+async function firstBytes(
+  url: string,
+  bytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const stop = new AbortController();
+  const quiet = () => new Error(`nothing for ${HOST_STALL_MS} ms`);
+  try {
+    const res = await within(
+      fetch(url, {
+        headers: { Range: `bytes=0-${bytes - 1}` },
+        signal: stop.signal,
+      }),
+      HOST_STALL_MS,
+      quiet,
+    );
+    if (!res.ok || res.body === null) throw new Error(`HTTP ${res.status}`);
+    const body = new Uint8Array(bytes);
+    const reader = res.body.getReader();
+    let got = 0;
+    while (got < bytes) {
+      const { done, value } = await within(reader.read(), HOST_STALL_MS, quiet);
+      if (done) break;
+      // A host that ignores the range sends the whole file, which starts with the same bytes.
+      const part = value.subarray(0, bytes - got);
+      body.set(part, got);
+      got += part.length;
+    }
+    return body.subarray(0, got);
+  } finally {
+    stop.abort();
+  }
+}
 
 /** One pinned SRS file: from the page's cache, else from the first host that serves the pinned bytes. */
 async function pinnedFile(
@@ -104,15 +162,7 @@ async function pinnedFile(
   for (const host of hosts) {
     const url = `${host}/${file}`;
     try {
-      const res = await fetch(url, {
-        headers: { Range: `bytes=0-${bytes - 1}` },
-      });
-      if (!res.ok) {
-        failures.push(`${url}: HTTP ${res.status}`);
-        continue;
-      }
-      // A host that ignores the range serves the whole file, which starts with the same bytes.
-      const body = new Uint8Array((await res.arrayBuffer()).slice(0, bytes));
+      const body = await firstBytes(url, bytes);
       if (await matches(body)) {
         await cache?.put(key, new Response(body)).catch(() => undefined);
         return body;
@@ -130,12 +180,32 @@ async function pinnedFile(
   );
 }
 
+/** One run of the prover's worker: `ended` fails when it is closed or given up. */
+class Life {
+  end: (why: Error) => void = () => undefined;
+  readonly ended = new Promise<never>((_, reject) => {
+    this.end = reject;
+  });
+
+  constructor() {
+    this.ended.catch(() => undefined);
+  }
+}
+
+const noAnswer = (what: string, ms: number): Error =>
+  new Error(`${what}: the prover gave no answer in ${ms / 1000} s; try again`);
+
 export class BrowserProver {
   readonly #options: BrowserProverOptions;
   #ready: Promise<Barretenberg> | null = null;
+  #life = new Life();
 
   constructor(options: BrowserProverOptions) {
     this.#options = options;
+  }
+
+  get #answerMs(): number {
+    return this.#options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS;
   }
 
   async #start(): Promise<Barretenberg> {
@@ -150,15 +220,25 @@ export class BrowserProver {
       pinnedFile("g2.dat", 128, SRS_G2_SHA256, hosts),
       this.#options.noirWasm(),
     ]);
-    const api = await Barretenberg.new({
-      backend: BackendType.WasmWorker,
-      threads:
-        this.#options.threads ??
-        Math.min(navigator.hardwareConcurrency || 1, MAX_BROWSER_THREADS),
-      skipSrsInit: true,
-    });
-    await api.srsInitSrs({ pointsBuf: g1, numPoints: SRS_POINTS, g2Point: g2 });
-    return api;
+    const threads =
+      this.#options.threads ??
+      Math.min(navigator.hardwareConcurrency || 1, MAX_BROWSER_THREADS);
+    const running = (async () => {
+      const api = await Barretenberg.new({
+        backend: BackendType.WasmWorker,
+        threads,
+        skipSrsInit: true,
+      });
+      await api.srsInitSrs({
+        pointsBuf: g1,
+        numPoints: SRS_POINTS,
+        g2Point: g2,
+      });
+      return api;
+    })();
+    return within(running, this.#answerMs, () =>
+      noAnswer("start", this.#answerMs),
+    );
   }
 
   /** Downloads and starts everything a proof needs, once; call it when the page opens so the first proof is warm.
@@ -168,23 +248,50 @@ export class BrowserProver {
   }
 
   #api(): Promise<Barretenberg> {
-    this.#ready ??= this.#start().catch((err: unknown) => {
-      this.#ready = null;
-      throw err;
-    });
-    return this.#ready;
+    if (this.#ready === null) {
+      const ready = this.#start();
+      this.#ready = ready;
+      ready.catch(() => {
+        if (this.#ready === ready) this.#ready = null;
+      });
+    }
+    return Promise.race([this.#ready, this.#life.ended]);
+  }
+
+  /** Fails what runs in the worker and lets go of it, so the next proof starts a new one. */
+  #leave(why: Error): Promise<Barretenberg> | null {
+    const ready = this.#ready;
+    this.#ready = null;
+    this.#life.end(why);
+    this.#life = new Life();
+    return ready;
   }
 
   async #prove(name: NoteCircuit, inputs: InputMap): Promise<ProofData> {
     const api = await this.#api();
     const circuit = CIRCUITS[name] as unknown as CompiledCircuit;
     const backend = new UltraHonkBackend(circuit.bytecode, api);
-    let proof: Awaited<ReturnType<typeof backend.generateProof>>;
-    let verified: boolean;
-    try {
+    const work = (async () => {
       const { witness } = await new Noir(circuit).execute(inputs);
-      proof = await backend.generateProof(witness, { verifierTarget: "evm" });
-      verified = await backend.verifyProof(proof, { verifierTarget: "evm" });
+      const proof = await backend.generateProof(witness, {
+        verifierTarget: "evm",
+      });
+      const verified = await backend.verifyProof(proof, {
+        verifierTarget: "evm",
+      });
+      return { proof, verified };
+    })();
+    let made: Awaited<typeof work>;
+    try {
+      made = await within(
+        Promise.race([work, this.#life.ended]),
+        this.#answerMs,
+        () => {
+          const late = noAnswer(name, this.#answerMs);
+          void this.#leave(late);
+          return late;
+        },
+      );
     } catch (err) {
       throw new ProofError(
         name,
@@ -192,6 +299,7 @@ export class BrowserProver {
         err,
       );
     }
+    const { proof, verified } = made;
     if (!verified) throw new UnverifiedProofError(name);
     return { proof: proof.proof, publicInputs: proof.publicInputs, verified };
   }
@@ -207,10 +315,14 @@ export class BrowserProver {
   withdraw = async (w: WithdrawWitness): Promise<ProofData> =>
     this.#prove("withdraw", withdrawInputs(w));
 
-  /** Stops the worker and frees its memory. The next proof starts it again. */
+  /** Stops the worker and frees its memory; a proof in hand fails. The next proof starts it again. */
   async close(): Promise<void> {
-    const ready = this.#ready;
-    this.#ready = null;
-    if (ready !== null) await (await ready).destroy();
+    const ready = this.#leave(new Error("the prover was closed"));
+    if (ready === null) return;
+    await within(
+      ready.then((api) => api.destroy()),
+      CLOSE_TIMEOUT_MS,
+      () => noAnswer("close", CLOSE_TIMEOUT_MS),
+    ).catch(() => undefined);
   }
 }

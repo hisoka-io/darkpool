@@ -11,6 +11,7 @@ import type {
 } from "./client.js";
 import { DEFAULT_LOG_SPAN } from "./config.js";
 import { ClientError } from "./errors.js";
+import type { PoolRows } from "./history.js";
 import type { HowlNetwork } from "./networks.js";
 import { HowlWallet, type WalletProgress } from "./wallet.js";
 
@@ -30,6 +31,8 @@ export interface BrowserWalletOptions {
   readonly submitter?: SubmitterPort;
   /** Serves the pool's rows privately, for example Raven. */
   readonly history?: ClientHistorySource;
+  /** The pool's older rows, for example a file the page serves (`scripts/pool-rows.mjs` writes it). */
+  readonly rows?: () => Promise<PoolRows>;
   readonly progress?: (at: WalletProgress) => void;
   /** Plain lines for a console; never a secret. */
   readonly log?: (line: string) => void;
@@ -51,8 +54,17 @@ const words = (phrase: string): string =>
 export async function openBrowserWallet(
   options: BrowserWalletOptions,
 ): Promise<BrowserWallet> {
-  const { network, prover, nodes, signer, submitter, history, progress, log } =
-    options;
+  const {
+    network,
+    prover,
+    nodes,
+    signer,
+    submitter,
+    history,
+    rows,
+    progress,
+    log,
+  } = options;
   const phrase = words(options.phrase);
   let seed: SeedRoot;
   try {
@@ -70,13 +82,7 @@ export async function openBrowserWallet(
   let store: BrowserStore | null = null;
   try {
     store = await BrowserStore.open();
-    const kept = await store.loadPhrase();
-    if (kept !== null && kept !== phrase)
-      throw new ClientError(
-        "BAD_INPUT",
-        "this browser keeps another wallet; write its phrase down and forget it first",
-      );
-    if (kept === null) await store.savePhrase(phrase);
+    await store.savePhrase(phrase);
     const chain = Network.from(network.config.chainId);
     const [first, spare] =
       nodes ??
@@ -98,13 +104,14 @@ export async function openBrowserWallet(
       ...(signer === undefined ? {} : { signer }),
       ...(submitter === undefined ? {} : { submitter }),
       ...(history === undefined ? {} : { history }),
+      ...(rows === undefined ? {} : { rows }),
       ...(progress === undefined ? {} : { progress }),
     });
-    const rows = store;
+    const held = store;
     return {
       wallet,
       close: () => {
-        rows.close();
+        held.close();
         release();
       },
     };

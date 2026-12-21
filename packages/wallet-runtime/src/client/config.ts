@@ -24,6 +24,10 @@ export const RACE_ATTEMPTS = 3;
 /** How many times the log is read when its rows do not match the chain: once from the stored rows, then in full. */
 export const HISTORY_READS = 3;
 
+/** How far a history source may trail the wallet's own node. One that stands still further back would show an old
+ *  balance as today's. */
+export const SOURCE_TRAIL_BLOCKS = 5;
+
 /** How long a history source may take before the wallet reads plain logs itself. */
 export const SOURCE_TIMEOUT_MS = 60_000;
 

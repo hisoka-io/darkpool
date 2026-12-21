@@ -226,6 +226,20 @@ describe("an account whose node is a block behind", () => {
       else expect((await deposit).minted[0].value).toBe(100n);
     }
   });
+
+  it("has the action built again when it did not answer before sending", async () => {
+    const { chain, wallet } = await shielded();
+    let silent = 0;
+    wallet.own.fault = {
+      refuse: (method) =>
+        method === "eth_call" && silent++ < 1
+          ? new Error("request timeout")
+          : null,
+    };
+    await wallet.client.withdraw(await only(wallet), 40n, RELAYER);
+    expect(chain.balanceOf(SIM_TOKEN, RELAYER)).toBe(40n);
+    expect(silent).toBeGreaterThan(1);
+  });
 });
 
 describe("a relayer that fails", () => {

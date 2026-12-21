@@ -126,7 +126,14 @@ export class DirectSubmitter implements SubmitterPort {
         "latest",
       ]);
     } catch (cause) {
-      const errorName = errorNameOf(revertData(cause));
+      const data = revertData(cause);
+      if (data === null && !/revert/i.test(nodeReason(cause)))
+        return {
+          status: "not-sent",
+          stage: "node",
+          detail: `the node did not run the call first: ${nodeReason(cause)}`,
+        };
+      const errorName = errorNameOf(data);
       return {
         status: "not-sent",
         stage: "simulation",

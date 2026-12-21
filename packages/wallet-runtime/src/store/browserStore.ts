@@ -29,7 +29,21 @@ function openDatabase(name: string): Promise<IDBDatabase> {
     open.result.createObjectStore(ROWS);
     open.result.createObjectStore(KEYS);
   };
-  return request(open);
+  return new Promise((resolve, reject) => {
+    open.onblocked = () =>
+      reject(
+        new WalletRuntimeError(
+          "STORE_LOCKED",
+          "another tab of this browser holds the wallet's storage; close it and try again",
+        ),
+      );
+    open.onerror = () => reject(open.error ?? new Error("IndexedDB: no open"));
+    open.onsuccess = () => {
+      // Another tab that deletes or upgrades the database would wait for this one for ever.
+      open.result.onversionchange = () => open.result.close();
+      resolve(open.result);
+    };
+  });
 }
 
 /**
@@ -72,10 +86,19 @@ export class BrowserStore implements RuntimeStore {
     this.db.close();
   }
 
+  /** Empties every wallet's rows and leaves the phrase. */
+  async clear(): Promise<void> {
+    const tx = this.db.transaction(ROWS, "readwrite", { durability: "strict" });
+    const done = committed(tx);
+    tx.objectStore(ROWS).clear();
+    await done;
+  }
+
   /**
-   * The recovery phrase, sealed in this browser under a key IndexedDB holds and will not export: it opens only here,
-   * and a copy of the rows alone does not give it away. Anyone who can run code on this page's origin can still ask
-   * for it, so this is for testnet wallets.
+   * Keeps the recovery phrase in this browser, encrypted under a key no script can export. It guards against a glance
+   * at the storage and no more: whoever runs code on this page's origin can ask for the phrase, and whoever copies this
+   * browser's files can decrypt it, for a while also after it is forgotten. So this is for testnet wallets. A browser
+   * keeps one phrase: a second one is refused until the first is forgotten.
    */
   async savePhrase(phrase: string): Promise<void> {
     const key = await crypto.subtle.generateKey(
@@ -91,8 +114,20 @@ export class BrowserStore implements RuntimeStore {
     );
     const tx = this.db.transaction(KEYS, "readwrite", { durability: "strict" });
     const done = committed(tx);
-    tx.objectStore(KEYS).put({ key, iv, sealed }, PHRASE);
-    await done;
+    tx.objectStore(KEYS).add({ key, iv, sealed }, PHRASE);
+    try {
+      await done;
+    } catch (cause) {
+      const kept = await this.loadPhrase();
+      if (kept === null) throw cause;
+      if (kept !== phrase)
+        throw new WalletRuntimeError(
+          "STORE_LOCKED",
+          "this browser keeps another wallet; write its phrase down and forget it first",
+          {},
+          cause,
+        );
+    }
   }
 
   /** The saved phrase, or null when this browser holds none. */
