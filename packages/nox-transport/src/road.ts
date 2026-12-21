@@ -13,8 +13,8 @@ export interface JsonRequest {
   /** Times the request may leave. A spend gets 1. */
   readonly tries: 1 | 2;
   readonly timeoutMs: number;
-  /** Whether an answer's body says "not now", for servers that say it under HTTP 200. */
-  readonly notNow?: (body: unknown) => boolean;
+  /** Reads a refusal a server puts in its answer's body: `later` when another try may do better, `no` when not. */
+  readonly refusal?: (body: unknown) => "later" | "no" | null;
 }
 
 export interface JsonAnswer {
@@ -49,9 +49,11 @@ export async function askJson(
     } finally {
       clearTimeout(slow);
     }
-    const later =
-      RETRY_LATER.has(answer.status) || request.notNow?.(answer.body) === true;
-    report(later || answer.status === 403 ? "refusing" : "ok");
+    const refusal = request.refusal?.(answer.body) ?? null;
+    const later = RETRY_LATER.has(answer.status) || refusal === "later";
+    report(
+      later || refusal === "no" || answer.status === 403 ? "refusing" : "ok",
+    );
     if (later && left > 0) continue;
     if (answer.body === undefined)
       throw new TransportError(

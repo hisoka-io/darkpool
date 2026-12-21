@@ -27,7 +27,12 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
-      input: ["road/index.html", "road/sync.html", "road/open.html"],
+      input: [
+        "road/index.html",
+        "road/sync.html",
+        "road/open.html",
+        "road/break.html",
+      ],
     },
   },
   worker: { format: "es", plugins: () => [localSetupPoints()] },

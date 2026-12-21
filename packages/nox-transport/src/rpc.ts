@@ -20,12 +20,36 @@ const BATCH = 10;
  */
 const NOT_NOW = new Set([4444, -32005]);
 
-const notNow = (body: unknown): boolean =>
-  (Array.isArray(body) ? body : [body]).some((answer) =>
-    NOT_NOW.has(
-      (answer as { error?: { code?: number } } | null)?.error?.code ?? 0,
-    ),
-  );
+/** Codes that speak of the call itself; an answer with revert data does too. Any other error is the server's own. */
+const ABOUT_THE_CALL = new Set([3, -32600, -32601, -32602]);
+
+function refusal(body: unknown): "later" | "no" | null {
+  let worst: "no" | null = null;
+  for (const answer of (Array.isArray(body) ? body : [body]) as RpcAnswer[]) {
+    const error = answer?.error;
+    if (error === undefined || error === null) continue;
+    const code = Number(error.code);
+    if (NOT_NOW.has(code)) return "later";
+    const aboutTheCall =
+      ABOUT_THE_CALL.has(code) ||
+      typeof error.data === "string" ||
+      /revert/i.test(String(error.message));
+    if (!aboutTheCall) worst = "no";
+  }
+  return worst;
+}
+
+interface RpcAnswer {
+  readonly result?: unknown;
+  readonly error?: {
+    readonly code?: unknown;
+    readonly message?: unknown;
+    readonly data?: unknown;
+  } | null;
+}
+
+const nodeError = (error: NonNullable<RpcAnswer["error"]>) =>
+  new RpcNodeError(Number(error.code), String(error.message), error.data);
 
 /** One RPC server at the end of one road. */
 export class RpcServer {
@@ -46,16 +70,8 @@ export class RpcServer {
   ): Promise<unknown> => {
     const payload = { jsonrpc: "2.0", id: this.#nextId++, method, params };
     const answer = await this.exchange(payload);
-    const { result, error } = answer as {
-      result?: unknown;
-      error?: { code?: unknown; message?: unknown; data?: unknown };
-    };
-    if (error !== undefined && error !== null)
-      throw new RpcNodeError(
-        Number(error.code),
-        String(error.message),
-        error.data,
-      );
+    const { result, error } = answer as RpcAnswer;
+    if (error !== undefined && error !== null) throw nodeError(error);
     if (result === undefined)
       throw new TransportError(
         "bad-answer",
@@ -81,7 +97,7 @@ export class RpcServer {
     const answer = await askJson(
       this.road,
       this.url,
-      { method: "POST", body, tries, timeoutMs: READ_TIMEOUT_MS, notNow },
+      { method: "POST", body, tries, timeoutMs: READ_TIMEOUT_MS, refusal },
       this.report,
     );
     return answer.body;
@@ -93,7 +109,8 @@ export class RpcServer {
       2,
     )
       .then((answer) => {
-        const { result } = answer as { result?: unknown };
+        const { result, error } = answer as RpcAnswer;
+        if (error !== undefined && error !== null) throw nodeError(error);
         if (typeof result !== "string" || BigInt(result) !== this.chainId)
           throw new TransportError(
             "wrong-chain",

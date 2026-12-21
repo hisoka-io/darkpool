@@ -258,6 +258,26 @@ describe("errors", () => {
     }
   });
 
+  it("a server's own refusal shows in the status; a revert does not", async () => {
+    for (const [error, shown] of [
+      [{ code: -32000, message: "Unauthorized" }, true],
+      [{ code: 3, message: "x", data: "0x" }, false],
+      [{ code: -32000, message: "execution reverted" }, false],
+    ] as const) {
+      const { transport } = open({}, (s) =>
+        s.body?.method === "eth_call"
+          ? { json: { id: s.body.id, error } }
+          : undefined,
+      );
+      const states: string[] = [];
+      transport.subscribe((s) => states.push(s.rpc[0]!));
+      await expect(transport.rpc("eth_call", [])).rejects.toMatchObject({
+        code: error.code,
+      });
+      expect(states.includes("refusing")).toBe(shown);
+    }
+  });
+
   it("a batch refused with one error object rejects each of its calls with that error", async () => {
     const { transport } = open({}, (s) =>
       Array.isArray(s.body)
