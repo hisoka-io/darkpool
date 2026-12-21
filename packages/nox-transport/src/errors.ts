@@ -5,7 +5,7 @@ export type TransportErrorCode =
   | "refused"
   | "bad-answer"
   | "wrong-chain"
-  /** No exit opened a connection for the request, so it never left. */
+  /** No exit opened a connection to the server, so the request never left. */
   | "unsent"
   | "closed";
 

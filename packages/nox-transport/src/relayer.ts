@@ -82,11 +82,11 @@ const LANDING_MS = 180_000;
 /** Time the relayer gets to say what became of a call whose answer was lost. */
 const LOST_MS = 60_000;
 
-const NOTHING_LEFT: SubmissionOutcome = {
+const nothingLeft = (detail: string): SubmissionOutcome => ({
   status: "not-sent",
   stage: "network",
-  detail: "no way through the mixnet answers, so nothing was sent",
-};
+  detail,
+});
 
 export class RelayerClient implements SubmitterPort {
   readonly sender = "relayer";
@@ -128,7 +128,8 @@ export class RelayerClient implements SubmitterPort {
     call: PoolCall,
     _context: SubmissionContext,
   ): Promise<SubmissionOutcome> {
-    if (!(await this.deps.roadSettled())) return NOTHING_LEFT;
+    if (!(await this.deps.roadSettled()))
+      return nothingLeft("the mixnet does not answer, so nothing was sent");
     this.#spends++;
     try {
       this.deps.spend("sending");
@@ -144,10 +145,10 @@ export class RelayerClient implements SubmitterPort {
           return await this.#landed(txHash, true);
         } catch (cause) {
           if (cause instanceof RelayerRefusal) return refusal(cause);
-          const unsent =
-            cause instanceof TransportError && cause.code === "unsent";
-          if (!unsent) return await this.#landed(keccak256(call.data), false);
-          if (again || !(await this.deps.roadSettled())) return NOTHING_LEFT;
+          if (!(cause instanceof TransportError && cause.code === "unsent"))
+            return await this.#landed(keccak256(call.data), false);
+          if (again || !(await this.deps.roadSettled()))
+            return nothingLeft(cause.message);
         }
       }
     } finally {

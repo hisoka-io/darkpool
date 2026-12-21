@@ -181,6 +181,31 @@ describe("when the worker has no exit left", () => {
     expect(workers[0]!.closed()).toBe(1);
   });
 
+  it("a server that no exit can reach: never sent, and the worker stays", async () => {
+    const { road, workers, states } = setUp([
+      () =>
+        new Error(
+          "TunnelRejectedError: The tunnel exit refused seq 0: ConnectFailed",
+        ),
+    ]);
+    await road.ready;
+    await expect(road.fetch(URL_A, LANE)).rejects.toMatchObject({
+      code: "unsent",
+    });
+    expect(workers).toHaveLength(1);
+    expect(states).toEqual(["ready"]);
+  });
+
+  it("a refusal after the tunnel opened may have left", async () => {
+    const { road } = setUp([
+      () =>
+        new Error(
+          "TunnelRejectedError: The tunnel exit refused seq 1: UpstreamClosed",
+        ),
+    ]);
+    await expect(road.fetch(URL_A, LANE)).rejects.toThrow(/seq 1/);
+  });
+
   it("any other failure may have left, so it is the caller's", async () => {
     const { road, workers } = setUp([
       () =>
