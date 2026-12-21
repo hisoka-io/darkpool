@@ -6,6 +6,8 @@ export const RUNTIME_ERROR_CODES = [
   "HEAD_REORGED",
   "REORG_TOO_DEEP",
   "PUBLIC_INPUT_MISMATCH",
+  "STORE_LOCKED",
+  "STORE_UNREADABLE",
 ] as const;
 
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];

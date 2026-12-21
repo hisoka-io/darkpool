@@ -3,6 +3,7 @@ import "./globals.js";
 
 const CHECKS = {
   prover: () => import("./prover.js"),
+  store: () => import("./store.js"),
 };
 
 const query = new URLSearchParams(location.search);

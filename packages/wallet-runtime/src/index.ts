@@ -5,6 +5,7 @@ export type { JsonRpc, BlockId, BlockRef } from "./chain/rpc.js";
 export * from "./chain/chainReader.js";
 export * from "./chain/logs.js";
 export * from "./store/runtimeStore.js";
+export * from "./store/sealedStore.js";
 export * from "./spend/entropy.js";
 export * from "./submit/ports.js";
 export * from "./submit/direct.js";

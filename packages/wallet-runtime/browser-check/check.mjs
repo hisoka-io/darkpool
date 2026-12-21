@@ -1,12 +1,13 @@
 // Runs the browser checks in headless Chromium. Needs a workspace build (`pnpm build`), `npm ci` here, and native
 // nargo artifacts plus bb 5.3.0 (BB_NATIVE_PATH) for the prover check.
 //
-// Usage: node check.mjs prover
+// Usage: node check.mjs prover|store
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -176,7 +177,102 @@ async function prover(browser) {
   if (accepted !== 10 || refused !== 10) throw new Error("prover check failed");
 }
 
-const CHECKS = { prover };
+const PHRASE_WORDS =
+  "legal winner thank year wave sausage worth useful yellow".split(" ");
+const PRIVATE_NUMBERS = ["1234567890123456", "9876543210987654"];
+
+/** Everything under `dir`, as bytes read one to one into a string. */
+function bytesUnder(dir) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((f) => f.isFile())
+    .map((f) => readFileSync(join(f.parentPath, f.name)).toString("latin1"))
+    .join("\n");
+}
+const holds = (text, secret) =>
+  text.includes(secret) || text.includes([...secret].join("\0"));
+
+/** The store across a reload, a second tab, a tab killed inside a write, and a dump. PLANT=1 stores rows unsealed and
+ *  writes them one transaction each, and must fail. */
+async function store() {
+  const plant = process.env.PLANT === "1" ? "&plant" : "";
+  const profile = mkdtempSync(join(tmpdir(), "howl-store-check-"));
+  const site = await serve(true, PORT);
+  const at = (step) => `${site.url}?check=store&step=${step}`;
+  const failures = [];
+  const expect = (what, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    console.log(`${ok ? "ok  " : "FAIL"} ${what}: ${JSON.stringify(got)}`);
+    if (!ok) failures.push(what);
+  };
+  let browser = await chromium.launchPersistentContext(profile);
+  try {
+    const written = await open(browser, `${at("write")}${plant}`);
+    const leaked = [...PHRASE_WORDS, ...PRIVATE_NUMBERS].filter((s) =>
+      holds(written.value, s),
+    );
+    expect(
+      "words of the phrase, the nullifier or the payee in a dump",
+      leaked,
+      [],
+    );
+    expect(
+      "the phrase key can leave the browser",
+      written.value.includes("extractable true"),
+      false,
+    );
+    await written.page.close();
+    if (plant === "")
+      expect(
+        "read back after a reload",
+        (await open(browser, at("read"))).value,
+        {
+          phrase:
+            "legal winner thank year wave sausage worth useful legal winner thank yellow",
+          attempt: "memo",
+          addresses: 3,
+        },
+      );
+
+    const first = await open(browser, at("hold"));
+    expect(
+      "a second tab",
+      (await open(browser, at("second"))).value,
+      "STORE_LOCKED",
+    );
+    await first.page.close();
+    expect(
+      "a new tab once the first is gone",
+      (await open(browser, at("hold"))).value,
+      "held",
+    );
+
+    const doomed = await browser.newPage();
+    await doomed.goto(`${at("kill")}${plant}`);
+    await doomed.waitForFunction(() => window.halfway === true);
+    await doomed.goto("chrome://crash").catch(() => undefined);
+    await browser.close();
+    browser = await chromium.launchPersistentContext(profile);
+    const { value: seen } = await open(browser, at("after"));
+    expect("rows after a tab was killed inside setMany", seen, {
+      old: 50,
+      new: 0,
+    });
+    await browser.close();
+    const disk = bytesUnder(join(profile, "Default", "IndexedDB"));
+    expect(
+      "the same words in the files on disk",
+      [...PHRASE_WORDS, ...PRIVATE_NUMBERS].filter((s) => holds(disk, s)),
+      [],
+    );
+  } finally {
+    await browser.close().catch(() => undefined);
+    site.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+  if (failures.length > 0) throw new Error(failures.join("; "));
+}
+
+const CHECKS = { prover, store };
 const name = process.argv[2];
 if (CHECKS[name] === undefined) {
   console.error(`usage: node check.mjs ${Object.keys(CHECKS).join("|")}`);

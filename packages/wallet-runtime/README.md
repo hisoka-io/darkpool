@@ -13,6 +13,10 @@ of a proven action to DarkPool.
 - `DirectSubmitter` simulates the call first, so a call the pool would refuse comes back with the pool's error name
   and is never broadcast, then sends it with the gas estimate plus the checkpoint headroom and waits for its receipt.
 
+- `RuntimeStore` is the wallet's durable storage. `BrowserStore` keeps it in IndexedDB, each batch one transaction, and
+  `holdWallet` lets one tab at a time use a wallet. `SealedStore` goes over it for private rows: AES-GCM under a key
+  expanded from the seed's state key, with row names that show neither a nullifier nor a payee.
+
 `validateChainConfig` takes every value from app config; `HARDHAT_CHAIN_CONFIG` is the one preset, for a local chain.
 Note discovery, restore and transaction planning live in `@hisoka/wallets` (`/state`, `/tx`).
 
@@ -25,7 +29,7 @@ runs deposit, a transfer to a diversified address, split, join, withdraw and a k
 second client from the seed alone and checks the restore against every note the run minted.
 `@hisoka/wallet-runtime/browser` is the same client for a page: `scripts/browser-bundle.mjs` bundles it for a browser
 target with the shims of `packages/wallets/browser-shims`, and `@hisoka/prover/browser` is the prover that goes with it.
-`browser-check/` runs both in a real Chromium (`npm ci`, then `node check.mjs prover`): its `vite.config.js` holds the
+`browser-check/` runs both in a real Chromium (`npm ci`, then `node check.mjs prover` or `store`): its `vite.config.js` holds the
 bundler settings a page needs. The command line is its own entry,
 `@hisoka/wallet-runtime/cli`; `packages/evm-contracts/scripts/howl-client.ts` runs it (`status`, `path`) with
 `@hisoka/prover` proving locally; the local deploy rehearsal runs it before and after a keystore failover. The command line acts on any chain
