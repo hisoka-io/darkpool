@@ -16,14 +16,17 @@ import {
 import { readCall, type RelayedCall } from "./call.js";
 import { type RelayerConfig, SEPOLIA_CHAIN_ID } from "./config.js";
 import { Refusal } from "./refusal.js";
+import { isRevert } from "./rpc.js";
 import type { Sent, Store } from "./store.js";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** Simulations that may run at once; a caller past them is told to come back. */
 const MAX_IN_HAND = 16;
-/** A price this many times the present one still lands if the price climbs before the next blocks. */
+/** What a transaction is booked at until it lands: the base fee may climb this many times over before it does. */
 const PRICE_ROOM = 4n;
+const LEAST_TIP_WEI = 1_000_000n;
+const MOST_TIP_WEI = 100_000_000n;
 const RECEIPT_POLL_MS = 3_000;
 const RECEIPT_TIMEOUT_MS = 180_000;
 /** Refusals kept for a caller whose answer was lost. */
@@ -270,9 +273,16 @@ export class Relayer {
     kind: Sent["kind"],
     keys: readonly string[],
   ): Promise<string> {
+    // The submitter reports a revert it cannot name and a server's silence alike; the caller must tell them apart.
+    let refused = false;
+    const rpc: JsonRpc = (method, params) =>
+      this.deps.rpc(method, params).catch((cause: unknown) => {
+        refused ||= isRevert(cause);
+        throw cause;
+      });
     return new Promise((resolve, reject) => {
       const submitter = new DirectSubmitter({
-        rpc: this.deps.rpc,
+        rpc,
         from: this.address,
         sender: "relayer",
         pollIntervalMs: RECEIPT_POLL_MS,
@@ -293,9 +303,15 @@ export class Relayer {
         .then(async (outcome) => {
           if (outcome.status === "not-sent")
             reject(
-              outcome.errorName === undefined
-                ? new Refusal("trouble", `${outcome.stage} failed`, 503)
-                : new Refusal(outcome.errorName, "the pool refuses this call"),
+              outcome.errorName !== undefined
+                ? new Refusal(outcome.errorName, "the pool refuses this call")
+                : refused
+                  ? new Refusal("refused-by-pool", "the pool refuses this call")
+                  : new Refusal(
+                      "trouble",
+                      "the relayer could not reach the chain",
+                      503,
+                    ),
             );
         })
         .catch(reject);
@@ -310,12 +326,16 @@ export class Relayer {
   ): Promise<string> {
     const turn = this.#signing.then(async () => {
       const { config, wallet, store, now } = this.deps;
-      const [count, price] = await Promise.all([
+      const [count, base, tip] = await Promise.all([
         this.#quantity("eth_getTransactionCount", [this.address, "pending"]),
-        this.#price(),
+        this.#baseFee(),
+        this.#tip(),
       ]);
       if (call.gas === undefined) throw new Error("the call has no gas limit");
-      const wei = call.gas * price;
+      const price = base * PRICE_ROOM + tip;
+      const wei =
+        call.gas *
+        (price < config.maxGasPriceWei ? price : config.maxGasPriceWei);
       if (store.weiSince(now() - DAY) + wei > config.maxWeiPerDay)
         throw new Refusal("paused", "today's gas money is used", 503);
       const nonce = Math.max(Number(count), this.#nextNonce);
@@ -329,7 +349,7 @@ export class Relayer {
           value: call.value ?? 0n,
           gasLimit: call.gas,
           maxFeePerGas: config.maxGasPriceWei,
-          maxPriorityFeePerGas: await this.#tip(),
+          maxPriorityFeePerGas: tip,
         }),
       );
       const txHash = signed.hash!;
@@ -394,28 +414,29 @@ export class Relayer {
       return "this hour's spends are used";
     if (store.weiSince(now() - DAY) >= config.maxWeiPerDay)
       return "today's gas money is used";
-    if ((await this.#basePrice()) > config.maxGasPriceWei)
+    if ((await this.#baseFee()) + MOST_TIP_WEI > config.maxGasPriceWei)
       return "gas costs more than this relayer pays";
     if ((await this.#balance(this.address)) < config.maxGasPriceWei * 100_000n)
       return "the relayer is out of gas money";
     return null;
   }
 
-  async #basePrice(): Promise<bigint> {
-    return this.#quantity("eth_gasPrice", []);
+  async #baseFee(): Promise<bigint> {
+    const block = (await this.deps.rpc("eth_getBlockByNumber", [
+      "latest",
+      false,
+    ])) as { baseFeePerGas: string };
+    return BigInt(block.baseFeePerGas);
   }
 
-  /** What one unit of gas is booked at until the transaction lands. */
-  async #price(): Promise<bigint> {
-    const { maxGasPriceWei } = this.deps.config;
-    const roomy = (await this.#basePrice()) * PRICE_ROOM;
-    return roomy < maxGasPriceWei ? roomy : maxGasPriceWei;
-  }
-
+  /** The server's own suggestion, within bounds: some suggest nothing, some a thousand times what the chain asks. */
   async #tip(): Promise<bigint> {
-    const { maxGasPriceWei } = this.deps.config;
     const tip = await this.#quantity("eth_maxPriorityFeePerGas", []);
-    return tip < maxGasPriceWei ? tip : maxGasPriceWei;
+    return tip < LEAST_TIP_WEI
+      ? LEAST_TIP_WEI
+      : tip > MOST_TIP_WEI
+        ? MOST_TIP_WEI
+        : tip;
   }
 
   async #leavesWait(): Promise<boolean> {

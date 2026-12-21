@@ -41,7 +41,7 @@ async function ask(
 }
 
 /** What an EVM node says when the call itself reverts; any other error is the server's own trouble. */
-const reverted = (cause: unknown): boolean =>
+export const isRevert = (cause: unknown): boolean =>
   cause instanceof RpcError &&
   (cause.code === 3 ||
     typeof cause.data === "string" ||
@@ -55,7 +55,7 @@ export function rpcOver(urls: readonly string[]): JsonRpc {
       try {
         return await ask(url, method, params);
       } catch (cause) {
-        if (reverted(cause)) throw cause;
+        if (isRevert(cause)) throw cause;
         last = cause;
       }
     }
