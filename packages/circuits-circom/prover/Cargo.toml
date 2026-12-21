@@ -1,0 +1,27 @@
+[package]
+name = "howl-circom-prover"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Groth16 on BLS12-381 for circom circuits: reads .r1cs and .wtns, proves with arkworks, writes an EIP-2537 Solidity verifier"
+publish = false
+
+[dependencies]
+ark-bls12-381 = { version = "=0.6.0", default-features = false, features = ["curve"] }
+ark-ec = { version = "=0.6.0", features = ["parallel"] }
+ark-ff = "=0.6.0"
+ark-groth16 = { version = "=0.6.0", default-features = false, features = ["parallel"] }
+ark-poly = "=0.6.0"
+ark-relations = "=0.6.0"
+ark-serialize = "=0.6.0"
+ark-snark = "=0.6.0"
+ark-std = { version = "=0.6.0", features = ["parallel", "getrandom"] }
+blake2 = "=0.10.6"
+hex = "=0.4.3"
+rand = "=0.8.5"
+rayon = "=1.12.0"
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
+
+[profile.release]
+debug = false

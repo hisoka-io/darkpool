@@ -1,0 +1,112 @@
+[
+  {
+    "id": "inverse-unpinned",
+    "target": "probe.circom",
+    "find": "    inv * in === 1;\n",
+    "replace": "",
+    "template": "Wrap",
+    "input": {
+      "in": "3",
+      "flag": "1",
+      "spare": "0"
+    },
+    "forged": {
+      "main.p.inv": "7",
+      "main.out": "7"
+    }
+  },
+  {
+    "id": "flag-not-boolean",
+    "target": "probe.circom",
+    "find": "    flag * (flag - 1) === 0;\n",
+    "replace": "",
+    "template": "Wrap",
+    "input": {
+      "in": "1",
+      "flag": "1",
+      "spare": "0"
+    },
+    "forged": {
+      "main.flag": "2",
+      "main.out": "2"
+    }
+  },
+  {
+    "id": "output-unpinned",
+    "target": "probe.circom",
+    "find": "out <== flag * inv;",
+    "replace": "out <-- flag * inv + 1;",
+    "template": "Wrap",
+    "input": {
+      "in": "1",
+      "flag": "1",
+      "spare": "0"
+    },
+    "forged": {}
+  },
+  {
+    "id": "leaf-template-inverse",
+    "target": "probe.circom",
+    "find": "    inv * in === 1;\n",
+    "replace": "",
+    "template": "Probe",
+    "input": {
+      "in": "5",
+      "flag": "0"
+    },
+    "forged": {
+      "main.in": "0",
+      "main.inv": "0"
+    }
+  },
+  {
+    "id": "swapped-for-a-test-only-template",
+    "target": "probe.circom",
+    "find": "pragma circom 2.2.3;\n",
+    "replace": "pragma circom 2.2.3;\ninclude \"unchecked.circom\";\n",
+    "more": [
+      {
+        "target": "probe.circom",
+        "find": "component p = Probe();",
+        "replace": "component p = Unchecked();"
+      }
+    ],
+    "template": "Wrap",
+    "input": {
+      "in": "3",
+      "flag": "1",
+      "spare": "0"
+    },
+    "forged": {}
+  },
+  {
+    "id": "renamed-signal-left-in-no-constraint",
+    "target": "probe.circom",
+    "find": "    inv * in === 1;\n",
+    "replace": "",
+    "template": "Relay",
+    "input": {
+      "in": "5"
+    },
+    "forged": {
+      "main.in": "0",
+      "main.q.inv": "0",
+      "main.q.out": "0"
+    }
+  },
+  {
+    "id": "renamed-signal-forged-by-its-alias",
+    "target": "probe.circom",
+    "find": "    inv * in === 1;\n",
+    "replace": "",
+    "template": "Relay",
+    "input": {
+      "in": "5"
+    },
+    "forged": {
+      "main.q.in": "0",
+      "main.q.inv": "0",
+      "main.q.out": "0"
+    }
+  }
+]

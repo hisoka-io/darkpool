@@ -1,0 +1,28 @@
+howl-circom-prover
+Licensed under Apache-2.0, as the rest of this repository.
+
+src/groth.rs, src/solidity.rs, src/ceremony.rs, tests/ceremony.rs and the first seven entries of tests/plants.mjs are
+derived from nbls (noir-groth16-bls12-381: nbls/src/groth.rs, nbls/src/r1cs.rs, nbls/src/solidity.rs,
+nbls/src/ceremony.rs, nbls/tests/ceremony.rs and scripts/plants.py), by the same authors, licensed MIT OR Apache-2.0,
+and used here under Apache-2.0.
+
+phase2 (ebfull/phase2, Sean Bowe), MIT OR Apache-2.0. The phase-2 ceremony in src/ceremony.rs follows its
+contribution, proof-of-knowledge and verification logic, through nbls, and reads Zcash's phase1radix2m files in its
+format. https://github.com/ebfull/phase2
+
+Zcash Powers of Tau (BLS12-381), phase-1 files phase1radix2m{n} published by the Electric Coin Company at
+https://download.z.cash/downloads/powersoftau/ . ../scripts/fetch-phase1.mjs downloads them by sha256; they are not
+redistributed here.
+
+arkworks (arkworks-rs: algebra, groth16, relations, snark, std, poly), MIT OR Apache-2.0, Copyright (c) the arkworks
+contributors, provides setup, proving and native verification. https://github.com/arkworks-rs
+
+RustCrypto hashes (blake2, sha2), MIT OR Apache-2.0, and rayon, MIT OR Apache-2.0, are linked for the ceremony's
+transcript hashes, hash-to-curve and parallel loops.
+
+src/circom.rs reads circom's .r1cs files as described by the iden3 R1CS binary format (iden3/r1csfile,
+doc/r1cs_bin_format.md) and .wtns files in the layout circom's witness generators write. No code is taken from
+circom, circomlib, r1csfile or snarkjs.
+
+EIP-2537 (CC0-1.0) gives the precompile addresses, encodings and gas prices the Solidity verifier uses.
+https://eips.ethereum.org/EIPS/eip-2537

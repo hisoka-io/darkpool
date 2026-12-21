@@ -1,0 +1,7 @@
+build/
+.tools/
+__pycache__/
+*.pyc
+keys/**/*.bin
+keys/**/*.json
+!keys/manifest.json

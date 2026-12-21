@@ -1,0 +1,21 @@
+{
+  "name": "@hisoka/circuits-circom",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "hisoka-io",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "lint": "eslint 'test/**/*.ts'",
+    "typecheck": "tsc --noEmit",
+    "setup:ceremony": "node scripts/setup.mjs",
+    "setup:dev": "node scripts/setup-dev.mjs",
+    "check": "node scripts/setup.mjs --check"
+  },
+  "devDependencies": {
+    "circomkit": "0.4.0",
+    "vitest": "1.6.1"
+  }
+}

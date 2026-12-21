@@ -1,0 +1,90 @@
+{
+  "circuits": [
+    {
+      "name": "deposit",
+      "main": "circuits/main/deposit.circom",
+      "publicWords": 12,
+      "constraintCeiling": 4683
+    },
+    {
+      "name": "withdraw",
+      "main": "circuits/main/withdraw.circom",
+      "publicWords": 18,
+      "constraintCeiling": 28871
+    },
+    {
+      "name": "transfer",
+      "main": "circuits/main/transfer.circom",
+      "publicWords": 26,
+      "constraintCeiling": 35772
+    },
+    {
+      "name": "split",
+      "main": "circuits/main/split.circom",
+      "publicWords": 22,
+      "constraintCeiling": 33631
+    },
+    {
+      "name": "join",
+      "main": "circuits/main/join.circom",
+      "publicWords": 16,
+      "constraintCeiling": 39635
+    },
+    {
+      "name": "posting",
+      "main": "circuits/main/posting.circom",
+      "publicWords": 10,
+      "constraintCeiling": 4283
+    },
+    {
+      "name": "keystore_register",
+      "main": "circuits/main/keystore_register.circom",
+      "publicWords": 6,
+      "constraintCeiling": 12181
+    },
+    {
+      "name": "keystore_rotate",
+      "main": "circuits/main/keystore_rotate.circom",
+      "publicWords": 12,
+      "constraintCeiling": 16676
+    },
+    {
+      "name": "rule_deposit",
+      "main": "circuits/main/rule_deposit.circom",
+      "publicWords": 12,
+      "constraintCeiling": 5600
+    },
+    {
+      "name": "rule_withdraw",
+      "main": "circuits/main/rule_withdraw.circom",
+      "publicWords": 18,
+      "constraintCeiling": 29948
+    },
+    {
+      "name": "kage_side",
+      "main": "circuits/main/kage_side.circom",
+      "publicWords": 34,
+      "constraintCeiling": 41066
+    },
+    {
+      "name": "compliance_key",
+      "main": "circuits/main/compliance_key.circom",
+      "publicWords": 2,
+      "constraintCeiling": 20
+    },
+    {
+      "name": "toy_hash",
+      "main": "test/toy/toy_hash.circom",
+      "publicWords": 3,
+      "constraintCeiling": 32,
+      "test": true
+    },
+    {
+      "name": "bus_input",
+      "main": "test/witness/bus_input.circom",
+      "publicWords": 1,
+      "constraintCeiling": 4,
+      "test": true
+    }
+  ]
+}
