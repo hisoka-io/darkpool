@@ -114,6 +114,16 @@ export class WalletRows {
     },
   };
 
+  /** The last block an action of this wallet landed in: a new session reads at least to it. */
+  async landedThrough(): Promise<number> {
+    return Number((await this.store.get("landed.through")) ?? "0");
+  }
+
+  async landedIn(block: number): Promise<void> {
+    if (block > (await this.landedThrough()))
+      await this.store.set("landed.through", block.toString());
+  }
+
   async openAction(): Promise<OpenAction | null> {
     const held = await this.store.get("action");
     if (held === null) return null;

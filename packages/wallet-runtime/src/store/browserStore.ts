@@ -129,9 +129,12 @@ export class BrowserStore implements RuntimeStore {
   }
 }
 
+/** A page that reloads asks again while its old worker is still ending; a tab that keeps the wallet longer holds it. */
+const HANDOVER_MS = 2_000;
+
 /**
  * Holds `name` for this tab until the returned function is called or the tab goes away. A second tab that asks is
- * refused at once, so two tabs never build payments from one wallet's rows.
+ * refused, so two tabs never build payments from one wallet's rows.
  */
 export async function holdWallet(name: string): Promise<() => void> {
   let release: () => void = () => undefined;
@@ -140,21 +143,26 @@ export async function holdWallet(name: string): Promise<() => void> {
   });
   await new Promise<void>((resolve, reject) => {
     navigator.locks
-      .request(`howl.${name}`, { ifAvailable: true }, async (lock) => {
-        if (lock === null) {
-          reject(
-            new WalletRuntimeError(
-              "STORE_LOCKED",
-              "this wallet is open in another tab of this browser; use that tab, or close it and try again",
-              { wallet: name },
-            ),
-          );
-          return;
-        }
-        resolve();
-        await held;
-      })
-      .catch(reject);
+      .request(
+        `howl.${name}`,
+        { signal: AbortSignal.timeout(HANDOVER_MS) },
+        async () => {
+          resolve();
+          await held;
+        },
+      )
+      .catch((cause: unknown) =>
+        reject(
+          (cause as { name?: unknown }).name === "TimeoutError"
+            ? new WalletRuntimeError(
+                "STORE_LOCKED",
+                "this wallet is open in another tab of this browser; use that tab, or close it and try again",
+                { wallet: name },
+                cause,
+              )
+            : cause,
+        ),
+      );
   });
   return release;
 }

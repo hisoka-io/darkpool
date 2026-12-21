@@ -88,8 +88,10 @@ await wallet.connect(
 - `@hisoka/wallet-runtime/fake`: `FakeWallet`, the same calls in memory, for building screens offline. One test holds the
   wallet, the wallet in a worker and the stand-in to the same answers.
 
-`browser-check/` runs the parts in a real Chromium (`npm ci`, then `node check.mjs prover` or `store`); its
-`vite.config.js` holds the bundler settings a page needs. `HOWL_SEPOLIA` is a testnet deployment with test tokens.
+`browser-check/` runs the parts in a real Chromium (`npm ci`, then `node check.mjs prover`, `store` or `live`); its
+`vite.config.js` holds the bundler settings a page needs, and `src/wallet.worker.js` is such a worker. `live` shields, pays
+and cashes out on the deployed Sepolia pool (testnet only) over a local anvil fork with fresh keys; `run-live.mjs` lists
+its settings. `HOWL_SEPOLIA` is a testnet deployment with test tokens.
 
 ## The command line
 

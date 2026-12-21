@@ -77,11 +77,13 @@ import type { SubmissionOutcome, SubmitterPort } from "../submit/ports.js";
 import {
   ACTION_LIFETIME_BLOCKS,
   ACTION_LIFETIME_S,
+  GAS_MARGIN_PERCENT,
   HISTORY_READS,
   type PoolConfig,
   RACE_ATTEMPTS,
   SOURCE_TIMEOUT_MS,
 } from "./config.js";
+import { nodeReason } from "../errors.js";
 import { ClientError } from "./errors.js";
 import {
   type CheckedHistory,
@@ -92,7 +94,7 @@ import {
   shortReason,
 } from "./history.js";
 import { PoolLimits } from "./limits.js";
-import { nodeReason, ReadNodes } from "./nodes.js";
+import { ReadNodes } from "./nodes.js";
 import { type OpenAction, WalletRows } from "./rows.js";
 
 const KEYSTORE_ABI = [
@@ -294,6 +296,20 @@ const LEAF_EVENTS = new Set(
   ),
 );
 
+/** The pool's refusals that a node a block or two behind gives a good action: the saved root it proves against is not
+ *  there yet. A refused gas estimate counts too, since the same call had just passed. */
+const TRAILING = new Set(["InvalidRoot", "RootTimeMismatch"]);
+const trailsBehind = (o: SubmissionOutcome): boolean =>
+  o.status === "not-sent" &&
+  (o.stage === "gas" ||
+    (o.errorName !== undefined && TRAILING.has(o.errorName)));
+
+/** How a token refuses a deposit whose approval the node has not seen. */
+const UNAPPROVED: ReadonlySet<string | undefined> = new Set([
+  "ERC20InsufficientAllowance",
+  "SafeERC20FailedOperation",
+]);
+
 const outcomeText = (o: SubmissionOutcome): string =>
   `${o.status}${"detail" in o ? `: ${o.detail}` : ""}${"reason" in o ? `: ${o.reason}` : ""}`;
 
@@ -401,6 +417,7 @@ export class HowlClient {
       prefixed(store, prefix),
       await SealedStore.open(store, prefix, stateKey),
     );
+    client.#landedThrough = await client.#rows.landedThrough();
     await client.connect(deps.signer ?? null);
     return client;
   }
@@ -897,10 +914,7 @@ export class HowlClient {
         );
       await pause(this.#deps.receiptPollMs);
     }
-    this.#landedThrough = Math.max(
-      this.#landedThrough,
-      await this.#headAtLeast(0),
-    );
+    await this.#sawBlock(await this.#headAtLeast(0));
   }
 
   /** Sends a transaction from the wallet's own account over that account's own node, and waits for its receipt. */
@@ -913,11 +927,8 @@ export class HowlClient {
     await this.#requireOwnNetwork(own);
     let gasLimit: bigint;
     try {
-      gasLimit = await own.node.estimateGas({
-        from: own.from,
-        to,
-        data,
-      });
+      const estimate = await own.node.estimateGas({ from: own.from, to, data });
+      gasLimit = (estimate * (100n + GAS_MARGIN_PERCENT)) / 100n;
     } catch (cause) {
       throw new ClientError(
         "SUBMISSION",
@@ -938,7 +949,7 @@ export class HowlClient {
       const receipt = await tx.wait(1, this.#deps.receiptTimeoutMs);
       if (receipt === null || receipt.status !== 1)
         throw new Error(`receipt status ${String(receipt?.status)}`);
-      this.#landedThrough = Math.max(this.#landedThrough, receipt.blockNumber);
+      await this.#sawBlock(receipt.blockNumber);
       return {
         txHash: tx.hash,
         blockNumber: receipt.blockNumber,
@@ -1072,6 +1083,7 @@ export class HowlClient {
             { ...err.context, attempts: attempt.toString() },
             err,
           );
+        await pause(this.#deps.receiptPollMs);
         this.#deps.log(
           `  ${what}: ${err.message}; building it again (attempt ${attempt + 1} of ${RACE_ATTEMPTS})`,
         );
@@ -1191,6 +1203,12 @@ export class HowlClient {
           `${action}: you declined it in your account, and nothing was sent`,
           { statement: action },
         );
+      if (relayer === undefined && !again && trailsBehind(outcome))
+        throw new ClientError(
+          "RACE",
+          `your account's node had not caught up with the pool (${outcomeText(outcome)})`,
+          { statement: action },
+        );
       throw new ClientError(
         "SUBMISSION",
         `${action}: ${outcomeText(outcome)}`,
@@ -1235,8 +1253,14 @@ export class HowlClient {
   }
 
   async #landedIn(block: number): Promise<void> {
-    this.#landedThrough = Math.max(this.#landedThrough, block);
+    await this.#sawBlock(block);
     await this.#rows.clearAction();
+  }
+
+  /** Later reads, also of a later session, go at least to `block`. */
+  async #sawBlock(block: number): Promise<void> {
+    this.#landedThrough = Math.max(this.#landedThrough, block);
+    await this.#rows.landedIn(block);
   }
 
   async #receipt(txHash: string): Promise<TransactionReceipt | null> {
@@ -1364,7 +1388,8 @@ export class HowlClient {
         own.from,
         this.#deps.config.pool,
       )) as bigint;
-      if (allowance < value) {
+      const approves = allowance < value;
+      if (approves) {
         this.#tell({ step: "approving" });
         await this.#send(
           getAddress(token),
@@ -1400,14 +1425,30 @@ export class HowlClient {
         assetId: asset,
         value,
       });
-      const landed = await this.#land(
-        state,
-        "deposit",
-        await this.#prove("deposit", a.witness),
-        a.context,
-        [{ leaf: a.output.output.leaf, value, assetId: asset }],
-        [],
-      );
+      let landed: LandedAction;
+      try {
+        landed = await this.#land(
+          state,
+          "deposit",
+          await this.#prove("deposit", a.witness),
+          a.context,
+          [{ leaf: a.output.output.leaf, value, assetId: asset }],
+          [],
+        );
+      } catch (cause) {
+        if (
+          approves &&
+          cause instanceof ClientError &&
+          UNAPPROVED.has(cause.context.errorName)
+        )
+          throw new ClientError(
+            "RACE",
+            "your account's node does not show the approval yet",
+            { token },
+            cause,
+          );
+        throw cause;
+      }
       await lane.landed(reservation);
       return landed;
     });

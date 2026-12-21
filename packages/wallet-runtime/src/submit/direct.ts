@@ -6,7 +6,7 @@ import {
   parseSafeNumber,
   type JsonRpc,
 } from "../chain/rpc.js";
-import { describeCause } from "../errors.js";
+import { nodeReason } from "../errors.js";
 import type {
   PoolCall,
   SubmissionContext,
@@ -130,7 +130,7 @@ export class DirectSubmitter implements SubmitterPort {
       return {
         status: "not-sent",
         stage: "simulation",
-        detail: `eth_call reverted: ${errorName ?? describeCause(cause)}`,
+        detail: `eth_call reverted: ${errorName ?? nodeReason(cause)}`,
         ...(errorName === null ? {} : { errorName }),
       };
     }
@@ -142,7 +142,7 @@ export class DirectSubmitter implements SubmitterPort {
       return {
         status: "not-sent",
         stage: "gas",
-        detail: `gas limit for the pool call: ${describeCause(cause)}`,
+        detail: `gas limit for the pool call: ${nodeReason(cause)}`,
       };
     }
     let txHash: string;
@@ -153,13 +153,13 @@ export class DirectSubmitter implements SubmitterPort {
         return {
           status: "not-sent",
           stage: "send",
-          detail: describeCause(cause),
+          detail: nodeReason(cause),
         };
       }
       // The signer may have broadcast before it failed, so the notes stay leased until the sweep settles it.
       return {
         status: "unknown",
-        detail: `sending failed after the call may have been broadcast: ${describeCause(cause)}`,
+        detail: `sending failed after the call may have been broadcast: ${nodeReason(cause)}`,
         resumeToken: null,
       };
     }
@@ -173,7 +173,7 @@ export class DirectSubmitter implements SubmitterPort {
       } catch (cause) {
         return {
           status: "unknown",
-          detail: `receipt read for ${txHash} failed: ${describeCause(cause)}`,
+          detail: `receipt read for ${txHash} failed: ${nodeReason(cause)}`,
           resumeToken: txHash,
         };
       }

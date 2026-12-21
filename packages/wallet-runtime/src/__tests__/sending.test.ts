@@ -17,6 +17,7 @@ import {
   simProver,
 } from "./fixtures/simPool.js";
 import {
+  approveData,
   openSimWallet,
   OTHER_PHRASE,
   type SimWallet,
@@ -174,6 +175,56 @@ describe("who sends, and what the read node learns", () => {
       code: "WRONG_NETWORK",
     });
     expect(chain.sent).toEqual([]);
+  });
+});
+
+describe("an account whose node is a block behind", () => {
+  /** The own node refuses the first simulation of `call` with `error`. */
+  const behind = (
+    w: SimWallet,
+    call: string,
+    error: string,
+    args: unknown[],
+  ) => {
+    let refused = 0;
+    w.own.fault = {
+      refuse: (method, params) => {
+        const { data } = (params[0] ?? {}) as { data?: string };
+        if (method !== "eth_call" || data === undefined || name(data) !== call)
+          return null;
+        return refused++ > 0
+          ? null
+          : Object.assign(new Error("execution reverted"), {
+              data: DARK_POOL_INTERFACE.encodeErrorResult(error, args),
+            });
+      },
+    };
+  };
+
+  it("has the action built again when it does not know the saved root yet", async () => {
+    const { chain, wallet } = await shielded();
+    behind(wallet, "withdraw", "InvalidRoot", []);
+    await wallet.client.withdraw(await only(wallet), 40n, RELAYER);
+    expect(chain.balanceOf(SIM_TOKEN, RELAYER)).toBe(40n);
+    expect(wallet.lines.join()).toMatch(/had not caught up.*attempt 2 of 3/);
+  });
+
+  it("has the deposit built again when it does not show the approval yet, and only then", async () => {
+    for (const approved of [false, true]) {
+      const chain = await Chain.start();
+      const wallet = await openSimWallet(chain);
+      if (approved)
+        await chain.submit(wallet.account, SIM_TOKEN, approveData(100n));
+      behind(wallet, "deposit", "ERC20InsufficientAllowance", [
+        SIM_POOL,
+        0n,
+        100n,
+      ]);
+      const deposit = wallet.client.deposit(SIM_TOKEN, 100n);
+      if (approved)
+        await expect(deposit).rejects.toMatchObject({ code: "SUBMISSION" });
+      else expect((await deposit).minted[0].value).toBe(100n);
+    }
   });
 });
 

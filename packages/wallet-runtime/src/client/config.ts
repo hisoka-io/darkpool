@@ -30,6 +30,9 @@ export const SOURCE_TIMEOUT_MS = 60_000;
 /** How long after it is built the pool accepts an action, in seconds. */
 export const ACTION_LIFETIME_S = 1_800n;
 
+/** Gas above the estimate for a call whose cost moves with other people's notes, in percent. */
+export const GAS_MARGIN_PERCENT = 25n;
+
 /** The most blocks an action can take to land: its lifetime at one block a second, far below any chain it runs on. */
 export const ACTION_LIFETIME_BLOCKS = 1_800;
 

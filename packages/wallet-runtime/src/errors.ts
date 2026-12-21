@@ -36,3 +36,22 @@ export class WalletRuntimeError extends Error {
 export function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
+
+/** The node's own words for a failed call or transaction, without ethers' request dump. */
+export function nodeReason(cause: unknown): string {
+  if (typeof cause !== "object" || cause === null) return String(cause);
+  const c = cause as {
+    readonly error?: { readonly message?: unknown };
+    readonly info?: { readonly error?: { readonly message?: unknown } };
+    readonly shortMessage?: unknown;
+    readonly message?: unknown;
+  };
+  for (const said of [
+    c.error?.message,
+    c.info?.error?.message,
+    c.shortMessage,
+    c.message,
+  ])
+    if (typeof said === "string") return said;
+  return String(cause);
+}

@@ -1,7 +1,7 @@
 // Runs the browser checks in headless Chromium. Needs a workspace build (`pnpm build`), `npm ci` here, and native
 // nargo artifacts plus bb 5.3.0 (BB_NATIVE_PATH) for the prover check.
 //
-// Usage: node check.mjs prover|store
+// Usage: node check.mjs prover|store|live (run-live.mjs lists the settings of the live check)
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import {
@@ -17,6 +17,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { build } from "vite";
+import { live } from "./run-live.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../../..");
@@ -272,7 +273,11 @@ async function store() {
   if (failures.length > 0) throw new Error(failures.join("; "));
 }
 
-const CHECKS = { prover, store };
+const CHECKS = {
+  prover,
+  store,
+  live: (browser) => live(browser, serve, PORT),
+};
 const name = process.argv[2];
 if (CHECKS[name] === undefined) {
   console.error(`usage: node check.mjs ${Object.keys(CHECKS).join("|")}`);

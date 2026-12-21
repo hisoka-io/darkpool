@@ -48,6 +48,8 @@ export const DARK_POOL_FRAGMENTS = [
   "error BoundParamsMismatch(uint256 expected, uint256 proven)",
   "error ComplianceKeyStale(uint256 currentVersion, uint256 currentX, uint256 currentY)",
   "error DailyOutflowLimitReached(address asset, uint256 remaining, uint256 nextWindowAt)",
+  "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
+  "error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)",
   "error EnforcedPause()",
   "error EntryAboveDepositCap(address asset, uint256 cap, uint256 amount)",
   "error EntryCapExceeded(address asset, uint256 cap, uint256 held, uint256 amount)",

@@ -1,27 +1,9 @@
 import type { ClientProvider } from "./client.js";
+import { nodeReason } from "../errors.js";
 import { ClientError } from "./errors.js";
 
 /** How long one node may take over one request before the other one is asked. */
 export const NODE_TIMEOUT_MS = 20_000;
-
-/** The node's own words for a failed call or transaction, without ethers' request dump. */
-export function nodeReason(cause: unknown): string {
-  if (typeof cause !== "object" || cause === null) return String(cause);
-  const c = cause as {
-    readonly error?: { readonly message?: unknown };
-    readonly info?: { readonly error?: { readonly message?: unknown } };
-    readonly shortMessage?: unknown;
-    readonly message?: unknown;
-  };
-  for (const said of [
-    c.error?.message,
-    c.info?.error?.message,
-    c.shortMessage,
-    c.message,
-  ])
-    if (typeof said === "string") return said;
-  return String(cause);
-}
 
 /** A contract that reverts is an answer, and every node gives the same one. */
 const isAnswer = (cause: unknown): boolean =>

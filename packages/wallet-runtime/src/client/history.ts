@@ -11,7 +11,8 @@ import { DARK_POOL_INTERFACE } from "../abi.js";
 import type { RuntimeStore } from "../store/runtimeStore.js";
 import type { PoolConfig } from "./config.js";
 import { ClientError } from "./errors.js";
-import { isRangeRefusal, nodeReason, type ReadNodes } from "./nodes.js";
+import { nodeReason } from "../errors.js";
+import { isRangeRefusal, type ReadNodes } from "./nodes.js";
 
 /**
  * Where a sync can get the pool's history besides plain logs, for example a server that answers without learning which

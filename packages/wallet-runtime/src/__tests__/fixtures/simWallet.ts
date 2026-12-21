@@ -1,5 +1,6 @@
 import { Wallet } from "ethers";
 import { SeedRoot } from "@hisoka/wallets/keys";
+import { ERC20_INTERFACE } from "../../abi.js";
 import {
   type ClientDeps,
   type ClientProver,
@@ -42,6 +43,9 @@ export interface SimWallet {
   readonly account: string;
   readonly lines: string[];
 }
+
+export const approveData = (value: bigint): string =>
+  ERC20_INTERFACE.encodeFunctionData("approve", [SIM_POOL, value]);
 
 export const SIM_HUSD = { symbol: "hUSD", address: SIM_TOKEN, decimals: 6 };
 

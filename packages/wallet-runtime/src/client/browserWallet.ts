@@ -6,6 +6,7 @@ import type { SubmitterPort } from "../submit/ports.js";
 import type {
   AccountSigner,
   ClientHistorySource,
+  ClientProvider,
   ClientProver,
 } from "./client.js";
 import { DEFAULT_LOG_SPAN } from "./config.js";
@@ -21,6 +22,8 @@ export interface BrowserWalletOptions {
   readonly network: HowlNetwork;
   readonly phrase: string;
   readonly prover: ClientProver;
+  /** Nodes to read from instead of the network's, the first before the spare: for example the Nox transport's. */
+  readonly nodes?: readonly [ClientProvider, ClientProvider?];
   /** The public account; `wallet.connect` names or changes it later. */
   readonly signer?: AccountSigner;
   /** Sends payments and cash outs for the wallet, for example the Nox relayer. */
@@ -48,7 +51,7 @@ const words = (phrase: string): string =>
 export async function openBrowserWallet(
   options: BrowserWalletOptions,
 ): Promise<BrowserWallet> {
-  const { network, prover, signer, submitter, history, progress, log } =
+  const { network, prover, nodes, signer, submitter, history, progress, log } =
     options;
   const phrase = words(options.phrase);
   let seed: SeedRoot;
@@ -75,11 +78,14 @@ export async function openBrowserWallet(
       );
     if (kept === null) await store.savePhrase(phrase);
     const chain = Network.from(network.config.chainId);
-    const node = (url: string) =>
-      new JsonRpcProvider(url, chain, { staticNetwork: chain });
+    const [first, spare] =
+      nodes ??
+      network.rpcUrls.map(
+        (url) => new JsonRpcProvider(url, chain, { staticNetwork: chain }),
+      );
     const wallet = await HowlWallet.open({
-      provider: node(network.rpcUrls[0]),
-      spare: node(network.rpcUrls[1]),
+      provider: first,
+      ...(spare === undefined ? {} : { spare }),
       config: network.config,
       tokens: network.tokens,
       seed,

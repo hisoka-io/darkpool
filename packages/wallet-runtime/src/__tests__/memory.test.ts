@@ -1,17 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { AttemptsLostError, addressTag } from "@hisoka/wallets/keys";
-import { DARK_POOL_INTERFACE, ERC20_INTERFACE } from "../abi.js";
+import { DARK_POOL_INTERFACE } from "../abi.js";
 import { HowlClient } from "../client/index.js";
 import { MemoryStore } from "../store/memoryStore.js";
-import { SIM_POOL, SIM_TOKEN, SimChain } from "./fixtures/simPool.js";
+import { SIM_TOKEN, SimChain, SimNode } from "./fixtures/simPool.js";
 import {
+  approveData,
   openSimWallet,
   OTHER_PHRASE,
   type SimWallet,
 } from "./fixtures/simWallet.js";
 
-const approveData = (value: bigint): string =>
-  ERC20_INTERFACE.encodeFunctionData("approve", [SIM_POOL, value]);
 const deposits = (chain: SimChain): number =>
   chain.sent.filter(
     (t) =>
@@ -209,5 +208,23 @@ describe("what a wallet remembers across a reload", () => {
     ])
       for (const text of [secret.toString(), secret.toString(16)])
         expect(dump).not.toContain(text);
+  });
+
+  it("a reload never reads a node that trails the last transaction of this wallet", async () => {
+    const chain = await SimChain.start();
+    const store = new MemoryStore();
+    const wallet = await openSimWallet(chain, { store });
+    await wallet.client.deposit(SIM_TOKEN, 100n);
+    const late = new SimNode(chain);
+    let heads = 0;
+    late.fault = {
+      rewrite: (method, head) =>
+        method === "eth_blockNumber" && heads++ < 3
+          ? `0x${(Number(head) - 1).toString(16)}`
+          : undefined,
+    };
+    const again = await openSimWallet(chain, { store, provider: late });
+    expect(await values(again)).toEqual([100n]);
+    expect(heads).toBeGreaterThan(3);
   });
 });

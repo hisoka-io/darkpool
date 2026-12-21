@@ -10,14 +10,18 @@ export interface Port {
   ): void;
 }
 
-type Wire =
+/** Marks this channel's messages, so a worker can carry others beside them. */
+const MARK = "howl-wallet";
+
+type Wire = { readonly to: typeof MARK } & (
   | {
       readonly ask: number;
       readonly name: string;
       readonly args: readonly unknown[];
     }
   | { readonly reply: number; readonly value: unknown }
-  | { readonly reply: number; readonly error: WireError };
+  | { readonly reply: number; readonly error: WireError }
+);
 
 interface WireError {
   readonly kind: "client" | "runtime" | "other";
@@ -80,14 +84,19 @@ export function link(
   let next = 0;
   let broken: Error | null = null;
   port.addEventListener("message", ({ data }) => {
+    if ((data as Partial<Wire> | null)?.to !== MARK) return;
     const m = data as Wire;
     if ("ask" in m) {
       const { ask, name, args } = m;
       void (async () => {
         try {
-          port.postMessage({ reply: ask, value: await answer(name, args) });
+          port.postMessage({
+            to: MARK,
+            reply: ask,
+            value: await answer(name, args),
+          });
         } catch (cause) {
-          port.postMessage({ reply: ask, error: toWire(cause) });
+          port.postMessage({ to: MARK, reply: ask, error: toWire(cause) });
         }
       })();
       return;
@@ -106,7 +115,7 @@ export function link(
         }
         const id = next++;
         open.set(id, { resolve, reject });
-        port.postMessage({ ask: id, name, args });
+        port.postMessage({ to: MARK, ask: id, name, args });
       }),
     break: (cause) => {
       broken = cause;
