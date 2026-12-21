@@ -2,97 +2,31 @@
 // shield, the relayer sends each spend, the payee gets the exact amount, a repeat costs nothing, junk is refused with no
 // gas spent, a second drip is refused, and each ceiling pauses and passes.
 // Usage: tsx scripts/fork-check.ts <deployment record>   env: FORK_RPC, FORK_PORT (18910), RELAYER_PORT (18911)
-import { type ChildProcess, spawn } from "node:child_process";
-import {
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openTransport } from "@hisoka/nox-transport";
-import { poolConfigFromJson } from "@hisoka/wallet-runtime/client";
-import { JsonRpcProvider, parseEther, toBeHex, Wallet } from "ethers";
+import { parseEther, toBeHex, Wallet } from "ethers";
+import {
+  check,
+  config,
+  fund,
+  HUSD,
+  relayerLog,
+  relayerUrl,
+  rpcUrl,
+  run,
+  say,
+  startFork,
+  startRelayer,
+  stateDir,
+  stop,
+  until,
+  wait,
+} from "./fork.js";
 import { noteWorth, openVisitor } from "./visitor.js";
 
-const record = readFileSync(process.argv[2]!, "utf8");
-const config = poolConfigFromJson(record);
-const HUSD = "0x3EDc4CdE13C5A1784E7e2b427094C473210356c8";
-const FAUCET = "0x07Fbc21f4297A498885d021CE0dCDCe5f5ce02bc";
-const forkUrl =
-  process.env.FORK_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
-const forkPort = Number(process.env.FORK_PORT ?? "18910");
-const relayerPort = Number(process.env.RELAYER_PORT ?? "18911");
-const rpcUrl = `http://127.0.0.1:${forkPort}`;
-const relayerUrl = `http://127.0.0.1:${relayerPort}`;
-const stateDir = mkdtempSync(join(tmpdir(), "relayer-check-"));
-const children: ChildProcess[] = [];
-const started = Date.now();
-const failures: string[] = [];
-let logged = "";
-
-const say = (line: string) =>
-  console.log(`[${((Date.now() - started) / 1000).toFixed(0)}s] ${line}`);
-function check(name: string, ok: boolean, seen?: unknown): void {
-  say(`${ok ? "true " : "FALSE"} ${name}${ok ? "" : `: ${String(seen)}`}`);
-  if (!ok) failures.push(name);
-}
-const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
-async function until<T>(
-  what: string,
-  read: () => Promise<T | null | undefined | false>,
-  ms = 60_000,
-): Promise<T> {
-  for (const end = Date.now() + ms; Date.now() < end; await wait(500)) {
-    const value = await read().catch(() => null);
-    if (value) return value;
-  }
-  throw new Error(`gave up waiting for ${what}`);
-}
-
-function startRelayer(overrides: Record<string, string> = {}): ChildProcess {
-  const child = spawn(process.execPath, ["dist/main.js"], {
-    env: {
-      PATH: process.env.PATH,
-      RELAYER_RPC_URLS: rpcUrl,
-      RELAYER_POOL: config.pool,
-      RELAYER_PORT: String(relayerPort),
-      RELAYER_STATE_DIR: stateDir,
-      RELAYER_DRIP_TOKEN: HUSD,
-      ...overrides,
-    },
-  });
-  child.stdout!.on("data", (d) => (logged += String(d)));
-  child.stderr!.on("data", (d) => (logged += String(d)));
-  children.push(child);
-  return child;
-}
-const stop = (child: ChildProcess) =>
-  new Promise<void>((ok) => {
-    child.once("exit", () => ok());
-    child.kill("SIGTERM");
-  });
-
 async function main(): Promise<void> {
-  const anvil = spawn(
-    "anvil",
-    [
-      "--fork-url",
-      forkUrl,
-      "--port",
-      String(forkPort),
-      "--block-time",
-      "2",
-      "--silent",
-    ],
-    { stdio: "ignore" },
-  );
-  children.push(anvil);
-  const chain = new JsonRpcProvider(rpcUrl, undefined, { staticNetwork: true });
-  await until("the fork", () => chain.send("eth_chainId", []));
-
+  const chain = await startFork();
   let service = startRelayer();
   const transport = openTransport({
     mode: "direct",
@@ -112,17 +46,7 @@ async function main(): Promise<void> {
     await paused(),
   );
 
-  await chain.send("anvil_setBalance", [address, toBeHex(parseEther("0.06"))]);
-  await chain.send("anvil_setBalance", [FAUCET, toBeHex(parseEther("1"))]);
-  await chain.send("anvil_impersonateAccount", [FAUCET]);
-  const mint = await chain.send("eth_sendTransaction", [
-    {
-      from: FAUCET,
-      to: HUSD,
-      data: `0x40c10f19${address.slice(2).padStart(64, "0")}${(10_000_000_000).toString(16).padStart(64, "0")}`,
-    },
-  ]);
-  await until("the mint", () => chain.getTransactionReceipt(mint));
+  await fund(chain, address);
   check(
     "funded, it is no longer paused",
     (await paused()) === null,
@@ -306,7 +230,7 @@ async function main(): Promise<void> {
     landed[0]!.txHash,
   ];
   const inLog = secrets.filter((s) =>
-    logged.toLowerCase().includes(s.toLowerCase().replace(/^0x/, "")),
+    relayerLog().toLowerCase().includes(s.toLowerCase().replace(/^0x/, "")),
   );
   check(
     "its log holds no key, address, hash or call",
@@ -327,20 +251,4 @@ async function main(): Promise<void> {
   }
 }
 
-main()
-  .catch((cause: unknown) => {
-    failures.push("the run itself");
-    console.error(cause);
-  })
-  .finally(() => {
-    for (const child of children) child.kill("SIGKILL");
-    rmSync(stateDir, { recursive: true, force: true });
-    if (failures.length > 0)
-      console.log(logged.split("\n").slice(-25).join("\n"));
-    console.log(
-      failures.length === 0
-        ? "RELAYER CHECK PASSED"
-        : `RELAYER CHECK FAILED: ${failures.join("; ")}`,
-    );
-    process.exit(failures.length === 0 ? 0 : 1);
-  });
+run("RELAYER CHECK", main);

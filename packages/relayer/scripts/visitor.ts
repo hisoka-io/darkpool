@@ -63,7 +63,8 @@ class RelayerSigner extends AbstractSigner {
     });
     if (outcome.status !== "included")
       throw Object.assign(new Error(JSON.stringify(outcome)), {
-        code: "ACTION_REJECTED",
+        // The client reads this code as "nothing was sent", which only a refusal means.
+        code: outcome.status === "not-sent" ? "ACTION_REJECTED" : "UNKNOWN",
       });
     const response = await this.provider.getTransaction(outcome.txHash);
     if (response === null) throw new Error("the landed transaction is gone");
@@ -91,7 +92,7 @@ export async function openVisitor(
   log: (line: string) => void,
 ): Promise<Visitor> {
   const provider = transport.providers[0]!;
-  const wallet = Wallet.createRandom().connect(provider);
+  const wallet = Wallet.createRandom().connect(transport.account);
   // Pays what the chain asks: some nodes suggest a tip that the visitor's test money could not cover.
   const send = wallet.sendTransaction.bind(wallet);
   wallet.sendTransaction = async (tx) => {
