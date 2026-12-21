@@ -28,6 +28,9 @@ const START_LIMIT_MS = 60_000;
 const NO_EXIT =
   /No exit offers TLS tunnels|did not answer the open within \d+ ms/;
 
+/** The exit could not reach the server: it refused the tunnel's first exchange, which carries no part of the request. */
+const NOT_OPENED = /tunnel exit refused seq 0:/;
+
 /** While no request gets through, fresh workers come this far apart: at once, then after 15 s, 30 s and each minute. */
 const FIRST_REST_MS = 15_000;
 const MOST_REST_MS = 60_000;
@@ -35,7 +38,7 @@ const MOST_REST_MS = 60_000;
 const unsent = (cause: unknown) =>
   new TransportError(
     "unsent",
-    "no exit opened a connection, so the request never left",
+    `no connection opened, so the request never left: ${(cause as Error)?.message}`,
     undefined,
     { cause },
   );
@@ -93,8 +96,8 @@ export class MixRoad {
   }
 
   /**
-   * A request that found no exit runs once more on a fresh worker, and fails as `unsent` when that has none either. Any
-   * other failure is the caller's: the request may have left.
+   * A request that found no exit runs once more on a fresh worker, and fails as `unsent` when that has none either, or
+   * when the exits cannot reach its server. Any other failure is the caller's: the request may have left.
    */
   async fetch(input: string | URL | Request, init: MixInit): Promise<Response> {
     for (let again = false; ; again = true) {
@@ -111,7 +114,9 @@ export class MixRoad {
       } catch (cause) {
         if (cause instanceof TransportError || this.#runs.size === 0)
           throw cause;
-        if (!NO_EXIT.test(String((cause as Error)?.message))) throw cause;
+        const words = String((cause as Error)?.message);
+        if (NOT_OPENED.test(words)) throw unsent(cause);
+        if (!NO_EXIT.test(words)) throw cause;
         if (again || (run === this.#run && !this.#renew(run))) {
           if (run === this.#run) this.#tell(run, "no-exit");
           throw unsent(cause);
