@@ -2,166 +2,223 @@
 
 One switch for a wallet page on the Sepolia test pool. On: every read, private lookup and private spend leaves the browser through the Nox mixnet. Off: the same requests leave from the page. Testnet only.
 
-`road/example.ts` opens a wallet with it:
+## Build
+
+From the repository root, once. It needs Node 20, pnpm 10.24 and nargo 1.0.0; the checks on a local fork also need Foundry's anvil.
+
+```bash
+pnpm install
+pnpm exec turbo run build --filter=@hisoka/relayer   # this package, the relayer and all they stand on
+```
+
+## Example
+
+The page, `road/example.ts`. The mixnet needs a page, since a worker has neither frames nor WebRTC, so the transport stays here and is lent to the wallet's worker:
 
 ```ts
+import {
+  newPhrase,
+  openPageWallet,
+  savedPhrase,
+  type WalletProgress,
+} from "@hisoka/wallet-runtime/page";
+import type { NonceManager } from "ethers";
+import {
+  lendTransport,
+  openTransport,
+  RelayerRefusal,
+  type TransportOptions,
+  type TransportStatus,
+} from "@hisoka/nox-transport";
+
+/** Opens this browser's wallet, with a switch that turns the mixnet on and off while the wallet stays open. */
+export async function openWallet(
+  road: TransportOptions,
+  show: (now: TransportStatus | WalletProgress) => void,
+) {
+  let transport = openTransport(road);
+  transport.subscribe(show);
+  const worker = new Worker(new URL("./wallet.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  lendTransport(worker, () => transport);
+  const phrase = (await savedPhrase()) ?? newPhrase();
+  const wallet = await openPageWallet({ phrase, worker, progress: show });
+  return {
+    wallet,
+    transport: () => transport,
+    flip(mode: "nox" | "direct") {
+      transport.close();
+      transport = openTransport({ ...road, mode });
+      transport.subscribe(show);
+    },
+  };
+}
+
+/** A visitor's first minutes: test money once, a shield from their own account, a cash out that the relayer lands. */
+export async function firstVisit(
+  { wallet, transport }: Awaited<ReturnType<typeof openWallet>>,
+  account: NonceManager,
+  payee: string,
+) {
+  try {
+    const { relayer, account: node } = transport();
+    const gift = await relayer!.drip(await account.getAddress());
+    await node.waitForTransaction(gift.txHashes.at(-1)!, 1, 120_000);
+  } catch (cause) {
+    // Given on an earlier try, or the account has money of its own: go on.
+    const { error } = cause as Partial<RelayerRefusal>;
+    if (error !== "already-given" && error !== "holds-money") throw cause;
+  }
+  await wallet.connect(account);
+  await wallet.shield("hUSD", 90_000_000n);
+  return wallet.cashOut("hUSD", 10_000_000n, payee);
+}
+```
+
+The wallet's worker, `road/wallet.worker.ts`. `road/globals.ts` and `road/noir.ts` beside it are small; copy them too:
+
+```ts
+// The wallet's own thread: reading, hashing and proving never hold up the page.
 import "./globals.js";
 import { BrowserProver } from "@hisoka/prover/browser";
 import {
-  type ClientDeps,
-  DEFAULT_LOG_SPAN,
-  HowlClient,
+  HOWL_SEPOLIA,
+  openBrowserWallet,
+  serveWallet,
 } from "@hisoka/wallet-runtime/browser";
-import type { Provider, Signer } from "ethers";
-import { openTransport, type TransportOptions } from "@hisoka/nox-transport";
+import { borrowTransport } from "@hisoka/nox-transport";
 import { noirWasm } from "./noir.js";
 
-type Own = Pick<ClientDeps, "config" | "seed" | "store" | "progress">;
+const prover = new BrowserProver({
+  noirWasm,
+  srsHosts: [`${location.origin}/crs`],
+});
+const rows = async () => (await fetch("/howl-rows.json")).json();
 
-export async function openWallet(
-  road: TransportOptions,
-  account: (provider: Provider) => Signer,
-  own: Own,
-  show: Parameters<ReturnType<typeof openTransport>["subscribe"]>[0],
-) {
-  const transport = openTransport(road);
-  transport.subscribe(show);
-  await transport.ready;
-  const [provider, spare] = transport.providers;
-  const wallet = await HowlClient.open({
-    ...own,
-    provider: provider!,
-    spare,
-    signer: account(transport.account),
-    submitter: transport.relayer ?? undefined,
-    prover: new BrowserProver({
-      noirWasm,
-      srsHosts: [`${location.origin}/crs`],
-    }),
-    logSpan: DEFAULT_LOG_SPAN,
-    receiptPollMs: 3_000,
-    receiptTimeoutMs: 120_000,
-    log: () => undefined,
+serveWallet(async (ask) => {
+  const { nodes, submitter } = await borrowTransport(self);
+  return openBrowserWallet({
+    network: HOWL_SEPOLIA,
+    prover,
+    rows,
+    nodes,
+    submitter,
+    ...ask,
   });
-  return { transport, wallet };
-}
-
-/** A visitor's first minutes: test money once, a shield from their own account, a withdraw that the relayer lands. */
-export async function firstVisit(
-  { transport, wallet }: Awaited<ReturnType<typeof openWallet>>,
-  token: string,
-  payee: string,
-) {
-  await transport.relayer!.drip(wallet.sender);
-  // The ETH is the second half of the gift, so the tokens are there when it is.
-  while ((await transport.account.getBalance(wallet.sender)) === 0n)
-    await new Promise((ok) => setTimeout(ok, 3_000));
-  await wallet.deposit(token, 90_000_000n);
-  const [note] = HowlClient.unspent(await wallet.sync());
-  return wallet.withdraw(note!.leafIndex, 10_000_000n, payee);
-}
+}, self);
 ```
+
+Then, on the page:
 
 ```ts
 const opened = await openWallet(
   {
     mode: "nox", // or "direct"
     relayerUrl: "https://relay-sepolia.hisoka.io",
-    rpcUrls: [
-      "https://ethereum-sepolia-rpc.publicnode.com",
-      "https://rpc.sepolia.ethpandaops.io",
-    ],
+    rpcUrls: HOWL_SEPOLIA.rpcUrls, // from @hisoka/wallet-runtime/page
   },
-  (provider) => new Wallet(visitorKey, provider),
-  { config, seed: await SeedRoot.fromMnemonic(phrase), store },
-  (status) => showStatus(status),
+  (now) => render(now),
 );
-const landed = await firstVisit(opened, hUSD, payee);
+await firstVisit(
+  opened,
+  new NonceManager(new Wallet(key, opened.transport().account)),
+  payee,
+);
+opened.flip("direct"); // the switch, while no action runs; the wallet stays open
 ```
 
-With a browser wallet, `account` returns that wallet's own signer; its app then picks the server and the fee for shields. `config`, `phrase`, `visitorKey` and `store` are the page's own; `road/wallet.ts` fills them in for the check below.
+After a flip, `connect` an account that stands on `transport().account` again, since the old one closed with its transport.
 
-| It gives you          | For                                                                                                                                                                 |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `providers`           | one ethers provider per RPC URL, in order. The wallet decides when to use the spare; the transport never does                                                       |
-| `account`             | an ethers provider for the visitor's own public account: its balance, its signer. Its connections are its own, so a server cannot tie the account to the pool reads |
-| `rpc`                 | raw JSON-RPC to the first URL. A node's error keeps its `code` and `data`                                                                                           |
-| `relayer`             | the wallet's `SubmitterPort`, plus `info()`, `drip(address)`, `status(hash)` and `outcome(resumeToken)`                                                             |
-| `fetch`               | a `fetch` for the private lookup client                                                                                                                             |
-| `status`, `subscribe` | what to show, below                                                                                                                                                 |
-| `close()`             | ends everything. To flip the switch, close and open again in the other mode                                                                                         |
+The simplest first visit uses a fresh account that the page makes, as here. With a browser wallet, pass its signer as `account`; its app then picks the server and the fee for shields. The wallet's calls, errors and progress steps are in `packages/wallet-runtime`.
+
+| It gives you          | For                                                                                                                                                                                      |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `providers`           | one ethers provider per RPC URL, in order. The wallet decides when to use the spare; the transport never does                                                                            |
+| `account`             | an ethers provider for the visitor's own public account: its balance, its signer. Switched on, its connections are its own, so a server cannot tie the account to the pool reads by them |
+| `rpc`                 | raw JSON-RPC to the first URL. A node's error keeps its `code` and `data`                                                                                                                |
+| `relayer`             | the wallet's `SubmitterPort`, plus `info()`, `drip(address)`, `status(hash)` and `outcome(hash)`                                                                                         |
+| `fetch`               | a `fetch` for the private lookup client                                                                                                                                                  |
+| `status`, `subscribe` | what to show, below                                                                                                                                                                      |
+| `close()`             | ends everything. To flip the switch, close and open again in the other mode                                                                                                              |
 
 ## Rules it keeps
 
 - On, no request ever leaves by the page's own `fetch`, whatever fails. Going direct is a new `openTransport` that the visitor chose.
-- When every exit has stopped answering, the transport starts a fresh worker and runs the waiting requests on it: they had not left. A spend made meanwhile waits for up to 20 s; one that never left ends as `not-sent`.
+- When every exit has stopped answering, the transport starts a fresh worker and runs the waiting requests on it: they had not left. A spend made meanwhile waits for up to 20 s.
+- Each spend is led by a question to the relayer, which opens the way. A spend that never left ends as `not-sent`, and the wallet is free at once.
 - The transport tries a read at most twice. A spend and a signed transaction leave once. A spend whose answer is lost is looked up at the relayer by the hash of its call data.
-- Reads, lookups, spends and the visitor's public account use separate connections.
+- Switched on, reads, lookups, spends and the visitor's public account use separate connections.
 
 ## What to show
 
-| Status                                | In plain words                                                                                                                                                                                                         |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `network: "connecting"`               | Connecting to the mixnet. A first connection took 2 to 7 s in our runs. It shows again for a few seconds when the exits stopped answering and the transport opens the road anew                                        |
-| `network: "ready"`                    | On. Requests leave through Nox                                                                                                                                                                                         |
-| `network: "no-entry"`                 | No entry node has answered for 20 s. Some networks carry no UDP. Offer "go direct"; it still turns `ready` if one answers                                                                                              |
-| `network: "no-exit"`                  | An entry node answers and no exit does. Each new request tries again, on a fresh worker once a minute at most. Offer "go direct"                                                                                       |
-| `network: "failed"`                   | The mixnet connection ended. Offer to open it again or go direct                                                                                                                                                       |
-| `network: "direct"`                   | Off. Requests leave from this browser                                                                                                                                                                                  |
-| `rpc[i]: "slow"`                      | The server has not answered for 12 s; the request goes on                                                                                                                                                              |
-| `rpc[i]: "refusing"`, `"unreachable"` | The server turned the request down, or gave no answer. The wallet can use the spare                                                                                                                                    |
-| `relayer: "paused"`                   | The relayer is resting and comes back by itself; `relayer.info()` asks again. Reads work. To spend meanwhile, open the wallet again without `submitter`: the visitor's own account then sends, and shows as the sender |
-| `relayer: "unreachable"`              | The relayer gives no answer. The same choice. A spend whose outcome stayed `unknown` is the wallet's open action: `wallet.sendOpenAction()` lands it from the visitor's own account                                    |
-| `spend: "sending"`, `"landing"`       | Handed to the relayer; waiting for a block                                                                                                                                                                             |
-| `spend: "checking"`                   | The answer was lost. Asking the relayer what became of it; nothing is sent twice                                                                                                                                       |
+| Status                                | In plain words                                                                                                                                                                                                                                           |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `network: "connecting"`               | Connecting to the mixnet. A first connection took 2 to 7 s in our runs. It shows again for a few seconds when the exits stopped answering and the transport opens the road anew                                                                          |
+| `network: "ready"`                    | On. Requests leave through Nox                                                                                                                                                                                                                           |
+| `network: "no-entry"`                 | No entry node has answered for 20 s. Some networks carry no UDP. Offer "go direct"; it still turns `ready` if one answers                                                                                                                                |
+| `network: "no-exit"`                  | An entry node answers and no exit does. Each new request tries again; fresh workers start at once, then after 15 s, 30 s and each minute. Offer "go direct"                                                                                              |
+| `network: "failed"`                   | The mixnet worker ended, or its file is not where the page said. The next request starts a fresh one. Offer "go direct"                                                                                                                                  |
+| `network: "direct"`                   | Off. Requests leave from this browser                                                                                                                                                                                                                    |
+| `rpc[i]: "slow"`                      | The server has not answered for 12 s; the request goes on                                                                                                                                                                                                |
+| `rpc[i]: "refusing"`, `"unreachable"` | The server turned the request down, or gave no answer. The wallet can use the spare                                                                                                                                                                      |
+| `relayer: "paused"`                   | The relayer is resting and comes back by itself; `relayer.info()` asks again. Reads work. To spend meanwhile, open the wallet again with `relayerUrl: null`: the visitor's own account then sends, and shows as the sender. Say so before                |
+| `relayer: "unreachable"`              | The relayer gives no answer. While `rpc[i]` is `ok` the road is fine, and the visitor can choose their own account as above. A spend whose outcome stayed `unknown` is the wallet's `pending()`: `sendPending()` lands it from the visitor's own account |
+| `spend: "sending"`, `"landing"`       | Handed to the relayer; waiting for a block                                                                                                                                                                                                               |
+| `spend: "checking"`                   | The answer was lost. Asking the relayer what became of it; nothing is sent twice                                                                                                                                                                         |
 
 `relayer.submit` ends in one of four ways: `included`; `reverted`; `not-sent` with the pool's error name when it gave one; `unknown`, when the answer was lost and the relayer could not be asked. `relayer.outcome(hash)` asks again later, by the transaction's hash or the keccak-256 of the call data. `drip` answers `already-given` when the address had its test money, also when only the first answer was lost: read the balance.
 
 ## Who sees what
 
-| Watcher                                               | Switch off                                                                                                                  | Switch on                                                                  |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| RPC provider                                          | the visitor's network address and every read                                                                                | the reads, from an exit's address                                          |
-| Relayer                                               | the visitor's network address, the spend, and the account that asks for test money                                          | the spend and the account that asks for test money, from an exit's address |
-| Lookup server                                         | the visitor's network address and sealed questions                                                                          | sealed questions, from an exit's address                                   |
-| Entry node                                            | nothing                                                                                                                     | the visitor's address, and that they use Nox                               |
-| Exit node                                             | nothing                                                                                                                     | the server names, sizes and times; no content, no visitor                  |
-| The chain                                             | shield: wallet, token, amount. Private send: the relayer and two sealed notes. Withdraw: the relayer, the payee, the amount | the same                                                                   |
-| Holders of the testnet compliance key (3 of 5 shares) | can open every note, cannot spend                                                                                           | the same                                                                   |
+| Watcher                                                  | Switch off                                                                                                                  | Switch on                                                                                               |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| RPC provider                                             | the visitor's network address, every read, and the public account with its shields                                          | the reads and, on separate connections, the public account with its shields, all from an exit's address |
+| A browser wallet's own server, when the visitor uses one | the visitor's network address, the public account and its shields                                                           | the same                                                                                                |
+| Relayer                                                  | the visitor's network address, the spend, and the account that asks for test money                                          | the spend and the account that asks for test money, from an exit's address                              |
+| Lookup server                                            | the visitor's network address and sealed questions                                                                          | sealed questions, from an exit's address                                                                |
+| Entry node                                               | nothing                                                                                                                     | the visitor's address, and that they use Nox                                                            |
+| Exit node                                                | nothing                                                                                                                     | the server names, sizes and times; no content, no visitor                                               |
+| The chain                                                | shield: wallet, token, amount. Private send: the relayer and two sealed notes. Withdraw: the relayer, the payee, the amount | the same                                                                                                |
+| Holders of the testnet compliance key (3 of 5 shares)    | can open every note, cannot spend                                                                                           | the same                                                                                                |
 
 Time and amount can link a shield to a withdraw while few people use the pool, and a withdraw to the wallet that shielded links the two: offer a fresh address. Browsers send only their own requests; cover traffic from browsers is a later milestone. 10 live nodes run by the Hisoka team; operator onboarding open with a public kit.
 
 ## What the page must serve
 
 - Two headers, for the threaded prover: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
-- The worker file, `@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js`, at `workerUrl` on its own origin. Its hash is pinned in this package, and another file does not run.
+- The mixnet worker's file, `@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js`, at `/anon-rpc-worker.js` on the page's own origin, or at the `workerUrl` you pass. Its hash is pinned in this package; with another file, or none, `network` turns `failed` at once.
 - The prover's setup points, 4 MB, at `/crs` on its own origin. Every byte is checked against a hash in the prover:
 
   ```bash
+  mkdir -p public/crs
   curl -r 0-4194303 -o public/crs/g1_compressed.dat https://crs.aztec-cdn.foundation/g1_compressed.dat
   curl -o public/crs/g2.dat https://crs.aztec-cdn.foundation/g2.dat
   ```
 
-- Under a content security policy: `script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-Ym3P8QZAOfAK6j+zXubnGqDWrzVmA+sAoh1BfdRj0+s='`. The hash is the start script of the worker's hidden frame, from `@anon-rpc/browser-harness` 0.4.0. In direct mode add the RPC, relayer and lookup servers to `connect-src`.
-- For the wallet code: `util` and `tty` aliased to `packages/wallets/browser-shims`, and its globals set before the wallet loads. `road/vite.config.ts` and `road/globals.ts` do both.
+- The pool's older rows at `/howl-rows.json`, made anew each morning: `node packages/wallet-runtime/scripts/pool-rows.mjs public/howl-rows.json`. The wallet checks them against the chain and reads the newest blocks itself. With them the first read through Nox took 16 s in our runs, and about 30 s without.
+- Under a content security policy: `script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-Ym3P8QZAOfAK6j+zXubnGqDWrzVmA+sAoh1BfdRj0+s='`. The hash is the start script of the worker's hidden frame, from `@anon-rpc/browser-harness` 0.4.0. `connect-src` needs `'self' data:`, since the prover carries its own program as a data URL; for the switch's off side add the RPC, relayer and lookup servers. The page check serves its page under this policy.
+- The built files. The bundler needs `util` and `tty` aliased to `packages/wallets/browser-shims`, as in `road/vite.config.ts`. Work on the page with `vite build` and `vite preview`: Vite's dev server bundles dependencies in a way that stops the prover's worker.
 
 ethers' `waitForTransaction` can wait for ever after a failed read; give it a timeout.
 
 ## Checks
 
+After the build above. The browser checks take a Chromium from `CHROMIUM` (else Playwright's own) and the two point files from `SRS_DIR`, the folder the `curl` lines above fill (else `~/.howl-srs`).
+
 ```bash
-pnpm test                                   # one test per rule
+pnpm test                       # one test per rule
 pnpm exec vite build road
-node road/run.mjs <circuit artifacts dir>   # headers, worker and a threaded proof on one page
-node road/sync.mjs <deployment record>      # ten live syncs, each equal to a direct one at the same block
-node road/break.mjs                         # no entry, a refusing server, no relayer
-node road/close.mjs                         # a quick close leaves nothing running
+node road/sync.mjs              # ten live syncs, each equal to a direct one at the same block
+node road/break.mjs             # no entry, a refusing server, no relayer
+node road/close.mjs             # a quick close leaves nothing running
+node road/many.mjs              # two visitors at once; agree a time before asking for more
 ```
 
-The visitor's whole path in a browser, from `packages/relayer` after a build of both packages and `vite build road`:
+The visitor's whole path in a browser, from `packages/relayer`:
 
 ```bash
-pnpm exec tsx scripts/page-check.ts <deployment record>         # on a local fork, switched off
-READ=1 pnpm exec tsx scripts/page-check.ts <deployment record>  # live, switched on: opens and reads, sends nothing
-RELAYER_URL=https://relay-sepolia.hisoka.io pnpm exec tsx scripts/page-check.ts <deployment record>  # live, sends
+pnpm exec tsx scripts/page-check.ts          # on a local fork, switched off: test money, shield, cash outs
+READ=1 pnpm exec tsx scripts/page-check.ts   # live: opens and reads, switched on, off and on again; sends nothing
+RELAYER_URL=https://relay-sepolia.hisoka.io pnpm exec tsx scripts/page-check.ts   # live and switched on: sends
 ```

@@ -83,6 +83,8 @@ run("PAGE CHECK", async () => {
   const pages = await servePages({
     port: Number(env.PORT ?? "18900"),
     files: { ...pointFiles(), "/howl-rows.json": rows },
+    // Switched on, the page needs no server but its own, so its policy names none.
+    servers: onFork ? [rpcUrl, relayerUrl] : relayerAt === null ? [rpc] : [],
   });
   const query = new URLSearchParams({
     mode: onFork ? "direct" : "nox",

@@ -21,8 +21,25 @@ const workerFile = createRequire(import.meta.url).resolve(
   "@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js",
 );
 
-/** @param {{port: number, files?: Record<string, string>, isolated?: boolean, root?: string}} options */
-export async function servePages({ port, files = {}, isolated = true, root }) {
+/**
+ * The guide's content security policy: the worker's hidden frame starts from one known script, the prover loads its own
+ * program from a data URL, and with the switch off the page asks `servers` itself.
+ */
+const policy = (servers) =>
+  [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-Ym3P8QZAOfAK6j+zXubnGqDWrzVmA+sAoh1BfdRj0+s='",
+    ["connect-src 'self' data:", ...servers].join(" "),
+  ].join("; ");
+
+/** @param {{port: number, files?: Record<string, string>, isolated?: boolean, root?: string, servers?: string[]}} options */
+export async function servePages({
+  port,
+  files = {},
+  isolated = true,
+  root,
+  servers,
+}) {
   const known = { "/anon-rpc-worker.js": workerFile, ...files };
   const dist = root ?? path.join(import.meta.dirname, "dist");
   const server = http.createServer((req, res) => {
@@ -48,6 +65,7 @@ export async function servePages({ port, files = {}, isolated = true, root }) {
             "cross-origin-embedder-policy": "require-corp",
           }
         : {}),
+      ...(servers ? { "content-security-policy": policy(servers) } : {}),
     });
     fs.createReadStream(file, { start, end }).pipe(res);
   });

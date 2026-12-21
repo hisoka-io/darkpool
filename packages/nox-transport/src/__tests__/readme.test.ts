@@ -4,9 +4,17 @@ import { expect, it } from "vitest";
 const file = (path: string) =>
   readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
-it("the README shows the example that the browser check runs", () => {
-  const example = file("road/example.ts")
-    .replace('"../src/index.js"', '"@hisoka/nox-transport"')
-    .trim();
-  expect(file("README.md")).toContain(example);
+it.each(["road/example.ts", "road/wallet.worker.ts"])(
+  "the guide shows %s as the browser check runs it",
+  (path: string) => {
+    const shown = file(path)
+      .replace('"../src/index.js"', '"@hisoka/nox-transport"')
+      .trim();
+    expect(file("README.md")).toContain(shown);
+  },
+);
+
+it("the guide's content security policy is the one the check serves", () => {
+  const [script] = /script-src [^`]*='/.exec(file("README.md"))!;
+  expect(file("road/serve.mjs")).toContain(script);
 });
