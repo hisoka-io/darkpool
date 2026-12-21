@@ -169,6 +169,16 @@ describe("the switch", () => {
     expect(transport.status.network).toBe("direct");
   });
 
+  it("an exit gets 8 s to answer an open, unless the page sets another time", () => {
+    const configs = [undefined, { tlsOpenTimeoutMs: 6_000 }].map(
+      (worker) => open({ worker }).startWorker.mock.calls[0],
+    );
+    expect(configs).toEqual([
+      ["/anon-rpc-worker.js", { tlsOpenTimeoutMs: 8_000 }],
+      ["/anon-rpc-worker.js", { tlsOpenTimeoutMs: 6_000 }],
+    ]);
+  });
+
   it("closed: nothing leaves any more", async () => {
     const { transport, mixed, worker } = open();
     transport.close();
