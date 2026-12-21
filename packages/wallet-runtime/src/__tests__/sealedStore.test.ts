@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { WalletRuntimeError } from "../errors.js";
 import { SealedStore, walletIdOf } from "../store/sealedStore.js";
-import { MemoryStore } from "./fixtures/memoryStore.js";
+import { MemoryStore } from "../store/memoryStore.js";
 
 const KEY = new Uint8Array(32).fill(7);
 const OTHER = new Uint8Array(32).fill(8);

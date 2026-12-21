@@ -11,15 +11,24 @@ export interface PoolConfig {
   readonly startBlock: number;
 }
 
-/** The widest block range one `eth_getLogs` call asks for, unless the caller names another (public providers cap
- *  their ranges, some well below this). */
-export const DEFAULT_LOG_SPAN = 1_000;
+/** The widest block range one `eth_getLogs` call asks for first, unless the caller names another. A node that refuses
+ *  it is asked for half, and half again. */
+export const DEFAULT_LOG_SPAN = 50_000;
 
 /** The local development chain: the one chain the command line reaches without `--chain-id`. */
 export const LOCAL_CHAIN_ID = 31_337n;
 
 /** How many times one action is built, proved and sent when other users' transactions keep moving its state. */
 export const RACE_ATTEMPTS = 3;
+
+/** How many times the log is read when its rows do not match the chain: once from the stored rows, then in full. */
+export const HISTORY_READS = 3;
+
+/** How long a history source may take before the wallet reads plain logs itself. */
+export const SOURCE_TIMEOUT_MS = 60_000;
+
+/** How long after it is built the pool accepts an action, in seconds. */
+export const ACTION_LIFETIME_S = 1_800n;
 
 function field(where: string, value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))

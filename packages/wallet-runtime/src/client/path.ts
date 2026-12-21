@@ -78,10 +78,10 @@ export async function runUserPath(
       name,
       txHash: landed.txHash,
       blockNumber: landed.blockNumber,
-      gasUsed: landed.gasUsed.toString(),
+      gasUsed: landed.gasUsed?.toString() ?? "paid by the relayer",
     });
     for (const m of landed.minted) if (m.value > 0n) minted.set(m.leaf, m);
-    log(`  ${name}: ${landed.txHash} (${landed.gasUsed} gas)`);
+    log(`  ${name}: ${landed.txHash} (${landed.gasUsed ?? "relayed, no"} gas)`);
   };
   const leafIndexOf = async (leaf: bigint): Promise<bigint> => {
     const state = await client.sync();

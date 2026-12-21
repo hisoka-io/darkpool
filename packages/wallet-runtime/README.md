@@ -22,9 +22,20 @@ Note discovery, restore and transaction planning live in `@hisoka/wallets` (`/st
 
 ## `@hisoka/wallet-runtime/client`
 
-`HowlClient` is a whole wallet on one pool that keeps no state of its own: each action reads the pool's history,
-restores the wallet from the seed against it (every keystore the pool trusted included), assembles the action with
-`@hisoka/wallets`, proves it with the injected `ClientProver` and lands it through `DirectSubmitter`. `runUserPath`
+`HowlClient` is a whole wallet on one pool. Each action reads what the pool added since the last read, restores the
+wallet from the seed against it (every keystore the pool trusted included), assembles the action with `@hisoka/wallets`,
+proves it with the injected `ClientProver` against the pool's last saved root, and lands it. Its inputs:
+
+- `source` and an optional `spare`: a node that stops answering is replaced by the other and named in the progress events.
+- `history`: a `HistorySource` that serves the pool's rows with their tree. The client compares its leaf count and root
+  with the chain before it uses them, and reads the logs itself when they differ or the source is away.
+- `submitter`: a `SubmitterPort` that lands proven actions, such as a relayer. A relayed action is bound to no account, is
+  read back from the pool's own log, and never touches the wallet's account. Without one, the wallet's account sends.
+- `store`: a `RuntimeStore` for what the seed cannot give back: the next unused address, the payment tries already
+  counted, the account counters and the action in flight. That action is written before it is sent, so a reload finds it
+  and the wallet refuses a second one until the first has landed or lapsed.
+
+`runUserPath`
 runs deposit, a transfer to a diversified address, split, join, withdraw and a keystore-account spend, then opens a
 second client from the seed alone and checks the restore against every note the run minted.
 `@hisoka/wallet-runtime/browser` is the same client for a page: `scripts/browser-bundle.mjs` bundles it for a browser

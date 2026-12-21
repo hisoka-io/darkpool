@@ -57,6 +57,8 @@ export const SIM_QUEUE = at(0xa8);
 export const SIM_TOKEN = at(0xc0);
 export const SIM_START_BLOCK = 10;
 const BLOCK_SECONDS = 12n;
+/** How far the finalized block trails the head. */
+export const SIM_FINALITY = 64;
 const CHECKPOINT_EVERY = 16;
 const CHECKPOINT_MAX_AGE = 600n;
 const WINDOW = 86_400n;
@@ -584,7 +586,11 @@ export class SimChain {
         return quantity(this.sent.length);
       case "eth_getBlockByNumber": {
         const tag = params[0] as string;
-        const n = tag.startsWith("0x") ? Number(tag) : this.head;
+        const n = tag.startsWith("0x")
+          ? Number(tag)
+          : tag === "finalized"
+            ? Math.max(0, this.head - SIM_FINALITY)
+            : this.head;
         return {
           number: quantity(n),
           hash: word(BigInt(n) + 0x1000n),

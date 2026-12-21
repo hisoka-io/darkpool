@@ -1,6 +1,6 @@
-import type { RuntimeStore } from "../../store/runtimeStore.js";
+import type { RuntimeStore } from "./runtimeStore.js";
 
-/** A `RuntimeStore` in a map: what survives a reload in a test is this object. */
+/** A `RuntimeStore` that lasts as long as the object does. */
 export class MemoryStore implements RuntimeStore {
   readonly rows = new Map<string, string>();
 

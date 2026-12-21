@@ -1,0 +1,327 @@
+import { Contract } from "ethers";
+import {
+  type ChainLog,
+  type LogSource,
+  noteTreeFromHistory,
+  type PoolHistory,
+  PoolHistoryError,
+  readPoolHistory,
+} from "@hisoka/wallets/state";
+import { DARK_POOL_INTERFACE } from "../abi.js";
+import type { RuntimeStore } from "../store/runtimeStore.js";
+import type { PoolConfig } from "./config.js";
+import { ClientError } from "./errors.js";
+import { isRangeRefusal, nodeReason, type ReadNodes } from "./nodes.js";
+
+/**
+ * Where a sync can get the pool's history besides plain logs, for example a server that answers without learning which
+ * notes a wallet looks for. The wallet hands over its own reader (`build`, with its checks against the chain) and its
+ * own restore, so a source only decides which rows reach them.
+ */
+export interface HistorySource<
+  H,
+  R extends {
+    heldApart: readonly { leafIndex: bigint; reason: string }[];
+  },
+> {
+  // minBlock: where the wallet's last transaction landed. build: the wallet's reader and its chain checks; throws on a mismatch, may run again as rows fill in.
+  read(ask: {
+    minBlock: number;
+    build(logs: LogSource, toBlock: number): Promise<H>;
+    restore(history: H): Promise<R>;
+  }): Promise<{ history: H; restored: R; block: number }>; // throws a short reason when it cannot serve
+}
+
+export type NoteTree = Awaited<ReturnType<typeof noteTreeFromHistory>>;
+
+/** The pool's history to one block and the tree over it, checked against the chain at that block. */
+export interface CheckedHistory {
+  readonly history: PoolHistory;
+  readonly tree: NoteTree;
+}
+
+const KEYSTORE_ABI = ["function currentRoot() view returns (bytes32)"];
+
+/** What the chain says about the pool at one block. */
+interface ChainFacts {
+  readonly leafCount: number;
+  readonly savedRoot: bigint;
+  readonly savedLeafCount: number;
+  readonly keystoreRoot: bigint;
+}
+
+/** Reads the pool's history from any log source and holds it to the chain: the leaf count and the last saved root at
+ *  that block must be the rebuilt tree's, so a source that leaves rows off is caught and not believed. */
+export class CheckedReader {
+  #facts: { block: number; read: Promise<ChainFacts> } | null = null;
+
+  constructor(
+    private readonly nodes: ReadNodes,
+    private readonly config: PoolConfig,
+  ) {}
+
+  keystoreRoot(keystore: string, block: number): Promise<bigint> {
+    return this.nodes.ask("the keystore root", async (node) =>
+      BigInt(
+        await new Contract(keystore, KEYSTORE_ABI, node).getFunction(
+          "currentRoot",
+        )({ blockTag: block }),
+      ),
+    );
+  }
+
+  /** The chain's values at `block`, read once however often a source builds at it. */
+  #at(block: number): Promise<ChainFacts> {
+    if (this.#facts?.block !== block) {
+      const read = this.#read(block);
+      this.#facts = { block, read };
+      read.catch(() => {
+        if (this.#facts?.read === read) this.#facts = null;
+      });
+    }
+    return this.#facts.read;
+  }
+
+  async #read(block: number): Promise<ChainFacts> {
+    const view = <T>(name: string) =>
+      this.nodes.ask(
+        name,
+        (node) =>
+          new Contract(this.config.pool, DARK_POOL_INTERFACE, node).getFunction(
+            name,
+          )({ blockTag: block }) as Promise<T>,
+      );
+    const [leafCount, [savedRoot, savedLeafCount], keystoreRoot] =
+      await Promise.all([
+        view<bigint>("getNextLeafIndex"),
+        view<[string, bigint, bigint]>("latestCheckpoint"),
+        this.keystoreRoot(this.config.keystore, block),
+      ]);
+    return {
+      leafCount: Number(leafCount),
+      savedRoot: BigInt(savedRoot),
+      savedLeafCount: Number(savedLeafCount),
+      keystoreRoot,
+    };
+  }
+
+  /** Forgets the chain's values, so the next build reads them again. */
+  refresh(): void {
+    this.#facts = null;
+  }
+
+  readonly build = async (
+    logs: LogSource,
+    toBlock: number,
+  ): Promise<CheckedHistory> => {
+    const { config } = this;
+    const facts = await this.#at(toBlock);
+    let history: PoolHistory;
+    let tree: NoteTree;
+    try {
+      history = await readPoolHistory(logs, {
+        chainId: config.chainId,
+        pool: config.pool,
+        keystore: config.keystore,
+        fromBlock: config.startBlock,
+        keystoreFromBlock: config.startBlock,
+        toBlock,
+        keystoreRoot: facts.keystoreRoot,
+        maxBlockSpan: toBlock - config.startBlock + 1,
+        failoverKeystoreRoot: (keystore) =>
+          this.keystoreRoot(keystore, toBlock),
+      });
+      tree = await noteTreeFromHistory(history);
+    } catch (cause) {
+      if (!(cause instanceof PoolHistoryError)) throw cause;
+      throw new ClientError(
+        "NODE_INCOMPLETE",
+        `the log rows to block ${toBlock} do not add up (${cause.message}); read again, or read from another node`,
+        { block: toBlock.toString() },
+        cause,
+      );
+    }
+    const mismatch = (what: string, read: string, chain: string): never => {
+      throw new ClientError(
+        "NODE_INCOMPLETE",
+        `${what} at block ${toBlock} is ${read} from the log rows and ${chain} on chain: rows are missing or changed; read again, or read from another node`,
+        { block: toBlock.toString(), read, chain },
+      );
+    };
+    if (tree.nextLeafIndex !== facts.leafCount)
+      mismatch(
+        "the pool's leaf count",
+        String(tree.nextLeafIndex),
+        String(facts.leafCount),
+      );
+    const root = (await tree.getRootAt(facts.savedLeafCount)).toBigInt();
+    if (root !== facts.savedRoot)
+      mismatch(
+        `the pool's saved root over ${facts.savedLeafCount} leaves`,
+        `0x${root.toString(16)}`,
+        `0x${facts.savedRoot.toString(16)}`,
+      );
+    return { history, tree };
+  };
+}
+
+interface StoredRange {
+  /** Every row up to this block is stored; the chain has finalized it. */
+  readonly through: number;
+  /** How many chunks of rows are stored. */
+  readonly chunks: number;
+}
+
+interface PendingRows {
+  readonly key: string;
+  readonly held: StoredRange;
+  readonly rows: readonly ChainLog[];
+}
+
+const plain = (l: ChainLog): ChainLog => ({
+  address: l.address,
+  blockNumber: l.blockNumber,
+  index: l.index,
+  removed: l.removed,
+  topics: [...l.topics],
+  data: l.data,
+});
+
+/**
+ * The pool's plain logs from the read nodes, asked for by contract address and block range alone: tags, leaves and
+ * nullifiers are indexed topics, and a filter naming one would tell the node which notes are this wallet's. Rows up to
+ * the finalized block are kept in `store` and never asked for again; `keep` writes them, and the caller calls it only
+ * after the history built from them passed its checks.
+ */
+export class NodeLogs implements LogSource {
+  readonly #spans: number[];
+  #finalized: Promise<number | null> | null = null;
+  #pending = new Map<string, PendingRows>();
+  readonly #touched = new Set<string>();
+
+  constructor(
+    private readonly nodes: ReadNodes,
+    private readonly config: PoolConfig,
+    span: number,
+    private readonly store: RuntimeStore | null,
+  ) {
+    this.#spans = Array.from({ length: nodes.count }, () => span);
+  }
+
+  /** Starts a read: the finalized block is asked for afresh, and rows not yet kept are dropped. */
+  begin(): void {
+    this.#finalized = null;
+    this.#pending = new Map();
+  }
+
+  #finalizedBlock(): Promise<number | null> {
+    this.#finalized ??= this.nodes
+      .ask("the finalized block", async (node) => {
+        const block = (await node.send("eth_getBlockByNumber", [
+          "finalized",
+          false,
+        ])) as { number?: unknown } | null;
+        return typeof block?.number === "string" ? Number(block.number) : null;
+      })
+      .catch(() => null);
+    return this.#finalized;
+  }
+
+  async getLogs(filter: {
+    address: string[];
+    fromBlock: number;
+    toBlock: number;
+  }): Promise<readonly ChainLog[]> {
+    const { store } = this;
+    if (store === null || filter.fromBlock !== this.config.startBlock)
+      return this.#fetch(filter);
+    const key = `logs.${filter.address.map((a) => a.toLowerCase()).join("+")}`;
+    this.#touched.add(key);
+    const index = await store.get(key);
+    const held: StoredRange =
+      index === null
+        ? { through: filter.fromBlock - 1, chunks: 0 }
+        : (JSON.parse(index) as StoredRange);
+    const kept: ChainLog[] = [];
+    for (let i = 0; i < held.chunks; i++) {
+      const chunk = await store.get(`${key}.${i}`);
+      if (chunk === null) {
+        // A chunk the index names is gone, so what is stored is not whole: read from the chain alone.
+        return this.#fetch(filter);
+      }
+      kept.push(...(JSON.parse(chunk) as ChainLog[]));
+    }
+    if (held.through >= filter.toBlock)
+      return kept.filter((l) => l.blockNumber <= filter.toBlock);
+    const tail = await this.#fetch({ ...filter, fromBlock: held.through + 1 });
+    this.#pending.set(key, { key, held, rows: tail });
+    return [...kept, ...tail];
+  }
+
+  /** Stores the finalized rows of the last read. */
+  async keep(toBlock: number): Promise<void> {
+    const { store } = this;
+    if (store === null || this.#pending.size === 0) return;
+    const finalized = await this.#finalizedBlock();
+    if (finalized === null) return;
+    const through = Math.min(finalized, toBlock);
+    const entries: [string, string][] = [];
+    for (const { key, held, rows } of this.#pending.values()) {
+      if (through <= held.through) continue;
+      const final = rows.filter((l) => l.blockNumber <= through).map(plain);
+      if (final.length > 0)
+        entries.push([`${key}.${held.chunks}`, JSON.stringify(final)]);
+      entries.push([
+        key,
+        JSON.stringify({
+          through,
+          chunks: held.chunks + (final.length > 0 ? 1 : 0),
+        } satisfies StoredRange),
+      ]);
+    }
+    this.#pending = new Map();
+    await store.setMany(entries);
+  }
+
+  /** Drops the stored rows: the next read asks for everything again. */
+  async forget(): Promise<void> {
+    if (this.store === null || this.#touched.size === 0) return;
+    await this.store.setMany([...this.#touched].map((key) => [key, null]));
+  }
+
+  async #fetch(filter: {
+    address: string[];
+    fromBlock: number;
+    toBlock: number;
+  }): Promise<ChainLog[]> {
+    const rows: ChainLog[] = [];
+    for (let from = filter.fromBlock; from <= filter.toBlock; ) {
+      const span = this.#spans[this.nodes.at] as number;
+      const to = Math.min(from + span - 1, filter.toBlock);
+      try {
+        rows.push(
+          ...(await this.nodes.ask(
+            "the pool's logs",
+            (node) =>
+              node.getLogs({
+                address: filter.address,
+                fromBlock: from,
+                toBlock: to,
+              }),
+            (cause) => span > 1 && isRangeRefusal(cause),
+          )),
+        );
+      } catch (cause) {
+        if (!isRangeRefusal(cause) || span <= 1) throw cause;
+        this.#spans[this.nodes.at] = Math.ceil(span / 2);
+        continue;
+      }
+      from = to + 1;
+    }
+    return rows;
+  }
+}
+
+/** Why a source could not serve, in one line for the wallet's status. */
+export const shortReason = (cause: unknown): string =>
+  nodeReason(cause).slice(0, 200);
