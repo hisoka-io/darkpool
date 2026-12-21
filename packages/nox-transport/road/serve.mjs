@@ -54,9 +54,8 @@ export async function servePages({ port, files = {}, isolated = true, root }) {
   return { origin: `http://127.0.0.1:${port}`, close: () => server.close() };
 }
 
-/** Opens `url` in a cold browser and returns the page's result (`window[name]`) and the hosts it contacted. */
-export async function runPage(url, name, timeoutMs) {
-  const browser = await chromium.launch({
+export const openBrowser = () =>
+  chromium.launch({
     headless: true,
     executablePath:
       process.env.CHROMIUM ??
@@ -65,6 +64,10 @@ export async function runPage(url, name, timeoutMs) {
         ".cache/ms-playwright/chromium-1228/chrome-linux64/chrome",
       ),
   });
+
+/** Opens `url` in a cold browser and returns the page's result (`window[name]`) and the hosts it contacted. */
+export async function runPage(url, name, timeoutMs) {
+  const browser = await openBrowser();
   const hosts = {};
   try {
     const context = await browser.newContext();

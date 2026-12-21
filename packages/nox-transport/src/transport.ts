@@ -4,7 +4,13 @@ import { TransportError } from "./errors.js";
 import { RelayerClient, type RelayerClock } from "./relayer.js";
 import type { RoadFetch } from "./road.js";
 import { RoadProvider, RpcServer } from "./rpc.js";
-import { NO_ENTRY_MS, StatusFeed, type TransportStatus } from "./status.js";
+import {
+  NO_ENTRY_MS,
+  type ServerState,
+  ServerWatch,
+  StatusFeed,
+  type TransportStatus,
+} from "./status.js";
 import { startWorker, type WorkerConfig } from "./worker.js";
 
 export const SEPOLIA_CHAIN_ID = 11_155_111n;
@@ -25,6 +31,11 @@ export interface Transport {
   readonly mode: "nox" | "direct";
   /** One provider per RPC URL, in order. The transport never moves a request from one to another. */
   readonly providers: readonly JsonRpcProvider[];
+  /**
+   * The first URL on connections of its own, for whatever names the visitor's public account: its balance, its signer.
+   * Kept apart from `providers`, so the server cannot tie that account to the pool reads.
+   */
+  readonly account: JsonRpcProvider;
   /** Raw JSON-RPC to the first URL. A node's error keeps its `code` and `data`. */
   readonly rpc: JsonRpc;
   /** The relayer as the wallet's submitter, with test money and status; `null` without a relayer URL. */
@@ -45,6 +56,8 @@ export interface MixWorker {
     input: string | URL | Request,
     init?: RequestInit & { anonOptions?: { isolationKey: string } },
   ) => Promise<Response>;
+  /** The next log entry; rejects once the worker has failed or is closed. */
+  acceptLog(): Promise<unknown>;
   close(): void;
 }
 
@@ -55,7 +68,11 @@ export interface TransportDeps {
 }
 
 /** Requests of different kinds use connections of their own, so an exit node cannot tie one kind to another. */
-type Lane = "reads" | "lookups" | "spends" | "money";
+type Lane = "reads" | "lookups" | "spends" | "account";
+
+/** A worker closed as it starts goes on starting, so it is closed again until it has surely started. */
+const CLOSE_AGAIN_MS = 100;
+const START_LIMIT_MS = 60_000;
 
 export function createTransport(
   options: TransportOptions,
@@ -85,14 +102,19 @@ export function createTransport(
       () => feed.set({ network: "no-entry" }),
       NO_ENTRY_MS,
     );
+    let started = false;
     stop = () => {
       clearTimeout(alarm);
       worker.close();
+      if (started) return;
+      const again = setInterval(() => worker.close(), CLOSE_AGAIN_MS);
+      setTimeout(() => clearInterval(again), START_LIMIT_MS);
     };
     lane = (name) => (input, init) =>
       worker.fetch(input, { ...init, anonOptions: { isolationKey: name } });
     ready = worker.ready.then(
       () => {
+        started = true;
         clearTimeout(alarm);
         feed.set({ network: "ready" });
       },
@@ -102,6 +124,10 @@ export function createTransport(
         throw cause;
       },
     );
+    // The harness says nothing when a running worker dies, except that its log ends.
+    void (async () => {
+      for (;;) await worker.acceptLog();
+    })().catch(() => feed.set({ network: "failed" }));
     ready.catch(() => undefined);
   } else {
     lane = () => deps.pageFetch;
@@ -114,24 +140,41 @@ export function createTransport(
       return lane(name)(input, init);
     };
 
+  const roadOpen = () => ["ready", "direct"].includes(feed.now.network);
+  const chainId = options.chainId ?? SEPOLIA_CHAIN_ID;
+  const watches = rpcUrls.map(
+    (_, i) => new ServerWatch((state) => feed.rpc(i, state), roadOpen),
+  );
   const servers = rpcUrls.map(
-    (url, i) =>
-      new RpcServer(
-        url,
-        options.chainId ?? SEPOLIA_CHAIN_ID,
-        road("reads"),
-        (state) => feed.rpc(i, state),
-      ),
+    (url, i) => new RpcServer(url, chainId, road("reads"), watches[i]!),
   );
   const providers = servers.map((server) => new RoadProvider(server));
+  const account = new RoadProvider(
+    new RpcServer(rpcUrls[0]!, chainId, road("account"), watches[0]!),
+  );
+  let paused = false;
+  let relayerState: ServerState = "unknown";
+  const showRelayer = () =>
+    feed.set({
+      relayer:
+        paused && relayerState !== "unreachable" ? "paused" : relayerState,
+    });
   const relayer =
     relayerUrl === null
       ? null
       : new RelayerClient({
           url: relayerUrl.replace(/\/+$/, ""),
           spends: road("spends"),
-          money: road("money"),
-          report: (state) => feed.set({ relayer: state }),
+          account: road("account"),
+          watch: new ServerWatch((state) => {
+            relayerState = state;
+            showRelayer();
+          }, roadOpen),
+          roadOpen,
+          paused: (now) => {
+            paused = now;
+            showRelayer();
+          },
           spend: (state) => feed.set({ spend: state }),
           clock: deps.clock,
         });
@@ -139,6 +182,7 @@ export function createTransport(
   return {
     mode,
     providers,
+    account,
     rpc: servers[0]!.request,
     relayer,
     fetch: road("lookups") as typeof fetch,
@@ -149,16 +193,26 @@ export function createTransport(
     subscribe: (listener) => feed.subscribe(listener),
     close() {
       if (closed) return;
-      feed.set({ network: "closed", spend: "idle" });
       closed = true;
-      for (const provider of providers) provider.destroy();
       stop();
+      for (const provider of [...providers, account]) provider.destroy();
+      feed.set({ network: "closed", spend: "idle" });
     },
   };
 }
 
 /** Opens the road the wallet's requests leave by. Closing it and opening the other mode is how a page switches. */
 export function openTransport(options: TransportOptions): Transport {
+  const { mode, relayerUrl, rpcUrls } = options;
+  for (const url of [
+    ...rpcUrls,
+    ...(relayerUrl === null ? [] : [relayerUrl]),
+  ]) {
+    const { protocol, port } = new URL(url);
+    // Exits open sealed tunnels to port 443 and to nothing else.
+    if (mode === "nox" && (protocol !== "https:" || port !== ""))
+      throw new Error(`${url} is not an https address on port 443`);
+  }
   return createTransport(options, {
     startWorker: (url, config) =>
       startWorker(new URL(url, location.href).href, config) as MixWorker,

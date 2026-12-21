@@ -7,7 +7,7 @@ import type {
 import { keccak256 } from "ethers";
 import { TransportError } from "./errors.js";
 import { askJson, type RoadFetch } from "./road.js";
-import type { ServerState, SpendState } from "./status.js";
+import type { ServerWatch, SpendState } from "./status.js";
 
 /** `/v1/info`: who lands the spends, for which pool, within which limits. */
 export interface RelayerInfo {
@@ -64,14 +64,17 @@ export interface RelayerDeps {
   readonly url: string;
   readonly spends: RoadFetch;
   /** Test money names the visitor's public address, so it never shares a road with a spend. */
-  readonly money: RoadFetch;
-  readonly report: (state: ServerState | "paused") => void;
+  readonly account: RoadFetch;
+  readonly watch: ServerWatch;
+  /** Whether requests can leave now. */
+  readonly roadOpen: () => boolean;
+  readonly paused: (paused: boolean) => void;
   readonly spend: (state: SpendState) => void;
   readonly clock: RelayerClock;
 }
 
 /** A spend's longest wait for the relayer's answer; past it the relayer is asked about the call instead. */
-export const SUBMIT_TIMEOUT_MS = 15_000;
+export const SUBMIT_TIMEOUT_MS = 25_000;
 const ASK_TIMEOUT_MS = 15_000;
 const STATUS_POLL_MS = 3_000;
 /** Time a submitted call gets to show up in a block. */
@@ -82,6 +85,8 @@ const LOST_MS = 60_000;
 export class RelayerClient implements SubmitterPort {
   readonly sender = "relayer";
 
+  #spends = 0;
+
   constructor(private readonly deps: RelayerDeps) {}
 
   async info(): Promise<RelayerInfo> {
@@ -90,13 +95,13 @@ export class RelayerClient implements SubmitterPort {
       "GET",
       "/v1/info",
     )) as RelayerInfo;
-    this.deps.report(info.paused === null ? "ok" : "paused");
+    this.deps.paused(info.paused !== null);
     return info;
   }
 
   /** Asks for test money for `address`; the relayer gives it once per address. */
   async drip(address: string): Promise<{ readonly txHashes: string[] }> {
-    return (await this.#ask(this.deps.money, "POST", "/v1/drip", {
+    return (await this.#ask(this.deps.account, "POST", "/v1/drip", {
       address,
     })) as { txHashes: string[] };
   }
@@ -117,10 +122,17 @@ export class RelayerClient implements SubmitterPort {
     call: PoolCall,
     _context: SubmissionContext,
   ): Promise<SubmissionOutcome> {
-    const callHash = keccak256(call.data);
+    if (!this.deps.roadOpen())
+      return {
+        status: "not-sent",
+        stage: "network",
+        detail: "no entry node has answered yet, so nothing was sent",
+      };
+    this.#spends++;
     try {
       this.deps.spend("sending");
-      let hash: string;
+      let hash = keccak256(call.data);
+      let known = false;
       try {
         const { txHash } = (await this.#ask(
           this.deps.spends,
@@ -130,22 +142,31 @@ export class RelayerClient implements SubmitterPort {
           SUBMIT_TIMEOUT_MS,
         )) as { txHash: string };
         hash = txHash;
-        this.deps.spend("landing");
+        known = true;
       } catch (cause) {
         if (cause instanceof RelayerRefusal) return refusal(cause);
-        this.deps.spend("checking");
-        hash = callHash;
       }
-      return await this.#landed(hash, hash === callHash);
+      return await this.#landed(hash, known);
     } finally {
-      this.deps.spend("idle");
+      if (--this.#spends === 0) this.deps.spend("idle");
     }
   }
 
-  async #landed(hash: string, lost: boolean): Promise<SubmissionOutcome> {
-    const { clock } = this.deps;
+  /** Follows a spend whose outcome was `unknown`, by its `resumeToken`. Sends nothing but questions. */
+  async outcome(resumeToken: string): Promise<SubmissionOutcome> {
+    this.#spends++;
+    try {
+      return await this.#landed(resumeToken, false);
+    } finally {
+      if (--this.#spends === 0) this.deps.spend("idle");
+    }
+  }
+
+  async #landed(hash: string, known: boolean): Promise<SubmissionOutcome> {
+    const { clock, spend } = this.deps;
     const start = clock.now();
-    let known = !lost;
+    spend(known ? "landing" : "checking");
+    let token = hash;
     let last = "";
     while (clock.now() - start < (known ? LANDING_MS : LOST_MS)) {
       try {
@@ -165,13 +186,15 @@ export class RelayerClient implements SubmitterPort {
           };
         if (seen.state === "refused")
           return refusal(new RelayerRefusal(seen.error, seen.detail, 422));
-        if (seen.state === "pending" && !known) {
+        if (seen.state === "pending") {
+          token = seen.txHash ?? token;
+          if (!known) spend("landing");
           known = true;
-          this.deps.spend("landing");
         }
         last = `the relayer last said ${seen.state}`;
       } catch (cause) {
         last = cause instanceof Error ? cause.message : String(cause);
+        if (cause instanceof TransportError && cause.code === "closed") break;
       }
       await clock.sleep(STATUS_POLL_MS);
     }
@@ -180,7 +203,7 @@ export class RelayerClient implements SubmitterPort {
       detail: known
         ? `not in a block yet: ${last}`
         : `the relayer's answer was lost and it could not be asked: ${last}`,
-      resumeToken: hash,
+      resumeToken: token,
     };
   }
 
@@ -195,9 +218,12 @@ export class RelayerClient implements SubmitterPort {
       road,
       `${this.deps.url}${path}`,
       { method, body, tries: method === "GET" ? 2 : 1, timeoutMs },
-      this.deps.report,
+      this.deps.watch,
     );
-    if (answer.status < 400) return answer.body;
+    if (answer.status < 400) {
+      if (method === "POST") this.deps.paused(false);
+      return answer.body;
+    }
     const { error, detail } = answer.body as {
       error?: unknown;
       detail?: unknown;
@@ -208,7 +234,7 @@ export class RelayerClient implements SubmitterPort {
         `the relayer answered HTTP ${answer.status}`,
         answer.status,
       );
-    this.deps.report(error === "paused" ? "paused" : "ok");
+    if (error === "paused") this.deps.paused(true);
     throw new RelayerRefusal(error, String(detail ?? ""), answer.status);
   }
 }

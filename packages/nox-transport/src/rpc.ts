@@ -6,7 +6,7 @@ import {
 } from "ethers";
 import { RpcNodeError, TransportError } from "./errors.js";
 import { askJson, host, type RoadFetch } from "./road.js";
-import type { ServerState } from "./status.js";
+import type { ServerWatch } from "./status.js";
 
 /** A read's longest wait on one try: the worker gives a call up after 25 s. */
 export const READ_TIMEOUT_MS = 26_000;
@@ -53,14 +53,13 @@ const nodeError = (error: NonNullable<RpcAnswer["error"]>) =>
 
 /** One RPC server at the end of one road. */
 export class RpcServer {
-  #nextId = 1;
   #chain: Promise<void> | null = null;
 
   constructor(
     readonly url: string,
     readonly chainId: bigint,
     private readonly road: RoadFetch,
-    private readonly report: (state: ServerState) => void,
+    private readonly watch: ServerWatch,
   ) {}
 
   /** The answer's `result`; an error answer rejects with the node's own `code` and `data`. */
@@ -68,7 +67,7 @@ export class RpcServer {
     method: string,
     params: readonly unknown[],
   ): Promise<unknown> => {
-    const payload = { jsonrpc: "2.0", id: this.#nextId++, method, params };
+    const payload = { jsonrpc: "2.0", id: 1, method, params };
     const answer = await this.exchange(payload);
     const { result, error } = answer as RpcAnswer;
     if (error !== undefined && error !== null) throw nodeError(error);
@@ -85,9 +84,13 @@ export class RpcServer {
     const calls = (Array.isArray(payload) ? payload : [payload]) as {
       method: string;
     }[];
-    const sends = calls.some((c) => c.method === "eth_sendRawTransaction");
+    if (calls.some((c) => c.method === "eth_sendRawTransaction")) {
+      // Checked first, so a lost check cannot make a sent transaction look unsent.
+      await this.#checkChain();
+      return this.#post(payload, 1);
+    }
     const [answer] = await Promise.all([
-      this.#post(payload, sends ? 1 : 2),
+      this.#post(payload, 2),
       this.#checkChain(),
     ]);
     return answer;
@@ -98,14 +101,14 @@ export class RpcServer {
       this.road,
       this.url,
       { method: "POST", body, tries, timeoutMs: READ_TIMEOUT_MS, refusal },
-      this.report,
+      this.watch,
     );
     return answer.body;
   }
 
   #checkChain(): Promise<void> {
     this.#chain ??= this.#post(
-      { jsonrpc: "2.0", id: 0, method: "eth_chainId", params: [] },
+      { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] },
       2,
     )
       .then((answer) => {
@@ -125,24 +128,38 @@ export class RpcServer {
   }
 }
 
-/** An ethers provider whose every request leaves through an `RpcServer`; ethers' own connection code is never used. */
+/**
+ * An ethers provider whose every request leaves through an `RpcServer`; ethers' own connection code is never used. ethers
+ * numbers its calls through the provider's life, which would let the server string a visitor's reads together, so each
+ * request carries numbers of its own from 1.
+ */
 export class RoadProvider extends JsonRpcProvider {
   constructor(private readonly server: RpcServer) {
     super(server.url, Network.from(server.chainId), {
       staticNetwork: true,
       batchMaxCount: BATCH,
     });
+    // An off-chain name lookup would leave by the page's own fetch, to an address the server picks.
+    this.disableCcipRead = true;
   }
 
   /** ethers types this as results only and reads an `error` entry all the same. */
   override async _send(
     payload: JsonRpcPayload | JsonRpcPayload[],
   ): Promise<JsonRpcResult[]> {
-    const answer = await this.server.exchange(payload);
-    if (Array.isArray(answer)) return answer as JsonRpcResult[];
-    if (!Array.isArray(payload)) return [answer as JsonRpcResult];
-    // A node may refuse a whole batch with one error object, which names none of the batch's ids.
-    const { error } = answer as { error?: unknown };
-    return payload.map(({ id }) => ({ id, error }) as unknown as JsonRpcResult);
+    const asked = Array.isArray(payload) ? payload : [payload];
+    const sent = asked.map(({ method, params }, i) => ({
+      jsonrpc: "2.0",
+      id: i + 1,
+      method,
+      params,
+    }));
+    const answer = (await this.server.exchange(
+      Array.isArray(payload) ? sent : sent[0],
+    )) as JsonRpcResult | JsonRpcResult[];
+    // One object for a whole batch is a refusal of all of it and names none of its calls.
+    return Array.isArray(answer)
+      ? answer.map((a) => ({ ...a, id: asked[a.id - 1]?.id ?? a.id }))
+      : asked.map(({ id }) => ({ ...answer, id }));
   }
 }

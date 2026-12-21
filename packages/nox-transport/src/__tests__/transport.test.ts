@@ -2,9 +2,11 @@ import { DirectSubmitter, DARK_POOL_INTERFACE } from "@hisoka/wallet-runtime";
 import { keccak256 } from "ethers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RpcNodeError } from "../errors.js";
+import { ServerWatch } from "../status.js";
 import {
   createTransport,
   type MixWorker,
+  openTransport,
   type Transport,
   type TransportOptions,
 } from "../transport.js";
@@ -86,7 +88,17 @@ function open(
       });
     };
   let now = 0;
-  const worker: MixWorker = { ready, fetch: road(mixed), close: vi.fn() };
+  let die = () => {};
+  const log = new Promise<never>((_, reject) => {
+    die = () => reject(new Error("the worker died"));
+  });
+  log.catch(() => undefined);
+  const worker: MixWorker = {
+    ready,
+    fetch: road(mixed),
+    acceptLog: () => log,
+    close: vi.fn(),
+  };
   const startWorker = vi.fn(() => worker);
   const transport = createTransport(
     { mode: "nox", relayerUrl: RELAYER, rpcUrls: [RPC_A, RPC_B], ...options },
@@ -97,7 +109,15 @@ function open(
     },
   );
   opened.push(transport);
-  return { transport, mixed, paged, worker, startWorker };
+  return {
+    transport,
+    mixed,
+    paged,
+    worker,
+    startWorker,
+    die,
+    elapsed: () => now,
+  };
 }
 const opened: Transport[] = [];
 afterEach(() => {
@@ -105,8 +125,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const useEverything = (t: Transport) =>
-  Promise.allSettled([
+const useEverything = async (t: Transport) => {
+  await t.ready;
+  return Promise.allSettled([
+    t.account.send("eth_getBalance", [POOL, "latest"]),
     t.providers[0]!.send("eth_blockNumber", []),
     t.providers[1]!.send("eth_blockNumber", []),
     t.rpc("eth_gasPrice", []),
@@ -115,6 +137,7 @@ const useEverything = (t: Transport) =>
     t.relayer!.submit(CALL, CONTEXT),
     t.fetch("https://lookup.example/q"),
   ]);
+};
 
 describe("the switch", () => {
   it("on: every request leaves through the mixnet and none through the page", async () => {
@@ -168,12 +191,16 @@ describe("connections", () => {
     const lanes = (part: string) => [
       ...new Set(mixed.filter((s) => s.url.includes(part)).map((s) => s.lane)),
     ];
-    expect(lanes("a.example")).toEqual(["reads"]);
+    expect(new Set(lanes("a.example"))).toEqual(new Set(["reads", "account"]));
+    const named = mixed.filter((s) =>
+      JSON.stringify(s.body)?.includes("eth_getBalance"),
+    );
+    expect(named.map((s) => s.lane)).toEqual(["account"]);
     expect(lanes("b.example")).toEqual(["reads"]);
     expect(lanes("lookup.example")).toEqual(["lookups"]);
     expect(lanes("/v1/submit")).toEqual(["spends"]);
     expect(lanes("/v1/status")).toEqual(["spends"]);
-    expect(lanes("/v1/drip")).toEqual(["money"]);
+    expect(lanes("/v1/drip")).toEqual(["account"]);
   });
 
   it("each provider speaks to its own URL only, failing or not", async () => {
@@ -358,6 +385,7 @@ describe("tries", () => {
     );
     const spends: string[] = [];
     transport.subscribe((s) => spends.push(s.spend));
+    await transport.ready;
     await expect(transport.relayer!.submit(CALL, CONTEXT)).resolves.toEqual({
       status: "included",
       txHash: TX,
@@ -375,6 +403,7 @@ describe("tries", () => {
     const { transport, mixed } = open({}, (s) =>
       s.url.startsWith(RELAYER) ? new Error("gone") : undefined,
     );
+    await transport.ready;
     await expect(
       transport.relayer!.submit(CALL, CONTEXT),
     ).resolves.toMatchObject({
@@ -397,6 +426,7 @@ describe("tries", () => {
           ? { status: 422, json: { error, detail: "d" } }
           : undefined,
       );
+      await transport.ready;
       const outcome = await transport.relayer!.submit(CALL, CONTEXT);
       expect(outcome).toMatchObject({ status: "not-sent", stage: "relayer" });
       expect((outcome as { errorName?: string }).errorName).toBe(name);
@@ -440,6 +470,7 @@ describe("status", () => {
             await held;
             return json({ json: { id: 1, result: "0xaa36a7" } });
           },
+          acceptLog: () => new Promise(() => undefined),
           close: () => undefined,
         }),
         pageFetch: () => Promise.reject(new Error("page")),
@@ -455,5 +486,214 @@ describe("status", () => {
     expect(transport.status.rpc).toEqual(["ok"]);
     expect(transport.relayer).toBeNull();
     expect(transport.status.relayer).toBe("none");
+  });
+});
+
+describe("what a reviewer broke", () => {
+  it("ethers never looks a name up by its own fetch", async () => {
+    const { transport } = open();
+    expect(transport.providers.every((p) => p.disableCcipRead)).toBe(true);
+    expect(transport.account.disableCcipRead).toBe(true);
+  });
+
+  it("requests carry no numbers that run on from one to the next", async () => {
+    const { transport, mixed } = open();
+    for (let i = 0; i < 3; i++) {
+      await transport.providers[0]!.send("eth_gasPrice", []);
+      await transport.rpc("eth_gasPrice", []);
+    }
+    await Promise.all([
+      transport.providers[0]!.send("eth_syncing", []),
+      transport.providers[0]!.send("net_version", []),
+    ]);
+    const ids = new Set(
+      mixed.flatMap((s) => [s.body].flat().map((b: any) => b.id)),
+    );
+    expect([...ids].sort()).toEqual([1, 2]);
+  });
+
+  it("a batch answered out of order still reaches the right callers", async () => {
+    const { transport } = open({}, (s) =>
+      Array.isArray(s.body)
+        ? {
+            json: s.body
+              .map((b: any) => ({ jsonrpc: "2.0", id: b.id, result: b.method }))
+              .reverse(),
+          }
+        : undefined,
+    );
+    const [p] = transport.providers;
+    await expect(
+      Promise.all(["eth_a", "eth_b", "eth_c"].map((m) => p!.send(m, []))),
+    ).resolves.toEqual(["eth_a", "eth_b", "eth_c"]);
+  });
+
+  it("a worker closed as it starts is closed again until it has started", async () => {
+    vi.useFakeTimers();
+    const { transport, worker } = open(
+      {},
+      undefined,
+      new Promise(() => undefined),
+    );
+    transport.close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(vi.mocked(worker.close).mock.calls.length).toBeGreaterThan(5);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const calls = vi.mocked(worker.close).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(vi.mocked(worker.close).mock.calls.length).toBe(calls);
+  });
+
+  it("a worker that dies later is reported, and no spend is then sent", async () => {
+    const { transport, mixed, die } = open();
+    await transport.ready;
+    die();
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(transport.status.network).toBe("failed");
+    await expect(
+      transport.relayer!.submit(CALL, CONTEXT),
+    ).resolves.toMatchObject({ status: "not-sent", stage: "network" });
+    expect(mixed).toEqual([]);
+  });
+
+  it("a spend before an entry answers is not sent, and says so at once", async () => {
+    const { transport, mixed } = open(
+      {},
+      undefined,
+      new Promise(() => undefined),
+    );
+    await expect(
+      transport.relayer!.submit(CALL, CONTEXT),
+    ).resolves.toMatchObject({ status: "not-sent", stage: "network" });
+    expect(mixed).toEqual([]);
+  });
+
+  it("a relayer in trouble does not look well, and paused holds while a hash is asked about", async () => {
+    let paused: string | null = "x";
+    const { transport } = open({}, (s) =>
+      s.url.endsWith("/v1/drip")
+        ? { status: 503, json: { error: "trouble", detail: "" } }
+        : s.url.endsWith("/v1/info")
+          ? { json: { paused } }
+          : undefined,
+    );
+    await transport.ready;
+    await expect(transport.relayer!.drip(POOL)).rejects.toMatchObject({
+      error: "trouble",
+    });
+    expect(transport.status.relayer).toBe("refusing");
+    await transport.relayer!.info();
+    await transport.relayer!.status(TX);
+    expect(transport.status.relayer).toBe("paused");
+    paused = null;
+    await transport.relayer!.info();
+    expect(transport.status.relayer).toBe("ok");
+  });
+
+  it("a lost chain check cannot make a sent transaction look unsent", async () => {
+    const { transport, mixed } = open({}, (s) =>
+      s.body?.method === "eth_chainId" ? new Error("lost") : undefined,
+    );
+    await expect(
+      transport.rpc("eth_sendRawTransaction", ["0x"]),
+    ).rejects.toMatchObject({ code: "unreachable" });
+    expect(mixed.some((s) => s.body?.method === "eth_sendRawTransaction")).toBe(
+      false,
+    );
+  });
+
+  it("a server's refusal of the chain check is not called another chain", async () => {
+    const { transport } = open({}, () => ({
+      json: { id: 1, error: { code: -32000, message: "no key" } },
+    }));
+    await expect(transport.rpc("eth_gasPrice", [])).rejects.toMatchObject({
+      code: -32000,
+    });
+    const empty = open({}, () => ({ json: null }));
+    await expect(empty.transport.rpc("eth_gasPrice", [])).rejects.toMatchObject(
+      { code: "bad-answer" },
+    );
+  });
+
+  it("a listener that throws stops neither a spend nor the close", async () => {
+    const thrown: unknown[] = [];
+    const catchIt = (e: unknown) => void thrown.push(e);
+    const old = process.listeners("uncaughtException");
+    process.removeAllListeners("uncaughtException");
+    process.on("uncaughtException", catchIt);
+    try {
+      const { transport, worker } = open();
+      transport.subscribe(() => {
+        throw new Error("page bug");
+      });
+      await transport.ready;
+      await expect(
+        transport.relayer!.submit(CALL, CONTEXT),
+      ).resolves.toMatchObject({ status: "included" });
+      transport.close();
+      expect(worker.close).toHaveBeenCalled();
+      await new Promise((ok) => setTimeout(ok, 5));
+      expect(thrown.length).toBeGreaterThan(0);
+    } finally {
+      process.removeListener("uncaughtException", catchIt);
+      for (const l of old) process.on("uncaughtException", l);
+    }
+  });
+
+  it("slow holds while any request hangs, however well the others do", async () => {
+    vi.useFakeTimers();
+    const shown: string[] = [];
+    const watch = new ServerWatch(
+      (s) => shown.push(s),
+      () => true,
+    );
+    const hung = watch.begin();
+    await vi.advanceTimersByTimeAsync(12_500);
+    watch.begin()("ok");
+    expect(shown.at(-1)).toBe("slow");
+    hung("unreachable");
+    expect(shown.at(-1)).toBe("unreachable");
+  });
+
+  it("two spends at once: idle only when both are done; closing ends the questions", async () => {
+    const seen: string[] = [];
+    let asked = 0;
+    const { transport, elapsed } = open({}, (s) => {
+      if (s.body?.data === "0xc2c4c5c100")
+        return { status: 422, json: { error: "InvalidRoot", detail: "" } };
+      if (!s.url.includes("/v1/status")) return undefined;
+      if (++asked === 6) queueMicrotask(() => transport.close());
+      return { json: { state: "pending", txHash: TX } };
+    });
+    transport.subscribe((s) => seen.push(s.spend));
+    await transport.ready;
+    const long = transport.relayer!.submit(CALL, CONTEXT);
+    const short = await transport.relayer!.submit(
+      { ...CALL, data: "0xc2c4c5c100" },
+      CONTEXT,
+    );
+    expect(short.status).toBe("not-sent");
+    await expect(long).resolves.toMatchObject({
+      status: "unknown",
+      resumeToken: TX,
+    });
+    expect(seen.slice(seen.indexOf("sending"), -1)).not.toContain("idle");
+    expect(elapsed()).toBeLessThan(60_000);
+  });
+
+  it("an unknown spend can be followed later by its token", async () => {
+    const { transport, mixed } = open();
+    await transport.ready;
+    await expect(transport.relayer!.outcome(TX)).resolves.toMatchObject({
+      status: "included",
+    });
+    expect(mixed.every((s) => s.method === "GET")).toBe(true);
+  });
+
+  it("on: an address no exit can reach by a sealed tunnel is refused when the transport opens", () => {
+    for (const url of ["http://a.example", "https://a.example:8443"])
+      expect(() =>
+        openTransport({ mode: "nox", relayerUrl: null, rpcUrls: [url] }),
+      ).toThrow(/port 443/);
   });
 });

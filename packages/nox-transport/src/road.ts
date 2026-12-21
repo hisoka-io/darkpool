@@ -1,5 +1,5 @@
 import { TransportError } from "./errors.js";
-import { SLOW_MS, type ServerState } from "./status.js";
+import type { ServerWatch } from "./status.js";
 
 /** A `fetch` that leaves by one road only. */
 export type RoadFetch = (
@@ -22,6 +22,9 @@ export interface JsonAnswer {
   readonly body: unknown;
 }
 
+/** A server that said "not now" gets this long before the second try. */
+export const RETRY_AFTER_MS = 700;
+
 /** HTTP statuses that say "not now". */
 const RETRY_LATER = new Set([408, 425, 429, 500, 502, 503, 504]);
 
@@ -33,32 +36,31 @@ export async function askJson(
   road: RoadFetch,
   url: string,
   request: JsonRequest,
-  report: (state: ServerState) => void,
+  watch: ServerWatch,
 ): Promise<JsonAnswer> {
   for (let left = request.tries - 1; ; left--) {
-    const slow = setTimeout(() => report("slow"), SLOW_MS);
+    const ended = watch.begin();
     let answer: JsonAnswer;
     try {
       answer = await exchange(road, url, request);
     } catch (cause) {
-      if (cause instanceof TransportError && cause.code === "closed")
-        throw cause;
-      report("unreachable");
-      if (left > 0) continue;
+      ended("unreachable");
+      if (left > 0 && (cause as TransportError).code !== "closed") continue;
       throw cause;
-    } finally {
-      clearTimeout(slow);
     }
     const refusal = request.refusal?.(answer.body) ?? null;
     const later = RETRY_LATER.has(answer.status) || refusal === "later";
-    report(
+    ended(
       later || refusal === "no" || answer.status === 403 ? "refusing" : "ok",
     );
-    if (later && left > 0) continue;
-    if (answer.body === undefined)
+    if (later && left > 0) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS));
+      continue;
+    }
+    if (typeof answer.body !== "object" || answer.body === null)
       throw new TransportError(
         answer.status >= 400 ? "refused" : "bad-answer",
-        `${host(url)} answered HTTP ${answer.status} without a JSON body`,
+        `${host(url)} answered HTTP ${answer.status} without a JSON object`,
         answer.status,
       );
     return answer;
@@ -87,6 +89,8 @@ async function exchange(
           }),
       credentials: "omit",
       referrerPolicy: "no-referrer",
+      // A redirect would carry the request to a server nobody chose.
+      redirect: "error",
       signal: AbortSignal.timeout(request.timeoutMs),
     });
     text = await response.text();

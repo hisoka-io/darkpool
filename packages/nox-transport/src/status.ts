@@ -50,7 +50,7 @@ export class StatusFeed {
     const keys = Object.keys(change) as (keyof TransportStatus)[];
     if (keys.every((key) => change[key] === this.#now[key])) return;
     this.#now = Object.freeze({ ...this.#now, ...change });
-    for (const listener of this.#listeners) listener(this.#now);
+    for (const listener of this.#listeners) this.#tell(listener);
   }
 
   rpc(index: number, state: ServerState): void {
@@ -61,7 +61,47 @@ export class StatusFeed {
   /** Calls `listener` with the present status, then with every change, until the returned function runs. */
   subscribe(listener: (status: TransportStatus) => void): () => void {
     this.#listeners.add(listener);
-    listener(this.#now);
+    this.#tell(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  /** A listener's own mistake is reported as the page's, and never stops a request or a close. */
+  #tell(listener: (status: TransportStatus) => void): void {
+    try {
+      listener(this.#now);
+    } catch (cause) {
+      queueMicrotask(() => {
+        throw cause;
+      });
+    }
+  }
+}
+
+/** Follows the requests to one server: `slow` holds while any of them has waited past `SLOW_MS`. */
+export class ServerWatch {
+  #slow = 0;
+  #last: ServerState = "unknown";
+
+  constructor(
+    private readonly show: (state: ServerState) => void,
+    /** Whether requests can leave at all; a server is not to blame while they cannot. */
+    private readonly roadOpen: () => boolean,
+  ) {}
+
+  /** Call as a request leaves; call what it returns with how it ended. */
+  begin(): (state: ServerState) => void {
+    let slow = false;
+    const timer = setTimeout(() => {
+      if (!this.roadOpen()) return;
+      slow = true;
+      this.#slow++;
+      this.show("slow");
+    }, SLOW_MS);
+    return (state) => {
+      clearTimeout(timer);
+      if (slow) this.#slow--;
+      if (this.roadOpen()) this.#last = state;
+      this.show(this.#slow > 0 ? "slow" : this.#last);
+    };
   }
 }
