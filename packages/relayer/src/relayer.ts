@@ -23,8 +23,12 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** Simulations that may run at once; a caller past them is told to come back. */
 const MAX_IN_HAND = 16;
-/** What a transaction is booked at until it lands: the base fee may climb this many times over before it does. */
-const PRICE_ROOM = 4n;
+/** A transaction offers, and is booked at, this many times the present base fee, so it lands through a climb. */
+const PRICE_ROOM = 10n;
+/** No honest call needs more; a payee contract could otherwise burn the day's gas money in one withdraw. */
+const MOST_CALL_GAS = 3_000_000n;
+/** After a checkpoint that reverted, the next one waits this long. */
+const UPKEEP_REST_MS = 10 * 60_000;
 const LEAST_TIP_WEI = 1_000_000n;
 const MOST_TIP_WEI = 100_000_000n;
 const RECEIPT_POLL_MS = 3_000;
@@ -36,6 +40,8 @@ const TOKEN = new Interface([
   "function balanceOf(address) view returns (uint256)",
   "function transfer(address,uint256) returns (bool)",
 ]);
+
+type OutgoingCall = PoolCall & { readonly value?: bigint };
 
 export type Log = (event: Readonly<Record<string, string | number>>) => void;
 
@@ -75,6 +81,9 @@ export class Relayer {
 
   constructor(private readonly deps: RelayerDeps) {
     this.address = deps.wallet.address;
+    for (const { raw, nonce } of deps.store.pending())
+      if (raw !== null && Transaction.from(raw).from === this.address)
+        this.#nextNonce = Math.max(this.#nextNonce, nonce + 1);
   }
 
   async info() {
@@ -104,18 +113,25 @@ export class Relayer {
 
   /** Lands a call and returns its transaction hash as soon as it is sent; the same note again returns the same hash. */
   async submit(body: unknown): Promise<string> {
-    const call = readCall(body, this.deps.config.pool, this.address);
-    const keys = [call.hash, ...call.nullifiers];
-    for (const key of call.nullifiers.length > 0 ? keys : []) {
-      const before = this.deps.store.find(key);
-      if (before !== undefined && before.state !== "reverted") {
-        this.deps.log({ event: "submit", result: "repeat" });
-        return before.txHash;
-      }
+    let call: RelayedCall;
+    try {
+      call = readCall(body, this.deps.config.pool, this.address);
+    } catch (cause) {
+      this.deps.log({ event: "submit", result: (cause as Refusal).error });
+      throw cause;
     }
+    const keys = [call.hash, ...call.nullifiers];
     for (const key of keys) {
       const running = this.#inHand.get(key);
       if (running !== undefined) return running;
+    }
+    for (const key of call.nullifiers.length > 0 ? keys : []) {
+      const before = this.deps.store.find(key);
+      if (before !== undefined && before.state !== "reverted") {
+        this.deps.store.alias(call.hash, before.txHash);
+        this.deps.log({ event: "submit", result: "repeat" });
+        return before.txHash;
+      }
     }
     const landing = this.#land(call);
     for (const key of keys) this.#inHand.set(key, landing);
@@ -190,23 +206,26 @@ export class Relayer {
       return refuse("holds-money", "the address already holds test money");
     if (store.hadDrip(to))
       return refuse("already-given", "this address had its test money");
+    if (store.dripsSince(now() - DAY) >= drip.perDay)
+      return refuse("used-up-today", "today's test money is given", 429);
     store.addDrip(to, now());
-    const token = await this.#send(
-      {
-        to: drip.token,
-        data: TOKEN.encodeFunctionData("transfer", [to, drip.tokenAmount]),
-        gas: 100_000n,
-      },
+    const hashes = await this.#send(
+      [
+        {
+          to: drip.token,
+          data: TOKEN.encodeFunctionData("transfer", [to, drip.tokenAmount]),
+          gas: 100_000n,
+        },
+        { to, data: "0x", gas: 21_000n, value: drip.wei },
+      ],
       "drip",
       [],
-    );
-    const eth = await this.#send(
-      { to, data: "0x", gas: 21_000n, value: drip.wei },
-      "drip",
-      [],
-    );
+    ).catch((cause: unknown) => {
+      store.dropDrip(to);
+      throw cause;
+    });
     log({ event: "drip", result: "given" });
-    return [token, eth];
+    return hashes;
   }
 
   /** Saves a checkpoint when leaves wait for one, and follows up what was sent. Runs on a timer. */
@@ -222,17 +241,14 @@ export class Relayer {
       }
       const saving = store.pending().some((s) => s.kind === "upkeep");
       if (saving || (await this.#paused()) !== null) return;
+      const last = store.latest("upkeep");
+      if (last?.state === "reverted" && now() - last.at < UPKEEP_REST_MS)
+        return;
       if (!(await this.#leavesWait())) return;
       const { pool } = this.deps.config;
-      const hash = await this.#simulateAndSend(
-        {
-          to: pool,
-          data: DARK_POOL_INTERFACE.encodeFunctionData("checkpoint"),
-        },
-        "upkeep",
-        [],
-      );
-      this.deps.log({ event: "checkpoint", result: hash ? "sent" : "none" });
+      const data = DARK_POOL_INTERFACE.encodeFunctionData("checkpoint");
+      await this.submit({ to: pool, data });
+      this.deps.log({ event: "checkpoint", result: "sent" });
     } finally {
       this.#upkeep = false;
     }
@@ -289,7 +305,12 @@ export class Relayer {
         receiptTimeoutMs: RECEIPT_TIMEOUT_MS,
         sendTransaction: async (ready) => {
           try {
-            const hash = await this.#send(ready, kind, keys);
+            if (ready.gas! > MOST_CALL_GAS)
+              throw new Refusal(
+                "too-much-gas",
+                `a call may use ${MOST_CALL_GAS} gas`,
+              );
+            const [hash] = (await this.#send([ready], kind, keys)) as [string];
             resolve(hash);
             return hash;
           } catch (cause) {
@@ -318,12 +339,15 @@ export class Relayer {
     });
   }
 
-  /** Signs with the next nonce, records the transaction, then sends it out. */
+  /**
+   * Signs the calls with the next nonces, records them all, then sends them out in order. When every server refuses the
+   * first, nothing was sent; a later one that is refused stays on record and is sent again on the timer.
+   */
   #send(
-    call: PoolCall & { readonly value?: bigint },
+    calls: readonly OutgoingCall[],
     kind: Sent["kind"],
     keys: readonly string[],
-  ): Promise<string> {
+  ): Promise<string[]> {
     const turn = this.#signing.then(async () => {
       const { config, wallet, store, now } = this.deps;
       const [count, base, tip] = await Promise.all([
@@ -331,54 +355,66 @@ export class Relayer {
         this.#baseFee(),
         this.#tip(),
       ]);
-      if (call.gas === undefined) throw new Error("the call has no gas limit");
-      const price = base * PRICE_ROOM + tip;
-      const wei =
-        call.gas *
-        (price < config.maxGasPriceWei ? price : config.maxGasPriceWei);
-      if (store.weiSince(now() - DAY) + wei > config.maxWeiPerDay)
+      const roomy = base * PRICE_ROOM + tip;
+      const price =
+        roomy < config.maxGasPriceWei ? roomy : config.maxGasPriceWei;
+      const gas = calls.reduce((sum, call) => sum + (call.gas ?? 0n), 0n);
+      if (store.weiSince(now() - DAY) + gas * price > config.maxWeiPerDay)
         throw new Refusal("paused", "today's gas money is used", 503);
-      const nonce = Math.max(Number(count), this.#nextNonce);
-      const signed = Transaction.from(
-        await wallet.signTransaction({
-          chainId: SEPOLIA_CHAIN_ID,
-          type: 2,
-          nonce,
-          to: call.to,
-          data: call.data,
-          value: call.value ?? 0n,
-          gasLimit: call.gas,
-          maxFeePerGas: config.maxGasPriceWei,
-          maxPriorityFeePerGas: tip,
-        }),
-      );
-      const txHash = signed.hash!;
-      store.add(
-        {
-          txHash,
-          raw: signed.serialized,
-          nonce,
-          at: now(),
-          wei: wei.toString(),
-          kind,
-          state: "pending",
-          blockNumber: null,
-        },
-        keys,
-      );
-      try {
-        await this.deps.broadcast(signed.serialized);
-      } catch (cause) {
-        store.drop(txHash);
-        this.#nextNonce = 0;
-        throw new Refusal(
-          "trouble",
-          `no server took the transaction: ${(cause as Error).message}`,
-          503,
+      if (
+        kind === "spend" &&
+        store.spendsSince(now() - HOUR) >= config.maxSpendsPerHour
+      )
+        throw new Refusal("paused", "this hour's spends are used", 503);
+      const first = Math.max(Number(count), this.#nextNonce);
+      const signed: Transaction[] = [];
+      for (const call of calls) {
+        if (call.gas === undefined)
+          throw new Error("the call has no gas limit");
+        const nonce = first + signed.length;
+        const tx = Transaction.from(
+          await wallet.signTransaction({
+            chainId: SEPOLIA_CHAIN_ID,
+            type: 2,
+            nonce,
+            to: call.to,
+            data: call.data,
+            value: call.value ?? 0n,
+            gasLimit: call.gas,
+            maxFeePerGas: price,
+            maxPriorityFeePerGas: tip < price ? tip : price,
+          }),
+        );
+        signed.push(tx);
+        store.add(
+          {
+            txHash: tx.hash!,
+            raw: tx.serialized,
+            nonce,
+            at: now(),
+            wei: (call.gas * price).toString(),
+            kind,
+            state: "pending",
+            blockNumber: null,
+          },
+          keys,
         );
       }
-      this.#nextNonce = nonce + 1;
-      return txHash;
+      for (const tx of signed) {
+        try {
+          await this.deps.broadcast(tx.serialized);
+        } catch (cause) {
+          if (tx !== signed[0]) break;
+          for (const { hash } of signed) store.drop(hash!);
+          throw new Refusal(
+            "trouble",
+            `no server took the transaction: ${(cause as Error).message}`,
+            503,
+          );
+        }
+      }
+      this.#nextNonce = first + signed.length;
+      return signed.map((tx) => tx.hash!);
     });
     this.#signing = turn.catch(() => undefined);
     return turn;
@@ -416,7 +452,10 @@ export class Relayer {
       return "today's gas money is used";
     if ((await this.#baseFee()) + MOST_TIP_WEI > config.maxGasPriceWei)
       return "gas costs more than this relayer pays";
-    if ((await this.#balance(this.address)) < config.maxGasPriceWei * 100_000n)
+    if (
+      (await this.#balance(this.address)) <
+      config.maxGasPriceWei * MOST_CALL_GAS
+    )
       return "the relayer is out of gas money";
     return null;
   }
@@ -464,9 +503,16 @@ export class Relayer {
     ]);
     const spare = wei > drip.keepWei ? wei - drip.keepWei : 0n;
     const byMoney = [spare / drip.wei, units / drip.tokenAmount];
+    // Money on its way out still shows in the balance.
+    const leaving = Math.ceil(
+      this.deps.store.pending().filter((p) => p.kind === "drip").length / 2,
+    );
     const today =
       drip.perDay - this.deps.store.dripsSince(this.deps.now() - DAY);
-    return Math.max(0, Math.min(today, ...byMoney.map(Number)));
+    return Math.max(
+      0,
+      Math.min(today, ...byMoney.map((n) => Number(n) - leaving)),
+    );
   }
 
   #balance(address: string): Promise<bigint> {

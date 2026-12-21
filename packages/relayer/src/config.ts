@@ -28,6 +28,9 @@ export interface DripConfig {
   readonly keepWei: bigint;
 }
 
+/** Twice the largest tip the service pays, so the ceiling leaves room for a base fee. */
+const LEAST_CEILING_WEI = 200_000_000n;
+
 type Env = Readonly<Record<string, string | undefined>>;
 
 export function configFromEnv(env: Env): RelayerConfig {
@@ -43,8 +46,17 @@ export function configFromEnv(env: Env): RelayerConfig {
       throw new Error(`${name} is not a whole number`);
     return value;
   };
-  const eth = (name: string, otherwise: string) =>
-    parseEther(text(name, otherwise));
+  const eth = (name: string, otherwise: string): bigint => {
+    const wei = parseEther(text(name, otherwise));
+    if (wei <= 0n) throw new Error(`${name} must be above 0`);
+    return wei;
+  };
+  const maxGasPriceWei = parseUnits(
+    text("RELAYER_MAX_GAS_PRICE_GWEI", "1"),
+    "gwei",
+  );
+  if (maxGasPriceWei < LEAST_CEILING_WEI)
+    throw new Error("RELAYER_MAX_GAS_PRICE_GWEI must be at least 0.2");
   return {
     rpcUrls: text("RELAYER_RPC_URLS")
       .split(",")
@@ -53,7 +65,7 @@ export function configFromEnv(env: Env): RelayerConfig {
     host: text("RELAYER_HOST", "127.0.0.1"),
     port: count("RELAYER_PORT", 18_950),
     stateDir: text("RELAYER_STATE_DIR"),
-    maxGasPriceWei: parseUnits(text("RELAYER_MAX_GAS_PRICE_GWEI", "1"), "gwei"),
+    maxGasPriceWei,
     maxWeiPerDay: eth("RELAYER_MAX_ETH_PER_DAY", "0.01"),
     maxSpendsPerHour: count("RELAYER_MAX_SPENDS_PER_HOUR", 60),
     drip: env.RELAYER_DRIP_TOKEN

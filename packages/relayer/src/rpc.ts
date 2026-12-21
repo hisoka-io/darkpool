@@ -44,7 +44,7 @@ async function ask(
 export const isRevert = (cause: unknown): boolean =>
   cause instanceof RpcError &&
   (cause.code === 3 ||
-    typeof cause.data === "string" ||
+    (typeof cause.data === "string" && /^0x[0-9a-f]*$/i.test(cause.data)) ||
     /revert/i.test(cause.message));
 
 /** Asks the servers in order until one answers or reports a revert. */
@@ -63,38 +63,57 @@ export function rpcOver(urls: readonly string[]): JsonRpc {
   };
 }
 
-/** Hands a signed transaction to every server. Rejects only when each of them refused it in so many words. */
+/**
+ * Hands a signed transaction to every server and goes on once one took it. Rejects only when each of them refused it in
+ * so many words.
+ */
 export async function broadcast(
   urls: readonly string[],
   raw: string,
 ): Promise<void> {
-  const answers = await Promise.allSettled(
-    urls.map((url) => ask(url, "eth_sendRawTransaction", [raw])),
-  );
-  const refusals = answers.flatMap((a) =>
-    a.status === "rejected" &&
-    a.reason instanceof RpcError &&
-    !/already known|known transaction|already imported/i.test(a.reason.message)
-      ? [a.reason]
-      : [],
-  );
-  if (refusals.length === answers.length) throw refusals[0];
+  const send = async (url: string) => {
+    try {
+      await ask(url, "eth_sendRawTransaction", [raw]);
+    } catch (cause) {
+      const known = /already known|known transaction|already imported/i;
+      if (!(cause instanceof RpcError && known.test(cause.message)))
+        throw cause;
+    }
+  };
+  await Promise.any(urls.map(send)).catch(({ errors }: AggregateError) => {
+    if (errors.every((cause) => cause instanceof RpcError)) throw errors[0];
+  });
 }
 
-/** Refuses to go on unless every server serves Sepolia and the pool is there. */
+/**
+ * Refuses to go on when a server serves another chain or has no pool, or when none can be reached. One that is silent now
+ * may be back in a minute, so it does not keep the service down.
+ */
 export async function assertSepolia(
   urls: readonly string[],
   pool: string,
 ): Promise<void> {
+  let proven = 0;
   for (const url of urls) {
-    const id = BigInt((await ask(url, "eth_chainId", [])) as string);
+    let id: bigint;
+    let code: unknown;
+    try {
+      id = BigInt((await ask(url, "eth_chainId", [])) as string);
+      code = await ask(url, "eth_getCode", [pool, "latest"]);
+    } catch {
+      continue;
+    }
+    const { host } = new URL(url);
     if (id !== SEPOLIA_CHAIN_ID)
       throw new Error(
-        `${new URL(url).host} serves chain ${id}; this relayer runs on ${SEPOLIA_CHAIN_ID} only`,
+        `${host} serves chain ${id}; this relayer runs on ${SEPOLIA_CHAIN_ID} only`,
       );
-    if ((await ask(url, "eth_getCode", [pool, "latest"])) === "0x")
-      throw new Error(
-        `${new URL(url).host} has no contract at the pool address`,
-      );
+    if (code === "0x")
+      throw new Error(`${host} has no contract at the pool address`);
+    proven++;
   }
+  if (proven === 0)
+    throw new Error(
+      `no RPC server answers: ${urls.map((url) => new URL(url).host).join(", ")}`,
+    );
 }

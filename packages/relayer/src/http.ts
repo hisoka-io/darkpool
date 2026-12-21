@@ -79,6 +79,8 @@ export function serve(relayer: Relayer): Server {
               },
       )
       .then(({ status, body }) => {
+        // The rest of a body over the cap is never read, so its connection cannot carry another request.
+        if (status === 413) response.setHeader("connection", "close");
         response.writeHead(status, HEADERS).end(JSON.stringify(body));
       });
   });

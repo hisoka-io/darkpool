@@ -68,6 +68,13 @@ export class Store {
     this.save();
   }
 
+  /** Another call for the same note: asking by its hash finds the transaction too. */
+  alias(key: string, txHash: string): void {
+    if (this.#state.keys[key.toLowerCase()] === txHash) return;
+    this.#state.keys[key.toLowerCase()] = txHash;
+    this.save();
+  }
+
   /** Forgets a transaction every server refused, so its note can be sent again. */
   drop(txHash: string): void {
     delete this.#state.sent[txHash];
@@ -105,14 +112,22 @@ export class Store {
     this.save();
   }
 
+  /** Forgets an address nothing was sent to, so it can ask again. */
+  dropDrip(address: string): void {
+    delete this.#state.drips[this.#blind(address)];
+    this.save();
+  }
+
   dripsSince(at: number): number {
     return Object.values(this.#state.drips).filter((t) => t > at).length;
   }
 
   save(): void {
-    writeFileSync(`${this.#file}.new`, JSON.stringify(this.#state), {
-      mode: 0o600,
-    });
+    // A signed drip names its address in clear, so only memory holds it.
+    const text = JSON.stringify(this.#state, (_, value) =>
+      value?.kind === "drip" ? { ...value, raw: null } : value,
+    );
+    writeFileSync(`${this.#file}.new`, text, { mode: 0o600 });
     renameSync(`${this.#file}.new`, this.#file);
   }
 
