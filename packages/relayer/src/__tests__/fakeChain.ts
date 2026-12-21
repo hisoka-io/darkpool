@@ -95,6 +95,8 @@ export class FakeChain {
   refuses: Error | null = null;
   /** The node counts mined transactions only, as one behind a load balancer may. */
   lags = false;
+  /** The servers show no receipt, though nonces move on. */
+  hide = false;
   /** Simulations wait for this. */
   gate: Promise<void> = Promise.resolve();
   gas = 500_000;
@@ -102,6 +104,7 @@ export class FakeChain {
 
   readonly wei = new Map<string, bigint>();
   readonly units = new Map<string, bigint>();
+  readonly code = new Map<string, string>();
   readonly asked: string[] = [];
   /** Every transaction the servers took, repeats included. */
   readonly taken: Transaction[] = [];
@@ -127,9 +130,14 @@ export class FakeChain {
       case "eth_getBalance":
         return hex(this.wei.get(first) ?? 0n);
       case "eth_getTransactionCount":
-        return hex(this.#mined + (this.lags ? 0 : this.waiting.length));
+        return hex(
+          this.#mined +
+            (this.lags || params[1] === "latest" ? 0 : this.waiting.length),
+        );
+      case "eth_getCode":
+        return this.code.get(first) ?? "0x";
       case "eth_getTransactionReceipt":
-        return this.#receipts.get(first) ?? null;
+        return this.hide ? null : (this.#receipts.get(first) ?? null);
       case "eth_estimateGas":
         return hex(this.gas);
       case "eth_call":
@@ -165,6 +173,18 @@ export class FakeChain {
         this.#give(this.units, to, amount);
       }
     }
+  }
+
+  /** Drops the last block and what was in it. */
+  dropBlock(): void {
+    for (const [hash, receipt] of this.#receipts)
+      if (
+        (receipt as { blockNumber: string }).blockNumber === hex(this.block)
+      ) {
+        this.#receipts.delete(hash);
+        this.#mined -= 1;
+      }
+    this.block -= 1;
   }
 
   #give(purse: Map<string, bigint>, to: string, amount: bigint): void {
@@ -236,7 +256,7 @@ export function setUp(
       wallet,
       store,
       rpc: chain.rpc,
-      broadcast: chain.broadcast,
+      broadcast: (raw) => chain.broadcast(raw),
       now: () => chain.time,
       log: (event) => logs.push(event),
       ...deps,

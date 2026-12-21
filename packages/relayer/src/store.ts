@@ -1,12 +1,20 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { keccak256, solidityPacked } from "ethers";
 
 /** One transaction this service signed for a caller, kept so a repeat gets the same hash. */
 export interface Sent {
   readonly txHash: string;
-  /** The signed transaction, public once sent; kept until it lands so it can be sent out again. */
+  /** The signed transaction, public once sent; kept until it has surely landed, so it can be sent out again. */
   raw: string | null;
   readonly nonce: number;
   readonly at: number;
@@ -15,6 +23,10 @@ export interface Sent {
   readonly kind: "spend" | "upkeep" | "drip";
   state: "pending" | "included" | "reverted";
   blockNumber: number | null;
+  /** When it was first seen in a block. */
+  landedAt?: number;
+  /** Which try of its note this is, when the ones before it reverted. */
+  readonly tries?: number;
 }
 
 interface State {
@@ -68,13 +80,6 @@ export class Store {
     this.save();
   }
 
-  /** Another call for the same note: asking by its hash finds the transaction too. */
-  alias(key: string, txHash: string): void {
-    if (this.#state.keys[key.toLowerCase()] === txHash) return;
-    this.#state.keys[key.toLowerCase()] = txHash;
-    this.save();
-  }
-
   /** Forgets a transaction every server refused, so its note can be sent again. */
   drop(txHash: string): void {
     delete this.#state.sent[txHash];
@@ -83,6 +88,13 @@ export class Store {
 
   pending(): Sent[] {
     return Object.values(this.#state.sent).filter((s) => s.state === "pending");
+  }
+
+  /** Seen in a block and not yet followed long enough to be sure of it. */
+  fresh(): Sent[] {
+    return Object.values(this.#state.sent).filter(
+      (s) => s.state !== "pending" && s.raw !== null,
+    );
   }
 
   latest(kind: Sent["kind"]): Sent | undefined {
@@ -122,12 +134,15 @@ export class Store {
     return Object.values(this.#state.drips).filter((t) => t > at).length;
   }
 
+  /** On the disk itself before the old record goes, so a power cut leaves one whole record or the other. */
   save(): void {
-    // A signed drip names its address in clear, so only memory holds it.
-    const text = JSON.stringify(this.#state, (_, value) =>
-      value?.kind === "drip" ? { ...value, raw: null } : value,
-    );
-    writeFileSync(`${this.#file}.new`, text, { mode: 0o600 });
+    const file = openSync(`${this.#file}.new`, "w", 0o600);
+    try {
+      writeSync(file, JSON.stringify(this.#state));
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
     renameSync(`${this.#file}.new`, this.#file);
   }
 

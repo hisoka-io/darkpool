@@ -1,5 +1,5 @@
 import type { PoolStatement } from "@hisoka/wallet-runtime";
-import { keccak256 } from "ethers";
+import { getAddress, keccak256 } from "ethers";
 import { afterEach, describe, expect, it } from "vitest";
 import { readCall } from "../call.js";
 import {
@@ -34,6 +34,11 @@ describe("the calls it reads", () => {
         data,
         hash: keccak256(data),
         nullifiers: nullifiers.map(word),
+        expiry: 0n,
+        payee:
+          statement === "withdraw"
+            ? getAddress(`0x${word(1_006).slice(-40)}`)
+            : null,
       });
     },
   );
@@ -43,6 +48,8 @@ describe("the calls it reads", () => {
       ...CHECKPOINT,
       hash: keccak256(CHECKPOINT.data),
       nullifiers: [],
+      expiry: 0n,
+      payee: null,
     });
   });
 

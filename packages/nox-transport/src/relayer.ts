@@ -66,8 +66,8 @@ export interface RelayerDeps {
   /** Test money names the visitor's public address, so it never shares a road with a spend. */
   readonly account: RoadFetch;
   readonly watch: ServerWatch;
-  /** Whether requests can leave now. */
-  readonly roadOpen: () => boolean;
+  /** Whether requests can leave, answered once the network has stopped connecting. */
+  readonly roadSettled: () => Promise<boolean>;
   readonly paused: (paused: boolean) => void;
   readonly spend: (state: SpendState) => void;
   readonly clock: RelayerClock;
@@ -122,11 +122,11 @@ export class RelayerClient implements SubmitterPort {
     call: PoolCall,
     _context: SubmissionContext,
   ): Promise<SubmissionOutcome> {
-    if (!this.deps.roadOpen())
+    if (!(await this.deps.roadSettled()))
       return {
         status: "not-sent",
         stage: "network",
-        detail: "no entry node has answered yet, so nothing was sent",
+        detail: "no entry node answers, so nothing was sent",
       };
     this.#spends++;
     try {

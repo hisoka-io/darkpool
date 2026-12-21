@@ -28,6 +28,27 @@ describe("asking the servers", () => {
     },
   );
 
+  it("goes on with the server that answered last", async () => {
+    let up = false;
+    const first = await rpcServer(() => (up ? { result: "0x1" } : "cut"));
+    const spare = await rpcServer(() => ({ result: "0x2" }));
+    const rpc = rpcOver([first.url, spare.url]);
+    expect(await rpc("eth_gasPrice", [])).toBe("0x2");
+    up = true;
+    expect(await rpc("eth_gasPrice", [])).toBe("0x2");
+    expect(first.asked).toHaveLength(1);
+  });
+
+  it("leaves a silent server for the spare after 4 s", async () => {
+    const silent = await rpcServer(() => "hang");
+    const spare = await rpcServer(() => ({ result: "0x2" }));
+    const start = performance.now();
+    expect(await rpcOver([silent.url, spare.url])("eth_gasPrice", [])).toBe(
+      "0x2",
+    );
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
   it("stops at a revert and keeps the node's code and data", async () => {
     const first = await rpcServer(() => says("execution reverted", 3, "0xab"));
     const spare = await rpcServer(() => ({ result: "0x" }));
@@ -76,7 +97,7 @@ describe("sending a transaction out", () => {
 
   it("fails when each server refuses it", async () => {
     const servers = await Promise.all([
-      rpcServer(() => says("txpool is full")),
+      rpcServer(() => says("insufficient funds for gas")),
       rpcServer(() => says("nonce too low")),
     ]);
     await expect(
@@ -84,13 +105,18 @@ describe("sending a transaction out", () => {
         servers.map((s) => s.url),
         "0x",
       ),
-    ).rejects.toThrow("txpool is full");
+    ).rejects.toThrow("insufficient funds for gas");
+  });
+
+  it("counts as sent when the only error leaves the matter open", async () => {
+    const slow = await rpcServer(() => says("request timed out", -32002));
+    await expect(broadcast([slow.url], "0x")).resolves.toBeUndefined();
   });
 
   it.each(["cut", "busy", says("already known"), { result: "0x1" }] as const)(
     "counts as sent when one refuses and the other answers %j",
     async (other: Reply) => {
-      const full = await rpcServer(() => says("txpool is full"));
+      const full = await rpcServer(() => says("nonce too low"));
       const two = await rpcServer(() => other);
       await expect(
         broadcast([full.url, two.url], "0x"),

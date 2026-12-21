@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { RpcError } from "../rpc.js";
-import { ALICE, BOB, DAY, DRIP, removeTempDirs, setUp } from "./fakeChain.js";
+import {
+  ALICE,
+  BOB,
+  DAY,
+  DRIP,
+  removeTempDirs,
+  setUp,
+  withdraw,
+} from "./fakeChain.js";
 
 afterEach(removeTempDirs);
 
@@ -129,17 +137,28 @@ describe("the record of who had test money", () => {
     await relayer.drip({ address: ALICE });
     chain.mine();
     await relayer.tend();
+    chain.time += 121_000;
+    await relayer.tend();
     expect(Object.keys(JSON.parse(stateFile()).drips)).toHaveLength(1);
     expect(stateFile().toLowerCase()).not.toContain(bare(ALICE));
   });
 
-  it("holds no address in clear while the money is on its way", async () => {
-    const { chain, relayer, stateFile } = setUp();
-    let onDisk = "";
-    chain.onBroadcast = () => (onDisk += stateFile().toLowerCase());
-    await relayer.drip({ address: ALICE });
-    expect(onDisk).toContain(chain.taken[0]!.hash);
-    expect(onDisk).not.toContain(bare(ALICE));
+  it("keeps the signed gift until it landed, so a restart can send it again", async () => {
+    const { chain, restart } = setUp();
+    const { broadcast } = chain;
+    let lost = true;
+    Object.assign(chain, {
+      broadcast: async (raw: string) => (lost ? undefined : broadcast(raw)),
+    });
+    const first = restart().relayer;
+    await first.drip({ address: ALICE });
+    await first.submit(withdraw(1));
+    expect(chain.taken).toEqual([]);
+    lost = false;
+    const again = restart().relayer;
+    chain.time += 31_000;
+    await again.tend();
+    expect(chain.taken.map((tx) => tx.nonce).sort()).toEqual([0, 1, 2]);
   });
 
   it("blinds the same address differently in each folder", async () => {

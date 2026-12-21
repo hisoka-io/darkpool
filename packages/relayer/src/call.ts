@@ -3,7 +3,13 @@ import {
   DARK_POOL_INTERFACE,
   POOL_STATEMENTS,
 } from "@hisoka/wallet-runtime";
-import { getAddress, isAddress, keccak256, ZeroAddress } from "ethers";
+import {
+  getAddress,
+  isAddress,
+  keccak256,
+  ZeroAddress,
+  ZeroHash,
+} from "ethers";
 import { Refusal } from "./refusal.js";
 
 /** The pool calls this service lands, by entrypoint. Shields leave from the visitor's own account. */
@@ -19,7 +25,14 @@ export interface RelayedCall {
   readonly hash: string;
   /** The words the call spends; none for a checkpoint. */
   readonly nullifiers: readonly string[];
+  /** The last block time the pool takes it at, in seconds; 0 for no end. */
+  readonly expiry: bigint;
+  /** Whom a withdraw pays. */
+  readonly payee: string | null;
 }
+
+/** The statement word of a withdraw that holds its payee, as DarkPool.sol documents beside the entrypoint. */
+const PAYEE = 6;
 
 /**
  * Reads a submitted call strictly: this pool, one of the five entrypoints, a statement of the right length, data that
@@ -39,7 +52,14 @@ export function readCall(
   const hash = keccak256(hex);
   const fragment = DARK_POOL_INTERFACE.getFunction(hex.slice(0, 10));
   if (fragment?.name === "checkpoint" && hex.length === 10)
-    return { to: pool, data: hex, hash, nullifiers: [] };
+    return {
+      to: pool,
+      data: hex,
+      hash,
+      nullifiers: [],
+      expiry: 0n,
+      payee: null,
+    };
   const layout = fragment === null ? undefined : LANDED.get(fragment.name);
   if (fragment === null || layout === undefined)
     throw new Refusal(
@@ -48,12 +68,14 @@ export function readCall(
     );
   let words: string[];
   let context: BoundContext;
+  let intent: string = ZeroHash;
   try {
     const args = DARK_POOL_INTERFACE.decodeFunctionData(fragment, hex);
     if (DARK_POOL_INTERFACE.encodeFunctionData(fragment, args) !== hex)
       throw new Error("not the plain encoding");
     words = [...(args[1] as string[])];
     context = args[2] as BoundContext;
+    if (args.length > 3) intent = args[3] as string;
   } catch {
     throw new Refusal("bad-call", `data does not decode as ${fragment.name}`);
   }
@@ -64,10 +86,20 @@ export function readCall(
     );
   if (context.submitter !== ZeroAddress && context.submitter !== relayer)
     throw new Refusal("other-sender", "the proof names another sender");
+  if (intent !== ZeroHash)
+    throw new Refusal(
+      "payee-is-a-contract",
+      "this relayer pays plain accounts, so the call carries no intent",
+    );
   return {
     to: pool,
     data: hex,
     hash,
     nullifiers: layout.nullifiers.map((i) => words[i]!.toLowerCase()),
+    expiry: context.expiry,
+    payee:
+      fragment.name === "withdraw"
+        ? getAddress(`0x${words[PAYEE]!.slice(-40)}`)
+        : null,
   };
 }

@@ -32,24 +32,25 @@ await transport.ready;
 ## Rules it keeps
 
 - On, no request ever leaves by the page's own `fetch`, whatever fails. Going direct is a new `openTransport` that the visitor chose.
+- When every exit has stopped answering, the transport starts a fresh worker and runs the waiting requests on it: they had not left. A spend made meanwhile waits for up to 20 s.
 - A read leaves at most twice. A spend and a signed transaction leave once. A spend whose answer is lost is looked up at the relayer by the hash of its call data.
 - Reads, lookups, spends and the visitor's public account use separate connections.
 
 ## What to show
 
-| Status                                | In plain words                                                                                                                                          |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `network: "connecting"`               | Connecting to the mixnet. A first connection took 2 to 7 s in our runs                                                                                  |
-| `network: "ready"`                    | On. Requests leave through Nox                                                                                                                          |
-| `network: "no-entry"`                 | No entry node has answered for 20 s. Some networks carry no UDP. Offer "go direct"; it still turns `ready` if one answers                               |
-| `network: "failed"`                   | The mixnet connection ended. Offer to open it again or go direct                                                                                        |
-| `network: "direct"`                   | Off. Requests leave from this browser                                                                                                                   |
-| `rpc[i]: "slow"`                      | The server has not answered for 12 s; the request goes on                                                                                               |
-| `rpc[i]: "refusing"`, `"unreachable"` | The server turned the request down, or gave no answer. The wallet can use the spare                                                                     |
-| `relayer: "paused"`                   | The relayer is resting and comes back by itself. Reads work; the visitor can also send the spend from their own account, which then shows as the sender |
-| `relayer: "unreachable"`              | The relayer gives no answer. The same choice                                                                                                            |
-| `spend: "sending"`, `"landing"`       | Handed to the relayer; waiting for a block                                                                                                              |
-| `spend: "checking"`                   | The answer was lost. Asking the relayer what became of it; nothing is sent twice                                                                        |
+| Status                                | In plain words                                                                                                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `network: "connecting"`               | Connecting to the mixnet. A first connection took 2 to 7 s in our runs. It shows again for a few seconds when the exits stopped answering and the transport opens the road anew |
+| `network: "ready"`                    | On. Requests leave through Nox                                                                                                                                                  |
+| `network: "no-entry"`                 | No entry node has answered for 20 s. Some networks carry no UDP. Offer "go direct"; it still turns `ready` if one answers                                                       |
+| `network: "failed"`                   | The mixnet connection ended. Offer to open it again or go direct                                                                                                                |
+| `network: "direct"`                   | Off. Requests leave from this browser                                                                                                                                           |
+| `rpc[i]: "slow"`                      | The server has not answered for 12 s; the request goes on                                                                                                                       |
+| `rpc[i]: "refusing"`, `"unreachable"` | The server turned the request down, or gave no answer. The wallet can use the spare                                                                                             |
+| `relayer: "paused"`                   | The relayer is resting and comes back by itself. Reads work; the visitor can also send the spend from their own account, which then shows as the sender                         |
+| `relayer: "unreachable"`              | The relayer gives no answer. The same choice                                                                                                                                    |
+| `spend: "sending"`, `"landing"`       | Handed to the relayer; waiting for a block                                                                                                                                      |
+| `spend: "checking"`                   | The answer was lost. Asking the relayer what became of it; nothing is sent twice                                                                                                |
 
 `relayer.submit` ends in one of four ways: `included`; `reverted`; `not-sent` with the pool's error name when it gave one; `unknown` with a `resumeToken` for `relayer.outcome` later. `drip` answers `already-given` when the address had its test money, also when only the first answer was lost: read the balance.
 

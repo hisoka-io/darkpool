@@ -2,6 +2,8 @@ import type { JsonRpc } from "@hisoka/wallet-runtime";
 import { SEPOLIA_CHAIN_ID } from "./config.js";
 
 const TIMEOUT_MS = 10_000;
+/** While another server is left to ask, a silent one gets this long. */
+const FIRST_TIMEOUT_MS = 4_000;
 
 /** A server answered with an error: its `code` and `data` as sent. */
 export class RpcError extends Error {
@@ -18,12 +20,13 @@ async function ask(
   url: string,
   method: string,
   params: readonly unknown[],
+  timeoutMs = TIMEOUT_MS,
 ): Promise<unknown> {
   const response = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const answer = (await response.json()) as {
     result?: unknown;
@@ -47,25 +50,42 @@ export const isRevert = (cause: unknown): boolean =>
     (typeof cause.data === "string" && /^0x[0-9a-f]*$/i.test(cause.data)) ||
     /revert/i.test(cause.message));
 
-/** Asks the servers in order until one answers or reports a revert. */
+/** Asks the servers until one answers or reports a revert, starting with the one that answered last. */
 export function rpcOver(urls: readonly string[]): JsonRpc {
+  let first = 0;
   return async (method, params) => {
-    let last: unknown;
-    for (const url of urls) {
+    const start = first;
+    for (let i = 0; ; i++) {
+      const at = (start + i) % urls.length;
+      const last = i === urls.length - 1;
       try {
-        return await ask(url, method, params);
+        const answer = await ask(
+          urls[at]!,
+          method,
+          params,
+          last ? TIMEOUT_MS : FIRST_TIMEOUT_MS,
+        );
+        first = at;
+        return answer;
       } catch (cause) {
-        if (isRevert(cause)) throw cause;
-        last = cause;
+        if (last || isRevert(cause)) throw cause;
       }
     }
-    throw last;
   };
 }
 
 /**
+ * A node's words for a transaction it will not take. Any other error leaves the matter open: a node may take one and
+ * then answer that the request timed out.
+ */
+const NOT_TAKEN =
+  /nonce too low|underpriced|insufficient funds|upfront|below|fee too low|gas limit|intrinsic ?gas|invalid (sender|signature)|too large|oversized/i;
+const refusedIt = (cause: unknown): boolean =>
+  cause instanceof RpcError && NOT_TAKEN.test(cause.message);
+
+/**
  * Hands a signed transaction to every server and goes on once one took it. Rejects only when each of them refused it in
- * so many words.
+ * clear words, so a transaction that may be out is never taken for one that is not.
  */
 export async function broadcast(
   urls: readonly string[],
@@ -81,7 +101,7 @@ export async function broadcast(
     }
   };
   await Promise.any(urls.map(send)).catch(({ errors }: AggregateError) => {
-    if (errors.every((cause) => cause instanceof RpcError)) throw errors[0];
+    if (errors.every(refusedIt)) throw errors[0];
   });
 }
 
