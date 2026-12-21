@@ -2,10 +2,10 @@ import { DirectSubmitter, DARK_POOL_INTERFACE } from "@hisoka/wallet-runtime";
 import { keccak256 } from "ethers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RpcNodeError } from "../errors.js";
+import type { MixWorker } from "../mixnet.js";
 import { ServerWatch } from "../status.js";
 import {
   createTransport,
-  type MixWorker,
   openTransport,
   type Transport,
   type TransportOptions,
@@ -556,15 +556,19 @@ describe("what a reviewer broke", () => {
     expect(mixed).toEqual([]);
   });
 
-  it("a spend before an entry answers is not sent, and says so at once", async () => {
+  it("a spend before an entry answers waits 20 s at most, then says it was not sent", async () => {
+    vi.useFakeTimers();
     const { transport, mixed } = open(
       {},
       undefined,
       new Promise(() => undefined),
     );
-    await expect(
-      transport.relayer!.submit(CALL, CONTEXT),
-    ).resolves.toMatchObject({ status: "not-sent", stage: "network" });
+    const outcome = transport.relayer!.submit(CALL, CONTEXT);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(outcome).resolves.toMatchObject({
+      status: "not-sent",
+      stage: "network",
+    });
     expect(mixed).toEqual([]);
   });
 

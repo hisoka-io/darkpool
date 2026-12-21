@@ -1,11 +1,11 @@
 import type { JsonRpc } from "@hisoka/wallet-runtime";
 import type { JsonRpcProvider } from "ethers";
 import { TransportError } from "./errors.js";
+import { MixRoad, type MixWorker } from "./mixnet.js";
 import { RelayerClient, type RelayerClock } from "./relayer.js";
 import type { RoadFetch } from "./road.js";
 import { RoadProvider, RpcServer } from "./rpc.js";
 import {
-  NO_ENTRY_MS,
   type ServerState,
   ServerWatch,
   StatusFeed,
@@ -49,18 +49,6 @@ export interface Transport {
   close(): void;
 }
 
-/** What the transport asks of the anon-rpc harness. */
-export interface MixWorker {
-  readonly ready: Promise<void>;
-  readonly fetch: (
-    input: string | URL | Request,
-    init?: RequestInit & { anonOptions?: { isolationKey: string } },
-  ) => Promise<Response>;
-  /** The next log entry; rejects once the worker has failed or is closed. */
-  acceptLog(): Promise<unknown>;
-  close(): void;
-}
-
 export interface TransportDeps {
   readonly startWorker: (url: string, config: WorkerConfig) => MixWorker;
   readonly pageFetch: RoadFetch;
@@ -69,10 +57,6 @@ export interface TransportDeps {
 
 /** Requests of different kinds use connections of their own, so an exit node cannot tie one kind to another. */
 type Lane = "reads" | "lookups" | "spends" | "account";
-
-/** A worker closed as it starts goes on starting, so it is closed again until it has surely started. */
-const CLOSE_AGAIN_MS = 100;
-const START_LIMIT_MS = 60_000;
 
 export function createTransport(
   options: TransportOptions,
@@ -94,41 +78,16 @@ export function createTransport(
   let ready: Promise<void>;
   let stop = () => {};
   if (mode === "nox") {
-    const worker = deps.startWorker(
+    const mixnet = new MixRoad(
+      deps.startWorker,
       options.workerUrl ?? "/anon-rpc-worker.js",
       options.worker ?? {},
+      (network) => feed.set({ network }),
     );
-    const alarm = setTimeout(
-      () => feed.set({ network: "no-entry" }),
-      NO_ENTRY_MS,
-    );
-    let started = false;
-    stop = () => {
-      clearTimeout(alarm);
-      worker.close();
-      if (started) return;
-      const again = setInterval(() => worker.close(), CLOSE_AGAIN_MS);
-      setTimeout(() => clearInterval(again), START_LIMIT_MS);
-    };
     lane = (name) => (input, init) =>
-      worker.fetch(input, { ...init, anonOptions: { isolationKey: name } });
-    ready = worker.ready.then(
-      () => {
-        started = true;
-        clearTimeout(alarm);
-        feed.set({ network: "ready" });
-      },
-      (cause: unknown) => {
-        clearTimeout(alarm);
-        feed.set({ network: "failed" });
-        throw cause;
-      },
-    );
-    // The harness says nothing when a running worker dies, except that its log ends.
-    void (async () => {
-      for (;;) await worker.acceptLog();
-    })().catch(() => feed.set({ network: "failed" }));
-    ready.catch(() => undefined);
+      mixnet.fetch(input, { ...init, anonOptions: { isolationKey: name } });
+    ready = mixnet.ready;
+    stop = () => mixnet.close();
   } else {
     lane = () => deps.pageFetch;
     ready = Promise.resolve();
@@ -141,6 +100,15 @@ export function createTransport(
     };
 
   const roadOpen = () => ["ready", "direct"].includes(feed.now.network);
+  /** Whether requests can leave, once the network has stopped connecting. */
+  const roadSettled = () =>
+    new Promise<boolean>((resolve) => {
+      const leave = feed.subscribe(({ network }) => {
+        if (network === "connecting") return;
+        queueMicrotask(() => leave());
+        resolve(roadOpen());
+      });
+    });
   const chainId = options.chainId ?? SEPOLIA_CHAIN_ID;
   const watches = rpcUrls.map(
     (_, i) => new ServerWatch((state) => feed.rpc(i, state), roadOpen),
@@ -170,7 +138,7 @@ export function createTransport(
             relayerState = state;
             showRelayer();
           }, roadOpen),
-          roadOpen,
+          roadSettled,
           paused: (now) => {
             paused = now;
             showRelayer();
