@@ -6,6 +6,8 @@ export default defineConfig({
   entry: {
     index: "src/index.ts",
     client: "src/client/index.ts",
+    cli: "src/client/cli.ts",
+    browser: "src/client/browser.ts",
   },
   format: ["cjs", "esm"],
   dts: true,

@@ -20,7 +20,8 @@ import {
   proveTransfer,
   proveWithdraw,
 } from "@hisoka/prover";
-import { type ClientProver, runCli } from "@hisoka/wallet-runtime/client";
+import { runCli } from "@hisoka/wallet-runtime/cli";
+import type { ClientProver } from "@hisoka/wallet-runtime/client";
 
 export const LOCAL_PROVER: ClientProver = {
   deposit: proveDeposit,

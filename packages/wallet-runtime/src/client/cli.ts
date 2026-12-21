@@ -1,5 +1,5 @@
 /**
- * howl-client: one wallet on one pool, from an RPC URL, a pool config and a seed phrase. `main` takes the prover the
+ * howl-client: one wallet on one pool, from an RPC URL, a pool config and a seed phrase. `runCli` takes the prover the
  * embedder wires in (packages/evm-contracts/scripts/howl-client.ts wires @hisoka/prover).
  *
  *   howl-client status --rpc <url> --pool <config.json> --seed-file <file> [signer] [--chain-id <id>]
@@ -192,7 +192,7 @@ const json = (value: unknown): string =>
     2,
   );
 
-export async function main(
+export async function runCli(
   argv: readonly string[],
   prover: ClientProver,
 ): Promise<number> {
