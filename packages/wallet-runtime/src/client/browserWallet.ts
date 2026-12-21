@@ -18,6 +18,8 @@ import { HowlWallet, type WalletProgress } from "./wallet.js";
 /** How often a page's wallet looks for its receipt, and how long before it says the result is open. */
 const RECEIPT_POLL_MS = 3_000;
 const RECEIPT_TIMEOUT_MS = 180_000;
+/** Nodes the page brings may sit behind a mixnet, where one answer can take 25 seconds. */
+const LENT_NODE_TIMEOUT_MS = 30_000;
 
 export interface BrowserWalletOptions {
   readonly network: HowlNetwork;
@@ -92,6 +94,7 @@ export async function openBrowserWallet(
     const wallet = await HowlWallet.open({
       provider: first,
       ...(spare === undefined ? {} : { spare }),
+      ...(nodes === undefined ? {} : { nodeTimeoutMs: LENT_NODE_TIMEOUT_MS }),
       config: network.config,
       tokens: network.tokens,
       seed,

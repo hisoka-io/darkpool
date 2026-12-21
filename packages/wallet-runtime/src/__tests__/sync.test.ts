@@ -121,7 +121,7 @@ describe("sync keeps what it read", () => {
     expect(values(await client.sync())).toEqual([100n]);
   });
 
-  it("goes to the spare when the first node drops rows, is busy, has pruned its past or never answers", async () => {
+  it("goes to the spare when the first node drops rows, is busy, has pruned its past or is away", async () => {
     const { chain } = await shieldedPool();
     const busy = (message: string) => ({
       refuse: (method: string) =>
@@ -142,6 +142,19 @@ describe("sync keeps what it read", () => {
       await client.sync();
       expect(reads.count("eth_getLogs")).toBe(asked);
     }
+  });
+
+  it("goes to the spare when the first node never answers, after the time the caller sets", async () => {
+    const { chain } = await shieldedPool();
+    const silent = new SimNode(chain);
+    silent._send = () => new Promise(() => undefined);
+    const { client, lines } = await openSimWallet(chain, {
+      provider: silent,
+      spare: new SimNode(chain),
+      nodeTimeoutMs: 50,
+    });
+    expect(values(await client.sync())).toEqual([100n]);
+    expect(lines.join()).toMatch(/no answer within 50 ms/);
   });
 
   it("halves the range for a node that refuses its width, and stays there", async () => {

@@ -200,6 +200,8 @@ export interface ClientDeps {
   readonly rows?: () => Promise<PoolRows>;
   /** Asked first on every sync; plain logs take over when it cannot serve. */
   readonly history?: ClientHistorySource;
+  /** How long a node may take over one request before the spare is asked; `NODE_TIMEOUT_MS` unless set. */
+  readonly nodeTimeoutMs?: number;
   /** The widest block range one log read asks for; halved for a node that refuses it. */
   readonly logSpan: number;
   readonly receiptPollMs: number;
@@ -382,6 +384,7 @@ export class HowlClient {
     this.#nodes = new ReadNodes(
       deps.spare === undefined ? [deps.provider] : [deps.provider, deps.spare],
       deps.log,
+      deps.nodeTimeoutMs,
     );
     this.#reader = new CheckedReader(this.#nodes, deps.config);
     this.limits = new PoolLimits(this.#nodes, deps.config, {
