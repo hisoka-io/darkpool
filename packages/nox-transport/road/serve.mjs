@@ -1,0 +1,116 @@
+// The page's own server for the road checks: the built pages, the worker file, and any extra files, with the two
+// isolation headers the threaded prover needs. Plus a headless browser that records every host a page contacts.
+import fs from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { chromium } from "playwright-core";
+
+export const RPC_URL =
+  process.env.RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
+
+const types = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".json": "application/json",
+  ".wasm": "application/wasm",
+};
+
+const workerFile = createRequire(import.meta.url).resolve(
+  "@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js",
+);
+
+export async function servePages({ port, files = {}, isolated = true, root }) {
+  const known = { "/anon-rpc-worker.js": workerFile, ...files };
+  const dist = root ?? path.join(import.meta.dirname, "dist");
+  const server = http.createServer((req, res) => {
+    const { pathname } = new URL(req.url, "http://x");
+    const file =
+      known[pathname] ??
+      path.join(
+        dist,
+        path.normalize(pathname === "/" ? "/index.html" : pathname),
+      );
+    if (!fs.existsSync(file)) return res.writeHead(404).end();
+    const { size } = fs.statSync(file);
+    const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+    const start = range ? Number(range[1]) : 0;
+    const end = range ? Math.min(Number(range[2]), size - 1) : size - 1;
+    res.writeHead(range ? 206 : 200, {
+      "content-type": types[path.extname(file)] ?? "application/octet-stream",
+      "content-length": end - start + 1,
+      ...(range ? { "content-range": `bytes ${start}-${end}/${size}` } : {}),
+      ...(isolated
+        ? {
+            "cross-origin-opener-policy": "same-origin",
+            "cross-origin-embedder-policy": "require-corp",
+          }
+        : {}),
+    });
+    fs.createReadStream(file, { start, end }).pipe(res);
+  });
+  await new Promise((ok) => server.listen(port, "127.0.0.1", ok));
+  return { origin: `http://127.0.0.1:${port}`, close: () => server.close() };
+}
+
+export const openBrowser = () =>
+  chromium.launch({
+    headless: true,
+    executablePath:
+      process.env.CHROMIUM ??
+      path.join(
+        os.homedir(),
+        ".cache/ms-playwright/chromium-1228/chrome-linux64/chrome",
+      ),
+  });
+
+/** Opens `url` in a cold browser and returns the page's result (`window[name]`) and the hosts it contacted. */
+export async function runPage(url, name, timeoutMs) {
+  const browser = await openBrowser();
+  const hosts = {};
+  try {
+    const context = await browser.newContext();
+    context.on("request", (request) => {
+      const { protocol, host } = new URL(request.url());
+      if (/^https?:$/.test(protocol)) hosts[host] = (hosts[host] ?? 0) + 1;
+    });
+    const page = await context.newPage();
+    if (process.env.VERBOSE)
+      page.on("console", (message) => console.error("page:", message.text()));
+    const broken = new Promise((ok) =>
+      page.on("pageerror", (e) => ok({ error: `page: ${e.message}` })),
+    );
+    await page.goto(url);
+    const result = await Promise.race([
+      broken,
+      page
+        .waitForFunction((key) => window[key] !== undefined, name)
+        .then(() => page.evaluate((key) => window[key], name)),
+      new Promise((ok) =>
+        setTimeout(ok, timeoutMs, {
+          error: `no result within ${timeoutMs} ms`,
+        }),
+      ),
+    ]);
+    return { result, hosts };
+  } finally {
+    await browser.close();
+  }
+}
+
+export async function directRpc(method, params) {
+  const response = await fetch(RPC_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  return (await response.json()).result;
+}
+
+export function report(facts, checks) {
+  console.log(JSON.stringify(facts));
+  for (const [name, ok] of Object.entries(checks))
+    console.log(`${ok ? "true " : "FALSE"} ${name}`);
+  process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
+}

@@ -1,0 +1,37 @@
+# The Howl testnet relayer on one server. It publishes no port: a reverse proxy on the network named `proxy`
+# reaches it at http://relayer:18950 and adds TLS. Make the network once with `docker network create proxy`.
+services:
+  relayer:
+    image: howl-relayer
+    build:
+      context: ../..
+      dockerfile: packages/relayer/Dockerfile
+    environment:
+      RELAYER_RPC_URLS: https://ethereum-sepolia-rpc.publicnode.com,https://rpc.sepolia.ethpandaops.io
+      # The Howl test pool on Ethereum Sepolia, and the test token it hands out.
+      RELAYER_POOL: "0x17621323035148285F78638da2E28312f92D6250"
+      RELAYER_DRIP_TOKEN: "0x3EDc4CdE13C5A1784E7e2b427094C473210356c8"
+    volumes:
+      - state:/state
+    networks:
+      - proxy
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+volumes:
+  state:
+
+networks:
+  proxy:
+    external: true

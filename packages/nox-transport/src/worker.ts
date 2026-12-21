@@ -1,0 +1,58 @@
+import { AnonRpcWorker } from "@anon-rpc/browser-harness";
+import { AbiCoder, id } from "ethers";
+
+/** keccak-256 of the anon-rpc worker 0.5.0 bundle: the harness runs the served file only when it hashes to this. */
+export const WORKER_HASH =
+  "0x86e3a3c944cf3a27a8cfe97cd9845ff41bb4e54c78f4511ec0812a3435941cf1";
+
+const HASH_SELECTOR = id("workerHash()").slice(0, 10);
+const RESOLVERS_SELECTOR = id("workerResolvers()").slice(0, 10);
+
+/** Worker settings this package sets; every other one keeps the worker's default. */
+export interface WorkerConfig {
+  /** KPS addresses (`<ip>:<port>:<certhash>`). When set, the worker dials only these. */
+  readonly bridges?: string[];
+  readonly logLevel?: "debug" | "info" | "warn" | "error";
+}
+
+/** The two reads the harness makes to learn a worker's hash and where its file is. */
+interface SpecifierRead {
+  readonly method: string;
+  readonly params?: unknown[];
+}
+
+/**
+ * Starts the worker from a file the page itself serves. The hash is pinned here, so the harness's two specifier reads
+ * are answered from memory and the start contacts no RPC server and no other host than the page's own.
+ */
+export function startWorker(
+  workerUrl: string,
+  config: WorkerConfig = {},
+): AnonRpcWorker {
+  const coder = AbiCoder.defaultAbiCoder();
+  // A specifier address only names the worker's storage; deriving it from the hash keeps one name per bundle.
+  const address = `0x${WORKER_HASH.slice(2, 42)}`;
+  const answers = new Map([
+    [HASH_SELECTOR, coder.encode(["bytes32"], [WORKER_HASH])],
+    [RESOLVERS_SELECTOR, coder.encode(["string[]"], [[workerUrl]])],
+  ]);
+  return new AnonRpcWorker({
+    address,
+    config: { ...config },
+    preExisting: {
+      rpcProvider: {
+        request: ({ method, params }: SpecifierRead) => {
+          const call = params?.[0] as { readonly data?: string } | undefined;
+          const answer = answers.get((call?.data ?? "").slice(0, 10));
+          return method === "eth_call" && answer !== undefined
+            ? Promise.resolve(answer)
+            : Promise.reject(
+                new Error(
+                  `the harness asked for ${method}, which has no answer`,
+                ),
+              );
+        },
+      },
+    },
+  });
+}

@@ -1,0 +1,152 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { RpcError } from "../rpc.js";
+import { ALICE, BOB, DAY, DRIP, removeTempDirs, setUp } from "./fakeChain.js";
+
+afterEach(removeTempDirs);
+
+const bare = (address: string) => address.slice(2).toLowerCase();
+
+describe("test money", () => {
+  it("gives the token and ETH once, and refuses the address after", async () => {
+    const { chain, relayer, restart } = setUp();
+    const hashes = await relayer.drip({ address: ALICE });
+    expect(chain.taken.map((tx) => tx.hash)).toEqual(hashes);
+    chain.mine();
+    expect(chain.units.get(ALICE)).toBe(DRIP.tokenAmount);
+    expect(chain.wei.get(ALICE)).toBe(DRIP.wei);
+
+    chain.units.set(ALICE, 0n);
+    chain.wei.set(ALICE, 0n);
+    const refused = { error: "already-given", httpStatus: 409 };
+    for (const one of [relayer, restart().relayer])
+      for (const address of [ALICE, ALICE.toLowerCase()])
+        await expect(one.drip({ address })).rejects.toMatchObject(refused);
+    expect(chain.taken).toHaveLength(2);
+  });
+
+  it("gives once to an address that asks twice at the same time", async () => {
+    const { chain, relayer } = setUp();
+    const answers = await Promise.allSettled([
+      relayer.drip({ address: ALICE }),
+      relayer.drip({ address: ALICE.toLowerCase() }),
+    ]);
+    expect(answers.map((a) => a.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    expect(chain.taken).toHaveLength(2);
+  });
+
+  it.each(["wei", "units"] as const)(
+    "refuses an address that holds some %s",
+    async (purse: "wei" | "units") => {
+      const { chain, relayer } = setUp();
+      chain[purse].set(ALICE, 1n);
+      await expect(relayer.drip({ address: ALICE })).rejects.toMatchObject({
+        error: "holds-money",
+      });
+      expect(chain.taken).toEqual([]);
+    },
+  );
+
+  it("stops at the number a day and goes on the next day", async () => {
+    const { chain, relayer } = setUp({ drip: { ...DRIP, perDay: 1 } });
+    expect((await relayer.info()).drip?.left).toBe(1);
+    await relayer.drip({ address: ALICE });
+    expect((await relayer.info()).drip?.left).toBe(0);
+    await expect(relayer.drip({ address: BOB })).rejects.toMatchObject({
+      error: "used-up-today",
+      httpStatus: 429,
+    });
+    chain.time += DAY;
+    await expect(relayer.drip({ address: BOB })).resolves.toHaveLength(2);
+  });
+
+  it("keeps the number a day against addresses that ask at the same time", async () => {
+    const { chain, relayer } = setUp({ drip: { ...DRIP, perDay: 1 } });
+    await Promise.allSettled([
+      relayer.drip({ address: ALICE }),
+      relayer.drip({ address: BOB }),
+    ]);
+    expect(chain.taken).toHaveLength(2);
+  });
+
+  it("keeps the ETH set aside for spends", async () => {
+    const { chain, relayer } = setUp();
+    chain.wei.set(relayer.address, DRIP.keepWei + DRIP.wei - 1n);
+    await expect(relayer.drip({ address: ALICE })).rejects.toMatchObject({
+      error: "used-up",
+    });
+    chain.wei.set(relayer.address, DRIP.keepWei + DRIP.wei);
+    await expect(relayer.drip({ address: ALICE })).resolves.toHaveLength(2);
+  });
+
+  it("is used up when the token runs out", async () => {
+    const { chain, relayer } = setUp();
+    chain.units.set(relayer.address, DRIP.tokenAmount - 1n);
+    expect((await relayer.info()).drip?.left).toBe(0);
+    await expect(relayer.drip({ address: ALICE })).rejects.toMatchObject({
+      error: "used-up",
+      httpStatus: 429,
+    });
+    expect(chain.taken).toEqual([]);
+  });
+
+  it("lets an address ask again when nothing was sent to it", async () => {
+    const { chain, relayer } = setUp();
+    chain.refuses = new RpcError(-32000, "txpool is full");
+    await expect(relayer.drip({ address: ALICE })).rejects.toMatchObject({
+      error: "trouble",
+    });
+    chain.refuses = null;
+    await expect(relayer.drip({ address: ALICE })).resolves.toHaveLength(2);
+  });
+
+  it.each([null, {}, { address: 7 }, { address: "0x12" }])(
+    "refuses %j, which names no address",
+    async (body: unknown) => {
+      const { chain, relayer } = setUp();
+      await expect(relayer.drip(body)).rejects.toMatchObject({
+        error: "bad-address",
+        httpStatus: 422,
+      });
+      expect(chain.asked).toEqual([]);
+    },
+  );
+
+  it("says so when the service gives none", async () => {
+    const { relayer } = setUp({ drip: null });
+    expect((await relayer.info()).drip).toBeNull();
+    await expect(relayer.drip({ address: ALICE })).rejects.toMatchObject({
+      error: "no-drip",
+    });
+  });
+});
+
+describe("the record of who had test money", () => {
+  it("holds no address in clear once the money landed", async () => {
+    const { chain, relayer, stateFile } = setUp();
+    await relayer.drip({ address: ALICE });
+    chain.mine();
+    await relayer.tend();
+    expect(Object.keys(JSON.parse(stateFile()).drips)).toHaveLength(1);
+    expect(stateFile().toLowerCase()).not.toContain(bare(ALICE));
+  });
+
+  it("holds no address in clear while the money is on its way", async () => {
+    const { chain, relayer, stateFile } = setUp();
+    let onDisk = "";
+    chain.onBroadcast = () => (onDisk += stateFile().toLowerCase());
+    await relayer.drip({ address: ALICE });
+    expect(onDisk).toContain(chain.taken[0]!.hash);
+    expect(onDisk).not.toContain(bare(ALICE));
+  });
+
+  it("blinds the same address differently in each folder", async () => {
+    const [one, two] = [setUp(), setUp()];
+    for (const { relayer } of [one, two])
+      await relayer.drip({ address: ALICE });
+    const [a, b] = [one, two].map((s) => JSON.parse(s.stateFile()).drips);
+    expect(Object.keys(a)).not.toEqual(Object.keys(b));
+  });
+});

@@ -1,0 +1,137 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { assertSepolia, broadcast, rpcOver } from "../rpc.js";
+import { POOL } from "./fakeChain.js";
+import { closeServers, type Reply, rpcServer } from "./servers.js";
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await closeServers();
+});
+
+const says = (message: string, code = -32000, data?: unknown) => ({
+  error: { code, message, data },
+});
+const node = (chainId: string, code: string) =>
+  rpcServer((method) => ({
+    result: method === "eth_chainId" ? chainId : code,
+  }));
+
+describe("asking the servers", () => {
+  it.each(["cut", "busy", says("limit exceeded", -32005)] as const)(
+    "goes on to the next server after %j",
+    async (trouble: Reply) => {
+      const first = await rpcServer(() => trouble);
+      const spare = await rpcServer(() => ({ result: "0x7" }));
+      const rpc = rpcOver([first.url, spare.url]);
+      expect(await rpc("eth_blockNumber", [])).toBe("0x7");
+      expect(first.asked).toHaveLength(1);
+    },
+  );
+
+  it("stops at a revert and keeps the node's code and data", async () => {
+    const first = await rpcServer(() => says("execution reverted", 3, "0xab"));
+    const spare = await rpcServer(() => ({ result: "0x" }));
+    await expect(
+      rpcOver([first.url, spare.url])("eth_call", []),
+    ).rejects.toMatchObject({ code: 3, data: "0xab" });
+    expect(spare.asked).toEqual([]);
+  });
+
+  it("passes on an answer of null", async () => {
+    const { url } = await rpcServer(() => ({ result: null }));
+    expect(await rpcOver([url])("eth_getTransactionReceipt", [])).toBeNull();
+  });
+});
+
+describe("sending a transaction out", () => {
+  it("hands it to every server", async () => {
+    const seen: unknown[] = [];
+    const servers = await Promise.all(
+      [1, 2].map(() =>
+        rpcServer((method, params) => {
+          seen.push([method, params]);
+          return { result: "0x1" };
+        }),
+      ),
+    );
+    await broadcast(
+      servers.map((s) => s.url),
+      "0xabcd",
+    );
+    await vi.waitFor(() =>
+      expect(seen).toEqual(
+        [1, 2].map(() => ["eth_sendRawTransaction", ["0xabcd"]]),
+      ),
+    );
+  });
+
+  it("goes on once one server took it, without waiting for a silent one", async () => {
+    const silent = await rpcServer(() => "hang");
+    const good = await rpcServer(() => ({ result: "0x1" }));
+    const late = new Promise((_, fail) =>
+      setTimeout(() => fail(new Error("still waiting")), 2_000),
+    );
+    await Promise.race([broadcast([silent.url, good.url], "0x"), late]);
+  });
+
+  it("fails when each server refuses it", async () => {
+    const servers = await Promise.all([
+      rpcServer(() => says("txpool is full")),
+      rpcServer(() => says("nonce too low")),
+    ]);
+    await expect(
+      broadcast(
+        servers.map((s) => s.url),
+        "0x",
+      ),
+    ).rejects.toThrow("txpool is full");
+  });
+
+  it.each(["cut", "busy", says("already known"), { result: "0x1" }] as const)(
+    "counts as sent when one refuses and the other answers %j",
+    async (other: Reply) => {
+      const full = await rpcServer(() => says("txpool is full"));
+      const two = await rpcServer(() => other);
+      await expect(
+        broadcast([full.url, two.url], "0x"),
+      ).resolves.toBeUndefined();
+    },
+  );
+});
+
+describe("before the start", () => {
+  it("goes on when every server serves Sepolia and has the pool", async () => {
+    const [a, b] = await Promise.all([
+      node("0xaa36a7", "0x6080"),
+      node("0xaa36a7", "0x6080"),
+    ]);
+    await assertSepolia([a.url, b.url], POOL);
+    for (const { asked } of [a, b])
+      expect(asked).toEqual(["eth_chainId", "eth_getCode"]);
+  });
+
+  it("refuses another chain, on the spare server too", async () => {
+    const good = await node("0xaa36a7", "0x6080");
+    const mainnet = await node("0x1", "0x6080");
+    for (const urls of [[mainnet.url], [good.url, mainnet.url]])
+      await expect(assertSepolia(urls, POOL)).rejects.toThrow(
+        /serves chain 1; this relayer runs on 11155111 only/,
+      );
+  });
+
+  it("refuses when no contract is at the pool address", async () => {
+    const empty = await node("0xaa36a7", "0x");
+    await expect(assertSepolia([empty.url], POOL)).rejects.toThrow(
+      /no contract at the pool address/,
+    );
+  });
+
+  it("starts while one server is silent, and not while all are", async () => {
+    const good = await node("0xaa36a7", "0x6080");
+    const silent = await rpcServer(() => "cut");
+    await assertSepolia([silent.url, good.url], POOL);
+    await expect(assertSepolia([silent.url], POOL)).rejects.toThrow(
+      /no RPC server answers: 127\.0\.0\.1/,
+    );
+  });
+});

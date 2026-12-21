@@ -1,0 +1,34 @@
+{
+  "name": "@hisoka/relayer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "bin": {
+    "howl-relayer": "./dist/main.js"
+  },
+  "scripts": {
+    "clean": "rm -rf dist *.tsbuildinfo",
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint 'src/**/*.ts'",
+    "lint:fix": "eslint 'src/**/*.ts' --fix"
+  },
+  "author": "hisoka-io",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@hisoka/wallet-runtime": "workspace:*",
+    "ethers": "6.16.0"
+  },
+  "devDependencies": {
+    "@hisoka/nox-transport": "workspace:*",
+    "@hisoka/prover": "workspace:*",
+    "@hisoka/wallets": "workspace:*",
+    "@types/node": "24.12.2",
+    "tsup": "8.5.1",
+    "tsx": "4.21.0",
+    "typescript": "5.9.2",
+    "vitest": "1.6.1"
+  }
+}
