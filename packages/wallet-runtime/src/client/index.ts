@@ -4,4 +4,8 @@ export * from "./client.js";
 export * from "./history.js";
 export * from "./nodes.js";
 export * from "./rows.js";
+export * from "./limits.js";
+export * from "./nextStep.js";
+export * from "./wallet.js";
+export * from "./networks.js";
 export * from "./path.js";

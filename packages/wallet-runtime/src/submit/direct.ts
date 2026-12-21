@@ -83,7 +83,8 @@ const USER_REJECTED_CODES: ReadonlySet<unknown> = new Set([
   "ACTION_REJECTED",
 ]);
 
-function refusedBeforeSigning(error: unknown): boolean {
+/** Whether the user refused to sign, wherever a client library put the code. */
+export function isDeclined(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (
@@ -148,7 +149,7 @@ export class DirectSubmitter implements SubmitterPort {
     try {
       txHash = await this.deps.sendTransaction({ ...call, gas });
     } catch (cause) {
-      if (refusedBeforeSigning(cause)) {
+      if (isDeclined(cause)) {
         return {
           status: "not-sent",
           stage: "send",

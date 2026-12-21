@@ -10,6 +10,12 @@ export const CLIENT_ERROR_CODES = [
   "ACTION_OPEN",
   "UNCONFIRMED",
   "ADDRESS_LIMIT",
+  "NO_ACCOUNT",
+  "DECLINED",
+  "ABOVE_LIMIT",
+  "INSUFFICIENT_FUNDS",
+  "BAD_INPUT",
+  "EARLIER_LANDED",
 ] as const;
 
 export type ClientErrorCode = (typeof CLIENT_ERROR_CODES)[number];
@@ -18,7 +24,9 @@ export type ClientErrorCode = (typeof CLIENT_ERROR_CODES)[number];
  *  another user's transaction moved the state an action was built on; the client re-syncs and builds it again.
  *  `NODE_INCOMPLETE`: the log rows a node served do not match the chain. `WRONG_NETWORK`: the sending account sits on
  *  another network, and nothing was sent. `ACTION_OPEN`: another action runs, or one sent earlier may still land.
- *  `UNCONFIRMED`: the action was sent and its result is not known yet. */
+ *  `UNCONFIRMED`: the action was sent and its result is not known yet. `NO_ACCOUNT`: the wallet has no public account to
+ *  send from. `DECLINED`: the user declined the transaction, and nothing was sent. `ABOVE_LIMIT`: the pool takes or pays
+ *  out less than that. `EARLIER_LANDED`: an action whose result was unknown has landed, so a repeat was held back. */
 export class ClientError extends Error {
   readonly code: ClientErrorCode;
   readonly context: Readonly<Record<string, string>>;

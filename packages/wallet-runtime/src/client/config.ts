@@ -30,6 +30,9 @@ export const SOURCE_TIMEOUT_MS = 60_000;
 /** How long after it is built the pool accepts an action, in seconds. */
 export const ACTION_LIFETIME_S = 1_800n;
 
+/** The most blocks an action can take to land: its lifetime at one block a second, far below any chain it runs on. */
+export const ACTION_LIFETIME_BLOCKS = 1_800;
+
 function field(where: string, value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new ClientError("CONFIG", `${where} is not an object`, { where });

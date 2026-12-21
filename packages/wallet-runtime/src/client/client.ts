@@ -12,7 +12,6 @@ import {
   getAddress,
   hexlify,
   type Provider,
-  type Signer,
   type TransactionReceipt,
   ZeroAddress,
   ZeroHash,
@@ -72,10 +71,11 @@ import {
   type RuntimeStore,
 } from "../store/runtimeStore.js";
 import { SealedStore, walletIdOf } from "../store/sealedStore.js";
-import { DirectSubmitter } from "../submit/direct.js";
+import { DirectSubmitter, isDeclined } from "../submit/direct.js";
 import { type PoolStatement, preparePoolCall } from "../submit/poolCall.js";
 import type { SubmissionOutcome, SubmitterPort } from "../submit/ports.js";
 import {
+  ACTION_LIFETIME_BLOCKS,
   ACTION_LIFETIME_S,
   HISTORY_READS,
   type PoolConfig,
@@ -91,6 +91,7 @@ import {
   type NoteTree,
   shortReason,
 } from "./history.js";
+import { PoolLimits } from "./limits.js";
 import { nodeReason, ReadNodes } from "./nodes.js";
 import { type OpenAction, WalletRows } from "./rows.js";
 
@@ -103,6 +104,7 @@ const POOL_EXIT_ABI = [
 ];
 const ERC20_ABI = [
   "function allowance(address owner, address spender) view returns (uint256)",
+  "function balanceOf(address account) view returns (uint256)",
   "function approve(address spender, uint256 value) returns (bool)",
 ];
 
@@ -155,14 +157,33 @@ export type ClientHistorySource = HistorySource<
   RestoredAccount
 >;
 
+/** What the client uses of a public account; an ethers `Signer` is one. */
+export interface AccountSigner {
+  readonly provider: Provider | null;
+  getAddress(): Promise<string>;
+  sendTransaction(tx: {
+    readonly to: string;
+    readonly data: string;
+    readonly chainId: bigint;
+    readonly gasLimit?: bigint;
+  }): Promise<{
+    readonly hash: string;
+    wait(
+      confirms: number,
+      timeoutMs: number,
+    ): Promise<TransactionReceipt | null>;
+  }>;
+}
+
 export interface ClientDeps {
   /** Reads: logs, views and block times. Never told the wallet's own account, call data or transaction hashes. */
   readonly provider: ClientProvider;
   /** A second node to read from, used when the first refuses, fails or takes too long. */
   readonly spare?: ClientProvider;
   /** The wallet's public account. It pays for shields and approvals, and for everything else when there is no
-   *  `submitter`; its own provider carries what it sends. */
-  readonly signer: Signer;
+   *  `submitter`; its own provider carries what it sends. A wallet opened without one reads, receives and spends
+   *  through the submitter; `connect` names or changes it later. */
+  readonly signer?: AccountSigner;
   /** A relayer for spends and `checkpoint()`, so the wallet's public account does not appear beside them. */
   readonly submitter?: SubmitterPort;
   readonly config: PoolConfig;
@@ -188,6 +209,8 @@ export interface ClientState {
   /** The pool's note tree over `history`. */
   readonly tree: NoteTree;
   readonly restored: RestoredAccount;
+  /** A note at or below this leaf was there before this store: it moves through a split or a join before it pays. */
+  readonly lostThroughLeaf: bigint;
   /** Who served the rows, and why the history source did not when it was asked. */
   readonly servedBy: "raven" | "logs";
   readonly servedReason?: string;
@@ -210,7 +233,7 @@ export interface MintedForWallet {
 
 export interface LandedAction {
   readonly action: PoolStatement | "register";
-  /** For a relayed action the hash the relayer named: the wallet reads the result from the pool's log instead. */
+  /** Read from the pool's log when a relayer sent it. */
   readonly txHash: string;
   readonly blockNumber: number;
   /** Null for a relayed action, which this wallet paid nothing for. */
@@ -218,6 +241,24 @@ export interface LandedAction {
   readonly nullifiers: readonly bigint[];
   readonly minted: readonly MintedForWallet[];
 }
+
+/** The wallet's public account and the node behind it. */
+interface OwnAccount {
+  readonly signer: AccountSigner;
+  readonly from: string;
+  readonly node: ClientProvider;
+  readonly direct: DirectSubmitter;
+}
+
+/** What became of an action whose result was open. */
+export type SettledAction =
+  | { readonly now: "open" | "expired"; readonly action: OpenAction }
+  | {
+      readonly now: "landed";
+      readonly action: OpenAction;
+      readonly txHash: string;
+      readonly blockNumber: number;
+    };
 
 interface SentTransaction {
   readonly txHash: string;
@@ -268,6 +309,18 @@ export const walletRowPrefix = (config: PoolConfig, walletId: string): string =>
     walletId,
   );
 
+/** The refusal to start `what` while an action sent earlier may still land. */
+export const stillOpen = (what: string, open: OpenAction): ClientError =>
+  new ClientError(
+    "ACTION_OPEN",
+    `${what}: a ${open.action} sent earlier may still land${open.txHash === null ? "" : ` (transaction ${open.txHash})`}; wait until it shows, or until ${isoTime(open.expiry)}, when the pool stops accepting it`,
+    {
+      action: open.action,
+      expiry: open.expiry.toString(),
+      ...(open.txHash === null ? {} : { txHash: open.txHash }),
+    },
+  );
+
 const isoTime = (unix: bigint): string =>
   new Date(Number(unix) * 1000).toISOString();
 
@@ -275,35 +328,40 @@ export class HowlClient {
   readonly #deps: ClientDeps;
   readonly #spending: SpendingKey;
   readonly #gen: AddressGenerationKey;
-  readonly #from: string;
   readonly #nodes: ReadNodes;
   readonly #reader: CheckedReader;
+  /** What the pool takes and pays out, read before anything is proved. */
+  readonly limits: PoolLimits;
   readonly #logs: NodeLogs;
   readonly #rows: WalletRows;
-  readonly #direct: DirectSubmitter;
+  #account: OwnAccount | null = null;
   #attempts: PaymentAttemptLog | null = null;
   /** The highest block an action of this session landed in: a sync reads at least to it. */
   #landedThrough = 0;
   /** The action this session is running: one at a time. */
   #running: string | null = null;
+  /** The account that action began with; a change of account counts from the next one. */
+  #acting: OwnAccount | null = null;
 
   private constructor(
     deps: ClientDeps,
     spending: SpendingKey,
     gen: AddressGenerationKey,
-    from: string,
     publicRows: RuntimeStore,
     ownRows: RuntimeStore,
   ) {
     this.#deps = deps;
     this.#spending = spending;
     this.#gen = gen;
-    this.#from = from;
     this.#nodes = new ReadNodes(
       deps.spare === undefined ? [deps.provider] : [deps.provider, deps.spare],
       deps.log,
     );
     this.#reader = new CheckedReader(this.#nodes, deps.config);
+    this.limits = new PoolLimits(this.#nodes, deps.config, {
+      pollMs: deps.receiptPollMs,
+      timeoutMs: deps.receiptTimeoutMs,
+    });
     this.#logs = new NodeLogs(
       this.#nodes,
       deps.config,
@@ -311,22 +369,6 @@ export class HowlClient {
       publicRows,
     );
     this.#rows = new WalletRows(ownRows);
-    this.#direct = new DirectSubmitter({
-      rpc: (method, params) => this.#ownNode().send(method, [...params]),
-      from,
-      sendTransaction: async (call) =>
-        (
-          await deps.signer.sendTransaction({
-            to: call.to,
-            data: call.data,
-            chainId: deps.config.chainId,
-            ...(call.gas === undefined ? {} : { gasLimit: call.gas }),
-          })
-        ).hash,
-      sender: "wallet",
-      pollIntervalMs: deps.receiptPollMs,
-      receiptTimeoutMs: deps.receiptTimeoutMs,
-    });
   }
 
   /** Opens a session for account 0 of `deps.seed`, refusing a provider on another chain than the config's. */
@@ -352,18 +394,78 @@ export class HowlClient {
     const stateKey = await deps.seed.stateKey();
     const store = deps.store ?? new MemoryStore();
     const prefix = walletRowPrefix(config, await walletIdOf(stateKey));
-    return new HowlClient(
+    const client = new HowlClient(
       deps,
       spending,
       gen,
-      getAddress(await deps.signer.getAddress()),
       prefixed(store, prefix),
       await SealedStore.open(store, prefix, stateKey),
     );
+    await client.connect(deps.signer ?? null);
+    return client;
+  }
+
+  /** Names the public account the wallet sends from, or none. An action already running keeps the one it began with. */
+  async connect(signer: AccountSigner | null): Promise<void> {
+    if (signer === null) {
+      this.#account = null;
+      return;
+    }
+    const from = getAddress(await signer.getAddress());
+    const own = signer.provider as ClientProvider | null;
+    const node = typeof own?.send === "function" ? own : this.#deps.provider;
+    const { chainId } = this.#deps.config;
+    this.#account = {
+      signer,
+      from,
+      node,
+      direct: new DirectSubmitter({
+        rpc: (method, params) => node.send(method, [...params]),
+        from,
+        sendTransaction: async (call) =>
+          (
+            await signer.sendTransaction({
+              to: call.to,
+              data: call.data,
+              chainId,
+              ...(call.gas === undefined ? {} : { gasLimit: call.gas }),
+            })
+          ).hash,
+        sender: "wallet",
+        pollIntervalMs: this.#deps.receiptPollMs,
+        receiptTimeoutMs: this.#deps.receiptTimeoutMs,
+      }),
+    };
+  }
+
+  /** The public account, or null when none is connected. */
+  get account(): string | null {
+    return this.#account?.from ?? null;
+  }
+
+  /** What the public account holds of `token`, asked of that account's own node. */
+  async accountBalance(token: string): Promise<bigint> {
+    const own = this.#own();
+    await this.#requireOwnNetwork(own);
+    return (await new Contract(
+      getAddress(token),
+      ERC20_ABI,
+      own.node,
+    ).getFunction("balanceOf")(own.from)) as bigint;
   }
 
   get sender(): string {
-    return this.#from;
+    return this.#own().from;
+  }
+
+  #own(): OwnAccount {
+    const own = this.#running === null ? this.#account : this.#acting;
+    if (own === null)
+      throw new ClientError(
+        "NO_ACCOUNT",
+        "this needs a public account to send from; connect one and try again. Nothing was sent",
+      );
+    return own;
   }
 
   /** Who sends spends: the relayer when there is one, else the wallet's own account. */
@@ -375,17 +477,9 @@ export class HowlClient {
     this.#deps.progress?.(at);
   }
 
-  /** The node behind the wallet's own account, which carries what that account sends. */
-  #ownNode(): ClientProvider {
-    const own = this.#deps.signer.provider as ClientProvider | null;
-    return typeof own?.send === "function" ? own : this.#deps.provider;
-  }
-
   /** Refuses to send while the wallet's own account sits on another network than the pool's. */
-  async #requireOwnNetwork(): Promise<void> {
-    const chainId = BigInt(
-      (await this.#ownNode().send("eth_chainId", [])) as string,
-    );
+  async #requireOwnNetwork(own: OwnAccount): Promise<void> {
+    const chainId = BigInt((await own.node.send("eth_chainId", [])) as string);
     if (chainId !== this.#deps.config.chainId)
       throw new ClientError(
         "WRONG_NETWORK",
@@ -551,8 +645,9 @@ export class HowlClient {
     restored: RestoredAccount,
     served: Pick<ClientState, "servedBy" | "servedReason">,
   ): Promise<ClientState> {
+    const lostThroughLeaf = await this.#rows.lostThrough(restored.throughLeaf);
     this.#attempts ??= new PaymentAttemptLog(this.#rows.attempts, {
-      lostThroughLeaf: await this.#rows.lostThrough(restored.throughLeaf),
+      lostThroughLeaf,
     });
     const [spendKeystore] = await this.#view<[string]>(
       "spendContext",
@@ -578,6 +673,7 @@ export class HowlClient {
       history,
       tree,
       restored,
+      lostThroughLeaf,
       ...served,
       spendKeystore: reads,
       keystoreTree,
@@ -813,11 +909,12 @@ export class HowlClient {
     data: string,
     what: string,
   ): Promise<SentTransaction> {
-    await this.#requireOwnNetwork();
+    const own = this.#own();
+    await this.#requireOwnNetwork(own);
     let gasLimit: bigint;
     try {
-      gasLimit = await this.#ownNode().estimateGas({
-        from: this.#from,
+      gasLimit = await own.node.estimateGas({
+        from: own.from,
         to,
         data,
       });
@@ -831,7 +928,7 @@ export class HowlClient {
     }
     let txHash: string | null = null;
     try {
-      const tx = await this.#deps.signer.sendTransaction({
+      const tx = await own.signer.sendTransaction({
         to,
         data,
         gasLimit,
@@ -848,6 +945,13 @@ export class HowlClient {
         gasUsed: receipt.gasUsed,
       };
     } catch (cause) {
+      if (txHash === null && isDeclined(cause))
+        throw new ClientError(
+          "DECLINED",
+          `${what}: you declined it in your account, and nothing was sent`,
+          { step: what },
+          cause,
+        );
       const late = (cause as { code?: unknown }).code === "TIMEOUT";
       throw new ClientError(
         "SUBMISSION",
@@ -862,37 +966,60 @@ export class HowlClient {
     }
   }
 
-  /** The action handed to the chain whose result this wallet has not seen, or null. Clears it once its notes show in
-   *  the pool's log or the pool would refuse it for its age. */
+  /** The action handed to the chain whose result this wallet has not seen, or null. */
   async pending(): Promise<OpenAction | null> {
+    const last = await this.settle();
+    return last?.now === "open" ? last.action : null;
+  }
+
+  /** The action in flight as its row says, without reading the chain. */
+  openAction(): Promise<OpenAction | null> {
+    return this.#rows.openAction();
+  }
+
+  /** What became of the action in flight, or null when there is none. Once it landed or can no longer land its row is
+   *  gone, so that answer is given once. */
+  async settle(): Promise<SettledAction | null> {
     const open = await this.#rows.openAction();
     if (open === null) return null;
     return this.#settle(open, await this.sync());
   }
 
-  async #settle(
-    open: OpenAction,
-    state: ClientState,
-  ): Promise<OpenAction | null> {
+  async #settle(open: OpenAction, state: ClientState): Promise<SettledAction> {
     const wanted = new Set(open.leaves);
     const landed = state.history.actions.some((a) =>
       a.outputs.some((o) => wanted.has(o.leaf)),
     );
-    if (!landed && (await this.#timeOf(state.block)) <= open.expiry)
-      return open;
-    await this.#rows.clearAction();
-    this.#deps.log(
-      landed
-        ? `  the ${open.action} sent earlier landed`
-        : `  the ${open.action} sent earlier expired and can no longer land`,
+    if (!landed) {
+      if ((await this.#timeOf(state.block)) <= open.expiry)
+        return { now: "open", action: open };
+      await this.#rows.clearAction();
+      this.#deps.log(
+        `  the ${open.action} sent earlier expired and can no longer land`,
+      );
+      return { now: "expired", action: open };
+    }
+    const at = await this.#findInLog(
+      open.leaves,
+      open.fromBlock,
+      Math.min(state.block, open.fromBlock + ACTION_LIFETIME_BLOCKS),
     );
-    return null;
+    if (at === null)
+      throw new ClientError(
+        "NODE_INCOMPLETE",
+        `the ${open.action} sent earlier landed, and the node does not serve its log rows; try again`,
+        { fromBlock: open.fromBlock.toString() },
+      );
+    await this.#rows.clearAction();
+    this.#deps.log(`  the ${open.action} sent earlier landed`);
+    return { now: "landed", action: open, ...at };
   }
 
   /** Runs one action at a time: refuses while another one of this session runs, or while one sent earlier may still
    *  land, so no try is ever paid beside its retry. */
   async #act<T>(
     what: string,
+    sentBy: "wallet" | "relayer",
     action: (state: ClientState) => Promise<T>,
   ): Promise<T> {
     if (this.#running !== null)
@@ -901,22 +1028,15 @@ export class HowlClient {
         `${what}: a ${this.#running} is running; wait for it to finish`,
         { running: this.#running },
       );
+    this.#acting = this.#account;
     this.#running = what;
     try {
+      if (sentBy === "wallet") await this.#requireOwnNetwork(this.#own());
       return await this.#retrying(what, async () => {
         const state = await this.sync();
         const sent = await this.#rows.openAction();
-        const open = sent === null ? null : await this.#settle(sent, state);
-        if (open !== null)
-          throw new ClientError(
-            "ACTION_OPEN",
-            `${what}: a ${open.action} sent earlier may still land${open.txHash === null ? "" : ` (transaction ${open.txHash})`}; wait until it shows, or until ${isoTime(open.expiry)}, when the pool stops accepting it`,
-            {
-              action: open.action,
-              expiry: open.expiry.toString(),
-              ...(open.txHash === null ? {} : { txHash: open.txHash }),
-            },
-          );
+        const last = sent === null ? null : await this.#settle(sent, state);
+        if (last?.now === "open") throw stillOpen(what, last.action);
         return action(state);
       });
     } finally {
@@ -929,7 +1049,7 @@ export class HowlClient {
     return {
       chainId: this.#deps.config.chainId,
       pool: this.#deps.config.pool,
-      submitter: relayed ? ZeroAddress : this.#from,
+      submitter: relayed ? ZeroAddress : this.#own().from,
       expiry: (await this.#timeOf(state.block)) + ACTION_LIFETIME_S,
     };
   }
@@ -959,6 +1079,17 @@ export class HowlClient {
     }
   }
 
+  #prove<A extends PoolStatement>(
+    action: A,
+    witness: Parameters<ClientProver[A]>[0],
+  ): Promise<ProvedStatement> {
+    this.#tell({ step: "proving", action });
+    const prove = this.#deps.prover[action] as (
+      w: Parameters<ClientProver[A]>[0],
+    ) => Promise<ProvedStatement>;
+    return prove.call(this.#deps.prover, witness);
+  }
+
   async #land(
     state: ClientState,
     statement: PoolStatement,
@@ -966,7 +1097,7 @@ export class HowlClient {
     context: BoundContextWords,
     minted: readonly MintedForWallet[],
     nullifiers: readonly bigint[],
-    intentHash?: string,
+    internal = false,
   ): Promise<LandedAction> {
     const ctx = {
       submitter: context.submitter,
@@ -981,7 +1112,7 @@ export class HowlClient {
             proof: hexlify(proof.proof),
             publicInputs: proof.publicInputs,
             context: ctx,
-            intentHash: intentHash ?? ZeroHash,
+            intentHash: ZeroHash,
           }
         : {
             statement,
@@ -997,20 +1128,17 @@ export class HowlClient {
       expiry: context.expiry,
       txHash: null,
       relayed: context.submitter === ZeroAddress,
+      fromBlock: state.block + 1,
+      internal,
     };
     const relayer = open.relayed ? this.#deps.submitter : undefined;
-    if (relayer === undefined) await this.#requireOwnNetwork();
+    if (relayer === undefined) await this.#requireOwnNetwork(this.#own());
     await this.#rows.saveAction(open);
-    const landed = await this.#handOver(
-      open,
-      relayer,
-      {
-        planId: `${statement}-${Date.now()}`,
-        nullifiers: nullifiers.map((n) => new Fr(n)),
-        commitments: prepared.commitments,
-      },
-      state.block,
-    );
+    const landed = await this.#handOver(open, relayer, {
+      planId: `${statement}-${Date.now()}`,
+      nullifiers: nullifiers.map((n) => new Fr(n)),
+      commitments: prepared.commitments,
+    });
     return { action: statement, ...landed, nullifiers, minted };
   }
 
@@ -1021,7 +1149,6 @@ export class HowlClient {
     open: OpenAction,
     relayer: SubmitterPort | undefined,
     context: Parameters<SubmitterPort["submit"]>[1],
-    fromBlock: number,
     again = false,
   ): Promise<{ txHash: string; blockNumber: number; gasUsed: bigint | null }> {
     const { action } = open;
@@ -1032,7 +1159,10 @@ export class HowlClient {
     });
     let outcome: SubmissionOutcome;
     try {
-      outcome = await (relayer ?? this.#direct).submit(open.call, context);
+      outcome = await (relayer ?? this.#own().direct).submit(
+        open.call,
+        context,
+      );
     } catch (cause) {
       outcome = {
         status: "unknown",
@@ -1051,6 +1181,16 @@ export class HowlClient {
       (outcome.status === "reverted" && !open.relayed)
     ) {
       if (!again) await this.#rows.clearAction();
+      if (
+        relayer === undefined &&
+        outcome.status === "not-sent" &&
+        outcome.stage === "send"
+      )
+        throw new ClientError(
+          "DECLINED",
+          `${action}: you declined it in your account, and nothing was sent`,
+          { statement: action },
+        );
       throw new ClientError(
         "SUBMISSION",
         `${action}: ${outcomeText(outcome)}`,
@@ -1077,10 +1217,10 @@ export class HowlClient {
     const seen =
       relayer === undefined || outcome.status === "reverted"
         ? null
-        : await this.#seenInLog(open.leaves, fromBlock + 1);
+        : await this.#seenInLog(open.leaves, open.fromBlock);
     if (seen !== null) {
-      await this.#landedIn(seen);
-      return { txHash: txHash ?? "", blockNumber: seen, gasUsed: null };
+      await this.#landedIn(seen.blockNumber);
+      return { ...seen, gasUsed: null };
     }
     throw new ClientError(
       "UNCONFIRMED",
@@ -1100,37 +1240,44 @@ export class HowlClient {
   }
 
   async #receipt(txHash: string): Promise<TransactionReceipt | null> {
-    return this.#ownNode().getTransactionReceipt(txHash);
+    return this.#own().node.getTransactionReceipt(txHash);
   }
 
-  /** The block one of `leaves` shows in, read from the pool's own log and never asked for by name; null when none does
-   *  in time. */
+  /** Waits for one of `leaves` to show in the pool's own log; null when none does in time. */
   async #seenInLog(
     leaves: readonly bigint[],
     fromBlock: number,
-  ): Promise<number | null> {
-    const wanted = new Set(leaves);
+  ): Promise<{ txHash: string; blockNumber: number } | null> {
     const deadline = Date.now() + this.#deps.receiptTimeoutMs;
     for (;;) {
       const head = await this.#headAtLeast(0);
-      if (head >= fromBlock) {
-        const logs = await this.#nodes.ask("the pool's newest logs", (node) =>
-          node.getLogs({
-            address: [this.#deps.config.pool],
-            fromBlock,
-            toBlock: head,
-          }),
-        );
-        const hit = logs.find(
-          (l) =>
-            LEAF_EVENTS.has(l.topics[0]) &&
-            wanted.has(BigInt(l.topics[LEAF_TOPIC] ?? 0)),
-        );
-        if (hit !== undefined) return hit.blockNumber;
-      }
-      if (Date.now() >= deadline) return null;
+      const seen =
+        head < fromBlock
+          ? null
+          : await this.#findInLog(leaves, fromBlock, head);
+      if (seen !== null || Date.now() >= deadline) return seen;
       await pause(this.#deps.receiptPollMs);
     }
+  }
+
+  /** Where one of `leaves` shows, looked up in all the pool's rows of the range and never asked for by name. */
+  async #findInLog(
+    leaves: readonly bigint[],
+    fromBlock: number,
+    toBlock: number,
+  ): Promise<{ txHash: string; blockNumber: number } | null> {
+    const wanted = new Set(leaves);
+    const logs = await this.#nodes.ask("the pool's newest logs", (node) =>
+      node.getLogs({ address: [this.#deps.config.pool], fromBlock, toBlock }),
+    );
+    const hit = logs.find(
+      (l) =>
+        LEAF_EVENTS.has(l.topics[0]) &&
+        wanted.has(BigInt(l.topics[LEAF_TOPIC] ?? 0)),
+    );
+    return hit === undefined
+      ? null
+      : { txHash: hit.transactionHash, blockNumber: hit.blockNumber };
   }
 
   /** Sends the action in flight again, word for word, from the wallet's own account: the way out when the relayer is
@@ -1142,17 +1289,19 @@ export class HowlClient {
         `a ${this.#running} is running; wait for it to finish`,
         { running: this.#running },
       );
+    this.#acting = this.#account;
     this.#running = "resend";
     try {
       const sent = await this.#rows.openAction();
       const state = await this.sync();
-      const open = sent === null ? null : await this.#settle(sent, state);
-      if (open === null)
+      const last = sent === null ? null : await this.#settle(sent, state);
+      if (last?.now !== "open")
         throw new ClientError(
           "CHAIN_STATE",
           "no action is waiting: the last one landed or expired",
         );
-      await this.#requireOwnNetwork();
+      const open = last.action;
+      await this.#requireOwnNetwork(this.#own());
       const landed = await this.#handOver(
         open,
         undefined,
@@ -1161,7 +1310,6 @@ export class HowlClient {
           nullifiers: [],
           commitments: open.leaves.map((l) => new Fr(l)),
         },
-        state.block,
         true,
       );
       return { action: open.action, ...landed, nullifiers: [], minted: [] };
@@ -1191,7 +1339,7 @@ export class HowlClient {
     value: bigint,
     to?: IssuedAddress,
   ): Promise<LandedAction> {
-    return this.#act("deposit", async (state) => {
+    return this.#act("deposit", "wallet", async (state) => {
       const recipient = to ?? (await this.ownAddress());
       const account = recipient.account;
       if (
@@ -1209,10 +1357,11 @@ export class HowlClient {
             baseKeystore: state.baseKeystore,
           },
         );
-      await this.#requireOwnNetwork();
-      const erc20 = new Contract(getAddress(token), ERC20_ABI, this.#ownNode());
+      const own = this.#own();
+      await this.#requireOwnNetwork(own);
+      const erc20 = new Contract(getAddress(token), ERC20_ABI, own.node);
       const allowance = (await erc20.getFunction("allowance")(
-        this.#from,
+        own.from,
         this.#deps.config.pool,
       )) as bigint;
       if (allowance < value) {
@@ -1251,11 +1400,10 @@ export class HowlClient {
         assetId: asset,
         value,
       });
-      this.#tell({ step: "proving", action: "deposit" });
       const landed = await this.#land(
         state,
         "deposit",
-        await this.#deps.prover.deposit(a.witness),
+        await this.#prove("deposit", a.witness),
         a.context,
         [{ leaf: a.output.output.leaf, value, assetId: asset }],
         [],
@@ -1272,7 +1420,7 @@ export class HowlClient {
     value: bigint,
     memo: [bigint, bigint],
   ): Promise<LandedAction & { readonly payment: MintedForWallet }> {
-    return this.#act("transfer", async (state) => {
+    return this.#act("transfer", this.spendsBy, async (state) => {
       const input = this.#note(state, leafIndex);
       const attempts = this.#attempts;
       if (attempts === null)
@@ -1290,10 +1438,11 @@ export class HowlClient {
       });
       const asset = input.note.assetId;
       const payment = { leaf: a.payment.leaf, value, assetId: asset };
+      const own = (await this.ownAddress()).address;
       const landed = await this.#land(
         state,
         "transfer",
-        await this.#deps.prover.transfer(a.witness),
+        await this.#prove("transfer", a.witness),
         a.context,
         [
           {
@@ -1303,6 +1452,7 @@ export class HowlClient {
           },
         ],
         a.nullifiers,
+        payee.viewX === own.viewX,
       );
       return { ...landed, payment };
     });
@@ -1310,7 +1460,7 @@ export class HowlClient {
 
   /** Splits the note at `leafIndex` into `first` and the rest, both the wallet's. */
   async split(leafIndex: bigint, first: bigint): Promise<LandedAction> {
-    return this.#act("split", async (state) => {
+    return this.#act("split", this.spendsBy, async (state) => {
       const input = this.#note(state, leafIndex);
       const a = await assembleSplit({
         spending: this.#spending,
@@ -1324,7 +1474,7 @@ export class HowlClient {
       return this.#land(
         state,
         "split",
-        await this.#deps.prover.split(a.witness),
+        await this.#prove("split", a.witness),
         a.context,
         [
           { leaf: a.outputs[0].output.leaf, value: first, assetId: asset },
@@ -1335,13 +1485,14 @@ export class HowlClient {
           },
         ],
         a.nullifiers,
+        true,
       );
     });
   }
 
   /** Joins two notes of one address into one. */
   async join(first: bigint, second: bigint): Promise<LandedAction> {
-    return this.#act("join", async (state) => {
+    return this.#act("join", this.spendsBy, async (state) => {
       const x = this.#note(state, first);
       const y = this.#note(state, second);
       const a = await assembleJoin({
@@ -1354,7 +1505,7 @@ export class HowlClient {
       return this.#land(
         state,
         "join",
-        await this.#deps.prover.join(a.witness),
+        await this.#prove("join", a.witness),
         a.context,
         [
           {
@@ -1364,6 +1515,7 @@ export class HowlClient {
           },
         ],
         a.nullifiers,
+        true,
       );
     });
   }
@@ -1374,7 +1526,7 @@ export class HowlClient {
     value: bigint,
     recipient: string,
   ): Promise<LandedAction> {
-    return this.#act("withdraw", async (state) => {
+    return this.#act("withdraw", this.spendsBy, async (state) => {
       const input = this.#note(state, leafIndex);
       const a = await assembleWithdraw({
         spending: this.#spending,
@@ -1389,7 +1541,7 @@ export class HowlClient {
       return this.#land(
         state,
         "withdraw",
-        await this.#deps.prover.withdraw(a.witness),
+        await this.#prove("withdraw", a.witness),
         a.context,
         [
           {
@@ -1399,7 +1551,6 @@ export class HowlClient {
           },
         ],
         a.nullifiers,
-        ZeroHash,
       );
     });
   }
@@ -1414,7 +1565,7 @@ export class HowlClient {
         "this wallet's prover has no keystore registration circuit; register the account with the command-line client",
       );
     const proveRegistration = prover.keystoreRegister.bind(prover);
-    return this.#act("registerAccount", async (state) => {
+    return this.#act("registerAccount", "wallet", async (state) => {
       const keystore = state.spendKeystore;
       if (state.failoverUntil !== null)
         throw new ClientError(
@@ -1464,7 +1615,7 @@ export class HowlClient {
         ),
         spendKey: this.#spending.fullViewingKey.AK,
       });
-      const ks = new Contract(keystore, KEYSTORE_ABI, this.#ownNode());
+      const ks = new Contract(keystore, KEYSTORE_ABI, this.#own().node);
       let sent: SentTransaction;
       try {
         sent = await this.#send(
