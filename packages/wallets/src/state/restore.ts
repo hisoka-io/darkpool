@@ -45,9 +45,6 @@ import {
 import {
   type AddressIndex,
   addressGenerationKey,
-  addressNullifierScalar,
-  addressPoints,
-  addressViewScalar,
   deriveAddress,
   type FullViewingKey,
   incomingViewingKey,
@@ -64,8 +61,6 @@ import {
   adaptorPostingEphemeral,
   changeBlind,
   changeEphemeral,
-  depositEphemeral,
-  payeePostingEphemeral,
   transactionSecrets,
 } from "../keys/ephemeral.js";
 import type { KeystoreAccountClaim } from "../keys/exports.js";
@@ -80,8 +75,8 @@ import type { SenderRecord } from "../note/record.js";
 import {
   holderOf,
   type NoteHolder,
+  ownedIndex,
   type OwnedNote,
-  ownedNullifier,
 } from "../tx/outputs.js";
 import { ComplianceKeyRing } from "./complianceKeys.js";
 import {
@@ -90,6 +85,7 @@ import {
   trustedKeystores,
 } from "./keystores.js";
 import type { RestoredDepositLane } from "./depositLanes.js";
+import { DerivedKeys } from "./derivedKeys.js";
 import {
   assertPoolHistory,
   type CompletedOutputRow,
@@ -476,6 +472,7 @@ async function restoreNotes(
   const ring = ComplianceKeyRing.from(history.complianceKeys);
   const ivk = await incomingViewingKey(fvk);
   const gen = addressGenerationKey(ivk);
+  const derived = DerivedKeys.of(fvk);
 
   const paymentsByTag = new Map<
     bigint,
@@ -521,8 +518,12 @@ async function restoreNotes(
   const depositLanes: RestoredDepositLane[] = [];
   await scanToGap("depositLane", async (lane) => {
     const counters = await scanToGap("depositCounter", async (counter) => {
-      const eph = await depositEphemeral(fvk, history.chainId, lane, counter);
-      const rows = depositsByEphX.get((await fixedBase(eph)).x) ?? [];
+      const { eph, ephX } = await derived.deposit(
+        history.chainId,
+        lane,
+        counter,
+      );
+      const rows = depositsByEphX.get(ephX) ?? [];
       for (const at of rows) {
         const opened = await ring.open((key) => cekFor(eph, key), at.row);
         if (opened === null) hold(at, null, "DOES_NOT_OPEN");
@@ -537,15 +538,14 @@ async function restoreNotes(
   const postingLanes: RestoredDepositLane[] = [];
   await scanToGap("postingLane", async (lane) => {
     const counters = await scanToGap("postingCounter", async (counter) => {
-      const posted = await payeePostingEphemeral(
-        fvk,
+      const { eph, ephX } = await derived.posting(
         history.chainId,
         lane,
         counter,
       );
-      const paid = publicPaymentsByEphX.get((await fixedBase(posted)).x) ?? [];
+      const paid = publicPaymentsByEphX.get(ephX) ?? [];
       for (const at of paid) {
-        const opened = await ring.open((key) => cekFor(posted, key), at.row);
+        const opened = await ring.open((key) => cekFor(eph, key), at.row);
         if (opened === null) hold(at, null, "DOES_NOT_OPEN");
         else deposits.push({ ...opened, at, origin: "completed" });
       }
@@ -571,9 +571,13 @@ async function restoreNotes(
     // The spending key has a word for every index and each costs thousands of hashes, so only an address some row
     // names derives one. A table is asked for every index scanned: it refuses one past its window.
     if (options.wordForEveryIndex) {
-      const { nkX, viewX } = await addressPoints(gen, at);
-      let issued: Promise<IssuedAddress> | undefined;
-      return { at, nkX, viewX, issued: () => (issued ??= issue()) };
+      const { nkX, viewX } = await derived.points(gen, at);
+      return {
+        at,
+        nkX,
+        viewX,
+        issued: () => derived.issued(scope.words.pool, at, issue),
+      };
     }
     try {
       const issued = await issue();
@@ -585,7 +589,7 @@ async function restoreNotes(
       };
     } catch (err) {
       if (!(err instanceof RecoveryWordMissingError)) throw err;
-      const { nkX, viewX } = await addressPoints(gen, at);
+      const { nkX, viewX } = await derived.points(gen, at);
       return { at, nkX, viewX, issued: () => Promise.resolve(null) };
     }
   };
@@ -643,7 +647,7 @@ async function restoreNotes(
         else accept(found, d, issued, holderOf(issued));
       };
       if (payments.length > 0) {
-        const vd = await addressViewScalar(ivk, form.at);
+        const vd = await derived.viewScalar(form.at);
         for (const at of payments) {
           const cek = await unwrapCek(at.row.cekWrap, vd, at.row.ephX);
           const opened = await ring.open(async () => cek, at.row, form.nkX);
@@ -754,11 +758,11 @@ async function restoreNotes(
 
   for (let next = 0; next < notes.length; next++) {
     const spender = notes[next];
-    const nf = await ownedNullifier(
-      fvk,
-      history.chainId,
-      spender,
+    const nf = await nullifier(
+      await derived.nullifierScalar(ownedIndex(history.chainId, spender)),
       ring.byX(spender.note.cMintX),
+      spender.note.psi,
+      spender.leafIndex,
     );
     const i = spentBy.get(nf);
     if (i === undefined) continue;
@@ -871,7 +875,7 @@ async function restoreNotes(
     const { found, form } = unconfirmed[next];
     const d = form.at.d;
     const nf = await nullifier(
-      await addressNullifierScalar(fvk, form.at),
+      await derived.nullifierScalar(form.at),
       ring.byX(found.opened.note.cMintX),
       found.opened.note.psi,
       found.at.row.leafIndex,
