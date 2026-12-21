@@ -15,6 +15,12 @@ export interface WorkerConfig {
   readonly logLevel?: "debug" | "info" | "warn" | "error";
 }
 
+/** The two reads the harness makes to learn a worker's hash and where its file is. */
+interface SpecifierRead {
+  readonly method: string;
+  readonly params?: unknown[];
+}
+
 /**
  * Starts the worker from a file the page itself serves. The hash is pinned here, so the harness's two specifier reads
  * are answered from memory and the start contacts no RPC server and no other host than the page's own.
@@ -35,7 +41,7 @@ export function startWorker(
     config: { ...config },
     preExisting: {
       rpcProvider: {
-        request: ({ method, params }) => {
+        request: ({ method, params }: SpecifierRead) => {
           const call = params?.[0] as { readonly data?: string } | undefined;
           const answer = answers.get((call?.data ?? "").slice(0, 10));
           return method === "eth_call" && answer !== undefined

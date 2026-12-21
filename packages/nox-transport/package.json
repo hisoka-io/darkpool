@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "road/**"
+  ],
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -28,10 +30,12 @@
   "dependencies": {
     "@anon-rpc/browser-harness": "0.4.0",
     "@hisoka-io/anon-rpc-worker": "0.5.0",
+    "@hisoka/wallet-runtime": "workspace:*",
     "ethers": "6.16.0"
   },
   "devDependencies": {
     "@aztec/bb.js": "5.3.0",
+    "@hisoka/wallets": "workspace:*",
     "@noir-lang/acvm_js": "1.0.0",
     "@noir-lang/noir_js": "1.0.0",
     "@noir-lang/noirc_abi": "1.0.0",
