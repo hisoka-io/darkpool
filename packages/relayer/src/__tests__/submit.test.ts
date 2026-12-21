@@ -40,7 +40,7 @@ describe("landing a spend", () => {
       value: 0n,
       chainId: 11_155_111n,
       // Ten times the base fee and the tip: what the day's books count for it.
-      maxFeePerGas: GWEI / 10n + 1_000_000n,
+      maxFeePerGas: GWEI / 10n + 10_000_000n,
     });
     expect(await relayer.status(txHash)).toEqual({ state: "pending", txHash });
   });
@@ -75,8 +75,8 @@ describe("landing a spend", () => {
   });
 
   it.each([
-    [0n, 1_000_000n],
-    [5_000_000n, 5_000_000n],
+    [2n, 10_000_000n],
+    [50_000_000n, 50_000_000n],
     [GWEI, 100_000_000n],
   ])(
     "tips within bounds: a server's %i becomes %i",

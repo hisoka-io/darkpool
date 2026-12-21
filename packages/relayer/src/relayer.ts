@@ -29,7 +29,7 @@ const PRICE_ROOM = 10n;
 const MOST_CALL_GAS = 3_000_000n;
 /** After a checkpoint that reverted, the next one waits this long. */
 const UPKEEP_REST_MS = 10 * 60_000;
-const LEAST_TIP_WEI = 1_000_000n;
+const LEAST_TIP_WEI = 10_000_000n;
 const MOST_TIP_WEI = 100_000_000n;
 const RECEIPT_POLL_MS = 3_000;
 const RECEIPT_TIMEOUT_MS = 180_000;

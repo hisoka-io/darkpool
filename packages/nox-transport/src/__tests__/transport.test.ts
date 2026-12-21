@@ -696,4 +696,49 @@ describe("what a reviewer broke", () => {
         openTransport({ mode: "nox", relayerUrl: null, rpcUrls: [url] }),
       ).toThrow(/port 443/);
   });
+
+  it.each([
+    [2n, 10_000_000n],
+    [20_000_000n, 20_000_000n],
+    [1_000_000_000n, 30_000_000n],
+  ])(
+    "a signer's tip stays within what test money can pay: %i becomes %i",
+    async (asked: bigint, paid: bigint) => {
+      const base = 1_000n;
+      const hex = (n: bigint) => `0x${n.toString(16)}`;
+      const block = {
+        number: "0x10",
+        hash: TX,
+        parentHash: TX,
+        timestamp: "0x10",
+        nonce: "0x0000000000000000",
+        difficulty: "0x0",
+        gasLimit: "0x10",
+        gasUsed: "0x10",
+        miner: POOL,
+        extraData: "0x",
+        transactions: [],
+        baseFeePerGas: hex(base),
+      };
+      const { transport } = open({}, (s) => {
+        const one = (p: any) => ({
+          jsonrpc: "2.0",
+          id: p.id,
+          result:
+            p.method === "eth_chainId"
+              ? "0xaa36a7"
+              : p.method === "eth_getBlockByNumber"
+                ? block
+                : hex(asked),
+        });
+        return {
+          json: Array.isArray(s.body) ? s.body.map(one) : one(s.body),
+        };
+      });
+      await transport.ready;
+      const fees = await transport.account.getFeeData();
+      expect(fees.maxPriorityFeePerGas).toBe(paid);
+      expect(fees.maxFeePerGas).toBe(base * 2n + paid);
+    },
+  );
 });

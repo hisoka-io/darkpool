@@ -83,7 +83,7 @@ export const CHECKPOINT = {
 export class FakeChain {
   time = Date.UTC(2026, 11, 22);
   baseFee = GWEI / 100n;
-  tip = 1_000_000n;
+  tip = 10_000_000n;
   leaves = 4n;
   saved = 4n;
   block = 100;
