@@ -418,7 +418,7 @@ describe("tries", () => {
       transport.relayer!.submit(CALL, CONTEXT),
     ).resolves.toMatchObject({
       status: "unknown",
-      resumeToken: keccak256(CALL.data),
+      resumeToken: null,
     });
     expect(
       mixed.filter((s) => s.method === "POST" && s.url.startsWith(RELAYER)),

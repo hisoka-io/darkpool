@@ -4,6 +4,8 @@ export type NetworkState =
   | "connecting"
   | "ready"
   | "no-entry"
+  /** An entry node answers, and no exit does. */
+  | "no-exit"
   | "failed"
   | "closed";
 
