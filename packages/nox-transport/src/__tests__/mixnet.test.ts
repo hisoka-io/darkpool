@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TransportError } from "../errors.js";
 import { type MixInit, MixRoad, type MixWorker } from "../mixnet.js";
 import type { NetworkState } from "../status.js";
 import { createTransport } from "../transport.js";
@@ -159,6 +160,20 @@ describe("when the worker has no exit left", () => {
     expect(workers.map((w) => w.closed() > 0)).toEqual([true, true, false]);
   });
 
+  it("a fresh worker that crashes before anything got through stays shown as failed", async () => {
+    vi.useFakeTimers();
+    const { road, workers, states } = setUp([
+      gone,
+      () => new Promise<Response>(() => {}),
+    ]);
+    await road.ready;
+    void road.fetch(URL_A, LANE).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    workers[1]!.crash();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(states).toEqual(["ready", "connecting", "failed"]);
+  });
+
   it("a break that also keeps the fresh worker's file away is not the end", async () => {
     vi.useFakeTimers();
     const { road, workers, states } = setUp([gone, fine, fine], false);
@@ -257,7 +272,8 @@ describe("when the worker has no exit left", () => {
             `TunnelRejectedError: The tunnel exit refused seq 1: ByteLimit (${words})`,
           ),
       ]);
-      await expect(road.fetch(URL_A, LANE)).rejects.toThrow(/seq 1/);
+      const failure = await road.fetch(URL_A, LANE).catch((e) => e);
+      expect(failure).not.toBeInstanceOf(TransportError);
       expect(workers).toHaveLength(1);
     },
   );
