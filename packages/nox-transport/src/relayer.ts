@@ -75,7 +75,8 @@ export interface RelayerDeps {
 
 /** A spend's longest wait for the relayer's answer; past it the relayer is asked about the call instead. */
 export const SUBMIT_TIMEOUT_MS = 25_000;
-const ASK_TIMEOUT_MS = 15_000;
+/** Room for three exits to open, like every call through the mixnet. */
+const ASK_TIMEOUT_MS = 25_000;
 const STATUS_POLL_MS = 3_000;
 /** Time a submitted call gets to show up in a block. */
 const LANDING_MS = 180_000;
@@ -133,6 +134,12 @@ export class RelayerClient implements SubmitterPort {
     this.#spends++;
     try {
       this.deps.spend("sending");
+      // Opens the spends' own connection with a question, so a road that fails here has not carried the spend.
+      try {
+        await this.info();
+      } catch (cause) {
+        if (cause instanceof TransportError) return nothingLeft(cause.message);
+      }
       for (let again = false; ; again = true) {
         try {
           const { txHash } = (await this.#ask(

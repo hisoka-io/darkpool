@@ -15,8 +15,11 @@ const silent = () =>
   );
 
 interface Fake extends MixWorker {
+  readonly crash: () => void;
   readonly asked: string[];
   readonly start: () => void;
+  /** Its file could not be loaded. */
+  readonly stay: () => void;
   readonly closed: () => number;
 }
 
@@ -30,10 +33,18 @@ function setUp(
   const start = () => {
     const answer = answers[Math.min(workers.length, answers.length - 1)]!;
     let ready = () => {};
+    let refuse = (_: Error) => {};
+    let crash = () => {};
+    const log = new Promise<never>(
+      (_, no) => (crash = () => no(new Error("the worker ended"))),
+    );
     const asked: string[] = [];
     const close = vi.fn();
     const worker: Fake = {
-      ready: new Promise((ok) => (ready = ok)),
+      ready: new Promise((ok, no) => {
+        ready = ok;
+        refuse = no;
+      }),
       fetch: async (input) => {
         asked.push(
           input instanceof Request ? await input.text() : String(input),
@@ -42,10 +53,12 @@ function setUp(
         if (given instanceof Error) throw given;
         return given;
       },
-      acceptLog: () => new Promise(() => {}),
+      acceptLog: () => log,
       close,
       asked,
+      crash: () => crash(),
       start: () => ready(),
+      stay: () => refuse(new Error("no resolver yielded bytes")),
       closed: () => close.mock.calls.length,
     };
     if (startAtOnce) ready();
@@ -133,6 +146,40 @@ describe("when the worker has no exit left", () => {
     expect(workers).toHaveLength(3);
   });
 
+  it("a worker that crashed is replaced by the next request, and `failed` stays shown until then", async () => {
+    vi.useFakeTimers();
+    const { road, workers, states } = setUp([gone, fine, fine]);
+    await road.ready;
+    await road.fetch(URL_A, LANE);
+    workers[1]!.crash();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(states.at(-1)).toBe("failed");
+    expect(await (await road.fetch(URL_A, LANE)).text()).toBe("ok");
+    expect(states.at(-1)).toBe("ready");
+    expect(workers.map((w) => w.closed() > 0)).toEqual([true, true, false]);
+  });
+
+  it("a break that also keeps the fresh worker's file away is not the end", async () => {
+    vi.useFakeTimers();
+    const { road, workers, states } = setUp([gone, fine, fine], false);
+    workers[0]!.start();
+    const first = road.fetch(URL_A, LANE).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    workers[1]!.stay();
+    expect(await first).toMatchObject({ code: "unsent" });
+    expect(states.at(-1)).toBe("failed");
+    await expect(road.fetch(URL_A, LANE)).rejects.toMatchObject({
+      code: "unsent",
+    });
+    expect(workers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const later = road.fetch(URL_A, LANE);
+    await vi.advanceTimersByTimeAsync(0);
+    workers[2]!.start();
+    expect(await (await later).text()).toBe("ok");
+    expect(states.at(-1)).toBe("ready");
+  });
+
   it("a request that runs out of time before the fresh worker is open never left", async () => {
     const { road, workers } = setUp([gone, fine], false);
     workers[0]!.start();
@@ -195,6 +242,25 @@ describe("when the worker has no exit left", () => {
     expect(workers).toHaveLength(1);
     expect(states).toEqual(["ready"]);
   });
+
+  it.each([
+    "tunnel exit refused seq 0: x",
+    "TunnelRejectedError: The tunnel exit refused seq 0: x",
+    "No exit offers TLS tunnels",
+    "TunnelOpenTimeoutError: The tunnel exit did not answer the open within 8000 ms",
+  ])(
+    "an exit that writes %j into its refusal is not believed",
+    async (words: string) => {
+      const { road, workers } = setUp([
+        () =>
+          new Error(
+            `TunnelRejectedError: The tunnel exit refused seq 1: ByteLimit (${words})`,
+          ),
+      ]);
+      await expect(road.fetch(URL_A, LANE)).rejects.toThrow(/seq 1/);
+      expect(workers).toHaveLength(1);
+    },
+  );
 
   it("a refusal after the tunnel opened may have left", async () => {
     const { road } = setUp([
@@ -322,7 +388,7 @@ it("a spend is told not-sent when no exit took it, and is not looked for", async
       { planId: "p", nullifiers: [], commitments: [] },
     ),
   ).resolves.toMatchObject({ status: "not-sent", stage: "network" });
-  expect(new Set(asked)).toEqual(new Set(["https://r.example/v1/submit"]));
+  expect(new Set(asked)).toEqual(new Set(["https://r.example/v1/info"]));
   expect(transport.status.network).toBe("no-exit");
   transport.close();
 });
