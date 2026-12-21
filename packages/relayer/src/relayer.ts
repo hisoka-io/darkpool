@@ -1,0 +1,468 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import {
+  DARK_POOL_INTERFACE,
+  DirectSubmitter,
+  type JsonRpc,
+  type PoolCall,
+} from "@hisoka/wallet-runtime";
+import {
+  getAddress,
+  Interface,
+  isAddress,
+  Transaction,
+  type Wallet,
+} from "ethers";
+import { readCall, type RelayedCall } from "./call.js";
+import { type RelayerConfig, SEPOLIA_CHAIN_ID } from "./config.js";
+import { Refusal } from "./refusal.js";
+import type { Sent, Store } from "./store.js";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** Simulations that may run at once; a caller past them is told to come back. */
+const MAX_IN_HAND = 16;
+/** A price this many times the present one still lands if the price climbs before the next blocks. */
+const PRICE_ROOM = 4n;
+const RECEIPT_POLL_MS = 3_000;
+const RECEIPT_TIMEOUT_MS = 180_000;
+/** Refusals kept for a caller whose answer was lost. */
+const REFUSALS_KEPT = 1_000;
+
+const TOKEN = new Interface([
+  "function balanceOf(address) view returns (uint256)",
+  "function transfer(address,uint256) returns (bool)",
+]);
+
+export type Log = (event: Readonly<Record<string, string | number>>) => void;
+
+export interface RelayerDeps {
+  readonly config: RelayerConfig;
+  readonly wallet: Wallet;
+  readonly store: Store;
+  readonly rpc: JsonRpc;
+  readonly broadcast: (raw: string) => Promise<void>;
+  readonly now: () => number;
+  readonly log: Log;
+}
+
+export type CallStatus =
+  | { readonly state: "unknown" }
+  | { readonly state: "pending"; readonly txHash: string | null }
+  | {
+      readonly state: "included" | "reverted";
+      readonly txHash: string;
+      readonly blockNumber: number;
+    }
+  | {
+      readonly state: "refused";
+      readonly error: string;
+      readonly detail: string;
+    };
+
+export class Relayer {
+  readonly address: string;
+  /** Calls being simulated and signed, by call hash and by each nullifier: a second one waits for the first. */
+  readonly #inHand = new Map<string, Promise<string>>();
+  readonly #refusals = new Map<string, Refusal>();
+  /** Signing runs one at a time, so no two transactions share a nonce. */
+  #signing: Promise<unknown> = Promise.resolve();
+  #nextNonce = 0;
+  #upkeep = false;
+
+  constructor(private readonly deps: RelayerDeps) {
+    this.address = deps.wallet.address;
+  }
+
+  async info() {
+    const { config } = this.deps;
+    const { drip } = config;
+    return {
+      chainId: Number(SEPOLIA_CHAIN_ID),
+      pool: config.pool,
+      relayer: this.address,
+      paused: await this.#paused(),
+      limits: {
+        maxGasPriceWei: config.maxGasPriceWei.toString(),
+        maxWeiPerDay: config.maxWeiPerDay.toString(),
+        maxSpendsPerHour: config.maxSpendsPerHour,
+      },
+      drip:
+        drip === null
+          ? null
+          : {
+              token: drip.token,
+              tokenAmount: drip.tokenAmount.toString(),
+              wei: drip.wei.toString(),
+              left: await this.#dripsLeft(),
+            },
+    };
+  }
+
+  /** Lands a call and returns its transaction hash as soon as it is sent; the same note again returns the same hash. */
+  async submit(body: unknown): Promise<string> {
+    const call = readCall(body, this.deps.config.pool, this.address);
+    const keys = [call.hash, ...call.nullifiers];
+    for (const key of call.nullifiers.length > 0 ? keys : []) {
+      const before = this.deps.store.find(key);
+      if (before !== undefined && before.state !== "reverted") {
+        this.deps.log({ event: "submit", result: "repeat" });
+        return before.txHash;
+      }
+    }
+    for (const key of keys) {
+      const running = this.#inHand.get(key);
+      if (running !== undefined) return running;
+    }
+    const landing = this.#land(call);
+    for (const key of keys) this.#inHand.set(key, landing);
+    try {
+      return await landing;
+    } catch (cause) {
+      const refusal =
+        cause instanceof Refusal
+          ? cause
+          : new Refusal(
+              "trouble",
+              "the relayer could not reach the chain",
+              503,
+            );
+      this.#refusals.set(call.hash, refusal);
+      if (this.#refusals.size > REFUSALS_KEPT)
+        this.#refusals.delete(this.#refusals.keys().next().value!);
+      this.deps.log({ event: "submit", result: refusal.error });
+      throw refusal;
+    } finally {
+      for (const key of keys) this.#inHand.delete(key);
+    }
+  }
+
+  async status(hash: string): Promise<CallStatus> {
+    const sent = this.deps.store.find(hash);
+    if (sent !== undefined) {
+      if (sent.state === "pending") await this.#settle(sent);
+      return sent.state === "pending"
+        ? { state: "pending", txHash: sent.txHash }
+        : {
+            state: sent.state,
+            txHash: sent.txHash,
+            blockNumber: sent.blockNumber ?? 0,
+          };
+    }
+    const key = hash.toLowerCase();
+    if (this.#inHand.has(key)) return { state: "pending", txHash: null };
+    const refusal = this.#refusals.get(key);
+    return refusal === undefined
+      ? { state: "unknown" }
+      : { state: "refused", error: refusal.error, detail: refusal.detail };
+  }
+
+  /** Test money, once per address, for one that holds neither the token nor ETH. */
+  async drip(body: unknown): Promise<string[]> {
+    const { drip } = this.deps.config;
+    const { store, now, log } = this.deps;
+    const refuse = (error: string, detail: string, status = 409): never => {
+      log({ event: "drip", result: error });
+      throw new Refusal(error, detail, status);
+    };
+    const { address: given } = (body ?? {}) as { address?: unknown };
+    if (typeof given !== "string" || !isAddress(given))
+      return refuse("bad-address", "address is not an address", 422);
+    if (drip === null)
+      return refuse("no-drip", "this relayer gives no test money", 404);
+    const to = getAddress(given);
+    if (store.hadDrip(to))
+      return refuse("already-given", "this address had its test money");
+    const paused = await this.#paused();
+    if (paused !== null) return refuse("paused", paused, 503);
+    if (store.dripsSince(now() - DAY) >= drip.perDay)
+      return refuse("used-up-today", "today's test money is given", 429);
+    if ((await this.#dripsLeft()) < 1)
+      return refuse("used-up", "the test money is given", 429);
+    const [wei, units] = await Promise.all([
+      this.#balance(to),
+      this.#tokens(to),
+    ]);
+    if (wei > 0n || units > 0n)
+      return refuse("holds-money", "the address already holds test money");
+    if (store.hadDrip(to))
+      return refuse("already-given", "this address had its test money");
+    store.addDrip(to, now());
+    const token = await this.#send(
+      {
+        to: drip.token,
+        data: TOKEN.encodeFunctionData("transfer", [to, drip.tokenAmount]),
+        gas: 100_000n,
+      },
+      "drip",
+      [],
+    );
+    const eth = await this.#send(
+      { to, data: "0x", gas: 21_000n, value: drip.wei },
+      "drip",
+      [],
+    );
+    log({ event: "drip", result: "given" });
+    return [token, eth];
+  }
+
+  /** Saves a checkpoint when leaves wait for one, and follows up what was sent. Runs on a timer. */
+  async tend(): Promise<void> {
+    if (this.#upkeep) return;
+    this.#upkeep = true;
+    try {
+      const { store, now } = this.deps;
+      for (const sent of store.pending()) {
+        await this.#settle(sent);
+        if (sent.state === "pending" && now() - sent.at > 30_000 && sent.raw)
+          await this.deps.broadcast(sent.raw).catch(() => undefined);
+      }
+      const saving = store.pending().some((s) => s.kind === "upkeep");
+      if (saving || (await this.#paused()) !== null) return;
+      if (!(await this.#leavesWait())) return;
+      const { pool } = this.deps.config;
+      const hash = await this.#simulateAndSend(
+        {
+          to: pool,
+          data: DARK_POOL_INTERFACE.encodeFunctionData("checkpoint"),
+        },
+        "upkeep",
+        [],
+      );
+      this.deps.log({ event: "checkpoint", result: hash ? "sent" : "none" });
+    } finally {
+      this.#upkeep = false;
+    }
+  }
+
+  async #land(call: RelayedCall): Promise<string> {
+    if (this.#inHand.size >= MAX_IN_HAND * 3)
+      throw new Refusal("busy", "too many calls at once; try again", 503);
+    const { store, now, log } = this.deps;
+    const paused = await this.#paused();
+    if (paused !== null) throw new Refusal("paused", paused, 503);
+    if (call.nullifiers.length === 0) {
+      const saving = store.pending().find((s) => s.kind === "upkeep");
+      if (saving !== undefined) return saving.txHash;
+      if (!(await this.#leavesWait())) {
+        // The caller asked just after a checkpoint landed: that one is its answer.
+        const saved = store.latest("upkeep");
+        if (saved?.state === "included") return saved.txHash;
+        throw new Refusal("nothing-waits", "every leaf is under a saved root");
+      }
+    }
+    const kind = call.nullifiers.length === 0 ? "upkeep" : "spend";
+    const hash = await this.#simulateAndSend(call, kind, [
+      call.hash,
+      ...call.nullifiers,
+    ]);
+    log({
+      event: "submit",
+      result: "sent",
+      hour: store.spendsSince(now() - HOUR),
+    });
+    return hash;
+  }
+
+  /** The wallet's own submitter simulates, sets the gas and sends; its hash comes back at once, its outcome later. */
+  #simulateAndSend(
+    call: PoolCall,
+    kind: Sent["kind"],
+    keys: readonly string[],
+  ): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const submitter = new DirectSubmitter({
+        rpc: this.deps.rpc,
+        from: this.address,
+        sender: "relayer",
+        pollIntervalMs: RECEIPT_POLL_MS,
+        receiptTimeoutMs: RECEIPT_TIMEOUT_MS,
+        sendTransaction: async (ready) => {
+          try {
+            const hash = await this.#send(ready, kind, keys);
+            resolve(hash);
+            return hash;
+          } catch (cause) {
+            reject(cause);
+            throw cause;
+          }
+        },
+      });
+      submitter
+        .submit(call, { planId: kind, nullifiers: [], commitments: [] })
+        .then(async (outcome) => {
+          if (outcome.status === "not-sent")
+            reject(
+              outcome.errorName === undefined
+                ? new Refusal("trouble", `${outcome.stage} failed`, 503)
+                : new Refusal(outcome.errorName, "the pool refuses this call"),
+            );
+        })
+        .catch(reject);
+    });
+  }
+
+  /** Signs with the next nonce, records the transaction, then sends it out. */
+  #send(
+    call: PoolCall & { readonly value?: bigint },
+    kind: Sent["kind"],
+    keys: readonly string[],
+  ): Promise<string> {
+    const turn = this.#signing.then(async () => {
+      const { config, wallet, store, now } = this.deps;
+      const [count, price] = await Promise.all([
+        this.#quantity("eth_getTransactionCount", [this.address, "pending"]),
+        this.#price(),
+      ]);
+      if (call.gas === undefined) throw new Error("the call has no gas limit");
+      const wei = call.gas * price;
+      if (store.weiSince(now() - DAY) + wei > config.maxWeiPerDay)
+        throw new Refusal("paused", "today's gas money is used", 503);
+      const nonce = Math.max(Number(count), this.#nextNonce);
+      const signed = Transaction.from(
+        await wallet.signTransaction({
+          chainId: SEPOLIA_CHAIN_ID,
+          type: 2,
+          nonce,
+          to: call.to,
+          data: call.data,
+          value: call.value ?? 0n,
+          gasLimit: call.gas,
+          maxFeePerGas: config.maxGasPriceWei,
+          maxPriorityFeePerGas: await this.#tip(),
+        }),
+      );
+      const txHash = signed.hash!;
+      store.add(
+        {
+          txHash,
+          raw: signed.serialized,
+          nonce,
+          at: now(),
+          wei: wei.toString(),
+          kind,
+          state: "pending",
+          blockNumber: null,
+        },
+        keys,
+      );
+      try {
+        await this.deps.broadcast(signed.serialized);
+      } catch (cause) {
+        store.drop(txHash);
+        this.#nextNonce = 0;
+        throw new Refusal(
+          "trouble",
+          `no server took the transaction: ${(cause as Error).message}`,
+          503,
+        );
+      }
+      this.#nextNonce = nonce + 1;
+      return txHash;
+    });
+    this.#signing = turn.catch(() => undefined);
+    return turn;
+  }
+
+  /** Reads what became of a sent transaction and books what it cost. */
+  async #settle(sent: Sent): Promise<void> {
+    const receipt = (await this.deps
+      .rpc("eth_getTransactionReceipt", [sent.txHash])
+      .catch(() => null)) as {
+      status: string;
+      blockNumber: string;
+      gasUsed: string;
+      effectiveGasPrice: string;
+    } | null;
+    if (receipt === null || sent.state !== "pending") return;
+    sent.state = receipt.status === "0x1" ? "included" : "reverted";
+    sent.blockNumber = Number(receipt.blockNumber);
+    sent.wei = (
+      BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice)
+    ).toString();
+    sent.raw = null;
+    this.deps.store.save();
+    this.deps.log({ event: sent.kind, result: sent.state });
+  }
+
+  /** Why nothing is being landed now, or `null`. Each reason but the operator's passes by itself. */
+  async #paused(): Promise<string | null> {
+    const { config, store, now } = this.deps;
+    if (existsSync(join(config.stateDir, "pause")))
+      return "paused by the operator";
+    if (store.spendsSince(now() - HOUR) >= config.maxSpendsPerHour)
+      return "this hour's spends are used";
+    if (store.weiSince(now() - DAY) >= config.maxWeiPerDay)
+      return "today's gas money is used";
+    if ((await this.#basePrice()) > config.maxGasPriceWei)
+      return "gas costs more than this relayer pays";
+    if ((await this.#balance(this.address)) < config.maxGasPriceWei * 100_000n)
+      return "the relayer is out of gas money";
+    return null;
+  }
+
+  async #basePrice(): Promise<bigint> {
+    return this.#quantity("eth_gasPrice", []);
+  }
+
+  /** What one unit of gas is booked at until the transaction lands. */
+  async #price(): Promise<bigint> {
+    const { maxGasPriceWei } = this.deps.config;
+    const roomy = (await this.#basePrice()) * PRICE_ROOM;
+    return roomy < maxGasPriceWei ? roomy : maxGasPriceWei;
+  }
+
+  async #tip(): Promise<bigint> {
+    const { maxGasPriceWei } = this.deps.config;
+    const tip = await this.#quantity("eth_maxPriorityFeePerGas", []);
+    return tip < maxGasPriceWei ? tip : maxGasPriceWei;
+  }
+
+  async #leavesWait(): Promise<boolean> {
+    const read = async (name: string) => {
+      const data = DARK_POOL_INTERFACE.encodeFunctionData(name);
+      const answer = (await this.deps.rpc("eth_call", [
+        { to: this.deps.config.pool, data },
+        "latest",
+      ])) as string;
+      return DARK_POOL_INTERFACE.decodeFunctionResult(name, answer);
+    };
+    const [[next], checkpoint] = await Promise.all([
+      read("getNextLeafIndex"),
+      read("latestCheckpoint"),
+    ]);
+    return (next as bigint) > (checkpoint[1] as bigint);
+  }
+
+  async #dripsLeft(): Promise<number> {
+    const { drip } = this.deps.config;
+    if (drip === null) return 0;
+    const [wei, units] = await Promise.all([
+      this.#balance(this.address),
+      this.#tokens(this.address),
+    ]);
+    const spare = wei > drip.keepWei ? wei - drip.keepWei : 0n;
+    const byMoney = [spare / drip.wei, units / drip.tokenAmount];
+    const today =
+      drip.perDay - this.deps.store.dripsSince(this.deps.now() - DAY);
+    return Math.max(0, Math.min(today, ...byMoney.map(Number)));
+  }
+
+  #balance(address: string): Promise<bigint> {
+    return this.#quantity("eth_getBalance", [address, "latest"]);
+  }
+
+  async #tokens(address: string): Promise<bigint> {
+    return this.#quantity("eth_call", [
+      {
+        to: this.deps.config.drip!.token,
+        data: TOKEN.encodeFunctionData("balanceOf", [address]),
+      },
+      "latest",
+    ]);
+  }
+
+  async #quantity(method: string, params: unknown[]): Promise<bigint> {
+    return BigInt((await this.deps.rpc(method, params)) as string);
+  }
+}
