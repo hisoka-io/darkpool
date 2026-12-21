@@ -145,13 +145,33 @@ describe("the same note twice", () => {
     const { chain, relayer } = setUp();
     const first = await relayer.submit(withdraw(1));
     expect(await relayer.submit(withdraw(1, { proof: "0x5678" }))).toBe(first);
-    const joined = {
-      to: POOL,
-      data: poolData("join", { nullifiers: [2, 1] }),
-    };
-    expect(await relayer.submit(joined)).toBe(first);
     expect(chain.taken).toHaveLength(1);
   });
+
+  it.each([
+    [2, 1],
+    [1, 2],
+  ])(
+    "beside another note, as %i and %i: never the hash of a call that did something else",
+    async (one: number, two: number) => {
+      const { chain, relayer } = setUp();
+      await relayer.submit(withdraw(1));
+      const joined = {
+        to: POOL,
+        data: poolData("join", { nullifiers: [one, two] }),
+      };
+      await expect(relayer.submit(joined)).rejects.toMatchObject({
+        error: "note-on-its-way",
+      });
+      chain.mine();
+      await relayer.tend();
+      chain.poolError = "NullifierAlreadySpent";
+      await expect(relayer.submit(joined)).rejects.toMatchObject({
+        error: "NullifierAlreadySpent",
+      });
+      expect(chain.taken).toHaveLength(1);
+    },
+  );
 
   it("after a restart: the same hash, signed once", async () => {
     const { chain, relayer, restart } = setUp();

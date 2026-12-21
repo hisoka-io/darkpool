@@ -9,8 +9,10 @@ It is for testnet: it checks every RPC server at start and runs on Ethereum Sepo
 ## Routes
 
 Answers are JSON. A refusal is `{"error": "...", "detail": "..."}`, where `error` is the pool's own error name or one
-of the relayer's lower-case words, such as `paused`, `busy`, `already-given`, `too-much-gas` (a call may use 3,000,000)
-or `trouble` (the RPC servers are out of reach). A refused spend was never sent.
+of the relayer's lower-case words, such as `paused`, `busy`, `already-given`, `ends-too-soon`
+(the proof must hold for two minutes more), `payee-is-a-contract` (it pays plain accounts), `too-much-gas` (a call may
+use 3,000,000) or `trouble` (the RPC servers are out of reach). A refused spend was never sent: when a server's answer
+leaves that open, the spend counts as sent.
 
 | Route                   | What it does                                                                         |
 | ----------------------- | ------------------------------------------------------------------------------------ |
@@ -33,7 +35,7 @@ curl https://relayer.example/v1/drip -H 'content-type: application/json' -d '{"a
 # {"txHashes": ["0x...", "0x..."]}
 ```
 
-The same note sent twice gets the same hash. `status` takes a transaction hash or the keccak-256 of the call data, so
+The same note sent twice gets the same hash. A note whose transaction reverted gets one more try. `status` takes a transaction hash or the keccak-256 of the call data, so
 a caller whose answer was lost can still ask.
 
 ## Run it
@@ -55,24 +57,25 @@ Send Sepolia ETH and the test token to that address. `/v1/info` shows `paused` u
 
 Environment variables:
 
-| Name                          | Default     | Meaning                                                    |
-| ----------------------------- | ----------- | ---------------------------------------------------------- |
-| `RELAYER_RPC_URLS`            | required    | Sepolia RPC servers, comma separated, asked in order       |
-| `RELAYER_POOL`                | required    | The pool's address                                         |
-| `RELAYER_STATE_DIR`           | required    | Folder for the key and the record; the image sets `/state` |
-| `RELAYER_HOST`                | `127.0.0.1` | Address to listen on; the image sets `0.0.0.0`             |
-| `RELAYER_PORT`                | `18950`     | Port to listen on                                          |
-| `RELAYER_MAX_GAS_PRICE_GWEI`  | `1`         | The most it pays for one unit of gas                       |
-| `RELAYER_MAX_ETH_PER_DAY`     | `0.01`      | The most gas money any 24 hours may cost                   |
-| `RELAYER_MAX_SPENDS_PER_HOUR` | `60`        | Spends in any hour                                         |
-| `RELAYER_DRIP_TOKEN`          | empty       | The test token's address; empty turns test money off       |
-| `RELAYER_DRIP_TOKEN_UNITS`    | `100000000` | Token units per visitor (100 hUSD, which has 6 decimals)   |
-| `RELAYER_DRIP_ETH`            | `0.0001`    | ETH per visitor                                            |
-| `RELAYER_DRIPS_PER_DAY`       | `50`        | Visitors served in any 24 hours                            |
-| `RELAYER_DRIP_KEEP_ETH`       | `0.005`     | ETH kept back for landing spends                           |
+| Name                          | Default     | Meaning                                                                 |
+| ----------------------------- | ----------- | ----------------------------------------------------------------------- |
+| `RELAYER_RPC_URLS`            | required    | Sepolia RPC servers, comma separated; the spare is asked when one fails |
+| `RELAYER_POOL`                | required    | The pool's address                                                      |
+| `RELAYER_STATE_DIR`           | required    | Folder for the key and the record; the image sets `/state`              |
+| `RELAYER_HOST`                | `127.0.0.1` | Address to listen on; the image sets `0.0.0.0`                          |
+| `RELAYER_PORT`                | `18950`     | Port to listen on                                                       |
+| `RELAYER_MAX_GAS_PRICE_GWEI`  | `1`         | The most it pays for one unit of gas                                    |
+| `RELAYER_MAX_ETH_PER_DAY`     | `0.01`      | The most gas money any 24 hours may cost                                |
+| `RELAYER_MAX_SPENDS_PER_HOUR` | `60`        | Spends in any hour                                                      |
+| `RELAYER_DRIP_TOKEN`          | empty       | The test token's address; empty turns test money off                    |
+| `RELAYER_DRIP_TOKEN_UNITS`    | `100000000` | Token units per visitor (100 hUSD, which has 6 decimals)                |
+| `RELAYER_DRIP_ETH`            | `0.0001`    | ETH per visitor                                                         |
+| `RELAYER_DRIPS_PER_DAY`       | `50`        | Visitors served in any 24 hours                                         |
+| `RELAYER_DRIP_KEEP_ETH`       | `0.005`     | ETH kept back for landing spends                                        |
 
 Past a gas or spend limit the relayer answers `paused` and goes on by itself once there is room again. The daily limit
-counts each transaction at the highest price it was signed for until it lands, then at what it cost.
+counts each transaction at the highest price it was signed for until it lands, then at what it cost; test money comes on
+top. A transaction that no server takes for an hour is given up, so the ones behind it land.
 
 ## Operate it
 
@@ -126,9 +129,9 @@ Then remove the old file: `docker compose run --rm --entrypoint rm relayer /stat
 - **Logs** hold the time, the event and its result, such as `{"event":"drip","result":"given"}`, a count of the hour's
   spends, and the relayer's own address at start. Callers' addresses, transaction hashes and call data stay out.
 - **State** (`/state`, readable by its owner alone) holds the relayer's key and `state.json`: the hash, time and cost
-  of each transaction it sent, a signed spend until it lands, the hashes and nullifiers that let a repeat get the same
-  answer, and a salted hash of each address that had test money, with the time. Landed transactions older than 7 days
-  leave the record when the next one is sent. Keep the volume private: the chain shows whom a listed withdraw or
+  of each transaction it sent, its signed bytes until two minutes after it lands, the hashes and nullifiers that let a
+  repeat get the same answer, and a salted hash of each address that had test money, with the time. Landed transactions
+  older than 7 days leave the record when the next one is sent. Keep the volume private: the chain shows whom a listed withdraw or
   gift of test money paid, and the salt in the file lets its reader test an address against the list.
 - **Network addresses** of callers reach the reverse proxy; the relayer reads none of them. Turn off the proxy's access
   log, and check that its error log leaves them out too.
