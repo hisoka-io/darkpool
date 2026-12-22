@@ -86,16 +86,19 @@ describe("sender record", () => {
       filler.push(...f);
     }
     // Each half is a Poseidon2 output or a field sum with one, so both kinds follow the uniform distribution on
-    // [0, p): half of them above p / 2, and a share (p - 2^253) / p (about 0.34) with bit 252 set. Raw 32-byte filler
-    // would sit above p about 81% of the time and fail the canonical check above.
+    // [0, p): half of them above p / 2, and bit 252 set in the exact share of [0, p) that has it (about 0.45 for
+    // BLS12-381). Raw 32-byte filler would sit at or above p about 55% of the time and fail the canonical check above.
     const share = (xs: bigint[], pick: (x: bigint) => boolean) =>
       xs.filter(pick).length / xs.length;
+    const bitShare = (p: bigint, bit: bigint): number => {
+      const block = 1n << (bit + 1n);
+      const half = 1n << bit;
+      const rest = p % block > half ? (p % block) - half : 0n;
+      return Number((((p / block) * half + rest) * 1000n) / p) / 1000;
+    };
     const checks: [(x: bigint) => boolean, number][] = [
       [(x) => x > FR_MODULUS / 2n, 0.5],
-      [
-        (x) => ((x >> 252n) & 1n) === 1n,
-        Number(((FR_MODULUS - (1n << 253n)) * 1000n) / FR_MODULUS) / 1000,
-      ],
+      [(x) => ((x >> 252n) & 1n) === 1n, bitShare(FR_MODULUS, 252n)],
     ];
     for (const [pick, expected] of checks) {
       expect(Math.abs(share(real, pick) - expected)).toBeLessThan(0.1);

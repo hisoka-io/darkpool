@@ -4,13 +4,13 @@
   "complianceKeys": [
     {
       "version": "0x1",
-      "x": "0x979858b0f95bb4d6d57dfa82b29df0b0b7acdc765658b374fa6d9446877b0c7",
-      "y": "0x2919cba38b496979d8181d2e012e92f921804636aaaad13c121ffa378f4e0920"
+      "x": "0x6f3c4d906574343fada96fbf2aa3c4f14ee3e657e6c087fb57d5ada31c4797a7",
+      "y": "0x6fe1bbb47644f3d6dfa11d365d8955cc39f1d66cf2eea8f4eccb88dd320fc8c3"
     },
     {
       "version": "0x2",
-      "x": "0x1497c1688212123fb44b0422c16fe54601ac596ed2d75af25dd14fc3fa50190b",
-      "y": "0x40da08c7a056e7c36e1af86f5b764b92f51031d183e20eba1a660ce406e2178"
+      "x": "0xf8896ed92fc253c2eec19250a0a45ca7b01ae61df67538227e264a693feedf8",
+      "y": "0x1bf89bc9daeaf3bb8c0ce8cb4e7e4d56169cfe5d1454c9089c91e32efa6f1efc"
     }
   ],
   "actions": [
@@ -18,22 +18,22 @@
       "circuit": "deposit",
       "nullifiers": [],
       "record": [
-        "0x16a3de33c8de0b1e4bde3d2099429f408fb17b6e2794aad1cc33e1cee3e77b4b",
-        "0x2f535175eb21bf58047b8a08dfca94635fc1ea3630d63fc18040eb12cde42915"
+        "0x3f1894390cf96ffc9b9ef25169264d414b3abe478f4048930df7a4862ac54525",
+        "0x576f9dc2efc0fe1390127a866543575d94789db6c8a41c03053c63f1b3649416"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0x1",
-          "leaf": "0xc9a81a69fb817274cf9f84b750feb891121b51109fddf83434cd15214c3bc69",
-          "ephX": "0x1f388799acde54c1ae45c07cb3ee847d8230b4200b1658555dedbdb633818fba",
+          "leaf": "0x43081b569c982fd1945d0e998e3a53874d36879cc4e90581eeb08f2310a1464c",
+          "ephX": "0x1ef73def559ccc719a4f6d658c45e782ff9fc1b54d34d72687cb3dd5e4e0a6ef",
           "ciphertext": [
-            "0x1db9e66e63ab13e7dadd27b2bc4e3b0a47653c918b53a0b2fce9d0dfe8b330d1",
-            "0xea8107283b450cfdeb72604fdc93ca166462e13a5c9005da1272c2da91b5544",
-            "0x1fcbb62deab22dae8b3cc80008256d0bf6ba0607aacbfacc87af4f2056e8c68d",
-            "0x286cfe9491a31e0729366825856a0dd6b39ba42f6908f42bacc2695fd73620ad",
-            "0x3ea4bde55dda1472c3928d07b73af15924cbb864030d015217a7528fbd833d2"
+            "0x353b5082f726ddf2d4bcbb7de9bfec9593347ea0a4d84a955e265f5c4aa8bcdd",
+            "0x5f14060a64bdddcd759f5d3c680d93b60d56a138b782944edd402216d5226049",
+            "0x29b831e6676be2940e2ac7eabaf4dcc2709d7f3d9ed56fd257d466af4061f70c",
+            "0x32c8e5d0c3b2f47e633ecd169386d979c9e9f6f82beb2161ba244fd890c7833f",
+            "0x1c417898ab324d29b580845eab87a3eab918c1f711eb81c4bc435349aaa1014a"
           ]
         }
       ]
@@ -42,22 +42,22 @@
       "circuit": "deposit",
       "nullifiers": [],
       "record": [
-        "0xd53a6340e0349206ecdeb7ad05126c64ce484287f18dfa780cb59b32557d4f9",
-        "0x5712212e62f23ac465bb95b06dc64214a1f2e357b2d601cfd04de5b871fe3de"
+        "0x100180ebaecb46930ba146f5f9b209c42558aa9440dc72660f2936358712c7ee",
+        "0x9cad99f656db832d3605c2fc7412a1daa7c29e076212449f7e87639a13a3d5e"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0x2",
-          "leaf": "0xedb1bb620cbd61084d18c28b0815469123317fba4d65f219d0ebfa62d639def",
-          "ephX": "0x16296a1794733d9c4f733b72c816ecb9552ec6d19119095372b65487979e1f16",
+          "leaf": "0xff53b93a19d36295d08c06d3750fb22b26d1785dfc1a6ad544b2f2ed9f194cc",
+          "ephX": "0x5880c83ea09c72390b29aa63312a9a0055fea93c435d53d9b1bccad64afdde10",
           "ciphertext": [
-            "0x2aba362fefea473110215c468a0cd73d13e6e9affbd005e168b40cc33944dbc8",
-            "0x1cbaf856a6bf33298f868e69ea8130e6d729f6eb42fe75cf905aeb8d1c65bb8e",
-            "0x221bd106600f94ecca03cdebda6e4882135c6d0c703b722f6959fee0bdcf949b",
-            "0x1d63e9f42cfe1be37fcb9588f56831f14c6103cd56e7bd2ba65c4beb89aa25ae",
-            "0x1146e077236e39db9bbf78ae8c095555b5e8f6ccddf356075412d94a3db8cc90"
+            "0x89ea04d36ba778ae5d7abdaa0ae20339072cb69104af7ff81466ec57b5818b1",
+            "0x6d4b74f48ad6ccce1aabb4c46a07bd8f0316a12655de2db8de963aab95944c19",
+            "0x40a34276dfa90dd0c508800e0f14ea67011c2d479ca8d6bf9b58a3f4822e1f0e",
+            "0x29ebe481f3ecddffc5661140cb07d585812156d9d514fc2f961d69b1eba4cdd2",
+            "0x5294511173436f56f19d30bfa473089d222c46f897597d4972a5c35e7cba400e"
           ]
         }
       ]
@@ -66,22 +66,22 @@
       "circuit": "deposit",
       "nullifiers": [],
       "record": [
-        "0x214e0c2f425f5f185374abef1f4c453ece5b79e87c92f54547cbbe2fef194782",
-        "0x184299ad562d5c2f5d4dd2724211a96dea856ba756474d37cbc1c5bc9281b48a"
+        "0x1b73b9de0d17ae51a1add0d997148d3b47f281aba6c34b6e2c26229d032204f9",
+        "0x54c2a8b40687fd5ba8002361109d585357cb5d32891354cd84b3ba17635cf7cc"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0x3",
-          "leaf": "0x16dc8caa7aade9ad4503de926de51bcb261a4d7670f57c56c438589efc7418a4",
-          "ephX": "0x7253bfcc279c6a8f0265d47e2074f06a86dae267ba169f36d3af681e7fdc3de",
+          "leaf": "0x3899c81d5766a1d97b367aacbdb03d7699fabc17327a12b1ec7afa4286d06773",
+          "ephX": "0x64e04b6c0e453fd8176355cec1bc0878f9bd6b05416ae6b27bd17d9b3c86c7c0",
           "ciphertext": [
-            "0x2ae2c67b2f37770d6e769342fc63fedb1d41b5e1310129c227f882c8bea934a9",
-            "0x24a5b3429fcbb91921ab9aaa434879c244765c87c329e44961ef4aa9831d52df",
-            "0x1debf9bd4c7ec397b4ea5eb9b43807e73b745bfda57b0390339b2ecb0f888305",
-            "0x644a25c479e01fedb7e5f280dcad7e50b84013f7d87c21152dd753b89a9847c",
-            "0x6b5143d3d1ccdbbbc13e28ffc05807d50ea281f6b33d2fbf6c0d0b20eca2643"
+            "0x31a2d0e5253abc1524e0c7e636f0728ef979d2d85629c1791697d24f003c6558",
+            "0x14c03968b6600e419e919f58a4c9d33503d47a677af8ae4f8ea1f314fdce0057",
+            "0x6ab83263a5835304a42a078ac5a3cc49eaa4df3151e2a613ef6a1f04231598b4",
+            "0x2e8f2a0df1c1a4f46ceeea6e538bea27c4c8d94f85e7b857f3f38f3444dcde03",
+            "0x600159c789acb4176aff1deaf7b9a4aa24974598c6927e71aad988afd9ae1ede"
           ]
         }
       ]
@@ -90,22 +90,22 @@
       "circuit": "deposit",
       "nullifiers": [],
       "record": [
-        "0x497ce8c17e5940ffef8c4cde16ceb851b3332fa4d86cc5b6cfac5971240d34e",
-        "0x172ee39b06c2f2ad67226a5598e2ebba4d6cf496af943f6b24a5004443cfec27"
+        "0x54d998fdc2af7b108ec3e7ac5b332785a7388490cae90b82b85930c7c90495b",
+        "0x3e8b53bbc7976d2c66a22c7cd274cf03e0d9f8767737d06b03ca51cb1de0a7df"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0x4",
-          "leaf": "0x29e5797e61661a28f8c16520e7eca889d76d15788357efa3cf448b87c1c85b0f",
-          "ephX": "0x2418305c1ea9c81d049b66e267ad5fb25ce20c7c1b6aa0bb43a6403d065ea2d9",
+          "leaf": "0xf56c2b997d4f641506be39026c1a5c731a3c87b13f67afb7460c39153676753",
+          "ephX": "0x48575de01ecd21fb9be3a8f05614f2708475ee66fa2ecfce42d063678af8888b",
           "ciphertext": [
-            "0x291fefd6e2072eae6b52b81c27b9c5ac56b4cbcc38066921aec1251276227bb6",
-            "0x4e7be2d6699051cc2a0f26f5ff5682ab577017224416b09a997fc44d06d968b",
-            "0x2a14ea7f02a7a9b941dcad47f82f38270ee0eaec5fd8e251d7ed50f061cf33a2",
-            "0x2eed528688e1ab4edd8f8c292ccdc6e0d0622f48eee484fa6f6a8694d0c1922b",
-            "0x26798b845ceea94c1427ddbf43d20683d08fc47906e397d0cc9ef69d797367b6"
+            "0x6ef54265faaaeb4a2cd05ed0d774c07722d142ff81b764daf7e5a8e34e3fb304",
+            "0x32ca1a13e3dc28408852f10060a0d098461c5bee03b1ee4f8cd65de810938c1",
+            "0x1510b3a6156fa6c0bd46699bb9e14a698d98e13dd4df15ee074a15e4aee26dda",
+            "0x1a3669451cff95425ec865c2ead2abca6c4e55abd4e31ef747a9905841527b87",
+            "0x3dc1352ee5239ad40121db9853f3e9bf0b7394c58a55c9a6333dae599b7e4bc3"
           ]
         }
       ]
@@ -114,22 +114,22 @@
       "circuit": "deposit",
       "nullifiers": [],
       "record": [
-        "0x2109add4ac782efa03e36e2ca90905c3b2cb1652b766f2ad20e1be51cb06c8db",
-        "0x14f3d5ea7e1c91520abf557f3b50d2c60db494be2ba557d00fb84a5a7ab0572d"
+        "0x3873e6ed38aceb172c8a4020e6afb07906245a92a2ecd5a45b8d7bf41444b8f9",
+        "0x51c962fa29004406adb92741b258c870c08fc0245ed08480172fda42450f59e9"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0x5",
-          "leaf": "0x1dd725d218a92dd8c15e5e0a8bd0b65d1339f50455ae4be3cb573cbd92e56654",
-          "ephX": "0x12d425524e806ae10ec861594a1ad06054afe48b0376c516f075c7ce7f5eb6a",
+          "leaf": "0x17d94c0ee35c658dd0636b57d52f72f27983ac6a60ebe800a656ab50bce3bb31",
+          "ephX": "0x4e921ab662decbfd6a2979e9d054ebddb6dbf0a03af4c4c8da5b17f6159e7e99",
           "ciphertext": [
-            "0x1672b1e9798d7a7b27b3c3cc5c1ce4e9b3d86c9dca8f5c494a2080a388673b0c",
-            "0x2c854fbc0b5edfc5222472af73f0fdafe52d34ce573cbb372843c89a9d9b811c",
-            "0x23978dd9c17519dfdb74081d26c182945a6fa7800de8bbeacea31818137e9686",
-            "0x89d5bcc0d6d87d9e6571d0ced4f95bfc36921d4f9a34673358233b44508afce",
-            "0xa20f64e2fa86bd26b4621ce0dbf0d5fb693a886ce2af54eda3ba6bf1989f75d"
+            "0x5f6a057d3504ea3bdee6eca1a0036b8010d4ac4abfd09060fce1185972441a12",
+            "0x72a448e4d7d03b5e29e66ccbd04af397b1559d0f8556d9d4f768ea52cbd48b85",
+            "0x47ea93093011e1780c72fce79168059c9b844fcfd1da0ff2b194d50a4815e1be",
+            "0x4ff00a00afcbc426673733e278ab1a681cfa5cfd260a02de4b18b222e493eb32",
+            "0x5d97e83fa79056c00c5c0250c861bafd8ebaef636c2d2ebf0e5e6f699377d537"
           ]
         }
       ]
@@ -137,43 +137,43 @@
     {
       "circuit": "transfer",
       "nullifiers": [
-        "0x299848c1b02f4524eac3a10ff380d92e20e346606422af4113edc1e8c411f2cb"
+        "0x36c246776252b719833d10871d57920f91e5f25c6a7c3c5061e79c813f94b544"
       ],
       "record": [
-        "0x26edb27f978509bbbd48d74d4378f1716705025679d2bfbbb520a37649a47970",
-        "0x10e3a9e24fe344e071e921fc5b8b64a5a0297246a676a75cd0f04569d2a1c2fc"
+        "0x59cbf74220c0a8d4eb4a75c7e9221bb7fb4c215bb2e05018fdc1879d5ad7aa26",
+        "0x2cf0f1c0c74545e4be10d00f38441c684f27104138857823804d5426069b1a9c"
       ],
       "outputs": [
         {
           "kind": "payment",
           "position": "0x0",
           "leafIndex": "0x6",
-          "leaf": "0x22b4287fe2cb85b3b3e9a91eb418648bb645df8d258be078f7d1a2d93203a9f9",
-          "tag": "0x1d08876bb7f84e5564dd8cf504550e05ddeb44cef1625e0c972102a9c7b5acd3",
-          "ephX": "0x2c8a808c51ff3b585076f875fbddebe809576a58772ab9f3c43c489174a6e4bb",
-          "cekWrap": "0x5eadf6650fdae8b95ecd4abeba92be03932c6bd2d7016e6af2dfce046ce7484",
+          "leaf": "0x180649758c8f7a9779fc9453a205a73eac88ae318a1daa5699d02665f4fa9352",
+          "tag": "0x60dbbd9145e59e8d3729ebca9e9edf8f54004b994600ca6ce1ecbf28b2a911e1",
+          "ephX": "0x1dd31119a2d790febe7754d468c9c446277b7c1b0e4ccb79f0de22b090565ab7",
+          "cekWrap": "0xf5459a6382183e5931495f49d9282187e5577b94c06eb0306b6b8d4d64d12a8",
           "ciphertext": [
-            "0x8a01cb4c7700813cab78e8ae7d941870400ba0eff923985530896b5064be28e",
-            "0x227be8f3a9d5604a13bcb068e106311ee3b279ef7779192924be068c4e3ca3f9",
-            "0x152cf9af341a1587b192ffbf50751e7437098cd9c5ea2f6a128f4017fcac586d",
-            "0xc0bdc2cb94e8a4150cc28391314e60aa54ced51bc1247116c491d3a6f6222c",
-            "0x1bcabab49f45815e7f18f95e8b789111fa6053bf0a450328cbb25c6f9fa420e1",
-            "0xd3400fb8a7f4197b9bb861c3815fae684aeeeda64df1651d839d1b4e23bb06c",
-            "0x2618e1516ba733fc932774c3ed5a99638bfe0e8c7ca42fb7c29edf7b24287843"
+            "0x4aa31711b1a700992a26b63d5b92fdd6905708858ffd641b50b15150e3d0dff0",
+            "0x238e8e408d2d0f8a7df35d79861179f394ba5b555ddae81f3b7327107e99fd04",
+            "0x164024b96207cbbb9423a24b642ba656aef7e60e23a6abc1b4019b26d472b62b",
+            "0x25a654abd518954e54d5f437213570cd93dae92b3984566d49e854419b26eda3",
+            "0x59f0603a89053e22275cfd0c6060fd350e6d43c289e7bd2b0caffddda87dab4f",
+            "0xaa11b8cfd8009f07fba62139aa71c547af0aba456d1aec2691ed0ceefae526e",
+            "0x3c1a91159de5d38bc3370b8bcb36a11bb53419713a30c8572e325bc03a1daa1"
           ]
         },
         {
           "kind": "self",
           "position": "0x1",
           "leafIndex": "0x7",
-          "leaf": "0x206a168b8cdb54a77fa391b334b2eddc478cd2813187318f032a7af6ba5957b7",
-          "ephX": "0xdfd4c588949a1e9019f3d733404e4033b0de3680437575d564a0a9bbd0a80d0",
+          "leaf": "0x2404cfaa53e60dccf06d325c54610fdaa06d84b89f39e1462aec9aae418bf9d3",
+          "ephX": "0x569b7f3c72d2a0715019019fe26e7cce6bb13478681110fde4aa5ac988c848fe",
           "ciphertext": [
-            "0x2862a30079f21c3e8916800b695ceba5d875d025bff2f2770ddceda01e25ef61",
-            "0x212483e1647da4d5c91784e8c3cf9231e9013ecdc71ef658a1e5b22b8a954312",
-            "0x15097395a1c9e7f5049349176056e2ab13f5d19f7c9cfa7767686a2ea8ee389e",
-            "0x10bf4a65edf0d1b42dbee94a2bf65b4bdc902b229e61149f4997a4af0c928b57",
-            "0x1c29315b511334e9e0a295e2080caff42e704dc05fcf66ca61bacde7993c5b08"
+            "0x632e1233aec43e6659a9bc718d7c768a9559d29eb7c917cf2e7916be1df5a83f",
+            "0x1cf017e84459bf5bb3609730d81f9e936abb172a79c3ba35ac917708912be047",
+            "0x3866b4bdbda5f30bb69a66d444d2c1545bc4257801186fa85af0c735fb89d4d1",
+            "0x124318fc1dd6978f7c3a6db455b0990ec49a19fb0a9f58cd753a7a68a9b53349",
+            "0x518ba53aa5e91caafb203da6008f2372c1b88294a82557b20c4f76680e41a5fa"
           ]
         }
       ]
@@ -181,43 +181,43 @@
     {
       "circuit": "transfer",
       "nullifiers": [
-        "0x505e41ad195b45bace660afbd16342fde97b50e5d7320d52bc72cc14fbde17d"
+        "0x154fb339cfe723d6cf37a0b03208fc118fb5f4af54dff3a90664ce6fb8b57b82"
       ],
       "record": [
-        "0x1c61b0cdeb314897a1492845956038b16fcafbad129ae55e233e74a8c79e5e46",
-        "0x1a04966ef21ef0354773359895a55f37f6a60ecfce661e4202b99e0b6ffdcde3"
+        "0x2f9ceba5b326a33c835e52a25f7b4c68792bfbee8ef7a1e7d486f8f35bbfbfd9",
+        "0x520788a90b51c3879c331b00d0a5d23bd3a26c9581f792dae1c7fdd07bedc928"
       ],
       "outputs": [
         {
           "kind": "payment",
           "position": "0x0",
           "leafIndex": "0x8",
-          "leaf": "0x2998354d7bf42e052500861e8f9e2dbf3b902f4bd41b9dc4e90397bd53aa99ef",
-          "tag": "0x24cf6cf4428545eed65d8dffa551a7f9624b87e1e410e3a4988aae2ea2e5cd46",
-          "ephX": "0x211092c0aa48c510f9be748573dba5e11b770411557a0265c7328c2ad9ddc1d1",
-          "cekWrap": "0x850511bf0bd3bf3d1871035b0ef6c4b7cd30cc71d4cb6d817d069803274f553",
+          "leaf": "0x706f49025a6d098aefcfd10aaccd81e95bfed90bddbe784669c90bd186e8037d",
+          "tag": "0x261bbd0b3eb2ab82a520b05c8e865ff57a0df7821bc02653e6096c1f59e78225",
+          "ephX": "0x35e5461431b4a9df91321865e94856036e261eadf35857adbee75d6a66676a9f",
+          "cekWrap": "0x176ca36af911d49618994514836b0f0dbc721b372bfb0f3fdcae8886f9038bcf",
           "ciphertext": [
-            "0x83973d4b01de48f9a3c4017952ef88b784707ebb58750f966e74a455eb1010f",
-            "0xd83dd0f3a457a0abe6106e369013aa47dbe4009c1e237eb8ac410c6ad052bee",
-            "0x2aabfaecd92bd817ce291ba141d96b4e0d7a099ec0b2dea1affa6e02f0cb0d9",
-            "0x2f646f0bdaafe6fd0dfa75b90d9e19d9e7295e610bcedd3978bf53b12f50b7f4",
-            "0x129a00f5ac4576e92ffd04a071e18286790682d44f1b7f43b61472cc5e2ac479",
-            "0xb8b7c76405497075fa4a922adc58266071a638c4620b2b89eaf76f39b9cf948",
-            "0x2deb74ea6407a73da96be288ac1887c7a74984fbd59d708199d01770b275a099"
+            "0x217d78fbbcc78d8585f0e02dda9c9e38622f16a880fb8d4ca6e19c1dee91ba8b",
+            "0x6ce3430cb253c03791c7fbe7b74d95ff634763f6b04bae8be922b21c03e6d387",
+            "0x20445953c29925cdea0d808fa3730dc389489dc2a8abe9c3972bb49d46b29aab",
+            "0x6ad69f5fdcb177fe05cca945353a4900193a8594f1059b51bab44bf19d58489d",
+            "0x6c174cd4427174bc280e40bc15536be5a1e52bfe69ee60800e001ab72be1b56b",
+            "0x45648c2f562a8735fb2aa96c222cf59df631b466deaf5becea708ae4f8733e46",
+            "0x4cc6b547f9aa8a896dcb346facd1e37a5ceacf7c3a294d5998fc93f9f84b0814"
           ]
         },
         {
           "kind": "self",
           "position": "0x1",
           "leafIndex": "0x9",
-          "leaf": "0x2e5a70985c0ae13c3e0e9d7eae05834e9c2010e171abddfd880460f226190776",
-          "ephX": "0x173ec5d3173f1d18297c1b0e55ddfc0cbfc9fdd2bb72603a3eb050c63ab2416",
+          "leaf": "0x1052553be2b39006a043fa87349b196d349e7c582c1669120fa790baa846e7b4",
+          "ephX": "0x51c6c3d36931f6f0e246cac802c8b91e41d21a64f5509080a1148844e7afb392",
           "ciphertext": [
-            "0x24fb221bed6b97664c6b6eefd0299ae9f56be8bfd2c5b85f896183e5c3e63db5",
-            "0x1c628afa9d2888f10b3944766784c0805c4201ed2b3a92bbef1d431ab77fc485",
-            "0x34f44e4e9d077505cf98fb397b2962c52b058de8d809947a05026ac695552c5",
-            "0x2e9ae9473f5fe9e8da8ce2e77c689d9414a8f12a54580078886a49b1363627bb",
-            "0xb27ff48de9e588151616dd4bf1716dff48aa1a5a6a9d6837c33b346a4ecee13"
+            "0xd0021994971447e9b5148458140d6b0fd3f403e5cf5a5a3adc24ee53a61f9a2",
+            "0x5b8f2f8c775c17689cfc654b2e29550578996d5bdfee3564d69eab93e03a385",
+            "0xdd36d68696b1f6584516c9fd07c21408e64d04da353bce80fddece68764a911",
+            "0x1520f9bfb68b526180370accfc9f08b7dbd7554d9afed7c09546bbed76869ae6",
+            "0x463e667631d2dbb42200f5750dd75449ad096292972446ab1067f8fa09879bca"
           ]
         }
       ]
@@ -225,43 +225,43 @@
     {
       "circuit": "transfer",
       "nullifiers": [
-        "0x17bff8ef2b5cc0ee238d6446b3604049f6bba16e956ecc4687ca5905a504732e"
+        "0x6fd8ca4f16f39e5aba0d2b31c0dd4f465dfa7f2ecf9ae91928c05c4626d16905"
       ],
       "record": [
-        "0xda1bfda0a8af7af61924ed7cbe3777c547f29cb5e611b630459202a7d839383",
-        "0x1950311d3b38899d396b86cbbc9e74f58851827e22903969c3aec45fd2d49184"
+        "0x5eed69881adfe724e105d01a9a1b68859a346b83c02807de9919e99125201376",
+        "0x1c4e718869648a19e2dff88598c28e1c1df89613af537ad3844d2f38290873bb"
       ],
       "outputs": [
         {
           "kind": "payment",
           "position": "0x0",
           "leafIndex": "0xa",
-          "leaf": "0x1a308aedb7af33395b7d07be5136d2806d05b1f06d0e671cd86099ddb791490d",
-          "tag": "0x1e6d966dcf6eb6ddb29360a0ff1836e3202c96dface20507717eacdec56ba06a",
-          "ephX": "0xec1995606443b5a1835a2cd49bc4ad313318558ad950f7b24a4c499767ac7b2",
-          "cekWrap": "0x766da457f730a44194e0ee0fa4a36bbc13732052f0112c4be1a46e83b56e320",
+          "leaf": "0x27b298cc6fdd8abde5a7a9f4888f53c5193478a27a97073fdd6f504690cab6cc",
+          "tag": "0x7c366ec04d9b3ab4decd9ae9cd06543972985760ddf496b6187b742183a4b5c",
+          "ephX": "0x544919e08eeecbd96f6421b77e00078ebb4edf95a588ca21aea8c97f55014361",
+          "cekWrap": "0x373b1098e92423e377a34d24572fea5b2dfaad706fc2f1f77a45aaed6919f56d",
           "ciphertext": [
-            "0x999674a53f801129805f447770e7d3d316c83207319d96564d1aaab44335c5d",
-            "0x80a2655e4de2d109538b00d29404927d0e1743b2ca4ef7236a9f1b32fa5df09",
-            "0xfef52e16e2e423e593646f992581c33312e45cf3cc6f47507e9ba0e24a9a31e",
-            "0x285fa156bbc85037819d52f8bb3be90ef807ffb92fa1196a070681759aedd4cb",
-            "0xf8df0bcc4d92c5cb035ee10777470fcbdaee1b38e0a8fb4c7e71a8885cc1d9a",
-            "0x6bdfee24a57ac9b7905aab7820f9884f04a10c28720582adf995d4550df5445",
-            "0x1b8039e7b303aab6b51197ec9aa3b80b647d2f0b46c96e5b48b69e874fb6e520"
+            "0x722ed970d209341337c699664c7d750a25edad0b8009502101dc2790babd4eec",
+            "0x268ddaddeebd93be0624a0f3ae0bfb7a9cd78b2161811ed445bde137b200129d",
+            "0x62ac47ed3014ef8e4b5c29de1aa01d4e688b2e6606156c70ab4c56a8b2b75f22",
+            "0x416804060b04d25509e05e162154ee28882ae474d95dba66c01309255f6254c0",
+            "0x654cf24817f3b5b9579682be6f9b7b8b01a01103598ead745c42e2d95ced4f9d",
+            "0x60b1d97ee0f2cb8c57ea5ffab4b45a50a398ce313c60444f80846b99ddb5763c",
+            "0x55f5627afd61718bbd660943f996e7937776fcf0e11d6569b5a5edc9dca50173"
           ]
         },
         {
           "kind": "self",
           "position": "0x1",
           "leafIndex": "0xb",
-          "leaf": "0x12e7b15bd2650dfaaf3d0208e1949197ca9641d3401fb315a617d4538d0c3524",
-          "ephX": "0x16857cbabfab558acf74b1e721d6a2a21a7ccd81b6b47c28488ba7c3232321f5",
+          "leaf": "0x6a4603c46592c3f1b3f211dd64728ff6fc53d1d4f75395d25f99661974543176",
+          "ephX": "0x400117856079bde72bfb6634b069741983f65ee4e29dc6efb3c560da6c68fafa",
           "ciphertext": [
-            "0x2ad87bc6ce6efb0a2ebb627289ae07a7d98937af9a7169a09d2c2d7f6ad2c3bb",
-            "0x57f02d2a3153c104c281c454fa420871e1a23e332472e57608797565bfa9d2e",
-            "0xaf8c90747be243c6ef0a8df0d9f098fa59568d9b4d16364039ab42107f236eb",
-            "0x42de2335506f48fbf3ca26d92ec8da86d06adbbe2fb277ea7ebb5f529f6b3b5",
-            "0x229e3c3d922d3e755748dbc6cbf4210707f28a4129f1fa97e9bd0d45a838465a"
+            "0x24298617ec60c7759443a18ca5ac9c27930b04ed285bce23dc11c40b3e9c4a24",
+            "0x1d99abdf6754f322838f41f0abfb5d201ada09c470eddd560171a36b86a58018",
+            "0xec34dcb0628e67f3f5084fed60922e02e6ecede1cbf16dfe1e9c1880489f47e",
+            "0x1de210c1f70800c4045a76d3883b9a8e72f4e12fbd49ddd6432224b69cc3c5da",
+            "0x490495bbdf1e582442daeb357ff2179c08903af943c4fe4b4956c5d56bdf35a"
           ]
         }
       ]
@@ -269,25 +269,25 @@
     {
       "circuit": "withdraw",
       "nullifiers": [
-        "0x2cf1c2a3405e8c1a04f7899a40192c3c564fdaf12adef5dd73d521c832b4ea7e"
+        "0x6cbc3fed6c674845b10c7b19ce38fc81d223ad89c2324419d1991d0c7b58830a"
       ],
       "record": [
-        "0x2c9fdda3200859ca750249659308f2aede983ac5e2178d3dfff77e1caa8ab34e",
-        "0x299513525ad2ad830a0da56b701c7b746db5e77c575799f466ccadcf1cff7b3e"
+        "0x44f1c284e1c99dcf7f4720d97a5538da2e7a0157ebd6d88adcfcedd7f77237ac",
+        "0x6a8322d30cf178ad75107956099232460c890f9342b91ce0053e4cec40fada84"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0xc",
-          "leaf": "0x166402818dc124caa324105bedfc4c021932e494956c1f8e1e7ba14b5ae02a84",
-          "ephX": "0x2afed2794b0b62ddd1633124da4c2746627c55e7d487cce869b99793dce9c582",
+          "leaf": "0x25d40a1082e2291a3d6a22623fd4454e08704b6401c5a00f08ad272170a5809b",
+          "ephX": "0x724630b13731b586455cdf4aa1304774649c6f27786ab45f21c65f0590b3e559",
           "ciphertext": [
-            "0x26143be527c9a21fbb16481fd3fd0dbce84391c66e0c1ef7cbfea7c38d514795",
-            "0x21ab9aae641d218c4d384ee59db79ec645b857c925342c60647953637a6be780",
-            "0x2b07ce4e148a1a81e1ceed8f761c3c4fe2a4694931a432297d10839e8357cad1",
-            "0x146ea98f1dc74c5a0af33282661275fc49fb0e0c7a98d4027702aa2fcbf57a42",
-            "0x1cb052e69db788249cce63836b70b1589263263410362bd575fdd03b950c59e7"
+            "0xc8c96f4b00720b444376e3813aa39a21172352cc9caad6b1fc7f8f10e4ccb58",
+            "0x56f28c537fd277de32d66b5ec5b8cff652111424ed6920a5b63113cfce10f7ec",
+            "0x1186b55cf30497e3a3c0acac6371c7378c716b26903f1f98df92deae8e3005ec",
+            "0x58b7c40cf5de19d13ab606deb9de44ce23737ddc8732e8f95b32dd7f22c4c57c",
+            "0x26be1f5b1253c3f3d089ed7b391afcd6897d9d9dfb5e2d01186ee9663d359708"
           ]
         }
       ]
@@ -295,39 +295,39 @@
     {
       "circuit": "split",
       "nullifiers": [
-        "0x32b81a01f767a4363233cf34f9abcbd50e72fff8fd96d54a0463beec8bff32d"
+        "0x4d069f97221732c2791a99e6e319eecd4befa43dcb2389cf20ba882c9d7e9778"
       ],
       "record": [
-        "0x167030435158b39edf3d1cbcd5818b2dc598d86f82980118434a29bdc41e7112",
-        "0x229a48ad9b04797cf542364c4574b697ae202b2d0e0c1f38105ff79882ef8f21"
+        "0x6f2c924cdcbf4aab381033bea12ca36d5e57ba285d8148463da037c54a86d07c",
+        "0x6e9703c861abd851bc94c158ff39fee04406adc7200986a8e2e9a6b331d7a251"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0xd",
-          "leaf": "0x26024c6219759c617aa829641135cc4ab88c694d7fa395d368212f580aa7c2e0",
-          "ephX": "0x2f7aa094013cfb7fc047daa2e03797894d2478d6091038276400334ddf7c537",
+          "leaf": "0x12a495c3a5cd602b67d6f0c50d0f703ab68fa668d3d10a449788b638943e2896",
+          "ephX": "0x19aaf108b5d1215652361c24e1f92e89e4ee9c9fc3d29f4f7e65f82530d4b9c3",
           "ciphertext": [
-            "0x7ee797b29f2783182c53ce77f121d8ef285ba5f241560dda98bf25134c5cc3",
-            "0x3716d87db39615fe89d314bed826893225087cffd840e50580d7e4c9cc3ff19",
-            "0x6ae0772610dead4835e0d655bbaff98c1b6a5372da08eff6a34b1454f360bdd",
-            "0x261fcdd41f597c645c1446db24a0ded8e1d8677b64c0938d69162809c78592d0",
-            "0x1c7ac474396081c96ee6916c99d0e6cf25514f67155b685f4f9be3bc487d016b"
+            "0x7096988c19bc6130c6fef2d48afab54a53381dd69d075dbcf62f34c0e3dc9fa2",
+            "0x2bc80323a6f86669ba5f60a93a1b68f7b7c4267cc6c2db8ffa900688d3dd900f",
+            "0x4dcf95ac77c123e0597e6ab2ea7392d97cc979ed5352be7214721b318d758fc6",
+            "0x249ffff770f861071faeaa458905fbc9354f15e2f540c14dc16a76553bf22310",
+            "0x2b078d169d325b8268aa5869b80e22427ed6196167a0a7f79c4dab2e2a6dd328"
           ]
         },
         {
           "kind": "self",
           "position": "0x1",
           "leafIndex": "0xe",
-          "leaf": "0x1c3f7dbcf21f508ca17aa8a0ddc863758ea79c20e7f084ca030539e009047c90",
-          "ephX": "0x23468ec260d5d2cd9f2cac639fb75cc17a5cea0acd3ec24b05d5495826621cf",
+          "leaf": "0x610e46f163bbda12d7c32bf02012cc47f47be71a55ed76f4ee347b0fb04c6a72",
+          "ephX": "0x4ceeda1915ed00d12ef2dead82941bd67140e2a17555ba13bff554f09f62e85e",
           "ciphertext": [
-            "0x12a0f6f710c505ab0556df7bdb5ce3c441d6d3270fcfe79c6d596f70542eca8d",
-            "0x2312191678ad82828cf619e66b9bfb62b937d3c54a87ea0d79965fed7c163b82",
-            "0xa3c5a1d71f8ebf5053de6a62681e4bd308f5687e7da047886225b18244ede64",
-            "0x15c01cf6b93915f6e77b22962b35a92a6a52cab48de6b6475718e32c722838cd",
-            "0x29c51e6309282561527c00982c9720dea6b7398e73e6ddbdb4103e5f003ab829"
+            "0x6c9285c53e41993b3249e8f9435d910bd46397a21ffa458e6e8f6c7f28e445da",
+            "0x5b45fda64619ac24db9212c3b27d204daf9714cbb604427a0d5788f347e9cdba",
+            "0x2539f231e02adf4961ac32b8efc67bf773bbd9cbea6d9e8adcc1b458a0796e44",
+            "0x6d2548ffa73b38859fa670b19453e3be9db6d46418aab7311942b45074b2ac17",
+            "0x6f81767f05983e2d7a02751bcfec8b899e6c1b703d39ab17135596705c76708e"
           ]
         }
       ]
@@ -335,26 +335,26 @@
     {
       "circuit": "join",
       "nullifiers": [
-        "0x1e05c3ebb9391dd90d4a8586e97e3aeaa003ce142c5ae3dafe3c65807d3c570",
-        "0x166f9bf31764ba176213e71204fc465b2a1e2a8203a1be92c5895a289a05b880"
+        "0x3179315c4dd18b7ff9841c64be0161ef7bc190a54562821d921aa4ff771160da",
+        "0x2ff813456a29fab7686cc5ddd1f06309c70e2ab430f58571e1478a51d6b871b4"
       ],
       "record": [
-        "0x2162e117e69b3e48e649c1ed7154bbfc2a635c80bd4c6d8eb08ef31859c2c643",
-        "0x2fb5e95e4dbf2198f53a2e9baa47b30e841bd738b531a4628b146016b1c6c1d6"
+        "0x248a2eca9bc0a8327f9864bef529fd2e83ee2b1523f1ba13a62e185179df0d54",
+        "0x8a83de8753f536e3f88a152bf85d03c4eca167ccbe31421202f833eff25a852"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0xf",
-          "leaf": "0x1b45da84944e2894a9d999bb18ac930378696954ab6a28699216ecda1121bcb",
-          "ephX": "0xc9fe904e2a30a08a90ddba7bc7f2f66f7ebd9eb38c07980f57a28ad02d30c2a",
+          "leaf": "0x14d4180c2a5d1b013cfdfc52b50b34ddef0d5c1e2daa1fab3d4af457ebadb2c8",
+          "ephX": "0x5e97e2fab7e4b3cf042a993539d2b5e1ce5c539b2598e7c87a18cc5e461932c7",
           "ciphertext": [
-            "0x87f4f040416ac408cbffa45c8d487f719440503070203ffb6839bab25b49fbb",
-            "0x2f0a1edcaed19ace100fe56da69c4dd30e533093f797b0f57b1376a18f6f645d",
-            "0x1efbcb2040a9d1c42c7f673b1b2f419a50be025c75062228c06bed3d6e5937a5",
-            "0xaaa1a52eb9c7b650c749e78907996eb41c1561555579f11e2c991868230d18a",
-            "0x134eac0fdbd197179a4ccde8a3ecf6f95905c9b07b333deb2147d10bdc1a865b"
+            "0x2be49e34f7b26fa58ef5bc9e42737a858af1fff217d839355f9d14c6e8487988",
+            "0x3d0c0ccb64fdcaeea769b5219b70f50348760217b0fc5e2f4b199739488f9a91",
+            "0x2cea5b6d5e1a77ca4a16bb82c26b4f1f9708b84c4bfa9d00961049c177399fdf",
+            "0x1ad92a1d76dba21299bfbbc92893da5efe980cb8ca41f1bcfa21c3224408c33b",
+            "0x4f1bc12dd807c61e3d002f24ed0e790787e96cd38665d7b603025403a131c0d"
           ]
         }
       ]
@@ -362,43 +362,43 @@
     {
       "circuit": "transfer",
       "nullifiers": [
-        "0x178c8decd43de4b54de53c513fa8ae2e5070b3ebaddeede23d154825793fc5c8"
+        "0x49ce7341fcd9eae8b3799d3cf94311acbc5222224919b753b5d03937d30ff287"
       ],
       "record": [
-        "0x19e1d8edd4f31be85d219f8d1f760f5409878a5fd85635948e30cad23c0763a6",
-        "0x2fede54948f2328c86422ed5da374e01b6639fbc332fb8cd562f1d3ac197e19"
+        "0x4d5f65edb962f8f7ed6d9bb8089176088e0fc983c2083028acf67e1fca450ea5",
+        "0x175f762aa537a679a1bb483912162845c25bcd5ed9c79876a015bfd0339d29ca"
       ],
       "outputs": [
         {
           "kind": "payment",
           "position": "0x0",
           "leafIndex": "0x10",
-          "leaf": "0x3095de79ba81a65536072972448959081f2ca691b131b4b98763de0a2a19320",
-          "tag": "0x2dfb8a8d4d332605560e6941eada4ce9ffb0462948b819fa455fda0736c3cd7b",
-          "ephX": "0x16577f790978dc73c082fa7f578c972b1e3d90273f5c86921e1f690aef260526",
-          "cekWrap": "0x27a368be0108c86fa672e9b2371da8ec9bce2b2e367989636556ea6010ab79f9",
+          "leaf": "0x2925f45fb5a86fcb746898c33b7aedf54ce00f1ca9ec54008bbb4af1f48a8fad",
+          "tag": "0x488a4e65fe4d2e8551f8575b75a5efe73a6f814e871a7e0527c3680e3bc294ed",
+          "ephX": "0x1e00765125ab7a48fea9975ec8d0738e1a69e98bd2fd43bba9133b8010a399d5",
+          "cekWrap": "0xa60ab3b4ea0c67b10b0e1b10719c99acc1e5ba6b82f27f597bede9209f4f05c",
           "ciphertext": [
-            "0x222298a9587c8e5f61e8cdc1efc535c2025142b4390cb998f9476b9e7655e2ed",
-            "0x2c3fc235333fc7179b73a4f91633dfa9208f730a988b41bc22f90c09c13e8c26",
-            "0x17e09e775a6bab707ea66563d89693802dfdb61392453e019e6749f5b5930359",
-            "0x1926930a52c7a32dbf0f5183165467262e26c22888c044503469f514978385b9",
-            "0x239beb573a76f908b314b54ec1af68a32f951cb837bcbf73812b95f09b06a837",
-            "0x2f011306f83865eb2c0bff4067784ada34356db8d04708d771dd951dff5edae",
-            "0xc73d4a40a7797a01d187f286cfaee85dcec2f07377d98981523c17ecef345c6"
+            "0x31913ae4887dcd749e5a8e9c7fc598dfbcee32c8d21b4320055b22671d30396d",
+            "0x2ab201f83c2dbcc45d28ccc428a202457a1b0eb3f77be912325000292c59687a",
+            "0x2e08c472a201a65e8cad7844851a4e667f47028b310a0c2e2489b1d26eb259b",
+            "0x52cf8442406776d90d2afb42556546d1c2298b245d9abed74fcc236e1689b4df",
+            "0x3709a3177c82e1143113ae5b82eabf144a23da295f7b61bb2770e085ae4467ce",
+            "0x890ca1a1538f837855d31d4f5260d796d37c1945b092ceff6618c9f35c1fc61",
+            "0x68d2a8b26f6822cbaf2be27269e9f96a475f65bf7304205cdcc969051ba29f77"
           ]
         },
         {
           "kind": "self",
           "position": "0x1",
           "leafIndex": "0x11",
-          "leaf": "0x26f3e8156dc40e5e9c0ddbb3cd7c99bd6c07afb10617cc795e3f0914deb3a8a2",
-          "ephX": "0x1d22b7714a85bbd1f68cbb74e8cc86415e634204bc25c04c484bf3a4bf452787",
+          "leaf": "0x474ce3db3beecb11b39b53215333bfefd112f645fb33fb48d449a718da4d9a31",
+          "ephX": "0x1ad2083bc62243020a1529159258b2593ebade1c7271b714f373cfd523cb578b",
           "ciphertext": [
-            "0x2fea86fd45c827214b2ae5479ef751ebbf31565d634b4be7bf887a85ee3f68a4",
-            "0x13048c20b3e0ce1bd726171a3aa9b285aa631191f17be1a072b614a14485f9c",
-            "0x2340d692477f69e9f71faa9cb8ba9962cadc5f781d11e9cffc41c9a3d0b99d93",
-            "0x139cae78806f565bfe752d1042446759edc5208e11a5f8a5ee001f0a087528bf",
-            "0x271462710fa86d6c000507ec9ccd43a884784812ecd4f314838453ab00cbfa73"
+            "0x65b12414f5177d645e13595d65f0256a4b388e51d649a4200dfdb81434e3df7a",
+            "0x4407a1408d1dffae36f8c77c346706766c5ed358fb8f717d8d154b7634611357",
+            "0x5b347997353bd33a128a983bd86d158ebf00644dc65c116f60af24fa9c5aa680",
+            "0x5e53c35d53b58c7176d2b029a53503d9ca94b640f65c066ae82eeffa44a91844",
+            "0x4a9fcafde83f12c3cc2ef8bc0e152a4b421957a43685410505c0907c577b66cf"
           ]
         }
       ]
@@ -406,25 +406,25 @@
     {
       "circuit": "withdraw",
       "nullifiers": [
-        "0x279934f6784c7bc33506653b21f49eb8cd549a314a2e5bd71ae049f90cb6b5f5"
+        "0x43c6083e4948107ba885eea6b935081cb72304cb80322cb3ebcfc61b6257d44d"
       ],
       "record": [
-        "0x25a7b27cb03d0cc605d040aa5aed3deae776d03c7c0a82017eb988aa7ecbb727",
-        "0x27aeccb9d8762c9aa6b3677bc7d59d249d3fe248b091f089d9f1579b483ab7ab"
+        "0x547b17257826b04924fd00a6c0f773a19baf1a5a557c26ac483a0eb31eddccb6",
+        "0x9eb083b073534959a90656666d33807db8eebf6f0942668fd25d61b3cfcb8d5"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0x12",
-          "leaf": "0x28eeb943722c1c13060db989860a996202f9965d64323053c0030603c1537bfe",
-          "ephX": "0x2dbf71ec28bf795f9eaa0b447d7b3d847d6585326fdbe8983eb35ba2a3f0ee2d",
+          "leaf": "0x11d714040ae9dacf9a59190887a256b1be5f3c01fe8451a546bb36df38233fdb",
+          "ephX": "0xda9c793d5bd88a4ce365ccac721b7dd232b7e8c6da4bed7332d5890fac5be7e",
           "ciphertext": [
-            "0xe1afae56e8998d61b540490749f18a8de875bc5fb3d54ae4a13347ca9b30ee4",
-            "0xe43df5bdb87a2ee71428bf4d612e226622134de828260256f37316dbf469103",
-            "0x5c627e5dd13534215567b7d1b70afcc6d2f41bf59ddb3ea7cde97d1e1950c8d",
-            "0x23c7a90138fed65d3189481af93c8c48738c3cd244755ab89f07442c42d8ae35",
-            "0x89af05fa9ddf375999f65c103066ba64758d778fac20cb367ebabd967b38b4a"
+            "0x6eb32f07d20bd0aec2ac5efc8873e802cce58b918ad8915d049ce8bb5f1d1a84",
+            "0x6315aab8e0e0c0ea2d9e7e5c07d8f2b6c543945a675bda2d26a2becc04b9ac59",
+            "0x2a2b34027ecf485ec9457a56ea75765b08908a8f6abca62a119042919c85b513",
+            "0x1cc823d58530e5212896394f7fedbe4b4e9abb48bbeddb2748390289d042b8c6",
+            "0x132c42bd0101de958d3d4c86aab4c1f93f53557d91ce3382d36457deb1568fb1"
           ]
         }
       ]
@@ -433,22 +433,22 @@
       "circuit": "deposit",
       "nullifiers": [],
       "record": [
-        "0x1719380b29b0948f48e6c42b14da3627a33eae06b268fd34306565f64a3e2c01",
-        "0x1015a6137540a7584216894ec261f915579b48fade365e511ebf49d602599993"
+        "0x2987ee5e3b1bf66a4c1d786f9fb6f631918750fcc73834d12f31383012ac8e6e",
+        "0x36178d28e8eda467230dac600ad970e773cb6d38774d5eef22793885b1f28c85"
       ],
       "outputs": [
         {
           "kind": "self",
           "position": "0x0",
           "leafIndex": "0x13",
-          "leaf": "0x16a80a8ef59c94136f9e1b718fd1ffa9195a57225f025aaa1d31b30ed10c2857",
-          "ephX": "0x2b6534cdb8c619218ce1dbc7dd0986a168669466735354e20acac50290d63c30",
+          "leaf": "0x2259a7b3e061470d88d5d5b2210c95c3428346e0dce6fa9ed3d06822e7dbc1cc",
+          "ephX": "0x21e42c91e2e0526cfdd0e7837707616211e62c5bca0a8f7a27a285c12649d585",
           "ciphertext": [
-            "0x252d67db183f70226c2795c2ceebcb0e88333e8b100091d4a032f6cb67093894",
-            "0xc0f6d62ba0470f43a67fc94e759caa3c39987f6d60c4632b919a2afbc04dcd6",
-            "0x12f60e8e35ed947e3f305ab5c771e115425cef6e73abacb2b5d93ba48324feb1",
-            "0x27e74c804edae78f2ac9d4e6bbe23b1847ab899800d5637b6347934b430babcb",
-            "0x2984a7eb3598ccc1d20dc3c75f9c32b1775c5ae22aa005f04f669b4d6e40f4e0"
+            "0x69a4490eebe3f8b8118e39072428477d8ffffee9e1f94fded43db6c021da5eb",
+            "0x6b01492dc62f15bdad093677b68e02071cff11c297f2041015198f590d771178",
+            "0x2e32f27016f0376d55415b8f3ec3871c968aeaee27bbfd023d0c3809c1b03b81",
+            "0x499503885a1427b4a3148e0f3a5c0c1466616b7796b8bbd92f1e2f9f85ba27cb",
+            "0x1c8b35c877bcbce220ae3ea9075903901f4aad4ee99081d8992c5d793bd227ed"
           ]
         }
       ]
@@ -456,51 +456,51 @@
   ],
   "keystore": {
     "address": "0x00000000000000000000000000000000000000A5",
-    "root": "0x2655a647e1f464294014d283fbbee75895774b7e5fc0bfc7d487b39916ad18f7",
+    "root": "0x1a81c7f009ed55e80399f71718fb43591e8346f0f3a3f6806cdfaa7385f77e52",
     "events": [
       {
         "slot": "0x5",
         "op": 4,
-        "leaf": "0x235634aea5062993f0c0184f203907d20da26e256bb70284d2c781cfc20a32de",
+        "leaf": "0x1764ba604cdd3e529a5aba1c606c67a1e2c602d927b57db42bcb224ea1eb463f",
         "version": "0x1",
-        "spendCommit": "0x2fb8b4a01711768fd3b473f70480aec4b17f9ce89d5e1ec2b21f325a1d90ad98",
+        "spendCommit": "0x971e9ae6558c16ebb0aaa4f43fee22e4e845713d6da117d4f729c679f692aec",
         "recoveryCommit": "0x0",
         "pendingCommit": "0x0",
         "pendingEta": "0x0",
-        "newRoot": "0x5ba464dab8bc10aa860acdd34d475d9803b6ff29cb1408dd726455e92ea1796"
+        "newRoot": "0x2be0dc7249a14e47a2aaf72dc160c5f86c6e6a8654098e3531e95956a486867c"
       },
       {
         "slot": "0x9",
         "op": 4,
-        "leaf": "0xe0ec4e7bc6d55f7e70f12124c9d467d559474c90161c38af2c84b8a8b83316b",
+        "leaf": "0x281d2ac927153d9a55d6f0234e2b276a836b5b9427d745bbcd4a2e3a3ae2dba0",
         "version": "0x1",
-        "spendCommit": "0x5f27c26e4035d209644326cff680b60a494a8a66e11a695897cbd024cb04c47",
+        "spendCommit": "0x2e8f1399c9e7c29197ce08cd873079b700d96083ca52edb4f1c231ff9ca076d5",
         "recoveryCommit": "0x0",
         "pendingCommit": "0x0",
         "pendingEta": "0x0",
-        "newRoot": "0xfc8d035cc6c59f224f683459284bd9ebc9a400dbb63c326dd38fd5725ca1995"
+        "newRoot": "0x4b74cfb8a5677aa3a71b49073392e0f9dc8ee818aa46abe4700ea12e7a2a4d05"
       },
       {
         "slot": "0xb",
         "op": 4,
-        "leaf": "0x1990e5f62a0a6b58e0c15bd9030d47f74b7a61405c109bdaa3951dee3fda762b",
+        "leaf": "0x1546141ee8098b8101e5f2be9f1a73622c8d3d1cba0e5b8f7cf3038837cf8cc2",
         "version": "0x1",
-        "spendCommit": "0x207107dd5078974440e50eceda4705e32a1ce0bed7a4009b97c5972e6d18d58b",
+        "spendCommit": "0x614b248ae9546cba81acfb8b36e48bb1e6474b4822af9131300871b25e11aa5b",
         "recoveryCommit": "0x0",
         "pendingCommit": "0x0",
         "pendingEta": "0x0",
-        "newRoot": "0x10012fbfc84df738d5e503b2d9524c63dc2a6ae1a56681d4d22479fcce68d939"
+        "newRoot": "0x6d59ed959459ad08265c0099b0c0f991863393004403e1fadbdf6e66122e3889"
       },
       {
         "slot": "0x5",
         "op": 0,
-        "leaf": "0x1b6e4bb6fdbafa0e7cf2bf0b50d87cd02d098c32b22c0622b6ccca6e38fbe5f2",
+        "leaf": "0x6bebc814d1b5807ced3f01528573d1cf8146d15bf6ebab8aac23d004ee2e1619",
         "version": "0x2",
-        "spendCommit": "0x2fb8b4a01711768fd3b473f70480aec4b17f9ce89d5e1ec2b21f325a1d90ad98",
+        "spendCommit": "0x971e9ae6558c16ebb0aaa4f43fee22e4e845713d6da117d4f729c679f692aec",
         "recoveryCommit": "0x0",
         "pendingCommit": "0x5eed",
         "pendingEta": "0x2a6e8",
-        "newRoot": "0x2655a647e1f464294014d283fbbee75895774b7e5fc0bfc7d487b39916ad18f7"
+        "newRoot": "0x1a81c7f009ed55e80399f71718fb43591e8346f0f3a3f6806cdfaa7385f77e52"
       }
     ]
   }
