@@ -1,7 +1,8 @@
 // A page in its own folder, as a page team has it: the guide's page and worker word for word, its two files copied, and
 // a Vite config that spreads `howl`. Says what a build and the dev server make of it.
 // Usage: node outside.mjs <empty folder> [variant...]; a variant is a comma list of what the guide leaves out:
-//   globals (its import path), headers, fs, twobb (each bb.js import to its own copy),
+//   globals (its import path), headers, fs, foundation (@aztec/foundation left out of the pre-bundling,
+//   its CommonJS parts put in), twobb (each bb.js import to its own copy),
 //   pageglobals (globals.js first in the page too), esnext; and of what to run: fake (the
 //   stand-in alone), raven (the guide's private reads; RAVEN names the folder of the two packages), dev, preview, nobuild.
 import { execFileSync, spawn } from "node:child_process";
@@ -19,7 +20,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const [, , app, ...variants] = process.argv;
-const REPO = fileURLToPath(new URL("../../..", import.meta.url));
+const REPO =
+  process.env.REPO ?? fileURLToPath(new URL("../../..", import.meta.url));
 const CHECK = join(REPO, "packages/wallet-runtime/browser-check");
 const PORT = Number(process.env.PORT ?? 18883);
 const plain = (text) => `${text}`.replace(/\u001b\[[0-9;]*m/g, "");
@@ -112,6 +114,22 @@ function write(has) {
       "../bb.js",
     ),
   );
+  const foundation = realpathSync(
+    join(REPO, "packages/wallet-runtime/node_modules/@aztec/foundation"),
+  );
+  // CommonJS parts of @aztec/foundation and of the bb.js beside it: these the dev server has to bundle ahead.
+  const parts = [
+    "pino",
+    "sha3",
+    "hash.js",
+    "detect-node",
+    "bn.js",
+    "pako",
+    "lodash.clonedeepwith",
+    "lodash.chunk",
+  ].map((name) => [name, realpathSync(join(foundation, "../..", name))]);
+  const leftOut = `resolve: { alias: [...howl.resolve.alias, ...${JSON.stringify(parts)}.map(([find, replacement]) => ({ find, replacement }))] },
+  optimizeDeps: { ...howl.optimizeDeps, exclude: [...howl.optimizeDeps.exclude, "@aztec/foundation"], include: ${JSON.stringify(parts.map(([name]) => name))} },`;
   put(
     "vite.config.js",
     `import { defineConfig } from "vite";
@@ -119,6 +137,7 @@ import { howl } from ${JSON.stringify(join(CHECK, "vite.config.js"))};
 const headers = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
 export default defineConfig({
   ...howl,
+  ${has("foundation") ? leftOut : ""}
   ${has("twobb") ? `plugins: [{ name: "two-bb", enforce: "pre", resolveId: (id, from) => id === "@aztec/bb.js" && from?.includes("/.vite/deps/") ? ${JSON.stringify(join(bbjs, "dest/browser/index.js"))} : null }],` : ""}
   ${has("esnext") ? 'build: { target: "esnext" },' : ""}
   server: { ${has("headers") ? "headers," : ""} ${has("fs") ? `fs: { allow: [".", ${JSON.stringify(REPO)}] },` : ""} },
