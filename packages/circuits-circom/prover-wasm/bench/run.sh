@@ -4,7 +4,7 @@
 # Usage: bench/run.sh [condition] [sessions] [warm] [worker counts] [native thread counts]
 # ENCODINGS, the key bundles to measure (default "compressed uncompressed"); every session is a fresh browser.
 # WRAP, if set, is a command prefix that receives a job name first (a job queue). Paths, all overridable:
-#   KEYS     folder with withdraw/{pk.bin,vk.bin} from scripts/setup-dev.mjs     (default ../keys)
+#   KEYS     folder with withdraw/{pk.bin,vk.bin}, see ../keys/README.md        (default ../keys)
 #   BUILD    folder with withdraw/withdraw.r1cs and withdraw_js from scripts/build.mjs (default ../build)
 #   VECTOR   a withdraw vector file             (default ../test/vectors/second_opinion/withdraw/key-20261221.json)
 #   PROVER   the howl-circom-prover binary (default: built here)
@@ -19,7 +19,7 @@ target=${CARGO_TARGET_DIR:-$here/target}; site=${SITE:-$target/bench-site}; work
 read -ra wrap <<< "${WRAP:-}"
 job() { "${wrap[@]}" ${wrap[0]:+"$1"} "${@:2}"; }
 
-job wasm-build scripts/build.sh "$site/pkg"
+job wasm-build bash scripts/build.sh "$site/pkg"
 job wasm-tool cargo "+${TOOLCHAIN:-nightly-2026-03-04}" build --locked --release --features tools --bin howl-prover-bundle -j "${JOBS:-4}" --target-dir "$target"
 if [ -z "${PROVER:-}" ]; then
   job wasm-verifier cargo "+${TOOLCHAIN:-nightly-2026-03-04}" build --locked --release --manifest-path ../prover/Cargo.toml -j "${JOBS:-4}" --target-dir "$target"

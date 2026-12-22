@@ -10,8 +10,8 @@ once and proves many times. Test keys only.
     cargo +nightly-2026-03-04 test --locked --release --lib
     node --test bench/checks.test.mjs             # the checks a measurement has to pass
 
-`bench/run.sh` needs `../build/withdraw` and `../keys/withdraw` (`node scripts/build.mjs` and `node scripts/setup-dev.mjs`
-one folder up) and the four outside tools above, for example
+`bench/run.sh` needs `../build/withdraw` (`node scripts/build.mjs` one folder up), `../keys/withdraw` (`../keys/README.md`)
+and the four outside tools above, for example
 `CHROMIUM=~/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome`,
 `PLAYWRIGHT_CORE=<project>/node_modules/playwright-core`,
 `ESBUILD=<project>/node_modules/@esbuild/linux-x64/bin/esbuild`; its header lists the optional settings. The build needs
@@ -48,7 +48,7 @@ A proof without randomness would reveal the witness, so `prove` returns an error
 
 ## Withdraw, measured under load
 
-28,304 constraints, 18 public words. Ryzen 7 9800X3D (16 threads, WSL2), headless Chromium 158. For each worker count and
+28,304 constraints, 18 public words; the circuit has since come down to 28,040. Ryzen 7 9800X3D (16 threads, WSL2), headless Chromium 158. For each worker count and
 key bundle: three fresh browsers, each with one first proof and three more. Other jobs kept the machine full and every
 run had the lowest priority (nice 19), so the times are upper-side; every row in `bench/results.jsonl` carries its load
 average.
