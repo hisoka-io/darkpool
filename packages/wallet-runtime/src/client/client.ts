@@ -73,7 +73,7 @@ import {
   type RuntimeStore,
 } from "../store/runtimeStore.js";
 import { SealedStore, walletIdOf } from "../store/sealedStore.js";
-import { DirectSubmitter } from "../submit/direct.js";
+import { DirectSubmitter, NEW_STORAGE_GAS } from "../submit/direct.js";
 import { isDeclined, revertData } from "../submit/refusals.js";
 import { type PoolStatement, preparePoolCall } from "../submit/poolCall.js";
 import type { SubmissionOutcome, SubmitterPort } from "../submit/ports.js";
@@ -1089,6 +1089,7 @@ export class HowlClient {
         "the gas estimate",
       );
       gasLimit = (estimate * (100n + GAS_MARGIN_PERCENT)) / 100n;
+      if (what === "checkpoint") gasLimit += NEW_STORAGE_GAS;
     } catch (cause) {
       if (lacksGas(cause)) throw noGas(what, cause);
       throw new ClientError(

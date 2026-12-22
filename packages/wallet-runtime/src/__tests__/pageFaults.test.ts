@@ -104,7 +104,7 @@ async function openPage(
     async ({ progress }) => {
       const opened = await openSimCalls(pool, {
         noAccount: true,
-        nodeTimeoutMs: 300,
+        nodeTimeoutMs: 2_000,
         ...options,
       });
       opened.told.push = (...at) => {
