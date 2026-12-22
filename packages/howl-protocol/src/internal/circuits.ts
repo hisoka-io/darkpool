@@ -1,9 +1,9 @@
 import { ProtocolParseError } from "../errors.js";
 
 /**
- * Every circuit whose proof a verifier contract checks: DarkPool's six (in its circuit id order), the Kage settle
- * statement and the keystore's two mutations. A rule circuit proves its family's statement, so it shares its
- * family's id here.
+ * Every circuit whose proof a verifier contract checks: DarkPool's six (in its circuit id order), one side of a Kage
+ * settlement, the keystore's two mutations and the validity of a new compliance key. A rule circuit proves its
+ * family's statement, so it shares its family's id here.
  */
 export const CIRCUIT_IDS = Object.freeze([
   "deposit",
@@ -12,9 +12,10 @@ export const CIRCUIT_IDS = Object.freeze([
   "join",
   "split",
   "posting",
-  "swap_settle",
+  "kage_side",
   "keystore_register",
   "keystore_rotate",
+  "compliance_key",
 ] as const);
 
 export type CircuitId = (typeof CIRCUIT_IDS)[number];
@@ -28,9 +29,10 @@ const PUBLIC_INPUT_COUNT_BY_CIRCUIT: Readonly<Record<CircuitId, number>> =
     join: 16,
     split: 22,
     posting: 10,
-    swap_settle: 61,
+    kage_side: 34,
     keystore_register: 6,
     keystore_rotate: 12,
+    compliance_key: 2,
   });
 
 export function parseCircuitIdAtPath(value: unknown, path: string): CircuitId {

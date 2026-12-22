@@ -19,9 +19,10 @@ const PUBLIC_INPUT_WIDTHS = {
   join: 16,
   split: 22,
   posting: 10,
-  swap_settle: 61,
+  kage_side: 34,
   keystore_register: 6,
   keystore_rotate: 12,
+  compliance_key: 2,
 } as const satisfies Readonly<Record<CircuitId, number>>;
 
 const VERIFIER_SOURCES = {
@@ -31,9 +32,10 @@ const VERIFIER_SOURCES = {
   join: "JoinVerifier.sol",
   split: "SplitVerifier.sol",
   posting: "PostingVerifier.sol",
-  swap_settle: "KageVerifier.sol",
+  kage_side: "KageSideVerifier.sol",
   keystore_register: "KeystoreRegisterVerifier.sol",
   keystore_rotate: "KeystoreRotateVerifier.sol",
+  compliance_key: "ComplianceKeyVerifier.sol",
 } as const satisfies Readonly<Record<CircuitId, string>>;
 
 function hostileCircuitValue() {
@@ -104,9 +106,10 @@ describe("circuit vocabulary", () => {
       "join",
       "split",
       "posting",
-      "swap_settle",
+      "kage_side",
       "keystore_register",
       "keystore_rotate",
+      "compliance_key",
     ]);
   });
 
@@ -119,14 +122,20 @@ describe("circuit vocabulary", () => {
     expect(parseCircuitId(circuit)).toBe(circuit);
   });
 
-  it.each(["", "Deposit", "public_claim", "swap_intent", "unknown", 0, null])(
-    "rejects invalid circuit id %#",
-    (circuit: unknown) => {
-      expect(() => parseCircuitId(circuit)).toThrowError(
-        expect.objectContaining({ code: "INVALID_CIRCUIT_ID", path: "$" }),
-      );
-    },
-  );
+  it.each([
+    "",
+    "Deposit",
+    "public_claim",
+    "swap_intent",
+    "swap_settle",
+    "unknown",
+    0,
+    null,
+  ])("rejects invalid circuit id %#", (circuit: unknown) => {
+    expect(() => parseCircuitId(circuit)).toThrowError(
+      expect.objectContaining({ code: "INVALID_CIRCUIT_ID", path: "$" }),
+    );
+  });
 });
 
 describe("proof envelope parsing", () => {
