@@ -13,9 +13,9 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 // Keyed by artifact path.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 16332,
-  "DarkPool.sol/DarkPool.json": 20467,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 20721,
-  "libraries/DarkPoolModules.sol/DarkPoolModules.json": 8591,
+  "DarkPool.sol/DarkPool.json": 20476,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 20807,
+  "libraries/DarkPoolModules.sol/DarkPoolModules.json": 8659,
   "libraries/OutflowLedger.sol/OutflowLedger.json": 14677,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
   "governance/VerifierRegistry.sol/VerifierRegistry.json": 22913,

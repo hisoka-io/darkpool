@@ -19,6 +19,8 @@ library MerkleTreeLib {
     error InvalidDepth();
     error AlreadyInitialized();
     error InvalidLeaf();
+    /// @dev The leaves still free are kept for the actions that let funds leave.
+    error TreeReservedForExits();
 
     /// @notice The root over the first `leafCount` leaves is now spendable against.
     event CheckpointSaved(bytes32 indexed root, uint256 leafCount);
@@ -29,6 +31,10 @@ library MerkleTreeLib {
     uint256 internal constant STAMP_KNOWN = 1;
     uint256 internal constant STAMP_EPOCH_ANCHOR = 2;
     uint256 internal constant STAMP_TIME_SHIFT = 2;
+
+    /// @dev The last leaves of the tree, 2^24 of 2^32: every withdraw inserts its change note, so a tree that entries
+    ///      and transfers could fill would shut the exits.
+    uint256 internal constant EXIT_RESERVE = 1 << 24;
 
     /// @dev `sideNodes[b]`, for every set bit b of `nextLeafIndex`, is the root of the complete height-b subtree
     ///      left of every later leaf; other slots are scratch. Every saved root is retained forever in
@@ -78,6 +84,12 @@ library MerkleTreeLib {
         unchecked {
             self.nextLeafIndex = leafIndex + 1;
         }
+    }
+
+    /// @notice Refuses once at most EXIT_RESERVE leaves are free.
+    function requireEntryRoom(Tree storage self) internal view {
+        if (self.nextLeafIndex + EXIT_RESERVE >= (1 << self.TREE_DEPTH))
+            revert TreeReservedForExits();
     }
 
     /// @notice Root of the first `nextLeafIndex` leaves, folded from the frontier at the set bits of the count.

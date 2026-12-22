@@ -424,7 +424,9 @@ of that action exactly. Mints (deposit, posting) carry the bound hash only: they
 
 The contract checks the compliance key against its registry, decodes `asset_id` with `NoteLib.localToken` at
 withdraw (bits 232 and up zero, kind ERC-20, chain id equal to `block.chainid`, token non-zero), recomputes `bound_params_hash`, checks the root against root history and the nullifiers against the set,
-then inserts the output leaves. A key check on chain is Jubjub's curve equation; that a compliance key has prime
+then inserts the output leaves. The last 2^24 of the tree's 2^32 leaves are kept for exits: from there on the pool
+refuses deposits, new posting payments, transfers, joins, splits and settlements (`TreeReservedForExits`), while
+withdraws, adaptor spends and the completion of paid postings run on to the last leaf. A key check on chain is Jubjub's curve equation; that a compliance key has prime
 order is shown by its `compliance_key` proof (section 2).
 
 ### Posting

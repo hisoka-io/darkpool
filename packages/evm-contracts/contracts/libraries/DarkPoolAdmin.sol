@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_DUAL_PROOF, KEYSTORE_SLOT, RULE_BIT, isCircuit, isSuspendable, pairingKeyWord, proofWindow, statementLength} from "./CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_DUAL_PROOF, KEYSTORE_SLOT, RULE_BIT, isCircuit, isExitCircuit, isSuspendable, pairingKeyWord, proofWindow, statementLength} from "./CircuitIds.sol";
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
@@ -297,7 +297,7 @@ library DarkPoolAdmin {
     ///      names the circuit: the entrypoint's plain id, or that family's rule id under the family's action
     ///      parameters, whose verifier then checks the proof. Returns the bound hash and the fee pairing key, which the
     ///      pool holds in transient storage until its next action, so a relayer fee can pay only right after the action
-    ///      it names, and the circuit id.
+    ///      it names, and the circuit id. Every circuit but the two withdraws leaves the tree's last leaves to them.
     function requireContext(
         bytes32[] calldata pi,
         uint256 circuitId,
@@ -312,6 +312,7 @@ library DarkPoolAdmin {
         if (actionParams == 0)
             actionParams = NoteLib.plainActionParams(circuitId);
         circuitId = _requireBound(pi[0], circuitId, ctx, actionParams);
+        if (!isExitCircuit(circuitId)) tree.requireEntryRoom();
         if (rootIndex == 0) {
             requireComplianceKey(cs, pi[1], pi[2]);
         } else {
@@ -629,14 +630,16 @@ library DarkPoolAdmin {
     }
 
     /// @dev DarkPool.payPosting. `args` is (PostingTerms, value). Refuses a zero refund address, an expiry not in the
-    ///      future, a value of zero or below the minimum, and a leaf that ever escrowed on these terms; then pulls like
-    ///      a deposit.
+    ///      future, a value of zero or below the minimum, a leaf that ever escrowed on these terms, and, like every
+    ///      entry, a tree with only the exits' leaves left; then pulls like a deposit.
     function payPosting(
         bytes calldata args,
         DarkPool.PostingStorage storage $,
+        MerkleTreeLib.Tree storage tree,
         DarkPool.AssetPolicyStorage storage policy,
         DarkPool.OutflowStorage storage outflow
     ) external {
+        tree.requireEntryRoom();
         (IDarkPool.PostingTerms memory t, uint256 value) = abi.decode(
             args,
             (IDarkPool.PostingTerms, uint256)

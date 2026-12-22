@@ -169,7 +169,7 @@ library DarkPoolModules {
     ///      then the nullifiers from the first, then each output note (leaf, eph_pub.x, 5-word ciphertext) after the
     ///      root, then ModuleSettled. Refused for a verifier any pair module was given, by address or by code hash: a
     ///      side statement alone conserves nothing. Returns the bound hash and pairing key the pool keeps as its last
-    ///      action.
+    ///      action. Refused once only the exits' leaves of the tree are left.
     function settle(
         bytes calldata args,
         bool pair,
@@ -181,6 +181,7 @@ library DarkPoolModules {
         DarkPool.ComplianceStorage storage cs,
         address keystore
     ) external returns (uint256, uint256) {
+        tree.requireEntryRoom();
         DarkPool.SettlementModule memory m = s.modules[msg.sender];
         if (m.verifier == address(0)) revert DarkPool.UnknownModule(msg.sender);
         if (!m.active) revert DarkPool.ModuleNotActive(msg.sender);

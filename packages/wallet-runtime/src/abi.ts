@@ -74,6 +74,7 @@ export const DARK_POOL_FRAGMENTS = [
   "error SafeERC20FailedOperation(address token)",
   "error SubmitterMismatch(address expected, address actual)",
   "error TreeIsFull()",
+  "error TreeReservedForExits()",
   "error UnknownCircuitId()",
   "error UnusedIntentHash()",
   "error ValueZero()",

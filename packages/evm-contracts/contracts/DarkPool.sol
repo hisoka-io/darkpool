@@ -113,6 +113,8 @@ contract DarkPool is
     /// @dev MerkleTreeLib.init's errors, raised from this address by DarkPoolAdmin.initializePool.
     error AlreadyInitialized();
     error InvalidDepth();
+    /// @dev MerkleTreeLib.requireEntryRoom's, raised from this address by DarkPoolAdmin and DarkPoolModules.
+    error TreeReservedForExits();
     error BoundParamsMismatch(uint256 expected, uint256 proven);
     error RootTimeMismatch(bytes32 root, uint256 timeWord);
     error ProofTimeOutsideWindow(uint256 circuitId, uint64 proofNow);
@@ -1070,6 +1072,7 @@ contract DarkPool is
         DarkPoolAdmin.payPosting(
             msg.data[4:],
             _postingStorage(),
+            _treeStorage().tree,
             _assetPolicyStorage(),
             _outflowStorage()
         );
