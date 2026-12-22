@@ -56,7 +56,9 @@ describe("note prover inputs", () => {
           blindB: 0n,
           output: OUT,
         }),
-      ).rejects.toThrow(/strictly index-ordered/);
+      ).rejects.toThrow(
+        /inputs must be strictly index-ordered; pass the lower leaf index first$/,
+      );
   });
 
   it("refuses a path of the wrong depth, a value past u128 and a negative word before proving", async () => {

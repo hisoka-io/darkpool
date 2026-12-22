@@ -32,17 +32,17 @@ export function swapBoundHash(
 ): bigint {
   if (ctx.keystoreWindow <= 0n)
     throw new ProofInputError(
-      "swap_settle",
+      "kage_side",
       `keystore window ${ctx.keystoreWindow} s must be positive`,
     );
   if (side.expiry <= side.now)
     throw new ProofInputError(
-      "swap_settle",
+      "kage_side",
       `swap expiry ${side.expiry} must be after the proof time ${side.now}`,
     );
   if (side.expiry - side.now > ctx.keystoreWindow)
     throw new ProofInputError(
-      "swap_settle",
+      "kage_side",
       `swap expiry ${side.expiry} is more than the keystore window (${ctx.keystoreWindow} s) after the proof time ${side.now}`,
     );
   return boundParamsHash({

@@ -365,7 +365,7 @@ export function joinInputs(i: JoinWitness): CircomInput {
   if (a.index >= b.index)
     throw new ProofInputError(
       name,
-      `inputs must be strictly index-ordered, got ${a.index} then ${b.index}`,
+      "inputs must be strictly index-ordered; pass the lower leaf index first",
     );
   return {
     ...context(name, i.context),

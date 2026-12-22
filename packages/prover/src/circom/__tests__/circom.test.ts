@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -9,7 +10,15 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { CircomProverError, CircomWitnessError } from "../errors.js";
 import {
   defaultProverPath,
@@ -485,20 +494,69 @@ describe("Groth16 through the Rust prover", () => {
       ).rejects.toThrow(why);
   });
 
-  it("hands the witness over in a file only its owner reads, and stops at the timeout", async () => {
-    const mode = path.join(scratch, "mode");
+  it("hands the witness over in a file only its owner reads and no folder names, and stops at the timeout", async () => {
+    const seen = path.join(scratch, "mode");
+    const wtns = Uint8Array.from({ length: 200_000 }, (_, i) => i % 251);
     await expect(
-      proveWith(standIn("mode-of", `stat -c %a "$3" > '${mode}'; exit 2`)),
+      prove({
+        r1cs: "x.r1cs",
+        wtns,
+        pk: "pk.bin",
+        prover: standIn(
+          "mode-of",
+          `stat -L -c '%a %h' "$3" > '${seen}'; cat "$3" > '${seen}.wtns'; exit 2`,
+        ),
+      }),
     ).rejects.toThrow(CircomProverError);
-    expect(readFileSync(mode, "utf8").trim()).toBe("600");
+    expect(readFileSync(seen, "utf8").trim()).toBe("600 0");
+    expect(Uint8Array.from(readFileSync(`${seen}.wtns`))).toEqual(wtns);
     await expect(
       proveWith(standIn("slow", "exec sleep 20"), 200),
     ).rejects.toThrow(/killed after 200 ms/);
   });
 
-  it("takes the prover from HOWL_CIRCOM_PROVER first", () => {
-    vi.stubEnv("HOWL_CIRCOM_PROVER", "/somewhere/prover");
-    expect(defaultProverPath()).toBe("/somewhere/prover");
-    vi.unstubAllEnvs();
+  describe("configured by the environment", () => {
+    const loaded = async (env: Record<string, string>) => {
+      for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+      vi.resetModules();
+      return import("../groth16.js");
+    };
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    });
+
+    it("takes the prover from HOWL_CIRCOM_PROVER first", () => {
+      vi.stubEnv("HOWL_CIRCOM_PROVER", "/somewhere/prover");
+      expect(defaultProverPath()).toBe("/somewhere/prover");
+    });
+
+    it("else takes the one binary of the circuits it proves, and looks nowhere else", async () => {
+      const dir = path.join(scratch, "other-circuits");
+      const env = { HOWL_CIRCOM_PROVER: "", HOWL_CIRCUITS_DIR: dir };
+      const linked = path.join(dir, ".tools", "howl-circom-prover");
+      await expect(
+        loaded(env).then((m) => m.defaultProverPath()),
+      ).rejects.toThrow(`link one at ${linked}`);
+      mkdirSync(path.dirname(linked), { recursive: true });
+      writeFileSync(linked, "");
+      expect((await loaded(env)).defaultProverPath()).toBe(linked);
+    });
+
+    it("stops a prover that never answers at the configured limit, and refuses a limit that is not one", async () => {
+      const slow = await loaded({ HOWL_PROVER_TIMEOUT_MS: "200" });
+      await expect(
+        slow.prove({
+          r1cs: "x.r1cs",
+          wtns: Uint8Array.of(1),
+          pk: "pk.bin",
+          prover: standIn("hangs", "exec sleep 20"),
+        }),
+      ).rejects.toThrow(/killed after 200 ms/);
+      for (const bad of ["0", "-5", "ten", "1.5", "2147483648"])
+        await expect(loaded({ HOWL_PROVER_TIMEOUT_MS: bad })).rejects.toThrow(
+          /HOWL_PROVER_TIMEOUT_MS/,
+        );
+    });
   });
 });

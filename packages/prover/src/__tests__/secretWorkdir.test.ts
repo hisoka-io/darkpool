@@ -47,38 +47,42 @@ describe("the prover's secret scratch directory", () => {
     expect(readdirSync(scratch)).toEqual([]);
   });
 
-  it("is removed on SIGTERM, together with the prover that was reading the witness", async () => {
-    const bin = mkdtempSync(join(tmpdir(), "stand-in-"));
-    const pidFile = join(bin, "pid");
-    const prover = join(bin, "prover.sh");
-    writeFileSync(prover, `#!/bin/sh\necho $$ > ${pidFile}\nexec sleep 60\n`);
-    chmodSync(prover, 0o700);
-    // A listener of the host's own, so the signal is not raised again on this process.
-    const host = vi.fn();
-    process.on("SIGTERM", host);
-    try {
-      const job = prove({
-        r1cs: "circuit.r1cs",
-        wtns: new Uint8Array([1, 2, 3]),
-        pk: "pk.bin",
-        prover,
-      }).catch((e: unknown) => e);
-      await vi.waitUntil(
-        () => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim(),
-        { timeout: 10_000 },
-      );
-      const pid = Number(readFileSync(pidFile, "utf8"));
-      const held = () =>
-        readdirSync(scratch).filter((d) => d.startsWith("howl-"));
-      expect(held()).toHaveLength(1);
-      expect(alive(pid)).toBe(true);
-      process.emit("SIGTERM", "SIGTERM");
-      expect(held()).toEqual([]);
-      expect(await job).toBeInstanceOf(Error);
-      expect(alive(pid)).toBe(false);
-      expect(host).toHaveBeenCalledOnce();
-    } finally {
-      process.off("SIGTERM", host);
-    }
-  });
+  it.each(["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const)(
+    "is removed on %s, together with the prover that was reading the witness",
+    async (signal) => {
+      const bin = mkdtempSync(join(tmpdir(), "stand-in-"));
+      const pidFile = join(bin, "pid");
+      const prover = join(bin, "prover.sh");
+      writeFileSync(prover, `#!/bin/sh\necho $$ > ${pidFile}\nexec sleep 60\n`);
+      chmodSync(prover, 0o700);
+      // A listener of the host's own, so the signal is not raised again on this process.
+      const host = vi.fn();
+      process.on(signal, host);
+      try {
+        const job = prove({
+          r1cs: "circuit.r1cs",
+          wtns: new Uint8Array([1, 2, 3]),
+          pk: "pk.bin",
+          prover,
+        }).catch((e: unknown) => e);
+        await vi.waitUntil(
+          () => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim(),
+          { timeout: 10_000 },
+        );
+        const pid = Number(readFileSync(pidFile, "utf8"));
+        const held = () =>
+          readdirSync(scratch).filter((d) => d.startsWith("howl-"));
+        expect(held()).toHaveLength(1);
+        expect(readdirSync(join(scratch, held()[0]))).toEqual([]);
+        expect(alive(pid)).toBe(true);
+        process.emit(signal, signal);
+        expect(held()).toEqual([]);
+        expect(await job).toBeInstanceOf(Error);
+        expect(alive(pid)).toBe(false);
+        expect(host).toHaveBeenCalledOnce();
+      } finally {
+        process.off(signal, host);
+      }
+    },
+  );
 });

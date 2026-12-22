@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { copyFileSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chmodSync, copyFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { defaultProverPath } from "../circom/groth16.js";
 import { ProofError, UnverifiedProofError } from "../errors.js";
 import { generateProof, verifyProof } from "../prover-base.js";
 import {
@@ -65,6 +66,40 @@ describe("generateProof", () => {
       await expect(attempt).rejects.toThrow(
         `the proof's 3 public words are not the ${publicWords} words the witness computed`,
       );
+    }
+  });
+
+  it("refuses a proof for other public words than the witness computed, whatever verdict the prover reports", async () => {
+    const other = toyWords(8n, [11n, 13n])[0].slice(2);
+    const edit = join(dir, "edit.cjs");
+    writeFileSync(
+      edit,
+      `const fs = require("fs");
+const file = process.argv[2];
+const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+doc.public_inputs[0] = "${other}";
+fs.writeFileSync(file, JSON.stringify(doc));
+`,
+    );
+    const prover = join(dir, "prover.sh");
+    writeFileSync(
+      prover,
+      `#!/bin/sh
+if [ "$1" = prove ]; then
+  '${defaultProverPath()}' "$@" > /dev/null || exit 2
+  exec '${process.execPath}' '${edit}' "$5"
+fi
+echo '{"command":"verify","accepted":true}'
+`,
+    );
+    chmodSync(prover, 0o700);
+    vi.stubEnv("HOWL_CIRCOM_PROVER", prover);
+    try {
+      await expect(generateProof(TOY, INPUT, dir)).rejects.toThrow(
+        "the proof's 3 public words are not the 3 words the witness computed",
+      );
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

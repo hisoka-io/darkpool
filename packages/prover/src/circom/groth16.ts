@@ -1,9 +1,14 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { ownChild, withSecretWorkdir } from "../secretWorkdir.js";
+import type { Readable } from "node:stream";
+import { CIRCUITS_DIR, PROVER_TIMEOUT_MS } from "../config.js";
+import {
+  ownChild,
+  withSecretWorkdir,
+  withUnnamedFile,
+} from "../secretWorkdir.js";
 import { CircomProverError } from "./errors.js";
 import { BLS12_381_R } from "./witness.js";
 
@@ -19,6 +24,7 @@ export interface Groth16Proof {
 export interface ProverBinaryOptions {
   /** Path of the howl-circom-prover binary; defaults to HOWL_CIRCOM_PROVER, then circuits-circom/.tools. */
   readonly prover?: string;
+  /** Defaults to PROVER_TIMEOUT_MS. */
   readonly timeoutMs?: number;
 }
 
@@ -28,27 +34,20 @@ const PROOF_HEX = /^[0-9a-f]{1024}$/;
 const WORD_HEX = /^[0-9a-f]{64}$/;
 const EXIT_REJECT = 1;
 const WORKDIR = "howl-groth16-";
-const LINKED_PROVER = path.join(
-  "circuits-circom",
-  ".tools",
-  "howl-circom-prover",
-);
+const LINKED_PROVER = path.join(CIRCUITS_DIR, ".tools", "howl-circom-prover");
+const MAX_OUTPUT_BYTES = 1 << 24;
+const WITNESS_FD = 3;
 
-/** HOWL_CIRCOM_PROVER, else the binary linked in the workspace's circuits-circom/.tools. */
+/** HOWL_CIRCOM_PROVER, else the binary linked in the circuits' own .tools folder. */
 export function defaultProverPath(): string {
   const fromEnv = process.env.HOWL_CIRCOM_PROVER;
   if (fromEnv) return fromEnv;
-  // src/circom and the bundled dist sit at different depths below packages.
-  let dir = path.dirname(fileURLToPath(import.meta.url));
-  while (dir !== path.dirname(dir)) {
-    const linked = path.join(dir, LINKED_PROVER);
-    if (existsSync(linked)) return linked;
-    dir = path.dirname(dir);
-  }
-  throw new CircomProverError(
-    "lookup",
-    `no prover binary: set HOWL_CIRCOM_PROVER or link one at packages/${LINKED_PROVER}`,
-  );
+  if (!existsSync(LINKED_PROVER))
+    throw new CircomProverError(
+      "lookup",
+      `no prover binary: set HOWL_CIRCOM_PROVER or link one at ${LINKED_PROVER}`,
+    );
+  return LINKED_PROVER;
 }
 
 interface RunResult {
@@ -57,28 +56,59 @@ interface RunResult {
   readonly stderr: string;
 }
 
+/** Runs the prover; `witnessFd`, when given, is the child's descriptor WITNESS_FD. */
 function runProver(
   command: string,
   args: readonly string[],
   opts: ProverBinaryOptions,
+  witnessFd?: number,
 ): Promise<RunResult> {
   const bin = opts.prover ?? defaultProverPath();
+  const timeoutMs = opts.timeoutMs ?? PROVER_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
-    const child = execFile(
-      bin,
-      [command, ...args],
-      { timeout: opts.timeoutMs ?? 0, maxBuffer: 1 << 24 },
-      (err, stdout, stderr) => {
-        if (!err) return resolve({ code: 0, stdout, stderr });
-        if (typeof err.code === "number")
-          return resolve({ code: err.code, stdout, stderr });
-        const why = err.killed
-          ? `killed after ${opts.timeoutMs} ms`
-          : `cannot run ${bin} (${err.code ?? err.message})`;
-        reject(new CircomProverError(command, why, undefined, stderr));
-      },
-    );
+    const child = spawn(bin, [command, ...args], {
+      stdio: [
+        "ignore",
+        "pipe",
+        "pipe",
+        ...(witnessFd === undefined ? [] : [witnessFd]),
+      ],
+    });
     ownChild(child);
+    let stopped: string | null = null;
+    const stop = (why: string) => {
+      stopped ??= why;
+      child.kill("SIGKILL");
+    };
+    const timer = setTimeout(
+      () => stop(`killed after ${timeoutMs} ms`),
+      timeoutMs,
+    );
+    const collect = (stream: Readable | null): (() => string) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      stream?.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_OUTPUT_BYTES)
+          stop(`killed after ${MAX_OUTPUT_BYTES} bytes of output`);
+        else chunks.push(chunk);
+      });
+      return () => Buffer.concat(chunks).toString("utf8");
+    };
+    const stdout = collect(child.stdout);
+    const stderr = collect(child.stderr);
+    const refuse = (why: string) =>
+      reject(new CircomProverError(command, why, undefined, stderr()));
+    child.once("error", (err: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
+      refuse(`cannot run ${bin} (${err.code ?? err.message})`);
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      if (stopped !== null || code === null)
+        refuse(stopped ?? `ended by ${signal}`);
+      else resolve({ code, stdout: stdout(), stderr: stderr() });
+    });
   });
 }
 
@@ -176,13 +206,14 @@ export async function prove(
   } & ProverBinaryOptions,
 ): Promise<Groth16Proof> {
   return withSecretWorkdir(WORKDIR, async (dir) => {
-    const wtnsFile = path.join(dir, "witness.wtns");
     const proofFile = path.join(dir, "proof.json");
-    await writeFile(wtnsFile, args.wtns, { mode: 0o600 });
-    const r = await runProver(
-      "prove",
-      [args.r1cs, wtnsFile, args.pk, proofFile],
-      args,
+    const r = await withUnnamedFile(dir, args.wtns, (fd) =>
+      runProver(
+        "prove",
+        [args.r1cs, `/dev/fd/${WITNESS_FD}`, args.pk, proofFile],
+        args,
+        fd,
+      ),
     );
     if (r.code !== 0)
       throw new CircomProverError(

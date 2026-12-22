@@ -1,18 +1,20 @@
 import type { ChildProcess } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { open, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * Scratch directories that hold secret witness bytes (spending scalars) for the native prover.
+ * Scratch directories of the native prover, and the unnamed files that hand it secret witness bytes.
  *
- * Each directory is mode 0700 and is removed when its job settles, on `exit`, and on SIGINT/SIGTERM, which
- * also kill any owned child still reading it. SIGKILL and power loss cannot be caught: a host that must survive
- * them runs with a tmpfs-backed `TMPDIR` so nothing reaches persistent storage.
+ * Each directory is mode 0700 and is removed when its job settles, on `exit`, and on the signals below, which
+ * also kill any owned child. A secret file has no name by the time it holds a byte, so the kernel frees it with the
+ * last process that has it open, SIGKILL included; a host that must keep its blocks off persistent storage runs with
+ * a tmpfs-backed `TMPDIR`.
  */
 const liveDirs = new Set<string>();
 const liveChildren = new Set<ChildProcess>();
-const SIGNALS = ["SIGINT", "SIGTERM"] as const;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
 type HandledSignal = (typeof SIGNALS)[number];
 let armed = false;
 
@@ -65,6 +67,25 @@ export async function withSecretWorkdir<T>(
     return await job(dir);
   } finally {
     release(dir);
+  }
+}
+
+/** Runs `job` with a descriptor of a file in `dir` that holds `bytes`, is owner-only and has no name. */
+export async function withUnnamedFile<T>(
+  dir: string,
+  bytes: Uint8Array,
+  job: (fd: number) => Promise<T>,
+): Promise<T> {
+  const file = join(dir, "unnamed");
+  const handle = await open(file, "wx+", 0o600);
+  try {
+    await unlink(file);
+    // Positioned writes leave the offset at 0, where a child that shares the descriptor starts to read.
+    for (let at = 0; at < bytes.length; )
+      at += (await handle.write(bytes, at, bytes.length - at, at)).bytesWritten;
+    return await job(handle.fd);
+  } finally {
+    await handle.close();
   }
 }
 
