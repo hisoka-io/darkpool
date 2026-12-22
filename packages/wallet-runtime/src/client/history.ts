@@ -332,19 +332,20 @@ export class NodeLogs implements LogSource {
       return this.#fetch(filter);
     const key = `${ROWS}${filter.address.map((a) => a.toLowerCase()).join("+")}`;
     this.#touched.add(key);
-    const index = await store.get(key);
-    const held: StoredRange =
-      index === null
-        ? { through: filter.fromBlock - 1, chunks: 0 }
-        : (JSON.parse(index) as StoredRange);
+    let held: StoredRange = { through: filter.fromBlock - 1, chunks: 0 };
     const kept: ChainLog[] = [];
-    for (let i = 0; i < held.chunks; i++) {
-      const chunk = await store.get(`${key}.${i}`);
-      if (chunk === null) {
-        // A chunk the index names is gone, so what is stored is not whole: read from the chain alone.
-        return this.#fetch(filter);
+    try {
+      const index = await store.get(key);
+      if (index !== null) held = JSON.parse(index) as StoredRange;
+      for (let i = 0; i < held.chunks; i++) {
+        const chunk = await store.get(`${key}.${i}`);
+        if (chunk === null) throw new Error("a stored chunk is gone");
+        kept.push(...(JSON.parse(chunk) as ChainLog[]));
       }
-      kept.push(...(JSON.parse(chunk) as ChainLog[]));
+    } catch {
+      // What is stored is not whole: read from the chain alone, and store it anew.
+      await this.forget().catch(() => undefined);
+      return this.#fetch(filter);
     }
     if (held.through >= filter.toBlock)
       return kept.filter((l) => l.blockNumber <= filter.toBlock);

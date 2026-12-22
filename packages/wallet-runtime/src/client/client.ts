@@ -1460,7 +1460,7 @@ export class HowlClient {
     } catch (cause) {
       throw new ClientError(
         "PROVER",
-        `the proof was not made, and nothing was sent (${nodeReason(cause)}); try again`,
+        `the proof was not made, and no ${action} was sent (${nodeReason(cause)}); try again`,
         { statement: action },
         cause,
       );

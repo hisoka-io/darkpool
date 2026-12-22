@@ -19,9 +19,10 @@ async function kept<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (cause) {
+    if (cause instanceof WalletRuntimeError) throw cause;
     throw new WalletRuntimeError(
       "STORE_FAILED",
-      `this browser does not keep the wallet's notes to itself now (${cause instanceof Error && cause.message !== "" ? cause.message : "its storage is full or was cleared"}); free some space and reload the page`,
+      `this browser keeps nothing for the wallet now (${cause instanceof Error && cause.message !== "" ? cause.message : "its storage is full, blocked or was cleared"}); allow site data, free some space and reload the page`,
       {},
       cause,
     );
@@ -69,7 +70,7 @@ export class BrowserStore implements RuntimeStore {
   private constructor(private readonly db: IDBDatabase) {}
 
   static async open(name: string = DATABASE): Promise<BrowserStore> {
-    return new BrowserStore(await openDatabase(name));
+    return new BrowserStore(await kept(() => openDatabase(name)));
   }
 
   async get(key: string): Promise<string | null> {

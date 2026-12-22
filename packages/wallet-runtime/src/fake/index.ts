@@ -6,6 +6,11 @@
 import { getAddress, isAddress, parseUnits } from "ethers";
 import type { AccountSigner } from "../client/client.js";
 import { ClientError, type ClientErrorCode } from "../client/errors.js";
+import {
+  RUNTIME_ERROR_CODES,
+  type RuntimeErrorCode,
+  WalletRuntimeError,
+} from "../errors.js";
 import { HOWL_SEPOLIA } from "../client/networks.js";
 import type { PageWallet } from "../client/pageWallet.js";
 import type {
@@ -43,11 +48,13 @@ const DEPOSIT_CAPS: Readonly<Record<string, string>> = {
   hETH: "0.3",
 };
 /** What can still go wrong when nothing is sent: the next `balance`, `newAddress` or `pending` ends in it. */
-const READING: ReadonlySet<ClientErrorCode> = new Set([
+const READING: ReadonlySet<string> = new Set([
   "CHAIN_STATE",
   "NODE_INCOMPLETE",
   "ADDRESS_LIMIT",
   "CONFIG",
+  "STORE_FAILED",
+  "STORE_UNREADABLE",
 ]);
 const SENTENCES: Partial<Record<ClientErrorCode, string>> = {
   NO_ACCOUNT:
@@ -109,15 +116,26 @@ const ACTIONS = {
   cashOut: "withdraw",
 } as const;
 
+const isRuntime = (
+  code: ClientErrorCode | RuntimeErrorCode,
+): code is RuntimeErrorCode =>
+  (RUNTIME_ERROR_CODES as readonly string[]).includes(code);
+
 const told = (
-  code: ClientErrorCode,
-  context: Context = CONTEXTS[code] ?? {},
-): ClientError =>
-  new ClientError(
-    code,
-    SENTENCES[code] ?? "something went wrong; nothing was lost",
-    context,
-  );
+  code: ClientErrorCode | RuntimeErrorCode,
+  context: Context = CONTEXTS[code as ClientErrorCode] ?? {},
+): ClientError | WalletRuntimeError =>
+  isRuntime(code)
+    ? new WalletRuntimeError(
+        code,
+        "this browser's storage is full, damaged or held by another tab",
+        context,
+      )
+    : new ClientError(
+        code,
+        SENTENCES[code] ?? "something went wrong; nothing was lost",
+        context,
+      );
 
 const earlier = (txHash: string): ClientError =>
   new ClientError(
@@ -135,7 +153,10 @@ export class FakeWallet implements PageWallet {
   #block = 1;
   #running = false;
   #next:
-    | { readonly code: ClientErrorCode; readonly context: Context }
+    | {
+        readonly code: ClientErrorCode | RuntimeErrorCode;
+        readonly context: Context;
+      }
     | "open"
     | null = null;
   #preparing: "restored" | "merging" | "gathering" | null = null;
@@ -158,7 +179,10 @@ export class FakeWallet implements PageWallet {
 
   /** The next call that sends rejects with `code`, and with the context the wallet gives it unless you name another. A
    *  code that also meets a reading call ends the next call of any kind. */
-  fail(code: ClientErrorCode, context: Context = CONTEXTS[code] ?? {}): void {
+  fail(
+    code: ClientErrorCode | RuntimeErrorCode,
+    context: Context = CONTEXTS[code as ClientErrorCode] ?? {},
+  ): void {
     if (code === "UNCONFIRMED") this.leaveOpen();
     else this.#next = { code, context };
   }
