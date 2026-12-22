@@ -16,7 +16,7 @@ declare -A VITEST_PASSED=(
 )
 declare -A VITEST_SKIPPED=()
 # Six typecheck tasks plus the builds their ^build dependency pulls in.
-TYPECHECK_TASKS=10
+TYPECHECK_TASKS=11
 KAGE_NATIVE_TESTS=2
 
 # nargo test in packages/circuits, by workspace crate (scripts/ci/circuits-test.sh).
