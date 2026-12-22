@@ -24,6 +24,9 @@ const open = (mode: "nox" | "direct"): Transport =>
   });
 
 let spared = 0;
+/** A public server drops a read now and then; the wallet asks again, and so does this check. */
+const twice = <T>(ask: () => Promise<T>): Promise<T> => ask().catch(ask);
+
 /** What a wallet does with two servers: a log read the first cannot serve goes to the spare, which takes less a call. */
 function reader({ providers }: Transport): JsonRpcProvider {
   const [first, spare] = providers as [JsonRpcProvider, JsonRpcProvider];
@@ -41,11 +44,13 @@ function reader({ providers }: Transport): JsonRpcProvider {
       const logs = [];
       for (let from = fromBlock; from <= toBlock; from += span)
         logs.push(
-          ...(await spare.getLogs({
-            ...filter,
-            fromBlock: from,
-            toBlock: Math.min(toBlock, from + span - 1),
-          })),
+          ...(await twice(() =>
+            spare.getLogs({
+              ...filter,
+              fromBlock: from,
+              toBlock: Math.min(toBlock, from + span - 1),
+            }),
+          )),
         );
       return logs;
     }

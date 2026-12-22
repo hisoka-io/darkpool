@@ -31,11 +31,6 @@ const MAX_IN_HAND = 48;
 const PRICE_ROOM = 10n;
 /** No honest call needs more; a payee contract could otherwise burn the day's gas money in one withdraw. */
 const MOST_CALL_GAS = 3_000_000n;
-/**
- * Added to the wallet's own margin. A checkpoint that comes due between the estimate and the block costs up to 66,000 more
- * than that margin at Sepolia's present prices for storage.
- */
-const SPARE_GAS = 100_000n;
 /** A first shield and its approval, at twice the base fee, with room for a climb: what the ETH half of a gift covers. */
 const GIFT_GAS = 8_000_000n;
 /** After a checkpoint that reverted, the next one waits this long. */
@@ -473,18 +468,14 @@ export class Relayer {
         receiptTimeoutMs: RECEIPT_TIMEOUT_MS,
         sendTransaction: async (ready) => {
           try {
-            const gas = ready.gas! + SPARE_GAS;
-            if (gas > MOST_CALL_GAS)
+            if (ready.gas! > MOST_CALL_GAS)
               throw new Refusal(
                 "too-much-gas",
                 `a call may use ${MOST_CALL_GAS} gas`,
               );
-            const [hash] = (await this.#send(
-              [{ ...ready, gas }],
-              kind,
-              keys,
-              tries,
-            )) as [string];
+            const [hash] = (await this.#send([ready], kind, keys, tries)) as [
+              string,
+            ];
             resolve(hash);
             return hash;
           } catch (cause) {
