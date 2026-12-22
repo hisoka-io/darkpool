@@ -370,11 +370,13 @@ export class HowlWallet implements WalletCalls {
   ): Promise<ClientError> {
     await this.client.told([{ action, landing }]);
     const { txHash, payout } = landing;
+    const call = callOf(action);
     const queued = payout !== null && payout !== "unknown" ? payout : null;
     return new ClientError(
       "EARLIER_LANDED",
-      `the ${NOUN[callOf(action)]} sent earlier has landed${txHash === null ? "" : ` in transaction ${txHash}`}${queued === null ? "" : `, and its payout waits in the queue until ${date(queued.releaseAt).toISOString()}`}. Nothing new was sent; check the balance, and ask again if you want another one`,
+      `the ${NOUN[call]} sent earlier has landed${txHash === null ? "" : ` in transaction ${txHash}`}${queued === null ? "" : `, and its payout waits in the queue until ${date(queued.releaseAt).toISOString()}`}. ${call === "prepare" ? "It only moved notes inside the wallet and paid nobody; ask again to go on" : "Nothing new was sent; check the balance, and ask again if you want another one"}`,
       {
+        call,
         ...(txHash === null ? {} : { txHash }),
         ...(queued === null
           ? {}

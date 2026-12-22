@@ -5,14 +5,15 @@ import { howl } from "./howl.vite.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+const headers = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
 export default defineConfig({
   ...howl,
-  preview: {
-    headers: {
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-    },
-  },
+  server: { headers },
+  preview: { headers },
   build: {
     target: "esnext",
     outDir: "dist",

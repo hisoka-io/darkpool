@@ -99,6 +99,21 @@ describe("sync keeps what it read", () => {
     expect(values(await without.client.sync())).toEqual([100n]);
   });
 
+  it("reads the chain alone when its stored rows are damaged, and stores them anew", async () => {
+    const { chain } = await shieldedPool();
+    const store = new MemoryStore();
+    await (await openSimWallet(chain, { store })).client.sync();
+    for (const [key] of poolRowsIn(store.rows)) {
+      const whole = [...store.rows.keys()].find((k) => k.endsWith(key));
+      store.rows.set(whole ?? "", "AAAA");
+    }
+    const { client, reads } = await openSimWallet(chain, { store });
+    expect(values(await client.sync())).toEqual([100n]);
+    await client.sync();
+    await client.sync();
+    expect(ranges(reads).at(-1)?.[0]).toBeGreaterThan(SIM_START_BLOCK);
+  });
+
   it("asks by contract address alone, never by a topic", async () => {
     const { chain } = await shieldedPool();
     const { client, reads } = await openSimWallet(chain);

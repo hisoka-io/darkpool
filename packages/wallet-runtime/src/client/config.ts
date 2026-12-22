@@ -48,7 +48,7 @@ export const EXPIRY_MARGIN_S = 60n;
 export const EXPIRY_GRID_S = 300n;
 
 /** How far the chain's time may stand from the device's before the chain's is used for an expiry, in seconds. */
-export const CLOCK_DRIFT_S = 600n;
+export const CLOCK_DRIFT_S = 60n;
 
 /** Stored rows end on this grid, in blocks: the next session starts where every other wallet of that time starts. */
 export const STORED_GRID = 1_000;
@@ -72,8 +72,9 @@ export const TRAILING_READS = 5;
 /** Gas above the estimate for a call whose cost moves with other people's notes, in percent. */
 export const GAS_MARGIN_PERCENT = 25n;
 
-/** Blocks after which an action has expired whatever the device's clock says: twice its lifetime at 12 seconds each. */
-export const ACTION_LIFETIME_BLOCKS = 300;
+/** Blocks after which an action has expired whatever the device's clock says: its lifetime, the grid and the margin at 12
+ *  seconds each. */
+export const ACTION_LIFETIME_BLOCKS = 190;
 
 function field(where: string, value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))

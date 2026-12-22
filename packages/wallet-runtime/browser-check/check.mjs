@@ -1,7 +1,7 @@
 // Runs the browser checks in headless Chromium. Needs a workspace build (`pnpm build`), `npm ci` here, and native
 // nargo artifacts plus bb 5.3.0 (BB_NATIVE_PATH) for the prover check.
 //
-// Usage: node check.mjs prover|store|page|live (run-live.mjs lists the settings of the live check)
+// Usage: node check.mjs prover|store|page|dev|live (run-live.mjs lists the settings of the live check)
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import {
@@ -16,7 +16,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { build } from "vite";
+import { build, createServer as createDevServer } from "vite";
 import { live } from "./run-live.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -390,7 +390,36 @@ async function page() {
   if (failures.length > 0) throw new Error(failures.join("; "));
 }
 
+/** The page and the worker on Vite's dev server, first with nothing bundled ahead and then again: each opens a wallet. */
+async function dev(browser) {
+  const cacheDir = mkdtempSync(join(tmpdir(), "howl-dev-check-"));
+  const server = await createDevServer({
+    root: HERE,
+    configFile: join(HERE, "vite.config.js"),
+    cacheDir,
+    logLevel: "silent",
+    server: { port: PORT, host: "127.0.0.1", strictPort: true },
+  });
+  try {
+    await server.listen();
+    for (const visit of ["first", "second"]) {
+      const context = await browser.newContext();
+      const { value } = await open(
+        context,
+        `http://127.0.0.1:${PORT}/?check=page&step=open`,
+      );
+      await context.close();
+      console.log(`${visit} visit on the dev server: ${value}`);
+      if (value !== "ok") throw new Error(`the wallet does not open: ${value}`);
+    }
+  } finally {
+    await server.close();
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+}
+
 const CHECKS = {
+  dev,
   prover,
   store,
   page,
