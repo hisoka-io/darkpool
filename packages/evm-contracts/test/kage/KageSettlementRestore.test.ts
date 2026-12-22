@@ -3,10 +3,10 @@ import { ethers } from "hardhat";
 import {
   proveDeposit,
   proveKeystoreRegister,
-  proveSwapIntent,
-  proveSwapSettle,
+  proveSwapSide,
   SWAP_SETTLE_CIRCUIT_ID,
 } from "@hisoka/prover";
+import { Fr } from "@hisoka/wallets";
 import { KeystoreTree } from "@hisoka/wallets/keystore";
 import {
   addressGenerationKey,
@@ -19,8 +19,9 @@ import {
   registerKeystoreAccount,
   SeedRoot,
 } from "@hisoka/wallets/keys";
-import { fixedBase, pointFromX } from "@hisoka/wallets/note";
+import { fixedBase, pointFromX, taggedHash } from "@hisoka/wallets/note";
 import {
+  type AssembledSwapSide,
   assembleDeposit,
   assembleSwapSide,
   type BoundContextWords,
@@ -51,12 +52,15 @@ import {
   registerKageCall,
   type OwnSideWords,
   type Payee,
+  type ProvenSide,
 } from "./kageChain";
+import { SIDE } from "./pairFixtures";
 
-// One wallet is the taker, the maker and the solver of a real Kage settlement. Every note of it comes from the wallet's
-// seed: both deposits on its lane, each party's two notes and fee under the nullifier of the note that party spends,
-// and each party's sender record naming the fee's payee. Wiped, the wallet reads the pool's and the module's logs and
-// gets every note back from the seed and the chain alone.
+// One wallet is the taker, the maker and the solver of a real Kage settlement of two side proofs. Every note of it
+// comes from the wallet's seed: both deposits on its lane, each party's change, received and fee notes under the
+// nullifier of the note that party spends and at their places in that party's own statement, and each party's sender
+// record naming the fee's payee. Wiped, the wallet reads the pool's and the module's logs and gets every note back
+// from the seed and the chain alone, whichever side the submitter gave first.
 
 const C_SECRET = 0x6b616766n;
 const PHRASE =
@@ -141,7 +145,6 @@ describe("Kage settlement restored from the seed and the chain", function () {
     });
     const side = async (
       x: typeof t,
-      role: "taker" | "maker",
       amounts: {
         change: bigint;
         received: bigint;
@@ -152,7 +155,6 @@ describe("Kage settlement restored from the seed and the chain", function () {
     ) =>
       settleSide({
         fvk,
-        role,
         nullifier: await ownedNullifier(fvk, rp.chainId, await owned(x), rp.c),
         spender: await owned(x),
         compliance: rp.c,
@@ -163,14 +165,14 @@ describe("Kage settlement restored from the seed and the chain", function () {
         at: { chainId: rp.chainId, pool: rp.addresses.pool, now: 0n },
         fee: { assetId: amounts.give, value: amounts.fee },
       });
-    const takerSide = await side(t, "taker", {
+    const takerSide = await side(t, {
       change: 40n,
       received: 50n,
       fee: 2n,
       give: rp.asset,
       want: chain.assetB,
     });
-    const makerSide = await side(m, "maker", {
+    const makerSide = await side(m, {
       change: 27n,
       received: 58n,
       fee: 3n,
@@ -268,7 +270,7 @@ describe("Kage settlement restored from the seed and the chain", function () {
     expect(restored.nextAddress).to.equal(3n);
   });
 
-  it("a keystore account is the taker: the wallet's own assemblers prove both sides, and a wiped wallet restores the account's settlement notes", async function () {
+  it("a keystore account is the taker and the maker's side is submitted first: the wallet's own assembler builds both sides, and a wiped wallet restores every settlement note", async function () {
     const startBlock = await ethers.provider.getBlockNumber();
     const chain = await deployKageChain(C_SECRET);
     const rp = chain.rp;
@@ -424,93 +426,96 @@ describe("Kage settlement restored from the seed and the chain", function () {
       keystoreWindow: REAL_KEYSTORE_WINDOW,
     };
     const { view, ks } = await chainView();
-    const side = (
-      role: "taker" | "maker",
-      input: OwnedNote,
-      t: {
-        give: bigint;
-        want: bigint;
-        received: bigint;
-        min: bigint;
-        fee: bigint;
-        salt: bigint;
+    const SALT = 0x7a1e5a17n;
+    const common = {
+      spending,
+      settlement,
+      view,
+      keystore: held(ks),
+      solver: solverAt.address,
+      life: REAL_KEYSTORE_WINDOW,
+    };
+    const taker = await assembleSwapSide({
+      ...common,
+      input: takerNote,
+      terms: {
+        role: "taker",
+        giveValue: 58n,
+        wantAssetId: chain.assetB,
+        wantValue: 50n,
+        salt: SALT,
       },
-    ) =>
-      assembleSwapSide({
-        spending,
-        settlement,
-        view,
-        keystore: held(ks),
-        role,
-        input,
-        giveValue: t.give,
-        wantAssetId: t.want,
-        receivedValue: t.received,
-        minReturn: t.min,
-        feeValue: t.fee,
-        solver: solverAt.address,
-        salt: t.salt,
-        life: REAL_KEYSTORE_WINDOW,
-      });
-    const taker = await side("taker", takerNote, {
-      give: 60n,
-      want: chain.assetB,
-      received: 50n,
-      min: 45n,
-      fee: 2n,
-      salt: 0x7a1e5a17n,
+      feeValue: 2n,
     });
-    const maker = await side("maker", makerNote, {
-      give: 53n,
-      want: rp.asset,
-      received: 58n,
-      min: 55n,
-      fee: 3n,
-      salt: 0x3a1e5a17n,
+    const maker = await assembleSwapSide({
+      ...common,
+      input: makerNote,
+      terms: { role: "maker", order: taker.order },
+      feeValue: 3n,
     });
-    expect(taker.spend.keystore.isAccount).to.equal(true);
-    const intent = await proveSwapIntent({
-      context: taker.context,
-      spend: taker.spend,
-      giveValue: taker.giveValue,
-      change: taker.change,
-      received: taker.received,
-    });
-    const settle = await proveSwapSettle({
-      context: maker.context,
-      intent,
-      takerMinReturn: taker.minReturn,
-      takerSalt: taker.salt,
-      takerFee: taker.fee,
-      spend: maker.spend,
-      makerMinReturn: maker.minReturn,
-      makerSalt: maker.salt,
-      makerFee: maker.fee,
-      received: maker.received,
-      change: maker.change,
-    });
-    const proof = ethers.hexlify(settle.proof);
+    expect(taker.witness.spend.keystore.isAccount).to.equal(true);
+    expect(maker.witness.spend.keystore.isAccount).to.equal(false);
+    const proven = async (x: AssembledSwapSide): Promise<ProvenSide> => {
+      const proof = await proveSwapSide(x.witness);
+      return {
+        proof: ethers.hexlify(proof.proof),
+        publicInputs: proof.publicInputs,
+        expiry: x.expiry,
+        record: [x.record[0], x.record[1]],
+      };
+    };
+    const takerProof = await proven(taker);
+    const makerProof = await proven(maker);
+
+    // The legs from the statement's word list, not from the wallet: 58 of the taker's asset against 50 of the maker's.
+    const leg = async (assetId: bigint, value: bigint) =>
+      ethers.toBeHex(
+        (
+          await taggedHash(
+            BigInt(ethers.dataSlice(ethers.id("hisoka.howl.swap.leg"), 0, 8)),
+            [assetId, value, SALT].map((w) => new Fr(w)),
+          )
+        ).toBigInt(),
+        32,
+      );
+    const legA = await leg(rp.asset, 58n);
+    const legB = await leg(chain.assetB, 50n);
+    const at = (x: ProvenSide, i: number) => x.publicInputs[i];
+    expect([
+      at(takerProof, SIDE.give),
+      at(takerProof, SIDE.want),
+    ]).to.deep.equal([legA, legB]);
+    expect([
+      at(makerProof, SIDE.give),
+      at(makerProof, SIDE.want),
+    ]).to.deep.equal([legB, legA]);
+    expect(BigInt(at(takerProof, SIDE.partner))).to.equal(0n);
+    expect(at(makerProof, SIDE.partner)).to.equal(
+      at(takerProof, SIDE.nullifier),
+    );
+    expect(BigInt(at(takerProof, SIDE.nullifier))).to.equal(taker.nullifier);
+    expect(BigInt(at(makerProof, SIDE.nullifier))).to.equal(maker.nullifier);
+
     await (
       await govern(
         chain,
-        await registerKageCall(chain, {
-          proof,
-          publicInputs: settle.publicInputs,
-        }),
+        await registerKageCall(chain, { taker: takerProof, maker: makerProof }),
       )
     ).wait();
-    await (
-      await chain.settlement.settleSwap(
-        proof,
-        settle.publicInputs,
-        { expiry: maker.expiry, record: [...maker.record] },
-        { expiry: taker.expiry, record: [...taker.record] },
-      )
-    ).wait();
+    // No proof carries a role: the submitter gives the maker's side first, and the pool mints its notes first.
+    await (await chain.settlement.settleSwap(makerProof, takerProof)).wait();
 
     const after = await history();
     const settleAction = after.actions.length - 1;
     expect(after.actions[settleAction].circuit).to.equal("settle");
+    expect(after.actions[settleAction].nullifiers).to.deep.equal([
+      maker.nullifier,
+      taker.nullifier,
+    ]);
+    expect(after.actions[settleAction].moduleRecords).to.deep.equal([
+      maker.record,
+      taker.record,
+    ]);
     const [restored] = await restoreSeed(seed, after);
     expect(restored.heldApart).to.deep.equal([]);
     expect(
@@ -518,21 +523,27 @@ describe("Kage settlement restored from the seed and the chain", function () {
     ).to.deep.equal([[slot, reg.leaf.accountId]]);
     const settled = restored.notes.filter((n) => n.origin === "settlement");
     expect(settled.map((n) => n.note)).to.deep.equal([
+      maker.side.change.output.note,
+      maker.side.received.output.note,
       taker.side.change.output.note,
       taker.side.received.output.note,
-      maker.side.received.output.note,
-      maker.side.change.output.note,
     ]);
-    for (const n of settled.slice(0, 2)) {
+    expect(settled.map((n) => [n.note.assetId, n.note.value])).to.deep.equal([
+      [chain.assetB, 27n],
+      [rp.asset, 58n],
+      [rp.asset, 40n],
+      [chain.assetB, 50n],
+    ]);
+    expect(settled.slice(0, 2).map((n) => n.holder.kind)).to.deep.equal([
+      "key",
+      "key",
+    ]);
+    for (const n of settled.slice(2)) {
       if (n.holder.kind !== "account")
         throw new Error("a taker note left the account");
       expect(n.holder.accountId).to.equal(reg.leaf.accountId);
       expect(n.holder.ownerTag).to.equal(onAccount.ownerTag);
     }
-    expect(settled.slice(2).map((n) => n.holder.kind)).to.deep.equal([
-      "key",
-      "key",
-    ]);
     expect(
       restored.notes
         .filter((n) => n.origin === "deposit")
@@ -541,14 +552,16 @@ describe("Kage settlement restored from the seed and the chain", function () {
     expect(
       restored.notes
         .filter((n) => n.origin === "received")
-        .map((n) => [n.d, n.note.value]),
+        .map((n) => [n.d, n.note.assetId, n.note.value]),
     ).to.deep.equal([
-      [2n, 2n],
-      [2n, 3n],
+      [2n, chain.assetB, 3n],
+      [2n, rp.asset, 2n],
     ]);
-    expect(restored.sent.map((x) => x.opened.note.value)).to.deep.equal([
-      2n,
-      3n,
+    expect(
+      restored.sent.map((x) => [x.position, x.opened.note.value]),
+    ).to.deep.equal([
+      [2n, 3n],
+      [2n, 2n],
     ]);
   });
 });
