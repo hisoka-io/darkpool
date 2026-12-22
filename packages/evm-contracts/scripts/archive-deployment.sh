@@ -5,14 +5,14 @@
 # Example: bash scripts/archive-deployment.sh arbitrumSepolia-2026-03-16T12-00-00-123-9f3a1c2e
 # Env: DEPLOYMENTS_DIR  where deploy.ts wrote the record (default deployments/); the archive lands in its archives/.
 #
-# Archives: deployment JSON, the compliance ceremony transcript (or an older run's secrets file), circuit artifacts, verifier sources (generated and stub) and their compiled
+# Archives: deployment JSON, the compliance ceremony transcript (or an older run's secrets file), the circuits' constraint systems and key manifest, verifier sources (generated and stub) and their compiled
 #           artifacts, ABIs (incl. the settlement hook interface), the verifier, keystore and adapter identity
 #           (identity.json), and version metadata to a local directory, plus the network's
 #           SOKA record (<network>-soka-latest.json), Safe record (<network>-safes.json), the Kage
 #           module (contracts, ABIs, layout) when the record has one,
 #           and, when REGISTER_RESULT points at one, the register-nodes result.
 # The circuits and verifiers come from the record itself (circuitHashes and vkHashes, which deploy.ts derives from
-# CircuitIds.sol), so the archive covers exactly what was deployed. Refuses unless every circuit artifact hashes to
+# CircuitIds.sol), so the archive covers exactly what was deployed. Refuses unless every constraint system hashes to
 # the record's circuitHashes, every verifier source carries the record's vkHashes entry, and every deployed
 # verifier's compiled runtime code hashes to the code hash the record took from the chain (contractCodeHashes),
 # checked on the working tree and again on the archived copies.
@@ -23,14 +23,15 @@ set -euo pipefail
 DEPLOYMENT_NAME="${1:?Usage: archive-deployment.sh <deployment-name>}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONTRACTS_DIR="$(dirname "$SCRIPT_DIR")"
-CIRCUITS_DIR="$(dirname "$CONTRACTS_DIR")/circuits"
+CIRCUITS_DIR="$(dirname "$CONTRACTS_DIR")/circuits-circom"
+KEY_MANIFEST="${CIRCUITS_DIR}/keys/manifest.json"
 DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:-${CONTRACTS_DIR}/deployments}"
 ARCHIVE_BASE="${DEPLOYMENTS_DIR}/archives"
 ARCHIVE_DIR="${ARCHIVE_BASE}/${DEPLOYMENT_NAME}"
 DEPLOYMENT_FILE="${DEPLOYMENTS_DIR}/${DEPLOYMENT_NAME}.json"
 NETWORK_NAME="${DEPLOYMENT_NAME%%-*}"
 STUB_VERIFIERS=(RevertingVerifier)
-ABIS=(DarkPool IDarkPoolSettlement IProofVerifier IKeystore Keystore SeededKeystore RevertingVerifier VerifierRegistry KageRegistry KageSettlement IKageRegistry AssetEntryPolicy GroupBoard NoxRegistry NoxRewardPool NoxExecutionSandbox NoxEntryPoint HowlPaymentAdapter BundleExecutor ComplianceRegistry MockERC20 SokaToken TimelockController)
+ABIS=(DarkPool IPoolGuards IDarkPoolSettlement IDarkPoolPairSettlement IProofVerifier IKeystore Keystore SeededKeystore RevertingVerifier VerifierRegistry KageRegistry KageSettlement IKageRegistry AssetEntryPolicy GroupBoard NoxRegistry NoxRewardPool NoxExecutionSandbox NoxEntryPoint HowlPaymentAdapter BundleExecutor ComplianceRegistry MockERC20 SokaToken TimelockController)
 
 if [ ! -f "${DEPLOYMENT_FILE}" ]; then
   echo "ERROR: deployment record not found: ${DEPLOYMENT_FILE}" >&2
@@ -48,10 +49,18 @@ if [ -e "${ARCHIVE_DIR}" ]; then
   echo "ERROR: archive target already exists: ${ARCHIVE_DIR}" >&2
   exit 1
 fi
+if [ ! -f "${KEY_MANIFEST}" ]; then
+  echo "ERROR: key manifest not found: ${KEY_MANIFEST}" >&2
+  exit 1
+fi
+# The constraint system of a circuit, where the key manifest says its key was made from.
+constraint_system() {
+  echo "${CIRCUITS_DIR}/$(jq -r --arg c "$1" '.circuits[$c].files.r1cs.path // "missing"' "${KEY_MANIFEST}")"
+}
 for circuit in "${CIRCUITS[@]}"; do
-  src="${CIRCUITS_DIR}/target/${circuit}.json"
+  src="$(constraint_system "${circuit}")"
   if [ ! -f "${src}" ]; then
-    echo "ERROR: required circuit artifact not found: ${src}" >&2
+    echo "ERROR: required constraint system not found: ${src}; build packages/circuits-circom first" >&2
     exit 1
   fi
 done
@@ -69,12 +78,12 @@ for verifier in "${STUB_VERIFIERS[@]}"; do
     exit 1
   fi
 done
-# The Hardhat artifact a verifier compiles to: each generated source holds one HonkVerifier, each stub its own name.
+# The Hardhat artifact a verifier compiles to: every source declares the contract it is named after.
 compiled_verifier() {
   if [[ " ${STUB_VERIFIERS[*]} " == *" $1 "* ]]; then
     echo "${CONTRACTS_DIR}/artifacts/contracts/verifiers-stub/$1.sol/$1.json"
   else
-    echo "${CONTRACTS_DIR}/artifacts/contracts/verifiers/$1.sol/HonkVerifier.json"
+    echo "${CONTRACTS_DIR}/artifacts/contracts/verifiers/$1.sol/$1.json"
   fi
 }
 for verifier in "${VERIFIERS[@]}" "${STUB_VERIFIERS[@]}"; do
@@ -100,7 +109,7 @@ record_problems=$(jq -r '
       | "verifierSlots[\(.circuitId)] lacks an address or code hash"),
     ((.verifierSlots // [])[] | select(.heldShut == true and .address != null)
       | "verifierSlots[\(.circuitId)] is held shut but names an address"),
-    (["poseidon2", "darkPoolAdmin", "revertingVerifier"][] as $k
+    (["poseidon2", "darkPoolAdmin", "darkPoolModules", "outflowLedger", "complianceKeyVerifier", "revertingVerifier"][] as $k
       | select((.contracts[$k] | addr | not) or (.contractCodeHashes[$k] | hash | not))
       | "contracts.\($k) lacks an address or code hash"),
     (.nox // empty | select((.contracts.howlPaymentAdapter | addr | not)
@@ -116,15 +125,16 @@ if [ -n "${record_problems}" ]; then
   echo "${record_problems}" | sed 's/^/  /' >&2
   exit 1
 fi
-# Prints one line per circuit artifact or verifier source under <circuits dir> and <verifiers dir> that is not the
-# build the record names.
+# Prints one line per constraint system or verifier source that is not the build the record names. <circuits dir> is
+# "tree" for the circuits package, or a directory of <circuit>.r1cs copies.
 build_identity_problems() {
-  local circuits_dir="$1" verifiers_dir="$2" circuit verifier actual expected
+  local circuits_dir="$1" verifiers_dir="$2" circuit verifier actual expected src
   for circuit in "${CIRCUITS[@]}"; do
-    actual=$(sha256sum "${circuits_dir}/${circuit}.json" | cut -d' ' -f1)
+    if [ "${circuits_dir}" = tree ]; then src="$(constraint_system "${circuit}")"; else src="${circuits_dir}/${circuit}.r1cs"; fi
+    actual=$(sha256sum "${src}" | cut -d' ' -f1)
     expected=$(jq -r --arg c "${circuit}" '.circuitHashes[$c] // "missing"' "${DEPLOYMENT_FILE}")
     if [ "${actual}" != "${expected}" ]; then
-      echo "${circuit}.json sha256 ${actual}, record circuitHashes.${circuit} ${expected}"
+      echo "${circuit}.r1cs sha256 ${actual}, record circuitHashes.${circuit} ${expected}"
     fi
   done
   for verifier in "${VERIFIERS[@]}"; do
@@ -137,7 +147,7 @@ build_identity_problems() {
   done
 }
 
-identity_problems=$(build_identity_problems "${CIRCUITS_DIR}/target" "${CONTRACTS_DIR}/contracts/verifiers")
+identity_problems=$(build_identity_problems tree "${CONTRACTS_DIR}/contracts/verifiers")
 if [ -n "${identity_problems}" ]; then
   echo "ERROR: the working tree is not the build ${DEPLOYMENT_FILE} records; rebuild the deployed commit first:" >&2
   echo "${identity_problems}" | sed 's/^/  /' >&2
@@ -252,12 +262,13 @@ if [ -n "${REGISTER_RESULT:-}" ]; then
   echo "  registration.json copied from ${REGISTER_RESULT}"
 fi
 
-# 2. Copy circuit artifacts
-echo "[2/7] Copying circuit artifacts..."
+# 2. Copy constraint systems
+echo "[2/7] Copying constraint systems and the key manifest..."
+cp "${KEY_MANIFEST}" "${ARCHIVE_DIR}/circuits/manifest.json"
 for circuit in "${CIRCUITS[@]}"; do
-  src="${CIRCUITS_DIR}/target/${circuit}.json"
-  cp "$src" "${ARCHIVE_DIR}/circuits/${circuit}.json"
-  echo "  ${circuit}.json ($(wc -c < "$src") bytes)"
+  src="$(constraint_system "${circuit}")"
+  cp "$src" "${ARCHIVE_DIR}/circuits/${circuit}.r1cs"
+  echo "  ${circuit}.r1cs ($(wc -c < "$src") bytes)"
 done
 
 # 3. Copy verifier Solidity sources
@@ -284,7 +295,7 @@ if [ -n "${identity_problems}${code_problems}" ]; then
   printf '%s\n' "${identity_problems}" "${code_problems}" | sed '/^$/d; s/^/  /' >&2
   exit 1
 fi
-echo "  Circuit artifacts and verifier VK hashes match the record"
+echo "  Constraint systems and verifier key hashes match the record"
 echo "  Verifier runtime code hashes match the record"
 
 # 4. Copy ABIs
@@ -301,13 +312,16 @@ jq '{
   darkPool: .contracts.darkPool,
   keystore: .keystore,
   governanceQueue: .governance.queue,
-  settlementHook: {contract: .contracts.darkPool, entrypoint: "settle(bytes,bytes32[])", modules: [.kage // empty | {controller: .settlement, verifier, layout: .moduleLayout}]},
+  settlementHook: {contract: .contracts.darkPool, entrypoint: "settle(bytes,bytes32[])", pairEntrypoint: "settlePair((bytes,bytes32[]),(bytes,bytes32[]))", modules: [.kage // empty | {controller: .settlement, verifier, layout: .moduleLayout}]},
   kage: (.kage // null),
+  complianceKeyVerifier: {address: .contracts.complianceKeyVerifier, codeHash: .contractCodeHashes.complianceKeyVerifier},
   circuitIds: .circuitIds,
   verifierSlots: .verifierSlots,
   darkPoolLibraries: {
     Poseidon2: {address: .contracts.poseidon2, codeHash: .contractCodeHashes.poseidon2},
-    DarkPoolAdmin: {address: .contracts.darkPoolAdmin, codeHash: .contractCodeHashes.darkPoolAdmin}
+    DarkPoolAdmin: {address: .contracts.darkPoolAdmin, codeHash: .contractCodeHashes.darkPoolAdmin},
+    DarkPoolModules: {address: .contracts.darkPoolModules, codeHash: .contractCodeHashes.darkPoolModules},
+    OutflowLedger: {address: .contracts.outflowLedger, codeHash: .contractCodeHashes.outflowLedger}
   },
   verifierRegistry: {address: .contracts.verifierRegistry, codeHash: .contractCodeHashes.verifierRegistry, constructorArgs: .constructorArgs.verifierRegistry},
   paymentAdapter: (if .nox == null then null else {address: .contracts.howlPaymentAdapter, codeHash: .contractCodeHashes.howlPaymentAdapter, constructorArgs: .constructorArgs.howlPaymentAdapter} end)
@@ -321,9 +335,8 @@ cat > "${ARCHIVE_DIR}/versions.json" << EOF
   "archived_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "solidity": "0.8.28",
   "compiler_settings": "resolved per contract in deployment.json versions.solidity and versions.solidityOverrides",
-  "noir": "1.0.0",
-  "bb_js": "5.3.0",
-  "hardhat": "$(npx hardhat --version 2>/dev/null || echo 'unknown')",
+  "circom": "$(jq -r '.versions.circom' "${DEPLOYMENT_FILE}")",
+  "hardhat": "$(npx hardhat --version 2>/dev/null | tail -n 1 || echo 'unknown')",
   "node": "$(node --version 2>/dev/null || echo 'unknown')",
   "archive_name": "${DEPLOYMENT_NAME}"
 }

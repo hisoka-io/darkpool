@@ -1,5 +1,5 @@
 /**
- * Generates the compliance key through the threshold DKG (GJKR on Grumpkin, see
+ * Generates the compliance key through the threshold DKG (GJKR on Jubjub, see
  * packages/wallets/src/threshold/ceremony.ts) for the chain of the selected network, and writes:
  *   - the public transcript: C plus the commitments and proofs that verify it. Deploy with
  *     COMPLIANCE_CEREMONY_FILE=<transcript>; scripts/deploy.ts re-verifies it before any transaction.
