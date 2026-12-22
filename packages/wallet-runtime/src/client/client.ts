@@ -73,7 +73,8 @@ import {
   type RuntimeStore,
 } from "../store/runtimeStore.js";
 import { SealedStore, walletIdOf } from "../store/sealedStore.js";
-import { DirectSubmitter, isDeclined, revertData } from "../submit/direct.js";
+import { DirectSubmitter } from "../submit/direct.js";
+import { isDeclined, revertData } from "../submit/refusals.js";
 import { type PoolStatement, preparePoolCall } from "../submit/poolCall.js";
 import type { SubmissionOutcome, SubmitterPort } from "../submit/ports.js";
 import {

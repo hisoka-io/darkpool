@@ -1,5 +1,5 @@
 import { nodeReason, WalletRuntimeError } from "../errors.js";
-import { isDeclined, revertData } from "../submit/direct.js";
+import { isDeclined, revertData } from "../submit/refusals.js";
 import { ClientError } from "./errors.js";
 
 /** One end of a channel between two threads: a worker, a worker's own scope or a `MessagePort`. */

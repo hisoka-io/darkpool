@@ -60,5 +60,12 @@ export const howl = {
 
 export default defineConfig({
   ...howl,
-  build: { target: "esnext", outDir: "dist", emptyOutDir: true },
+  build: {
+    target: "esnext",
+    outDir: "dist",
+    emptyOutDir: true,
+    rollupOptions: {
+      input: [join(HERE, "index.html"), join(HERE, "plain.html")],
+    },
+  },
 });

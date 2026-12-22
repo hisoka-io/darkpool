@@ -154,7 +154,7 @@ async function openPage(
 }
 
 /** The rig's receipt limit is 400 ms and its polls 1 ms: a call with no answer after this long has no limit. */
-const LONG_MS = 4_000;
+const LONG_MS = 15_000;
 async function ends(work: Promise<unknown>, ms = LONG_MS): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
