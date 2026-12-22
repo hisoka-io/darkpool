@@ -168,7 +168,10 @@ contract GasHog {
  * @dev The hash-only exit on the pool itself (DarkPoolHashExitHarness behind StubVerifier): notes enter the pool's real
  *      tree through its deposit entry, the main door spends through its real withdraw and transfer entries, and both
  *      doors write the pool's one nullifier set. Gas cases at depth 20 and 32 use synthetic paths whose root the test
- *      stamps into the pool's tree storage before the opening.
+ *      stamps into the pool's tree storage before the opening. Runs on Prague, where the pairing precompile the canary
+ *      asks (0x0f) exists.
+ *
+ * forge-config: default.evm_version = "prague"
  */
 contract HashExitTest {
     HashExitVm internal constant vm =
@@ -362,7 +365,9 @@ contract HashExitTest {
             pauser: address(this),
             upgrader: address(this),
             verifierRegistry: address(this),
-            hardPauser: COUNCIL
+            hardPauser: COUNCIL,
+            complianceKeyVerifier: address(stub),
+            complianceKeyProof: ""
         });
         address impl = address(
             new DarkPoolHashExitHarness(address(registry), pairing, canaryX)

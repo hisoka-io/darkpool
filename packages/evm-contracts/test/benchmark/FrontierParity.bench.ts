@@ -15,8 +15,8 @@ const run = process.env.FRONTIER ? describe : describe.skip;
 // fixed, so these figures reproduce exactly; a breach is a regression to explain and re-pin deliberately. The harness
 // saves a checkpoint after every insert (a root per leaf, the per-insert history), the dearest way to run the tree:
 // the fold reads every set-bit frontier slot cold, so the single dearest insert costs more than one walk did.
-const MAX_INSERT_GAS = 211_000;
-const TOTAL_INSERT_GAS = 5_687_000;
+const MAX_INSERT_GAS = 201_000;
+const TOTAL_INSERT_GAS = 5_291_000;
 
 run(
   "Frontier tree: parity vs TS LeanIMT + per-insert gas (depth 32)",

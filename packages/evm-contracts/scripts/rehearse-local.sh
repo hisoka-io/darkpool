@@ -3,15 +3,14 @@
 # to any public network):
 #   a second local anvil reporting Sepolia's chain id, which a default deploy run (network localhost pointed at it, and
 #   network sepolia with no target flag) must refuse before any transaction -> canonical Safe v1.4.1 stack installed at its canonical addresses -> Gov (3-of-5), Guardian (2-of-3) and security
-#   council (3-of-5) Safes and a freeze (2-of-3) Safe from create-safes.ts -> two MockERC20 assets -> a Kage preflight settle proof on a
+#   council (3-of-5) Safes and a freeze (2-of-3) Safe from create-safes.ts -> two MockERC20 assets -> a Kage pair preflight proven on a
 #   scratch in-process chain -> compliance key ceremony -> deploy.ts with the stage-0 governance delays (7 days), the
 #   two assets listed with pool caps and the Kage module registration in its governance batch ->
 #   scripts/rehearse-local-flows.ts: the batch executed through Gov Safe -> Timelock and the pool's funding readiness,
 #   then every user and emergency flow (listed in that file's header) -> the wallet client (scripts/howl-client.ts)
 #   on a fresh seed: its user path, a keystore failover to a freshly seeded standby (scripts/rehearse-local-failover.ts),
 #   then the path again, restoring the first run's keystore account from both keystores and spending under the
-#   successor. Real verifiers, real proofs from the prover; the Kage settle is proven on native bb (BB_NATIVE_PATH,
-#   default ~/.bb/bb).
+#   successor. Real verifiers and real proofs from the prover.
 #
 # Every key is derived from the public anvil development mnemonic. The deployment is ephemeral, so deploy.ts asks for
 # no private backup.
@@ -21,8 +20,8 @@
 # Usage: scripts/rehearse-local.sh <port> <output dir>
 # Env:
 #   REFUSAL_PORT    the port of the second anvil the public-chain-id refusal step starts; <port> + 1 when unset
+#   HOWL_CIRCUITS_DIR, HOWL_CIRCOM_PROVER  passed on to the prover when set
 #   NODE_BIN_DIR    directory holding a Node 20-22 binary, put first on PATH (package engines: >=20 <23)
-#   BB_NATIVE_PATH  the native bb the Kage settle proves on (the prover's pinned version); ~/.bb/bb when unset
 #
 # Writes <output dir>/rehearsal.json (addresses, roles, gas per step, check count) and keeps the logs, the deployment
 # record and the rehearsal-only owner keys in <output dir>/work-<UTC>/. Exits non-zero on the first mismatch.
@@ -99,7 +98,8 @@ trap cleanup EXIT
 fail() { echo "REHEARSAL FAILED: $*" >&2; exit 1; }
 
 echo "[1/11] Starting anvil on ${RPC} (chain id ${CHAIN_ID}, no fork)..."
-anvil --port "$PORT" --chain-id "$CHAIN_ID" --accounts "$ACCOUNTS" --mnemonic "$MNEMONIC" >"$WORK/anvil.log" 2>&1 &
+# The BLS12-381 precompiles the verifiers call exist from Prague on.
+anvil --port "$PORT" --chain-id "$CHAIN_ID" --hardfork prague --accounts "$ACCOUNTS" --mnemonic "$MNEMONIC" >"$WORK/anvil.log" 2>&1 &
 ANVIL_PID=$!
 for _ in $(seq 1 60); do
   cast chain-id --rpc-url "$RPC" >/dev/null 2>&1 && break
@@ -137,9 +137,9 @@ RUN_ENV=(
   SKIP_DOTENV=1 DOTENV_CONFIG_QUIET=true SKIP_EXPLORER_VERIFY=true
   "LOCALHOST_RPC_URL=${RPC}" "DEPLOYMENTS_DIR=${DEPLOYMENTS_DIR}"
 )
-if [ -n "${BB_NATIVE_PATH:-}" ]; then
-  RUN_ENV+=("BB_NATIVE_PATH=${BB_NATIVE_PATH}")
-fi
+for var in HOWL_CIRCUITS_DIR HOWL_CIRCOM_PROVER; do
+  if [ -n "${!var:-}" ]; then RUN_ENV+=("${var}=${!var}"); fi
+done
 # hh <script> [VAR=value ...]
 hh() {
   local script="$1"
@@ -206,7 +206,7 @@ GUARD=$(jq -r '.guardian.address' "$WORK/safes.json")
 COUNCIL=$(jq -r '.council.address' "$WORK/safes.json")
 FREEZE=$(jq -r '.freeze.address' "$WORK/safes.json")
 
-echo "[6/11] Rehearsal assets, and a Kage preflight settle proof on a scratch in-process chain..."
+echo "[6/11] Rehearsal assets, and a Kage pair preflight proven on a scratch in-process chain..."
 step_begin
 hh scripts/rehearse-local-tokens.ts TOKENS_OUT="$WORK/tokens.json" | tee "$WORK/tokens.log" ||
   fail "rehearsal tokens; see $WORK/tokens.log"

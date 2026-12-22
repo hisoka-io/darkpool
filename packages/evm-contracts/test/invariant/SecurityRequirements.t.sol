@@ -13,6 +13,7 @@ import {Keystore} from "../../contracts/keystore/Keystore.sol";
 import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW} from "../../contracts/libraries/CircuitIds.sol";
 import {StubStatements} from "./StubStatements.sol";
+import {JubjubKeys} from "./JubjubKeys.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
@@ -21,37 +22,9 @@ interface Vm {
     function warp(uint256 newTimestamp) external;
 }
 
-uint256 constant FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
+uint256 constant FIELD = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 uint256 constant EXIT_BOUND = 72 hours;
 uint256 constant ASSETS = 2;
-
-/// @dev Multiples of the Grumpkin generator (k = 1, 2, 3, 5): valid compliance keys a role holder may rotate between.
-library GrumpkinPoints {
-    function x(uint256 i) internal pure returns (uint256) {
-        if (i == 0) return 1;
-        if (i == 1)
-            return
-                3078034153852398078128400807926804309327113743808504829582559963737223069694;
-        if (i == 2)
-            return
-                18660890509582237958343981571981920822503400000196279471655180441138020044621;
-        return
-            12229279139087521908560794489267966517139449915173592433539394009359081620359;
-    }
-
-    function y(uint256 i) internal pure returns (uint256) {
-        if (i == 0)
-            return 17631683881184975370165255887551781615748388533673675138860;
-        if (i == 1)
-            return
-                12696890884641142049456609402511852099066095483298083855939691685001536962732;
-        if (i == 2)
-            return
-                8902249110305491597038405103722863701255802573786510474664632793109847672620;
-        return
-            12096995292699515952722386974733884667125946823386040531322131902193094989869;
-    }
-}
 
 /// @dev A UUPS-valid implementation with no pool functions: upgrading to it is the bluntest implementation swap.
 contract EmptyImplementation is UUPSUpgradeable {
@@ -198,7 +171,7 @@ contract RoleHolderHandler {
 
     function rotateComplianceKey(uint256 seed) external {
         uint256 i = seed % 4;
-        pool.rotateComplianceKey(GrumpkinPoints.x(i), GrumpkinPoints.y(i));
+        pool.rotateComplianceKey(JubjubKeys.x(i), JubjubKeys.y(i), "");
     }
 
     function toggleModule() external {
@@ -321,14 +294,16 @@ contract SecurityRequirementsInvariant {
             keystore: address(
                 new Keystore(IProofVerifier(s), IProofVerifier(s), 6 hours)
             ),
-            compliancePkX: GrumpkinPoints.x(0),
-            compliancePkY: GrumpkinPoints.y(0),
+            compliancePkX: JubjubKeys.x(0),
+            compliancePkY: JubjubKeys.y(0),
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
             upgrader: address(this),
             verifierRegistry: address(this),
-            hardPauser: address(0xBEEF)
+            hardPauser: address(0xBEEF),
+            complianceKeyVerifier: address(stub),
+            complianceKeyProof: ""
         });
         pool = DarkPool(
             address(
@@ -452,7 +427,7 @@ contract SecurityRequirementsInvariant {
     function test_S4_heldExitSurvivesARotationInsideTheOverlap() public {
         handler.deposit(41, false, false);
         handler.prepareExit(0);
-        pool.rotateComplianceKey(GrumpkinPoints.x(1), GrumpkinPoints.y(1));
+        pool.rotateComplianceKey(JubjubKeys.x(1), JubjubKeys.y(1), "");
         handler.submitPreparedExit();
         require(
             handler.inFlightExitsRetiredByRotation() == 0 &&

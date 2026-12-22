@@ -55,7 +55,6 @@
 
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
-import * as path from "path";
 import {
   Interface,
   type ContractTransactionReceipt,
@@ -64,7 +63,6 @@ import {
 } from "ethers";
 import {
   ProofError,
-  SETTLE_LAYOUT,
   depositInputs,
   generateProof,
   proveKeystoreRegister,
@@ -121,7 +119,13 @@ import {
   b32,
   boundParamsHash,
 } from "../test/helpers/statement";
-import { payee, placed, proveSwap } from "../test/kage/kageChain";
+import {
+  OUTPUT_LEAVES,
+  payee,
+  placed,
+  proveSwap,
+} from "../test/kage/kageChain";
+import { SIDE } from "../test/kage/pairFixtures";
 import { poolGuards } from "../test/helpers/poolGuards";
 import {
   AssetEntryPolicy__factory,
@@ -168,8 +172,6 @@ const MAKER_DEPOSIT = 80n * UNIT;
 const SWAP = {
   giveValue: 60n * UNIT,
   receivedValue: 50n * UNIT,
-  takerMinReturn: 45n * UNIT,
-  makerMinReturn: 55n * UNIT,
   takerFee: 2n * UNIT,
   makerFee: 3n * UNIT,
 };
@@ -1287,12 +1289,6 @@ async function main(): Promise<void> {
   console.log(
     "7. Posting escrow: completed by anyone, spent by the payee; a second escrow left open",
   );
-  const postingCircuit = JSON.parse(
-    fs.readFileSync(
-      path.resolve(process.cwd(), "../circuits/target/posting.json"),
-      "utf8",
-    ),
-  ) as { bytecode: string; abi: unknown };
   /** Bob's partial note, the terms a payer escrows into it and his posting proof over those terms. */
   const posting = async (minValue: bigint, expiry: bigint) => {
     const eph = freshEph();
@@ -1327,21 +1323,17 @@ async function main(): Promise<void> {
     const [proof, proveMs] = await timed(() =>
       generateProof(
         "posting",
-        postingCircuit,
-        depositInputs(
-          {
-            boundParamsHash: bound,
-            compliancePk: rp.c,
-            note,
-            isAccount: false,
-            ak: bobKey.ak,
-            handle: 0n,
-            nkPub: bobKey.nkPub,
-            ownerTag: bobKey.ownerTag,
-            eph,
-          },
-          "posting",
-        ),
+        depositInputs({
+          boundParamsHash: bound,
+          compliancePk: rp.c,
+          note,
+          isAccount: false,
+          ak: bobKey.ak,
+          handle: 0n,
+          nkPub: bobKey.nkPub,
+          ownerTag: bobKey.ownerTag,
+          eph,
+        }),
       ),
     );
     check(
@@ -1499,22 +1491,14 @@ async function main(): Promise<void> {
   );
   const settled = await landTx(
     "Kage settleSwap",
-    settlement.settleSwap(
-      swap.proof,
-      swap.publicInputs,
-      swap.maker,
-      swap.taker,
-    ),
+    settlement.settleSwap(swap.taker, swap.maker),
     swapMs,
   );
   check("settlement inserts six notes", settled.leaves.length, 6);
-  for (const at of [
-    SETTLE_LAYOUT.takerNullifier,
-    SETTLE_LAYOUT.makerNullifier,
-  ]) {
+  for (const side of ["taker", "maker"] as const) {
     check(
-      `settlement spends public input [${at}]`,
-      await pool.isNullifierSpent(swap.publicInputs[at]),
+      `settlement spends the ${side}'s nullifier`,
+      await pool.isNullifierSpent(swap[side].publicInputs[SIDE.nullifier]),
       true,
     );
   }
@@ -1528,11 +1512,11 @@ async function main(): Promise<void> {
     await want.balanceOf(poolAddr),
     wantBefore,
   );
-  SETTLE_LAYOUT.outputs.forEach((o, i) =>
+  OUTPUT_LEAVES.forEach(({ side, at }, i) =>
     check(
-      `settlement output ${i} is inserted as the statement's leaf`,
+      `settlement output ${i} is inserted as the ${side} statement's leaf`,
       b32(rp.mirror.getLeaf(settled.leaves[i])?.leaf ?? 0n),
-      swap.publicInputs[o.leaf],
+      swap[side].publicInputs[at],
     ),
   );
   placed(swap, settled.leaves).forEach((o, i) =>

@@ -13,11 +13,10 @@ import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {FullWalkMerkleTreeHarness, MerkleTreeLibHarness} from "../../contracts/test/MerkleTreeLibHarness.sol";
 import {Poseidon2} from "../../contracts/Poseidon/Poseidon2.sol";
 import {Field} from "../../contracts/Poseidon/Field.sol";
+import {JubjubKeys} from "./JubjubKeys.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
-uint256 constant FR = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
-uint256 constant GEN_X = 1;
-uint256 constant GEN_Y = 17631683881184975370165255887551781615748388533673675138860;
+uint256 constant FR = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
 interface Vm {
     function warp(uint256) external;
@@ -98,7 +97,7 @@ library RefTree {
         }
     }
 
-    /// @dev Line-for-line the fold of Noir `lean_imt_inclusion_proof` and `foldPath` in `@hisoka/wallets`.
+    /// @dev Line-for-line the fold of `LeanRoot` in tree.circom and `foldPath` in `@hisoka/wallets`.
     function fold(
         bytes32 leaf,
         uint256 idx,
@@ -187,14 +186,16 @@ contract LazyPool {
                     6 hours
                 )
             ),
-            compliancePkX: GEN_X,
-            compliancePkY: GEN_Y,
+            compliancePkX: JubjubKeys.G_X,
+            compliancePkY: JubjubKeys.G_Y,
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
             upgrader: address(this),
             verifierRegistry: address(this),
-            hardPauser: address(0xBEEF)
+            hardPauser: address(0xBEEF),
+            complianceKeyVerifier: stub,
+            complianceKeyProof: ""
         });
         pool = DarkPool(
             address(

@@ -19,6 +19,7 @@ import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {RevertingVerifier} from "../../contracts/verifiers-stub/RevertingVerifier.sol";
+import {JubjubKeys} from "./JubjubKeys.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 /// @dev forge's invariant selector filter shape (forge-std StdInvariant.FuzzSelector).
@@ -48,7 +49,7 @@ uint256 constant QUEUE_DELAY = 24 hours;
 uint256 constant INSTANT = 1_000e18;
 uint256 constant DAILY = 4_000e18;
 uint256 constant MAX_VALUE = 3_000e18;
-uint256 constant SNARK_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
+uint256 constant SNARK_FIELD = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 /// @dev The rule kinds every rule withdraw replacement here declares: kind 1, the timelock.
 uint256 constant RULE_KINDS = 1 << 1;
 
@@ -1236,14 +1237,16 @@ contract ExitBudgetInvariant {
             splitVerifier: v[4],
             postingVerifier: v[5],
             keystore: original,
-            compliancePkX: 1,
-            compliancePkY: 17631683881184975370165255887551781615748388533673675138860,
+            compliancePkX: JubjubKeys.G_X,
+            compliancePkY: JubjubKeys.G_Y,
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: GUARDIAN,
             upgrader: address(this),
             verifierRegistry: address(registry),
-            hardPauser: COUNCIL
+            hardPauser: COUNCIL,
+            complianceKeyVerifier: address(new StubVerifier()),
+            complianceKeyProof: ""
         });
         pool = DarkPool(
             address(

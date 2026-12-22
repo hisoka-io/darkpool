@@ -15,6 +15,7 @@ import {IDarkPool} from "../../contracts/interfaces/IDarkPool.sol";
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING} from "../../contracts/libraries/CircuitIds.sol";
 import {StubStatements} from "./StubStatements.sol";
 import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
+import {JubjubKeys} from "./JubjubKeys.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 uint256 constant FEE_TOKEN_BPS = 50;
@@ -38,7 +39,7 @@ PoolVm constant VM = PoolVm(
  */
 contract DarkPoolHandler {
     uint256 internal constant FIELD =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     // Nullifiers are drawn from a deliberately tiny space so the fuzzer collides inside a single
     // run; a wide space would make a replay attempt statistically unreachable and the double-spend invariants
@@ -426,10 +427,6 @@ contract DarkPoolHandler {
 }
 
 contract DarkPoolInvariant {
-    uint256 internal constant GEN_X = 1;
-    uint256 internal constant GEN_Y =
-        17631683881184975370165255887551781615748388533673675138860;
-
     DarkPoolHandler internal handler;
     DarkPool internal pool;
     MockERC20 internal tokenA;
@@ -456,14 +453,16 @@ contract DarkPoolInvariant {
                     6 hours
                 )
             ),
-            compliancePkX: GEN_X,
-            compliancePkY: GEN_Y,
+            compliancePkX: JubjubKeys.G_X,
+            compliancePkY: JubjubKeys.G_Y,
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
             upgrader: address(this),
             verifierRegistry: address(this),
-            hardPauser: address(0xBEEF)
+            hardPauser: address(0xBEEF),
+            complianceKeyVerifier: stub,
+            complianceKeyProof: ""
         });
 
         address impl = address(new DarkPool());

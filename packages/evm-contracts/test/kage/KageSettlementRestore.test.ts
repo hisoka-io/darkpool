@@ -28,6 +28,7 @@ import {
   type OwnedNote,
   ownedNullifier,
   settleSide,
+  type SettleSide,
   type SpendChainView,
 } from "@hisoka/wallets/tx";
 import {
@@ -48,6 +49,7 @@ import {
   placed,
   proveSwap,
   registerKageCall,
+  type OwnSideWords,
   type Payee,
 } from "./kageChain";
 
@@ -60,6 +62,15 @@ const C_SECRET = 0x6b616766n;
 const PHRASE =
   "letter advice cage absurd amount doctor acoustic avoid letter advice cage above";
 const LOG_SPAN = 1_000;
+
+const ownWords = (s: SettleSide): OwnSideWords => ({
+  ephs: {
+    change: s.change.output.eph,
+    received: s.received.output.eph,
+    fee: s.fee.eph,
+  },
+  record: [s.record[0], s.record[1]],
+});
 
 describe("Kage settlement restored from the seed and the chain", function () {
   this.timeout(1_800_000);
@@ -172,48 +183,26 @@ describe("Kage settlement restored from the seed and the chain", function () {
       maker: m.owned,
       giveValue: 60n,
       receivedValue: 50n,
-      takerMinReturn: 45n,
-      makerMinReturn: 55n,
       takerFee: 2n,
       makerFee: 3n,
       solver,
       own: {
-        ephs: {
-          takerChange: takerSide.change.output.eph,
-          takerReceived: takerSide.received.output.eph,
-          makerReceived: makerSide.received.output.eph,
-          makerChange: makerSide.change.output.eph,
-          takerFee: takerSide.fee.eph,
-          makerFee: makerSide.fee.eph,
-        },
-        records: { taker: takerSide.record, maker: makerSide.record },
+        taker: ownWords(takerSide),
+        maker: ownWords(makerSide),
       },
     });
     expect(swap.outputs.map((o) => o.note)).to.deep.equal([
       takerSide.change.output.note,
       takerSide.received.output.note,
-      makerSide.received.output.note,
-      makerSide.change.output.note,
       takerSide.fee.note,
+      makerSide.change.output.note,
+      makerSide.received.output.note,
       makerSide.fee.note,
     ]);
-    await (
-      await govern(
-        chain,
-        await registerKageCall(chain, {
-          proof: swap.proof,
-          publicInputs: swap.publicInputs,
-        }),
-      )
-    ).wait();
+    await (await govern(chain, await registerKageCall(chain, swap))).wait();
     const indexes = await rp.land(
       "settleSwap",
-      chain.settlement.settleSwap(
-        swap.proof,
-        swap.publicInputs,
-        swap.maker,
-        swap.taker,
-      ),
+      chain.settlement.settleSwap(swap.taker, swap.maker),
     );
     const settled = placed(swap, indexes);
 
@@ -233,15 +222,15 @@ describe("Kage settlement restored from the seed and the chain", function () {
     const settle = history.actions[history.actions.length - 1];
     expect(settle.circuit).to.equal("settle");
     expect(settle.moduleRecords).to.deep.equal([
-      makerSide.record,
       takerSide.record,
+      makerSide.record,
     ]);
     expect(settle.outputs.map((o) => o.kind)).to.deep.equal([
       "self",
       "self",
-      "self",
-      "self",
       "fee",
+      "self",
+      "self",
       "fee",
     ]);
 
@@ -261,10 +250,10 @@ describe("Kage settlement restored from the seed and the chain", function () {
         .map((n) => n.spentIn),
     ).to.deep.equal([history.actions.length - 1, history.actions.length - 1]);
     expect(at("settlement")).to.deep.equal(
-      settled.slice(0, 4).map((o) => [o.index, o.note]),
+      [0, 1, 3, 4].map((i) => [settled[i].index, settled[i].note]),
     );
     expect(at("received")).to.deep.equal(
-      settled.slice(4).map((o) => [o.index, o.note]),
+      [2, 5].map((i) => [settled[i].index, settled[i].note]),
     );
     expect(
       restored.sent.map((x) => [
@@ -273,7 +262,7 @@ describe("Kage settlement restored from the seed and the chain", function () {
         x.opened.note.value,
       ]),
     ).to.deep.equal([
-      [settled[4].index, a2.address.viewX, 2n],
+      [settled[2].index, a2.address.viewX, 2n],
       [settled[5].index, a2.address.viewX, 3n],
     ]);
     expect(restored.nextAddress).to.equal(3n);

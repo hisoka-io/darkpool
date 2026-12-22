@@ -14,6 +14,7 @@ import {Keystore} from "../../contracts/keystore/Keystore.sol";
 import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW} from "../../contracts/libraries/CircuitIds.sol";
 import {StubStatements} from "./StubStatements.sol";
+import {JubjubKeys} from "./JubjubKeys.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 /// @dev The pool with the hash exit's pay path exposed, so the ledger's invariants see the hash-exit share of a window.
@@ -55,7 +56,7 @@ LedgerVm constant LEDGER_VM = LedgerVm(
     address(uint160(uint256(keccak256("hevm cheat code"))))
 );
 
-uint256 constant LEDGER_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
+uint256 constant LEDGER_FIELD = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
 /**
  * @dev Drives deposits, withdraws to plain and contract recipients, queue releases, limit changes and time against a
@@ -379,9 +380,6 @@ contract OutflowLedgerHandler {
 }
 
 contract OutflowLedgerInvariant {
-    uint256 internal constant GEN_X = 1;
-    uint256 internal constant GEN_Y =
-        17631683881184975370165255887551781615748388533673675138860;
     uint256 internal constant QUEUE_DELAY = 24 hours;
     uint256 internal constant INSTANT = 1_000e18;
     uint256 internal constant DAILY = 4_000e18;
@@ -408,14 +406,16 @@ contract OutflowLedgerInvariant {
                     6 hours
                 )
             ),
-            compliancePkX: GEN_X,
-            compliancePkY: GEN_Y,
+            compliancePkX: JubjubKeys.G_X,
+            compliancePkY: JubjubKeys.G_Y,
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: address(this),
             upgrader: address(this),
             verifierRegistry: address(this),
-            hardPauser: address(0xBEEF)
+            hardPauser: address(0xBEEF),
+            complianceKeyVerifier: stub,
+            complianceKeyProof: ""
         });
         pool = DarkPool(
             address(

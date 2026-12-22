@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import type { ContractTransactionResponse } from "ethers";
 import type {
-  SettlementControllerHarness,
+  PairControllerHarness,
   VerifierGasProbe,
 } from "../../typechain-types";
 import { keySpender } from "../helpers/noteActions";
@@ -10,6 +10,7 @@ import {
   KAGE_VERIFIER,
   deployKageChain,
   govern,
+  pairPreflight,
   payee,
   proveSwap,
   registerKageCall,
@@ -17,23 +18,20 @@ import {
 import { NO_BOUND } from "../helpers/settlementFixtures";
 import { deployVerifierAddress } from "../helpers/verifiers";
 
-// Standalone and env-gated: GAS_BENCH=1 npx hardhat test test/kage/KageSettlementGas.bench.ts (needs native bb for
-// the settle proof).
+// Standalone and env-gated: GAS_BENCH=1 npx hardhat test test/kage/KageSettlementGas.bench.ts.
 const run = process.env.GAS_BENCH ? describe : describe.skip;
 
 const INTRINSIC = 21_000n;
 // Ceilings, not targets: one real swap on a fresh pool (the two inputs at leaves 1 and 2, the six outputs at 3 to 8),
-// measured on the hardhat network plus 1%, rounded up to the next thousand (settleSwap 1,443,048, module checks
-// 20,942, verify 808,922, pool settle 398,608), with the settle body in the linked DarkPoolAdmin library, which keeps
-// DarkPool inside its bytecode budget. The two solver fee notes account for the step from the four-output
-// settlement: two more leaves in the pool settle, two fee-note events in the module, 18 more public words in calldata
-// and the verifier. Proof bytes differ per run and calldata prices zero and nonzero bytes differently, so a figure
-// moves by a few hundred gas. A breach is a regression to explain and re-pin deliberately, never a budget to widen.
+// measured on the hardhat network plus 1%, rounded up to the next thousand (settleSwap 1,359,715, module checks
+// 29,138, verify 875,822, pool settle 383,635). The verifier runs twice, once per side of 34 words. Proof bytes differ
+// per run and calldata prices zero and nonzero bytes differently, so a figure moves by a few hundred gas. A breach is a
+// regression to explain and re-pin deliberately, never a budget to widen.
 const GAS_CEILING = {
-  settleSwap: 1_458_000,
-  moduleChecks: 22_000,
-  verify: 818_000,
-  poolSettle: 403_000,
+  settleSwap: 1_374_000,
+  moduleChecks: 30_000,
+  verify: 885_000,
+  poolSettle: 388_000,
 };
 
 function calldataGas(data: string): bigint {
@@ -62,66 +60,58 @@ run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
       maker: await chain.rp.landDeposit("maker", maker, 80n, chain.assetB),
       giveValue: 60n,
       receivedValue: 50n,
-      takerMinReturn: 45n,
-      makerMinReturn: 55n,
       takerFee: 2n,
       makerFee: 3n,
       solver: await payee(0x5011e6n, 0x85011e6n),
     });
     await govern(chain, await registerKageCall(chain, swap));
     const harness = (await (
-      await ethers.getContractFactory("SettlementControllerHarness")
-    ).deploy(
-      chain.rp.addresses.pool,
-    )) as unknown as SettlementControllerHarness;
-    // A settle verifier serves one module, so the harness gets its own copy of the Kage verifier.
+      await ethers.getContractFactory("PairControllerHarness")
+    ).deploy(chain.rp.addresses.pool)) as unknown as PairControllerHarness;
+    // A pair verifier serves one module, so the harness gets its own copy of the Kage verifier.
     const harnessVerifier = await deployVerifierAddress(KAGE_VERIFIER);
+    const { a, b, other } = pairPreflight(swap);
     await govern(
       chain,
-      chain.registry.interface.encodeFunctionData("registerSettlementModule", [
+      chain.registry.interface.encodeFunctionData("registerPairModule", [
         await harness.getAddress(),
         harnessVerifier,
-        2,
-        6,
-        6,
         NO_BOUND,
         NO_BOUND,
-        swap.proof,
-        swap.publicInputs,
+        a,
+        b,
+        other,
       ]),
     );
     const probe = (await (
       await ethers.getContractFactory("VerifierGasProbe")
     ).deploy()) as unknown as VerifierGasProbe;
-    const verify = await probe.measure(
-      chain.kageVerifier,
-      swap.proof,
-      swap.publicInputs,
-    );
+    let verify = 0n;
+    for (const s of [a, b])
+      verify += await probe.measure(
+        chain.kageVerifier,
+        s.proof,
+        s.publicInputs,
+      );
 
     const snapshot = await ethers.provider.send("evm_snapshot", []);
-    const pool = await measure(harness.settle(swap.proof, swap.publicInputs));
+    const pool = await measure(harness.settlePair(a, b));
     await ethers.provider.send("evm_revert", [snapshot]);
     const real = await measure(
-      chain.settlement.settleSwap(
-        swap.proof,
-        swap.publicInputs,
-        swap.maker,
-        swap.taker,
-      ),
+      chain.settlement.settleSwap(swap.taker, swap.maker),
     );
     expect(await chain.rp.pool.getNextLeafIndex()).to.equal(9n);
 
     const moduleChecks = real.execution - pool.execution;
     const poolSettle = pool.execution - verify;
     const rows: [string, bigint][] = [
-      ["settleSwap total (real proof, outputs at leaves 3..8)", real.total],
+      ["settleSwap total (real proofs, outputs at leaves 3..8)", real.total],
       ["  intrinsic", INTRINSIC],
-      ["  calldata (proof, 61 public words, two sides)", real.calldata],
+      ["  calldata (two proofs of 34 public words each)", real.calldata],
       ["  execution", real.execution],
-      ["module checks (settleSwap exec - bare settle exec)", moduleChecks],
-      ["verify (generated verifier, measured in a probe)", verify],
-      ["pool settle without verify (bare settle exec - verify)", poolSettle],
+      ["module checks (settleSwap exec - bare settlePair exec)", moduleChecks],
+      ["verify (both sides, measured in a probe)", verify],
+      ["pool settle without verify (bare settlePair - verify)", poolSettle],
     ];
     console.log(
       "\n" +

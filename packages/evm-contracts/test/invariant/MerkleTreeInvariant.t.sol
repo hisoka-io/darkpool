@@ -9,10 +9,10 @@ import {MerkleTreeLib} from "../../contracts/libraries/MerkleTreeLib.sol";
 contract MerkleTreeHandler {
     using MerkleTreeLib for MerkleTreeLib.Tree;
 
-    // BN254 scalar field modulus; leaves are reduced into it so Field.toField accepts them (a raw bytes32 is
+    // BLS12-381 scalar field modulus; leaves are reduced into it so Field.toField accepts them (a raw bytes32 is
     // out of range ~half the time), letting the fuzzer land real inserts instead of reverting at the field check.
     uint256 internal constant FIELD =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     MerkleTreeLib.Tree internal tree;
     MerkleTreeLib.Checkpoint internal cp;

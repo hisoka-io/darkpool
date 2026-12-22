@@ -14,6 +14,7 @@ import {SecondProofTestVerifier} from "../../contracts/test/SecondProofTestVerif
 import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
 import {CIRCUIT_DEPOSIT, CIRCUIT_DUAL_PROOF, CIRCUIT_POSTING, CIRCUIT_WITHDRAW} from "../../contracts/libraries/CircuitIds.sol";
 import {StubStatements} from "./StubStatements.sol";
+import {JubjubKeys} from "./JubjubKeys.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 interface GuardsVm {
@@ -38,10 +39,8 @@ abstract contract GuardsFixture {
     GuardsVm internal constant vm =
         GuardsVm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    uint256 internal constant GEN_Y =
-        17631683881184975370165255887551781615748388533673675138860;
     uint256 internal constant FIELD =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
     uint256 internal constant QUEUE_DELAY = 24 hours;
     uint256 internal constant INSTANT = 1_000e18;
     uint256 internal constant DAILY = 4_000e18;
@@ -109,14 +108,16 @@ abstract contract GuardsFixture {
                     6 hours
                 )
             ),
-            compliancePkX: 1,
-            compliancePkY: GEN_Y,
+            compliancePkX: JubjubKeys.G_X,
+            compliancePkY: JubjubKeys.G_Y,
             initialAdminDelay: 0,
             initialAdmin: address(this),
             pauser: GUARDIAN,
             upgrader: address(this),
             verifierRegistry: address(registry),
-            hardPauser: COUNCIL
+            hardPauser: COUNCIL,
+            complianceKeyVerifier: stub,
+            complianceKeyProof: ""
         });
         pool = DarkPool(
             address(
