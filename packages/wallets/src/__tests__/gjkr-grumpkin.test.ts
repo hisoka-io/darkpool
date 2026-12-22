@@ -123,7 +123,7 @@ async function frostSign(
   const gpk = keys[0].groupKey;
   const rounds = new Map<
     bigint,
-    { nonces: NonceHandle; commitment: Commitment<AffinePoint> }
+    { nonces: NonceHandle<AffinePoint>; commitment: Commitment<AffinePoint> }
   >();
   for (const id of signers) {
     const key = keys.find((k) => k.id === id);
@@ -153,6 +153,7 @@ async function frostSign(
         gpk,
         msg,
         commitments,
+        T,
       ),
       publicShare,
     });

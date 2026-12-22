@@ -7,7 +7,7 @@
 declare -A VITEST_PASSED=(
   [circuits-circom]=1753
   [howl-protocol]=122
-  [wallets]=478
+  [wallets]=479
   [adaptors]=68
   [prover]=111
   [wallet-runtime]=83

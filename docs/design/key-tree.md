@@ -435,7 +435,11 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
 **Creation and the binding.** The members run the per-party GJKR (`frost/gjkrGrumpkin.ts`). GJKR assumes a reliable
 broadcast, so each member hashes everything it saw broadcast (`gjkrTranscriptDigest`) and the members compare digests
 (`gjkrAssertAgreement`) before the key is used: a dealer that shows two members different commitment vectors passes
-every share check and is caught only here. Each member also broadcasts its fresh copy key `GCK_i` in that round. The
+every share check and is caught only here. GJKR gives a uniformly random group key when `n >= 2t - 1` (2-of-3, 3-of-5):
+`t` honest members then check each reveal, which fixes the dealer's polynomial. A smaller group, such as 2-of-2, keeps
+every share secret and signs the same way, and there the member that reveals last can still pick its part of the key
+after it sees the others' and so steer the key's value, without learning its secret. A group that wants a key no
+member can steer takes `n >= 2t - 1`. Each member also broadcasts its fresh copy key `GCK_i` in that round. The
 creator then draws `s_g` and builds one post
 (`createGroupPost`): the group key, the threshold, the agreed transcript digest, `H_GROUP_SECRET([s_g, gpk.x, gpk.y])`,
 the points `NK_g = nk_g * G` and `V_g = v_g * G`, and one sealed copy per member. The quorum signs, with the group key,

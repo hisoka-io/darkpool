@@ -70,7 +70,7 @@ async function frostSign(
   const msg = encodeGrumpkinMessage(m);
   const rounds = new Map<
     bigint,
-    { nonces: NonceHandle; commitment: Commitment<AffinePoint> }
+    { nonces: NonceHandle<AffinePoint>; commitment: Commitment<AffinePoint> }
   >();
   for (const id of signers) {
     const share = shares.get(id);
@@ -94,7 +94,16 @@ async function frostSign(
       throw new Error(`signer ${id} lost its round`);
     partials.push({
       id,
-      z: await signShare(cs, id, round.nonces, share, gpk, msg, commitments),
+      z: await signShare(
+        cs,
+        id,
+        round.nonces,
+        share,
+        gpk,
+        msg,
+        commitments,
+        signers.length,
+      ),
       publicShare: cs.scalarMul(share, GENERATOR),
     });
   }
@@ -314,6 +323,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       gpk,
       msg,
       commitments,
+      2,
     );
     const z2 = await signShare(
       cs,
@@ -323,6 +333,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       gpk,
       msg,
       commitments,
+      2,
     );
     const p1 = {
       id: 1n,
@@ -352,7 +363,16 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       coordinatorAggregate(cs, R, gpk, msg, commitments, [p1], 2),
     ).rejects.toThrow(/below threshold/);
     await expect(
-      signShare(cs, 1n, r1.nonces, shares.get(1n) ?? 0n, gpk, msg, commitments),
+      signShare(
+        cs,
+        1n,
+        r1.nonces,
+        shares.get(1n) ?? 0n,
+        gpk,
+        msg,
+        commitments,
+        2,
+      ),
     ).rejects.toThrow(/nonce reused/);
     const sig = await coordinatorAggregate(
       cs,
@@ -369,6 +389,42 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     expect(
       await schnorrVerify(p1.publicShare, circuitSignature(sig), KAT_MESSAGE),
     ).toBe(false);
+  });
+
+  it("a signer answers only a list of at least the threshold that holds its own commitment once", async () => {
+    const shares = dealerShares(GROUP_SECRET, A1, IDS);
+    const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
+    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const share1 = shares.get(1n) ?? 0n;
+    const r1 = await commit(cs, 1n, share1, rand32(), rand32());
+    const stale = await commit(cs, 1n, share1, rand32(), rand32());
+    const r2 = await commit(cs, 2n, shares.get(2n) ?? 0n, rand32(), rand32());
+    const c1 = r1.commitment;
+    const c2 = r2.commitment;
+    const sign = (id: bigint, list: Commitment<AffinePoint>[], t: number) =>
+      signShare(cs, id, r1.nonces, share1, gpk, msg, list, t);
+    const notOwn = /does not hold signer \d+'s own commitment/;
+    await expect(sign(1n, [stale.commitment, c2], 2)).rejects.toThrow(notOwn);
+    await expect(sign(1n, [{ ...c1, D: c2.D }, c2], 2)).rejects.toThrow(notOwn);
+    await expect(sign(1n, [{ ...c1, E: c2.E }, c2], 2)).rejects.toThrow(notOwn);
+    await expect(sign(2n, [c1, c2], 2)).rejects.toThrow(notOwn);
+    await expect(sign(1n, [c2, { ...c2, id: 3n }], 2)).rejects.toThrow(notOwn);
+    await expect(sign(1n, [c1], 2)).rejects.toThrow(/1 signers .* below thr/);
+    await expect(sign(1n, [c1, c1], 2)).rejects.toThrow(/appears twice/);
+    for (const t of [0, 1.5, Number.NaN])
+      await expect(sign(1n, [c1, c2], t)).rejects.toThrow(/positive integer/);
+    const z = await sign(1n, [c1, c2], 2);
+    expect(
+      await verifySignatureShare(
+        cs,
+        1n,
+        z,
+        cs.scalarMul(share1, GENERATOR),
+        gpk,
+        msg,
+        [c1, c2],
+      ),
+    ).toBe(true);
   });
 
   it("rejects identity, off-curve and duplicated commitments before hashing them", async () => {
@@ -452,7 +508,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     );
     const partial = async (
       id: bigint,
-      round: { nonces: NonceHandle },
+      round: { nonces: NonceHandle<AffinePoint> },
     ): Promise<{ id: bigint; z: bigint; publicShare: AffinePoint }> => ({
       id,
       z: await signShare(
@@ -463,6 +519,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
         gpk,
         msg,
         commitments,
+        2,
       ),
       publicShare: cs.scalarMul(shares.get(id) ?? 0n, GENERATOR),
     });

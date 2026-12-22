@@ -100,7 +100,7 @@ export async function localFrostSign(
   if (msg === undefined) throw new Error("no signers");
   const rounds = new Map<
     bigint,
-    { nonces: NonceHandle; commitment: Commitment<AffinePoint> }
+    { nonces: NonceHandle<AffinePoint>; commitment: Commitment<AffinePoint> }
   >();
   for (const id of signers) {
     const key = keys.find((k) => k.id === id);
@@ -123,7 +123,16 @@ export async function localFrostSign(
       throw new Error(`signer ${id} lost its round state`);
     partials.push({
       id,
-      z: await signShare(cs, id, round.nonces, key.share, gpk, m, commitments),
+      z: await signShare(
+        cs,
+        id,
+        round.nonces,
+        key.share,
+        gpk,
+        m,
+        commitments,
+        threshold,
+      ),
       publicShare,
     });
   }

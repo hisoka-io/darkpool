@@ -3,6 +3,9 @@
 // phase 1 Pedersen VSS fixes QUAL before any a_i0 * G is public, phase 2 extracts the Feldman values. A phase-2
 // cheater aborts the run and is named (no secret is reconstructed). Each extracted a_i0 carries a Schnorr proof of
 // possession bound to the group context (RFC 9591 Appendix C PoP). Pending outside cryptographer review.
+// The paper's uniform group key needs n >= 2t - 1, so that t honest members check each phase-2 reveal. Below that
+// (2-of-2, 3-of-3) the member that reveals last can still pick its a_i0 after seeing the others' reveals and steer the
+// group key's value, without learning its secret.
 
 import { Fr } from "../crypto/fields.js";
 import {
