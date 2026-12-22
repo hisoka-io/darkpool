@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_DUAL_PROOF, KEYSTORE_SLOT, RULE_BIT, isCircuit, isSuspendable, moduleContextIndex, moduleStatementLength, pairingKeyWord, proofWindow, statementLength, MODULE_OUTPUT_WORDS} from "./CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_DUAL_PROOF, KEYSTORE_SLOT, RULE_BIT, isCircuit, isSuspendable, pairingKeyWord, proofWindow, statementLength} from "./CircuitIds.sol";
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
@@ -13,7 +13,6 @@ import {IAdaptor} from "../interfaces/IAdaptor.sol";
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 import {IWithdrawRecipient} from "../interfaces/IWithdrawRecipient.sol";
 import {Delegation} from "./Delegation.sol";
-import {NO_BOUND} from "../interfaces/IDarkPoolSettlement.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";
 import {OutflowLedger} from "./OutflowLedger.sol";
 import {Poseidon2} from "../Poseidon/Poseidon2.sol";
@@ -30,11 +29,10 @@ interface IExitSwitchRegistry {
 
 /**
  * @title DarkPoolAdmin
- * @notice DarkPool's cold code: initialization, verifier-slot writes, settlement-module
- *         and asset-policy administration, compliance-key and hook-root rotation, the hard-pause bookkeeping and the
- *         kernel freeze; and the per-action statement checks every entrypoint shares
- *         (bound parameters, root time, keystore root, hook root). Kept out of the pool's runtime code for EIP-170
- *         room.
+ * @notice DarkPool's cold code: initialization, verifier-slot writes, asset-policy administration, compliance-key
+ *         and hook-root rotation, the hard-pause bookkeeping and the kernel freeze; and the per-action statement
+ *         checks every entrypoint shares (bound parameters, root time, keystore root, hook root). Kept out of the
+ *         pool's runtime code for EIP-170 room; settlement modules live in DarkPoolModules.
  * @dev A linked public library: DarkPool delegatecalls it from entrypoints that have already checked the caller's
  *      role, so it writes the pool's own namespaced storage, keeps the caller's msg.sender, and its events and
  *      errors come from the pool's address with the pool's declarations. It holds no state and no owner; a change
@@ -44,9 +42,6 @@ library DarkPoolAdmin {
     using MerkleTreeLib for MerkleTreeLib.Tree;
     using SafeERC20 for IERC20;
 
-    uint256 private constant MAX_MODULE_NULLIFIERS = 16;
-    uint256 private constant MAX_MODULE_OUTPUTS = 16;
-    uint256 private constant MAX_MODULE_EXTRAS = 8;
     /// @dev Cores one adaptor spend may complete: each one costs a posting proof, and its asset a balance read.
     uint256 private constant MAX_COMPLETION_CORES = 4;
 
@@ -63,9 +58,9 @@ library DarkPoolAdmin {
     bytes32 private constant GENESIS_DOMAIN_TAG =
         keccak256("hisoka.darkpool.genesis");
 
-    /// @dev `encodedParams` is the ABI encoding of DarkPool.InitParams. Wires the six circuit verifiers and the
-    ///      keystore, seeds compliance key version 1, then initializes the tree, seeds the genesis leaf at index 0 and
-    ///      saves the first checkpoint. The hook root starts at zero.
+    /// @dev `encodedParams` is the ABI encoding of DarkPool.InitParams. Wires the six circuit verifiers, the keystore
+    ///      and the compliance key verifier, seeds compliance key version 1 under its proof, then initializes the
+    ///      tree, seeds the genesis leaf at index 0 and saves the first checkpoint. The hook root starts at zero.
     function initializePool(
         bytes calldata encodedParams,
         DarkPool.VerifierStorage storage v,
@@ -94,6 +89,9 @@ library DarkPoolAdmin {
         if (p.keystore == address(0)) revert DarkPool.ZeroAddress();
         if (p.keystore.code.length == 0) revert DarkPool.KeystoreHasNoCode();
         ctx.keystore = p.keystore;
+        requireVerifierCode(p.complianceKeyVerifier);
+        c.keyVerifier = p.complianceKeyVerifier;
+        emit DarkPool.ComplianceKeyVerifierSet(p.complianceKeyVerifier);
 
         v.registry = p.verifierRegistry;
         // A registry that names a council gets it as the one hard pauser, so bindPool's check that the council holds
@@ -104,7 +102,13 @@ library DarkPoolAdmin {
         );
         if (named && p.hardPauser != council)
             revert ExitControls.HardPauserNotCouncil(p.hardPauser, council);
-        rotateComplianceKey(c, p.compliancePkX, p.compliancePkY, overlap);
+        _rotateComplianceKey(
+            c,
+            p.compliancePkX,
+            p.compliancePkY,
+            p.complianceKeyProof,
+            overlap
+        );
 
         tree.init(MERKLE_TREE_DEPTH);
         bytes32 genesis = _genesisLeaf();
@@ -113,19 +117,57 @@ library DarkPoolAdmin {
         emit DarkPool.GenesisSeeded(block.chainid, genesis);
     }
 
+    /// @dev DarkPool's administration calls outside the settlement modules, whose roles the pool has checked: `data`
+    ///      is the whole call. rotateComplianceKey's arguments are the new key and a proof of its compliance_key
+    ///      statement.
+    function administer(
+        bytes calldata data,
+        DarkPool.VerifierStorage storage v,
+        ExitControls.ExitStorage storage $,
+        DarkPool.ContextStorage storage c,
+        DarkPool.ComplianceStorage storage cs,
+        DarkPool.AssetPolicyStorage storage a,
+        uint64 keyOverlap,
+        uint64 hookOverlap
+    ) external {
+        bytes4 selector = bytes4(data);
+        bytes calldata args = data[4:];
+        if (selector == DarkPool.setVerifier.selector) {
+            (uint256 circuitId, address newVerifier) = abi.decode(
+                args,
+                (uint256, address)
+            );
+            _setVerifierSlot(v, $, c, circuitId, newVerifier);
+        } else if (selector == DarkPool.failoverKeystore.selector) {
+            _failoverKeystore($, abi.decode(args, (address)));
+        } else if (selector == DarkPool.rotateComplianceKey.selector) {
+            (uint256 newX, uint256 newY, bytes memory proof) = abi.decode(
+                args,
+                (uint256, uint256, bytes)
+            );
+            _rotateComplianceKey(cs, newX, newY, proof, keyOverlap);
+        } else if (selector == DarkPool.revokePreviousComplianceKey.selector) {
+            _revokePreviousComplianceKey(cs);
+        } else if (selector == DarkPool.setHookRoot.selector) {
+            _setHookRoot(c, abi.decode(args, (uint256)), hookOverlap);
+        } else if (selector == DarkPool.setAssetPolicy.selector) {
+            _setAssetPolicy(a, abi.decode(args, (address)));
+        } else revert DarkPool.UnknownSelector(selector);
+    }
+
     /// @dev The zero address suspends an exit circuit or the second proof. Any other write to such a slot must be
     ///      the calling registry's live verifier for it, which refuses a registry that holds an exit shut by swapping
     ///      in a reverting verifier on its own clock; for the second proof, a registry with no live verifier (the
     ///      governor's removal) empties the slot, so no second proof is required. Such a write to a suspended slot
     ///      (the registry's lift, a replacement's activation, the removal) reopens it, and ends the episode when that
     ///      was the last closure running in it.
-    function setVerifier(
+    function _setVerifierSlot(
         DarkPool.VerifierStorage storage v,
         ExitControls.ExitStorage storage $,
         DarkPool.ContextStorage storage c,
         uint256 circuitId,
         address newVerifier
-    ) external {
+    ) private {
         if (circuitId == KEYSTORE_SLOT) {
             _adoptKeystore($, c, newVerifier);
             return;
@@ -302,30 +344,37 @@ library DarkPoolAdmin {
         DarkPool.ContextStorage storage c,
         address keystore
     ) private view {
-        _requirePartyWords(pi, 0, pi[rootIndex], tree, c, keystore);
+        requirePartyWords(
+            uint256(pi[1]),
+            pi[2],
+            uint256(pi[3]),
+            pi[rootIndex],
+            tree,
+            c,
+            keystore
+        );
         _requireProofWindow(circuitId, uint64(uint256(pi[1])));
     }
 
-    /// @dev One party's time word, ks_root and hook_root, at `at + 1`, `at + 2` and `at + 3`, over `root`.
-    function _requirePartyWords(
-        bytes32[] calldata pi,
-        uint256 at,
+    /// @dev One party's time word, ks_root and hook_root over `root`.
+    function requirePartyWords(
+        uint256 timeWord,
+        bytes32 ksRoot,
+        uint256 hook,
         bytes32 root,
         MerkleTreeLib.Tree storage tree,
         DarkPool.ContextStorage storage c,
         address keystore
-    ) private view {
+    ) internal view {
         uint256 stamp = tree.rootStamps[root];
         if (stamp == 0) revert DarkPool.InvalidRoot();
-        uint256 timeWord = uint256(pi[at + 1]);
         if (
             timeWord >> 128 != 0 ||
             timeWord >> 64 != stamp >> MerkleTreeLib.STAMP_TIME_SHIFT
         ) revert DarkPool.RootTimeMismatch(root, timeWord);
 
-        IKeystore(keystore).requireSpendable(pi[at + 2], uint64(timeWord));
+        IKeystore(keystore).requireSpendable(ksRoot, uint64(timeWord));
 
-        uint256 hook = uint256(pi[at + 3]);
         if (
             hook != c.hookRoot &&
             (hook != c.previousHookRoot ||
@@ -348,7 +397,7 @@ library DarkPoolAdmin {
         DarkPool.ComplianceStorage storage c,
         bytes32 px,
         bytes32 py
-    ) public view {
+    ) internal view {
         if (uint256(px) == c.pkX && uint256(py) == c.pkY) return;
         if (
             block.timestamp < c.previousExpiresAt &&
@@ -356,43 +405,6 @@ library DarkPoolAdmin {
             uint256(py) == c.previousY
         ) return;
         revert DarkPool.ComplianceKeyStale(c.version, c.pkX, c.pkY);
-    }
-
-    /// @dev A module statement against this pool's state (layout: CircuitIds.moduleStatementLength): its length, then
-    ///      for every party the spend words a spend statement carries (root time, keystore root and hook root over
-    ///      the one note root) and the module's rule on that party's proof time, and the compliance key at [4,5].
-    ///      The bound hashes are the module's to check: it alone knows the actions they commit to. Returns where the
-    ///      nullifiers start. The proof times come from the prover and may be near 2^64, so the bounds use
-    ///      subtraction only.
-    function _requireModuleStatement(
-        bytes32[] calldata pi,
-        DarkPool.SettlementModule memory m,
-        MerkleTreeLib.Tree storage tree,
-        DarkPool.ContextStorage storage c,
-        DarkPool.ComplianceStorage storage cs,
-        address keystore
-    ) private view returns (uint256 nullifiers) {
-        uint256 k = m.nullifierCount;
-        if (pi.length != moduleStatementLength(k, m.outputCount, m.extraCount))
-            revert DarkPool.InvalidInputsLength();
-        nullifiers = moduleContextIndex(k) + m.extraCount;
-        bytes32 root = pi[nullifiers + k];
-        for (uint256 p; p < k; ++p) {
-            uint256 at = moduleContextIndex(p);
-            _requirePartyWords(pi, at, root, tree, c, keystore);
-            uint256 ts = uint64(uint256(pi[at + 1]));
-            if (
-                m.maxPast != NO_BOUND &&
-                ts < block.timestamp &&
-                block.timestamp - ts > m.maxPast
-            ) revert DarkPool.TimestampInvalid();
-            if (
-                m.maxFuture != NO_BOUND &&
-                ts > block.timestamp &&
-                ts - block.timestamp > m.maxFuture
-            ) revert DarkPool.TimestampInvalid();
-        }
-        requireComplianceKey(cs, pi[4], pi[5]);
     }
 
     /// @dev A contract recipient must affirm THIS pull. Proving it is merely the caller is not enough: an adaptor
@@ -446,73 +458,12 @@ library DarkPoolAdmin {
         );
     }
 
-    /// @dev DarkPool.settle for the module `msg.sender` controls: its registration, its statement's context
-    ///      (_requireModuleStatement), canonical words and proof, then the nullifiers from the first, then each output
-    ///      note (leaf, eph_pub.x, 5-word ciphertext) after the root, then ModuleSettled. Returns the bound hash and
-    ///      pairing key the pool keeps as its last action.
-    function settle(
-        bytes calldata proof,
-        bytes32[] calldata pi,
-        DarkPool.SettlementStorage storage s,
-        MerkleTreeLib.Tree storage tree,
-        DarkPool.NullifierStorage storage nf,
-        DarkPool.ContextStorage storage c,
-        DarkPool.ComplianceStorage storage cs,
-        address keystore
-    ) external returns (uint256, uint256) {
-        DarkPool.SettlementModule memory m = s.modules[msg.sender];
-        if (m.verifier == address(0)) revert DarkPool.UnknownModule(msg.sender);
-        if (!m.active) revert DarkPool.ModuleNotActive(msg.sender);
-        uint256 first = _requireModuleStatement(pi, m, tree, c, cs, keystore);
-        _verifyCanonical(m.verifier, proof, pi);
-
-        _settleEffects(pi, first, m.nullifierCount, m.outputCount, tree, nf);
-        return (uint256(pi[0]), uint256(pi[first]));
-    }
-
-    function _settleEffects(
-        bytes32[] calldata pi,
-        uint256 first,
-        uint256 nullifierCount,
-        uint256 outputCount,
-        MerkleTreeLib.Tree storage tree,
-        DarkPool.NullifierStorage storage nf
-    ) private {
-        uint256 rootIndex = first + nullifierCount;
-        for (uint256 i = first; i < rootIndex; ++i) {
-            bytes32 nullifier = pi[i];
-            if (nf.isNullifierSpent[nullifier])
-                revert DarkPool.NullifierAlreadySpent();
-            nf.isNullifierSpent[nullifier] = true;
-            emit DarkPool.NullifierSpent(nullifier);
-        }
-        uint256 firstLeafIndex = tree.nextLeafIndex;
-        uint256 end = rootIndex + 1 + MODULE_OUTPUT_WORDS * outputCount;
-        for (uint256 b = rootIndex + 1; b < end; b += MODULE_OUTPUT_WORDS) {
-            bytes32 leaf = pi[b];
-            bytes32[5] memory ct = [
-                pi[b + 2],
-                pi[b + 3],
-                pi[b + 4],
-                pi[b + 5],
-                pi[b + 6]
-            ];
-            emit DarkPool.NewNote(
-                tree.insert(leaf),
-                leaf,
-                uint256(pi[b + 1]),
-                ct
-            );
-        }
-        emit DarkPool.ModuleSettled(msg.sender, firstLeafIndex, outputCount);
-    }
-
-    /// @dev DarkPool._verifyProof: every word a BN254 field element, then the verifier's answer.
-    function _verifyCanonical(
+    /// @dev DarkPool._verifyProof: every word a field element, then the verifier's answer.
+    function verifyCanonical(
         address verifier,
         bytes memory proof,
         bytes32[] memory pi
-    ) private view {
+    ) internal view {
         for (uint256 w; w < pi.length; ++w) {
             if (uint256(pi[w]) >= NoteLib.FR)
                 revert DarkPool.NonCanonicalField();
@@ -614,7 +565,7 @@ library DarkPoolAdmin {
         requireComplianceKey(cs, pi[1], pi[2]);
         if (uint256(pi[3]) != core)
             revert DarkPool.PostingCoreMismatch(k, bytes32(core), pi[3]);
-        _verifyCanonical(verifier, p.proof, pi);
+        verifyCanonical(verifier, p.proof, pi);
     }
 
     /// @dev The one token-entry path, for deposits and escrows: the asset policy, then an exact pull from the caller,
@@ -886,10 +837,10 @@ library DarkPoolAdmin {
     ///      and suspension of that episode, and lapses with it. The registry passes only its governor-set standby; a
     ///      later call in the same episode replaces the successor. Before the kernel freeze the base keystore changes
     ///      only through an implementation upgrade; after it, through the registry's standby adoption.
-    function failoverKeystore(
+    function _failoverKeystore(
         ExitControls.ExitStorage storage $,
         address successor
-    ) external {
+    ) private {
         if (successor.code.length == 0) revert DarkPool.KeystoreHasNoCode();
         uint256 until = OutflowLedger.openClosure($);
         $.failoverKeystore = successor;
@@ -931,99 +882,33 @@ library DarkPoolAdmin {
         return (true, address(uint160(word)));
     }
 
-    /// @dev `encodedArgs` is the ABI encoding of DarkPool.registerSettlementModule's arguments.
-    function registerSettlementModule(
-        DarkPool.SettlementStorage storage s,
-        bytes calldata encodedArgs
-    ) external {
-        (
-            address controller,
-            address moduleVerifier,
-            uint8 nullifierCount,
-            uint8 outputCount,
-            uint8 extraCount,
-            uint32 maxPast,
-            uint32 maxFuture
-        ) = abi.decode(
-                encodedArgs,
-                (address, address, uint8, uint8, uint8, uint32, uint32)
-            );
-        if (controller == address(0)) revert DarkPool.ZeroAddress();
-        // An EOA controller would reduce the module gate to whoever holds that key.
-        if (controller.code.length == 0) revert DarkPool.ControllerHasNoCode();
-        if (s.modules[controller].verifier != address(0))
-            revert DarkPool.ModuleAlreadyRegistered(controller);
-        requireVerifierCode(moduleVerifier);
-        // A module that consumes no note would be a pure mint.
-        if (
-            nullifierCount == 0 ||
-            nullifierCount > MAX_MODULE_NULLIFIERS ||
-            outputCount == 0 ||
-            outputCount > MAX_MODULE_OUTPUTS ||
-            extraCount > MAX_MODULE_EXTRAS
-        ) revert DarkPool.InvalidModuleLayout();
-
-        s.modules[controller] = DarkPool.SettlementModule({
-            verifier: moduleVerifier,
-            nullifierCount: nullifierCount,
-            outputCount: outputCount,
-            extraCount: extraCount,
-            maxPast: maxPast,
-            maxFuture: maxFuture,
-            active: true
-        });
-        emit DarkPool.ModuleRegistered(
-            controller,
-            moduleVerifier,
-            nullifierCount,
-            outputCount,
-            extraCount,
-            maxPast,
-            maxFuture
-        );
+    /// @dev The compliance_key statement [x, y] under the verifier set at initialize: the point has prime order.
+    ///      On the curve is not enough: Jubjub has cofactor 8 and every circuit refuses a key outside the prime-order
+    ///      subgroup, so such a key would stop every mint and spend until the next rotation.
+    function _requireKeyProof(
+        address verifier,
+        uint256 x,
+        uint256 y,
+        bytes memory proof
+    ) private view {
+        bytes32[] memory statement = new bytes32[](2);
+        statement[0] = bytes32(x);
+        statement[1] = bytes32(y);
+        if (!IProofVerifier(verifier).verify(proof, statement))
+            revert DarkPool.InvalidComplianceKeyProof();
     }
 
-    function setModuleVerifier(
-        DarkPool.SettlementStorage storage s,
-        address controller,
-        address newVerifier
-    ) external {
-        DarkPool.SettlementModule storage m = _registeredModule(s, controller);
-        requireVerifierCode(newVerifier);
-        m.verifier = newVerifier;
-        emit DarkPool.ModuleVerifierUpdated(controller, newVerifier);
-    }
-
-    function disableModule(
-        DarkPool.SettlementStorage storage s,
-        address controller
-    ) external {
-        DarkPool.SettlementModule storage m = _registeredModule(s, controller);
-        if (!m.active) revert DarkPool.ModuleAlreadyDisabled(controller);
-        m.active = false;
-        emit DarkPool.ModuleDisabled(controller, msg.sender);
-    }
-
-    function enableModule(
-        DarkPool.SettlementStorage storage s,
-        address controller
-    ) external {
-        DarkPool.SettlementModule storage m = _registeredModule(s, controller);
-        if (m.active) revert DarkPool.ModuleAlreadyEnabled(controller);
-        m.active = true;
-        emit DarkPool.ModuleEnabled(controller);
-    }
-
-    /// @dev Also seeds version 1 at initialize, where the fresh namespace holds version 0. Public so
-    ///      initializePool reaches it with a jump.
-    function rotateComplianceKey(
+    /// @dev Also seeds version 1 at initialize, where the fresh namespace holds version 0.
+    function _rotateComplianceKey(
         DarkPool.ComplianceStorage storage c,
         uint256 newX,
         uint256 newY,
+        bytes memory proof,
         uint64 overlap
-    ) public {
-        if (!NoteLib.isOnGrumpkin(newX, newY))
+    ) private {
+        if (!NoteLib.isOnJubjub(newX, newY))
             revert DarkPool.InvalidComplianceKeyPoint();
+        _requireKeyProof(c.keyVerifier, newX, newY, proof);
         if (block.timestamp < c.previousExpiresAt)
             revert DarkPool.ComplianceKeyOverlapActive(c.previousExpiresAt);
         uint256 oldVersion = c.version;
@@ -1042,11 +927,11 @@ library DarkPoolAdmin {
 
     /// @dev The previous root stays accepted for `overlap`; a change while an overlap runs is refused, so two roots
     ///      are the most a spend ever has to choose between.
-    function setHookRoot(
+    function _setHookRoot(
         DarkPool.ContextStorage storage ctx,
         uint256 newRoot,
         uint64 overlap
-    ) external {
+    ) private {
         if (newRoot >= NoteLib.FR) revert DarkPool.NonCanonicalField();
         uint256 current = ctx.hookRoot;
         if (newRoot == current) revert DarkPool.HookRootUnchanged();
@@ -1060,19 +945,19 @@ library DarkPoolAdmin {
         emit DarkPool.HookRootChanged(current, newRoot, expiresAt);
     }
 
-    function revokePreviousComplianceKey(
+    function _revokePreviousComplianceKey(
         DarkPool.ComplianceStorage storage c
-    ) external {
+    ) private {
         if (block.timestamp >= c.previousExpiresAt)
             revert DarkPool.NoComplianceKeyOverlap();
         c.previousExpiresAt = uint64(block.timestamp);
         emit DarkPool.PreviousComplianceKeyRevoked(c.version - 1);
     }
 
-    function setAssetPolicy(
+    function _setAssetPolicy(
         DarkPool.AssetPolicyStorage storage a,
         address newPolicy
-    ) external {
+    ) private {
         if (newPolicy != address(0) && newPolicy.code.length == 0)
             revert DarkPool.AssetPolicyHasNoCode();
         emit DarkPool.AssetPolicyUpdated(a.policy, newPolicy);
@@ -1113,13 +998,5 @@ library DarkPoolAdmin {
         inputs[0] = Field.toField(domain);
         inputs[1] = Field.toField(block.chainid);
         return Field.toBytes32(Poseidon2.hash(inputs));
-    }
-
-    function _registeredModule(
-        DarkPool.SettlementStorage storage s,
-        address controller
-    ) private view returns (DarkPool.SettlementModule storage m) {
-        m = s.modules[controller];
-        if (m.verifier == address(0)) revert DarkPool.UnknownModule(controller);
     }
 }

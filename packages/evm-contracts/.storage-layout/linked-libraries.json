@@ -1,11 +1,15 @@
 {
   "DarkPool": {
     "DarkPoolAdmin": "contracts/libraries/DarkPoolAdmin.sol",
+    "DarkPoolModules": "contracts/libraries/DarkPoolModules.sol",
     "OutflowLedger": "contracts/libraries/OutflowLedger.sol",
     "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
   },
   "DarkPoolAdmin": {
     "OutflowLedger": "contracts/libraries/OutflowLedger.sol",
+    "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
+  },
+  "DarkPoolModules": {
     "Poseidon2": "contracts/Poseidon/Poseidon2.sol"
   },
   "OutflowLedger": {},

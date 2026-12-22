@@ -4,7 +4,7 @@ pragma solidity ^0.8.25;
 import {NoteLib} from "../../libraries/NoteLib.sol";
 import {LibPoseidon2Yul} from "../../Poseidon/LibPoseidon2Yul.sol";
 import {WotsKeccak} from "./WotsKeccak.sol";
-import {GrumpkinNoPrecompile as Grumpkin} from "./GrumpkinNoPrecompile.sol";
+import {KeyCurveNoPrecompile as KeyCurve} from "./KeyCurveNoPrecompile.sol";
 
 /**
  * @title HashExitLib
@@ -16,12 +16,17 @@ import {GrumpkinNoPrecompile as Grumpkin} from "./GrumpkinNoPrecompile.sol";
  *      H_OWNER_ACCOUNT([handle, NK.x, W]) with W = H_OWNER_AUTHORITY([AK_d.x, AK_d.y, R]);
  *      R = H_RECOVERY([rk, payout_word]). With payout_word 0, rk is the keccak root of KEYS one-time WOTS+ public
  *      keys reduced mod Fr (packages/wallets/src/keys/wots.ts); key j may bind the payout once, and only a key above
- *      the last one used may rebind it. Nullifier nf = H_NF([(w * C_mint).x, psi, leaf_index]) as
- *      circuits/shared/src/keys.nr, with w checked against NK.x.
+ *      the last one used may rebind it. Nullifier nf = H_NF([(w * C_mint).x, psi, leaf_index]), with w checked
+ *      against NK.x and C_mint shown to be of prime order.
+ *      Points read from calldata: C_mint is multiplied, so it comes with a witness of prime order; without one, w
+ *      and N - w would give two shared points and two nullifiers for a mint point outside the prime-order subgroup.
+ *      NK arrives as its x alone and is recomputed as w * G, a point of prime order whenever it is not the
+ *      identity, which is refused. AK.x and AK_d are only hashed into the owner, never multiplied, so the owner
+ *      preimage is all they must satisfy.
  */
 library HashExitLib {
     uint256 internal constant FR = NoteLib.FR;
-    /// @dev circuits/shared/src/tags.nr NF.
+    /// @dev The note format's NF tag.
     uint256 internal constant TAG_NF = 0xf70de79c250c01e8;
     uint256 internal constant NOTE_VERSION = 1;
     uint256 internal constant NOTE_TYPE_SINGLE = 0;
@@ -46,6 +51,7 @@ library HashExitLib {
     error KeyAlreadyUsed(uint256 key, uint256 nextKey);
     error FeeTooHigh(uint256 feeBps);
     error NullifierKeyMismatch();
+    error MintPointNotPrimeOrder();
     error SharedPointMismatch();
     error NullifierPointUnknown();
     error NonCanonical(uint256 value);
@@ -72,10 +78,12 @@ library HashExitLib {
         uint256 rk;
     }
 
-    /// @dev w == 0 reuses the shared x cached for (NK.x, c_mint_x).
+    /// @dev w == 0 reuses the shared x cached for (NK.x, c_mint_x). cMintEighth is any point with
+    ///      8 * cMintEighth == C_mint.
     struct NullifierWitness {
         uint256 w;
         uint256 cMintY;
+        uint256[2] cMintEighth;
         uint256 sharedX;
     }
 
@@ -253,8 +261,8 @@ library HashExitLib {
         return _perm0(k.first, k.nkX, w, (3 << 64) + NoteLib.TAG_OWNER_ACCOUNT);
     }
 
-    /// @dev w must give NK.x (w and q - w do, and both give the same shared x). The shared x depends only on the
-    ///      address and the mint key, so it is cached after one check.
+    /// @dev w must give NK.x (w and N - w do, and on a mint point of prime order both give the same shared x). The
+    ///      shared x depends only on the address and the mint key, so it is cached after one check.
     function _nullifier(
         Layout storage s,
         NoteOpening calldata o,
@@ -270,9 +278,11 @@ library HashExitLib {
                 --shared;
             }
         } else {
-            if (!Grumpkin.mulHasX(Grumpkin.GX, Grumpkin.GY, n.w, nkX))
+            if (!KeyCurve.mulHasX(KeyCurve.GX, KeyCurve.GY, n.w, nkX))
                 revert NullifierKeyMismatch();
-            if (!Grumpkin.mulHasX(o.core[6], n.cMintY, n.w, n.sharedX))
+            if (!KeyCurve.isPrimeOrderPoint(o.core[6], n.cMintY, n.cMintEighth))
+                revert MintPointNotPrimeOrder();
+            if (!KeyCurve.mulHasX(o.core[6], n.cMintY, n.w, n.sharedX))
                 revert SharedPointMismatch();
             shared = n.sharedX;
             s.sharedXPlusOne[slot] = shared + 1;
@@ -317,7 +327,7 @@ library HashExitLib {
 
     /// @dev The lean walk of MerkleTreeLib: an empty sibling passes the node up unhashed, else
     ///      Poseidon2([left, right, level]). A lean tree has an empty sibling only on its right edge, so a set index
-    ///      bit at an empty level is refused, as circuits/shared/src/lib.nr refuses it.
+    ///      bit at an empty level is refused, as the circuits refuse it.
     function _root(
         uint256 leaf,
         uint256 leafIndex,

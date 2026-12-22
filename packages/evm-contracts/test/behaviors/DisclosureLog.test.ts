@@ -1,8 +1,12 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import { Grumpkin } from "@aztec/foundation/crypto";
-import { Fq, Fr, Point } from "@aztec/foundation/fields";
+import {
+  FR_MODULUS,
+  GRUMPKIN_ORDER,
+  fixedBase,
+  mul,
+} from "@hisoka/wallets/note";
 import {
   combine,
   partialDecrypt,
@@ -11,8 +15,6 @@ import {
 } from "@hisoka/wallets/threshold";
 import { sharedTestCeremony } from "../helpers/complianceCeremony";
 
-const BN254_FR = Fr.MODULUS;
-const GRUMPKIN_ORDER = Fq.MODULUS;
 const DAY = 24n * 60n * 60n;
 const ORDER_HASH = ethers.id("court order 2026-001, sealed");
 const SALT = ethers.id("disclosure salt");
@@ -36,25 +38,7 @@ interface NoteTuple {
   partials: PartialTuple[];
 }
 
-const curve = new Grumpkin();
-
-async function mul(
-  s: bigint,
-  p: { x: bigint; y: bigint },
-): Promise<{ x: bigint; y: bigint }> {
-  const r = await curve.mul(
-    new Point(new Fr(p.x), new Fr(p.y), false),
-    new Fq(s),
-  );
-  return { x: r.x.toBigInt(), y: r.y.toBigInt() };
-}
-
-async function ephemeral(eph: bigint): Promise<{ x: bigint; y: bigint }> {
-  return mul(eph, {
-    x: Grumpkin.generator.x.toBigInt(),
-    y: Grumpkin.generator.y.toBigInt(),
-  });
-}
+const ephemeral = fixedBase;
 
 function toTuple(p: Partial): PartialTuple {
   return {
@@ -112,7 +96,7 @@ async function disclosureFixture() {
   return { log, ceremony, notes, ephPubs, disclosed, commitment };
 }
 
-describe("DisclosureLog: sealed commitments, revealed DLEQ partials on Grumpkin", function () {
+describe("DisclosureLog: sealed commitments, revealed DLEQ partials on the key curve", function () {
   this.timeout(120_000);
 
   it("commits to keccak(domain, order hash, notes, salt), matching an off-chain encoding", async function () {
@@ -164,7 +148,7 @@ describe("DisclosureLog: sealed commitments, revealed DLEQ partials on Grumpkin"
         ceremony.threshold,
       );
       // The encryptor's side: CEK = (eph * C).x.
-      expect(point.x).to.equal((await mul(note.eph, ceremony.complianceKey)).x);
+      expect(point.x).to.equal((await mul(ceremony.complianceKey, note.eph)).x);
     }
     expect((await log.entry(0n)).revealed).to.equal(true);
     await expect(
@@ -191,7 +175,7 @@ describe("DisclosureLog: sealed commitments, revealed DLEQ partials on Grumpkin"
     const forged = disclosed[0].partials.map(fromTuple);
     forged[1] = {
       ...forged[1],
-      proof: { ...forged[1].proof, D: await mul(5n, ephPubs[0]) },
+      proof: { ...forged[1].proof, D: await mul(ephPubs[0], 5n) },
     };
     let message = "";
     try {
@@ -246,7 +230,7 @@ describe("DisclosureLog: sealed commitments, revealed DLEQ partials on Grumpkin"
         "MemberIdsNotIncreasing",
       ],
       [
-        [{ ...first, partials: [{ ...first.partials[0], dY: BN254_FR }] }],
+        [{ ...first, partials: [{ ...first.partials[0], dY: FR_MODULUS }] }],
         "NonCanonicalCoordinate",
       ],
       [

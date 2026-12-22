@@ -6,15 +6,18 @@ import {CIRCUIT_DEPOSIT, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT} from "./
 
 /**
  * @title NoteLib
- * @notice Contract side of the note format (docs/design/note-format.md): Grumpkin key checks, the packed
+ * @notice Contract side of the note format (docs/design/note-format.md): Jubjub key checks, the packed
  * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the rule slot hash, the sender record's
  * data hash, the bound-parameters hash with each action's parameters, and the time word. Every value here MUST
  * match circuits/shared and wallets/src/note.
  */
 library NoteLib {
-    /// @dev BN254 scalar field: Grumpkin's base field.
+    /// @dev BLS12-381 scalar field: Jubjub's base field.
     uint256 internal constant FR =
-        0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001;
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
+    /// @dev Jubjub's Edwards d = -10240/10241 mod FR; its a is -1.
+    uint256 internal constant JUBJUB_D =
+        0x2a9318e74bfa2b48f5fd9207e6bd7fd4292d7f6d37579d2601065fd6d6343eb1;
 
     uint256 internal constant TAG_CORE = 0xa9d4f7b128b7a98a;
     uint256 internal constant TAG_LEAF = 0x450c025ae6a1c343;
@@ -59,7 +62,7 @@ library NoteLib {
     error AssetKindUnsupported(uint256 kind);
     error AssetChainMismatch(uint256 assetChainId, uint256 localChainId);
     error AssetIdOutOfRange(uint256 assetId);
-    error InvalidGrumpkinPoint(uint256 x, uint256 y);
+    error InvalidJubjubPoint(uint256 x, uint256 y);
     error OwnerTagOutOfRange(uint256 tag);
     error RecoveryKeyOutOfRange(uint256 rk);
     error RecoveryPayoutOutOfRange(uint256 payout);
@@ -78,16 +81,21 @@ library NoteLib {
         uint256 minValue;
     }
 
-    /// @notice True when (x, y) is a canonical affine point of y^2 = x^3 - 17 over Fr. Grumpkin has prime order
-    /// and cofactor 1, and its identity has no affine encoding, so this is the whole validity check.
-    function isOnGrumpkin(uint256 x, uint256 y) internal pure returns (bool) {
+    /// @notice True when (x, y) is a canonical point of Jubjub over Fr in the note format's coordinate order: x is the
+    /// Edwards y, which negation keeps, and y the Edwards x, so x^2 - y^2 = 1 + d * x^2 * y^2.
+    /// @dev Curve membership only. Jubjub has cofactor 8: the identity (1, 0), the seven other points of order 2, 4
+    /// and 8, and every point outside the prime-order subgroup pass.
+    function isOnJubjub(uint256 x, uint256 y) internal pure returns (bool) {
         if (x >= FR || y >= FR) return false;
-        uint256 rhs = addmod(mulmod(mulmod(x, x, FR), x, FR), FR - 17, FR);
-        return mulmod(y, y, FR) == rhs;
+        uint256 xx = mulmod(x, x, FR);
+        uint256 yy = mulmod(y, y, FR);
+        return
+            addmod(xx, FR - yy, FR) ==
+            addmod(1, mulmod(JUBJUB_D, mulmod(xx, yy, FR), FR), FR);
     }
 
-    function requireGrumpkinPoint(uint256 x, uint256 y) internal pure {
-        if (!isOnGrumpkin(x, y)) revert InvalidGrumpkinPoint(x, y);
+    function requireJubjubPoint(uint256 x, uint256 y) internal pure {
+        if (!isOnJubjub(x, y)) revert InvalidJubjubPoint(x, y);
     }
 
     /// @notice asset_id = token + chain_id * 2^160 + kind * 2^224, with kind 0 (ERC-20).
@@ -130,6 +138,7 @@ library NoteLib {
         uint256 s2;
         uint256 s3 = (n << 64) + tag;
         uint256 i;
+        // A permutation output and an input are both below FR, and 2 * FR < 2^256, so the sums cannot overflow.
         for (; i + 3 <= n; i += 3) {
             (s0, s1, s2, s3) = LibPoseidon2Yul.permutation(
                 s0 + input[i],
@@ -221,7 +230,7 @@ library NoteLib {
         return keccak256(abi.encodePacked(r0, r1, ruleBlob));
     }
 
-    /// @notice A key owner, owner = H_OWNER([AK.x, NK.x, R]); both keys must be Grumpkin points and the recovery
+    /// @notice A key owner, owner = H_OWNER([AK.x, NK.x, R]); both keys must be Jubjub points and the recovery
     /// word R non-zero and canonical. The owner commits to AK.x only: AK and -AK name one owner.
     function owner(
         uint256 akX,
@@ -230,8 +239,8 @@ library NoteLib {
         uint256 nkY,
         uint256 recovery
     ) internal pure returns (uint256) {
-        requireGrumpkinPoint(akX, akY);
-        requireGrumpkinPoint(nkX, nkY);
+        requireJubjubPoint(akX, akY);
+        requireJubjubPoint(nkX, nkY);
         requireOwnerTag(recovery);
         uint256[] memory input = new uint256[](3);
         input[0] = akX;
@@ -261,7 +270,7 @@ library NoteLib {
         uint256 akY,
         uint256 recovery
     ) internal pure returns (uint256) {
-        requireGrumpkinPoint(akX, akY);
+        requireJubjubPoint(akX, akY);
         requireOwnerTag(recovery);
         uint256[] memory input = new uint256[](3);
         input[0] = akX;
@@ -281,7 +290,7 @@ library NoteLib {
         return taggedHash(TAG_HANDLE, input);
     }
 
-    /// @notice An account owner, H_OWNER_ACCOUNT([handle, NK.x, W]); NK must be a Grumpkin point and the owner tag
+    /// @notice An account owner, H_OWNER_ACCOUNT([handle, NK.x, W]); NK must be a Jubjub point and the owner tag
     /// W (authorityWord) non-zero and canonical.
     function accountOwner(
         uint256 handle_,
@@ -289,7 +298,7 @@ library NoteLib {
         uint256 nkY,
         uint256 ownerTag
     ) internal pure returns (uint256) {
-        requireGrumpkinPoint(nkX, nkY);
+        requireJubjubPoint(nkX, nkY);
         requireOwnerTag(ownerTag);
         uint256[] memory input = new uint256[](3);
         input[0] = handle_;

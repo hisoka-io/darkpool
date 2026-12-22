@@ -5,8 +5,8 @@ pragma solidity ^0.8.25;
 import {Field} from "./Field.sol";
 import {LibPoseidon2Yul} from "./LibPoseidon2Yul.sol";
 
-// Sponge shell over the Yul permutation in `LibPoseidon2Yul`.
-// Permutation source: https://github.com/zemse/poseidon2-evm (MIT)
+// Sponge shell over the Yul permutation in `LibPoseidon2Yul`; code shape from
+// https://github.com/zemse/poseidon2-evm (MIT), constants as cited there.
 library Poseidon2Lib {
     using Field for *;
 
@@ -58,11 +58,8 @@ library Poseidon2Lib {
         bool is_variable_length
     ) private pure returns (Field.Type) {
         uint256 len = input.length;
-        // iv := absorbed length << 64, initial state := [0, 0, 0, iv]. The IV must key off the ABSORBED
-        // length, matching Noir's `Poseidon2::hash(input, message_size)` which derives it from message_size.
-        // Keying it off the array length instead made a call with std_input_length != input.length produce a
-        // digest neither Noir nor TypeScript reproduces; every present caller passes them equal, so this
-        // changes no existing hash.
+        // iv := absorbed length << 64, initial state := [0, 0, 0, iv]. The IV keys off the absorbed length, not
+        // the array length, so a call with std_input_length != input.length hashes exactly the absorbed prefix.
         uint256 s0 = 0;
         uint256 s1 = 0;
         uint256 s2 = 0;

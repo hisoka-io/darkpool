@@ -1,6 +1,4 @@
 import { expect } from "chai";
-import { readFileSync } from "fs";
-import { resolve } from "path";
 import { ethers, upgrades } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import {
@@ -10,18 +8,26 @@ import {
   type TimelockController,
   type VerifierRegistry,
 } from "../../typechain-types";
-import { COMPLIANCE_PK } from "../helpers/fixtures";
+import { KEY_7G, b32, proofOf } from "../kage/pairFixtures";
 import { KEYSTORE_WINDOW, OPEN_CONTEXT } from "../helpers/statement";
 import { RealProofPool } from "../helpers/realProofPool";
 import { keySpender, type Spender } from "../helpers/noteActions";
-import { ULTRAHONK_PROOF_SYSTEM, verifierVkHash } from "../../scripts/deploy";
+import {
+  GROTH16_PROOF_SYSTEM,
+  loadCircuitKeys,
+} from "../../scripts/circuit-keys";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import { poolGuards } from "../helpers/poolGuards";
+import { SCALAR_ORDER } from "../helpers/groth16";
+import {
+  deployVerifier,
+  deployVerifierAddress,
+  publicWordCount,
+  verifierKeyHash,
+} from "../helpers/verifiers";
 
 const DELAY = 3600;
 const VERIFIER_REGISTRY_ROLE = ethers.id("VERIFIER_REGISTRY_ROLE");
-const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 const STANDARD = [
   "DepositVerifier",
   "WithdrawVerifier",
@@ -63,26 +69,14 @@ function registration(
   circuitId: number,
   name: string,
 ): Registration {
-  const keyHash = verifierVkHash(`contracts/verifiers/${name}.sol`);
-  if (keyHash === null) throw new Error(`${name}.sol declares no VK_HASH`);
   return {
     verifier,
     circuitId,
     statementVersion: 1,
-    proofSystem: ULTRAHONK_PROOF_SYSTEM,
-    keyHash,
+    proofSystem: GROTH16_PROOF_SYSTEM,
+    keyHash: verifierKeyHash(name),
     kindMask: 0,
   };
-}
-
-async function deployHonk(name: string): Promise<string> {
-  const verifier = await (
-    await ethers.getContractFactory(
-      `contracts/verifiers/${name}.sol:HonkVerifier`,
-    )
-  ).deploy();
-  await verifier.waitForDeployment();
-  return verifier.getAddress();
 }
 
 async function deployContract(name: string, args: unknown[] = []) {
@@ -272,10 +266,19 @@ const depositEntry = (verifier: string): Registration =>
   registration(verifier, DEPOSIT, "DepositVerifier");
 
 async function freshDepositVerifier(): Promise<Registration> {
-  return depositEntry(await deployHonk("DepositVerifier"));
+  return depositEntry(await deployVerifierAddress("DepositVerifier"));
 }
 
 /** A keystore on accept-all verifiers, for pools that never spend. */
+const KEY_7G_PROOF = proofOf([b32(KEY_7G[0]), b32(KEY_7G[1])]);
+
+/** The compliance key verifier of these pools: it takes the hash of the key's two words as the proof. */
+async function keyVerifier(): Promise<string> {
+  return (
+    await (await ethers.getContractFactory("StatementHashVerifier")).deploy()
+  ).getAddress();
+}
+
 async function stubKeystore(): Promise<string> {
   const stub = await (await deployContract("StubVerifier")).getAddress();
   return (
@@ -303,12 +306,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         expect(e.status).to.equal(STATUS_ACTIVE);
         expect(e.circuitId).to.equal(BigInt(c));
         expect(e.statementVersion).to.equal(1n);
-        expect(e.proofSystem).to.equal(ULTRAHONK_PROOF_SYSTEM);
-        const source = readFileSync(
-          resolve(__dirname, `../../contracts/verifiers/${STANDARD[c]}.sol`),
-          "utf8",
+        expect(e.proofSystem).to.equal(GROTH16_PROOF_SYSTEM);
+        expect(e.keyHash).to.equal(
+          [...loadCircuitKeys().values()].find(
+            (k) => k.contract === STANDARD[c],
+          )?.vkHash,
         );
-        expect(source).to.contain(`uint256 constant VK_HASH = ${e.keyHash};`);
       }
     });
 
@@ -321,18 +324,21 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       ).to.equal(true);
       const changed = [...pair.statement];
       changed[4] = ethers.toBeHex(BigInt(changed[4]) + 1n, 32);
-      await expect(f.registry.verify(live, changed, pair.proof)).to.be.reverted;
+      expect(await f.registry.verify(live, changed, pair.proof)).to.equal(
+        false,
+      );
     });
 
     it("the verifier key is bound: a deposit proof fails against the keystore-rotate verifier of the same statement length", async function () {
       const f = await deployRegistryPool();
       const pair = await depositPair(f);
       expect(pair.statement.length).to.equal(12);
-      const rotate = await ethers.getContractAt(
-        "contracts/verifiers/KeystoreRotateVerifier.sol:HonkVerifier",
-        await deployHonk("KeystoreRotateVerifier"),
-      );
-      await expect(rotate.verify(pair.proof, pair.statement)).to.be.reverted;
+      const rotate = await deployVerifier("KeystoreRotateVerifier");
+      expect(
+        await rotate
+          .getFunction("verify")
+          .staticCall(pair.proof, pair.statement),
+      ).to.equal(false);
       expect(
         await f.registry.verify(
           f.standard[DEPOSIT],
@@ -346,7 +352,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       const f = await deployRegistryPool();
       const pair = await depositPair(f);
       const aliased = [...pair.statement];
-      aliased[4] = ethers.toBeHex(BigInt(aliased[4]) + BN254_FR, 32);
+      aliased[4] = ethers.toBeHex(BigInt(aliased[4]) + SCALAR_ORDER, 32);
       await expect(
         f.registry.verify(f.standard[DEPOSIT], aliased, pair.proof),
       ).to.be.revertedWithCustomError(f.registry, "NonCanonicalField");
@@ -492,22 +498,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       const f = await deployRegistryPool();
       const pinned = [12, 18, 26, 16, 22, 10];
       for (let c = 0; c < CIRCUIT_COUNT; c++) {
-        const source = readFileSync(
-          resolve(__dirname, `../../contracts/verifiers/${STANDARD[c]}.sol`),
-          "utf8",
-        );
-        const total = /uint256 constant NUMBER_PUBLIC_INPUTS = (\d+);/.exec(
-          source,
-        );
-        const pairing = /uint256 constant PAIRING_POINTS_SIZE = (\d+);/.exec(
-          source,
-        );
-        if (total === null || pairing === null) {
-          throw new Error(
-            `${STANDARD[c]}.sol declares no public-input or pairing-point count`,
-          );
-        }
-        expect(Number(total[1]) - Number(pairing[1]), `circuit ${c}`).to.equal(
+        expect(publicWordCount(STANDARD[c]), `circuit ${c}`).to.equal(
           pinned[c],
         );
         expect(await f.registry.statementLength(c), `circuit ${c}`).to.equal(
@@ -519,7 +510,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
         .withArgs(RESERVED_ID);
 
-      const deposit = await deployHonk("DepositVerifier");
+      const deposit = await deployVerifierAddress("DepositVerifier");
       await expect(
         govern(
           f,
@@ -603,7 +594,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
 
       const { proof: p } = await withdrawPair(f);
       const replacement = registration(
-        await deployHonk("WithdrawVerifier"),
+        await deployVerifierAddress("WithdrawVerifier"),
         WITHDRAW,
         "WithdrawVerifier",
       );
@@ -757,7 +748,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       }
 
       const replacement = registration(
-        await deployHonk("WithdrawVerifier"),
+        await deployVerifierAddress("WithdrawVerifier"),
         WITHDRAW,
         "WithdrawVerifier",
       );
@@ -859,7 +850,9 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       const rejecting = await (
         await deployContract("FalseVerifier")
       ).getAddress();
-      const wrongCircuit = await deployHonk("KeystoreRotateVerifier");
+      const wrongCircuit = await deployVerifierAddress(
+        "KeystoreRotateVerifier",
+      );
       for (const verifier of [rejecting, wrongCircuit]) {
         await expect(govern(f, registerCall(f, depositEntry(verifier), pair)))
           .to.be.revertedWithCustomError(f.registry, "PreflightRejectedValid")
@@ -886,7 +879,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       const pair = await depositPair(f);
       const r = await freshDepositVerifier();
       const aliased = [...pair.statement];
-      aliased[0] = ethers.toBeHex(BigInt(aliased[0]) + BN254_FR, 32);
+      aliased[0] = ethers.toBeHex(BigInt(aliased[0]) + SCALAR_ORDER, 32);
       const cases: [Registration, ProofPair, string, unknown[]][] = [
         [
           { ...r, proofSystem: ethers.ZeroHash },
@@ -1131,7 +1124,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       );
 
       const replacement = registration(
-        await deployHonk("WithdrawVerifier"),
+        await deployVerifierAddress("WithdrawVerifier"),
         WITHDRAW,
         "WithdrawVerifier",
       );
@@ -1159,7 +1152,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
       const f = await deployRegistryPool();
       const { proof: p } = await withdrawPair(f);
       const replacement = registration(
-        await deployHonk("WithdrawVerifier"),
+        await deployVerifierAddress("WithdrawVerifier"),
         WITHDRAW,
         "WithdrawVerifier",
       );
@@ -1253,7 +1246,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         [deployer.address],
         ethers.ZeroAddress,
       ]);
-      const deposit = await deployHonk("DepositVerifier");
+      const deposit = await deployVerifierAddress("DepositVerifier");
       const registry = (await deployContract("VerifierRegistry", [
         await timelock.getAddress(),
         0,
@@ -1262,7 +1255,7 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         heldShut,
         [registration(deposit, DEPOSIT, "DepositVerifier")],
       ])) as unknown as VerifierRegistry;
-      const other = await deployHonk("DepositVerifier");
+      const other = await deployVerifierAddress("DepositVerifier");
       const factory = await ethers.getContractFactory("DarkPool", {
         libraries: await deployDarkPoolLibraries(await poseidon.getAddress()),
       });
@@ -1276,14 +1269,16 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         [
           [
             ...slots,
-            COMPLIANCE_PK[0],
-            COMPLIANCE_PK[1],
+            KEY_7G[0],
+            KEY_7G[1],
             0,
             deployer.address,
             guardian.address,
             deployer.address,
             await registry.getAddress(),
             hardPauser.address,
+            await keyVerifier(),
+            KEY_7G_PROOF,
           ],
         ],
         {
@@ -1311,12 +1306,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         ])
       ).getAddress();
       const a = registration(
-        await deployHonk("DepositVerifier"),
+        await deployVerifierAddress("DepositVerifier"),
         DEPOSIT,
         "DepositVerifier",
       );
       const b = registration(
-        await deployHonk("DepositVerifier"),
+        await deployVerifierAddress("DepositVerifier"),
         DEPOSIT,
         "DepositVerifier",
       );
@@ -1381,14 +1376,16 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
             [
               ...Array<string>(CIRCUIT_COUNT).fill(stub),
               await stubKeystore(),
-              COMPLIANCE_PK[0],
-              COMPLIANCE_PK[1],
+              KEY_7G[0],
+              KEY_7G[1],
               0,
               deployer.address,
               guardian.address,
               deployer.address,
               ethers.ZeroAddress,
               hardPauser.address,
+              await keyVerifier(),
+              KEY_7G_PROOF,
             ],
           ],
           {

@@ -20,21 +20,22 @@ import {IKeystore} from "../interfaces/IKeystore.sol";
  *      control only, since spends and exits accept the current root and recent ones.
  */
 contract Keystore is IKeystore {
-    /// @notice Root of the all-zero depth-20 tree under the untagged node Poseidon2([left, right, level]); the same
-    ///         constant is pinned in circuits shared/src/keystore.nr and wallets keystore/constants.ts.
+    /// @notice Root of the all-zero depth-20 tree under the untagged node Poseidon2([left, right, level]): z0 = 0,
+    ///         z(i+1) = Poseidon2([z(i), z(i), i]), root z20.
     bytes32 public constant EMPTY_ROOT =
-        0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4;
+        0x1855bba4cb537fe17de67c011bc7ec7e1df765bb8cd3f75c9ee3c20d672f1f7f;
     /// @notice A rotation proof's time may differ from the chain by this much either way; a spend proof's only ahead.
     uint256 public constant NOW_TOLERANCE = 15 minutes;
-    /// @notice The rotate circuit's ROTATION_DELAY (shared/src/keystore.nr), the wait of every SCHEDULE and RECOVER and the ceiling of `rootWindow`:
+    /// @notice The rotate circuit's ROTATION_DELAY, the wait of every SCHEDULE and RECOVER and the ceiling of `rootWindow`:
     ///         W <= T keeps the hand-over overlap (eta - NOW_TOLERANCE to eta + W) no longer than the delay itself.
     uint256 public constant ROTATION_DELAY = 48 hours;
     /// @notice LeafWritten op for a registration; 0 to 3 are the rotate circuit's SCHEDULE, RECOVER, CANCEL and
     ///         SET_RECOVERY.
     uint8 public constant OP_REGISTER = 4;
 
-    uint256 private constant BN254_FR =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    /// @dev BLS12-381 scalar field order.
+    uint256 private constant FR =
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     uint256 private constant REGISTER_INPUTS = 6;
     uint256 private constant R_SLOT = 0;
@@ -214,7 +215,7 @@ contract Keystore is IKeystore {
         currentRoot = newRoot;
     }
 
-    /// @dev `t` comes from a proof and may be near 2^254, so the bounds use subtraction only.
+    /// @dev `t` comes from a proof and may be any word below FR, so the bounds use subtraction only.
     function _outside(
         uint256 t,
         uint256 maxPast,
@@ -242,7 +243,7 @@ contract Keystore is IKeystore {
             } {
                 nonCanonical := or(
                     nonCanonical,
-                    iszero(lt(calldataload(word), BN254_FR))
+                    iszero(lt(calldataload(word), FR))
                 )
             }
         }

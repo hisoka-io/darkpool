@@ -28,6 +28,7 @@ import {
   type Spender,
 } from "../helpers/noteActions";
 import { RealProofPool } from "../helpers/realProofPool";
+import { deployVerifierAddress } from "../helpers/verifiers";
 
 // The test-only example rule (packages/circuits/examples): a relative TIMELOCK minted by rule_deposit and spent by
 // rule_withdraw, each proving its family's plain statement, at the pool's reserved rule slots. The pool, leaf,
@@ -140,14 +141,8 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
       complianceSecret: C_SECRET,
     });
     alice = await keySpender(0xa11cen, 0x5eedn);
-    const verifier = async (name: string) =>
-      (
-        await (
-          await ethers.getContractFactory(
-            `contracts/test/rule-examples/${name}.sol:HonkVerifier`,
-          )
-        ).deploy()
-      ).getAddress();
+    const verifier = (name: string) =>
+      deployVerifierAddress(name, "contracts/test/rule-examples");
     standIn = (await (
       await ethers.getContractFactory("RegistryStandIn")
     ).deploy()) as unknown as RegistryStandIn;

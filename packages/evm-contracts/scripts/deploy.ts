@@ -105,6 +105,13 @@ import {
   type VerifierArtifact,
 } from "./circuit-table";
 import {
+  KEY_MANIFEST,
+  GROTH16_PROOF_SYSTEM,
+  loadCircuitKeys,
+  requireVerifierKey,
+  sha256Hex,
+} from "./circuit-keys";
+import {
   configReader,
   envReader,
   loadDeployConfig,
@@ -1373,8 +1380,8 @@ function requireGenerated(stem: string, circuit: string): VerifierArtifact {
   return spec;
 }
 
-/** The keystore's two verifiers and the Kage settle verifier: generated like the circuit verifiers, outside the
- *  pool's circuit table (the keystore is its own contract, the settle verifier serves a settlement module). */
+/** The keystore's two verifiers and the Kage settlement verifier: generated like the circuit verifiers, outside the
+ *  pool's circuit table (the keystore is its own contract, the Kage verifier serves a settlement module). */
 export const KEYSTORE_REGISTER_VERIFIER = requireGenerated(
   "KeystoreRegisterVerifier",
   "keystore_register",
@@ -1383,7 +1390,7 @@ export const KEYSTORE_ROTATE_VERIFIER = requireGenerated(
   "KeystoreRotateVerifier",
   "keystore_rotate",
 );
-export const KAGE_VERIFIER = requireGenerated("KageVerifier", "swap_settle");
+export const KAGE_VERIFIER = requireGenerated("KageSideVerifier", "kage_side");
 export const REVERTING_VERIFIER: Deployable = {
   source: "contracts/verifiers-stub/RevertingVerifier.sol",
   contract: "RevertingVerifier",
@@ -1505,35 +1512,39 @@ const COMPLIANCE_SOURCE_LABELS: Readonly<Record<ComplianceKeySource, string>> =
     "local-fixture": "Using deterministic local test compliance keypair",
   };
 
-// Circuit provenance is the point of the record, so a missing artifact is an abort off local rather
-// than the string "NOT_FOUND" written into the file that is supposed to prove what was deployed.
-function sha256File(filePath: string, required: boolean): string {
-  if (!fs.existsSync(filePath)) {
+// Circuit provenance is the point of the record, so off local a missing constraint system is an abort; one that is not
+// the system the verifier's key was made for is an abort everywhere.
+function constraintSystemHash(
+  r1cs: { readonly file: string; readonly sha256: string },
+  required: boolean,
+): string {
+  const file = path.join(CONTRACTS_ROOT, r1cs.file);
+  if (!fs.existsSync(file)) {
     if (required) {
       throw new Error(
-        `circuit artifact ${filePath} is missing; run nargo compile before deploying, or the ` +
+        `constraint system ${r1cs.file} is missing; build packages/circuits-circom before deploying, or the ` +
           `deployment record cannot record what was deployed.`,
       );
     }
     return "NOT_FOUND";
   }
-  return crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(filePath))
-    .digest("hex");
+  const sha256 = sha256Hex(file);
+  if (sha256 !== r1cs.sha256) {
+    throw new Error(
+      `constraint system ${r1cs.file} has sha256 ${sha256}, ${KEY_MANIFEST} made its key for ${r1cs.sha256}.`,
+    );
+  }
+  return sha256;
 }
 
-const VK_HASH_RE = /uint256 constant VK_HASH = (0x[0-9a-fA-F]{64});/;
-
-/** VerifierRegistry proof-system label of the generated bb UltraHonk verifiers (ZK flavor, keccak transcript). */
-export const ULTRAHONK_PROOF_SYSTEM = ethers.id("ultrahonk-zk-keccak");
-
-// Backend metadata read from the verifier source compiled and deployed in this run: a Honk verifier carries a
-// VK_HASH binding it to a circuit build, another proving system or the stub may carry none. The verifier's identity
-// in the record is its extcodehash, which every backend has.
-export function verifierVkHash(contractPath: string): string | null {
-  const src = fs.readFileSync(path.join(__dirname, "..", contractPath), "utf8");
-  return src.match(VK_HASH_RE)?.[1] ?? null;
+/** Every key the manifest can hold comes from a setup on one machine, and whoever ran it can prove false statements. */
+export function requireTestKeysAllowed(chainId: bigint): void {
+  if (!SHORT_DELAY_CHAIN_IDS.has(chainId)) {
+    throw new Error(
+      `${KEY_MANIFEST} holds test keys, which only chain ids ${[...SHORT_DELAY_CHAIN_IDS].join(", ")} ` +
+        `accept (this is ${chainId}).`,
+    );
+  }
 }
 
 async function tryVerify(
@@ -2587,43 +2598,22 @@ export async function deploy(
   // Everything below reads the filesystem and can throw, so it runs BEFORE the first transaction. Doing
   // it at record-build time put a throw after the renounce, where an abort leaves live governed
   // contracts and no deployment record at all.
-  const circuitsDir = path.join(__dirname, "../../circuits/target");
-  const circuitHashes = Object.fromEntries(
-    deployedVerifiers.map((spec) => [
-      spec.circuit,
-      sha256File(
-        path.join(circuitsDir, `${spec.circuit}.json`),
-        !relaxLocalRules,
-      ),
-    ]),
-  );
-  const pinnedKeyHashes = JSON.parse(
-    fs.readFileSync(
-      path.join(CONTRACTS_ROOT, "contracts/verifiers/vk-hashes.json"),
-      "utf8",
-    ),
-  ) as Record<string, string>;
+  requireTestKeysAllowed(chainId);
+  const circuitKeys = loadCircuitKeys(CONTRACTS_ROOT);
+  const circuitHashes: Record<string, string> = {};
   const vkHashes: Record<string, string> = {};
   for (const spec of deployedVerifiers) {
-    const vkHash = verifierVkHash(spec.source);
-    if (vkHash === null) {
-      throw new Error(
-        `${spec.source} declares no VK_HASH; the VerifierRegistry records a key hash for every live verifier.`,
-      );
-    }
-    const pinned = pinnedKeyHashes[spec.circuit];
-    if (pinned === undefined || pinned.toLowerCase() !== vkHash.toLowerCase()) {
-      throw new Error(
-        `${spec.source} VK_HASH ${vkHash} differs from contracts/verifiers/vk-hashes.json ${spec.circuit} ` +
-          `(${pinned ?? "absent"}); regenerate the verifiers and the pins together.`,
-      );
-    }
-    vkHashes[spec.name] = vkHash;
+    const key = requireVerifierKey(CONTRACTS_ROOT, spec, circuitKeys);
+    circuitHashes[spec.circuit] = constraintSystemHash(
+      key.r1cs,
+      !relaxLocalRules,
+    );
+    vkHashes[spec.name] = key.vkHash;
   }
   let kagePreflight: ModulePreflight | null = null;
   console.log(
-    `  Circuit artifacts and VK hashes read: ${Object.keys(circuitHashes).length} circuits, ` +
-      `${Object.keys(vkHashes).length} verifiers, each equal to its vk-hashes.json pin.`,
+    `  Constraint systems and key hashes read: ${Object.keys(circuitHashes).length} circuits, ` +
+      `${Object.keys(vkHashes).length} verifiers, each the one the key manifest names.`,
   );
   console.log();
 
@@ -2757,7 +2747,7 @@ export async function deploy(
     verifier: addressOf(slot.verifier),
     circuitId: slot.circuitId,
     statementVersion: 1,
-    proofSystem: ULTRAHONK_PROOF_SYSTEM,
+    proofSystem: GROTH16_PROOF_SYSTEM,
     keyHash: vkHashes[slot.verifier.name],
     kindMask: 0,
   }));
@@ -3247,7 +3237,7 @@ export async function deploy(
     ),
   );
   // Every circuit id of the table: the genesis verifier, or the held-shut stub for a rule id. A verifier's identity
-  // is its runtime code hash; VK_HASH stays Honk metadata.
+  // is its runtime code hash; the key hash names the key it was generated from.
   const verifierSlots = table.slots.map((s) => ({
     circuitId: s.circuitId,
     constant: s.constant,
@@ -4258,8 +4248,7 @@ export async function deploy(
         ),
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         hardhat: require("hardhat/package.json").version,
-        noir: "1.0.0",
-        bbjs: "5.3.0",
+        circom: "2.2.3",
       },
       circuitIds: {
         source: CIRCUIT_IDS_SOURCE,

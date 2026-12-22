@@ -62,6 +62,13 @@
         "slot": "5",
         "offset": 0,
         "type": "t_uint64"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "keyVerifier",
+        "slot": "5",
+        "offset": 8,
+        "type": "t_address"
       }
     ],
     "erc7201:hisoka.darkpool.context": [
@@ -217,6 +224,22 @@
         "slot": "8",
         "offset": 0,
         "type": "t_struct(MainDoorHold)_storage"
+      }
+    ],
+    "erc7201:hisoka.darkpool.pairs": [
+      {
+        "contract": "DarkPool",
+        "label": "verifiers",
+        "slot": "0",
+        "offset": 0,
+        "type": "t_mapping(t_address,t_bool)"
+      },
+      {
+        "contract": "DarkPool",
+        "label": "codeHashes",
+        "slot": "1",
+        "offset": 0,
+        "type": "t_mapping(t_bytes32,t_bool)"
       }
     ],
     "erc7201:hisoka.darkpool.postings": [
@@ -546,6 +569,12 @@
           "slot": "5",
           "offset": 0,
           "type": "t_uint64"
+        },
+        {
+          "label": "keyVerifier",
+          "slot": "5",
+          "offset": 8,
+          "type": "t_address"
         }
       ]
     },
@@ -870,6 +899,24 @@
           "slot": "2",
           "offset": 0,
           "type": "t_uint128"
+        }
+      ]
+    },
+    "t_struct(PairStorage)_storage": {
+      "label": "struct DarkPool.PairStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "label": "verifiers",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_mapping(t_address,t_bool)"
+        },
+        {
+          "label": "codeHashes",
+          "slot": "1",
+          "offset": 0,
+          "type": "t_mapping(t_bytes32,t_bool)"
         }
       ]
     },

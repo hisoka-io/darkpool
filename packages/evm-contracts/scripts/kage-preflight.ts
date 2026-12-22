@@ -17,7 +17,8 @@ import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import { keySpender } from "../test/helpers/noteActions";
 import { deployKageChain, payee, proveSwap } from "../test/kage/kageChain";
-import { kageModuleLayout, readModulePreflight } from "./deploy";
+import { generatedVerifierName } from "./circuit-table";
+import { KAGE_VERIFIER, kageModuleLayout, readModulePreflight } from "./deploy";
 import { requireEnv } from "./gov/safe";
 
 // The scratch pool's compliance key scalar; the proof it yields carries the scratch pool's statement only.
@@ -53,7 +54,7 @@ async function main(): Promise<void> {
     solver,
   });
   const verifier = await ethers.getContractAt(
-    "contracts/verifiers/KageVerifier.sol:HonkVerifier",
+    generatedVerifierName(KAGE_VERIFIER.name),
     chain.kageVerifier,
   );
   const accepted = (await verifier

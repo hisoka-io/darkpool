@@ -22,6 +22,7 @@ import { KeystoreTree, type KeystoreLeaf } from "@hisoka/wallets/keystore";
 import type { DarkPool, Keystore, MockERC20 } from "../../typechain-types";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import { unlimitedOutflow } from "./poolGuards";
+import { deployVerifierAddress } from "./verifiers";
 import {
   CIRCUIT,
   OPEN_CONTEXT,
@@ -147,14 +148,7 @@ export class RealProofPool {
     assertProverFresh();
     const chainId = (await ethers.provider.getNetwork()).chainId;
     const c = await fixedBase(args.complianceSecret);
-    const v = async (name: string) =>
-      (
-        await (
-          await ethers.getContractFactory(
-            `contracts/verifiers/${name}.sol:HonkVerifier`,
-          )
-        ).deploy()
-      ).getAddress();
+    const v = (name: string) => deployVerifierAddress(name);
     const addresses: Record<string, string> = {};
     for (const n of [
       "Deposit",

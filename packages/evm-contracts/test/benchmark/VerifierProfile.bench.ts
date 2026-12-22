@@ -1,9 +1,13 @@
 import { ethers } from "hardhat";
 import { writeFileSync } from "fs";
-import { HonkVerifier__factory } from "../../typechain-types/factories/contracts/verifiers/DepositVerifier.sol";
 import { RealProofPool } from "../helpers/realProofPool";
 import { keySpender } from "../helpers/noteActions";
 import { OPEN_CONTEXT } from "../helpers/statement";
+import {
+  GENERATED_VERIFIERS,
+  deployVerifier,
+  fixtureProof,
+} from "../helpers/verifiers";
 
 // PROFILE=1 npx hardhat test test/benchmark/VerifierProfile.bench.ts
 const run = process.env.PROFILE ? describe : describe.skip;
@@ -33,11 +37,6 @@ function calldataGas(hexData: string): number {
   for (let i = 0; i < b.length; i += 2)
     g += b.slice(i, i + 2) === "00" ? 4 : 16;
   return g;
-}
-
-async function isolatedDepositVerifier() {
-  const [deployer] = await ethers.getSigners();
-  return new HonkVerifier__factory(deployer).deploy();
 }
 
 function report(
@@ -75,8 +74,31 @@ function report(
 run("Verifier profile: verify vs overhead", function () {
   this.timeout(1_800_000);
 
+  it("prices one honest verification and one deployment of every generated verifier", async function () {
+    const probe = await (
+      await ethers.getContractFactory("VerifierGasProbe")
+    ).deploy();
+    for (const { circuit, name, words } of GENERATED_VERIFIERS) {
+      const verifier = await deployVerifier(name);
+      const deployed = await verifier.deploymentTransaction()?.wait();
+      const { proof, publicInputs } = fixtureProof(circuit);
+      const gas = (await probe
+        .getFunction("measure")
+        .staticCall(
+          await verifier.getAddress(),
+          proof,
+          publicInputs,
+        )) as bigint;
+      console.log(
+        `${name.padEnd(26)} words=${String(words).padStart(2)}  verify=${gas}  deploy=${deployed?.gasUsed}`,
+      );
+    }
+  });
+
   it("deposit / withdraw / split split", async function () {
-    const verifier = await isolatedDepositVerifier();
+    const verify = (await deployVerifier("DepositVerifier")).getFunction(
+      "verify",
+    );
 
     {
       const { rp, darkPool, alice, owner } = await freshPool();
@@ -91,17 +113,13 @@ run("Verifier profile: verify vs overhead", function () {
           }),
         );
       }
-      const verifyEst = await verifier.verify.estimateGas(
+      const verifyEst = await verify.estimateGas(
         proof.proof,
         proof.publicInputs,
       );
       const cdV = calldataGas(
-        (
-          await verifier.verify.populateTransaction(
-            proof.proof,
-            proof.publicInputs,
-          )
-        ).data!,
+        (await verify.populateTransaction(proof.proof, proof.publicInputs))
+          .data!,
       );
       const pop = await darkPool
         .connect(alice)

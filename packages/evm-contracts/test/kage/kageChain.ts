@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
@@ -25,6 +23,7 @@ import type {
   TimelockController,
   VerifierRegistry,
 } from "../../typechain-types";
+import { GROTH16_PROOF_SYSTEM } from "../../scripts/circuit-keys";
 import { NO_BOUND } from "../helpers/settlementFixtures";
 import { assetId as assetIdOf, dataHash } from "../helpers/statement";
 import {
@@ -41,6 +40,7 @@ import {
 } from "../helpers/noteActions";
 import { unlimitedOutflow } from "../helpers/poolGuards";
 import { REAL_KEYSTORE_WINDOW, RealProofPool } from "../helpers/realProofPool";
+import { deployVerifierAddress, verifierKeyHash } from "../helpers/verifiers";
 
 // One pool on the generated verifiers, wired to a verifier registry under a timelocked governor, with the Kage
 // settlement module and its generated verifier, and the real-proof swap builder the Kage suites share: the taker's
@@ -48,21 +48,15 @@ import { REAL_KEYSTORE_WINDOW, RealProofPool } from "../helpers/realProofPool";
 
 /** The governor's delay floor, which every registry addition waits. */
 export const GOVERNOR_DELAY = 3600;
-// The proof system and key hashes scripts/deploy.ts registers the generated verifiers under.
-const ULTRAHONK_PROOF_SYSTEM = ethers.id("ultrahonk-zk-keccak");
-const VK_HASHES = JSON.parse(
-  readFileSync(
-    resolve(process.cwd(), "contracts/verifiers/vk-hashes.json"),
-    "utf8",
-  ),
-) as Record<string, string>;
-const CIRCUIT_NAMES = [
-  "deposit",
-  "withdraw",
-  "transfer",
-  "join",
-  "split",
-  "posting",
+/** The generated verifier of a Kage settlement proof. */
+export const KAGE_VERIFIER = "KageSideVerifier";
+const POOL_VERIFIERS = [
+  "DepositVerifier",
+  "WithdrawVerifier",
+  "TransferVerifier",
+  "JoinVerifier",
+  "SplitVerifier",
+  "PostingVerifier",
 ];
 
 export interface KageChain {
@@ -112,8 +106,8 @@ export async function deployKageChain(
           verifier,
           circuitId,
           statementVersion: 1,
-          proofSystem: ULTRAHONK_PROOF_SYSTEM,
-          keyHash: VK_HASHES[CIRCUIT_NAMES[circuitId]],
+          proofSystem: GROTH16_PROOF_SYSTEM,
+          keyHash: verifierKeyHash(POOL_VERIFIERS[circuitId]),
           kindMask: 0,
         })),
       )) as unknown as VerifierRegistry;
@@ -128,13 +122,7 @@ export async function deployKageChain(
   await tokenB.mint(admin.address, 10n ** 24n);
   await tokenB.connect(admin).approve(rp.addresses.pool, 10n ** 24n);
   await unlimitedOutflow(rp.pool, await tokenB.getAddress(), upgrader.address);
-  const kageVerifier = await (
-    await (
-      await ethers.getContractFactory(
-        "contracts/verifiers/KageVerifier.sol:HonkVerifier",
-      )
-    ).deploy()
-  ).getAddress();
+  const kageVerifier = await deployVerifierAddress(KAGE_VERIFIER);
   const settlement = (await (
     await ethers.getContractFactory("KageSettlement")
   ).deploy(rp.addresses.pool)) as unknown as KageSettlement;

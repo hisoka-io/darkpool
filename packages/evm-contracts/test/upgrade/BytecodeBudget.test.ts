@@ -1,13 +1,14 @@
 import { expect } from "chai";
 import { readdirSync, readFileSync } from "fs";
 import { join, relative, resolve } from "path";
+import { GENERATED_VERIFIERS } from "../helpers/verifiers";
 
 // hardhat and localhost set allowUnlimitedContractSize, so a contract over the EIP-170 24,576-byte cap passes every other test and is then undeployable.
 const EIP_170_LIMIT = 24576;
 
 const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 
-// Keyed by artifact path: every generated verifier declares `contract HonkVerifier`, so the NAME is not a key.
+// Keyed by artifact path.
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
   "DarkPool.sol/DarkPool.json": 20436,
@@ -15,17 +16,14 @@ const BUDGETS: Record<string, number> = {
   "libraries/OutflowLedger.sol/OutflowLedger.json": 14677,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
   "governance/VerifierRegistry.sol/VerifierRegistry.json": 20436,
-  "verifiers/DepositVerifier.sol/HonkVerifier.json": 16718,
-  "verifiers/WithdrawVerifier.sol/HonkVerifier.json": 16928,
-  "verifiers/TransferVerifier.sol/HonkVerifier.json": 16928,
-  "verifiers/JoinVerifier.sol/HonkVerifier.json": 16929,
-  "verifiers/SplitVerifier.sol/HonkVerifier.json": 16928,
-  "verifiers/PostingVerifier.sol/HonkVerifier.json": 16718,
-  "verifiers/KageVerifier.sol/HonkVerifier.json": 18257,
   "kage/KageSettlement.sol/KageSettlement.json": 3112,
-  "verifiers/KeystoreRegisterVerifier.sol/HonkVerifier.json": 16313,
-  "verifiers/KeystoreRotateVerifier.sol/HonkVerifier.json": 16717,
 };
+
+// A generated verifier is a fixed body plus one key point (128 bytes of constants, a few less where the point has leading
+// zero bytes) per statement word. Its exact bytes change with every setup, so its size is pinned to a band.
+const VERIFIER_BODY = 1550;
+const BYTES_PER_WORD = 125;
+const VERIFIER_BAND = 150;
 
 // Bench- and test-only harnesses: never deployed (the hash exit harness is DarkPool plus test-only entrypoints, run on
 // chains without the code-size limit). Named one by one so a new oversized artifact still fails the cap check.
@@ -121,6 +119,20 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
         `${key} deployed size moved. If the change is intended, bump this pin deliberately and say why in the ` +
           `commit message; headroom to EIP-170 is ${EIP_170_LIMIT - hit!.bytes} bytes.`,
       ).to.equal(expected);
+    });
+  }
+
+  for (const { name, words } of GENERATED_VERIFIERS) {
+    const floor = VERIFIER_BODY + BYTES_PER_WORD * words;
+    it(`${name}: ${floor} to ${floor + VERIFIER_BAND} bytes for ${words} words`, function () {
+      const hit = deployed.find(
+        (d) => d.key === `verifiers/${name}.sol/${name}.json`,
+      );
+      expect(hit, `no artifact of ${name}`).to.not.equal(undefined);
+      expect(hit!.bytes, `${name} code size left its band`).to.be.within(
+        floor,
+        floor + VERIFIER_BAND,
+      );
     });
   }
 

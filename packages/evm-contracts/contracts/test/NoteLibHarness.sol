@@ -5,8 +5,8 @@ import {NoteLib} from "../libraries/NoteLib.sol";
 
 /// Exposes NoteLib for the cross-language parity and gas tests.
 contract NoteLibHarness {
-    function isOnGrumpkin(uint256 x, uint256 y) external pure returns (bool) {
-        return NoteLib.isOnGrumpkin(x, y);
+    function isOnJubjub(uint256 x, uint256 y) external pure returns (bool) {
+        return NoteLib.isOnJubjub(x, y);
     }
 
     function assetId(

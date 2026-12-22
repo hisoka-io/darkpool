@@ -3,6 +3,7 @@ pragma solidity ^0.8.25;
 
 import {MerkleTreeLib} from "./libraries/MerkleTreeLib.sol";
 import {DarkPoolAdmin} from "./libraries/DarkPoolAdmin.sol";
+import {DarkPoolModules} from "./libraries/DarkPoolModules.sol";
 import {OutflowLedger} from "./libraries/OutflowLedger.sol";
 import {NoteLib} from "./libraries/NoteLib.sol";
 // solhint-disable-next-line max-line-length
@@ -10,6 +11,7 @@ import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCU
 import {IDarkPool} from "./interfaces/IDarkPool.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IDarkPoolSettlement} from "./interfaces/IDarkPoolSettlement.sol";
+import {IDarkPoolPairSettlement} from "./interfaces/IDarkPoolPairSettlement.sol";
 import {ExitControls} from "./exit/ExitControls.sol";
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -19,8 +21,9 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/U
  * @title Hisoka DarkPool
  * @notice Verifies ZK spend proofs and manages the note tree, nullifiers, and compliance key.
  * @dev One helper per op-family, parameterized by circuitId. Registered settlement modules spend and mint through
- *      `settle`, verified by a verifier DarkPool holds per module. Every token that leaves the pool passes the
- *      OutflowLedger; the guard calls of IPoolGuards reach it through the fallback.
+ *      `settle`, or two side proofs at a time through `settlePair`, verified by a verifier DarkPool holds per module.
+ *      Every token that leaves the pool passes the OutflowLedger; the guard calls of IPoolGuards reach it through the
+ *      fallback.
  */
 contract DarkPool is
     IDarkPoolSettlement,
@@ -56,9 +59,9 @@ contract DarkPool is
     uint256 private constant NOT_ENTERED = 1;
     uint256 private constant ENTERED = 2;
 
-    /// @dev BN254 scalar field order; matches Poseidon/Field.sol PRIME and verifiers/*.sol MODULUS.
-    uint256 private constant BN254_FR =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    /// @dev BLS12-381 scalar field order, the field of every statement word; matches Poseidon/Field.sol PRIME.
+    uint256 private constant FR =
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     error ZeroAddress();
     error ZeroUpgrader();
@@ -76,6 +79,7 @@ contract DarkPool is
     error VerifierHasNoCode();
     error VerifierUnset(uint256 circuitId);
     error InvalidComplianceKeyPoint();
+    error InvalidComplianceKeyProof();
     error ReentrancyGuardReentrantCall();
     error ComplianceKeyStale(
         uint256 currentVersion,
@@ -94,6 +98,14 @@ contract DarkPool is
     error ModuleAlreadyDisabled(address controller);
     error ControllerHasNoCode();
     error InvalidModuleLayout();
+    /// @dev `settlePair` called by a module registered for `settle`.
+    error NotPairModule(address controller);
+    /// @dev `settle` reached a verifier a pair module was given, by address or by code hash.
+    error PairVerifierAlone(address verifier);
+    error PairNullifierRepeated(bytes32 nullifier);
+    error PairLegMismatch(bytes32 give, bytes32 want);
+    error PairComplianceKeyMismatch();
+    error PairPartnerMismatch(bytes32 partner, bytes32 nullifier);
     error AssetPolicyHasNoCode();
     /// @dev MerkleTreeLib.init's errors, raised from this address by DarkPoolAdmin.initializePool.
     error AlreadyInitialized();
@@ -228,6 +240,8 @@ contract DarkPool is
         uint256 newY
     );
     event PreviousComplianceKeyRevoked(uint256 version);
+    /// @dev The verifier of the compliance_key statement every key of this pool is proven under, set once.
+    event ComplianceKeyVerifierSet(address verifier);
     event GenesisSeeded(uint256 indexed chainId, bytes32 genesisLeaf);
     event ModuleRegistered(
         address indexed controller,
@@ -253,6 +267,8 @@ contract DarkPool is
     ///      note, `extraCount` module words that DarkPool verifies but never reads, the nullifiers, the root, then
     ///      `outputCount` x (leaf, eph_pub.x, ciphertext[5]). `maxPast` and `maxFuture` bound every party's proof
     ///      time against the block time, inside the keystore's own window; NO_BOUND leaves that side to the keystore.
+    ///      An `extraCount` of CircuitIds.PAIR_MODULE registers a pair module instead: it settles only through
+    ///      `settlePair`, two side statements at a time.
     struct SettlementModule {
         address verifier;
         uint8 nullifierCount;
@@ -294,6 +310,7 @@ contract DarkPool is
         uint256 previousX;
         uint256 previousY;
         uint64 previousExpiresAt;
+        address keyVerifier;
     }
 
     /// @custom:storage-location erc7201:hisoka.darkpool.settlement
@@ -304,6 +321,14 @@ contract DarkPool is
     /// @custom:storage-location erc7201:hisoka.darkpool.assetpolicy
     struct AssetPolicyStorage {
         address policy;
+    }
+
+    /// @dev Every verifier a pair module was ever given, by address and by code hash. `settle` refuses them: one side
+    ///      proof alone spends one asset and mints another.
+    /// @custom:storage-location erc7201:hisoka.darkpool.pairs
+    struct PairStorage {
+        mapping(address => bool) verifiers;
+        mapping(bytes32 => bool) codeHashes;
     }
 
     /// @dev What every spend reads beside its proof: the keystore that vouches for `ks_root`, set at initialize and
@@ -413,6 +438,9 @@ contract DarkPool is
     // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.outflow")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant OUTFLOW_LOCATION =
         0xf1873f010b3f36d1b9166501a06a32c3ea42fdfeb791e092060305378d8c3d00;
+    // keccak256(abi.encode(uint256(keccak256("hisoka.darkpool.pairs")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant PAIRS_LOCATION =
+        0xd0b09362f1539aea40dfb023ec43c096dd91d45527d54b75682d2fd56a339d00;
     // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant REENTRANCY_LOCATION =
         0x9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00;
@@ -482,6 +510,12 @@ contract DarkPool is
     {
         assembly {
             $.slot := ASSET_POLICY_LOCATION
+        }
+    }
+
+    function _pairStorage() private pure returns (PairStorage storage $) {
+        assembly {
+            $.slot := PAIRS_LOCATION
         }
     }
 
@@ -567,6 +601,8 @@ contract DarkPool is
         address upgrader;
         address verifierRegistry;
         address hardPauser;
+        address complianceKeyVerifier;
+        bytes complianceKeyProof;
     }
 
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -575,7 +611,9 @@ contract DarkPool is
     }
 
     /// @notice One-time proxy init. Seeds the genesis leaf at index 0, so real notes start at index 1, and
-    ///         announces compliance key version 1 with the same event every later rotation uses.
+    ///         announces compliance key version 1 with the same event every later rotation uses. The key comes with
+    ///         a proof of the compliance_key statement, checked by `complianceKeyVerifier`, which every later
+    ///         rotation uses too.
     function initialize(InitParams calldata p) external initializer {
         __AccessControlDefaultAdminRules_init(
             p.initialAdminDelay,
@@ -589,7 +627,7 @@ contract DarkPool is
         _setRoleAdmin(VERIFIER_REGISTRY_ROLE, VERIFIER_REGISTRY_ROLE);
 
         // `p` is the call's only argument, so msg.data[4:] is its ABI encoding; forwarding it whole avoids
-        // re-encoding fourteen fields here.
+        // re-encoding its fields here.
         DarkPoolAdmin.initializePool(
             msg.data[4:],
             _verifierStorage(),
@@ -602,8 +640,14 @@ contract DarkPool is
         );
     }
 
-    /// @notice Serves the guard calls of IPoolGuards; any other unknown call reverts UnknownSelector.
+    /// @notice Serves the guard calls of IPoolGuards and IDarkPoolPairSettlement.checkPair; any other unknown call
+    ///         reverts UnknownSelector.
+    // solhint-disable-next-line no-complex-fallback
     fallback(bytes calldata input) external returns (bytes memory) {
+        if (msg.sig == IDarkPoolPairSettlement.checkPair.selector) {
+            DarkPoolModules.checkPair(input);
+            return "";
+        }
         return
             OutflowLedger.dispatch(
                 _outflowStorage(),
@@ -646,16 +690,10 @@ contract DarkPool is
     ///         it shares with the hard pause, when it reopens by itself. Any later write reopens it at once.
     ///         KEYSTORE_SLOT sets the base spend keystore instead, after the kernel freeze only (standby adoption).
     function setVerifier(
-        uint256 circuitId,
-        address newVerifier
+        uint256,
+        address
     ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
-        DarkPoolAdmin.setVerifier(
-            _verifierStorage(),
-            _exitStorage(),
-            _contextStorage(),
-            circuitId,
-            newVerifier
-        );
+        _administer();
     }
 
     /// @notice Keystore failover: spends read `successor` instead of the keystore set at initialize until the end of
@@ -664,9 +702,24 @@ contract DarkPool is
     ///         security council switches to the standby keystore the governor announced there under the addition
     ///         delay floors; the council cannot pick the successor. Not stopped by any pause or the freeze.
     function failoverKeystore(
-        address successor
+        address
     ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
-        DarkPoolAdmin.failoverKeystore(_exitStorage(), successor);
+        _administer();
+    }
+
+    /// @dev The administration calls outside the settlement modules run in DarkPoolAdmin.administer, which reads the
+    ///      call's own data.
+    function _administer() private {
+        DarkPoolAdmin.administer(
+            msg.data,
+            _verifierStorage(),
+            _exitStorage(),
+            _contextStorage(),
+            _complianceStorage(),
+            _assetPolicyStorage(),
+            COMPLIANCE_KEY_OVERLAP,
+            HOOK_ROOT_OVERLAP
+        );
     }
 
     /// @notice Register `controller` as a settlement module verified by `moduleVerifier`, with a public-input
@@ -681,38 +734,37 @@ contract DarkPool is
         uint32,
         uint32
     ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
-        // The arguments are the call's whole payload, so the library decodes msg.data[4:] itself.
-        DarkPoolAdmin.registerSettlementModule(
-            _settlementStorage(),
-            msg.data[4:]
-        );
+        _administerModules();
     }
 
     /// @notice Point a module at a new verifier; it must accept the module's registered public-input layout. Only the
     ///         verifier registry calls this and registerSettlementModule, after the governor's delay floors and a
     ///         preflight, so a module never arrives or changes instantly.
     function setModuleVerifier(
-        address controller,
-        address newVerifier
+        address,
+        address
     ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
-        DarkPoolAdmin.setModuleVerifier(
-            _settlementStorage(),
-            controller,
-            newVerifier
-        );
+        _administerModules();
     }
 
     /// @notice Halt one module's settlements.
-    function disableModule(address controller) external onlyRole(PAUSER_ROLE) {
-        DarkPoolAdmin.disableModule(_settlementStorage(), controller);
+    function disableModule(address) external onlyRole(PAUSER_ROLE) {
+        _administerModules();
     }
 
     /// @notice Resume a disabled module. Only the verifier registry calls this, after the governor's delay floors, so
     ///         a re-enable waits like a new module.
-    function enableModule(
-        address controller
-    ) external onlyRole(VERIFIER_REGISTRY_ROLE) {
-        DarkPoolAdmin.enableModule(_settlementStorage(), controller);
+    function enableModule(address) external onlyRole(VERIFIER_REGISTRY_ROLE) {
+        _administerModules();
+    }
+
+    /// @dev The four calls above run in DarkPoolModules.administer, which reads the call's own data.
+    function _administerModules() private {
+        DarkPoolModules.administer(
+            _settlementStorage(),
+            _pairStorage(),
+            msg.data
+        );
     }
 
     /// @notice Registration of `controller`; an unregistered address returns a zero verifier.
@@ -723,10 +775,8 @@ contract DarkPool is
     }
 
     /// @notice Install, replace or (with zero) remove the entry-only asset policy. Spends and exits never consult it.
-    function setAssetPolicy(
-        address newPolicy
-    ) external onlyRole(UPGRADER_ROLE) {
-        DarkPoolAdmin.setAssetPolicy(_assetPolicyStorage(), newPolicy);
+    function setAssetPolicy(address) external onlyRole(UPGRADER_ROLE) {
+        _administer();
     }
 
     /// @notice The entry-only asset policy; zero means every ERC-20 may enter.
@@ -738,23 +788,21 @@ contract DarkPool is
     ///         against the previous key for COMPLIANCE_KEY_OVERLAP more, so proofs in flight still land and a
     ///         wallet that has not adopted the new key can still exit. Refused while an overlap is running; end it
     ///         first with revokePreviousComplianceKey. Callable while paused so a key can be replaced during a halt.
+    ///         `proof` is a proof of the compliance_key statement [newX, newY]: the point has prime order, so every
+    ///         circuit accepts it as a key.
     function rotateComplianceKey(
-        uint256 newX,
-        uint256 newY
+        uint256,
+        uint256,
+        bytes calldata
     ) external onlyRole(UPGRADER_ROLE) {
-        DarkPoolAdmin.rotateComplianceKey(
-            _complianceStorage(),
-            newX,
-            newY,
-            COMPLIANCE_KEY_OVERLAP
-        );
+        _administer();
     }
 
     /// @notice End the running overlap now: the previous key stops being accepted for new notes and a rotation is
     ///         allowed again. For a compromised previous key, or to replace a bad current key. Exits stay open
     ///         through the current key; notes already minted against the previous key stay spendable.
     function revokePreviousComplianceKey() external onlyRole(PAUSER_ROLE) {
-        DarkPoolAdmin.revokePreviousComplianceKey(_complianceStorage());
+        _administer();
     }
 
     /// @notice Current compliance public key and its version; notes must mint against this pair.
@@ -781,12 +829,8 @@ contract DarkPool is
     /// @notice Set the hook root every spend statement must carry. Spends keep accepting the previous root for
     ///         HOOK_ROOT_OVERLAP, so proofs in flight still land and no change can hold an exit. Refused while an
     ///         overlap runs. Only the timelocked governance path holds this role; no pause or kernel freeze stops it.
-    function setHookRoot(uint256 newRoot) external onlyRole(UPGRADER_ROLE) {
-        DarkPoolAdmin.setHookRoot(
-            _contextStorage(),
-            newRoot,
-            HOOK_ROOT_OVERLAP
-        );
+    function setHookRoot(uint256) external onlyRole(UPGRADER_ROLE) {
+        _administer();
     }
 
     /// @notice What a spend statement is checked against beside its proof: the keystore whose roots its `ks_root`
@@ -1107,18 +1151,34 @@ contract DarkPool is
     }
 
     /// @inheritdoc IDarkPoolSettlement
-    /// @dev Runs in DarkPoolAdmin.settle. Effects follow the proof check: nullifiers in vector order, then outputs in
+    /// @dev Runs in DarkPoolModules.settle. Effects follow the proof check: nullifiers in vector order, then outputs in
     ///      vector order. No token moves, so a module can only re-shape value its verifier proved conserved. Like every
     ///      other action, a settlement becomes the record a relayer fee pairs with: the first party's bound hash and
     ///      the first nullifier.
-    function settle(
-        bytes calldata _proof,
-        bytes32[] calldata _publicInputs
-    ) external nonReentrant whenNotPaused checkpointAfter {
-        (_lastBoundHash, _lastPairingKey) = DarkPoolAdmin.settle(
-            _proof,
-            _publicInputs,
+    function settle(bytes calldata, bytes32[] calldata) external {
+        _settle(false);
+    }
+
+    /// @notice IDarkPoolPairSettlement.settlePair: two proofs of the side statement as one swap, for a registered
+    ///         pair module.
+    /// @dev Runs in DarkPoolModules.settle. The two leg equalities complete each side's own conservation proof, so
+    ///      they stay in the pool, never in a module. A relayer fee pairs with the first side's bound hash and
+    ///      nullifier.
+    function settlePair(
+        IDarkPoolPairSettlement.Side calldata,
+        IDarkPoolPairSettlement.Side calldata
+    ) external {
+        _settle(true);
+    }
+
+    function _settle(
+        bool pair
+    ) private nonReentrant whenNotPaused checkpointAfter {
+        (_lastBoundHash, _lastPairingKey) = DarkPoolModules.settle(
+            msg.data[4:],
+            pair,
             _settlementStorage(),
+            _pairStorage(),
             _treeStorage().tree,
             _nullifierStorage(),
             _contextStorage(),
@@ -1171,7 +1231,7 @@ contract DarkPool is
         return v;
     }
 
-    /// @dev Every word DarkPool stores, keys on or forwards is a BN254 field element. The checks run here, not
+    /// @dev Every word DarkPool stores, keys on or forwards is a field element below FR. The checks run here, not
     ///      in the verifier, so a replacement verifier that reduces its inputs cannot make one nullifier into
     ///      two storage keys, one recipient into several addresses, or an unhashable leaf into the tree.
     function _verifyProof(
@@ -1190,7 +1250,7 @@ contract DarkPool is
             } {
                 nonCanonical := or(
                     nonCanonical,
-                    iszero(lt(calldataload(word), BN254_FR))
+                    iszero(lt(calldataload(word), FR))
                 )
             }
         }

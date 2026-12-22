@@ -7,6 +7,7 @@ import type {
 } from "../../typechain-types";
 import { keySpender } from "../helpers/noteActions";
 import {
+  KAGE_VERIFIER,
   deployKageChain,
   govern,
   payee,
@@ -14,6 +15,7 @@ import {
   registerKageCall,
 } from "./kageChain";
 import { NO_BOUND } from "../helpers/settlementFixtures";
+import { deployVerifierAddress } from "../helpers/verifiers";
 
 // Standalone and env-gated: GAS_BENCH=1 npx hardhat test test/kage/KageSettlementGas.bench.ts (needs native bb for
 // the settle proof).
@@ -73,13 +75,7 @@ run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
       chain.rp.addresses.pool,
     )) as unknown as SettlementControllerHarness;
     // A settle verifier serves one module, so the harness gets its own copy of the Kage verifier.
-    const harnessVerifier = await (
-      await (
-        await ethers.getContractFactory(
-          "contracts/verifiers/KageVerifier.sol:HonkVerifier",
-        )
-      ).deploy()
-    ).getAddress();
+    const harnessVerifier = await deployVerifierAddress(KAGE_VERIFIER);
     await govern(
       chain,
       chain.registry.interface.encodeFunctionData("registerSettlementModule", [
@@ -124,7 +120,7 @@ run("Benchmark: KageSettlement.settleSwap gas breakdown", function () {
       ["  calldata (proof, 61 public words, two sides)", real.calldata],
       ["  execution", real.execution],
       ["module checks (settleSwap exec - bare settle exec)", moduleChecks],
-      ["verify (KageVerifier, measured in a probe)", verify],
+      ["verify (generated verifier, measured in a probe)", verify],
       ["pool settle without verify (bare settle exec - verify)", poolSettle],
     ];
     console.log(

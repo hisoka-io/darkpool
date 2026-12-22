@@ -1,19 +1,49 @@
 import { expect } from "chai";
-import { ethers } from "hardhat";
+import { ethers, upgrades } from "hardhat";
 import {
+  impersonateAccount,
+  setBalance,
+} from "@nomicfoundation/hardhat-network-helpers";
+import {
+  Keystore__factory,
   NoteLibHarness,
   NoteLibHarness__factory,
   Poseidon2Harness,
   Poseidon2Harness__factory,
+  type DarkPool,
+  type Keystore,
+  type VerifierRegistry,
 } from "../typechain-types";
+import { deployDarkPoolLibraries } from "../scripts/darkpool-libraries";
 
-// Golden values pinned in the Noir circuits and wallets note.test.ts.
-const FR = 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001n;
-const G = { x: 1n, y: 0x2cf135e7506a45d632d270d45f1181294833fc48d823f272cn };
-const NK8 = {
-  x: 0x259a6ddd9348fb5332b09c7bc0b9b840d7f6669f143c2f6c1ee17278f3e2a139n,
-  y: 0x2e9519702bc81432441f53c82cf1dc3971cbdab9e0734ac87e7470dfbd03acb4n,
+// Golden values over the BLS12-381 scalar field. A point is (x, y) = (Edwards y, Edwards x) on Jubjub: G is the
+// generator and NK8 = 8 * G.
+const FR = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
+const G = {
+  x: 0x1d523cf1ddab1a1793132e78c866c0c33e26ba5cc220fed7cc3f870e59d292aan,
+  y: 0x11dafe5d23e1218086a365b99fbf3d3be72f6afd7d1f72623e6b071492d1122bn,
 };
+const NK8 = {
+  x: 0x1a95e7a9d0b0e85316bee41f6642267bbf09bc00fdaf722f733550a41524ba69n,
+  y: 0x73c4cd5b80651a4469bbd50bab74cb2c4756284a06eb7b059a16ca306eda7648n,
+};
+// On the curve, but no key: the identity, the points of order 2, 4 and 8, and 3 * G plus the point of order 8.
+const NOT_KEYS = [
+  { x: 1n, y: 0n },
+  { x: FR - 1n, y: 0n },
+  {
+    x: 0n,
+    y: 0x73eda753299d7d47a5e80b39939ed33467baa40089fb5bfefffeffff00000001n,
+  },
+  {
+    x: 0x2a94e9a11036e51a1c98a7d25c54659ec2b6b5720c79b75d00f2df96100b6924n,
+    y: 0x0218c81a6eff03d4488ef781683bbf33d919893ec24fd67c26d19585d8dff2ben,
+  },
+  {
+    x: 0x4bd58567adc33202e06215c047d3a9dfff2036ef0757120a3ff942c15fd047e5n,
+    y: 0x16c2fb979b58d950557f89e6a8b846ab01d58c4518ca46a1911230d4370a7654n,
+  },
+];
 const TAG = {
   CORE: 0xa9d4f7b128b7a98an,
   OWNER: 0x665812e0bacdba9an,
@@ -23,21 +53,19 @@ const TAG = {
 };
 const TOKEN = "0x1234567890123456789012345678901234567890";
 const ASSET = 0x11234567890123456789012345678901234567890n;
-// Noir keys.nr recovery_and_authority_known_answers and owner_known_answer: R = H_RECOVERY([0x7e5c0e, 0]),
-// W = H_OWNER_AUTHORITY([3G.x, 3G.y, R]) and the key owner of AK = G, nk = 8 under R; same literals in wallets
-// note.test.ts.
+// R = H_RECOVERY([0x7e5c0e, 0]), W = H_OWNER_AUTHORITY([3G.x, 3G.y, R]) and the key owner of AK = G, nk = 8 under R.
 const KAT_RK = 0x7e5c0en;
 const KAT_RECOVERY =
-  0x221b8757ee2cae023850ade2621e292302adc3a68359d1db9487eee6ae6838bcn;
+  0x5e3fcbd8f92a058d638d6992c5b9a655b88f28811eddf2865991694816117ff2n;
 const KAT_AUTHORITY =
-  0x10202cc6c4e6b6240ef63455d7190343c0d178c9476085f14d3607afbc433855n;
+  0x155b0d033a11cec5e928bb5dd5e4ce174bc255d16af53a15bbef9ca55128048an;
 const G3 = {
-  x: 0x2941b0928df1b9480273773b36397da3e495430a2a7a3857661bc7a446c94f4dn,
-  y: 0x13ae7e938c892308bef0f45ee7386daa2d3b447349a7d0a11b5aa4cfbe69072cn,
+  x: 0x3f42d97086bbf60795d64ee198cde129b76256cc29f3881177ecc5045084519dn,
+  y: 0x652d7e33d516d7b1227104a74ef543849906dfb3de4f5131396f8b6b7811cc53n,
 };
 const SPENDER_OWNER =
-  0x218595f2a66cc4fabc57e3898e10ce00add660e30ceccc089dc888bb5d4df0c1n;
-// Bound params vectors, the same literals as wallets bound.test.ts.
+  0x1914e410d28f3e654643aa7a5abf0df909e3be9b8834641dce85f99dcd10d925n;
+// Bound params vectors.
 const POOL = "0x000000000000000000000000000000000000dEaD";
 const SUBMITTER = "0x00000000000000000000000000000000000000b0";
 const RECIPIENT = "0x00000000000000000000000000000000000000c0";
@@ -52,32 +80,32 @@ const RECORD_DATA_HASH =
 const FILLER_DATA_HASH =
   "0x437966bd3eda9fe780888822265ad27c89e69905411eef85ee63178ef984790f";
 const WITHDRAW_NF =
-  0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n;
+  0x0d849eeec678c38e3d84e1dfbba9e65f85cbad2be1dfb63b3b5c0ddbc5441610n;
 const VAULT_SHARE_TOKEN = "0x5a1e000000000000000000000000000000005a1e";
 const VAULT_SHARE_ASSET =
   0x0000000000000000000000015a1e000000000000000000000000000000005a1en;
 const WITHDRAW_ACTION_PARAMS =
   "0x23eb7642fdcf05c35d80e5f55ade2ff24b70e89cc6d79bfba116eb3a646a11cd";
 const BOUND_PARAMS =
-  0x27c5fd43c302737322583231620351ed5fe3eb4a54e9e93beec29ab4b93c172cn;
+  0x14a0f2d65bc8367e5fbee5965b642aa25c8e17d8485e6e5f768685dd993c172dn;
 const PAIRED_TRANSFER_BOUND =
-  0x1b98c2cf1bba76eeaf95a07ba54197e43e03bf1fd2a09788c4a0cd95a91f8978n;
+  0x0873b861b48039f9ecfc53e09ea270993aadebadc6151cac4c64b8be891f8979n;
 const FEE_INTENT_NULLIFIER =
-  "0x8047b0101f3a329f27e810c8f6c5915b3d98b926a52f839114d8a9216f41713c";
+  "0x6381d75ae6cbe07fd9b10131e589a1584b5b16aa4966267edea48fac6df070a7";
 const POSTING_ACTION_PARAMS =
-  "0x52b62c9ccb5bc5e59544cd4526eb68915ef71b3d2fc0d595534f421f9bf7d8f3";
+  "0xd8e18e6c4bec53c3e05a3945d9d38e4d242564b1189c76506ec6b3aaf557bb69";
 const PAIRED_DEPOSIT_BOUND =
   0x1523a45c17469747233d9dbeea03347a49e81c89e0e1491413d0c56eb4bf829fn;
 const FEE_INTENT_LEAF =
-  "0x68f6f2dd33cc5d38a64cfe9929ee518440a37273c61f912418b34c7f11acf419";
+  "0xed3ec713a380980ccf2975e138f50a7170146cc0bf170b872b0ef132649c2368";
 const PAIRED_POSTING_BOUND =
-  0x2271d28881b6aeaa82a1a96db965a0f764c86a8d023471f239204ceeef106c38n;
+  0x4092fa9b7c33464c71c7095acaa6e86c64e73ffa3015174523aa8763d7d215a5n;
 const FEE_INTENT_CORE =
-  "0xa3642e87b2fc476b6e299b2c66e5760e49967a0dcc54c7d37a3dd7e1a7e1e44b";
+  "0x74c817738238d454961c4255bb5243932705a2e245ada2407f569e9cd40e6700";
 const FEE_ACTION_PARAMS =
-  "0xcbed44d4f4b44ec5ee934ae9017cdf1ca8b384526fefb1f52a64971fd30add4f";
+  "0xff059e37264f31ff86e97ef389d11f76f07bac67b8656fecc308608e7eda278f";
 const FEE_WITHDRAW_BOUND =
-  0x1e9c22f73fd7cb2294b40f3f892b48071c9a2fcf9e76e0840439acbcaeeffe9en;
+  0x176cc7d62299978d9a80dd88187b5969e596b4f4206e016b0323a241d860553en;
 // keccak256(abi.encode(ACTION_<kind>)) for deposit (0), transfer (2), join (3) and split (4).
 const PLAIN_ACTION_PARAMS: [bigint, string][] = [
   [0n, "0x73628b2642be8ca66cb88fce7536c1429c59b9bfe314e63eedc304688cadd152"],
@@ -86,15 +114,15 @@ const PLAIN_ACTION_PARAMS: [bigint, string][] = [
   [4n, "0xc8839dddef3a63a04b18798f0224e50c26689d0b024f335483d35aa134edbf0f"],
 ];
 const COMPLETION_ACTION_PARAMS =
-  "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a";
-// The Kage fixture taker's salted terms (Noir kage_lib terms, wallets swapTerms).
+  "0x181662087090fe96e0d5a05e549e63ea60112b8f912cbbc376af4172c413bf55";
+// A canonical word standing for a taker's salted terms commitment.
 const SWAP_TERMS =
   0x28abb7867d04f8b4c1a9244cc15c4e73f7ede820bdb07e5ddb1241cd05660007n;
 const SWAP_ACTION_PARAMS =
   "0x61a9655f5f0ad2786dc4657049f4a7c4dfb2cb84a79cb13a1cc0ad601325beb6";
 const TIME_WORD = 0x713fa4f000000000713fb300n;
 const ZERO = ethers.ZeroHash;
-// The Noir note.nr KAT note: version 1, type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.
+// The KAT note: version 1, type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.
 const KAT_CORE_PREIMAGE = [
   1n,
   0n,
@@ -105,9 +133,9 @@ const KAT_CORE_PREIMAGE = [
   0x33n,
 ] as const;
 const KAT_CORE =
-  0x15a902478071f70c9d4a62584831a0c955e50d6abc2570830179d8a5f4227ad4n;
+  0x5ced81f5354a1aa066df5cc6a933a9b74de09b1252592786cc4e7e4b435a19c0n;
 const KAT_LEAF =
-  0x17eef6ad7d0372bddde44726362c8d7200746a5a3c3b38d52bae26eb8a65aaben;
+  0x5a2ecf13b1b1db49652815526918a51d41d2c0f0c7eff843d1c86a3714e8d3e0n;
 
 describe("NoteLib (note format, contract side)", () => {
   let lib: NoteLibHarness;
@@ -124,14 +152,25 @@ describe("NoteLib (note format, contract side)", () => {
     poseidon = await P.deploy();
   });
 
-  it("accepts Grumpkin points and rejects off-curve, identity and non-canonical encodings", async () => {
-    expect(await lib.isOnGrumpkin(G.x, G.y)).to.equal(true);
-    expect(await lib.isOnGrumpkin(G.x, FR - G.y)).to.equal(true);
-    expect(await lib.isOnGrumpkin(NK8.x, NK8.y)).to.equal(true);
-    expect(await lib.isOnGrumpkin(G.x, G.y + 1n)).to.equal(false);
-    expect(await lib.isOnGrumpkin(0n, 0n)).to.equal(false);
-    expect(await lib.isOnGrumpkin(G.x + FR, G.y)).to.equal(false);
-    expect(await lib.isOnGrumpkin(G.x, G.y + FR)).to.equal(false);
+  it("accepts Jubjub points in the note format's coordinate order and rejects off-curve, swapped and non-canonical encodings", async () => {
+    expect(await lib.isOnJubjub(G.x, G.y)).to.equal(true);
+    expect(await lib.isOnJubjub(G.x, FR - G.y)).to.equal(true);
+    expect(await lib.isOnJubjub(NK8.x, NK8.y)).to.equal(true);
+    expect(await lib.isOnJubjub(G.x, G.y + 1n)).to.equal(false);
+    expect(await lib.isOnJubjub(G.x + 1n, G.y)).to.equal(false);
+    expect(await lib.isOnJubjub(G.y, G.x)).to.equal(false);
+    expect(await lib.isOnJubjub(NK8.y, NK8.x)).to.equal(false);
+    expect(await lib.isOnJubjub(0n, 0n)).to.equal(false);
+    expect(await lib.isOnJubjub(G.x + FR, G.y)).to.equal(false);
+    expect(await lib.isOnJubjub(G.x, G.y + FR)).to.equal(false);
+    expect(await lib.isOnJubjub(1n + FR, 0n)).to.equal(false);
+    expect(await lib.isOnJubjub(1n, FR)).to.equal(false);
+  });
+
+  it("checks curve membership only: the identity, small-order points and a point outside the prime-order subgroup pass", async () => {
+    for (const p of NOT_KEYS)
+      expect(await lib.isOnJubjub(p.x, p.y), `(${p.x}, ${p.y})`).to.equal(true);
+    await lib.authorityWord(NOT_KEYS[0].x, NOT_KEYS[0].y, KAT_RECOVERY);
   });
 
   it("equals plain Poseidon2 at tag zero for every length up to 9", async () => {
@@ -143,13 +182,45 @@ describe("NoteLib (note format, contract side)", () => {
       );
     }
     expect(await lib.taggedHash(0n, [1n, 2n, 3n])).to.equal(
-      0x23864adb160dddf590f1d3303683ebcb914f828e2635f6e85a32f0a1aecd3dd8n,
+      0x2d7646f06bef55390756551de81098ad1871b4a3362bc898c1e82bf3d3d7dbefn,
     );
   });
 
-  it("reproduces the Noir and TS tagged-hash KATs", async () => {
+  // taggedHash adds each input to the state unreduced, Poseidon2Lib with addmod; a state word at or above the
+  // modulus would overflow the first and not the second.
+  it("absorbs full-width words over several permutations as the addmod sponge does", async () => {
+    let counter = 0n;
+    const word = () =>
+      BigInt(
+        ethers.solidityPackedKeccak256(
+          ["string", "uint256"],
+          ["note-lib sponge", counter++],
+        ),
+      ) % FR;
+    for (let sample = 0; sample < 60; sample++) {
+      const xs = Array.from({ length: 4 + (sample % 6) }, word);
+      expect(await lib.taggedHash(0n, xs)).to.equal(
+        await poseidon.hashArray(xs),
+        `sample ${sample}`,
+      );
+    }
+    const top = Array<bigint>(9).fill(FR - 1n);
+    expect(await lib.taggedHash(0n, top)).to.equal(
+      await poseidon.hashArray(top),
+    );
+    expect(await lib.noteCore(Array<bigint>(7).fill(FR - 1n))).to.equal(
+      0x6d6ad8c5b1b1422d68ce663fd8ff8ee1924751a0cda47d40750dfcc2f0680b55n,
+    );
+    expect(
+      await lib.ruleHash(FR - 1n, Array<bigint>(8).fill(FR - 1n)),
+    ).to.equal(
+      0x66a9b671ec187988b87ac6a50c14c398128fb63afb67779509a0eee6783ceaf2n,
+    );
+  });
+
+  it("reproduces the pinned tagged-hash KATs", async () => {
     expect(await lib.taggedHash(TAG.OWNER, [1n, 2n, 3n])).to.equal(
-      0x2723b1593a32d96db4717f1dc00dce386bb20f0becaaa3c59d14c360663cdae3n,
+      0x3be55bc8f3e3c8498ac5bccc3600b7303c9ddcdf8a13991960ff6b7d9e194a8an,
     );
     expect(
       await lib.taggedHash(
@@ -157,14 +228,14 @@ describe("NoteLib (note format, contract side)", () => {
         Array.from({ length: 9 }, (_, i) => BigInt(i + 1)),
       ),
     ).to.equal(
-      0x169bc29474b1ae36ab4361da8cd70d66d9afa93ce2466cb08685f2feac2273b1n,
+      0x5de38faab1f9614b3a267e3993036f7e6bbbcf3fb275d96c927fbe1cbc1343dbn,
     );
     expect(await lib.taggedHash(TAG.PSI, [7n])).to.equal(
-      0x20c32287e7d68992157f9888eaaed4939a6a3a2198f2bac95f5c30c04ba2837cn,
+      0x5e969d26914a3aefa4b31427f9a26afda0cc8bd7f469f35ba080e41f6b349affn,
     );
   });
 
-  it("computes the note core and leaf the circuits and the wallet commit", async () => {
+  it("computes the model's note core and leaf", async () => {
     expect(await lib.noteCore([...KAT_CORE_PREIMAGE])).to.equal(KAT_CORE);
     expect(await lib.taggedHash(TAG.CORE, [...KAT_CORE_PREIMAGE])).to.equal(
       KAT_CORE,
@@ -204,15 +275,15 @@ describe("NoteLib (note format, contract side)", () => {
   });
 
   it("completes a partial ciphertext head into the completed note's", async () => {
-    // The transfer fixture's payment output as a partial note: encrypted under its core with asset and value at
-    // zero (Noir mint.nr, wallets note.test.ts).
+    // A payment output as a partial note, encrypted under its core with asset and value at zero, and the same
+    // note's ciphertext with ASSET and 40.
     const partial = [
-      0x08e3cd31a30f20d87953f232189770027497ee96bf39fa292d36f5ddadcdbfd2n,
-      0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9ee2n,
+      0x21464f6b1bc25881084f71038d2e7ac953f3fa1789dc22e7ba2ae2b00cf492dbn,
+      0x010372bb6bda25150aceb54f642a37751a2755bded8e9b3deda24b7eccc13bbdn,
     ] as const;
     const full = [
-      0x08e3cd31a30f20d87953f2332acbc67b04aa22ed37ca0c5d83af85efe2243862n,
-      0x2234c7e443ac1dc3b457af47988c749e62cc22608862bc0ac1a0c5993f9d9f0an,
+      0x21464f6b1bc25881084f71049f62d141e4062e6e026c351c10a372c2414b0b6bn,
+      0x010372bb6bda25150aceb54f642a37751a2755bded8e9b3deda24b7eccc13be5n,
     ];
     expect(
       await lib.completeCiphertextHead(partial[0], partial[1], ASSET, 40n),
@@ -239,46 +310,45 @@ describe("NoteLib (note format, contract side)", () => {
   });
 
   it("completes the ciphertext head a posting proof outputs", async () => {
-    // Words 0 and 1 of the posting fixture's ciphertext (Noir posting tests.nr), completed with ASSET and 100 into
-    // the deposit fixture's note; wallets note.test.ts opens the same completed words.
+    // Words 0 and 1 of a posted note's ciphertext (no parents, asset and value at zero), completed with ASSET and
+    // 100.
     expect(
       await lib.completeCiphertextHead(
-        0x21b4318d9dbc8555ac9f69c73ebbf31556a82d3ca6cf3d826e8dcdce9fcaded2n,
-        0x26a1ed892b1807663af7b62cb20a7654b8f73167136bbdb20b0a0b8b33c79909n,
+        0x5511267fc18033a4e12aba68cb095b2fc52850f19f778de3227a478160c02c59n,
+        0x5dc3e3621d59a556534e613dc749a32328c5727c9314e68b0e317eeac382073an,
         ASSET,
         100n,
       ),
     ).to.deep.equal([
-      0x21b4318d9dbc8555ac9f69c850f0498de6ba61931f5f4fb6c5065de0d4215762n,
-      0x26a1ed892b1807663af7b62cb20a7654b8f73167136bbdb20b0a0b8b33c7996dn,
+      0x5511267fc18033a4e12aba69dd3db1a8553a85481807a01778f2d7939516a4e9n,
+      0x5dc3e3621d59a556534e613dc749a32328c5727c9314e68b0e317eeac382079en,
     ]);
   });
 
-  it("hashes a rule slot the circuits and the wallet compute", async () => {
-    // A timelock until 1,900,000,000 and an HTLC (Noir rule.nr, wallets rule.test.ts).
+  it("hashes a rule slot to the model's rule hash", async () => {
+    // A timelock until 1,900,000,000 and an HTLC.
     const pad = (w: bigint[]) => [
       ...w,
       ...Array<bigint>(8 - w.length).fill(0n),
     ];
     expect(await lib.ruleHash(1n, pad([1_900_000_000n]))).to.equal(
-      0x1403beee5af1d04509a9463e56d956a64b11b420d52cff8e062410828d6ccc29n,
+      0x5df36978a49771ef95b2a8b6172d9c194d6fcb5519e34beee7a2e48b9bd10620n,
     );
     expect(
       await lib.ruleHash(2n, pad([0x0an, 0x0bn, 1_900_000_000n])),
     ).to.equal(
-      0x2f25c6e44f5f27a145c49a310c0bec9db620a0502bb332716b11f9c5375811e7n,
+      0x445fe153d7b8f4338a1eb06899df07c5be1a1e8b39a74954a97aa44cbebc3f0cn,
     );
     expect(await lib.ruleHash(8n, [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n])).to.equal(
-      0x266d1d0f3e6f9cb0c7d9c32a2504ea7b38a9d9690d73953a5570bd0ca557eae0n,
+      0x32d652b19be57dd255db5fc73d7da554c2b58729e3a48ce925f4df49f35d188fn,
     );
     await expect(lib.ruleHash(1n, pad([FR])))
       .to.be.revertedWithCustomError(lib, "NonCanonicalField")
       .withArgs(FR);
   });
 
-  it("hashes the sender record the wallet writes into data_hash", async () => {
-    // ovk 0x0a0b, anchor = the withdraw fixture's nullifier, out_leaf = the transfer fixture's payment leaf, payee
-    // V = 17 * G (Noir sponge.nr, wallets record.test.ts).
+  it("hashes a sender record into the model's data_hash", async () => {
+    // Two canonical words stand for a sender record, and two for a filler sharing its first word.
     const record = [
       0x2f53708a143c4188d3e0a0ff9d55120e0de25a48ba1557408df7d093a55406aen,
       0x05d0beb4eb1a7ad5df0bab8df7ff66a7ac27763d5a7157bcb13f5abe596e0c52n,
@@ -299,13 +369,16 @@ describe("NoteLib (note format, contract side)", () => {
     await expect(lib.dataHash(record[0], FR + record[1], []))
       .to.be.revertedWithCustomError(lib, "NonCanonicalField")
       .withArgs(FR + record[1]);
-    // A rule blob follows the 64 record bytes (wallets record.test.ts): the timelock rule hash and 7.
+    // A rule blob follows the 64 record bytes: the timelock rule hash and 7.
     const blob = [
-      0x1403beee5af1d04509a9463e56d956a64b11b420d52cff8e062410828d6ccc29n,
+      0x5df36978a49771ef95b2a8b6172d9c194d6fcb5519e34beee7a2e48b9bd10620n,
       7n,
     ];
     expect(await lib.dataHash(record[0], record[1], blob)).to.equal(
-      "0xdb02d3febab33bccd1897e92a7cc7c446ad87226934852fd91c82bc917e8db9b",
+      "0x3a56a1c04c3d09f1743bb9157cde0dd2fc130b00a9abfecb04fe47cc8742b0f6",
+    );
+    expect(await lib.dataHash(FR - 1n, FR - 1n, [FR - 1n])).to.equal(
+      "0x4ec5adc57f73ae1236007e20ac660731ee79bdd0d12878988e00b3969f912907",
     );
     expect(await lib.dataHash(record[0], record[1], [0n])).to.not.equal(
       "0x6710460ea6891edb14f1c81acbc2a36bbbb50ea4d816210e461bb5a9a2aad9d2",
@@ -315,13 +388,13 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(FR);
   });
 
-  it("hashes the nullifier the circuits and the wallet derive", async () => {
+  it("hashes the model's nullifier", async () => {
     // nf = H_NF([(nk * C_mint).x, psi, leaf_index]) for nk = 8, C = 0x0c0ffee * G, psi 0x0a11ce, index 1; the
-    // shared x comes from the Grumpkin multiplication the contract never performs.
+    // shared x comes from the Jubjub multiplication the contract never performs.
     const sharedX =
-      0x0e6e4bcbb2eb51b119313ed5b8f81c0d22b1a67c915b50bb23a4170dc04732c2n;
+      0x6736d0a49f85300a932d476d6bc5b21b9cffb5a0e6ba2bdb91eba9c95e9e31ban;
     expect(await lib.taggedHash(TAG.NF, [sharedX, 0x0a11cen, 1n])).to.equal(
-      0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n,
+      WITHDRAW_NF,
     );
   });
 
@@ -331,7 +404,7 @@ describe("NoteLib (note format, contract side)", () => {
       .withArgs(FR + 2n);
   });
 
-  it("computes the recovery word and the account owner tag both other languages compute", async () => {
+  it("computes the model's recovery word and account owner tag", async () => {
     expect(await lib.recoveryWord(KAT_RK, 0n)).to.equal(KAT_RECOVERY);
     expect(await lib.authorityWord(G3.x, G3.y, KAT_RECOVERY)).to.equal(
       KAT_AUTHORITY,
@@ -352,7 +425,7 @@ describe("NoteLib (note format, contract side)", () => {
       .to.be.revertedWithCustomError(lib, "OwnerTagOutOfRange")
       .withArgs(0n);
     await expect(lib.authorityWord(G3.x, G3.y + 1n, KAT_RECOVERY))
-      .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
+      .to.be.revertedWithCustomError(lib, "InvalidJubjubPoint")
       .withArgs(G3.x, G3.y + 1n);
   });
 
@@ -367,10 +440,10 @@ describe("NoteLib (note format, contract side)", () => {
       await lib.owner(G.x, G.y, NK8.x, NK8.y, KAT_RECOVERY + 1n),
     ).to.not.equal(SPENDER_OWNER);
     await expect(lib.owner(G.x, G.y + 1n, NK8.x, NK8.y, KAT_RECOVERY))
-      .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
+      .to.be.revertedWithCustomError(lib, "InvalidJubjubPoint")
       .withArgs(G.x, G.y + 1n);
     await expect(lib.owner(G.x, G.y, NK8.x, NK8.y + 1n, KAT_RECOVERY))
-      .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
+      .to.be.revertedWithCustomError(lib, "InvalidJubjubPoint")
       .withArgs(NK8.x, NK8.y + 1n);
     for (const bad of [0n, FR])
       await expect(lib.owner(G.x, G.y, NK8.x, NK8.y, bad))
@@ -378,21 +451,20 @@ describe("NoteLib (note format, contract side)", () => {
         .withArgs(bad);
   });
 
-  // The circuit fixtures' account owner (Noir keys.nr account_owner_known_answer, wallets keystore.test.ts):
-  // account id of slot 777 and secret 0x0a11ce5ec2e7, blind 0x0b11d, address point 42 * G.
-  it("computes the account owner both other languages compute", async () => {
+  // The account owner of the account id of slot 777 and secret 0x0a11ce5ec2e7, blind 0x0b11d, address point 42 * G.
+  it("computes the model's account owner", async () => {
     const account =
-      0x21b9c44680b6eb7fa9bd25aeafc5636ad23a0ee6173258a93a8581e0b15c0800n;
+      0x55757fe75866befdab7da9dd77ddb2ebd96a664e56b7972e3c4f3a6539a85346n;
     const NK42 = {
-      x: 0x1043dd984b697ba6c4861b6e33bd8bad627385a2598c7f669879663d8b521addn,
-      y: 0x127804e7e5bfe71f1bcee05d237daa28340c90e1bd439dc978fe2b84cc127d8bn,
+      x: 0x726eb0a6a771cf64c0b79a42d52455b162dddb409b6c8b93005234544faa05dan,
+      y: 0x48febc5259778138337a4af3532032c6f39839eafc782a91f24af1efd6f051d6n,
     };
     const handle = await lib.handle(account, 0x0b11dn);
     expect(handle).to.equal(
-      0x11b602deb9dc0447a72666ea32c80cbaa1f502aa581b7e318c75cbde95984267n,
+      0x0a27439021492fb5f86a2f1cfb0e82d3533ca427071dfb54dc8f40e3ac6c383bn,
     );
     const expected =
-      0x24cc0676b03f534315144c53a24d5fd82cc9e5ea8f505266032b47c4c876a6d2n;
+      0x0780aa41a8f6f88751d4ab9d6fb1a9a751269882f4cf89a79a443018d352d5d0n;
     const w = await lib.authorityWord(G3.x, G3.y, KAT_RECOVERY);
     expect(await lib.accountOwner(handle, NK42.x, NK42.y, w)).to.equal(
       expected,
@@ -404,16 +476,16 @@ describe("NoteLib (note format, contract side)", () => {
       await lib.owner(G.x, G.y, NK42.x, NK42.y, w),
     );
     await expect(lib.accountOwner(handle, NK42.x, NK42.y + 1n, w))
-      .to.be.revertedWithCustomError(lib, "InvalidGrumpkinPoint")
+      .to.be.revertedWithCustomError(lib, "InvalidJubjubPoint")
       .withArgs(NK42.x, NK42.y + 1n);
     await expect(lib.accountOwner(handle, NK42.x, NK42.y, 0n))
       .to.be.revertedWithCustomError(lib, "OwnerTagOutOfRange")
       .withArgs(0n);
   });
 
-  // The keystore KAT of the Noir keystore crates and wallets keystore.test.ts: slot 777, secret 0x0a11ce5ec2e7,
-  // spend key 2 * G, recovery key 5 * G, then a SCHEDULE of 3 * G at now 1,795,000,000 on chain 31337.
-  it("computes the keystore account, commitments, leaves, roots and message the circuits compute", async () => {
+  // The keystore KAT: slot 777, secret 0x0a11ce5ec2e7, spend key 2 * G, recovery key 5 * G, then a SCHEDULE of
+  // 3 * G at now 1,795,000,000 on chain 31337.
+  it("computes the model's keystore account, commitments, leaves, roots and message", async () => {
     const KS = {
       ACCOUNT: 0xd926b887a7deee12n,
       KEY: 0xf84bee3bae687162n,
@@ -422,34 +494,30 @@ describe("NoteLib (note format, contract side)", () => {
       MSG: 0x1a54c96f63ad84e3n,
     };
     const G2 = {
-      x: 0x06ce1b0827aafa85ddeb49cdaa36306d19a74caa311e13d46d8bc688cdbffffen,
-      y: 0x1c122f81a3a14964909ede0ba2a6855fc93faf6fa1a788bf467be7e7a43f80acn,
-    };
-    const G3 = {
-      x: 0x2941b0928df1b9480273773b36397da3e495430a2a7a3857661bc7a446c94f4dn,
-      y: 0x13ae7e938c892308bef0f45ee7386daa2d3b447349a7d0a11b5aa4cfbe69072cn,
+      x: 0x010605562d77b78bc4b7ca1ea62681c850b71e55c81be7bdb8c9285cc60c9d31n,
+      y: 0x422aa5019e2b74d23b9f975158ab150bc4cc70d281a909df8a8a9a5debe99dcdn,
     };
     const G5 = {
-      x: 0x1b0986d603033be6321c1804f6f8b4b14aef014e65a64d9544a6430582694387n,
-      y: 0x1abea81d71f73426f65a8c459264a01ac86750c6d8f6f4eae608fe0c8e2d982dn,
+      x: 0x52e89296dc23c170390ee73c5f00ef2f532943fe9f7869cebf2cd7ba4585569en,
+      y: 0x58bb4d87a7f00b0af420f3f879c5e8f9d2187a0e5caf4a9cda29c3b6a63f70aen,
     };
     const slot = 777n;
     const now = 1_795_000_000n;
     const account = await lib.taggedHash(KS.ACCOUNT, [slot, 0x0a11ce5ec2e7n]);
     expect(account).to.equal(
-      0x21b9c44680b6eb7fa9bd25aeafc5636ad23a0ee6173258a93a8581e0b15c0800n,
+      0x55757fe75866befdab7da9dd77ddb2ebd96a664e56b7972e3c4f3a6539a85346n,
     );
     const spend = await lib.taggedHash(KS.KEY, [account, G2.x, G2.y]);
     expect(spend).to.equal(
-      0x1a6831f03ec9cc96834ec1f3e8871b5912487c97acaaa7254c4be3343f660b7en,
+      0x36af227c5797f877e6dc892d09a64a746d4fb7a4a827095805431c0715aa66b4n,
     );
     const recovery = await lib.taggedHash(KS.RECOVERY, [account, G5.x, G5.y]);
     expect(recovery).to.equal(
-      0x211ee7eeaf15d3d146fb9f766685c6bc0e1162cf91bba78380acfcff5a0bcc11n,
+      0x57d32250119411b9934b2b45721d2a751f920f4dc9b7a9c0a8c9028638692554n,
     );
     const next = await lib.taggedHash(KS.KEY, [account, G3.x, G3.y]);
     expect(next).to.equal(
-      0x22b2f922731b03c283d3fa0dc3b748650b6213fd1a70560be7d8e51f9138e32bn,
+      0x47d1dd367c4fcb7b43c8b026a142e97615a1c6601e3e0baa6a4a1a441613934fn,
     );
     const registered = await lib.taggedHash(KS.LEAF, [
       account,
@@ -460,7 +528,7 @@ describe("NoteLib (note format, contract side)", () => {
       0n,
     ]);
     expect(registered).to.equal(
-      0x277a98efba272d91abc4fea100bce63c9202026916820f700728aa57ef41e90fn,
+      0x4fc4d453e7b1a2a2087fb08db5a9a7b789adccd0cd1775119408f95b40cb7365n,
     );
     const scheduled = await lib.taggedHash(KS.LEAF, [
       account,
@@ -471,12 +539,12 @@ describe("NoteLib (note format, contract side)", () => {
       now + 172_800n,
     ]);
     expect(scheduled).to.equal(
-      0x1c9e295d8942f1ba06c8f4a0e34499acc36155ab80ed56b5f37c3df40f37c569n,
+      0x36caa7d01d294d253343f69b43a6295133981f40da406a5d1474a79adb9bd00cn,
     );
     expect(
       await lib.taggedHash(KS.MSG, [31337n, 0n, slot, registered, scheduled]),
     ).to.equal(
-      0x0c53e2688f38e10ec5a20ae34b274b3d4e95fba802546fd17525fce08f630a7bn,
+      0x56c753414dd9155453ad291d74ebdbf58f3087e4a61d9dd284bd6b9ab6f453b6n,
     );
 
     // The sparse tree's node is untagged Poseidon2([left, right, level]); a lone leaf's siblings are empty subtrees.
@@ -486,7 +554,16 @@ describe("NoteLib (note format, contract side)", () => {
       empty.push(await lib.taggedHash(0n, [z, z, i]));
     }
     expect(empty[20]).to.equal(
-      0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4n,
+      0x1855bba4cb537fe17de67c011bc7ec7e1df765bb8cd3f75c9ee3c20d672f1f7fn,
+    );
+    const keystore = await (
+      (await ethers.getContractFactory(
+        "Keystore",
+      )) as unknown as Keystore__factory
+    ).deploy(await lib.getAddress(), await lib.getAddress(), 900n);
+    expect(await keystore.EMPTY_ROOT()).to.equal(ethers.toBeHex(empty[20], 32));
+    expect(await keystore.currentRoot()).to.equal(
+      ethers.toBeHex(empty[20], 32),
     );
     const rootOf = async (leaf: bigint): Promise<bigint> => {
       let node = leaf;
@@ -500,10 +577,10 @@ describe("NoteLib (note format, contract side)", () => {
       return node;
     };
     expect(await rootOf(registered)).to.equal(
-      0x0413f75f596aa8e0794d90fb8342c085b75132569bf0fc4af3c35598d36a880dn,
+      0x184319a7446c34a33c49371138b9ca7b7b4194f579e4f20ea60ac92d91c28b16n,
     );
     expect(await rootOf(scheduled)).to.equal(
-      0x2981e7a9ccf9e2b2fdf1c345823b57f9acc2dc311d9b97123ec42e2a301a76cen,
+      0x0d48a7534bee2176635a2ab902a0aef05f5998f75e64b75de10e14a26f9a3ae7n,
     );
   });
 
@@ -539,7 +616,7 @@ describe("NoteLib (note format, contract side)", () => {
     );
   });
 
-  it("recomputes the bound params hash the TS wallet signs", async () => {
+  it("recomputes the model's bound params hash", async () => {
     const action = await lib.withdrawActionParams(RECIPIENT, INTENT);
     expect(action).to.equal(WITHDRAW_ACTION_PARAMS);
     const args = [7n, SUBMITTER, EXPIRY, action, RECORD_DATA_HASH] as const;
@@ -764,7 +841,7 @@ describe("NoteLib (note format, contract side)", () => {
       VAULT_SHARE_ASSET,
     );
     expect(await lib.noteLeaf(KAT_CORE, VAULT_SHARE_ASSET, 100n)).to.equal(
-      0x21b3675fd1aafc18ff36fa8bcb8fd616d5916d417c5a38929b21555b0c02e848n,
+      0x2a66b8f9ef14d38d6623e0450613838513fa051e6fcb275abca71fe6af3ac5a3n,
     );
   });
 
@@ -785,7 +862,7 @@ describe("NoteLib (note format, contract side)", () => {
 
   it("reports the gas of each check", async () => {
     const gas = {
-      isOnGrumpkin: await lib.isOnGrumpkin.estimateGas(G.x, G.y),
+      isOnJubjub: await lib.isOnJubjub.estimateGas(G.x, G.y),
       owner: await lib.owner.estimateGas(G.x, G.y, NK8.x, NK8.y, KAT_RECOVERY),
       localToken: await lib.localToken.estimateGas(
         await lib.assetId(TOKEN, (await ethers.provider.getNetwork()).chainId),
@@ -800,5 +877,170 @@ describe("NoteLib (note format, contract side)", () => {
     };
     console.log("NoteLib call gas (incl. 21k base and calldata):", gas);
     for (const g of Object.values(gas)) expect(g > 21_000n).to.equal(true);
+  });
+});
+
+// The keystore, the verifier registry and the pool each keep their own copy of the modulus. FR - 1 in every free
+// word passes the gate and FR in any one word is refused, which pins each copy from both sides.
+describe("Canonical-word gates of the keystore, the verifier registry and the pool", () => {
+  const word = (v: bigint): string => ethers.toBeHex(v, 32);
+  const TOP = word(FR - 1n);
+  const withFieldOrderAt = (words: readonly string[], at: number): string[] =>
+    words.map((w, i) => (i === at ? word(FR) : w));
+  const deployed = async (
+    name: string,
+    args: unknown[] = [],
+  ): Promise<string> => {
+    const contract = await (
+      await ethers.getContractFactory(name)
+    ).deploy(...args);
+    await contract.waitForDeployment();
+    return contract.getAddress();
+  };
+  const keystoreAt = async (verifier: string): Promise<Keystore> =>
+    (await (
+      (await ethers.getContractFactory(
+        "Keystore",
+      )) as unknown as Keystore__factory
+    ).deploy(verifier, verifier, 6n * 60n * 60n)) as unknown as Keystore;
+
+  it("Keystore.register and Keystore.rotate", async () => {
+    const keystore = await keystoreAt(await deployed("StubVerifier"));
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+
+    const registerTop = Array<string>(6).fill(TOP);
+    await expect(keystore.register("0x", registerTop))
+      .to.be.revertedWithCustomError(keystore, "StaleKeystoreRoot")
+      .withArgs(TOP, await keystore.EMPTY_ROOT());
+    for (let at = 0; at < registerTop.length; at++)
+      await expect(
+        keystore.register("0x", withFieldOrderAt(registerTop, at)),
+      ).to.be.revertedWithCustomError(keystore, "NonCanonicalField");
+
+    const rotateTop = Array<string>(12).fill(TOP);
+    await expect(keystore.rotate("0x", rotateTop))
+      .to.be.revertedWithCustomError(keystore, "WrongChain")
+      .withArgs(FR - 1n, chainId);
+    for (let at = 0; at < rotateTop.length; at++)
+      await expect(
+        keystore.rotate("0x", withFieldOrderAt(rotateTop, at)),
+      ).to.be.revertedWithCustomError(keystore, "NonCanonicalField");
+  });
+
+  it("VerifierRegistry.register", async () => {
+    const [, guardian, council] = await ethers.getSigners();
+    const governor = await deployed("StubVerifier");
+    const registry = (await ethers.getContractAt(
+      "VerifierRegistry",
+      await deployed("VerifierRegistry", [
+        governor,
+        0n,
+        guardian.address,
+        council.address,
+        await deployed("RevertingVerifier"),
+        [],
+      ]),
+    )) as unknown as VerifierRegistry;
+    await impersonateAccount(governor);
+    await setBalance(governor, ethers.parseEther("1"));
+    const asGovernor = registry.connect(await ethers.getSigner(governor));
+
+    // A deposit statement is 12 words; the verifier accepts exactly this proof and statement.
+    const proof = ethers.ZeroHash;
+    const top = Array<string>(12).fill(TOP);
+    const verifier = await deployed("PinnedProofVerifier", [
+      ethers.keccak256(proof),
+      ethers.keccak256(ethers.concat(top)),
+    ]);
+    const registration = {
+      verifier,
+      circuitId: 0,
+      statementVersion: 1,
+      proofSystem: ethers.id("pinned"),
+      keyHash: ethers.id("pinned key"),
+      kindMask: 0n,
+    };
+    for (let at = 0; at < top.length; at++)
+      await expect(
+        asGovernor.register(registration, proof, withFieldOrderAt(top, at)),
+      ).to.be.revertedWithCustomError(registry, "NonCanonicalField");
+    // Word 0 is FR - 1, so the tampered statement of the preflight is the one with word 0 at zero.
+    await asGovernor.register(registration, proof, top);
+    expect((await registry.entry(verifier)).status).to.equal(1n);
+  });
+
+  it("DarkPool.deposit", async () => {
+    const [admin, pauser, upgrader, , hardPauser] = await ethers.getSigners();
+    const lib = (await ethers.getContractAt(
+      "NoteLibHarness",
+      await deployed("NoteLibHarness"),
+    )) as unknown as NoteLibHarness;
+    const stub = await deployed("StubVerifier");
+    const keystore = await keystoreAt(stub);
+    const Factory = await ethers.getContractFactory("DarkPool", {
+      libraries: await deployDarkPoolLibraries(await deployed("Poseidon2")),
+    });
+    const pool = (await upgrades.deployProxy(
+      Factory,
+      [
+        [
+          ...Array<string>(6).fill(stub),
+          await keystore.getAddress(),
+          G.x,
+          G.y,
+          0,
+          admin.address,
+          pauser.address,
+          upgrader.address,
+          upgrader.address,
+          hardPauser.address,
+        ],
+      ],
+      {
+        kind: "uups",
+        initializer: "initialize",
+        unsafeAllow: ["external-library-linking"],
+      },
+    )) as unknown as DarkPool;
+
+    const open = {
+      submitter: ethers.ZeroAddress,
+      expiry: 0n,
+      record: [0n, 0n] as [bigint, bigint],
+    };
+    const bound = await lib.boundParamsHashFor(
+      (await ethers.provider.getNetwork()).chainId,
+      await pool.getAddress(),
+      0n,
+      open.submitter,
+      open.expiry,
+      await lib.plainActionParams(0n),
+      ethers.keccak256(
+        ethers.AbiCoder.defaultAbiCoder().encode(
+          ["uint256", "uint256"],
+          open.record,
+        ),
+      ),
+    );
+    // [0] bound hash and [1, 2] the compliance key are checked against state before the gate; [5] value is zero so
+    // the call stops at ValueZero, after the gate and the verifier.
+    const top = [
+      word(bound),
+      word(G.x),
+      word(G.y),
+      TOP,
+      TOP,
+      word(0n),
+      word(0n),
+      ...Array<string>(5).fill(TOP),
+    ];
+    await expect(pool.deposit("0x", top, open)).to.be.revertedWithCustomError(
+      pool,
+      "ValueZero",
+    );
+    for (let at = 3; at < top.length; at++)
+      await expect(
+        pool.deposit("0x", withFieldOrderAt(top, at), open),
+      ).to.be.revertedWithCustomError(pool, "NonCanonicalField");
   });
 });

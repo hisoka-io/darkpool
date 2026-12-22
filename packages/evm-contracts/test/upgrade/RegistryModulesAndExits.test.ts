@@ -13,7 +13,7 @@ import type {
   TimelockController,
   VerifierRegistry,
 } from "../../typechain-types";
-import { COMPLIANCE_PK } from "../helpers/fixtures";
+import { KEY_7G, proofOf } from "../kage/pairFixtures";
 import {
   KEYSTORE_WINDOW,
   b32,
@@ -127,14 +127,20 @@ async function deployFixture() {
       [
         ...genesis,
         await keystore.getAddress(),
-        COMPLIANCE_PK[0],
-        COMPLIANCE_PK[1],
+        KEY_7G[0],
+        KEY_7G[1],
         0,
         timelockAddr,
         guardian.address,
         timelockAddr,
         await registry.getAddress(),
         council.address,
+        await (
+          await (
+            await ethers.getContractFactory("StatementHashVerifier")
+          ).deploy()
+        ).getAddress(),
+        proofOf([b32(KEY_7G[0]), b32(KEY_7G[1])]),
       ],
     ],
     {

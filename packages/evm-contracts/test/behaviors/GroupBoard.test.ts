@@ -102,7 +102,15 @@ describe("GroupBoard", function () {
       [withCopies([0n, ...copies.slice(1)]), "ZeroEphemeral"],
       [withAcks(base.acks.slice(0, 8)), "AckWords"],
       [withAcks([...base.acks, 1n, 1n, 1n]), "AckWords"],
-      [withAcks([...base.acks.slice(0, 8), FR_MODULUS]), "NonCanonicalWord"],
+      [
+        withAcks([...base.acks.slice(0, 7), FR_MODULUS, 1n]),
+        "NonCanonicalWord",
+      ],
+      [
+        withAcks([...base.acks.slice(0, 8), GRUMPKIN_ORDER]),
+        "ResponseOutOfRange",
+      ],
+      [withAcks([FR_MODULUS, ...base.acks.slice(1)]), "NonCanonicalWord"],
     ];
     for (const [tuple, error] of cases)
       await expect(board.post(tuple)).to.be.revertedWithCustomError(
@@ -120,5 +128,8 @@ describe("GroupBoard", function () {
       board,
       "GroupCreated",
     );
+    await expect(
+      board.post(withAcks([...base.acks.slice(0, 8), GRUMPKIN_ORDER - 1n])),
+    ).to.emit(board, "GroupCreated");
   });
 });

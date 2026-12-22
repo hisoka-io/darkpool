@@ -3,10 +3,11 @@ pragma solidity ^0.8.25;
 
 import {IProofVerifier} from "../interfaces/IProofVerifier.sol";
 import {IPoolGuards} from "../interfaces/IPoolGuards.sol";
+import {IDarkPoolPairSettlement} from "../interfaces/IDarkPoolPairSettlement.sol";
 import {Keystore} from "../keystore/Keystore.sol";
 import {SeededKeystore} from "../keystore/SeededKeystore.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DUAL_PROOF, CIRCUIT_RULE_WITHDRAW, RULE_BIT, isCircuit as poolIsCircuit, proofWindow as poolProofWindow, CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, isSuspendable as poolSuspendable, moduleStatementLength, statementLength as poolStatementLength} from "../libraries/CircuitIds.sol";
+import {CIRCUIT_DUAL_PROOF, CIRCUIT_RULE_WITHDRAW, RULE_BIT, isCircuit as poolIsCircuit, proofWindow as poolProofWindow, CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, isSuspendable as poolSuspendable, moduleStatementLength, statementLength as poolStatementLength, PAIR_SIDE_WORDS, PAIR_NULLIFIERS, PAIR_OUTPUTS, PAIR_MODULE} from "../libraries/CircuitIds.sol";
 
 /// @dev DarkPool.SettlementModule, as the pool returns it.
 struct SettlementModuleView {
@@ -21,6 +22,10 @@ struct SettlementModuleView {
 
 /// @notice The pool surface the registry drives: one live verifier slot per circuit, and the settlement modules.
 interface IVerifierSlots {
+    /// @dev DarkPool's errors of the same names, the two refusals the pair preflight looks for.
+    error PairNullifierRepeated(bytes32 nullifier);
+    error PairLegMismatch(bytes32 give, bytes32 want);
+
     /// @dev The zero address suspends an exit circuit until the end of the pool's closure episode.
     function setVerifier(uint256 circuitId, address newVerifier) external;
 
@@ -63,6 +68,12 @@ interface IVerifierSlots {
     function settlementModule(
         address controller
     ) external view returns (SettlementModuleView memory);
+
+    function checkPair(
+        address pairVerifier,
+        IDarkPoolPairSettlement.Side calldata a,
+        IDarkPoolPairSettlement.Side calldata b
+    ) external view;
 
     function exitState()
         external
@@ -108,7 +119,10 @@ interface IGovernorDelay {
  *         same rules, or to a refresh of it, never to a contract of the council's choosing, and only while that
  *         standby continues the pool's own keystore. The council keeps a refreshable standby current with
  *         `refreshStandbyKeystore` outside every incident; after the freeze the governor may adopt the standby for
- *         good, as an announced addition. A settle verifier serves one settlement module at most.
+ *         good, as an announced addition. A settle verifier serves one settlement module at most. A pair module's
+ *         verifier, whose proofs the pool takes only two at a time, is admitted only after the pool's own pair check
+ *         accepted a good pair of its proofs and refused one of them standing for both sides and two of them whose
+ *         legs do not cross.
  *         A rule verifier declares the rule kinds it opens or mints. It goes live only for kinds the live rule withdraw
  *         opens, and the rule withdraw is replaced only by one that opens every kind the live one opens, so every rule
  *         note a live verifier can mint keeps its exit.
@@ -168,8 +182,9 @@ contract VerifierRegistry {
         keccak256("VERIFIER_REGISTRY_ROLE");
     /// @dev Equal to DarkPool.HARD_PAUSER_ROLE: the council's other switch.
     bytes32 public constant HARD_PAUSER_ROLE = keccak256("HARD_PAUSER_ROLE");
-    uint256 private constant BN254_FR =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    /// @dev BLS12-381 scalar field order.
+    uint256 private constant FR =
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     address public immutable governor;
     /// @notice Governor actions that add verifiers refuse while the governor's minimum delay is below this floor.
@@ -271,6 +286,12 @@ contract VerifierRegistry {
     error AdditionNotAnnounced(bytes32 operation);
     error AdditionNotReady(bytes32 operation, uint256 readyAt);
     error ModuleVerifierTaken(address verifier, address module);
+    /// @dev A pair module and its verifier take the pair preflight: registerPairModule, replacePairModuleVerifier.
+    error PairModuleNeedsPairPreflight();
+    error NotPairModule(address controller);
+    error PairPreflightRejectedValid(address verifier, bytes4 refusal);
+    error PairPreflightAcceptedLoneSide(address verifier, bytes4 refusal);
+    error PairPreflightAcceptedUnequalLegs(address verifier, bytes4 refusal);
     error NotStandbyKeystore(address keystore, address standby);
     error StandbyRefreshDuringClosure(uint256 closureEndsAt);
     error StandbyRefreshDuringFreeze(uint256 frozenUntil);
@@ -498,6 +519,7 @@ contract VerifierRegistry {
     ) external onlyGovernor {
         _requireGovernorDelay();
         IVerifierSlots p = _boundPool();
+        if (extraCount == PAIR_MODULE) revert PairModuleNeedsPairPreflight();
         _requireModuleStatement(
             moduleVerifier,
             moduleStatementLength(nullifierCount, outputCount, extraCount),
@@ -527,6 +549,7 @@ contract VerifierRegistry {
         _requireGovernorDelay();
         IVerifierSlots p = _boundPool();
         SettlementModuleView memory m = p.settlementModule(controller);
+        if (m.extraCount == PAIR_MODULE) revert PairModuleNeedsPairPreflight();
         _requireModuleStatement(
             newVerifier,
             moduleStatementLength(
@@ -537,6 +560,55 @@ contract VerifierRegistry {
             validProof,
             validStatement
         );
+        _claimModuleVerifier(controller, newVerifier);
+        if (m.verifier != newVerifier) delete settlementModuleOf[m.verifier];
+        emit SettlementModuleVerifierReplaced(controller, newVerifier);
+        p.setModuleVerifier(controller, newVerifier);
+    }
+
+    /// @notice Register `controller` as a pair module on the pool: it settles two proofs of the side statement at a
+    ///         time through the pool's pair entry, both under `pairVerifier`. `a` and `b` are the two sides of one
+    ///         swap, and `other` a side of another swap whose want leg is not `a`'s give leg. Each must pass the
+    ///         preflight of a circuit verifier on its own; then the pool's pair check must accept (`a`, `b`), refuse
+    ///         `a` standing for both sides, and refuse (`a`, `other`) for its legs.
+    function registerPairModule(
+        address controller,
+        address pairVerifier,
+        uint32 maxPast,
+        uint32 maxFuture,
+        IDarkPoolPairSettlement.Side calldata a,
+        IDarkPoolPairSettlement.Side calldata b,
+        IDarkPoolPairSettlement.Side calldata other
+    ) external onlyGovernor {
+        _requireGovernorDelay();
+        IVerifierSlots p = _boundPool();
+        _pairPreflight(p, pairVerifier, a, b, other);
+        _claimModuleVerifier(controller, pairVerifier);
+        emit SettlementModuleRegistered(controller, pairVerifier);
+        p.registerSettlementModule(
+            controller,
+            pairVerifier,
+            PAIR_NULLIFIERS,
+            PAIR_OUTPUTS,
+            PAIR_MODULE,
+            maxPast,
+            maxFuture
+        );
+    }
+
+    /// @notice Point a registered pair module at a new verifier, which must pass the pair preflight.
+    function replacePairModuleVerifier(
+        address controller,
+        address newVerifier,
+        IDarkPoolPairSettlement.Side calldata a,
+        IDarkPoolPairSettlement.Side calldata b,
+        IDarkPoolPairSettlement.Side calldata other
+    ) external onlyGovernor {
+        _requireGovernorDelay();
+        IVerifierSlots p = _boundPool();
+        SettlementModuleView memory m = p.settlementModule(controller);
+        if (m.extraCount != PAIR_MODULE) revert NotPairModule(controller);
+        _pairPreflight(p, newVerifier, a, b, other);
         _claimModuleVerifier(controller, newVerifier);
         if (m.verifier != newVerifier) delete settlementModuleOf[m.verifier];
         emit SettlementModuleVerifierReplaced(controller, newVerifier);
@@ -671,6 +743,49 @@ contract VerifierRegistry {
                 expected
             );
         _preflight(moduleVerifier, validProof, validStatement);
+    }
+
+    /// @dev A lone side proof verifies on the verifier itself, so the verifier's own answers cannot show that its
+    ///      proofs are safe to accept; the pool's pair check must. Every refusal is matched by its error, so a call
+    ///      that fails for any other reason, out of gas included, never counts as the refusal looked for.
+    function _pairPreflight(
+        IVerifierSlots p,
+        address v,
+        IDarkPoolPairSettlement.Side calldata a,
+        IDarkPoolPairSettlement.Side calldata b,
+        IDarkPoolPairSettlement.Side calldata other
+    ) private view {
+        _requireModuleStatement(v, PAIR_SIDE_WORDS, a.proof, a.publicInputs);
+        _requireModuleStatement(v, PAIR_SIDE_WORDS, b.proof, b.publicInputs);
+        _requireModuleStatement(
+            v,
+            PAIR_SIDE_WORDS,
+            other.proof,
+            other.publicInputs
+        );
+        bytes4 refusal = _pairRefusal(p, v, a, b);
+        if (refusal != 0) revert PairPreflightRejectedValid(v, refusal);
+        refusal = _pairRefusal(p, v, a, a);
+        if (refusal != IVerifierSlots.PairNullifierRepeated.selector)
+            revert PairPreflightAcceptedLoneSide(v, refusal);
+        refusal = _pairRefusal(p, v, a, other);
+        if (refusal != IVerifierSlots.PairLegMismatch.selector)
+            revert PairPreflightAcceptedUnequalLegs(v, refusal);
+    }
+
+    /// @dev Zero when the pool's pair check takes (`x`, `y`) under `v`; otherwise the selector it reverted with, or
+    ///      all ones for a revert that carries none.
+    function _pairRefusal(
+        IVerifierSlots p,
+        address v,
+        IDarkPoolPairSettlement.Side calldata x,
+        IDarkPoolPairSettlement.Side calldata y
+    ) private view returns (bytes4) {
+        try p.checkPair(v, x, y) {
+            return 0;
+        } catch (bytes memory reason) {
+            return reason.length < 4 ? bytes4(0xffffffff) : bytes4(reason);
+        }
     }
 
     /// @notice Hold an exit circuit shut while its live verifier is replaced, until the end of the pool's closure
@@ -875,7 +990,7 @@ contract VerifierRegistry {
             revert PreflightRejectedValid(v);
 
         bytes32 word0 = validStatement[0];
-        validStatement[0] = bytes32(addmod(uint256(word0), 1, BN254_FR));
+        validStatement[0] = bytes32(addmod(uint256(word0), 1, FR));
         if (_accepts(v, validProof, validStatement))
             revert PreflightAcceptedTamperedStatement(v);
         validStatement[0] = word0;
@@ -905,7 +1020,7 @@ contract VerifierRegistry {
 
     function _requireCanonical(bytes32[] calldata statement) private pure {
         for (uint256 i; i < statement.length; ++i) {
-            if (uint256(statement[i]) >= BN254_FR) revert NonCanonicalField();
+            if (uint256(statement[i]) >= FR) revert NonCanonicalField();
         }
     }
 

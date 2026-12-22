@@ -11,6 +11,7 @@ import {
   addressHandle,
   authorityWord,
   ecdhX,
+  eighthPoint,
   fixedBase,
   GRUMPKIN_ORDER,
   keyOwner,
@@ -48,10 +49,10 @@ import type {
 const C_SECRET = 0x4a5e417n;
 const SK_ROOT = 0x5eed4a5e417n;
 const VALUE = 10n ** 18n;
-const PAIRING_PRECOMPILE = "0x0000000000000000000000000000000000000008";
-// The harness's default Grumpkin canary point x (DarkPoolHashExitHarness.CANARY_X).
+const PAIRING_PRECOMPILE = "0x000000000000000000000000000000000000000f";
+// The harness's default key-curve canary point x (DarkPoolHashExitHarness.CANARY_X).
 const CANARY_X =
-  13903906268057218735437516819473073097403025106818911175966298069762925047388n;
+  0x68d75226049b222536520a953010c1d956e1528dab62cc7cb61e57f429827c3en;
 // DarkPool's tree namespace (erc7201:hisoka.darkpool.tree): nextLeafIndex at +2, rootStamps at +4.
 const TREE_LOCATION =
   0xbdd00c81e71bd165e3ff2099ca204334ffd58a8d7225a33b4761542b7a86e200n;
@@ -77,7 +78,12 @@ interface ExitArgs {
     payoutWord: bigint;
     rk: bigint;
   };
-  n: { w: bigint; cMintY: bigint; sharedX: bigint };
+  n: {
+    w: bigint;
+    cMintY: bigint;
+    cMintEighth: [bigint, bigint];
+    sharedX: bigint;
+  };
   a: {
     seed: string;
     key: number;
@@ -257,7 +263,12 @@ describe("Hash exit (test-only) with real proofs", function () {
               payoutWord: 0n,
               rk: addr.rk,
             },
-      n: { w: s.nk, cMintY: f.rp.c.y, sharedX: await ecdhX(s.nk, f.rp.c) },
+      n: {
+        w: s.nk % GRUMPKIN_ORDER,
+        cMintY: f.rp.c.y,
+        cMintEighth: [eighthPoint(f.rp.c).x, eighthPoint(f.rp.c).y],
+        sharedX: await ecdhX(s.nk, f.rp.c),
+      },
       a: {
         seed: hex32(sig.pubSeed),
         key: sig.key,
@@ -526,7 +537,7 @@ describe("Hash exit (test-only) with real proofs", function () {
       0,
       paths[1],
     );
-    later.n = { w: 0n, cMintY: 0n, sharedX: 0n };
+    later.n = { w: 0n, cMintY: 0n, cMintEighth: [0n, 0n], sharedX: 0n };
     later.a = {
       seed: ZeroHash,
       key: 0,

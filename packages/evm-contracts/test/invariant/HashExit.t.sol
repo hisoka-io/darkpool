@@ -5,7 +5,7 @@ import {DarkPool} from "../../contracts/DarkPool.sol";
 import {DarkPoolHashExitHarness} from "../../contracts/test/hash-exit/DarkPoolHashExitHarness.sol";
 import {HashExitLib} from "../../contracts/test/hash-exit/HashExitLib.sol";
 import {WotsKeccak} from "../../contracts/test/hash-exit/WotsKeccak.sol";
-import {GrumpkinNoPrecompile as Grumpkin} from "../../contracts/test/hash-exit/GrumpkinNoPrecompile.sol";
+import {KeyCurveNoPrecompile as KeyCurve} from "../../contracts/test/hash-exit/KeyCurveNoPrecompile.sol";
 import {MockFreezableERC20} from "../../contracts/mocks/MockFreezableERC20.sol";
 import {StubVerifier} from "../../contracts/mocks/StubVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
@@ -15,7 +15,7 @@ import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
 import {MerkleTreeLib} from "../../contracts/libraries/MerkleTreeLib.sol";
 import {LibPoseidon2Yul} from "../../contracts/Poseidon/LibPoseidon2Yul.sol";
 import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER} from "../../contracts/libraries/CircuitIds.sol";
-import {HonkVerifier} from "../../contracts/verifiers/KeystoreRegisterVerifier.sol";
+import {KeystoreRegisterVerifier} from "../../contracts/verifiers/KeystoreRegisterVerifier.sol";
 import {StubStatements} from "./StubStatements.sol";
 import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
 import {ExitQueue} from "../../contracts/exit/ExitQueue.sol";
@@ -177,26 +177,81 @@ contract HashExitTest {
     uint256 internal constant FR = NoteLib.FR;
     uint256 internal constant PK_ADRS = 0x0100000000;
     uint256 internal constant TAG_NF = 0xf70de79c250c01e8;
-    // circuits/shared/src/keys.nr nullifier_known_answer: NK.x of 8G, (8 * C).x with C = 0x0c0ffee * G, and the
-    // nullifier with psi 0x0a11ce at leaf index 1.
+    // Known answers of an independent Python model of the note format: NK.x of 8G, (8 * C).x with C = 0x0c0ffee * G,
+    // and the nullifier with psi 0x0a11ce at leaf index 1.
     uint256 internal constant KAT_NK8_X =
-        0x259a6ddd9348fb5332b09c7bc0b9b840d7f6669f143c2f6c1ee17278f3e2a139;
+        0x1a95e7a9d0b0e85316bee41f6642267bbf09bc00fdaf722f733550a41524ba69;
     uint256 internal constant KAT_SHARED_X =
-        0x0e6e4bcbb2eb51b119313ed5b8f81c0d22b1a67c915b50bb23a4170dc04732c2;
+        0x6736d0a49f85300a932d476d6bc5b21b9cffb5a0e6ba2bdb91eba9c95e9e31ba;
     uint256 internal constant KAT_NF =
-        0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4;
+        0xd849eeec678c38e3d84e1dfbba9e65f85cbad2be1dfb63b3b5c0ddbc5441610;
     uint256 internal constant KAT_C = 0x0c0ffee;
+    // The same model: AK = 5G, R = H_RECOVERY([0x1234, 0]), the key owner over NK = 8G, the account owner with handle
+    // 0x77 and AK_d = 77G, and the core and leaf of the note (version 1, single, no rule, the key owner, psi
+    // 0x0a11ce, no parents, C.x) with asset id 0x1234 and value 10^18.
+    uint256 internal constant KAT_AK5_X =
+        0x52e89296dc23c170390ee73c5f00ef2f532943fe9f7869cebf2cd7ba4585569e;
+    uint256 internal constant KAT_RECOVERY =
+        0x072c8e2630929d7e31a254fabc29ed23fec12a67005bedb79093598dd2ba15d3;
+    uint256 internal constant KAT_OWNER =
+        0x19171637726f3826dba205ad0d5a4f53254f7401f08243e3939b929d0e3365bc;
+    uint256 internal constant KAT_ACCOUNT_OWNER =
+        0x54ccabde27e7dede0eaef8dcde33f1aee6fa3cb1b82c9155fce95bd3a25ed138;
+    uint256 internal constant KAT_CORE =
+        0x23d2606ab5505955c3a1928734b7ff7cdc3908da95c9f36fe8644ca016a63a0a;
+    uint256 internal constant KAT_LEAF =
+        0x614f2ee23a9f12e67d1cfa388f04eaf0dfb6a078cd2ceff9561c95a89a5138ba;
+    /// @dev 1/8 mod N: times a point of prime order, the witness of that order.
+    uint256 internal constant INV8 =
+        0x01cfb69d4ca675f520cce7602026876014cd0412799902105a12e1cbdadee597;
+    // The model's curve points: K of prime order with K / 8, a point T8 of order 8, 2 * T8 and 4 * T8, and K + T8.
+    uint256 internal constant K_X =
+        0x32ee89d634f8b0109c13d59c159fee3b1478aea73005f36fa4aa16fe3e3aa93e;
+    uint256 internal constant K_Y =
+        0x1172c241d73df81e749b8604d5c6c9bf188fe239e41338b04311ccc5074cccd3;
+    uint256 internal constant K_EIGHTH_X =
+        0x8fe25849a46a2e0470dd87ec376e2c6c422c2c9034cc4ae67514f13411ff015;
+    uint256 internal constant K_EIGHTH_Y =
+        0x2e438097def6012a92ae45fd59aca3a4aed421e51f61d0858a4da313014c930c;
+    uint256 internal constant T8_X =
+        0x4958bdb21966982e16a13035ad4d72669106ee90f384a4a1ff0d2068eff496dd;
+    uint256 internal constant T8_Y =
+        0x71d4df38ba9e7973eaaae086a16618d17aa41ac43dae8582d92e6a7927200d43;
+    uint256 internal constant ORDER4_Y =
+        0x8d51ccce760304d0ec030002760300000001000000000000;
+    uint256 internal constant T4_Y =
+        0x73eda753299d7d47a5e80b39939ed33467baa40089fb5bfefffeffff00000001;
+    uint256 internal constant MIXED_X =
+        0x37248a9e3fe79f69ee94ca2d57765f970cadc790afe22f4f41ef0fe9a949f556;
+    uint256 internal constant MIXED_Y =
+        0x5573c2c15f784eeeb212f51e9835149bdb463a97fafbfbe3e1672fc2b98218cc;
+    /// @dev A scalar and the x of its products with K + T8, of its negation with K + T8, and with K.
+    uint256 internal constant W_MODEL =
+        0x86c8f1a4c6b7f846a7824caf7edfc44bd9aeea99f6f227511e19ebe98ff6e60;
+    uint256 internal constant MIXED_W_X =
+        0x32278785c47fedef9c7aeccedf9aa89d03a03a608f9f445b6cab8b07bba3d77e;
+    uint256 internal constant MIXED_NEG_W_X =
+        0x325e8cf5630ca6a542f4081946fa8c2d890499293156f151d79e79d5c538ff8c;
+    uint256 internal constant K_W_X =
+        0x32278785c47fedef9c7aeccedf9aa89d03a03a608f9f445b6cab8b07bba3d77e;
 
     uint256 internal constant W_BIG =
         0x1d2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70;
-    /// @dev The scalar below Grumpkin's order with the most set bits (253): the dearest double-and-add.
-    uint256 internal constant W_WORST = (uint256(1) << 253) - 1;
+    /// @dev The scalar below the group order with the most set bits (251): the dearest double-and-add.
+    uint256 internal constant W_WORST = (uint256(1) << 251) - 1;
     uint256 internal constant VALUE = 1 ether;
-    /// @dev DarkPoolHashExitHarness.CANARY_X and CANARY_Y, the canary point a deployment uses.
+    /// @dev DarkPoolHashExitHarness.CANARY_X and CANARY_Y, the canary point a deployment uses, and the y of the
+    ///      hashed point it is eight times of.
     uint256 internal constant CANARY_X =
-        13903906268057218735437516819473073097403025106818911175966298069762925047388;
+        0x68d75226049b222536520a953010c1d956e1528dab62cc7cb61e57f429827c3e;
     uint256 internal constant CANARY_Y =
-        3443558202865421321508759487088398039420622876972449810127795010152347510614;
+        0x3609a9931f92df978ddbaab594a68285e98c936893404a5bdc4ad2bb3a5b8ba8;
+    uint256 internal constant CANARY_HASHED_Y =
+        0x455668e66c2080e7789f063c4c8ac61406615343df6de9621aec64a26f31bce2;
+    /// @dev The x of 0x5eed * G in the Python model.
+    uint256 internal constant TEST_CANARY_X =
+        0x1890cedb363a6381369d717903c2153fdbe00090c2ef999bc282ecfa61e4b505;
+    address internal constant PAIRING = address(0x0f);
     /// @dev The log of the canary point a test harness takes instead, so the opening can be shown.
     uint256 internal constant TEST_CANARY_LOG = 0x5eed;
 
@@ -220,6 +275,7 @@ contract HashExitTest {
     uint256 internal cScalar;
     uint256 internal cX;
     uint256 internal cY;
+    uint256[2] internal cEighth;
     uint256 internal asset;
     /// @dev Every leaf the pool's tree holds, genesis first, as the lean path builder reads them.
     uint256[] internal leaves;
@@ -261,7 +317,7 @@ contract HashExitTest {
             address(stub),
             new VerifierRegistry.Registration[](0)
         );
-        pool = _deployPool(address(0x08), KAT_C);
+        pool = _deployPool(PAIRING, KAT_C);
         leaves.push(uint256(pool.getCurrentRoot()));
         asset = NoteLib.assetId(address(token), block.chainid);
         token.mint(address(this), 1e30);
@@ -284,6 +340,7 @@ contract HashExitTest {
     ) internal returns (DarkPoolHashExitHarness p) {
         cScalar = c;
         (cX, cY) = _mulG(c);
+        (cEighth[0], cEighth[1]) = _mulG(mulmod(c, INV8, KeyCurve.N));
         DarkPool.InitParams memory init = DarkPool.InitParams({
             depositVerifier: address(stub),
             withdrawVerifier: address(stub),
@@ -441,14 +498,13 @@ contract HashExitTest {
         uint256 ay,
         uint256 s
     ) internal pure returns (uint256, uint256) {
-        (uint256 x, uint256 y, uint256 z) = Grumpkin.mulJacobian(ax, ay, s);
+        (uint256 x, uint256 y, uint256 z) = KeyCurve.mulProjective(ax, ay, s);
         uint256 zi = _invMod(z);
-        uint256 zi2 = mulmod(zi, zi, FR);
-        return (mulmod(x, zi2, FR), mulmod(y, mulmod(zi2, zi, FR), FR));
+        return (mulmod(x, zi, FR), mulmod(y, zi, FR));
     }
 
     function _mulG(uint256 s) internal pure returns (uint256, uint256) {
-        return _mul(Grumpkin.GX, Grumpkin.GY, s);
+        return _mul(KeyCurve.GX, KeyCurve.GY, s);
     }
 
     function _h(
@@ -477,7 +533,7 @@ contract HashExitTest {
         wl.w = w;
         (wl.nkX, ) = _mulG(w);
         (wl.akX, ) = _mulG(
-            uint256(keccak256(abi.encode("ak", salt))) % Grumpkin.Q
+            uint256(keccak256(abi.encode("ak", salt))) % KeyCurve.N
         );
     }
 
@@ -524,6 +580,7 @@ contract HashExitTest {
         e.n = HashExitLib.NullifierWitness({
             w: wl.w,
             cMintY: cY,
+            cMintEighth: cEighth,
             sharedX: sharedX
         });
         if (sp.payoutWord == 0) e.a = _signed(wl, 0, 0, PAYOUT);
@@ -612,7 +669,7 @@ contract HashExitTest {
 
     /// @dev The note's later exits: cached shared x, stored binding, no signature.
     function _later(Exit memory e) internal pure {
-        e.n = HashExitLib.NullifierWitness({w: 0, cMintY: 0, sharedX: 0});
+        delete e.n;
         delete e.a;
     }
 
@@ -705,7 +762,7 @@ contract HashExitTest {
         );
         _eq(
             uint256(root) % FR,
-            0x1ea42940befde0d9797808f520a6d3e9fbc0e11b0e249dccf513d0c40572ac46,
+            0x3be36d4638f5440e6f2f02109b8904fc209ef5f17b529381c0b9b180d572ac48,
             "rk"
         );
         bytes32 digest = keccak256("hisoka wots kat");
@@ -1046,7 +1103,7 @@ contract HashExitTest {
         _hashExit(e, PAYOUT);
     }
 
-    /// @dev The attacker knows every Grumpkin discrete log (AK, NK, w, the compliance key) and opens the note, but
+    /// @dev The attacker knows every key-curve discrete log (AK, NK, w, the compliance key) and opens the note, but
     ///      not the recovery seed: its own WOTS+ keys recover another rk, so the owner does not match.
     function test_curve_attacker_without_the_recovery_secret_is_refused()
         public
@@ -1085,7 +1142,7 @@ contract HashExitTest {
     function test_signature_for_another_pool_does_not_bind_here() public {
         (Exit memory e, Wallet memory wl) = _note(21, 1);
         DarkPoolHashExitHarness here = pool;
-        pool = _deployPool(address(0x08), KAT_C);
+        pool = _deployPool(PAIRING, KAT_C);
         e.a = _signed(wl, 0, 0, PAYOUT);
         pool = here;
         _open();
@@ -1301,10 +1358,10 @@ contract HashExitTest {
     function test_negated_scalar_gives_the_same_nullifier() public {
         (Exit memory e, ) = _note(35, 1);
         uint256 expected = _nullifierOf(e);
-        e.n.w = Grumpkin.Q - W_BIG;
+        e.n.w = KeyCurve.N - W_BIG;
         _open();
         _pathNow(e);
-        _eq(_hashExit(e, PAYOUT), expected, "one nullifier for w and q - w");
+        _eq(_hashExit(e, PAYOUT), expected, "one nullifier for w and N - w");
     }
 
     /// @dev An off-curve mint point with its own consistent shared x would give a second nullifier for the same note,
@@ -1315,18 +1372,516 @@ contract HashExitTest {
         _pathNow(e);
         uint256 honest = _nullifierOf(e);
         e.n.cMintY = e.n.cMintY + 1;
-        (uint256 x, , uint256 z) = Grumpkin.mulJacobian(
+        (uint256 x, , uint256 z) = KeyCurve.mulProjective(
             e.o.core[6],
             e.n.cMintY,
             e.n.w
         );
-        e.n.sharedX = mulmod(x, _invMod(mulmod(z, z, FR)), FR);
-        vm.expectRevert(HashExitLib.SharedPointMismatch.selector);
+        e.n.sharedX = mulmod(x, _invMod(z), FR);
+        vm.expectRevert(HashExitLib.MintPointNotPrimeOrder.selector);
         _hashExit(e, PAYOUT);
         _releaseHold();
         _withdraw(_withdrawStatement(honest));
         _eq(token.balanceOf(PAYOUT), 0, "hash door paid nothing");
         _eq(token.balanceOf(WITHDRAW_TO), VALUE, "paid once, by the main door");
+    }
+
+    function _productIs(
+        uint256[2] memory base,
+        uint256 scalar,
+        uint256[2] memory product
+    ) internal pure {
+        (uint256 x, uint256 y, uint256 z) = KeyCurve.mulProjective(
+            base[0],
+            base[1],
+            scalar
+        );
+        require(
+            z != 0 &&
+                x == mulmod(product[0], z, FR) &&
+                y == mulmod(product[1], z, FR),
+            "product"
+        );
+    }
+
+    function _mulIs(
+        uint256[2] memory base,
+        uint256 scalar,
+        uint256[2] memory product
+    ) internal pure {
+        _productIs(base, scalar, product);
+        require(
+            KeyCurve.mulHasX(base[0], base[1], scalar, product[0]),
+            "x of the product"
+        );
+        require(
+            !KeyCurve.mulHasX(base[0], base[1], scalar, product[0] ^ 1),
+            "another x"
+        );
+    }
+
+    /// @dev Products of the Python model (scalars N - 1, 2^251 + 1 and two random ones on random points of prime
+    ///      order), its generator and its points of prime and of small order.
+    function test_curve_arithmetic_matches_the_model() public pure {
+        _mulIs(
+            [
+                0x68c4b0fccc331c549021e7bf6eab6e42276c63851ccf8293b377d65b1b4a9f9f,
+                0x54aff74776bb8ae6346d4fe1f529b95751f267a5c1f75836482798f028735357
+            ],
+            0xe7db4ea6533afa906673b0101343b00a6682093ccc81082d0970e5ed6f72cb6,
+            [
+                0x68c4b0fccc331c549021e7bf6eab6e42276c63851ccf8293b377d65b1b4a9f9f,
+                0x1f3db00bb2e1f261fecc882614781eae01cb3c5d3e0703c8b7d8670ed78cacaa
+            ]
+        );
+        _mulIs(
+            [
+                0x7036d0bba32f1b93b3496524c147893d64cbef9b7b8763c51257240d6ca4267d,
+                0x4fadea8039ff8b1e63f423d6825e4b34620ddaf089c1b625e8f79ed6873c77bd
+            ],
+            0x800000000000000000000000000000000000000000000000000000000000001,
+            [
+                0x460d36ddc5917ad3834e93240acd4d287f2cfc138b7023464b016c4343f7c819,
+                0x123b4a9fcd097e487d58d4060f8dd91b87913c5059949083f316dcaa06b0899
+            ]
+        );
+        _mulIs(
+            [
+                0x4f5670f28f78d848ac1a27e4e698229ce8385497ee88a02af8d32550177659e3,
+                0x3b5f07ffb5311b14fe4d255e047bf25ce12f54ec948f1aed0be185e42fc36ac8
+            ],
+            0xcb6feb493c5cd014b796fbfa774871f10ac8eaed27000b1ff494ea126a2ebf2,
+            [
+                0x3f73bea1840f0246974921fa19ad4740c7e3bfd3befd222f0be311f6f62f88fb,
+                0x2a42e1387525324ed4036f3890ddd0cb54059a1400fad619092dc4ed2d10a373
+            ]
+        );
+        _mulIs(
+            [
+                0x70c7aba7a7325a7107b7ad1c9af2a4cdb1a8577a585dc560b7c9b47a715f3b09,
+                0x1debbf30c54cec0f7bd6ab0972affdb17e44b841401ace6daaf58fc5d271657b
+            ],
+            0x9b9a33f6a2dfad0bd91e7064f6b9f33bf6a75fb8f5c89435a30720f03e687ef,
+            [
+                0x6e17def5aaf5b81056d16a2748d7ae246d22389709f01363c75f5e765b373a21,
+                0x6f16a0f4fae431ae862d7b6712eea9bf51ac1f04079dff28c36b5f32215e226d
+            ]
+        );
+        _eq(
+            KeyCurve.GX,
+            0x1d523cf1ddab1a1793132e78c866c0c33e26ba5cc220fed7cc3f870e59d292aa,
+            "generator x"
+        );
+        _eq(
+            KeyCurve.GY,
+            0x11dafe5d23e1218086a365b99fbf3d3be72f6afd7d1f72623e6b071492d1122b,
+            "generator y"
+        );
+        require(KeyCurve.mulHasX(K_X, K_Y, W_MODEL, K_W_X), "w * K");
+        require(
+            KeyCurve.mulHasX(K_X, K_Y, KeyCurve.N - W_MODEL, K_W_X),
+            "(N - w) * K"
+        );
+        require(
+            KeyCurve.isPrimeOrderPoint(K_X, K_Y, [K_EIGHTH_X, K_EIGHTH_Y]),
+            "K has prime order"
+        );
+        (uint256 x, uint256 y) = _add(K_EIGHTH_X, K_EIGHTH_Y, T8_X, T8_Y);
+        require(
+            KeyCurve.isPrimeOrderPoint(K_X, K_Y, [x, y]),
+            "any eighth of K shows it"
+        );
+        require(
+            !KeyCurve.isPrimeOrderPoint(K_X, K_Y, [K_EIGHTH_X, K_EIGHTH_Y ^ 1]),
+            "an eighth off the curve"
+        );
+        require(
+            !KeyCurve.isPrimeOrderPoint(K_X, K_Y, [K_X, K_Y]),
+            "a point that is not an eighth"
+        );
+        (x, y) = _add(K_X, K_Y, T8_X, T8_Y);
+        require(x == MIXED_X && y == MIXED_Y, "K + T8");
+        require(KeyCurve.isOnCurve(MIXED_X, MIXED_Y), "K + T8 is on the curve");
+        require(
+            !KeyCurve.isPrimeOrderPoint(
+                MIXED_X,
+                MIXED_Y,
+                [K_EIGHTH_X, K_EIGHTH_Y]
+            ),
+            "K + T8 has no eighth"
+        );
+        uint256[2][4] memory small = [
+            [uint256(1), 0],
+            [FR - 1, 0],
+            [uint256(0), T4_Y],
+            [T8_X, T8_Y]
+        ];
+        for (uint256 i; i < 4; ++i) {
+            require(
+                KeyCurve.isOnCurve(small[i][0], small[i][1]),
+                "small order, on the curve"
+            );
+            for (uint256 j; j < 4; ++j)
+                require(
+                    !KeyCurve.isPrimeOrderPoint(
+                        small[i][0],
+                        small[i][1],
+                        small[j]
+                    ),
+                    "small order refused"
+                );
+        }
+        require(!KeyCurve.mulHasX(KeyCurve.GX, KeyCurve.GY, 0, 1), "0 * G");
+        require(
+            !KeyCurve.mulHasX(KeyCurve.GX, KeyCurve.GY, KeyCurve.N, 1),
+            "N * G"
+        );
+        require(
+            !KeyCurve.mulHasX(
+                KeyCurve.GX,
+                KeyCurve.GY,
+                8 + KeyCurve.N,
+                KAT_NK8_X
+            ),
+            "a scalar above N"
+        );
+    }
+
+    /// @dev The doubling never reads d, so a point off the curve can double onto the curve: this one reaches the
+    ///      point (0, sqrt(-1)) of order 4 in three doublings.
+    function test_off_curve_eighth_of_a_small_order_point_is_refused()
+        public
+        pure
+    {
+        uint256[2] memory eighth = [
+            uint256(
+                0x5fc37e18fe7fd07571266765415b430e80baf42209a36f5df03e639ce457ff6a
+            ),
+            0x1786eb8c6dcedc66f7c31302f6caf70fcd11105455dcd63bb70823b79025ed4f
+        ];
+        require(KeyCurve.isOnCurve(0, ORDER4_Y), "order 4, on the curve");
+        require(!KeyCurve.isOnCurve(eighth[0], eighth[1]), "off the curve");
+        (uint256 x, uint256 y, uint256 z) = (eighth[0], eighth[1], 1);
+        for (uint256 i; i < 3; ++i) (x, y, z) = KeyCurve.double(x, y, z);
+        require(
+            z != 0 && x == 0 && y == mulmod(ORDER4_Y, z, FR),
+            "eight times it is the point of order 4"
+        );
+        require(
+            !KeyCurve.isPrimeOrderPoint(0, ORDER4_Y, eighth),
+            "an eighth off the curve shows nothing"
+        );
+    }
+
+    /// @dev The model's double-and-add on K with its y moved off the curve: mulHasX refuses the base, not the x.
+    function test_off_curve_base_is_refused_by_the_scalar_check() public pure {
+        uint256[2] memory product = [
+            uint256(
+                0x6a41bff07f52a43403161f18051dd98ad86902e1fee682351a326dc2ead3b14f
+            ),
+            0x389eee99309313e5bc06244f38726f5db9bb2b4c7fa90741369cf1ed2cb91c0d
+        ];
+        require(!KeyCurve.isOnCurve(K_X, K_Y ^ 1), "off the curve");
+        _productIs([K_X, K_Y ^ 1], W_MODEL, product);
+        require(
+            !KeyCurve.mulHasX(K_X, K_Y ^ 1, W_MODEL, product[0]),
+            "a base off the curve"
+        );
+    }
+
+    /// @dev Products of the Python model on bases outside the prime-order subgroup: the points of order 8, 4, 2 and
+    ///      1, and K plus each small order, with scalars 0, 7, 8, N - 1, N - 2, 2^251 - 1 and random ones.
+    function test_curve_arithmetic_is_complete_outside_the_subgroup()
+        public
+        pure
+    {
+        _productIs(
+            [
+                uint256(
+                    0x4958bdb21966982e16a13035ad4d72669106ee90f384a4a1ff0d2068eff496dd
+                ),
+                0x71d4df38ba9e7973eaaae086a16618d17aa41ac43dae8582d92e6a7927200d43
+            ],
+            0x7,
+            [
+                uint256(
+                    0x4958bdb21966982e16a13035ad4d72669106ee90f384a4a1ff0d2068eff496dd
+                ),
+                0x218c81a6eff03d4488ef781683bbf33d919893ec24fd67c26d19585d8dff2be
+            ]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x4958bdb21966982e16a13035ad4d72669106ee90f384a4a1ff0d2068eff496dd
+                ),
+                0x71d4df38ba9e7973eaaae086a16618d17aa41ac43dae8582d92e6a7927200d43
+            ],
+            0x8,
+            [uint256(0x1), 0x0]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x4958bdb21966982e16a13035ad4d72669106ee90f384a4a1ff0d2068eff496dd
+                ),
+                0x71d4df38ba9e7973eaaae086a16618d17aa41ac43dae8582d92e6a7927200d43
+            ],
+            0xe7db4ea6533afa906673b0101343b00a6682093ccc81082d0970e5ed6f72cb6,
+            [uint256(0x0), 0x8d51ccce760304d0ec030002760300000001000000000000]
+        );
+        _productIs(
+            [
+                uint256(0x0),
+                0x73eda753299d7d47a5e80b39939ed33467baa40089fb5bfefffeffff00000001
+            ],
+            0x7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
+            [uint256(0x0), 0x8d51ccce760304d0ec030002760300000001000000000000]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000
+                ),
+                0x0
+            ],
+            0xe7db4ea6533afa906673b0101343b00a6682093ccc81082d0970e5ed6f72cb5,
+            [
+                uint256(
+                    0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000
+                ),
+                0x0
+            ]
+        );
+        _productIs(
+            [uint256(0x1), 0x0],
+            0x61bc80464d8fadcd36ff52824958fe3f926fb800336997f2531f477194a9786,
+            [uint256(0x1), 0x0]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x37248a9e3fe79f69ee94ca2d57765f970cadc790afe22f4f41ef0fe9a949f556
+                ),
+                0x5573c2c15f784eeeb212f51e9835149bdb463a97fafbfbe3e1672fc2b98218cc
+            ],
+            0x0,
+            [uint256(0x1), 0x0]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x37248a9e3fe79f69ee94ca2d57765f970cadc790afe22f4f41ef0fe9a949f556
+                ),
+                0x5573c2c15f784eeeb212f51e9835149bdb463a97fafbfbe3e1672fc2b98218cc
+            ],
+            0x8,
+            [
+                uint256(
+                    0x63cb4fbbec8f88826d8b6bf0e64465e5f2b90aa05b7dd7af40925e820480176b
+                ),
+                0x63a78d3d39a003b570b83368d866f5e930cd44181280fd7cdff668ae4c89ecce
+            ]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x37248a9e3fe79f69ee94ca2d57765f970cadc790afe22f4f41ef0fe9a949f556
+                ),
+                0x5573c2c15f784eeeb212f51e9835149bdb463a97fafbfbe3e1672fc2b98218cc
+            ],
+            0xe7db4ea6533afa906673b0101343b00a6682093ccc81082d0970e5ed6f72cb6,
+            [
+                uint256(
+                    0x726660641424f693daa7ea8cb801a4f10d005dd8ae13851277bf76cba838a57
+                ),
+                0x1aa4faec438be8407f59cfb7e5eaad5d72409693247f36d4d13bb5b1bd468d1d
+            ]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x37248a9e3fe79f69ee94ca2d57765f970cadc790afe22f4f41ef0fe9a949f556
+                ),
+                0x5573c2c15f784eeeb212f51e9835149bdb463a97fafbfbe3e1672fc2b98218cc
+            ],
+            0x7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
+            [
+                uint256(
+                    0x6b6b136e6bc0004717921ae6aca17464374e682b24771b27f7f5de42a991d845
+                ),
+                0x2d390c115ef6babb55aa2734841ed7f323facfdf194a15abbe02d0cece75bb4b
+            ]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x726660641424f693daa7ea8cb801a4f10d005dd8ae13851277bf76cba838a57
+                ),
+                0x5948ac66e6119507b3e0085023b72aa7e17d0d6fdb7f252a2ec44a4d42b972e4
+            ],
+            0x6fa4823be34f797aac878dfe37d5e51dabe078953751bba8889ea06bf66091a,
+            [
+                uint256(
+                    0x4eaba232e10e158023062ec65d60d047c3fb010f3387a2712fb3ffd93121fd5b
+                ),
+                0x5be6e8c9046326de7ed13ea96091b986d9d4868d37aa5538a5031f118067115d
+            ]
+        );
+        _productIs(
+            [
+                uint256(
+                    0x40ff1d7cf4a4cd379726026bf401e9ca3f44f55bcff8688f5b55e900c1c556c3
+                ),
+                0x627ae511525f8529be9e520333db0e463b2dc1c91beb234ebcee3339f8b3332e
+            ],
+            0xc41fa69a4bf1649c97ae8d9930758ba68a97ecb0e7f1ffc59cfba8100dcd9f6,
+            [
+                uint256(
+                    0x24cf297283bb076ad97a22ad7eed96094e4b984ecaea691005288a2f0f0ffe4
+                ),
+                0x2786d0c66361e705e6ba39ccbddcfe203f9e535ebd1d606f97df233b69f52271
+            ]
+        );
+    }
+
+    /// @dev The affine addition law, with inversions: a second form of the arithmetic, for test points only.
+    function _add(
+        uint256 x1,
+        uint256 y1,
+        uint256 x2,
+        uint256 y2
+    ) internal pure returns (uint256, uint256) {
+        uint256 l = mulmod(
+            KeyCurve.D,
+            mulmod(mulmod(x1, x2, FR), mulmod(y1, y2, FR), FR),
+            FR
+        );
+        return (
+            mulmod(
+                addmod(mulmod(x1, x2, FR), mulmod(y1, y2, FR), FR),
+                _invMod(addmod(1, FR - l, FR)),
+                FR
+            ),
+            mulmod(
+                addmod(mulmod(y1, x2, FR), mulmod(x1, y2, FR), FR),
+                _invMod(addmod(1, l, FR)),
+                FR
+            )
+        );
+    }
+
+    function test_owner_core_and_leaf_match_the_model() public pure {
+        (uint256 akX, ) = _mulG(5);
+        _eq(akX, KAT_AK5_X, "AK.x of 5G");
+        uint256 r = _h(NoteLib.TAG_RECOVERY, 0x1234, 0, 0, 2);
+        _eq(r, KAT_RECOVERY, "recovery word");
+        _eq(
+            _h(NoteLib.TAG_OWNER, akX, KAT_NK8_X, r, 3),
+            KAT_OWNER,
+            "key owner"
+        );
+        (uint256 dX, uint256 dY) = _mulG(77);
+        _eq(
+            _h(
+                NoteLib.TAG_OWNER_ACCOUNT,
+                0x77,
+                KAT_NK8_X,
+                _h(NoteLib.TAG_OWNER_AUTHORITY, dX, dY, r, 3),
+                3
+            ),
+            KAT_ACCOUNT_OWNER,
+            "account owner"
+        );
+        (uint256 cx, ) = _mulG(KAT_C);
+        uint256 core = NoteLib.noteCore(
+            [uint256(1), 0, 0, KAT_OWNER, 0x0a11ce, 0, cx]
+        );
+        _eq(core, KAT_CORE, "core");
+        _eq(NoteLib.noteLeaf(core, 0x1234, 1 ether), KAT_LEAF, "leaf");
+    }
+
+    /// @dev A mint point with a part of small order has no eighth. Without the check w and N - w would each pass
+    ///      with its own shared x, so one note would have two nullifiers.
+    function test_mint_point_outside_the_prime_order_subgroup_is_refused()
+        public
+    {
+        Exit memory e = _exitOf(_wallet(96, W_MODEL), Spec(1, false, 0, 0), 0);
+        (e.o.core[6], e.n.cMintY, e.n.sharedX) = (MIXED_X, MIXED_Y, MIXED_W_X);
+        _deposit(e);
+        _open();
+        _pathNow(e);
+        require(
+            KeyCurve.mulHasX(MIXED_X, MIXED_Y, W_MODEL, MIXED_W_X) &&
+                KeyCurve.mulHasX(
+                    MIXED_X,
+                    MIXED_Y,
+                    KeyCurve.N - W_MODEL,
+                    MIXED_NEG_W_X
+                ) &&
+                MIXED_W_X != MIXED_NEG_W_X,
+            "two shared x"
+        );
+        uint256[2][3] memory eighths = [
+            [K_EIGHTH_X, K_EIGHTH_Y],
+            [MIXED_X, MIXED_Y],
+            [T8_X, T8_Y]
+        ];
+        for (uint256 i; i < 3; ++i) {
+            e.n.cMintEighth = eighths[i];
+            vm.expectRevert(HashExitLib.MintPointNotPrimeOrder.selector);
+            _hashExit(e, PAYOUT);
+        }
+        (e.n.w, e.n.sharedX) = (KeyCurve.N - W_MODEL, MIXED_NEG_W_X);
+        vm.expectRevert(HashExitLib.MintPointNotPrimeOrder.selector);
+        _hashExit(e, PAYOUT);
+        _eq(token.balanceOf(PAYOUT), 0, "nothing paid");
+    }
+
+    /// @dev The identity is eight times every point of small order and its own eighth.
+    function test_identity_mint_point_is_refused() public {
+        Exit memory e = _exitOf(_wallet(97, W_BIG), Spec(1, false, 0, 0), 0);
+        (e.o.core[6], e.n.cMintY, e.n.sharedX) = (1, 0, 1);
+        _deposit(e);
+        _open();
+        _pathNow(e);
+        uint256[2][3] memory eighths = [
+            [uint256(1), 0],
+            [T8_X, T8_Y],
+            [uint256(0), T4_Y]
+        ];
+        for (uint256 i; i < 3; ++i) {
+            e.n.cMintEighth = eighths[i];
+            vm.expectRevert(HashExitLib.MintPointNotPrimeOrder.selector);
+            _hashExit(e, PAYOUT);
+        }
+    }
+
+    /// @dev An owner over NK.x = 1 names the identity as its nullifier key: the scalar N reaches it and is refused,
+    ///      and 0 only reads the cache.
+    function test_identity_nullifier_key_is_refused() public {
+        Wallet memory wl = _wallet(98, W_BIG);
+        wl.nkX = 1;
+        Exit memory e = _exitOf(wl, Spec(1, false, 0, 0), 0);
+        _deposit(e);
+        _open();
+        _pathNow(e);
+        (e.n.w, e.n.sharedX) = (KeyCurve.N, 1);
+        vm.expectRevert(HashExitLib.NullifierKeyMismatch.selector);
+        _hashExit(e, PAYOUT);
+        e.n.w = 0;
+        vm.expectRevert(HashExitLib.NullifierPointUnknown.selector);
+        _hashExit(e, PAYOUT);
+    }
+
+    function test_scalar_at_or_above_the_group_order_is_refused() public {
+        Exit memory e = _exitOf(_wallet(99, 8), Spec(1, false, 0, 0), 0);
+        _deposit(e);
+        e.n.w = 8 + KeyCurve.N;
+        _open();
+        _pathNow(e);
+        vm.expectRevert(HashExitLib.NullifierKeyMismatch.selector);
+        _hashExit(e, PAYOUT);
     }
 
     /// @dev On a root over two leaves the path has one level, so leaf indices 3, 5 and 7 would walk to the same root
@@ -1620,39 +2175,67 @@ contract HashExitTest {
         _eq(token.balanceOf(PAYOUT), VALUE, "a note between openings leaves");
     }
 
-    function test_grumpkin_canary_point_is_the_documented_hash_to_curve()
+    /// @dev x is the x of a curve point when (1 - x^2) / (-1 - d * x^2) is a square, that is when the product of
+    ///      the two is.
+    function test_key_curve_canary_point_is_the_documented_hash_to_curve()
         public
-        pure
+        view
     {
-        uint256 p = Grumpkin.P;
+        uint256 p = KeyCurve.P;
         uint256 seed = uint256(keccak256("hisoka.howl.canary")) % p;
-        for (uint256 i; i < 4; ++i) {
-            uint256 x = seed + i;
-            uint256 rhs = addmod(mulmod(mulmod(x, x, p), x, p), p - 17, p);
-            require(_powMod(rhs, (p - 1) / 2, p) == p - 1, "a lower i fits");
+        for (uint256 i; i < 3; ++i) {
+            uint256 xx = mulmod(seed + i, seed + i, p);
+            uint256 v = mulmod(
+                addmod(1, p - xx, p),
+                p - addmod(1, mulmod(KeyCurve.D, xx, p), p),
+                p
+            );
+            require(_powMod(v, (p - 1) / 2, p) == p - 1, "a lower i fits");
         }
-        _eq(seed + 4, CANARY_X, "x = seed + 4");
-        require(Grumpkin.isOnCurve(CANARY_X, CANARY_Y), "on the curve");
-        _eq(CANARY_Y % 2, 0, "even root");
+        require(KeyCurve.isOnCurve(seed + 3, CANARY_HASHED_Y), "x = seed + 3");
+        _eq(CANARY_HASHED_Y % 2, 0, "even root");
+        require(
+            KeyCurve.isPrimeOrderPoint(
+                CANARY_X,
+                CANARY_Y,
+                [seed + 3, CANARY_HASHED_Y]
+            ),
+            "eight times the hashed point"
+        );
+        _eq(pool.canaryX(), CANARY_X, "the deployed canary");
+        _eq(pool.CANARY_X(), CANARY_X, "the documented canary");
+        _eq(pool.CANARY_Y(), CANARY_Y, "the documented canary y");
     }
 
-    function test_grumpkin_canary_opens_on_a_shown_log_and_never_closes()
+    function test_key_curve_canary_opens_on_a_shown_log_and_never_closes()
         public
     {
         (uint256 hx, ) = _mulG(TEST_CANARY_LOG);
-        DarkPoolHashExitHarness p = _deployPool(address(0x08), KAT_C, hx);
+        _eq(hx, TEST_CANARY_X, "the test canary");
+        DarkPoolHashExitHarness p = _deployPool(PAIRING, KAT_C, hx);
         vm.expectRevert(DarkPoolHashExitHarness.NotACanarySolution.selector);
-        p.openOnGrumpkinCanary(TEST_CANARY_LOG + 1);
+        p.openOnKeyCurveCanary(TEST_CANARY_LOG + 1);
+        vm.expectRevert(DarkPoolHashExitHarness.NotACanarySolution.selector);
+        p.openOnKeyCurveCanary(TEST_CANARY_LOG + KeyCurve.N);
         vm.prank(THIEF);
-        p.openOnGrumpkinCanary(TEST_CANARY_LOG);
+        p.openOnKeyCurveCanary(KeyCurve.N - TEST_CANARY_LOG);
         (uint64 openedAt, uint8 by, ) = p.hashExitOpening();
         require(openedAt != 0, "opened");
-        _eq(by, p.OPENED_BY_GRUMPKIN_CANARY(), "kind");
+        _eq(by, p.OPENED_BY_KEY_CURVE_CANARY(), "kind");
         require(p.paused(), "the main door held");
         vm.expectRevert(DarkPoolHashExitHarness.DoorStaysOpen.selector);
         p.closeHashDoor();
         vm.expectRevert(DarkPoolHashExitHarness.NotACanarySolution.selector);
-        pool.openOnGrumpkinCanary(TEST_CANARY_LOG);
+        pool.openOnKeyCurveCanary(TEST_CANARY_LOG);
+    }
+
+    /// @dev A canary x of 1 is the identity's: the scalars 0 and N reach it and neither opens the door.
+    function test_key_curve_canary_never_opens_on_the_identity() public {
+        DarkPoolHashExitHarness p = _deployPool(PAIRING, KAT_C, 1);
+        vm.expectRevert(DarkPoolHashExitHarness.NotACanarySolution.selector);
+        p.openOnKeyCurveCanary(0);
+        vm.expectRevert(DarkPoolHashExitHarness.NotACanarySolution.selector);
+        p.openOnKeyCurveCanary(KeyCurve.N);
     }
 
     function test_pairing_canary_opening_closes_once_the_pairing_answers()
@@ -1914,15 +2497,15 @@ contract HashExitTest {
     }
 
     function test_gas_key_first_exit_depth20() public {
-        _gasFirst(20, 0xA5A5A, 2_360_000);
+        _gasFirst(20, 0xA5A5A, 1_680_000);
     }
 
     function test_gas_key_first_exit_depth32() public {
-        _gasFirst(32, 0xA5A5A5A5, 2_760_000);
+        _gasFirst(32, 0xA5A5A5A5, 2_000_000);
     }
 
     /// @dev The first exit runs two scalar multiplications by the address's nullifier scalar; a wallet's scalar is
-    ///      uniform (about 127 set bits), and this one has the most, so it bounds every first exit at depth 32.
+    ///      uniform (about 126 set bits), and this one has the most, so it bounds every first exit at depth 32.
     function test_gas_key_first_exit_worst_scalar_depth32() public {
         Exit memory e = _deep(
             _wallet(49, W_WORST),
@@ -1932,11 +2515,11 @@ contract HashExitTest {
         );
         _open();
         _report(
-            "key owner, first exit, scalar with 253 set bits, depth 32",
+            "key owner, first exit, scalar with 251 set bits, depth 32",
             e,
             PAYOUT,
             _measure(e, PAYOUT),
-            3_200_000
+            2_200_000
         );
     }
 
@@ -1964,11 +2547,11 @@ contract HashExitTest {
     }
 
     function test_gas_key_later_note_depth20() public {
-        _gasLater(20, 0xA5A5A, 1_000_000);
+        _gasLater(20, 0xA5A5A, 780_000);
     }
 
     function test_gas_key_later_note_depth32() public {
-        _gasLater(32, 0xA5A5A5A5, 1_410_000);
+        _gasLater(32, 0xA5A5A5A5, 1_090_000);
     }
 
     function test_gas_account_first_exit_depth32() public {
@@ -1984,7 +2567,7 @@ contract HashExitTest {
             e,
             PAYOUT,
             _measure(e, PAYOUT),
-            2_800_000
+            2_020_000
         );
     }
 
@@ -2001,7 +2584,7 @@ contract HashExitTest {
             e,
             PAYOUT,
             _measure(e, PAYOUT),
-            2_390_000
+            1_710_000
         );
     }
 
@@ -2019,7 +2602,7 @@ contract HashExitTest {
             e,
             address(0),
             _measure(e, address(0)),
-            2_600_000
+            1_830_000
         );
     }
 
@@ -2036,7 +2619,7 @@ contract HashExitTest {
             e,
             PAYOUT,
             g,
-            2_780_000
+            2_010_000
         );
         _room(type(uint128).max);
         vm.prank(RELAYER);
@@ -2083,31 +2666,41 @@ contract HashExitTest {
         }
     }
 
-    /// @dev `PUSH1 precompile GAS STATICCALL` sites, the form the generated verifiers call a precompile by.
+    /// @dev Whether `PUSH1 precompile, PUSHn gas, STATICCALL` starts at `i`, the form the generated verifiers call a
+    ///      precompile by.
+    function _callsPrecompile(
+        bytes memory code,
+        uint256 i,
+        uint8 precompile
+    ) internal pure returns (bool) {
+        if (uint8(code[i]) != 0x60 || uint8(code[i + 1]) != precompile)
+            return false;
+        uint8 push = uint8(code[i + 2]);
+        if (push < 0x60 || push > 0x7f) return false;
+        uint256 call = i + 3 + (push - 0x5f);
+        return call < code.length && code[call] == 0xfa;
+    }
+
     function _precompileSites(
         bytes memory code,
         uint8 precompile
     ) internal pure returns (uint256 sites) {
         for (uint256 i; i + 3 < code.length; ++i)
-            if (
-                uint8(code[i]) == 0x60 &&
-                uint8(code[i + 1]) == precompile &&
-                code[i + 2] == 0x5a &&
-                code[i + 3] == 0xfa
-            ) ++sites;
+            if (_callsPrecompile(code, i, precompile)) ++sites;
     }
 
     /// @dev The exit library's runtime holds no reachable call of any kind, so it cannot reach 0x01, 0x05, 0x06,
-    ///      0x07 or 0x08; a generated verifier, the control, calls the pairing and is counted.
+    ///      0x07, 0x08 or a BLS12-381 precompile; a generated verifier, the control, calls the pairing and is
+    ///      counted.
     function test_library_runtime_has_no_call_opcode() public {
         bytes memory lib = type(HashExitLib).runtimeCode;
         _eq(_callOpcodes(lib), 0, "HashExitLib runtime calls something");
         GasLog.log("HashExitLib runtime bytes", lib.length);
-        bytes memory verifier = address(new HonkVerifier()).code;
+        bytes memory verifier = address(new KeystoreRegisterVerifier()).code;
         require(_callOpcodes(verifier) > 0, "control: verifier counted");
-        _eq(_precompileSites(verifier, 0x08), 1, "control: pairing site");
-        uint8[5] memory pcs = [1, 5, 6, 7, 8];
-        for (uint256 i; i < 5; ++i)
+        _eq(_precompileSites(verifier, 0x0f), 1, "control: pairing site");
+        uint8[8] memory pcs = [1, 5, 6, 7, 8, 0x0b, 0x0c, 0x0f];
+        for (uint256 i; i < 8; ++i)
             _eq(_precompileSites(lib, pcs[i]), 0, "precompile site");
         require(
             _callOpcodes(type(PrecompileUser).runtimeCode) > 0,
@@ -2263,8 +2856,8 @@ contract HashExitTest {
         _eq(token.balanceOf(PAYOUT), VALUE, "paid with every precompile gone");
     }
 
-    /// @dev A control of the VerifierFailClosed repoint, not a detector for this path: the scan matches only the
-    ///      hand-written `PUSH1 p GAS STATICCALL` form of the generated verifiers, and a call Solidity compiles (an
+    /// @dev A control of the scan itself, not a detector for this path: the scan matches only the hand-written
+    ///      `PUSH1 p, PUSHn gas, STATICCALL` form of the generated verifiers, and a call Solidity compiles (an
     ///      ecrecover, an address(0x05).staticcall) has no such adjacent form. The precompile property rests on the
     ///      library's opcode count and the access records above. Here the repointed copies of the pool's and the
     ///      library's runtimes still exit, and the generated verifier's one pairing site is found.
@@ -2286,15 +2879,15 @@ contract HashExitTest {
             )
         );
         address lib = _exitLibrary(e, impl);
-        uint8[5] memory pcs = [1, 5, 6, 7, 8];
+        uint8[8] memory pcs = [1, 5, 6, 7, 8, 0x0b, 0x0c, 0x0f];
         uint256 sites;
-        for (uint256 i; i < 5; ++i) {
+        for (uint256 i; i < 8; ++i) {
             sites += _repoint(impl, pcs[i]);
             sites += _repoint(lib, pcs[i]);
         }
         _eq(sites, 0, "the exit path calls a precompile");
         _eq(
-            _repoint(address(new HonkVerifier()), 8),
+            _repoint(address(new KeystoreRegisterVerifier()), 0x0f),
             1,
             "control: the verifier's pairing site is repointed"
         );
@@ -2329,12 +2922,7 @@ contract HashExitTest {
     ) internal returns (uint256 sites) {
         bytes memory code = bytes.concat(at.code);
         for (uint256 i; i + 3 < code.length; ++i) {
-            if (
-                uint8(code[i]) == 0x60 &&
-                uint8(code[i + 1]) == precompile &&
-                code[i + 2] == 0x5a &&
-                code[i + 3] == 0xfa
-            ) {
+            if (_callsPrecompile(code, i, precompile)) {
                 code[i + 1] = bytes1(uint8(0xff));
                 ++sites;
             }

@@ -11,20 +11,27 @@ pragma solidity ^0.8.25;
  *         before using a group, so a post it never acknowledged is ignored, never trusted. The event payload shows
  *         each group's member count and nothing that names a member; the posting account is public, so a post goes
  *         through a relayer or an account unlinked to any member.
+ * @dev No point is checked on chain, because nothing on chain reads one and a member ignores a post that fails its
+ *      own check. The member's check, on a key curve of cofactor 8: the group key and the nullifier and viewing
+ *      points become note keys, which the circuits take only as points of prime order, so on the curve is too little
+ *      for them; the same holds for a copy's ephemeral, lifted from its x. For the signature's and each
+ *      acknowledgement's nonce point on the curve is enough: under a key of prime order the Schnorr equation fixes
+ *      it as a point of that order.
  */
 contract GroupBoard {
-    uint256 private constant BN254_FR =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
-    /// @dev Grumpkin's group order, the BN254 base field: the range of a Schnorr response.
-    uint256 private constant GRUMPKIN_ORDER =
-        21888242871839275222246405745257275088696311157297823662689037894645226208583;
+    /// @dev The key curve's base field, the BLS12-381 scalar field: the range of a coordinate and of a hash.
+    uint256 private constant COORDINATE_FIELD =
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
+    /// @dev The order of the key curve's prime-order subgroup: the range of a Schnorr response.
+    uint256 private constant GROUP_ORDER =
+        0x0e7db4ea6533afa906673b0101343b00a6682093ccc81082d0970e5ed6f72cb7;
 
     /// @notice Most members one creation may seal copies for; bounds a member's restore work per post.
     uint256 public constant MAX_MEMBERS = 32;
 
     /// @dev `copies` is flat: member i's copy is `copies[2i]` (the ephemeral's x) and `copies[2i + 1]` (the sealed
     ///      secret). `acks` is flat: member i's acknowledgement is `acks[3i]`, `acks[3i + 1]` (its nonce point) and
-    ///      `acks[3i + 2]` (its response, a BN254 Fr element as the off-chain Schnorr form requires).
+    ///      `acks[3i + 2]` (its response, below the group order like the signature's).
     struct GroupCreation {
         uint256 gpkX;
         uint256 gpkY;
@@ -70,7 +77,7 @@ contract GroupBoard {
         _canonical(creation.vY, 8);
         _canonical(creation.sigRX, 9);
         _canonical(creation.sigRY, 10);
-        if (creation.sigZ >= GRUMPKIN_ORDER) revert ResponseOutOfRange();
+        if (creation.sigZ >= GROUP_ORDER) revert ResponseOutOfRange();
         for (uint256 i = 0; i < words; ++i) {
             _canonical(creation.copies[i], 12 + i);
             if (i % 2 == 0 && creation.copies[i] == 0)
@@ -78,12 +85,18 @@ contract GroupBoard {
         }
         uint256 ackWords = creation.acks.length;
         if (ackWords != 3 * members) revert AckWords(ackWords, members);
-        for (uint256 i = 0; i < ackWords; ++i)
-            _canonical(creation.acks[i], 12 + words + i);
+        for (uint256 i = 0; i < ackWords; ++i) {
+            if (i % 3 == 2) {
+                if (creation.acks[i] >= GROUP_ORDER)
+                    revert ResponseOutOfRange();
+            } else {
+                _canonical(creation.acks[i], 12 + words + i);
+            }
+        }
         emit GroupCreated(creation);
     }
 
     function _canonical(uint256 word, uint256 position) private pure {
-        if (word >= BN254_FR) revert NonCanonicalWord(position);
+        if (word >= COORDINATE_FIELD) revert NonCanonicalWord(position);
     }
 }

@@ -24,6 +24,7 @@ import {
   type KeystoreLeaf,
 } from "@hisoka/wallets/keystore";
 import type { Keystore } from "../../typechain-types";
+import { deployVerifierAddress } from "../helpers/verifiers";
 
 type Proof = { proof: Uint8Array; publicInputs: string[] };
 type Signature = Awaited<ReturnType<typeof signKeystoreAction>>;
@@ -170,16 +171,10 @@ describe("Keystore with real proofs", function () {
   }
 
   before(async function () {
-    const v = async (name: string) =>
-      (
-        await (
-          await ethers.getContractFactory(
-            `contracts/verifiers/${name}.sol:HonkVerifier`,
-          )
-        ).deploy()
-      ).getAddress();
-    verifiers.register = await v("KeystoreRegisterVerifier");
-    verifiers.rotate = await v("KeystoreRotateVerifier");
+    verifiers.register = await deployVerifierAddress(
+      "KeystoreRegisterVerifier",
+    );
+    verifiers.rotate = await deployVerifierAddress("KeystoreRotateVerifier");
     ks = (await (
       await ethers.getContractFactory("Keystore")
     ).deploy(

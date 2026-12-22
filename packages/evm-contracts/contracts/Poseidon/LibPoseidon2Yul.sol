@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity >=0.8.8;
 
-/// Poseidon2 permutation & hash primitives implemented in pure Yul assembly.
-/// All functions are internal + pure so the assembly is inlined at every call.
+/// Poseidon2 (eprint 2023/323) over the BLS12-381 scalar field r: t = 4, d = 5, RF = 8, RP = 56.
+/// Constants: HorizenLabs/poseidon2 at 055bde3f4782731ba5f5ce5888a440a94327eaf3,
+/// plain_implementations/src/poseidon2/poseidon2_instance_bls12.rs, POSEIDON2_BLS_4_PARAMS.
 library LibPoseidon2Yul {
     uint256 internal constant PRIME =
-        0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001;
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     function hash_1(uint256 x) internal pure returns (uint256 result) {
         (result, , , ) = permutation(x, 0, 0, 1 << 64);
@@ -19,2785 +20,1009 @@ library LibPoseidon2Yul {
         (result, , , ) = permutation(x, y, z, 3 << 64);
     }
 
-    /// @notice Full Poseidon2 permutation returning the complete 4-element state.
-    /// @dev Used by the variable-length sponge to chain permutations while
-    ///      preserving the full internal state between absorb steps.
+    /// @notice The permutation of a 4-word state. Inputs are reduced mod r; every output is below r.
     function permutation(uint256 s0, uint256 s1, uint256 s2, uint256 s3)
         internal
         pure
         returns (uint256 out0, uint256 out1, uint256 out2, uint256 out3)
     {
         assembly {
-            let P := 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+            let P := 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001
 
+            // Every add() takes two operands below r, and 2r < 2^256, so none wraps. An unreduced sum only
+            // feeds mulmod or addmod, which are exact on any operands.
             let state0 := mod(s0, P)
             let state1 := mod(s1, P)
             let state2 := mod(s2, P)
             let state3 := mod(s3, P)
 
-            // Apply 1st linear layer
-
-            {
-                // matrix_multiplication_4x4
-                let t0 := add(state0, state1) // dirty 2/3
-                let t1 := add(state2, state3) // dirty 2/3
-                let t2 := add(state1, state1)
-                t2 := addmod(t2, t1, P) // clean
-                let t3 := add(state3, state3)
-                t3 := addmod(t3, t0, P) // clean
-                let t4 := mulmod(t1, 4, P)
-                t4 := add(t4, t3) // dirty 1/3
-                let t5 := mulmod(t0, 4, P)
-                t5 := add(t5, t2) // dirty 1/3
-                let t6 := addmod(t3, t5, P) // clean
-                let t7 := addmod(t2, t4, P) // clean
-                state0 := t6 // clean
-                state1 := t5 // dirty 1/3
-                state2 := t7 // clean
-                state3 := t4 // dirty 1/3
-            }
-
-            // External rounds (first half)
-
-            // Round 0 (external)
-            {
-                state0 := add(state0, 0x19b849f69450b06848da1d39bd5e4a4302bb86744edc26238b0878e269ed23e5)
-                state1 := add(state1, 0x265ddfe127dd51bd7239347b758f0a1320eb2cc7450acc1dad47f80c8dcf34d6)
-                state2 := add(state2, 0x199750ec472f1809e0f66a545e1e51624108ac845015c2aa3dfc36bab497d8aa)
-                state3 := add(state3, 0x157ff3fe65ac7208110f06a5f74302b14d743ea25067f0ffd032f787c7f1cdf8)
-
-                // full s_box
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state1
-                    state1 := mulmod(intr, intr, P)
-                    state1 := mulmod(state1, state1, P)
-                    state1 := mulmod(state1, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state2
-                    state2 := mulmod(intr, intr, P)
-                    state2 := mulmod(state2, state2, P)
-                    state2 := mulmod(state2, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state3
-                    state3 := mulmod(intr, intr, P)
-                    state3 := mulmod(state3, state3, P)
-                    state3 := mulmod(state3, intr, P)
-                }
-
-                {
-                    // matrix_multiplication_4x4
-                    let t0 := add(state0, state1) // dirty 2/3
-                    let t1 := add(state2, state3) // dirty 2/3
-                    let t2 := add(state1, state1)
-                    t2 := addmod(t2, t1, P) // clean
-                    let t3 := add(state3, state3)
-                    t3 := addmod(t3, t0, P) // clean
-                    let t4 := mulmod(t1, 4, P)
-                    t4 := add(t4, t3) // dirty 1/3
-                    let t5 := mulmod(t0, 4, P)
-                    t5 := add(t5, t2) // dirty 1/3
-                    let t6 := addmod(t3, t5, P) // clean
-                    let t7 := addmod(t2, t4, P) // clean
-                    state0 := t6 // clean
-                    state1 := t5 // dirty 1/3
-                    state2 := t7 // clean
-                    state3 := t4 // dirty 1/3
-                }
-            }
-
-            // Round 1 (external)
-            {
-                state0 := add(state0, 0x2e49c43c4569dd9c5fd35ac45fca33f10b15c590692f8beefe18f4896ac94902)
-                state1 := add(state1, 0x0e35fb89981890520d4aef2b6d6506c3cb2f0b6973c24fa82731345ffa2d1f1e)
-                state2 := add(state2, 0x251ad47cb15c4f1105f109ae5e944f1ba9d9e7806d667ffec6fe723002e0b996)
-                state3 := add(state3, 0x13da07dc64d428369873e97160234641f8beb56fdd05e5f3563fa39d9c22df4e)
-
-                // full s_box
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state1
-                    state1 := mulmod(intr, intr, P)
-                    state1 := mulmod(state1, state1, P)
-                    state1 := mulmod(state1, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state2
-                    state2 := mulmod(intr, intr, P)
-                    state2 := mulmod(state2, state2, P)
-                    state2 := mulmod(state2, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state3
-                    state3 := mulmod(intr, intr, P)
-                    state3 := mulmod(state3, state3, P)
-                    state3 := mulmod(state3, intr, P)
-                }
-
-                {
-                    // matrix_multiplication_4x4
-                    let t0 := add(state0, state1) // dirty 2/3
-                    let t1 := add(state2, state3) // dirty 2/3
-                    let t2 := add(state1, state1)
-                    t2 := addmod(t2, t1, P) // clean
-                    let t3 := add(state3, state3)
-                    t3 := addmod(t3, t0, P) // clean
-                    let t4 := mulmod(t1, 4, P)
-                    t4 := add(t4, t3) // dirty 1/3
-                    let t5 := mulmod(t0, 4, P)
-                    t5 := add(t5, t2) // dirty 1/3
-                    let t6 := addmod(t3, t5, P) // clean
-                    let t7 := addmod(t2, t4, P) // clean
-                    state0 := t6 // clean
-                    state1 := t5 // dirty 1/3
-                    state2 := t7 // clean
-                    state3 := t4 // dirty 1/3
-                }
-            }
-
-            // Round 2 (external)
-            {
-                state0 := add(state0, 0x0c009b84e650e6d23dc00c7dccef7483a553939689d350cd46e7b89055fd4738)
-                state1 := add(state1, 0x011f16b1c63a854f01992e3956f42d8b04eb650c6d535eb0203dec74befdca06)
-                state2 := add(state2, 0x0ed69e5e383a688f209d9a561daa79612f3f78d0467ad45485df07093f367549)
-                state3 := add(state3, 0x04dba94a7b0ce9e221acad41472b6bbe3aec507f5eb3d33f463672264c9f789b)
-
-                // full s_box
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state1
-                    state1 := mulmod(intr, intr, P)
-                    state1 := mulmod(state1, state1, P)
-                    state1 := mulmod(state1, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state2
-                    state2 := mulmod(intr, intr, P)
-                    state2 := mulmod(state2, state2, P)
-                    state2 := mulmod(state2, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state3
-                    state3 := mulmod(intr, intr, P)
-                    state3 := mulmod(state3, state3, P)
-                    state3 := mulmod(state3, intr, P)
-                }
-
-                {
-                    // matrix_multiplication_4x4
-                    let t0 := add(state0, state1) // dirty 2/3
-                    let t1 := add(state2, state3) // dirty 2/3
-                    let t2 := add(state1, state1)
-                    t2 := addmod(t2, t1, P) // clean
-                    let t3 := add(state3, state3)
-                    t3 := addmod(t3, t0, P) // clean
-                    let t4 := mulmod(t1, 4, P)
-                    t4 := add(t4, t3) // dirty 1/3
-                    let t5 := mulmod(t0, 4, P)
-                    t5 := add(t5, t2) // dirty 1/3
-                    let t6 := addmod(t3, t5, P) // clean
-                    let t7 := addmod(t2, t4, P) // clean
-                    state0 := t6 // clean
-                    state1 := t5 // dirty 1/3
-                    state2 := t7 // clean
-                    state3 := t4 // dirty 1/3
-                }
-            }
-
-            // Round 3 (external)
-            {
-                state0 := add(state0, 0x0a3f2637d840f3a16eb094271c9d237b6036757d4bb50bf7ce732ff1d4fa28e8)
-                state1 := add(state1, 0x259a666f129eea198f8a1c502fdb38fa39b1f075569564b6e54a485d1182323f)
-                state2 := add(state2, 0x28bf7459c9b2f4c6d8e7d06a4ee3a47f7745d4271038e5157a32fdf7ede0d6a1)
-                state3 := add(state3, 0x0a1ca941f057037526ea200f489be8d4c37c85bbcce6a2aeec91bd6941432447)
-
-                // full s_box
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state1
-                    state1 := mulmod(intr, intr, P)
-                    state1 := mulmod(state1, state1, P)
-                    state1 := mulmod(state1, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state2
-                    state2 := mulmod(intr, intr, P)
-                    state2 := mulmod(state2, state2, P)
-                    state2 := mulmod(state2, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state3
-                    state3 := mulmod(intr, intr, P)
-                    state3 := mulmod(state3, state3, P)
-                    state3 := mulmod(state3, intr, P)
-                }
-
-                {
-                    // matrix_multiplication_4x4
-                    let t0 := add(state0, state1) // dirty 2/3
-                    let t1 := add(state2, state3) // dirty 2/3
-                    let t2 := add(state1, state1)
-                    t2 := addmod(t2, t1, P) // clean
-                    let t3 := add(state3, state3)
-                    t3 := addmod(t3, t0, P) // clean
-                    let t4 := mulmod(t1, 4, P)
-                    t4 := addmod(t4, t3, P) // clean
-                    let t5 := mulmod(t0, 4, P)
-                    t5 := addmod(t5, t2, P) // clean
-                    let t6 := addmod(t3, t5, P) // clean
-                    let t7 := addmod(t2, t4, P) // clean
-                    state0 := t6 // clean
-                    state1 := t5 // clean
-                    state2 := t7 // clean
-                    state3 := t4 // clean
-                }
-            }
-
-            // Internal rounds
-
-            // Round 4 (internal)
-            {
-                state0 := add(state0, 0x0c6f8f958be0e93053d7fd4fc54512855535ed1539f051dcb43a26fd926361cf)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 5 (internal)
-            {
-                state0 := add(state0, 0x123106a93cd17578d426e8128ac9d90aa9e8a00708e296e084dd57e69caaf811)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 6 (internal)
-            {
-                state0 := add(state0, 0x26e1ba52ad9285d97dd3ab52f8e840085e8fa83ff1e8f1877b074867cd2dee75)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 7 (internal)
-            {
-                state0 := add(state0, 0x1cb55cad7bd133de18a64c5c47b9c97cbe4d8b7bf9e095864471537e6a4ae2c5)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 8 (internal)
-            {
-                state0 := add(state0, 0x1dcd73e46acd8f8e0e2c7ce04bde7f6d2a53043d5060a41c7143f08e6e9055d0)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 9 (internal)
-            {
-                state0 := add(state0, 0x011003e32f6d9c66f5852f05474a4def0cda294a0eb4e9b9b12b9bb4512e5574)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 10 (internal)
-            {
-                state0 := add(state0, 0x2b1e809ac1d10ab29ad5f20d03a57dfebadfe5903f58bafed7c508dd2287ae8c)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 11 (internal)
-            {
-                state0 := add(state0, 0x2539de1785b735999fb4dac35ee17ed0ef995d05ab2fc5faeaa69ae87bcec0a5)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 12 (internal)
-            {
-                state0 := add(state0, 0x0c246c5a2ef8ee0126497f222b3e0a0ef4e1c3d41c86d46e43982cb11d77951d)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 13 (internal)
-            {
-                state0 := add(state0, 0x192089c4974f68e95408148f7c0632edbb09e6a6ad1a1c2f3f0305f5d03b527b)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 14 (internal)
-            {
-                state0 := add(state0, 0x1eae0ad8ab68b2f06a0ee36eeb0d0c058529097d91096b756d8fdc2fb5a60d85)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 15 (internal)
-            {
-                state0 := add(state0, 0x179190e5d0e22179e46f8282872abc88db6e2fdc0dee99e69768bd98c5d06bfb)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 16 (internal)
-            {
-                state0 := add(state0, 0x29bb9e2c9076732576e9a81c7ac4b83214528f7db00f31bf6cafe794a9b3cd1c)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 17 (internal)
-            {
-                state0 := add(state0, 0x225d394e42207599403efd0c2464a90d52652645882aac35b10e590e6e691e08)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 18 (internal)
-            {
-                state0 := add(state0, 0x064760623c25c8cf753d238055b444532be13557451c087de09efd454b23fd59)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 19 (internal)
-            {
-                state0 := add(state0, 0x10ba3a0e01df92e87f301c4b716d8a394d67f4bf42a75c10922910a78f6b5b87)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 20 (internal)
-            {
-                state0 := add(state0, 0x0e070bf53f8451b24f9c6e96b0c2a801cb511bc0c242eb9d361b77693f21471c)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 21 (internal)
-            {
-                state0 := add(state0, 0x1b94cd61b051b04dd39755ff93821a73ccd6cb11d2491d8aa7f921014de252fb)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 22 (internal)
-            {
-                state0 := add(state0, 0x1d7cb39bafb8c744e148787a2e70230f9d4e917d5713bb050487b5aa7d74070b)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 23 (internal)
-            {
-                state0 := add(state0, 0x2ec93189bd1ab4f69117d0fe980c80ff8785c2961829f701bb74ac1f303b17db)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 24 (internal)
-            {
-                state0 := add(state0, 0x2db366bfdd36d277a692bb825b86275beac404a19ae07a9082ea46bd83517926)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 25 (internal)
-            {
-                state0 := add(state0, 0x062100eb485db06269655cf186a68532985275428450359adc99cec6960711b8)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 26 (internal)
-            {
-                state0 := add(state0, 0x0761d33c66614aaa570e7f1e8244ca1120243f92fa59e4f900c567bf41f5a59b)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 27 (internal)
-            {
-                state0 := add(state0, 0x20fc411a114d13992c2705aa034e3f315d78608a0f7de4ccf7a72e494855ad0d)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 28 (internal)
-            {
-                state0 := add(state0, 0x25b5c004a4bdfcb5add9ec4e9ab219ba102c67e8b3effb5fc3a30f317250bc5a)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 29 (internal)
-            {
-                state0 := add(state0, 0x23b1822d278ed632a494e58f6df6f5ed038b186d8474155ad87e7dff62b37f4b)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 30 (internal)
-            {
-                state0 := add(state0, 0x22734b4c5c3f9493606c4ba9012499bf0f14d13bfcfcccaa16102a29cc2f69e0)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 31 (internal)
-            {
-                state0 := add(state0, 0x26c0c8fe09eb30b7e27a74dc33492347e5bdff409aa3610254413d3fad795ce5)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 32 (internal)
-            {
-                state0 := add(state0, 0x070dd0ccb6bd7bbae88eac03fa1fbb26196be3083a809829bbd626df348ccad9)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 33 (internal)
-            {
-                state0 := add(state0, 0x12b6595bdb329b6fb043ba78bb28c3bec2c0a6de46d8c5ad6067c4ebfd4250da)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 34 (internal)
-            {
-                state0 := add(state0, 0x248d97d7f76283d63bec30e7a5876c11c06fca9b275c671c5e33d95bb7e8d729)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 35 (internal)
-            {
-                state0 := add(state0, 0x1a306d439d463b0816fc6fd64cc939318b45eb759ddde4aa106d15d9bd9baaaa)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 36 (internal)
-            {
-                state0 := add(state0, 0x28a8f8372e3c38daced7c00421cb4621f4f1b54ddc27821b0d62d3d6ec7c56cf)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 37 (internal)
-            {
-                state0 := add(state0, 0x0094975717f9a8a8bb35152f24d43294071ce320c829f388bc852183e1e2ce7e)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 38 (internal)
-            {
-                state0 := add(state0, 0x04d5ee4c3aa78f7d80fde60d716480d3593f74d4f653ae83f4103246db2e8d65)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 39 (internal)
-            {
-                state0 := add(state0, 0x2a6cf5e9aa03d4336349ad6fb8ed2269c7bef54b8822cc76d08495c12efde187)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 40 (internal)
-            {
-                state0 := add(state0, 0x2304d31eaab960ba9274da43e19ddeb7f792180808fd6e43baae48d7efcba3f3)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 41 (internal)
-            {
-                state0 := add(state0, 0x03fd9ac865a4b2a6d5e7009785817249bff08a7e0726fcb4e1c11d39d199f0b0)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 42 (internal)
-            {
-                state0 := add(state0, 0x00b7258ded52bbda2248404d55ee5044798afc3a209193073f7954d4d63b0b64)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 43 (internal)
-            {
-                state0 := add(state0, 0x159f81ada0771799ec38fca2d4bf65ebb13d3a74f3298db36272c5ca65e92d9a)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 44 (internal)
-            {
-                state0 := add(state0, 0x1ef90e67437fbc8550237a75bc28e3bb9000130ea25f0c5471e144cf4264431f)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 45 (internal)
-            {
-                state0 := add(state0, 0x1e65f838515e5ff0196b49aa41a2d2568df739bc176b08ec95a79ed82932e30d)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 46 (internal)
-            {
-                state0 := add(state0, 0x2b1b045def3a166cec6ce768d079ba74b18c844e570e1f826575c1068c94c33f)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 47 (internal)
-            {
-                state0 := add(state0, 0x0832e5753ceb0ff6402543b1109229c165dc2d73bef715e3f1c6e07c168bb173)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 48 (internal)
-            {
-                state0 := add(state0, 0x02f614e9cedfb3dc6b762ae0a37d41bab1b841c2e8b6451bc5a8e3c390b6ad16)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 49 (internal)
-            {
-                state0 := add(state0, 0x0e2427d38bd46a60dd640b8e362cad967370ebb777bedff40f6a0be27e7ed705)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 50 (internal)
-            {
-                state0 := add(state0, 0x0493630b7c670b6deb7c84d414e7ce79049f0ec098c3c7c50768bbe29214a53a)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 51 (internal)
-            {
-                state0 := add(state0, 0x22ead100e8e482674decdab17066c5a26bb1515355d5461a3dc06cc85327cea9)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 52 (internal)
-            {
-                state0 := add(state0, 0x25b3e56e655b42cdaae2626ed2554d48583f1ae35626d04de5084e0b6d2a6f16)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 53 (internal)
-            {
-                state0 := add(state0, 0x1e32752ada8836ef5837a6cde8ff13dbb599c336349e4c584b4fdc0a0cf6f9d0)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 54 (internal)
-            {
-                state0 := add(state0, 0x2fa2a871c15a387cc50f68f6f3c3455b23c00995f05078f672a9864074d412e5)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 55 (internal)
-            {
-                state0 := add(state0, 0x2f569b8a9a4424c9278e1db7311e889f54ccbf10661bab7fcd18e7c7a7d83505)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 56 (internal)
-            {
-                state0 := add(state0, 0x044cb455110a8fdd531ade530234c518a7df93f7332ffd2144165374b246b43d)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 57 (internal)
-            {
-                state0 := add(state0, 0x227808de93906d5d420246157f2e42b191fe8c90adfe118178ddc723a5319025)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 58 (internal)
-            {
-                state0 := add(state0, 0x02fcca2934e046bc623adead873579865d03781ae090ad4a8579d2e7a6800355)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // Round 59 (internal)
-            {
-                state0 := add(state0, 0x0ef915f0ac120b876abccceb344a1d36bad3f3c5ab91a8ddcbec2e060d8befac)
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // internal_m_multiplication
-                    let sum := add(state0, state1)
-                    sum := add(sum, state2)
-                    sum := addmod(sum, state3, P)
-                    state0 := addmod(
-                        mulmod(state0, 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, P),
-                        sum,
-                        PRIME
-                    )
-                    state1 := addmod(
-                        mulmod(state1, 0x0c28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, P),
-                        sum,
-                        PRIME
-                    )
-                    state2 := addmod(
-                        mulmod(state2, 0x00544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, P),
-                        sum,
-                        PRIME
-                    )
-                    state3 := addmod(
-                        mulmod(state3, 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, P),
-                        sum,
-                        PRIME
-                    )
-                }
-            }
-
-            // External rounds (second half)
-
-            // Round 60 (external)
-            {
-                state0 := add(state0, 0x1797130f4b7a3e1777eb757bc6f287f6ab0fb85f6be63b09f3b16ef2b1405d38)
-                state1 := add(state1, 0x0a76225dc04170ae3306c85abab59e608c7f497c20156d4d36c668555decc6e5)
-                state2 := add(state2, 0x1fffb9ec1992d66ba1e77a7b93209af6f8fa76d48acb664796174b5326a31a5c)
-                state3 := add(state3, 0x25721c4fc15a3f2853b57c338fa538d85f8fbba6c6b9c6090611889b797b9c5f)
-
-                // full s_box
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state1
-                    state1 := mulmod(intr, intr, P)
-                    state1 := mulmod(state1, state1, P)
-                    state1 := mulmod(state1, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state2
-                    state2 := mulmod(intr, intr, P)
-                    state2 := mulmod(state2, state2, P)
-                    state2 := mulmod(state2, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state3
-                    state3 := mulmod(intr, intr, P)
-                    state3 := mulmod(state3, state3, P)
-                    state3 := mulmod(state3, intr, P)
-                }
-
-                {
-                    // matrix_multiplication_4x4
-                    let t0 := add(state0, state1) // dirty 2/3
-                    let t1 := add(state2, state3) // dirty 2/3
-                    let t2 := add(state1, state1)
-                    t2 := addmod(t2, t1, P) // clean
-                    let t3 := add(state3, state3)
-                    t3 := addmod(t3, t0, P) // clean
-                    let t4 := mulmod(t1, 4, P)
-                    t4 := add(t4, t3) // dirty 1/3
-                    let t5 := mulmod(t0, 4, P)
-                    t5 := add(t5, t2) // dirty 1/3
-                    let t6 := addmod(t3, t5, P) // clean
-                    let t7 := addmod(t2, t4, P) // clean
-                    state0 := t6 // clean
-                    state1 := t5 // dirty 1/3
-                    state2 := t7 // clean
-                    state3 := t4 // dirty 1/3
-                }
-            }
-
-            // Round 61 (external)
-            {
-                state0 := add(state0, 0x0c817fd42d5f7a41215e3d07ba197216adb4c3790705da95eb63b982bfcaf75a)
-                state1 := add(state1, 0x13abe3f5239915d39f7e13c2c24970b6df8cf86ce00a22002bc15866e52b5a96)
-                state2 := add(state2, 0x2106feea546224ea12ef7f39987a46c85c1bc3dc29bdbd7a92cd60acb4d391ce)
-                state3 := add(state3, 0x21ca859468a746b6aaa79474a37dab49f1ca5a28c748bc7157e1b3345bb0f959)
-
-                // full s_box
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state1
-                    state1 := mulmod(intr, intr, P)
-                    state1 := mulmod(state1, state1, P)
-                    state1 := mulmod(state1, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state2
-                    state2 := mulmod(intr, intr, P)
-                    state2 := mulmod(state2, state2, P)
-                    state2 := mulmod(state2, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state3
-                    state3 := mulmod(intr, intr, P)
-                    state3 := mulmod(state3, state3, P)
-                    state3 := mulmod(state3, intr, P)
-                }
-
-                {
-                    // matrix_multiplication_4x4
-                    let t0 := add(state0, state1) // dirty 2/3
-                    let t1 := add(state2, state3) // dirty 2/3
-                    let t2 := add(state1, state1)
-                    t2 := addmod(t2, t1, P) // clean
-                    let t3 := add(state3, state3)
-                    t3 := addmod(t3, t0, P) // clean
-                    let t4 := mulmod(t1, 4, P)
-                    t4 := add(t4, t3) // dirty 1/3
-                    let t5 := mulmod(t0, 4, P)
-                    t5 := add(t5, t2) // dirty 1/3
-                    let t6 := addmod(t3, t5, P) // clean
-                    let t7 := addmod(t2, t4, P) // clean
-                    state0 := t6 // clean
-                    state1 := t5 // dirty 1/3
-                    state2 := t7 // clean
-                    state3 := t4 // dirty 1/3
-                }
-            }
-
-            // Round 62 (external)
-            {
-                state0 := add(state0, 0x05ccd6255c1e6f0c5cf1f0df934194c62911d14d0321662a8f1a48999e34185b)
-                state1 := add(state1, 0x0f0e34a64b70a626e464d846674c4c8816c4fb267fe44fe6ea28678cb09490a4)
-                state2 := add(state2, 0x0558531a4e25470c6157794ca36d0e9647dbfcfe350d64838f5b1a8a2de0d4bf)
-                state3 := add(state3, 0x09d3dca9173ed2faceea125157683d18924cadad3f655a60b72f5864961f1455)
-
-                // full s_box
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state1
-                    state1 := mulmod(intr, intr, P)
-                    state1 := mulmod(state1, state1, P)
-                    state1 := mulmod(state1, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state2
-                    state2 := mulmod(intr, intr, P)
-                    state2 := mulmod(state2, state2, P)
-                    state2 := mulmod(state2, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state3
-                    state3 := mulmod(intr, intr, P)
-                    state3 := mulmod(state3, state3, P)
-                    state3 := mulmod(state3, intr, P)
-                }
-
-                {
-                    // matrix_multiplication_4x4
-                    let t0 := add(state0, state1) // dirty 2/3
-                    let t1 := add(state2, state3) // dirty 2/3
-                    let t2 := add(state1, state1)
-                    t2 := addmod(t2, t1, P) // clean
-                    let t3 := add(state3, state3)
-                    t3 := addmod(t3, t0, P) // clean
-                    let t4 := mulmod(t1, 4, P)
-                    t4 := add(t4, t3) // dirty 1/3
-                    let t5 := mulmod(t0, 4, P)
-                    t5 := add(t5, t2) // dirty 1/3
-                    let t6 := addmod(t3, t5, P) // clean
-                    let t7 := addmod(t2, t4, P) // clean
-                    state0 := t6 // clean
-                    state1 := t5 // dirty 1/3
-                    state2 := t7 // clean
-                    state3 := t4 // dirty 1/3
-                }
-            }
-
-            // Round 63 (external)
-            {
-                state0 := add(state0, 0x0328cbd54e8c0913493f866ed03d218bf23f92d68aaec48617d4c722e5bd4335)
-                state1 := add(state1, 0x2bf07216e2aff0a223a487b1a7094e07e79e7bcc9798c648ee3347dd5329d34b)
-                state2 := add(state2, 0x1daf345a58006b736499c583cb76c316d6f78ed6a6dffc82111e11a63fe412df)
-                state3 := add(state3, 0x176563472456aaa746b694c60e1823611ef39039b2edc7ff391e6f2293d2c404)
-
-                // full s_box
-
-                {
-                    // single_box
-                    let intr := state0
-                    state0 := mulmod(intr, intr, P)
-                    state0 := mulmod(state0, state0, P)
-                    state0 := mulmod(state0, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state1
-                    state1 := mulmod(intr, intr, P)
-                    state1 := mulmod(state1, state1, P)
-                    state1 := mulmod(state1, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state2
-                    state2 := mulmod(intr, intr, P)
-                    state2 := mulmod(state2, state2, P)
-                    state2 := mulmod(state2, intr, P)
-                }
-
-                {
-                    // single_box
-                    let intr := state3
-                    state3 := mulmod(intr, intr, P)
-                    state3 := mulmod(state3, state3, P)
-                    state3 := mulmod(state3, intr, P)
-                }
-
-                {
-                    // matrix_multiplication_4x4
-                    let t0 := add(state0, state1) // dirty 2/3
-                    let t1 := add(state2, state3) // dirty 2/3
-                    let t2 := add(state1, state1)
-                    t2 := addmod(t2, t1, P) // clean
-                    let t3 := add(state3, state3)
-                    t3 := addmod(t3, t0, P) // clean
-                    let t4 := mulmod(t1, 4, P)
-                    t4 := add(t4, t3) // dirty 1/3
-                    let t5 := mulmod(t0, 4, P)
-                    t5 := add(t5, t2) // dirty 1/3
-                    let t6 := addmod(t3, t5, P) // clean
-                    let t7 := addmod(t2, t4, P) // clean
-                    state0 := t6 // clean
-                    state1 := t5 // dirty 1/3
-                    state2 := t7 // clean
-                    state3 := t4 // dirty 1/3
-                }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
+            state0 := add(state0, 0x1a3bdcbfc11dabfb6ed0dd5f5a9b38191488bce9eecd811c10f9378b32db8c61)
+            state1 := add(state1, 0x52b733e857912fdd2248dc9638dd79b1ce18b285b27792238b44c2b23c0f5d5f)
+            state2 := add(state2, 0x47d6df02d73e6c78ced550ec8df1a459ac41f318d8b904a37652b581b2b766b8)
+            state3 := add(state3, 0x11ec284726dddcf3cbb2b81862c9cd95e9de81ce0317302e1ef432d59b913388)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let q := mulmod(state1, state1, P)
+                state1 := mulmod(mulmod(q, q, P), state1, P)
+            }
+            {
+                let q := mulmod(state2, state2, P)
+                state2 := mulmod(mulmod(q, q, P), state2, P)
+            }
+            {
+                let q := mulmod(state3, state3, P)
+                state3 := mulmod(mulmod(q, q, P), state3, P)
+            }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
+            state0 := add(state0, 0x19e21d749905904f3e10cd57f7817c2564c06ec1b1e229def2129e79a7a77738)
+            state1 := add(state1, 0x6eeecf4c83e1ec164217f3c00956d83c3bd845bee2d86b263cf3bf89a345e5e1)
+            state2 := add(state2, 0x10d5808ab47295f7a950dc72f968398b9c67426a217811b9bd7e97f2a261992f)
+            state3 := add(state3, 0x25d334fbadcbfd26449c4ce1472f961f7d401a3ddf40a70af5c10ac9176d151b)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let q := mulmod(state1, state1, P)
+                state1 := mulmod(mulmod(q, q, P), state1, P)
+            }
+            {
+                let q := mulmod(state2, state2, P)
+                state2 := mulmod(mulmod(q, q, P), state2, P)
+            }
+            {
+                let q := mulmod(state3, state3, P)
+                state3 := mulmod(mulmod(q, q, P), state3, P)
+            }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
+            state0 := add(state0, 0x3ef8a46ec07ee551ecba60b1601cbf6e3664418331a254729b7c6a5c3d13a6c6)
+            state1 := add(state1, 0x30d373e298c09d2a6efe661d708fcfa6163dc61ae1eb103d98cf88c63e482125)
+            state2 := add(state2, 0x18769839949b2dda9ef3f111acd86e10250ffad4c4c4263ea970e4f4726cfad7)
+            state3 := add(state3, 0x2c941286d1534ff3be3a66f9dd59833e65b1fa67db23511f7b4b2ae3b3d66bc9)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let q := mulmod(state1, state1, P)
+                state1 := mulmod(mulmod(q, q, P), state1, P)
+            }
+            {
+                let q := mulmod(state2, state2, P)
+                state2 := mulmod(mulmod(q, q, P), state2, P)
+            }
+            {
+                let q := mulmod(state3, state3, P)
+                state3 := mulmod(mulmod(q, q, P), state3, P)
+            }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
+            state0 := add(state0, 0x08b6d9c90b4139ea70497ac8a22b30fb9b76b8ceabf70449d282b57d98c60ddd)
+            state1 := add(state1, 0x3a8a2dd917222a71ca678b5c0a803a43c62de2f2c9fe37931b5b2a017fe64638)
+            state2 := add(state2, 0x2dc17308abd0e731b3cffafd296cc3e6e2403dc563baa1c797a68da9754dd207)
+            state3 := add(state3, 0x1d04e542f54431c23f9d1812392a0c87203144e343c459d3ee640b04e203be6c)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let q := mulmod(state1, state1, P)
+                state1 := mulmod(mulmod(q, q, P), state1, P)
+            }
+            {
+                let q := mulmod(state2, state2, P)
+                state2 := mulmod(mulmod(q, q, P), state2, P)
+            }
+            {
+                let q := mulmod(state3, state3, P)
+                state3 := mulmod(mulmod(q, q, P), state3, P)
+            }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
+            state0 := add(state0, 0x500760e2ef6bf463fdecbf7b47f4adaa8214c797e59359439d63169e1cdb9dfb)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x61f36faac1c12d756dcc3b5491f2b22565409a4e952b8f8e726ee126c0e1c0e6)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x49e72db524a48243849fea068e58d0c078b0c738cd482a2e2160602657456ccb)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x4a74677fff94821e97b20b86063c36d35c6a2908c0a19a9f130edde9c8ceb6b5)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x62d27fd5080b44a436e13066ce1c80ddef2af086c2a4806bd99fa02de9726ded)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x15a26c92fc51dd285a61c2c1379f6731377aeb29c62696aa6a9c109c2991f200)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x1db900a5e9b2685be9f8f02498123ac71bd7bfa40b6853ab527a8d2512b9aefb)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x6ff755d237742498e0b78829cd8358bdb831e96fef08eb192b7e334123080afa)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x1595447e5b94a64c8b3681f57068e19ee3696440ef785e35123886311f48cd1e)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x2b0eabc08eef3abae3304cbb2efc67e7b437bd96b6f7d175daed6da5a2144e8b)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x3a345ee8e715f3226e52838652219202efb4e6d4f057f904d69d3fbd781e39f5)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x49eb2a07b5da81b57b7aa4fab19e691f9a684baef4cfb5afb6f46d23cbf1a9cd)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x3051663ef7de7674506f2c873409725363849564815b8bd291f00b9c60b4daf0)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x041a632a7bc167f67ca9c3825021a05b13f81f814ee101d37716e12efec3121f)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x6a5ae006b70bfebc1a485eed2c078654dc0f10514e8c739ca2a7019f42444ce5)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x0f3dba730b64dda2bc2eaa50ede0fcaa86a37c74c3a17be97a9d969fca21fb37)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x6d6c02004f2a4cbb965f9e73799041fafb49f61aee66232f45ae09972af08e86)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x60391f436a32fdb0eeba8578313579c04c48c126f4eb6a0c49e249ff1c1fbf4a)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x570a30710a42539d4440ce9a2cc7d9ac102409a188960d0fbd249fc4352bf3e5)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x35cb6ce55352599332471ad8be46ddc0cf598e0e36b8a8fa5fae6f26277b318e)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x48a8116b254b171052251f353c93ca3816734e4e0baeea10b4269bbab9a2be55)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x126258211a4bb2035121c7ca129eae719d4ddfefa99921a8befb7a160e0f845f)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x5bf6985473bc5500f140844f5b66cea85815772cce03596eda60e6c7dcb4ebbd)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x5af46d3dd02261d893c418582188d328a8a84ff8f6ac6c1997d3aaadf64220d9)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x5e3c84925609016da58df82c1f2b51590e3b91e5502dca2eba13d8354916ddbe)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x410e6fb4390379a8b726cfb22a9eaab7232bc4b60eaddb629a4aacfc7dcdbfcf)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x2ca5debb9de1c4bbfa0204543dd9757241611cd28b5eac2d7f37baa293fa2618)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x4a1554023154a99b4572572ccd5d89fa8745c117a2a85e5786ef6ef39410d611)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
             }
+
+            state0 := add(state0, 0x2ca75fb22881b238b6c96da6b908f922da8b54f909237051775c64fec8d5920c)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x546ea8ad3dffe14c4c96e4d6d8c43c644212fb663486165b34cb26ddd717f341)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x6b168ee87f2c532efdb378116dfe462f632a18eccf1e9bcfc740d35e535b2735)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x4cf917a780b850292f44502b80865d3664d75213f89e8ae5861dbcb52aa95e76)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x02e8dfe9046d8b951532466bdf1b62571b85e551b34c8bbfb1ccd3216271b73d)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x4a34d2abd01f09f743cc56a3f87febd60ae5d88e224918d840656da973d9252e)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x0a3fad26c6318d471fa376fbaf02d341e41e687db6f3da88266de21c7157e940)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x131c9df7176eadb9af3a14f0f53a9b87196ef60bbb89b3630142ff8d9d69137b)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x5753682a8120106b42241c86deee879263d81fe8e3423e01f567316d9524647e)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x5ed9725af6a91090027acfc12100733a9dea89771048aa2dfe40daea9546645b)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x2c7b7a87f31ebd2464be9f211d41719b453939d53ff7be07a2cc21741d48b467)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x118159eb07353fef60e9733077cc82f92a6e2bd361c88d8122e9a292217757e0)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x5b4626e787d4a4b00ba4693fd7900ecaa19624be9f2fee6b9c3b538d4f896b8a)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x18cad22ae06bb0e8d043f7928477219e4d38ac544ce81c4c685267089e4c7003)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x0511149594758e789b440ce534b52b6c508ae1881669d1fa4a7e551ef84e4dc4)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x428b8532efa194a7f5cbf4c296786346ddfcfe8f2bab26f25321f5d984dfc307)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x00fd035cc129e91eac66d841e2864989d1ff4853662166143535603bf9460621)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x2c167565114475412c76f0df1961eaca9deb17622c9fb6f5ac8a89a29f42df69)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x10cac3ff02125419ac84ff80295589d1124a1e65a94e8d9b63a411317c7f5728)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x7213c2f17aec536d0a5196e877d1626a63d7db5b4e3bd77327eb3617b932aee7)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x1b86ee2e45fbcd59fa43edee6630dda5cb3b894eb4701eff5fd53967abad2666)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x0b941850091bd16875f408f183fb93d250c538e5ee1e8979e960b5b499b2f070)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x031f75d53bdd5ac603c252925148a74fa5f3bf5d9ffabe64c6e932be904204ec)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x55296a48dd399c65798cdbda11e89f26f998f2d33cf328e87a1c364e05be492b)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x191175ec337e64a48785a083559176168bcea3db2822630c48f1d497d03e1e35)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x33200b518e6b1a1e96ba214cad18929e7f5b4e3336e522c5fa1febf69c0818c6)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x2f989e24f97dc06c075bb53404e3eaaae32a1b6d89d9e09acdeee65712aa4216)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x0de4b77163f1572bbaa325f48bde7a429b6b0f803ade45a0e72cd2bdbd84680c)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let sum := addmod(add(state0, state1), add(state2, state3), P)
+                state0 := addmod(mulmod(state0, 0x07564ad691bf01c8601d68757a561d224f00f313ada673ab83e6255fb4fd5b3d, P), sum, P)
+                state1 := addmod(mulmod(state1, 0x6184e3be38549f7c0850cd069b32f6decbfde312dd4b8c18349b1b3776a6eaa4, P), sum, P)
+                state2 := addmod(mulmod(state2, 0x419289088178ad742be6f78425c0156b6546a18fd338f0169937dea46cfb64d2, P), sum, P)
+                state3 := addmod(mulmod(state3, 0x3244cdec173b71a4659e2529b499362dac10cb2fd17562860c8bb9d0fd45b787, P), sum, P)
+            }
+
+            state0 := add(state0, 0x6af270d408f492402b7271432b6c443abbd1f0e220888d73f47498d59044d7cc)
+            state1 := add(state1, 0x3d5b5310e7b6be63be8f12594ecd68108f4b3f6266683b13178d0c80d8530c2f)
+            state2 := add(state2, 0x5f69d748d06e22916088bd21fb472334ddbe5223ff494b6c0dcdf62db69d43ac)
+            state3 := add(state3, 0x6c1fd7dbb3298da86dfe5d0435b26e0a91fe6ad6aa25b9407d5da544e6b9cd27)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let q := mulmod(state1, state1, P)
+                state1 := mulmod(mulmod(q, q, P), state1, P)
+            }
+            {
+                let q := mulmod(state2, state2, P)
+                state2 := mulmod(mulmod(q, q, P), state2, P)
+            }
+            {
+                let q := mulmod(state3, state3, P)
+                state3 := mulmod(mulmod(q, q, P), state3, P)
+            }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
+            state0 := add(state0, 0x37172dd49bf14ebca52e1c31b60f31de8213644e330bcf2cc59684606e62537d)
+            state1 := add(state1, 0x509cf829b68e58861c3d6bce6046ac1b6e9c065378fe9556348c0c1814808e20)
+            state2 := add(state2, 0x529d5dd132f5cb4b71994ae6b330b7944f0fd8ba319582d2414b9b10768b7448)
+            state3 := add(state3, 0x5d251391abee228833dbd24be99d163ba9f8c92a2cf73a4e1f8a87e9c4ca97ba)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let q := mulmod(state1, state1, P)
+                state1 := mulmod(mulmod(q, q, P), state1, P)
+            }
+            {
+                let q := mulmod(state2, state2, P)
+                state2 := mulmod(mulmod(q, q, P), state2, P)
+            }
+            {
+                let q := mulmod(state3, state3, P)
+                state3 := mulmod(mulmod(q, q, P), state3, P)
+            }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
+            state0 := add(state0, 0x1abe1d77226f2eff6f1a6bfc6c8d9e00dde1da9d67858e6984e53bc2aceba535)
+            state1 := add(state1, 0x4ca74ba72baea6d84fa8f2a05e387a1c41a5a1b2f1a479fb11bbf9d5e09bd01a)
+            state2 := add(state2, 0x232bfa6a3120224814967315ebf3d8c88b2eb0ea8c20c79ce854f90aec7a9b91)
+            state3 := add(state3, 0x109f5bd722c8cf28ab6a3852970bcb665f398a8dc9d331958dc291d49a1ba9b4)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let q := mulmod(state1, state1, P)
+                state1 := mulmod(mulmod(q, q, P), state1, P)
+            }
+            {
+                let q := mulmod(state2, state2, P)
+                state2 := mulmod(mulmod(q, q, P), state2, P)
+            }
+            {
+                let q := mulmod(state3, state3, P)
+                state3 := mulmod(mulmod(q, q, P), state3, P)
+            }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
+            state0 := add(state0, 0x4a181a5de6c79a05c02533350ab51deee24b8f5b9154c5cf09ba5e25862ae176)
+            state1 := add(state1, 0x6e063b99c16028df94b1eb719164ae8c8336894791516ca2c37c5a1a394bb0d7)
+            state2 := add(state2, 0x6bbd2d3a643d301d25a8cf156542165abee3039068fecf501e9d39f313ca2a87)
+            state3 := add(state3, 0x04690fe1be7c7b8c10c81e63f5e508fe93853c61f0435f81eabc9997fa3b99f3)
+            {
+                let q := mulmod(state0, state0, P)
+                state0 := mulmod(mulmod(q, q, P), state0, P)
+            }
+            {
+                let q := mulmod(state1, state1, P)
+                state1 := mulmod(mulmod(q, q, P), state1, P)
+            }
+            {
+                let q := mulmod(state2, state2, P)
+                state2 := mulmod(mulmod(q, q, P), state2, P)
+            }
+            {
+                let q := mulmod(state3, state3, P)
+                state3 := mulmod(mulmod(q, q, P), state3, P)
+            }
+            {
+                let t0 := add(state0, state1)
+                let t1 := add(state2, state3)
+                let t2 := addmod(add(state1, state1), t1, P)
+                let t3 := addmod(add(state3, state3), t0, P)
+                state3 := addmod(mulmod(t1, 4, P), t3, P)
+                state1 := addmod(mulmod(t0, 4, P), t2, P)
+                state0 := addmod(t3, state1, P)
+                state2 := addmod(t2, state3, P)
+            }
+
             out0 := state0
             out1 := state1
             out2 := state2

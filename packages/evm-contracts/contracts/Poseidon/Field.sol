@@ -3,10 +3,10 @@ pragma solidity ^0.8.25;
 
 library Field {
     type Type is uint256;
-    // BN256 scalar field
+    // BLS12-381 scalar field
 
-    uint256 constant PRIME = 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001;
-    uint256 constant PRIME_DIV_2 = 0x183227397098d014dc2822db40c0ac2e9419f4243cdcb848a1f0fac9f8000000;
+    uint256 constant PRIME = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
+    uint256 constant PRIME_DIV_2 = 0x39f6d3a994cebea4199cec0404d0ec02a9ded2017fff2dff7fffffff80000000;
 
     function checkField(Field.Type a) internal pure {
         require(Field.Type.unwrap(a) < PRIME, "Field: input is too large");

@@ -115,9 +115,26 @@ function proofWindow(uint256 circuitId) pure returns (uint256) {
     return ((PROOF_WINDOW_MINUTES >> (8 * circuitId)) & 0xff) * 1 minutes;
 }
 
-/// @dev The bound hash id of the Kage settle statement. Module statement ids start at 32, past every per-circuit table
+/// @dev The bound hash id of the Kage side statement. Module statement ids start at 32, past every per-circuit table
 ///      of the pool (one byte per circuit in a word), so a module's bound hash never names a pool circuit.
 uint256 constant CIRCUIT_SWAP_SETTLE = 32;
+
+/// @dev One side of a pair settlement (DarkPool.settlePair): [0..5] the spend words of every spend statement;
+///      [6] nullifier; [7] root; [8] give leg; [9] want leg; [10] partner; [11] fee tag; [12] fee cek_wrap;
+///      [13..33] the change, received and fee notes, MODULE_OUTPUT_WORDS each. A side alone spends one asset and mints
+///      another, so the pool takes this statement only as one of two whose legs cross.
+uint256 constant PAIR_SIDE_WORDS = 34;
+uint256 constant PAIR_NULLIFIER = 6;
+uint256 constant PAIR_ROOT = 7;
+uint256 constant PAIR_GIVE = 8;
+uint256 constant PAIR_WANT = 9;
+uint256 constant PAIR_PARTNER = 10;
+uint256 constant PAIR_NOTES = 13;
+uint8 constant PAIR_NULLIFIERS = 2;
+uint8 constant PAIR_OUTPUTS = 6;
+/// @dev The extraCount that registers a module for the pair entry instead of `settle`: its statement is the side
+///      statement above, twice, and its layout is (PAIR_NULLIFIERS, PAIR_OUTPUTS, PAIR_MODULE).
+uint8 constant PAIR_MODULE = type(uint8).max;
 
 /// @dev A settlement module's statement length. Every spent note carries its own spend context, so party p of k opens
 ///      the spend words of every spend statement: [0..5] bound_params_hash, time word, ks_root, hook_root and the

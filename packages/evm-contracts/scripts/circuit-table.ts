@@ -124,11 +124,11 @@ export function circuitConstants(source: string): ReadonlyMap<string, bigint> {
 export interface VerifierArtifact {
   /** Solidity source path relative to packages/evm-contracts. */
   readonly source: string;
-  /** Contract name inside the source (bb names every generated verifier HonkVerifier). */
+  /** Contract name inside the source (generatedVerifierContract). */
   readonly contract: string;
   /** Contract file name without .sol, used as the record's verifier label. */
   readonly name: string;
-  /** Circuit build name: the nargo artifact target/<circuit>.json and the vk-hashes.json key. */
+  /** Circuit name in packages/circuits-circom: its build folder and its entry in the key manifest. */
   readonly circuit: string;
 }
 
@@ -159,6 +159,19 @@ function pascal(snake: string): string {
     .join("");
 }
 
+/** The contract a generated verifier source declares: the verifier generator names it after its file. */
+export function generatedVerifierContract(fileStem: string): string {
+  return fileStem;
+}
+
+/** Hardhat's fully qualified name of the generated verifier `fileStem`, by default one of contracts/verifiers. */
+export function generatedVerifierName(
+  fileStem: string,
+  dir: string = VERIFIERS_DIR,
+): string {
+  return `${dir}/${fileStem}.sol:${generatedVerifierContract(fileStem)}`;
+}
+
 export function generatedVerifier(
   root: string,
   fileStem: string,
@@ -166,7 +179,12 @@ export function generatedVerifier(
 ): VerifierArtifact | null {
   const source = `${VERIFIERS_DIR}/${fileStem}.sol`;
   if (!fs.existsSync(path.join(root, source))) return null;
-  return { source, contract: "HonkVerifier", name: fileStem, circuit };
+  return {
+    source,
+    contract: generatedVerifierContract(fileStem),
+    name: fileStem,
+    circuit,
+  };
 }
 
 function requireConstant(

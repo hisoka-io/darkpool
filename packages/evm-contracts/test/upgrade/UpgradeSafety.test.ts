@@ -8,6 +8,7 @@ import type {
 } from "../../typechain-types";
 import { KEYSTORE_WINDOW } from "../helpers/statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
+import { KEY_7G, b32, proofOf } from "../kage/pairFixtures";
 
 const abi = AbiCoder.defaultAbiCoder();
 
@@ -17,10 +18,6 @@ function erc7201(id: string): string {
   const slot = BigInt(keccak256(abi.encode(["uint256"], [inner - 1n]))) & mask;
   return toBeHex(slot, 32);
 }
-
-// The Grumpkin generator; on-curve so initialize accepts it.
-const GEN_X = 1n;
-const GEN_Y = 17631683881184975370165255887551781615748388533673675138860n;
 
 const UUPS_OPTS = {
   kind: "uups" as const,
@@ -55,14 +52,18 @@ async function deployDistinctRoles() {
         await ethers.getContractFactory("Keystore")
       ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)
     ).getAddress(),
-    compliancePkX: GEN_X,
-    compliancePkY: GEN_Y,
+    compliancePkX: KEY_7G[0],
+    compliancePkY: KEY_7G[1],
     initialAdminDelay: 0,
     initialAdmin: admin.address,
     pauser: pauser.address,
     upgrader: upgrader.address,
     verifierRegistry: upgrader.address,
     hardPauser: hardPauser.address,
+    complianceKeyVerifier: await (
+      await (await ethers.getContractFactory("StatementHashVerifier")).deploy()
+    ).getAddress(),
+    complianceKeyProof: proofOf([b32(KEY_7G[0]), b32(KEY_7G[1])]),
   };
 
   const proxy = (await upgrades.deployProxy(DarkPoolFactory, [params], {

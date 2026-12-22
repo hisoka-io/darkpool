@@ -5,7 +5,7 @@ import {DarkPool} from "../../DarkPool.sol";
 import {MerkleTreeLib} from "../../libraries/MerkleTreeLib.sol";
 import {NoteLib} from "../../libraries/NoteLib.sol";
 import {OutflowLedger} from "../../libraries/OutflowLedger.sol";
-import {GrumpkinNoPrecompile as Grumpkin} from "./GrumpkinNoPrecompile.sol";
+import {KeyCurveNoPrecompile as KeyCurve} from "./KeyCurveNoPrecompile.sol";
 import {HashExitLib} from "./HashExitLib.sol";
 
 interface ICryptographicEmergency {
@@ -19,41 +19,38 @@ interface ICryptographicEmergency {
  *         balance, so a note that leaves by either door can never leave by the other. Its checks run in HashExitLib,
  *         which calls no precompile and no other contract.
  * @dev The door opens when the verifier registry has declared a cryptographic emergency, when the hard pauser (the
- *      security council) opens it, when someone shows a discrete log of the Grumpkin canary point, or when the BN254
- *      pairing precompile answers a fixed valid pairing with anything but 1. Every kind but the pairing canary holds the
- *      pool's main door (OutflowLedger: the soft pause stands, proof-verified exits wait out the shared episode); the
- *      registry's opening keys that hold on its declaration. The first opening saves a root over every pending leaf
- *      and fixes the cutoff at the leaf count; an exit needs a leaf below the cutoff and a root saved no later than the
- *      emergency. The emergency is the registry's declaration for that kind and the opening itself for the others. A
- *      registry opening in a later block than the declaration accepts only roots saved in a block before the
- *      declaration's, so no note made after the declaration leaves; one in the declaring block (a guardian batching
- *      both calls) also accepts the root it saves. An opening stands until it closes: the governor closes a declared
- *      or council opening (which releases the hold), anyone closes a pairing-canary opening once the pairing answers
- *      again, and a Grumpkin-canary opening never closes. The next opening after a close starts a new record with its
- *      own cutoff. Exits pay through the pool's outflow guards (OutflowLedger.payHashExit): what fits the window pays,
- *      the rest stays owed to the address, payable by anyone as room frees up. Storage sits in its own namespace.
+ *      security council) opens it, when someone shows a discrete log of the key-curve canary point, or when the
+ *      BLS12-381 pairing precompile answers a fixed valid pairing with anything but 1. Every kind but the pairing
+ *      canary holds the pool's main door (OutflowLedger: the soft pause stands, proof-verified exits wait out the
+ *      shared episode); the registry's opening keys that hold on its declaration. The first opening saves a root over
+ *      every pending leaf and fixes the cutoff at the leaf count; an exit needs a leaf below the cutoff and a root
+ *      saved no later than the emergency. The emergency is the registry's declaration for that kind and the opening
+ *      itself for the others. A registry opening in a later block than the declaration accepts only roots saved in a
+ *      block before the declaration's, so no note made after the declaration leaves; one in the declaring block (a
+ *      guardian batching both calls) also accepts the root it saves. An opening stands until it closes: the governor
+ *      closes a declared or council opening (which releases the hold), anyone closes a pairing-canary opening once the
+ *      pairing answers again, and a key-curve-canary opening never closes. The next opening after a close starts a new
+ *      record with its own cutoff. Exits pay through the pool's outflow guards (OutflowLedger.payHashExit): what fits
+ *      the window pays, the rest stays owed to the address, payable by anyone as room frees up. Storage sits in its own
+ *      namespace.
  */
 contract DarkPoolHashExitHarness is DarkPool {
     using MerkleTreeLib for MerkleTreeLib.Tree;
     uint8 public constant OPENED_BY_REGISTRY = 1;
     uint8 public constant OPENED_BY_COUNCIL = 2;
     uint8 public constant OPENED_BY_MISSING_PAIRING = 3;
-    uint8 public constant OPENED_BY_GRUMPKIN_CANARY = 4;
+    uint8 public constant OPENED_BY_KEY_CURVE_CANARY = 4;
 
-    /// @dev The canary point H a deployment uses: x = keccak256("hisoka.howl.canary") mod p, plus the least i (here
-    ///      4) for which x^3 - 17 is a square, and the even square root as y. Whoever shows k with k * G = +-H shows a
-    ///      Grumpkin discrete log nobody was given. A test harness may take another point whose log it knows.
+    /// @dev The canary point H a deployment uses, H = 8 * H0 with H0.x = keccak256("hisoka.howl.canary") mod p plus
+    ///      the least i (here 3) that is the x of a curve point, and the even root as H0.y. Eight times a curve point
+    ///      has prime order, so H is a multiple of G. Whoever shows k with k * G = +-H shows a key-curve discrete log
+    ///      nobody was given. A test harness may take another point whose log it knows.
     uint256 public constant CANARY_X =
-        13903906268057218735437516819473073097403025106818911175966298069762925047388;
+        0x68d75226049b222536520a953010c1d956e1528dab62cc7cb61e57f429827c3e;
     uint256 public constant CANARY_Y =
-        3443558202865421321508759487088398039420622876972449810127795010152347510614;
+        0x3609a9931f92df978ddbaab594a68285e98c936893404a5bdc4ad2bb3a5b8ba8;
     uint256 private constant CANARY_MIN_GAS = 500_000;
     uint256 private constant CANARY_RESERVE = 60_000;
-    /// @dev Grumpkin's base field is BN254's scalar field; the pairing canary's G2 point negation is over BN254's
-    ///      base field.
-    uint256 private constant BN254_FQ =
-        21888242871839275222246405745257275088696311157297823662689037894645226208583;
-
     /// @dev DarkPool's private TREE_LOCATION, CHECKPOINTS_LOCATION and OUTFLOW_LOCATION, recomputed by the same
     ///      ERC-7201 rule.
     bytes32 private constant POOL_TREE_LOCATION =
@@ -170,24 +167,24 @@ contract DarkPoolHashExitHarness is DarkPool {
         _holdMainDoor(0);
     }
 
-    /// @notice Opens the door for anyone who shows `k` with k * G = +-H, the canary point: a Grumpkin discrete log
+    /// @notice Opens the door for anyone who shows `k` with k * G = +-H, the canary point: a key-curve discrete log
     ///         nobody was given, so evidence the curve broke. The same precompile-free arithmetic as the exit.
-    function openOnGrumpkinCanary(uint256 k) external {
-        if (!Grumpkin.mulHasX(Grumpkin.GX, Grumpkin.GY, k, canaryX))
+    function openOnKeyCurveCanary(uint256 k) external {
+        if (!KeyCurve.mulHasX(KeyCurve.GX, KeyCurve.GY, k, canaryX))
             revert NotACanarySolution();
-        _open(OPENED_BY_GRUMPKIN_CANARY, uint64(block.timestamp));
+        _open(OPENED_BY_KEY_CURVE_CANARY, uint64(block.timestamp));
         _holdMainDoor(0);
     }
 
     /// @notice Closes the standing opening: the governor (UPGRADER_ROLE, the timelock) for a declared or council
     ///         opening, which also ends the main-door hold; anyone for a pairing-canary opening once the pairing
-    ///         answers the fixed valid pairing again. A Grumpkin-canary opening never closes. The next opening starts a
-    ///         new record with its own cutoff; owed claims stay payable.
+    ///         answers the fixed valid pairing again. A key-curve-canary opening never closes. The next opening
+    ///         starts a new record with its own cutoff; owed claims stay payable.
     function closeHashDoor() external {
         HashExitStorage storage $ = _hashExit();
         uint8 kind = $.openedBy;
         if ($.openedAt == 0) revert DoorShut();
-        if (kind == OPENED_BY_GRUMPKIN_CANARY) revert DoorStaysOpen();
+        if (kind == OPENED_BY_KEY_CURVE_CANARY) revert DoorStaysOpen();
         if (kind == OPENED_BY_MISSING_PAIRING) {
             if (!_pairingAnswers()) revert PairingStillMissing();
         } else {
@@ -253,26 +250,23 @@ contract DarkPoolHashExitHarness is DarkPool {
         emit HashDoorOpened(openedBy, uint64(count), uint64(block.timestamp));
     }
 
-    /// @dev e(G1, G2) * e(-G1, G2) = 1, BN254's generators.
+    /// @dev e(G1, G2) * e(-G1, G2) = 1 on BLS12-381's generators, as the pairing check of EIP-2537 reads it: two
+    ///      pairs of a G1 point (x, y) and a G2 point (x.c0, x.c1, y.c0, y.c1), each coordinate in 64 bytes.
     function _validPairing() private pure returns (bytes memory) {
-        uint256 xi = 11559732032986387107991004021392285783925812861821192530917403151452391805634;
-        uint256 xr = 10857046999023057135944570762232829481370756359578518086990519993285655852781;
-        uint256 yi = 4082367875863433681332203403145435568316851327593401208105741076214120093531;
-        uint256 yr = 8495653923123431417604973247489272438418190587263600148770280649306958101930;
         return
-            abi.encode(
-                uint256(1),
-                uint256(2),
-                xi,
-                xr,
-                yi,
-                yr,
-                uint256(1),
-                BN254_FQ - 2,
-                xi,
-                xr,
-                yi,
-                yr
+            bytes.concat(
+                hex"0000000000000000000000000000000017f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb"
+                hex"0000000000000000000000000000000008b3f481e3aaa0f1a09e30ed741d8ae4fcf5e095d5d00af600db18cb2c04b3edd03cc744a2888ae40caa232946c5e7e1"
+                hex"00000000000000000000000000000000024aa2b2f08f0a91260805272dc51051c6e47ad4fa403b02b4510b647ae3d1770bac0326a805bbefd48056c8c121bdb8"
+                hex"0000000000000000000000000000000013e02b6052719f607dacd3a088274f65596bd0d09920b61ab5da61bbdc7f5049334cf11213945d57e5ac7d055d042b7e"
+                hex"000000000000000000000000000000000ce5d527727d6e118cc9cdc6da2e351aadfd9baa8cbdd3a76d429a695160d12c923ac9cc3baca289e193548608b82801"
+                hex"000000000000000000000000000000000606c4a02ea734cc32acd2b02bc28b99cb3e287e85a763af267492ab572e99ab3f370d275cec1da1aaa9075ff05f79be"
+                hex"0000000000000000000000000000000017f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb"
+                hex"00000000000000000000000000000000114d1d6855d545a8aa7d76c8cf2e21f267816aef1db507c96655b9d5caac42364e6f38ba0ecb751bad54dcd6b939c2ca"
+                hex"00000000000000000000000000000000024aa2b2f08f0a91260805272dc51051c6e47ad4fa403b02b4510b647ae3d1770bac0326a805bbefd48056c8c121bdb8"
+                hex"0000000000000000000000000000000013e02b6052719f607dacd3a088274f65596bd0d09920b61ab5da61bbdc7f5049334cf11213945d57e5ac7d055d042b7e"
+                hex"000000000000000000000000000000000ce5d527727d6e118cc9cdc6da2e351aadfd9baa8cbdd3a76d429a695160d12c923ac9cc3baca289e193548608b82801"
+                hex"000000000000000000000000000000000606c4a02ea734cc32acd2b02bc28b99cb3e287e85a763af267492ab572e99ab3f370d275cec1da1aaa9075ff05f79be"
             );
     }
 

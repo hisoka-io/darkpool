@@ -12,13 +12,20 @@ pragma solidity ^0.8.25;
  *         makes each named note's fields, nullifier and spend link readable by every chain reader, permanently. The
  *         log holds no member list; an entry earns its meaning from proofs that verify, and the contract checks only
  *         shape and field range.
+ * @dev No point is checked on chain, because nothing on chain reads one and an entry that fails a reader's check
+ *      is ignored, never trusted. The reader's check, on a key curve of cofactor 8: D_i must be a point of prime
+ *      order. On the curve is too little for D_i: a member can draw nonces until its challenge is a multiple of 2,
+ *      4 or 8, and D_i moved by a point of that order then passes both equations and yields another content key.
+ *      For A and B on the curve is enough: with the verification key, eph_pub and D_i of prime order the two
+ *      equations fix them as points of that order.
  */
 contract DisclosureLog {
-    uint256 private constant BN254_FR =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
-    /// @dev Grumpkin's group order, the BN254 base field: the range of a proof's response scalar.
-    uint256 private constant GRUMPKIN_ORDER =
-        21888242871839275222246405745257275088696311157297823662689037894645226208583;
+    /// @dev The key curve's base field, the BLS12-381 scalar field: the range of a coordinate.
+    uint256 private constant COORDINATE_FIELD =
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
+    /// @dev The order of the key curve's prime-order subgroup: the range of a proof's response scalar.
+    uint256 private constant GROUP_ORDER =
+        0x0e7db4ea6533afa906673b0101343b00a6682093ccc81082d0970e5ed6f72cb7;
 
     /// @notice Longest seal a commitment may declare, so every logged disclosure has a reveal date.
     uint64 public constant MAX_SEAL = 730 days;
@@ -136,13 +143,13 @@ contract DisclosureLog {
                     revert MemberIdsNotIncreasing(n, p.memberId);
                 previous = p.memberId;
                 if (
-                    p.dX >= BN254_FR ||
-                    p.dY >= BN254_FR ||
-                    p.aX >= BN254_FR ||
-                    p.aY >= BN254_FR ||
-                    p.bX >= BN254_FR ||
-                    p.bY >= BN254_FR ||
-                    p.z >= GRUMPKIN_ORDER
+                    p.dX >= COORDINATE_FIELD ||
+                    p.dY >= COORDINATE_FIELD ||
+                    p.aX >= COORDINATE_FIELD ||
+                    p.aY >= COORDINATE_FIELD ||
+                    p.bX >= COORDINATE_FIELD ||
+                    p.bY >= COORDINATE_FIELD ||
+                    p.z >= GROUP_ORDER
                 ) revert NonCanonicalCoordinate(n, p.memberId);
             }
         }
