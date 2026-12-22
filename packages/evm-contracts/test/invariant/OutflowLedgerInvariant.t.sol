@@ -548,8 +548,9 @@ contract OutflowLedgerInvariant {
         require(handler.refunds() == 1, "the refund did not land");
     }
 
-    /// @dev An adversary with notes worth B takes the whole daily limit at the start of every window; an honest exit
-    ///      of v to a plain address, retried each window, pays within 1 + floor(B / (L - v)) windows.
+    /// @dev An adversary with notes worth B takes the whole daily limit at the start of every window and nothing
+    ///      enters the pool; an honest exit of v to a plain address, retried each window, pays within
+    ///      1 + floor(B / (L - v)) windows.
     function test_honestExitPaysWithinItsBound() public {
         uint256 adversary = 10_000e18;
         uint256 honest = 1_000e18;

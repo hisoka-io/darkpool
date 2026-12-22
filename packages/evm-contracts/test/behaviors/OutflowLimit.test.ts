@@ -188,7 +188,7 @@ describe("OutflowLedger: the always-on per-asset outflow limit", function () {
     expect(await f.token.balanceOf(f.alice.address)).to.equal(INSTANT + 1n);
   });
 
-  it("credits entries to the window: capital that leaves and comes back frees its room, so recycling never holds the limit", async function () {
+  it("credits entries to the window: capital that leaves and comes back in one window frees its room there", async function () {
     const f = await loadFixture(fixture);
     await nextWindow();
     for (let k = 0; k < 5; k++) {

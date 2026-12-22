@@ -66,8 +66,8 @@ section 7), and the refund of an unclaimed escrow (`OutflowLedger.pay`). A settl
 meter.
 
 **The ledger counts net outflow.** Every entry of an asset (a deposit, an escrowed payment) credits its window by its
-amount. Capital that leaves and comes back in the same window frees the room it took, so holding the limit against
-other people takes new value out of the pool.
+amount. Capital that leaves and comes back in the same window frees the room it took. An entry counts in its own window
+only: every window starts from zero.
 
 Three numbers per asset (the Sepolia test pool: T = P/20, L = P/4 and D = 24 hours, so per window hUSD 1,250 and
 6,250, hETH 0.4 and 2):
@@ -118,14 +118,15 @@ with v at most L (a larger exit is taken in parts).
 
 - A closure episode can hold an exit at most 72 hours. A freeze holds exits only through that episode (section 6).
 - When the window has room, the exit pays at once (inside T) or after D (inside L).
-- When other exits have spent the window's room, the exit waits for a later window. Each window it waits through takes
-  at least L - v of new value out of the pool, net of entries, so it waits through at most floor(B / (L - v)) windows.
-- So an exit to a plain address waits at most 72 h + 24 h x (1 + floor(B / (L - v))) + D. With room in the window it is
-  72 h + D at most, which is 144 h with D at its 72 h maximum.
-- An exit to a recipient with code uses T in place of L in the same formula, with no D; one that binds
-  `INTENT_NO_CALL` waits as an exit to a plain address does.
-- B is bounded by the pool cap while caps are in force, since every entry passes the cap. After `liftCaps`, B is the
-  pool's balance as it grows, and the same formula holds with that balance.
+- When other exits have spent the window's room, the exit waits for a later window. For a window to refuse it, more than
+  L - v of net outflow has to stand in that window at the moment the exit arrives.
+- So an exit to a plain address that finds room in its window waits 72 h + D at most, which is 144 h with D at its 72 h
+  maximum. Each window without room adds up to 24 h.
+- If nothing enters the pool meanwhile, at most floor(B / (L - v)) windows can be without room, because each one takes
+  more than L - v out of the pool. With entries, the number of such windows depends on the traffic of each window, and
+  the balance sets no bound on it.
+- An exit to a recipient with code uses T in place of L, with no D; one that binds `INTENT_NO_CALL` waits as an exit to
+  a plain address does.
 - An adaptor round trip (`runAdaptor`) pays its outbound leg from the instant budget and credits nothing back, so a
   busy adaptor spends the window's instant room; other exits to recipients with code then pay from the next window,
   and exits to plain addresses book as usual.
@@ -134,7 +135,7 @@ The queue delay is a fixed, published rate rule, like the hatch meter: it sits o
 closure, freeze, upgrade or role holds a queued payout. The longest wait any power can add stays 72 hours per episode.
 
 While the second proof gate is live (section 7), a payout that books also needs its second proof, which anyone can
-produce with the public prover and record; outflow inside the instant budget never needs one. The wait bound above
+produce with the public prover and record; outflow inside the instant budget never needs one. The wait above
 therefore assumes the public second prover is running. Without it, booked outflow waits for a second proof while the
 instant budget keeps paying, at least 2% of the balance per window, until governance replaces or removes the second
 verifier. While the council's
