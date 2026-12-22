@@ -178,7 +178,7 @@ export class HowlWallet implements WalletCalls {
     /** The calls by note, for what these calls leave out. */
     readonly client: HowlClient,
     readonly tokens: readonly WalletToken[],
-    private readonly chainId: bigint,
+    readonly chainId: bigint,
     private readonly pool: string,
     private readonly tell: (at: WalletProgress) => void,
   ) {}
@@ -351,6 +351,19 @@ export class HowlWallet implements WalletCalls {
     });
   }
 
+  /** The client's refusal of a repeat, with what it knows of the one that landed. */
+  async #repeated(cause: unknown): Promise<ClientError | null> {
+    if (!(cause instanceof ClientError) || cause.code !== "EARLIER_LANDED")
+      return null;
+    const { txHash } = cause.context;
+    const news = (await this.client.news()).find(
+      (n) => n.landing !== null && n.landing.txHash === (txHash ?? null),
+    );
+    return news?.landing
+      ? this.#alreadyLanded(news.action, news.landing)
+      : null;
+  }
+
   async #alreadyLanded(
     action: OpenAction,
     landing: Landing,
@@ -391,6 +404,8 @@ export class HowlWallet implements WalletCalls {
     try {
       return await run(await this.client.settle());
     } catch (cause) {
+      const landed = await this.#repeated(cause);
+      if (landed !== null) throw landed;
       throw this.#plain(cause);
     } finally {
       release();
@@ -491,7 +506,7 @@ export class HowlWallet implements WalletCalls {
           { prepared: prepared.toString() },
         );
       this.tell({ step: "preparing", why: step.why });
-      if (step.do === "move") home ??= await this.client.newAddress();
+      if (step.do === "move") home ??= await this.client.gatherAddress(state);
       await this.#prepare(step, home ?? own);
     }
   }

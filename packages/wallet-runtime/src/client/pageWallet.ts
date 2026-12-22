@@ -99,10 +99,15 @@ export async function openPageWallet(
     close(stopped(message ?? "no reason given")),
   );
   let account: string | null = null;
+  let connects = 0;
   const connect = async (next: AccountSigner | null): Promise<void> => {
+    const turn = ++connects;
     const address = next === null ? null : await next.getAddress();
+    // The last call decides, however long an earlier one's account took.
+    if (turn !== connects) return;
     if (next !== null && address !== null) signers.set(address, next);
-    account = (await wallet.ask("connect", address)) as string | null;
+    const connected = (await wallet.ask("connect", address)) as string | null;
+    if (turn === connects) account = connected;
   };
   try {
     const { tokens, spendsBy } = (await wallet.ask("open", phrase)) as {

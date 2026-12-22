@@ -84,8 +84,9 @@ const fromWire = (e: WireError): Error => {
   );
 };
 
-/** How often one side asks whether the other is alive while a question is open, and how long silence may last. */
-export const HEARTBEAT = { everyMs: 5_000, silentMs: 60_000 } as const;
+/** How often one side asks whether the other is alive while a question is open, and how long silence may last: a slow
+ *  phone works more than a minute on the first look at a wallet of 500 notes, and answers nothing meanwhile. */
+export const HEARTBEAT = { everyMs: 5_000, silentMs: 180_000 } as const;
 
 export interface Link {
   ask(name: string, ...args: readonly unknown[]): Promise<unknown>;

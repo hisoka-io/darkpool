@@ -39,6 +39,10 @@ export const SOURCE_TIMEOUT_MS = 60_000;
 /** How long after it is built the pool accepts an action, in seconds. */
 export const ACTION_LIFETIME_S = 1_800n;
 
+/** How far the chain has to be past an action's expiry before it counts as gone, in seconds: a replaced block or two can
+ *  still land it. */
+export const EXPIRY_MARGIN_S = 60n;
+
 /** An action's expiry is public and is rounded up to this grid, in seconds: the exact second would name the block it was
  *  built on, and so the connection that asked for that block. */
 export const EXPIRY_GRID_S = 300n;
