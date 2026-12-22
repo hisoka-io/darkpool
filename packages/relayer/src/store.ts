@@ -38,6 +38,8 @@ interface State {
   readonly keys: Record<string, string>;
   /** Salted hashes of the addresses that had test money, with the time. */
   readonly drips: Record<string, number>;
+  /** The same for a gift that reverted: its address may ask once more. */
+  readonly failed: Record<string, number>;
 }
 
 const FILE = "state.json";
@@ -62,6 +64,7 @@ export class Store {
         sent: {},
         keys: {},
         drips: {},
+        failed: {},
       };
     }
   }
@@ -184,8 +187,21 @@ export class Store {
     this.save();
   }
 
+  /** One more try for an address whose gift reverted, and no third. */
+  giftFailed(address: string, at: number): void {
+    const { drips, failed } = this.#state;
+    const key = this.#blind(address);
+    if (failed[key] !== undefined) return;
+    failed[key] = at;
+    delete drips[key];
+    this.save();
+  }
+
   dripsSince(at: number): number {
-    return Object.values(this.#state.drips).filter((t) => t > at).length;
+    const { drips, failed } = this.#state;
+    return [...Object.values(drips), ...Object.values(failed)].filter(
+      (t) => t > at,
+    ).length;
   }
 
   /** The disk refused the last record, so nothing new may be signed. */

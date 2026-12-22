@@ -1,4 +1,5 @@
 export * from "./errors.js";
+export * from "./fees.js";
 export * from "./loan.js";
 export * from "./relayer.js";
 export { RoadProvider, READ_TIMEOUT_MS } from "./rpc.js";

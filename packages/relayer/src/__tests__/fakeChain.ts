@@ -32,7 +32,8 @@ export const DAY = 24 * HOUR;
 export const DRIP = {
   token: TOKEN,
   tokenAmount: 100_000_000n,
-  wei: parseEther("0.0001"),
+  wei: parseEther("0.0002"),
+  maxWei: parseEther("0.001"),
   perDay: 50,
   keepWei: parseEther("0.005"),
 };
@@ -100,6 +101,8 @@ export class FakeChain {
   /** Simulations wait for this. */
   gate: Promise<void> = Promise.resolve();
   gas = 500_000;
+  /** What each half of a gift costs. */
+  giftGas = 207_391;
   onBroadcast: (raw: string) => void = () => undefined;
 
   readonly wei = new Map<string, bigint>();
@@ -140,7 +143,7 @@ export class FakeChain {
       case "eth_getTransactionReceipt":
         return this.hide ? null : (this.#receipts.get(first) ?? null);
       case "eth_estimateGas":
-        return hex(this.gas);
+        return hex(first.to === POOL ? this.gas : this.giftGas);
       case "eth_call":
         return this.#call(first.to, first.data);
       default:

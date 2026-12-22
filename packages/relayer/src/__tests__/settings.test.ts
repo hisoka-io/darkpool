@@ -57,7 +57,8 @@ describe("settings", () => {
       drip: {
         token: getAddress(TOKEN),
         tokenAmount: 100_000_000n,
-        wei: parseEther("0.0001"),
+        wei: parseEther("0.0002"),
+        maxWei: parseEther("0.001"),
         perDay: 3,
         keepWei: parseEther("0.005"),
       },

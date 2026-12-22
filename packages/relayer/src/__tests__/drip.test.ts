@@ -1,3 +1,4 @@
+import { parseEther } from "ethers";
 import { afterEach, describe, expect, it } from "vitest";
 import { RpcError } from "../rpc.js";
 import {
@@ -5,6 +6,7 @@ import {
   BOB,
   DAY,
   DRIP,
+  GWEI,
   removeTempDirs,
   setUp,
   withdraw,
@@ -64,6 +66,41 @@ describe("test money", () => {
       });
     },
   );
+
+  it("allows each half the gas the chain asks for, and a quarter more", async () => {
+    const { chain, relayer } = setUp();
+    await relayer.drip({ address: ALICE });
+    expect(chain.taken.map((tx) => tx.gasLimit)).toEqual([259_238n, 259_238n]);
+  });
+
+  it.each([
+    [GWEI / 1_000n, parseEther("0.0002")],
+    [GWEI / 20n, parseEther("0.0004")],
+    [GWEI / 2n, parseEther("0.001")],
+  ])(
+    "its ETH follows the base fee within bounds: at %i wei it is %i",
+    async (base: bigint, gift: bigint) => {
+      const { chain, relayer } = setUp();
+      chain.baseFee = base;
+      expect((await relayer.info()).drip!.wei).toBe(gift.toString());
+      await relayer.drip({ address: ALICE });
+      expect(chain.taken[1]!.value).toBe(gift);
+    },
+  );
+
+  it("gives once more when a gift reverted, and no third time", async () => {
+    const { chain, relayer, restart } = setUp();
+    for (const open of [() => relayer, () => restart().relayer]) {
+      const again = open();
+      await expect(again.drip({ address: ALICE })).resolves.toHaveLength(2);
+      chain.mine("0x0");
+      await again.tend();
+    }
+    await expect(
+      restart().relayer.drip({ address: ALICE }),
+    ).rejects.toMatchObject({ error: "already-given" });
+    expect(restart().store.dripsSince(0)).toBe(2);
+  });
 
   it("refuses an address that holds both", async () => {
     const { chain, relayer } = setUp();

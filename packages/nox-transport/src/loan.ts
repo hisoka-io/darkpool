@@ -41,6 +41,7 @@ type Question =
         readonly method: string;
         readonly headers: [string, string][];
         readonly body: ArrayBuffer | null;
+        readonly redirect: RequestRedirect;
       };
     };
 type Message = { readonly to: typeof MARK } & (
@@ -226,10 +227,18 @@ export async function borrowTransport(
       : {}),
     fetch: async (input, init) => {
       const request = new Request(input, init);
-      const body = request.body === null ? null : await request.arrayBuffer();
-      const { method, url, headers } = request;
+      const { method, url, headers, redirect } = request;
+      // By method: Firefox has no `Request.body`.
+      const body =
+        method === "GET" || method === "HEAD"
+          ? null
+          : await request.arrayBuffer();
       const answer = await ask<Answer>(
-        { name: "fetch", url, init: { method, headers: [...headers], body } },
+        {
+          name: "fetch",
+          url,
+          init: { method, headers: [...headers], body, redirect },
+        },
         init?.signal,
       );
       const { status } = answer;

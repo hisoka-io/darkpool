@@ -21,7 +21,7 @@ answer leaves that open, the spend counts as sent. `error` is the pool's own err
 | `GET /v1/info`          | The relayer's address, its limits, why it is paused (or `null`), and test money left |
 | `POST /v1/submit`       | Lands a withdraw, private send, split, join or checkpoint; answers with the hash     |
 | `GET /v1/status/<hash>` | `pending`, `included`, `reverted`, `refused` or `unknown`                            |
-| `POST /v1/drip`         | Gives an address 100 hUSD and 0.0001 Sepolia ETH, or the one it lacks, once          |
+| `POST /v1/drip`         | Gives an address 100 hUSD and some Sepolia ETH, or the one it lacks, once            |
 
 ```bash
 curl https://relayer.example/v1/info
@@ -60,26 +60,29 @@ Send Sepolia ETH and the test token to that address. `/v1/info` shows `paused` u
 
 Environment variables:
 
-| Name                          | Default     | Meaning                                                                 |
-| ----------------------------- | ----------- | ----------------------------------------------------------------------- |
-| `RELAYER_RPC_URLS`            | required    | Sepolia RPC servers, comma separated; the spare is asked when one fails |
-| `RELAYER_POOL`                | required    | The pool's address                                                      |
-| `RELAYER_STATE_DIR`           | required    | Folder for the key and the record; the image sets `/state`              |
-| `RELAYER_HOST`                | `127.0.0.1` | Address to listen on; the image sets `0.0.0.0`                          |
-| `RELAYER_PORT`                | `18950`     | Port to listen on                                                       |
-| `RELAYER_MAX_GAS_PRICE_GWEI`  | `1`         | The most it pays for one unit of gas                                    |
-| `RELAYER_MAX_ETH_PER_DAY`     | `0.01`      | The most gas money any 24 hours may cost                                |
-| `RELAYER_MAX_SPENDS_PER_HOUR` | `60`        | Spends in any hour                                                      |
-| `RELAYER_DRIP_TOKEN`          | empty       | The test token's address; empty turns test money off                    |
-| `RELAYER_DRIP_TOKEN_UNITS`    | `100000000` | Token units per visitor (100 hUSD, which has 6 decimals)                |
-| `RELAYER_DRIP_ETH`            | `0.0001`    | ETH per visitor                                                         |
-| `RELAYER_DRIPS_PER_DAY`       | `50`        | Visitors served in any 24 hours                                         |
-| `RELAYER_DRIP_KEEP_ETH`       | `0.005`     | ETH kept back for landing spends                                        |
+| Name                          | Default     | Meaning                                                                      |
+| ----------------------------- | ----------- | ---------------------------------------------------------------------------- |
+| `RELAYER_RPC_URLS`            | required    | Sepolia RPC servers, comma separated; the spare is asked when one fails      |
+| `RELAYER_POOL`                | required    | The pool's address                                                           |
+| `RELAYER_STATE_DIR`           | required    | Folder for the key and the record; the image sets `/state`                   |
+| `RELAYER_HOST`                | `127.0.0.1` | Address to listen on; the image sets `0.0.0.0`                               |
+| `RELAYER_PORT`                | `18950`     | Port to listen on                                                            |
+| `RELAYER_MAX_GAS_PRICE_GWEI`  | `1`         | The most it pays for one unit of gas                                         |
+| `RELAYER_MAX_ETH_PER_DAY`     | `0.01`      | The most gas money any 24 hours may cost                                     |
+| `RELAYER_MAX_SPENDS_PER_HOUR` | `60`        | Spends in any hour                                                           |
+| `RELAYER_DRIP_TOKEN`          | empty       | The test token's address; empty turns test money off                         |
+| `RELAYER_DRIP_TOKEN_UNITS`    | `100000000` | Token units per visitor (100 hUSD, which has 6 decimals)                     |
+| `RELAYER_DRIP_ETH`            | `0.0002`    | The least ETH per visitor                                                    |
+| `RELAYER_DRIP_MAX_ETH`        | `0.001`     | The most: between the two the gift follows the base fee, 8,000,000 gas of it |
+| `RELAYER_DRIPS_PER_DAY`       | `50`        | Visitors served in any 24 hours                                              |
+| `RELAYER_DRIP_KEEP_ETH`       | `0.005`     | ETH kept back for landing spends                                             |
 
 Past a gas or spend limit the relayer answers `paused` and goes on by itself once there is room again. The daily limit
 counts each transaction at the highest price it was signed for until it lands, then at what it cost; test money comes on
 top. A transaction that has waited for an hour, or for ten minutes at a price below the base fee, gives way to a transfer
 of nothing at its nonce, so the ones behind it land.
+
+A gift that reverted can be asked for once more.
 
 ## Operate it
 

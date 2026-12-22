@@ -22,7 +22,9 @@ export interface RelayerConfig {
 export interface DripConfig {
   readonly token: string;
   readonly tokenAmount: bigint;
+  /** The least ETH a visitor gets, and the most: between them the gift follows the base fee. */
   readonly wei: bigint;
+  readonly maxWei: bigint;
   readonly perDay: number;
   /** ETH the drip leaves for landing spends. */
   readonly keepWei: bigint;
@@ -57,6 +59,10 @@ export function configFromEnv(env: Env): RelayerConfig {
   );
   if (maxGasPriceWei < LEAST_CEILING_WEI)
     throw new Error("RELAYER_MAX_GAS_PRICE_GWEI must be at least 0.2");
+  const dripWei = eth("RELAYER_DRIP_ETH", "0.0002");
+  const dripMaxWei = eth("RELAYER_DRIP_MAX_ETH", "0.001");
+  if (dripMaxWei < dripWei)
+    throw new Error("RELAYER_DRIP_MAX_ETH is below RELAYER_DRIP_ETH");
   return {
     rpcUrls: text("RELAYER_RPC_URLS")
       .split(",")
@@ -72,7 +78,8 @@ export function configFromEnv(env: Env): RelayerConfig {
       ? {
           token: getAddress(env.RELAYER_DRIP_TOKEN),
           tokenAmount: BigInt(text("RELAYER_DRIP_TOKEN_UNITS", "100000000")),
-          wei: eth("RELAYER_DRIP_ETH", "0.0001"),
+          wei: dripWei,
+          maxWei: dripMaxWei,
           perDay: count("RELAYER_DRIPS_PER_DAY", 50),
           keepWei: eth("RELAYER_DRIP_KEEP_ETH", "0.005"),
         }
