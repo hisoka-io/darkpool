@@ -27,6 +27,7 @@ import {
   type Obj,
   publicOf,
   storedFaults,
+  storedSet,
   storedVector,
   vectorInput,
 } from "./vector_input";
@@ -53,6 +54,10 @@ export type Entry = {
   accountOnly: string[];
   /** for each forged input, the templates the witness generator names when it stops, innermost first. */
   refusedIn: { [name: string]: string[] };
+  /** for each point a rule vector breaks, the templates that refuse it, innermost first. */
+  keyChecks: { [point: string]: string[] };
+  /** number of stored rule and edge vectors. */
+  stored: { rules: number; edges: number };
   /** forged inputs no planted fault uses, each with the reason. */
   unplanted: { [name: string]: string };
   budget: Budget;
@@ -210,6 +215,48 @@ export function entrySuite(entry: Entry): void {
             ...entry.refusedIn[name],
             entry.template,
           ]);
+        },
+        LONG,
+      );
+    }
+
+    const rules = storedSet("rules", entry.file);
+    const edges = storedSet("edges", entry.file);
+
+    it(`has ${entry.stored.rules} rule and ${entry.stored.edges} edge vectors`, () => {
+      expect({ rules: rules.size, edges: edges.size }).toEqual(entry.stored);
+    });
+
+    for (const [name, v] of rules) {
+      const point = String(v.circom_rule).split(" ")[0];
+      it(
+        `refuses the rule vector ${name} by the check of ${point}`,
+        async () => {
+          expect(v.expect).toBe("refused");
+          const check = entry.keyChecks[point];
+          expect(check).toBeDefined();
+          const identity =
+            String(v.circom_rule) === `${point} is not the identity`;
+          expect(await refusedIn(real, vectorInput(v))).toEqual([
+            ...(identity && check[0] === "SubgroupPoint"
+              ? ["NotIdentity"]
+              : []),
+            ...check,
+            entry.template,
+          ]);
+        },
+        LONG,
+      );
+    }
+
+    for (const [name, v] of edges) {
+      it(
+        `accepts the edge vector ${name} with the model's public words`,
+        async () => {
+          expect(v.expect).toBe("accepted");
+          expect(await run(real, v)).toEqual(publicOf(v));
+          if (v.circom_alt !== undefined)
+            expect(await run(real, v, obj(v.circom_alt))).toEqual(publicOf(v));
         },
         LONG,
       );

@@ -147,7 +147,8 @@ function fromVector(v: Json): { input: Input; publicWords: bigint[] } {
 
 function vectorFaults(): { name: string; doc: Json }[] {
   const dir =
-    process.env.HOWL_VECTORS ?? path.join(PKG, ".tools", "vectors-circom");
+    process.env.HOWL_VECTORS ??
+    path.join(PKG, "test", "vectors", "second_opinion");
   return fs
     .readdirSync(path.join(dir, "faults"))
     .filter((f) => /^\d+-posting-/.test(f))

@@ -614,7 +614,8 @@ const CORE_VERDICT: [RegExp, string | null][] = [
 
 function withdrawFaults(): { name: string; doc: Json }[] {
   const dir = path.join(
-    process.env.HOWL_VECTORS ?? path.join(PKG, ".tools", "vectors-circom"),
+    process.env.HOWL_VECTORS ??
+      path.join(PKG, "test", "vectors", "second_opinion"),
     "faults",
   );
   return fs

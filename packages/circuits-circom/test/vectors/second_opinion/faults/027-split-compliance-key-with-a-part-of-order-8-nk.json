@@ -1,0 +1,242 @@
+{
+  "circuit": "split",
+  "owner": "key",
+  "seed": 20261221,
+  "policy": "subgroup",
+  "fault": "compliance key with a part of order 8, nk",
+  "expect": "refused",
+  "noir_rule": [
+    "compliance key outside the prime-order subgroup",
+    "C_mint outside the prime-order subgroup"
+  ],
+  "circom_rule": [
+    "compliance_pk in the prime-order subgroup: [8]compliance_pk_eighth == compliance_pk",
+    "c_mint in the prime-order subgroup: [8]c_mint_eighth == c_mint"
+  ],
+  "inputs": {
+    "bound_params_hash": "0x1dce34bcbb12f2aad437182a935d44c93a415eccb1854a9787188dcc25a22c0e",
+    "time_word": "0x713fa4f000000000713fb300",
+    "ks_root": "0x0",
+    "hook_root": "0x40b",
+    "compliance_pubkey_x": "0x3269d471c3b999d37dd88ef726e9ac6e78e6a12d41d6644fc5168ac1c5f9ddc1",
+    "compliance_pubkey_y": "0x734277041a22abacc920e0d7c9dd1af50669022cdb383f8efa852e4cdff8f4ec",
+    "note_in": {
+      "note_version": "0x1",
+      "asset_id": "0x1234",
+      "note_type": "0x0",
+      "conditions_hash": "0x0",
+      "value": "0x3e8",
+      "owner": "0x2e1077b485dffcbf875bc7e4d4fcbb7b6a1bd2e5df7047f039d671f913bcabd5",
+      "psi": "0x68969ac8a25ff5e6fce6039b46dcad345fe673c4cf0490a94352ff86bf9d90d0",
+      "parents": "0x0",
+      "c_mint_x": "0x3269d471c3b999d37dd88ef726e9ac6e78e6a12d41d6644fc5168ac1c5f9ddc1"
+    },
+    "ak": {
+      "x": "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+      "y": "0x7395b0498cd682bad510e0f567b59bf5c56a90c059480816fd4a72003d7e69e5"
+    },
+    "nk": "0x43cf1b431cf77fcef8a32830ded4a27bff0c7a721b48eb13c7aeac6f13c3218",
+    "owner_tag": "0x1e89a537673dff4311ac9a8ebe1fcb5dfd1c851c9df68db2854a304d1cee9d3b",
+    "keystore": {
+      "is_account": false,
+      "slot": "0x0",
+      "acc_secret": "0x0",
+      "blind": "0x0",
+      "leaf": {
+        "account_id": "0x0",
+        "version": "0x0",
+        "spend_commit": "0x0",
+        "recovery_commit": "0x0",
+        "pending_commit": "0x0",
+        "pending_eta": "0x0"
+      },
+      "path": [
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0"
+      ]
+    },
+    "c_mint": {
+      "x": "0x3269d471c3b999d37dd88ef726e9ac6e78e6a12d41d6644fc5168ac1c5f9ddc1",
+      "y": "0x734277041a22abacc920e0d7c9dd1af50669022cdb383f8efa852e4cdff8f4ec"
+    },
+    "index_in": "0x4",
+    "path_in": [
+      "0x2e11393034356d9713e8c5a0b1be0e101cedd0ae204804e49df1ed73f5eab269",
+      "0x11a8535e6ef6d59ab80331d634284618bb290ba4729b805f9009c4e28dbe5040",
+      "0x726f3b52b3bcf02ab0afcdab11e798ae41c8a84009443324b81fe68627eaa82a",
+      "0x27cae02d3d59efa67a774271bc1a9d560dedeffcda588f18391a82e0df9ef9b6",
+      "0x64e0e954a3ef0afc8156b99b1c4b0255ea38fdb8454594d35e47e350ab5fa208",
+      "0x43007a44dacd0f50978f02a5fc0742dfc8d4099ed9ff62ba01482c0b2edcfeb9",
+      "0x20a5edf81f4897922e6569d6ddcfacaba043ed41f99d8808fc77c17cb47e3a19",
+      "0xe06c550fed28ad4ab966acfd6295e3592d660c39654ef6698f4b1cdf95f7c2d",
+      "0x36250a5615ab65b20ea5341b30d636bbff512f73288f22b5db2ca0fdbff5ead3",
+      "0x7407831364bb3915ab86a1c103dbe0d91d16d48106d3d311920c03e60f17e52",
+      "0x1ab5122b45784af1ab68897230390464a3d571b5e96c9b2a9205ea9c204adc7a",
+      "0x2ebde7d08094bf2bcd06b6b9a643457e6f8e07526034574f327afa6ad48b8115",
+      "0x41e50ab3823d641962b19e8e3540534985f3fbc23d72b8250001b6e6b9539bed",
+      "0x23d1976dcb7a71c3dbd9b627d06b2d215ded7110c58cb457ee7fa1507364082c",
+      "0x5ca56f4b0abb396bb224e061106b33a9f0ccce961fd436820d9019c7c6f2fc2d",
+      "0x553d3a15df8ac70e64553327b98f66a947fda711662eeaca63098168774d86f4",
+      "0xb368364df91726be7aba9a8ec33aba2ae018b10e9b7bce9dd86267767ff50c6",
+      "0x5a4962c43e1ca91c99081e34220aa9a57f374d6d8c038cc77cd11b78fae3c40c",
+      "0x70f86b332f8986832a71d38d032f24dbb846ef4386d7ad4c17966248c0652483",
+      "0x25e57188ce69a5de28e2798f98c93f1bbec537d19ef0f732166e0af6ee320b00",
+      "0x2b12eaa7b693fb3d68475ad9af26b87c57ad1f13fd48fd39ba1dabc4056ec98e",
+      "0x5d7d16c4ce3ba7a3acbd657fbe55207291ba8b678b5d0429d3754d900c676989",
+      "0x6d71f1d57593dfbf27131a219ddcd0e7793843ab9be879f96cc011e3fa0618d8",
+      "0x72451ad847afca4c3a72f648b861918f4c77a4fdf0f2db35647739f470069b7",
+      "0x8834f86b0962c9f6c779a3bf3326c4730fb85c987220df7bd47fbbcaa0f6e4d",
+      "0x15f85ad61b840214ed8c033053c1a1fe55f668ffbc74cd9cc60af24a2b55b8de",
+      "0x2c17f72022f539c4b3df85c0f25d10bac856cd98d2407b0b7abf6a77973bd617",
+      "0x66db8889517a05044c06b29893bb3eee42a41b9585fa55e541cfeb5c5f9c4b41",
+      "0x4fdafb901a79b854a43679c29369acdf9ac0eb0796c1f8a090ef0d4b2baec841",
+      "0x29a01e1d1fc7e414da1fc9b1eb009ab32fba154aed4610a97c916cf7ce2fed8c",
+      "0x1906a715a67e5df0a5753fbe7ce8b6163b6a201b182dfad409e671e3773c03c9",
+      "0x302dc12d7f28888da598d876d8f39a9338b8b81b648ebcc1eb3c29ea7667f88d"
+    ],
+    "sig_r": {
+      "x": "0x66324d760fae9e5b113da1dc886f35b3920106daff5426a675b3ea8b48a209cd",
+      "y": "0x3a490ad44d65560d3456755f7bd6f574174a844857dd92b3adbbd64dd8fa5c7b"
+    },
+    "sig_z": "0x9b3b0a58b9b3c7f110d1e0e326b748541234f2c7e85561fc5ff89abf2ab839",
+    "note_out_1": {
+      "note_version": "0x1",
+      "asset_id": "0x1234",
+      "note_type": "0x0",
+      "conditions_hash": "0x0",
+      "value": "0x12c",
+      "owner": "0x2e1077b485dffcbf875bc7e4d4fcbb7b6a1bd2e5df7047f039d671f913bcabd5",
+      "psi": "0x4a66f533dcbf6eb51937db7a5649996acdc1a05fb8cf804dc488ac39e13b61b8",
+      "parents": "0x4",
+      "c_mint_x": "0x3269d471c3b999d37dd88ef726e9ac6e78e6a12d41d6644fc5168ac1c5f9ddc1"
+    },
+    "eph_1": "0x9a3f7787b4730eb91c853e98af9505a6b031547e279dc5a62f361fbb2e10672",
+    "blind_1": "0x5",
+    "note_out_2": {
+      "note_version": "0x1",
+      "asset_id": "0x1234",
+      "note_type": "0x0",
+      "conditions_hash": "0x0",
+      "value": "0x2bc",
+      "owner": "0x2e1077b485dffcbf875bc7e4d4fcbb7b6a1bd2e5df7047f039d671f913bcabd5",
+      "psi": "0x413a87aa1cfd82dcd8056db9a5397da946bce67a626af52b57ca64bc68780727",
+      "parents": "0x4",
+      "c_mint_x": "0x3269d471c3b999d37dd88ef726e9ac6e78e6a12d41d6644fc5168ac1c5f9ddc1"
+    },
+    "eph_2": "0x8d9c8b160296c506ccd6b8b2c6f2ac7dfd6942cae54996a2c777b91cff56b8a",
+    "blind_2": "0x6"
+  },
+  "circom": {
+    "nk_bits": [
+      0, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0,
+      0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0,
+      0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1,
+      1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1,
+      1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0,
+      1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1,
+      0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1,
+      0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1,
+      1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0,
+      1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1,
+      0, 1
+    ],
+    "eph_1_bits": [
+      1, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 0,
+      1, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 1,
+      0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 1,
+      1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0,
+      0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0,
+      1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1,
+      1, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1,
+      0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1,
+      0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 0,
+      0, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0,
+      0, 0
+    ],
+    "eph_2_bits": [
+      1, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1,
+      1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
+      1, 0, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0,
+      1, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1,
+      0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1,
+      0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1,
+      1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1,
+      0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0,
+      0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1,
+      0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0,
+      0, 0
+    ],
+    "compliance_pk_eighth": {
+      "x": "0x4d268926a846e7c470d00579d760d912ee543220949e10f48ee6cddcc8abb337",
+      "y": "0x5ae72307cea21a63054df18c8a8cb18e12f20b953d1d52701ffbb9a6563d4da2"
+    },
+    "c_mint_eighth": {
+      "x": "0x4d268926a846e7c470d00579d760d912ee543220949e10f48ee6cddcc8abb337",
+      "y": "0x5ae72307cea21a63054df18c8a8cb18e12f20b953d1d52701ffbb9a6563d4da2"
+    },
+    "ak_eighth": {
+      "x": "0x4e8f02085f01ba65528cd46aefc84d2b8721b9e162c303621a74cd2a47992e0c",
+      "y": "0xc3958846ed44cac63117a2b10d4a68a46b13e47c16acc08eb29b6ad064fce46"
+    },
+    "sig_r": {
+      "x": "0x66324d760fae9e5b113da1dc886f35b3920106daff5426a675b3ea8b48a209cd",
+      "y": "0x3a490ad44d65560d3456755f7bd6f574174a844857dd92b3adbbd64dd8fa5c7b"
+    },
+    "sig_z": "0x2ceed639d1a2c60ce53d24448fdc7b49c33b62f17c9957c4129ef12a1affb0a",
+    "sig_z_bits": [
+      0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1, 0,
+      0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0,
+      0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1,
+      0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0,
+      0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0,
+      0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1,
+      0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 0,
+      0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0,
+      0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+      1, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0,
+      0, 1
+    ]
+  },
+  "public": [
+    "0x1dce34bcbb12f2aad437182a935d44c93a415eccb1854a9787188dcc25a22c0e",
+    "0x713fa4f000000000713fb300",
+    "0x0",
+    "0x40b",
+    "0x3269d471c3b999d37dd88ef726e9ac6e78e6a12d41d6644fc5168ac1c5f9ddc1",
+    "0x734277041a22abacc920e0d7c9dd1af50669022cdb383f8efa852e4cdff8f4ec",
+    "0x2bf63e371932eda9745db16f358f558141be74465313161b8b5df8b3a405cc0e",
+    "0x4bce51d98305438c614f32c249d5508ec2261a66df0663702c64256bd561908c",
+    "0x210ed81858e73d53d09b25c2f0ad9725f26bf218405ab9b3d236f8d138ecb044",
+    "0x5fbbef19fef055bf2e55c6cd1461328d19add38625629a96d7b4f65261b518c8",
+    "0x1079fd1f8f2cef31cc3de147b6581077bced94723b328ddba4d762f6a0e01bd7",
+    "0x47f05841e976a457647f88df6dd7a06477f25be73a740a2aaf55ea16dff0b816",
+    "0x2d0775aebc8ca5a533bb4610a80015b313ba3d45306c38ca10495e3894585a9e",
+    "0xc8857aaa2f551cfeb229cc6a8de09f7069d0f7e37e1132bf5247f17122a0c5e",
+    "0x3bb17439469b4d2b70ed34f5f1924020b5b632079c1d84413439b248b00b9623",
+    "0x1a432b34168c2a6ceae89e62bfaf6bc8b2802ea6734788fd4fcbdceaa533186d",
+    "0x305a70d02f9993a5cf4d7f1f11233931e5668c3de01f015689c8f6bc884e170e",
+    "0x460ae6bd799d891d06331c1592ed4f1c00c738465b4b37812dddb0f3a6aee7d5",
+    "0x6e54868b78f4f26a1872da2817677669663989d37c588928deeec722b20618e9",
+    "0x177a299937a5f904b3d965ad9ff194368c211aa4fae7e6a9c8a72eca27d61f36",
+    "0x3f0912f3178a6a03e2ff9156dfb7a18d4f755038f79d50dbcdc35a6feab8089d",
+    "0x42470eb2a943ada77525cab71907e0f7a46e0dbbb830d3db9b41759f1ef533fa"
+  ]
+}

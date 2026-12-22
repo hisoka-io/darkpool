@@ -49,5 +49,11 @@ entrySuite({
     "078": "as 050",
     "085": "as 050",
   },
+  keyChecks: {
+    compliance_pk: COMPLIANCE_KEY,
+    nk_pub: NULLIFIER_KEY,
+    ak: AUTHORITY_KEY,
+  },
+  stored: { rules: 3, edges: 6 },
   budget: budgets.templates[0],
 });

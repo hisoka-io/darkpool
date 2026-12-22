@@ -744,9 +744,12 @@ export function plantedFaults(
   });
 }
 
-/** Folder of the second-opinion vectors: HOWL_VECTORS, or the link .tools/vectors-circom. */
+/** Folder of the second-opinion vectors: HOWL_VECTORS, or test/vectors/second_opinion. */
 export function vectorsDir(): string {
-  return process.env.HOWL_VECTORS ?? path.join(PKG, ".tools", "vectors-circom");
+  return (
+    process.env.HOWL_VECTORS ??
+    path.join(PKG, "test", "vectors", "second_opinion")
+  );
 }
 
 export type Json =
@@ -759,7 +762,7 @@ export type Json =
 
 /**
  * Loads the second-opinion vector of `circuit` for `seed` and `kind` ("key" or "account"): inputs in Noir shape, the
- * circom extras and the expected public words. The folder is HOWL_VECTORS, or the link .tools/vectors-circom.
+ * circom extras and the expected public words. The folder is HOWL_VECTORS, or test/vectors/second_opinion.
  */
 export function vector(
   circuit: string,
@@ -769,7 +772,7 @@ export function vector(
   const file = path.join(vectorsDir(), circuit, `${kind}-${seed}.json`);
   if (!fs.existsSync(file))
     throw new Error(
-      `no vector at ${file}: set HOWL_VECTORS or link the vector folder at .tools/vectors-circom`,
+      `no vector at ${file}: set HOWL_VECTORS or restore test/vectors/second_opinion`,
     );
   const doc: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
   if (typeof doc !== "object" || doc === null || Array.isArray(doc))

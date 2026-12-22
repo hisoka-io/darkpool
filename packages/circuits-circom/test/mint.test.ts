@@ -132,7 +132,8 @@ const MAIN_FILE = path.join(
 );
 const ROOTS = path.join(PKG, "build", "circomkit", "mint", "roots");
 const FAULT_VECTORS = path.join(
-  process.env.HOWL_VECTORS ?? path.join(PKG, ".tools", "vectors-circom"),
+  process.env.HOWL_VECTORS ??
+    path.join(PKG, "test", "vectors", "second_opinion"),
   "faults",
 );
 

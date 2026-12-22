@@ -28,7 +28,7 @@ describe("tags.circom", () => {
     expect(probed).toEqual(table.map((fn, i) => [i, fn]));
   });
 
-  it("returns keccak256 of each label cut to 8 bytes, and the reduced Schnorr domain", async () => {
+  it("returns the stored value of each tag and of the Schnorr domain", async () => {
     const t = await tester("tags", {
       file: "tag_probe",
       template: "TagProbe",

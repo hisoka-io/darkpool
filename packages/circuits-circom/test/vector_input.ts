@@ -172,3 +172,20 @@ export function storedFaults(circuit: string): Map<string, Obj> {
   }
   return found;
 }
+
+/** The stored vectors of `circuit` in `folder` ("rules" or "edges"), by file name without the circuit and ".json". */
+export function storedSet(
+  folder: "rules" | "edges",
+  circuit: string,
+): Map<string, Obj> {
+  const dir = path.join(STORED, folder);
+  const found = new Map<string, Obj>();
+  for (const file of fs.readdirSync(dir).sort()) {
+    if (file.startsWith(`${circuit}-`))
+      found.set(
+        file.slice(circuit.length + 1, -".json".length),
+        read(path.join(dir, file)),
+      );
+  }
+  return found;
+}

@@ -279,7 +279,8 @@ const JOIN = obj(
 );
 const CASES = obj(JOIN.cases);
 const SECOND_OPINION =
-  process.env.HOWL_VECTORS ?? path.join(PKG, ".tools", "vectors-circom");
+  process.env.HOWL_VECTORS ??
+  path.join(PKG, "test", "vectors", "second_opinion");
 
 /** The join records of one folder of the second opinion: faults, rules (one check refuses each) or edges. */
 function secondOpinion(folder: string): Obj[] {

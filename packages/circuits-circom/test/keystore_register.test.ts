@@ -293,6 +293,14 @@ describe("KeystoreRegister", () => {
     );
   }
 
+  it("has the three register faults of the vector set", () => {
+    expect(faultVectors("keystore_register").map((v) => v.file)).toEqual([
+      "055-keystore_register-the-same-slot-as-slot-2-20.json",
+      "056-keystore_register-one-wrong-sibling-in-the-path.json",
+      "057-keystore_register-a-slot-that-is-already-taken.json",
+    ]);
+  });
+
   it(
     "proves another old root for a wrong sibling and for a slot that is already taken",
     async () => {

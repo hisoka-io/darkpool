@@ -137,7 +137,8 @@ const FORGED = obj(
   ),
 );
 const FAULT_DIR = path.join(
-  process.env.HOWL_VECTORS ?? path.join(PKG, ".tools", "vectors-circom"),
+  process.env.HOWL_VECTORS ??
+    path.join(PKG, "test", "vectors", "second_opinion"),
   "faults",
 );
 const FAULT_FILES = fs
@@ -304,14 +305,14 @@ describe("Split", () => {
     LONG,
   );
 
-  const REFUSED_IN: { [vector: string]: string } = {
-    "024": "Conservation",
-    "025": "InputKey",
-    "027": "SubgroupPoint",
-    "028": "SubgroupPoint",
-    "029": "Authorize",
-    "030": "LeanRoot",
-    "048": "Conservation",
+  const REFUSED_IN: { [vector: string]: string[] } = {
+    "024": ["Conservation"],
+    "025": ["SubgroupPoint", "InputKey"],
+    "027": ["SubgroupPoint"],
+    "028": ["SubgroupPoint"],
+    "029": ["Authorize"],
+    "030": ["LeanRoot", "OpenInput"],
+    "048": ["Conservation"],
   };
   for (const file of FAULT_FILES) {
     const record = faultVector(file);
@@ -322,9 +323,10 @@ describe("Split", () => {
           expect(await statement(real, record)).toEqual(publicOf(record));
           return;
         }
-        expect(await refusedIn(real, record)).toContain(
-          REFUSED_IN[file.slice(0, 3)],
-        );
+        expect(await refusedIn(real, record)).toEqual([
+          ...REFUSED_IN[file.slice(0, 3)],
+          "Split",
+        ]);
       },
       LONG,
     );

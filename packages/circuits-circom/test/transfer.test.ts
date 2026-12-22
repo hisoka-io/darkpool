@@ -79,5 +79,11 @@ entrySuite({
     "076": MINT_LIBRARY,
     "083": MINT_LIBRARY,
   },
+  keyChecks: {
+    compliance_pk: COMPLIANCE_KEY,
+    payee_ak: PAYEE_KEY,
+    payee_view: VIEW_KEY,
+  },
+  stored: { rules: 3, edges: 8 },
   budget: budgets.templates[0],
 });

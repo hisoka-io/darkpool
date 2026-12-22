@@ -1,0 +1,90 @@
+{
+  "circuit": "keystore_rotate",
+  "owner": "key",
+  "seed": 20261224,
+  "policy": "subgroup",
+  "inputs": {
+    "chain_id": "0xaa36a7",
+    "slot": "0x309",
+    "now": "0x713fb300",
+    "op": "0x0",
+    "path": [
+      "0x28123d6c0eb8295b14ca4f6b9c235fefc6f9d558741afc13fe87c9ecde98db26",
+      "0xcce3bc3f80b7f2e3290bc176619016a35a1ff6cdea21fc0a6886d1c6c1785a2",
+      "0x67fc9ea2b7bbc9515b4ca241ebe57ebf6048cf30e49280ae081e62a1f6791365",
+      "0x325ce1fde7cbcbe65e7f82e2a500c529f0cfde27bb726a85d057640961b0e522",
+      "0x6a0c08aad991475b5b24820204208bdafdf85bb275c637d28118a6f9a182915",
+      "0x400060ff1881663c2d4442a522143b614e38129d8a230f2c37d691a3b5990230",
+      "0x12d71bf008c6a62103452c4fb045723e7aeb49c2518347ad0080b75a7f3e9aff",
+      "0x612bfed30d4729ffdd7da57c839f23c678680242a0baee3fa71973dd4c4b1be6",
+      "0x4f666dae9dd05dc1caacf8a4064b8c8ff1bd54ff1cbfd9c3a5c5a1da7de267c3",
+      "0x7006615461a40f27826b4755633cf7ca3cd61402c4e268d157f8ad8a0f885965",
+      "0x1fda29702d067655b88744589b246ef33d0a43f8ef4c896631d7c489f7f1c2a7",
+      "0x66ff53c688784a80c6fb2c42ec063d9763d9d3761df0cb800ecc5fa0785f5c4a",
+      "0x5e497b2738f6e6e99b25e6e8df2eb02f5b1a52ce341ca7b4bf1ac2e674b82d68",
+      "0x55c897836a77b119f5db87fbaca5ad1fc56ebb7bfe0e0bf8448b74d1b19f0766",
+      "0x2971d49ca88c0ec67473541e57f5c9d91e14d8c3bae50eb2c16ef9178491b351",
+      "0x6106cc5795ff988e7ac4fcebbcdded71d56a5c6e370624ff8e3d006acdd598c8",
+      "0x50d69cbad7befeb368cabe8b64adcae63a2459f9dd0470324c35c57382615968",
+      "0x6a0b87654d822f649620bbdf5a0d000ce46533c2739972109457a7220d52db32",
+      "0x6f51bc39a4a1c1a2bdcefb81661400e898e74eb1fb6531742e43853e51a8d027",
+      "0x2e38cc3d96439d15bde53e50cd73754829035bf2dbe86e94619a7f98f8762dfd"
+    ],
+    "leaf": {
+      "account_id": "0x5d405829a839ee241fef407316f85f6b616d43c06a93d5df776a2b53bcb5f05b",
+      "version": "0x1",
+      "spend_commit": "0x3f5abd6bdba203eaf44c78d417a595b13f83845e966a42b245428cf8fc3dcda2",
+      "recovery_commit": "0x3f628d687fde42498d97811b997e08bf042d412541a35e160f1406820d71c93d",
+      "pending_commit": "0x0",
+      "pending_eta": "0x0"
+    },
+    "signer": {
+      "x": "0x291c84f3c75cca0cac7789d51b38d980da46fe76288b36da29990eb576424ef",
+      "y": "0x2716c00f807bfced239866d6153c7bc2e2d103f17e1cf4a54b12860ad536133a"
+    },
+    "sig_r": {
+      "x": "0x4283a30a1ccf8c31679c4caa6fabdf339754cc1d35a6a38b4c1b942a2ac29356",
+      "y": "0x5cf4cf91ff2f1923bfd0b56b139e5f387f6fb8704036e147c74a1d952637f12"
+    },
+    "sig_z": "0xc4c8f3734e840c146fdb55b055914d1217095f66386e598981198518d68fc5c",
+    "new_commit": "0x6382e24901ce8d2669e8776a31a41e50a5eecca43787f04a8be2d2fcb6a628d7"
+  },
+  "circom": {
+    "signer_eighth": {
+      "x": "0x84d402690206172b3806051d87d82f5ae16bc495c7301c36d4b28866ebd4ef8",
+      "y": "0x2b579afe3d71f1eca092de8ccad68db023d54eaf2481cfb6efa1fdcb7573dbd2"
+    },
+    "sig_r": {
+      "x": "0x4283a30a1ccf8c31679c4caa6fabdf339754cc1d35a6a38b4c1b942a2ac29356",
+      "y": "0x5cf4cf91ff2f1923bfd0b56b139e5f387f6fb8704036e147c74a1d952637f12"
+    },
+    "sig_z": "0x4d4ea710f94778dd85bf07833fd27395b579184e73a392842cb00200f300a71",
+    "sig_z_bits": [
+      1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0,
+      1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1,
+      0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0,
+      1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 1,
+      1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0,
+      0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1,
+      0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 1, 0,
+      0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 0,
+      1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 1,
+      1, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1,
+      0, 1
+    ]
+  },
+  "public": [
+    "0xaa36a7",
+    "0x309",
+    "0x713fb300",
+    "0x0",
+    "0x90756fcbf10bfce6b269abeae76ca285fa59a126265e06033cfa27ee076e05a",
+    "0x3655068913381c6cf685b6d210f7f1b2c5eaefe5f0edca6e9b8719bbe9722f24",
+    "0x362a5da0548ad99c7cd3030e85f1b5f9fd64ba3ce498297e1f6207beb874fe97",
+    "0x2",
+    "0x3f5abd6bdba203eaf44c78d417a595b13f83845e966a42b245428cf8fc3dcda2",
+    "0x3f628d687fde42498d97811b997e08bf042d412541a35e160f1406820d71c93d",
+    "0x6382e24901ce8d2669e8776a31a41e50a5eecca43787f04a8be2d2fcb6a628d7",
+    "0x71425600"
+  ]
+}

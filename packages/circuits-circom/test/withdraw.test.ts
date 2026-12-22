@@ -69,5 +69,11 @@ entrySuite({
     "077": TWO_CHECKS,
     "084": TWO_CHECKS,
   },
+  keyChecks: {
+    compliance_pk: COMPLIANCE_KEY,
+    ak: AUTHORITY_KEY,
+    c_mint: C_MINT,
+  },
+  stored: { rules: 11, edges: 12 },
   budget: budgets.templates[0],
 });
