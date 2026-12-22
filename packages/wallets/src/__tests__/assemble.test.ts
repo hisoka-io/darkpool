@@ -987,6 +987,20 @@ describe("spend assembly", () => {
         revealAccountSecret: true,
       }),
     ).not.toThrow();
+    const registration = {
+      slot: 23n,
+      path: chain.ks.path(23n),
+      accSecret: await alice.keystoreSecret(CHAIN, KEYSTORE, 4n),
+      spendKey: alice.fullViewingKey.AK,
+    };
+    expect(() => assertWitnessDelegable(registration, NOW, window)).toThrow(
+      /registration at keystore slot 23 carries the account's acc_secret/,
+    );
+    expect(() =>
+      assertWitnessDelegable(registration, NOW, window, {
+        revealAccountSecret: true,
+      }),
+    ).not.toThrow();
   });
 
   it("refuses a stale root, a foreign note, a memo change, and joins across addresses, keys or holders", async () => {

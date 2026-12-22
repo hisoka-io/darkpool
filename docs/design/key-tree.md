@@ -543,8 +543,9 @@ The host proves, so it holds each witness: the input address's `w_d`, the blinds
 `acc_secret`, which only `account_k` on the device derives and which the device therefore hands the host. A host that
 keeps `acc_secret` and later sees the account's spend key stolen, or a hostile recovery go live, spends that
 account's notes without the 48 h window. The wallet hands a witness to any prover it does not run only through
-`assertWitnessDelegable`: a non-zero expiry within the keystore window, and for an account-held note an explicit
-`revealAccountSecret` from the caller. A device that proves on its own keeps the stolen-key property whole.
+`assertWitnessDelegable`: a non-zero expiry within the keystore window, and for an account-held note or an account's
+registration, whose witness carries `acc_secret` too, an explicit `revealAccountSecret` from the caller. A device that
+proves on its own keeps the stolen-key property whole.
 
 ## 10. Addresses, registries and inboxes
 

@@ -284,6 +284,15 @@ export interface JoinWitness {
   readonly output: SelfOutputWitness;
 }
 
+/** A keystore registration's witness. It carries `acc_secret`, half of the spend authority over the account. */
+export interface RegistrationWitness {
+  readonly slot: bigint;
+  /** Siblings of the empty slot under the keystore root the registration replaces. */
+  readonly path: readonly bigint[];
+  readonly accSecret: bigint;
+  readonly spendKey: AffinePoint;
+}
+
 /** A self output the action mints, with the holder the wallet records for it once it lands. */
 export interface AssembledSelfOutput {
   readonly output: MintedOutput;
@@ -1661,7 +1670,8 @@ export class DelegationError extends Error {
  * blinds; an account-held input also gives it `acc_secret`, which with the account's live keystore key spends every
  * note of that account, so a stolen spend key or a hostile recovery that goes live no longer waits out the 48 h
  * window against that prover. The action must carry a non-zero expiry within `maxLifetime` of `now`, and an
- * account-held witness leaves only when the caller passes `revealAccountSecret: true`.
+ * account-held witness leaves only when the caller passes `revealAccountSecret: true`. A registration witness carries
+ * `acc_secret` too and needs the same consent; its proof names the keystore root it replaces, so it has no expiry.
  */
 export function assertWitnessDelegable(
   assembled:
@@ -1672,11 +1682,19 @@ export function assertWitnessDelegable(
         | SplitWitness
         | JoinWitness
       >
-    | AssembledSwapSide,
+    | AssembledSwapSide
+    | RegistrationWitness,
   now: bigint,
   maxLifetime: bigint,
   consent: { readonly revealAccountSecret?: boolean } = {},
 ): void {
+  if ("accSecret" in assembled) {
+    if (consent.revealAccountSecret !== true)
+      throw new DelegationError(
+        `the registration at keystore slot ${assembled.slot} carries the account's acc_secret; prove it on the wallet's own device, or pass revealAccountSecret to accept that the prover can spend the account's notes with its live key`,
+      );
+    return;
+  }
   try {
     const { expiry } = "context" in assembled ? assembled.context : assembled;
     assertDelegable({ expiry }, now, maxLifetime);
