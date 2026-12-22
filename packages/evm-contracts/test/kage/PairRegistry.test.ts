@@ -415,6 +415,88 @@ describe("Verifier registry: a pair verifier is admitted only through the pool's
       .withArgs(copy);
   });
 
+  describe("a verifier with the code of a circuit entry", function () {
+    const WITHDRAW = 1;
+    const WITHDRAW_WORDS = 18;
+
+    /** A standby withdraw entry on its own copy of the pair verifier's code. */
+    async function registerStandby(f: Fixture): Promise<string> {
+      const standby = await (
+        await (
+          await ethers.getContractFactory("StatementHashVerifier")
+        ).deploy()
+      ).getAddress();
+      const statement = Array.from({ length: WITHDRAW_WORDS }, () =>
+        b32(freshWord()),
+      );
+      await govern(
+        f,
+        f.registry.interface.encodeFunctionData("register", [
+          {
+            verifier: standby,
+            circuitId: WITHDRAW,
+            statementVersion: 1,
+            proofSystem: PROOF_SYSTEM,
+            keyHash: ethers.id("standby"),
+            kindMask: 0,
+          },
+          proofOf(statement),
+          statement,
+        ]),
+      );
+      return standby;
+    }
+
+    it("is refused to a new pair module while the entry stands by and after it left its slot, and the entry goes live", async function () {
+      const f = await loadFixture(deployFixture);
+      const s = await sides(f);
+      const controller = await f.controller.getAddress();
+      const live = await f.darkPool.verifier(WITHDRAW);
+      const standby = await registerStandby(f);
+      const refused = async (): Promise<void> => {
+        await expect(govern(f, registerPair(f, controller, f.verifier, s)))
+          .to.be.revertedWithCustomError(f.registry, "AlreadyRegistered")
+          .withArgs(f.verifier);
+      };
+      await refused();
+      for (const next of [standby, live]) {
+        await govern(
+          f,
+          f.registry.interface.encodeFunctionData("activate", [next]),
+        );
+        expect(await f.darkPool.verifier(WITHDRAW)).to.equal(next);
+        await refused();
+      }
+    });
+
+    it("is refused as a pair module's replacement", async function () {
+      const f = await loadFixture(deployFixture);
+      const s = await sides(f);
+      const controller = await f.controller.getAddress();
+      await govern(f, registerPair(f, controller, f.verifier, s));
+      await registerStandby(f);
+      const next = await (
+        await (
+          await ethers.getContractFactory("StatementHashVerifier")
+        ).deploy()
+      ).getAddress();
+      await expect(
+        govern(
+          f,
+          f.registry.interface.encodeFunctionData("replacePairModuleVerifier", [
+            controller,
+            next,
+            s.a,
+            s.b,
+            s.other,
+          ]),
+        ),
+      )
+        .to.be.revertedWithCustomError(f.registry, "AlreadyRegistered")
+        .withArgs(next);
+    });
+  });
+
   it("replaces a pair module's verifier only through the pair preflight; the old verifier is released here and stays refused alone on the pool", async function () {
     const f = await loadFixture(deployFixture);
     const s = await sides(f);

@@ -133,7 +133,8 @@ library DarkPoolModules {
 
     /// @dev A pair module's verifier joins the set `settle` and the circuit slots refuse, by address and by code hash,
     ///      for good, unless a circuit slot already holds it or its code; any other module's verifier must not be in
-    ///      the set. The slots are read through the pool's own getter, which this library runs as.
+    ///      the set. The slots are read through the pool's own getter, which this library runs as. A verifier in no slot
+    ///      now (a standby, a retired one) is the registry's to refuse; two proxies or clones of one code count as one.
     function _admitVerifier(
         DarkPool.PairStorage storage ps,
         address verifier,

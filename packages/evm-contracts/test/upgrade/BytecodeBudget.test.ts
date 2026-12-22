@@ -18,7 +18,7 @@ const BUDGETS: Record<string, number> = {
   "libraries/DarkPoolModules.sol/DarkPoolModules.json": 8591,
   "libraries/OutflowLedger.sol/OutflowLedger.json": 14677,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 22706,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 22810,
   "kage/KageSettlement.sol/KageSettlement.json": 3459,
 };
 

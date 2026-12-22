@@ -225,6 +225,9 @@ contract VerifierRegistry {
     ///         bound hash, expiry or submitter from a module statement, so a second module on one verifier could land
     ///         the first module's proofs without its own checks.
     mapping(address => address) public settlementModuleOf;
+    /// @dev The code hash of every circuit entry ever recorded. A pair module's verifier must have none of them: the
+    ///      pool refuses its code in every slot for good, so a standby of the same code could never go live.
+    mapping(bytes32 => bool) private entryCode;
 
     error ZeroAddress();
     error NoCode(address account);
@@ -572,7 +575,9 @@ contract VerifierRegistry {
     ///         preflight of a circuit verifier on its own; then the pool's pair check must accept (`a`, `b`), refuse
     ///         `a` standing for both sides, and refuse (`a`, `other`) for its legs. The pool then refuses this
     ///         verifier's address and code for good in `settle` and in every circuit slot, so a one-proof module whose
-    ///         verifier has the same code stops settling: check the code hashes of the registered modules first.
+    ///         verifier has the same code stops settling: check the code hashes of the registered modules first. A
+    ///         verifier with the code of any circuit entry here, live, standby or retired, is refused. Deploy every
+    ///         verifier as its own code: two behind one proxy or clone bytecode count as one verifier.
     function registerPairModule(
         address controller,
         address pairVerifier,
@@ -585,7 +590,7 @@ contract VerifierRegistry {
         _requireGovernorDelay();
         IVerifierSlots p = _boundPool();
         _pairPreflight(p, pairVerifier, a, b, other);
-        _claimModuleVerifier(controller, pairVerifier);
+        _claimPairVerifier(controller, pairVerifier);
         emit SettlementModuleRegistered(controller, pairVerifier);
         p.registerSettlementModule(
             controller,
@@ -611,7 +616,7 @@ contract VerifierRegistry {
         SettlementModuleView memory m = p.settlementModule(controller);
         if (m.extraCount != PAIR_MODULE) revert NotPairModule(controller);
         _pairPreflight(p, newVerifier, a, b, other);
-        _claimModuleVerifier(controller, newVerifier);
+        _claimPairVerifier(controller, newVerifier);
         if (m.verifier != newVerifier) delete settlementModuleOf[m.verifier];
         emit SettlementModuleVerifierReplaced(controller, newVerifier);
         p.setModuleVerifier(controller, newVerifier);
@@ -728,6 +733,11 @@ contract VerifierRegistry {
             revert ModuleVerifierTaken(v, holder);
         if (entries[v].status != Status.None) revert AlreadyRegistered(v);
         settlementModuleOf[v] = controller;
+    }
+
+    function _claimPairVerifier(address controller, address v) private {
+        if (entryCode[v.codehash]) revert AlreadyRegistered(v);
+        _claimModuleVerifier(controller, v);
     }
 
     function _requireModuleStatement(
@@ -923,6 +933,7 @@ contract VerifierRegistry {
             keyHash: r.keyHash,
             kindMask: r.kindMask
         });
+        entryCode[r.verifier.codehash] = true;
         emit VerifierRegistered(
             r.verifier,
             r.circuitId,

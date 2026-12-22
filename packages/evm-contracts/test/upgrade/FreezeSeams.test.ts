@@ -5,7 +5,11 @@ import { readFileSync, readdirSync } from "fs";
 import { resolve } from "path";
 import { deployStubbedPool } from "../helpers/settlementFixtures";
 import { SCALAR_ORDER } from "../helpers/groth16";
-import { GENERATED_VERIFIERS, publicWordCount } from "../helpers/verifiers";
+import {
+  ALL_VERIFIERS,
+  GENERATED_VERIFIERS,
+  publicWordCount,
+} from "../helpers/verifiers";
 import { STATEMENT_LENGTH, type CircuitId } from "../helpers/statement";
 
 const VERIFIERS_DIR = resolve(process.cwd(), "contracts/verifiers");
@@ -27,11 +31,13 @@ const DOMAIN_LOG2: Record<string, number> = {
   transfer: 16,
   join: 16,
   split: 15,
-  posting: 13,
+  posting: 12,
   keystore_register: 14,
-  keystore_rotate: 15,
+  keystore_rotate: 14,
   kage_side: 16,
   compliance_key: 5,
+  rule_deposit: 13,
+  rule_withdraw: 15,
 };
 
 describe("Freeze seams", function () {
@@ -76,9 +82,9 @@ describe("Freeze seams", function () {
         ).to.equal(log2);
       });
     }
-    it("covers every frozen circuit", function () {
+    it("covers every circuit with a generated verifier", function () {
       expect(Object.keys(DOMAIN_LOG2).sort()).to.deep.equal(
-        GENERATED_VERIFIERS.map((v) => v.circuit).sort(),
+        ALL_VERIFIERS.map((v) => v.circuit).sort(),
       );
     });
   });
