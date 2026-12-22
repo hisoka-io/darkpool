@@ -7,13 +7,41 @@ import type { PoolStatement } from "../submit/poolCall.js";
 import type { PoolCall } from "../submit/ports.js";
 import type { RuntimeStore } from "../store/runtimeStore.js";
 
-/** An action handed to the chain whose result the wallet has not seen yet. */
+/** A payout above what the pool pays at once: anyone may release it to its recipient from `releaseAt` on. */
+export interface QueuedPayout {
+  readonly queue: string;
+  readonly id: bigint;
+  readonly asset: string;
+  readonly recipient: string;
+  readonly value: bigint;
+  /** Unix seconds. */
+  readonly releaseAt: bigint;
+}
+
+/** Where an action landed. */
+export interface Landing {
+  /** Null when no node names the transaction any more. */
+  readonly txHash: string | null;
+  readonly blockNumber: number;
+  /** The payout a withdraw booked, null when it was paid at once, and `unknown` when that could not be read. */
+  readonly payout: QueuedPayout | null | "unknown";
+}
+
+/** An action handed to the chain. */
 export interface OpenAction {
   readonly action: PoolStatement;
-  /** The call exactly as it was sent, so it can be sent again without paying twice. */
+  /** The call exactly as it was sent. */
   readonly call: PoolCall;
-  /** The leaves it inserts: once one shows in the pool's log, it landed. */
+  /** The leaves it inserts, all of them in one transaction. */
   readonly leaves: readonly bigint[];
+  /** The nullifiers it spends: once another action spent one, this one can never land. */
+  readonly nullifiers: readonly bigint[];
+  /** The leaf indexes of the notes it spends. */
+  readonly spends: readonly bigint[];
+  /** Where a withdraw pays: two withdraws of one note can insert the same leaf. */
+  readonly recipient: string | null;
+  /** The deposit counter it took, free again once it can no longer land. */
+  readonly reserved: { readonly lane: bigint; readonly counter: bigint } | null;
   /** The last block time the pool accepts it at. */
   readonly expiry: bigint;
   readonly txHash: string | null;
@@ -23,17 +51,54 @@ export interface OpenAction {
   readonly fromBlock: number;
   /** Whether it only moves notes inside the wallet and pays nobody. */
   readonly internal: boolean;
+  /** `open`: its result is not known. `refused`: the relayer said it was not sent, which only its word vouches for.
+   *  `landed`: seen on chain, and watched until the block is old. */
+  readonly state: "open" | "refused" | "landed";
+  /** The block it landed in. */
+  readonly landedAt: number | null;
 }
+
+/** A result the user has not been told. */
+export interface News {
+  readonly action: OpenAction;
+  /** Null: it expired and can no longer land. */
+  readonly landing: Landing | null;
+}
+
+/** Numbers as text, and back by the field that holds them. */
+const BIG = new Set(["expiry", "lane", "counter", "id", "value", "releaseAt"]);
+const BIGS = new Set(["leaves", "nullifiers", "spends"]);
+const toText = (value: unknown): string =>
+  JSON.stringify(value, (_, v: unknown) =>
+    typeof v === "bigint" ? v.toString() : v,
+  );
+const fromText = (text: string): unknown =>
+  JSON.parse(text, (key, v: unknown) => {
+    if (BIG.has(key) && typeof v === "string") return BigInt(v);
+    return BIGS.has(key) ? (v as string[]).map(BigInt) : v;
+  });
+
+const same = (a: OpenAction, b: OpenAction): boolean =>
+  a.call.data === b.call.data;
 
 const bigintOrNull = (v: string | null): bigint | null =>
   v === null ? null : BigInt(v);
 
 /**
  * What a wallet has to remember that the chain cannot tell it: the addresses it gave out, the payments it built, its
- * deposit counters and the action in flight. The store under it seals every row.
+ * deposit counters, the actions in flight and the results nobody has seen. The store under it seals every row. One tab
+ * holds the wallet, and a change that reads before it writes takes its turn here.
  */
 export class WalletRows {
+  #turn: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly store: RuntimeStore) {}
+
+  #inTurn<T>(change: () => Promise<T>): Promise<T> {
+    const run = this.#turn.then(change);
+    this.#turn = run.catch(() => undefined);
+    return run;
+  }
 
   /** The lowest address index never given to a payer. Index 0 is the wallet's own. */
   async nextGiven(): Promise<bigint> {
@@ -124,37 +189,112 @@ export class WalletRows {
       await this.store.set("landed.through", block.toString());
   }
 
+  async #list<T>(row: "actions" | "news"): Promise<T[]> {
+    const held = await this.store.get(row);
+    return held === null ? [] : (fromText(held) as T[]);
+  }
+
+  /** Every action that may still land, or landed a short while ago, oldest first. */
+  actions(): Promise<OpenAction[]> {
+    return this.#list<OpenAction>("actions");
+  }
+
+  /** The action whose result is not known; the wallet starts nothing while there is one. */
   async openAction(): Promise<OpenAction | null> {
-    const held = await this.store.get("action");
-    if (held === null) return null;
-    const a = JSON.parse(held) as Omit<OpenAction, "leaves" | "expiry"> & {
-      leaves: string[];
-      expiry: string;
-    };
-    return {
-      ...a,
-      leaves: a.leaves.map((l) => BigInt(l)),
-      expiry: BigInt(a.expiry),
-    };
+    return (await this.actions()).find((a) => a.state === "open") ?? null;
   }
 
-  async saveAction(a: OpenAction): Promise<void> {
-    await this.store.set(
-      "action",
-      JSON.stringify({
-        action: a.action,
-        call: { to: a.call.to, data: a.call.data },
-        leaves: a.leaves.map(String),
-        expiry: a.expiry.toString(),
-        txHash: a.txHash,
-        relayed: a.relayed,
-        fromBlock: a.fromBlock,
-        internal: a.internal,
-      }),
-    );
+  #change(
+    change: (actions: OpenAction[]) => {
+      actions: OpenAction[];
+      news?: readonly News[];
+    },
+  ): Promise<void> {
+    return this.#inTurn(async () => {
+      const { actions, news = [] } = change(await this.actions());
+      await this.store.setMany([
+        ["actions", actions.length === 0 ? null : toText(actions)],
+        ...(news.length === 0
+          ? []
+          : ([
+              ["news", toText([...(await this.#list<News>("news")), ...news])],
+            ] as const)),
+      ]);
+    });
   }
 
-  async clearAction(): Promise<void> {
-    await this.store.setMany([["action", null]]);
+  /** Adds `action`, or puts it in place of itself. */
+  save(action: OpenAction): Promise<void> {
+    return this.#change((held) => ({
+      actions: [...held.filter((a) => !same(a, action)), action],
+    }));
+  }
+
+  /** Changes `action` where it is still held; an action settled in the meantime stays settled. */
+  update(
+    action: Pick<OpenAction, "call">,
+    fields: Partial<OpenAction>,
+  ): Promise<void> {
+    return this.#change((held) => ({
+      actions: held.map((a) =>
+        a.call.data === action.call.data ? { ...a, ...fields } : a,
+      ),
+    }));
+  }
+
+  drop(action: OpenAction): Promise<void> {
+    return this.#change((held) => ({
+      actions: held.filter((a) => !same(a, action)),
+    }));
+  }
+
+  /** Records what became of an open action, once: its row and the news of it change together. */
+  settle(action: OpenAction, landing: Landing | null): Promise<void> {
+    return this.#change((held) => {
+      const open = held.find((a) => same(a, action));
+      if (open === undefined || open.state === "landed")
+        return { actions: held };
+      const rest = held.filter((a) => a !== open);
+      return {
+        actions:
+          landing === null
+            ? rest
+            : [
+                ...rest,
+                { ...open, state: "landed", landedAt: landing.blockNumber },
+              ],
+        // A refusal was told as "nothing was sent": that it stayed so is no news.
+        news:
+          landing === null && open.state === "refused"
+            ? []
+            : [{ action: open, landing }],
+      };
+    });
+  }
+
+  /** The results nobody has been told, oldest first. */
+  news(): Promise<News[]> {
+    return this.#list<News>("news");
+  }
+
+  /** Forgets news the user has now been told. */
+  told(news: readonly News[]): Promise<void> {
+    return this.#inTurn(async () => {
+      const left = (await this.news()).filter(
+        (n) => !news.some((t) => same(t.action, n.action)),
+      );
+      await this.store.setMany([
+        ["news", left.length === 0 ? null : toText(left)],
+      ]);
+    });
+  }
+
+  /** Gives back a deposit counter whose deposit can never land, when no later one was taken. */
+  async free(reserved: OpenAction["reserved"]): Promise<void> {
+    if (reserved === null) return;
+    const { lane, counter } = reserved;
+    const held = await this.counters.read(lane);
+    if (held !== null && held.next === counter + 1n)
+      await this.counters.compareAndSet(lane, held, { ...held, next: counter });
   }
 }

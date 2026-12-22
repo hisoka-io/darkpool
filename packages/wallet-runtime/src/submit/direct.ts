@@ -45,7 +45,7 @@ export interface DirectSubmitterDeps {
 }
 
 /** The revert payload a node attaches to an `eth_call` error, wherever its client library put it. */
-function revertData(error: unknown): string | null {
+export function revertData(error: unknown): string | null {
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (
@@ -77,13 +77,20 @@ function errorNameOf(data: string | null): string | null {
   }
 }
 
-/** EIP-1193 `4001`, or ethers' `ACTION_REJECTED`: the user refused to sign, so nothing was broadcast. */
-const USER_REJECTED_CODES: ReadonlySet<unknown> = new Set([
+/** The user refused to sign: EIP-1193 `4001`, or ethers' `ACTION_REJECTED`. The account could not take the request at
+ *  all: EIP-1193 `4100` (not authorised), `4200` (not supported), `4900` and `4901` (disconnected), and `-32002` (busy
+ *  with an earlier request). Nothing was broadcast after any of them. */
+const UNSENT_CODES: ReadonlySet<unknown> = new Set([
   4001,
   "ACTION_REJECTED",
+  4100,
+  4200,
+  4900,
+  4901,
+  -32002,
 ]);
 
-/** Whether the user refused to sign, wherever a client library put the code. */
+/** Whether the account turned the request down before it signed, wherever a client library put the code. */
 export function isDeclined(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current: unknown = error;
@@ -93,7 +100,7 @@ export function isDeclined(error: unknown): boolean {
     !seen.has(current)
   ) {
     seen.add(current);
-    if (USER_REJECTED_CODES.has((current as { readonly code?: unknown }).code))
+    if (UNSENT_CODES.has((current as { readonly code?: unknown }).code))
       return true;
     current =
       (current as { readonly error?: unknown }).error ??

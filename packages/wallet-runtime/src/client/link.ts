@@ -1,4 +1,5 @@
 import { WalletRuntimeError } from "../errors.js";
+import { revertData } from "../submit/direct.js";
 import { ClientError } from "./errors.js";
 
 /** One end of a channel between two threads: a worker, a worker's own scope or a `MessagePort`. */
@@ -28,6 +29,8 @@ interface WireError {
   readonly message: string;
   readonly code: string | number | null;
   readonly context: Readonly<Record<string, string>>;
+  /** What a contract reverted with: the wallet reads the pool's error from it. */
+  readonly data: string | null;
 }
 
 const toWire = (cause: unknown): WireError => {
@@ -44,6 +47,7 @@ const toWire = (cause: unknown): WireError => {
     code: typeof code === "string" || typeof code === "number" ? code : null,
     context:
       known === null ? {} : (cause as ClientError | WalletRuntimeError).context,
+    data: revertData(cause),
   };
 };
 
@@ -62,6 +66,7 @@ const fromWire = (e: WireError): Error => {
   return Object.assign(
     new Error(e.message),
     e.code === null ? {} : { code: e.code },
+    e.data === null ? {} : { data: e.data },
   );
 };
 

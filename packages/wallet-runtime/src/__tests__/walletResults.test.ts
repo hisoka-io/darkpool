@@ -142,7 +142,7 @@ describe("a result the wallet did not see", () => {
     const { chain, wallet } = await lateCashOut(40n);
     chain.pending.length = 0;
     chain.holdTransactions = false;
-    chain.time += 1_900n;
+    chain.time += 2_200n;
     expect(await wallet.pending()).toMatchObject({
       call: "cashOut",
       status: "expired",

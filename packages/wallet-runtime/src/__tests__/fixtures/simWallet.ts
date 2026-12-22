@@ -76,6 +76,7 @@ async function simDeps(
     receiptPollMs: 1,
     receiptTimeoutMs: 400,
     log: (line) => lines.push(line),
+    clock: () => Number(chain.time),
     ...rest,
     ...(noAccount === true ? {} : { signer }),
     provider: reads,
