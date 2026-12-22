@@ -8,6 +8,8 @@
 // gate never ran on.
 // Usage: node scripts/setup.mjs [name...] [--only a,b] [--phase1-dir dir] [--witness dir] [--keys dir]
 //        [--out-verifiers dir] [--no-gate] [--check]
+// A verifier goes to the contracts' verifiers, or to the folder circuits.json names for its circuit ("verifiers");
+// --out-verifiers sends all of them to one folder.
 // --witness holds one <name>.wtns per circuit: without it a key is made only for a test circuit, or with --no-gate
 // (a key --check then refuses). A circuit marked "test" in circuits.json is handled only with both --keys and
 // --out-verifiers, so it never lands in the contracts or the package's manifest.
@@ -40,6 +42,9 @@ const DEFAULT_VERIFIERS = path.resolve(
   "contracts",
   "verifiers",
 );
+const verifiersDirOf = (c, o) =>
+  o.verifiersDir ??
+  (c.verifiers ? path.join(PKG, c.verifiers) : DEFAULT_VERIFIERS);
 const SOLC_VERSION = "0.8.30";
 const EVM_VERSION = "prague";
 const GATE_TESTS = [
@@ -400,7 +405,7 @@ async function setup(c, o) {
     o.phase1Dir,
   );
   fs.mkdirSync(p.dir, { recursive: true });
-  fs.mkdirSync(o.verifiersDir, { recursive: true });
+  fs.mkdirSync(verifiersDirOf(c, o), { recursive: true });
   const seconds = {};
   const timed = (key, f) => {
     const t0 = process.hrtime.bigint();
@@ -483,7 +488,7 @@ async function setup(c, o) {
     fs.rmSync(p.vk, { force: true });
     throw e;
   }
-  const verifierFile = path.join(o.verifiersDir, `${v.name}.sol`);
+  const verifierFile = path.join(verifiersDirOf(c, o), `${v.name}.sol`);
   fs.writeFileSync(p.vkJson, v.vkText);
   fs.writeFileSync(verifierFile, v.source);
 
@@ -536,7 +541,7 @@ function check(c, entry, o) {
   const problems = [];
   const p = keyPaths(c, o.keysDir);
   const verifierFile = path.join(
-    o.verifiersDir,
+    verifiersDirOf(c, o),
     `${verifierContractName(c.name)}.sol`,
   );
   if (entry.publicWords !== c.publicWords)
@@ -660,7 +665,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2), VALUED, FLAGS);
   const o = {
     keysDir: path.resolve(opts.keys ?? DEFAULT_KEYS),
-    verifiersDir: path.resolve(opts["out-verifiers"] ?? DEFAULT_VERIFIERS),
+    verifiersDir: opts["out-verifiers"] && path.resolve(opts["out-verifiers"]),
     phase1Dir: opts["phase1-dir"],
     witnessDir:
       opts.witness === undefined ? undefined : path.resolve(opts.witness),
@@ -680,6 +685,11 @@ async function main() {
     throw new Error(
       "no circuit selected: nothing was set up or checked (test circuits need both --keys and --out-verifiers)",
     );
+  for (const c of circuits.filter((x) => x.verifiers && !o.verifiersDir))
+    if (!fs.existsSync(verifiersDirOf(c, o)))
+      throw new Error(
+        `${c.name}: the verifier folder ${c.verifiers} of circuits.json does not exist`,
+      );
   const manifestFile = path.join(o.keysDir, "manifest.json");
   if (opts.check && !fs.existsSync(manifestFile))
     throw new Error(`check refused: ${manifestFile} is missing`);

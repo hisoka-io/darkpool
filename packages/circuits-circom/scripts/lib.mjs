@@ -41,11 +41,18 @@ export function readManifest(file = path.join(PKG, "circuits.json")) {
     }
     if (c.test !== undefined && typeof c.test !== "boolean")
       throw new Error(`${where}: test must be a boolean`);
+    if (c.verifiers !== undefined && typeof c.verifiers !== "string")
+      throw new Error(`${where}: verifiers must be a folder path`);
     const keys = Object.keys(c).filter(
       (k) =>
-        !["name", "main", "publicWords", "constraintCeiling", "test"].includes(
-          k,
-        ),
+        ![
+          "name",
+          "main",
+          "publicWords",
+          "constraintCeiling",
+          "test",
+          "verifiers",
+        ].includes(k),
     );
     if (keys.length)
       throw new Error(`${where}: unknown fields ${keys.join(", ")}`);

@@ -24,6 +24,7 @@ interface Entry {
   publicWords: number;
   constraintCeiling: number;
   test?: boolean;
+  verifiers?: unknown;
 }
 const TOY: Entry = {
   name: "toy_hash",
@@ -211,6 +212,13 @@ describe("setup-dev.mjs", () => {
     circuits({ ...TOY, publicWords: 4 });
     const r = setup("--check");
     expect(r.out).toMatch(/3 public words/);
+    expect(r.code).toBe(1);
+  });
+
+  it("refuses a verifier folder in circuits.json that is not a path", () => {
+    circuits({ ...TOY, verifiers: 5 });
+    const r = setup("--check");
+    expect(r.out).toMatch(/verifiers must be a folder path/);
     expect(r.code).toBe(1);
   });
 

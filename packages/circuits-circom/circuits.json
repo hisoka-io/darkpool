@@ -51,12 +51,14 @@
     {
       "name": "rule_deposit",
       "main": "circuits/main/rule_deposit.circom",
+      "verifiers": "../evm-contracts/contracts/test/rule-examples",
       "publicWords": 12,
       "constraintCeiling": 5600
     },
     {
       "name": "rule_withdraw",
       "main": "circuits/main/rule_withdraw.circom",
+      "verifiers": "../evm-contracts/contracts/test/rule-examples",
       "publicWords": 18,
       "constraintCeiling": 29948
     },

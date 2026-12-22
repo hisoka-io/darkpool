@@ -10,12 +10,10 @@ in git. The other files are written here by the setup and stay on the machine th
 From `packages/circuits-circom`, with the witness of an honest statement of each circuit in `<witnesses>/<name>.wtns`:
 
     node scripts/build.mjs
-    node scripts/setup.mjs <pool circuits> --phase1-dir <phase 1 files> --witness <witnesses>
-    node scripts/setup.mjs rule_deposit rule_withdraw --phase1-dir <phase 1 files> --witness <witnesses> \
-      --out-verifiers ../evm-contracts/contracts/test/rule-examples
+    node scripts/setup.mjs --phase1-dir <phase 1 files> --witness <witnesses>
 
-Run one setup at a time: each run rewrites the manifest. The same names and `--out-verifiers` with `--check` compare every
-file with the manifest, and `node scripts/replay.mjs` recomputes the ceremony from phase 1.
+The verifiers of the two rule circuits go to the folder `circuits.json` names for them, outside every deploy path. Run one
+setup at a time: each run rewrites the manifest. `node scripts/setup.mjs --check` compares every file with the manifest, and `node scripts/replay.mjs` recomputes the ceremony from phase 1.
 
 A setup draws new randomness, so running it again gives other keys and other verifiers. After it, in
 `packages/evm-contracts`, `npx tsx scripts/verifier-proofs.ts` makes the honest proofs again.
