@@ -316,6 +316,20 @@ async function page() {
       { shims: false, kept: null, phrase: true, tokens: ["hUSD", "hETH"] },
     );
     await plain.close();
+    const blocked = await browser.newContext();
+    await blocked.addInitScript(() => {
+      IDBFactory.prototype.open = () => {
+        throw new DOMException("The request was denied.", "SecurityError");
+      };
+    });
+    const denied = await blocked.newPage();
+    await denied.goto(at("open"));
+    expect(
+      "a browser that blocks site data",
+      (await denied.evaluate(() => window.result)).value,
+      "STORE_FAILED",
+    );
+    await blocked.close();
 
     const waiting = [];
     await context.exposeFunction(

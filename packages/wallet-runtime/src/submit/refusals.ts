@@ -25,7 +25,7 @@ export function revertData(error: unknown): string | null {
 }
 
 /** The user refused to sign: EIP-1193 `4001`, or ethers' `ACTION_REJECTED`. The account could not take the request at
- *  all: EIP-1193 `4100` (not authorised), `4200` (not supported), `4900` and `4901` (disconnected), and `-32002` (busy
+ *  all: EIP-1193 `4100` (not authorised), `4200` (not supported), `4900` and `4901` (disconnected), `-32602` (its network changed under the request) and `-32002` (busy
  *  with an earlier request). Nothing was broadcast after any of them. */
 const UNSENT_CODES: ReadonlySet<unknown> = new Set([
   4001,
@@ -35,6 +35,7 @@ const UNSENT_CODES: ReadonlySet<unknown> = new Set([
   4900,
   4901,
   -32002,
+  -32602,
 ]);
 
 /** Whether the account turned the request down before it signed, wherever a client library put the code. */

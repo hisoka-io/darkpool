@@ -303,7 +303,7 @@ describe("what the wallet says is what happened", () => {
     const { wallet, own, account } = await openSimCalls(chain, { key: KEY });
     await chain.submit(account, SIM_TOKEN, approveData(1_000n));
     // EIP-1193: 4100 the account is not authorised, 4900 disconnected, 4901 not connected to that chain.
-    for (const code of [4100, 4900, 4901]) {
+    for (const code of [4100, 4900, 4901, -32_602, -32_002]) {
       await wallet.connect({
         provider: own,
         getAddress: () => Promise.resolve(account),
