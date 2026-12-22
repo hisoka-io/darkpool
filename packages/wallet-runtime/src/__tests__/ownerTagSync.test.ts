@@ -82,6 +82,20 @@ class FixedChain extends JsonRpcProvider {
         return toBeHex(CHAIN);
       case "eth_blockNumber":
         return toBeHex(this.head);
+      case "eth_getBlockByNumber":
+        return {
+          number: params[0],
+          hash: word(BigInt(params[0] as string) + 0x1000n),
+          parentHash: word(BigInt(params[0] as string) + 0xfffn),
+          timestamp: "0x6553f100",
+          nonce: "0x0000000000000000",
+          difficulty: "0x0",
+          gasLimit: "0x1c9c380",
+          gasUsed: "0x0",
+          miner: POOL,
+          extraData: "0x",
+          transactions: [],
+        };
       case "eth_getLogs": {
         const f = params[0] as {
           address: string | string[];
@@ -149,6 +163,7 @@ class FixedChain extends JsonRpcProvider {
 }
 
 const refusingProver: ClientProver = {
+  runsOn: "device",
   deposit: () => Promise.reject(new Error("no proof is made in this test")),
   transfer: () => Promise.reject(new Error("no proof is made in this test")),
   split: () => Promise.reject(new Error("no proof is made in this test")),

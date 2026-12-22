@@ -1,6 +1,8 @@
 export * from "./errors.js";
 export * from "./config.js";
 export * from "./client.js";
+export * from "./proved.js";
+export * from "./registrations.js";
 export * from "./path.js";
 export {
   main as runCli,
@@ -8,6 +10,7 @@ export {
   signerFrom,
   readOwnerOnlyFile,
   assertChainChosen,
+  accountDepthFrom,
   RECEIPT_POLL_MS,
   RECEIPT_TIMEOUT_MS,
 } from "./cli.js";

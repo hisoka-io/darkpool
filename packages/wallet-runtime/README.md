@@ -18,9 +18,9 @@ Note discovery, restore and transaction planning live in `@hisoka/wallets` (`/st
 
 ## `@hisoka/wallet-runtime/client`
 
-`HowlClient` is a whole wallet on one pool that keeps no state of its own: each action reads the pool's history,
-restores the wallet from the seed against it (every keystore the pool trusted included), assembles the action with
-`@hisoka/wallets`, proves it with the injected `ClientProver` and lands it through `DirectSubmitter`. `runUserPath`
+`HowlClient` is a whole wallet on one pool: each action reads the pool's history, restores the wallet from the seed
+against it (every keystore the pool trusted included), assembles the action with `@hisoka/wallets`, proves it with the
+injected `ClientProver` and lands it through `DirectSubmitter`. `runUserPath`
 runs deposit, a transfer to a diversified address, split, join, withdraw and a keystore-account spend, then opens a
 second client from the seed alone and checks the restore against every note the run minted.
 `packages/evm-contracts/scripts/howl-client.ts` is the command line (`status`, `path`), with `@hisoka/prover` proving
@@ -28,3 +28,32 @@ locally; the local deploy rehearsal runs it before and after a keystore failover
 other than the local development chain (31337) only when `--chain-id` names the pool config's chain. New keystore
 accounts go on the pool's own keystore, which its spends read again when a failover ends. An action whose state another
 user's transaction moved is rebuilt on a fresh sync, up to `RACE_ATTEMPTS` times.
+
+**The prover answers, the wallet decides.** Before anything is sent, the client compares every public word of a returned
+proof with the words it computed from its own assembly (`depositStatement` and the others in `@hisoka/wallets/tx`), for
+deposits, registrations, transfers, splits, joins and withdraws. Any difference is refused as `PROOF_MISMATCH`. A
+`ClientProver` says where it runs. One with `runsOn: "remote"` needs `delegation` terms: every action then carries an
+expiry `actionLifetimeSeconds` after the synced block, within the keystore's root window, each witness passes
+`assertWitnessDelegable` before it leaves the device, and a witness that carries an account's `acc_secret` (its spends
+and its registration) leaves only with `revealAccountSecret`. A deposit asks for the token approval only after that
+comparison.
+
+**When a keystore account may be paid.** `nextAddress`, `settleAccount` and `deposit` refuse an account whose live key
+is not this wallet's, in the keystore the pool reads now or the one it reads outside a failover: its notes could not be
+spent from here. `nextAddress` and `deposit` also take an account only once its registration is settled: at or below
+the node's finalized block (`accountDepth`, default `"finalized"`; 0 on the local development chain;
+`--account-depth` on the command line). The client reads block headers for that, so a node that prunes old state serves
+it. Every keystore mutation names the keystore's one root, so a reorganisation that lets another one land first makes
+the registration revert, while a deposit or payment to the account names no keystore and still lands. A stranger can
+then take the slot, and no registration gives that account back. A final block is the depth that rules this out on
+every chain; a chain whose RPC names none takes a block count. `settleAccount` waits for that depth and, when the
+registration went off the chain, sends it again at the same slot and number, which gives the same account.
+`registerAccount` does the same before it opens the next account. The client keeps the slot and number of each
+registration it sends in `store`; pass a durable `RuntimeStore` to keep them across sessions.
+
+**Roots under traffic.** A spend proves under the pool's latest saved root that covers its note. The client saves a
+checkpoint only when the note is newer, and reads the pool again after it, so leaves other users insert around it
+change nothing. A checkpoint that fails while the tree moves is sent again, one the signer refuses is not. Every
+attempt spends the note the first one found at the named leaf: when a reorganisation puts another note there, the
+action is refused. Every transaction the client builds itself gets its gas estimate plus a quarter and 50,000 gas, a
+checkpoint the pool's checkpoint headroom on top.

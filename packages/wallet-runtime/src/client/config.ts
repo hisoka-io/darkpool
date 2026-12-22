@@ -21,6 +21,30 @@ export const LOCAL_CHAIN_ID = 31_337n;
 /** How many times one action is built, proved and sent when other users' transactions keep moving its state. */
 export const RACE_ATTEMPTS = 3;
 
+/** Gas a transaction the client sends itself gets above its estimate, a quarter plus a fixed part: a transaction that
+ *  lands first can move the state the estimate ran on. A checkpoint gets the pool's checkpoint headroom on top. */
+export const GAS_MARGIN_DIVISOR = 4n;
+export const GAS_MARGIN_FIXED = 50_000n;
+
+/** How long `settleAccount` waits for a registration to reach its depth. */
+export const SETTLE_TIMEOUT_MS = 3_600_000;
+
+/**
+ * How deep a keystore registration must be before the client gives out or pays an address of its account: at or below
+ * the node's finalized block, or that many blocks below the head.
+ */
+export type AccountDepth = "finalized" | number;
+
+/**
+ * The finalized block on every chain but the local development chain, whose one node drops no block. Every keystore
+ * mutation names the keystore's one root, so a reorganisation that lets any other one land first makes the
+ * registration revert, while a deposit or payment to its account names no keystore and still lands. A stranger can
+ * then take the slot, and no registration gives that account back. Only a final block rules this out, and how many
+ * blocks that takes is the chain's own rule, so the default is no fixed count.
+ */
+export const defaultAccountDepth = (chainId: bigint): AccountDepth =>
+  chainId === LOCAL_CHAIN_ID ? 0 : "finalized";
+
 function field(where: string, value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new ClientError("CONFIG", `${where} is not an object`, { where });

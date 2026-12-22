@@ -3,13 +3,16 @@
  * embedder wires in (packages/evm-contracts/scripts/howl-client.ts wires @hisoka/prover).
  *
  *   howl-client status --rpc <url> --pool <config.json> --seed-file <file> [signer] [--chain-id <id>]
- *                      [--log-span <blocks>]
+ *                      [--log-span <blocks>] [--account-depth <blocks>]
  *   howl-client path   --rpc <url> --pool <config.json> --seed-file <file> [signer] [--chain-id <id>] --token <erc20>
  *                      --amount <raw> [--recipient <address>] [--payee <encoded address>] [--log-span <blocks>]
- *                      [--out <report.json>]
+ *                      [--account-depth <blocks>] [--out <report.json>]
  *
  * Any chain other than the local development chain (31337) needs --chain-id naming the pool config's chain, so a
  * public-chain config never runs by default.
+ *
+ * --account-depth is how many blocks deep a keystore registration must be before its account is paid, for a chain whose
+ * RPC names no finalized block; without it that block is the depth on every chain but the local development chain.
  *
  * Signer (one of):
  *   --signer-key-file <file>  a file holding the sending account's 0x-prefixed private key (keep it mode 600, outside
@@ -30,7 +33,9 @@ import {
 import { SeedRoot } from "@hisoka/wallets/keys";
 import { type ClientProver, HowlClient } from "./client.js";
 import {
+  type AccountDepth,
   DEFAULT_LOG_SPAN,
+  defaultAccountDepth,
   LOCAL_CHAIN_ID,
   type PoolConfig,
   poolConfigFromJson,
@@ -61,6 +66,7 @@ const FLAGS = new Set([
   "recipient",
   "payee",
   "log-span",
+  "account-depth",
   "out",
   "chain-id",
 ]);
@@ -160,6 +166,17 @@ export function assertChainChosen(args: CliArgs, config: PoolConfig): void {
     );
 }
 
+/** `--account-depth`, or the chain's default. */
+export function accountDepthFrom(
+  args: CliArgs,
+  config: PoolConfig,
+): AccountDepth {
+  const text = args.flags.get("account-depth");
+  return text === undefined
+    ? defaultAccountDepth(config.chainId)
+    : Number(positiveInteger("account-depth", text));
+}
+
 /** The sending account: a key file (refused when other users can read it) or a node-held account. */
 export async function signerFrom(
   args: CliArgs,
@@ -211,6 +228,7 @@ export async function main(
     logSpanText === undefined
       ? DEFAULT_LOG_SPAN
       : Number(positiveInteger("log-span", logSpanText));
+  const accountDepth = accountDepthFrom(args, config);
   const signer = await signerFrom(args, provider);
   const open = async () =>
     HowlClient.open({
@@ -219,6 +237,7 @@ export async function main(
       config,
       seed: await SeedRoot.fromMnemonic(phrase),
       prover,
+      accountDepth,
       logSpan,
       receiptPollMs: RECEIPT_POLL_MS,
       receiptTimeoutMs: RECEIPT_TIMEOUT_MS,

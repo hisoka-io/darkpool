@@ -69,6 +69,8 @@ export async function runUserPath(
       `the path amount must be at least ${MIN_PATH_AMOUNT} raw units, got ${amount}`,
       { amount: amount.toString() },
     );
+  // Refused here rather than at step 5, once the earlier steps have landed.
+  await client.settledBlock();
   const steps: PathStep[] = [];
   const checks: string[] = [];
   const minted = new Map<bigint, MintedForWallet>();
@@ -174,6 +176,7 @@ export async function runUserPath(
   if (before.failoverUntil === null) {
     const registered = await client.registerAccount();
     step("register account", registered);
+    await client.settleAccount(registered.accountId);
     account = registered;
   } else {
     const held = HowlClient.durableAccounts(before)[0];

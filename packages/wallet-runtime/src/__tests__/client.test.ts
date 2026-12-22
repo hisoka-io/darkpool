@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { getAddress, JsonRpcProvider, Wallet } from "ethers";
 import { describe, expect, it } from "vitest";
 import {
+  accountDepthFrom,
   assertChainChosen,
   ClientError,
   parseArgs,
@@ -146,6 +147,23 @@ describe("client command line", () => {
     );
     chmodSync(seedFile, 0o604);
     expect(() => readOwnerOnlyFile("seed-file", seedFile)).toThrow(ClientError);
+  });
+
+  it("takes the account depth from --account-depth, else the chain's own", () => {
+    const config = {
+      chainId: 11155111n,
+      pool: getAddress(POOL),
+      keystore: getAddress(KEYSTORE),
+      startBlock: 0,
+    };
+    const depth = (...flags: string[]) =>
+      accountDepthFrom(parseArgs(["path", ...flags]), config);
+    expect(depth()).toBe("finalized");
+    expect(depth("--account-depth", "64")).toBe(64);
+    for (const bad of ["0", "x", "1.5"])
+      expect(() => depth("--account-depth", bad)).toThrow(
+        /--account-depth must be a positive integer/,
+      );
   });
 
   it("acts on the local chain by default and on any other chain only when --chain-id names it", () => {

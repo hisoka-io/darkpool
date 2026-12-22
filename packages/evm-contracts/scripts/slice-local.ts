@@ -130,6 +130,7 @@ class ProofClock {
 function timedProver(clock: ProofClock): ClientProver {
   const t = <W>(f: (witness: W) => Promise<ProvedStatement>) => clock.timed(f);
   return {
+    runsOn: LOCAL_PROVER.runsOn,
     deposit: t(LOCAL_PROVER.deposit),
     transfer: t(LOCAL_PROVER.transfer),
     split: t(LOCAL_PROVER.split),

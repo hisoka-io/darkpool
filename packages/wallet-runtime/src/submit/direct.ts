@@ -83,7 +83,8 @@ const USER_REJECTED_CODES: ReadonlySet<unknown> = new Set([
   "ACTION_REJECTED",
 ]);
 
-function refusedBeforeSigning(error: unknown): boolean {
+/** Whether `error`, or an error it wraps, is the user's refusal to sign. */
+export function refusedBeforeSigning(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (

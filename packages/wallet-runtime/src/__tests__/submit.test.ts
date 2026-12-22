@@ -66,6 +66,17 @@ function direct(
   };
 }
 
+/** Errors a full tree, the outflow limits and the exit queue refuse with: selector and argument words of the compiled
+ *  DarkPool ABI. */
+const POOL_REFUSALS = [
+  ["TreeReservedForExits", "0xbc9ed2fc", 0],
+  ["DailyOutflowLimitReached", "0xe5e2776c", 3],
+  ["InstantOutflowSpent", "0x94cc0bbb", 3],
+  ["ExitQueueUnset", "0xcfd78450", 0],
+  ["SecondProofRequired", "0xb8f12432", 1],
+  ["SecondProofSuspended", "0xfd3aff5b", 1],
+] as const;
+
 describe("direct submitter", () => {
   it("sends the estimate plus the checkpoint headroom at the pool's leaf count as the gas limit", async () => {
     const sent: PoolCall[] = [];
@@ -144,6 +155,24 @@ describe("direct submitter", () => {
     });
     expect(sent).toBe(0);
     expect(calls[0]!.params[1]).toBe("latest");
+  });
+
+  it("names each error a full tree or the outflow limits refuse with", async () => {
+    const WORD = "00".repeat(32);
+    for (const [errorName, selector, words] of POOL_REFUSALS) {
+      const { submitter } = direct({
+        eth_call: () => {
+          throw Object.assign(new Error("execution reverted"), {
+            code: 3,
+            data: selector + WORD.repeat(words),
+          });
+        },
+      });
+      expect(await submitter.submit(CALL, CONTEXT)).toMatchObject({
+        status: "not-sent",
+        errorName,
+      });
+    }
   });
 
   it("finds the revert payload nested where client libraries put it", async () => {

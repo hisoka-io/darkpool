@@ -8,7 +8,8 @@
  *     (--signer-key-file <file> | --unlocked <address>)
  *   npx tsx scripts/howl-client.ts path --rpc <url> --pool <config.json> --seed-file <file> \
  *     (--signer-key-file <file> | --unlocked <address>) --token <erc20> --amount <raw units> \
- *     [--recipient <address>] [--payee <encoded address>] [--log-span <blocks>] [--out <report.json>]
+ *     [--recipient <address>] [--payee <encoded address>] [--log-span <blocks>] [--account-depth <blocks>] \
+ *     [--out <report.json>]
  *
  * Flags are described in packages/wallet-runtime/src/client/cli.ts.
  */
@@ -23,6 +24,7 @@ import {
 import { type ClientProver, runCli } from "@hisoka/wallet-runtime/client";
 
 export const LOCAL_PROVER: ClientProver = {
+  runsOn: "device",
   deposit: proveDeposit,
   transfer: proveTransfer,
   split: proveSplit,
