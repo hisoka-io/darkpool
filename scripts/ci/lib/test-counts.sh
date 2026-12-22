@@ -2,8 +2,10 @@
 # Exact test counts the CI step scripts enforce. A suite that gains, loses or skips a test fails CI until its number
 # here changes in the same reviewed commit, so a dropped or skipped test cannot pass silently.
 
-# vitest suites, by directory under packages/ (scripts/ci/test-package.sh).
+# vitest suites, by directory under packages/ (scripts/ci/test-package.sh; circuits-circom through
+# scripts/ci/circom-suite.sh).
 declare -A VITEST_PASSED=(
+  [circuits-circom]=1748
   [howl-protocol]=122
   [wallets]=478
   [adaptors]=68
@@ -49,7 +51,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=1234
+  [test:fast]=1235
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
@@ -65,6 +67,6 @@ declare -A GAS_BENCH_PASSING=(
 )
 FORGE_INVARIANT_TESTS=201
 # Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
-REHEARSAL_FLOW_CHECKS=276
+REHEARSAL_FLOW_CHECKS=302
 # Checks rehearse-local-wallets.ts records on the same deployment.
-REHEARSAL_WALLET_CHECKS=56
+REHEARSAL_WALLET_CHECKS=58

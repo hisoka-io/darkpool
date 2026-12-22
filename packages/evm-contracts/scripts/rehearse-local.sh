@@ -14,6 +14,10 @@
 #   (scripts/rehearse-local-failover.ts), then the path again, restoring the first run's keystore account from both
 #   keystores and spending under the successor. Real verifiers and real proofs from the prover.
 #
+# Needs two things git does not hold: the proving keys of packages/circuits-circom/keys/manifest.json (written by the
+# setup on the machine that ran it; a new setup gives other keys than the committed verifiers check) and the prover
+# binary built from packages/circuits-circom/prover. So a clean clone runs this only after those are put in place.
+#
 # Every key is derived from the public anvil development mnemonic. The deployment is ephemeral, so deploy.ts asks for
 # no private backup.
 # Every hardhat step runs under `env -i` with an explicit variable list, so nothing from the operator's shell or

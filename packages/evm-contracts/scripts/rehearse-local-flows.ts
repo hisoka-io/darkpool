@@ -39,6 +39,9 @@
  *  18. the main-door hold on the standing declaration: raised by anyone, the pool paused under it, governance's
  *      unpause refused while it stands (past any exit hold it brought), ended by governance's release through Gov
  *      Safe -> Timelock, and the released declaration refused a second hold.
+ * Before each proven entry of flows 1 to 8 lands (deposit, transfer, withdraw, split, join, keystore register and
+ * rotate, posting completion and each side of the swap), the same call is refused with InvalidProof for one changed
+ * proof byte and for one changed statement word.
  * At the end no escrow is open and the pool's balance of each asset equals its unspent notes. Every check compares
  * chain state with the expected value and throws on the first mismatch, so the run exits non-zero. Run by
  * scripts/rehearse-local.sh after deploy.ts.
@@ -57,6 +60,7 @@ import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import {
   Interface,
+  type BytesLike,
   type ContractTransactionReceipt,
   type ContractTransactionResponse,
   type Result,
@@ -465,10 +469,43 @@ async function refusedSafeCall(
   check(`${label}: Safe nonce unchanged`, await nonceOf(), before);
 }
 
-const CIRCUIT_REFUSED = "refused by the circuit";
+/**
+ * The two refusals a proven entry owes before it lands: `call` reverts InvalidProof for the proof with its last byte
+ * changed, and again for the honest proof with statement word `word` changed. A word is picked that no check of the
+ * contract reads before the verifier.
+ */
+export async function provenOnly(
+  label: string,
+  iface: Interface,
+  made: { proof: BytesLike; publicInputs: readonly string[] },
+  word: number,
+  call: (proof: string, publicInputs: string[]) => Promise<unknown>,
+): Promise<void> {
+  const flipped = ethers.getBytesCopy(made.proof);
+  flipped[flipped.length - 1] ^= 1;
+  check(
+    `${label}: one changed proof byte refused with`,
+    (
+      await revertName(
+        call(ethers.hexlify(flipped), [...made.publicInputs]),
+        iface,
+      )
+    ).name,
+    "InvalidProof",
+  );
+  const words = [...made.publicInputs];
+  words[word] = b32(BigInt(words[word]) ^ 1n);
+  check(
+    `${label}: statement word ${word} changed refused with`,
+    (await revertName(call(ethers.hexlify(made.proof), words), iface)).name,
+    "InvalidProof",
+  );
+}
+
+export const CIRCUIT_REFUSED = "refused by the circuit";
 
 /** Whether `attempt` (a proof) is refused by its circuit; any other failure is a mismatch. */
-async function circuitRefusal(
+export async function circuitRefusal(
   attempt: () => Promise<unknown>,
 ): Promise<string> {
   try {
@@ -917,6 +954,9 @@ async function main(): Promise<void> {
   const [deposit, depositMs] = await timed(() =>
     rp.depositProof(aliceKey, DEPOSIT),
   );
+  await provenOnly("deposit", iface, deposit.proof, 3, (proof, words) =>
+    pool.connect(alice).deposit.staticCall(proof, words, OPEN_CONTEXT),
+  );
   const depositLanded = await landTx(
     "deposit",
     pool
@@ -937,6 +977,16 @@ async function main(): Promise<void> {
   console.log("2. Private transfer");
   const [transfer, transferMs] = await timed(() =>
     rp.transferProof(aliceNote, bobKey, TRANSFER),
+  );
+  await provenOnly(
+    "privateTransfer",
+    iface,
+    transfer.proof,
+    6,
+    (proof, words) =>
+      pool
+        .connect(alice)
+        .privateTransfer.staticCall(proof, words, OPEN_CONTEXT),
   );
   const transferLanded = await landTx(
     "privateTransfer",
@@ -979,6 +1029,11 @@ async function main(): Promise<void> {
       recipient: bob.address,
     }),
   );
+  await provenOnly("withdraw", iface, withdraw.proof, 8, (proof, words) =>
+    pool
+      .connect(bob)
+      .withdraw.staticCall(proof, words, OPEN_CONTEXT, ethers.ZeroHash),
+  );
   const withdrawLanded = await landTx(
     "withdraw",
     withdrawTx(pool, bob, withdraw.proof),
@@ -1009,6 +1064,9 @@ async function main(): Promise<void> {
 
   console.log("4. Split, then join");
   const [split, splitMs] = await timed(() => rp.splitProof(aliceNote, SPLIT));
+  await provenOnly("split", iface, split.proof, 6, (proof, words) =>
+    pool.connect(alice).split.staticCall(proof, words, OPEN_CONTEXT),
+  );
   const splitLanded = await landTx(
     "split",
     pool
@@ -1035,6 +1093,9 @@ async function main(): Promise<void> {
   const [lower, higher] =
     halves[0].index < halves[1].index ? halves : [halves[1], halves[0]];
   const [join, joinMs] = await timed(() => rp.joinProof(lower, higher));
+  await provenOnly("join", iface, join.proof, 6, (proof, words) =>
+    pool.connect(alice).join.staticCall(proof, words, OPEN_CONTEXT),
+  );
   const joinLanded = await landTx(
     "join",
     pool
@@ -1087,6 +1148,13 @@ async function main(): Promise<void> {
       spendKey: accountKey.ak,
       recoveryKey,
     }),
+  );
+  await provenOnly(
+    "keystore register",
+    keystore.interface,
+    registration,
+    3,
+    (proof, words) => keystore.register.staticCall(proof, words),
   );
   await landTx(
     "keystore register",
@@ -1184,6 +1252,9 @@ async function main(): Promise<void> {
         signature,
         newCommit,
       }),
+    );
+    await provenOnly(step, keystore.interface, proof, 6, (changed, words) =>
+      keystore.rotate.staticCall(changed, words),
     );
     await landTx(
       step,
@@ -1391,6 +1462,18 @@ async function main(): Promise<void> {
     (await balanceOf(poolAddr)) - poolBeforeEscrow,
     POSTED,
   );
+  await provenOnly(
+    "completePosting",
+    iface,
+    firstPosting.posted,
+    4,
+    (proof, publicInputs) =>
+      pool.completePosting.staticCall(firstPosting.terms, POSTED, {
+        ...firstPosting.posted,
+        proof,
+        publicInputs,
+      }),
+  );
   const completion = await landTx(
     "completePosting",
     pool.completePosting(firstPosting.terms, POSTED, firstPosting.posted),
@@ -1507,6 +1590,29 @@ async function main(): Promise<void> {
       { rp, settlement },
       { taker: takerNote, maker: makerNote, solver, ...SWAP },
     ),
+  );
+  await provenOnly(
+    "Kage settleSwap, taker side",
+    iface,
+    swap.taker,
+    SIDE.change,
+    (proof, publicInputs) =>
+      settlement.settleSwap.staticCall(
+        { ...swap.taker, proof, publicInputs },
+        swap.maker,
+      ),
+  );
+  await provenOnly(
+    "Kage settleSwap, maker side",
+    iface,
+    swap.maker,
+    SIDE.change,
+    (proof, publicInputs) =>
+      settlement.settleSwap.staticCall(swap.taker, {
+        ...swap.maker,
+        proof,
+        publicInputs,
+      }),
   );
   const settled = await landTx(
     "Kage settleSwap",

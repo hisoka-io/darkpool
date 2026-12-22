@@ -10,8 +10,10 @@
  *      maker's side is submitted first, the settled pair is refused a second time, all three wallets are restored
  *      from their phrases and each trader spends a restored settlement note,
  *   3. a 2-of-3 group whose members hold phrases of their own: the creation posted on the deployed board, a payment to
- *      the group's address, each member's restore of the group and its note from phrase and chain, one member alone
- *      refused, and a withdraw by each of two different quorums,
+ *      the group's address, each member's restore of the group's viewing key and note from phrase and chain (the
+ *      signing shares stay in this process and the spends are built by the test helper), one member alone refused by
+ *      the wallet and a withdraw signed with one share refused by the circuit, and a withdraw by each of two
+ *      different quorums,
  *   4. a compliance key change through Gov Safe -> Timelock with a proof of the new key: refused without that proof
  *      and to the guardian, the previous key accepted during its overlap and refused after it, a second change refused
  *      inside the overlap, and notes minted under the previous key spent, one of them by a wallet restored from its
@@ -61,7 +63,7 @@ import {
   type SignedPaymentRequest,
   type SpendingKey,
 } from "@hisoka/wallets/keys";
-import { fixedBase, pointFromX } from "@hisoka/wallets/note";
+import { fixedBase, pointFromX, schnorrSignHedged } from "@hisoka/wallets/note";
 import {
   ComplianceKeyRing,
   DepositLane,
@@ -116,10 +118,12 @@ import { assertLocalChain } from "./gov/install-safe-stack";
 import { loadOwnerKeys, readJsonObject, requireEnv } from "./gov/safe";
 import { LOCAL_PROVER } from "./howl-client";
 import {
+  CIRCUIT_REFUSED,
   RehearsalMismatch,
   chainNow,
   check,
   checks,
+  circuitRefusal,
   mined,
   revertName,
   stringField,
@@ -627,17 +631,19 @@ async function main(): Promise<void> {
   );
   const [takerChange, takerReceived] = restoredTrades.taker;
   const [makerChange, makerReceived] = restoredTrades.maker;
+  const giveId = assetIdOf(giveAddr, chainId);
+  const wantId = assetIdOf(wantAddr, chainId);
   check(
-    "each side holds what the terms leave it",
+    "each side holds what the terms leave it, in the terms' assets",
     [takerChange, takerReceived, makerChange, makerReceived]
-      .map((n) => n.note.value)
-      .join(" "),
+      .map((n) => `${n.note.value} of ${n.note.assetId}`)
+      .join(", "),
     [
-      SWAP.takerDeposit - SWAP.give - SWAP.takerFee,
-      SWAP.want,
-      SWAP.makerDeposit - SWAP.want - SWAP.makerFee,
-      SWAP.give,
-    ].join(" "),
+      `${SWAP.takerDeposit - SWAP.give - SWAP.takerFee} of ${giveId}`,
+      `${SWAP.want} of ${wantId}`,
+      `${SWAP.makerDeposit - SWAP.want - SWAP.makerFee} of ${wantId}`,
+      `${SWAP.give} of ${giveId}`,
+    ].join(", "),
   );
   const solverRestored = await restoredFrom(solverPhrase);
   check(
@@ -825,6 +831,25 @@ async function main(): Promise<void> {
     loneRefusal = error.reason;
   }
   check("one member alone signing for the group", loneRefusal, "BAD_SIGNATURE");
+  const loneNote = await memberRestores(0);
+  check(
+    "a withdraw of the group's note signed with one member's share",
+    await circuitRefusal(async () =>
+      rp.withdrawProof({
+        input: {
+          note: loneNote.note.note,
+          index: loneNote.note.leafIndex,
+          owner: {
+            ...(await groupSpender(loneNote.membership, created.keys, [1n])),
+            signer: (m) => schnorrSignHedged(created.keys[0].share, m),
+          },
+        },
+        value: GROUP_SPEND,
+        recipient: freshRecipient(),
+      }),
+    ),
+    CIRCUIT_REFUSED,
+  );
   let groupLeft = GROUP_PAYMENT;
   for (const [member, quorum] of [
     [2, [1n, 3n]],
@@ -1007,10 +1032,11 @@ async function main(): Promise<void> {
     await give.balanceOf(oldNoteRecipient),
     ROTATION_SPEND,
   );
+  const [keyNowX, keyNowY] = await pool.complianceKey();
   check(
-    "its change is minted under the new key",
-    oldSpend.change.note.cMintX,
-    nextKey.x,
+    "its change is minted under the key the pool holds now",
+    `${BigInt(oldSpend.proof.publicInputs[4])} ${BigInt(oldSpend.proof.publicInputs[5])}`,
+    `${keyNowX} ${keyNowY}`,
   );
   const makerAfter = await restoredFrom(makerPhrase);
   const makerHeld = only(

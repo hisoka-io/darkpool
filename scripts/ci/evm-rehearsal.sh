@@ -2,6 +2,8 @@
 # Fresh-deploy rehearsal on a local anvil chain: the Safes, the compliance ceremony, deploy.ts and every user and
 # emergency flow with real proofs, then wallets restored from their phrases (packages/evm-contracts/scripts/rehearse-local.sh).
 # The check counts are pinned, so a dropped or bypassed check fails the step.
+# Runs where the proving keys of packages/circuits-circom/keys/manifest.json and the prover binary are present; they
+# are not in git, so a hosted runner needs them provisioned first.
 set -euo pipefail
 # shellcheck source=scripts/ci/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
