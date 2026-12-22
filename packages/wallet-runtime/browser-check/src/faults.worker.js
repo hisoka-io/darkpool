@@ -8,8 +8,17 @@ import {
 import { BrowserProver } from "@hisoka/prover/browser";
 import { noirWasm } from "./noir.js";
 
-const { rpcUrls, rows, relayer, fullDisk } = JSON.parse(self.name || "{}");
-const network = rpcUrls ? { ...HOWL_SEPOLIA, rpcUrls } : HOWL_SEPOLIA;
+const { rpcUrls, rows, relayer, fullDisk, big } = JSON.parse(self.name || "{}");
+const network = {
+  ...HOWL_SEPOLIA,
+  ...(rpcUrls ? { rpcUrls } : {}),
+  ...(big
+    ? {
+        config: { ...big.config, chainId: BigInt(big.config.chainId) },
+        tokens: big.tokens,
+      }
+    : {}),
+};
 const prover = new BrowserProver({
   noirWasm,
   srsHosts: [`${self.location.origin}/srs`],
