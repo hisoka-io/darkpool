@@ -66,8 +66,8 @@ interface IPoolGuards {
     /// @notice The second verifier that recorded `word`, or zero. A record counts only while that verifier is live.
     function secondProof(bytes32 word) external view returns (address);
 
-    /// @notice keccak256(abi.encode(circuitId, publicInputs)) mod the BLS12-381 scalar field: the word a second proof of
-    ///         that exit attests.
+    /// @notice keccak256(abi.encode(circuitId, publicInputs)) mod the BLS12-381 scalar field: the word a second proof
+    ///         of that exit attests.
     function secondProofWord(
         uint256 circuitId,
         bytes32[] calldata publicInputs
