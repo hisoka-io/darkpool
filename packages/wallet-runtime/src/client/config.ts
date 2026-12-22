@@ -56,6 +56,15 @@ export const REORG_BLOCKS = 64;
 /** Reads that go on after an action was seen, so that the last one does not mark the block it landed in. */
 export const LOOKS_AFTER = 3;
 
+/** How long the public account's own node may take over one request. */
+export const OWN_NODE_TIMEOUT_MS = 30_000;
+
+/** How long a file of older rows may take before the wallet reads the chain alone. */
+export const ROWS_TIMEOUT_MS = 15_000;
+
+/** Reads of a head that trails before the other node is asked. */
+export const TRAILING_READS = 5;
+
 /** Gas above the estimate for a call whose cost moves with other people's notes, in percent. */
 export const GAS_MARGIN_PERCENT = 25n;
 

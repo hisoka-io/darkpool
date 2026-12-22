@@ -218,7 +218,9 @@ export class BrowserProver {
         hosts,
       ),
       pinnedFile("g2.dat", 128, SRS_G2_SHA256, hosts),
-      this.#options.noirWasm(),
+      within(this.#options.noirWasm(), this.#answerMs, () =>
+        noAnswer("the circuit files", this.#answerMs),
+      ),
     ]);
     const threads =
       this.#options.threads ??

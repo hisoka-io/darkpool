@@ -16,6 +16,8 @@ export const CLIENT_ERROR_CODES = [
   "INSUFFICIENT_FUNDS",
   "BAD_INPUT",
   "EARLIER_LANDED",
+  "NO_GAS",
+  "PROVER",
 ] as const;
 
 export type ClientErrorCode = (typeof CLIENT_ERROR_CODES)[number];
@@ -26,10 +28,13 @@ export type ClientErrorCode = (typeof CLIENT_ERROR_CODES)[number];
  *  another network, and nothing was sent. `ACTION_OPEN`: another action runs, or one sent earlier may still land.
  *  `UNCONFIRMED`: the action was sent and its result is not known yet. `NO_ACCOUNT`: the wallet has no public account to
  *  send from. `DECLINED`: the user declined the transaction, and nothing was sent. `ABOVE_LIMIT`: the pool takes or pays
- *  out less than that. `EARLIER_LANDED`: an action whose result was unknown has landed, so a repeat was held back. */
+ *  out less than that. `EARLIER_LANDED`: an action whose result was unknown has landed, so a repeat was held back. `NO_GAS`: the
+ *  public account cannot pay the fee. `PROVER`: the proof was not made, and nothing was sent. */
 export class ClientError extends Error {
   readonly code: ClientErrorCode;
   readonly context: Readonly<Record<string, string>>;
+  /** The message without its code, for a person to read. */
+  readonly sentence: string;
 
   constructor(
     code: ClientErrorCode,
@@ -40,6 +45,7 @@ export class ClientError extends Error {
     super(`${code}: ${message}`, cause === undefined ? undefined : { cause });
     this.name = "ClientError";
     this.code = code;
+    this.sentence = message;
     this.context = Object.freeze({ ...context });
   }
 }

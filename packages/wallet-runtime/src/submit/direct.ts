@@ -163,7 +163,8 @@ export class DirectSubmitter implements SubmitterPort {
     try {
       txHash = await this.deps.sendTransaction({ ...call, gas });
     } catch (cause) {
-      if (isDeclined(cause)) {
+      // No node takes a transaction its sender cannot pay for.
+      if (isDeclined(cause) || /insufficient funds/i.test(nodeReason(cause))) {
         return {
           status: "not-sent",
           stage: "send",

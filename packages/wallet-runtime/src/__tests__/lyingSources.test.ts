@@ -321,6 +321,28 @@ describe("a read node that lies", () => {
     },
   );
 
+  it("is not believed when it offers a saved root older than the last one in the log", async () => {
+    const chain = await SimChain.start();
+    const reads = new LyingNode(chain);
+    const { wallet } = await openSimCalls(chain, { provider: reads });
+    await wallet.shield("hUSD", 100n);
+    await saveRoot(chain);
+    const [older] = (await savedRoots(chain)).slice(-1);
+    await chain.foreignDeposit(1);
+    await saveRoot(chain);
+    reads.lie = (method, params) =>
+      isView("latestCheckpoint", method, params)
+        ? DARK_POOL_INTERFACE.encodeFunctionResult("latestCheckpoint", [
+            older.root,
+            older.leafCount,
+            older.savedAt,
+          ])
+        : undefined;
+    await expect(wallet.cashOut("hUSD", 40n, fresh())).rejects.toMatchObject({
+      code: "NODE_INCOMPLETE",
+    });
+  });
+
   it("cannot name the contract a page is told to release a payout on", async () => {
     const chain = await SimChain.start();
     const reads = new LyingNode(chain);

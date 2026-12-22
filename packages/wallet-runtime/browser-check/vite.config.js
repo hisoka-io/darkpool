@@ -40,6 +40,10 @@ export const howl = {
         find: "@hisoka/wallet-runtime/page",
         replacement: built("wallet-runtime/dist/page.js"),
       },
+      {
+        find: "@hisoka/wallet-runtime/fake",
+        replacement: built("wallet-runtime/dist/fake.js"),
+      },
       { find: /^@noir-lang\/(acvm_js|noirc_abi)/, replacement: `${NOIR}/$1` },
     ],
   },

@@ -27,7 +27,7 @@ import {
 import { ClientError } from "./errors.js";
 import { nextStep } from "./nextStep.js";
 import type { OutflowRoom } from "./limits.js";
-import type { Landing, News, OpenAction, QueuedPayout } from "./rows.js";
+import type { Landing, OpenAction, QueuedPayout } from "./rows.js";
 
 /** A token the pool takes, as a page shows it. */
 export interface WalletToken {
@@ -189,7 +189,6 @@ export class HowlWallet implements WalletCalls {
     const wallet: HowlWallet = new HowlWallet(
       await HowlClient.open({
         ...rest,
-        keepNews: true,
         progress: (at) => {
           if (SENDS.has(at.step)) wallet.#sent++;
           tell(at);
@@ -220,7 +219,7 @@ export class HowlWallet implements WalletCalls {
   }
 
   async balance(): Promise<WalletBalance> {
-    const state = await this.client.sync();
+    const state = await this.client.sync(undefined, true);
     const notes = plannable(state);
     const cMintX = mintKeyX(state);
     return {
@@ -297,7 +296,7 @@ export class HowlWallet implements WalletCalls {
   }
 
   async pending(): Promise<PendingAction | null> {
-    const last = await this.client.settle();
+    const last = await this.client.settle(true);
     if (last === null) return null;
     const call = callOf(last.action);
     if (last.now !== "open")
@@ -375,8 +374,7 @@ export class HowlWallet implements WalletCalls {
     );
   }
 
-  /** One call at a time, all of it from the account connected when it was asked for. What it sent is told by its answer;
-   *  when it fails, only the steps inside the wallet are, and the rest stays for `pending`. */
+  /** One call at a time, all of it from the account connected when it was asked for. */
   async #alone<T>(
     what: string,
     run: (last: Awaited<ReturnType<HowlClient["settle"]>>) => Promise<T>,
@@ -390,21 +388,9 @@ export class HowlWallet implements WalletCalls {
     this.#running = what;
     this.#sent = 0;
     const release = this.client.holdAccount();
-    let before: readonly News[] = [];
-    const isNew = (n: News): boolean =>
-      !before.some((b) => b.action.call.data === n.action.call.data);
     try {
-      // What the chain did with earlier actions is news from before this call, and stays news until told.
-      const last = await this.client.settle();
-      before = await this.client.news();
-      const answer = await run(last);
-      await this.client.told((await this.client.news()).filter(isNew));
-      return answer;
+      return await run(await this.client.settle());
     } catch (cause) {
-      const steps = (await this.client.news()).filter(
-        (n) => isNew(n) && n.action.internal && n.landing !== null,
-      );
-      if (this.#sent > 0) await this.client.told(steps);
       throw this.#plain(cause);
     } finally {
       release();
@@ -605,6 +591,11 @@ export class HowlWallet implements WalletCalls {
   }
 
   async #payee(to: string): Promise<PaymentAddress> {
+    if (isAddress(to.trim()))
+      throw new ClientError(
+        "BAD_INPUT",
+        "that is a public address; `pay` takes a payment address that starts with hiso1, and `cashOut` pays a public one",
+      );
     let payee: PaymentAddress;
     try {
       payee = await decodeAddress(to.trim());

@@ -3,6 +3,7 @@ import { Wallet } from "ethers";
 import { describe, expect, it } from "vitest";
 import {
   type AccountSigner,
+  link,
   type Port,
   serveWallet,
   type WalletCalls,
@@ -155,6 +156,61 @@ describe("a page and its wallet in a worker", () => {
   });
 });
 
+describe("a worker that goes silent", () => {
+  const silent = (): {
+    worker: Parameters<typeof openPageWallet>[0]["worker"];
+    ended: () => boolean;
+  } => {
+    let ended = false;
+    return {
+      ended: () => ended,
+      worker: {
+        postMessage: () => undefined,
+        addEventListener: () => undefined,
+        terminate: () => {
+          ended = true;
+        },
+      },
+    };
+  };
+
+  it("is ended and told, also when it never opened the wallet", async () => {
+    const { worker, ended } = silent();
+    await expect(
+      openPageWallet({
+        phrase: "",
+        worker,
+        heartbeat: { everyMs: 10, silentMs: 50 },
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFIG",
+      sentence: expect.stringMatching(/does not answer/) as string,
+    });
+    expect(ended()).toBe(true);
+  });
+
+  it("is told from one that works on a long call", async () => {
+    const { port1, port2 } = new MessageChannel();
+    const slow = link(
+      port1 as unknown as Port,
+      () => new Promise((resolve) => setTimeout(() => resolve("done"), 300)),
+    );
+    let lost = false;
+    const page = link(port2 as unknown as Port, () => null, {
+      everyMs: 10,
+      silentMs: 50,
+      lost: () => {
+        lost = true;
+      },
+    });
+    expect(await page.ask("anything")).toBe("done");
+    expect(lost).toBe(false);
+    slow.break(new Error("over"));
+    port1.close();
+    port2.close();
+  });
+});
+
 /** What a page may count on, held to the wallet, to the wallet in a worker and to the stand-in alike. */
 const SAME: Record<
   string,
@@ -174,6 +230,7 @@ const SAME: Record<
     const wallet = new FakeWallet({
       tokens: [SIM_HUSD],
       stepMs: 0,
+      spendsBy: "relayer",
       progress: (at) => told.push(at),
     });
     return Promise.resolve({ wallet, told });
@@ -261,6 +318,28 @@ describe("the stand-in", () => {
       expect(await wallet.pending()).toBeNull();
     }
     expect((await wallet.balance()).tokens[0].total).toBe(45n);
+    wallet.leaveOpen();
+    await wallet.cashOut("hUSD", 5n, PAYOUT).catch(() => undefined);
+    wallet.settle(true);
+    await expect(wallet.cashOut("hUSD", 5n, PAYOUT)).rejects.toMatchObject({
+      code: "EARLIER_LANDED",
+    });
+    await wallet.cashOut("hUSD", 5n, PAYOUT);
+    wallet.fail("ABOVE_LIMIT");
+    await expect(wallet.cashOut("hUSD", 5n, PAYOUT)).rejects.toMatchObject({
+      sentence: "the stand-in was told to fail here",
+      context: {
+        limit: "daily",
+        max: expect.stringMatching(/^\d+$/) as string,
+      },
+    });
+    for (let i = 0; i < 20; i++) await wallet.newAddress();
+    await expect(wallet.newAddress()).rejects.toMatchObject({
+      code: "ADDRESS_LIMIT",
+    });
+    wallet.receive("hUSD", 7n);
+    await wallet.newAddress();
+    await wallet.close();
     const slow = new FakeWallet({
       holds: { hUSD: 9_000_000n },
       stepMs: 0,

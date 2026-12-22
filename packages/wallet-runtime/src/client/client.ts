@@ -73,7 +73,7 @@ import {
   type RuntimeStore,
 } from "../store/runtimeStore.js";
 import { SealedStore, walletIdOf } from "../store/sealedStore.js";
-import { DirectSubmitter, isDeclined } from "../submit/direct.js";
+import { DirectSubmitter, isDeclined, revertData } from "../submit/direct.js";
 import { type PoolStatement, preparePoolCall } from "../submit/poolCall.js";
 import type { SubmissionOutcome, SubmitterPort } from "../submit/ports.js";
 import {
@@ -84,11 +84,14 @@ import {
   GAS_MARGIN_PERCENT,
   HISTORY_READS,
   LOOKS_AFTER,
+  OWN_NODE_TIMEOUT_MS,
   type PoolConfig,
   RACE_ATTEMPTS,
   REORG_BLOCKS,
   SOURCE_TIMEOUT_MS,
+  ROWS_TIMEOUT_MS,
   SOURCE_TRAIL_BLOCKS,
+  TRAILING_READS,
 } from "./config.js";
 import { nodeReason } from "../errors.js";
 import { ClientError } from "./errors.js";
@@ -104,6 +107,7 @@ import {
 import { PoolLimits } from "./limits.js";
 import { ReadNodes } from "./nodes.js";
 import { landingIn } from "./landing.js";
+import { sendFrom } from "./sendFrom.js";
 import {
   type Landing,
   type News,
@@ -187,13 +191,11 @@ export interface AccountSigner {
     readonly data: string;
     readonly chainId: bigint;
     readonly gasLimit?: bigint;
-  }): Promise<{
-    readonly hash: string;
-    wait(
-      confirms: number,
-      timeoutMs: number,
-    ): Promise<TransactionReceipt | null>;
-  }>;
+  }): Promise<{ readonly hash: string }>;
+  /** Hands the transaction over and gives its hash at once (an ethers `JsonRpcSigner` has it). */
+  sendUncheckedTransaction?(
+    tx: Parameters<AccountSigner["sendTransaction"]>[0],
+  ): Promise<string>;
 }
 
 export interface ClientDeps {
@@ -221,8 +223,6 @@ export interface ClientDeps {
   readonly nodeTimeoutMs?: number;
   /** The device's time in unix seconds; its own clock unless set. */
   readonly clock?: () => number;
-  /** Keeps every result until `told`, for a caller that has to pass it on before it may be forgotten. */
-  readonly keepNews?: boolean;
   /** The widest block range one log read asks for; halved for a node that refuses it. */
   readonly logSpan: number;
   readonly receiptPollMs: number;
@@ -341,6 +341,35 @@ const UNAPPROVED: ReadonlySet<string | undefined> = new Set([
   "SafeERC20FailedOperation",
 ]);
 
+/** The places of a deposit's amount and token in its public inputs. */
+const DEPOSIT_VALUE_WORD = 5;
+const DEPOSIT_ASSET_WORD = 6;
+
+/** `answer`, or a failure when it takes longer than `ms`. */
+function inTime<T>(answer: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    answer,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`${what}: no answer within ${ms} ms`)),
+        ms,
+      );
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+const lacksGas = (cause: unknown): boolean =>
+  (cause as { code?: unknown } | null)?.code === "INSUFFICIENT_FUNDS" ||
+  /insufficient funds/i.test(nodeReason(cause));
+const noGas = (what: string, cause?: unknown): ClientError =>
+  new ClientError(
+    "NO_GAS",
+    `${what}: your account has too little ETH for the network fee, and nothing was sent`,
+    { step: what },
+    cause,
+  );
+
 const outcomeText = (o: SubmissionOutcome): string =>
   `${o.status}${"detail" in o ? `: ${o.detail}` : ""}${"reason" in o ? `: ${o.reason}` : ""}`;
 
@@ -387,6 +416,8 @@ export class HowlClient {
   /** The highest block an action of this wallet landed in: a sync reads at least to it. */
   #landedThrough = 0;
   #issuing: Promise<unknown> = Promise.resolve();
+  /** The action handed to the account now. */
+  #sending: PoolStatement = "deposit";
   /** The account a caller holds on to for a row of calls. */
   #held: { readonly account: OwnAccount | null } | null = null;
   /** The action this session is running: one at a time. */
@@ -470,15 +501,17 @@ export class HowlClient {
       from,
       node,
       direct: new DirectSubmitter({
-        rpc: (method, params) => node.send(method, [...params]),
+        rpc: (method, params) =>
+          this.#ownAnswer(node.send(method, [...params]), method),
         from,
         sendTransaction: async (call) => {
-          const { hash } = await signer.sendTransaction({
+          const hash = await sendFrom(signer, {
             to: call.to,
             data: call.data,
             chainId,
             ...(call.gas === undefined ? {} : { gasLimit: call.gas }),
           });
+          this.#tell({ step: "confirming", action: this.#sending });
           // Before the wait for its block, which a reload may cut short.
           await this.#rows.update({ call }, { txHash: hash });
           return hash;
@@ -499,11 +532,12 @@ export class HowlClient {
   async accountBalance(token: string): Promise<bigint> {
     const own = this.#own();
     await this.#requireOwnNetwork(own);
-    return (await new Contract(
-      getAddress(token),
-      ERC20_ABI,
-      own.node,
-    ).getFunction("balanceOf")(own.from)) as bigint;
+    return this.#ownAnswer(
+      new Contract(getAddress(token), ERC20_ABI, own.node).getFunction(
+        "balanceOf",
+      )(own.from) as Promise<bigint>,
+      "the account's balance",
+    );
   }
 
   get sender(): string {
@@ -546,9 +580,30 @@ export class HowlClient {
     this.#deps.progress?.(at);
   }
 
+  /** An answer of the public account's own node. A contract's revert passes as it is. */
+  async #ownAnswer<T>(answer: Promise<T>, what: string): Promise<T> {
+    const ms = this.#deps.nodeTimeoutMs ?? OWN_NODE_TIMEOUT_MS;
+    try {
+      return await inTime(answer, ms, what);
+    } catch (cause) {
+      if (revertData(cause) !== null || lacksGas(cause)) throw cause;
+      throw new ClientError(
+        "CHAIN_STATE",
+        `your account's node does not answer (${nodeReason(cause)}); check the connection and try again`,
+        { request: what },
+        cause,
+      );
+    }
+  }
+
   /** Refuses to send while the wallet's own account sits on another network than the pool's. */
   async #requireOwnNetwork(own: OwnAccount): Promise<void> {
-    const chainId = BigInt((await own.node.send("eth_chainId", [])) as string);
+    const chainId = BigInt(
+      (await this.#ownAnswer(
+        own.node.send("eth_chainId", []),
+        "the account's network",
+      )) as string,
+    );
     if (chainId !== this.#deps.config.chainId)
       throw new ClientError(
         "WRONG_NETWORK",
@@ -584,6 +639,8 @@ export class HowlClient {
         Number(BigInt((await node.send("eth_blockNumber", [])) as string)),
       );
       if (head >= floor) return head;
+      if (read % TRAILING_READS === TRAILING_READS - 1)
+        this.#nodes.leave(`it stands still below block ${floor}`);
       await pause(this.#deps.receiptPollMs);
     }
     throw new ClientError(
@@ -613,8 +670,10 @@ export class HowlClient {
    *  from `source` when one is given, and from the pool's plain logs when it cannot serve. */
   async sync(
     source: ClientHistorySource | undefined = this.#deps.history,
+    quiet = false,
   ): Promise<ClientState> {
-    this.#tell({ step: "reading" });
+    // A balance read beside a payment is no step of it.
+    if (!quiet) this.#tell({ step: "reading" });
     const minBlock = this.#landedThrough;
     let servedReason: string | undefined;
     if (source !== undefined)
@@ -701,7 +760,9 @@ export class HowlClient {
     if (rows === undefined || this.#rowsTaken) return;
     this.#rowsTaken = true;
     try {
-      await this.#logs.take(await rows());
+      await this.#logs.take(
+        await inTime(rows(), ROWS_TIMEOUT_MS, "the file of older rows"),
+      );
     } catch (cause) {
       log(`  the file of older rows is away (${shortReason(cause)})`);
     }
@@ -724,8 +785,11 @@ export class HowlClient {
       logs.begin();
       try {
         const checked = await this.#reader.build(logs, block);
-        if (read === 1) await logs.keep(block);
-        else await this.#logs.forget();
+        // Stored rows only save time: a full disk costs the next session a longer read.
+        await (read === 1 ? logs.keep(block) : this.#logs.forget()).catch(
+          (cause: unknown) =>
+            this.#deps.log(`  rows not stored: ${shortReason(cause)}`),
+        );
         return { block, checked };
       } catch (cause) {
         if (
@@ -798,7 +862,7 @@ export class HowlClient {
   }
 
   async #issueNext(): Promise<IssuedAddress> {
-    const state = await this.sync();
+    const state = await this.sync(undefined, true);
     const used = state.restored.nextAddress;
     const given = await this.#rows.nextGiven();
     const d = given > used ? given : used > 0n ? used : 1n;
@@ -1019,9 +1083,13 @@ export class HowlClient {
     await this.#requireOwnNetwork(own);
     let gasLimit: bigint;
     try {
-      const estimate = await own.node.estimateGas({ from: own.from, to, data });
+      const estimate = await this.#ownAnswer(
+        own.node.estimateGas({ from: own.from, to, data }),
+        "the gas estimate",
+      );
       gasLimit = (estimate * (100n + GAS_MARGIN_PERCENT)) / 100n;
     } catch (cause) {
+      if (lacksGas(cause)) throw noGas(what, cause);
       throw new ClientError(
         "SUBMISSION",
         `${what}: the node's gas estimate reverts, so nothing was sent (${nodeReason(cause)})`,
@@ -1031,22 +1099,25 @@ export class HowlClient {
     }
     let txHash: string | null = null;
     try {
-      const tx = await this.#before(
+      txHash = await this.#before(
         this.#now() + ACTION_LIFETIME_S,
-        own.signer.sendTransaction({
+        sendFrom(own.signer, {
           to,
           data,
           gasLimit,
           chainId: this.#deps.config.chainId,
         }),
       );
-      txHash = tx.hash;
-      const receipt = await tx.wait(1, this.#deps.receiptTimeoutMs);
-      if (receipt === null || receipt.status !== 1)
-        throw new Error(`receipt status ${String(receipt?.status)}`);
+      const receipt = await this.#included(own, txHash);
+      if (receipt === null)
+        throw Object.assign(new Error("no receipt in time"), {
+          code: "TIMEOUT",
+        });
+      if (receipt.status !== 1)
+        throw new Error(`receipt status ${String(receipt.status)}`);
       await this.#sawBlock(receipt.blockNumber);
       return {
-        txHash: tx.hash,
+        txHash,
         blockNumber: receipt.blockNumber,
         gasUsed: receipt.gasUsed,
       };
@@ -1058,6 +1129,7 @@ export class HowlClient {
           { step: what },
           cause,
         );
+      if (txHash === null && lacksGas(cause)) throw noGas(what, cause);
       const late = (cause as { code?: unknown }).code === "TIMEOUT";
       throw new ClientError(
         "SUBMISSION",
@@ -1103,9 +1175,9 @@ export class HowlClient {
 
   /** Looks up what became of the actions sent: the oldest result not told yet, else the action still open, else null. A
    *  result stays until `told`. */
-  async settle(): Promise<SettledAction | null> {
+  async settle(quiet = false): Promise<SettledAction | null> {
     if ((await this.#rows.actions()).length > 0)
-      await this.#review(await this.sync());
+      await this.#review(await this.sync(undefined, quiet));
     const [news] = await this.#rows.news();
     if (news !== undefined)
       return news.landing === null
@@ -1291,7 +1363,7 @@ export class HowlClient {
     }
   }
 
-  #prove<A extends PoolStatement>(
+  async #prove<A extends PoolStatement>(
     action: A,
     witness: Parameters<ClientProver[A]>[0],
   ): Promise<ProvedStatement> {
@@ -1299,7 +1371,16 @@ export class HowlClient {
     const prove = this.#deps.prover[action] as (
       w: Parameters<ClientProver[A]>[0],
     ) => Promise<ProvedStatement>;
-    return prove.call(this.#deps.prover, witness);
+    try {
+      return await prove.call(this.#deps.prover, witness);
+    } catch (cause) {
+      throw new ClientError(
+        "PROVER",
+        `the proof was not made, and nothing was sent (${nodeReason(cause)}); try again`,
+        { statement: action },
+        cause,
+      );
+    }
   }
 
   async #land(
@@ -1361,7 +1442,6 @@ export class HowlClient {
     };
     const relayer = open.relayed ? this.#deps.submitter : undefined;
     if (relayer === undefined) await this.#requireOwnNetwork(this.#own());
-    await this.#refuseBeside(open);
     await this.#rows.save(open);
     const landed = await this.#handOver(open, relayer, {
       planId: `${statement}-${Date.now()}`,
@@ -1369,20 +1449,6 @@ export class HowlClient {
       commitments: prepared.commitments,
     });
     return { action: statement, ...landed, nullifiers, minted };
-  }
-
-  /** A relayer that said "not sent" can be wrong. While such a call may still land, another of its kind goes out only
-   *  when both spend one note, so the pool takes one of the two. */
-  async #refuseBeside(next: OpenAction): Promise<void> {
-    if (next.internal) return;
-    const beside = (await this.#rows.actions()).find(
-      (a) =>
-        a.state === "refused" &&
-        a.action === next.action &&
-        !a.internal &&
-        !a.nullifiers.some((n) => next.nullifiers.includes(n)),
-    );
-    if (beside !== undefined) throw stillOpen(next.action, beside);
   }
 
   /** Sends an open action and sees it land: by its receipt from the wallet's own account, and by the pool's log when a
@@ -1397,6 +1463,7 @@ export class HowlClient {
     Pick<LandedAction, "txHash" | "blockNumber" | "gasUsed" | "payout">
   > {
     const { action } = open;
+    this.#sending = action;
     this.#tell({
       step: "sending",
       action,
@@ -1430,7 +1497,7 @@ export class HowlClient {
           ? outcome.resumeToken
           : null;
     if (txHash !== null) await this.#rows.update(open, { txHash });
-    this.#tell({ step: "confirming", action });
+    if (relayer !== undefined) this.#tell({ step: "confirming", action });
     if (relayer === undefined && outcome.status === "included") {
       const receipt = await this.#receipt(outcome.txHash);
       const read =
@@ -1511,6 +1578,12 @@ export class HowlClient {
           { statement: action },
         );
     }
+    if (
+      !byRelayer &&
+      outcome.status === "not-sent" &&
+      /insufficient funds/i.test(outcome.detail)
+    )
+      throw noGas(action);
     if (!byRelayer && outcome.status === "not-sent" && outcome.stage === "send")
       throw new ClientError(
         "DECLINED",
@@ -1527,8 +1600,7 @@ export class HowlClient {
   async #landed(open: OpenAction, landing: Landing): Promise<void> {
     await this.#sawBlock(landing.blockNumber);
     await this.#rows.settle(open, landing);
-    if (this.#deps.keepNews !== true)
-      await this.#rows.told([{ action: open, landing }]);
+    await this.#rows.told([{ action: open, landing }]);
   }
 
   /** Later reads, also of a later session, go at least to `block`. */
@@ -1539,9 +1611,28 @@ export class HowlClient {
 
   async #receipt(txHash: string): Promise<TransactionReceipt | null> {
     try {
-      return await this.#own().node.getTransactionReceipt(txHash);
+      return await this.#ownAnswer(
+        this.#own().node.getTransactionReceipt(txHash),
+        "the receipt",
+      );
     } catch {
       return null;
+    }
+  }
+
+  /** The receipt of `txHash` once it is in a block, or null when it is in none in time. A missed answer is asked again. */
+  async #included(
+    own: OwnAccount,
+    txHash: string,
+  ): Promise<TransactionReceipt | null> {
+    const deadline = Date.now() + this.#deps.receiptTimeoutMs;
+    for (;;) {
+      const receipt = await this.#ownAnswer(
+        own.node.getTransactionReceipt(txHash),
+        "the receipt",
+      ).catch(() => null);
+      if (receipt !== null || Date.now() >= deadline) return receipt;
+      await pause(this.#deps.receiptPollMs);
     }
   }
 
@@ -1549,7 +1640,13 @@ export class HowlClient {
   async #seenInLog(open: OpenAction): Promise<Landing | null> {
     const deadline = Date.now() + this.#deps.receiptTimeoutMs;
     for (;;) {
-      const seen = await this.#findInLog(open, await this.#headAtLeast(0));
+      let seen: ReturnType<typeof landingIn> = null;
+      try {
+        seen = await this.#findInLog(open, await this.#headAtLeast(0));
+      } catch (cause) {
+        // It was sent: a node that is away now does not change that.
+        this.#deps.log(`  ${shortReason(cause)}`);
+      }
       if (seen !== null && seen !== "another") {
         void this.#lookOn(open);
         return seen;
@@ -1608,10 +1705,10 @@ export class HowlClient {
           "CHAIN_STATE",
           "no action is waiting: the last one landed or expired",
         );
-      if (open.action === "deposit")
+      if (open.action === "deposit" && (await this.#couldTakeTwice(open)))
         throw new ClientError(
           "ACTION_OPEN",
-          `a deposit sent twice would be taken twice, so it is not sent again; speed it up or cancel it in your account, or wait until ${isoTime(open.expiry)}, when the pool stops accepting it`,
+          `your account's approval would let the pool take this deposit twice, so it is not sent again; speed it up or cancel it in your account, or wait until ${isoTime(open.expiry)}, when the pool stops accepting it`,
           { action: open.action, expiry: open.expiry.toString() },
         );
       await this.#requireOwnNetwork(this.#own());
@@ -1629,6 +1726,28 @@ export class HowlClient {
     } finally {
       this.#running = null;
     }
+  }
+
+  /** Whether the account's approval covers this deposit twice: with an exact one, the pool can take only the first. */
+  async #couldTakeTwice(open: OpenAction): Promise<boolean> {
+    const own = this.#own();
+    const words = DARK_POOL_INTERFACE.parseTransaction({
+      data: open.call.data,
+    })?.args[1] as string[] | undefined;
+    if (words === undefined) return true;
+    const value = BigInt(words[DEPOSIT_VALUE_WORD] as string);
+    const token = toBeHex(
+      BigInt(words[DEPOSIT_ASSET_WORD] as string) & ((1n << 160n) - 1n),
+      20,
+    );
+    const allowance = await this.#ownAnswer(
+      new Contract(token, ERC20_ABI, own.node).getFunction("allowance")(
+        own.from,
+        this.#deps.config.pool,
+      ) as Promise<bigint>,
+      "the account's approval",
+    );
+    return allowance >= 2n * value;
   }
 
   #note(state: ClientState, leafIndex: bigint): RestoredNote {

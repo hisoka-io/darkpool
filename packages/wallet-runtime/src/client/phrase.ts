@@ -1,4 +1,4 @@
-import { Wallet } from "ethers";
+import { Mnemonic, Wallet } from "ethers";
 import { BrowserStore } from "../store/browserStore.js";
 import { ClientError } from "./errors.js";
 
@@ -9,6 +9,14 @@ export function newPhrase(): string {
     throw new ClientError("CONFIG", "this browser made no recovery phrase");
   return mnemonic.phrase;
 }
+
+/** `phrase` in lower case with single spaces, the way the wallet takes it. */
+export const tidyPhrase = (phrase: string): string =>
+  phrase.trim().toLowerCase().split(/\s+/).join(" ");
+
+/** Whether these are the words of a wallet. Ask before `forgetPhrase`: a typing mistake must not cost the kept one. */
+export const isPhrase = (phrase: string): boolean =>
+  Mnemonic.isValidMnemonic(tidyPhrase(phrase));
 
 async function withStore<T>(use: (store: BrowserStore) => Promise<T>) {
   const store = await BrowserStore.open();

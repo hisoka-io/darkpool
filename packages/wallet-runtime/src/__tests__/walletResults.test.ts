@@ -83,6 +83,49 @@ describe("the public account", () => {
   });
 });
 
+describe("nothing was sent, and the wallet says why", () => {
+  it("no ETH for the fee, at the approval and at the deposit", async () => {
+    const { chain, wallet, own } = await shielded([1n]);
+    const signer = new Wallet(Wallet.createRandom().privateKey, own);
+    chain.mint(SIM_TOKEN, signer.address, 50n);
+    const poor = (): Promise<never> =>
+      Promise.reject(
+        Object.assign(new Error("insufficient funds for gas * price + value"), {
+          code: "INSUFFICIENT_FUNDS",
+        }),
+      );
+    const send = signer.sendTransaction.bind(signer);
+    signer.sendTransaction = poor;
+    await wallet.connect(signer);
+    await expect(wallet.shield("hUSD", 50n)).rejects.toMatchObject({
+      code: "NO_GAS",
+    });
+    signer.sendTransaction = (tx) => (tx.to === SIM_TOKEN ? send(tx) : poor());
+    await expect(wallet.shield("hUSD", 50n)).rejects.toMatchObject({
+      code: "NO_GAS",
+    });
+    expect(await wallet.pending()).toBeNull();
+  });
+
+  it("a proof that was not made", async () => {
+    const { wallet } = await shielded(
+      [100n],
+      {},
+      {
+        prover: {
+          ...simProver,
+          withdraw: () => Promise.reject(new Error("out of memory")),
+        },
+      },
+    );
+    await expect(wallet.cashOut("hUSD", 5n, PAYOUT)).rejects.toMatchObject({
+      code: "PROVER",
+      sentence: expect.stringMatching(/out of memory/) as string,
+    });
+    expect(await wallet.pending()).toBeNull();
+  });
+});
+
 describe("a result the wallet did not see", () => {
   const lateCashOut = async (value: bigint, pool: SimOptions = {}) => {
     const store = new MemoryStore();
@@ -180,5 +223,24 @@ describe("a result the wallet did not see", () => {
     });
     await wallet.pay("hUSD", 100n, to);
     expect(calls(chain).filter((c) => c === "join")).toHaveLength(1);
+  });
+
+  it("a shield nobody saw is sent again when the approval covers it once, and lands once", async () => {
+    const chain = await SimChain.start();
+    const { wallet, account } = await openSimCalls(chain);
+    const before = chain.balanceOf(SIM_TOKEN, account);
+    const sent = wallet.shield("hUSD", 100n);
+    // The approval lands; the deposit is taken and never mined.
+    while (calls(chain).length === 0)
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    chain.holdTransactions = true;
+    await expect(sent).rejects.toMatchObject({ code: "UNCONFIRMED" });
+    const [first] = chain.pending.splice(0);
+    chain.holdTransactions = false;
+    await wallet.sendPending();
+    chain.pending.push(first);
+    await chain.release();
+    expect(before - chain.balanceOf(SIM_TOKEN, account)).toBe(100n);
+    expect(await total(wallet)).toBe(100n);
   });
 });

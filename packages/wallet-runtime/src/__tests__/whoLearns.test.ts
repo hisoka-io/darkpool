@@ -1,5 +1,5 @@
 import { inspect } from "node:util";
-import { Wallet } from "ethers";
+import { Interface, Wallet } from "ethers";
 import { describe, expect, it } from "vitest";
 import { decodeAddress, encodeAddress } from "@hisoka/wallets/keys";
 import { PARENTS_HIDDEN } from "@hisoka/wallets/note";
@@ -20,7 +20,7 @@ import {
 } from "./fixtures/observers.js";
 import { RELAYER, relayerOn, saveRoot } from "./fixtures/simCalls.js";
 import { SIM_FINALITY, SimChain, SimNode } from "./fixtures/simPool.js";
-import { openSimCalls } from "./fixtures/simWallet.js";
+import { openSimCalls, SIM_HUSD } from "./fixtures/simWallet.js";
 
 const fresh = () => Wallet.createRandom().address;
 const phrase = () => Wallet.createRandom().mnemonic?.phrase ?? "";
@@ -249,6 +249,45 @@ describe("what a read node learns, with a relayer in use", () => {
       right.length,
       "spends tied to the connection behind, of 3",
     ).toBeLessThan(2);
+  });
+
+  it("the limits it is asked for are the same before a shield, a payment and a cash out", async () => {
+    const chain = await SimChain.start();
+    const { wallet, reads } = await visitor(chain, {
+      tokens: [
+        SIM_HUSD,
+        {
+          symbol: "hETH",
+          address: Wallet.createRandom().address,
+          decimals: 18,
+        },
+      ],
+    });
+    const LIMITS = new Interface([
+      "function ruleOf(address)",
+      "function outflowRemaining(address)",
+    ]);
+    const to = await wallet.newAddress();
+    const asked: string[] = [];
+    for (const call of [
+      () => wallet.shield("hUSD", 100n),
+      () => wallet.pay("hUSD", 1n, to),
+      () => wallet.cashOut("hUSD", 1n, fresh()),
+    ]) {
+      reads.seen.length = 0;
+      await call();
+      const limits = reads.seen.flatMap(({ method, params }) => {
+        const { data } = (params[0] ?? {}) as { data?: string };
+        const read =
+          method === "eth_call" && data !== undefined
+            ? LIMITS.parseTransaction({ data })
+            : null;
+        return read === null ? [] : [`${read.name} ${String(read.args[0])}`];
+      });
+      asked.push([...new Set(limits)].sort().join());
+    }
+    expect(asked[0].split(",")).toHaveLength(4);
+    expect(new Set(asked).size).toBe(1);
   });
 
   it("a returning browser is not recognised on another connection", async () => {

@@ -7,13 +7,13 @@ import { getAddress, isAddress, parseUnits } from "ethers";
 import type { AccountSigner } from "../client/client.js";
 import { ClientError, type ClientErrorCode } from "../client/errors.js";
 import { HOWL_SEPOLIA } from "../client/networks.js";
+import type { PageWallet } from "../client/pageWallet.js";
 import type {
   ActionCall,
   CashedOut,
   PendingAction,
   Sent,
   WalletBalance,
-  WalletCalls,
   WalletProgress,
   WalletToken,
 } from "../client/wallet.js";
@@ -38,6 +38,22 @@ const LIFETIME_MS = 1_800_000;
 const DEPOSIT_CAP = 1_000;
 const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 
+const UNPAID_ADDRESSES = 20;
+
+type Context = Readonly<Record<string, string>>;
+/** What the wallet's errors carry, so a screen built on the stand-in shows what the real one will. */
+const CONTEXTS: Partial<Record<ClientErrorCode, Context>> = {
+  ABOVE_LIMIT: {
+    limit: "daily",
+    max: "6250000000",
+    nextWindowAt: String(
+      (Math.floor(Date.now() / 1000 / QUEUE_SECONDS) + 1) * QUEUE_SECONDS,
+    ),
+  },
+  INSUFFICIENT_FUNDS: { held: "1000000", needed: "2000000" },
+  WRONG_NETWORK: { accountChainId: "1", poolChainId: "11155111" },
+};
+
 const random = (length: number, of: string): string =>
   Array.from(
     crypto.getRandomValues(new Uint8Array(length)),
@@ -55,7 +71,7 @@ interface Waiting {
   readonly status: "waiting" | "landed" | "expired";
 }
 
-export class FakeWallet implements WalletCalls {
+export class FakeWallet implements PageWallet {
   readonly tokens: readonly WalletToken[];
   readonly spendsBy: "wallet" | "relayer";
   #account: string | null;
@@ -63,13 +79,18 @@ export class FakeWallet implements WalletCalls {
   readonly #options: FakeWalletOptions;
   #block = 1;
   #running = false;
-  #next: ClientErrorCode | "open" | null = null;
+  #next:
+    | { readonly code: ClientErrorCode; readonly context: Context }
+    | "open"
+    | null = null;
+  /** Addresses given out since one was last paid. */
+  #given = 0;
   #waiting: Waiting | null = null;
 
   constructor(options: FakeWalletOptions = {}) {
     this.#options = options;
     this.tokens = options.tokens ?? HOWL_SEPOLIA.tokens;
-    this.spendsBy = options.spendsBy ?? "relayer";
+    this.spendsBy = options.spendsBy ?? "wallet";
     this.#account = options.account === undefined ? ACCOUNT : options.account;
     for (const t of this.tokens)
       this.#holds.set(t.symbol, options.holds?.[t.symbol] ?? 0n);
@@ -79,9 +100,9 @@ export class FakeWallet implements WalletCalls {
     return this.#account;
   }
 
-  /** The next call that sends rejects with `code`. */
-  fail(code: ClientErrorCode): void {
-    this.#next = code;
+  /** The next call that sends rejects with `code`, and with the context the wallet gives it unless you name another. */
+  fail(code: ClientErrorCode, context: Context = CONTEXTS[code] ?? {}): void {
+    this.#next = { code, context };
   }
 
   /** The next call that sends ends without a result, so `pending` has something to say. */
@@ -103,12 +124,28 @@ export class FakeWallet implements WalletCalls {
   }
 
   async newAddress(): Promise<string> {
-    await this.#step({ step: "reading" });
-    return `hiso1${random(260, CHARSET)}`;
+    await this.#pause();
+    if (this.#given === UNPAID_ADDRESSES)
+      throw new ClientError(
+        "ADDRESS_LIMIT",
+        `${UNPAID_ADDRESSES} addresses in a row wait for a payment; use one already given out until one is paid`,
+      );
+    this.#given++;
+    return `hiso1${random(274, CHARSET)}`;
+  }
+
+  /** Someone pays `amount` to an address this wallet gave out. */
+  receive(token: string, amount: bigint): void {
+    this.#given = 0;
+    this.#add(this.#token(token).symbol, amount);
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve();
   }
 
   async balance(): Promise<WalletBalance> {
-    await this.#step({ step: "reading" });
+    await this.#pause();
     return {
       block: ++this.#block,
       servedBy: "logs",
@@ -127,7 +164,10 @@ export class FakeWallet implements WalletCalls {
         throw new ClientError(
           "ABOVE_LIMIT",
           `one deposit carries at most ${DEPOSIT_CAP} ${t.symbol}`,
-          { limit: "deposit" },
+          {
+            limit: "deposit",
+            max: parseUnits(String(DEPOSIT_CAP), t.decimals).toString(),
+          },
         );
       return amount;
     });
@@ -170,7 +210,7 @@ export class FakeWallet implements WalletCalls {
   }
 
   async pending(): Promise<PendingAction | null> {
-    await this.#step({ step: "reading" });
+    await this.#pause();
     const open = this.#waiting;
     if (open === null) return null;
     const { call, txHash, expiresAt, status } = open;
@@ -207,6 +247,10 @@ export class FakeWallet implements WalletCalls {
 
   async #step(at: WalletProgress): Promise<void> {
     this.#options.progress?.(at);
+    await this.#pause();
+  }
+
+  async #pause(): Promise<void> {
     await new Promise((resolve) =>
       setTimeout(resolve, this.#options.stepMs ?? 600),
     );
@@ -219,6 +263,19 @@ export class FakeWallet implements WalletCalls {
     amount: bigint,
     change: (token: WalletToken) => bigint,
   ): Promise<Sent> {
+    const earlier = this.#waiting;
+    if (!this.#running && earlier !== null && earlier.status !== "waiting") {
+      this.#waiting = null;
+      if (earlier.status === "landed") {
+        this.#add(earlier.symbol, earlier.by);
+        if (earlier.call === call)
+          throw new ClientError(
+            "EARLIER_LANDED",
+            "the one sent earlier has landed, and nothing new was sent; check the balance, and ask again if you want another one",
+            { txHash: earlier.txHash },
+          );
+      }
+    }
     if (this.#running || this.#waiting !== null)
       throw new ClientError(
         "ACTION_OPEN",
@@ -271,7 +328,11 @@ export class FakeWallet implements WalletCalls {
         );
       }
       if (next !== null)
-        throw new ClientError(next, "the stand-in was told to fail here");
+        throw new ClientError(
+          next.code,
+          "the stand-in was told to fail here",
+          next.context,
+        );
       await this.#step({ step: "confirming", action });
       this.#add(t.symbol, by);
       return { txHash, transactions: call === "shield" ? 2 : 1 };
