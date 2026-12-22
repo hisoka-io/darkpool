@@ -2,8 +2,8 @@
 pragma solidity ^0.8.25;
 
 /// @notice The guard calls DarkPool serves through its fallback (OutflowLedger.dispatch): the freeze, the second
-///         proof records, the outflow ledger's settings and views, and the exit views. Their errors and events are
-///         declared on DarkPool and ExitControls, whose address raises and emits them.
+///         proof records, the outflow ledger's settings and views, and the exit views; and the compliance key verifier.
+///         Their errors and events are declared on DarkPool and ExitControls, whose address raises and emits them.
 interface IPoolGuards {
     /// @notice Raise a freeze for FREEZE_WINDOW: deposits, transfers, splits, joins, settlements and escrowed payments
     ///         stop as under a soft pause, and exits and escrow completions are held only inside the shared closure
@@ -43,6 +43,10 @@ interface IPoolGuards {
     /// @notice Set the Merkle root of the two-share one-time freeze secrets. Governance only (UPGRADER_ROLE).
     function setFreezeKeyRoot(bytes32 keyRoot) external;
 
+    /// @notice The verifier of the compliance_key statement, set at initialize: every new compliance key comes with a
+    ///         proof under it.
+    function complianceKeyVerifier() external view returns (address);
+
     /// @notice The running or last freeze's end, the earliest next freeze, the power's sunset, and the secrets' root.
     function freezeState()
         external
@@ -62,7 +66,7 @@ interface IPoolGuards {
     /// @notice The second verifier that recorded `word`, or zero. A record counts only while that verifier is live.
     function secondProof(bytes32 word) external view returns (address);
 
-    /// @notice keccak256(abi.encode(circuitId, publicInputs)) mod the BN254 scalar field: the word a second proof of
+    /// @notice keccak256(abi.encode(circuitId, publicInputs)) mod the BLS12-381 scalar field: the word a second proof of
     ///         that exit attests.
     function secondProofWord(
         uint256 circuitId,

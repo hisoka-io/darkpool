@@ -41,8 +41,9 @@ interface IKeystoreWindow {
  *         the other's want leg, and checks each party's spend context under its own root.
  * @dev Stateless and not upgradeable: a fix is a new instance registered as a new module through the verifier
  *      registry. Replay protection is DarkPool's nullifier set. Both nullifiers are checked before forwarding, so a
- *      settlement that lost the race for a note reverts before DarkPool spends gas on proof verification. The taker
- *      is always the first side: a relayer fee submitted next pairs with the taker's bound hash and nullifier.
+ *      settlement that lost the race for a note reverts before DarkPool spends gas on proof verification. Taker and
+ *      maker name the order the sides are given in, nothing else: no proof carries a role, so the submitter chooses
+ *      it. A relayer fee submitted next pairs with the first side's bound hash and nullifier.
  *      Side statement (CircuitIds.PAIR_SIDE_WORDS): [0] bound hash; [1] time word; [2] ks_root; [3] hook_root;
  *      [4, 5] compliance key; [6] nullifier; [7] root; [8] give leg; [9] want leg; [10] partner; [11, 12] fee tag and
  *      cek_wrap; [13..33] change, received and fee notes (7 words each).
@@ -90,7 +91,7 @@ contract KageSettlement {
         DARK_POOL = pool;
     }
 
-    /// @notice Settle a swap from its two side proofs, the taker's first.
+    /// @notice Settle a swap from its two side proofs, in either order; the side given first is the taker.
     function settleSwap(
         SwapSide calldata taker,
         SwapSide calldata maker

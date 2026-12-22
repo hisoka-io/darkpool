@@ -2,12 +2,8 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { checkpointGasHeadroom } from "@hisoka/adaptors";
-import { OPEN_CONTEXT, depositStatement } from "../helpers/statement";
-import {
-  BN254_FR,
-  b32,
-  deployStubbedPool,
-} from "../helpers/settlementFixtures";
+import { FR, OPEN_CONTEXT, depositStatement } from "../helpers/statement";
+import { b32, deployStubbedPool } from "../helpers/settlementFixtures";
 
 const TREE_LOCATION =
   0xbdd00c81e71bd165e3ff2099ca204334ffd58a8d7225a33b4761542b7a86e200n;
@@ -32,7 +28,7 @@ async function setWord(addr: string, slot: string | bigint, value: bigint) {
 
 const leafAt = (i: number): bigint =>
   (BigInt(ethers.keccak256(ethers.toBeHex(0x1a2e00n + BigInt(i), 32))) %
-    (BN254_FR - 1n)) +
+    (FR - 1n)) +
   1n;
 
 describe("Checkpoint roots", function () {

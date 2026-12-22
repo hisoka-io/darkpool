@@ -30,13 +30,13 @@ contract FalseVerifier {
 }
 
 /**
- * @notice Test-only verifier that reduces every public input mod the BN254 scalar field before comparing it to
+ * @notice Test-only verifier that reduces every public input mod the BLS12-381 scalar field before comparing it to
  *         one accepted statement, as a verifier for a different proving system might. It accepts `w` and
  *         `w + p` alike, which is the aliasing DarkPool's canonical-field check must stop.
  */
 contract ReducingStubVerifier {
-    uint256 private constant BN254_FR =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    uint256 private constant FR =
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     bytes32 public acceptedStatement;
 
@@ -56,7 +56,7 @@ contract ReducingStubVerifier {
     ) private pure returns (bytes32) {
         bytes32[] memory reduced = new bytes32[](publicInputs.length);
         for (uint256 i; i < publicInputs.length; ++i) {
-            reduced[i] = bytes32(uint256(publicInputs[i]) % BN254_FR);
+            reduced[i] = bytes32(uint256(publicInputs[i]) % FR);
         }
         return keccak256(abi.encodePacked(reduced));
     }

@@ -10,11 +10,8 @@ import type {
   TimelockController,
 } from "../../typechain-types";
 import { KEYSTORE_WINDOW } from "../helpers/statement";
+import { KEY_G, keyGate } from "../helpers/complianceKey";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
-
-// The Grumpkin generator; on-curve so initialize accepts it.
-const GEN_X = 1n;
-const GEN_Y = 17631683881184975370165255887551781615748388533673675138860n;
 
 const TIMELOCK_DELAY = 48n * 60n * 60n;
 const UUPS_OPTS = {
@@ -47,6 +44,7 @@ async function deployWithTimelock() {
   await stub.waitForDeployment();
   const stubAddr = await stub.getAddress();
   const verifierAddrs = Array.from({ length: 5 }, () => stubAddr);
+  const [keyVerifier, proof] = await keyGate(KEY_G);
   const params: DarkPool.InitParamsStruct = {
     depositVerifier: verifierAddrs[0],
     withdrawVerifier: verifierAddrs[1],
@@ -59,14 +57,16 @@ async function deployWithTimelock() {
         await ethers.getContractFactory("Keystore")
       ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)
     ).getAddress(),
-    compliancePkX: GEN_X,
-    compliancePkY: GEN_Y,
+    compliancePkX: KEY_G[0],
+    compliancePkY: KEY_G[1],
     initialAdminDelay: 0,
     initialAdmin: timelockAddr,
     pauser: guardian.address,
     upgrader: timelockAddr,
     verifierRegistry: timelockAddr,
     hardPauser: gov.address,
+    complianceKeyVerifier: keyVerifier,
+    complianceKeyProof: proof,
   };
 
   const proxy = (await upgrades.deployProxy(DarkPoolFactory, [params], {

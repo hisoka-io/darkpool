@@ -28,9 +28,16 @@ import {
   feeIntentHash,
   moduleStatement,
   spendStatement,
+  FR,
   type ModuleLayout,
   type SpendWords,
 } from "../helpers/statement";
+import {
+  KEY_11G,
+  KEY_5G,
+  keyProof,
+  type JubjubKey,
+} from "../helpers/complianceKey";
 import type { ActionBatcher } from "../../typechain-types";
 
 // Every entry and exit against the compliance-key check, behind an accept-all verifier so the matrix isolates
@@ -38,23 +45,16 @@ import type { ActionBatcher } from "../../typechain-types";
 // current key and, until its overlap ends, the previous one, so a rotation retires the old key at EVERY path at
 // once when the overlap ends, and none can be skipped.
 
-type Point = readonly [bigint, bigint];
+type Point = JubjubKey;
 
-// Grumpkin multiples of its generator G; the fixture key is 7*G.
-const ROTATED: Point = [
-  3078034153852398078128400807926804309327113743808504829582559963737223069694n,
-  12696890884641142049456609402511852099066095483298083855939691685001536962732n,
-];
-const NEVER_REGISTERED: Point = [
-  12229279139087521908560794489267966517139449915173592433539394009359081620359n,
-  12096995292699515952722386974733884667125946823386040531322131902193094989869n,
-];
-const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-// Each twin shares one coordinate with the current key: -C (on the curve) and two points off the curve.
+// Both on the curve and in the prime-order subgroup; the fixture key is 7*G.
+const ROTATED = KEY_11G;
+const NEVER_REGISTERED = KEY_5G;
+// Each twin shares one coordinate with the current key: C negated in either coordinate (on the curve), and a point off
+// it.
 const KEY_TWINS: [string, Point][] = [
-  ["(-x, y)", [BN254_FR - COMPLIANCE_PK[0], COMPLIANCE_PK[1]]],
-  ["(x, -y)", [COMPLIANCE_PK[0], BN254_FR - COMPLIANCE_PK[1]]],
+  ["(-x, y)", [FR - COMPLIANCE_PK[0], COMPLIANCE_PK[1]]],
+  ["(x, -y)", [COMPLIANCE_PK[0], FR - COMPLIANCE_PK[1]]],
   ["(x, y + 1)", [COMPLIANCE_PK[0], COMPLIANCE_PK[1] + 1n]],
 ];
 
@@ -355,7 +355,7 @@ describe("Entry and exit vs the compliance key: every path, every key state", fu
         const ctx = await loadFixture(matrixFixture);
         await ctx.darkPool
           .connect(ctx.upgrader)
-          .rotateComplianceKey(ROTATED[0], ROTATED[1]);
+          .rotateComplianceKey(ROTATED[0], ROTATED[1], keyProof(ROTATED));
         const [, , version] = await ctx.darkPool.complianceKey();
         await path.submit(ctx, await path.build(ctx, COMPLIANCE_PK));
         await time.increase(await ctx.darkPool.COMPLIANCE_KEY_OVERLAP());

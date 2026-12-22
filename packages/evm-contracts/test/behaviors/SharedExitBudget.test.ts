@@ -9,6 +9,7 @@ import {
   type TimelockController,
   type VerifierRegistry,
 } from "../../typechain-types";
+import { keyGate } from "../helpers/complianceKey";
 import { b32 } from "../helpers/settlementFixtures";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
@@ -104,6 +105,7 @@ async function deployBudgetPool() {
         deployer.address,
         await registry.getAddress(),
         council.address,
+        ...(await keyGate(COMPLIANCE_PK)),
       ],
     ],
     {

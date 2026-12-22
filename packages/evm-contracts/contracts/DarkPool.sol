@@ -12,6 +12,7 @@ import {IDarkPool} from "./interfaces/IDarkPool.sol";
 import {IProofVerifier} from "./interfaces/IProofVerifier.sol";
 import {IDarkPoolSettlement} from "./interfaces/IDarkPoolSettlement.sol";
 import {IDarkPoolPairSettlement} from "./interfaces/IDarkPoolPairSettlement.sol";
+import {IPoolGuards} from "./interfaces/IPoolGuards.sol";
 import {ExitControls} from "./exit/ExitControls.sol";
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -80,6 +81,7 @@ contract DarkPool is
     error VerifierUnset(uint256 circuitId);
     error InvalidComplianceKeyPoint();
     error InvalidComplianceKeyProof();
+    error ComplianceKeyVerifierUnset();
     error ReentrancyGuardReentrantCall();
     error ComplianceKeyStale(
         uint256 currentVersion,
@@ -100,7 +102,8 @@ contract DarkPool is
     error InvalidModuleLayout();
     /// @dev `settlePair` called by a module registered for `settle`.
     error NotPairModule(address controller);
-    /// @dev `settle` reached a verifier a pair module was given, by address or by code hash.
+    /// @dev `settle`, a one-proof module or a circuit slot reached a verifier a pair module was given, by address or by
+    ///      code hash.
     error PairVerifierAlone(address verifier);
     error PairNullifierRepeated(bytes32 nullifier);
     error PairLegMismatch(bytes32 give, bytes32 want);
@@ -323,8 +326,8 @@ contract DarkPool is
         address policy;
     }
 
-    /// @dev Every verifier a pair module was ever given, by address and by code hash. `settle` refuses them: one side
-    ///      proof alone spends one asset and mints another.
+    /// @dev Every verifier a pair module was ever given, by address and by code hash. `settle` and the circuit slots
+    ///      refuse them: one side proof alone spends one asset and mints another.
     /// @custom:storage-location erc7201:hisoka.darkpool.pairs
     struct PairStorage {
         mapping(address => bool) verifiers;
@@ -644,10 +647,10 @@ contract DarkPool is
     ///         reverts UnknownSelector.
     // solhint-disable-next-line no-complex-fallback
     fallback(bytes calldata input) external returns (bytes memory) {
-        if (msg.sig == IDarkPoolPairSettlement.checkPair.selector) {
-            DarkPoolModules.checkPair(input);
-            return "";
-        }
+        if (
+            msg.sig == IDarkPoolPairSettlement.checkPair.selector ||
+            msg.sig == IPoolGuards.complianceKeyVerifier.selector
+        ) return DarkPoolModules.read(input, _complianceStorage());
         return
             OutflowLedger.dispatch(
                 _outflowStorage(),
@@ -717,6 +720,7 @@ contract DarkPool is
             _contextStorage(),
             _complianceStorage(),
             _assetPolicyStorage(),
+            _pairStorage(),
             COMPLIANCE_KEY_OVERLAP,
             HOOK_ROOT_OVERLAP
         );

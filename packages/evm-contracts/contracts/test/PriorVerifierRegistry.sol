@@ -59,7 +59,7 @@ contract PriorVerifierRegistry {
         bytes32 keyHash;
     }
 
-    /// @param keyHash The verification-key hash the verifier absorbs first in its transcript (bb's `VK_HASH`).
+    /// @param keyHash The hash of the verifying key the verifier was generated from (its `VK_HASH`).
     /// @param statementVersion The public-input layout the verifier checks; must equal POOL_STATEMENT_VERSION.
     struct Registration {
         address verifier;
@@ -83,8 +83,8 @@ contract PriorVerifierRegistry {
     /// @dev Equal to DarkPool.VERIFIER_REGISTRY_ROLE.
     bytes32 public constant VERIFIER_REGISTRY_ROLE =
         keccak256("VERIFIER_REGISTRY_ROLE");
-    uint256 private constant BN254_FR =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    uint256 private constant FR =
+        0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001;
 
     address public immutable governor;
     /// @notice Governor actions that add verifiers refuse while the governor's minimum delay is below this floor.
@@ -427,7 +427,7 @@ contract PriorVerifierRegistry {
             revert PreflightRejectedValid(v);
 
         bytes32 word0 = validStatement[0];
-        validStatement[0] = bytes32(addmod(uint256(word0), 1, BN254_FR));
+        validStatement[0] = bytes32(addmod(uint256(word0), 1, FR));
         if (_accepts(v, validProof, validStatement))
             revert PreflightAcceptedTamperedStatement(v);
         validStatement[0] = word0;
@@ -457,7 +457,7 @@ contract PriorVerifierRegistry {
 
     function _requireCanonical(bytes32[] calldata statement) private pure {
         for (uint256 i; i < statement.length; ++i) {
-            if (uint256(statement[i]) >= BN254_FR) revert NonCanonicalField();
+            if (uint256(statement[i]) >= FR) revert NonCanonicalField();
         }
     }
 

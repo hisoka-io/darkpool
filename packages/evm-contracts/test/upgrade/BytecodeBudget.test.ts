@@ -10,13 +10,14 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 
 // Keyed by artifact path.
 const BUDGETS: Record<string, number> = {
-  "Poseidon/Poseidon2.sol/Poseidon2.json": 24179,
-  "DarkPool.sol/DarkPool.json": 20436,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 23346,
+  "Poseidon/Poseidon2.sol/Poseidon2.json": 16332,
+  "DarkPool.sol/DarkPool.json": 20467,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 20782,
+  "libraries/DarkPoolModules.sol/DarkPoolModules.json": 8311,
   "libraries/OutflowLedger.sol/OutflowLedger.json": 14677,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 20436,
-  "kage/KageSettlement.sol/KageSettlement.json": 3112,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 22706,
+  "kage/KageSettlement.sol/KageSettlement.json": 3459,
 };
 
 // A generated verifier is a fixed body plus one key point (128 bytes of constants, a few less where the point has leading
@@ -143,8 +144,6 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
         (d) =>
           `${d.key} = ${d.bytes} (${((d.bytes / EIP_170_LIMIT) * 100).toFixed(1)}%)`,
       );
-    expect(tight).to.deep.equal([
-      `Poseidon/Poseidon2.sol/Poseidon2.json = 24179 (98.4%)`,
-    ]);
+    expect(tight).to.deep.equal([]);
   });
 });

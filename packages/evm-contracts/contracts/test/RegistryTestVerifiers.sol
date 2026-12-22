@@ -63,3 +63,22 @@ contract GasBurningVerifier {
         return sink != 1;
     }
 }
+
+/// @notice Test-only verifier that accepts everything once its pairing precompile answers and, like the generated
+///         verifiers, gives that call exactly its price and answers false when it fails: an under-funded call to it
+///         reads as a rejection.
+contract PrecompileGatedVerifier {
+    address private constant PAIRING = address(0x0f);
+    uint256 private constant PAIRS = 4;
+    uint256 private constant PAIRING_GAS = 37_700 + 32_600 * PAIRS;
+
+    function verify(
+        bytes calldata,
+        bytes32[] calldata
+    ) external view returns (bool) {
+        (bool ok, bytes memory answer) = PAIRING.staticcall{gas: PAIRING_GAS}(
+            new bytes(384 * PAIRS)
+        );
+        return ok && answer.length == 32 && abi.decode(answer, (uint256)) == 1;
+    }
+}

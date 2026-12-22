@@ -16,6 +16,7 @@ import {
   GROTH16_PROOF_SYSTEM,
   loadCircuitKeys,
 } from "../../scripts/circuit-keys";
+import { revertName } from "../../scripts/circuit-table";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import { poolGuards } from "../helpers/poolGuards";
 import { SCALAR_ORDER } from "../helpers/groth16";
@@ -874,6 +875,39 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         .withArgs(burner);
     });
 
+    it("no gas limit turns a verifier that answers false when its precompile runs dry into a registration", async function () {
+      const f = await deployRegistryPool();
+      const pair = await depositPair(f);
+      const gated = await (
+        await deployContract("PrecompileGatedVerifier")
+      ).getAddress();
+      expect(
+        await (
+          await ethers.getContractAt("PrecompileGatedVerifier", gated)
+        ).verify(pair.proof, pair.statement),
+      ).to.equal(true);
+      const asGovernor = f.registry.connect(
+        await ethers.getImpersonatedSigner(await f.registry.governor()),
+      );
+      const seen = new Set<string>();
+      for (let gas = 200_000n; gas <= 900_000n; gas += 5_000n) {
+        const refusal = await asGovernor.register
+          .staticCall(depositEntry(gated), pair.proof, pair.statement, {
+            gasLimit: gas,
+          })
+          .then(
+            () => "registered",
+            (e: unknown) => revertName(f.registry, e) ?? "out of gas",
+          );
+        expect(refusal, `gas ${gas}`).to.not.equal("registered");
+        seen.add(refusal);
+      }
+      expect([...seen].sort()).to.include.members([
+        "PreflightAcceptedTamperedStatement",
+        "PreflightRejectedValid",
+      ]);
+    });
+
     it("refuses bad metadata, a non-canonical or empty preflight, the held-shut stub, an EOA and an unknown circuit", async function () {
       const f = await deployRegistryPool();
       const pair = await depositPair(f);
@@ -1083,8 +1117,10 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
           "liftSuspension",
           "refreshStandbyKeystore",
           "register",
+          "registerPairModule",
           "registerSettlementModule",
           "remove",
+          "replacePairModuleVerifier",
           "replaceSettlementModuleVerifier",
           "setGuardian",
           "setSecurityCouncil",

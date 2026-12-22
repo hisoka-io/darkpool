@@ -8,12 +8,11 @@ import {
   StubVerifier,
 } from "../../typechain-types";
 import { COMPLIANCE_PK } from "./fixtures";
+import { keyGate, type JubjubKey } from "./complianceKey";
 import { KEYSTORE_WINDOW } from "./statement";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 
 export const NO_BOUND = 2n ** 32n - 1n;
-export const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 
 export const b32 = (v: bigint): string =>
   ethers.zeroPadValue(ethers.toBeHex(v), 32);
@@ -31,14 +30,14 @@ export interface StubbedPool {
 }
 
 /**
- * DarkPool with every circuit on an accept-all StubVerifier, a fresh Keystore (its two verifiers stubbed too) and the
- * three roles on distinct signers. `spendKeystore`, when given, is the keystore the pool reads instead of that one, and
+ * DarkPool with every circuit on an accept-all StubVerifier, its compliance key under a StatementHashVerifier, a fresh
+ * Keystore (its two verifiers stubbed too) and the three roles on distinct signers. `spendKeystore`, when given, is the keystore the pool reads instead of that one, and
  * `complianceKey` the key it initializes with.
  */
 export async function deployStubbedPool(
   options: {
     spendKeystore?: string;
-    complianceKey?: readonly [bigint, bigint];
+    complianceKey?: JubjubKey;
   } = {},
 ): Promise<StubbedPool> {
   const [admin, pauser, upgrader, user, hardPauser] = await ethers.getSigners();
@@ -50,6 +49,7 @@ export async function deployStubbedPool(
   const keystore = (await (
     await ethers.getContractFactory("Keystore")
   ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)) as unknown as Keystore;
+  const key = options.complianceKey ?? COMPLIANCE_PK;
   const Factory = await ethers.getContractFactory("DarkPool", {
     libraries: await deployDarkPoolLibraries(await pos.getAddress()),
   });
@@ -59,14 +59,14 @@ export async function deployStubbedPool(
       [
         ...Array<string>(6).fill(stubAddr),
         options.spendKeystore ?? (await keystore.getAddress()),
-        (options.complianceKey ?? COMPLIANCE_PK)[0],
-        (options.complianceKey ?? COMPLIANCE_PK)[1],
+        ...key,
         0,
         admin.address,
         pauser.address,
         upgrader.address,
         upgrader.address,
         hardPauser.address,
+        ...(await keyGate(key)),
       ],
     ],
     {

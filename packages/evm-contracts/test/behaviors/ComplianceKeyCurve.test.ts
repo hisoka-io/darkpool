@@ -1,37 +1,69 @@
 import { expect } from "chai";
+import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
-import { BN254_FR, deployStubbedPool } from "../helpers/settlementFixtures";
+import {
+  KEY_5G,
+  KEY_7G,
+  KEY_IDENTITY,
+  KEY_MIXED_ORDER,
+  keyProof,
+} from "../helpers/complianceKey";
+import { deployStubbedPool } from "../helpers/settlementFixtures";
+import { FR } from "../helpers/statement";
+import { deployPairPool } from "../kage/pairFixtures";
+import proofs from "./fixtures/compliance_key_proofs.json";
 
-// Grumpkin: y^2 = x^3 - 17 over BN254 Fr. 2*G, computed off chain with barretenberg's curve parameters.
-const TWO_G: readonly [bigint, bigint] = [
-  3078034153852398078128400807926804309327113743808504829582559963737223069694n,
-  12696890884641142049456609402511852099066095483298083855939691685001536962732n,
-];
-const G_Y = 17631683881184975370165255887551781615748388533673675138860n;
+// Jubjub, -x^2 + y^2 = 1 + d*x^2*y^2 in Edwards form over the BLS12-381 scalar field, has cofactor 8, so the pool
+// checks a compliance key twice: on the curve and canonical by its own arithmetic, then of prime order by a proof.
 
-// Each fails y^2 == x^3 - 17 or the canonical range: (1, 2) and the all-zero encoding (0, 0) are off the curve, and a
-// coordinate lifted by p aliases G above the field.
-const REJECTED: readonly (readonly [string, bigint, bigint])[] = [
+/** Off the curve, or a coordinate lifted by r that would alias 5*G above the field. */
+const OFF_CURVE: readonly (readonly [string, bigint, bigint])[] = [
   ["(1, 2), off the curve", 1n, 2n],
   ["(0, 0)", 0n, 0n],
-  ["G with y + p", 1n, G_Y + BN254_FR],
-  ["G with x + p", 1n + BN254_FR, G_Y],
+  ["5*G with its coordinates swapped", KEY_5G[1], KEY_5G[0]],
+  ["5*G with y + r", KEY_5G[0], KEY_5G[1] + FR],
+  ["5*G with x + r", KEY_5G[0] + FR, KEY_5G[1]],
 ];
 
-describe("Grumpkin point checks on the compliance key and the public memo owner", function () {
-  it("rotateComplianceKey accepts a Grumpkin point", async function () {
+/** On the curve and no key: only the proof can refuse them. */
+const NOT_PRIME_ORDER = [
+  ["the identity", KEY_IDENTITY],
+  ["7*G plus a point of order 8", KEY_MIXED_ORDER],
+] as const;
+
+describe("Jubjub point checks on the compliance key", function () {
+  it("rotateComplianceKey accepts a prime-order point", async function () {
     const { darkPool, upgrader } = await loadFixture(deployStubbedPool);
-    await darkPool.connect(upgrader).rotateComplianceKey(TWO_G[0], TWO_G[1]);
-    const [x, y, version] = await darkPool.complianceKey();
-    expect([x, y, version]).to.deep.equal([TWO_G[0], TWO_G[1], 2n]);
+    await darkPool
+      .connect(upgrader)
+      .rotateComplianceKey(KEY_5G[0], KEY_5G[1], keyProof(KEY_5G));
+    expect(await darkPool.complianceKey()).to.deep.equal([...KEY_5G, 2n]);
   });
 
-  for (const [label, x, y] of REJECTED) {
-    it(`rotateComplianceKey rejects ${label}`, async function () {
+  for (const [label, x, y] of OFF_CURVE) {
+    it(`rotateComplianceKey rejects ${label}, with a proof its verifier takes`, async function () {
       const { darkPool, upgrader } = await loadFixture(deployStubbedPool);
       await expect(
-        darkPool.connect(upgrader).rotateComplianceKey(x, y),
+        darkPool.connect(upgrader).rotateComplianceKey(x, y, keyProof([x, y])),
       ).to.be.revertedWithCustomError(darkPool, "InvalidComplianceKeyPoint");
+    });
+  }
+
+  for (const [label, key] of NOT_PRIME_ORDER) {
+    it(`${label} passes the curve check and is refused by the real key verifier under every proof held`, async function () {
+      const keyVerifier = await (
+        await ethers.getContractFactory("ComplianceKeyTestVerifier")
+      ).deploy();
+      const { darkPool, upgrader } = await deployPairPool({
+        complianceKey: KEY_7G,
+        keyVerifier: await keyVerifier.getAddress(),
+        keyProof: proofs.keys.key7.proof,
+      });
+      for (const { proof } of Object.values(proofs.keys))
+        await expect(
+          darkPool.connect(upgrader).rotateComplianceKey(key[0], key[1], proof),
+        ).to.be.revertedWithCustomError(darkPool, "InvalidComplianceKeyProof");
+      expect((await darkPool.complianceKey()).version).to.equal(1n);
     });
   }
 });

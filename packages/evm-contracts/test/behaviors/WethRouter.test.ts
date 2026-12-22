@@ -16,7 +16,7 @@ import {
 // Shared with the adaptors unit test, so the TS and Solidity intent hashes are pinned to one literal.
 const PAYEE_GOLDEN = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 const INTENT_GOLDEN =
-  0x2474cf98f2880cc785279e4fe687d93e42127098409ab3bf1979b53061807b48n;
+  0x549b95ce16fa82688b9d2adbe2f327b2763f8652acea85ffe3c2d73b4b942729n;
 const ONE_ETH = ethers.parseEther("1");
 const C_SECRET = 0xe7e7n;
 const NULLIFIER = 8;

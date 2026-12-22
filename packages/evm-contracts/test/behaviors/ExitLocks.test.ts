@@ -12,6 +12,7 @@ import {
   type TimelockController,
   type VerifierRegistry,
 } from "../../typechain-types";
+import { keyGate } from "../helpers/complianceKey";
 import { b32, deployStubbedPool } from "../helpers/settlementFixtures";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
@@ -118,6 +119,7 @@ async function deployLockedPool<R>(
         hardPauserOf === undefined
           ? council.address
           : hardPauserOf(council.address, outsider.address),
+        ...(await keyGate(COMPLIANCE_PK)),
       ],
     ],
     {

@@ -7,12 +7,10 @@ import {
   genesisLeaf as walletsGenesisLeaf,
   newSeededTree as walletsNewSeededTree,
 } from "@hisoka/wallets";
+import { KEY_7G } from "./complianceKey";
 
-/** 7*G on Grumpkin: an on-curve compliance key distinct from the generator that tests rotate to. */
-export const COMPLIANCE_PK: readonly [bigint, bigint] = [
-  6502298228793251914218452601347199200336821300374732886528232462753193470018n,
-  9407677376110273038006540221648729284102344671467345386528008239979586131147n,
-];
+/** The compliance key test pools start with. */
+export const COMPLIANCE_PK = KEY_7G;
 
 // Hardhat's in-process network chain id; the DarkPool binds its tree genesis leaf to block.chainid.
 export const HARDHAT_CHAIN_ID = 31337n;

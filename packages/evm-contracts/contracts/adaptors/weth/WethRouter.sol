@@ -33,12 +33,9 @@ contract WethRouter is ReentrancyGuard, IWithdrawRecipient {
     error UnexpectedEther();
     error EtherTransferFailed(address payee, uint256 amount);
 
-    uint256 private constant PRIME =
-        0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001;
-
     /// @notice Domain of the unwrap intent; mirrored by wethUnwrapIntent in @hisoka/adaptors.
     uint256 public constant UNWRAP_DOMAIN =
-        uint256(keccak256("hisoka.router.weth.unwrap")) % PRIME;
+        uint256(keccak256("hisoka.router.weth.unwrap")) % NoteLib.FR;
 
     uint256 private constant DEPOSIT_INPUTS = 12;
     uint256 private constant DEPOSIT_VALUE = 5;

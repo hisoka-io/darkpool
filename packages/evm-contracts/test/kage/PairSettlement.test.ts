@@ -30,6 +30,9 @@ import {
   spendWords,
   type SidePair,
 } from "./pairFixtures";
+import { loadCircuitTable } from "../../scripts/circuit-table";
+import { writeVerifierSlot } from "../helpers/fixtures";
+import { CIRCUIT } from "../helpers/statement";
 
 // DarkPool.settlePair on a verifier whose proof of a statement is the hash of its words: every statement proven as
 // it stands verifies, and none changed after proving does. So each refusal below is the pool's own rule on two valid
@@ -882,6 +885,51 @@ describe("DarkPool.settlePair", function () {
           .to.be.revertedWithCustomError(f.darkPool, "PairVerifierAlone")
           .withArgs(v);
       }
+    });
+
+    it("no circuit slot takes the pair verifier or a copy of its code, and a slot's own verifier can still be written again", async function () {
+      const f = await loadFixture(deployFixture);
+      const copy = await (
+        await (
+          await ethers.getContractFactory("StatementHashVerifier")
+        ).deploy()
+      ).getAddress();
+      for (const circuit of [CIRCUIT.DEPOSIT, CIRCUIT.TRANSFER, CIRCUIT.JOIN])
+        for (const target of [f.verifier, copy])
+          await expect(
+            f.darkPool.connect(f.upgrader).setVerifier(circuit, target),
+            `circuit ${circuit}`,
+          )
+            .to.be.revertedWithCustomError(f.darkPool, "PairVerifierAlone")
+            .withArgs(target);
+      await expect(
+        writeVerifierSlot(f.darkPool, f.upgrader, CIRCUIT.WITHDRAW, copy),
+      )
+        .to.be.revertedWithCustomError(f.darkPool, "PairVerifierAlone")
+        .withArgs(copy);
+      const held = await f.stub.getAddress();
+      const controller = await deployPairController(f.darkPool);
+      await f.darkPool
+        .connect(f.upgrader)
+        .registerSettlementModule(
+          await controller.getAddress(),
+          held,
+          ...PAIR_LAYOUT,
+          NO_BOUND,
+          NO_BOUND,
+        );
+      await expect(
+        f.darkPool.connect(f.upgrader).setVerifier(CIRCUIT.TRANSFER, held),
+      ).to.emit(f.darkPool, "VerifierUpdated");
+      await expect(
+        writeVerifierSlot(f.darkPool, f.upgrader, CIRCUIT.WITHDRAW, held),
+      ).to.emit(f.darkPool, "VerifierUpdated");
+    });
+
+    it("no circuit's statement has the side statement's 34 words", function () {
+      const lengths = loadCircuitTable().slots.map((s) => s.statementLength);
+      expect(lengths).to.include(26);
+      expect(lengths).to.not.include(SIDE_WORDS);
     });
 
     it("no one-proof layout has the side statement's 34 words; its neighbours register", async function () {

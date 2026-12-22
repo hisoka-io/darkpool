@@ -2,7 +2,7 @@
 pragma solidity ^0.8.25;
 
 /// @notice Test-only second verifier: the proof of a one-word statement w is keccak256(abi.encode(w, key)), so a test
-///         proves exactly the words it chooses, under an assumption UltraHonk does not share. It passes the
+///         proves exactly the words it chooses, under an assumption the pool's proof system does not share. It passes the
 ///         registry's preflight: a changed word or one flipped proof bit is refused.
 contract SecondProofTestVerifier {
     bytes32 public immutable key;

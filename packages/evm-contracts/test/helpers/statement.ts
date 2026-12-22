@@ -5,8 +5,9 @@ import type { DarkPool, Keystore } from "../../typechain-types";
 // bound-parameters hash (docs/design/note-format.md section 7), rebuilt here independently of NoteLib so a test
 // compares two implementations.
 
+/** BLS12-381 scalar field order, the modulus of every statement word. */
 export const FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+  0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
 
 export const CIRCUIT = {
   DEPOSIT: 0,

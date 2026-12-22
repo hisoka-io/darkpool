@@ -146,7 +146,7 @@ contract VerifierRegistry {
         uint256 kindMask;
     }
 
-    /// @param keyHash The verification-key hash the verifier absorbs first in its transcript (bb's `VK_HASH`).
+    /// @param keyHash The hash of the verifying key the verifier was generated from (its `VK_HASH`).
     /// @param statementVersion The public-input layout the verifier checks; must equal POOL_STATEMENT_VERSION.
     /// @param kindMask Bit k set for each rule kind k the verifier opens or mints: non-zero for a rule id, with bit 0
     ///        (no rule) clear, and zero for a plain id. Governance's assertion, like the key hash: it keeps a rule note
@@ -570,7 +570,9 @@ contract VerifierRegistry {
     ///         time through the pool's pair entry, both under `pairVerifier`. `a` and `b` are the two sides of one
     ///         swap, and `other` a side of another swap whose want leg is not `a`'s give leg. Each must pass the
     ///         preflight of a circuit verifier on its own; then the pool's pair check must accept (`a`, `b`), refuse
-    ///         `a` standing for both sides, and refuse (`a`, `other`) for its legs.
+    ///         `a` standing for both sides, and refuse (`a`, `other`) for its legs. The pool then refuses this
+    ///         verifier's address and code for good in `settle` and in every circuit slot, so a one-proof module whose
+    ///         verifier has the same code stops settling: check the code hashes of the registered modules first.
     function registerPairModule(
         address controller,
         address pairVerifier,
@@ -1002,8 +1004,10 @@ contract VerifierRegistry {
 
     /// @dev A revert counts as a rejection unless the call ran out of gas: an executor that under-funds the call
     ///      must not turn "accepts a tampered proof" into a caught revert. The check sees only the verifier's own
-    ///      frame; an out-of-gas inside a nested call (a precompile, an adapter) that the verifier turns into a
-    ///      revert reads as a rejection, so the executor must fund the registration fully.
+    ///      frame: a verifier that answers an out-of-gas inside a nested call (a precompile, an adapter) with a
+    ///      revert or with false reads as a rejection, so the executor must fund the registration fully. The
+    ///      generated verifiers answer false, and give each curve precompile exactly its EIP-2537 price: on a chain
+    ///      that prices one higher they refuse every proof.
     function _accepts(
         address v,
         bytes memory proof,

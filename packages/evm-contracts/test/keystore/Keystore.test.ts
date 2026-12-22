@@ -6,9 +6,8 @@ import {
   KeystoreTree,
   ROTATION_DELAY,
 } from "@hisoka/wallets/keystore";
+import { FR } from "../helpers/statement";
 
-const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 const WINDOW = 6 * 3600;
 const TOL = 15 * 60;
 // Every test time is an offset from T0, set past the chain's clock when the suite starts, so suites that run before this
@@ -180,7 +179,7 @@ describe("Keystore", function () {
         .withArgs(5, 6);
       for (let i = 0; i < pi.length; i++) {
         const aliased = [...pi];
-        aliased[i] = word(BigInt(pi[i]) + BN254_FR);
+        aliased[i] = word(BigInt(pi[i]) + FR);
         await expect(
           ks.register("0x", aliased),
           `register input [${i}]`,
@@ -314,7 +313,7 @@ describe("Keystore", function () {
       });
       for (let i = 0; i < pi.length; i++) {
         const aliased = [...pi];
-        aliased[i] = word(BigInt(pi[i]) + BN254_FR);
+        aliased[i] = word(BigInt(pi[i]) + FR);
         await expect(
           ks.rotate("0x", aliased),
           `rotate input [${i}]`,
@@ -357,7 +356,7 @@ describe("Keystore", function () {
         .to.be.revertedWithCustomError(ks, "KeystoreRootNotRecent")
         .withArgs(word(0x1234));
       await expect(
-        ks.requireSpendable(word(0x77), BN254_FR - 1n),
+        ks.requireSpendable(word(0x77), FR - 1n),
       ).to.be.revertedWithCustomError(ks, "ProofTimeOutOfRange");
     });
 

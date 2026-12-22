@@ -402,7 +402,7 @@ describe("OutflowLedger: the always-on per-asset outflow limit", function () {
     const served = f.guards.interface.fragments
       .filter((x) => x.type === "function")
       .map((x) => (x as FunctionFragment).selector);
-    expect(served.length).to.equal(20);
+    expect(served.length).to.equal(21);
     for (const s of served) expect(own.has(s), s).to.equal(false);
   });
 });

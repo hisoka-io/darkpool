@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import { NoteLibHarness } from "../../typechain-types";
+import { keyGate } from "../helpers/complianceKey";
 import { deployStubbedPool, StubbedPool } from "../helpers/settlementFixtures";
 import {
   CIRCUIT,
@@ -444,6 +445,7 @@ describe("Spend statements: initialization", function () {
               upgrader.address,
               upgrader.address,
               hardPauser.address,
+              ...(await keyGate(COMPLIANCE_PK)),
             ],
           ],
           {

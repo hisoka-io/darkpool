@@ -127,6 +127,7 @@ library DarkPoolAdmin {
         DarkPool.ContextStorage storage c,
         DarkPool.ComplianceStorage storage cs,
         DarkPool.AssetPolicyStorage storage a,
+        DarkPool.PairStorage storage ps,
         uint64 keyOverlap,
         uint64 hookOverlap
     ) external {
@@ -137,6 +138,9 @@ library DarkPoolAdmin {
                 args,
                 (uint256, address)
             );
+            // The slot's own verifier passes, so a lift always reopens an exit.
+            if (newVerifier != v.verifiers[circuitId])
+                requireNotPairVerifier(ps, newVerifier);
             _setVerifierSlot(v, $, c, circuitId, newVerifier);
         } else if (selector == DarkPool.failoverKeystore.selector) {
             _failoverKeystore($, abi.decode(args, (address)));
@@ -891,6 +895,8 @@ library DarkPoolAdmin {
         uint256 y,
         bytes memory proof
     ) private view {
+        if (verifier == address(0))
+            revert DarkPool.ComplianceKeyVerifierUnset();
         bytes32[] memory statement = new bytes32[](2);
         statement[0] = bytes32(x);
         statement[1] = bytes32(y);
@@ -976,6 +982,14 @@ library DarkPoolAdmin {
     function requireVerifierCode(address candidate) internal view {
         if (candidate == address(0)) revert DarkPool.ZeroAddress();
         if (candidate.code.length == 0) revert DarkPool.VerifierHasNoCode();
+    }
+
+    function requireNotPairVerifier(
+        DarkPool.PairStorage storage ps,
+        address verifier
+    ) internal view {
+        if (ps.verifiers[verifier] || ps.codeHashes[verifier.codehash])
+            revert DarkPool.PairVerifierAlone(verifier);
     }
 
     function _setVerifier(

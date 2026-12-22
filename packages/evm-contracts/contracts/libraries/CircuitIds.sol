@@ -122,7 +122,8 @@ uint256 constant CIRCUIT_SWAP_SETTLE = 32;
 /// @dev One side of a pair settlement (DarkPool.settlePair): [0..5] the spend words of every spend statement;
 ///      [6] nullifier; [7] root; [8] give leg; [9] want leg; [10] partner; [11] fee tag; [12] fee cek_wrap;
 ///      [13..33] the change, received and fee notes, MODULE_OUTPUT_WORDS each. A side alone spends one asset and mints
-///      another, so the pool takes this statement only as one of two whose legs cross.
+///      another, so the pool takes this statement only as one of two whose legs cross. No circuit's and no one-proof
+///      module's statement has this length.
 uint256 constant PAIR_SIDE_WORDS = 34;
 uint256 constant PAIR_NULLIFIER = 6;
 uint256 constant PAIR_ROOT = 7;

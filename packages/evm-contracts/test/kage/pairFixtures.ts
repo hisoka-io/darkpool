@@ -8,32 +8,25 @@ import type {
   StatementHashVerifier,
   StubVerifier,
 } from "../../typechain-types";
+import {
+  KEY_7G,
+  keyProof,
+  proofOf,
+  type JubjubKey,
+} from "../helpers/complianceKey";
+import { FR } from "../helpers/statement";
 
 // The side statement of a pair settlement (CircuitIds.sol PAIR_SIDE_WORDS) and the pool it settles on, rebuilt here
 // from the statement's word list so a test compares two descriptions of one layout.
 
-/** BLS12-381 scalar field order. */
-export const FR =
-  0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
-
-/** 7*G, 5*G and 11*G on Jubjub as (x, y) = (Edwards y, Edwards x): prime-order keys. */
-export const KEY_7G: readonly [bigint, bigint] = [
-  0x3c493c78419c7cc5d07721405a8f736de62e21a0d9c877a44c7e8f7a53d069f0n,
-  0x6a9c4646e21b0090f82894e77a4c05ea9da9580b66996c272cc133e42099381fn,
-];
-export const KEY_5G: readonly [bigint, bigint] = [
-  0x52e89296dc23c170390ee73c5f00ef2f532943fe9f7869cebf2cd7ba4585569en,
-  0x58bb4d87a7f00b0af420f3f879c5e8f9d2187a0e5caf4a9cda29c3b6a63f70aen,
-];
-export const KEY_11G: readonly [bigint, bigint] = [
-  0x2456b44ce4d259a923ca6786f5cc79154f13317bb2b59a2e9156037daca9f604n,
-  0x12c49b6a863295c8697d153bea9ba9923d2f812c5211cae487a72ae19a000b41n,
-];
-/** On the curve and outside the prime-order subgroup: 7*G plus a point of order 8. */
-export const KEY_MIXED_ORDER: readonly [bigint, bigint] = [
-  0x0afc4e2140fd225bef3c49f38e9df7d1abb25bd8985898518eba5c1450b98646n,
-  0x32df6d2a933480e7ff36cdee3a8437a286bcdb514191288e98e84a439b60c27an,
-];
+export { FR };
+export {
+  KEY_11G,
+  KEY_5G,
+  KEY_7G,
+  KEY_MIXED_ORDER,
+  proofOf,
+} from "../helpers/complianceKey";
 
 export const SIDE_WORDS = 34;
 export const SIDE = {
@@ -70,11 +63,6 @@ let nextWord = 0x9a1700n;
 export function freshWord(): bigint {
   nextWord += 1n;
   return BigInt(ethers.keccak256(b32(nextWord))) % FR;
-}
-
-/** StatementHashVerifier's proof of a statement: the hash of its packed words. */
-export function proofOf(statement: readonly string[]): string {
-  return ethers.keccak256(ethers.concat([...statement]));
 }
 
 export interface SidePair {
@@ -121,7 +109,7 @@ export async function deployPoolLibraries(): Promise<Record<string, string>> {
 }
 
 export interface PoolOptions {
-  complianceKey?: readonly [bigint, bigint];
+  complianceKey?: JubjubKey;
   keyProof?: string;
   keyVerifier?: string;
   registry?: string;
@@ -168,7 +156,7 @@ export async function deployPairPool(
     hardPauser: options.hardPauser ?? hardPauser.address,
     complianceKeyVerifier:
       options.keyVerifier ?? (await hashVerifier.getAddress()),
-    complianceKeyProof: options.keyProof ?? proofOf([b32(key[0]), b32(key[1])]),
+    complianceKeyProof: options.keyProof ?? keyProof(key),
   };
   const darkPool = (await upgrades.deployProxy(
     await ethers.getContractFactory("DarkPool", {

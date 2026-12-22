@@ -1,13 +1,10 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
-import { Grumpkin } from "@aztec/foundation/crypto";
-import { Fq } from "@aztec/foundation/fields";
 import {
   ProofError,
   proveKeystoreRegister,
   proveKeystoreRotate,
-  type GrumpkinPoint,
 } from "@hisoka/prover";
 import {
   EMPTY_ROOT,
@@ -23,7 +20,9 @@ import {
   signKeystoreAction,
   type KeystoreLeaf,
 } from "@hisoka/wallets/keystore";
+import { fixedBase } from "@hisoka/wallets/note";
 import type { Keystore } from "../../typechain-types";
+import { FR } from "../helpers/statement";
 import { deployVerifierAddress } from "../helpers/verifiers";
 
 type Proof = { proof: Uint8Array; publicInputs: string[] };
@@ -31,9 +30,7 @@ type Signature = Awaited<ReturnType<typeof signKeystoreAction>>;
 
 const WINDOW = 6 * 3600;
 const TOL = 15 * 60;
-const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-// Golden registration shared with Noir keystore_register tests.nr and wallets keystore.test.ts: spend key 2G,
+// Golden registration shared with wallets keystore.test.ts: spend key 2G,
 // recovery key 5G.
 const KAT = {
   slot: 777n,
@@ -41,23 +38,14 @@ const KAT = {
   spendSk: 2n,
   recoverySk: 5n,
   rootRegistered:
-    "0x0413f75f596aa8e0794d90fb8342c085b75132569bf0fc4af3c35598d36a880d",
+    "0x184319a7446c34a33c49371138b9ca7b7b4194f579e4f20ea60ac92d91c28b16",
   leafRegistered:
-    "0x277a98efba272d91abc4fea100bce63c9202026916820f700728aa57ef41e90f",
+    "0x4fc4d453e7b1a2a2087fb08db5a9a7b789adccd0cd1775119408f95b40cb7365",
 };
 const SK = { next: 3n, fresh: 7n, later: 11n, guardian: 13n, wrong: 17n };
 const BOB = { slot: 776n, accSecret: 0xb0bn, spendSk: 19n };
 
-const curve = new Grumpkin();
-const keys = new Map<bigint, GrumpkinPoint>();
-async function key(sk: bigint): Promise<GrumpkinPoint> {
-  const hit = keys.get(sk);
-  if (hit !== undefined) return hit;
-  const p = await curve.mul(Grumpkin.generator, new Fq(sk));
-  const out = { x: p.x.toBigInt(), y: p.y.toBigInt() };
-  keys.set(sk, out);
-  return out;
-}
+const key = (sk: bigint) => fixedBase(sk);
 const word = (v: bigint): string => ethers.toBeHex(v, 32);
 
 function corruptProof(proof: Uint8Array): string {
@@ -83,10 +71,10 @@ async function assertEveryInputBound(
     const pi = [...p.publicInputs];
     pi[i] = word(BigInt(pi[i]) + 1n);
     await expect(simulate(p.proof, pi), `public input [${i}]`).to.be.reverted;
-    pi[i] = word(BigInt(p.publicInputs[i]) + BN254_FR);
+    pi[i] = word(BigInt(p.publicInputs[i]) + FR);
     await expect(
       simulate(p.proof, pi),
-      `public input [${i}] + BN254_Fr`,
+      `public input [${i}] + r`,
     ).to.be.revertedWithCustomError(ks, "NonCanonicalField");
   }
   expect(await ks.currentRoot()).to.equal(before);

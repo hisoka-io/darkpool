@@ -176,7 +176,7 @@ library MerkleTreeLib {
     }
 
     /// @dev The level is absorbed so a sibling cannot be relocated between levels; see the matching binding in
-    ///      Noir `lean_imt_inclusion_proof` and `LeanIMT.ts`.
+    ///      `LeanRoot` in tree.circom and `LeanIMT.ts`.
     function _hash(
         bytes32 left,
         bytes32 right,

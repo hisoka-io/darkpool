@@ -3,7 +3,6 @@ import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import { writeVerifierSlot } from "../helpers/fixtures";
 import {
-  BN254_FR,
   NO_BOUND,
   b32,
   deployController,
@@ -11,6 +10,7 @@ import {
 } from "../helpers/settlementFixtures";
 import {
   CIRCUIT,
+  FR,
   OPEN_CONTEXT,
   ROOT_INDEX,
   STATEMENT_LENGTH,
@@ -27,7 +27,7 @@ import {
 } from "../helpers/statement";
 import type { ReducingStubVerifier } from "../../typechain-types";
 
-// The generated verifiers reject a public input >= the BN254 scalar field order, but a replacement verifier may
+// The generated verifiers reject a public input >= the BLS12-381 scalar field order, but a replacement verifier may
 // reduce instead. DarkPool must then refuse the word itself, before verify, on every entrypoint.
 
 type Entrypoint = "deposit" | "withdraw" | "privateTransfer" | "join" | "split";
@@ -161,14 +161,14 @@ describe("canonical-field guard on every public-input word", function () {
       const base = await validVector(f, entry);
       for (const i of wordsUnderTest(entry)) {
         const pi = [...base];
-        pi[i] = b32(BigInt(base[i]) + BN254_FR);
+        pi[i] = b32(BigInt(base[i]) + FR);
         await expect(
           call(f, entry, pi),
           `${entry} word ${i}`,
         ).to.be.revertedWithCustomError(f.darkPool, "NonCanonicalField");
       }
       const atP = [...base];
-      atP[wordsUnderTest(entry)[0]] = b32(BN254_FR);
+      atP[wordsUnderTest(entry)[0]] = b32(FR);
       await expect(call(f, entry, atP)).to.be.revertedWithCustomError(
         f.darkPool,
         "NonCanonicalField",
@@ -198,7 +198,7 @@ describe("canonical-field guard on every public-input word", function () {
 
   it("withdraw: a nonzero intent_hash to a recipient without code reverts UnusedIntentHash", async function () {
     const f = await loadFixture(fixture);
-    for (const intent of [1n, 1n << 200n, BN254_FR - 1n]) {
+    for (const intent of [1n, 1n << 200n, FR - 1n]) {
       // The statement binds the same intent, so the bound check passes and the recipient rule is what refuses it.
       const pi = await validVector(f, "withdraw", { intent: b32(intent) });
       await expect(
@@ -225,7 +225,7 @@ describe("canonical-field guard on every public-input word", function () {
     for (let i = 0; i < base.length; i++) {
       if (skip.has(i)) continue;
       const pi = [...base];
-      pi[i] = b32(BigInt(base[i]) + BN254_FR);
+      pi[i] = b32(BigInt(base[i]) + FR);
       await expect(
         controller.settle("0x", pi),
         `settle word ${i}`,
@@ -264,7 +264,7 @@ describe("canonical-field guard on every public-input word", function () {
       expect(await f.darkPool.isNullifierSpent(pi[NULLIFIER])).to.equal(true);
 
       const alias = [...pi];
-      alias[NULLIFIER] = b32(BigInt(pi[NULLIFIER]) + BN254_FR);
+      alias[NULLIFIER] = b32(BigInt(pi[NULLIFIER]) + FR);
       expect(await f.reducing.verify("0x", alias)).to.equal(true);
       await expect(call(f, "withdraw", alias)).to.be.revertedWithCustomError(
         f.darkPool,
@@ -280,7 +280,7 @@ describe("canonical-field guard on every public-input word", function () {
       const pi = await validVector(f, "withdraw");
       await f.reducing.accept(pi);
       const redirected = [...pi];
-      redirected[RECIPIENT] = b32(BigInt(pi[RECIPIENT]) + BN254_FR);
+      redirected[RECIPIENT] = b32(BigInt(pi[RECIPIENT]) + FR);
       expect(await f.reducing.verify("0x", redirected)).to.equal(true);
       // recipient + p always sets a bit above 160, so the recipient guard fires before the field guard.
       await expect(
@@ -299,8 +299,8 @@ describe("canonical-field guard on every public-input word", function () {
 
       const nf = moduleNullifierIndex(REDUCING_MODULE);
       const alias = [...pi];
-      alias[nf] = b32(BigInt(pi[nf]) + BN254_FR);
-      alias[nf + 1] = b32(BigInt(pi[nf + 1]) + BN254_FR);
+      alias[nf] = b32(BigInt(pi[nf]) + FR);
+      alias[nf + 1] = b32(BigInt(pi[nf + 1]) + FR);
       expect(await f.reducing.verify("0x", alias)).to.equal(true);
       await expect(
         f.controller.settle("0x", alias),

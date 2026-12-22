@@ -4,9 +4,7 @@ import type {
   FullWalkMerkleTreeHarness,
   BreakBeforeWriteMerkleTreeHarness,
 } from "../../typechain-types";
-
-export const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+import { FR } from "./statement";
 
 export function bitLength(n: number): number {
   let bits = 0;
@@ -35,14 +33,14 @@ export function randomLeaves(rng: () => bigint, count: number): string[] {
   for (let i = 0; i < count; i++) {
     const hi = rng();
     const lo = rng();
-    const v = (((hi << 64n) | lo) % (BN254_FR - 1n)) + 1n;
+    const v = (((hi << 64n) | lo) % (FR - 1n)) + 1n;
     leaves.push(ethers.zeroPadValue(ethers.toBeHex(v), 32));
   }
   return leaves;
 }
 
 export function leafAt(i: number): string {
-  const v = (BigInt(i) * 0x9e3779b97f4a7c15n) % (BN254_FR - 1n);
+  const v = (BigInt(i) * 0x9e3779b97f4a7c15n) % (FR - 1n);
   return ethers.zeroPadValue(ethers.toBeHex(v + 1n), 32);
 }
 

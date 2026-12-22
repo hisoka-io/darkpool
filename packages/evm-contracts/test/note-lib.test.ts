@@ -14,6 +14,7 @@ import {
   type Keystore,
   type VerifierRegistry,
 } from "../typechain-types";
+import { keyGate } from "./helpers/complianceKey";
 import { deployDarkPoolLibraries } from "../scripts/darkpool-libraries";
 
 // Golden values over the BLS12-381 scalar field. A point is (x, y) = (Edwards y, Edwards x) on Jubjub: G is the
@@ -994,6 +995,7 @@ describe("Canonical-word gates of the keystore, the verifier registry and the po
           upgrader.address,
           upgrader.address,
           hardPauser.address,
+          ...(await keyGate([G.x, G.y])),
         ],
       ],
       {

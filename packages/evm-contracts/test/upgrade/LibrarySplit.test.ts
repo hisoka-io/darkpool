@@ -4,6 +4,7 @@ import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import { AbiCoder, keccak256, toBeHex, toUtf8Bytes } from "ethers";
 import type { TransactionReceipt } from "ethers";
 import type { DarkPool, MockERC20 } from "../../typechain-types";
+import { KEY_5G, keyGate, keyProof } from "../helpers/complianceKey";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
   CIRCUIT,
@@ -27,11 +28,6 @@ import {
 import { poolGuards } from "../helpers/poolGuards";
 
 const abi = AbiCoder.defaultAbiCoder();
-// 5*G on Grumpkin, a second on-curve key for the rotation case (the fixture key is 7*G).
-const FIVE_G: readonly [bigint, bigint] = [
-  12229279139087521908560794489267966517139449915173592433539394009359081620359n,
-  12096995292699515952722386974733884667125946823386040531322131902193094989869n,
-];
 const NO_BOUND = 2n ** 32n - 1n;
 const IMPL_SLOT =
   "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
@@ -102,6 +98,7 @@ async function deployPool(override: Partial<DarkPoolLibraries> = {}) {
         upgrader.address,
         upgrader.address,
         hardPauser.address,
+        ...(await keyGate(COMPLIANCE_PK)),
       ],
     ],
     {
@@ -246,6 +243,22 @@ describe("DarkPool library split", function () {
     expect(elsewhere[0]).to.match(/^DarkPoolAdmin at /);
   });
 
+  it("the library code check covers DarkPoolModules, whose link to Poseidon2 hashes every module output", async function () {
+    const f = await loadFixture(deployLinkedPool);
+    const artifact = await artifacts.readArtifact(
+      `${DARK_POOL_LIBRARIES.DarkPoolModules}:DarkPoolModules`,
+    );
+    const problems = libraryCodeProblems(
+      "DarkPoolModules",
+      await ethers.provider.getCode(f.libraries.DarkPoolModules),
+      artifact.deployedBytecode,
+      artifact.deployedLinkReferences,
+      { ...f.libraries, Poseidon2: ethers.Wallet.createRandom().address },
+    );
+    expect(problems).to.have.length(1);
+    expect(problems[0]).to.match(/^DarkPoolModules at 0x[0-9a-fA-F]{40} runs/);
+  });
+
   it("a pool linked to a codeless DarkPoolAdmin cannot even initialize", async function () {
     // The library call reverts empty and the proxy constructor reports that as FailedCall().
     expect(
@@ -330,9 +343,13 @@ describe("DarkPool library split", function () {
     const f = await loadFixture(deployLinkedPool);
     expect(await word(f.poolAddr, COMPLIANCE + 2n)).to.equal(1n);
 
-    const [nx, ny] = FIVE_G;
+    const [nx, ny] = KEY_5G;
     logsOnlyFromPool(
-      await mined(f.darkPool.connect(f.upgrader).rotateComplianceKey(nx, ny)),
+      await mined(
+        f.darkPool
+          .connect(f.upgrader)
+          .rotateComplianceKey(nx, ny, keyProof(KEY_5G)),
+      ),
       f.poolAddr,
       f.libraries,
     );
@@ -341,30 +358,31 @@ describe("DarkPool library split", function () {
     expect(await word(f.poolAddr, COMPLIANCE + 2n)).to.equal(2n);
   });
 
-  it("a split library refuses to be called directly", async function () {
-    const f = await loadFixture(deployLinkedPool);
-    const fqn = `${DARK_POOL_LIBRARIES.DarkPoolAdmin}:DarkPoolAdmin`;
-    const info = await artifacts.getBuildInfo(fqn);
-    if (info === undefined) throw new Error(`no build info for ${fqn}`);
-    const ids = (
-      info.output.contracts[DARK_POOL_LIBRARIES.DarkPoolAdmin].DarkPoolAdmin
-        .evm as { methodIdentifiers: Record<string, string> }
-    ).methodIdentifiers;
-    const selector =
-      ids["enableModule(DarkPool.SettlementStorage storage,address)"];
-    expect(selector, JSON.stringify(ids)).to.match(/^[0-9a-f]{8}$/);
-    await expect(
-      f.user.sendTransaction({
-        to: f.libraries.DarkPoolAdmin,
-        data:
-          "0x" +
-          selector +
-          abi
-            .encode(["uint256", "address"], [SETTLEMENT, f.user.address])
-            .slice(2),
-      }),
-    ).to.be.revertedWithoutReason();
-  });
+  for (const name of ["DarkPoolAdmin", "DarkPoolModules"] as const)
+    it(`${name} refuses to be called directly`, async function () {
+      const f = await loadFixture(deployLinkedPool);
+      const fqn = `${DARK_POOL_LIBRARIES[name]}:${name}`;
+      const info = await artifacts.getBuildInfo(fqn);
+      if (info === undefined) throw new Error(`no build info for ${fqn}`);
+      const ids = (
+        info.output.contracts[DARK_POOL_LIBRARIES[name]][name].evm as {
+          methodIdentifiers: Record<string, string>;
+        }
+      ).methodIdentifiers;
+      const administer = Object.keys(ids).filter((s) =>
+        s.startsWith("administer("),
+      );
+      expect(administer, Object.keys(ids).join()).to.have.length(1);
+      const code = await ethers.provider.getCode(f.libraries[name]);
+      expect(code).to.include(ids[administer[0]]);
+      await expect(
+        f.user.sendTransaction({
+          to: f.libraries[name],
+          data: "0x" + ids[administer[0]] + "00".repeat(32 * 12),
+          gasLimit: 1_000_000,
+        }),
+      ).to.be.revertedWithoutReason();
+    });
 
   it("initialize wires each circuit, then seeds key version 1, the genesis leaf and its root, in order, from the pool", async function () {
     const [admin, pauser, upgrader, , hardPauser] = await ethers.getSigners();
@@ -394,6 +412,7 @@ describe("DarkPool library split", function () {
           upgrader.address,
           upgrader.address,
           hardPauser.address,
+          ...(await keyGate(COMPLIANCE_PK)),
         ],
       ],
       {
@@ -414,6 +433,7 @@ describe("DarkPool library split", function () {
     const firstWiring = events.findIndex((e) => e.name === "VerifierUpdated");
     expect(events.slice(firstWiring).map((e) => e.name)).to.deep.equal([
       ...Array<string>(6).fill("VerifierUpdated"),
+      "ComplianceKeyVerifierSet",
       "ComplianceKeyRotated",
       "CheckpointSaved",
       "GenesisSeeded",
@@ -428,15 +448,15 @@ describe("DarkPool library split", function () {
       ]);
       expect(await pool.verifier(i)).to.equal(verifiers[i]);
     }
-    const rotated = events[firstWiring + 6];
+    const rotated = events[firstWiring + 7];
     expect([...rotated.args]).to.deep.equal([
       0n,
       1n,
       COMPLIANCE_PK[0],
       COMPLIANCE_PK[1],
     ]);
-    const saved = events[firstWiring + 7];
-    const seeded = events[firstWiring + 8];
+    const saved = events[firstWiring + 8];
+    const seeded = events[firstWiring + 9];
     expect(saved.args[0]).to.equal(await pool.getCurrentRoot());
     expect(saved.args[1]).to.equal(1n);
     expect(seeded.args[0]).to.equal(

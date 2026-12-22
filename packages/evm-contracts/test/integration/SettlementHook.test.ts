@@ -2,9 +2,9 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import type { Log } from "ethers";
+import { KEY_5G, keyProof } from "../helpers/complianceKey";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
-  BN254_FR,
   NO_BOUND,
   b32,
   deployController,
@@ -12,6 +12,7 @@ import {
 } from "../helpers/settlementFixtures";
 import {
   CIRCUIT,
+  FR,
   KEYSTORE_WINDOW,
   OPEN_CONTEXT,
   assetId,
@@ -145,7 +146,7 @@ describe("settle (generic settlement hook)", function () {
       const f = await registered(layout);
       const pi = await vector(f, layout);
       expect(pi.length).to.equal(107);
-      pi[34] = b32(BN254_FR - 1n);
+      pi[34] = b32(FR - 1n);
       const first = await f.darkPool.getNextLeafIndex();
       const receipt = await (await f.controller.settle("0x", pi)).wait();
       for (let i = 35; i <= 42; i++) {
@@ -339,11 +340,10 @@ describe("settle (generic settlement hook)", function () {
         f.controller.settle("0x", wrong),
       ).to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyStale");
 
-      const GEN_X = 1n;
-      const GEN_Y =
-        17631683881184975370165255887551781615748388533673675138860n;
       const stale = await vector(f);
-      await f.darkPool.connect(f.upgrader).rotateComplianceKey(GEN_X, GEN_Y);
+      await f.darkPool
+        .connect(f.upgrader)
+        .rotateComplianceKey(...KEY_5G, keyProof(KEY_5G));
       await time.increase(await f.darkPool.COMPLIANCE_KEY_OVERLAP());
       await f.darkPool.checkpoint();
       const restamped = moduleStatement(
@@ -354,7 +354,7 @@ describe("settle (generic settlement hook)", function () {
       restamped[5] = stale[5];
       await expect(f.controller.settle("0x", restamped))
         .to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyStale")
-        .withArgs(2n, GEN_X, GEN_Y);
+        .withArgs(2n, ...KEY_5G);
     });
 
     it("rejects with InvalidProof when the module verifier returns false", async function () {

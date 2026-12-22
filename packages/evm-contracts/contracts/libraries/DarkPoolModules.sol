@@ -7,6 +7,7 @@ import {moduleContextIndex, moduleStatementLength, MODULE_OUTPUT_WORDS, PAIR_SID
 import {DarkPoolAdmin} from "./DarkPoolAdmin.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";
 import {IDarkPoolPairSettlement} from "../interfaces/IDarkPoolPairSettlement.sol";
+import {IPoolGuards} from "../interfaces/IPoolGuards.sol";
 import {NO_BOUND} from "../interfaces/IDarkPoolSettlement.sol";
 
 /**
@@ -138,19 +139,11 @@ library DarkPoolModules {
         bool pair
     ) private {
         if (!pair) {
-            _requireNotPairVerifier(ps, verifier);
+            DarkPoolAdmin.requireNotPairVerifier(ps, verifier);
             return;
         }
         ps.verifiers[verifier] = true;
         ps.codeHashes[verifier.codehash] = true;
-    }
-
-    function _requireNotPairVerifier(
-        DarkPool.PairStorage storage ps,
-        address verifier
-    ) private view {
-        if (ps.verifiers[verifier] || ps.codeHashes[verifier.codehash])
-            revert DarkPool.PairVerifierAlone(verifier);
     }
 
     function _registered(
@@ -182,7 +175,7 @@ library DarkPoolModules {
         if (m.verifier == address(0)) revert DarkPool.UnknownModule(msg.sender);
         if (!m.active) revert DarkPool.ModuleNotActive(msg.sender);
         if (pair) return _settlePair(args, m, tree, nf, c, cs, keystore);
-        _requireNotPairVerifier(ps, m.verifier);
+        DarkPoolAdmin.requireNotPairVerifier(ps, m.verifier);
         (bytes memory proof, bytes32[] memory pi) = abi.decode(
             args,
             (bytes, bytes32[])
@@ -338,8 +331,14 @@ library DarkPoolModules {
             revert DarkPool.PairPartnerMismatch(partner, nullifier);
     }
 
-    /// @dev IDarkPoolPairSettlement.checkPair, from the pool's fallback: `input` is the whole call.
-    function checkPair(bytes calldata input) external view {
+    /// @dev The views the pool's fallback serves from here: IPoolGuards.complianceKeyVerifier, and
+    ///      IDarkPoolPairSettlement.checkPair for any other selector. `input` is the whole call.
+    function read(
+        bytes calldata input,
+        DarkPool.ComplianceStorage storage cs
+    ) external view returns (bytes memory) {
+        if (bytes4(input) == IPoolGuards.complianceKeyVerifier.selector)
+            return abi.encode(cs.keyVerifier);
         (
             address verifier,
             IDarkPoolPairSettlement.Side memory a,
@@ -355,6 +354,7 @@ library DarkPoolModules {
         _requirePairWords(a.publicInputs, b.publicInputs);
         DarkPoolAdmin.verifyCanonical(verifier, a.proof, a.publicInputs);
         DarkPoolAdmin.verifyCanonical(verifier, b.proof, b.publicInputs);
+        return "";
     }
 
     function _spend(

@@ -2,13 +2,13 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import type { ContractTransactionResponse } from "ethers";
 import {
-  BN254_FR,
   NO_BOUND,
   deployController,
   deployStubbedPool,
 } from "../helpers/settlementFixtures";
 import {
   CIRCUIT,
+  FR,
   OPEN_CONTEXT,
   assetId,
   depositStatement,
@@ -143,10 +143,10 @@ async function warpTree(
     await setWord(
       p.poolAddr,
       mappingSlot(level, TREE_LOCATION + 1n),
-      (rng() % (BN254_FR - 1n)) + 1n,
+      (rng() % (FR - 1n)) + 1n,
     );
   }
-  const root = (rng() % (BN254_FR - 1n)) + 1n;
+  const root = (rng() % (FR - 1n)) + 1n;
   const savedAt = await latestTime();
   await setWord(p.poolAddr, TREE_LOCATION + 3n, root);
   await setWord(

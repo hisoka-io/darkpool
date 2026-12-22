@@ -14,6 +14,7 @@ import {
 import type { DarkPool } from "../../typechain-types";
 import { DarkPool__factory } from "../../typechain-types";
 import { KEYSTORE_WINDOW } from "../helpers/statement";
+import { KEY_5G, KEY_G, keyGate, keyProof } from "../helpers/complianceKey";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import { poolGuards } from "../helpers/poolGuards";
 
@@ -26,10 +27,6 @@ function erc7201(id: string): string {
   return toBeHex(slot, 32);
 }
 
-// The Grumpkin generator; on-curve so initialize accepts it.
-const GEN_X = 1n;
-const GEN_Y = 17631683881184975370165255887551781615748388533673675138860n;
-
 const NS = {
   tree: "hisoka.darkpool.tree",
   nullifiers: "hisoka.darkpool.nullifiers",
@@ -39,6 +36,10 @@ const NS = {
   settlement: "hisoka.darkpool.settlement",
   assetPolicy: "hisoka.darkpool.assetpolicy",
   outflow: "hisoka.darkpool.outflow",
+  checkpoints: "hisoka.darkpool.checkpoints",
+  context: "hisoka.darkpool.context",
+  postings: "hisoka.darkpool.postings",
+  pairs: "hisoka.darkpool.pairs",
 } as const;
 
 // Values hardcoded as the *_LOCATION constants in DarkPool.sol; the JS formula must reproduce them.
@@ -56,6 +57,12 @@ const EXPECTED: Record<keyof typeof NS, string> = {
   assetPolicy:
     "0x112ce719f14af2acf17b790a553d64c2e8465aca62c01585b61caa52cd51e700",
   outflow: "0xf1873f010b3f36d1b9166501a06a32c3ea42fdfeb791e092060305378d8c3d00",
+  checkpoints:
+    "0x567c86e44c5f6ec2ea48aa9ce1a1104ff6b89037fe32404c4305b9cb240e7900",
+  context: "0xd777158ad33e2ceaf6661c7edba2dcca45fac87c84c9317860176be52cd12600",
+  postings:
+    "0x268d6170488ef83b46817702b5c224ecb3ecc7801729146ccfe2adc7e28aa600",
+  pairs: "0xd0b09362f1539aea40dfb023ec43c096dd91d45527d54b75682d2fd56a339d00",
 };
 
 const VERIFIER_COUNT = 6;
@@ -131,6 +138,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       { length: VERIFIER_COUNT },
       () => stubAddr,
     );
+    const [keyVerifier, proof] = await keyGate(KEY_G);
     const params: DarkPool.InitParamsStruct = {
       depositVerifier: stubAddr,
       withdrawVerifier: stubAddr,
@@ -143,14 +151,16 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
           await ethers.getContractFactory("Keystore")
         ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)
       ).getAddress(),
-      compliancePkX: GEN_X,
-      compliancePkY: GEN_Y,
+      compliancePkX: KEY_G[0],
+      compliancePkY: KEY_G[1],
       initialAdminDelay: 172800,
       initialAdmin: adminS.address,
       pauser: pauserS.address,
       upgrader: upgraderS.address,
       verifierRegistry: upgraderS.address,
       hardPauser: hardPauserS.address,
+      complianceKeyVerifier: keyVerifier,
+      complianceKeyProof: proof,
     };
 
     // External-library-linking is the OZ-sanctioned acknowledgment for a manually verified library; it relaxes no storage-layout check.
@@ -212,7 +222,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     );
   });
 
-  it("computes the 8 namespace slot constants from the ERC-7201 formula", function () {
+  it("computes the 12 namespace slot constants from the ERC-7201 formula", function () {
     for (const key of Object.keys(NS) as (keyof typeof NS)[]) {
       expect(erc7201(NS[key]), `${NS[key]} slot`).to.equal(EXPECTED[key]);
     }
@@ -222,10 +232,10 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     expect(await slotValue(proxyAddr, EXPECTED.tree)).to.equal(32n);
 
     // compliance {pkX, pkY, version} at base+0/+1/+2
-    expect(await slotValue(proxyAddr, EXPECTED.compliance)).to.equal(GEN_X);
+    expect(await slotValue(proxyAddr, EXPECTED.compliance)).to.equal(KEY_G[0]);
     expect(
       await slotValue(proxyAddr, addSlot(EXPECTED.compliance, 1n)),
-    ).to.equal(GEN_Y);
+    ).to.equal(KEY_G[1]);
     expect(
       await slotValue(proxyAddr, addSlot(EXPECTED.compliance, 2n)),
     ).to.equal(1n);
@@ -382,6 +392,57 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     expect(await slotValue(proxyAddr, addSlot(slot, 1n))).to.equal(0n);
   });
 
+  it("packs the compliance key verifier above the overlap end, and keeps it through a rotation and a revocation", async function () {
+    const governance = darkpool.connect(await ethers.getSigner(upgrader));
+    const slot = addSlot(EXPECTED.compliance, 5n);
+    const verifier = BigInt(await poolGuards(darkpool).complianceKeyVerifier());
+    expect(verifier).to.equal(BigInt(String(initParams.complianceKeyVerifier)));
+    expect(await slotValue(proxyAddr, slot)).to.equal(verifier << 64n);
+    const snapshot = await takeSnapshot();
+    await governance.rotateComplianceKey(...KEY_5G, keyProof(KEY_5G));
+    const [, , , expiresAt] = await darkpool.previousComplianceKey();
+    expect(await slotValue(proxyAddr, slot)).to.equal(
+      (verifier << 64n) | expiresAt,
+    );
+    await darkpool
+      .connect(await ethers.getSigner(pauser))
+      .revokePreviousComplianceKey();
+    expect((await slotValue(proxyAddr, slot)) >> 64n).to.equal(verifier);
+    await snapshot.restore();
+  });
+
+  it("records a pair module's verifier in the pairs namespace: by address, then by code hash", async function () {
+    const snapshot = await takeSnapshot();
+    const controller = await (
+      await ethers.getContractFactory("PairControllerHarness")
+    ).deploy(proxyAddr);
+    const verifier = await (
+      await (await ethers.getContractFactory("StatementHashVerifier")).deploy()
+    ).getAddress();
+    const byAddress = mappingSlot("address", verifier, EXPECTED.pairs);
+    const byCode = mappingSlot(
+      "bytes32",
+      keccak256(await ethers.provider.getCode(verifier)),
+      addSlot(EXPECTED.pairs, 1n),
+    );
+    for (const slot of [byAddress, byCode])
+      expect(await slotValue(proxyAddr, slot)).to.equal(0n);
+    await darkpool
+      .connect(await ethers.getSigner(upgrader))
+      .registerSettlementModule(
+        await controller.getAddress(),
+        verifier,
+        2,
+        6,
+        255,
+        0,
+        0,
+      );
+    for (const slot of [byAddress, byCode])
+      expect(await slotValue(proxyAddr, slot)).to.equal(1n);
+    await snapshot.restore();
+  });
+
   it("initialize announces compliance key version 1 as ComplianceKeyRotated(0, 1, x, y)", async function () {
     const receipt = await ethers.provider.getTransactionReceipt(deployTxHash);
     const rotations = receipt!.logs
@@ -391,8 +452,8 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     expect(rotations.length).to.equal(1);
     expect(rotations[0]!.args.oldVersion).to.equal(0n);
     expect(rotations[0]!.args.newVersion).to.equal(1n);
-    expect(rotations[0]!.args.newX).to.equal(GEN_X);
-    expect(rotations[0]!.args.newY).to.equal(GEN_Y);
+    expect(rotations[0]!.args.newX).to.equal(KEY_G[0]);
+    expect(rotations[0]!.args.newY).to.equal(KEY_G[1]);
   });
 
   it("initialize records each verifier with a zero previous address; ids past the last circuit read as zero", async function () {
@@ -454,8 +515,8 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
 
   it("initialize set compliance key at version 1 and all five verifiers (init-path)", async function () {
     const [x, y, version] = await darkpool.complianceKey();
-    expect(x).to.equal(GEN_X);
-    expect(y).to.equal(GEN_Y);
+    expect(x).to.equal(KEY_G[0]);
+    expect(y).to.equal(KEY_G[1]);
     expect(version).to.equal(1n);
 
     for (let i = 0; i < VERIFIER_COUNT; i++) {
@@ -501,10 +562,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     expect(declared).to.deep.equal(
       [
         ...Object.values(NS).filter((ns) => ns !== NS.memos),
-        "hisoka.darkpool.checkpoints",
-        "hisoka.darkpool.context",
         "hisoka.darkpool.exit",
-        "hisoka.darkpool.postings",
         "hisoka.kage.registry",
         "hisoka.nox.registry",
         "hisoka.nox.rewardpool",

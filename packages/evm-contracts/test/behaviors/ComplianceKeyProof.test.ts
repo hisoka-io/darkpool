@@ -1,6 +1,11 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import {
+  loadFixture,
+  setStorageAt,
+} from "@nomicfoundation/hardhat-network-helpers";
+import { keyProof } from "../helpers/complianceKey";
+import { poolGuards } from "../helpers/poolGuards";
 import {
   FR,
   KEY_11G,
@@ -16,8 +21,9 @@ import {
 // its proof, so these tests pin which statement the pool hands it and that a refusal stops the key; that the real
 // statement means "a point of prime order" is the circuit's to show.
 
-const keyProof = (key: readonly [bigint, bigint]) =>
-  proofOf([b32(key[0]), b32(key[1])]);
+/** ComplianceStorage slot 5 (previousExpiresAt, keyVerifier) in the erc7201:hisoka.darkpool.compliance namespace. */
+const KEY_VERIFIER_SLOT =
+  0x4c6336ddd730b3b6886dcf6c397e5676dac845842540c4592f4e52cea8e9ae00n + 5n;
 
 async function deployFixture() {
   return deployPairPool();
@@ -173,6 +179,22 @@ describe("Compliance key validity proof", function () {
       )
         .to.emit(f.darkPool, "ComplianceKeyRotated")
         .withArgs(2n, 3n, KEY_11G[0], KEY_11G[1]);
+    });
+
+    it("names its verifier through complianceKeyVerifier, and refuses every rotation by name while none is set", async function () {
+      const f = await loadFixture(deployFixture);
+      const guards = poolGuards(f.darkPool);
+      expect(await guards.complianceKeyVerifier()).to.equal(
+        await f.hashVerifier.getAddress(),
+      );
+      const pool = await f.darkPool.getAddress();
+      await setStorageAt(pool, KEY_VERIFIER_SLOT, 0n);
+      expect(await guards.complianceKeyVerifier()).to.equal(ethers.ZeroAddress);
+      await expect(
+        f.darkPool
+          .connect(f.upgrader)
+          .rotateComplianceKey(KEY_5G[0], KEY_5G[1], keyProof(KEY_5G)),
+      ).to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyVerifierUnset");
     });
 
     it("asks the verifier set at initialize, with exactly the two key words", async function () {

@@ -28,9 +28,6 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
     uint256 private _pullIntent;
     bool private _pulling;
 
-    /// @dev BN254 scalar field modulus; the intent hash is reduced into it, as the wallet computes it.
-    uint256 internal constant BN254_P =
-        21888242871839275222246405745257275088548364400416034343698204186575808495617;
     uint256 public constant BUNDLE_VERSION = 2;
     uint256 public constant MAX_BUNDLE_CALLS = 32;
     uint256 public constant MAX_TRACKED_ASSETS = 32;
@@ -163,7 +160,7 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
     }
 
     /// @notice Recompute the intent hash that binds a bundle to its withdraw proof.
-    /// @dev Byte-identical to the SDK builder.
+    /// @dev Byte-identical to the SDK builder, which reduces into the same scalar field.
     function intentHashOf(
         BundleCall[] calldata boundCalls,
         uint256 deadline,
@@ -184,7 +181,7 @@ contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
                         recipients
                     )
                 )
-            ) % BN254_P;
+            ) % NoteLib.FR;
     }
 
     /// @notice Atomically withdraw one shielded note to this contract and run the bound call bundle.
