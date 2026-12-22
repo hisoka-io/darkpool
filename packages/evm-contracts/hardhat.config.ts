@@ -98,6 +98,7 @@ const FAST_TEST_FILES = [
 const EXCLUDED_TEST_DIRS: Record<string, string> = {
   "test/adaptors": "mainnet-fork suite, run by test:fork",
   "test/benchmark": "env-gated gas benches, run by the CI gas guard",
+  "test/fixtures": "committed proof fixtures, no test files",
   "test/helpers": "shared fixtures, no test files",
   "test/invariant": "Foundry invariants, run by test:invariant",
   "test/setup": "mocha setup file, loaded first by test:fast and test:slow",
@@ -105,6 +106,7 @@ const EXCLUDED_TEST_DIRS: Record<string, string> = {
 // Excluded directories whose suite is not mocha, so a *.test.ts there would run nowhere.
 const NO_MOCHA_DIRS = [
   "test/benchmark",
+  "test/fixtures",
   "test/helpers",
   "test/invariant",
   "test/setup",
@@ -210,9 +212,8 @@ const solc = (runs: number) => ({
   },
 });
 
-// The generated Honk verifiers are the hottest code in the protocol: every action calls one. At bb 5.0's
-// `--optimized` output they are ~16KB with ~8.4KB of EIP-170 headroom, so the runtime tuning that would have
-// overflowed the pre-5.0 non-optimized verifiers now fits comfortably. Sizes are pinned by BytecodeBudget.
+// The generated verifiers are the hottest code in the protocol: every action calls one. Runtime tuning leaves them far
+// below the EIP-170 limit; BytecodeBudget pins their sizes and that every one of them is listed here.
 const VERIFIER_OVERRIDES = Object.fromEntries(
   [
     "DepositVerifier",
@@ -221,9 +222,10 @@ const VERIFIER_OVERRIDES = Object.fromEntries(
     "JoinVerifier",
     "SplitVerifier",
     "PostingVerifier",
-    "KageVerifier",
+    "KageSideVerifier",
     "KeystoreRegisterVerifier",
     "KeystoreRotateVerifier",
+    "ComplianceKeyVerifier",
   ].map((name) => [
     `contracts/verifiers/${name}.sol`,
     solc(RUNTIME_TUNED_RUNS),
@@ -251,8 +253,7 @@ const config: HardhatUserConfig = {
     ],
     // Poseidon2 is a delegatecalled public library, so recompiling it at high runs shrinks the permutation gas.
     // All four Poseidon sources need the override: an internal library inherits its consumer's settings, so the
-    // public Poseidon2 artifact only recompiles hot when its inlined helpers do too. Poseidon2 is also the
-    // tightest contract in the repo against EIP-170, so its size is pinned by BytecodeBudget.
+    // public Poseidon2 artifact only recompiles hot when its inlined helpers do too. BytecodeBudget pins its size.
     overrides: {
       ...VERIFIER_OVERRIDES,
       // DarkPool is the hot-path action contract; it inherits the deploy-size-tuned runs=1 by default, and a
@@ -261,6 +262,7 @@ const config: HardhatUserConfig = {
       // faster than they save bytes. The libraries it links run the same settings as DarkPool.
       "contracts/DarkPool.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/DarkPoolAdmin.sol": DARK_POOL_SETTINGS,
+      "contracts/libraries/DarkPoolModules.sol": DARK_POOL_SETTINGS,
       "contracts/libraries/OutflowLedger.sol": DARK_POOL_SETTINGS,
       // Priced as a runtime-tuned linked library would run it; the bench reports this cost.
       "contracts/test/BreakGlassCostHarness.sol": solc(RUNTIME_TUNED_RUNS),

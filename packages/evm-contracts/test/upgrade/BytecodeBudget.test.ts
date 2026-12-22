@@ -1,6 +1,8 @@
 import { expect } from "chai";
-import { readdirSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync } from "fs";
+import { config } from "hardhat";
 import { join, relative, resolve } from "path";
+import { DARK_POOL_LIBRARIES } from "../../scripts/darkpool-libraries";
 import { GENERATED_VERIFIERS } from "../helpers/verifiers";
 
 // hardhat and localhost set allowUnlimitedContractSize, so a contract over the EIP-170 24,576-byte cap passes every other test and is then undeployable.
@@ -13,7 +15,7 @@ const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 16332,
   "DarkPool.sol/DarkPool.json": 20467,
   "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 20782,
-  "libraries/DarkPoolModules.sol/DarkPoolModules.json": 8311,
+  "libraries/DarkPoolModules.sol/DarkPoolModules.json": 8340,
   "libraries/OutflowLedger.sol/OutflowLedger.json": 14677,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
   "governance/VerifierRegistry.sol/VerifierRegistry.json": 22706,
@@ -136,6 +138,20 @@ describe("Deployed-bytecode budget (EIP-170)", function () {
       );
     });
   }
+
+  it("every compiler override names a source, and every generated verifier and pool library has one", function () {
+    const overridden = Object.keys(config.solidity.overrides);
+    expect(overridden.filter((source) => !existsSync(source))).to.deep.equal(
+      [],
+    );
+    const tuned = [
+      ...GENERATED_VERIFIERS.map((v) => `contracts/verifiers/${v.name}.sol`),
+      ...Object.values(DARK_POOL_LIBRARIES),
+    ];
+    expect(
+      tuned.filter((source) => !overridden.includes(source)),
+    ).to.deep.equal([]);
+  });
 
   it("reports anything within 5% of the limit", function () {
     const tight = deployed

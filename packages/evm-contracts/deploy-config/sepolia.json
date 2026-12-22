@@ -48,7 +48,7 @@
       "PostingVerifier": 32000000,
       "KeystoreRegisterVerifier": 31000000,
       "KeystoreRotateVerifier": 32000000,
-      "KageVerifier": 34500000,
+      "KageSideVerifier": 34500000,
       "VerifierRegistry": 42000000,
       "DarkPool": 38500000,
       "KageRegistry": 23500000,
