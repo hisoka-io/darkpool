@@ -7,15 +7,12 @@ declare -A VITEST_PASSED=(
   [howl-protocol]=118
   [wallets]=457
   [adaptors]=68
-  [prover]=32
+  [prover]=106
   [wallet-runtime]=81
   [pss-client]=213
   [pss-server]=103
 )
-# The prover skips are the opt-in native-bb Kage gate (two tests), which kage-native.sh runs.
-declare -A VITEST_SKIPPED=(
-  [prover]=2
-)
+declare -A VITEST_SKIPPED=()
 # Six typecheck tasks plus the builds their ^build dependency pulls in.
 TYPECHECK_TASKS=10
 KAGE_NATIVE_TESTS=2
