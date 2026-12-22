@@ -1,27 +1,32 @@
 /**
  * One payment through the pool on a local chain, with real proofs and the generated verifiers. Alice shields 1,000,
  * sends 400 to Bob, Bob finds the payment with his viewing key and withdraws 150 to a fresh address, the compliance key
- * opens every note, and the pool's token balance and note tree are compared with the wallets' own totals.
- * SLICE_BREAK=amount|root|nullifier|replay changes that word of Bob's honest withdraw, or sends it twice, and expects
- * the pool to revert. scripts/slice-local.sh runs this and lists the exit codes.
+ * opens every note, and the pool's token balance and note tree are compared with the wallets' own totals. The notes are
+ * key-owned: no keystore account is registered. Every verifier address the pool and its keystore hold must carry the
+ * generated verifier's code, and each action is replayed on the block before it with one word raised by one, which the
+ * pool must refuse.
+ * SLICE_BREAK=amount|root|nullifier|replay changes that word of Bob's honest withdraw, or sends it twice, as a mined
+ * transaction, and expects the pool to revert. scripts/slice-local.sh runs this and lists the exit codes.
  */
-import { ethers } from "hardhat";
+import { artifacts, ethers } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
-import type { TransactionReceipt } from "ethers";
+import type { Interface, TransactionReceipt } from "ethers";
 import type { ProofData } from "@hisoka/prover";
 import { proveComplianceKey } from "@hisoka/prover";
 import { Fr, newSeededTree } from "@hisoka/wallets";
 import {
-  addressGenerationKey,
   addressTag,
   addressViewingKey,
   decodeAddress,
   encodeAddress,
+  type IncomingViewingKey,
   incomingViewingKey,
+  type IssuedAddress,
   openPayment,
   SeedRoot,
 } from "@hisoka/wallets/keys";
-import { issueAddress, type RestoredNote } from "@hisoka/wallets/state";
+import { fixedBase } from "@hisoka/wallets/note";
+import type { RestoredNote } from "@hisoka/wallets/state";
 import {
   complianceNullifier,
   localComplianceEcdh,
@@ -38,7 +43,12 @@ import {
   type ProvedStatement,
 } from "@hisoka/wallet-runtime/client";
 import { RealProofPool } from "../test/helpers/realProofPool";
-import { revertName } from "./circuit-table";
+import { CIRCUIT } from "../test/helpers/statement";
+import {
+  generatedVerifierName,
+  loadCircuitTable,
+  revertName,
+} from "./circuit-table";
 import { LOCAL_PROVER } from "./howl-client";
 
 const SHIELD = ethers.parseEther("1000");
@@ -55,12 +65,17 @@ const LOG_SPAN = 1_000;
 const RECEIPT_POLL_MS = 50;
 const RECEIPT_TIMEOUT_MS = 120_000;
 
-/** Word of the withdraw statement each break changes, and the error the pool must answer with. */
+/** Places of the statement words the slice reads or changes, in the pool's layouts of the three actions. */
+const DEPOSIT_VALUE = 5;
+const TRANSFER_PAYMENT_LEAF = 8;
+const WITHDRAW_WORDS = { amount: 7, nullifier: 8, root: 9 } as const;
+
+/** The error the pool must answer each break with. */
 const BREAKS = {
-  amount: { word: 7, error: "InvalidProof" },
-  root: { word: 9, error: "InvalidRoot" },
-  nullifier: { word: 8, error: "InvalidProof" },
-  replay: { word: null, error: "NullifierAlreadySpent" },
+  amount: "InvalidProof",
+  root: "InvalidRoot",
+  nullifier: "InvalidProof",
+  replay: "NullifierAlreadySpent",
 } as const;
 type Break = keyof typeof BREAKS;
 
@@ -153,21 +168,19 @@ function report(landed: LandedAction, clock: ProofClock): void {
   console.log(`    gas ${landed.gasUsed}, proof ${clock.seconds}`);
 }
 
-/** Bob's scan as a viewing-only device runs it: the pool's payment events, his viewing key, no spending key. */
+const viewingKeyOf = async (seed: string): Promise<IncomingViewingKey> =>
+  incomingViewingKey(
+    (await (await SeedRoot.fromMnemonic(seed)).account(0n, null))
+      .fullViewingKey,
+  );
+
+/** A scan as a viewing-only device runs it: the pool's payment events, a viewing key and an address it issued. */
 async function scanWithViewingKey(
   rp: RealProofPool,
-  seed: string,
+  ivk: IncomingViewingKey,
+  address: IssuedAddress,
   startBlock: number,
 ): Promise<{ leafIndex: bigint; value: bigint; leaf: bigint }[]> {
-  const spending = await (await SeedRoot.fromMnemonic(seed)).account(0n, null);
-  const ivk = await incomingViewingKey(spending.fullViewingKey);
-  const address = await issueAddress(
-    addressGenerationKey(ivk),
-    spending.recovery(rp.addresses.pool),
-    rp.chainId,
-    0n,
-    null,
-  );
   const key = await addressViewingKey(ivk, address);
   const memos = await rp.pool.queryFilter(
     rp.pool.filters.NewPrivateMemo(),
@@ -238,14 +251,22 @@ async function complianceOpensAll(
   return unspent;
 }
 
+interface Call {
+  from: string;
+  /** Null creates a contract. */
+  to: string | null;
+  data: string;
+  gasLimit?: bigint;
+  blockTag?: number;
+}
+
 /** The error a call reverts with, or null when it succeeds. */
 async function poolError(
   rp: RealProofPool,
-  from: string,
-  data: string,
+  call: Call,
 ): Promise<string | null> {
   try {
-    await ethers.provider.call({ from, to: rp.addresses.pool, data });
+    await ethers.provider.call(call);
     return null;
   } catch (e) {
     const name = revertName(rp.pool, e);
@@ -255,6 +276,157 @@ async function poolError(
       );
     return name;
   }
+}
+
+/** The error a mined transaction reverted with, read from its own trace. */
+async function minedError(rp: RealProofPool, hash: string): Promise<string> {
+  const trace = (await ethers.provider.send("debug_traceTransaction", [
+    hash,
+    { tracer: "callTracer" },
+  ])) as { error?: string; output?: string };
+  return (
+    revertName(rp.pool, { data: trace.output }) ??
+    `no error of the pool (${trace.error ?? "no reason"})`
+  );
+}
+
+type Action = "deposit" | "privateTransfer" | "withdraw";
+
+/** The statement of an action's call data, and that call data with one statement word replaced. */
+function statementOf(rp: RealProofPool, action: Action, data: string) {
+  const abi: Interface = rp.pool.interface;
+  const args = abi.decodeFunctionData(action, data).toArray();
+  const words = [...(args[1] as string[])];
+  return {
+    proof: args[0] as string,
+    words,
+    /** Raises word `at` by one after checking that it holds `value`. */
+    raised(at: number, value: bigint): { words: string[]; data: string } {
+      check(`word ${at} of the ${action}`, BigInt(words[at]), value);
+      const changed = words.map((w, i) =>
+        i === at ? ethers.toBeHex(value + 1n, 32) : w,
+      );
+      return {
+        words: changed,
+        data: abi.encodeFunctionData(action, [
+          args[0],
+          changed,
+          ...args.slice(2),
+        ]),
+      };
+    },
+  };
+}
+
+async function requireTransaction(hash: string) {
+  const tx = await ethers.provider.getTransaction(hash);
+  if (tx === null || tx.blockNumber === null)
+    throw new SliceError(`the node has no mined transaction ${hash}`);
+  const { from, to, data, gasLimit, blockNumber } = tx;
+  return { from, to, data, gasLimit, blockNumber };
+}
+
+/** Replays a landed action on the block before it: as sent it must pass, with word `at` raised by one it must not. */
+async function refusesRaisedWord(
+  rp: RealProofPool,
+  action: Action,
+  landed: LandedAction,
+  at: number,
+  value: bigint,
+): Promise<void> {
+  const tx = await requireTransaction(landed.txHash);
+  const call = {
+    from: tx.from,
+    to: tx.to,
+    data: tx.data,
+    blockTag: tx.blockNumber - 1,
+  };
+  const { data } = statementOf(rp, action, tx.data).raised(at, value);
+  check(
+    `error of the ${action} as sent`,
+    (await poolError(rp, call)) ?? "none",
+    "none",
+  );
+  const error = await poolError(rp, { ...call, data });
+  if (error === null)
+    throw new SliceError(
+      `the pool accepts the ${action} with word ${at} raised by one`,
+      EXIT.accepted,
+    );
+  check(
+    `error of the ${action} with word ${at} raised by one`,
+    error,
+    "InvalidProof",
+  );
+}
+
+/** Every verifier address the pool and its keystore hold carries the code of the verifier generated for that slot. */
+async function checkVerifiers(rp: RealProofPool): Promise<void> {
+  const held: [string, string][] = [];
+  const empty: number[] = [];
+  for (const { circuitId, verifier } of loadCircuitTable().slots) {
+    const at = await rp.pool.verifier(circuitId);
+    if (verifier !== null) held.push([verifier.name, at]);
+    else if (at === ethers.ZeroAddress) empty.push(circuitId);
+    else
+      throw new SliceError(
+        `circuit ${circuitId} starts empty and holds the verifier ${at}`,
+      );
+  }
+  const guards = await ethers.getContractAt("IPoolGuards", rp.addresses.pool);
+  held.push(["ComplianceKeyVerifier", await guards.complianceKeyVerifier()]);
+  const [keystoreAddress] = await rp.pool.spendContext();
+  const keystore = await ethers.getContractAt("Keystore", keystoreAddress);
+  held.push(["KeystoreRegisterVerifier", await keystore.registerVerifier()]);
+  held.push(["KeystoreRotateVerifier", await keystore.rotateVerifier()]);
+  for (const [name, at] of held) {
+    const { deployedBytecode } = await artifacts.readArtifact(
+      generatedVerifierName(name),
+    );
+    if ((await ethers.provider.getCode(at)) !== deployedBytecode)
+      throw new SliceError(`${at} does not carry the code of ${name}`);
+  }
+  console.log(
+    `    ok  generated code in ${held.length} slots: ${held.map(([name]) => name.replace("Verifier", "")).join(", ")}; none in circuits ${empty.join(", ")}`,
+  );
+}
+
+/** Replays the pool's creation with another valid compliance key under the same proof, which the pool must refuse. */
+async function refusesOtherKey(rp: RealProofPool): Promise<void> {
+  const created = rp.pool.deploymentTransaction();
+  if (created === null)
+    throw new SliceError("the pool has no creation transaction");
+  const tx = await requireTransaction(created.hash);
+  const call = {
+    from: tx.from,
+    to: null,
+    data: tx.data,
+    blockTag: tx.blockNumber - 1,
+  };
+  const words = (k: { x: bigint; y: bigint }): string =>
+    [k.x, k.y].map((w) => ethers.toBeHex(w, 32).slice(2)).join("");
+  const parts = tx.data.split(words(rp.c));
+  check("compliance keys in the creation", parts.length - 1, 1);
+  check(
+    "error of the creation as sent",
+    (await poolError(rp, call)) ?? "none",
+    "none",
+  );
+  const other = await fixedBase(COMPLIANCE_SECRET + 1n);
+  const error = await poolError(rp, {
+    ...call,
+    data: parts.join(words(other)),
+  });
+  if (error === null)
+    throw new SliceError(
+      "the pool starts with a compliance key its proof does not name",
+      EXIT.accepted,
+    );
+  check(
+    "error of the creation with another valid key",
+    error,
+    "InvalidComplianceKeyProof",
+  );
 }
 
 /** The receipt of a sent transaction, reverted or not; a loaded node returns the hash before it has mined it. */
@@ -268,73 +440,69 @@ async function minedReceipt(hash: string): Promise<TransactionReceipt> {
   throw new SliceError(`${hash} is not mined after ${RECEIPT_TIMEOUT_MS} ms`);
 }
 
-/** Sends the broken withdraw as a mined transaction and returns the pool's error. */
+/** Sends the broken withdraw as a mined transaction and returns the error it reverted with. `held` is what the honest
+ *  withdraw's words must hold. */
 async function sendBroken(
   rp: RealProofPool,
   signer: HardhatEthersSigner,
   kind: Break,
-  honest: string,
-  gasLimit: bigint,
+  honest: { data: string; gasLimit: bigint },
+  held: Readonly<Record<keyof typeof WITHDRAW_WORDS, bigint>>,
 ): Promise<string> {
-  const { word, error } = BREAKS[kind];
-  let data = honest;
-  if (word !== null) {
+  const want = BREAKS[kind];
+  const send = {
+    from: signer.address,
+    to: rp.addresses.pool,
+    data: honest.data,
+    gasLimit: honest.gasLimit,
+  };
+  if (kind !== "replay") {
     check(
       "error of the unchanged withdraw",
-      (await poolError(rp, signer.address, honest)) ?? "none",
+      (await poolError(rp, send)) ?? "none",
       "none",
     );
-    const call = rp.pool.interface.decodeFunctionData("withdraw", honest);
-    const words = [...(call[1] as string[])];
+    const statement = statementOf(rp, "withdraw", honest.data);
+    const at = WITHDRAW_WORDS[kind];
+    const changed = statement.raised(at, held[kind]);
+    console.log(
+      `    word ${at}: ${statement.words[at]} -> ${changed.words[at]}`,
+    );
     const verifier = await ethers.getContractAt(
       "IProofVerifier",
-      rp.addresses.Withdraw,
+      await rp.pool.verifier(CIRCUIT.WITHDRAW),
     );
     check(
-      "verifier on the honest statement",
-      await verifier.verify(call[0] as string, words),
+      "the pool's verifier on the honest statement",
+      await verifier.verify(statement.proof, statement.words),
       true,
     );
-    const changed = ethers.toBeHex(BigInt(words[word]) + 1n, 32);
-    console.log(`    word ${word}: ${words[word]} -> ${changed}`);
-    words[word] = changed;
     check(
-      "verifier on the changed statement",
-      await verifier.verify(call[0] as string, words),
+      "the pool's verifier on the changed statement",
+      await verifier.verify(statement.proof, changed.words),
       false,
     );
-    data = rp.pool.interface.encodeFunctionData("withdraw", [
-      call[0] as string,
-      words,
-      call[2] as {
-        submitter: string;
-        expiry: bigint;
-        record: [bigint, bigint];
-      },
-      call[3] as string,
-    ]);
+    send.data = changed.data;
   }
   const balance = await rp.token.balanceOf(rp.addresses.pool);
-  const name = await poolError(rp, signer.address, data);
+  const name = await poolError(rp, send);
   if (name === null)
     throw new SliceError(`the pool accepts the ${kind} break`, EXIT.accepted);
-  if (name !== error)
-    throw new SliceError(`${kind}: the pool reverts ${name}, not ${error}`);
-  const { hash } = await signer.sendTransaction({
-    to: rp.addresses.pool,
-    data,
-    gasLimit,
-  });
+  if (name !== want)
+    throw new SliceError(`${kind}: the pool reverts ${name}, not ${want}`);
+  const { hash } = await signer.sendTransaction(send);
   const receipt = await minedReceipt(hash);
   if (receipt.status !== 0)
     throw new SliceError(`the pool mined the ${kind} break`, EXIT.accepted);
   console.log(`    mined and reverted, gas ${receipt.gasUsed}`);
+  const mined = await minedError(rp, hash);
+  check("error of the mined transaction", mined, want);
   check(
     "pool balance after the revert",
     TOKENS(await rp.token.balanceOf(rp.addresses.pool)),
     TOKENS(balance),
   );
-  return name;
+  return mined;
 }
 
 async function main(): Promise<string> {
@@ -342,7 +510,7 @@ async function main(): Promise<string> {
   const [alice, bob, pauser, upgrader, hardPauser] = await ethers.getSigners();
   const clock = new ProofClock();
 
-  console.log("1. Deploy the pool with every generated verifier");
+  console.log("1. Deploy the pool and its keystore with their nine verifiers");
   const startBlock = await ethers.provider.getBlockNumber();
   const rp = await RealProofPool.deploy({
     admin: alice,
@@ -358,6 +526,8 @@ async function main(): Promise<string> {
   console.log(
     `    gas ${await gasSince(startBlock)} in all, compliance key proof ${clock.seconds}`,
   );
+  await checkVerifiers(rp);
+  await refusesOtherKey(rp);
   const token = await rp.token.getAddress();
   const config: PoolConfig = {
     chainId: rp.chainId,
@@ -383,28 +553,40 @@ async function main(): Promise<string> {
   const aliceTokens = await rp.token.balanceOf(alice.address);
 
   console.log(`2. Alice shields ${TOKENS(SHIELD)}`);
-  report(await aliceWallet.deposit(token, SHIELD), clock);
+  const shield = await aliceWallet.deposit(token, SHIELD);
+  report(shield, clock);
   check(
     "tokens taken from Alice",
     TOKENS(aliceTokens - (await rp.token.balanceOf(alice.address))),
     TOKENS(SHIELD),
   );
+  await refusesRaisedWord(rp, "deposit", shield, DEPOSIT_VALUE, SHIELD);
 
   console.log(`3. Alice sends ${TOKENS(SEND)} to Bob's address`);
-  const bobAddress = await encodeAddress(
-    (await bobWallet.nextAddress(await bobWallet.sync())).address,
-  );
+  const bobAddress = await bobWallet.nextAddress(await bobWallet.sync());
   const shielded = unspentNote(await aliceWallet.sync(), SHIELD);
   const sent = await aliceWallet.transfer(
     shielded.leafIndex,
-    await decodeAddress(bobAddress),
+    await decodeAddress(await encodeAddress(bobAddress.address)),
     SEND,
     [0n, 0n],
   );
   report(sent, clock);
+  await refusesRaisedWord(
+    rp,
+    "privateTransfer",
+    sent,
+    TRANSFER_PAYMENT_LEAF,
+    sent.payment.leaf,
+  );
 
   console.log("4. Bob scans the pool's events with his viewing key");
-  const payments = await scanWithViewingKey(rp, BOB_SEED, startBlock);
+  const payments = await scanWithViewingKey(
+    rp,
+    await viewingKeyOf(BOB_SEED),
+    bobAddress,
+    startBlock,
+  );
   check("payments found", payments.length, 1);
   check("value opened", TOKENS(payments[0].value), TOKENS(SEND));
   check(
@@ -414,7 +596,14 @@ async function main(): Promise<string> {
   );
   check(
     "payments Alice's viewing key finds",
-    (await scanWithViewingKey(rp, ALICE_SEED, startBlock)).length,
+    (
+      await scanWithViewingKey(
+        rp,
+        await viewingKeyOf(ALICE_SEED),
+        await aliceWallet.nextAddress(await aliceWallet.sync()),
+        startBlock,
+      )
+    ).length,
     0,
   );
 
@@ -422,6 +611,7 @@ async function main(): Promise<string> {
   console.log(`5. Bob withdraws ${TOKENS(WITHDRAW)} to ${fresh}`);
   // The checkpoint the withdraw proves against is saved first, so a rollback of the withdraw keeps it.
   await (await rp.pool.checkpoint()).wait();
+  const [provenRoot] = await rp.pool.latestCheckpoint();
   const snapshot = (await ethers.provider.send("evm_snapshot", [])) as string;
   const out = await bobWallet.withdraw(payments[0].leafIndex, WITHDRAW, fresh);
   report(out, clock);
@@ -430,10 +620,14 @@ async function main(): Promise<string> {
     TOKENS(await rp.token.balanceOf(fresh)),
     TOKENS(WITHDRAW),
   );
+  await refusesRaisedWord(rp, "withdraw", out, WITHDRAW_WORDS.amount, WITHDRAW);
 
   if (broken !== null) {
-    const honest = await ethers.provider.getTransaction(out.txHash);
-    if (honest === null) throw new SliceError(`no transaction ${out.txHash}`);
+    const honest = await requireTransaction(out.txHash);
+    const [spent] = await rp.pool.queryFilter(
+      rp.pool.filters.Withdrawal(),
+      out.blockNumber,
+    );
     if (broken === "replay") console.log("6. The same withdraw is sent again");
     else {
       console.log(
@@ -441,13 +635,11 @@ async function main(): Promise<string> {
       );
       await ethers.provider.send("evm_revert", [snapshot]);
     }
-    const error = await sendBroken(
-      rp,
-      bob,
-      broken,
-      honest.data,
-      honest.gasLimit,
-    );
+    const error = await sendBroken(rp, bob, broken, honest, {
+      amount: WITHDRAW,
+      nullifier: BigInt(spent.args.nullifierHash),
+      root: BigInt(provenRoot),
+    });
     process.exitCode = EXIT.reverted;
     return `SLICE FAIL (${broken}: the pool reverts ${error})`;
   }

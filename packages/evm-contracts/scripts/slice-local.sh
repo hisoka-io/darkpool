@@ -5,8 +5,9 @@
 # Usage: scripts/slice-local.sh [--break amount|root|nullifier|replay]
 #   --break  change that word of an honest withdraw, or send the withdraw twice; the pool must revert
 # Env: SLICE_PORT (default 19200), NODE_BIN_DIR (a Node 20-22 bin directory, put first on PATH)
-# Last line and exit code: SLICE PASS 0; SLICE FAIL 1 (the pool reverted the broken withdraw with the expected error);
-# otherwise SLICE ERROR: 2 usage or toolchain, 3 a failed step or an unexpected revert, 4 the pool took the break.
+# Last line and exit code: SLICE PASS 0 (never with --break); SLICE FAIL 1 (the pool reverted the withdraw broken as
+# asked, with the expected error); otherwise SLICE ERROR: 2 usage or toolchain, 3 a failed step, an unexpected revert or
+# a verdict on something not asked for, 4 the pool took a changed statement.
 set -euo pipefail
 
 die() { echo "SLICE ERROR: $*" >&2; exit 2; }
@@ -67,8 +68,10 @@ rc=0
 env -i "${RUN_ENV[@]}" npx hardhat run --no-compile --network localhost scripts/slice-local.ts 2>&1 |
   tee "$WORK/slice.log" || rc=$?
 last=$(tail -n 1 "$WORK/slice.log")
-# Hardhat exits 1 on its own failures too, so 0 and 1 count only with their final line.
-case "$rc:$last" in
-  0:"SLICE PASS"|1:"SLICE FAIL"*|3:"SLICE ERROR"*|4:"SLICE ERROR"*) exit "$rc" ;;
-  *) echo "SLICE ERROR: the run ended with code ${rc} and no verdict" >&2; exit 3 ;;
+# Hardhat exits 1 on its own failures too, so 0 and 1 count only with the final line of the mode asked for.
+case "${BREAK:-honest}:$rc:$last" in
+  honest:0:"SLICE PASS") exit 0 ;;
+  "$BREAK":1:"SLICE FAIL (${BREAK}: "*) exit 1 ;;
+  *:3:"SLICE ERROR"*|*:4:"SLICE ERROR"*) exit "$rc" ;;
+  *) echo "SLICE ERROR: the run ended with code ${rc} and '${last}', not the verdict of ${BREAK:-an honest run}" >&2; exit 3 ;;
 esac
