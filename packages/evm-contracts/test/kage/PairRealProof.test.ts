@@ -18,8 +18,8 @@ import {
 } from "./pairFixtures";
 import proofs from "./fixtures/kage_side_proofs.json";
 
-// The pair rules on real Groth16 proofs of the kage_side circuit under the test ceremony key
-// (contracts/test/KageSideTestVerifier.sol). `taker` and `maker` are the two sides of one swap built by the model:
+// The pair rules on real Groth16 proofs of the kage_side circuit, checked by the generated verifier
+// (contracts/verifiers/KageSideVerifier.sol). `taker` and `maker` are the two sides of one swap built by the model:
 // one compliance key, one salt, crossed assets and amounts, the maker naming the taker's nullifier. `other` is a side
 // of another swap. Their notes sit in the model's own tree, so a settlement is refused at this pool's root check;
 // everything before it runs on the real statements.
@@ -33,7 +33,7 @@ const KEY: readonly [bigint, bigint] = [
 async function deployFixture() {
   const [, , , , , guardian, council] = await ethers.getSigners();
   const verifier = await (
-    await ethers.getContractFactory("KageSideTestVerifier")
+    await ethers.getContractFactory("KageSideVerifier")
   ).deploy();
   const governor = (await (
     await ethers.getContractFactory("ActionBatcher")

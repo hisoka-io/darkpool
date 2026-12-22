@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {moduleContextIndex, moduleStatementLength, MODULE_OUTPUT_WORDS, PAIR_SIDE_WORDS, PAIR_NULLIFIER, PAIR_ROOT, PAIR_GIVE, PAIR_WANT, PAIR_PARTNER, PAIR_NOTES, PAIR_NULLIFIERS, PAIR_OUTPUTS, PAIR_MODULE} from "./CircuitIds.sol";
+import {CIRCUIT_COUNT, moduleContextIndex, moduleStatementLength, MODULE_OUTPUT_WORDS, PAIR_SIDE_WORDS, PAIR_NULLIFIER, PAIR_ROOT, PAIR_GIVE, PAIR_WANT, PAIR_PARTNER, PAIR_NOTES, PAIR_NULLIFIERS, PAIR_OUTPUTS, PAIR_MODULE} from "./CircuitIds.sol";
 import {DarkPoolAdmin} from "./DarkPoolAdmin.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";
 import {IDarkPoolPairSettlement} from "../interfaces/IDarkPoolPairSettlement.sol";
@@ -131,8 +131,9 @@ library DarkPoolModules {
         );
     }
 
-    /// @dev A pair module's verifier joins the set `settle` refuses, by address and by code hash, for good; any other
-    ///      module's verifier must not be in it.
+    /// @dev A pair module's verifier joins the set `settle` and the circuit slots refuse, by address and by code hash,
+    ///      for good, unless a circuit slot already holds it or its code; any other module's verifier must not be in
+    ///      the set. The slots are read through the pool's own getter, which this library runs as.
     function _admitVerifier(
         DarkPool.PairStorage storage ps,
         address verifier,
@@ -142,8 +143,16 @@ library DarkPoolModules {
             DarkPoolAdmin.requireNotPairVerifier(ps, verifier);
             return;
         }
+        bytes32 code = verifier.codehash;
+        for (uint256 id; id < CIRCUIT_COUNT; ++id) {
+            address held = DarkPool(payable(address(this))).verifier(id);
+            if (
+                held != address(0) &&
+                (held == verifier || held.codehash == code)
+            ) revert DarkPool.PairVerifierAlone(verifier);
+        }
         ps.verifiers[verifier] = true;
-        ps.codeHashes[verifier.codehash] = true;
+        ps.codeHashes[code] = true;
     }
 
     function _registered(

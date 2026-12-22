@@ -26,7 +26,7 @@ const DOMAIN_LOG2: Record<string, number> = {
   withdraw: 15,
   transfer: 16,
   join: 16,
-  split: 16,
+  split: 15,
   posting: 13,
   keystore_register: 14,
   keystore_rotate: 15,

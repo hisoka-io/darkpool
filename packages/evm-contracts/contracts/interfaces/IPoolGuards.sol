@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.25;
 
-/// @notice The guard calls DarkPool serves through its fallback (OutflowLedger.dispatch): the freeze, the second
-///         proof records, the outflow ledger's settings and views, and the exit views; and the compliance key verifier.
+/// @notice The guard calls DarkPool serves through its fallback: the freeze, the second proof records, the outflow
+///         ledger's settings and views and the exit views (OutflowLedger.dispatch), and the compliance key verifier
+///         (DarkPoolModules.read).
 ///         Their errors and events are declared on DarkPool and ExitControls, whose address raises and emits them.
 interface IPoolGuards {
     /// @notice Raise a freeze for FREEZE_WINDOW: deposits, transfers, splits, joins, settlements and escrowed payments

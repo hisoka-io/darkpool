@@ -1,5 +1,5 @@
 {
-  "note": "TEST KEY: proofs of the compliance_key statement under the test ceremony key ComplianceKeyTestVerifier inlines",
+  "note": "TEST KEY: proofs of the compliance_key statement under the test ceremony key of ComplianceKeyVerifier",
   "keys": {
     "key7": {
       "x": "0x3c493c78419c7cc5d07721405a8f736de62e21a0d9c877a44c7e8f7a53d069f0",

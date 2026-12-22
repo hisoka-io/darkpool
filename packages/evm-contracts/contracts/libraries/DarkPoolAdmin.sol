@@ -138,9 +138,7 @@ library DarkPoolAdmin {
                 args,
                 (uint256, address)
             );
-            // The slot's own verifier passes, so a lift always reopens an exit.
-            if (newVerifier != v.verifiers[circuitId])
-                requireNotPairVerifier(ps, newVerifier);
+            requireNotPairVerifier(ps, newVerifier);
             _setVerifierSlot(v, $, c, circuitId, newVerifier);
         } else if (selector == DarkPool.failoverKeystore.selector) {
             _failoverKeystore($, abi.decode(args, (address)));

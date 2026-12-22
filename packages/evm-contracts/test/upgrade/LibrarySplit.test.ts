@@ -375,10 +375,54 @@ describe("DarkPool library split", function () {
       expect(administer, Object.keys(ids).join()).to.have.length(1);
       const code = await ethers.provider.getCode(f.libraries[name]);
       expect(code).to.include(ids[administer[0]]);
+      const pool = f.darkPool.interface;
+      const coder = AbiCoder.defaultAbiCoder();
+      const stranger = ethers.Wallet.createRandom().address;
+      const args =
+        name === "DarkPoolAdmin"
+          ? coder.encode(
+              [
+                "bytes",
+                ...Array<string>(6).fill("uint256"),
+                "uint64",
+                "uint64",
+              ],
+              [
+                pool.encodeFunctionData("setAssetPolicy", [ethers.ZeroAddress]),
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                0,
+                0,
+              ],
+            )
+          : coder.encode(
+              ["uint256", "uint256", "bytes"],
+              [1, 2, pool.encodeFunctionData("disableModule", [stranger])],
+            );
+      const data = "0x" + ids[administer[0]] + args.slice(2);
+      const copy = ethers.Wallet.createRandom().address;
+      await ethers.provider.send("hardhat_setCode", [copy, code]);
+      const reached = f.user.sendTransaction({
+        to: copy,
+        data,
+        gasLimit: 1_000_000,
+      });
+      if (name === "DarkPoolAdmin")
+        await expect(reached)
+          .to.emit(f.darkPool.attach(copy), "AssetPolicyUpdated")
+          .withArgs(ethers.ZeroAddress, ethers.ZeroAddress);
+      else
+        await expect(reached)
+          .to.be.revertedWithCustomError(f.darkPool, "UnknownModule")
+          .withArgs(stranger);
       await expect(
         f.user.sendTransaction({
           to: f.libraries[name],
-          data: "0x" + ids[administer[0]] + "00".repeat(32 * 12),
+          data,
           gasLimit: 1_000_000,
         }),
       ).to.be.revertedWithoutReason();

@@ -887,7 +887,7 @@ describe("DarkPool.settlePair", function () {
       }
     });
 
-    it("no circuit slot takes the pair verifier or a copy of its code, and a slot's own verifier can still be written again", async function () {
+    it("no circuit slot takes the pair verifier or a copy of its code", async function () {
       const f = await loadFixture(deployFixture);
       const copy = await (
         await (
@@ -907,17 +907,38 @@ describe("DarkPool.settlePair", function () {
       )
         .to.be.revertedWithCustomError(f.darkPool, "PairVerifierAlone")
         .withArgs(copy);
+    });
+
+    it("no pair module takes a verifier a circuit slot holds, or a copy of its code, and the slot stays writable", async function () {
+      const f = await loadFixture(deployFixture);
       const held = await f.stub.getAddress();
-      const controller = await deployPairController(f.darkPool);
-      await f.darkPool
-        .connect(f.upgrader)
-        .registerSettlementModule(
-          await controller.getAddress(),
-          held,
-          ...PAIR_LAYOUT,
-          NO_BOUND,
-          NO_BOUND,
-        );
+      const twin = await (
+        await (await ethers.getContractFactory("StubVerifier")).deploy()
+      ).getAddress();
+      expect(await f.darkPool.verifier(CIRCUIT.DEPOSIT)).to.equal(held);
+      for (const target of [held, twin]) {
+        const controller = await deployPairController(f.darkPool);
+        await expect(
+          f.darkPool
+            .connect(f.upgrader)
+            .registerSettlementModule(
+              await controller.getAddress(),
+              target,
+              ...PAIR_LAYOUT,
+              NO_BOUND,
+              NO_BOUND,
+            ),
+        )
+          .to.be.revertedWithCustomError(f.darkPool, "PairVerifierAlone")
+          .withArgs(target);
+        await expect(
+          f.darkPool
+            .connect(f.upgrader)
+            .setModuleVerifier(await f.controller.getAddress(), target),
+        )
+          .to.be.revertedWithCustomError(f.darkPool, "PairVerifierAlone")
+          .withArgs(target);
+      }
       await expect(
         f.darkPool.connect(f.upgrader).setVerifier(CIRCUIT.TRANSFER, held),
       ).to.emit(f.darkPool, "VerifierUpdated");

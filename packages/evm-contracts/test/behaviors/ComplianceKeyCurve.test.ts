@@ -52,7 +52,7 @@ describe("Jubjub point checks on the compliance key", function () {
   for (const [label, key] of NOT_PRIME_ORDER) {
     it(`${label} passes the curve check and is refused by the real key verifier under every proof held`, async function () {
       const keyVerifier = await (
-        await ethers.getContractFactory("ComplianceKeyTestVerifier")
+        await ethers.getContractFactory("ComplianceKeyVerifier")
       ).deploy();
       const { darkPool, upgrader } = await deployPairPool({
         complianceKey: KEY_7G,

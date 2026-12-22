@@ -19,6 +19,6 @@ file with the manifest, and `node scripts/replay.mjs` recomputes the ceremony fr
 
 A setup draws new randomness, so running it again gives other keys and other verifiers. After it, in
 `packages/evm-contracts`, `npx tsx scripts/verifier-proofs.ts` makes the honest proofs again.
-`contracts/test/KageSideTestVerifier.sol` and `contracts/test/ComplianceKeyTestVerifier.sol` inline the same two keys beside
-proofs of their own, so they keep passing after a new setup and have to be written again by hand to follow it.
+The proofs in `test/kage/fixtures/kage_side_proofs.json` and `test/behaviors/fixtures/compliance_key_proofs.json` are checked
+by the generated `KageSideVerifier` and `ComplianceKeyVerifier`, so they have to be made again after a new setup too.
 `scripts/check-vk-identity.sh` at the root checks the manifest, the circuits and the verifiers against each other.
