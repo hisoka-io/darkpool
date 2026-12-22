@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { deriveAddress } from "../keys/account";
-import { SeedRoot } from "../keys";
+import { SeedRoot, viewingRecoveryTable } from "../keys";
 import {
   poolHistoryFromJson,
   poolHistoryToJson,
   type RestoredAccount,
   restoreAccount,
+  restoreViewing,
 } from "../state";
 import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
 import {
@@ -403,10 +404,35 @@ describe("seed-only restore of every note kind", () => {
         history,
       );
       expect(viewed.heldApart).toEqual([]);
-      expect(viewed.notes.map((n) => [n.leafIndex, n.note.value])).toEqual([
-        [mine[0].leafIndex, mine[0].note.value],
-        [mine[1].leafIndex, mine[1].note.value],
-        [feeLeaf, fee],
+      expect(
+        viewed.notes.map((n) => [n.leafIndex, n.position, n.note.value]),
+      ).toEqual([
+        [mine[0].leafIndex, 0n, mine[0].note.value],
+        [mine[1].leafIndex, 1n, mine[1].note.value],
+        [feeLeaf, 2n, fee],
+      ]);
+
+      // An export that names no payee shows that the party minted a third note.
+      const unnamed = await viewTransaction(
+        await exportTransaction(w.fvk, {
+          chainId: CHAIN,
+          pool: TEST_POOL,
+          anchor: action.nullifiers[party],
+          payees: [],
+        }),
+        history,
+      );
+      expect(unnamed.notes.map((n) => n.leafIndex)).toEqual(
+        mine.map((n) => n.leafIndex),
+      );
+      expect(unnamed.heldApart).toEqual([
+        {
+          action: settled.action,
+          position: 2n,
+          leafIndex: feeLeaf,
+          d: null,
+          reason: "DOES_NOT_OPEN",
+        },
       ]);
     }
     const solver = await restoreAccount(s.carol.spending, history);
@@ -415,6 +441,140 @@ describe("seed-only restore of every note kind", () => {
       [20n, "received"],
       [4n, "received"],
     ]);
+  }, 60_000);
+
+  for (const makerFirst of [false, true])
+    it(`a viewing table that stops before the swap's address holds the party's three notes and none of the other's (${makerFirst ? "maker" : "taker"} first)`, async () => {
+      const s = await swapSetup();
+      const words = s.alice.spending.recovery(TEST_POOL);
+      const table = await viewingRecoveryTable(
+        s.alice.spending,
+        TEST_POOL,
+        CHAIN,
+        null,
+        [],
+      );
+      // A note at address 5 keeps the scan going past the table's end.
+      await s.pool.deposit(
+        s.alice,
+        await deriveAddress(s.alice.gen, words, CHAIN, 5n),
+        0n,
+        100n,
+        ASSET,
+      );
+      const swapIn = await s.pool.deposit(
+        s.alice,
+        await deriveAddress(
+          s.alice.gen,
+          words,
+          CHAIN,
+          BigInt(table.scope.end) + 2n,
+        ),
+        0n,
+        900n,
+        ASSET,
+      );
+      const settled = await s.pool.settle({
+        taker: { w: s.alice, input: swapIn },
+        maker: { w: s.bob, input: s.makerNote },
+        give: 400n,
+        received: 2_000n,
+        takerFee: 4n,
+        makerFee: 20n,
+        solver: { wallet: s.carol, to: s.solverTo },
+        makerFirst,
+      });
+      const viewed = await restoreViewing(
+        s.alice.fvk,
+        { account: 0n, words: table, accounts: [] },
+        s.pool.history(),
+      );
+      const change = settled.taker[0].leafIndex;
+      expect(
+        viewed.heldApart
+          .filter((h) => h.action === settled.action)
+          .map((h) => [h.leafIndex, h.reason]),
+      ).toEqual([
+        [change, "OWNER_UNCONFIRMED"],
+        [change + 1n, "OWNER_UNCONFIRMED"],
+        [change + 2n, "UNCONFIRMED_SPEND_OUTPUT"],
+      ]);
+    }, 60_000);
+
+  it("a side another tool built hides nothing of the wallet's own side in the same settlement, and a fee whose record is missing is held", async () => {
+    const pool = await SimulatedPool.create(CHAIN, C1);
+    const w = await wallet(ALICE);
+    const carol = await wallet(CAROL);
+    const words = w.spending.recovery(TEST_POOL);
+    const give = await pool.deposit(
+      w,
+      await deriveAddress(w.gen, words, CHAIN, 0n),
+      0n,
+      1_000n,
+      ASSET,
+    );
+    const want = await pool.deposit(
+      w,
+      await deriveAddress(w.gen, words, CHAIN, 1n),
+      0n,
+      3_000n,
+      OTHER_ASSET,
+    );
+    const { action, taker, maker } = await pool.settle({
+      taker: { w, input: give },
+      maker: { w, input: want },
+      give: 300n,
+      received: 900n,
+      takerFee: 3n,
+      makerFee: 9n,
+      solver: {
+        wallet: null,
+        to: await deriveAddress(
+          carol.gen,
+          carol.spending.recovery(TEST_POOL),
+          CHAIN,
+          2n,
+        ),
+      },
+    });
+    const history = pool.history();
+    const settle = history.actions[action];
+    const altered = (over: Partial<typeof settle>) => ({
+      ...history,
+      actions: history.actions.map((a, i) =>
+        i === action ? { ...a, ...over } : a,
+      ),
+    });
+    const held = (r: RestoredAccount) =>
+      r.heldApart.map((h) => [h.leafIndex, h.reason]);
+    const settledLeaves = (r: RestoredAccount) =>
+      r.notes.filter((n) => n.origin === "settlement").map((n) => n.leafIndex);
+
+    // The first side's notes under ephemerals this seed never derived.
+    const foreign = await restoreAccount(
+      w.spending,
+      altered({
+        outputs: settle.outputs.map((o, k) =>
+          k < 3 ? { ...o, ephX: carol.fvk.AK.x + BigInt(k) } : o,
+        ),
+        moduleRecords: settle.moduleRecords?.slice(1),
+      }),
+    );
+    expect(settledLeaves(foreign)).toEqual(maker.map((n) => n.leafIndex));
+    expect(foreign.sent.map((x) => x.opened.note.value)).toEqual([9n]);
+    const first = settle.outputs[0].leafIndex;
+    expect(held(foreign)).toEqual(
+      [first, first + 1n, first + 2n].map((l) => [l, "SETTLEMENT_OUTPUT"]),
+    );
+
+    const unrecorded = await restoreAccount(
+      w.spending,
+      altered({ moduleRecords: settle.moduleRecords?.slice(1) }),
+    );
+    expect(settledLeaves(unrecorded)).toEqual(
+      [...taker, ...maker].map((n) => n.leafIndex),
+    );
+    expect(held(unrecorded)).toEqual([[first + 2n, "DOES_NOT_OPEN"]]);
   }, 60_000);
 
   it("the solver's fee notes, found under its address's tag through the module's fee events", async () => {

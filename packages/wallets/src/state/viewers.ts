@@ -60,7 +60,8 @@ export class ExportScopeError extends Error {
 }
 
 /** A note one of the narrower viewers opened: where it sits, what it holds, and the address index it was found under
- *  when the viewer knows it. */
+ *  when the viewer knows it. `position` is its place in the action, and from `viewTransaction` its place in the
+ *  exporting party's statement. */
 export interface ViewedNote {
   readonly action: number;
   readonly position: bigint;
@@ -283,9 +284,9 @@ export async function viewAddress(
  * The outputs of the one transaction the export names, found by its anchor nullifier: each self output whose
  * ephemeral `tau_int` gives at its position, each completed partial note under a posting ephemeral of the spend, and
  * each payment to a payee the export names. `tau_out` also opens any other payment of the transaction for a holder who
- * adds its payee's address, so the export's scope is every output of the transaction. In a settlement only the exporting party's
- * outputs open; in any other action an output that does not open is held apart, so the viewer never shows a
- * transaction as smaller than it is.
+ * adds its payee's address, so the export's scope is every output of the transaction. An output that does not open is
+ * held apart, so the viewer never shows a transaction as smaller than it is; in a settlement that covers the exporting
+ * party's outputs, and the other party's are left out.
  */
 export async function viewTransaction(
   exp: TransactionExport,
@@ -349,10 +350,14 @@ export async function viewTransaction(
     const found =
       eph === null ? null : await ring.open((key) => cekFor(eph, key), row);
     if (found === null) {
-      if (!settle)
+      if (
+        !settle ||
+        partyPosition.size === 0 ||
+        partyPosition.has(row.leafIndex)
+      )
         heldApart.push({
           action,
-          position: row.position,
+          position: positionOf(row) ?? row.position,
           leafIndex: row.leafIndex,
           d: null,
           reason: "DOES_NOT_OPEN",
@@ -361,7 +366,7 @@ export async function viewTransaction(
     }
     notes.push({
       action,
-      position: row.position,
+      position: positionOf(row) ?? row.position,
       leafIndex: row.leafIndex,
       leaf: row.leaf,
       note: found.opened.note,

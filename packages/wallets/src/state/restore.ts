@@ -136,11 +136,13 @@ export interface RestoredSentPayment {
 /** `PARTIAL_NOTE`: a note this wallet's adaptor spend completed whose posting ephemeral is none the seed derives
  *  for that spend's cores (a posting another tool proved), so its leaf is found and held here. `SETTLEMENT_OUTPUT`:
  *  an output of a module settlement that spent one of this wallet's notes, when none of the action's notes opens under
- *  that note's own seed-derived ephemerals (a party that did not derive them): every output is held, so the spent
- *  input never reads as a silent loss. `OWNER_UNCONFIRMED`: a note found at an address whose recovery word the restore
- *  was not given (a viewing tier's table does not cover it), so its owner cannot be checked: found, never counted.
+ *  that note's own seed-derived ephemerals (a party that did not derive them): every output no other note of this
+ *  wallet accounts for is held, so the spent input never reads as a silent loss. `OWNER_UNCONFIRMED`: a note found at
+ *  an address whose recovery word the restore was not given (a viewing tier's table does not cover it), so its owner
+ *  cannot be checked: found, never counted.
  *  `UNCONFIRMED_SPEND_OUTPUT`: an output of a spend of an `OWNER_UNCONFIRMED` note that is not its own change (a
- *  payment, a fee, a completed note, another party's settlement note): the restore cannot place it, so it is held. */
+ *  payment, a fee, a completed note; in a settlement the other party's notes too when none of its own opens): the
+ *  restore cannot place it, so it is held. */
 export type HeldApartReason =
   | "OWNER_NOT_THIS_ADDRESS"
   | "OWNER_UNCONFIRMED"
@@ -665,6 +667,10 @@ async function restoreNotes(
   const spentIn = new Map<bigint, number>();
   const processed = new Set<string>();
   const settledRows = new Set<bigint>();
+  const placed = (leafIndex: bigint) =>
+    notes.some((n) => n.leafIndex === leafIndex) ||
+    sent.some((x) => x.leafIndex === leafIndex) ||
+    heldApart.some((h) => h.leafIndex === leafIndex);
 
   // A self output of the spend of `spender` keyed by `tx`: "foreign" when its ephemeral is not the one the spend's
   // `tau_int` gives `position`, its place in the spender's statement.
@@ -753,6 +759,8 @@ async function restoreNotes(
     return "foreign";
   };
 
+  // Settlements where a spent note's own ephemerals open nothing: held once every other side has claimed its rows.
+  const unopenedSides: { i: number; d: bigint }[] = [];
   for (let next = 0; next < notes.length; next++) {
     const spender = notes[next];
     const nf = await ownedNullifier(
@@ -772,6 +780,7 @@ async function restoreNotes(
       if (processed.has(`${i}:${nf}`)) continue;
       processed.add(`${i}:${nf}`);
       let mine = 0;
+      const unopened: OutputRow[] = [];
       for (const { row, position } of settlementPartyRows(action, nf)) {
         if (settledRows.has(row.leafIndex)) continue;
         let found: "mine" | "foreign" = "foreign";
@@ -789,17 +798,13 @@ async function restoreNotes(
         if (found === "mine") {
           mine++;
           settledRows.add(row.leafIndex);
-        }
+        } else unopened.push(row);
       }
-      if (mine === 0)
-        for (const row of action.outputs)
-          if (
-            !settledRows.has(row.leafIndex) &&
-            !notes.some((n) => n.leafIndex === row.leafIndex)
-          ) {
-            settledRows.add(row.leafIndex);
-            hold({ action: i, row }, spender.d, "SETTLEMENT_OUTPUT");
-          }
+      if (mine === 0) unopenedSides.push({ i, d: spender.d });
+      else
+        for (const row of unopened)
+          if (!placed(row.leafIndex))
+            hold({ action: i, row }, spender.d, "DOES_NOT_OPEN");
       continue;
     }
 
@@ -862,12 +867,8 @@ async function restoreNotes(
   }
 
   const heldSpentIn = new Map<bigint, number>();
-  const placed = (leafIndex: bigint) =>
-    notes.some((n) => n.leafIndex === leafIndex) ||
-    sent.some((x) => x.leafIndex === leafIndex) ||
-    heldApart.some((h) => h.leafIndex === leafIndex);
-  // A spend another input leads: its outputs follow that input, and once every queued note is followed the rows it
-  // left unplaced are held.
+  // A spend another input leads, or a settlement none of whose own rows opened: once every queued note is followed the
+  // rows left unplaced are held.
   const ledByAnother: { i: number; d: bigint }[] = [];
   for (let next = 0; next < unconfirmed.length; next++) {
     const { found, form } = unconfirmed[next];
@@ -923,11 +924,19 @@ async function restoreNotes(
       }
       rest.push(row);
     }
-    // In a settlement the rows that are not this party's own belong to the other party once one of its own opened.
-    if (!settle || own === 0)
-      for (const row of rest)
+    if (settle && own === 0) {
+      ledByAnother.push({ i, d });
+      continue;
+    }
+    // Once one of the party's own rows opened, the rows outside its statement are the other party's.
+    for (const row of rest)
+      if (!settle || partyPosition.has(row.leafIndex))
         hold({ action: i, row }, d, "UNCONFIRMED_SPEND_OUTPUT");
   }
+  for (const { i, d } of unopenedSides)
+    for (const row of history.actions[i].outputs)
+      if (!placed(row.leafIndex))
+        hold({ action: i, row }, d, "SETTLEMENT_OUTPUT");
   for (const { i, d } of ledByAnother)
     for (const row of history.actions[i].outputs)
       if (!placed(row.leafIndex))
