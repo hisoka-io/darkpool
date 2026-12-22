@@ -18,7 +18,7 @@ import {
 } from "./pairFixtures";
 import proofs from "./fixtures/kage_side_proofs.json";
 
-// The pair rules on real Groth16 proofs of the kage_side circuit under a development key
+// The pair rules on real Groth16 proofs of the kage_side circuit under the test ceremony key
 // (contracts/test/KageSideTestVerifier.sol). `taker` and `maker` are the two sides of one swap built by the model:
 // one compliance key, one salt, crossed assets and amounts, the maker naming the taker's nullifier. `other` is a side
 // of another swap. Their notes sit in the model's own tree, so a settlement is refused at this pool's root check;

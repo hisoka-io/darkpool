@@ -11,9 +11,9 @@ import {
 } from "../kage/pairFixtures";
 import proofs from "./fixtures/compliance_key_proofs.json";
 
-// The compliance key gate with real Groth16 proofs of the compliance_key circuit under a development key
-// (contracts/test/ComplianceKeyTestVerifier.sol, generated with its proofs by packages/circuits-circom
-// scripts/setup-dev.mjs and the prover). The keys are 7*G, 5*G and 11*G; the circuit has no witness for a point
+// The compliance key gate with real Groth16 proofs of the compliance_key circuit under the test ceremony key
+// (contracts/test/ComplianceKeyTestVerifier.sol, generated with its proofs from the key packages/circuits-circom
+// scripts/setup.mjs makes). The keys are 7*G, 5*G and 11*G; the circuit has no witness for a point
 // outside the prime-order subgroup, so no proof of one exists to try.
 
 const real = {
