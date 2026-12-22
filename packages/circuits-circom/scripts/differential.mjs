@@ -1,15 +1,20 @@
 #!/usr/bin/env node
-// Compares the statement words of a built circuit with those of the second opinion's Noir circuit, on honest random
-// inputs from the second opinion: seeds 1 to <count>. Every word must be equal, in order.
-// Usage: node scripts/differential.mjs <circuit|all> <count> [--second-opinion dir] [--build dir] [--circuits file]
+// Compares what a built circuit says with what the second opinion's Noir circuit says. <circuit|all> <count>: honest
+// random inputs, seeds 1 to <count>; every statement word must be equal, in order. vectors <folder>: every vector of
+// the second opinion's circom_vectors.py under the folder, cheaters included; both must refuse it, or both accept it
+// with equal words, and as the vector expects. circom refuses when its witness generator fails an assertion.
+// Usage: node scripts/differential.mjs <circuit|all> <count> [--second-opinion dir] [--rows dir] [--build dir] [--circuits file]
+//        node scripts/differential.mjs vectors <folder> [the same options]
 // The second opinion is a howl-bls-migration-plan checkout, from --second-opinion or HOWL_SECOND_OPINION. The circuits
-// must be built (scripts/build.mjs). HOWL_JOBS inputs run side by side, 6 unless set.
-// Exits 0 when every compared circuit agrees, 1 when one does not, 2 when there is nothing to compare with.
+// must be built (scripts/build.mjs). HOWL_JOBS inputs run side by side, 6 unless set. --rows keeps the second opinion's
+// answers, so a stopped run goes on where it was; a circuit without a Noir version is compared with the rows found
+// there, whoever wrote them.
+// Exits 0 when all that was compared agrees, 1 when something does not, 2 when there is nothing to compare with.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import {
   buildFiles,
   parseArgs,
@@ -19,7 +24,7 @@ import {
 } from "./lib.mjs";
 
 const USAGE =
-  "usage: differential.mjs <circuit|all> <count> [--second-opinion dir] [--build dir] [--circuits file]";
+  "usage: differential.mjs (<circuit|all> <count> | vectors <folder>) [--second-opinion dir] [--rows dir] [--build dir] [--circuits file]";
 const NO_SUCH_CIRCUIT = 3;
 const KS_WORDS = ["is_account", "slot", "acc_secret", "blind"];
 const KS_LEAF = [
@@ -47,6 +52,7 @@ const NOT_TAKEN = {
   keystore_register: ["spend_key_eighth", "recovery_key_eighth"],
 };
 const require = createRequire(import.meta.url);
+const loaded = {};
 
 function fail(code, msg) {
   console.error(`differential: ${msg}`);
@@ -67,7 +73,7 @@ function signal(v) {
 }
 
 /** Input signals of the circom circuit from the Noir-shaped inputs and the circom parts of one row. */
-function circomInput(name, { prefix, inputs, circom }) {
+function circomInput(name, { prefix, inputs }, circom) {
   const input = {};
   for (const [k, v] of Object.entries(inputs)) {
     if (prefix.includes(k)) input[`${k}_in`] = signal(v);
@@ -104,38 +110,51 @@ async function load(c, buildDir) {
   return { calculator, names };
 }
 
-/** What differs for one row, or nothing. */
-async function difference(c, circuit, row) {
-  const at = `seed ${row.seed} (${row.owner} owner)`;
-  if (row.error) return `${at}: ${row.error}`;
-  let witness;
+/** What the circom circuit says to one row: its statement words, or the assertion that fails. */
+async function circomAnswer(c, buildDir, row, parts) {
+  const circuit = (loaded[c.name] ??= await load(c, buildDir));
+  const input = circomInput(c.name, row, parts);
   try {
-    witness = await circuit.calculator.calculateWitness(
-      circomInput(c.name, row),
-      true,
-    );
+    const witness = await circuit.calculator.calculateWitness(input, true);
+    return { words: witness.slice(1, 1 + c.publicWords), names: circuit.names };
   } catch (e) {
-    return `${at}: the circom circuit refuses it: ${String(e.message).trim().split("\n").slice(0, 4).join(" / ")}`;
+    delete loaded[c.name];
+    if (!String(e.message).includes("Assert Failed")) throw e;
+    const said = String(e.message).trim().split("\n").slice(0, 4).join(" / ");
+    return { refusal: said };
   }
-  const circom = witness.slice(1, 1 + c.publicWords);
-  const noir = row.words.map(BigInt);
-  const i = circom.findIndex((w, k) => w !== noir[k]);
-  if (i >= 0)
-    return `${at}, word ${i} ${circuit.names[i]}: circom 0x${circom[i].toString(16)}, Noir ${noir[i] === undefined ? "has no such word" : `0x${noir[i].toString(16)}`}`;
-  if (noir.length !== circom.length)
-    return `${at}: ${circom.length} circom words, ${noir.length} Noir words`;
 }
 
-/** Prints the line of one circuit; true: equal, false: not, null: the second opinion has no such circuit. */
-async function compare(c, count, second, buildDir) {
-  const circuit = await load(c, buildDir);
+/** What differs between two answers, or nothing. */
+function difference(circom, row) {
+  if (circom.refusal && row.refusal) return undefined;
+  if (circom.refusal)
+    return `only circom refuses it: ${circom.refusal}; ${row.by ?? "Noir"} accepts`;
+  if (row.refusal)
+    return `only ${row.by ?? "Noir"} refuses it: ${row.refusal}; circom accepts`;
+  const words = row.words.map(BigInt);
+  const i = circom.words.findIndex((w, k) => w !== words[k]);
+  if (i >= 0)
+    return `word ${i} ${circom.names[i]}: circom 0x${circom.words[i].toString(16)}, ${row.by ?? "Noir"} ${words[i] === undefined ? "has no such word" : `0x${words[i].toString(16)}`}`;
+  if (words.length !== circom.words.length)
+    return `${circom.words.length} circom words, ${words.length} ${row.by ?? "Noir"} words`;
+}
+
+/** What the two answers break of the vector they come from, or nothing. */
+function unexpected(circom, row) {
+  const refused = circom.refusal !== undefined;
+  if (refused !== (row.expect === "refused"))
+    return `both ${refused ? "refuse" : "accept"} it, the vector expects ${row.expect ?? "accepted"}`;
+  if (!refused && row.public?.some((w, i) => BigInt(w) !== circom.words[i]))
+    return "both give the same words, the vector has others";
+}
+
+/** The second opinion's rows, from the helper; null when it has no such circuit and no rows are kept for it. */
+async function secondOpinion(second, rowsDir, file, args) {
+  const rows = path.join(rowsDir, `${file}.jsonl`);
   const parent = path.join(PKG, "build", "differential");
   fs.mkdirSync(parent, { recursive: true });
-  const scratch = fs.mkdtempSync(path.join(parent, `${c.name}-`));
-  let seen = 0;
-  let equal = 0;
-  let first;
-  let code;
+  const scratch = fs.mkdtempSync(path.join(parent, `${file}-`));
   let helper;
   try {
     helper = spawn(
@@ -145,44 +164,103 @@ async function compare(c, count, second, buildDir) {
         path.join(PKG, "scripts", "differential_vectors.py"),
         second,
         scratch,
-        c.name,
-        String(count),
+        rows,
+        ...args,
       ],
-      { stdio: ["ignore", "pipe", "inherit"] },
+      { stdio: ["ignore", "ignore", "inherit"] },
     );
-    const exited = new Promise((resolve, reject) => {
+    const code = await new Promise((resolve, reject) => {
       helper.on("error", reject);
       helper.on("close", resolve);
     });
-    exited.catch(() => {});
-    for await (const line of createInterface({ input: helper.stdout })) {
-      const why = await difference(c, circuit, JSON.parse(line));
-      seen++;
-      if (why === undefined) equal++;
-      else first ??= why;
-    }
-    code = await exited;
+    if (code === NO_SUCH_CIRCUIT && !fs.existsSync(rows)) return null;
+    if (code !== 0 && code !== NO_SUCH_CIRCUIT)
+      throw new Error(`the second opinion exited ${code} on ${file}`);
   } finally {
     helper?.kill();
     fs.rmSync(scratch, { recursive: true, force: true });
   }
-  if (code === NO_SUCH_CIRCUIT) {
+  const lines = fs.readFileSync(rows, "utf8").split("\n").filter(Boolean);
+  return lines.map((line) => JSON.parse(line));
+}
+
+function tally(words) {
+  const n = {};
+  for (const w of words) n[w] = (n[w] ?? 0) + 1;
+  return Object.keys(n)
+    .sort()
+    .map((w) => `${n[w]} ${w}`)
+    .join("; ");
+}
+
+/** Prints the line of one circuit; true: equal, false: not, null: nothing to compare it with. */
+async function compareSeeds(c, count, kept, buildDir) {
+  if (kept === null) {
     console.log(`${c.name}: not compared, the second opinion has no ${c.name}`);
     return null;
   }
-  if (code !== 0 || seen !== count)
-    first ??= `the second opinion exited ${code} after ${seen} of ${count} inputs`;
+  const wanted = new Set(
+    Array.from({ length: count }, (_, i) => `seed ${i + 1}`),
+  );
+  const rows = kept.filter((r) => wanted.delete(r.case));
+  let equal = 0;
+  let first;
+  for (const row of rows) {
+    const why = row.refusal
+      ? `${row.by ?? "Noir"} refuses an honest input: ${row.refusal}`
+      : difference(await circomAnswer(c, buildDir, row, row.circom), row);
+    if (why === undefined) equal++;
+    else first ??= `${row.case} (${row.kind}), ${why}`;
+  }
+  if (wanted.size) first ??= `no answer for ${[...wanted][0]}`;
   const ok = equal === count && first === undefined;
+  const by = [...new Set(rows.map((r) => r.by ?? "Noir"))].join(", ");
   console.log(
-    `${c.name}: ${equal} of ${count} equal${ok ? `, ${c.publicWords} words each` : `; first: ${first}`}`,
+    `${c.name}: ${equal} of ${count} equal${ok ? `, ${c.publicWords} words each` : `; first: ${first}`} | against ${by} | ${tally(rows.map((r) => r.kind))}`,
   );
   return ok;
 }
 
+/** Prints every vector the two sides disagree on, then the counts; true: none, null: no vector was compared. */
+async function compareVectors(rows, manifest, buildDir) {
+  let bad = 0;
+  const seen = [];
+  for (const row of rows) {
+    const c = manifest.find((m) => m.name === row.circuit);
+    if (!c) {
+      seen.push(`not compared, no circom ${row.circuit}`);
+      continue;
+    }
+    const others = row.circom_alt ? [{ ...row.circom, ...row.circom_alt }] : [];
+    let why;
+    for (const parts of [row.circom, ...others]) {
+      const circom = await circomAnswer(c, buildDir, row, parts);
+      const said = difference(circom, row) ?? unexpected(circom, row);
+      if (said)
+        why ??= `${parts === row.circom ? "" : "other words of the scalars: "}${said}`;
+    }
+    seen.push(
+      why ? "DIFFER" : `both ${row.refusal ? "refuse" : "accept, equal words"}`,
+    );
+    if (why) {
+      bad++;
+      console.log(`DIFFERS ${row.case}: ${why}`);
+    }
+  }
+  console.log(`vectors: ${rows.length} | ${tally(seen)}`);
+  if (!seen.some((s) => !s.startsWith("not compared"))) return null;
+  return bad === 0;
+}
+
 async function main() {
-  const [name, countText, ...rest] = process.argv.slice(2);
-  if (!name || !/^[1-9]\d*$/.test(countText ?? "")) fail(2, USAGE);
-  const opts = parseArgs(rest, ["second-opinion", "build", "circuits"], []);
+  const [name, what, ...rest] = process.argv.slice(2);
+  const vectors = name === "vectors";
+  if (!what || (!vectors && !/^[1-9]\d*$/.test(what))) fail(2, USAGE);
+  const opts = parseArgs(
+    rest,
+    ["second-opinion", "rows", "build", "circuits"],
+    [],
+  );
   const dir = opts["second-opinion"] ?? process.env.HOWL_SECOND_OPINION;
   if (!dir)
     fail(
@@ -195,20 +273,35 @@ async function main() {
       fail(2, `no second opinion at ${second}: ${f} is missing`);
   }
   const manifest = readManifest(opts.circuits);
-  const circuits =
-    name === "all"
-      ? manifest.filter((c) => !c.test)
-      : selectCircuits(manifest, name);
+  const buildDir = path.resolve(opts.build ?? path.join(PKG, "build"));
+  const kept = opts.rows && path.resolve(opts.rows);
+  const rowsDir = kept ?? fs.mkdtempSync(path.join(os.tmpdir(), "rows-"));
+  fs.mkdirSync(rowsDir, { recursive: true });
   const results = [];
-  for (const c of circuits)
-    results.push(
-      await compare(
-        c,
-        Number(countText),
-        second,
-        path.resolve(opts.build ?? path.join(PKG, "build")),
-      ),
-    );
+  try {
+    if (vectors) {
+      const rows = await secondOpinion(second, rowsDir, "vectors", [
+        "files",
+        path.resolve(what),
+      ]);
+      results.push(await compareVectors(rows, manifest, buildDir));
+    } else {
+      const circuits =
+        name === "all"
+          ? manifest.filter((c) => !c.test)
+          : selectCircuits(manifest, name);
+      for (const c of circuits) {
+        const rows = await secondOpinion(second, rowsDir, c.name, [
+          "seeds",
+          c.name,
+          what,
+        ]);
+        results.push(await compareSeeds(c, Number(what), rows, buildDir));
+      }
+    }
+  } finally {
+    if (!kept) fs.rmSync(rowsDir, { recursive: true, force: true });
+  }
   if (results.includes(false)) process.exit(1);
   if (!results.includes(true)) process.exit(2);
 }
