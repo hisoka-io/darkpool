@@ -53,11 +53,14 @@ priority, so the times are upper-side; every row in `bench/results.jsonl` carrie
 | Prover, `threads` / `single`    | 0.88 / 0.83 MB | 0.18 / 0.17 MB | 0.13 / 0.12 MB |
 | Witness calculator              |        0.57 MB |        0.13 MB |        0.10 MB |
 
+The uncompressed bundle loads in 0.49 s with 8 workers and 0.70 s with 1 (median of 3 fresh browsers each, load 19 to
+20); most of that is its SHA-256. Once loaded, both bundles give the same prover.
+
 Native, same machine and load (37 to 42), median of the warm proofs: 1.9 to 2.6 s with 1 thread, 1.1 to 1.5 s with 8,
 1.1 to 1.4 s with 16. The spread is the load; fastest single runs were 1.45, 0.94 and 0.53 s.
 
-All 24 browser and 36 native proofs verified with the native verifier and carried the expected public words. The last
-proof of every session, with one public word changed, was refused (15 of 15).
+All 36 browser and 36 native proofs verified with the native verifier and carried the expected public words. The last
+proof of every session, with one public word changed, was refused (27 of 27).
 
 ### Beside other numbers
 
@@ -81,8 +84,9 @@ With 8 workers the FFTs take 5% and the witness adds another 5%.
   bucket additions and the curve endomorphisms; the `montgomery` library (Apache-2.0) does this for G1.
 - The wide-arithmetic proposal adds the missing product. Chromium 158 has it behind a V8 flag, off by default, and
   wasm-bindgen 0.2.113 refuses a module that uses it. Once both accept it, it is a compiler flag here.
-- Key load is square roots: compressed points store one coordinate. Keep the uncompressed bundle in the browser after the
-  first visit, or ship it when bandwidth allows.
+- Key load is square roots, because compressed points store one coordinate. The remedy is the uncompressed bundle: ship
+  it when bandwidth allows, or keep it in the browser after the first visit. The browser's own SHA-256 would take over
+  most of what remains.
 
 ## What the numbers mean
 
