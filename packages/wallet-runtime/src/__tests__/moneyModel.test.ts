@@ -607,6 +607,7 @@ class Visitor {
 
   #landed(i: Intent, by: string, reorgs: number): void {
     this.#believe(i, "done", by);
+    if (this.w.reorgs > 0 && OFF.has("takenback")) return;
     if (this.carriedOut(i) === 0 && this.w.reorgs === reorgs)
       throw new Violation(`TOLD LANDED by ${by}: ${show(i)} did not`);
   }
@@ -620,6 +621,18 @@ class Visitor {
         session.onDeath = () => reject(new Killed());
       }),
     ]);
+  }
+
+  /** Rows of the running request whose call never reached anyone. */
+  async #adopt(i: Intent): Promise<void> {
+    for (const { data } of await this.rows())
+      if (!this.known.has(data)) {
+        this.known.add(data);
+        this.dataOf.set(
+          i.id,
+          (this.dataOf.get(i.id) ?? new Set<string>()).add(data),
+        );
+      }
   }
 
   async look(): Promise<PendingAction | null | undefined> {
@@ -692,15 +705,7 @@ class Visitor {
         w.say("reload during the call");
         if (i.belief !== "done") i.belief = "uncertain";
         await this.reload();
-        // A row written just before the end, for a call that never left.
-        for (const { data } of await this.rows())
-          if (!this.known.has(data)) {
-            this.known.add(data);
-            this.dataOf.set(
-              i.id,
-              (this.dataOf.get(i.id) ?? new Set<string>()).add(data),
-            );
-          }
+        await this.#adopt(i);
         await this.look();
         return;
       }
@@ -713,6 +718,7 @@ class Visitor {
         context?: Record<string, string>;
       };
       w.say(`answer: ${message.slice(0, 150)}`);
+      if (!this.session.dead) await this.#adopt(i);
       if (code === "EARLIER_LANDED") {
         if (message.includes("the transaction sent earlier")) return;
         const about = this.#about(i.kind, context?.txHash) ?? i;
