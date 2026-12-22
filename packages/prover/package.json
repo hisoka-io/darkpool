@@ -29,6 +29,7 @@
   "author": "hisoka-io",
   "license": "Apache-2.0",
   "devDependencies": {
+    "@noir-lang/noir_js": "1.0.0",
     "@types/node": "^24.10.1",
     "tsup": "^8.5.1",
     "typescript": "5.9.2",

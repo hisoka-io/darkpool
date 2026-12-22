@@ -320,7 +320,7 @@ if [ "$POST_INSTALL" -eq 1 ]; then
         BBJS_VER=$(cd "$PROJECT_ROOT" && node -e "
             try {
                 const fs = require('fs');
-                const p = JSON.parse(fs.readFileSync('packages/prover/node_modules/@aztec/bb.js/package.json', 'utf8'));
+                const p = JSON.parse(fs.readFileSync('packages/evm-contracts/node_modules/@aztec/bb.js/package.json', 'utf8'));
                 console.log(p.version);
             } catch { console.log(''); }
         " 2>/dev/null || echo "")
@@ -328,7 +328,7 @@ if [ "$POST_INSTALL" -eq 1 ]; then
             print_row "@aztec/bb.js" "$BBJS_VER" "==$REQ_BBJS" "OK"
         elif [ -n "$BBJS_VER" ]; then
             print_row "@aztec/bb.js" "$BBJS_VER" "==$REQ_BBJS" "FAIL"
-            print_note "CRITICAL: bb.js version mismatch breaks proof verification parity"
+            print_note "bb.js must match the native bb the forgery controls run ($REQ_BB_NATIVE)"
         else
             print_row "@aztec/bb.js" "Not Found" "==$REQ_BBJS" "FAIL"
         fi
