@@ -2,7 +2,11 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import type { ContractTransactionResponse } from "ethers";
-import { proveKeystoreRegister, type ProofData } from "@hisoka/prover";
+import {
+  proveComplianceKey,
+  proveKeystoreRegister,
+  type ProofData,
+} from "@hisoka/prover";
 import { fixedBase, type AffinePoint } from "@hisoka/wallets/note";
 import {
   KeystoreTree,
@@ -626,16 +630,29 @@ describe("Real proofs end to end on the note circuits", function () {
       gas[`verify ${name} (${s.publicInputs.length} public inputs)`] = g;
       if (name !== "deposit") byPi.push([s.publicInputs.length, g]);
     }
-    // Least squares over the four LOG_N 14 verifiers: verify gas per public input word.
-    const n = BigInt(byPi.length);
-    const sx = byPi.reduce((a, [x]) => a + BigInt(x), 0n);
-    const sy = byPi.reduce((a, [, y]) => a + y, 0n);
-    const sxx = byPi.reduce((a, [x]) => a + BigInt(x * x), 0n);
-    const sxy = byPi.reduce((a, [x, y]) => a + BigInt(x) * y, 0n);
-    const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    // Least squares over the four spend verifiers: verify gas per public input word.
+    const slopeOf = (points: readonly [number, bigint][]): bigint => {
+      const n = BigInt(points.length);
+      const sx = points.reduce((a, [x]) => a + BigInt(x), 0n);
+      const sy = points.reduce((a, [, y]) => a + y, 0n);
+      const sxx = points.reduce((a, [x]) => a + BigInt(x * x), 0n);
+      const sxy = points.reduce((a, [x, y]) => a + BigInt(x) * y, 0n);
+      return (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    };
+    const slope = slopeOf(byPi);
     gas["verify per public input (ks_root's verify cost)"] = slope;
-    expect(slope).to.be.greaterThan(0n);
-    expect(slope).to.be.lessThan(5_000n);
+    // Each word is one more point of the G1 multi-scalar multiplication, at EIP-2537's price with its discount per
+    // mille for that many points; loading and range-checking the word adds a few hundred gas.
+    const discount: Record<number, bigint> = {
+      16: 677n,
+      18: 669n,
+      22: 654n,
+      26: 642n,
+    };
+    const priced = slopeOf(
+      byPi.map(([k]) => [k, (BigInt(k) * 12_000n * discount[k]) / 1_000n]),
+    );
+    expect(slope - priced).to.be.within(0n, 500n);
   });
 
   it("compliance traces every note forward to its spend and every payment back to its source", async function () {
@@ -695,11 +712,12 @@ describe("Real proofs end to end on the note circuits", function () {
 
   it("rotates the compliance key through the timelocked role; a proof under the previous key lands inside the overlap", async function () {
     const C2 = await fixedBase(C_SECRET + 2n);
+    const { proof: keyProof } = await proveComplianceKey(C2);
     await expect(
-      pool.connect(pauser).rotateComplianceKey.staticCall(C2.x, C2.y),
+      pool.connect(pauser).rotateComplianceKey.staticCall(C2.x, C2.y, keyProof),
     ).to.be.revertedWithCustomError(pool, "AccessControlUnauthorizedAccount");
     const receipt = await (
-      await pool.connect(upgrader).rotateComplianceKey(C2.x, C2.y)
+      await pool.connect(upgrader).rotateComplianceKey(C2.x, C2.y, keyProof)
     ).wait();
     gas.rotateComplianceKey = receipt?.gasUsed ?? 0n;
     const recipient = ethers.Wallet.createRandom().address;

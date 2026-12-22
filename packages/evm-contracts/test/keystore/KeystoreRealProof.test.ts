@@ -24,6 +24,7 @@ import { fixedBase } from "@hisoka/wallets/note";
 import type { Keystore } from "../../typechain-types";
 import { FR } from "../helpers/statement";
 import { deployVerifierAddress } from "../helpers/verifiers";
+import { stoppedAt } from "../helpers/witnessStop";
 
 type Proof = { proof: Uint8Array; publicInputs: string[] };
 type Signature = Awaited<ReturnType<typeof signKeystoreAction>>;
@@ -310,7 +311,7 @@ describe("Keystore with real proofs", function () {
       }),
     );
     expect(failure).to.be.instanceOf(ProofError);
-    expect(String(failure)).to.contain("signer not authorised for this op");
+    expect(stoppedAt(failure)).to.equal("KeystoreRotate: held === wanted;");
     await ethers.provider.send("evm_mine", []);
   });
 
@@ -399,7 +400,7 @@ describe("Keystore with real proofs", function () {
       }),
     );
     expect(failure).to.be.instanceOf(ProofError);
-    expect(String(failure)).to.contain("signer not authorised for this op");
+    expect(stoppedAt(failure)).to.equal("KeystoreRotate: held === wanted;");
     await ethers.provider.send("evm_mine", []);
   });
 

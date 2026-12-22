@@ -3,42 +3,54 @@ import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { anyValue } from "@nomicfoundation/hardhat-chai-matchers/withArgs";
 import type { ContractTransactionResponse } from "ethers";
-import { SETTLE_LAYOUT } from "@hisoka/prover";
 import { openNote, unwrapCek } from "@hisoka/wallets/note";
 import { generatedVerifierName } from "../../scripts/circuit-table";
 import { b32 } from "../helpers/statement";
-import { deployController } from "../helpers/settlementFixtures";
-import { keySpender, noteLeaf, type Owned } from "../helpers/noteActions";
+import {
+  keySpender,
+  noteLeaf,
+  spendNullifier,
+  type Owned,
+} from "../helpers/noteActions";
 import { REAL_KEYSTORE_WINDOW } from "../helpers/realProofPool";
+import { PAIR_LAYOUT, SIDE, SIDE_WORDS, NO_BOUND } from "./pairFixtures";
 import {
   KAGE_VERIFIER,
+  OUTPUT_LEAVES,
   deployKageChain,
   govern,
   governStatic,
   payee,
   placed,
+  proveSide,
   proveSwap,
   registerKageCall,
-  type FeeOverride,
+  swapSides,
   type KageChain,
   type Payee,
+  type ProvenSide,
   type RealSwap,
+  type SideArgs,
 } from "./kageChain";
 
-// A private swap end to end with real proofs: two notes in two assets, the taker's intent on bb.js, the maker's settle
-// on native bb, the module registered through the verifier registry with that settle proof as its preflight, then
-// the settlement, its refusals, and both parties spending what they received. Runs on hardhat and on a local anvil;
-// anvil mines a failing transaction and returns its hash, so every expected refusal is checked as a simulated call,
-// and a send can return before its block is mined, so events are read once the receipt is in. Each side pays a solver
-// fee it signed into its terms (taker 2 of the give asset, maker 3 of the want asset); the settle mints both fee notes.
+// A private swap end to end with real proofs: two notes in two assets, each trader's side of the one side statement,
+// the module registered through the verifier registry with that pair as its preflight, then the settlement, its
+// refusals, and both parties spending what they received. Every expected refusal is a simulated call, because anvil
+// mines a failing transaction and returns its hash, and events are read once the receipt is in. The taker gives 58 and
+// pays a fee of 2 from 100 of the first asset; the maker gives 50 and pays a fee of 3 from 80 of the second.
 
 const C_SECRET = 0x6b616765n;
+const NAMES = ["taker", "maker"] as const;
+type Name = (typeof NAMES)[number];
 
 function corrupt(proof: string): string {
   const bytes = ethers.getBytesCopy(proof);
-  bytes[64] ^= 0x01;
+  bytes[bytes.length - 1] ^= 0x01;
   return ethers.hexlify(bytes);
 }
+
+const bumped = (pi: readonly string[], at: number): string[] =>
+  pi.map((w, i) => (i === at ? b32(BigInt(w) + 1n) : w));
 
 describe("Kage settlement with real proofs", function () {
   this.timeout(1_800_000);
@@ -50,25 +62,31 @@ describe("Kage settlement with real proofs", function () {
   let settleTx: Promise<ContractTransactionResponse>;
   const balances = { a: 0n, b: 0n };
 
-  // A fresh pair of notes swapped with the fees each side signs, while the settle mints `taker` and `maker` instead.
-  async function tamperedSwap(
-    label: string,
-    fees: { taker?: FeeOverride; maker?: FeeOverride },
-  ): Promise<RealSwap> {
-    const t = await keySpender(BigInt(ethers.id(`${label} t`)) >> 8n, 0x1n);
-    const m = await keySpender(BigInt(ethers.id(`${label} m`)) >> 8n, 0x2n);
-    return proveSwap(chain, {
-      taker: await chain.rp.landDeposit(`${label} taker`, t, 100n),
-      maker: await chain.rp.landDeposit(`${label} maker`, m, 80n, chain.assetB),
+  const settleStatic = (taker: ProvenSide, maker: ProvenSide) =>
+    chain.settlement.settleSwap.staticCall(taker, maker);
+
+  /** A fresh pair of notes and the honest sides over them. */
+  async function freshSides(label: string) {
+    const key = (n: string) => BigInt(ethers.id(`${label} ${n}`)) >> 8n;
+    const taker = await chain.rp.landDeposit(
+      `${label} taker`,
+      await keySpender(key("t"), 0x1n),
+      100n,
+    );
+    const maker = await chain.rp.landDeposit(
+      `${label} maker`,
+      await keySpender(key("m"), 0x2n),
+      80n,
+      chain.assetB,
+    );
+    return swapSides(chain, {
+      taker,
+      maker,
       giveValue: 60n,
       receivedValue: 50n,
-      takerMinReturn: 45n,
-      makerMinReturn: 55n,
       takerFee: 2n,
       makerFee: 3n,
       solver,
-      settleTakerFee: fees.taker,
-      settleMakerFee: fees.maker,
     });
   }
 
@@ -97,8 +115,6 @@ describe("Kage settlement with real proofs", function () {
       maker: makerNote,
       giveValue: 60n,
       receivedValue: 50n,
-      takerMinReturn: 45n,
-      makerMinReturn: 55n,
       takerFee: 2n,
       makerFee: 3n,
       solver,
@@ -109,25 +125,38 @@ describe("Kage settlement with real proofs", function () {
     balances.b = await chain.tokenB.balanceOf(pool);
   });
 
-  it("the settle proof's words are the statement the module and the pool read", async function () {
-    const pi = swap.publicInputs;
-    expect(pi.length).to.equal(61);
-    for (const at of [SETTLE_LAYOUT.takerFeeTag, SETTLE_LAYOUT.makerFeeTag])
-      expect(BigInt(pi[at])).to.equal(solver.view.x);
-    expect(pi.slice(6, 10)).to.deep.equal(swap.intent.publicInputs.slice(0, 4));
-    // The maker proved a minute later, so the pool's party-1 checks read the taker's own time word.
-    expect(BigInt(pi[7]) - BigInt(pi[1])).to.equal(-60n);
-    expect(pi[SETTLE_LAYOUT.takerNullifier]).to.equal(
-      swap.intent.publicInputs[6],
+  it("the two side proofs' words are the statements the module and the pool read", async function () {
+    const { taker, maker } = swap;
+    for (const side of NAMES) {
+      const pi = swap[side].publicInputs;
+      expect(pi.length).to.equal(SIDE_WORDS);
+      expect(BigInt(pi[SIDE.feeTag])).to.equal(solver.view.x);
+      expect(pi[SIDE.root]).to.equal(b32(chain.rp.mirror.root()));
+    }
+    expect(taker.publicInputs[SIDE.give]).to.equal(
+      maker.publicInputs[SIDE.want],
     );
-    expect(pi[SETTLE_LAYOUT.root]).to.equal(b32(chain.rp.mirror.root()));
+    expect(maker.publicInputs[SIDE.give]).to.equal(
+      taker.publicInputs[SIDE.want],
+    );
+    expect(BigInt(taker.publicInputs[SIDE.partner])).to.equal(0n);
+    expect(maker.publicInputs[SIDE.partner]).to.equal(
+      taker.publicInputs[SIDE.nullifier],
+    );
+    // The maker proved a minute later, so each side carries its own time word.
+    expect(
+      BigInt(maker.publicInputs[SIDE.timeWord]) -
+        BigInt(taker.publicInputs[SIDE.timeWord]),
+    ).to.equal(60n);
     const leaves = await Promise.all(
       swap.outputs.map(async (o) => b32(await noteLeaf(o.note))),
     );
-    expect(SETTLE_LAYOUT.outputs.map((o) => pi[o.leaf])).to.deep.equal(leaves);
+    expect(
+      OUTPUT_LEAVES.map(({ side, at }) => swap[side].publicInputs[at]),
+    ).to.deep.equal(leaves);
   });
 
-  it("registers only through the verifier registry: the pool refuses a direct call, the registry the governor's call before its delay and a preflight the verifier rejects", async function () {
+  it("registers only through the verifier registry's pair preflight: the pool refuses a direct call, the registry the governor's call before its delay and a side its verifier rejects", async function () {
     const [, , upgrader] = await ethers.getSigners();
     const module = await chain.settlement.getAddress();
     await expect(
@@ -136,9 +165,7 @@ describe("Kage settlement with real proofs", function () {
         .registerSettlementModule.staticCall(
           module,
           chain.kageVerifier,
-          2,
-          6,
-          6,
+          ...PAIR_LAYOUT,
           0,
           0,
         ),
@@ -152,17 +179,15 @@ describe("Kage settlement with real proofs", function () {
     )
       .to.be.revertedWithCustomError(chain.registry, "NotGovernor")
       .withArgs(chain.gov.address);
-
-    const wrongStatement = [...swap.publicInputs];
-    wrongStatement[SETTLE_LAYOUT.root] = b32(
-      BigInt(wrongStatement[SETTLE_LAYOUT.root]) + 1n,
-    );
     await expect(
       governStatic(
         chain,
         await registerKageCall(chain, {
-          proof: swap.proof,
-          publicInputs: wrongStatement,
+          ...swap,
+          maker: {
+            ...swap.maker,
+            publicInputs: bumped(swap.maker.publicInputs, SIDE.root),
+          },
         }),
       ),
     )
@@ -176,70 +201,87 @@ describe("Kage settlement with real proofs", function () {
     await (await registration).wait();
     await expect(registration)
       .to.emit(chain.rp.pool, "ModuleRegistered")
-      .withArgs(module, chain.kageVerifier, 2, 6, 6, 0xffffffffn, 0xffffffffn);
+      .withArgs(module, chain.kageVerifier, ...PAIR_LAYOUT, NO_BOUND, NO_BOUND);
   });
 
-  it("binds every public word and the proof: a corrupted proof and each one-word change are refused", async function () {
-    const settle = (proof: string, pi: string[]) =>
-      chain.settlement.settleSwap.staticCall(proof, pi, swap.maker, swap.taker);
-    await settle(swap.proof, swap.publicInputs);
-    // Only the proof bytes differ from the call above, so the revert is the verifier's.
-    await expect(settle(corrupt(swap.proof), swap.publicInputs)).to.be.reverted;
-    for (let i = 0; i < swap.publicInputs.length; i++) {
-      const pi = [...swap.publicInputs];
-      pi[i] = b32(BigInt(pi[i]) + 1n);
-      await expect(settle(swap.proof, pi), `public input [${i}]`).to.be
-        .reverted;
+  it("binds every public word and the proof of each side: a corrupted proof and each one-word change are refused", async function () {
+    await settleStatic(swap.taker, swap.maker);
+    for (const side of NAMES) {
+      const change = (edit: Partial<ProvenSide>) =>
+        settleStatic(
+          { ...swap.taker, ...(side === "taker" ? edit : {}) },
+          { ...swap.maker, ...(side === "maker" ? edit : {}) },
+        );
+      // A flipped proof byte is all that differs from the call above, so the revert is the verifier's.
+      await expect(
+        change({ proof: corrupt(swap[side].proof) }),
+        `${side} proof`,
+      ).to.be.reverted;
+      for (let i = 0; i < SIDE_WORDS; i++)
+        await expect(
+          change({ publicInputs: bumped(swap[side].publicInputs, i) }),
+          `${side} word ${i}`,
+        ).to.be.reverted;
     }
   });
 
-  it("the pool refuses the real settle proof from an EOA and from an unregistered controller", async function () {
-    const [, , , , , stranger] = await ethers.getSigners();
-    const pool = chain.rp.pool;
-    await expect(
-      pool.connect(stranger).settle.staticCall(swap.proof, swap.publicInputs),
-    )
-      .to.be.revertedWithCustomError(pool, "UnknownModule")
-      .withArgs(stranger.address);
-    const unregistered = await deployController(pool);
-    await expect(unregistered.settle.staticCall(swap.proof, swap.publicInputs))
-      .to.be.revertedWithCustomError(pool, "UnknownModule")
-      .withArgs(await unregistered.getAddress());
-  });
-
-  it("the generated verifier itself refuses each one-word change and a corrupted proof", async function () {
+  it("the generated verifier itself refuses each one-word change and a corrupted proof, and takes a lone side", async function () {
     const verify = await kageVerify();
-    expect(await verify.staticCall(swap.proof, swap.publicInputs)).to.equal(
-      true,
+    const { proof, publicInputs } = swap.taker;
+    expect(await verify.staticCall(proof, publicInputs)).to.equal(true);
+    expect(await verify.staticCall(corrupt(proof), publicInputs)).to.equal(
+      false,
     );
-    expect(
-      await verify.staticCall(corrupt(swap.proof), swap.publicInputs),
-    ).to.equal(false);
-    for (let i = 0; i < swap.publicInputs.length; i++) {
-      const pi = [...swap.publicInputs];
-      pi[i] = b32(BigInt(pi[i]) + 1n);
+    for (let i = 0; i < SIDE_WORDS; i++)
       expect(
-        await verify.staticCall(swap.proof, pi),
+        await verify.staticCall(proof, bumped(publicInputs, i)),
         `public input [${i}]`,
       ).to.equal(false);
-    }
   });
 
+  it("the pool refuses the real pair from an EOA, and a side standing for both", async function () {
+    const [, , , , , stranger] = await ethers.getSigners();
+    const pool = await ethers.getContractAt(
+      "IDarkPoolPairSettlement",
+      chain.rp.addresses.pool,
+    );
+    await expect(
+      pool.connect(stranger).settlePair.staticCall(swap.taker, swap.maker),
+    )
+      .to.be.revertedWithCustomError(chain.rp.pool, "UnknownModule")
+      .withArgs(stranger.address);
+    for (const side of NAMES)
+      await expect(settleStatic(swap[side], swap[side]))
+        .to.be.revertedWithCustomError(chain.rp.pool, "PairNullifierRepeated")
+        .withArgs(swap[side].publicInputs[SIDE.nullifier]);
+  });
+
+  for (const side of NAMES)
+    it(`a submitter cannot move the ${side}'s expiry or rewrite its sender record: SwapBoundMismatch`, async function () {
+      const honest = swap[side];
+      for (const edit of [
+        { expiry: honest.expiry - 1n },
+        { record: [honest.record[0], honest.record[1] + 1n] },
+      ] as Partial<ProvenSide>[]) {
+        const sides = { ...swap, [side]: { ...honest, ...edit } };
+        await expect(settleStatic(sides.taker, sides.maker))
+          .to.be.revertedWithCustomError(chain.settlement, "SwapBoundMismatch")
+          .withArgs(anyValue, BigInt(honest.publicInputs[SIDE.bound]));
+      }
+    });
+
   it("settles the swap landed by an unrelated sender: both nullifiers spent, the six outputs inserted in statement order, both sender records, no token moved", async function () {
-    const pi = swap.publicInputs;
     const [, , , , , , , copier] = await ethers.getSigners();
     const tx = chain.settlement
       .connect(copier)
-      .settleSwap(swap.proof, pi, swap.maker, swap.taker);
+      .settleSwap(swap.taker, swap.maker);
     settleTx = tx;
     const indexes = await chain.rp.land("settleSwap", tx);
     settled = placed(swap, indexes);
+    const nullifiers = NAMES.map((n) => swap[n].publicInputs[SIDE.nullifier]);
     await expect(tx)
       .to.emit(chain.settlement, "KageSwapSettled")
-      .withArgs(
-        pi[SETTLE_LAYOUT.takerNullifier],
-        pi[SETTLE_LAYOUT.makerNullifier],
-      );
+      .withArgs(...nullifiers);
     expect(
       indexes.map((i) => {
         const row = chain.rp.mirror.rows.get(i);
@@ -248,8 +290,8 @@ describe("Kage settlement with real proofs", function () {
         );
       }),
     ).to.deep.equal(
-      SETTLE_LAYOUT.outputs.map((o) =>
-        pi.slice(o.leaf, o.ciphertext + 5).map((w) => b32(BigInt(w))),
+      OUTPUT_LEAVES.map(({ side, at }) =>
+        swap[side].publicInputs.slice(at, at + 7),
       ),
     );
     const receipt = await (await tx).wait();
@@ -257,12 +299,9 @@ describe("Kage settlement with real proofs", function () {
       .map((log) => chain.settlement.interface.parseLog(log))
       .filter((e) => e?.name === "SenderRecord")
       .map((e) => [e?.args.record0, e?.args.record1]);
-    expect(records).to.deep.equal([swap.maker.record, swap.taker.record]);
-    for (const w of [
-      SETTLE_LAYOUT.takerNullifier,
-      SETTLE_LAYOUT.makerNullifier,
-    ])
-      expect(await chain.rp.pool.isNullifierSpent(pi[w])).to.equal(true);
+    expect(records).to.deep.equal([swap.taker.record, swap.maker.record]);
+    for (const nf of nullifiers)
+      expect(await chain.rp.pool.isNullifierSpent(nf)).to.equal(true);
     expect(chain.rp.mirror.root()).to.equal(
       BigInt(await chain.rp.pool.getCurrentRoot()),
     );
@@ -287,7 +326,7 @@ describe("Kage settlement with real proofs", function () {
       solver.view.x,
       solver.view.x,
     ]);
-    const feeNotes = settled.slice(4);
+    const feeNotes = [settled[2], settled[5]];
     const assets = [chain.rp.asset, chain.assetB];
     for (let i = 0; i < 2; i++) {
       const row = [...chain.rp.mirror.rows.values()].find(
@@ -311,121 +350,119 @@ describe("Kage settlement with real proofs", function () {
       expect(opened.note).to.deep.equal(feeNotes[i].note);
     }
     const to = ethers.Wallet.createRandom().address;
-    for (const note of feeNotes) {
-      const { proof } = await chain.rp.withdrawProof({
-        input: note,
-        value: note.note.value,
-        recipient: to,
-      });
-      await chain.rp.land(
-        "withdraw fee",
-        chain.rp.pool.withdraw(
-          proof.proof,
-          proof.publicInputs,
-          { submitter: ethers.ZeroAddress, expiry: 0n, record: [0n, 0n] },
-          ethers.ZeroHash,
-        ),
-      );
-    }
+    for (const note of feeNotes) await withdrawAll(note, to);
     expect(await chain.rp.token.balanceOf(to)).to.equal(2n);
     expect(await chain.tokenB.balanceOf(to)).to.equal(3n);
   });
 
-  it("refuses the same settlement again: NoteAlreadySpent for the taker's note", async function () {
-    await expect(
-      chain.settlement.settleSwap.staticCall(
-        swap.proof,
-        swap.publicInputs,
-        swap.maker,
-        swap.taker,
+  async function withdrawAll(note: Owned, to: string): Promise<void> {
+    const { proof } = await chain.rp.withdrawProof({
+      input: note,
+      value: note.note.value,
+      recipient: to,
+    });
+    await chain.rp.land(
+      "withdraw",
+      chain.rp.pool.withdraw(
+        proof.proof,
+        proof.publicInputs,
+        { submitter: ethers.ZeroAddress, expiry: 0n, record: [0n, 0n] },
+        ethers.ZeroHash,
       ),
-    )
-      .to.be.revertedWithCustomError(chain.settlement, "NoteAlreadySpent")
-      .withArgs(swap.publicInputs[SETTLE_LAYOUT.takerNullifier]);
+    );
+  }
+
+  it("refuses the same settlement again in either order: NoteAlreadySpent for the first side's note", async function () {
+    for (const [first, second] of [NAMES, [...NAMES].reverse() as Name[]])
+      await expect(settleStatic(swap[first], swap[second]))
+        .to.be.revertedWithCustomError(chain.settlement, "NoteAlreadySpent")
+        .withArgs(swap[first].publicInputs[SIDE.nullifier]);
   });
 
   it("the outputs are notes like any other: the taker withdraws the 50 it received and the maker the 58 it received, with real proofs", async function () {
-    const [takerChange, takerReceived, makerReceived, makerChange] = settled;
-    expect(
-      [takerChange, takerReceived, makerReceived, makerChange].map(
-        (o) => o.note.value,
-      ),
-    ).to.deep.equal([40n, 50n, 58n, 27n]);
+    expect(settled.map((o) => o.note.value)).to.deep.equal([
+      40n,
+      50n,
+      2n,
+      27n,
+      58n,
+      3n,
+    ]);
     const takerTo = ethers.Wallet.createRandom().address;
     const makerTo = ethers.Wallet.createRandom().address;
-    for (const [note, to] of [
-      [takerReceived, takerTo],
-      [makerReceived, makerTo],
-    ] as const) {
-      const { proof } = await chain.rp.withdrawProof({
-        input: note,
-        value: note.note.value,
-        recipient: to,
-      });
-      await chain.rp.land(
-        "withdraw",
-        chain.rp.pool.withdraw(
-          proof.proof,
-          proof.publicInputs,
-          { submitter: ethers.ZeroAddress, expiry: 0n, record: [0n, 0n] },
-          ethers.ZeroHash,
-        ),
-      );
-    }
+    await withdrawAll(settled[1], takerTo);
+    await withdrawAll(settled[4], makerTo);
     expect(await chain.tokenB.balanceOf(takerTo)).to.equal(50n);
     expect(await chain.rp.token.balanceOf(makerTo)).to.equal(58n);
   });
 
-  // Each tampered settle below is a valid proof the generated verifier accepts; only the party's signed bound hash,
-  // which commits to its fee and payee, refuses it.
-  for (const [label, fees, side] of [
+  // Every side below is a valid proof the generated verifier accepts; only the pool's comparison of the two refuses it.
+  const cheats: readonly [
+    string,
+    Name,
+    (s: SideArgs) => Partial<SideArgs>,
+    string,
+  ][] = [
     [
-      "pays the taker's fee to another payee",
-      { taker: { payee: "maker" } },
+      "the taker gives one less than the maker wants",
       "taker",
+      (s) => ({ give: s.give - 1n }),
+      "PairLegMismatch",
     ],
-    ["pays only part of the taker's fee", { taker: { value: 1n } }, "taker"],
-    ["drops the taker's fee leg", { taker: { value: 0n } }, "taker"],
     [
-      "pays the maker's fee to another payee",
-      { maker: { payee: "maker" } },
+      "the maker gives one less than the taker wants",
       "maker",
+      (s) => ({ give: s.give - 1n }),
+      "PairLegMismatch",
     ],
-    ["pays only part of the maker's fee", { maker: { value: 1n } }, "maker"],
-    ["drops the maker's fee leg", { maker: { value: 0n } }, "maker"],
-  ] as const) {
-    it(`a settle that ${label} is refused SwapBoundMismatch on the ${side}'s bound hash`, async function () {
-      const thief = await payee(0x7417e5n, 0x87417e5n);
-      const override = (o?: {
-        payee?: string;
-        value?: bigint;
-      }): FeeOverride | undefined =>
-        o === undefined
-          ? undefined
-          : { value: o.value, payee: o.payee ? thief : undefined };
-      const bad = await tamperedSwap(label, {
-        taker: override("taker" in fees ? fees.taker : undefined),
-        maker: override("maker" in fees ? fees.maker : undefined),
-      });
-      expect(
-        await (await kageVerify()).staticCall(bad.proof, bad.publicInputs),
-      ).to.equal(true);
-      const at =
-        side === "taker" ? SETTLE_LAYOUT.takerBound : SETTLE_LAYOUT.makerBound;
-      await expect(
-        chain.settlement.settleSwap.staticCall(
-          bad.proof,
-          bad.publicInputs,
-          bad.maker,
-          bad.taker,
-        ),
-      )
-        .to.be.revertedWithCustomError(chain.settlement, "SwapBoundMismatch")
-        .withArgs(anyValue, BigInt(bad.publicInputs[at]));
+    [
+      "the taker mints itself one more than the maker gives",
+      "taker",
+      (s) => ({ want: { ...s.want, value: s.want.value + 1n } }),
+      "PairLegMismatch",
+    ],
+    [
+      "the maker mints itself another asset than the taker gives",
+      "maker",
+      (s) => ({ want: { ...s.want, assetId: s.want.assetId ^ 1n } }),
+      "PairLegMismatch",
+    ],
+    [
+      "the maker signed the same amounts under another salt",
+      "maker",
+      (s) => ({ salt: s.salt + 1n }),
+      "PairLegMismatch",
+    ],
+    [
+      "the maker named another counterparty",
+      "maker",
+      (s) => ({ partner: s.partner + 1n }),
+      "PairPartnerMismatch",
+    ],
+  ];
+  for (const [label, side, edit, error] of cheats)
+    it(`refused ${error} when ${label}`, async function () {
+      const args = await freshSides(label);
+      const sides = {
+        taker: args.taker,
+        maker: args.maker,
+        [side]: { ...args[side], ...edit(args[side]) },
+      };
+      const taker = (await proveSide(chain, sides.taker)).side;
+      const maker = (await proveSide(chain, sides.maker)).side;
+      const verify = await kageVerify();
+      for (const s of [taker, maker])
+        expect(await verify.staticCall(s.proof, s.publicInputs)).to.equal(true);
+      await expect(settleStatic(taker, maker)).to.be.revertedWithCustomError(
+        chain.rp.pool,
+        error,
+      );
+      expect(BigInt(taker.publicInputs[SIDE.nullifier])).to.equal(
+        await spendNullifier(sides.taker.input, chain.rp.c),
+      );
     });
-  }
 
-  it("a swap proved now cannot settle once the keystore window has passed: the maker's side is refused first", async function () {
+  it("a swap proved now cannot settle once the keystore window has passed: the first side is refused", async function () {
     const taker = await keySpender(0x7a6e5n, 0x87a6e5n);
     const maker = await keySpender(0x6d616b7n, 0x86d616b7n);
     const late = await proveSwap(chain, {
@@ -433,24 +470,15 @@ describe("Kage settlement with real proofs", function () {
       maker: await chain.rp.landDeposit("late maker", maker, 10n, chain.assetB),
       giveValue: 5n,
       receivedValue: 5n,
-      takerMinReturn: 5n,
-      makerMinReturn: 5n,
     });
-    const settle = () =>
-      chain.settlement.settleSwap.staticCall(
-        late.proof,
-        late.publicInputs,
-        late.maker,
-        late.taker,
-      );
-    await settle();
+    await settleStatic(late.taker, late.maker);
     await time.increase(REAL_KEYSTORE_WINDOW + 1n);
-    await expect(settle())
+    await expect(settleStatic(late.taker, late.maker))
       .to.be.revertedWithCustomError(chain.settlement, "SwapExpired")
-      .withArgs(late.publicInputs[0], late.maker.expiry);
+      .withArgs(late.taker.publicInputs[SIDE.bound], late.taker.expiry);
   });
 
-  it("a resting intent past 6 h is refused: a maker who proves the settle after the keystore window cannot land it", async function () {
+  it("a resting side past 6 h is refused: a maker who proves after the keystore window cannot land it", async function () {
     const taker = await keySpender(0x7a6e7n, 0x87a6e7n);
     const maker = await keySpender(0x6d616b9n, 0x86d616b9n);
     const resting = await proveSwap(chain, {
@@ -458,25 +486,15 @@ describe("Kage settlement with real proofs", function () {
       maker: await chain.rp.landDeposit("late maker", maker, 10n, chain.assetB),
       giveValue: 5n,
       receivedValue: 5n,
-      takerMinReturn: 5n,
-      makerMinReturn: 5n,
       makerAfter: REAL_KEYSTORE_WINDOW + 1n,
     });
-    const pi = resting.publicInputs;
-    const low64 = (w: string) => BigInt(w) & ((1n << 64n) - 1n);
+    const proofTime = (s: ProvenSide) =>
+      BigInt(s.publicInputs[SIDE.timeWord]) & ((1n << 64n) - 1n);
     expect(
-      low64(pi[SETTLE_LAYOUT.makerTimeWord]) -
-        low64(pi[SETTLE_LAYOUT.takerTimeWord]),
+      proofTime(resting.maker) - proofTime(resting.taker),
     ).to.be.greaterThan(REAL_KEYSTORE_WINDOW);
-    await expect(
-      chain.settlement.settleSwap.staticCall(
-        resting.proof,
-        pi,
-        resting.maker,
-        resting.taker,
-      ),
-    )
+    await expect(settleStatic(resting.taker, resting.maker))
       .to.be.revertedWithCustomError(chain.settlement, "SwapExpired")
-      .withArgs(pi[SETTLE_LAYOUT.takerBound], resting.taker.expiry);
+      .withArgs(resting.taker.publicInputs[SIDE.bound], resting.taker.expiry);
   });
 });

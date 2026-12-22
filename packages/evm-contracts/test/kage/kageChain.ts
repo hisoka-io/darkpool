@@ -1,22 +1,9 @@
 import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
-import {
-  SWAP_SETTLE_CIRCUIT_ID,
-  proveSwapIntent,
-  proveSwapSettle,
-  swapBoundHash,
-  type ProofData,
-  type SwapFee,
-  type SwapIntentProof,
-} from "@hisoka/prover";
-import {
-  fixedBase,
-  swapIntentMessage,
-  swapSettleMessage,
-  swapTerms,
-  type AffinePoint,
-} from "@hisoka/wallets/note";
+import { proveSwapSide, type SelfOutput, type SwapFee } from "@hisoka/prover";
+import { Fr } from "@hisoka/wallets";
+import { fixedBase, taggedHash, type AffinePoint } from "@hisoka/wallets/note";
 import type {
   KageSettlement,
   MockERC20,
@@ -24,8 +11,13 @@ import type {
   VerifierRegistry,
 } from "../../typechain-types";
 import { GROTH16_PROOF_SYSTEM } from "../../scripts/circuit-keys";
+import type { PairPreflight } from "../../scripts/deploy";
 import { NO_BOUND } from "../helpers/settlementFixtures";
-import { assetId as assetIdOf, dataHash } from "../helpers/statement";
+import {
+  assetId as assetIdOf,
+  boundParamsHash,
+  type BoundContext,
+} from "../helpers/statement";
 import {
   PARENTS_HIDDEN,
   freshEph,
@@ -40,15 +32,21 @@ import {
 } from "../helpers/noteActions";
 import { unlimitedOutflow } from "../helpers/poolGuards";
 import { REAL_KEYSTORE_WINDOW, RealProofPool } from "../helpers/realProofPool";
-import { deployVerifierAddress, verifierKeyHash } from "../helpers/verifiers";
+import {
+  deployVerifierAddress,
+  fixtureProof,
+  verifierKeyHash,
+} from "../helpers/verifiers";
+import { SETTLE_ID, SIDE } from "./pairFixtures";
 
 // One pool on the generated verifiers, wired to a verifier registry under a timelocked governor, with the Kage
-// settlement module and its generated verifier, and the real-proof swap builder the Kage suites share: the taker's
-// intent on bb.js, the maker's settle on native bb.
+// settlement module and its generated verifier, and the real-proof swap builder the Kage suites share: each trader
+// proves the one side statement about its own note, and the legs, the signed message and the bound hash are rebuilt
+// here from the statement's word list (CircuitIds.sol).
 
 /** The governor's delay floor, which every registry addition waits. */
 export const GOVERNOR_DELAY = 3600;
-/** The generated verifier of a Kage settlement proof. */
+/** The generated verifier of a Kage side proof. */
 export const KAGE_VERIFIER = "KageSideVerifier";
 const POOL_VERIFIERS = [
   "DepositVerifier",
@@ -163,44 +161,54 @@ export async function governStatic(chain: KageChain, data: string) {
   return chain.timelock.connect(chain.gov).execute.staticCall(...call);
 }
 
-/** The registry call that registers the Kage module, with `preflight` as the valid settle proof it checks. */
+/**
+ * The registry call that registers the Kage module with `swap` as the pair its preflight checks; the side of another
+ * swap is the honest proof held for the verifier's key.
+ */
 export async function registerKageCall(
   chain: KageChain,
-  preflight: { proof: string; publicInputs: readonly string[] },
+  swap: Pick<RealSwap, "taker" | "maker">,
 ): Promise<string> {
-  return chain.registry.interface.encodeFunctionData(
-    "registerSettlementModule",
-    [
-      await chain.settlement.getAddress(),
-      chain.kageVerifier,
-      await chain.settlement.NULLIFIER_COUNT(),
-      await chain.settlement.OUTPUT_COUNT(),
-      await chain.settlement.EXTRA_COUNT(),
-      NO_BOUND,
-      NO_BOUND,
-      preflight.proof,
-      [...preflight.publicInputs],
-    ],
-  );
+  const { a, b, other } = pairPreflight(swap);
+  return chain.registry.interface.encodeFunctionData("registerPairModule", [
+    await chain.settlement.getAddress(),
+    chain.kageVerifier,
+    NO_BOUND,
+    NO_BOUND,
+    a,
+    b,
+    other,
+  ]);
 }
 
-/** What `settleSwap` takes besides the proof: one side's expiry and sender record. */
-export interface SwapSide {
+/** The registry's pair preflight from a real swap. */
+export function pairPreflight(
+  swap: Pick<RealSwap, "taker" | "maker">,
+): PairPreflight & Record<"a" | "b" | "other", { publicInputs: string[] }> {
+  const side = ({ proof, publicInputs }: ProvenSide) => ({
+    proof,
+    publicInputs,
+  });
+  return {
+    a: side(swap.taker),
+    b: side(swap.maker),
+    other: fixtureProof("kage_side"),
+  };
+}
+
+/** One side as `settleSwap` takes it. */
+export interface ProvenSide {
+  proof: string;
+  publicInputs: string[];
   expiry: bigint;
   record: [bigint, bigint];
 }
 
 export interface RealSwap {
-  intent: SwapIntentProof;
-  settle: ProofData;
-  proof: string;
-  publicInputs: string[];
-  maker: SwapSide;
-  taker: SwapSide;
-  /** Taker change, taker received, maker received, maker change, taker fee, maker fee, as the pool inserts them. */
+  taker: ProvenSide;
+  maker: ProvenSide;
+  /** Taker change, received and fee, then maker change, received and fee, as the pool inserts them. */
   outputs: Owned[];
-  /** The fee payees the settle actually paid, taker's first, with each one's view key. */
-  payees: [Payee, Payee];
 }
 
 /** A solver: the spender a fee note is owned by, and the view key the fee's CEK is wrapped to. */
@@ -219,47 +227,48 @@ export async function payee(ask: bigint, nk: bigint): Promise<Payee> {
   };
 }
 
-/** A fee leg the settle mints in place of the one a party signed. */
-export interface FeeOverride {
-  value?: bigint;
-  payee?: Payee;
+/** A wallet's own words for a side (its seed-derived ephemerals and sender record), in place of fresh ones. */
+export interface OwnSideWords {
+  ephs: { change: bigint; received: bigint; fee: bigint };
+  record: [bigint, bigint];
 }
 
-export interface SwapTermsArgs {
-  taker: Owned;
-  maker: Owned;
-  /** Everything the taker parts with, its fee included. */
-  giveValue: bigint;
-  receivedValue: bigint;
-  takerMinReturn: bigint;
-  makerMinReturn: bigint;
-  /** The solver fee each side signs (0 when omitted) and the payee both name. */
-  takerFee?: bigint;
-  makerFee?: bigint;
-  solver?: Payee;
-  /** What the maker's settle mints instead of the signed fee legs, for the refusal tests. */
-  settleTakerFee?: FeeOverride;
-  settleMakerFee?: FeeOverride;
-  /** Each side's expiry, in seconds after its proof time; the keystore window at most. */
-  life?: bigint;
-  /** Seconds the chain advances between the taker's intent proof and the maker's settle proof: a resting order. */
-  makerAfter?: bigint;
-  /** A wallet's own words for both sides (each party's seed-derived ephemerals and sender record), in place of fresh
-   *  ephemerals and placeholder records. */
-  own?: {
-    ephs: {
-      takerChange: bigint;
-      takerReceived: bigint;
-      makerReceived: bigint;
-      makerChange: bigint;
-      takerFee: bigint;
-      makerFee: bigint;
-    };
-    records: { taker: [bigint, bigint]; maker: [bigint, bigint] };
-  };
+export interface SideArgs {
+  input: Owned;
+  /** What the other side receives; the fee and the change come on top out of the input. */
+  give: bigint;
+  want: { assetId: bigint; value: bigint };
+  fee: bigint;
+  solver: Payee;
+  /** Shared by both sides of one swap: it hides the legs. */
+  salt: bigint;
+  /** The one nullifier this side settles with, or zero for anyone's. */
+  partner: bigint;
+  /** The side's expiry, in seconds after its proof time. */
+  life: bigint;
+  own?: OwnSideWords;
 }
 
 const LOW_64 = (1n << 64n) - 1n;
+/** A capacity tag: the first 8 bytes of keccak256 of its label. */
+const tag = (label: string): bigint =>
+  BigInt(ethers.dataSlice(ethers.id(label), 0, 8));
+const SWAP_LEG = tag("hisoka.howl.swap.leg");
+const MSG_SWAP_SIDE = tag("hisoka.howl.msg.swap.side");
+const SWAP_ACTION_PARAMS = ethers.keccak256(
+  ethers.AbiCoder.defaultAbiCoder().encode(
+    ["bytes32"],
+    [ethers.id("hisoka.howl.action.swap")],
+  ),
+);
+
+const hash = async (t: bigint, words: readonly bigint[]): Promise<bigint> =>
+  (
+    await taggedHash(
+      t,
+      words.map((w) => new Fr(w)),
+    )
+  ).toBigInt();
 
 async function feeLeg(
   c: AffinePoint,
@@ -287,216 +296,166 @@ async function feeLeg(
   };
 }
 
-/**
- * Proves one swap against the pool's current root: the taker gives `giveValue` of its note's asset (its fee included)
- * for `receivedValue` of the maker's, both sides bound to this chain, the pool, the settle id and the module as the
- * only submitter. The taker's change and received outputs and the maker's received output and change are self notes;
- * the settle mints each side's fee note, in the asset it gives, to the solver.
- */
-export async function proveSwap(
-  chain: Pick<KageChain, "rp" | "settlement">,
-  s: SwapTermsArgs,
-): Promise<RealSwap> {
-  const { rp } = chain;
-  const life = s.life ?? REAL_KEYSTORE_WINDOW;
-  const giveAsset = s.taker.note.assetId;
-  const wantAsset = s.maker.note.assetId;
-  const settlementModule = await chain.settlement.getAddress();
-  const settleCtx = {
+/** Proves one trader's side against the pool's current root, bound to this chain, the pool, the side statement id and
+ *  the module as the only submitter. Its change and what it receives are self notes; its fee goes to the solver. */
+export async function proveSide(
+  { rp, settlement }: Pick<KageChain, "rp" | "settlement">,
+  s: SideArgs,
+): Promise<{ side: ProvenSide; outputs: Owned[] }> {
+  const who = s.input.owner;
+  const { assetId, value } = s.input.note;
+  const parents = packParents(s.input.index, 0n);
+  const self = (asset: bigint, amount: bigint, eph?: bigint) =>
+    selfOutput(who, rp.c, asset, amount, parents, undefined, eph);
+  const change: SelfOutput = await self(
+    assetId,
+    value - s.give - s.fee,
+    s.own?.ephs.change,
+  );
+  const received = await self(
+    s.want.assetId,
+    s.want.value,
+    s.own?.ephs.received,
+  );
+  const fee = await feeLeg(rp.c, assetId, s.fee, s.solver, s.own?.ephs.fee);
+
+  const context = await rp.context(0n);
+  const record: [bigint, bigint] = s.own?.record ?? [
+    BigInt(ethers.id(`record ${who.owner}`)) >> 8n,
+    BigInt(ethers.id(`record ${s.input.index}`)) >> 8n,
+  ];
+  const ctx: BoundContext = {
+    submitter: await settlement.getAddress(),
+    expiry: (context.timeWord & LOW_64) + s.life,
+    record,
+  };
+  const bound = boundParamsHash({
     chainId: rp.chainId,
     pool: rp.addresses.pool,
-    settleCircuitId: SWAP_SETTLE_CIRCUIT_ID,
-    settlementModule,
-    keystoreWindow: REAL_KEYSTORE_WINDOW,
-  };
-  const side = async (
-    who: Spender,
-    terms: bigint,
-    own?: [bigint, bigint],
-  ): Promise<{
-    bound: bigint;
-    side: SwapSide;
-    context: Awaited<ReturnType<RealProofPool["context"]>>;
-  }> => {
-    const context = await rp.context(0n);
-    const now = context.timeWord & LOW_64;
-    const record: [bigint, bigint] = own ?? [
-      BigInt(ethers.keccak256(ethers.toUtf8Bytes(`record ${who.owner}`))) >> 8n,
-      BigInt(ethers.keccak256(ethers.toUtf8Bytes(`record ${terms}`))) >> 8n,
-    ];
-    const bound = swapBoundHash(settleCtx, {
-      now,
-      expiry: now + life,
-      termsCommitment: terms,
-      dataHash: dataHash(record),
-    });
-    return {
-      bound,
-      side: { expiry: now + life, record },
-      context: { ...context, boundParamsHash: bound },
-    };
-  };
-
-  const takerSalt = BigInt(ethers.id(`taker salt ${s.taker.index}`)) >> 8n;
-  const makerSalt = BigInt(ethers.id(`maker salt ${s.maker.index}`)) >> 8n;
-  const solver = s.solver ?? (await payee(0x501e7n, 0x8501e7n));
-  const takerFee = s.takerFee ?? 0n;
-  const makerFee = s.makerFee ?? 0n;
-  const takerTerms = await swapTerms({
-    giveAssetId: giveAsset,
-    giveValue: s.giveValue,
-    wantAssetId: wantAsset,
-    minReturn: s.takerMinReturn,
-    feeValue: takerFee,
-    feePayeeOwner: solver.spender.owner,
-    feePayeeTag: solver.view.x,
-    salt: takerSalt,
+    circuitId: Number(SETTLE_ID),
+    ctx,
+    actionParams: SWAP_ACTION_PARAMS,
   });
-  const makerTerms = await swapTerms({
-    giveAssetId: wantAsset,
-    giveValue: s.receivedValue + makerFee,
-    wantAssetId: giveAsset,
-    minReturn: s.makerMinReturn,
-    feeValue: makerFee,
-    feePayeeOwner: solver.spender.owner,
-    feePayeeTag: solver.view.x,
-    salt: makerSalt,
-  });
-  const paidTaker = {
-    value: s.settleTakerFee?.value ?? takerFee,
-    payee: s.settleTakerFee?.payee ?? solver,
-  };
-  const paidMaker = {
-    value: s.settleMakerFee?.value ?? makerFee,
-    payee: s.settleMakerFee?.payee ?? solver,
-  };
-
-  const t = s.taker.owner;
-  const takerParents = packParents(s.taker.index, 0n);
-  const tChange = await selfOutput(
-    t,
-    rp.c,
-    giveAsset,
-    s.taker.note.value - s.giveValue,
-    takerParents,
-    undefined,
-    s.own?.ephs.takerChange,
-  );
-  const tReceived = await selfOutput(
-    t,
-    rp.c,
-    wantAsset,
-    s.receivedValue,
-    takerParents,
-    undefined,
-    s.own?.ephs.takerReceived,
-  );
-  const taker = await side(t, takerTerms, s.own?.records.taker);
-  const takerMessage = await swapIntentMessage(
-    await spendNullifier(s.taker, rp.c),
-    await noteLeaf(tChange.note),
-    await noteLeaf(tReceived.note),
-    taker.bound,
-  );
-  const takerInput = rp.mirror.input(s.taker);
-  const intent = await proveSwapIntent({
-    context: taker.context,
+  const giveLeg = await hash(SWAP_LEG, [assetId, s.give, s.salt]);
+  const wantLeg = await hash(SWAP_LEG, [s.want.assetId, s.want.value, s.salt]);
+  const message = await hash(MSG_SWAP_SIDE, [
+    await spendNullifier(s.input, rp.c),
+    await noteLeaf(change.note),
+    await noteLeaf(received.note),
+    await noteLeaf(fee.note),
+    s.solver.view.x,
+    giveLeg,
+    wantLeg,
+    s.partner,
+    bound,
+  ]);
+  const input = rp.mirror.input(s.input);
+  const proof = await proveSwapSide({
+    context: { ...context, boundParamsHash: bound },
     spend: {
-      ...(await rp.spender(t, takerMessage)),
-      noteIn: takerInput.note,
-      index: takerInput.index,
-      path: takerInput.path,
+      ...(await rp.spender(who, message)),
+      noteIn: input.note,
+      index: input.index,
+      path: input.path,
     },
-    giveValue: s.giveValue,
-    change: tChange,
-    received: tReceived,
+    giveValue: s.give,
+    salt: s.salt,
+    partner: s.partner,
+    change,
+    received,
+    fee,
   });
-
-  if (s.makerAfter !== undefined) await time.increase(s.makerAfter);
-  const m = s.maker.owner;
-  const makerParents = packParents(s.maker.index, 0n);
-  const mReceived = await selfOutput(
-    m,
-    rp.c,
-    giveAsset,
-    s.giveValue - paidTaker.value,
-    makerParents,
-    undefined,
-    s.own?.ephs.makerReceived,
-  );
-  const mChange = await selfOutput(
-    m,
-    rp.c,
-    wantAsset,
-    s.maker.note.value - s.receivedValue - paidMaker.value,
-    makerParents,
-    undefined,
-    s.own?.ephs.makerChange,
-  );
-  const tFee = await feeLeg(
-    rp.c,
-    giveAsset,
-    paidTaker.value,
-    paidTaker.payee,
-    s.own?.ephs.takerFee,
-  );
-  const mFee = await feeLeg(
-    rp.c,
-    wantAsset,
-    paidMaker.value,
-    paidMaker.payee,
-    s.own?.ephs.makerFee,
-  );
-  const maker = await side(m, makerTerms, s.own?.records.maker);
-  const makerMessage = await swapSettleMessage(
-    await spendNullifier(s.maker, rp.c),
-    await noteLeaf(mReceived.note),
-    await noteLeaf(mChange.note),
-    maker.bound,
-  );
-  const makerInput = rp.mirror.input(s.maker);
-  const settle = await proveSwapSettle({
-    context: maker.context,
-    intent,
-    takerMinReturn: s.takerMinReturn,
-    takerSalt,
-    takerFee: tFee,
-    spend: {
-      ...(await rp.spender(m, makerMessage)),
-      noteIn: makerInput.note,
-      index: makerInput.index,
-      path: makerInput.path,
-    },
-    makerMinReturn: s.makerMinReturn,
-    makerSalt,
-    makerFee: mFee,
-    received: mReceived,
-    change: mChange,
-  });
-
-  const owned = (o: { note: Owned["note"] }, owner: Spender): Owned => ({
-    note: o.note,
+  const owned = (note: Owned["note"], owner: Spender): Owned => ({
+    note,
     index: -1n,
     owner,
   });
   return {
-    intent,
-    settle,
-    proof: ethers.hexlify(settle.proof),
-    publicInputs: settle.publicInputs,
-    maker: maker.side,
-    taker: taker.side,
+    side: {
+      proof: ethers.hexlify(proof.proof),
+      publicInputs: proof.publicInputs,
+      expiry: ctx.expiry,
+      record,
+    },
     outputs: [
-      owned(tChange, t),
-      owned(tReceived, t),
-      owned(mReceived, m),
-      owned(mChange, m),
-      owned(tFee, paidTaker.payee.spender),
-      owned(mFee, paidMaker.payee.spender),
+      owned(change.note, who),
+      owned(received.note, who),
+      owned(fee.note, s.solver.spender),
     ],
-    payees: [paidTaker.payee, paidMaker.payee],
   };
 }
+
+export interface SwapTermsArgs {
+  taker: Owned;
+  maker: Owned;
+  /** Everything the taker parts with, its fee included. */
+  giveValue: bigint;
+  receivedValue: bigint;
+  /** The solver fee each side pays in the asset it gives (0 when omitted) and the payee both name. */
+  takerFee?: bigint;
+  makerFee?: bigint;
+  solver?: Payee;
+  /** Each side's expiry, in seconds after its proof time; the keystore window when omitted, the most it may be. */
+  life?: bigint;
+  /** Seconds the chain advances between the taker's proof and the maker's: a resting order. */
+  makerAfter?: bigint;
+  own?: { taker: OwnSideWords; maker: OwnSideWords };
+}
+
+/** Both sides of `s` as the arguments of proveSide: the taker open to anyone, the maker naming the taker's note. */
+export async function swapSides(
+  chain: Pick<KageChain, "rp">,
+  s: SwapTermsArgs,
+): Promise<{ taker: SideArgs; maker: SideArgs }> {
+  const shared = {
+    solver: s.solver ?? (await payee(0x501e7n, 0x8501e7n)),
+    salt: BigInt(ethers.id(`salt ${s.taker.index} ${s.maker.index}`)) >> 8n,
+    life: s.life ?? REAL_KEYSTORE_WINDOW,
+  };
+  const takerFee = s.takerFee ?? 0n;
+  const passed = s.giveValue - takerFee;
+  return {
+    taker: {
+      ...shared,
+      input: s.taker,
+      give: passed,
+      want: { assetId: s.maker.note.assetId, value: s.receivedValue },
+      fee: takerFee,
+      partner: 0n,
+      own: s.own?.taker,
+    },
+    maker: {
+      ...shared,
+      input: s.maker,
+      give: s.receivedValue,
+      want: { assetId: s.taker.note.assetId, value: passed },
+      fee: s.makerFee ?? 0n,
+      partner: await spendNullifier(s.taker, chain.rp.c),
+      own: s.own?.maker,
+    },
+  };
+}
+
+/** Proves one swap, the taker first. */
+export async function proveSwap(
+  chain: Pick<KageChain, "rp" | "settlement">,
+  s: SwapTermsArgs,
+): Promise<RealSwap> {
+  const args = await swapSides(chain, s);
+  const taker = await proveSide(chain, args.taker);
+  if (s.makerAfter !== undefined) await time.increase(s.makerAfter);
+  const maker = await proveSide(chain, args.maker);
+  return {
+    taker: taker.side,
+    maker: maker.side,
+    outputs: [...taker.outputs, ...maker.outputs],
+  };
+}
+
+/** Where the six output leaves sit, as (side, word), in the order the pool inserts them. */
+export const OUTPUT_LEAVES = (["taker", "maker"] as const).flatMap((side) =>
+  [SIDE.change, SIDE.received, SIDE.fee].map((at) => ({ side, at })),
+);
 
 /** The six outputs at the leaf indexes the settlement inserted them at. */
 export function placed(swap: RealSwap, indexes: readonly number[]): Owned[] {

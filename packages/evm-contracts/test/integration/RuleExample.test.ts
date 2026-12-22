@@ -1,7 +1,5 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import {
@@ -29,8 +27,9 @@ import {
 } from "../helpers/noteActions";
 import { RealProofPool } from "../helpers/realProofPool";
 import { deployVerifierAddress } from "../helpers/verifiers";
+import { stoppedAt } from "../helpers/witnessStop";
 
-// The test-only example rule (packages/circuits/examples): a relative TIMELOCK minted by rule_deposit and spent by
+// The test-only example rule (packages/circuits-circom): a relative TIMELOCK minted by rule_deposit and spent by
 // rule_withdraw, each proving its family's plain statement, at the pool's reserved rule slots. The pool, leaf,
 // statement and entrypoints are the production ones.
 const RULE_DEPOSIT = 8;
@@ -38,25 +37,14 @@ const RULE_WITHDRAW = 9;
 const C_SECRET = 0x0c0ffee5eedn;
 const DELTA = 3600n;
 const WORDS = [0n, DELTA, 0n, 0n, 0n, 0n, 0n, 0n];
-// Noir examples/rule_deposit tests.nr KAT_RULE: H_RULE([TIMELOCK, 0, 3600, 0...]).
+// H_RULE([TIMELOCK, 0, 3600, 0, 0, 0, 0, 0, 0]) over the BLS12-381 scalar field.
 const KAT_RULE =
-  0x0509f5b899e6134b46de3980f80f388fc875bdf56a1b61aa958b4bebc48d0388n;
+  0x4821d9e08977b71abf9ef6bee7d17023c8ca07b2394f703fadee4a2803e68e96n;
 
-type CompiledExample = { bytecode: string; abi: unknown };
-const example = (name: string): CompiledExample =>
-  JSON.parse(
-    readFileSync(
-      resolve(process.cwd(), `../circuits/target/${name}.json`),
-      "utf8",
-    ),
-  ) as CompiledExample;
-
-const ruleWords = WORDS.map((w) => w.toString());
-
-/** The prover refuses the witness with the circuit assertion `reason`: no proof exists to submit. */
+/** The witness stops at `constraint`: no proof exists to submit. */
 async function expectUnprovable(
   attempt: Promise<unknown>,
-  reason: RegExp,
+  constraint: string,
 ): Promise<void> {
   let refusal: unknown;
   try {
@@ -65,7 +53,7 @@ async function expectUnprovable(
     refusal = err;
   }
   expect(refusal, "a proof was produced").to.be.instanceOf(Error);
-  expect((refusal as Error).message).to.match(reason);
+  expect(stoppedAt(refusal)).to.equal(constraint);
 }
 
 describe("Example rule: a relative timelock minted and spent through the rule slots, real proofs", function () {
@@ -78,13 +66,11 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
   let standIn: RegistryStandIn;
   let harness: NoteLibHarness;
   let ruleNote: Owned;
-  const ruleDeposit = example("rule_deposit");
-  const ruleWithdraw = example("rule_withdraw");
 
   const proveRuleWithdraw = (i: WithdrawInputs): Promise<ProofData> =>
-    generateProof("rule_withdraw", ruleWithdraw, {
-      ...withdrawInputs(i, "rule_withdraw"),
-      rule_words: ruleWords,
+    generateProof("rule_withdraw", {
+      ...withdrawInputs(i),
+      rule_words: WORDS,
     });
 
   async function ruleDepositProof(kind: RuleKind, value: bigint) {
@@ -100,22 +86,19 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
       })),
       conditionsHash: await ruleHash(kind, WORDS),
     };
-    const proof = await generateProof("rule_deposit", ruleDeposit, {
-      ...depositInputs(
-        {
-          boundParamsHash: rp.bound(RULE_DEPOSIT),
-          compliancePk: rp.c,
-          note,
-          isAccount: false,
-          ak: alice.ak,
-          handle: 0n,
-          nkPub: alice.nkPub,
-          ownerTag: alice.ownerTag,
-          eph,
-        },
-        "rule_deposit",
-      ),
-      rule_words: ruleWords,
+    const proof = await generateProof("rule_deposit", {
+      ...depositInputs({
+        boundParamsHash: rp.bound(RULE_DEPOSIT),
+        compliancePk: rp.c,
+        note,
+        isAccount: false,
+        ak: alice.ak,
+        handle: 0n,
+        nkPub: alice.nkPub,
+        ownerTag: alice.ownerTag,
+        eph,
+      }),
+      rule_words: WORDS,
     });
     return { proof, note };
   }
@@ -165,7 +148,7 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
     ).deploy()) as unknown as NoteLibHarness;
   });
 
-  it("pins the rule word in Noir, TypeScript and Solidity", async function () {
+  it("pins the rule word in TypeScript and Solidity", async function () {
     expect(await ruleHash(RULE_KIND.TIMELOCK, WORDS)).to.equal(KAT_RULE);
     expect(await harness.ruleHash(RULE_KIND.TIMELOCK, [...WORDS])).to.equal(
       KAT_RULE,
@@ -189,7 +172,7 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
   it("the rule deposit refuses a kind outside its list, and the plain withdraw refuses the rule note", async function () {
     await expectUnprovable(
       ruleDepositProof(RULE_KIND.HTLC, 1_000n),
-      /output rule slot is not the circuit's rule/,
+      "MintChecks: note[3] === rule;",
     );
     await expectUnprovable(
       rp.withdrawProof({
@@ -197,14 +180,14 @@ describe("Example rule: a relative timelock minted and spent through the rule sl
         value: 1n,
         recipient: relayer.address,
       }),
-      /input carries a rule this circuit does not enforce/,
+      "OpenInput: note[3] === rule;",
     );
   });
 
   it("the rule withdraw refuses to prove before the lock opens", async function () {
     await expectUnprovable(
       rp.withdrawProof(ruleWithdrawArgs(400n)),
-      /relative timelock not reached/,
+      "TimelockOpen: (1 - no_delta.out) * (1 - aged.out) === 0;",
     );
   });
 

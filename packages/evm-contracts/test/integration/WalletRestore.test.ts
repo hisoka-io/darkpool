@@ -612,10 +612,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       recipient: ethers.Wallet.createRandom().address,
       intentHash: ZERO_INTENT,
     });
-    const reduced = sum - GRUMPKIN_ORDER;
-    expect(a.witness.spender.nk).to.equal(
-      reduced < FR_MODULUS ? reduced : GRUMPKIN_ORDER - reduced,
-    );
+    expect(a.witness.spender.nk).to.equal(sum % GRUMPKIN_ORDER);
     expect(a.witness.spender.nk).to.not.equal(sum % FR_MODULUS);
     await withdraw(bob, payment, 120n);
     expect(

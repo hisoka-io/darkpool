@@ -3,6 +3,7 @@ import { ethers } from "hardhat";
 import { proveDeposit } from "@hisoka/prover";
 import type { Note } from "@hisoka/wallets/note";
 import { RealProofPool } from "../helpers/realProofPool";
+import { stoppedAt } from "../helpers/witnessStop";
 import {
   freshEph,
   keySpender,
@@ -73,32 +74,36 @@ describe("Integration: Note-type invariants (STANDARD notes)", function () {
       .deposit(proof.proof, proof.publicInputs, OPEN_CONTEXT);
   }
 
-  async function failure(run: () => Promise<unknown>): Promise<string> {
+  async function stop(
+    run: () => Promise<unknown>,
+    caller = 0,
+  ): Promise<string> {
     try {
       await run();
     } catch (e) {
-      return e instanceof Error ? e.message : String(e);
+      return stoppedAt(e, caller);
     }
-    return "";
+    return "proved";
   }
 
   it("rejects a deposit note with a non-zero conditions_hash", async function () {
     const ctx = await deploy();
-    const failed = await failure(() =>
+    const failed = await stop(() =>
       depositWith(ctx, ctx.owner, { conditionsHash: 123n }),
     );
-    expect(failed, "mint must reject a non-zero conditions_hash").to.match(
-      /output rule slot must be zero/,
+    expect(failed, "mint must reject a non-zero conditions_hash").to.equal(
+      "MintChecks: note[3] === rule;",
     );
   });
 
   it("rejects a deposit note with a non-standard note_type", async function () {
     const ctx = await deploy();
-    const failed = await failure(() =>
-      depositWith(ctx, ctx.owner, { noteType: 2n }),
+    const failed = await stop(
+      () => depositWith(ctx, ctx.owner, { noteType: 2n }),
+      1,
     );
-    expect(failed, "mint must reject a non-standard note_type").to.match(
-      /note_type not in \{SINGLE, GROUP\}/,
+    expect(failed, "mint must reject a non-standard note_type").to.equal(
+      "MintChecks: kind.in <== note[2];",
     );
     await expect(await depositWith(ctx, ctx.owner, {})).to.emit(
       ctx.darkPool,

@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
-import type { ProofData } from "@hisoka/prover";
+import { proveComplianceKey, type ProofData } from "@hisoka/prover";
 import { fixedBase, type AffinePoint } from "@hisoka/wallets/note";
 import { OPEN_CONTEXT } from "../helpers/statement";
 import { keySpender, type Owned } from "../helpers/noteActions";
@@ -58,7 +58,13 @@ describe("Hatch exit across a compliance-key rotation, real proofs", function ()
       1_000n,
     );
     await rp.pool.connect(pauser).pause();
-    await rp.pool.connect(upgrader).rotateComplianceKey(cNew.x, cNew.y);
+    await rp.pool
+      .connect(upgrader)
+      .rotateComplianceKey(
+        cNew.x,
+        cNew.y,
+        (await proveComplianceKey(cNew)).proof,
+      );
     await time.increase(await rp.pool.COMPLIANCE_KEY_OVERLAP());
     rp.c = cNew;
   });
