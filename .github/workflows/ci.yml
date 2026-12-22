@@ -133,8 +133,8 @@ jobs:
       - name: Test pss-server
         run: bash scripts/ci/test-package.sh pss-server
 
-  kage-native-gate:
-    name: Kage native VK-pin gate
+  noir-forgery-controls:
+    name: Noir forgery controls
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -152,8 +152,6 @@ jobs:
         run: bash scripts/check-deps.sh --ci --post-install
       - name: Build prover
         run: pnpm turbo run build --filter=@hisoka/wallets --filter=@hisoka/prover
-      - name: Run gate (must execute, never skip)
-        run: bash scripts/ci/kage-native.sh
       - name: Forgery accept-path controls, the MSM probe (must execute, never skip)
         run: bash scripts/ci/forgery-accept.sh
 

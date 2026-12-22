@@ -1,14 +1,13 @@
 name: Setup bb
 description: Install the pinned native Barretenberg CLI at ~/.bb/bb from a checksummed release asset.
 
-# Native bb is needed wherever bb.js cannot go: --optimized verifier generation (and the VK identity check that
-# re-derives those verifiers) and the Kage outer recursive prove. The version must equal BB_VERSION in
-# packages/prover/scripts/generate_verifier.js; the consumers check it and fail on a mismatch.
+# Native bb runs the accept paths of the Noir forgery controls (scripts/ci/forgery-accept.sh). The version must equal
+# REQ_BB_NATIVE in scripts/check-deps.sh; the controls check it and fail on a mismatch.
 #
 # The release asset is fetched directly and checked against a pinned sha256 before it is unpacked, so no installer
 # script from a moving branch runs on the runner. The digest is the one GitHub publishes for
-# barretenberg-amd64-linux.tar.gz on the AztecProtocol/barretenberg v5.3.0 release; that bb regenerates the
-# committed verifiers byte-for-byte (scripts/check-vk-identity.sh). A version bump changes both inputs together.
+# barretenberg-amd64-linux.tar.gz on the AztecProtocol/barretenberg v5.3.0 release. A version bump changes both inputs
+# together.
 inputs:
   version:
     description: bb version to install

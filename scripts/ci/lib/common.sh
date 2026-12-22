@@ -84,13 +84,13 @@ ci_nargo_passed() {
   sed -nE 's/^\[([^]]+)\] ([0-9]+) tests? passed$/\1 \2/p' "$CI_LOG"
 }
 
-# ci_require_native_bb: the native bb must exist and equal BB_VERSION in generate_verifier.js, the single source the
-# verifier generator and check-vk-identity.sh read. Sets CI_BB to its path.
+# ci_require_native_bb: the native bb the Noir forgery controls run on must exist and equal REQ_BB_NATIVE in
+# check-deps.sh. Sets CI_BB to its path.
 ci_require_native_bb() {
   local want got
   CI_BB="${BB_NATIVE_PATH:-$HOME/.bb/bb}"
-  want="$(sed -nE 's/^const BB_VERSION = "([^"]+)";.*/\1/p' "$REPO_ROOT/packages/prover/scripts/generate_verifier.js")"
-  [ -n "$want" ] || ci_fail "could not read BB_VERSION from packages/prover/scripts/generate_verifier.js"
+  want="$(sed -nE 's/^REQ_BB_NATIVE="([^"]+)"$/\1/p' "$REPO_ROOT/scripts/check-deps.sh")"
+  [ -n "$want" ] || ci_fail "could not read REQ_BB_NATIVE from scripts/check-deps.sh"
   [ -x "$CI_BB" ] || ci_fail "native bb not installed at $CI_BB (install bb $want with .github/actions/setup-bb, or set BB_NATIVE_PATH)"
   got="$("$CI_BB" --version 2>&1 | tr -d '[:space:]')"
   [ "$got" = "$want" ] || ci_fail "native bb at $CI_BB is '$got', want exactly '$want'"

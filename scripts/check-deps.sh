@@ -214,7 +214,7 @@ if ! workstation_only "anvil, forge"; then
     fi
 fi
 
-# Resolve bb the way generate_verifier.js does; a correct PATH bb would otherwise mask a wrong one here.
+# Resolve bb the way the forgery controls do; a correct PATH bb would otherwise mask a wrong one here.
 BB_NATIVE="${BB_NATIVE_PATH:-$HOME/.bb/bb}"
 if [ -x "$BB_NATIVE" ]; then
     # Exact match, not a substring: a glob like *5.0* also accepts 0.85.0, 15.0.0 and 5.0.99-rc.
@@ -224,12 +224,12 @@ if [ -x "$BB_NATIVE" ]; then
         print_row "bb (native)" "$BB_VER" "==$REQ_BB_NATIVE" "OK"
     else
         print_row "bb (native)" "$BB_VER" "==$REQ_BB_NATIVE" "FAIL"
-        print_note "native bb at $BB_NATIVE is not $REQ_BB_NATIVE. An INSTALLED-but-wrong bb is worse than an absent one: generate_verifier.js reads this exact path and silently emits verifiers whose VK no longer matches bb.js-generated proofs (barretenberg#1649). Absent bb is only a WARN because the generator skips."
+        print_note "native bb at $BB_NATIVE is not $REQ_BB_NATIVE. The Noir forgery controls (scripts/ci/forgery-accept.sh) refuse any other version. Absent bb is only a WARN: nothing else uses it."
         print_note "Install: bbup -v $REQ_BB_NATIVE"
     fi
 else
     print_row "bb (native)" "Not Installed" "==$REQ_BB_NATIVE" "WARN"
-    print_note "native bb absent at $BB_NATIVE: cannot regenerate --optimized verifiers or run Kage outer proving."
+    print_note "native bb absent at $BB_NATIVE: scripts/ci/forgery-accept.sh cannot run."
     print_note "Install: bbup -v $REQ_BB_NATIVE (or point BB_NATIVE_PATH at an existing $REQ_BB_NATIVE binary)"
 fi
 
