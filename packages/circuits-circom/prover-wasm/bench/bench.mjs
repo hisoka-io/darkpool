@@ -185,6 +185,13 @@ try {
         `expected ${poolWorkers + 1} worker threads in /proc, found ${facts.worker_os_threads}`,
       );
     }
+    const busyWorkers = facts.worker_os_thread_cpu_s
+      .toSorted((a, b) => b - a)
+      .slice(0, workers);
+    if (busyWorkers.at(-1) < 0.2 * busyWorkers[0])
+      throw new Error(
+        `${workers} workers do not share the work: ${facts.worker_os_thread_cpu_s} CPU seconds`,
+      );
     lines.push({
       kind: "prove",
       ...common,

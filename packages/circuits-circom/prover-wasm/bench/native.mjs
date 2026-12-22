@@ -60,6 +60,12 @@ function run(cmd, argv) {
 const verify = (file) =>
   spawnSync(need("PROVER"), ["verify", join(need("CIRCUIT"), "vk.bin"), file])
     .status === 0;
+const checked = (file) => ({
+  verified: verify(file),
+  public_words_as_expected:
+    JSON.stringify(JSON.parse(readFileSync(file, "utf8")).public_inputs) ===
+    JSON.stringify(expectedPublic),
+});
 
 const lines = [];
 try {
@@ -79,11 +85,9 @@ try {
       "bench",
       join(site, `withdraw.${encoding}.bundle`),
       wtns,
-      proof,
+      join(scratch, encoding),
       args.proofs,
     ]);
-    const verified = verify(proof);
-    const publics = JSON.parse(readFileSync(proof, "utf8")).public_inputs;
     for (const line of said) {
       const { step, ms, steps_ms, run: r, threads } = line;
       if (threads !== Number(args.threads))
@@ -98,14 +102,13 @@ try {
         load_before: load,
         ...(r === undefined
           ? { key_load_ms: ms, key_load_steps_ms: steps_ms }
-          : { run: r, warm: r > 0, prove_ms: ms, prove_steps_ms: steps_ms }),
-        ...(r === Number(args.proofs) - 1
-          ? {
-              verified,
-              public_words_as_expected:
-                JSON.stringify(publics) === JSON.stringify(expectedPublic),
-            }
-          : {}),
+          : {
+              run: r,
+              warm: r > 0,
+              prove_ms: ms,
+              prove_steps_ms: steps_ms,
+              ...checked(join(scratch, `${encoding}${r}.json`)),
+            }),
       });
     }
   }
@@ -125,8 +128,9 @@ try {
       run: r,
       warm: r > 0,
       load_before: load,
-      cli_report: said,
-      verified: verify(proof),
+      load_files_ms: said.load_seconds * 1000,
+      prove_ms: said.seconds * 1000,
+      ...checked(proof),
     });
   }
   const p = JSON.parse(readFileSync(proof, "utf8"));

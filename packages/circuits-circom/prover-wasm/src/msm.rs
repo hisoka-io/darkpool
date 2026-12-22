@@ -6,7 +6,7 @@
 
 use ark_bls12_381::Fr;
 use ark_ec::VariableBaseMSM;
-use ark_ff::{BigInt, BigInteger, PrimeField, Zero};
+use ark_ff::{BigInt, BigInteger, PrimeField};
 use rayon::prelude::*;
 
 const SCALAR_BITS: usize = Fr::MODULUS_BIT_SIZE as usize;
@@ -87,7 +87,7 @@ mod tests {
     use super::*;
     use ark_bls12_381::{G1Affine, G1Projective, G2Projective};
     use ark_ec::CurveGroup;
-    use ark_ff::{One, UniformRand};
+    use ark_ff::{One, UniformRand, Zero};
     use rand::{Rng, SeedableRng, rngs::StdRng};
 
     fn agrees<G: CurveGroup<ScalarField = Fr>>(n: usize) {

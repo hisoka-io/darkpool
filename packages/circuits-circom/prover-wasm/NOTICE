@@ -1,0 +1,17 @@
+howl-circom-prover-wasm
+Licensed under Apache-2.0, as the rest of this repository.
+
+arkworks (arkworks-rs: algebra, groth16, poly, serialize), MIT OR Apache-2.0, Copyright (c) the arkworks contributors.
+src/prove.rs follows ark-groth16's prover and its R1CS-to-QAP reduction step by step; src/msm.rs replaces ark-ec's
+multi-scalar multiplication and is tested against it; curves, fields, FFTs and point encodings are the libraries'.
+https://github.com/arkworks-rs
+
+wasm-bindgen (MIT OR Apache-2.0) and wasm-bindgen-rayon (Apache-2.0, Copyright Google LLC) give the JavaScript interface
+and the thread pool; the worker start-up script of wasm-bindgen-rayon is part of the threaded build.
+https://github.com/wasm-bindgen/wasm-bindgen https://github.com/RReverser/wasm-bindgen-rayon
+
+rayon, RustCrypto sha2 and getrandom, MIT OR Apache-2.0, are linked for the parallel loops, the digest of the key
+bundle and the proof's randomness.
+
+No code is taken from circom, circomlib or snarkjs. The benchmark drives Chromium through playwright-core
+(Apache-2.0) and bundles the witness loader with esbuild (MIT); neither is part of the prover.

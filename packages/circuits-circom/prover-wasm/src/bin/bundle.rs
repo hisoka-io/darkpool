@@ -1,7 +1,8 @@
 //! Native tools around the browser prover.
 //!
 //!   howl-prover-bundle write <circuit.r1cs> <pk.bin> <out.bundle> [--uncompressed]   prints the sha256 to pin
-//!   howl-prover-bundle bench <bundle> <witness.wtns> <proof.json> <proofs>           times proofs; threads from
+//!   howl-prover-bundle bench <bundle> <witness.wtns> <proof prefix> <proofs>         times proofs, writes each as
+//!                                                                                    <prefix><run>.json; threads from
 //!                                                                                    RAYON_NUM_THREADS
 
 use howl_circom_prover::{circom, groth};
@@ -81,9 +82,9 @@ fn main() {
                         "threads": rayon::current_num_threads(), "steps_ms": object(&p.timings)})
                 );
                 let j = groth::proof_json(&p.proof, &p.publics);
-                write(out, format!("{j:#}\n").as_bytes());
+                write(&format!("{out}{run}.json"), format!("{j:#}\n").as_bytes());
             }
         }
-        _ => die("usage: write <circuit.r1cs> <pk.bin> <out.bundle> [--uncompressed] | bench <bundle> <witness.wtns> <proof.json> <proofs>"),
+        _ => die("usage: write <circuit.r1cs> <pk.bin> <out.bundle> [--uncompressed] | bench <bundle> <witness.wtns> <proof prefix> <proofs>"),
     }
 }

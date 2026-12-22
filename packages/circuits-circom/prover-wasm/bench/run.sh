@@ -3,10 +3,11 @@
 # bench/results.jsonl.
 # Usage: bench/run.sh [condition] [sessions] [warm] [worker counts] [native thread counts]
 # WRAP, if set, is a command prefix that receives a job name first (a job queue). Paths, all overridable:
-#   KEYS     folder with withdraw/{pk.bin,vk.bin} from scripts/setup-dev.mjs     (default ../build/mains-keys)
+#   KEYS     folder with withdraw/{pk.bin,vk.bin} from scripts/setup-dev.mjs     (default ../keys)
 #   BUILD    folder with withdraw/withdraw.r1cs and withdraw_js from scripts/build.mjs (default ../build)
-#   VECTOR   a withdraw vector file from vectors-circom
-#   PROVER   the howl-circom-prover binary; CHROMIUM, PLAYWRIGHT_CORE, ESBUILD, WASM_BINDGEN, TOOLCHAIN, CARGO_TARGET_DIR
+#   VECTOR   a withdraw vector file             (default ../test/vectors/second_opinion/withdraw/key-20261221.json)
+#   PROVER   the howl-circom-prover binary (default: built here); CHROMIUM, PLAYWRIGHT_CORE, ESBUILD, WASM_BINDGEN,
+#   TOOLCHAIN, CARGO_TARGET_DIR
 set -euo pipefail
 cd "$(dirname "$0")/.."
 condition=${1:-under load}; sessions=${2:-3}; warm=${3:-3}; counts=${4:-1 8}; native=${5:-1 8 16}
@@ -17,10 +18,15 @@ job() { "${wrap[@]}" ${wrap[0]:+"$1"} "${@:2}"; }
 
 job wasm-build scripts/build.sh "$site/pkg"
 job wasm-tool cargo "+${TOOLCHAIN:-nightly-2026-03-04}" build --locked --release --features tools --bin howl-prover-bundle -j "${JOBS:-4}" --target-dir "$target"
+if [ -z "${PROVER:-}" ]; then
+  job wasm-verifier cargo "+${TOOLCHAIN:-nightly-2026-03-04}" build --locked --release --manifest-path ../prover/Cargo.toml -j "${JOBS:-4}" --target-dir "$target"
+  export PROVER=$target/release/howl-circom-prover
+fi
+export VECTOR=${VECTOR:-$here/../test/vectors/second_opinion/withdraw/key-20261221.json}
 mkdir -p "$work"
 ln -sf "$(realpath "${BUILD:-../build}/withdraw/withdraw.r1cs")" "$work/withdraw.r1cs"
 ln -sfn "$(realpath "${BUILD:-../build}/withdraw/withdraw_js")" "$work/withdraw_js"
-for f in pk.bin vk.bin; do ln -sf "$(realpath "${KEYS:-../build/mains-keys}/withdraw/$f")" "$work/$f"; done
+for f in pk.bin vk.bin; do ln -sf "$(realpath "${KEYS:-../keys}/withdraw/$f")" "$work/$f"; done
 export CIRCUIT=$work BUNDLE_TOOL=$target/release/howl-prover-bundle
 job wasm-prepare node bench/prepare.mjs "$site"
 for s in $(seq 1 "$sessions"); do
