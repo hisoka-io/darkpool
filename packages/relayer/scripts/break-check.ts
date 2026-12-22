@@ -1,6 +1,7 @@
 // Parts of the road break while a real note is being spent, on a local fork. In every case the page's own fetch is never
 // used, a note is spent by one transaction, and the wallet is told how it ended.
 // Usage: tsx scripts/break-check.ts   env: as fork-check.ts
+import { DARK_POOL_INTERFACE, POOL_STATEMENTS } from "@hisoka/wallet-runtime";
 import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createTransport, type MixWorker } from "@hisoka/nox-transport/testing";
@@ -23,11 +24,9 @@ import {
 } from "./fork.js";
 import { noteWorth, openVisitor } from "./visitor.js";
 
-const NULLIFIER_SPENT =
-  "0x2d8b76eb247945151bd870d531c84c5420f53e3cb9c0ab3b350f46bb09362096";
-
 async function main(): Promise<void> {
   const chain = await startFork();
+  const forkedAt = await chain.getBlockNumber();
   let service = startRelayer();
 
   // Stands in for the mixnet, which cannot reach a server on this machine: the same requests, and one planned fault.
@@ -71,13 +70,20 @@ async function main(): Promise<void> {
   await v.client.deposit(HUSD, 80_000_000n);
   say("shielded 80 hUSD");
   const payee = Wallet.createRandom().address;
-  const spentBy = async () => {
-    const logs = await chain.getLogs({
-      address: config.pool,
-      topics: [NULLIFIER_SPENT],
-      fromBlock: (await chain.getBlockNumber()) - 40,
-    });
-    return logs.length;
+  /** The relayer's transactions that carry the note of the last withdraw, reverted ones included. */
+  const carriers = async () => {
+    const { data } = v.relayed.filter((c) => c.data.length > 10).at(-1)!;
+    const [, words] = DARK_POOL_INTERFACE.decodeFunctionData("withdraw", data);
+    const [at] = POOL_STATEMENTS.withdraw.nullifiers;
+    const note = (words[at!] as string).slice(2).toLowerCase();
+    let found = 0;
+    for (let n = await chain.getBlockNumber(); n > forkedAt; n--) {
+      const block = await chain.getBlock(n, true);
+      found += block!.prefetchedTransactions.filter(
+        (tx) => tx.from === address && tx.data.toLowerCase().includes(note),
+      ).length;
+    }
+    return found;
   };
   const toldWithin = (
     from: number,
@@ -118,8 +124,8 @@ async function main(): Promise<void> {
   );
   check(
     "lost answer: one transaction for the note",
-    (await spentBy()) === 1,
-    await spentBy(),
+    (await carriers()) === 1,
+    await carriers(),
   );
 
   await until("a quiet relayer", quiet);
@@ -148,8 +154,8 @@ async function main(): Promise<void> {
   );
   check(
     "dead relayer: one transaction for the note",
-    (await spentBy()) === 2,
-    await spentBy(),
+    (await carriers()) === 1,
+    await carriers(),
   );
 
   writeFileSync(join(stateDir, "pause"), "");
