@@ -1,6 +1,6 @@
 // Several visitors at once with the switch on: each opens the transport, reads the pool every few seconds, and leaves
 // after a while for a new visitor to come. Live entry nodes carry this, so agree a time with their operator first.
-// Usage: node road/many.mjs   env: N (2), MINUTES (0.6), STAY_S (120), PORT (18900), RPC, POOL, CHROMIUM
+// Usage: node road/many.mjs   env: N (2), MINUTES (0.6), STAY_S (120), PORT (18900), RPC, POOL, ROAD_BROWSER
 import {
   directRpc,
   openBrowser,

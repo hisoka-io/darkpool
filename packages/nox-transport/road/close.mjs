@@ -1,5 +1,5 @@
 // Closing the transport as it starts must leave no hidden frame and no worker behind.
-// Usage: node road/close.mjs   env: PORT (18906), CHROMIUM
+// Usage: node road/close.mjs   env: PORT (18906), ROAD_BROWSER
 import { openBrowser, servePages } from "./serve.mjs";
 
 const pages = await servePages({ port: Number(process.env.PORT ?? "18906") });

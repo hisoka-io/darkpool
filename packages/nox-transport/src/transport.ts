@@ -11,7 +11,12 @@ import {
   StatusFeed,
   type TransportStatus,
 } from "./status.js";
-import { OPEN_TIMEOUT_MS, startWorker, type WorkerConfig } from "./worker.js";
+import {
+  onWebKit,
+  OPEN_TIMEOUT_MS,
+  startWorker,
+  type WorkerConfig,
+} from "./worker.js";
 
 export const SEPOLIA_CHAIN_ID = 11_155_111n;
 
@@ -24,6 +29,8 @@ export interface TransportOptions {
   readonly chainId?: bigint;
   /** Where the page serves the worker file; needed only in `nox` mode. */
   readonly workerUrl?: string;
+  /** Where the page serves `frame/mixnet-frame.html`, which Safari's engine needs; `/mixnet-frame.html` unless set. */
+  readonly frameUrl?: string;
   readonly worker?: WorkerConfig;
 }
 
@@ -185,7 +192,14 @@ export function openTransport(options: TransportOptions): Transport {
   }
   return createTransport(options, {
     startWorker: (url, config) =>
-      startWorker(new URL(url, location.href).href, config) as MixWorker,
+      startWorker(
+        new URL(url, location.href).href,
+        config,
+        onWebKit(navigator.userAgent)
+          ? new URL(options.frameUrl ?? "/mixnet-frame.html", location.href)
+              .href
+          : undefined,
+      ) as MixWorker,
     pageFetch: (input, init) => globalThis.fetch(input, init),
     clock: {
       now: () => Date.now(),

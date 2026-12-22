@@ -30,12 +30,20 @@ interface SpecifierRead {
 }
 
 /**
+ * Whether this browser runs on Safari's engine, which starts no blob worker in the harness's own frame on an isolated
+ * page. Every browser on an iPhone or iPad does; Chrome and Edge elsewhere name the engine too, and add their own.
+ */
+export const onWebKit = (userAgent: string): boolean =>
+  /AppleWebKit\//.test(userAgent) && !/Chrom(e|ium)\//.test(userAgent);
+
+/**
  * Starts the worker from a file the page itself serves. The hash is pinned here, so the harness's two specifier reads
  * are answered from memory and the start contacts no RPC server and no other host than the page's own.
  */
 export function startWorker(
   workerUrl: string,
   config: WorkerConfig = {},
+  frameUrl?: string,
 ): AnonRpcWorker {
   const coder = AbiCoder.defaultAbiCoder();
   // A specifier address only names the worker's storage; deriving it from the hash keeps one name per bundle.
@@ -47,6 +55,7 @@ export function startWorker(
   return new AnonRpcWorker({
     address,
     config: { ...config },
+    ...(frameUrl === undefined ? {} : { iframeUrl: frameUrl }),
     preExisting: {
       rpcProvider: {
         request: ({ method, params }: SpecifierRead) => {

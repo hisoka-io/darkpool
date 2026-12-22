@@ -76,7 +76,7 @@ export async function firstVisit(
 }
 ```
 
-The wallet's worker, `road/wallet.worker.ts`. `road/globals.ts` and `road/noir.ts` beside it are small; copy them too:
+The wallet's worker, `road/wallet.worker.ts`. `road/globals.ts` and `road/noir.ts` beside it are small; copy them too. Put the page in `packages/<name>` and these files in its `src`: the paths to `packages/wallets/browser-shims` in `globals.ts` and in the Vite settings count from there.
 
 ```ts
 // The wallet's own thread: reading, hashing and proving never hold up the page.
@@ -130,7 +130,23 @@ opened.flip("direct"); // the switch, while no action runs; the wallet stays ope
 
 After a flip, `connect` an account that stands on `transport().account` again, since the old one closed with its transport.
 
-The simplest first visit uses a fresh account that the page makes, as here. With a browser wallet, pass its signer as `account`; its app then picks the server and the fee for shields. The wallet's calls, errors and progress steps are in `packages/wallet-runtime`.
+The simplest first visit uses a fresh account that the page makes, as here. With a browser wallet, pass `withFees(signer, opened.transport().account)` as `account`. Its app still picks the server; left to itself it would also ask for a tip that test money cannot pay. The wallet's calls, errors and progress steps are in `packages/wallet-runtime`.
+
+### Private lookups
+
+`borrowTransport` also gives the worker a `fetch` that follows the switch; hand it to the private lookup client. After a flip the client must start with a new key, or its server could tie the visitor's address to the questions that now come from an exit. For the switch's off side add the lookup server to `connect-src`. Through Nox one request carries up to 64 KB, or 48 KB of JSON.
+
+```ts
+// in the worker
+const { nodes, submitter, fetch: lookup } = await borrowTransport(self);
+const history = new RavenHistorySource({ url, wasm, wasmBytes, fetch: lookup });
+self.addEventListener("message", ({ data }) => {
+  if (data?.to === "new-lookup-key") history.close(); // the next read makes one
+});
+
+// on the page, as the last line of `flip`
+worker.postMessage({ to: "new-lookup-key" });
+```
 
 | It gives you          | For                                                                                                                                                                                      |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,20 +168,20 @@ The simplest first visit uses a fresh account that the page makes, as here. With
 
 ## What to show
 
-| Status                                | In plain words                                                                                                                                                                                                                                           |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `network: "connecting"`               | Connecting to the mixnet. A first connection took 2 to 7 s in our runs. It shows again for a few seconds when the exits stopped answering and the transport opens the road anew                                                                          |
-| `network: "ready"`                    | On. Requests leave through Nox                                                                                                                                                                                                                           |
-| `network: "no-entry"`                 | No entry node has answered for 20 s. Some networks carry no UDP. Offer "go direct"; it still turns `ready` if one answers                                                                                                                                |
-| `network: "no-exit"`                  | An entry node answers and no exit does. Each new request tries again; fresh workers start at once, then after 15 s, 30 s and each minute. Offer "go direct"                                                                                              |
-| `network: "failed"`                   | The mixnet worker ended, or its file is not where the page said. The next request starts a fresh one. Offer "go direct"                                                                                                                                  |
-| `network: "direct"`                   | Off. Requests leave from this browser                                                                                                                                                                                                                    |
-| `rpc[i]: "slow"`                      | The server has not answered for 12 s; the request goes on                                                                                                                                                                                                |
-| `rpc[i]: "refusing"`, `"unreachable"` | The server turned the request down, or gave no answer. The wallet can use the spare                                                                                                                                                                      |
-| `relayer: "paused"`                   | The relayer is resting and comes back by itself; `relayer.info()` asks again. Reads work. To spend meanwhile, open the wallet again with `relayerUrl: null`: the visitor's own account then sends, and shows as the sender. Say so before                |
-| `relayer: "unreachable"`              | The relayer gives no answer. While `rpc[i]` is `ok` the road is fine, and the visitor can choose their own account as above. A spend whose outcome stayed `unknown` is the wallet's `pending()`: `sendPending()` lands it from the visitor's own account |
-| `spend: "sending"`, `"landing"`       | Handed to the relayer; waiting for a block                                                                                                                                                                                                               |
-| `spend: "checking"`                   | The answer was lost. Asking the relayer what became of it; nothing is sent twice                                                                                                                                                                         |
+| Status                                | In plain words                                                                                                                                                                                                                                                |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `network: "connecting"`               | Connecting to the mixnet. A first connection took 2 to 7 s in our runs. It shows again for a few seconds when the exits stopped answering and the transport opens the road anew                                                                               |
+| `network: "ready"`                    | On. Requests leave through Nox                                                                                                                                                                                                                                |
+| `network: "no-entry"`                 | No entry node has answered for 20 s. Some networks carry no UDP. Offer "go direct"; it still turns `ready` if one answers                                                                                                                                     |
+| `network: "no-exit"`                  | An entry node answers and no exit does. Each new request tries again; fresh workers start at once, then after 15 s, 30 s and each minute. Offer "go direct"                                                                                                   |
+| `network: "failed"`                   | Before the first `ready`: this browser cannot open the mixnet here, so offer "go direct" and leave the wallet's own error out. Later: The mixnet worker ended, or its file is not where the page said. The next request starts a fresh one. Offer "go direct" |
+| `network: "direct"`                   | Off. Requests leave from this browser                                                                                                                                                                                                                         |
+| `rpc[i]: "slow"`                      | The server has not answered for 12 s; the request goes on                                                                                                                                                                                                     |
+| `rpc[i]: "refusing"`, `"unreachable"` | The server turned the request down, or gave no answer. The wallet can use the spare                                                                                                                                                                           |
+| `relayer: "paused"`                   | The relayer is resting and comes back by itself; `relayer.info()` asks again. Reads work. To spend meanwhile, open the wallet again with `relayerUrl: null`: the visitor's own account then sends, and shows as the sender. Say so before                     |
+| `relayer: "unreachable"`              | The relayer gives no answer. While `rpc[i]` is `ok` the road is fine, and the visitor can choose their own account as above. A spend whose outcome stayed `unknown` is the wallet's `pending()`: `sendPending()` lands it from the visitor's own account      |
+| `spend: "sending"`, `"landing"`       | Handed to the relayer; waiting for a block                                                                                                                                                                                                                    |
+| `spend: "checking"`                   | The answer was lost. Asking the relayer what became of it; nothing is sent twice                                                                                                                                                                              |
 
 `relayer.submit` ends in one of four ways: `included`; `reverted`; `not-sent` with the pool's error name when it gave one; `unknown`, when the answer was lost and the relayer could not be asked. `relayer.outcome(hash)` asks again later, by the transaction's hash or the keccak-256 of the call data. `drip` answers `already-given` when the address had its test money, also when only the first answer was lost: read the balance.
 
@@ -187,29 +203,38 @@ Time and amount can link a shield to a withdraw while few people use the pool, a
 ## What the page must serve
 
 - Two headers, for the threaded prover: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
-- The mixnet worker's file, `@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js`, at `/anon-rpc-worker.js` on the page's own origin, or at the `workerUrl` you pass. Its hash is pinned in this package; with another file, or none, `network` turns `failed` at once.
-- The prover's setup points, 4 MB, at `/crs` on its own origin. Every byte is checked against a hash in the prover:
+  The commands below run in your page's folder.
+
+- The mixnet worker's file at `/anon-rpc-worker.js` on the page's own origin, or at the `workerUrl` you pass. Its hash is pinned in this package; with another file, or none, `network` turns `failed` at once.
 
   ```bash
   mkdir -p public/crs
+  cp ../nox-transport/node_modules/@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js ../nox-transport/frame/mixnet-frame.html public/
+  ```
+
+- For Safari and every browser on an iPhone or iPad: `mixnet-frame.html` from the line above, at `/mixnet-frame.html` or at the `frameUrl` you pass, with these headers of its own: `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: cross-origin` and `Content-Security-Policy: default-src 'none'; script-src 'wasm-unsafe-eval' blob: data: 'sha256-VdkZzr1zDg7liL4kVJjyOXqz5CcCzdpAsN1MhA+W+XU='`. Checked in Playwright's WebKit; try it on a real iPhone and a Mac.
+- The prover's setup points, 4 MB, at `/crs` on its own origin. Every byte is checked against a hash in the prover:
+
+  ```bash
   curl -r 0-4194303 -o public/crs/g1_compressed.dat https://crs.aztec-cdn.foundation/g1_compressed.dat
   curl -o public/crs/g2.dat https://crs.aztec-cdn.foundation/g2.dat
   ```
 
-- The pool's older rows at `/howl-rows.json`, made anew each morning: `node packages/wallet-runtime/scripts/pool-rows.mjs public/howl-rows.json`. The wallet checks them against the chain and reads the newest blocks itself. With them the first read through Nox took 16 s in our runs, and about 30 s without.
+- The pool's older rows at `/howl-rows.json`, made anew each morning: `node ../wallet-runtime/scripts/pool-rows.mjs public/howl-rows.json`. The wallet checks them against the chain and reads the newest blocks itself. With them the first read through Nox took 16 s in our runs, and about 30 s without.
 - Under a content security policy: `script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-Ym3P8QZAOfAK6j+zXubnGqDWrzVmA+sAoh1BfdRj0+s='`. The hash is the start script of the worker's hidden frame, from `@anon-rpc/browser-harness` 0.4.0. `connect-src` needs `'self' data:`, since the prover carries its own program as a data URL; for the switch's off side add the RPC, relayer and lookup servers. The page check serves its page under this policy.
-- For Vite, take `resolve`, `optimizeDeps` and `worker` from `road/vite.config.ts`: `util` and `tty` point to `packages/wallets/browser-shims`, and the dev server leaves the prover's workers alone. It reloads the page once on its first start. `@hisoka/wallets` must be a dependency of your page.
+- For Vite, take `localSetupPoints`, `resolve`, `optimizeDeps` and `worker` from `road/vite.config.ts`: `util` and `tty` point to `packages/wallets/browser-shims`, and the dev server leaves the prover's workers alone. It reloads the page once on its first start. Your page's `package.json` names `@hisoka/nox-transport`, `@hisoka/wallet-runtime`, `@hisoka/prover` and `@hisoka/wallets` as `workspace:*`, `ethers` 6.16.0, and `@noir-lang/acvm_js` and `@noir-lang/noirc_abi` at exactly 1.0.0.
 
 ethers' `waitForTransaction` can wait for ever after a failed read; give it a timeout.
 
 ## Checks
 
-After the build above. The browser checks take a Chromium from `CHROMIUM` (else Playwright's own) and the two point files from `SRS_DIR`, the folder the `curl` lines above fill (else `~/.howl-srs`).
+After the build above. The browser checks run Playwright's Chromium, or the engine that `ENGINE` names (`firefox`, `webkit`), and take the two point files from `SRS_DIR`, the folder the `curl` lines above fill (else `~/.howl-srs`).
 
 ```bash
+pnpm exec playwright-core install chromium   # once
 pnpm test                       # one test per rule
 pnpm exec vite build road
-node road/sync.mjs              # ten live syncs, each equal to a direct one at the same block
+node road/sync.mjs              # ten live syncs, each equal to a direct one; run it again if a public server drops a read
 node road/break.mjs             # no entry, a refusing server, no relayer
 node road/close.mjs             # a quick close leaves nothing running
 node road/many.mjs              # two visitors at once; agree a time before asking for more

@@ -5,7 +5,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { chromium } from "playwright-core";
+import playwright from "playwright-core";
 
 export const RPC_URL =
   process.env.RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
@@ -32,6 +32,15 @@ const policy = (servers) =>
     ["connect-src 'self' data:", ...servers].join(" "),
   ].join("; ");
 
+/** Safari's frame: `cross-origin` because the sandbox gives the frame no origin of its own. */
+const FRAME = "/mixnet-frame.html";
+const frameHeaders = {
+  "cross-origin-embedder-policy": "require-corp",
+  "cross-origin-resource-policy": "cross-origin",
+  "content-security-policy":
+    "default-src 'none'; script-src 'wasm-unsafe-eval' blob: data: 'sha256-VdkZzr1zDg7liL4kVJjyOXqz5CcCzdpAsN1MhA+W+XU='",
+};
+
 /** @param {{port: number, files?: Record<string, string>, isolated?: boolean, root?: string, servers?: string[]}} options */
 export async function servePages({
   port,
@@ -40,7 +49,11 @@ export async function servePages({
   root,
   servers,
 }) {
-  const known = { "/anon-rpc-worker.js": workerFile, ...files };
+  const known = {
+    "/anon-rpc-worker.js": workerFile,
+    [FRAME]: path.join(import.meta.dirname, "../frame/mixnet-frame.html"),
+    ...files,
+  };
   const dist = root ?? path.join(import.meta.dirname, "dist");
   const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url, "http://x");
@@ -66,6 +79,7 @@ export async function servePages({
           }
         : {}),
       ...(servers ? { "content-security-policy": policy(servers) } : {}),
+      ...(pathname === FRAME ? frameHeaders : {}),
     });
     fs.createReadStream(file, { start, end }).pipe(res);
   });
@@ -87,15 +101,13 @@ export function pointFiles() {
   return files;
 }
 
+/** Playwright's Chromium, or the browser `ENGINE` names: `firefox` or `webkit`. `ROAD_BROWSER` points to another program. */
 export const openBrowser = () =>
-  chromium.launch({
+  playwright[process.env.ENGINE ?? "chromium"].launch({
     headless: true,
-    executablePath:
-      process.env.CHROMIUM ??
-      path.join(
-        os.homedir(),
-        ".cache/ms-playwright/chromium-1228/chrome-linux64/chrome",
-      ),
+    ...(process.env.ROAD_BROWSER
+      ? { executablePath: process.env.ROAD_BROWSER }
+      : {}),
   });
 
 /** Opens `url` in a cold browser and returns the page's result (`window[name]`) and the hosts it contacted. */

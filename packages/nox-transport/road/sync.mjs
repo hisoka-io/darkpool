@@ -1,5 +1,5 @@
 // Runs the sync page: ten syncs with the switch on, each equal to a direct one at the same block.
-// Usage: node road/sync.mjs   env: PORT (18900), N (10), SPAN (50000), RPC, CHROMIUM
+// Usage: node road/sync.mjs   env: PORT (18900), N (10), SPAN (50000), RPC, ROAD_BROWSER
 import { HOWL_SEPOLIA } from "@hisoka/wallet-runtime/client";
 import { report, RPC_URL, runPage, servePages } from "./serve.mjs";
 

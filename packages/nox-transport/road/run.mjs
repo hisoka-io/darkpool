@@ -1,7 +1,7 @@
 // Checks the road page from outside: isolated, ready and proved must be true, every read must equal a direct read at
 // the same block, and the page may contact no host but its own.
 // Usage: node road/run.mjs <dir with withdraw.json and withdraw.inputs.json>
-//   env: PORT (18900), CHROMIUM, SRS_DIR (~/.howl-srs), THREADS (8), RPC, POOL, NO_ISOLATION=1 (shows the check failing)
+//   env: PORT (18900), ROAD_BROWSER, SRS_DIR (~/.howl-srs), THREADS (8), RPC, POOL, NO_ISOLATION=1 (shows the check failing)
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
