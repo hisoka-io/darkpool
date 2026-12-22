@@ -121,7 +121,9 @@ const token = new Contract(RELAYER_DRIP_TOKEN, abi, old);
 const units = await token.balanceOf(old.address);
 if (units > 0n) await (await token.transfer(TO, units)).wait();
 const { maxFeePerGas, maxPriorityFeePerGas } = await rpc.getFeeData();
-const fees = { gasLimit: 21_000n, maxFeePerGas, maxPriorityFeePerGas };
+// A first payment to a new address costs far more than the 21,000 gas of old.
+const gasLimit = ((await rpc.estimateGas({ from: old.address, to: TO, value: 1n })) * 5n) / 4n;
+const fees = { gasLimit, maxFeePerGas, maxPriorityFeePerGas };
 const value = (await rpc.getBalance(old.address)) - fees.gasLimit * maxFeePerGas;
 if (value > 0n) await (await old.sendTransaction({ to: TO, value, ...fees })).wait();
 console.log(`moved ${units} token units and ${value} wei`);
