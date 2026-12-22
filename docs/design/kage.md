@@ -70,7 +70,7 @@ Conservation per asset then follows from the two proofs: in A's asset,
 its fee in the asset it gives, on top of what it gives.
 
 Each side opens under its own root and carries that root's time, so a maker fills with a note of any age and neither
-party waits for the other's checkpoint. Both roots and both root times are public words of the settlement.
+party waits for the other. Both roots and both root times are public words of the settlement.
 
 ## 4. Orders, partners and bound hashes
 
@@ -142,9 +142,11 @@ pair verifier serves exactly one module.
 ## 7. What an observer sees
 
 Two nullifiers, six leaves with their ciphertexts, both legs twice, the partner words, both fee tags, two roots with
-their times, and two proof times on the hour grid. The side whose partner is zero is the opener. The legs open only
-to a holder of the salt. Each side's root time dates that side's last checkpoint before proving, which is finer than
-its proof time.
+their times, and two proof times on the hour grid. From the calldata: each side's expiry and its 64-byte sender
+record, and the order in which the two sides were submitted. From the module's events: which leaf is each side's fee
+note, with its tag and wrapped key. By default the side whose partner is zero is the opener; a taker may name a
+partner too. The legs open only to a holder of the salt. Each root time is the pool's stamp of that root, which is
+finer than the proof time.
 
 ## 8. Numbers (circom 2.2.3 at O2, Groth16 over BLS12-381)
 
