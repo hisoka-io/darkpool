@@ -23,15 +23,15 @@ const run = process.env.GAS_BENCH ? describe : describe.skip;
 
 const INTRINSIC = 21_000n;
 // Ceilings, not targets: one real swap on a fresh pool (the two inputs at leaves 1 and 2, the six outputs at 3 to 8),
-// measured on the hardhat network plus 1%, rounded up to the next thousand (settleSwap 1,359,715, module checks
-// 29,138, verify 875,822, pool settle 383,635). The verifier runs twice, once per side of 34 words. Proof bytes differ
+// measured on the hardhat network plus 1%, rounded up to the next thousand (settleSwap 1,357,003, module checks
+// 29,138, verify 875,726, pool settle 381,007). The verifier runs twice, once per side of 34 words. Proof bytes differ
 // per run and calldata prices zero and nonzero bytes differently, so a figure moves by a few hundred gas. A breach is a
 // regression to explain and re-pin deliberately, never a budget to widen.
 const GAS_CEILING = {
-  settleSwap: 1_374_000,
+  settleSwap: 1_371_000,
   moduleChecks: 30_000,
   verify: 885_000,
-  poolSettle: 388_000,
+  poolSettle: 385_000,
 };
 
 function calldataGas(data: string): bigint {
