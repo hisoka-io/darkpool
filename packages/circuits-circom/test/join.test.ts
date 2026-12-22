@@ -10,6 +10,7 @@ import {
   forge,
   type Forgery,
   type Json,
+  compiled,
   kit,
   PKG,
   R,
@@ -392,13 +393,15 @@ function mutantRoot(fault: Planted): string {
 function mutantOf(fault: Planted): Promise<Tester> {
   const root = mutantRoot(fault);
   const dirBuild = path.join(path.dirname(root), "build");
-  return kit("join", root, dirBuild).WitnessTester("mutant", {
-    file: "join",
-    template: "Join",
-    params: [],
-    dir: path.relative(root, path.join(dirBuild, "main")),
-    overrides: { optimization: 1 },
-  });
+  return compiled(() =>
+    kit("join", root, dirBuild).WitnessTester("mutant", {
+      file: "join",
+      template: "Join",
+      params: [],
+      dir: path.relative(root, path.join(dirBuild, "main")),
+      overrides: { optimization: 1 },
+    }),
+  );
 }
 
 describe("Join", () => {

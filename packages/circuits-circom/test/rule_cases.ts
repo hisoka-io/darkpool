@@ -11,6 +11,7 @@ import {
   field,
   type Json,
   type JsonSignal,
+  compiled,
   kit,
   PKG,
   symbols,
@@ -277,13 +278,12 @@ function mutant(circuit: Circuit, fault: Planted): Promise<Tester> {
   fs.rmSync(home, { recursive: true, force: true });
   fs.cpSync(CIRCUITS, root, { recursive: true });
   fs.writeFileSync(path.join(root, fault.target), edited(fault).text);
-  return kit(path.basename(circuit.file), root, dirBuild).WitnessTester(
-    "forged",
-    {
+  return compiled(() =>
+    kit(path.basename(circuit.file), root, dirBuild).WitnessTester("forged", {
       file: circuit.file,
       template: circuit.template,
       dir: path.relative(root, path.join(dirBuild, "main")),
-    },
+    }),
   );
 }
 

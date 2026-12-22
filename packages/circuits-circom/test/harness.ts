@@ -148,6 +148,16 @@ export function kit(
   });
 }
 
+/** What `compile` makes; it runs once more when the compiler panicked on a clock step, and after no other failure. */
+export async function compiled<T>(compile: () => Promise<T>): Promise<T> {
+  try {
+    return await compile();
+  } catch (e) {
+    if (!clockPanic(String(e))) throw e;
+    return compile();
+  }
+}
+
 type Label = { label: number; wire: number };
 type Linear = { constant: bigint; terms: [label: number, coeff: bigint][] };
 type Build = {
@@ -195,7 +205,7 @@ export function tester(name: string, cfg: TesterConfig): Promise<Tester> {
   let made = testers.get(key);
   if (!made) {
     made = (async () => {
-      const compile = (): Promise<Tester> =>
+      const t: Tester = await compiled(() =>
         kit(path.basename(cfg.file), root, dirBuild, include).WitnessTester(
           main,
           {
@@ -205,11 +215,8 @@ export function tester(name: string, cfg: TesterConfig): Promise<Tester> {
             dir: path.relative(root, path.join(dirBuild, "main")),
             overrides: { optimization: opt },
           },
-        );
-      const t = await compile().catch((e: unknown) => {
-        if (!clockPanic(String(e))) throw e;
-        return compile();
-      });
+        ),
+      );
       const dir: unknown = Reflect.get(t, "dir");
       if (
         typeof dir !== "string" ||
