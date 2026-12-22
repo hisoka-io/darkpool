@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
+import type { HDNodeWallet } from "ethers";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import type { BundleExecutor } from "../../typechain-types";
 import {
@@ -107,14 +108,102 @@ describe("Adversarial: contract recipients must affirm their own withdraw", func
   });
 });
 
+// NoteLib.INTENT_NO_CALL: the spender binds that the recipient is paid without being asked.
+const NO_CALL = ethers.id("hisoka.howl.intent.no_call");
+
+async function noCallTo(f: Fixture, recipient: string): Promise<string[]> {
+  return spendStatement(
+    CIRCUIT.WITHDRAW,
+    await currentSpendWords(f.darkPool, f.keystore),
+    { recipient, value: WITHDRAW, asset: f.asset, intent: NO_CALL },
+  );
+}
+
+describe("A withdraw bound to pay without a call", function () {
+  it("still lands after somebody deploys the smart account it pays, which a plain withdraw does not", async function () {
+    const f = await loadFixture(deployRecipientsFixture);
+    const account = ethers.getCreateAddress({
+      from: f.user.address,
+      nonce: await f.user.getNonce(),
+    });
+    const plain = await withdrawTo(f, account);
+    const bound = await noCallTo(f, account);
+    const land = (pi: string[], intent: string) =>
+      f.darkPool.connect(f.admin).withdraw("0x", pi, OPEN_CONTEXT, intent);
+    await f.darkPool
+      .connect(f.admin)
+      .withdraw.staticCall("0x", plain, OPEN_CONTEXT, ethers.ZeroHash);
+    await f.darkPool
+      .connect(f.admin)
+      .withdraw.staticCall("0x", bound, OPEN_CONTEXT, NO_CALL);
+
+    await (await ethers.getContractFactory("MockTarget", f.user)).deploy();
+    expect(await ethers.provider.getCode(account)).to.not.equal("0x");
+    await expect(land(plain, ethers.ZeroHash))
+      .to.be.revertedWithCustomError(
+        f.darkPool,
+        "RecipientCannotAcceptWithdraw",
+      )
+      .withArgs(account);
+    await expect(land(bound, NO_CALL)).to.changeTokenBalance(
+      f.token,
+      account,
+      WITHDRAW,
+    );
+  });
+
+  it("holds only for the proof that binds it", async function () {
+    const f = await loadFixture(deployRecipientsFixture);
+    const pi = await withdrawTo(f, await f.silent.getAddress());
+    await expect(
+      f.darkPool.withdraw("0x", pi, OPEN_CONTEXT, NO_CALL),
+    ).to.be.revertedWithCustomError(f.darkPool, "BoundParamsMismatch");
+  });
+
+  it("still asks a contract that pulls the withdraw itself, and the pool never pays itself", async function () {
+    const f = await loadFixture(deployRecipientsFixture);
+    const puller = await (
+      await ethers.getContractFactory("ActionBatcher")
+    ).deploy();
+    const poolAddr = await f.darkPool.getAddress();
+    const pullerAddr = await puller.getAddress();
+    const pi = await noCallTo(f, pullerAddr);
+    const data = f.darkPool.interface.encodeFunctionData("withdraw", [
+      "0x",
+      pi,
+      OPEN_CONTEXT,
+      NO_CALL,
+    ]);
+    await expect(puller.run([poolAddr], [data]))
+      .to.be.revertedWithCustomError(
+        f.darkPool,
+        "RecipientCannotAcceptWithdraw",
+      )
+      .withArgs(pullerAddr);
+    await expect(
+      f.darkPool.withdraw(
+        "0x",
+        await noCallTo(f, poolAddr),
+        OPEN_CONTEXT,
+        NO_CALL,
+      ),
+    )
+      .to.be.revertedWithCustomError(
+        f.darkPool,
+        "RecipientCannotAcceptWithdraw",
+      )
+      .withArgs(poolAddr);
+  });
+});
+
 // An EIP-7702 delegation indicator: 0xef0100, then the 20-byte delegate.
 const EIP7702_PREFIX = "0xef0100";
 const INTENT = ethers.id("delegated-recipient-intent");
 
-async function delegatedEoa(
+async function delegatedSigner(
   funder: Fixture["user"],
   delegate: string,
-): Promise<string> {
+): Promise<HDNodeWallet> {
   const account = ethers.Wallet.createRandom(ethers.provider);
   await funder.sendTransaction({
     to: account.address,
@@ -132,7 +221,14 @@ async function delegatedEoa(
       authorizationList: [authorization],
     })
   ).wait();
-  return account.address;
+  return account;
+}
+
+async function delegatedEoa(
+  funder: Fixture["user"],
+  delegate: string,
+): Promise<string> {
+  return (await delegatedSigner(funder, delegate)).address;
 }
 
 async function intentWithdrawTo(
@@ -160,6 +256,17 @@ describe("Adversarial: delegated EOA recipients", function () {
     await exit(f, pi);
     expect(await f.token.balanceOf(recipient)).to.equal(WITHDRAW);
     expect(await f.darkPool.isNullifierSpent(pi[8])).to.equal(true);
+  });
+
+  it("pays a delegated EOA that submits its own withdraw bound to pay without a call, and does not ask its delegate", async function () {
+    const f = await loadFixture(deployRecipientsFixture);
+    const account = await delegatedSigner(
+      f.user,
+      await f.rejecting.getAddress(),
+    );
+    const pi = await noCallTo(f, account.address);
+    await f.darkPool.connect(account).withdraw("0x", pi, OPEN_CONTEXT, NO_CALL);
+    expect(await f.token.balanceOf(account.address)).to.equal(WITHDRAW);
   });
 
   it("asks a delegated EOA's delegate to affirm an intent-bound withdraw", async function () {

@@ -413,20 +413,27 @@ library DarkPoolAdmin {
     /// @dev A contract recipient must affirm THIS pull. Proving it is merely the caller is not enough: an adaptor
     ///      induced to call the pool with attacker calldata satisfies that weaker test while pulling a withdraw it
     ///      never asked for. Failing to implement the interface is a rejection, by design. A recipient without code
-    ///      takes only a zero intent. An EOA running delegated code (EIP-7702 or EIP-7851) is paid like an EOA on a
-    ///      zero intent, so moving an account to delegated or ECDSA-disabled code keeps its plain withdraws; its
-    ///      delegate affirms any nonzero intent.
+    ///      takes only a zero intent or INTENT_NO_CALL. An EOA running delegated code (EIP-7702 or EIP-7851) is paid
+    ///      like an EOA on either, so moving an account to delegated or ECDSA-disabled code keeps its plain withdraws;
+    ///      its delegate affirms any other intent. NoteLib.INTENT_NO_CALL, which the spender's proof binds, pays a
+    ///      recipient without asking it, so a withdraw to a smart account lands whether or not somebody has deployed
+    ///      that account. A contract that pulls to itself is asked all the same, so no induced pull passes; to any
+    ///      other contract such a payment is a plain token transfer. Returns whether the payout is bound to pay without
+    ///      a call and nobody was asked: it may then wait in the exit queue whatever code the recipient holds.
     function requireRecipientAccepts(
         address recipient,
         bytes32 nullifierHash,
         bytes32 intentHash
-    ) external {
+    ) external returns (bool) {
+        bool noCall = intentHash == NoteLib.INTENT_NO_CALL;
+        bool plain = noCall || intentHash == bytes32(0);
         if (recipient.code.length == 0) {
-            if (intentHash != bytes32(0)) revert DarkPool.UnusedIntentHash();
-            return;
+            if (!plain) revert DarkPool.UnusedIntentHash();
+            return noCall;
         }
-        if (intentHash == bytes32(0) && Delegation.isDelegatedEoa(recipient))
-            return;
+        if (plain && Delegation.isDelegatedEoa(recipient)) return noCall;
+        if (noCall && recipient != msg.sender && recipient != address(this))
+            return true;
         try
             IWithdrawRecipient(recipient).acceptWithdraw(
                 nullifierHash,
@@ -435,6 +442,7 @@ library DarkPoolAdmin {
         returns (bytes4 magic) {
             if (magic != IWithdrawRecipient.acceptWithdraw.selector)
                 revert DarkPool.RecipientRejectedWithdraw(recipient);
+            return false;
         } catch {
             revert DarkPool.RecipientCannotAcceptWithdraw(recipient);
         }

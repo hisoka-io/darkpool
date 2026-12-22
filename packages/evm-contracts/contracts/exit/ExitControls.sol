@@ -245,12 +245,6 @@ abstract contract ExitControls is
         super._unpause();
     }
 
-    /// @dev A no-op unless soft-paused; the caller has already passed `whenHatchOpen`.
-    function _meterHatchOutflow(address asset, uint256 value) internal {
-        if (!paused()) return;
-        OutflowLedger.meterHatchOutflow(_exitStorage(), asset, value);
-    }
-
     /// @dev One holder never carries both pause levels, at initialize or through any later grant, and the hard pause
     ///      goes only to the bound registry's security council: checked here after initialize, and for the initial
     ///      holder by DarkPoolAdmin.initializePool. A reinitializer skips this check, so it must not grant the role.

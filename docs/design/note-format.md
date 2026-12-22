@@ -298,6 +298,13 @@ the payment. The bound hash alone is not unique to an action:
 a relayer's own join with the same context words has the same one. The paired key is, so the pool releases the fee
 only when the action that carries both executes in the same transaction.
 
+A withdraw's `intent_hash` is what a contract recipient affirms before it is paid (`IWithdrawRecipient`). A recipient
+without code takes only a zero intent, or `INTENT_NO_CALL = keccak256("hisoka.howl.intent.no_call")`, which pays the
+recipient without asking it, with or without code. A wallet binds `INTENT_NO_CALL` when the recipient is a smart
+account: anybody may deploy such an account before the withdraw lands, and most of them answer no affirmation. Such a
+payout books in the exit queue past the instant budget, as one to a plain address does (guards.md, section 3). A
+contract that submits a withdraw to itself is asked under this intent too, so another account submits it.
+
 No circuit can open the keccak, so what a rule circuit may need to read is a field public input outside it, carried
 by every spend statement (section 9):
 

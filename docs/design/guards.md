@@ -83,10 +83,12 @@ in parts over several windows.
 **Floors.** Whatever governance configures, the instant budget is at least 2% and the daily limit at least 10% of the
 asset's pool balance at the window's first touch. An asset with no configured limit gets exactly the floors.
 
-**Who can be booked.** A payout books only to a recipient with no code. A recipient with code (a router, an adaptor,
+**Who can be booked.** A payout books to a recipient with no code. A recipient with code (a router, an adaptor,
 an executor, an account with delegated code) handles its tokens in the same transaction, so it is paid from the instant
-budget only, and its exit waits for the next window once that budget is spent. A user who prefers the queue names a
-plain address.
+budget only, and its exit waits for the next window once that budget is spent. The one exception is a withdraw whose
+proof binds `INTENT_NO_CALL` (note-format.md, section 7): it pays its recipient without asking it, so it books like one
+to a plain address, unless the recipient is a contract that submits the withdraw itself. A user who prefers the queue
+names a plain address or, for a smart account, binds that intent.
 
 **Refusals carry their answer.** A refused payout reverts with the asset, the room left and the next window's start
 (`DailyOutflowLimitReached`, `InstantOutflowSpent`). Wallets read the same numbers before they submit, through
@@ -120,7 +122,8 @@ with v at most L (a larger exit is taken in parts).
   at least L - v of new value out of the pool, net of entries, so it waits through at most floor(B / (L - v)) windows.
 - So an exit to a plain address waits at most 72 h + 24 h x (1 + floor(B / (L - v))) + D. With room in the window it is
   72 h + D at most, which is 144 h with D at its 72 h maximum.
-- An exit to a recipient with code uses T in place of L in the same formula, with no D.
+- An exit to a recipient with code uses T in place of L in the same formula, with no D; one that binds
+  `INTENT_NO_CALL` waits as an exit to a plain address does.
 - B is bounded by the pool cap while caps are in force, since every entry passes the cap. After `liftCaps`, B is the
   pool's balance as it grows, and the same formula holds with that balance.
 - An adaptor round trip (`runAdaptor`) pays its outbound leg from the instant budget and credits nothing back, so a
@@ -224,8 +227,9 @@ A second verifier, in a proof system with different assumptions, can be required
   verifier and records the word with that verifier's address. A booked payout whose statement has the word consumes the
   record. A record counts only while the verifier that made it is live, so a replacement starts from a clean slate.
 - **When it is needed.** Exactly when a proven payout books: the window's net outflow passes the instant budget. The
-  gate meters the window's cumulative outflow, never the size of one exit. A recipient with code never books, so it
-  never meets the gate; an escrow refund has no proof behind it, so it never needs one.
+  gate meters the window's cumulative outflow, never the size of one exit. A recipient with code books only under
+  `INTENT_NO_CALL`, so no other payout to it meets the gate; an escrow refund has no proof behind it, so it never
+  needs one.
 - **On and off.** The gate is the circuit slot `CIRCUIT_DUAL_PROOF` (6). It is off while the slot is empty. The
   registry adds and activates the second verifier through the governor's delay; only the governor removes the live one,
   under the same delay rules as an activation (the governor's floor, and after the kernel freeze a public

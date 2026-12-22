@@ -12,7 +12,8 @@ pragma solidity ^0.8.25;
  *
  *      An EOA recipient is unaffected: the pool only calls this when the recipient has code. An EOA running
  *      delegated code (an EIP-7702 or EIP-7851 indicator) is paid without the call on a zero intent; its delegate
- *      answers it for a nonzero one.
+ *      answers it for a nonzero one. A spender whose proof binds NoteLib.INTENT_NO_CALL pays a contract without the
+ *      call too, unless that contract is the caller: a contract that pulls to itself always answers.
  */
 interface IWithdrawRecipient {
     /// @notice Affirm that this contract requested the withdraw identified by `nullifier` and `intentHash`.

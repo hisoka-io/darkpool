@@ -7,6 +7,7 @@ import {VerifierRegistry} from "../../contracts/governance/VerifierRegistry.sol"
 import {SecondProofTestVerifier} from "../../contracts/test/SecondProofTestVerifier.sol";
 import {AcceptingRecipient} from "../../contracts/test/FeePairingTestContracts.sol";
 import {CIRCUIT_DUAL_PROOF, CIRCUIT_WITHDRAW} from "../../contracts/libraries/CircuitIds.sol";
+import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
 import {StubStatements} from "./StubStatements.sol";
 import {GuardsFixture} from "./GuardsFixture.sol";
 
@@ -101,6 +102,24 @@ contract SecondProofGateTest is GuardsFixture {
             selectorOf(withdrawErr(router, 200e18)) ==
                 DarkPool.InstantOutflowSpent.selector,
             "a contract recipient past the instant budget reached the gate"
+        );
+    }
+
+    function test_aContractPaidWithoutACallBooksOnlyWithASecondProof() public {
+        address account = address(new AcceptingRecipient());
+        bytes32 noCall = NoteLib.INTENT_NO_CALL;
+        bytes32[] memory pi = withdrawStatement(account, 1_500e18, noCall);
+        require(
+            selectorOf(tryWithdraw(pi, noCall)) ==
+                DarkPool.SecondProofRequired.selector,
+            "a booked payout to a contract passed without a second proof"
+        );
+        _record(pi);
+        uint256 count = queue.payoutCount();
+        require(
+            tryWithdraw(pi, noCall).length == 0 &&
+                queue.payoutCount() == count + 1,
+            "the proven payout to a contract did not book"
         );
     }
 

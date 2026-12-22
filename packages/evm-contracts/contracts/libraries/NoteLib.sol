@@ -54,6 +54,10 @@ library NoteLib {
     /// @dev keccak256("hisoka.howl.fee"): first word of a fee withdraw's intent hash.
     bytes32 internal constant FEE_DOMAIN =
         0xa6cc05215bda9de192169497400a03cde0ba0454220672171fc58d1b4968edc3;
+    /// @dev keccak256("hisoka.howl.intent.no_call"): the intent of a withdraw that pays its recipient without asking
+    /// it, for an address that may hold code by the time the withdraw lands.
+    bytes32 internal constant INTENT_NO_CALL =
+        0x97329ddaa49d760aaa8a37e8241301fa55b3fbf8e6d71b8561527fa2224c7b56;
 
     uint256 internal constant ASSET_KIND_ERC20 = 0;
 

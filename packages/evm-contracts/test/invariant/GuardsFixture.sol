@@ -222,13 +222,21 @@ abstract contract GuardsFixture {
     function withdrawStatement(
         address recipient,
         uint256 value
+    ) internal returns (bytes32[] memory) {
+        return withdrawStatement(recipient, value, bytes32(0));
+    }
+
+    function withdrawStatement(
+        address recipient,
+        uint256 value,
+        bytes32 intent
     ) internal returns (bytes32[] memory pi) {
         pi = _base(18);
         StubStatements.spend(
             pool,
             pi,
             CIRCUIT_WITHDRAW,
-            NoteLib.withdrawActionParams(recipient, bytes32(0)),
+            NoteLib.withdrawActionParams(recipient, intent),
             9
         );
         pi[6] = bytes32(uint256(uint160(recipient)));
@@ -240,13 +248,18 @@ abstract contract GuardsFixture {
     }
 
     /// @dev Empty on success, else the revert data.
+    function tryWithdraw(bytes32[] memory pi) internal returns (bytes memory) {
+        return tryWithdraw(pi, bytes32(0));
+    }
+
     function tryWithdraw(
-        bytes32[] memory pi
+        bytes32[] memory pi,
+        bytes32 intent
     ) internal returns (bytes memory err) {
         (bool ok, bytes memory ret) = address(pool).call(
             abi.encodeCall(
                 DarkPool.withdraw,
-                ("", pi, StubStatements.openContext(), bytes32(0))
+                ("", pi, StubStatements.openContext(), intent)
             )
         );
         if (!ok) {

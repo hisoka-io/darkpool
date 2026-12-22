@@ -29,15 +29,15 @@ interface IEmergencyDeclaration {
  *         it, up to the daily limit, the payout is booked into the exit queue and paid after the queue's fixed delay;
  *         beyond the daily limit it waits for the next window. Every entry credits its window, so capital that leaves
  *         and comes back in the same window frees the room it took. The meter counts the window's cumulative outflow,
- *         never the size of one payout. Under a soft pause the hatch meter also applies (`meterHatchOutflow`). A
+ *         never the size of one payout. Under a soft pause the hatch meter also applies (`_meterHatchOutflow`). A
  *         declared cryptographic emergency holds the main door (`holdMainDoor`), and the hash-only exit pays through
  *         the same windows (`payHashExit`).
  * @dev A linked library DarkPool and DarkPoolAdmin delegatecall, on the typed storage pointers DarkPool passes. Floors:
  *      whatever governance configures, the instant budget is at least INSTANT_FLOOR_BPS and the daily limit at least
  *      DAILY_FLOOR_BPS of the asset's pool balance at the window's first touch. A recipient with code (an adaptor, a
  *      router, an executor, an account with delegated code) is paid from the instant budget only, because it handles
- *      its tokens in the same transaction; it never books. `dispatch` serves the IPoolGuards calls through DarkPool's
- *      fallback and routes nothing else.
+ *      its tokens in the same transaction; it books only when the withdraw's proof binds a payment without a call.
+ *      `dispatch` serves the IPoolGuards calls through DarkPool's fallback and routes nothing else.
  */
 library OutflowLedger {
     using SafeERC20 for IERC20;
@@ -63,24 +63,30 @@ library OutflowLedger {
         address to,
         uint256 value
     ) external {
-        if (_meter($, asset, to, value, false)) _book($, asset, to, value);
+        if (_meter($, asset, to, value, false, false))
+            _book($, asset, to, value);
     }
 
-    /// @dev As `pay`, for a payout a verified statement of `circuitId` stands behind. While the second-proof gate is
-    ///      live (a verifier in the CIRCUIT_DUAL_PROOF slot), a payout that books, outflow above the instant budget,
-    ///      consumes the second proof recorded for its statement word by that verifier; while the council's
-    ///      suspension of it runs, none books. Outflow inside the instant budget never needs one.
+    /// @dev As `pay`, for the payout of a verified withdraw statement of `circuitId`: word 7 of `asset` to word 6. With
+    ///      `mayQueue` it books for a recipient with code too, since its proof binds a payment without a call; with
+    ///      `hatch`, under a soft pause, it passes the hatch meter first. While the second-proof gate is live (a
+    ///      verifier in the CIRCUIT_DUAL_PROOF slot), a payout that books, outflow above the instant budget, consumes
+    ///      the second proof recorded for its statement word by that verifier; while the council's suspension of it
+    ///      runs, none books. Outflow inside the instant budget never needs one.
     function payProven(
         DarkPool.OutflowStorage storage $,
         ExitControls.ExitStorage storage e,
         DarkPool.VerifierStorage storage v,
         address asset,
-        address to,
-        uint256 value,
         uint256 circuitId,
-        bytes32[] calldata inputs
+        bytes32[] calldata inputs,
+        bool mayQueue,
+        bool hatch
     ) external {
-        if (!_meter($, asset, to, value, true)) return;
+        address to = address(uint160(uint256(inputs[6])));
+        uint256 value = uint256(inputs[7]);
+        if (hatch) _meterHatchOutflow(e, asset, value);
+        if (!_meter($, asset, to, value, true, mayQueue)) return;
         address second = v.verifiers[CIRCUIT_DUAL_PROOF];
         if (second != address(0)) {
             _requireSecondProofOpen(e);
@@ -239,7 +245,8 @@ library OutflowLedger {
         address asset,
         address to,
         uint256 value,
-        bool proven
+        bool proven,
+        bool mayQueue
     ) private returns (bool) {
         DarkPool.OutflowWindow storage w = $.windows[asset];
         _touch(w, IERC20(asset).balanceOf(address(this)));
@@ -264,7 +271,7 @@ library OutflowLedger {
             IERC20(asset).safeTransfer(to, value);
             return false;
         }
-        if (to.code.length != 0)
+        if (to.code.length != 0 && !mayQueue)
             revert DarkPool.InstantOutflowSpent(
                 asset,
                 _room(instantCap, w.instantOut),
@@ -319,12 +326,11 @@ library OutflowLedger {
         w.inflow = SafeCast.toUint128(w.inflow + value);
     }
 
-    /// @dev ExitControls calls this only while soft-paused, after `whenHatchOpen`.
-    function meterHatchOutflow(
+    function _meterHatchOutflow(
         ExitControls.ExitStorage storage $,
         address asset,
         uint256 value
-    ) external {
+    ) private {
         (uint256 base, uint256 used, uint256 cap) = _hatchFlow($, asset);
         uint256 window = block.timestamp / HATCH_WINDOW;
         uint256 total = used + value;

@@ -901,8 +901,9 @@ contract DarkPool is
     ///         refused until the next window.
     /// @dev Layout: spend prefix [0..5]; [6] recipient; [7] value; [8] nullifier; [9] root; [10] asset_id;
     ///      [11] change leaf; [12] change eph_pub.x; [13..17] change ciphertext. Bits of [6] above 160 revert, and a
-    ///      recipient without code takes only a zero intent, which it never reads. A delegated EOA
-    ///      (EIP-7702 or EIP-7851) takes a zero intent like an EOA; its delegate affirms a nonzero one.
+    ///      recipient without code takes only a zero intent, which it never reads, or NoteLib.INTENT_NO_CALL, which
+    ///      pays it even when it has code by then. A delegated EOA (EIP-7702 or EIP-7851) takes both like an EOA; its
+    ///      delegate affirms any other intent.
     function withdraw(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,
@@ -976,7 +977,7 @@ contract DarkPool is
     ) private returns (address asset, uint256 value) {
         bytes32 nullifierHash = _publicInputs[8];
         _spendNullifier(nullifierHash);
-        if (affirm)
+        bool mayQueue = affirm &&
             DarkPoolAdmin.requireRecipientAccepts(
                 recipient,
                 nullifierHash,
@@ -986,28 +987,25 @@ contract DarkPool is
 
         value = uint256(_publicInputs[7]);
         asset = NoteLib.localToken(uint256(_publicInputs[10]));
-        if (value > 0)
-            _payOut(_publicInputs, asset, recipient, value, circuitId);
+        if (value > 0) _payOut(_publicInputs, asset, circuitId, mayQueue);
         emit Withdrawal(nullifierHash, recipient, msg.sender);
     }
 
     function _payOut(
         bytes32[] calldata _publicInputs,
         address asset,
-        address recipient,
-        uint256 value,
-        uint256 circuitId
+        uint256 circuitId,
+        bool mayQueue
     ) private {
-        _meterHatchOutflow(asset, value);
         OutflowLedger.payProven(
             _outflowStorage(),
             _exitStorage(),
             _verifierStorage(),
             asset,
-            recipient,
-            value,
             circuitId,
-            _publicInputs
+            _publicInputs,
+            mayQueue,
+            paused()
         );
     }
 

@@ -55,7 +55,8 @@ interface IDarkPool {
     ) external;
 
     /// @notice Withdraws to the statement's recipient. A recipient with code must affirm `_intentHash`; a recipient
-    ///         without code takes only a zero intent.
+    ///         without code takes only a zero intent. NoteLib.INTENT_NO_CALL pays either without asking, unless the
+    ///         recipient is a contract that makes this call itself.
     function withdraw(
         bytes calldata _proof,
         bytes32[] calldata _publicInputs,

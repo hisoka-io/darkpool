@@ -1,7 +1,13 @@
 import { expect } from "chai";
 import { ethers, upgrades } from "hardhat";
-import type { FunctionFragment } from "ethers";
-import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
+import type { FunctionFragment, Signer } from "ethers";
+import {
+  impersonateAccount,
+  loadFixture,
+  setBalance,
+  setCode,
+  time,
+} from "@nomicfoundation/hardhat-network-helpers";
 import type {
   AcceptingRecipient,
   DarkPool,
@@ -75,23 +81,26 @@ async function nextWindow(): Promise<bigint> {
   return start + DAY;
 }
 
+/** NoteLib.INTENT_NO_CALL: the spender binds that the recipient is paid without being asked. */
+const NO_CALL = ethers.id("hisoka.howl.intent.no_call");
+
 /** A withdraw the stub verifier accepts: `value` of `token` from a fresh note to `to`. */
 async function withdraw(
   f: Fixture,
   to: string,
   value: bigint,
   token: string = f.tokenAddr,
+  intent: string = ethers.ZeroHash,
+  sender: Signer = f.user,
 ) {
   const words = await currentSpendWords(f.darkPool, f.keystore);
   const pi = spendStatement(CIRCUIT.WITHDRAW, words, {
     recipient: to,
     value,
     asset: assetId(token, f.chainId),
-    intent: ethers.ZeroHash,
+    intent,
   });
-  return f.darkPool
-    .connect(f.user)
-    .withdraw("0x", pi, OPEN_CONTEXT, ethers.ZeroHash);
+  return f.darkPool.connect(sender).withdraw("0x", pi, OPEN_CONTEXT, intent);
 }
 
 async function deposit(f: Fixture, value: bigint, token: string = f.tokenAddr) {
@@ -204,6 +213,64 @@ describe("OutflowLedger: the always-on per-asset outflow limit", function () {
       .to.be.revertedWithCustomError(f.darkPool, "InstantOutflowSpent")
       .withArgs(f.tokenAddr, 0n, next);
     expect(await f.token.balanceOf(target)).to.equal(INSTANT);
+    expect(await f.queue.payoutCount()).to.equal(0n);
+  });
+
+  it("books a withdraw bound to pay without a call past the instant budget, with and without code at the recipient, and releases it there", async function () {
+    const f = await loadFixture(fixture);
+    await nextWindow();
+    const account = ethers.getCreateAddress({
+      from: f.outsider.address,
+      nonce: await f.outsider.getNonce(),
+    });
+    await withdraw(f, account, INSTANT + 1n, f.tokenAddr, NO_CALL);
+    await (await ethers.getContractFactory("MockTarget", f.outsider)).deploy();
+    expect(await ethers.provider.getCode(account)).to.not.equal("0x");
+    await withdraw(f, account, INSTANT + 2n, f.tokenAddr, NO_CALL);
+    expect(await remaining(f)).to.deep.equal([
+      INSTANT,
+      DAILY - 2n * INSTANT - 3n,
+    ]);
+    await withdraw(f, account, INSTANT, f.tokenAddr, NO_CALL);
+    expect(await f.token.balanceOf(account)).to.equal(INSTANT);
+    await time.increase(QUEUE_DELAY);
+    await f.queue.release(0n);
+    await f.queue.release(1n);
+    expect(await f.token.balanceOf(account)).to.equal(3n * INSTANT + 3n);
+  });
+
+  it("books it for a delegated account too, which a plain withdraw pays from the instant budget only", async function () {
+    const f = await loadFixture(fixture);
+    const next = await nextWindow();
+    const account = ethers.Wallet.createRandom().address;
+    await setCode(
+      account,
+      ethers.concat(["0xef0100", await f.contractRecipient.getAddress()]),
+    );
+    await expect(withdraw(f, account, INSTANT + 1n))
+      .to.be.revertedWithCustomError(f.darkPool, "InstantOutflowSpent")
+      .withArgs(f.tokenAddr, INSTANT, next);
+    await withdraw(f, account, INSTANT + 1n, f.tokenAddr, NO_CALL);
+    expect(await f.queue.payoutCount()).to.equal(1n);
+    expect(await f.token.balanceOf(account)).to.equal(0n);
+    await time.increase(QUEUE_DELAY);
+    await f.queue.release(0n);
+    expect(await f.token.balanceOf(account)).to.equal(INSTANT + 1n);
+  });
+
+  it("never books for a contract that pulls to itself under that intent: it expects its tokens in the call", async function () {
+    const f = await loadFixture(fixture);
+    const next = await nextWindow();
+    const target = await f.contractRecipient.getAddress();
+    await impersonateAccount(target);
+    await setBalance(target, ethers.parseEther("1"));
+    const self = await ethers.getSigner(target);
+    await expect(withdraw(f, target, INSTANT + 1n, f.tokenAddr, NO_CALL, self))
+      .to.be.revertedWithCustomError(f.darkPool, "InstantOutflowSpent")
+      .withArgs(f.tokenAddr, INSTANT, next);
+    await withdraw(f, target, INSTANT, f.tokenAddr, NO_CALL, self);
+    expect(await f.token.balanceOf(target)).to.equal(INSTANT);
+    expect(await f.contractRecipient.lastIntent()).to.equal(BigInt(NO_CALL));
     expect(await f.queue.payoutCount()).to.equal(0n);
   });
 
