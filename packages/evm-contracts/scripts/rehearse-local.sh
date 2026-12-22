@@ -2,16 +2,17 @@
 # Rehearses a fresh deployment end to end on a local anvil chain (chain id 31337, no fork, nothing read from or sent
 # to any public network):
 #   a second local anvil reporting Sepolia's chain id, which a default deploy run (network localhost pointed at it, and
-#   network sepolia with no target flag) must refuse before any transaction -> canonical Safe v1.4.1 stack installed at its canonical addresses -> Gov (3-of-5), Guardian (2-of-3) and security
-#   council (3-of-5) Safes and a freeze (2-of-3) Safe from create-safes.ts -> two MockERC20 assets -> a Kage pair preflight proven on a
-#   scratch in-process chain -> compliance key ceremony -> deploy.ts with the stage-0 governance delays (7 days), the
-#   two assets listed with pool caps and the Kage module registration in its governance batch ->
-#   scripts/rehearse-local-flows.ts: the batch executed through Gov Safe -> Timelock and the pool's funding readiness,
-#   then every user and emergency flow (listed in that file's header) -> scripts/rehearse-local-wallets.ts: a payment
-#   request, a Kage swap between two wallets, a group and a compliance key change, each wallet restored from its phrase
-#   -> the wallet client (scripts/howl-client.ts) on a fresh seed: its user path, a keystore failover to a freshly seeded standby (scripts/rehearse-local-failover.ts),
-#   then the path again, restoring the first run's keystore account from both keystores and spending under the
-#   successor. Real verifiers and real proofs from the prover.
+#   network sepolia with no target flag) must refuse before any transaction -> canonical Safe v1.4.1 stack installed at
+#   its canonical addresses -> Gov (3-of-5), Guardian (2-of-3) and security council (3-of-5) Safes and a freeze
+#   (2-of-3) Safe from create-safes.ts -> two MockERC20 assets -> a Kage pair preflight proven on a scratch in-process
+#   chain -> compliance key ceremony -> deploy.ts with the stage-0 governance delays (7 days), the two assets listed
+#   with pool caps and the Kage module registration in its governance batch -> scripts/rehearse-local-flows.ts: the
+#   batch executed through Gov Safe -> Timelock and the pool's funding readiness, then every user and emergency flow
+#   (listed in that file's header) -> scripts/rehearse-local-wallets.ts: a payment request, a Kage swap between two
+#   wallets, a group and a compliance key change, each wallet restored from its phrase -> the wallet client
+#   (scripts/howl-client.ts) on a fresh seed: its user path, a keystore failover to a freshly seeded standby
+#   (scripts/rehearse-local-failover.ts), then the path again, restoring the first run's keystore account from both
+#   keystores and spending under the successor. Real verifiers and real proofs from the prover.
 #
 # Every key is derived from the public anvil development mnemonic. The deployment is ephemeral, so deploy.ts asks for
 # no private backup.
