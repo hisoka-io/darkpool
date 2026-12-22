@@ -458,7 +458,7 @@ library NoteLib {
     }
 
     /// @notice intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier; for a deposit,
-    /// its output leaf; for a posting, which has no leaf until a payer pays, its posted core.
+    /// its output leaf; for a completed posting, the leaf it inserts, since one core may take many payments.
     function feeIntentHash(
         uint256 pairedBoundHash,
         uint256 pairedKey,

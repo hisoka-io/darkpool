@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import { postingActionParams } from "@hisoka/wallets/note";
+import { leafOf, postingActionParams } from "@hisoka/wallets/note";
 import { partialNote } from "../helpers/partialNotes";
 import type { AcceptingRecipient, ActionBatcher } from "../../typechain-types";
 import { deployStubbedPool, StubbedPool } from "../helpers/settlementFixtures";
@@ -209,11 +209,9 @@ describe("Relayer fee pairing", function () {
     ).to.changeTokenBalance(f.token, recipient, FEE);
   });
 
-  it("pays a fee right after a public payment's completion, keyed by the posted core", async function () {
-    const f = await loadFixture(deployFixture);
-    const recipient = await f.recipient.getAddress();
+  /** A payee's core, terms with a least value of 1, and the completion of `value` into it with its bound hash. */
+  async function postedPayment(f: Fixture) {
     const poolAddr = await f.darkPool.getAddress();
-    const chainId = (await ethers.provider.getNetwork()).chainId;
     const payee = await partialNote(freshWord());
     const terms = {
       core: payee.core,
@@ -222,45 +220,83 @@ describe("Relayer fee pairing", function () {
       refundTo: f.admin.address,
       expiry: BigInt(await time.latest()) + 3600n,
     };
-    await f.darkPool.payPosting(terms, 50n);
     const [cx, cy] = await f.darkPool.complianceKey();
-    const postingPi = [
-      b32(
-        boundParamsHash({
-          chainId,
-          pool: poolAddr,
-          circuitId: CIRCUIT_POSTING,
-          ctx: OPEN_CONTEXT,
-          actionParams: postingActionParams(
-            terms.core,
-            terms.assetId,
-            terms.minValue,
-            terms.refundTo,
-            terms.expiry,
-          ),
-        }),
+    const bound = boundParamsHash({
+      chainId: (await ethers.provider.getNetwork()).chainId,
+      pool: poolAddr,
+      circuitId: CIRCUIT_POSTING,
+      ctx: OPEN_CONTEXT,
+      actionParams: postingActionParams(
+        terms.core,
+        terms.assetId,
+        terms.minValue,
+        terms.refundTo,
+        terms.expiry,
       ),
-      b32(cx),
-      b32(cy),
-      b32(payee.core),
-      b32(payee.ephX),
-      ...payee.ciphertext.map(b32),
-    ];
-    // A posting keys its fee by its core at word 3, where a deposit keeps its leaf.
-    const fee = await feeStatement(f, recipient, postingPi, CIRCUIT.DEPOSIT);
-    await expect(
-      runInOneTransaction(f, [
-        {
-          target: poolAddr,
-          data: pool(f).encodeFunctionData("completePosting", [
-            terms,
-            50n,
-            { proof: "0x", publicInputs: postingPi, ctx: OPEN_CONTEXT },
-          ]),
-        },
-        await feeCall(f, fee),
+    });
+    const publicInputs = [
+      bound,
+      cx,
+      cy,
+      payee.core,
+      payee.ephX,
+      ...payee.ciphertext,
+    ].map(b32);
+    const completion = (value: bigint): Call => ({
+      target: poolAddr,
+      data: pool(f).encodeFunctionData("completePosting", [
+        terms,
+        value,
+        { proof: "0x", publicInputs, ctx: OPEN_CONTEXT },
       ]),
+    });
+    return { terms, bound, completion };
+  }
+
+  /** A fee withdraw paired with `key` and the bound hash `bound`. */
+  async function feeFor(
+    f: Fixture,
+    recipient: string,
+    bound: bigint,
+    key: bigint,
+  ): Promise<string[]> {
+    const intent = feeIntentHash(bound, key, PAYMENT_ID);
+    const w = await currentSpendWords(f.darkPool, f.keystore);
+    w.actionParams = feeActionParams(recipient, intent);
+    return spendStatement(CIRCUIT.WITHDRAW, w, {
+      recipient,
+      value: FEE,
+      asset: f.asset,
+      intent,
+    });
+  }
+
+  it("pays a fee right after a public payment's completion, keyed by the leaf it inserts", async function () {
+    const f = await loadFixture(deployFixture);
+    const recipient = await f.recipient.getAddress();
+    const p = await postedPayment(f);
+    await f.darkPool.payPosting(p.terms, 50n);
+    const leaf = await leafOf(p.terms.core, f.asset, 50n);
+    const fee = await feeFor(f, recipient, p.bound, leaf);
+    await expect(
+      runInOneTransaction(f, [p.completion(50n), await feeCall(f, fee)]),
     ).to.changeTokenBalance(f.token, recipient, FEE);
+  });
+
+  it("refuses the fee of a public payment to a relayer that completes a payment of its own into the same core", async function () {
+    const f = await loadFixture(deployFixture);
+    const recipient = await f.recipient.getAddress();
+    const p = await postedPayment(f);
+    await f.darkPool.payPosting(p.terms, 5_000n);
+    await f.darkPool.payPosting(p.terms, 1n);
+    const paid = await leafOf(p.terms.core, f.asset, 5_000n);
+    for (const key of [paid, p.terms.core]) {
+      const fee = await feeFor(f, recipient, p.bound, key);
+      await expect(
+        runInOneTransaction(f, [p.completion(1n), await feeCall(f, fee)]),
+      ).to.be.revertedWithCustomError(f.darkPool, "BoundParamsMismatch");
+      expect(await f.darkPool.isNullifierSpent(fee[8])).to.equal(false);
+    }
   });
 
   it("refuses a fee withdraw submitted alone, with no action before it", async function () {

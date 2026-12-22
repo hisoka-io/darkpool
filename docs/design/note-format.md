@@ -292,8 +292,9 @@ intent_hash = keccak256(abi.encode(FEE_DOMAIN, paired_bound_hash, paired_key, no
 ```
 
 with `FEE_DOMAIN = keccak256("hisoka.howl.fee")` and `paired_key` the paired action's first input nullifier; for a
-deposit, which spends nothing, its output leaf; for a posting, which has no leaf until a payer pays, its posted core
-(the one value the posting proof fixes). The bound hash alone is not unique to an action:
+deposit, which spends nothing, its output leaf; for a completed posting, the leaf it inserts, so its fee is proven
+once the payer has paid: anyone may pay another value into the same core on the same terms, and only the leaf names
+the payment. The bound hash alone is not unique to an action:
 a relayer's own join with the same context words has the same one. The paired key is, so the pool releases the fee
 only when the action that carries both executes in the same transaction.
 
@@ -394,8 +395,8 @@ filler = [s0, s1]              no payee to record
 data_hash = keccak256(record[0] || record[1] || rule blob)      no blob: keccak256(abi.encode(record[0], record[1]))
 ```
 
-- `anchor` is the action's first input nullifier; for a deposit, its output leaf; for a posting, its posted core
-  (the same key as a fee's `paired_key`, section 7). A Kage settlement carries one record per party, anchored at the
+- `anchor` is the action's first input nullifier; for a deposit, its output leaf; for a posting, its posted core.
+  A fee's `paired_key` (section 7) is the same word except for a posting. A Kage settlement carries one record per party, anchored at the
   nullifier of the note that party spends and describing its solver fee; each party signs its own in its bound hash,
   and the settlement module emits both (the first side's first) before the pool's rows of the settlement. `out_leaf` is the leaf of the payment output the record
   describes, otherwise the anchor's output (the deposit leaf or the posted core). A rebuilt payment to another
@@ -452,7 +453,11 @@ class (open under a soft pause, shut by a hard pause), and a refund runs under e
 72 hours of completion time open after the expiry wherever pause closures fall, so no run of hard pauses turns a
 payment into a refund before the payee could complete. Two instant powers that restrict can leave an open escrow to
 the refund, which pays the payer back: a removal of the posting verifier, and a revocation of the compliance key the
-core was minted under. A relayer fee pairs with a completion by the posting's bound hash and its core.
+core was minted under. A relayer fee pairs with a completion by the posting's bound hash and the leaf it inserts.
+
+The pool takes any expiry in the future, so an invoice can stay payable for as long as the two agree, and the payer's
+money waits that long when the payee never completes. The rule for a payer's wallet: show the date the refund opens
+(the expiry plus 144 hours) before paying, and refuse terms whose expiry lies further ahead than the payer accepts.
 
 No signature in the posting: the owner's keys are public, so anyone can prove a core for them. The payee's wallet
 derives the ephemeral of every core it proves from its seed (a counter on a posting lane for a payee's posting, the

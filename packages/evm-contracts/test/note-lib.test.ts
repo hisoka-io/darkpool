@@ -101,8 +101,8 @@ const FEE_INTENT_LEAF =
   "0xed3ec713a380980ccf2975e138f50a7170146cc0bf170b872b0ef132649c2368";
 const PAIRED_POSTING_BOUND =
   0x4092fa9b7c33464c71c7095acaa6e86c64e73ffa3015174523aa8763d7d215a5n;
-const FEE_INTENT_CORE =
-  "0x74c817738238d454961c4255bb5243932705a2e245ada2407f569e9cd40e6700";
+const FEE_INTENT_POSTING =
+  "0x2c766ee5d3a0ae422e3cab8be942240fd58fd8cb01eabed6b3716c32a765421e";
 const FEE_ACTION_PARAMS =
   "0xff059e37264f31ff86e97ef389d11f76f07bac67b8656fecc308608e7eda278f";
 const FEE_WITHDRAW_BOUND =
@@ -737,7 +737,7 @@ describe("NoteLib (note format, contract side)", () => {
         .withArgs(id);
   });
 
-  it("binds a fee withdraw to its paired action's bound hash and its first nullifier, deposit leaf or posted core", async () => {
+  it("binds a fee withdraw to its paired action's bound hash and its first nullifier, deposit leaf or completed leaf", async () => {
     expect(
       await lib.boundParamsHashFor(
         1n,
@@ -813,8 +813,8 @@ describe("NoteLib (note format, contract side)", () => {
       ),
     ).to.equal(PAIRED_POSTING_BOUND);
     expect(
-      await lib.feeIntentHash(PAIRED_POSTING_BOUND, KAT_CORE, NOX_PAYMENT_ID),
-    ).to.equal(FEE_INTENT_CORE);
+      await lib.feeIntentHash(PAIRED_POSTING_BOUND, KAT_LEAF, NOX_PAYMENT_ID),
+    ).to.equal(FEE_INTENT_POSTING);
     await expect(lib.feeIntentHash(FR, WITHDRAW_NF, NOX_PAYMENT_ID))
       .to.be.revertedWithCustomError(lib, "NonCanonicalField")
       .withArgs(FR);

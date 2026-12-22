@@ -52,7 +52,7 @@ contract DarkPool is
     /// @dev The first root saved in each epoch of this length is flagged as an epoch anchor.
     uint256 public constant ROOT_EPOCH = 1 hours;
 
-    /// @dev The bound hash and pairing key (first input nullifier, or a deposit's leaf) of the last action this pool
+    /// @dev The bound hash and pairing key (first input nullifier, or a mint's leaf) of the last action this pool
     ///      ran in the current transaction: what a relayer fee submitted next pays for.
     uint256 private transient _lastBoundHash;
     uint256 private transient _lastPairingKey;
@@ -1081,7 +1081,8 @@ contract DarkPool is
     /// @notice Inserts an open escrow's leaf as a note, given the payee's posting proof over the escrow's terms: its
     ///         compliance ciphertext completes with the asset and value, as an adaptor completion does. Anyone may
     ///         submit it, until the payer is refunded. Hatch class: open under a soft pause, shut by a hard pause,
-    ///         which the refund delay outlasts. A relayer fee pairs with it by the posting's bound hash and core.
+    ///         which the refund delay outlasts. A relayer fee pairs with it by the posting's bound hash and the leaf it
+    ///         inserts.
     function completePosting(
         IDarkPool.PostingTerms calldata,
         uint256,

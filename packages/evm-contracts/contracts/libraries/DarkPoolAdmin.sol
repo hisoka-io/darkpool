@@ -671,8 +671,9 @@ library DarkPoolAdmin {
     }
 
     /// @dev DarkPool.completePosting. `args` is (PostingTerms, value, Posting). Closes the escrow, checks the posting
-    ///      over the escrow's own terms, then completes and inserts the leaf. Returns the posting's bound hash and its
-    ///      core, the record a relayer fee pairs with.
+    ///      over the escrow's own terms, then completes and inserts the leaf. Returns the posting's bound hash and the
+    ///      leaf, the record a relayer fee pairs with: anyone may pay another value into the same core on the same
+    ///      terms, so only the leaf names the payment the fee is for.
     function completePosting(
         bytes calldata args,
         DarkPool.PostingStorage storage $,
@@ -697,7 +698,7 @@ library DarkPoolAdmin {
             revert DarkPool.VerifierUnset(CIRCUIT_POSTING);
         _requirePosting(params, t.core, p, 0, verifier, cs);
         _completeOne(tree, leaf, t.core, t.assetId, p.publicInputs, value);
-        return (uint256(p.publicInputs[0]), t.core);
+        return (uint256(p.publicInputs[0]), uint256(leaf));
     }
 
     /// @dev DarkPool.refundPosting. `args` is (PostingTerms, value). Pays the escrowed value of the escrowed asset to

@@ -63,14 +63,13 @@ uint256 constant STATEMENT_LENGTHS = 12 |
     (22 << 96);
 
 /// @dev Byte c is the statement word that keys a relayer fee's pairing with an action of circuit c: a deposit's output
-///      leaf (word 3), a posting's core (word 3), otherwise the first input nullifier (withdraw word 8; transfer, join
-///      and split word 6).
+///      leaf (word 3), otherwise the first input nullifier (withdraw word 8; transfer, join and split word 6). A
+///      posting's byte is 0: its statement carries no leaf, and a completion pairs by the leaf it inserts.
 uint256 constant PAIRING_KEY_WORDS = 3 |
     (8 << 8) |
     (6 << 16) |
     (6 << 24) |
     (6 << 32) |
-    (3 << 40) |
     (3 << 64) |
     (8 << 72) |
     (6 << 80) |

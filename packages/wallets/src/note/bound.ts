@@ -224,7 +224,7 @@ export function swapActionParams(): string {
 }
 
 // intent_hash of a fee withdraw. pairedKey is the paired action's first input nullifier; for a deposit, which spends
-// nothing, its output leaf; for a posting, which has no leaf until a payer pays, its posted core. The bound hash
+// nothing, its output leaf; for a completed posting, the leaf it inserts. The bound hash
 // alone is shared by any action another prover builds with the same context words, the key is not.
 export function feeIntentHash(
   pairedBoundHash: bigint,
