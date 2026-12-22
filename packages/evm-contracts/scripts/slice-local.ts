@@ -7,6 +7,7 @@
  */
 import { ethers } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
+import type { TransactionReceipt } from "ethers";
 import type { ProofData } from "@hisoka/prover";
 import { proveComplianceKey } from "@hisoka/prover";
 import { Fr, newSeededTree } from "@hisoka/wallets";
@@ -256,6 +257,17 @@ async function poolError(
   }
 }
 
+/** The receipt of a sent transaction, reverted or not; a loaded node returns the hash before it has mined it. */
+async function minedReceipt(hash: string): Promise<TransactionReceipt> {
+  const deadline = Date.now() + RECEIPT_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const receipt = await ethers.provider.getTransactionReceipt(hash);
+    if (receipt !== null) return receipt;
+    await new Promise((resolve) => setTimeout(resolve, RECEIPT_POLL_MS));
+  }
+  throw new SliceError(`${hash} is not mined after ${RECEIPT_TIMEOUT_MS} ms`);
+}
+
 /** Sends the broken withdraw as a mined transaction and returns the pool's error. */
 async function sendBroken(
   rp: RealProofPool,
@@ -313,8 +325,7 @@ async function sendBroken(
     data,
     gasLimit,
   });
-  const receipt = await ethers.provider.getTransactionReceipt(hash);
-  if (receipt === null) throw new SliceError(`no receipt for ${hash}`);
+  const receipt = await minedReceipt(hash);
   if (receipt.status !== 0)
     throw new SliceError(`the pool mined the ${kind} break`, EXIT.accepted);
   console.log(`    mined and reverted, gas ${receipt.gasUsed}`);
