@@ -16,7 +16,7 @@ import {
   ZeroAddress,
   ZeroHash,
 } from "ethers";
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "@hisoka/wallets";
 import {
   addressGenerationKey,
   type AddressGenerationKey,
@@ -89,8 +89,8 @@ export interface ProvedStatement {
 }
 
 /**
- * Proving, injected so the runtime stays free of bb.js: the embedder wires `@hisoka/prover` (or a remote prover it
- * trusts with the witness) to these.
+ * Proving, injected so the runtime stays free of any proving backend: the embedder wires `@hisoka/prover` (or a remote
+ * prover it trusts with the witness) to these.
  */
 export interface ClientProver {
   deposit(witness: DepositWitness): Promise<ProvedStatement>;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TREE_DEPTH } from "@hisoka/wallets";
-import type { Note } from "@hisoka/wallets/note";
+import { FR_MODULUS, GENERATOR as G, type Note } from "@hisoka/wallets/note";
 import { ProofInputError } from "../errors.js";
 import {
   KEY_OWNER_KEYSTORE,
@@ -10,10 +10,6 @@ import {
   type Spender,
 } from "../notes.js";
 
-const G = {
-  x: 1n,
-  y: 17631683881184975370165255887551781615748388533673675138860n,
-};
 const NOTE: Note = {
   noteVersion: 1n,
   assetId: 1n,
@@ -83,6 +79,35 @@ describe("note prover inputs", () => {
     await expect(
       withdraw({ change: { ...OUT, note: { ...NOTE, value: 1n << 128n } } }),
     ).rejects.toThrow(/u128/);
-    await expect(withdraw({ recipient: -1n })).rejects.toThrow(/negative/);
+    const negative = withdraw({ recipient: -1n });
+    await expect(negative).rejects.toBeInstanceOf(ProofInputError);
+    await expect(negative).rejects.toThrow(/recipient is negative/);
+  });
+
+  it("refuses a key outside the prime-order subgroup and names it without its value", async () => {
+    const keyed = (over: Partial<Spender>) =>
+      proveWithdraw({
+        context: CONTEXT,
+        recipient: 1n,
+        withdrawValue: 1n,
+        spender: { ...SPENDER, ...over },
+        input: { note: NOTE, index: 1n, path: PATH },
+        change: OUT,
+      });
+    // The identity, the point of order 2, and the generator plus that point.
+    const small = { x: FR_MODULUS - 1n, y: 0n };
+    const mixed = { x: FR_MODULUS - G.x, y: FR_MODULUS - G.y };
+    for (const bad of [{ x: 1n, y: 0n }, small, mixed, { x: 5n, y: 5n }])
+      for (const name of ["ak", "cMint"] as const) {
+        const attempt = keyed({ [name]: bad });
+        await expect(attempt).rejects.toBeInstanceOf(ProofInputError);
+        await expect(attempt).rejects.toThrow(
+          name === "ak" ? /: ak is not a key/ : /: c_mint is not a key/,
+        );
+      }
+    const secret = FR_MODULUS + 12345n;
+    const attempt = keyed({ nk: secret });
+    await expect(attempt).rejects.toThrow(/nk is not below the field order/);
+    await expect(attempt).rejects.not.toThrow(secret.toString());
   });
 });

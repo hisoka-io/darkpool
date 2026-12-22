@@ -1,8 +1,8 @@
 // Off-chain copy of the keystore tree, rebuilt from the contract's (slot, leaf) events. MUST fold exactly like Noir
 // circuits/shared/src/keystore.nr sparse_root: empty leaf 0, node = Poseidon2([left, right, level]) (untagged).
 
-import { poseidon2Hash } from "@aztec/foundation/crypto";
-import { Fr } from "@aztec/foundation/fields";
+import { poseidon2Hash } from "../crypto/Poseidon.js";
+import { Fr } from "../crypto/fields.js";
 import { EMPTY_ROOT, KS_DEPTH } from "./constants.js";
 import { KeystoreInputError } from "./errors.js";
 import { assertField, assertSlot } from "./leaf.js";

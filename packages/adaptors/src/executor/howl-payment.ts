@@ -116,23 +116,23 @@ export interface HowlWithdrawProfile {
 }
 
 /**
- * `withdraw`: proof length read from the `WithdrawVerifier` (LOG_N 14); frames rounded up from the highest
- * traced on the Arbitrum Sepolia pool at leaves 28 to 31 with the earlier LOG_N 15 verifier: pay 1,027,697,
- * withdraw 879,320. The LOG_N 14 verifier is cheaper, so those frames still bound it.
+ * `withdraw`: a Groth16 proof is A (128) + B (256) + C (128) bytes in the EIP-2537 encoding. Frames are rounded up
+ * from the highest traced on the Arbitrum Sepolia pool at leaves 28 to 31 with an UltraHonk verifier: pay 1,027,697,
+ * withdraw 879,320. These are the UltraHonk figures, carried over until a full action is traced on the Groth16 pool.
  */
 export const HOWL_WITHDRAW_PROFILE: HowlWithdrawProfile = {
-  proofBytes: 8_000,
+  proofBytes: 512,
   payFrameGas: 1_030_000n,
   withdrawFrameGas: 880_000n,
 };
 
 /**
- * `withdrawMultisig`: proof length read from the deployed `WithdrawMultisigVerifier` (LOG_N 15). The standard
- * frames were traced with a LOG_N 15 withdraw verifier; the multisig frames equal those within proof-dependent
- * noise (tens of gas either way, since proof bytes differ per proof), far inside their headroom, so they bound it.
+ * `withdrawMultisig`: the same 512-byte Groth16 proof as `withdraw`, so the multisig profile matches it. The
+ * multisig frames equal the standard frames within proof-dependent noise (tens of gas either way, since proof bytes
+ * differ per proof), far inside their headroom, so they bound it.
  */
 export const HOWL_WITHDRAW_MULTISIG_PROFILE: HowlWithdrawProfile = {
-  proofBytes: 8_384,
+  proofBytes: 512,
   payFrameGas: 1_030_000n,
   withdrawFrameGas: 880_000n,
 };

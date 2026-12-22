@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "@hisoka/wallets";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import type { ChainConfig, ConfirmationPolicy } from "../config.js";
 import { describeCause } from "../errors.js";
@@ -24,7 +24,7 @@ export interface TreeState {
   readonly block: BlockRef;
 }
 
-/** The pool's compliance key: a Grumpkin point and its version. */
+/** The pool's compliance key: a Jubjub point and its version. */
 export interface ComplianceKeyAt {
   readonly x: bigint;
   readonly y: bigint;
@@ -191,7 +191,7 @@ function field(value: unknown, what: string): Fr {
     return invalidResponse(
       what,
       value,
-      `is not a BN254 field element: ${describeCause(cause)}`,
+      `is not a BLS12-381 scalar field element: ${describeCause(cause)}`,
     );
   }
 }

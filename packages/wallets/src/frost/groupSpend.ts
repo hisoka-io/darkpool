@@ -21,7 +21,7 @@ import {
   GRUMPKIN_ORDER,
   challenge,
   fixedBase,
-  isOnCurve,
+  isValidKey,
   schnorrVerify,
 } from "../note/grumpkin.js";
 import { keyOwner } from "../note/note.js";
@@ -110,7 +110,8 @@ export function groupSpendSigningMessage(m: bigint): Uint8Array {
 /**
  * Coordinator: turns the quorum's aggregate over `key.authority` into the circuit's signature and checks it. Throws
  * `BAD_SIGNATURE` when it does not verify under `AK_d` (fewer than a quorum, a wrong share or a wrong message), and
- * `null` comes back only for a response outside (0, p), which the circuit cannot carry: run a fresh round.
+ * `null` comes back only for a response that is zero mod the group order, which the circuit refuses: run a fresh
+ * round.
  */
 export async function groupSpendSignature(
   key: GroupSpendKey,
@@ -118,10 +119,10 @@ export async function groupSpendSignature(
   aggregate: Signature<AffinePoint>,
 ): Promise<SchnorrSignature | null> {
   const { R, z } = aggregate;
-  if (!isOnCurve(R) || z < 0n || z >= GRUMPKIN_ORDER)
+  if (!isValidKey(R) || z < 0n || z >= GRUMPKIN_ORDER)
     throw new GroupError(
       "MALFORMED",
-      "the aggregate is not a Grumpkin signature",
+      "the aggregate's R is not a key of the prime-order subgroup or its z is not below the group order",
     );
   const zd = tweakResponse(z, await challenge(R, key.authority, m), key.ra);
   if (zd === null) return null;

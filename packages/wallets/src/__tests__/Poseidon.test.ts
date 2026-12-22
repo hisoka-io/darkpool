@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { Fr } from "@aztec/foundation/fields";
 import { Poseidon } from "../crypto/Poseidon";
-import { toFr, addressToFr } from "../crypto/fields";
+import { Fr, toFr, addressToFr } from "../crypto/fields";
+import { BASE_VECTORS } from "./helpers/baseVectors";
 
 describe("Cryptographic Primitives", () => {
   describe("toFr", () => {
@@ -44,12 +44,21 @@ describe("Cryptographic Primitives", () => {
     });
 
     it("should produce a known hash output", async () => {
-      const input = [toFr(1), toFr(2)];
-      const expectedHash = new Fr(
-        0x038682aa1cb5ae4e0a3f13da432a95c77c5c111f6f030faf9cad641ce1ed7383n,
+      const known = BASE_VECTORS.sponge.find(
+        (v) => v.tag === "0x0" && v.inputs.length === 2,
+      )!;
+      expect(known.inputs.map(BigInt)).toEqual([1n, 2n]);
+      const actualHash = await Poseidon.hash([toFr(1), toFr(2)]);
+      expect(actualHash.toString()).toBe(known.hash);
+      expect((await Poseidon.hashScalar(toFr(1))).toString()).toBe(
+        BASE_VECTORS.sponge.find(
+          (v) => v.tag === "0x0" && v.inputs.length === 1,
+        )!.hash,
       );
-      const actualHash = await Poseidon.hash(input);
-      expect(actualHash.equals(expectedHash)).toBe(true);
+    });
+
+    it("refuses an empty input", async () => {
+      await expect(Poseidon.hash([])).rejects.toThrow(/at least one input/);
     });
 
     it("should not collide on random inputs", async () => {

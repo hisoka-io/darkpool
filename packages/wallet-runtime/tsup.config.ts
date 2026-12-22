@@ -11,5 +11,5 @@ export default defineConfig({
   dts: true,
   sourcemap: true,
   clean: true,
-  external: [/^@hisoka\//, /^@aztec\//, /^@zk-kit\//],
+  external: [/^@hisoka\//, /^@zk-kit\//],
 });

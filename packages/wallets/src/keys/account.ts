@@ -40,6 +40,13 @@ function nonZero(value: bigint, role: string): bigint {
   return value;
 }
 
+// A scalar is a key only when it is non-zero modulo the group order: L, 2L, ... 8L are below r and act as zero.
+function nonZeroScalar(value: bigint, role: string): bigint {
+  if (modOrder(value) === 0n)
+    throw new KeyTreeError(`${role} derived to zero modulo the group order`);
+  return value;
+}
+
 /**
  * Reads every note of the account, sees its spends (holds `nk`) and its sent history (holds `ovk`); cannot sign.
  * Every tier below is a plain object holding exactly its listed fields: nothing that signs (`ask`), registers a
@@ -71,7 +78,7 @@ export interface AddressGenerationKey {
   readonly dk: bigint;
 }
 
-/** Opens payments to one address only: its view scalar (as the x-only scalar below p) and the address itself. Never
+/** Opens payments to one address only: its view scalar (reduced mod q) and the address itself. Never
  *  handed out with `dk`, which together with `vd` gives the account's `v`. */
 export interface AddressViewingKey {
   readonly address: PaymentAddress;
@@ -130,9 +137,9 @@ export async function addressTweaks(
 ): Promise<AddressTweaks> {
   const words = indexWords(dk, at);
   return {
-    ra: nonZero(await kdf(KEY_LABELS.DIV_AK, words), "ra_d"),
-    rn: nonZero(await kdf(KEY_LABELS.DIV_NK, words), "rn_d"),
-    rv: nonZero(await kdf(KEY_LABELS.DIV_V, words), "rv_d"),
+    ra: nonZeroScalar(await kdf(KEY_LABELS.DIV_AK, words), "ra_d"),
+    rn: nonZeroScalar(await kdf(KEY_LABELS.DIV_NK, words), "rn_d"),
+    rv: nonZeroScalar(await kdf(KEY_LABELS.DIV_V, words), "rv_d"),
   };
 }
 
@@ -309,8 +316,8 @@ export async function addressAuthority(
   return tweak(key.AK, (await addressTweaks(key.dk, at)).ra, "ra_d");
 }
 
-/** The nullifier scalar a spend of a note at `at` proves: `nk + rn_d mod q`, below p (`accountNullifierScalar`, the
- *  one witness rule for both owner kinds). */
+/** The nullifier scalar a spend of a note at `at` proves: `nk + rn_d mod q` (`accountNullifierScalar`, the one witness
+ *  rule for both owner kinds). */
 export async function addressNullifierScalar(
   fvk: FullViewingKey,
   at: AddressIndex,
@@ -319,7 +326,7 @@ export async function addressNullifierScalar(
   return accountNullifierScalar(fvk.nk, rn);
 }
 
-/** `v_d` of the address at `at` as the x-only scalar below p: what unwraps a payment's CEK under its tag. */
+/** `v_d` of the address at `at`, reduced mod q: what unwraps a payment's CEK under its tag. */
 export async function addressViewScalar(
   ivk: { readonly v: bigint; readonly dk: bigint },
   at: AddressIndex,
@@ -402,8 +409,8 @@ async function deriveFullViewingKey(
 ): Promise<FullViewingKey> {
   return {
     AK,
-    nk: nonZero(await kdf(KEY_LABELS.NK, [accountRoot]), "nk"),
-    v: nonZero(await kdf(KEY_LABELS.IVK, [accountRoot]), "v"),
+    nk: nonZeroScalar(await kdf(KEY_LABELS.NK, [accountRoot]), "nk"),
+    v: nonZeroScalar(await kdf(KEY_LABELS.IVK, [accountRoot]), "v"),
     dk: await kdf(KEY_LABELS.DK, [accountRoot]),
     int: await kdf(KEY_LABELS.INT, [accountRoot]),
     ovk: await kdf(KEY_LABELS.OVK, [accountRoot]),
@@ -440,7 +447,7 @@ export class SpendingKey {
   /** Account `k` of the root secret: `account_k = H_ACCOUNT([sk_root, k])`, each key a keyed hash below it. */
   static async derive(skRoot: bigint, account: bigint): Promise<SpendingKey> {
     const root = await kdf(KEY_LABELS.ACCOUNT, [skRoot, account]);
-    const ask = nonZero(await kdf(KEY_LABELS.ASK, [root]), "ask");
+    const ask = nonZeroScalar(await kdf(KEY_LABELS.ASK, [root]), "ask");
     const recoveryRoot = await kdf(KEY_LABELS.RECOVERY_ROOT, [root]);
     const fvk = await deriveFullViewingKey(root, await fixedBase(ask));
     return new SpendingKey(account, root, ask, recoveryRoot, fvk);
@@ -451,7 +458,7 @@ export class SpendingKey {
    * `rs_d = H_DIV_RECOVERY([rs_root, chainId, pool, d, accountId])`, from the recovery root beside `ask`. The key form
    * and each account form of one index, one index on two chains and one index on two deployments of one chain get
    * unrelated seeds, so no one-time key ever signs for two payout domains. Hashes only: no curve value derives from
-   * it, so a Grumpkin discrete log does not reach it.
+   * it, so a discrete log on the key curve does not reach it.
    */
   async #recoverySeed(pool: string, at: AddressIndex): Promise<bigint> {
     if (at.d < 0n) throw new KeyTreeError(`address index ${at.d} is negative`);
@@ -572,7 +579,7 @@ export class SpendingKey {
       throw new KeyTreeError("signed message must be an element of Fr");
     const askD =
       options.at === undefined
-        ? this.#ask
+        ? modOrder(this.#ask)
         : modOrder(
             this.#ask +
               (await addressTweaks(this.fullViewingKey.dk, options.at)).ra,
@@ -580,9 +587,9 @@ export class SpendingKey {
     const AK = await mulBaseModOrder(askD, "ask_d");
     const auxRand = options.auxRand ?? freshAuxRand();
     for (let attempt = 0n; attempt < MAX_SIGN_ATTEMPTS; attempt++) {
-      const nonce = nonZero(
+      const nonce = nonZeroScalar(
         await kdf(KEY_LABELS.SIGN_NONCE, [
-          askD % FR_MODULUS,
+          askD,
           AK.x,
           AK.y,
           message,
@@ -594,10 +601,10 @@ export class SpendingKey {
       const R = await fixedBase(nonce);
       const e = await challenge(R, AK, message);
       const z = (nonce + e * askD) % GRUMPKIN_ORDER;
-      if (z !== 0n && z < FR_MODULUS) return { AK, R, z };
+      if (z !== 0n) return { AK, R, z };
     }
     throw new KeyTreeError(
-      `no response in (0, p) in ${MAX_SIGN_ATTEMPTS} attempts`,
+      `no non-zero response in ${MAX_SIGN_ATTEMPTS} attempts`,
     );
   }
 
@@ -613,7 +620,7 @@ export class SpendingKey {
 /** FROST signing under address `d`: the quorum answers for the group key with the challenge over `AK_d`, and the
  *  aggregator adds `e * ra_d` (the BIP 341 tweak applied to RFC 9591 FROST). Safe only with RFC 9591 round-one
  *  nonces, committed before the challenge exists and used once; a single-key signer uses `SpendingKey.sign`. Null
- *  when the response leaves (0, p), which the circuit's field-element `z` cannot carry: sign again. Refuses a zero
+ *  when the response is zero modulo the group order, which the circuit refuses: sign again. Refuses a zero
  *  tweak: the quorum never answers for the raw group key, which has no address viewing or nullifier key of its own,
  *  so no payment request, posting or spend is ever authorised under it and no public payer is led to pay it. */
 export function tweakResponse(z: bigint, e: bigint, ra: bigint): bigint | null {
@@ -622,11 +629,11 @@ export function tweakResponse(z: bigint, e: bigint, ra: bigint): bigint | null {
       "refusing to sign for the raw group key: sign under an issued address's AK_d",
     );
   const zd = modOrder(z + e * ra);
-  return zd !== 0n && zd < FR_MODULUS ? zd : null;
+  return zd !== 0n ? zd : null;
 }
 
 const FIELD_BYTES = 32;
-const TOP_BYTE_MASK = 0x3f;
+const TOP_BYTE_MASK = 0x7f;
 const MAX_SAMPLE_ATTEMPTS = 64;
 
 function sampleBelowP(what: string): bigint {

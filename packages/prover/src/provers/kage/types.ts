@@ -1,65 +1,30 @@
-import type { AffinePoint, Note, SchnorrSignature } from "@hisoka/wallets/note";
 import type {
-  PaymentOutput,
-  SpendContext,
-  SpendKeystore,
-} from "../../notes.js";
+  SelfOutputWitness,
+  SwapFeeWitness,
+  SwapSpendWitness,
+} from "@hisoka/wallets/tx";
+import type { SpendContext } from "../../notes.js";
 
 /** One party's input and its spend authority, signed over that party's side of the swap. */
-export interface SwapSpend {
-  noteIn: Note;
-  ak: AffinePoint;
-  nk: bigint;
-  /** The input owner's third word: `R_d` for a key owner, `W_d` for an account owner. */
-  ownerTag: bigint;
-  keystore: SpendKeystore;
-  cMint: AffinePoint;
-  index: bigint;
-  path: readonly bigint[];
-  signature: SchnorrSignature;
-}
+export type SwapSpend = SwapSpendWitness;
 
 /** A self output: the note, its ephemeral scalar and, for an account owner, the blind of its owner. */
-export interface SwapOutput {
-  note: Note;
-  eph: bigint;
-  blind: bigint;
-}
+export type SwapOutput = SelfOutputWitness;
 
-/**
- * One side's solver fee: a payment the settle mints, without a memo, in the asset that side gives, to the payee its
- * signed terms name. Its value and payee enter that side's terms commitment.
- */
-export type SwapFee = Omit<PaymentOutput, "memo">;
+/** One side's solver fee: a payment without a memo, in the asset that side gives, minted by that side's own proof. */
+export type SwapFee = SwapFeeWitness;
 
-export interface SwapIntentInputs {
-  context: SpendContext;
-  spend: SwapSpend;
-  giveValue: bigint;
-  change: SwapOutput;
-  received: SwapOutput;
-}
-
-export interface SwapIntentProof {
-  proof: Uint8Array;
-  proofAsFields: string[];
-  publicInputs: string[];
-  vkAsFields: string[];
-  vkHash: string;
-  /** Always true: an intent proof that fails local verification is never returned (`UnverifiedIntentProofError`). */
-  verified: true;
-}
-
-export interface SwapSettleInputs {
-  context: SpendContext;
-  intent: SwapIntentProof;
-  takerMinReturn: bigint;
-  takerSalt: bigint;
-  takerFee: SwapFee;
-  spend: SwapSpend;
-  makerMinReturn: bigint;
-  makerSalt: bigint;
-  makerFee: SwapFee;
-  received: SwapOutput;
-  change: SwapOutput;
+/** One side of a swap. Both traders prove this one statement, each about their own note. */
+export interface SwapSideInputs {
+  readonly context: SpendContext;
+  readonly spend: SwapSpend;
+  /** What the other side receives; the fee and the change come on top of it out of the input note. */
+  readonly giveValue: bigint;
+  /** Shared by both sides of one order, fresh and non-zero per order: it hides the assets and amounts of the legs. */
+  readonly salt: bigint;
+  /** Zero for an open order, or the nullifier of the only side this one may settle with. */
+  readonly partner: bigint;
+  readonly change: SwapOutput;
+  readonly received: SwapOutput;
+  readonly fee: SwapFee;
 }

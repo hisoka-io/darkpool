@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields";
 import { taggedHash } from "../note/sponge";
 import { TAG } from "../note/tags";
 import { FR_MODULUS } from "../note/grumpkin";

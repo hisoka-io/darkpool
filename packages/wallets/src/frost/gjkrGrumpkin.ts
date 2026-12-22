@@ -1,15 +1,15 @@
-// Per-party GJKR DKG on Grumpkin for FROST-GRUMPKIN-POSEIDON2-v1 groups (Gennaro, Jarecki, Krawczyk, Rabin,
+// Per-party GJKR DKG on Jubjub's prime-order subgroup for FROST-GRUMPKIN-POSEIDON2-v1 groups (Gennaro, Jarecki, Krawczyk, Rabin,
 // "Secure Distributed Key Generation for Discrete-Log Based Cryptosystems", J. Cryptology 20(1), 2007, Fig. 2):
 // phase 1 Pedersen VSS fixes QUAL before any a_i0 * G is public, phase 2 extracts the Feldman values. A phase-2
 // cheater aborts the run and is named (no secret is reconstructed). Each extracted a_i0 carries a Schnorr proof of
 // possession bound to the group context (RFC 9591 Appendix C PoP). Pending outside cryptographer review.
 
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import {
   AffinePoint,
   GENERATOR,
   GRUMPKIN_ORDER,
-  isOnCurve,
+  isValidKey,
 } from "../note/grumpkin.js";
 import { taggedHash } from "../note/sponge.js";
 import {
@@ -18,11 +18,11 @@ import {
   grumpkinCiphersuite as cs,
 } from "./ciphersuites/grumpkin.js";
 
-// Noir std::hash::derive_generators("hisoka.howl.gjkr.h".as_bytes(), 0): barretenberg hash-to-curve, so nobody
-// knows log_G(H). Pinned by Noir fixtures gjkr_h_is_the_derived_generator.
+// Try and increment, so nobody knows log_G(H): the first counter byte i for which keccak256("hisoka.howl.gjkr.h" || i)
+// mod r is the x of a curve point; that point with its even y, times the cofactor 8.
 export const GJKR_H: AffinePoint = {
-  x: 0x212853690fd6e477555fa74ff8f9a4bd55b8cb134af1748c0ccab9baf530e125n,
-  y: 0x0b40d25aa1a7f4278c4417cd5b47f9c98246756c42d46a403600008ca2668787n,
+  x: 0x2224256258b8f2e3ea5552cb6415e781b7437e2b41f1fe43f01c0570b9e2d03cn,
+  y: 0x359f6d324e1a780b7689f82d18b1291e0f8281f2e75ec0c4366d020048fdf480n,
 };
 
 export class GjkrError extends Error {
@@ -110,9 +110,9 @@ export function evalInExponent(
   return acc;
 }
 
-// isOnCurve rejects (0, 0), the identity encoding, so a well-formed vector holds t non-identity points.
+// t points of the prime-order subgroup, none the identity.
 function wellFormed(points: AffinePoint[], t: number): boolean {
-  return points.length === t && points.every(isOnCurve);
+  return points.length === t && points.every(isValidKey);
 }
 
 /** Phase 1, dealer: Pedersen-commit f and f', one private share pair per participant (self included). */
@@ -225,7 +225,7 @@ export async function gjkrVerifyPop(
   t: number,
   context: bigint,
 ): Promise<boolean> {
-  if (!wellFormed(reveal.feldman, t) || !isOnCurve(reveal.pop.R)) return false;
+  if (!wellFormed(reveal.feldman, t) || !isValidKey(reveal.pop.R)) return false;
   if (reveal.pop.z < 0n || reveal.pop.z >= GRUMPKIN_ORDER) return false;
   const e = await popChallenge(
     reveal.dealer,
@@ -342,7 +342,7 @@ export interface GjkrTranscriptView {
 const LIMB = 1n << 128n;
 const byId = (x: bigint, y: bigint): number => (x < y ? -1 : x > y ? 1 : 0);
 
-// Scalars live below q, which exceeds p: absorb them as two 128-bit limbs so every one is a canonical field word.
+// A scalar is absorbed as two 128-bit limbs.
 function scalarWords(k: bigint): bigint[] {
   return [k / LIMB, k % LIMB];
 }

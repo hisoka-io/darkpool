@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import { Poseidon } from "../crypto/Poseidon.js";
 
 export class LeanIMT {

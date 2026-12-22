@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import { AbiCoder, keccak256, toUtf8Bytes } from "ethers";
 import { FR_MODULUS } from "./grumpkin.js";
 import { taggedHash } from "./sponge.js";

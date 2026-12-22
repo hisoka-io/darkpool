@@ -14,21 +14,17 @@
     }
   },
   "scripts": {
-    "clean": "rm -rf dist src/generated *.tsbuildinfo",
-    "build": "node ./scripts/compile_circuit.js && node ./scripts/generate_verifier.js && tsup",
+    "clean": "rm -rf dist *.tsbuildinfo",
+    "build": "tsup",
     "test": "vitest run",
-    "test:native": "KAGE_NATIVE=1 vitest run src/__tests__/kageRecursion.native.test.ts",
     "lint": "eslint 'src/**/*.ts'",
-    "gen-verifier": "node ./scripts/generate_verifier.js",
     "lint:fix": "eslint 'src/**/*.ts' --fix",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json"
   },
   "dependencies": {
-    "@aztec/bb.js": "5.3.0",
-    "@aztec/foundation": "2.1.11",
+    "@hisoka/circuits-circom": "workspace:*",
     "@hisoka/howl-protocol": "workspace:*",
-    "@hisoka/wallets": "workspace:*",
-    "@noir-lang/noir_js": "1.0.0"
+    "@hisoka/wallets": "workspace:*"
   },
   "author": "hisoka-io",
   "license": "Apache-2.0",

@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "@hisoka/wallets";
 import { getAddress, isAddress } from "ethers";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import { WalletRuntimeError } from "../errors.js";
@@ -83,7 +83,7 @@ export interface PreparedPoolCall {
   readonly commitments: readonly Fr[];
 }
 
-const BN254_FR = Fr.MODULUS;
+const FR_MODULUS = Fr.MODULUS;
 const WORD = /^0x[0-9a-fA-F]{64}$/;
 const UINT64_MAX = (1n << 64n) - 1n;
 const UINT256_MAX = (1n << 256n) - 1n;
@@ -96,9 +96,9 @@ function canonicalWord(value: string, what: string): bigint {
   if (!WORD.test(value))
     mismatch(`${what} is not a 32-byte hex word`, { what, value });
   const word = BigInt(value);
-  if (word >= BN254_FR)
+  if (word >= FR_MODULUS)
     mismatch(
-      `${what} is not below the BN254 scalar field modulus, which the pool refuses`,
+      `${what} is not below the scalar field modulus, which the pool refuses`,
       {
         what,
         value,

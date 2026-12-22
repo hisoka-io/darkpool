@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import { Poseidon } from "../crypto/Poseidon.js";
 import type { LeanIMT } from "../merkle/LeanIMT.js";
 import { newSeededTree } from "../merkle/genesis.js";

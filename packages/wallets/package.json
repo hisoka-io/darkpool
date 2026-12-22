@@ -67,7 +67,6 @@
   "author": "hisoka-io",
   "license": "Apache-2.0",
   "devDependencies": {
-    "@noble/curves": "1.9.1",
     "@types/node": "^24.10.0",
     "tsup": "^8.5.1",
     "typescript": "5.9.2",
@@ -78,6 +77,7 @@
   "dependencies": {
     "@hisoka/howl-protocol": "workspace:*",
     "@aztec/foundation": "2.1.11",
+    "@noble/curves": "1.9.1",
     "ethers": "^6.15.0"
   }
 }

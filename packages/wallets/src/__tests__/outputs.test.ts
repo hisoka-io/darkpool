@@ -53,14 +53,14 @@ describe("outputs minted off circuit", () => {
       MEMO,
     );
     expect(paid.leaf).toBe(
-      0x222a28a4b053771ebbfc8109a03d8dc8b519a78e8b3d5696e848b24b082c2d42n,
+      0x6d0d72b532639412d9b40f5dc98e630e19a4ed0954f049fc87a0f81e1d9c2c5fn,
     );
     expect(paid.cekWrap).toBe(
-      0x06968438cfa3b83f544af27f20bd8b27fe1d68e3b2a5a0c197cd4af19117b576n,
+      0x6413231757465ed3dd8cce3527a8b7650e6e7e9f515f77ca3aab06cf027e4604n,
     );
     expect([paid.ciphertext[0], paid.ciphertext[6]]).toEqual([
-      0x1fc53e3357e2cb91d07e045606e180b1f4953199fce850bc68173bd533de1d04n,
-      0x05449c3777243b43b23d1883c142af46ac634adc984843c2fc79e7cb18815747n,
+      0x3340a31b043f813b0b436680a6eed51f084d7957cb8715e827461fc71f7f7cf5n,
+      0x5e13bc31dcbb63fa9b5d6243858398ff86f0f3ef76e7e27509ba0840764de297n,
     ]);
     expect(paid.tag).toBe(payee.viewX);
     await expect(
@@ -83,11 +83,11 @@ describe("outputs minted off circuit", () => {
       value: 100n,
     });
     expect(minted.leaf).toBe(
-      0x030f7e7769f5732e8833acd1f9ea6be98a2cc677cc3c355c934551ea8fa2b870n,
+      0x5bba06c2ebfe9de4be006d995b5e5b040d682755dcf5b2d4f43adaf252a0f232n,
     );
     expect([minted.ciphertext[0], minted.ciphertext[4]]).toEqual([
-      0x187e84ebcf8d6d1e22101a3e0389416c99e87d025bc9f1a11ec66bc59c2b57fen,
-      0x239f8846f2ff952d9604192f371b1906aeda691c7a84821f350ed087dfcb8e72n,
+      0x17c68dd07f6d0058f5a7c36012a691164b1b08c2e8f102cd00a674fb75b4a2cen,
+      0x2088770fd24f4d1278a760d08c1096c04a1059f47aeb097528796fef6d719ce9n,
     ]);
     await expect(
       mintSelfOutput(CHANGE_EPH, C, 0n, nkX, 0n, { assetId: ASSET, value: 1n }),

@@ -15,6 +15,8 @@ export interface Ciphersuite<G> {
   scalarMul(k: bigint, p: G): G;
   negate(p: G): G;
   eq(a: G, b: G): boolean;
+  /** Whether a received element is a usable key, share or commitment. Absent when every encodable element is. */
+  isValidElement?(p: G): boolean;
 
   readonly order: bigint;
 

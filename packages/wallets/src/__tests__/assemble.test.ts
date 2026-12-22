@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields";
 import { keccak256 } from "ethers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { newSeededTree } from "../merkle/genesis";
@@ -114,7 +114,7 @@ const AT: PoolBinding = {
   expiry: 0n,
 };
 
-/** The first address index whose nullifier scalar nk + rn_d passes q, so the witness is its reduction mod q. */
+/** The first address index whose sum nk + rn_d passes r: its witness is the sum mod q, and the sum mod r is wrong. */
 async function wrappedIndex(s: SpendingKey): Promise<bigint> {
   for (let d = 0n; d < 64n; d++) {
     const { rn } = await addressTweaks(s.fullViewingKey.dk, {
@@ -122,7 +122,7 @@ async function wrappedIndex(s: SpendingKey): Promise<bigint> {
       d,
       account: null,
     });
-    if (s.fullViewingKey.nk + rn >= GRUMPKIN_ORDER) return d;
+    if (s.fullViewingKey.nk + rn >= FR_MODULUS) return d;
   }
   throw new Error("no wrapping address in the first 64 indexes");
 }
@@ -267,7 +267,7 @@ describe("spend assembly", () => {
     expect(w.handle).toBe(0n);
   });
 
-  it("pays an address whose nullifier scalar wraps past q; the payee spends it with the scalar reduced mod q", async () => {
+  it("pays an address whose nullifier scalar wraps past r; the payee spends it with the scalar reduced mod q", async () => {
     const view = chain.view();
     const memo: [bigint, bigint] = [0x6d656d6fn, 1n];
     const t = await assembleTransfer({
@@ -340,7 +340,7 @@ describe("spend assembly", () => {
       account: null,
     });
     const sum = bob.fullViewingKey.nk + rn;
-    expect(sum >= GRUMPKIN_ORDER).toBe(true);
+    expect(sum >= FR_MODULUS).toBe(true);
     const out = await assembleWithdraw({
       spending: bob,
       at: AT,
@@ -351,10 +351,7 @@ describe("spend assembly", () => {
       recipient: "0x00000000000000000000000000000000000000c3",
       intentHash: `0x${"00".repeat(32)}`,
     });
-    const reduced = sum - GRUMPKIN_ORDER;
-    expect(out.witness.spender.nk).toBe(
-      reduced < FR_MODULUS ? reduced : GRUMPKIN_ORDER - reduced,
-    );
+    expect(out.witness.spender.nk).toBe(sum % GRUMPKIN_ORDER);
     expect((await fixedBase(out.witness.spender.nk)).x).toBe(bWrap.address.nkX);
     expect((await fixedBase(sum % FR_MODULUS)).x).not.toBe(bWrap.address.nkX);
     expect(out.witness.spender.ak).toEqual(bWrap.address.authority);

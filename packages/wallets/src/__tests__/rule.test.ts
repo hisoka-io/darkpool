@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import {
   FR_MODULUS,
   RULE_CARRY,
@@ -15,11 +15,11 @@ import {
 
 // Same vectors in Noir shared rule.nr and evm note-lib.test.ts.
 const KAT_TIMELOCK =
-  0x1403beee5af1d04509a9463e56d956a64b11b420d52cff8e062410828d6ccc29n;
+  0x5df36978a49771ef95b2a8b6172d9c194d6fcb5519e34beee7a2e48b9bd10620n;
 const KAT_FULL_WIDTH =
-  0x266d1d0f3e6f9cb0c7d9c32a2504ea7b38a9d9690d73953a5570bd0ca557eae0n;
+  0x32d652b19be57dd255db5fc73d7da554c2b58729e3a48ce925f4df49f35d188fn;
 const KAT_HTLC =
-  0x2f25c6e44f5f27a145c49a310c0bec9db620a0502bb332716b11f9c5375811e7n;
+  0x445fe153d7b8f4338a1eb06899df07c5be1a1e8b39a74954a97aa44cbebc3f0cn;
 
 describe("rule slot", () => {
   it("hashes a kind and eight words under the RULE tag, unused words zero", async () => {

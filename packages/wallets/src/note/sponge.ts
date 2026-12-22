@@ -1,8 +1,8 @@
-import { poseidon2Permutation } from "@aztec/foundation/crypto";
-import { Fr } from "@aztec/foundation/fields";
+import { poseidon2Permutation, sponge } from "../crypto/Poseidon.js";
+import { Fr } from "../crypto/fields.js";
 
 // Poseidon2 (eprint 2023/323, t = 4, rate 3) with a domain tag in the capacity word, after the SAFE sponge API
-// (eprint 2023/522): IV = len * 2^64 + tag. tag = 0 equals poseidon2Hash. MUST match Noir shared/src/sponge.nr.
+// (eprint 2023/522): IV = len * 2^64 + tag. tag = 0 equals poseidon2Hash. MUST match the circuits' sponge.
 const RATE = 3;
 const TWO_POW_64 = 1n << 64n;
 
@@ -15,29 +15,11 @@ export class SpongeTagError extends Error {
 
 export async function taggedHash(tag: bigint, inputs: Fr[]): Promise<Fr> {
   if (tag < 0n || tag >= TWO_POW_64) throw new SpongeTagError(tag);
-  let state: Fr[] = [
-    Fr.ZERO,
-    Fr.ZERO,
-    Fr.ZERO,
-    new Fr(BigInt(inputs.length) * TWO_POW_64 + tag),
-  ];
-  const full = Math.floor(inputs.length / RATE);
-  for (let c = 0; c < full; c++) {
-    for (let i = 0; i < RATE; i++)
-      state[i] = state[i].add(inputs[c * RATE + i]);
-    state = await poseidon2Permutation(state);
-  }
-  const rem = inputs.length % RATE;
-  if (inputs.length === 0 || rem !== 0) {
-    for (let j = 0; j < rem; j++)
-      state[j] = state[j].add(inputs[full * RATE + j]);
-    state = await poseidon2Permutation(state);
-  }
-  return state[0];
+  return sponge(new Fr(BigInt(inputs.length) * TWO_POW_64 + tag), inputs);
 }
 
 // S_0 = perm([cek, seed, 0, tag]), S_(i+1) = perm(S_i), three words per block. tag is ENC (seed = the note's leaf)
-// or ENC_CORE (seed = a partial note's core). MUST match Noir sponge.nr keystream.
+// or ENC_CORE (seed = a partial note's core). MUST match the circuits' keystream.
 export async function keystream(
   tag: bigint,
   cek: Fr,

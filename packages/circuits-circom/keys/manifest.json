@@ -1,0 +1,342 @@
+{
+  "format": "howl-circom-dev-keys-v1",
+  "note": "TEST KEYS: single-party development setup, not a ceremony",
+  "circuits": {
+    "compliance_key": {
+      "contract": "ComplianceKeyVerifier",
+      "publicWords": 2,
+      "constraints": 19,
+      "vkHash": "0x799d8c8f2dcec19309acd73dafd7508f745c6b43daa23d494c284370812c932c",
+      "files": {
+        "r1cs": {
+          "path": "build/compliance_key/compliance_key.r1cs",
+          "sha256": "978add2b3e02a1116792be6b23db0110a47217301df028f198f7afab582c5052"
+        },
+        "wasm": {
+          "path": "build/compliance_key/compliance_key_js/compliance_key.wasm",
+          "sha256": "4a837a47dd9416a7e38d82a3f51f9e9a854ab25ab7c8a8fb73b0695362a4aabf"
+        },
+        "pk": {
+          "path": "keys/compliance_key/pk.bin",
+          "sha256": "323ba7b42644984aa4f096ab549676a7af1a78d805cdcd3749582fd8b24009ed"
+        },
+        "vk": {
+          "path": "keys/compliance_key/vk.bin",
+          "sha256": "754811a148b37324ff94fcd0b8cb9ec921fd9466f21321883a7cf3722281d2f3"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/ComplianceKeyVerifier.sol",
+          "sha256": "b56da47c42c42bc2d2c658ba977d3110a04c013b4ee505bcd1303fed384f1368"
+        }
+      }
+    },
+    "deposit": {
+      "contract": "DepositVerifier",
+      "publicWords": 12,
+      "constraints": 4591,
+      "vkHash": "0x8ff072a47829af64bffd57dcf9891277f420b2a7210af09f084de4801da0808c",
+      "files": {
+        "r1cs": {
+          "path": "build/deposit/deposit.r1cs",
+          "sha256": "5b11e20722f0678926fc0b8f08ed28f98fc818f81b3ef8a0e8c6096368efa52c"
+        },
+        "wasm": {
+          "path": "build/deposit/deposit_js/deposit.wasm",
+          "sha256": "85cf7b94b4479a021213d83948e1946c2539a375fac8e9f1c42b5fcacba28144"
+        },
+        "pk": {
+          "path": "keys/deposit/pk.bin",
+          "sha256": "5c70aeb85ebb7262b106cd382458669958341783ef695f55b4465094570acfad"
+        },
+        "vk": {
+          "path": "keys/deposit/vk.bin",
+          "sha256": "c432cf8c00ff2601527d09e4896448e87b27a3a1689b550729e815cd5e5b4ed6"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/DepositVerifier.sol",
+          "sha256": "bd16f805a985f7d21d06332421ac0ed4b5fad7863baae01976a4374b69b9996c"
+        }
+      }
+    },
+    "join": {
+      "contract": "JoinVerifier",
+      "publicWords": 16,
+      "constraints": 38857,
+      "vkHash": "0x6e7de4be433faeea9d5d3d8d896dc46226448a26a3a0df8676846790ad97756e",
+      "files": {
+        "r1cs": {
+          "path": "build/join/join.r1cs",
+          "sha256": "d31a4b532f430e1262e619bd71f0ed34ee8e1a0ee7916e24aa79af7c7d4697c5"
+        },
+        "wasm": {
+          "path": "build/join/join_js/join.wasm",
+          "sha256": "f020d9c9cdca68f4a5b432e7cc4ed961e763d02463ad4fb4d408a3359e7aa193"
+        },
+        "pk": {
+          "path": "keys/join/pk.bin",
+          "sha256": "4b8f79b04b96c6fddce4ebfadbcf7ad92626d901ef2b53c08f487d98bbd2031e"
+        },
+        "vk": {
+          "path": "keys/join/vk.bin",
+          "sha256": "6ae67749261e1485436fb0d98182ee52e717a1d12cc1dba398d73c5f5ee88602"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/JoinVerifier.sol",
+          "sha256": "6f112e91338aa0227b91ce0bc6abf470a7f7d9324617fa8f61924d6e129489fc"
+        }
+      }
+    },
+    "kage_side": {
+      "contract": "KageSideVerifier",
+      "publicWords": 34,
+      "constraints": 40260,
+      "vkHash": "0x481ea75f265e4f284ec17e8c5d4fb426c4775c4fc6af2f6f17d60ba17144483e",
+      "files": {
+        "r1cs": {
+          "path": "build/kage_side/kage_side.r1cs",
+          "sha256": "7e1fa0ca34b3bb9a2313464bd1f095437c57e32398fe16a29e223c07dfee3c4d"
+        },
+        "wasm": {
+          "path": "build/kage_side/kage_side_js/kage_side.wasm",
+          "sha256": "2cad966b3e09625be6a6e16c1d5bbb4c75df3a7903682986d72cc40a78d4c388"
+        },
+        "pk": {
+          "path": "keys/kage_side/pk.bin",
+          "sha256": "045000ee9602908f9b84ecdba4d70c8de9fe91cb5ad2d506533d45f553bfccdb"
+        },
+        "vk": {
+          "path": "keys/kage_side/vk.bin",
+          "sha256": "4eaa608c83c9b035a49c7c34690022595365dec589b519fe0d6c94e0496f2849"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/KageSideVerifier.sol",
+          "sha256": "abf963fe4e6ee8130f620bb5d63014c5819aee9e3e3193e3dac9e84e58c5cd32"
+        }
+      }
+    },
+    "keystore_register": {
+      "contract": "KeystoreRegisterVerifier",
+      "publicWords": 6,
+      "constraints": 11942,
+      "vkHash": "0xf3f7f1646923d651c6b5ec3b75949b9cd9c05c6b19d28063c2678cdfd0615102",
+      "files": {
+        "r1cs": {
+          "path": "build/keystore_register/keystore_register.r1cs",
+          "sha256": "d1f8fbc8d2d063363d954c1ea45f755b137deee1b2a474753e8b08fc8c8efae4"
+        },
+        "wasm": {
+          "path": "build/keystore_register/keystore_register_js/keystore_register.wasm",
+          "sha256": "709a1dc95e668fbd63dbcc740380b8b965bb1f0f4a5834ad5ad475298f54289b"
+        },
+        "pk": {
+          "path": "keys/keystore_register/pk.bin",
+          "sha256": "b3da7d52e355308cd2d0d078dbefd71186c6ee2c0e43432937d8f68229ed6b14"
+        },
+        "vk": {
+          "path": "keys/keystore_register/vk.bin",
+          "sha256": "cd2ee5fbfae1cb26db82496aa349f931a2ef6411b6634028c504bbb39c398015"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/KeystoreRegisterVerifier.sol",
+          "sha256": "2cdeb156f45805d3a00acd71f1423d1601294461478469bfe43b034fddb84d35"
+        }
+      }
+    },
+    "keystore_rotate": {
+      "contract": "KeystoreRotateVerifier",
+      "publicWords": 12,
+      "constraints": 16349,
+      "vkHash": "0x9ebf2c500c78a17b679ad7207eda49b85fe5a4ab2c6386a4aa6d46632064639d",
+      "files": {
+        "r1cs": {
+          "path": "build/keystore_rotate/keystore_rotate.r1cs",
+          "sha256": "3b11a6bb85216561733e199afb02f53fd5d75e1536402df2a134d9b99af010a1"
+        },
+        "wasm": {
+          "path": "build/keystore_rotate/keystore_rotate_js/keystore_rotate.wasm",
+          "sha256": "5ad3d42671a1b96e70604d24df9bcc617196b004ac83b88b4d700d007f6388bd"
+        },
+        "pk": {
+          "path": "keys/keystore_rotate/pk.bin",
+          "sha256": "3cf7743dda6b661f4bee703c773d69e954e71b26aa7be4dc25daff192eaf62e0"
+        },
+        "vk": {
+          "path": "keys/keystore_rotate/vk.bin",
+          "sha256": "5aabad421ae3c543c97a9e5f500901e651342b60e4c782737dbfbafd786a69fd"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/KeystoreRotateVerifier.sol",
+          "sha256": "380e1b9872a53db388a918a113da3f21599a093ffe0fd8c8b5a3d1bcfe7a2e63"
+        }
+      }
+    },
+    "posting": {
+      "contract": "PostingVerifier",
+      "publicWords": 10,
+      "constraints": 4199,
+      "vkHash": "0xaa33e57a381b6df6ffd427db95dfa4e1cb55767fd176164f164575efc183a576",
+      "files": {
+        "r1cs": {
+          "path": "build/posting/posting.r1cs",
+          "sha256": "520508dcc6dabf8263b412ce28a6d39904b76c5b85e787bd29080f5041902aac"
+        },
+        "wasm": {
+          "path": "build/posting/posting_js/posting.wasm",
+          "sha256": "e8840fdb59b396c33535bf5a55ccbf9e595aef5fd7a45f349cfcf49f9e237c37"
+        },
+        "pk": {
+          "path": "keys/posting/pk.bin",
+          "sha256": "ce1505f96b0436a33302d5852ef15df91523564f30399419bed74288e42f22b3"
+        },
+        "vk": {
+          "path": "keys/posting/vk.bin",
+          "sha256": "1f77dc89dbc70b708882ccedb3c981db13bfd57937cfbc259db25e1e054eb87a"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/PostingVerifier.sol",
+          "sha256": "f91eafc6a13168b39b15e08ac8668dca3032143e112bbebd462c5d93ab71ecc5"
+        }
+      }
+    },
+    "rule_deposit": {
+      "contract": "RuleDepositVerifier",
+      "publicWords": 12,
+      "constraints": 5512,
+      "vkHash": "0x5f585395624563b10d4771a34f32807c4a5663eb754021d19abde1dee0188da8",
+      "files": {
+        "r1cs": {
+          "path": "build/rule_deposit/rule_deposit.r1cs",
+          "sha256": "3576b92b0e133f1aacf1758530eaafe965efb9e0cad3120bf008d947940837d5"
+        },
+        "wasm": {
+          "path": "build/rule_deposit/rule_deposit_js/rule_deposit.wasm",
+          "sha256": "e84fac9aaf355cfaa7ec98a4625ea6ff942c08f88cfe7e94758c46413ad0c30a"
+        },
+        "pk": {
+          "path": "keys/rule_deposit/pk.bin",
+          "sha256": "fff0137dc875f559f7d80672e71f673115bf4008b6064b1977baaa63023ff371"
+        },
+        "vk": {
+          "path": "keys/rule_deposit/vk.bin",
+          "sha256": "563bc40fe9246c805de1594a62abf0dc3b1e7ff859748a962956f6b0bd17ff1e"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/test/rule-examples/RuleDepositVerifier.sol",
+          "sha256": "cc2d900f26def8e732c719ac9d157b61861589209c0a945da227e65e997e87cb"
+        }
+      }
+    },
+    "rule_withdraw": {
+      "contract": "RuleWithdrawVerifier",
+      "publicWords": 18,
+      "constraints": 29360,
+      "vkHash": "0xbd042599a530611261b45cd7cb40576ac4ce598f971165dfb190cf1a23d9d997",
+      "files": {
+        "r1cs": {
+          "path": "build/rule_withdraw/rule_withdraw.r1cs",
+          "sha256": "92697e15ae4d9342d443d69029973c4d97eef153ada40fee9fbd79ea9f340fec"
+        },
+        "wasm": {
+          "path": "build/rule_withdraw/rule_withdraw_js/rule_withdraw.wasm",
+          "sha256": "49576a5c2517e4adba0a41331234d762ec8ecce2a62a784c9affa0af48ffa5bf"
+        },
+        "pk": {
+          "path": "keys/rule_withdraw/pk.bin",
+          "sha256": "75af36dc2d59cd30c79f531e74175e29a1b5bd66a366ad311f1a87bb122f6e72"
+        },
+        "vk": {
+          "path": "keys/rule_withdraw/vk.bin",
+          "sha256": "e93548dab93229e268b8096430dfd48d18ec02a53dbd3443bbc0bd298ff35673"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/test/rule-examples/RuleWithdrawVerifier.sol",
+          "sha256": "a35aa3efb2ef76ccd7cfaf4be5707a331c8e6257f2daed888e811acb5c5634fd"
+        }
+      }
+    },
+    "split": {
+      "contract": "SplitVerifier",
+      "publicWords": 22,
+      "constraints": 32971,
+      "vkHash": "0xee8e48a6c474b3fc4b626b7e42ca79cbb025d487089be3b7aae6c8b0a1d69266",
+      "files": {
+        "r1cs": {
+          "path": "build/split/split.r1cs",
+          "sha256": "1a3e1de50ff91d5f15a965fb542bcc83790e09e1186f1f58469b0beb4d25c98e"
+        },
+        "wasm": {
+          "path": "build/split/split_js/split.wasm",
+          "sha256": "f45d7e3824376802cbed4faa38d8c8d22a41e88925757057defc888fe4036d97"
+        },
+        "pk": {
+          "path": "keys/split/pk.bin",
+          "sha256": "e2329508507f6fa9ad0f201f453c39f038fb35e9f16309f47f774d24fdd1d8c9"
+        },
+        "vk": {
+          "path": "keys/split/vk.bin",
+          "sha256": "02c6cbef30bff0ded2e966fdd9d93e6cd09d8fd452548565a196203797743927"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/SplitVerifier.sol",
+          "sha256": "9ee8421ff013a343135775950e46e396ddf916e2b0b983acc0f56262862eabaa"
+        }
+      }
+    },
+    "transfer": {
+      "contract": "TransferVerifier",
+      "publicWords": 26,
+      "constraints": 35070,
+      "vkHash": "0x309285703156e88e445cb6cd4cd547cd91b6d6c277f99a712dca6d068f996f16",
+      "files": {
+        "r1cs": {
+          "path": "build/transfer/transfer.r1cs",
+          "sha256": "608ff75992833cf005b0f217382eb5b627124e0ca193f02fc77bab9fd0deaf06"
+        },
+        "wasm": {
+          "path": "build/transfer/transfer_js/transfer.wasm",
+          "sha256": "62b4936cfbb2989c64968853343effb186e8617d5b6eec93d1e17d6233ab8afc"
+        },
+        "pk": {
+          "path": "keys/transfer/pk.bin",
+          "sha256": "da46b210b6394831495d1b4fc5276932a3917bf4be3c8a8e5332c328b8251971"
+        },
+        "vk": {
+          "path": "keys/transfer/vk.bin",
+          "sha256": "12df1b5816d049a600a35469c3699761f35915dac71bf97da04fcaf90973bbca"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/TransferVerifier.sol",
+          "sha256": "946ec73b67db7e624426fb19f0efec5b9ff5cd249b911474d1b9c23c636936d7"
+        }
+      }
+    },
+    "withdraw": {
+      "contract": "WithdrawVerifier",
+      "publicWords": 18,
+      "constraints": 28304,
+      "vkHash": "0x76b32efa5726664c82b4a108ddaf58899b266021b29871144ae719855695cb2f",
+      "files": {
+        "r1cs": {
+          "path": "build/withdraw/withdraw.r1cs",
+          "sha256": "e335dd883aa8af20daaa2ba1f0c595e9e763cb7acab78307d753927448677b20"
+        },
+        "wasm": {
+          "path": "build/withdraw/withdraw_js/withdraw.wasm",
+          "sha256": "163e1af3bf46ba3fdeefeb1fef576ec3b8aa40616ceec1423c5540216d87ce2c"
+        },
+        "pk": {
+          "path": "keys/withdraw/pk.bin",
+          "sha256": "72ca9ee9b4379d8e98090fae9adbecdd998759f595c5b9488937c869c6a13be5"
+        },
+        "vk": {
+          "path": "keys/withdraw/vk.bin",
+          "sha256": "5d8d76094ad1061a2ae30fa1a253a18b9a00b4db407016d59df6157e26b0c0b1"
+        },
+        "verifier": {
+          "path": "../evm-contracts/contracts/verifiers/WithdrawVerifier.sol",
+          "sha256": "e99646ffc92766f3a66d0ad34d4e14ce54c1d69cff30d4e1522928699b387915"
+        }
+      }
+    }
+  }
+}

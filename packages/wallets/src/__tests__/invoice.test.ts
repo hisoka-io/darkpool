@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields";
 import { describe, expect, it } from "vitest";
 import { TAG } from "../note/tags";
 import { taggedHash } from "../note/sponge";

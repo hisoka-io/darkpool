@@ -5,7 +5,7 @@ const FORBIDDEN_EDGES = [
   {
     group: ["@hisoka/prover", "@hisoka/prover/*"],
     message:
-      "Proving is an injected ProverPort; the prover pulls bb.js and process.env into every embedder.",
+      "Proving is an injected ProverPort; the prover pulls its proving backend and process.env into every embedder.",
   },
   {
     group: ["evm-contracts", "evm-contracts/*", "**/evm-contracts/**"],

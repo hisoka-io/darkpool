@@ -41,55 +41,55 @@ import {
 const P = FR_MODULUS;
 const Q = GRUMPKIN_ORDER;
 
-// Golden vector shared with Noir keystore_register and keystore_rotate tests.nr and evm note-lib.test.ts. Keys are
-// k * G for small k: spend key 2, next 3, guardian 5, fresh 1.
+// Golden vector shared with evm note-lib.test.ts. Keys are k * G for small k: spend key 2, next 3, guardian 5,
+// fresh 1.
 const KAT = {
   chainId: 31337n,
   slot: 777n,
   accSecret: 0x0a11ce5ec2e7n,
   now: 1_795_000_000n,
-  account: 0x21b9c44680b6eb7fa9bd25aeafc5636ad23a0ee6173258a93a8581e0b15c0800n,
+  account: 0x55757fe75866befdab7da9dd77ddb2ebd96a664e56b7972e3c4f3a6539a85346n,
   ownerCommit:
-    0x1a6831f03ec9cc96834ec1f3e8871b5912487c97acaaa7254c4be3343f660b7en,
+    0x36af227c5797f877e6dc892d09a64a746d4fb7a4a827095805431c0715aa66b4n,
   recoveryCommit:
-    0x211ee7eeaf15d3d146fb9f766685c6bc0e1162cf91bba78380acfcff5a0bcc11n,
+    0x57d32250119411b9934b2b45721d2a751f920f4dc9b7a9c0a8c9028638692554n,
   nextCommit:
-    0x22b2f922731b03c283d3fa0dc3b748650b6213fd1a70560be7d8e51f9138e32bn,
+    0x47d1dd367c4fcb7b43c8b026a142e97615a1c6601e3e0baa6a4a1a441613934fn,
   freshCommit:
-    0x0c100fa2f637bb6af76fe5885bd35f791597a5def43e36fb7e9750f169cf4779n,
+    0x1b12d97ca1321b36e7d6af59d0882b49d07970ea40f77ff66fc2eb999df83112n,
   rootRegistered:
-    0x0413f75f596aa8e0794d90fb8342c085b75132569bf0fc4af3c35598d36a880dn,
+    0x184319a7446c34a33c49371138b9ca7b7b4194f579e4f20ea60ac92d91c28b16n,
   rootScheduled:
-    0x2981e7a9ccf9e2b2fdf1c345823b57f9acc2dc311d9b97123ec42e2a301a76cen,
+    0x0d48a7534bee2176635a2ab902a0aef05f5998f75e64b75de10e14a26f9a3ae7n,
   rootRecovered:
-    0x096cf99671a73673aedffb0ebbbc76793db90744ea99fce6b99966386d2a8bcdn,
+    0x36474ff598b71c4752829ff8071cfd172595ad5fe6aafec3fb102426b6abfb55n,
   rootCancelled:
-    0x23b16605dc1154df27d0e8e00bdd20edfb0986bd9f4ab6cd8784c7803d8e5163n,
+    0x4ec25a3fe98e9000e0372128388c14de88d350b04ffdff869f42fa1540f67c67n,
   leafRegistered:
-    0x277a98efba272d91abc4fea100bce63c9202026916820f700728aa57ef41e90fn,
+    0x4fc4d453e7b1a2a2087fb08db5a9a7b789adccd0cd1775119408f95b40cb7365n,
   leafScheduled:
-    0x1c9e295d8942f1ba06c8f4a0e34499acc36155ab80ed56b5f37c3df40f37c569n,
+    0x36caa7d01d294d253343f69b43a6295133981f40da406a5d1474a79adb9bd00cn,
   leafRecovered:
-    0x086c3a9bbce5c01c6ba1b4152acdae47b4ab3dfbd05c8dc2cd2c155753c141d1n,
+    0x1f5f825e005d4f4e2f5b206915835121a5c64d08fdd83b0cffd1bd9935289978n,
   leafCancelled:
-    0x1e7aa70b03d1e14ef822e6e3a9e7e117179f195a6bc3196d8956989b12074322n,
+    0x647e9e16cded38a7759d6e17f6b33d7bbd6acd73d5f4b12b5e71ef7f9a7bcd8bn,
   recoveryEta: 1_795_172_860n,
   msgSchedule:
-    0x0c53e2688f38e10ec5a20ae34b274b3d4e95fba802546fd17525fce08f630a7bn,
-  // fixtures::sign(2, msgSchedule, 0x1234567) in Noir.
+    0x56c753414dd9155453ad291d74ebdbf58f3087e4a61d9dd284bd6b9ab6f453b6n,
+  // Signed with key 2 and nonce 0x1234567.
   sigSchedule: {
     r: {
-      x: 0x018e8c4570ca96d7f6da120d441dd6f76886e7c981ee5f0e8afac37cbedd4af3n,
-      y: 0x0eddda774026e91fa1d3e0e6f154bef3beba1330490c588fb640ebff60690bd6n,
+      x: 0x25755828961e9a4f3db7936302ad1b7433a874bdb89f4e5a45e550e03aa9c195n,
+      y: 0x137597c788a4a9930f62259546201ebd4a25ed7b50e48700d52b548a930452b1n,
     },
-    z: 0x11c17c2aa745098a38f16e46871ed2d7f0125d4f15fa3b461403c0695043289dn,
+    z: 0x0d0652920b79f70ced9426cc456f2145c1b2d01d0c70201d4bf8637cc3e498cdn,
   },
   // The circuit fixtures' account address: blind 0x0b11d, address nullifier scalar 42.
-  handle: 0x11b602deb9dc0447a72666ea32c80cbaa1f502aa581b7e318c75cbde95984267n,
+  handle: 0x0a27439021492fb5f86a2f1cfb0e82d3533ca427071dfb54dc8f40e3ac6c383bn,
   addressNkX:
-    0x1043dd984b697ba6c4861b6e33bd8bad627385a2598c7f669879663d8b521addn,
+    0x726eb0a6a771cf64c0b79a42d52455b162dddb409b6c8b93005234544faa05dan,
   accountOwner:
-    0x24cc0676b03f534315144c53a24d5fd82cc9e5ea8f505266032b47c4c876a6d2n,
+    0x0780aa41a8f6f88751d4ab9d6fb1a9a751269882f4cf89a79a443018d352d5d0n,
 };
 
 const tagOf = (label: string): bigint =>
@@ -139,7 +139,7 @@ describe("keystore tree (parity with Noir sparse_root)", () => {
   it("matches the Noir sparse_root golden vector", async () => {
     const empty = await KeystoreTree.create();
     expect(await rootFromPath(0x1234n, 5n, empty.path(5n))).toBe(
-      0x25f3e27a6fc6c312af9488f20acc39b365f7d29500583c35929ff160dbe24372n,
+      0x2b0fc7781cd2f3964f19b67ac887db24c569f7341600e1467ee124d6e4c24123n,
     );
   });
 
@@ -418,11 +418,15 @@ describe("keystore signer", () => {
     ).toBe(false);
   });
 
-  it("refuses a signing key outside [1, p)", async () => {
+  it("refuses a signing key outside [1, p) or zero modulo the group order", async () => {
     await expect(signKeystoreAction(0n, 1n)).rejects.toThrow(
       KeystoreInputError,
     );
     await expect(signKeystoreAction(P, 1n)).rejects.toThrow(KeystoreInputError);
+    for (const k of [1n, 2n, 8n])
+      await expect(signKeystoreAction(k * Q, 1n)).rejects.toThrow(
+        KeystoreInputError,
+      );
   });
 });
 
@@ -462,32 +466,31 @@ describe("account owners and address points", () => {
   });
 
   // Wallet side of one nullifier per note: the one scalar the spend circuit takes for every range of nk + rn.
-  it("picks the nullifier scalar whose point is the address point up to sign", async () => {
+  it("picks the nullifier scalar below q whose point is the address point", async () => {
     const check = async (nk: bigint, rn: bigint) => {
       const s = accountNullifierScalar(nk, rn);
-      expect(s).toBeLessThan(P);
+      expect(s).toBeLessThan(Q);
       const address = await add(await fixedBase(nk), await fixedBase(rn));
-      expect((await fixedBase(s)).x).toBe(address.x);
+      expect(await fixedBase(s)).toEqual(address);
       return s;
     };
-    // below p: the sum as is
+    // below q: the sum as is
     expect(await check(19n, 23n)).toBe(42n);
     // at or above q: the sum less q
-    expect(await check((1n << 253n) + 1n, 1n << 253n)).toBe(
-      (1n << 254n) + 1n - Q,
-    );
-    // in [p, q): q minus the sum, whose point is the negated address point
-    expect(await check(1n << 253n, P - (1n << 253n) + 3n)).toBe(Q - P - 3n);
-    // the mod-p reduction names another point
-    const wrong = await fixedBase(((1n << 253n) + (1n << 253n) + 1n) % P);
-    const address = await add(
-      await fixedBase((1n << 253n) + 1n),
-      await fixedBase(1n << 253n),
-    );
+    expect(await check(Q - 1n, 44n)).toBe(43n);
+    expect(await check(Q + 19n, 3n * Q + 23n)).toBe(42n);
+    // both words at the top of Fr, whose sum passes r
+    await check(P - 1n, P - 2n);
+    // the mod-r reduction names another point
+    const wrong = await fixedBase((P - 1n + (P - 2n)) % P);
+    const address = await add(await fixedBase(P - 1n), await fixedBase(P - 2n));
     expect(wrong.x).not.toBe(address.x);
   });
 
   it("refuses an address scalar that is zero mod q", () => {
     expect(() => accountNullifierScalar(Q - 5n, 5n)).toThrow(NoteFormatError);
+    expect(() => accountNullifierScalar(3n * Q - 5n, 4n * Q + 5n)).toThrow(
+      NoteFormatError,
+    );
   });
 });

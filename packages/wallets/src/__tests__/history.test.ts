@@ -11,6 +11,7 @@ import {
   poolHistoryToJson,
 } from "../state";
 import { TEST_POOL } from "./helpers/pool";
+import { offSubgroup } from "./helpers/torsion";
 
 describe("compliance key history", () => {
   it("keeps every announced key and finds a note's key by C_mint.x", async () => {
@@ -25,7 +26,7 @@ describe("compliance key history", () => {
     expect(() => ring.byX(7n)).toThrow(ComplianceKeyError);
   });
 
-  it("refuses a gap or reorder in versions, a key off Grumpkin, a repeated x and an empty history", async () => {
+  it("refuses a gap or reorder in versions, a point that is no key, a repeated x and an empty history", async () => {
     const k1 = await fixedBase(5n);
     const k2 = await fixedBase(6n);
     expect(() => ComplianceKeyRing.from([])).toThrow(ComplianceKeyError);
@@ -40,7 +41,13 @@ describe("compliance key history", () => {
     ).toThrow(/missing or out of order/);
     expect(() =>
       ComplianceKeyRing.from([{ version: 1n, key: { x: 0n, y: 0n } }]),
-    ).toThrow(/not on Grumpkin/);
+    ).toThrow(/not on Jubjub/);
+    expect(() =>
+      ComplianceKeyRing.from([{ version: 1n, key: { x: 1n, y: 0n } }]),
+    ).toThrow(/is the identity/);
+    expect(() =>
+      ComplianceKeyRing.from([{ version: 1n, key: offSubgroup(k1) }]),
+    ).toThrow(/outside the prime-order subgroup/);
     expect(() =>
       ComplianceKeyRing.from([
         { version: 1n, key: k1 },

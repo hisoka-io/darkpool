@@ -10,29 +10,28 @@ import {
   senderRecord,
 } from "../note/index.js";
 
-// Same vectors in Noir shared sponge.nr and evm note-lib.test.ts: ovk 0x0a0b, anchor = the withdraw fixture's
-// nullifier, out_leaf = the transfer fixture's payment leaf, payee V = 17 * G.
+// ovk 0x0a0b, anchor = the withdraw fixture's nullifier, out_leaf = a fixed word, payee V = 17 * G.
 const OVK = 0x0a0bn;
 const ANCHOR =
-  0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n;
+  0x0d849eeec678c38e3d84e1dfbba9e65f85cbad2be1dfb63b3b5c0ddbc5441610n;
 const OUT_LEAF =
   0x19d577e4b52c55ff4b6a781d516651e69fd8370dcbca9c505ecb53d9016e1ef8n;
 const KAT_RECORD: SenderRecord = [
-  0x2f53708a143c4188d3e0a0ff9d55120e0de25a48ba1557408df7d093a55406aen,
-  0x05d0beb4eb1a7ad5df0bab8df7ff66a7ac27763d5a7157bcb13f5abe596e0c52n,
+  0x183c55cbe502a01d1b5970632b749894d7bdfe0d5c272844bb38bd7dc641ded3n,
+  0x247dbf8635c56aa62aa76e39a90e7e10eccc6d886e71792571c3f45368627e25n,
 ];
 const KAT_FILLER: SenderRecord = [
   KAT_RECORD[0],
-  0x27ad5f3c87ce4859d40e798dca3a760d9eea0cdcdec28887c58c48f04a5419a6n,
+  0x70b5cd529f30d8a19513cc244d41f849bca80fa38a8aa186493c92abc28049cbn,
 ];
 
 // A rule blob of two words: the timelock rule hash of rule.test.ts and 7 (same vector in evm note-lib.test.ts).
 const KAT_RULE_BLOB = [
-  0x1403beee5af1d04509a9463e56d956a64b11b420d52cff8e062410828d6ccc29n,
+  0x5df36978a49771ef95b2a8b6172d9c194d6fcb5519e34beee7a2e48b9bd10620n,
   7n,
 ];
 const KAT_BLOB_DATA_HASH =
-  "0xdb02d3febab33bccd1897e92a7cc7c446ad87226934852fd91c82bc917e8db9b";
+  "0x5b86d5a5d1035e50fe76d96a3af00998beda1dd1f14345ecf258ccc931d2dff9";
 
 const field = (label: string): bigint =>
   BigInt(keccak256(toUtf8Bytes(label))) % FR_MODULUS;
@@ -45,10 +44,10 @@ describe("sender record", () => {
     );
     expect(await senderRecord(OVK, ANCHOR, OUT_LEAF, null)).toEqual(KAT_FILLER);
     expect(dataHash(KAT_RECORD)).toBe(
-      "0x6710460ea6891edb14f1c81acbc2a36bbbb50ea4d816210e461bb5a9a2aad9d2",
+      "0x7a3815143c85b0e242e19821c54f2135de624560320d599d8b767264bb6b06c4",
     );
     expect(dataHash(KAT_FILLER)).toBe(
-      "0x437966bd3eda9fe780888822265ad27c89e69905411eef85ee63178ef984790f",
+      "0x0ba3e9225e1d6f495d9626f8ef189020439d6d4384c9a73ebb6fa538a80aac2d",
     );
     expect(await openSenderRecord(OVK, ANCHOR, OUT_LEAF, KAT_RECORD)).toEqual({
       payeeX,

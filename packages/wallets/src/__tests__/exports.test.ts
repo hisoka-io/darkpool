@@ -624,7 +624,7 @@ describe("auditor exports", () => {
         if (NK.x === decoded.ivk.NK.x && NK.y === decoded.ivk.NK.y)
           recovered.push(nk);
       }
-      expect(recovered).toEqual([s.alice.fvk.nk]);
+      expect(recovered).toEqual([modOrder(s.alice.fvk.nk)]);
     });
 
     it("reads no payment below its start leaf, no change, deposit, partial note, sent payment or group note", async () => {
@@ -946,6 +946,33 @@ describe("auditor exports", () => {
         "FIELD",
         /nk must be/,
       );
+      // A multiple of the group order is an element of Fr and no scalar.
+      for (const k of [1n, 2n, 8n]) {
+        const zero = be(k * GRUMPKIN_ORDER, 32);
+        await refused(
+          decodeExport(forge(fullText, 69, zero)),
+          "FIELD",
+          /nk must be .* non-zero modulo the group order/,
+        );
+        await refused(
+          decodeExport(forge(fullText, 101, zero)),
+          "FIELD",
+          /v must be .* non-zero modulo the group order/,
+        );
+        await refused(
+          decodeExport(forge(inc, 109, zero)),
+          "FIELD",
+          /v must be .* non-zero modulo the group order/,
+        );
+        await refused(
+          encodeExport({
+            ...full,
+            fvk: { ...full.fvk, nk: k * GRUMPKIN_ORDER },
+          }),
+          "FIELD",
+          /nk must be/,
+        );
+      }
       const tx = await encodeExport(exports.transaction);
       await refused(decodeExport(forge(tx, 29, p)), "FIELD", /anchor must be/);
       await refused(

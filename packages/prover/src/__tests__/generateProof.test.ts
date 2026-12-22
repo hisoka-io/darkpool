@@ -1,79 +1,89 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { copyFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { ProofError, UnverifiedProofError } from "../errors.js";
+import { generateProof, verifyProof } from "../prover-base.js";
+import {
+  TOY,
+  TOY_FILES,
+  editToyEntry,
+  setupToyKeys,
+  toyCircuitsDir,
+  toyWords,
+  writeToyManifest,
+} from "./fixtures/toyCircuits.js";
 
-const backend = vi.hoisted(() => ({
-  verifies: true,
-  generateFails: false,
-}));
-
-vi.mock("@noir-lang/noir_js", () => ({
-  Noir: class {
-    execute() {
-      return Promise.resolve({ witness: new Uint8Array([1]) });
-    }
-  },
-}));
-
-vi.mock("../srs.js", () => ({
-  ensurePinnedSrs: () => Promise.resolve("/pinned-srs"),
-}));
-
-vi.mock("@aztec/bb.js", () => ({
-  Barretenberg: {
-    initSingleton: () => Promise.resolve(),
-    getSingleton: () => ({}),
-  },
-  UltraHonkBackend: class {
-    generateProof() {
-      return backend.generateFails
-        ? Promise.reject(new Error("witness does not satisfy the circuit"))
-        : Promise.resolve({
-            proof: new Uint8Array([7, 7]),
-            publicInputs: ["0x01"],
-          });
-    }
-    verifyProof() {
-      return Promise.resolve(backend.verifies);
-    }
-  },
-}));
-
-const { generateProof } = await import("../prover-base.js");
-const { ProofError, UnverifiedProofError } = await import("../errors.js");
-
-const CIRCUIT = { bytecode: "", abi: {} };
+const INPUT = { domain: 7n, secret: [11n, 13n] };
+const WORDS = toyWords(7n, [11n, 13n]);
 
 describe("generateProof", () => {
+  let dir: string;
   beforeEach(() => {
-    backend.verifies = true;
-    backend.generateFails = false;
+    dir = toyCircuitsDir();
   });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("returns a proof that verifies locally", async () => {
-    const proof = await generateProof("withdraw", CIRCUIT, {});
+  it("returns a proof that verifies locally, with the words the circuit computes", async () => {
+    const proof = await generateProof(TOY, INPUT, dir);
     expect(proof.verified).toBe(true);
-    expect([...proof.proof]).toEqual([7, 7]);
-    expect(proof.publicInputs).toEqual(["0x01"]);
+    expect(proof.proof).toBeInstanceOf(Uint8Array);
+    expect(proof.proof).toHaveLength(512);
+    expect(proof.publicInputs).toEqual(WORDS);
   });
 
   it("throws a typed error naming the circuit when local verification fails", async () => {
-    backend.verifies = false;
-    const attempt = generateProof("transfer", CIRCUIT, {});
+    // Keys of two different setups: the proof is valid under its proving key and invalid under the stored one.
+    const kept = join(dir, "first-pk.bin");
+    copyFileSync(join(dir, TOY_FILES.pk), kept);
+    setupToyKeys(dir);
+    copyFileSync(kept, join(dir, TOY_FILES.pk));
+    writeToyManifest(dir);
+    const attempt = generateProof(TOY, INPUT, dir);
     await expect(attempt).rejects.toBeInstanceOf(UnverifiedProofError);
     await expect(attempt).rejects.toMatchObject({
       name: "UnverifiedProofError",
-      circuit: "transfer",
-      message: expect.stringMatching(/^proof failed for transfer: /),
+      circuit: TOY,
+      message: expect.stringMatching(/^proof failed for toy_hash: /),
     });
   });
 
   it("wraps a proving failure in ProofError, distinct from a verification failure", async () => {
-    backend.generateFails = true;
-    const attempt = generateProof("split", CIRCUIT, {});
+    const attempt = generateProof(TOY, { ...INPUT, secret: [0n, 13n] }, dir);
     await expect(attempt).rejects.toBeInstanceOf(ProofError);
     await expect(attempt).rejects.not.toBeInstanceOf(UnverifiedProofError);
     await expect(attempt).rejects.toMatchObject({
-      circuit: "split",
-      message: expect.stringContaining("witness does not satisfy the circuit"),
+      circuit: TOY,
+      message: expect.stringContaining("a constraint does not hold"),
     });
+  });
+
+  it("refuses a proof whose words are not the ones the manifest counts", async () => {
+    for (const publicWords of [2, 4]) {
+      editToyEntry(dir, (entry) => ({ ...entry, publicWords }));
+      const attempt = generateProof(TOY, INPUT, dir);
+      await expect(attempt).rejects.toBeInstanceOf(ProofError);
+      await expect(attempt).rejects.toThrow(
+        `the proof's 3 public words are not the ${publicWords} words the witness computed`,
+      );
+    }
+  });
+
+  it("verifies another party's proof under the circuit's own key and refuses a changed word or a short statement", async () => {
+    const proof = await generateProof(TOY, INPUT, dir);
+    expect(await verifyProof(TOY, proof, dir)).toBe(true);
+    const other = toyWords(8n, [11n, 13n]);
+    for (let i = 0; i < WORDS.length; i++) {
+      const publicInputs = WORDS.map((w, j) => (j === i ? other[j] : w));
+      expect(await verifyProof(TOY, { ...proof, publicInputs }, dir)).toBe(
+        false,
+      );
+    }
+    expect(
+      await verifyProof(
+        TOY,
+        { ...proof, publicInputs: WORDS.slice(0, 2) },
+        dir,
+      ),
+    ).toBe(false);
   });
 });

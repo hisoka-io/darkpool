@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { AbiCoder, Interface, keccak256 } from "ethers";
-import { Fr } from "@hisoka/wallets";
 import {
   buildBundle,
   buildFeePaymentBundle,
@@ -12,6 +11,8 @@ import {
 import { HOWL_WITHDRAW_ACTION_GAS_LIMIT } from "./howl-payment.js";
 import { BundleCall, BundleDomain } from "./types.js";
 
+const FR_MODULUS =
+  0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
 const TREASURY = "0x1111111111111111111111111111111111111111";
 const FEE_ASSET = "0x2222222222222222222222222222222222222222";
 const ROUTER = "0x3333333333333333333333333333333333333333";
@@ -70,7 +71,7 @@ function reEncodeIntentHash(
       recipients,
     ],
   );
-  return BigInt(keccak256(encoded)) % Fr.MODULUS;
+  return BigInt(keccak256(encoded)) % FR_MODULUS;
 }
 
 describe("Executor bundle builder", () => {
@@ -85,7 +86,7 @@ describe("Executor bundle builder", () => {
     expect(a.intentHash.toBigInt()).toBe(
       reEncodeIntentHash(DOMAIN, [call], deadline, [FEE_ASSET], [USER]),
     );
-    expect(a.intentHash.toBigInt() < Fr.MODULUS).toBe(true);
+    expect(a.intentHash.toBigInt() < FR_MODULUS).toBe(true);
   });
 
   it("binds every call field: mutating any part changes the hash", () => {

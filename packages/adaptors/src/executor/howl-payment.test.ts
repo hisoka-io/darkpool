@@ -42,6 +42,8 @@ const OTHER_NOTE =
 const EXECUTOR = "0x6666666666666666666666666666666666666666";
 const DARK_POOL = "0x7777777777777777777777777777777777777777";
 const NOTE_VALUE = 100n;
+const FR_MODULUS =
+  0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 function word(value: bigint | string): string {
@@ -165,7 +167,7 @@ describe("Howl Nox payment builder", () => {
         keccak256(
           concat([toUtf8Bytes("hisoka.nox.howl-payment"), EXECUTION_ID]),
         ),
-      ) % Fr.MODULUS;
+      ) % FR_MODULUS;
     expect(howlPaymentIntent(EXECUTION_ID).toBigInt()).toBe(expected);
   });
 
@@ -252,9 +254,9 @@ describe("Howl Nox payment source", () => {
   it("declares the encoded size of a fee withdraw with a full-size proof", async () => {
     const payment = source((amount, recipient, intentHash) => ({
       ...feeProof(amount, recipient, intentHash),
-      proof: new Uint8Array(8_000).fill(7),
+      proof: new Uint8Array(512).fill(7),
     }));
-    expect(HOWL_PAYMENT_DATA_LENGTH).toBe(8_672);
+    expect(HOWL_PAYMENT_DATA_LENGTH).toBe(1_184);
     expect(payment.paymentDataLength).toBe(HOWL_PAYMENT_DATA_LENGTH);
     expect(await payment.buildPaymentData(paymentRequest)).toHaveLength(
       HOWL_PAYMENT_DATA_LENGTH,
@@ -421,7 +423,7 @@ describe("Howl withdraw profiles", () => {
 
   it("pins the multisig withdraw profile", () => {
     expect(HOWL_WITHDRAW_MULTISIG_PROFILE).toEqual({
-      proofBytes: 8_384,
+      proofBytes: 512,
       payFrameGas: 1_030_000n,
       withdrawFrameGas: 880_000n,
     });

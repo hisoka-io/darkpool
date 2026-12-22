@@ -30,14 +30,14 @@ export class UnverifiedProofError extends ProofError {
   }
 }
 
-/** A proving SRS file is missing, unfetchable, or does not match its pinned SHA-256. */
-export class SrsIntegrityError extends Error {
+/** A compiled circuit or key is missing, older than its source, or not the one the key manifest names. */
+export class ArtifactError extends Error {
   constructor(
     public readonly file: string,
     message: string,
     public readonly cause?: unknown,
   ) {
-    super(`SRS ${file}: ${message}`);
-    this.name = "SrsIntegrityError";
+    super(`circuit artifact ${file}: ${message}`);
+    this.name = "ArtifactError";
   }
 }

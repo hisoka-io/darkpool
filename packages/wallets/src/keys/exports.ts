@@ -183,6 +183,14 @@ export type AuditorExport =
   | TransactionExport
   | NoteExport;
 
+function assertScalar(name: string, v: bigint): void {
+  if (v < 0n || v >= FR_MODULUS || v % GRUMPKIN_ORDER === 0n)
+    throw new ExportError(
+      "FIELD",
+      `${name} must be an element of Fr that is non-zero modulo the group order`,
+    );
+}
+
 const FIELD_BYTES = 32;
 const U64_BYTES = 8;
 const POOL_BYTES = 20;
@@ -235,6 +243,11 @@ class Writer {
     this.uint(v, FIELD_BYTES, name);
   }
 
+  scalar(name: string, v: bigint): void {
+    assertScalar(name, v);
+    this.uint(v, FIELD_BYTES, name);
+  }
+
   point(name: string, p: AffinePoint): void {
     this.bytes(compressPoint(p, name));
   }
@@ -277,6 +290,12 @@ class Reader {
   field(name: string, nonZero = true): bigint {
     const v = this.uint(FIELD_BYTES, name);
     assertField(name, v, nonZero);
+    return v;
+  }
+
+  scalar(name: string): bigint {
+    const v = this.uint(FIELD_BYTES, name);
+    assertScalar(name, v);
     return v;
   }
 
@@ -581,8 +600,8 @@ export async function encodeExport(exp: AuditorExport): Promise<string> {
       writeChainAndPool(w, exp.chainId, exp.pool);
       w.uint(exp.account, U64_BYTES, "account");
       w.point("AK", exp.fvk.AK);
-      w.field("nk", exp.fvk.nk);
-      w.field("v", exp.fvk.v);
+      w.scalar("nk", exp.fvk.nk);
+      w.scalar("v", exp.fvk.v);
       w.field("dk", exp.fvk.dk, false);
       w.field("int", exp.fvk.int, false);
       w.field("ovk", exp.fvk.ovk, false);
@@ -608,7 +627,7 @@ export async function encodeExport(exp: AuditorExport): Promise<string> {
       w.uint(exp.startLeaf, U64_BYTES, "start leaf");
       w.point("AK", exp.ivk.AK);
       w.point("NK", exp.ivk.NK);
-      w.field("v", exp.ivk.v);
+      w.scalar("v", exp.ivk.v);
       w.field("dk", exp.ivk.dk, false);
       writeTable(w, exp.recovery);
       break;
@@ -618,7 +637,7 @@ export async function encodeExport(exp: AuditorExport): Promise<string> {
           "FIELD",
           "v_d is the larger of the two scalars that open the address; write q - v_d",
         );
-      w.field("v_d", exp.key.vd);
+      w.scalar("v_d", exp.key.vd);
       const text = new TextEncoder().encode(
         await encodeAddress(exp.key.address),
       );
@@ -697,8 +716,8 @@ export async function decodeExport(text: string): Promise<AuditorExport> {
       const account = r.uint(U64_BYTES, "account");
       const fvk: FullViewingKey = {
         AK: await r.point("AK"),
-        nk: r.field("nk"),
-        v: r.field("v"),
+        nk: r.scalar("nk"),
+        v: r.scalar("v"),
         dk: r.field("dk", false),
         int: r.field("int", false),
         ovk: r.field("ovk", false),
@@ -726,7 +745,7 @@ export async function decodeExport(text: string): Promise<AuditorExport> {
       const startLeaf = r.uint(U64_BYTES, "start leaf");
       const AK = await r.point("AK");
       const NK = await r.point("NK");
-      const v = r.field("v");
+      const v = r.scalar("v");
       const dk = r.field("dk", false);
       exp = {
         kind,
@@ -740,7 +759,7 @@ export async function decodeExport(text: string): Promise<AuditorExport> {
       break;
     }
     case "address": {
-      const vd = r.field("v_d");
+      const vd = r.scalar("v_d");
       if (vd !== canonicalViewScalar(vd))
         throw new ExportError(
           "FIELD",

@@ -1,7 +1,6 @@
-import { Fr } from "@aztec/foundation/fields";
 import { keccak256, toUtf8Bytes } from "ethers";
 import { Poseidon } from "../crypto/Poseidon.js";
-import { toFr, toReducedFr } from "../crypto/fields.js";
+import { Fr, toFr, toReducedFr } from "../crypto/fields.js";
 import { LeanIMT } from "./LeanIMT.js";
 
 const GENESIS_DOMAIN = "hisoka.darkpool.genesis";
@@ -11,7 +10,7 @@ export const TREE_DEPTH = 32;
 
 /**
  * Byte-identical to `DarkPool._genesisLeaf()`: Poseidon2(keccak256("hisoka.darkpool.genesis") reduced mod
- * the BN254 scalar field, chainId).
+ * the BLS12-381 scalar field, chainId).
  *
  * `chainId` is REQUIRED. It is the tree's cross-chain replay defence, so a default would let a wallet build
  * a tree whose every root silently disagrees with the pool it is talking to.

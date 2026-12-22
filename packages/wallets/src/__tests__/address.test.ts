@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FR_MODULUS, fixedBase } from "../note/grumpkin";
+import { FR_MODULUS, GENERATOR, fixedBase, pointFromX } from "../note/grumpkin";
 import { deriveAddress } from "../keys/account";
 import {
   ADDRESS_ITEM,
@@ -35,21 +35,21 @@ const REMOVED = [
 ];
 
 const GOLDEN_KEY_ADDRESS =
-  "hiso1qyqqqqqqqqqqqqgpyz92r3wq44sv7wkmf47aqu7w0hmk6m9ef8zqptyzqem4ynznecvd5q3qrx7mm5gewpagqetgem6d8zgj5zlgkky0eq2umy5c284rhga0u0zsxgqak7nlapcn54dq9xyfgps69t0d9jqn3zuclwd4kae2jmwp6edz0zqjqtyqjavef06tf2wdr0542m0cww6ced5knqlhjr6cl0pqafd5uhnjsg2qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzcsdc4a7p";
-// The same address assembled by hand from the key tree's golden vectors: version 1, chain id 1, then AK_d.x with its
-// odd y in the top bit, NK_d.x, V_d.x and the recovery word R_d (item 0x81), each behind a type and a 32-byte length,
-// then the pool the recovery word belongs to (item 0x82, 20 bytes).
+  "hiso1qyqqqqqqqqqqqqgpyql0vuu8tdy3436rg0uv9td8egkxv6ykkssuedsxfvzqz8my9vd7xq3qzdjarcff7z50aarrcvdg4r4ylmcwz2fvhgat48xuj8c9tkm20uaqxgry8xnjawt8l9tpllztmpre9pakjrxw4dauf4sqn9crq49fmgu9t2qjqgm4q3kzy2hv94p9f03maah97va68tprxyakr8qusztzmyr3vffwsg2qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzcsc42lfl";
+// The same address assembled by hand from the key tree's golden vectors: version 1, chain id 1, then AK_d.x with the
+// parity of its y in the top bit (even here), NK_d.x, V_d.x and the recovery word R_d (item 0x81), each behind a type
+// and a 32-byte length, then the pool the recovery word belongs to (item 0x82, 20 bytes).
 const GOLDEN_KEY_PAYLOAD =
   "01" +
   "0000000000000001" +
   "0120" +
-  "8aa1c5c0ad60cf3adb4d7dd073ce7df76d6cb949c400ac820677524c53ce18da" +
+  "3ef673875b491ac74343f8c2ada7ca2c666896b421ccb6064b04011f642b1be3" +
   "0220" +
-  "19bdbdd119707a806568cef4d38912a0be8b588fc815cd929851ea3ba3afe3c5" +
+  "1365d1e129f0a8fef463c31a8a8ea4fef0e1292cba3aba9cdc91f055db6a7f3a" +
   "0320" +
-  "1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278" +
+  "6439a72eb967f9561ffc4bd8479287b690cceab7bc4d60099703054a9da3855a" +
   "8120" +
-  "2c80975994bf4b4a9cd1be9556df873b58cb696983f790f58fbc20ea5b4e5e72" +
+  "2375046c222aec2d4254be3bef6e5f33ba3ac23313b619c1c80962d90716252e" +
   "8214" +
   "00000000000000000000000000000000000000b1";
 
@@ -77,6 +77,16 @@ function payloadOf(text: string): Uint8Array {
 
 function withPayload(payload: Uint8Array): string {
   return encodeBech32m("hiso", payload);
+}
+
+function wordBytes(word: bigint): Uint8Array {
+  return Uint8Array.from(
+    word
+      .toString(16)
+      .padStart(64, "0")
+      .match(/../g)!
+      .map((h) => parseInt(h, 16)),
+  );
 }
 
 function item(type: number, value: Uint8Array): number[] {
@@ -252,10 +262,19 @@ describe("payment address string", () => {
     expect(await reason(withPayload(base.slice(0, 5)))).toBe("LENGTH");
   });
 
-  it("refuses an NK.x or V.x that names no Grumpkin point, for both owner kinds, on decode and encode", async () => {
+  it("refuses an NK.x or V.x that names no key, for both owner kinds, on decode and encode", async () => {
     const { gen, spending } = await issuer();
-    let offCurve = 5n;
-    while (await isGrumpkinX(offCurve)) offCurve++;
+    const firstRefused = async (why: RegExp): Promise<bigint> => {
+      for (let x = 5n; ; x++) {
+        const message = await pointFromX(x).then(
+          () => "",
+          (e: Error) => e.message,
+        );
+        if (why.test(message)) return x;
+      }
+    };
+    const offCurve = await firstRefused(/not the x of a Jubjub point/);
+    const offSubgroup = await firstRefused(/outside the prime-order subgroup/);
     for (const account of [undefined, { accountId: ACCOUNT_ID }]) {
       const { address } = await deriveAddress(
         gen,
@@ -264,48 +283,49 @@ describe("payment address string", () => {
         4n,
         account,
       );
-      for (const bad of [
-        { ...address, nkX: offCurve },
-        { ...address, viewX: offCurve },
-      ]) {
-        await expect(encodeAddress(bad)).rejects.toThrow(AddressEncodeError);
-        await expect(
-          addressOwner({ ...address, nkX: offCurve }),
-        ).rejects.toThrow(/not the x of a Grumpkin point/);
+      for (const [badX, why] of [
+        [offCurve, /not the x of a Jubjub point/],
+        [offSubgroup, /outside the prime-order subgroup/],
+      ] as const) {
+        expect(await isGrumpkinX(badX)).toBe(false);
+        for (const bad of [
+          { ...address, nkX: badX },
+          { ...address, viewX: badX },
+        ])
+          await expect(encodeAddress(bad)).rejects.toThrow(AddressEncodeError);
+        await expect(addressOwner({ ...address, nkX: badX })).rejects.toThrow(
+          why,
+        );
+        const text = await encodeAddress(address);
+        const payload = payloadOf(text);
+        for (const at of [9 + 34 + 2, 9 + 2 * 34 + 2]) {
+          const swapped = Uint8Array.from(payload);
+          swapped.set(wordBytes(badX), at);
+          expect(await reason(withPayload(swapped))).toBe("POINT");
+        }
       }
-      const text = await encodeAddress(address);
-      const payload = payloadOf(text);
-      const nkAt = 9 + 34 + 2;
-      const swapped = Uint8Array.from(payload);
-      swapped.set(
-        Uint8Array.from(
-          offCurve
-            .toString(16)
-            .padStart(64, "0")
-            .match(/../g)!
-            .map((h) => parseInt(h, 16)),
-        ),
-        nkAt,
-      );
-      expect(await reason(withPayload(swapped))).toBe("POINT");
     }
   });
 
   it("refuses an authority x of p or more, a zero or non-canonical field and a zero chain id", async () => {
     const base = payloadOf(GOLDEN_KEY_ADDRESS);
+    // The x of a key plus r still fits the 255 bits of the item and names the same point modulo r, so only the range
+    // check refuses it.
+    let small = 1n;
+    while ((await fixedBase(small)).x + FR_MODULUS >= 1n << 255n) small++;
+    const key = await fixedBase(small);
+    const inRange = Uint8Array.from(base);
+    inRange.set(wordBytes(key.x | ((key.y & 1n) << 255n)), 9 + 2);
+    expect(await reason(withPayload(inRange))).toBe("accepted");
     const bigX = Uint8Array.from(base);
-    // p + 1 names the generator's x modulo p, so only the range check refuses it.
-    bigX.set(
-      Uint8Array.from(
-        (FR_MODULUS + 1n)
-          .toString(16)
-          .padStart(64, "0")
-          .match(/../g)!
-          .map((h) => parseInt(h, 16)),
-      ),
-      9 + 2,
-    );
+    bigX.set(wordBytes((key.x + FR_MODULUS) | ((key.y & 1n) << 255n)), 9 + 2);
     expect(await reason(withPayload(bigX))).toBe("POINT");
+    // A point of order 2 and the identity are on the curve and are no keys.
+    for (const x of [FR_MODULUS - 1n, 1n]) {
+      const noKey = Uint8Array.from(base);
+      noKey.set(wordBytes(x), 9 + 2);
+      expect(await reason(withPayload(noKey))).toBe("POINT");
+    }
     const zeroNk = Uint8Array.from(base);
     zeroNk.fill(0, 9 + 34 + 2, 9 + 68);
     expect(await reason(withPayload(zeroNk))).toBe("NON_CANONICAL");
@@ -363,7 +383,13 @@ describe("payment address string", () => {
     );
     await expect(
       encodeAddress({ ...address, authority: { x: 1n, y: 1n } }),
-    ).rejects.toThrow(/not on Grumpkin/);
+    ).rejects.toThrow(/not on Jubjub/);
+    await expect(
+      encodeAddress({ ...address, authority: { x: 1n, y: 0n } }),
+    ).rejects.toThrow(/is the identity/);
+    await expect(
+      encodeAddress({ ...address, authority: { x: FR_MODULUS - 1n, y: 0n } }),
+    ).rejects.toThrow(/outside the prime-order subgroup/);
     await expect(encodeAddress({ ...address, chainId: 0n })).rejects.toThrow(
       /chain id/,
     );
@@ -376,7 +402,7 @@ describe("payment address string", () => {
     await expect(encodeAddress({ ...address, pool: "0x1234" })).rejects.toThrow(
       /not an EVM address/,
     );
-    expect((await fixedBase(1n)).x).toBe(1n);
+    expect(await fixedBase(1n)).toEqual(GENERATOR);
   });
 
   it("the encoder refuses an ignored item that is known, must-understand or repeated", async () => {

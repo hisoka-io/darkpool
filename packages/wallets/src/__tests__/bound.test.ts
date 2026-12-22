@@ -23,8 +23,8 @@ import {
   withdrawMessage,
 } from "../note/index.js";
 
-// Same vectors in evm note-lib.test.ts. The record and filler data hashes are record.test.ts's, the nullifier is the
-// withdraw fixture's, and the core and leaf are Noir note.nr's KAT note.
+// Same vectors in evm note-lib.test.ts. The record and filler data hashes are two fixed 32-byte words, the nullifier
+// is the withdraw fixture's, and the core and leaf are the KAT note's.
 const POOL = "0x000000000000000000000000000000000000dEaD";
 const SUBMITTER = "0x00000000000000000000000000000000000000b0";
 const RECIPIENT = "0x00000000000000000000000000000000000000c0";
@@ -39,11 +39,11 @@ const RECORD_DATA_HASH =
 const FILLER_DATA_HASH =
   "0x437966bd3eda9fe780888822265ad27c89e69905411eef85ee63178ef984790f";
 const WITHDRAW_NF =
-  0x275061f24d636145d25ef0756a414096f5da1ec2e72f18859f8d0b1562b6d2b4n;
+  0x0d849eeec678c38e3d84e1dfbba9e65f85cbad2be1dfb63b3b5c0ddbc5441610n;
 const KAT_CORE =
-  0x15a902478071f70c9d4a62584831a0c955e50d6abc2570830179d8a5f4227ad4n;
+  0x5ced81f5354a1aa066df5cc6a933a9b74de09b1252592786cc4e7e4b435a19c0n;
 const KAT_LEAF =
-  0x17eef6ad7d0372bddde44726362c8d7200746a5a3c3b38d52bae26eb8a65aaben;
+  0x5a2ecf13b1b1db49652815526918a51d41d2c0f0c7eff843d1c86a3714e8d3e0n;
 const ASSET = 0x11234567890123456789012345678901234567890n;
 // One side of the Kage fixture swap (Noir kage_lib tests): give 60 of ASSET, a fee of 2 included, want at least 45 of
 // SWAP_WANT; the fee goes to the fixture solver (ask 5, nk 0x5e1, owner tag 0x5e0004, view key 0x71e5).
@@ -69,25 +69,25 @@ const VAULT_SHARE_ASSET =
 const KAT = {
   withdrawActionParams:
     "0x23eb7642fdcf05c35d80e5f55ade2ff24b70e89cc6d79bfba116eb3a646a11cd",
-  bound: 0x27c5fd43c302737322583231620351ed5fe3eb4a54e9e93beec29ab4b93c172cn,
+  bound: 0x14a0f2d65bc8367e5fbee5965b642aa25c8e17d8485e6e5f768685dd993c172dn,
   pairedTransferBound:
-    0x1b98c2cf1bba76eeaf95a07ba54197e43e03bf1fd2a09788c4a0cd95a91f8978n,
+    0x0873b861b48039f9ecfc53e09ea270993aadebadc6151cac4c64b8be891f8979n,
   feeIntentNullifier:
-    "0x8047b0101f3a329f27e810c8f6c5915b3d98b926a52f839114d8a9216f41713c",
+    "0x6381d75ae6cbe07fd9b10131e589a1584b5b16aa4966267edea48fac6df070a7",
   postingActionParams:
-    "0x52b62c9ccb5bc5e59544cd4526eb68915ef71b3d2fc0d595534f421f9bf7d8f3",
+    "0xd8e18e6c4bec53c3e05a3945d9d38e4d242564b1189c76506ec6b3aaf557bb69",
   pairedDepositBound:
     0x1523a45c17469747233d9dbeea03347a49e81c89e0e1491413d0c56eb4bf829fn,
   feeIntentLeaf:
-    "0x68f6f2dd33cc5d38a64cfe9929ee518440a37273c61f912418b34c7f11acf419",
+    "0xed3ec713a380980ccf2975e138f50a7170146cc0bf170b872b0ef132649c2368",
   pairedPostingBound:
-    0x2271d28881b6aeaa82a1a96db965a0f764c86a8d023471f239204ceeef106c38n,
+    0x4092fa9b7c33464c71c7095acaa6e86c64e73ffa3015174523aa8763d7d215a5n,
   feeIntentCore:
-    "0xa3642e87b2fc476b6e299b2c66e5760e49967a0dcc54c7d37a3dd7e1a7e1e44b",
+    "0x74c817738238d454961c4255bb5243932705a2e245ada2407f569e9cd40e6700",
   feeActionParams:
-    "0xcbed44d4f4b44ec5ee934ae9017cdf1ca8b384526fefb1f52a64971fd30add4f",
+    "0xff059e37264f31ff86e97ef389d11f76f07bac67b8656fecc308608e7eda278f",
   feeWithdrawBound:
-    0x1e9c22f73fd7cb2294b40f3f892b48071c9a2fcf9e76e0840439acbcaeeffe9en,
+    0x176cc7d62299978d9a80dd88187b5969e596b4f4206e016b0323a241d860553en,
   plainActionParams: {
     deposit:
       "0x73628b2642be8ca66cb88fce7536c1429c59b9bfe314e63eedc304688cadd152",
@@ -97,11 +97,11 @@ const KAT = {
     split: "0xc8839dddef3a63a04b18798f0224e50c26689d0b024f335483d35aa134edbf0f",
   },
   completionActionParams:
-    "0x5de752f2796c0a487666fbbde030c6d86f1132403d2c03367adf4d2fa1d1a48a",
+    "0x181662087090fe96e0d5a05e549e63ea60112b8f912cbbc376af4172c413bf55",
   swapTerms:
-    0x28abb7867d04f8b4c1a9244cc15c4e73f7ede820bdb07e5ddb1241cd05660007n,
+    0x29e09b776dd05ec47b3a35233f31548b31c8256a6889f63213a0a137c64fa2d9n,
   swapActionParams:
-    "0x61a9655f5f0ad2786dc4657049f4a7c4dfb2cb84a79cb13a1cc0ad601325beb6",
+    "0xd3b64ba463d47c4ed156186ff9defbc74e19da0b054a38524c95e46bac24a698",
   timeWord: 0x713fa4f000000000713fb300n,
 };
 
@@ -142,7 +142,7 @@ describe("bound parameters and the statement context words", () => {
 
   it("signs the bound hash as the Noir message does", async () => {
     expect(await withdrawMessage(1n, 2n, 3n, 4n, KAT.bound)).toBe(
-      0x236523010ce244b10479a2a600ede5c2e42edee1351ae3b2329ceafabe976e4dn,
+      0x129c1404e57b9b1d17313c30659ebeb441ea73f299138ad74d636b01112a4107n,
     );
   });
 
@@ -341,7 +341,7 @@ describe("bound parameters and the statement context words", () => {
     );
     expect(VAULT_SHARE_ASSET >> 224n).toBe(0n);
     expect(await leafOf(KAT_CORE, VAULT_SHARE_ASSET, 100n)).toBe(
-      0x21b3675fd1aafc18ff36fa8bcb8fd616d5916d417c5a38929b21555b0c02e848n,
+      0x2a66b8f9ef14d38d6623e0450613838513fa051e6fcb275abca71fe6af3ac5a3n,
     );
   });
 });

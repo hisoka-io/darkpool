@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { KS_DEPTH, KeystoreOp } from "@hisoka/wallets/keystore";
+import { GENERATOR as G } from "@hisoka/wallets/note";
 import { ProofInputError } from "../errors.js";
 import { proveKeystoreRegister, proveKeystoreRotate } from "../keystore.js";
 
-const G = {
-  x: 1n,
-  y: 17631683881184975370165255887551781615748388533673675138860n,
-};
 const PATH = Array.from({ length: KS_DEPTH }, () => 0n);
 const LEAF = {
   accountId: 1n,
@@ -35,6 +32,17 @@ describe("keystore prover inputs", () => {
         spendKey: G,
       }),
     ).rejects.toThrow(/slot/);
+  });
+
+  it("refuses to register a spend or recovery key no signature could answer for", async () => {
+    const args = { slot: 1n, path: PATH, accSecret: 5n, spendKey: G };
+    const identity = { x: 1n, y: 0n };
+    await expect(
+      proveKeystoreRegister({ ...args, spendKey: identity }),
+    ).rejects.toThrow(/spend_key is not a key/);
+    await expect(
+      proveKeystoreRegister({ ...args, recoveryKey: identity }),
+    ).rejects.toThrow(/recovery_key is not a key/);
   });
 
   it("refuses a time or eta that does not fit in u64 before proving", async () => {

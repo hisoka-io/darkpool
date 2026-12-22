@@ -5,7 +5,7 @@
  * so a wallet never proves an action the pool would refuse for a reason it could have seen. The witness shapes are the
  * prover's inputs (`@hisoka/prover` `proveDeposit` .. `proveJoin`).
  */
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import { getAddress, keccak256, ZeroAddress } from "ethers";
 import {
   assertDelegable,
@@ -432,7 +432,7 @@ async function openHeldAccount(
 }
 
 /**
- * The spender of `owned`: the nullifier scalar of its address (`nk + rn_d mod q`, below p), the address's `AK_d` for a
+ * The spender of `owned`: the nullifier scalar of its address (`nk + rn_d mod q`), the address's `AK_d` for a
  * key owner or the account's live keystore key for an account owner, and the owner both give, checked against the
  * note before anything is signed. For an account owner `acc_secret` derives from the registration deployment and must
  * open the leaf's account id, as the circuit checks. Returns the key that signs and the keystore witness.

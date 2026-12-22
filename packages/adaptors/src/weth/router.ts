@@ -1,7 +1,7 @@
 import { Fr, Poseidon, addressToFr } from "@hisoka/wallets";
 import { Interface, keccak256, toUtf8Bytes } from "ethers";
 
-/** keccak256("hisoka.router.weth.unwrap") reduced into the BN254 scalar field; `WethRouter.UNWRAP_DOMAIN`. */
+/** keccak256("hisoka.router.weth.unwrap") reduced into the BLS12-381 scalar field; `WethRouter.UNWRAP_DOMAIN`. */
 export const WETH_UNWRAP_DOMAIN =
   BigInt(keccak256(toUtf8Bytes("hisoka.router.weth.unwrap"))) % Fr.MODULUS;
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Grumpkin } from "@aztec/foundation/crypto";
-import { Fr, GrumpkinScalar } from "@aztec/foundation/fields";
+import { jubjub } from "@noble/curves/jubjub";
+import { Fr } from "../crypto/fields";
 import {
   add,
   type AffinePoint,
@@ -42,6 +42,7 @@ import {
   modOrder,
   mulBaseModOrder,
   newGroupSecret,
+  newRequestId,
   SpendingKey,
   subPoints,
   tagOf,
@@ -60,7 +61,7 @@ import {
 
 const ethersAbi = AbiCoder.defaultAbiCoder();
 
-// SK_ROOT and every derived value below; the Noir keytree_parity crate pins the same values.
+// SK_ROOT and every derived value below.
 const SK_ROOT =
   0x0b1e55ed5eed0f4a110001c0ffee000000000000000000000000000000000001n;
 const GROUP_SECRET =
@@ -78,43 +79,43 @@ const K = (d: bigint, chainId = CHAIN): AddressIndex => ({
 });
 
 const GOLDEN = {
-  ask: 0x076a61387fbc165515d35f6f177f16c98b0c4d07e3ea04a5c19a6be279d761f9n,
-  nk: 0x14ab938bd709b91cbb068e5f427788c5ca8e0dd43b477ac201777f751ac13a1fn,
-  v: 0x151bccb9eedb051d15e441a5296dc775e8bdd33a7163daafe410a64d30a2323bn,
-  dk: 0x10c8a347a365d6694df7979bf2043e41b5da4cc0c0e515f454067b661e205044n,
-  int: 0x24750f5b478c5361ee7496f761a2054667a8ac65ada0e5e1704276722dad96fcn,
-  ovk: 0x2ded93110cd733430fcb56b073fb0b28f9a540ebd3803d4d7eca506f395521e4n,
+  ask: 0x4af04a5d4a622f61d366332e6670bc225777f0532c30b31ed7843f9578b023e3n,
+  nk: 0x2ea11c1be1f07e06ac61a1cc8db856933255f68be3b17c21b0f3d14a5e71542an,
+  v: 0x2f30cb3979f4fd679db5cc3be642af94c31b5647ca45187e189e18fe4e740834n,
+  dk: 0x1e2ec84800b3f9a33def7c254d74b036f01414a46364fdc072a94d5496b3b4d3n,
+  int: 0x081824e6cbd6332e4ec4507d7e80eda9f9d9682aaaf6fd18041714023d608efan,
+  ovk: 0x6e823a5029f1b17bba65f3b5ad7d1577537d3ed9a31b95fb15cd8480cd43215an,
   AK: {
-    x: 0x2f1d484869521a62a69a250b678e90dabaf67b1211ed85a51332f36b54b9a025n,
-    y: 0x16e54ffc50a50ec99ea764a9ad8696ebd9f16086da33b08c12ed2869283fc4ccn,
+    x: 0x123d31ad49094465d4d416873d808cecc5970b4fe6aa9c428960a1495aad1bfan,
+    y: 0x1ca1d2ac034f229556d137a22b31249892672aaad60dbab78dfb2d5fde68a8e5n,
   },
   NK: {
-    x: 0x1a2bd7dbc1bd2ada792281ccec88d6bab04cbcf0e094ae29e58acbd4f466480bn,
-    y: 0x1b7be72ca6562ec4fbcadc1ef00a4f92e6f5d81d2c2170038291bfdd31006b3dn,
+    x: 0x14adad3b29a284664dfad35b48ac986711c832f6e0177908ab67759b1919bc20n,
+    y: 0x2d4f1ab68db4ecb65aef1a615a0fa209b5db116015d6568bbe157653112147a0n,
   },
   V: {
-    x: 0x2399ae7aa2d86dda0311d6f9087df4bc6dcdbe8e7d6b93a7f671f0cca38f43cen,
-    y: 0x11831becc89833c8f7a64c343fc19cc3c85a3a27236a2dbfa63f0cb612d1a39bn,
+    x: 0x2c91c4d42e12335e972d1bef3f5b23f119a81c2a183325c023cf12d7390498den,
+    y: 0x3b899d2e25410a712ba0e35a1316b13ca2d12bc2eddd8ed9acbb666143c6c0ccn,
   },
-  rn0: 0x0edb946b65ed0ccbc9f29803c008de4b43956737e37e3e02245c4dc6e8022c3fn,
-  nk0: 0x238727f73cf6c5e884f92663028067110e23750c1ec5b8c425d3cd3c02c3665en,
-  // Address 3 wraps past q: nk + rn_3 >= q, so its witness is nk + rn_3 - q.
-  nk3: 0x0d61406aac5525155622727e6b7967df46da837325760198859628e4d6f5a695n,
+  rn0: 0x4102642e669d05777f433c57508af7391286cc2abf1a14e900b65379d2149f3en,
+  nk0: 0x0a338de18423b5defed2411cd5d5b0c7b803deac09531d76fd88c02c4fc3ba67n,
+  // The witness of an address is (nk + rn_d) mod q.
+  nk3: 0x0d0a6205d24b266e24ea8f75c6c90f993fc501388cc2d527fc5fbd430ffe3c94n,
   address0: {
     AK: {
-      x: 0x0aa1c5c0ad60cf3adb4d7dd073ce7df76d6cb949c400ac820677524c53ce18dan,
-      y: 0x1d5bda4f2256cc42e4c15fb4ee5f546fa98382aaa5a838f116d686cddd3a419fn,
+      x: 0x3ef673875b491ac74343f8c2ada7ca2c666896b421ccb6064b04011f642b1be3n,
+      y: 0x04fa14202e5c96b262a086c360317c85fbe57c530926eff75bfecb97e6e7f63an,
     },
-    nkX: 0x19bdbdd119707a806568cef4d38912a0be8b588fc815cd929851ea3ba3afe3c5n,
-    viewX: 0x1db7a7fe8713a55a0298894061a2aded2c81388b98fb9b5b772a96dc1d65a278n,
-    owner: 0x15c25b87a0540942ac44565de5d62133dbc5c974f6ea8174ea488c86833646a6n,
+    nkX: 0x1365d1e129f0a8fef463c31a8a8ea4fef0e1292cba3aba9cdc91f055db6a7f3an,
+    viewX: 0x6439a72eb967f9561ffc4bd8479287b690cceab7bc4d60099703054a9da3855an,
+    owner: 0x224a0de7da5f308f0a2eb5e6fcf940adbfb3dec3d8c3caefc990362d42298001n,
   },
   recovery0:
-    0x2c80975994bf4b4a9cd1be9556df873b58cb696983f790f58fbc20ea5b4e5e72n,
+    0x2375046c222aec2d4254be3bef6e5f33ba3ac23313b619c1c80962d90716252en,
   address3Owner:
-    0x17795da011feb3f5ac658eea40d91b05aec82bb2b893de6db93198f8b6a0dd50n,
-  groupNk: 0x22ce469feefbf0cc6f1dfbaf616048b1b00c05673eb704febff18405b161ebban,
-  groupV: 0x1ecfad3f4ed63c12c60e35483fa49ea4687ae380d62642062ecf08453d0864fan,
+    0x58e7949f164054ab1f206f20e1e9a386540ef25af9ed5a6e202905c28e69ec27n,
+  groupNk: 0x58a2a444d7314fd75b2d894b77128cbd08aca504743c6a0774ba0d6168b46256n,
+  groupV: 0x727b06a135cbab320983f7ce622a8eaf1e78acc098d84c3fe640a73c1145e8fan,
 };
 
 async function fixture() {
@@ -124,9 +125,18 @@ async function fixture() {
   return { spending, fvk, ivk, gen: addressGenerationKey(ivk) };
 }
 
-async function bbMulBase(k: bigint): Promise<AffinePoint> {
-  const r = await new Grumpkin().mul(Grumpkin.generator, new GrumpkinScalar(k));
-  return { x: r.x.toBigInt(), y: r.y.toBigInt() };
+function nobleMulBase(k: bigint): AffinePoint {
+  const { x, y } = jubjub.ExtendedPoint.BASE.multiply(k).toAffine();
+  return { x: y, y: x };
+}
+
+function nobleSumBase(a: bigint, b: bigint): AffinePoint {
+  const base = jubjub.ExtendedPoint.BASE;
+  const { x, y } = base
+    .multiply(a % GRUMPKIN_ORDER)
+    .add(base.multiply(b % GRUMPKIN_ORDER))
+    .toAffine();
+  return { x: y, y: x };
 }
 
 // Every bigint reachable from a value, so a tier test can show a secret is nowhere inside it.
@@ -137,7 +147,7 @@ function bigints(value: unknown): bigint[] {
 }
 
 describe("key tree", () => {
-  it("scalars mod q map to barretenberg's points, including those in [p, q)", async () => {
+  it("scalars reduce mod L onto the subgroup's points, including those at and above L", async () => {
     for (const k of [
       1n,
       17n,
@@ -145,9 +155,12 @@ describe("key tree", () => {
       FR_MODULUS,
       FR_MODULUS + 5n,
       GRUMPKIN_ORDER - 1n,
+      GRUMPKIN_ORDER + 1n,
       GOLDEN.ask,
     ]) {
-      expect(await mulBaseModOrder(k, "k")).toEqual(await bbMulBase(k));
+      expect(await mulBaseModOrder(k, "k")).toEqual(
+        nobleMulBase(k % GRUMPKIN_ORDER),
+      );
     }
     await expect(mulBaseModOrder(GRUMPKIN_ORDER, "k")).rejects.toThrow(
       /zero modulo the group order/,
@@ -244,29 +257,31 @@ describe("key tree", () => {
     expect(spending.account).toBe(0n);
   });
 
-  it("the per-address nullifier witness is below p and opens the address's NK_d.x, through the one witness rule", async () => {
+  it("the per-address nullifier witness is below q and its point is the address's NK_d, through the one witness rule", async () => {
     const { spending, fvk, gen } = await fixture();
-    let wrapped = 0;
+    let pastR = 0;
     for (let d = 0n; d < 24n; d++) {
       const { rn } = await addressTweaks(fvk.dk, K(d));
       const witness = await addressNullifierScalar(fvk, K(d));
       expect(witness).toBe(accountNullifierScalar(fvk.nk, rn));
-      expect(witness < FR_MODULUS).toBe(true);
+      expect(witness < GRUMPKIN_ORDER).toBe(true);
       const issued = await deriveAddress(
         gen,
         spending.recovery(TEST_POOL),
         CHAIN,
         d,
       );
-      expect((await fixedBase(witness)).x).toBe(issued.address.nkX);
-      if (fvk.nk + rn >= GRUMPKIN_ORDER) {
-        wrapped++;
+      const nkD = nobleSumBase(fvk.nk, rn);
+      expect(await fixedBase(witness)).toEqual(nkD);
+      expect(nkD.x).toBe(issued.address.nkX);
+      if (fvk.nk + rn >= FR_MODULUS) {
+        pastR++;
         expect((await fixedBase((fvk.nk + rn) % FR_MODULUS)).x).not.toBe(
           issued.address.nkX,
         );
       }
     }
-    expect(wrapped).toBeGreaterThan(0);
+    expect(pastR).toBeGreaterThan(0);
   });
 
   it("known limits of additive tweaks: dk with one address's v_d gives v, and dk with one spend witness w_d gives nk", async () => {
@@ -288,21 +303,18 @@ describe("key tree", () => {
       );
       const { rn, rv } = await addressTweaks(gen.dk, K(d));
       const { vd } = await addressViewingKey(ivk, issued);
-      expect(await recover(vd, rv, gen.V)).toEqual([fvk.v]);
+      expect(await recover(vd, rv, gen.V)).toEqual([modOrder(fvk.v)]);
       const w = await addressNullifierScalar(fvk, K(d));
-      expect(await recover(w, rn, gen.NK)).toEqual([fvk.nk]);
+      expect(await recover(w, rn, gen.NK)).toEqual([modOrder(fvk.nk)]);
     }
   });
 
-  it("a scalar in [p, q) is proven by its negation, which shares the point's x", async () => {
-    for (const s of [FR_MODULUS, FR_MODULUS + 5n, GRUMPKIN_ORDER - 1n]) {
+  it("a scalar at or above L is proven by its residue, which is an element of Fr", async () => {
+    for (const s of [GRUMPKIN_ORDER + 5n, FR_MODULUS - 1n, FR_MODULUS + 5n]) {
       const w = xOnlyScalar(s, "s");
-      expect(w).toBe(GRUMPKIN_ORDER - s);
+      expect(w).toBe(s % GRUMPKIN_ORDER);
       expect(w < FR_MODULUS).toBe(true);
-      const point = await mulBaseModOrder(s, "s");
-      const proven = await fixedBase(w);
-      expect(proven.x).toBe(point.x);
-      expect(proven.y).toBe(FR_MODULUS - point.y);
+      expect(await fixedBase(w)).toEqual(await mulBaseModOrder(s, "s"));
     }
     expect(xOnlyScalar(12345n, "s")).toBe(12345n);
     expect(xOnlyScalar(GRUMPKIN_ORDER + 7n, "s")).toBe(7n);
@@ -626,7 +638,7 @@ describe("key tree", () => {
           .address.authority,
       );
       expect(sig.AK).toEqual(await mulBaseModOrder(GOLDEN.ask + ra, "ask_d"));
-      expect(sig.z > 0n && sig.z < FR_MODULUS).toBe(true);
+      expect(sig.z > 0n && sig.z < GRUMPKIN_ORDER).toBe(true);
       const e = await challenge(sig.R, sig.AK, 0x5eedn);
       expect(
         await subPoints(await fixedBase(sig.z), await mul(sig.AK, e)),
@@ -669,7 +681,7 @@ describe("key tree", () => {
     const candidate = modOrder(
       (s0.z - s1.z - e0 * ra0 + e1 * ra1) * inv(modOrder(e0 - e1)),
     );
-    expect(candidate).not.toBe(GOLDEN.ask);
+    expect(candidate).not.toBe(modOrder(GOLDEN.ask));
 
     // The composition the signer refuses: one nonce from (ask, m) answered under two caller-chosen keys.
     const hostAK0 = s0.AK;
@@ -682,10 +694,12 @@ describe("key tree", () => {
     const f1 = await challenge(R, hostAK1, m);
     const z0 = modOrder(k + f0 * GOLDEN.ask);
     const z1 = modOrder(k + f1 * GOLDEN.ask);
-    expect(modOrder((z0 - z1) * inv(modOrder(f0 - f1)))).toBe(GOLDEN.ask);
+    expect(modOrder((z0 - z1) * inv(modOrder(f0 - f1)))).toBe(
+      modOrder(GOLDEN.ask),
+    );
   });
 
-  it("a FROST response tweaked by e * ra_d verifies for AK_d, and a response outside (0, p) is refused", async () => {
+  it("a FROST response tweaked by e * ra_d verifies for AK_d, and a response that is zero mod q is refused", async () => {
     const { spending, gen } = await fixture();
     const issued = await deriveAddress(
       gen,
@@ -711,10 +725,21 @@ describe("key tree", () => {
         ).toBe(false);
       break;
     }
-    expect(tweakResponse(GRUMPKIN_ORDER - 1n, 0n, 1n)).toBeNull();
-    expect(tweakResponse(FR_MODULUS, 0n, 1n)).toBeNull();
+    expect(tweakResponse(GRUMPKIN_ORDER - 1n, 1n, 1n)).toBeNull();
+    expect(tweakResponse(2n * GRUMPKIN_ORDER - 6n, 2n, 3n)).toBeNull();
     expect(tweakResponse(0n, 0n, 1n)).toBeNull();
-    expect(tweakResponse(FR_MODULUS - 1n, 0n, 1n)).toBe(FR_MODULUS - 1n);
+    expect(tweakResponse(GRUMPKIN_ORDER - 1n, 0n, 1n)).toBe(
+      GRUMPKIN_ORDER - 1n,
+    );
+    expect(tweakResponse(GRUMPKIN_ORDER + 4n, 1n, 3n)).toBe(7n);
+  });
+
+  it("draws request ids and group secrets across the whole field, never zero or out of range", () => {
+    for (const draw of [newRequestId, newGroupSecret]) {
+      const drawn = Array.from({ length: 64 }, () => draw());
+      expect(drawn.every((v) => v > 0n && v < FR_MODULUS)).toBe(true);
+      expect(drawn.some((v) => v >= 1n << 254n)).toBe(true);
+    }
   });
 
   it("never answers for a raw group key: a zero tweak is refused, so no request or posting is signed under it", () => {

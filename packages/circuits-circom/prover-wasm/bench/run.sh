@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Withdraw proved in headless Chromium by the arkworks prover compiled to wasm, then natively; appends to
+# bench/results.jsonl.
+# Usage: bench/run.sh [condition] [sessions] [warm] [worker counts] [native thread counts]
+# WRAP, if set, is a command prefix that receives a job name first (a job queue). Paths, all overridable:
+#   KEYS     folder with withdraw/{pk.bin,vk.bin} from scripts/setup-dev.mjs     (default ../build/mains-keys)
+#   BUILD    folder with withdraw/withdraw.r1cs and withdraw_js from scripts/build.mjs (default ../build)
+#   VECTOR   a withdraw vector file from vectors-circom
+#   PROVER   the howl-circom-prover binary; CHROMIUM, PLAYWRIGHT_CORE, ESBUILD, WASM_BINDGEN, TOOLCHAIN, CARGO_TARGET_DIR
+set -euo pipefail
+cd "$(dirname "$0")/.."
+condition=${1:-under load}; sessions=${2:-3}; warm=${3:-3}; counts=${4:-1 8}; native=${5:-1 8 16}
+here=$PWD; out=${OUT:-$here/bench/results.jsonl}
+target=${CARGO_TARGET_DIR:-$here/target}; site=${SITE:-$target/bench-site}; work=$target/bench-circuit
+read -ra wrap <<< "${WRAP:-}"
+job() { "${wrap[@]}" ${wrap[0]:+"$1"} "${@:2}"; }
+
+job wasm-build scripts/build.sh "$site/pkg"
+job wasm-tool cargo "+${TOOLCHAIN:-nightly-2026-03-04}" build --locked --release --features tools --bin howl-prover-bundle -j "${JOBS:-4}" --target-dir "$target"
+mkdir -p "$work"
+ln -sf "$(realpath "${BUILD:-../build}/withdraw/withdraw.r1cs")" "$work/withdraw.r1cs"
+ln -sfn "$(realpath "${BUILD:-../build}/withdraw/withdraw_js")" "$work/withdraw_js"
+for f in pk.bin vk.bin; do ln -sf "$(realpath "${KEYS:-../build/mains-keys}/withdraw/$f")" "$work/$f"; done
+export CIRCUIT=$work BUNDLE_TOOL=$target/release/howl-prover-bundle
+job wasm-prepare node bench/prepare.mjs "$site"
+for s in $(seq 1 "$sessions"); do
+  for w in $counts; do
+    job "wasm-browser-w$w-s$s" node bench/bench.mjs --site "$site" --workers "$w" --session "$s" --warm "$warm" \
+      --condition "$condition" --out "$out"
+  done
+done
+for t in $native; do
+  job "wasm-native-t$t" node bench/native.mjs --site "$site" --threads "$t" --proofs "$((warm + 1))" --condition "$condition" --out "$out"
+done
+node bench/summary.mjs "$out" "$condition"

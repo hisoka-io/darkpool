@@ -218,6 +218,17 @@ describe("payments, change and sent history", () => {
       /share one CEK/,
     );
     expect(() => assertDistinctCeks([toBob, toBob])).toThrow(/share one CEK/);
+    // Unreduced ephemerals: equal or opposite residues modulo the group order share one CEK too.
+    for (const twin of [
+      (toBob % GRUMPKIN_ORDER) + GRUMPKIN_ORDER,
+      2n * GRUMPKIN_ORDER - (toBob % GRUMPKIN_ORDER),
+    ]) {
+      expect(twin).not.toBe(toBob % GRUMPKIN_ORDER);
+      expect(await cekFor(twin, C)).toBe(await cekFor(toBob, C));
+      expect(() => assertDistinctCeks([toBob % GRUMPKIN_ORDER, twin])).toThrow(
+        /share one CEK/,
+      );
+    }
   });
 
   it("a deposit lane and counter on two chains give two ephemerals, so deposits on two chains share no self tag", async () => {

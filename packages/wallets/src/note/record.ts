@@ -1,5 +1,5 @@
-import { poseidon2Permutation } from "@aztec/foundation/crypto";
-import { Fr } from "@aztec/foundation/fields";
+import { poseidon2Permutation } from "../crypto/Poseidon.js";
+import { Fr } from "../crypto/fields.js";
 import { concat, keccak256, toBeHex } from "ethers";
 import { FR_MODULUS } from "./grumpkin.js";
 import { TAG } from "./tags.js";

@@ -15,7 +15,7 @@ import {
   ecdhX,
   type SchnorrSignature,
   fixedBase,
-  isOnCurve,
+  isValidKey,
   pointFromX,
   schnorrSignHedged,
   schnorrVerify,
@@ -118,10 +118,10 @@ function assertWellFormed(post: UnsignedGroupPost): void {
     ["NK", post.NK],
     ["V", post.V],
   ] as const)
-    if (!isOnCurve(p))
+    if (!isValidKey(p))
       throw new GroupError(
         "MALFORMED",
-        `the post's ${role} is not on Grumpkin`,
+        `the post's ${role} is not a key of the prime-order subgroup`,
       );
   for (const [role, w] of [
     ["transcript digest", post.transcriptDigest],
@@ -220,8 +220,11 @@ export async function sealGroupCopy(
   gpk: AffinePoint,
   copyKey: AffinePoint,
 ): Promise<GroupCopy> {
-  if (!isOnCurve(copyKey))
-    throw new GroupError("MALFORMED", "a member's copy key is not on Grumpkin");
+  if (!isValidKey(copyKey))
+    throw new GroupError(
+      "MALFORMED",
+      "a member's copy key is not a key of the prime-order subgroup",
+    );
   const e = randomGrumpkinScalar();
   const eph = await fixedBase(e);
   const pad = await copyPad(await ecdhX(e, copyKey), eph.x, gpk);
@@ -280,8 +283,11 @@ export async function createGroupPost(params: {
   transcriptDigest: bigint;
   memberCopyKeys: readonly AffinePoint[];
 }): Promise<{ post: UnsignedGroupPost; secret: bigint }> {
-  if (!isOnCurve(params.gpk))
-    throw new GroupError("MALFORMED", "the group key is not on Grumpkin");
+  if (!isValidKey(params.gpk))
+    throw new GroupError(
+      "MALFORMED",
+      "the group key is not a key of the prime-order subgroup",
+    );
   const secret = newGroupSecret();
   const viewing = await deriveGroupViewing(secret, params.gpk);
   const copies: GroupCopy[] = [];
@@ -441,7 +447,7 @@ async function assertSigned(
   const msg = await groupSigningMessage(post, at);
   const { R, z } = post.signature;
   if (
-    !isOnCurve(R) ||
+    !isValidKey(R) ||
     z < 0n ||
     z >= GRUMPKIN_ORDER ||
     !(await verify(cs, post.gpk, msg, post.signature))

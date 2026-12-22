@@ -1,4 +1,4 @@
-// MUST match Noir circuits/shared/src/keystore.nr; the hashes use the note format's tagged sponge (note/tags.ts).
+// MUST match the keystore circuits and Keystore.sol; the hashes use the note format's tagged sponge (note/tags.ts).
 
 export const KS_DEPTH = 20;
 
@@ -15,7 +15,7 @@ export type KeystoreOp = (typeof KeystoreOp)[keyof typeof KeystoreOp];
 
 /** Root of the empty tree: z_0 = 0, z_(i+1) = Poseidon2([z_i, z_i, i]) (the note tree's untagged node), z_20. */
 export const EMPTY_ROOT =
-  0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4n;
+  0x1855bba4cb537fe17de67c011bc7ec7e1df765bb8cd3f75c9ee3c20d672f1f7fn;
 
 export const U64_MAX = (1n << 64n) - 1n;
 

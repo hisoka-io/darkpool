@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields";
 import { describe, expect, it } from "vitest";
 import { LeanIMT } from "../merkle/LeanIMT";
 import { genesisLeaf } from "../merkle/genesis";
@@ -36,7 +36,7 @@ describe("note tree", () => {
       0n,
     ].map(fr);
     expect((await foldPath(fr(4n), 3n, siblings)).toBigInt()).toBe(
-      0x0738cba9a9f3e94b55b9a591c0f0dbd3567358ec0c204e21f565c9d3a744fc3cn,
+      0x28b6d406ab05b44bbdf5cc1a6ffc038c122e752a875f1701cec80e86ca4d99bcn,
     );
     await expect(foldPath(fr(4n), 3n + 256n, siblings)).rejects.toThrow(
       NoteTreeError,

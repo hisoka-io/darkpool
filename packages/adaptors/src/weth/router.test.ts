@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { Interface, keccak256, toUtf8Bytes } from "ethers";
-import { Fr } from "@hisoka/wallets";
 import {
   WETH_UNWRAP_DOMAIN,
   encodeDepositETH,
@@ -8,19 +7,23 @@ import {
   wethUnwrapIntent,
 } from "./router.js";
 
-const BN254_FR = Fr.MODULUS;
+const FR_MODULUS =
+  0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
 const PAYEE = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 
 describe("WETH router intent and calldata", () => {
   it("pins the unwrap domain to its label", () => {
     expect(WETH_UNWRAP_DOMAIN).toBe(
-      BigInt(keccak256(toUtf8Bytes("hisoka.router.weth.unwrap"))) % BN254_FR,
+      BigInt(keccak256(toUtf8Bytes("hisoka.router.weth.unwrap"))) % FR_MODULUS,
+    );
+    expect(WETH_UNWRAP_DOMAIN).toBe(
+      0x1bcbb00e939d0d799d181ea438d45c84436a436465316d94bcefa47fa2e46c96n,
     );
   });
 
   it("binds the payee into a golden intent hash, shared with WethRouter.unwrapIntent", async () => {
     expect((await wethUnwrapIntent(PAYEE)).toString()).toBe(
-      "0x2474cf98f2880cc785279e4fe687d93e42127098409ab3bf1979b53061807b48",
+      "0x549b95ce16fa82688b9d2adbe2f327b2763f8652acea85ffe3c2d73b4b942729",
     );
   });
 

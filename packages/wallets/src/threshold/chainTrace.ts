@@ -16,7 +16,7 @@ import { ecdhX, pointFromX, type AffinePoint } from "../note/grumpkin.js";
 import { taggedHash } from "../note/sponge.js";
 import { TAG } from "../note/tags.js";
 import { combine, type Partial } from "./decrypt.js";
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 
 const TWO_POW_32 = 1n << 32n;
 

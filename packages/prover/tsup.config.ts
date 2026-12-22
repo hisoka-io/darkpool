@@ -7,5 +7,5 @@ export default defineConfig({
   splitting: false,
   sourcemap: true,
   clean: true,
-  external: ["@aztec/bb.js", "@noir-lang/noir_js"],
+  shims: true,
 });

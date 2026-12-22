@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "@hisoka/wallets";
 import { parseDeploymentRef } from "@hisoka/howl-protocol";
 import { RpcChainReader } from "../chain/chainReader.js";
 import { HARDHAT_CHAIN_CONFIG } from "../config.js";
@@ -21,6 +21,9 @@ const CONFIG = HARDHAT_CHAIN_CONFIG(
   }),
 );
 const ROOT = new Fr(0x1234n);
+const FR_MODULUS =
+  0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
+const wordOf = (v: bigint): string => `0x${v.toString(16).padStart(64, "0")}`;
 
 function expectCode(e: unknown, code: string): WalletRuntimeError {
   expect(e).toBeInstanceOf(WalletRuntimeError);
@@ -126,6 +129,27 @@ describe("chain reader", () => {
       .treeState(head)
       .catch((e: unknown) => e);
     expectCode(err, "RPC_RESPONSE_INVALID");
+  });
+
+  it("reads a root up to the modulus minus one and rejects the modulus itself", async () => {
+    const head = { number: 4, hash: hash32(4), timestamp: 1n };
+    const rootRead = (root: bigint) =>
+      RpcChainReader.over(
+        scriptedRpc({
+          eth_call: poolCallHandler((name) =>
+            name === "getNextLeafIndex" ? [3n] : [wordOf(root), 2n, 500n],
+          ),
+        }).rpc,
+        CONFIG,
+      ).treeState(head);
+
+    for (const root of [1n << 254n, FR_MODULUS - 1n]) {
+      expect((await rootRead(root)).root.toBigInt()).toBe(root);
+    }
+    expectCode(
+      await rootRead(FR_MODULUS).catch((e: unknown) => e),
+      "RPC_RESPONSE_INVALID",
+    );
   });
 
   it("resolves the confirmed head by depth or by tag", async () => {

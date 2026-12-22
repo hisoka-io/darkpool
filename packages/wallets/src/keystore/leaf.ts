@@ -1,6 +1,6 @@
 // TS mirror of circuits/shared/src/keystore.nr's hashes and mutation rules; MUST match the Noir circuit.
 
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import { AffinePoint, FR_MODULUS } from "../note/grumpkin.js";
 import { taggedHash } from "../note/sponge.js";
 import { TAG } from "../note/tags.js";
@@ -19,7 +19,10 @@ export interface KeystoreLeaf {
 
 export function assertField(field: string, v: bigint): void {
   if (v < 0n || v >= FR_MODULUS)
-    throw new KeystoreInputError(field, `${v} is not a BN254 field element`);
+    throw new KeystoreInputError(
+      field,
+      `${v} is not a BLS12-381 field element`,
+    );
 }
 
 export function assertSlot(slot: bigint): void {

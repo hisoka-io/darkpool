@@ -1,11 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { poseidon2Permutation } from "@aztec/foundation/crypto";
-import { Fr } from "@aztec/foundation/fields";
-import { Poseidon } from "../crypto/Poseidon";
+import {
+  Poseidon,
+  Poseidon2StateError,
+  poseidon2Hash,
+  poseidon2Permutation,
+} from "../crypto/Poseidon";
+import { Fr } from "../crypto/fields";
+import { BASE_VECTORS } from "./helpers/baseVectors";
 
-// barretenberg's sponge seeds the capacity element with `(input.length << 64) + out_len - 1`, out_len = 1
-// (crypto/poseidon2/sponge/sponge.hpp, `FieldSponge::hash_internal`). The Noir and Solidity sponges use the same
-// length IV; it is what keeps hashes of different arities apart.
+// The capacity word of the untagged hash is input count * 2^64, as in the circuits' and the Solidity sponge; it is
+// what keeps hashes of different arities apart.
 const LENGTH_SHIFT = 64n;
 const RATE = 3;
 
@@ -29,6 +33,35 @@ async function referenceSponge(message: bigint[]): Promise<Fr> {
 const A = 0x0c0ffeen;
 const B = 0x2a5de47ed300af27b706aaa14762fc468f5cfc16cd8116eb6b09b0f2643ca2b9n;
 const hash = (message: bigint[]): Promise<Fr> => Poseidon.hash(message.map(fr));
+
+describe("Poseidon2 permutation, BLS12-381 t = 4", () => {
+  // HorizenLabs/poseidon2 plain_implementations/src/poseidon2/poseidon2.rs, test kats, POSEIDON2_BLS_4_PARAMS.
+  it("reproduces the reference known answer for [0, 1, 2, 3]", async () => {
+    const out = await poseidon2Permutation([0n, 1n, 2n, 3n].map(fr));
+    expect(out.map((w) => w.toBigInt())).toEqual([
+      0x28ff6c4edf9768c08ae26290487e93449cc8bc155fc2fad92a344adceb3ada6dn,
+      0x0e56f2b6fad25075aa93560185b70e2b180ed7e269159c507c288b6747a0db2dn,
+      0x6d8196f28da6006bb89b3df94600acdc03d0ba7c2b0f3f4409a54c1db6bf30d0n,
+      0x07cfb49540ee456cce38b8a7d1a930a57ffc6660737f6589ef184c5e15334e36n,
+    ]);
+  });
+
+  it("matches the model on every permutation vector", async () => {
+    for (const v of BASE_VECTORS.permutation) {
+      const out = await poseidon2Permutation(v.in.map((w) => fr(BigInt(w))));
+      expect(out.map((w) => w.toString())).toEqual(v.out);
+    }
+  });
+
+  it("refuses a state that is not four words", async () => {
+    await expect(
+      poseidon2Permutation([1n, 2n, 3n].map(fr)),
+    ).rejects.toBeInstanceOf(Poseidon2StateError);
+    await expect(
+      poseidon2Permutation([1n, 2n, 3n, 4n, 5n].map(fr)),
+    ).rejects.toBeInstanceOf(Poseidon2StateError);
+  });
+});
 
 describe("Poseidon2 length IV", () => {
   it.each([
@@ -60,36 +93,14 @@ describe("Poseidon2 length IV", () => {
     expect(zeroIv.equals(h3)).toBe(false);
   });
 
-  // Byte-identical to circuits/shared/src/poseidon2_arity.nr `kat_arity_vectors`.
-  it("matches the Noir arity vectors", async () => {
-    const vectors: [bigint[], bigint][] = [
-      [
-        [1n],
-        0x168758332d5b3e2d13be8048c8011b454590e06c44bce7f702f09103eef5a373n,
-      ],
-      [
-        [1n, 2n],
-        0x038682aa1cb5ae4e0a3f13da432a95c77c5c111f6f030faf9cad641ce1ed7383n,
-      ],
-      [
-        [1n, 2n, 0n],
-        0x14e2032f272084a8bcdf0b4af5042a5f11ed8c734d21e906a81adde7da3a9dcdn,
-      ],
-      [
-        [1n, 2n, 0n, 0n, 0n, 0n, 0n, 0n],
-        0x16baf281357237ed43d8d518ce9266e45a7f77fe0fcda9de69bbdcc3701090dcn,
-      ],
-      [
-        [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n],
-        0x01dec21c6e1b30609eda618d7e35e5d9d6152f8fa67320d939c1a89603647142n,
-      ],
-    ];
-    for (const [message, expected] of vectors) {
-      expect((await hash(message)).toBigInt()).toBe(expected);
+  it("matches the model's untagged hashes at every arity, the empty input included", async () => {
+    const untagged = BASE_VECTORS.sponge.filter((v) => v.tag === "0x0");
+    expect(untagged.map((v) => v.inputs.length)).toEqual([
+      0, 1, 2, 3, 3, 4, 8, 8, 3, 3, 6,
+    ]);
+    for (const v of untagged) {
+      const inputs = v.inputs.map((w) => fr(BigInt(w)));
+      expect((await poseidon2Hash(inputs)).toString()).toBe(v.hash);
     }
-    const zeroIv = await poseidon2Permutation([1n, 2n, 0n, 0n].map(fr));
-    expect(zeroIv[0].toBigInt()).toBe(
-      0x299bfccd7daf3c917e51291383929049ec0eaed800af245056cbf135f7dea636n,
-    );
   });
 });

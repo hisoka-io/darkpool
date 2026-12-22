@@ -1,4 +1,4 @@
-import type { Fr } from "@aztec/foundation/fields";
+import type { Fr } from "@hisoka/wallets";
 
 export interface PoolCall {
   readonly to: string;

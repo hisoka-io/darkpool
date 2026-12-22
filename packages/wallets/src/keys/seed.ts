@@ -7,6 +7,7 @@ import {
 import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
 import { SpendingKey } from "./account.js";
 import { constantTimeEqual } from "./constantTime.js";
+import { modOrder } from "./curve.js";
 import { kdf, KEY_LABELS } from "./labels.js";
 import { assertRestorable } from "./scan.js";
 
@@ -179,7 +180,10 @@ export class SeedRoot {
   ): Promise<GroupCopyKey> {
     assertRestorable("groupCopy", index, highestUsed);
     const secret = await kdf(KEY_LABELS.GROUP_COPY, [this.#root, index]);
-    if (secret === 0n) throw new SeedError("group copy key derived to zero");
+    if (modOrder(secret) === 0n)
+      throw new SeedError(
+        "group copy key derived to zero modulo the group order",
+      );
     return { index, secret, publicKey: await fixedBase(secret) };
   }
 

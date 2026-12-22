@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import { taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 

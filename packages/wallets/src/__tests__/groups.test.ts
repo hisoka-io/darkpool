@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import {
   type FeldmanReveal,
   GjkrError,
@@ -61,6 +61,7 @@ import {
   runLocalGroupDkg,
 } from "../unsafe-sim/index.js";
 import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
+import { offSubgroup } from "./helpers/torsion";
 
 const PARTICIPANTS = [1n, 2n, 3n];
 const T = 2;
@@ -798,6 +799,53 @@ describe("group spends and removal", () => {
     await expect(groupSpendSignature(key, M, untweaked)).rejects.toMatchObject({
       reason: "BAD_SIGNATURE",
     });
+  });
+
+  it("refuses a group key, a posted point, a copy key and an aggregate R that is no key of the prime-order subgroup", async () => {
+    const g = await createGroup();
+    const { post } = g;
+    const noKeys = (p: AffinePoint) => [offSubgroup(p), { x: 1n, y: 0n }];
+    for (const gpk of noKeys(post.gpk))
+      await expect(
+        createGroupPost({
+          gpk,
+          threshold: T,
+          transcriptDigest: g.ceremony.digest,
+          memberCopyKeys: g.copyPublic,
+        }),
+      ).rejects.toMatchObject({ reason: "MALFORMED" });
+    for (const copyKey of noKeys(g.copyPublic[0]))
+      await expect(
+        sealGroupCopy(g.secret, post.gpk, copyKey),
+      ).rejects.toMatchObject({ reason: "MALFORMED" });
+    for (const tampered of [
+      ...noKeys(post.gpk).map((gpk) => ({ ...post, gpk })),
+      ...noKeys(post.NK).map((NK) => ({ ...post, NK })),
+      ...noKeys(post.V).map((V) => ({ ...post, V })),
+    ])
+      await expect(groupBindingMessage(tampered, AT)).rejects.toMatchObject({
+        reason: "MALFORMED",
+      });
+    for (const R of noKeys(post.signature.R))
+      await expect(
+        acceptGroupPost(
+          { ...post, signature: { ...post.signature, R } },
+          AT,
+          expectation(g, 0),
+        ),
+      ).rejects.toMatchObject({ reason: "BAD_SIGNATURE" });
+    const { viewing } = await acceptGroupPost(post, AT, expectation(g, 0));
+    const key = await groupSpendKey(viewing, TEST_POOL, SPEND_AT);
+    const aggregate = await localFrostSign(
+      g.ceremony.keys,
+      [1n, 2n],
+      T,
+      async () => encodeGrumpkinMessage(M),
+    );
+    for (const R of noKeys(aggregate.R))
+      await expect(
+        groupSpendSignature(key, M, { ...aggregate, R }),
+      ).rejects.toMatchObject({ reason: "MALFORMED" });
   });
 
   it("refuses an account address, a malformed aggregate and a message outside Fr", async () => {

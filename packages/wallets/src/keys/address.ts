@@ -149,7 +149,7 @@ function fieldItem(name: string, v: bigint): Uint8Array {
   return be(v, FIELD_BYTES);
 }
 
-// x below p fits 254 bits, so the top bit of the 32 bytes carries the parity of y.
+// x below r fits 255 bits, so the top bit of the 32 bytes carries the parity of y.
 export function compressPoint(p: AffinePoint, role: string): Uint8Array {
   assertValidPoint(p, role);
   return be(p.x | ((p.y & 1n) === 1n ? PARITY_BIT : 0n), FIELD_BYTES);

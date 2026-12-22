@@ -161,6 +161,8 @@ export async function verifySignatureShare<G>(
   msg: Uint8Array,
   commitments: Commitment<G>[],
 ): Promise<boolean> {
+  if (cs.isValidElement !== undefined && !cs.isValidElement(publicShare))
+    return false;
   const m = cs.order;
   const signerSet = commitments.map((c) => c.id);
   const rhos = await bindingFactors(cs, gpk, msg, commitments);
@@ -238,6 +240,11 @@ export async function verify<G>(
   msg: Uint8Array,
   sig: Signature<G>,
 ): Promise<boolean> {
+  if (
+    cs.isValidElement !== undefined &&
+    !(cs.isValidElement(gpk) && cs.isValidElement(sig.R))
+  )
+    return false;
   const c = await cs.challenge(sig.R, gpk, msg);
   const lhs = cs.scalarMul(sig.z, cs.generator);
   const rhs = cs.add(sig.R, cs.scalarMul(c, gpk));

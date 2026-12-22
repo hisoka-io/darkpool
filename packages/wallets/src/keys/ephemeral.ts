@@ -14,6 +14,12 @@ function nonZero(value: bigint, role: string): bigint {
   return value;
 }
 
+function nonZeroScalar(value: bigint, role: string): bigint {
+  if (value % GRUMPKIN_ORDER === 0n)
+    throw new EphemeralError(`${role} derived to zero modulo the group order`);
+  return value;
+}
+
 /**
  * One secret per side of a transaction, keyed by its first input's nullifier, which is unique among landed
  * transactions: `tau_out = H_TX_OUT([ovk, nf_0])` for payment outputs, `tau_int = H_TX_INT([int, nf_0])` for the
@@ -44,7 +50,7 @@ export async function paymentEphemeral(
   output: bigint,
   payeeViewX: bigint,
 ): Promise<bigint> {
-  return nonZero(
+  return nonZeroScalar(
     await kdf(KEY_LABELS.OUT_EPH, [tx.out, output, payeeViewX]),
     "payment ephemeral",
   );
@@ -55,7 +61,7 @@ export async function changeEphemeral(
   tx: TransactionSecrets,
   output: bigint,
 ): Promise<bigint> {
-  return nonZero(
+  return nonZeroScalar(
     await kdf(KEY_LABELS.INT_EPH, [tx.int, output]),
     "change ephemeral",
   );
@@ -86,7 +92,7 @@ export async function depositEphemeral(
   lane: bigint,
   counter: bigint,
 ): Promise<bigint> {
-  return nonZero(
+  return nonZeroScalar(
     await kdf(KEY_LABELS.DEPOSIT_EPH, [fvk.int, chainId, lane, counter]),
     "deposit ephemeral",
   );
@@ -104,7 +110,7 @@ export async function adaptorPostingEphemeral(
 ): Promise<bigint> {
   if (coreIndex < 0n)
     throw new EphemeralError(`core index ${coreIndex} is negative`);
-  return nonZero(
+  return nonZeroScalar(
     await kdf(KEY_LABELS.ADAPTOR_POSTING_EPH, [tx.int, coreIndex]),
     "adaptor posting ephemeral",
   );
@@ -121,20 +127,20 @@ export async function payeePostingEphemeral(
   lane: bigint,
   counter: bigint,
 ): Promise<bigint> {
-  return nonZero(
+  return nonZeroScalar(
     await kdf(KEY_LABELS.PAYEE_POSTING_EPH, [fvk.int, chainId, lane, counter]),
     "payee posting ephemeral",
   );
 }
 
-/** On Grumpkin `eph` and `q - eph` give one CEK, and the circuits refuse two outputs of one action with one psi, so
- *  the wallet checks before it proves. */
+/** Two ephemerals equal or opposite modulo the group order give one CEK (it reads only x), and the circuits refuse
+ *  two outputs of one action with one psi, so the wallet checks before it proves. */
 export function assertDistinctCeks(ephemerals: readonly bigint[]): void {
   for (let i = 0; i < ephemerals.length; i++)
     for (let j = i + 1; j < ephemerals.length; j++) {
       const a = ephemerals[i];
       const b = ephemerals[j];
-      if (a === b || (a + b) % GRUMPKIN_ORDER === 0n)
+      if ((a - b) % GRUMPKIN_ORDER === 0n || (a + b) % GRUMPKIN_ORDER === 0n)
         throw new EphemeralError(
           `outputs ${i} and ${j} share one CEK; derive them from distinct indexes`,
         );

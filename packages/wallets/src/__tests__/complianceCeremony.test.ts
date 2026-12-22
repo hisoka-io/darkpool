@@ -9,13 +9,21 @@ import {
 } from "../note/grumpkin.js";
 import { cekFor } from "../note/cipher.js";
 import { grumpkinCiphersuite as cs } from "../frost/ciphersuites/grumpkin.js";
-import { randomGrumpkinScalar } from "../frost/gjkrGrumpkin.js";
 import {
+  evalInExponent,
+  gjkrDeal,
+  gjkrReveal,
+  randomGrumpkinScalar,
+} from "../frost/gjkrGrumpkin.js";
+import { ORDER_TWO, offSubgroup } from "./helpers/torsion.js";
+import {
+  COMPLIANCE_CEREMONY_KIND,
   CeremonyError,
   CeremonyParams,
   CeremonyParticipant,
   CeremonyTranscript,
   DLEQ_TAG,
+  DealerRecord,
   DealingBroadcast,
   FeldmanBroadcast,
   Partial,
@@ -222,6 +230,103 @@ describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () =>
     );
   });
 
+  it("answers only for a point of the prime-order subgroup, and refuses a proof shifted by a small-order point", async () => {
+    const { P } = await noteEphemeral();
+    const share = shares.get(4n) ?? 0n;
+    const V = run.transcript.verificationKeys.get(4n) ?? GENERATOR;
+    for (const noKey of [ORDER_TWO, offSubgroup(P), { x: 1n, y: 0n }])
+      await expect(proveDleq(share, noKey)).rejects.toThrow(
+        /point to decrypt .* is not a key of the prime-order subgroup/,
+      );
+    expect(
+      await messageOf(() => combine(offSubgroup(P), [], new Map(), 1)),
+    ).toContain("is not a key of the prime-order subgroup");
+    // D and B shifted by the point of order 2 satisfy both equations whenever the challenge is odd.
+    const D = offSubgroup(cs.scalarMul(share, P));
+    let forged: Partial["proof"] | null = null;
+    while (forged === null) {
+      const k = randomGrumpkinScalar();
+      const A = cs.scalarMul(k, GENERATOR);
+      const B = offSubgroup(cs.scalarMul(k, P));
+      const e = await hashToGrumpkinScalar(DLEQ_TAG, [
+        GENERATOR.x,
+        GENERATOR.y,
+        P.x,
+        P.y,
+        V.x,
+        V.y,
+        D.x,
+        D.y,
+        A.x,
+        A.y,
+        B.x,
+        B.y,
+      ]);
+      if ((e & 1n) === 0n) continue;
+      const z = modQ(k + e * share);
+      expect(
+        cs.eq(cs.scalarMul(z, GENERATOR), cs.add(A, cs.scalarMul(e, V))) &&
+          cs.eq(cs.scalarMul(z, P), cs.add(B, cs.scalarMul(e, D))),
+      ).toBe(true);
+      forged = { D, A, B, z };
+    }
+    expect(await verifyDleq(V, P, forged)).toBe(false);
+    expect(await verifyDleq(V, P, await proveDleq(share, P))).toBe(true);
+  });
+
+  it("refuses a transcript whose constant terms sum to the identity", async () => {
+    const params: CeremonyParams = {
+      ...PARAMS,
+      threshold: 2,
+      committeeSize: 2,
+    };
+    const context = ceremonyContext(params);
+    const a0 = randomGrumpkinScalar();
+    const secrets = [
+      { dealer: 1n, a: [a0, randomGrumpkinScalar()] },
+      { dealer: 2n, a: [GRUMPKIN_ORDER - a0, randomGrumpkinScalar()] },
+    ];
+    const dealers: DealerRecord[] = [];
+    for (const secret of secrets) {
+      const reveal = await gjkrReveal(secret, context);
+      dealers.push({
+        id: secret.dealer,
+        pedersenCommitments: gjkrDeal(secret.dealer, [1n, 2n], 2).deal.pedersen,
+        feldmanCommitments: reveal.feldman,
+        pop: reveal.pop,
+      });
+    }
+    const verificationKeys = new Map(
+      [1n, 2n].map((j) => [
+        j,
+        cs.add(
+          evalInExponent(dealers[0].feldmanCommitments, j),
+          evalInExponent(dealers[1].feldmanCommitments, j),
+        ),
+      ]),
+    );
+    const transcript: CeremonyTranscript = {
+      kind: COMPLIANCE_CEREMONY_KIND,
+      ...params,
+      context,
+      dealers,
+      complianceKey: { x: 1n, y: 0n },
+      verificationKeys,
+    };
+    expect(
+      cs.eq(
+        cs.add(
+          dealers[0].feldmanCommitments[0],
+          dealers[1].feldmanCommitments[0],
+        ),
+        { x: 1n, y: 0n },
+      ),
+    ).toBe(true);
+    expect(await messageOf(() => verifyTranscript(transcript))).toContain(
+      "sum to the identity",
+    );
+  });
+
   it("refuses a wrong answer from a member that knows its own share", async () => {
     const { P } = await noteEphemeral();
     const share = shares.get(4n) ?? 0n;
@@ -307,7 +412,25 @@ describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () =>
       await messageOf(() =>
         verifyTranscript({ ...run.transcript, dealers: offCurve }),
       ),
-    ).toContain("is not a Grumpkin point");
+    ).toContain("is not a key of the prime-order subgroup");
+    for (const noKey of [
+      { x: 1n, y: 0n },
+      offSubgroup(run.transcript.dealers[0].pedersenCommitments[0]),
+    ]) {
+      const dealersWith = [...run.transcript.dealers];
+      dealersWith[0] = {
+        ...dealersWith[0],
+        pedersenCommitments: [
+          noKey,
+          ...dealersWith[0].pedersenCommitments.slice(1),
+        ],
+      };
+      expect(
+        await messageOf(() =>
+          verifyTranscript({ ...run.transcript, dealers: dealersWith }),
+        ),
+      ).toContain("dealer 1 Pedersen commitment 0 is not a key");
+    }
     expect(
       await reasonOf(() =>
         verifyTranscript({

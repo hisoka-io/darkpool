@@ -18,14 +18,21 @@ import {
   grumpkinCiphersuite as cs,
   signShare,
   verify,
+  verifySignatureShare,
 } from "../frost/index.js";
+import { tweakResponse } from "../keys/index.js";
+import { ORDER_TWO, offSubgroup } from "./helpers/torsion.js";
 import {
   AffinePoint,
   FR_MODULUS,
   GENERATOR,
   GRUMPKIN_ORDER,
+  add,
+  challenge,
   fixedBase,
+  isOnCurve,
   mul,
+  schnorrSign,
   schnorrVerify,
 } from "../note/index.js";
 
@@ -102,23 +109,37 @@ async function frostSign(
   );
 }
 
-// Group secret in [p, q): a FROST group key need not be a canonical Fr element, only its signature z must be.
+// Group secret above r: the suite reduces it mod q.
 const GROUP_SECRET = FR_MODULUS + 0x3039n;
 const A1 = 0x1d2c3b4a5968778695a4b3c2d1e0f0e1d2c3b4a5968778695a4b3c2d1e0fn;
 const IDS = [1n, 2n, 3n];
 const KAT_MESSAGE = 0x0defn;
 
-// Pinned in Noir fixtures/src/lib.nr verifies_a_ts_frost_2_of_3_group_signature.
+// From the Python model, which also checks that (R, z) is the single-signer signature for the summed nonce.
 const KAT_GPK: AffinePoint = {
-  x: 0x11c4052a58dbe4163539f0913237fdd157512259717fe84c58d3487f80e3f0e5n,
-  y: 0x1bac1d8e57201e1bfd25565d10b123a15303eb1fe932fbc698e65b415eb822b1n,
+  x: 0x5073f97b9308fefff61a05b69537675f95f64df33fcca74b7389b29a294019bdn,
+  y: 0x3fd1d5cf044ffebc5833b5e6bbf5c5d3607577ad72ffe85bfe232cf1bba0cd7bn,
 };
 const KAT_R: AffinePoint = {
-  x: 0x0227ead0656cc461aaf60cc8975e06aa89f49efa4bd4f2c7ef137e281bf81a40n,
-  y: 0x0e5e66b658f1356d4f71cb612174453d10c2ffb2b648750244d1d1e370bb08f8n,
+  x: 0x563bbf2182493207d683abbacaf1986c79b00b6197f6471f8a21968ca08ca249n,
+  y: 0x5757b1b3871d65821ee1513ffc7ad411d10128f60a5cef9862f3d50e7ccb173bn,
+};
+// The same quorum and nonces signing under gpk + KAT_TWEAK * G: z is the quorum's aggregate, zd = z + e * KAT_TWEAK.
+const KAT_TWEAK = 0x7ean;
+const KAT_TWEAKED = {
+  key: {
+    x: 0x4e671cc590f3590cb8b66ba0290eccd2f4e249e9c5a12f5dccde77e2ff368cb1n,
+    y: 0x63868099ae76a47d04acc722c12874fd5890a6123fb3f4f2e9f5cc25dc65c725n,
+  },
+  R: {
+    x: 0x179e7d077dff71bbd698ad257ffbb366c24f259a3cc6b69e8836d2518aac1037n,
+    y: 0x1b4fa591950041b7e8bc8c1e439a9b339cb64fcf98c5883f63765f49a4277283n,
+  },
+  z: 0x056abcbeac24d0516528297ced6003bbd5af368b7699e0752bc73d6c509c9ff2n,
+  zd: 0x0e069cd1bba9ce32c6296a3c2d4f8cdb8e2cf716ff2fddc601a3a155aeac67e5n,
 };
 const KAT_Z =
-  0x0f015915a8f9dacce1ae2d620b3a99f5f0b83a483f6e7cfa4faa41e251bf2e96n;
+  0x0395d20eb9d1961c56985f17a5f021ab42c458fb6eff844897f7e95e68a16c83n;
 
 describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
   it("derives every FROST tag from its keccak label", () => {
@@ -181,7 +202,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     );
   });
 
-  it("reproduces the pinned 2-of-3 KAT the Noir fixture verifies", async () => {
+  it("reproduces the pinned 2-of-3 KAT", async () => {
     const shares = dealerShares(GROUP_SECRET, A1, IDS);
     const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
     const sig = await frostSign(
@@ -195,6 +216,57 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     expect(gpk).toEqual(KAT_GPK);
     expect(r).toEqual(KAT_R);
     expect(z).toBe(KAT_Z);
+  });
+
+  it("is the single-signer signature for the same key and summed nonce, plain and under an address tweak", async () => {
+    const shares = dealerShares(GROUP_SECRET, A1, IDS);
+    const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
+    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const random = (id: bigint, which: 0 | 1) =>
+      fixedBytes(Number(id) * 2 + which);
+    const tweaked = await add(gpk, await fixedBase(KAT_TWEAK));
+    expect(tweaked).toEqual(KAT_TWEAKED.key);
+    for (const [ra, key] of [
+      [0n, gpk],
+      [KAT_TWEAK, tweaked],
+    ] as const) {
+      let k = 0n;
+      const rounds = [];
+      for (const id of [1n, 3n])
+        rounds.push(
+          await commit(
+            cs,
+            id,
+            shares.get(id) ?? 0n,
+            random(id, 0),
+            random(id, 1),
+          ),
+        );
+      const rhos = await bindingFactors(
+        cs,
+        key,
+        msg,
+        rounds.map((r) => r.commitment),
+      );
+      for (const r of rounds)
+        k = modQ(
+          k + r.nonces.d + r.nonces.e * (rhos.get(r.commitment.id) ?? 0n),
+        );
+      const sig = await frostSign([1n, 3n], shares, key, KAT_MESSAGE, random);
+      const e = await cs.challenge(sig.R, key, msg);
+      expect(e).toBe(await challenge(sig.R, key, KAT_MESSAGE));
+      const z = ra === 0n ? sig.z : tweakResponse(sig.z, e, ra);
+      const single = await schnorrSign(modQ(GROUP_SECRET + ra), k, KAT_MESSAGE);
+      expect({ r: sig.R, z }).toEqual(single);
+      expect(await schnorrVerify(key, single, KAT_MESSAGE)).toBe(true);
+      if (ra !== 0n) {
+        expect(single).toEqual({ r: KAT_TWEAKED.R, z: KAT_TWEAKED.zd });
+        expect(sig.z).toBe(KAT_TWEAKED.z);
+        expect(
+          await schnorrVerify(key, { r: sig.R, z: sig.z }, KAT_MESSAGE),
+        ).toBe(false);
+      }
+    }
   });
 
   it("derives the same binding factors whatever order the commitment list arrives in", async () => {
@@ -312,7 +384,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
         good,
         { ...other, D: { x: other.D.x, y: other.D.y + 1n } },
       ]),
-    ).rejects.toThrow(/not on Grumpkin/);
+    ).rejects.toThrow(/not on Jubjub/);
     await expect(
       bindingFactors(cs, gpk, msg, [good, { ...other, id: 1n }]),
     ).rejects.toThrow(/appears twice/);
@@ -328,14 +400,114 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     expect(() => circuitSignature({ R: GENERATOR, z: FR_MODULUS })).toThrow(
       FrostRangeError,
     );
-    expect(() =>
-      circuitSignature({ R: GENERATOR, z: GRUMPKIN_ORDER - 1n }),
-    ).toThrow(FrostRangeError);
+    expect(() => circuitSignature({ R: GENERATOR, z: GRUMPKIN_ORDER })).toThrow(
+      FrostRangeError,
+    );
+    expect(circuitSignature({ R: GENERATOR, z: GRUMPKIN_ORDER - 1n })).toEqual({
+      r: GENERATOR,
+      z: GRUMPKIN_ORDER - 1n,
+    });
     expect(() => circuitSignature({ R: GENERATOR, z: 0n })).toThrow(
       GrumpkinFrostError,
     );
     expect(() => circuitSignature({ R: GRUMPKIN_IDENTITY, z: 1n })).toThrow(
       GrumpkinFrostError,
+    );
+    expect(() =>
+      circuitSignature({ R: offSubgroup(GENERATOR), z: 1n }),
+    ).toThrow(/outside the prime-order subgroup/);
+  });
+
+  it("refuses a commitment, a group key, a public share and an R outside the prime-order subgroup", async () => {
+    const shares = dealerShares(GROUP_SECRET, A1, IDS);
+    const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
+    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    expect(isOnCurve(ORDER_TWO)).toBe(true);
+    const r1 = await commit(cs, 1n, shares.get(1n) ?? 0n, rand32(), rand32());
+    const r2 = await commit(cs, 2n, shares.get(2n) ?? 0n, rand32(), rand32());
+    const commitments = [r1.commitment, r2.commitment];
+    for (const bad of [
+      { ...r2.commitment, D: offSubgroup(r2.commitment.D) },
+      { ...r2.commitment, E: offSubgroup(r2.commitment.E) },
+      { ...r2.commitment, D: ORDER_TWO },
+    ]) {
+      expect(isOnCurve(bad.D) && isOnCurve(bad.E)).toBe(true);
+      await expect(
+        bindingFactors(cs, gpk, msg, [r1.commitment, bad]),
+      ).rejects.toThrow(
+        /signer 2 (hiding|binding) commitment .* outside the prime-order subgroup/,
+      );
+    }
+    await expect(
+      bindingFactors(cs, offSubgroup(gpk), msg, commitments),
+    ).rejects.toThrow(/group public key .* outside the prime-order subgroup/);
+    const R = groupCommitment(
+      cs,
+      commitments,
+      await bindingFactors(cs, gpk, msg, commitments),
+    );
+    const partial = async (
+      id: bigint,
+      round: { nonces: NonceHandle },
+    ): Promise<{ id: bigint; z: bigint; publicShare: AffinePoint }> => ({
+      id,
+      z: await signShare(
+        cs,
+        id,
+        round.nonces,
+        shares.get(id) ?? 0n,
+        gpk,
+        msg,
+        commitments,
+      ),
+      publicShare: cs.scalarMul(shares.get(id) ?? 0n, GENERATOR),
+    });
+    const p1 = await partial(1n, r1);
+    const p2 = await partial(2n, r2);
+    for (const publicShare of [
+      offSubgroup(p2.publicShare),
+      ORDER_TWO,
+      GRUMPKIN_IDENTITY,
+    ]) {
+      expect(
+        await verifySignatureShare(
+          cs,
+          2n,
+          p2.z,
+          publicShare,
+          gpk,
+          msg,
+          commitments,
+        ),
+      ).toBe(false);
+      await expect(
+        coordinatorAggregate(
+          cs,
+          R,
+          gpk,
+          msg,
+          commitments,
+          [p1, { ...p2, publicShare }],
+          2,
+        ),
+      ).rejects.toThrow(/signer 2 failed verification/);
+    }
+    const sig = await coordinatorAggregate(
+      cs,
+      R,
+      gpk,
+      msg,
+      commitments,
+      [p1, p2],
+      2,
+    );
+    expect(await verify(cs, gpk, msg, sig)).toBe(true);
+    expect(await verify(cs, offSubgroup(gpk), msg, sig)).toBe(false);
+    expect(await verify(cs, gpk, msg, { ...sig, R: offSubgroup(sig.R) })).toBe(
+      false,
+    );
+    expect(await verify(cs, gpk, msg, { ...sig, R: GRUMPKIN_IDENTITY })).toBe(
+      false,
     );
   });
 

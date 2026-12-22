@@ -1,4 +1,4 @@
-import { Fr } from "@aztec/foundation/fields";
+import { Fr } from "../crypto/fields.js";
 import {
   AffinePoint,
   assertValidPoint,
@@ -236,13 +236,13 @@ function modQ(v: bigint): bigint {
   return r < 0n ? r + GRUMPKIN_ORDER : r;
 }
 
-// The nullifier scalar an account spend proves for the address with base scalar nk and tweak rn: s = (nk + rn) mod q,
-// or q - s when s lands in [p, q) (same x, so the same owner and nullifier). Reducing nk + rn mod p instead names
+// The nullifier scalar an account spend proves for the address with base scalar nk and tweak rn: s = (nk + rn) mod q.
+// q is below r, so s is the witness as it stands and no sign choice is needed. Reducing nk + rn mod r instead names
 // another point, which the circuit refuses.
 export function accountNullifierScalar(nk: bigint, rn: bigint): bigint {
   const s = modQ(nk + rn);
   if (s === 0n) throw new NoteFormatError("address scalar is zero mod q");
-  return s < FR_MODULUS ? s : GRUMPKIN_ORDER - s;
+  return s;
 }
 
 export async function psiFromCek(cek: bigint): Promise<bigint> {

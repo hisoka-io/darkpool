@@ -1,6 +1,6 @@
 /**
  * Compliance-key ceremony: the GJKR distributed key generation (Gennaro, Jarecki, Krawczyk, Rabin, "Secure
- * Distributed Key Generation for Discrete-Log Based Cryptosystems", J. Cryptology 20(1), 2007) on Grumpkin, split into
+ * Distributed Key Generation for Discrete-Log Based Cryptosystems", J. Cryptology 20(1), 2007) on Jubjub, split into
  * the rounds one participant runs, over the per-party primitives in frost/gjkrGrumpkin.ts. Round 1 deals Pedersen-VSS
  * shares, which fixes the dealer set before any public-key contribution is visible; round 2 reveals Feldman
  * commitments with a Schnorr proof of possession of the constant term. The compliance key is C = sum of every dealer's
@@ -20,7 +20,7 @@ import {
   FR_MODULUS,
   GENERATOR,
   GRUMPKIN_ORDER,
-  isOnCurve,
+  isValidKey,
 } from "../note/grumpkin.js";
 import { grumpkinCiphersuite as cs } from "../frost/ciphersuites/grumpkin.js";
 import {
@@ -217,10 +217,10 @@ function assertCommitments(
       `${label} has ${commitments.length} commitments, the threshold is ${threshold}`,
     );
   commitments.forEach((p, k) => {
-    if (!isOnCurve(p))
+    if (!isValidKey(p))
       throw new CeremonyError(
         "MALFORMED",
-        `${label} commitment ${k} is not a Grumpkin point (the identity included)`,
+        `${label} commitment ${k} is not a key of the prime-order subgroup (the identity included)`,
       );
   });
 }
@@ -557,7 +557,7 @@ function deriveKeys(
   let complianceKey: AffinePoint = cs.identity;
   for (const d of dealers)
     complianceKey = cs.add(complianceKey, d.feldmanCommitments[0]);
-  if (!isOnCurve(complianceKey))
+  if (!isValidKey(complianceKey))
     throw new CeremonyError(
       "MALFORMED",
       "the dealers' constant terms sum to the identity; the ceremony must be re-run",

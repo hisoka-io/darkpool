@@ -1,9 +1,15 @@
+import { FpLegendre } from "@noble/curves/abstract/modular";
+import { jubjub } from "@noble/curves/jubjub";
+import { concat, keccak256, toUtf8Bytes } from "ethers";
 import { describe, it, expect } from "vitest";
+import { Fr } from "../crypto/fields.js";
 import {
   Commitment,
   DealerSecret,
+  FROST_TAG,
   FeldmanReveal,
   GJKR_H,
+  GRUMPKIN_IDENTITY,
   GjkrError,
   GjkrKeyShare,
   NonceHandle,
@@ -14,23 +20,30 @@ import {
   commit,
   coordinatorAggregate,
   encodeGrumpkinMessage,
+  evalInExponent,
   gjkrDeal,
   gjkrFinalize,
   gjkrQualify,
   gjkrReveal,
   gjkrVerifyPedersenShare,
+  gjkrVerifyPop,
   gjkrVerifyReveal,
   groupCommitment,
   grumpkinCiphersuite as cs,
+  randomGrumpkinScalar,
   signShare,
 } from "../frost/index.js";
 import {
   AffinePoint,
+  FR_MODULUS,
   GENERATOR,
   GRUMPKIN_ORDER,
   isOnCurve,
+  isValidKey,
   schnorrVerify,
+  taggedHash,
 } from "../note/index.js";
+import { offSubgroup } from "./helpers/torsion.js";
 
 const CONTEXT = 0x6a6b7cn;
 const PARTICIPANTS = [1n, 2n, 3n];
@@ -139,9 +152,126 @@ async function frostSign(
 }
 
 describe("GJKR DKG on Grumpkin", () => {
-  it("pins H on Grumpkin, distinct from the generator", () => {
-    expect(isOnCurve(GJKR_H)).toBe(true);
+  it("pins H as the try-and-increment point of its label: a key, distinct from the generator", () => {
+    const { a, d, Fp } = jubjub.CURVE;
+    let derived: AffinePoint | null = null;
+    for (let counter = 0; derived === null; counter++) {
+      const x =
+        BigInt(
+          keccak256(
+            concat([toUtf8Bytes("hisoka.howl.gjkr.h"), Uint8Array.of(counter)]),
+          ),
+        ) % FR_MODULUS;
+      const ex2 = Fp.div(
+        Fp.sub(1n, Fp.sqr(x)),
+        Fp.sub(a, Fp.mul(d, Fp.sqr(x))),
+      );
+      if (FpLegendre(Fp, ex2) !== 1) continue;
+      const root = Fp.sqrt(ex2);
+      const even = (root & 1n) === 0n ? root : Fp.neg(root);
+      const h = jubjub.ExtendedPoint.fromAffine({ x: even, y: x })
+        .multiply(8n)
+        .toAffine();
+      derived = { x: h.y, y: h.x };
+      expect(counter).toBe(1);
+    }
+    expect(GJKR_H).toEqual(derived);
+    expect(isValidKey(GJKR_H)).toBe(true);
     expect(cs.eq(GJKR_H, GENERATOR)).toBe(false);
+  });
+
+  it("refuses Pedersen and Feldman vectors holding the identity or a point outside the prime-order subgroup", async () => {
+    // A dealer whose second commitment is the identity deals a constant: every share verifies against the equation.
+    const a0 = randomGrumpkinScalar();
+    const b0 = randomGrumpkinScalar();
+    const flat = [
+      cs.add(cs.scalarMul(a0, GENERATOR), cs.scalarMul(b0, GJKR_H)),
+      GRUMPKIN_IDENTITY,
+    ];
+    expect(
+      cs.eq(
+        cs.add(cs.scalarMul(a0, GENERATOR), cs.scalarMul(b0, GJKR_H)),
+        evalInExponent(flat, 2n),
+      ),
+    ).toBe(true);
+    expect(gjkrVerifyPedersenShare(2n, { s: a0, sPrime: b0 }, flat, T)).toBe(
+      false,
+    );
+    // Commitments shifted by the point of order 2 still satisfy the equation for odd recipients only.
+    const { deals, secrets } = phase1();
+    const d = deals[0];
+    const shifted = d.pedersen.map(offSubgroup);
+    expect(shifted.every(isOnCurve)).toBe(true);
+    const odd = d.shares.get(1n);
+    if (odd === undefined) throw new Error("no share");
+    expect(
+      cs.eq(
+        cs.add(
+          cs.scalarMul(odd.s, GENERATOR),
+          cs.scalarMul(odd.sPrime, GJKR_H),
+        ),
+        evalInExponent(shifted, 1n),
+      ),
+    ).toBe(true);
+    expect(gjkrVerifyPedersenShare(1n, odd, shifted, T)).toBe(false);
+    expect(
+      gjkrQualify(
+        [{ ...d, pedersen: shifted }, deals[1], deals[2]],
+        T,
+        new Map(),
+        new Map(),
+      ),
+    ).toEqual([2n, 3n]);
+
+    // The same shift in a reveal, with a proof of possession whose challenge is odd so the shift cancels there too.
+    const secret = secrets.get(1n);
+    if (secret === undefined) throw new Error("lost secret");
+    const feldman = secret.a.map((ak) =>
+      offSubgroup(cs.scalarMul(ak, GENERATOR)),
+    );
+    let forged: FeldmanReveal | null = null;
+    while (forged === null) {
+      const k = randomGrumpkinScalar();
+      const R = offSubgroup(cs.scalarMul(k, GENERATOR));
+      const e =
+        (
+          await taggedHash(
+            FROST_TAG.POP,
+            [1n, CONTEXT, feldman[0].x, feldman[0].y, R.x, R.y].map(
+              (v) => new Fr(v),
+            ),
+          )
+        ).toBigInt() % GRUMPKIN_ORDER;
+      if ((e & 1n) === 0n) continue;
+      const z = (k + e * secret.a[0]) % GRUMPKIN_ORDER;
+      expect(
+        cs.eq(
+          cs.scalarMul(z, GENERATOR),
+          cs.add(R, cs.scalarMul(e, feldman[0])),
+        ),
+      ).toBe(true);
+      forged = { dealer: 1n, feldman, pop: { R, z } };
+    }
+    expect(await gjkrVerifyPop(forged, T, CONTEXT)).toBe(false);
+    const honest = await gjkrReveal(secret, CONTEXT);
+    expect(await gjkrVerifyPop(honest, T, CONTEXT)).toBe(true);
+    expect(
+      await gjkrVerifyPop(
+        { ...honest, pop: { ...honest.pop, R: GRUMPKIN_IDENTITY } },
+        T,
+        CONTEXT,
+      ),
+    ).toBe(false);
+    expect(
+      await gjkrVerifyPop(
+        {
+          ...honest,
+          feldman: [honest.feldman[0], GRUMPKIN_IDENTITY],
+        },
+        T,
+        CONTEXT,
+      ),
+    ).toBe(false);
   });
 
   it("2-of-3: every party agrees on the group key and any pair signs for the circuit", async () => {

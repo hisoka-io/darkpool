@@ -1,11 +1,15 @@
-import { Grumpkin, poseidon2Hash } from "@aztec/foundation/crypto";
-import { Fq, Fr, Point } from "@aztec/foundation/fields";
+import type { ExtPointType } from "@noble/curves/abstract/edwards";
+import { invert } from "@noble/curves/abstract/modular";
+import { jubjub } from "@noble/curves/jubjub";
+import { poseidon2Hash } from "../crypto/Poseidon.js";
+import { Fr } from "../crypto/fields.js";
 import { SCHNORR_DOMAIN } from "./tags.js";
 import { taggedHash } from "./sponge.js";
 
-// Grumpkin, barretenberg's curve embedded in BN254: y^2 = x^3 - 17 over Fr, prime order q = BN254 Fq.
+// Jubjub, the twisted Edwards curve -ex^2 + ey^2 = 1 + d ex^2 ey^2 over BLS12-381 Fr, of order 8 * L with L prime.
+// A point is stored as (x, y) = (ey, ex): x is the coordinate negation leaves alone, and the identity is (1, 0).
 export const FR_MODULUS = Fr.MODULUS;
-export const GRUMPKIN_ORDER = Fq.MODULUS;
+export const GRUMPKIN_ORDER = jubjub.CURVE.n;
 
 export interface AffinePoint {
   x: bigint;
@@ -19,72 +23,119 @@ export class GrumpkinError extends Error {
   }
 }
 
-const curve = new Grumpkin();
+const Point = jubjub.ExtendedPoint;
+const L = GRUMPKIN_ORDER;
+const EIGHTH = invert(jubjub.CURVE.h, L);
+const TWO_POW_251 = 1n << 251n;
+const WORD_BITS = 252;
+const WORD_MASK = (1n << BigInt(WORD_BITS)) - 1n;
 
 function mod(a: bigint, m: bigint): bigint {
   const r = a % m;
   return r < 0n ? r + m : r;
 }
 
+const hex = (p: AffinePoint): string =>
+  `(0x${p.x.toString(16)}, 0x${p.y.toString(16)})`;
+
 export function isOnCurve(p: AffinePoint): boolean {
   if (p.x < 0n || p.x >= FR_MODULUS || p.y < 0n || p.y >= FR_MODULUS)
     return false;
-  return mod(p.y * p.y - (p.x * p.x * p.x - 17n), FR_MODULUS) === 0n;
+  const { a, d } = jubjub.CURVE;
+  const ex2 = (p.y * p.y) % FR_MODULUS;
+  const ey2 = (p.x * p.x) % FR_MODULUS;
+  return mod(a * ex2 + ey2 - 1n - d * ex2 * ey2, FR_MODULUS) === 0n;
 }
 
-export function assertValidPoint(p: AffinePoint, role: string): void {
-  if (!isOnCurve(p)) {
-    throw new GrumpkinError(
-      `${role} (0x${p.x.toString(16)}, 0x${p.y.toString(16)}) is not on Grumpkin`,
-    );
-  }
+function isIdentity(p: AffinePoint): boolean {
+  return p.x === 1n && p.y === 0n;
 }
 
-function assertScalar(s: bigint, role: string): void {
-  if (s <= 0n || s >= FR_MODULUS) {
-    throw new GrumpkinError(`${role} must be a non-zero element of BN254 Fr`);
-  }
+function toProjective(p: AffinePoint): ExtPointType {
+  return Point.fromAffine({ x: p.y, y: p.x });
 }
 
-function toAffine(p: Point): AffinePoint {
-  if (p.isInfinite)
-    throw new GrumpkinError("scalar multiplication reached the identity");
-  return { x: p.x.toBigInt(), y: p.y.toBigInt() };
+function toAffine(p: ExtPointType): AffinePoint {
+  const { x, y } = p.toAffine();
+  return { x: y, y: x };
 }
 
-function toPoint(p: AffinePoint): Point {
-  return new Point(new Fr(p.x), new Fr(p.y), false);
+function nonIdentity(p: ExtPointType): AffinePoint {
+  if (p.equals(Point.ZERO))
+    throw new GrumpkinError("point arithmetic reached the identity");
+  return toAffine(p);
 }
 
-// The point with this x and the root Fr.sqrt returns. Either root works wherever only x is read (ECDH, a discovery
-// tag, NK.x in an owner). Refuses an x of p or more, which would name the same point as x - p.
+function assertOnCurve(p: AffinePoint, role: string): void {
+  if (!isOnCurve(p))
+    throw new GrumpkinError(`${role} ${hex(p)} is not on Jubjub`);
+}
+
+export function isInSubgroup(p: AffinePoint): boolean {
+  return isOnCurve(p) && toProjective(p).isTorsionFree();
+}
+
+function keyFault(p: AffinePoint): string | null {
+  if (!isOnCurve(p)) return "is not on Jubjub";
+  if (isIdentity(p)) return "is the identity";
+  if (!toProjective(p).isTorsionFree())
+    return "is outside the prime-order subgroup";
+  return null;
+}
+
+export function isValidKey(p: AffinePoint): boolean {
+  return keyFault(p) === null;
+}
+
+export function assertValidKey(p: AffinePoint, role: string): void {
+  const fault = keyFault(p);
+  if (fault !== null) throw new GrumpkinError(`${role} ${hex(p)} ${fault}`);
+}
+
+export const assertValidPoint = assertValidKey;
+
+// L, 2L, ... 8L are below r and act as zero.
+function residue(s: bigint, role: string): bigint {
+  if (s < 0n || s >= FR_MODULUS)
+    throw new GrumpkinError(`${role} must be an element of BLS12-381 Fr`);
+  const k = s % L;
+  if (k === 0n)
+    throw new GrumpkinError(`${role} is zero modulo the group order`);
+  return k;
+}
+
+// The key with this x and the root Fr.sqrt returns. Either root works wherever only x is read (ECDH, a discovery
+// tag, NK.x in an owner). Refuses an x of r or more, which would name the same point as x - r.
 export async function pointFromX(x: bigint): Promise<AffinePoint> {
   if (x < 0n || x >= FR_MODULUS)
-    throw new GrumpkinError(`x = 0x${x.toString(16)} is not below p`);
-  const rhs = mod(x * x * x - 17n, FR_MODULUS);
-  const y = await new Fr(rhs).sqrt();
-  if (y === null)
+    throw new GrumpkinError(`x = 0x${x.toString(16)} is not below r`);
+  const { a, d, Fp } = jubjub.CURVE;
+  const ey2 = Fp.sqr(x);
+  // a is a square and d is not, so a - d ey^2 has no zero.
+  const ex2 = Fp.div(Fp.sub(1n, ey2), Fp.sub(a, Fp.mul(d, ey2)));
+  const ex = await new Fr(ex2).sqrt();
+  if (ex === null)
     throw new GrumpkinError(
-      `x = 0x${x.toString(16)} is not the x of a Grumpkin point`,
+      `x = 0x${x.toString(16)} is not the x of a Jubjub point`,
     );
-  return { x, y: y.toBigInt() };
+  const p = { x, y: ex.toBigInt() };
+  assertValidKey(p, `the point with x = 0x${x.toString(16)}`);
+  return p;
 }
 
 export function negate(p: AffinePoint): AffinePoint {
   return { x: p.x, y: mod(-p.y, FR_MODULUS) };
 }
 
-export const GENERATOR: AffinePoint = toAffine(Grumpkin.generator);
+export const GENERATOR: AffinePoint = toAffine(Point.BASE);
 
 export async function fixedBase(s: bigint): Promise<AffinePoint> {
-  assertScalar(s, "scalar");
-  return toAffine(await curve.mul(Grumpkin.generator, new Fq(s)));
+  return toAffine(Point.BASE.multiply(residue(s, "scalar")));
 }
 
 export async function mul(p: AffinePoint, s: bigint): Promise<AffinePoint> {
-  assertValidPoint(p, "point");
-  assertScalar(s, "scalar");
-  return toAffine(await curve.mul(toPoint(p), new Fq(s)));
+  assertValidKey(p, "point");
+  return toAffine(toProjective(p).multiply(residue(s, "scalar")));
 }
 
 // (s * -P).x == (s * P).x, so the result does not depend on the sign of p.y.
@@ -96,15 +147,37 @@ export async function add(
   a: AffinePoint,
   b: AffinePoint,
 ): Promise<AffinePoint> {
-  return toAffine(await curve.add(toPoint(a), toPoint(b)));
+  assertOnCurve(a, "addend");
+  assertOnCurve(b, "addend");
+  return nonIdentity(toProjective(a).add(toProjective(b)));
 }
 
+export function eighthPoint(p: AffinePoint): AffinePoint {
+  assertValidKey(p, "point");
+  return toAffine(toProjective(p).multiply(EIGHTH));
+}
+
+export interface ScalarWord {
+  u: bigint;
+  // 252 bits of u, lowest first.
+  bits: number[];
+}
+
+export function scalarWord(s: bigint): ScalarWord {
+  const u = mod(s - TWO_POW_251 - 1n, L);
+  const bits = Array.from({ length: WORD_BITS }, (_, i) =>
+    Number((u >> BigInt(i)) & 1n),
+  );
+  return { u, bits };
+}
+
+// MUST match the circuits' challenge: the low 252 bits of c, offset by 2^251 + 1.
 export async function challenge(
   r: AffinePoint,
   ak: AffinePoint,
   m: bigint,
 ): Promise<bigint> {
-  const e = await poseidon2Hash([
+  const c = await poseidon2Hash([
     new Fr(SCHNORR_DOMAIN),
     new Fr(r.x),
     new Fr(r.y),
@@ -112,7 +185,7 @@ export async function challenge(
     new Fr(ak.y),
     new Fr(m),
   ]);
-  return e.toBigInt();
+  return (TWO_POW_251 + 1n + (c.toBigInt() & WORD_MASK)) % L;
 }
 
 export interface SchnorrSignature {
@@ -122,27 +195,29 @@ export interface SchnorrSignature {
 
 export class SignatureRangeError extends Error {
   constructor() {
-    super("signature z fell in [p, q); sign again with a fresh nonce");
+    super(
+      "signature z is zero modulo the group order; sign again with a fresh nonce",
+    );
     this.name = "SignatureRangeError";
   }
 }
 
-// Single-signer form of the FROST-GRUMPKIN-POSEIDON2-v1 signature (a 1-of-1 group): z = k + e * ask mod q.
-// The circuit reads z as an Fr element, so a z in [p, q) is refused here and the caller retries with a new k.
 export async function schnorrSign(
   ask: bigint,
   k: bigint,
   m: bigint,
 ): Promise<SchnorrSignature> {
-  assertScalar(ask, "authority secret");
-  assertScalar(k, "signing nonce");
+  const sk = residue(ask, "authority secret");
+  const nonce = residue(k, "signing nonce");
   if (m < 0n || m >= FR_MODULUS)
-    throw new GrumpkinError("signed message must be an element of BN254 Fr");
-  const ak = await fixedBase(ask);
-  const r = await fixedBase(k);
+    throw new GrumpkinError(
+      "signed message must be an element of BLS12-381 Fr",
+    );
+  const ak = await fixedBase(sk);
+  const r = await fixedBase(nonce);
   const e = await challenge(r, ak, m);
-  const z = mod(k + e * ask, GRUMPKIN_ORDER);
-  if (z >= FR_MODULUS || z === 0n) throw new SignatureRangeError();
+  const z = (nonce + e * sk) % L;
+  if (z === 0n) throw new SignatureRangeError();
   return { r, z };
 }
 
@@ -151,27 +226,27 @@ export async function schnorrVerify(
   sig: SchnorrSignature,
   m: bigint,
 ): Promise<boolean> {
-  if (!isOnCurve(ak) || !isOnCurve(sig.r) || sig.z <= 0n || sig.z >= FR_MODULUS)
+  if (
+    keyFault(ak) !== null ||
+    !isOnCurve(sig.r) ||
+    isIdentity(sig.r) ||
+    sig.z <= 0n ||
+    sig.z >= L
+  )
     return false;
   const e = await challenge(sig.r, ak, m);
-  const zg = await fixedBase(sig.z);
-  try {
-    const rhs = e === 0n ? sig.r : await add(sig.r, await mul(ak, e));
-    return zg.x === rhs.x && zg.y === rhs.y;
-  } catch (err) {
-    if (err instanceof GrumpkinError) return false;
-    throw err;
-  }
+  const zg = Point.BASE.multiply(sig.z);
+  const expected = e === 0n ? zg : zg.subtract(toProjective(ak).multiply(e));
+  return expected.equals(toProjective(sig.r));
 }
 
 // Capacity-word tag of the hedged nonce, the top 8 bytes of keccak256("hisoka.howl.schnorr.nonce"). Off-circuit only.
 export const SCHNORR_NONCE_TAG = 0xa0e56e83f9b58007n;
 const NONCE_ATTEMPTS = 8;
 const TWO_POW_128 = 1n << 128n;
-const TWO_POW_254 = 1n << 254n;
 
-// A tagged hash reduced to a Grumpkin scalar. Wide reduction (two 254-bit outputs, then mod q) keeps the bias below
-// 2^-250. Every input must be an element of BN254 Fr.
+// A tagged hash reduced to a scalar mod L. The two outputs form a uniform integer below r^2, so the bias after
+// reduction stays below 2^-250. Every input must be an element of BLS12-381 Fr.
 export async function hashToGrumpkinScalar(
   tag: bigint,
   inputs: readonly bigint[],
@@ -179,20 +254,20 @@ export async function hashToGrumpkinScalar(
   const words = inputs.map((v) => new Fr(v));
   const high = (await taggedHash(tag, [...words, new Fr(0n)])).toBigInt();
   const low = (await taggedHash(tag, [...words, new Fr(1n)])).toBigInt();
-  return (high * TWO_POW_254 + low) % GRUMPKIN_ORDER;
+  return (high * FR_MODULUS + low) % L;
 }
 
-// Hedged nonce, after BIP-340's nonce derivation: k = H(rand, ask, m) mod q with 32 fresh random bytes. With a sound
-// RNG k is uniform; with a failed or repeated RNG k is still a secret function of the key and the message, so two
-// messages never share a nonce and the signing key is never solved from two signatures.
+// Hedged nonce after BIP-340: k = H(rand, ask, m) mod L stays secret and message-bound when the RNG fails or repeats.
 export async function hedgedNonce(
   ask: bigint,
   m: bigint,
   random32: Uint8Array,
 ): Promise<bigint> {
-  assertScalar(ask, "authority secret");
+  const sk = residue(ask, "authority secret");
   if (m < 0n || m >= FR_MODULUS)
-    throw new GrumpkinError("signed message must be an element of BN254 Fr");
+    throw new GrumpkinError(
+      "signed message must be an element of BLS12-381 Fr",
+    );
   if (random32.length !== 32)
     throw new GrumpkinError(
       `nonce randomness is ${random32.length} bytes, expected 32`,
@@ -202,7 +277,7 @@ export async function hedgedNonce(
   const k = await hashToGrumpkinScalar(SCHNORR_NONCE_TAG, [
     r / TWO_POW_128,
     r % TWO_POW_128,
-    ask,
+    sk,
     m,
   ]);
   if (k === 0n)
@@ -216,7 +291,6 @@ function freshRandom32(): Uint8Array {
   return bytes;
 }
 
-// The signer every spend and keystore mutation uses: a hedged nonce per attempt, a new draw when z lands in [p, q).
 export async function schnorrSignHedged(
   ask: bigint,
   m: bigint,
@@ -230,6 +304,6 @@ export async function schnorrSignHedged(
     }
   }
   throw new GrumpkinError(
-    `${NONCE_ATTEMPTS} hedged nonces each gave z in [p, q); sign again`,
+    `${NONCE_ATTEMPTS} hedged nonces each gave z = 0; sign again`,
   );
 }

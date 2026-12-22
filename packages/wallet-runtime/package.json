@@ -30,7 +30,6 @@
   "author": "hisoka-io",
   "license": "Apache-2.0",
   "dependencies": {
-    "@aztec/foundation": "2.1.11",
     "@hisoka/adaptors": "workspace:*",
     "@hisoka/howl-protocol": "workspace:*",
     "@hisoka/pss-client": "workspace:*",

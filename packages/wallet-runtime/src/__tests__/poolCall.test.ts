@@ -20,8 +20,8 @@ const CONTEXT: BoundContext = {
 };
 const INTENT = `0x${"00".repeat(32)}`;
 const PROOF = "0xc0ffee";
-const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+const FR_MODULUS =
+  52435875175126190479447740508185965837690552500527637822603658699938581184513n;
 const word = (v: bigint): string => `0x${v.toString(16).padStart(64, "0")}`;
 const STATEMENTS = Object.keys(POOL_STATEMENTS) as PoolStatement[];
 
@@ -171,7 +171,7 @@ describe("pool statements", () => {
   it("refuses a word the pool would refuse as non-canonical, naming it", () => {
     const a = action("split");
     const publicInputs = [...a.publicInputs];
-    publicInputs[15] = word(BN254_FR);
+    publicInputs[15] = word(FR_MODULUS);
     refuses(
       () => preparePoolCall(POOL, { ...a, publicInputs }),
       /split statement word 15 is not below/,
@@ -181,6 +181,14 @@ describe("pool statements", () => {
       () => preparePoolCall(POOL, { ...a, publicInputs }),
       /word 15 is not a 32-byte hex word/,
     );
+  });
+
+  it("accepts the largest canonical word, which a smaller modulus would refuse", () => {
+    const a = action("split");
+    const publicInputs = [...a.publicInputs];
+    publicInputs[15] = word(FR_MODULUS - 1n);
+    const prepared = preparePoolCall(POOL, { ...a, publicInputs });
+    expect(prepared.commitments[1]?.toBigInt()).toBe(FR_MODULUS - 1n);
   });
 
   it("refuses a withdraw recipient above 160 bits and a malformed intent hash", () => {

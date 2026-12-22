@@ -3,15 +3,16 @@
 // (Chaum, Pedersen, "Wallet Databases with Observers", CRYPTO 1992; Fiat-Shamir with a tagged Poseidon2 hash), where
 // V_i = c_i * G is the member's verification key in the ceremony transcript. Any t valid answers combine by
 // Lagrange interpolation in the exponent to c * P: with P = eph_pub that is the note's content key point
-// (CEK = (c * eph_pub).x), and with P a nullifier point it is the compliance side of the nullifier. Grumpkin has
-// prime order, so every on-curve point is in the group and no cofactor check is needed.
+// (CEK = (c * eph_pub).x), and with P a nullifier point it is the compliance side of the nullifier. Jubjub has
+// cofactor 8: a member answers only for a P in the prime-order subgroup (a share times a small-order point would leak
+// the share mod 8), and every point of a proof is checked there too.
 
 import {
   AffinePoint,
   GENERATOR,
   GRUMPKIN_ORDER,
   hashToGrumpkinScalar,
-  isOnCurve,
+  isValidKey,
   pointFromX,
 } from "../note/grumpkin.js";
 import { grumpkinCiphersuite as cs } from "../frost/ciphersuites/grumpkin.js";
@@ -46,9 +47,9 @@ const modQ = (k: bigint): bigint =>
   ((k % GRUMPKIN_ORDER) + GRUMPKIN_ORDER) % GRUMPKIN_ORDER;
 
 function assertPoint(p: AffinePoint, role: string): void {
-  if (!isOnCurve(p))
+  if (!isValidKey(p))
     throw new ThresholdError(
-      `${role} (0x${p.x.toString(16)}, 0x${p.y.toString(16)}) is not a Grumpkin point`,
+      `${role} (0x${p.x.toString(16)}, 0x${p.y.toString(16)}) is not a key of the prime-order subgroup`,
     );
 }
 
@@ -99,7 +100,7 @@ export async function proveDleq(
     );
   let r = 0n;
   for (const b of random32) r = (r << 8n) | BigInt(b);
-  // The share may lie in [p, q), so it enters the Fr sponge as two 128-bit halves.
+  // The share enters the sponge as two 128-bit halves.
   const k = await hashToGrumpkinScalar(DLEQ_NONCE_TAG, [
     r / TWO_POW_128,
     r % TWO_POW_128,
@@ -125,7 +126,7 @@ export async function verifyDleq(
   proof: DleqProof,
 ): Promise<boolean> {
   const { D, A, B, z } = proof;
-  if (![V, P, D, A, B].every(isOnCurve)) return false;
+  if (![V, P, D, A, B].every(isValidKey)) return false;
   if (z < 0n || z >= GRUMPKIN_ORDER) return false;
   const e = await dleqChallenge(P, V, D, A, B);
   return (

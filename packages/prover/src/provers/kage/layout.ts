@@ -1,37 +1,29 @@
 /** The settle statement's id in both parties' bound hashes (CircuitIds.sol CIRCUIT_SWAP_SETTLE). */
 export const SWAP_SETTLE_CIRCUIT_ID = 32n;
 
-/** Where the settlement module reads each word of a swap_settle public-input vector (kage_lib settle). */
+/** The public words of one swap side. */
+export const SWAP_SIDE_WORDS = 34;
+
 const output = (at: number) => ({ leaf: at, ephX: at + 1, ciphertext: at + 2 });
 
-export const SETTLE_LAYOUT = {
-  makerBound: 0,
-  makerTimeWord: 1,
-  makerKsRoot: 2,
-  makerHookRoot: 3,
+/** Where each word of one swap side sits; the pool compares the two sides' legs, nullifiers, partners and keys. */
+export const SWAP_SIDE_LAYOUT = {
+  bound: 0,
+  timeWord: 1,
+  ksRoot: 2,
+  hookRoot: 3,
   complianceX: 4,
   complianceY: 5,
-  takerBound: 6,
-  takerTimeWord: 7,
-  takerKsRoot: 8,
-  takerHookRoot: 9,
-  takerTerms: 10,
-  makerTerms: 11,
-  /** each fee note's discovery words: the payee's view key x and the wrapped CEK */
-  takerFeeTag: 12,
-  takerFeeCekWrap: 13,
-  makerFeeTag: 14,
-  makerFeeCekWrap: 15,
-  takerNullifier: 16,
-  makerNullifier: 17,
-  root: 18,
-  /** taker change, taker received, maker received, maker change, taker fee, maker fee: (leaf, eph.x, ciphertext[5]) */
-  outputs: [
-    output(19),
-    output(26),
-    output(33),
-    output(40),
-    output(47),
-    output(54),
-  ],
+  nullifier: 6,
+  root: 7,
+  giveLeg: 8,
+  wantLeg: 9,
+  partner: 10,
+  /** the fee note's discovery words: the payee's view key x and the wrapped CEK */
+  feeTag: 11,
+  feeCekWrap: 12,
+  /** each output is (leaf, eph.x, ciphertext[5]) */
+  change: output(13),
+  received: output(20),
+  fee: output(27),
 } as const;
