@@ -186,6 +186,35 @@ describe("a transport lent to the wallet's worker", () => {
     expect([...new Uint8Array(asked[0]!.body)]).toEqual([9, 0, 8]);
   });
 
+  it("carries the caller's redirect rule, and a GET without a body where Request has none to show", async () => {
+    const { transport } = page();
+    const seen: RequestInit[] = [];
+    const watched = {
+      ...transport,
+      fetch: async (_: unknown, init: RequestInit) => {
+        seen.push(init);
+        return new Response("ok");
+      },
+    } as unknown as Transport;
+    const { loan } = await lend(() => watched);
+    const own = Object.getOwnPropertyDescriptor(Request.prototype, "body")!;
+    Object.defineProperty(Request.prototype, "body", { get: () => undefined });
+    try {
+      await loan.fetch("https://lookup.example/q", { redirect: "error" });
+      await loan.fetch("https://lookup.example/q", {
+        method: "POST",
+        body: "x",
+      });
+    } finally {
+      Object.defineProperty(Request.prototype, "body", own);
+    }
+    expect(seen).toMatchObject([
+      { method: "GET", body: null, redirect: "error" },
+      { method: "POST", redirect: "follow" },
+    ]);
+    expect((seen[1]!.body as ArrayBuffer).byteLength).toBe(1);
+  });
+
   it("a lookup the worker gives up ends on the page too", async () => {
     const { transport, asked } = page(() => new Promise(() => {}));
     const { loan } = await lend(() => transport);
