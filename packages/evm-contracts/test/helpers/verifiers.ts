@@ -1,12 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ethers } from "hardhat";
 import type { BaseContract } from "ethers";
 import { generatedVerifierName } from "../../scripts/circuit-table";
-import { declaredVkHash, loadCircuitKeys } from "../../scripts/circuit-keys";
+import {
+  declaredVkHash,
+  loadCircuitKeys,
+  loadHonestProof,
+  type HonestProof,
+} from "../../scripts/circuit-keys";
 
 const ROOT = join(__dirname, "../..");
-const PROOFS = "test/fixtures/verifier-proofs.json";
 
 /**
  * Every verifier of contracts/verifiers with the statement length its circuit is frozen at: the layout is part of the
@@ -67,24 +71,11 @@ export function verifierKeyHash(fileStem: string): string {
   return hash;
 }
 
-export interface VerifierProof {
-  proof: string;
-  publicInputs: string[];
-}
+export type VerifierProof = HonestProof;
 
-/** An honest proof of every committed verifier (scripts/verifier-proofs.ts writes them). A proof belongs to one key, so
- *  each entry names its key and a verifier regenerated without its proof is refused here. */
+/** An honest proof of every committed verifier. */
 export function fixtureProof(circuit: string): VerifierProof {
-  const file = join(ROOT, PROOFS);
-  const all = (
-    existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}
-  ) as Record<string, (VerifierProof & { vkHash: string }) | undefined>;
-  const entry = all[circuit];
   const key = loadCircuitKeys(ROOT).get(circuit);
   if (key === undefined) throw new Error(`no key for circuit ${circuit}`);
-  if (entry?.vkHash !== key.vkHash)
-    throw new Error(
-      `${PROOFS} holds no proof of ${circuit} under key ${key.vkHash}: run scripts/verifier-proofs.ts`,
-    );
-  return { proof: entry.proof, publicInputs: entry.publicInputs };
+  return loadHonestProof(ROOT, circuit, key);
 }

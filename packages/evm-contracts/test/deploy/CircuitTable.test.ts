@@ -80,7 +80,7 @@ describe("circuit table from CircuitIds.sol", function () {
     ).getFunction("initialize");
     const fields = (init?.inputs[0].components ?? [])
       .map((c) => c.name)
-      .filter((n) => n.endsWith("Verifier"));
+      .filter((n) => n.endsWith("Verifier") && n !== "complianceKeyVerifier");
     expect(
       plain.filter((s) => s.verifier !== null).map(initFieldOf),
     ).to.deep.equal(fields);

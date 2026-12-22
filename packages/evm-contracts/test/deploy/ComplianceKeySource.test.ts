@@ -21,14 +21,20 @@ import { runComplianceCeremony } from "../../scripts/compliance-ceremony";
 import { writeTestCeremony } from "../helpers/complianceCeremony";
 import { deployStubbedPool } from "../helpers/settlementFixtures";
 import { COMPLIANCE_PK, HARDHAT_CHAIN_ID } from "../helpers/fixtures";
+import {
+  KEY_7G,
+  KEY_G,
+  KEY_IDENTITY,
+  KEY_MIXED_ORDER,
+  keyProof,
+} from "../helpers/complianceKey";
+import { FR } from "../helpers/statement";
 
-const BN254_FR =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-// Grumpkin's generator (1, sqrt(-16)), y^2 = x^3 - 17 over BN254 Fr.
-const G: CompliancePoint = [
-  1n,
-  17631683881184975370165255887551781615748388533673675138860n,
-];
+/** The order of Jubjub's prime subgroup. */
+const JUBJUB_ORDER =
+  0x0e7db4ea6533afa906673b0101343b00a6682093ccc81082d0970e5ed6f72cb7n;
+
+const G: CompliancePoint = [...KEY_G];
 
 const KEY_ENV = [
   "COMPLIANCE_CEREMONY_FILE",
@@ -64,10 +70,10 @@ async function refusal(body: () => unknown): Promise<string> {
   return "accepted";
 }
 
-describe("Compliance key sources and the Grumpkin ceremony", function () {
+describe("Compliance key sources and the Jubjub ceremony", function () {
   this.timeout(120_000);
 
-  it("assertCompliancePublicKey takes a Grumpkin point and refuses (0, 0), a lifted coordinate and an off-curve point", async function () {
+  it("assertCompliancePublicKey takes a prime-order point and refuses (0, 0), a lifted coordinate, an off-curve point, the identity and a point of mixed order", async function () {
     expect(await refusal(() => assertCompliancePublicKey(G))).to.equal(
       "accepted",
     );
@@ -75,18 +81,34 @@ describe("Compliance key sources and the Grumpkin ceremony", function () {
       await refusal(() => assertCompliancePublicKey([...COMPLIANCE_PK])),
     ).to.equal("accepted");
     expect(await refusal(() => assertCompliancePublicKey([0n, 0n]))).to.equal(
-      "compliance public key is not on the Grumpkin curve.",
+      "compliance public key is not on the Jubjub curve.",
     );
     for (const lifted of [
-      [G[0] + BN254_FR, G[1]],
-      [G[0], G[1] + BN254_FR],
+      [G[0] + FR, G[1]],
+      [G[0], G[1] + FR],
     ] as CompliancePoint[]) {
       expect(await refusal(() => assertCompliancePublicKey(lifted))).to.equal(
-        "compliance public key has a coordinate outside BN254 Fr.",
+        "compliance public key has a coordinate outside the BLS12-381 scalar field.",
       );
     }
     expect(await refusal(() => assertCompliancePublicKey([1n, 2n]))).to.equal(
-      "compliance public key is not on the Grumpkin curve.",
+      "compliance public key is not on the Jubjub curve.",
+    );
+    for (const key of [KEY_IDENTITY, KEY_MIXED_ORDER])
+      expect(await refusal(() => assertCompliancePublicKey([...key]))).to.equal(
+        "compliance public key is not a point of prime order.",
+      );
+  });
+
+  it("derives the local fixture key from its secret and reduces a secret by the group order", async function () {
+    const from = (secret: bigint) =>
+      withEnv({ LOCAL_TEST_COMPLIANCE_SECRET_KEY: secret.toString() }, () =>
+        resolveComplianceKey(HARDHAT_CHAIN_ID, true),
+      );
+    expect((await from(7n)).pk).to.deep.equal([...KEY_7G]);
+    expect((await from(JUBJUB_ORDER + 7n)).pk).to.deep.equal([...KEY_7G]);
+    expect(await refusal(() => from(JUBJUB_ORDER))).to.contain(
+      "reduces to zero",
     );
   });
 
@@ -165,7 +187,7 @@ describe("Compliance key sources and the Grumpkin ceremony", function () {
         { COMPLIANCE_PUBLIC_KEY_X: "0", COMPLIANCE_PUBLIC_KEY_Y: "0" },
         () => refusal(() => resolveComplianceKey(HARDHAT_CHAIN_ID, true)),
       ),
-    ).to.equal("compliance public key is not on the Grumpkin curve.");
+    ).to.equal("compliance public key is not on the Jubjub curve.");
   });
 
   it("the ceremony script writes a verifying transcript and one owner-only share file per member", async function () {
@@ -236,12 +258,16 @@ describe("Compliance key sources and the Grumpkin ceremony", function () {
     const { run } = await writeTestCeremony(HARDHAT_CHAIN_ID, 3, 5);
     const C = run.transcript.complianceKey;
     await expect(
-      darkPool.connect(pauser).rotateComplianceKey(C.x, C.y),
+      darkPool
+        .connect(pauser)
+        .rotateComplianceKey(C.x, C.y, keyProof([C.x, C.y])),
     ).to.be.revertedWithCustomError(
       darkPool,
       "AccessControlUnauthorizedAccount",
     );
-    await darkPool.connect(upgrader).rotateComplianceKey(C.x, C.y);
+    await darkPool
+      .connect(upgrader)
+      .rotateComplianceKey(C.x, C.y, keyProof([C.x, C.y]));
     const [x, y, version] = await darkPool.complianceKey();
     expect([x, y, version]).to.deep.equal([C.x, C.y, 2n]);
     const [px, py, pv] = await darkPool.previousComplianceKey();

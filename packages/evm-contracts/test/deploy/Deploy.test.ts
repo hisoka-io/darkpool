@@ -7,8 +7,12 @@ import { time } from "@nomicfoundation/hardhat-network-helpers";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import {
   NO_BOUND,
+  PAIR_SIDE_WORDS,
+  decodeModuleRegistration,
   deploy,
+  kageModuleLayout,
   kageModuleRegistration,
+  readPairPreflight,
   type DeployResult,
   type GovernanceCall,
   type ModuleLayout,
@@ -18,14 +22,15 @@ import {
   fundingReadiness,
   readinessRecord,
 } from "../../scripts/funding-readiness";
+import {
+  loadCircuitKeys,
+  loadHonestProof,
+  requireVerifierAnswers,
+} from "../../scripts/circuit-keys";
 import { loadCircuitTable } from "../../scripts/circuit-table";
+import { KEY_7G } from "../helpers/complianceKey";
 import { IPoolGuards__factory } from "../../typechain-types";
 
-// Grumpkin's generator (1, sqrt(-16)), y^2 = x^3 - 17 over BN254 Fr: a public key on the curve.
-const GRUMPKIN_G = [
-  "1",
-  "17631683881184975370165255887551781615748388533673675138860",
-];
 const STAGE0 = 7 * 24 * 3600;
 const QUEUE_DELAY = 24 * 3600;
 const FREEZE_SUNSET_SECS = 300 * 24 * 3600;
@@ -124,8 +129,8 @@ describe("deploy.ts on the in-process chain", function () {
       TIMELOCK_MIN_DELAY_SECS: STAGE0,
       ADMIN_TRANSFER_DELAY_SECS: STAGE0,
       KEYSTORE_ROOT_WINDOW_SECS: 21600,
-      COMPLIANCE_PUBLIC_KEY_X: GRUMPKIN_G[0],
-      COMPLIANCE_PUBLIC_KEY_Y: GRUMPKIN_G[1],
+      COMPLIANCE_PUBLIC_KEY_X: KEY_7G[0].toString(),
+      COMPLIANCE_PUBLIC_KEY_Y: KEY_7G[1].toString(),
       NOX_STACK: "off",
       KAGE_MODULE: "on",
       ENTRY_POLICY: "allowlist",
@@ -409,18 +414,13 @@ describe("deploy.ts on the in-process chain", function () {
     const layout = Object.fromEntries(
       Object.entries(record.kage.moduleLayout).map(([k, v]) => [k, BigInt(v)]),
     ) as unknown as ModuleLayout;
-    const words =
-      3n +
-      5n * layout.nullifierCount +
-      layout.extraCount +
-      7n * layout.outputCount;
-    const preflight = {
-      proof: "0x01",
-      publicInputs: Array.from(
-        { length: Number(words) },
-        () => ethers.ZeroHash,
+    const side = (seed: number) => ({
+      proof: ethers.toBeHex(seed),
+      publicInputs: Array.from({ length: PAIR_SIDE_WORDS }, (_, i) =>
+        ethers.toBeHex(seed * 100 + i, 32),
       ),
-    };
+    });
+    const preflight = { a: side(1), b: side(2), other: side(3) };
     const registryAddr = record.contracts.verifierRegistry;
     const call = (l: ModuleLayout, verifier = record.kage.verifier) => {
       const c = kageModuleRegistration(
@@ -459,6 +459,112 @@ describe("deploy.ts on the in-process chain", function () {
     expect(
       check([{ ...call(layout), target: record.contracts.darkPool }])[0],
     ).to.contain("expected VerifierRegistry");
+  });
+
+  it("encodes the registration as the registry's pair call, and reads a one-proof registration as another layout", async function () {
+    const registry = await ethers.getContractAt(
+      "VerifierRegistry",
+      record.contracts.verifierRegistry,
+    );
+    const { settlement, verifier } = record.kage;
+    const sides = [1, 2, 3].map((n) => ({
+      proof: ethers.toBeHex(n),
+      publicInputs: Array<string>(PAIR_SIDE_WORDS).fill(ethers.toBeHex(n, 32)),
+    }));
+    const layout = await kageModuleLayout(
+      await ethers.getContractAt("KageSettlement", settlement),
+    );
+    const { data } = kageModuleRegistration(
+      record.contracts.verifierRegistry,
+      settlement,
+      verifier,
+      layout,
+      { a: sides[0], b: sides[1], other: sides[2] },
+    );
+    expect(data).to.equal(
+      registry.interface.encodeFunctionData("registerPairModule", [
+        settlement,
+        verifier,
+        NO_BOUND,
+        NO_BOUND,
+        sides[0],
+        sides[1],
+        sides[2],
+      ]),
+    );
+    expect(decodeModuleRegistration(data)).to.deep.equal({
+      controller: settlement,
+      verifier,
+      layout,
+    });
+    const oneProof = decodeModuleRegistration(
+      registry.interface.encodeFunctionData("registerSettlementModule", [
+        settlement,
+        verifier,
+        2,
+        6,
+        6,
+        NO_BOUND,
+        NO_BOUND,
+        "0x01",
+        [],
+      ]),
+    );
+    expect(oneProof?.layout.extraCount).to.equal(6n);
+    expect(decodeModuleRegistration("0x1234")).to.equal(null);
+  });
+
+  it("reads a preflight file only when it holds three side proofs of 34 words", function () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "preflight-"));
+    const file = path.join(dir, "preflight.json");
+    const side = {
+      proof: "0x01",
+      publicInputs: Array<string>(PAIR_SIDE_WORDS).fill(ethers.ZeroHash),
+    };
+    const write = (doc: unknown) => fs.writeFileSync(file, JSON.stringify(doc));
+    const good = { a: side, b: side, other: side };
+    write(good);
+    expect(readPairPreflight(file)).to.deep.equal(good);
+    write({ a: side, b: side });
+    expect(() => readPairPreflight(file)).to.throw('"other" does not');
+    write({ ...good, b: { ...side, publicInputs: [] } });
+    expect(() => readPairPreflight(file)).to.throw(
+      '"b" holds 0 public inputs; the side statement has 34',
+    );
+    write(side);
+    expect(() => readPairPreflight(file)).to.throw('"a" does not');
+  });
+
+  it("starts the pool with the configured compliance key under the generated key verifier, and records every library", async function () {
+    const pool = await ethers.getContractAt(
+      "DarkPool",
+      record.contracts.darkPool,
+    );
+    expect(await pool.complianceKey()).to.deep.equal([...KEY_7G, 1n]);
+    const guards = IPoolGuards__factory.connect(
+      record.contracts.darkPool,
+      ethers.provider,
+    );
+    expect(await guards.complianceKeyVerifier()).to.equal(
+      record.contracts.complianceKeyVerifier,
+    );
+    const key = loadCircuitKeys().get("compliance_key")!;
+    await requireVerifierAnswers(
+      "ComplianceKeyVerifier",
+      record.contracts.complianceKeyVerifier,
+      ethers.provider,
+      loadHonestProof(path.join(__dirname, "../.."), "compliance_key", key),
+    );
+    for (const name of [
+      "poseidon2",
+      "darkPoolAdmin",
+      "darkPoolModules",
+      "outflowLedger",
+    ])
+      expect(
+        await ethers.provider.getCode(record.contracts[name]),
+        name,
+      ).to.not.equal("0x");
   });
 
   it("aborts before the renounce when the topology is mis-wired", async function () {

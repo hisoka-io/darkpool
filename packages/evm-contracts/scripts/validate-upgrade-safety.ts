@@ -7,11 +7,11 @@
  * DarkPool storage is incompatible with the pinned DarkPoolStorageBaseline (namespace-internal
  * reorder/retype included), if an unapproved unsafe flag or source annotation is used, if the
  * DarkPool external-library link set drifts from the pinned record, or if the source of DarkPoolAdmin,
- * OutflowLedger, NoteLib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
+ * DarkPoolModules, OutflowLedger, NoteLib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
  *
  * The ONLY unsafe option permitted anywhere is `external-library-linking`, and only for
- * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin and
- * OutflowLedger, which the plugin does not validate. Their own source reaches the pool's storage only
+ * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin,
+ * DarkPoolModules and OutflowLedger, which the plugin does not validate. Their own source reaches the pool's storage only
  * through the typed storage pointers DarkPool passes, which the scan below enforces. The scan reads
  * those files only: the assembly they inline from Field (Poseidon2 field casts), OpenZeppelin
  * SafeERC20 (return-data checks) and OpenZeppelin MerkleProof (scratch-space keccak of a pair, for the
@@ -48,6 +48,11 @@ const SPLIT_LIBRARIES: {
     name: "DarkPoolAdmin",
     source: DARK_POOL_LIBRARIES.DarkPoolAdmin,
     links: ["Poseidon2", "OutflowLedger"],
+  },
+  {
+    name: "DarkPoolModules",
+    source: DARK_POOL_LIBRARIES.DarkPoolModules,
+    links: ["Poseidon2"],
   },
   {
     name: "OutflowLedger",
@@ -247,7 +252,7 @@ async function assertLibraryLinkPin(): Promise<void> {
       );
     }
     console.log(
-      "  [PASS] DarkPool link pin matches (Poseidon2, DarkPoolAdmin, OutflowLedger)",
+      `  [PASS] DarkPool link pin matches (${Object.keys(darkpool).join(", ")})`,
     );
   } else {
     fs.mkdirSync(path.dirname(PIN_FILE), { recursive: true });

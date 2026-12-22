@@ -1,9 +1,9 @@
 /**
  * The Kage settlement module's registration, checked against the record deploy.ts wrote. The module registers through
- * the VerifierRegistry (governor only, behind its delay and a live settle proof as preflight), so the script has three
+ * the VerifierRegistry (governor only, behind its delay and a pair preflight on three side proofs), so the script has three
  * modes:
- *   - with KAGE_PREFLIGHT_FILE set: prints the registration call (target, calldata) built from the record and a valid
- *     settle proof, for a deploy that queued no registration;
+ *   - with KAGE_PREFLIGHT_FILE set: prints the registration call (target, calldata) built from the record and its
+ *     preflight, for a deploy that queued no registration;
  *   - with KAGE_OPERATION_ID set: decodes the calls the Timelock holds under that operation id and refuses unless
  *     exactly one of them registers the recorded KageSettlement with the Kage verifier and the module's own layout
  *     (counts read from the module, both timestamp bounds open);
@@ -12,7 +12,8 @@
  *
  * Env:
  *   DEPLOYMENT_RECORD  record written by deploy.ts with KAGE_MODULE=on (default deployments/<network>-latest.json)
- *   KAGE_PREFLIGHT_FILE  { "proof": "0x..", "publicInputs": [..] }: a valid settle proof for the Kage verifier
+ *   KAGE_PREFLIGHT_FILE  { "a", "b", "other" }, each { "proof": "0x..", "publicInputs": [..] }: the two sides of one swap
+ *                      and a side of another (scripts/kage-preflight.ts)
  *   KAGE_OPERATION_ID  the Timelock operation id (bytes32) of the scheduled registration
  *   KAGE_SCHEDULE_FROM_BLOCK  first block searched for the operation's CallScheduled events (default: the record's
  *                      startBlock); the search ends at the latest block
@@ -33,7 +34,7 @@ import {
   kageModuleLayout,
   kageModuleProblems,
   kageModuleRegistration,
-  readModulePreflight,
+  readPairPreflight,
   type GovernanceCall,
   type ModuleLayout,
 } from "./deploy";
@@ -206,7 +207,7 @@ export async function registrationFromRecord(
     record.kage.settlement,
     record.kage.verifier,
     layout,
-    readModulePreflight(preflightFile, layout),
+    readPairPreflight(preflightFile),
   );
 }
 

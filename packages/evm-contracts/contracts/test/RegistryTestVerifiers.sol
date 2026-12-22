@@ -82,3 +82,30 @@ contract PrecompileGatedVerifier {
         return ok && answer.length == 32 && abi.decode(answer, (uint256)) == 1;
     }
 }
+
+/// @notice Test-only verifier that checks the first `count` words of a statement and nothing else.
+contract FirstWordsVerifier {
+    uint256 private immutable count;
+    bytes32 private immutable prefixHash;
+
+    constructor(uint256 count_, bytes32[] memory statement) {
+        count = count_;
+        prefixHash = _prefixHash(statement, count_);
+    }
+
+    function verify(
+        bytes calldata,
+        bytes32[] calldata statement
+    ) external view returns (bool) {
+        return _prefixHash(statement, count) == prefixHash;
+    }
+
+    function _prefixHash(
+        bytes32[] memory statement,
+        uint256 words
+    ) private pure returns (bytes32 hash) {
+        for (uint256 i; i < words; ++i) {
+            hash = keccak256(abi.encode(hash, statement[i]));
+        }
+    }
+}

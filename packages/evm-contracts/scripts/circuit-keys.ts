@@ -7,7 +7,7 @@
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
-import { id } from "ethers";
+import { Contract, id, toBeHex, type ContractRunner } from "ethers";
 import type { VerifierArtifact } from "./circuit-table";
 
 /** VerifierRegistry proof-system label of the generated verifiers: Groth16 over BLS12-381. */
@@ -21,6 +21,9 @@ const TEST_KEY_FORMATS: readonly unknown[] = [
   "howl-circom-dev-keys-v1",
   "howl-circom-ceremony-keys-v1",
 ];
+
+/** One honest proof per key, keyed by circuit (scripts/verifier-proofs.ts writes it). */
+export const HONEST_PROOFS = "test/fixtures/verifier-proofs.json";
 
 const HASH_RE = /^0x[0-9a-f]{64}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -150,4 +153,58 @@ export function requireVerifierKey(
       `${spec.source} has sha256 ${sha256}, the verifier generated for ${spec.circuit} has ${key.verifier.sha256}`,
     );
   return key;
+}
+
+/** A proof and its statement, as a verifier takes them. */
+export interface HonestProof {
+  readonly proof: string;
+  readonly publicInputs: string[];
+}
+
+/** The honest proof held for `circuit` under `key`. A proof belongs to one key, so each entry names its key, and a key
+ *  whose proof was not made again is refused. */
+export function loadHonestProof(
+  root: string,
+  circuit: string,
+  key: CircuitKey,
+): HonestProof {
+  const file = path.join(root, HONEST_PROOFS);
+  const all = (
+    fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {}
+  ) as Record<string, (HonestProof & { vkHash?: string }) | undefined>;
+  const entry = all[circuit];
+  if (entry?.vkHash !== key.vkHash)
+    throw new CircuitKeyError(
+      `${HONEST_PROOFS} holds no proof of ${circuit} under key ${key.vkHash}; run scripts/verifier-proofs.ts`,
+    );
+  return { proof: entry.proof, publicInputs: entry.publicInputs };
+}
+
+/**
+ * Asks the deployed verifier at `address` about an honest proof of its key: it must accept the statement as proven and
+ * refuse it with any one word changed. The source checks above say what should be deployed; this says what was.
+ */
+export async function requireVerifierAnswers(
+  name: string,
+  address: string,
+  runner: ContractRunner,
+  { proof, publicInputs }: HonestProof,
+): Promise<void> {
+  const verify = new Contract(
+    address,
+    ["function verify(bytes, bytes32[]) view returns (bool)"],
+    runner,
+  ).getFunction("verify");
+  if (!(await verify(proof, publicInputs)))
+    throw new CircuitKeyError(
+      `${name} at ${address} refuses an honest proof of its key; its code is not the verifier of that key`,
+    );
+  for (let i = 0; i < publicInputs.length; i++) {
+    const changed = [...publicInputs];
+    changed[i] = toBeHex(BigInt(changed[i]) ^ 1n, 32);
+    if (await verify(proof, changed))
+      throw new CircuitKeyError(
+        `${name} at ${address} accepts an honest proof with word ${i} changed; its code is not the verifier of its key`,
+      );
+  }
 }

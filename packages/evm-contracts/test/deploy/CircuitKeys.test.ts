@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { ethers } from "hardhat";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -7,6 +8,8 @@ import {
   KEY_MANIFEST,
   declaredVkHash,
   loadCircuitKeys,
+  loadHonestProof,
+  requireVerifierAnswers,
   requireVerifierKey,
 } from "../../scripts/circuit-keys";
 import {
@@ -15,11 +18,13 @@ import {
   type VerifierArtifact,
 } from "../../scripts/circuit-table";
 import {
+  COMPLIANCE_KEY_VERIFIER,
   KAGE_VERIFIER,
   KEYSTORE_REGISTER_VERIFIER,
   KEYSTORE_ROTATE_VERIFIER,
   requireTestKeysAllowed,
 } from "../../scripts/deploy";
+import { deployVerifierAddress } from "../helpers/verifiers";
 
 const ROOT = path.join(__dirname, "../..");
 
@@ -67,6 +72,7 @@ describe("key manifest of the generated verifiers", function () {
       KEYSTORE_REGISTER_VERIFIER,
       KEYSTORE_ROTATE_VERIFIER,
       KAGE_VERIFIER,
+      COMPLIANCE_KEY_VERIFIER,
     ])
       expect(requireVerifierKey(ROOT, spec, keys).contract).to.equal(spec.name);
   });
@@ -122,10 +128,68 @@ describe("key manifest of the generated verifiers", function () {
     expect(declaredVkHash("contract C {}")).to.equal(null);
   });
 
-  it("test keys deploy on the test chains alone", function () {
-    for (const chainId of [31337n, 11155111n, 421614n, 43113n])
-      requireTestKeysAllowed(chainId);
-    for (const chainId of [1n, 42161n, 43114n])
-      expect(() => requireTestKeysAllowed(chainId)).to.throw("test keys");
+  it("test keys deploy on the in-process chain alone, and not under the launch rules", function () {
+    requireTestKeysAllowed(31337n);
+    for (const chainId of [11155111n, 421614n, 43113n, 1n, 42161n, 43114n])
+      expect(() => requireTestKeysAllowed(chainId), `${chainId}`).to.throw(
+        "test keys",
+      );
+    const forced = process.env.FORCE_LAUNCH_RULES;
+    process.env.FORCE_LAUNCH_RULES = "1";
+    try {
+      expect(() => requireTestKeysAllowed(31337n)).to.throw("test keys");
+    } finally {
+      if (forced === undefined) delete process.env.FORCE_LAUNCH_RULES;
+      else process.env.FORCE_LAUNCH_RULES = forced;
+    }
+  });
+
+  it("holds an honest proof of every key and refuses one made under another key", function () {
+    const keys = loadCircuitKeys(ROOT);
+    for (const [circuit, key] of keys)
+      expect(
+        loadHonestProof(ROOT, circuit, key).publicInputs,
+        circuit,
+      ).to.have.length(key.publicWords);
+    const key = keys.get("deposit")!;
+    expect(() =>
+      loadHonestProof(ROOT, "deposit", { ...key, vkHash: ethers.ZeroHash }),
+    ).to.throw(CircuitKeyError, "holds no proof of deposit under key 0x00");
+    expect(() => loadHonestProof(evm, "deposit", key)).to.throw(
+      CircuitKeyError,
+      "run scripts/verifier-proofs.ts",
+    );
+  });
+
+  it("asks a deployed verifier for its answers: the key's own passes, a rejecting, an accept-all and another circuit's do not", async function () {
+    const key = loadCircuitKeys(ROOT).get("deposit")!;
+    const honest = loadHonestProof(ROOT, "deposit", key);
+    const deployed = async (name: string) =>
+      (await (await ethers.getContractFactory(name)).deploy()).getAddress();
+    const ask = async (name: string, address: string) =>
+      requireVerifierAnswers(name, address, ethers.provider, honest);
+    await ask(
+      "DepositVerifier",
+      await deployVerifierAddress("DepositVerifier"),
+    );
+    for (const [address, reason] of [
+      [await deployed("FalseVerifier"), "refuses an honest proof"],
+      [await deployVerifierAddress("JoinVerifier"), "refuses an honest proof"],
+      [await deployed("StubVerifier"), "with word 0 changed"],
+      [
+        await (
+          await (
+            await ethers.getContractFactory("FirstWordsVerifier")
+          ).deploy(key.publicWords - 1, honest.publicInputs)
+        ).getAddress(),
+        `with word ${key.publicWords - 1} changed`,
+      ],
+    ] as const) {
+      const failure = await ask("X", address).then(
+        () => "accepted",
+        (e: Error) => e.message,
+      );
+      expect(failure).to.contain(reason);
+    }
   });
 });

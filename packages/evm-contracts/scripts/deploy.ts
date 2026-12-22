@@ -50,7 +50,8 @@
  * suspension) holds for a pool deployed by this script together with its VerifierRegistry. See docs/deploy.md.
  * Upgrade runbook: before any on-chain upgrade, run `validateUpgrade` against the DEPLOYED
  *   .openzeppelin/<network>.json manifest. Every new DarkPool implementation ships with a freshly compiled and freshly
- *   deployed DarkPoolAdmin: it writes DarkPool's namespace structs with the field packing compiled into it.
+ *   deployed DarkPoolAdmin and DarkPoolModules: they write DarkPool's namespace structs with the field packing compiled
+ *   into them.
  *
  * Manual check before a launch deploy (docs/deploy.md): for each of GOV_SAFE, GUARDIAN_SAFE and
  *   SECURITY_COUNCIL_SAFE, read getOwners() and getThreshold() from the chain by hand and compare them with the
@@ -77,8 +78,6 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
-import { Grumpkin } from "@aztec/foundation/crypto";
-import { Fq, Fr } from "@aztec/foundation/fields";
 import { Manifest } from "@openzeppelin/upgrades-core";
 import {
   parseTranscript,
@@ -86,6 +85,14 @@ import {
   verifyTranscript,
   type CeremonyTranscript,
 } from "@hisoka/wallets/threshold";
+import {
+  FR_MODULUS,
+  GRUMPKIN_ORDER,
+  fixedBase,
+  isOnCurve,
+  isValidKey,
+} from "@hisoka/wallets/note";
+import { proveComplianceKey } from "@hisoka/prover";
 import type { BaseContract, Interface, Signer } from "ethers";
 import {
   DARK_POOL_LIBRARIES,
@@ -108,8 +115,11 @@ import {
   KEY_MANIFEST,
   GROTH16_PROOF_SYSTEM,
   loadCircuitKeys,
+  loadHonestProof,
+  requireVerifierAnswers,
   requireVerifierKey,
   sha256Hex,
+  type HonestProof,
 } from "./circuit-keys";
 import {
   configReader,
@@ -125,8 +135,7 @@ import {
   IPoolGuards__factory,
 } from "../typechain-types";
 
-const BN254_FR = Fr.MODULUS;
-/** A compliance key: an affine Grumpkin point (x, y) over BN254 Fr. */
+/** A compliance key: a Jubjub point (x, y) = (Edwards y, Edwards x) over the BLS12-381 scalar field. */
 export type CompliancePoint = [bigint, bigint];
 
 const DAY = 24n * 60n * 60n;
@@ -756,8 +765,8 @@ function fieldCoordinate(name: string, raw: string): bigint {
   } catch {
     throw new Error(`${name} must be an unsigned decimal or 0x-hex integer.`);
   }
-  if (value < 0n || value >= BN254_FR) {
-    throw new Error(`${name} is outside the BN254 scalar field.`);
+  if (value < 0n || value >= FR_MODULUS) {
+    throw new Error(`${name} is outside the BLS12-381 scalar field.`);
   }
   return value;
 }
@@ -767,9 +776,9 @@ export const NO_BOUND = 2n ** 32n - 1n;
 
 /**
  * The registration a settlement module is installed with. The counts are the module's own constants, never a copy
- * kept here: Kage spends two notes (taker, maker), mints six (each party's two self-notes and fee note) and opens six
- * module words (the two terms words and the two fee tags, two words each). Both timestamp bounds are open, because the
- * pool already checks each party's proof time against its keystore window and the module refuses an expired intent.
+ * kept here: Kage spends two notes and mints six (each party's two self-notes and fee note), and its extraCount marks a
+ * pair module, which settles two proofs of the one side statement. Both timestamp bounds are open, because the pool
+ * already checks each party's proof time against its keystore window and the module refuses an expired side.
  */
 export interface ModuleLayout {
   readonly nullifierCount: bigint;
@@ -779,18 +788,36 @@ export interface ModuleLayout {
   readonly maxFuture: bigint;
 }
 
+/** The counts registerPairModule registers (CircuitIds.sol PAIR_NULLIFIERS, PAIR_OUTPUTS and PAIR_MODULE). */
+const PAIR_COUNTS = {
+  nullifierCount: 2n,
+  outputCount: 6n,
+  extraCount: 255n,
+} as const;
+/** Words of the side statement (CircuitIds.sol PAIR_SIDE_WORDS). */
+export const PAIR_SIDE_WORDS = 34;
+
 export async function kageModuleLayout(
   settlement: BaseContract,
 ): Promise<ModuleLayout> {
   const read = async (name: string): Promise<bigint> =>
     BigInt(await settlement.getFunction(name)());
-  return {
+  const layout = {
     nullifierCount: await read("NULLIFIER_COUNT"),
     outputCount: await read("OUTPUT_COUNT"),
     extraCount: await read("EXTRA_COUNT"),
     maxPast: NO_BOUND,
     maxFuture: NO_BOUND,
   };
+  for (const [name, count] of Object.entries(PAIR_COUNTS)) {
+    const own = layout[name as keyof typeof PAIR_COUNTS];
+    if (own !== count) {
+      throw new Error(
+        `KageSettlement declares ${name} ${own}; a pair module has ${count}.`,
+      );
+    }
+  }
+  return layout;
 }
 
 /** "on" deploys the Kage settlement module; refused off the test chains while the Kage launch is parked. */
@@ -832,27 +859,23 @@ export function kageExitDelay(read: InputReader = envReader): bigint {
   return value;
 }
 
-/** A valid settle proof and its statement: the registry's preflight checks the module verifier against it. */
-export interface ModulePreflight {
+/** A proof of the side statement and its 34 words. */
+export interface SideProof {
   readonly proof: string;
   readonly publicInputs: readonly string[];
 }
 
-/** Reads a preflight file ({ "proof": "0x..", "publicInputs": ["0x..", ...] }) and checks its statement length. */
-export function readModulePreflight(
-  file: string,
-  layout: ModuleLayout,
-): ModulePreflight {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch (e) {
-    const detail = e instanceof Error ? e.message : String(e);
-    throw new Error(
-      `KAGE_PREFLIGHT_FILE ${file} cannot be read as JSON: ${detail}`,
-    );
-  }
-  const { proof, publicInputs } = (doc ?? {}) as {
+/** What the registry's pair preflight checks a pair verifier with: the two sides of one swap, and a side of another. */
+export interface PairPreflight {
+  readonly a: SideProof;
+  readonly b: SideProof;
+  readonly other: SideProof;
+}
+
+const PREFLIGHT_SIDES = ["a", "b", "other"] as const;
+
+function sideProof(file: string, name: string, raw: unknown): SideProof {
+  const { proof, publicInputs } = (raw ?? {}) as {
     proof?: unknown;
     publicInputs?: unknown;
   };
@@ -864,78 +887,92 @@ export function readModulePreflight(
     !publicInputs.every((w) => typeof w === "string" && word.test(w))
   ) {
     throw new Error(
-      `KAGE_PREFLIGHT_FILE ${file} must hold { "proof": "0x<bytes>", "publicInputs": ["0x<32 bytes>", ...] }.`,
+      `KAGE_PREFLIGHT_FILE ${file} must hold "a", "b" and "other", each { "proof": "0x<bytes>", "publicInputs": ` +
+        `["0x<32 bytes>", ...] }; "${name}" does not.`,
     );
   }
-  const expected =
-    3n +
-    5n * layout.nullifierCount +
-    layout.extraCount +
-    MODULE_OUTPUT_WORDS * layout.outputCount;
-  if (BigInt(publicInputs.length) !== expected) {
+  if (publicInputs.length !== PAIR_SIDE_WORDS) {
     throw new Error(
-      `KAGE_PREFLIGHT_FILE ${file} holds ${publicInputs.length} public inputs; the module's layout needs ${expected}.`,
+      `KAGE_PREFLIGHT_FILE ${file}: "${name}" holds ${publicInputs.length} public inputs; the side statement has ` +
+        `${PAIR_SIDE_WORDS}.`,
     );
   }
   return { proof, publicInputs: publicInputs as string[] };
 }
 
-/** Words per settlement-module output note (CircuitIds.sol MODULE_OUTPUT_WORDS): leaf, eph_pub.x, 5-word ciphertext. */
-const MODULE_OUTPUT_WORDS = 7n;
+/** Reads a preflight file: { "a", "b", "other" }, each a side proof with its statement. */
+export function readPairPreflight(file: string): PairPreflight {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    throw new Error(
+      `KAGE_PREFLIGHT_FILE ${file} cannot be read as JSON: ${detail}`,
+    );
+  }
+  const sides = (doc ?? {}) as Record<string, unknown>;
+  const [a, b, other] = PREFLIGHT_SIDES.map((name) =>
+    sideProof(file, name, sides[name]),
+  );
+  return { a, b, other };
+}
 
 const REGISTER_MODULE = new ethers.Interface([
+  "function registerPairModule(address controller, address pairVerifier, uint32 maxPast, uint32 maxFuture, (bytes proof, bytes32[] publicInputs) a, (bytes proof, bytes32[] publicInputs) b, (bytes proof, bytes32[] publicInputs) other)",
   "function registerSettlementModule(address controller, address moduleVerifier, uint8 nullifierCount, uint8 outputCount, uint8 extraCount, uint32 maxPast, uint32 maxFuture, bytes validProof, bytes32[] validStatement)",
 ]);
 
-/** The governor's call that registers `settlement` on the pool through the verifier registry. */
+/** The governor's call that registers `settlement` on the pool through the verifier registry's pair preflight. */
 export function kageModuleRegistration(
   registry: string,
   settlement: string,
   kageVerifier: string,
   layout: ModuleLayout,
-  preflight: ModulePreflight,
+  preflight: PairPreflight,
 ): GovernanceCall {
   return {
     label: "register the Kage settlement module",
     target: registry,
     value: "0",
-    data: REGISTER_MODULE.encodeFunctionData("registerSettlementModule", [
+    data: REGISTER_MODULE.encodeFunctionData("registerPairModule", [
       settlement,
       kageVerifier,
-      layout.nullifierCount,
-      layout.outputCount,
-      layout.extraCount,
       layout.maxPast,
       layout.maxFuture,
-      preflight.proof,
-      [...preflight.publicInputs],
+      ...PREFLIGHT_SIDES.map((name) => [
+        preflight[name].proof,
+        [...preflight[name].publicInputs],
+      ]),
     ]),
   };
 }
 
-/** Decodes a registry call as a module registration; null when it is another call. */
+/** Decodes a registry call as a module registration, for a pair or for one proof; null when it is another call. */
 export function decodeModuleRegistration(data: string): {
   readonly controller: string;
   readonly verifier: string;
   readonly layout: ModuleLayout;
 } | null {
-  const fragment = REGISTER_MODULE.getFunction("registerSettlementModule");
-  if (
-    fragment === null ||
-    ethers.dataLength(data) < 4 ||
-    ethers.dataSlice(data, 0, 4) !== fragment.selector
-  )
-    return null;
-  const args = REGISTER_MODULE.decodeFunctionData(fragment, data);
+  const call = REGISTER_MODULE.parseTransaction({ data });
+  if (call === null) return null;
+  const args = call.args as unknown as Record<string, bigint | string>;
+  const pair = call.name === "registerPairModule";
   return {
-    controller: ethers.getAddress(String(args[0])),
-    verifier: ethers.getAddress(String(args[1])),
+    controller: ethers.getAddress(String(args.controller)),
+    verifier: ethers.getAddress(
+      String(pair ? args.pairVerifier : args.moduleVerifier),
+    ),
     layout: {
-      nullifierCount: BigInt(args[2]),
-      outputCount: BigInt(args[3]),
-      extraCount: BigInt(args[4]),
-      maxPast: BigInt(args[5]),
-      maxFuture: BigInt(args[6]),
+      ...(pair
+        ? PAIR_COUNTS
+        : {
+            nullifierCount: BigInt(args.nullifierCount),
+            outputCount: BigInt(args.outputCount),
+            extraCount: BigInt(args.extraCount),
+          }),
+      maxPast: BigInt(args.maxPast),
+      maxFuture: BigInt(args.maxFuture),
     },
   };
 }
@@ -985,16 +1022,20 @@ export async function kageModuleProblems(
 }
 
 /**
- * Canonical coordinates on Grumpkin (y^2 = x^3 - 17 over BN254 Fr): the check DarkPool applies to the key. Grumpkin
- * has prime order, so every point on it is in the group, and (0, 0) is off the curve.
+ * Canonical coordinates, on Jubjub and of prime order: DarkPool checks the first two itself and takes the order from a
+ * proof, because Jubjub has cofactor 8 and every circuit refuses a key outside the prime-order subgroup.
  */
-export function assertCompliancePublicKey(pk: CompliancePoint): void {
-  const [x, y] = pk;
-  if (x >= BN254_FR || y >= BN254_FR) {
-    throw new Error("compliance public key has a coordinate outside BN254 Fr.");
+export function assertCompliancePublicKey([x, y]: CompliancePoint): void {
+  if (x >= FR_MODULUS || y >= FR_MODULUS) {
+    throw new Error(
+      "compliance public key has a coordinate outside the BLS12-381 scalar field.",
+    );
   }
-  if ((y * y - (x * x * x - 17n)) % BN254_FR !== 0n) {
-    throw new Error("compliance public key is not on the Grumpkin curve.");
+  if (!isOnCurve({ x, y })) {
+    throw new Error("compliance public key is not on the Jubjub curve.");
+  }
+  if (!isValidKey({ x, y })) {
+    throw new Error("compliance public key is not a point of prime order.");
   }
 }
 
@@ -1126,14 +1167,14 @@ export async function resolveComplianceKey(
   if (rawSk <= 0n) {
     throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY must be positive.");
   }
-  const sk = rawSk % Fq.MODULUS;
+  const sk = rawSk % GRUMPKIN_ORDER;
   if (sk === 0n) {
     throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY reduces to zero.");
   }
-  const pk = await new Grumpkin().mul(Grumpkin.generator, new Fq(sk));
+  const pk = await fixedBase(sk);
   return {
     source: "local-fixture",
-    pk: [pk.x.toBigInt(), pk.y.toBigInt()],
+    pk: [pk.x, pk.y],
     ceremony: null,
   };
 }
@@ -1380,8 +1421,9 @@ function requireGenerated(stem: string, circuit: string): VerifierArtifact {
   return spec;
 }
 
-/** The keystore's two verifiers and the Kage settlement verifier: generated like the circuit verifiers, outside the
- *  pool's circuit table (the keystore is its own contract, the Kage verifier serves a settlement module). */
+/** The keystore's two verifiers, the Kage side verifier and the compliance key verifier: generated like the circuit
+ *  verifiers, outside the pool's circuit table (the keystore is its own contract, the Kage verifier serves a
+ *  settlement module, and the pool asks the key verifier about a new compliance key). */
 export const KEYSTORE_REGISTER_VERIFIER = requireGenerated(
   "KeystoreRegisterVerifier",
   "keystore_register",
@@ -1391,6 +1433,10 @@ export const KEYSTORE_ROTATE_VERIFIER = requireGenerated(
   "keystore_rotate",
 );
 export const KAGE_VERIFIER = requireGenerated("KageSideVerifier", "kage_side");
+export const COMPLIANCE_KEY_VERIFIER = requireGenerated(
+  "ComplianceKeyVerifier",
+  "compliance_key",
+);
 export const REVERTING_VERIFIER: Deployable = {
   source: "contracts/verifiers-stub/RevertingVerifier.sol",
   contract: "RevertingVerifier",
@@ -1537,12 +1583,13 @@ function constraintSystemHash(
   return sha256;
 }
 
-/** Every key the manifest can hold comes from a setup on one machine, and whoever ran it can prove false statements. */
+/** Every key the manifest can hold comes from a setup on one machine, and whoever ran it can prove false statements:
+ *  such keys go on the in-process chain alone, and not under the launch rules. */
 export function requireTestKeysAllowed(chainId: bigint): void {
-  if (!SHORT_DELAY_CHAIN_IDS.has(chainId)) {
+  if (chainId !== IN_PROCESS_CHAIN_ID || launchRulesForced()) {
     throw new Error(
-      `${KEY_MANIFEST} holds test keys, which only chain ids ${[...SHORT_DELAY_CHAIN_IDS].join(", ")} ` +
-        `accept (this is ${chainId}).`,
+      `${KEY_MANIFEST} holds test keys, which only chain id ${IN_PROCESS_CHAIN_ID} accepts, without ` +
+        `FORCE_LAUNCH_RULES=1 (this is ${chainId}).`,
     );
   }
 }
@@ -2593,6 +2640,7 @@ export async function deploy(
     ...liveSlots.map((s) => s.verifier),
     KEYSTORE_REGISTER_VERIFIER,
     KEYSTORE_ROTATE_VERIFIER,
+    COMPLIANCE_KEY_VERIFIER,
     ...(kageEnabled ? [KAGE_VERIFIER] : []),
   ];
   // Everything below reads the filesystem and can throw, so it runs BEFORE the first transaction. Doing
@@ -2602,6 +2650,7 @@ export async function deploy(
   const circuitKeys = loadCircuitKeys(CONTRACTS_ROOT);
   const circuitHashes: Record<string, string> = {};
   const vkHashes: Record<string, string> = {};
+  const honestProofs = new Map<Deployable, HonestProof>();
   for (const spec of deployedVerifiers) {
     const key = requireVerifierKey(CONTRACTS_ROOT, spec, circuitKeys);
     circuitHashes[spec.circuit] = constraintSystemHash(
@@ -2609,12 +2658,18 @@ export async function deploy(
       !relaxLocalRules,
     );
     vkHashes[spec.name] = key.vkHash;
+    honestProofs.set(spec, loadHonestProof(CONTRACTS_ROOT, spec.circuit, key));
   }
-  let kagePreflight: ModulePreflight | null = null;
+  let kagePreflight: PairPreflight | null = null;
   console.log(
     `  Constraint systems and key hashes read: ${Object.keys(circuitHashes).length} circuits, ` +
       `${Object.keys(vkHashes).length} verifiers, each the one the key manifest names.`,
   );
+  const keyProof = await proveComplianceKey({
+    x: compliance.pk[0],
+    y: compliance.pk[1],
+  });
+  console.log("  Compliance key proved to be a point of prime order.");
   console.log();
 
   const factory = (name: string) => ethers.getContractFactory(name, deployer);
@@ -2648,6 +2703,8 @@ export async function deploy(
   );
   console.log(`  Poseidon2: ${poseidon2Addr}`);
   console.log(`  DarkPoolAdmin: ${darkPoolLibraries.DarkPoolAdmin}`);
+  console.log(`  DarkPoolModules: ${darkPoolLibraries.DarkPoolModules}`);
+  console.log(`  OutflowLedger: ${darkPoolLibraries.OutflowLedger}`);
   // A library linked to the wrong hash library (DarkPoolAdmin -> Poseidon2) would record leaves or a genesis root
   // no proof can open, so each one's code is checked against its compiled artifact before the
   // pool links it.
@@ -2672,7 +2729,7 @@ export async function deploy(
     );
   }
   console.log(
-    "  [ok] Poseidon2 and DarkPoolAdmin run their compiled code, linked as deployed",
+    `  [ok] ${Object.keys(DARK_POOL_LIBRARIES).join(", ")} run their compiled code, linked as deployed`,
   );
   console.log();
 
@@ -2698,6 +2755,27 @@ export async function deploy(
     return address;
   };
   const revertingVerifierAddr = addressOf(REVERTING_VERIFIER);
+  for (const [spec, honest] of honestProofs) {
+    await requireVerifierAnswers(
+      spec.name,
+      addressOf(spec),
+      ethers.provider,
+      honest,
+    );
+  }
+  await requireVerifierAnswers(
+    COMPLIANCE_KEY_VERIFIER.name,
+    addressOf(COMPLIANCE_KEY_VERIFIER),
+    ethers.provider,
+    {
+      proof: ethers.hexlify(keyProof.proof),
+      publicInputs: keyProof.publicInputs,
+    },
+  );
+  console.log(
+    `  [ok] each of the ${honestProofs.size} deployed verifiers accepts an honest proof of its key and refuses it for ` +
+      "every changed word",
+  );
   console.log();
 
   console.log(
@@ -2939,6 +3017,8 @@ export async function deploy(
       upgrader: timelockAddr,
       verifierRegistry: verifierRegistryAddr,
       hardPauser: councilSafe,
+      complianceKeyVerifier: addressOf(COMPLIANCE_KEY_VERIFIER),
+      complianceKeyProof: ethers.hexlify(keyProof.proof),
     },
   });
   const darkPool = await upgrades.deployProxy(DarkPoolFactory, [initParams], {
@@ -2961,7 +3041,7 @@ export async function deploy(
     );
   }
   console.log(
-    "  [ok] DarkPool implementation links exactly Poseidon2 and DarkPoolAdmin as deployed",
+    `  [ok] DarkPool implementation links exactly ${Object.keys(DARK_POOL_LIBRARIES).join(", ")} as deployed`,
   );
   await sent("VerifierRegistry.bindPool", (o) =>
     verifierRegistry.getFunction("bindPool")(darkPoolAddr, o),
@@ -3055,7 +3135,7 @@ export async function deploy(
     }
     const layout = await kageModuleLayout(settlementContract);
     if (kageParams.preflightFile !== null) {
-      kagePreflight = readModulePreflight(kageParams.preflightFile, layout);
+      kagePreflight = readPairPreflight(kageParams.preflightFile);
     }
     kage = {
       registry: await registryContract.getAddress(),
@@ -3073,7 +3153,7 @@ export async function deploy(
     console.log(`  KageSettlement: ${kage.settlement}`);
     console.log(
       `  Module layout from the module: ${layout.nullifierCount} nullifiers, ${layout.outputCount} outputs, ` +
-        `${layout.extraCount} module words, both timestamp bounds open`,
+        "settled as a pair of side proofs, both timestamp bounds open",
     );
     console.log();
   }
@@ -3179,6 +3259,7 @@ export async function deploy(
   const recordedCoreContracts: Record<string, string> = {
     poseidon2: poseidon2Addr,
     darkPoolAdmin: darkPoolLibraries.DarkPoolAdmin,
+    darkPoolModules: darkPoolLibraries.DarkPoolModules,
     outflowLedger: darkPoolLibraries.OutflowLedger,
     ...Object.fromEntries(
       [...verifierAddresses].map(([spec, address]) => [
@@ -3283,7 +3364,7 @@ export async function deploy(
           moduleLayout: Object.fromEntries(
             Object.entries(kage.layout).map(([k, v]) => [k, Number(v)]),
           ),
-          // Registered in the governance batch when a preflight settle proof was supplied; otherwise
+          // Registered in the governance batch when the preflight side proofs were supplied; otherwise
           // scripts/check-kage-module.ts builds the call from this record and a preflight file.
           registrationQueued: kagePreflight !== null,
         };
@@ -3458,6 +3539,20 @@ export async function deploy(
     {
       label: "Timelock is DarkPool UPGRADER",
       ok: await hasRole(darkPool, DP_UPGRADER, timelockAddr),
+    },
+    {
+      label:
+        "DarkPool holds the recorded compliance key under the deployed compliance key verifier",
+      ok:
+        equal(
+          await IPoolGuards__factory.connect(
+            darkPoolAddr,
+            ethers.provider,
+          ).complianceKeyVerifier(),
+          addressOf(COMPLIANCE_KEY_VERIFIER),
+        ) &&
+        String((await pool("complianceKey")) as unknown[]) ===
+          [...compliance.pk, 1n].join(),
     },
     {
       label: "Guardian is DarkPool PAUSER",
@@ -4069,7 +4164,12 @@ export async function deploy(
   if (!isLocal && process.env.SKIP_EXPLORER_VERIFY !== "true") {
     console.log("Step 15: Block-explorer verification (best-effort)...");
     await tryVerify(poseidon2Addr, []);
-    await tryVerify(darkPoolLibraries.DarkPoolAdmin, []);
+    for (const name of [
+      "DarkPoolAdmin",
+      "DarkPoolModules",
+      "OutflowLedger",
+    ] as const)
+      await tryVerify(darkPoolLibraries[name], []);
     for (const [spec, address] of verifierAddresses) {
       await tryVerify(address, [], `${spec.source}:${spec.contract}`);
     }
@@ -4160,6 +4260,7 @@ export async function deploy(
         source: compliance.source,
         publicKeyX: compliance.pk[0].toString(),
         publicKeyY: compliance.pk[1].toString(),
+        keyVerifier: addressOf(COMPLIANCE_KEY_VERIFIER),
         ceremony:
           compliance.ceremony === null || ceremonyFile === null
             ? null
@@ -4358,7 +4459,7 @@ export async function deploy(
   if (kage !== null && kagePreflight === null) {
     console.log(
       "  Kage module registration is not in this batch: no KAGE_PREFLIGHT_FILE was given. Build it with " +
-        "scripts/check-kage-module.ts and a preflight settle proof, then schedule it the same way.",
+        "scripts/check-kage-module.ts and three side proofs (scripts/kage-preflight.ts), then schedule it the same way.",
     );
   }
   console.log();
@@ -4415,7 +4516,8 @@ export function noxStackEnabled(
 
 /**
  * DarkPool's InitParams, built field by field from the compiled ABI: each `<circuit>Verifier` field takes the
- * genesis verifier of the table's CIRCUIT_<CIRCUIT>, and every other field must be named in `named`. A field the
+ * genesis verifier of the table's CIRCUIT_<CIRCUIT>, and every other field, the compliance key verifier included, must
+ * be named in `named`. A field the
  * table or `named` cannot fill, a plain circuit no field takes, or a named value no field reads is refused.
  */
 export function darkPoolInitParams(
@@ -4450,7 +4552,10 @@ export function darkPoolInitParams(
       byField.delete(component.name);
       continue;
     }
-    if (component.name.endsWith("Verifier")) {
+    if (
+      component.name.endsWith("Verifier") &&
+      !(component.name in values.named)
+    ) {
       throw new Error(
         `DarkPool InitParams.${component.name} names no live circuit of ${CIRCUIT_IDS_SOURCE}.`,
       );
