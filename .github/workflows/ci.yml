@@ -45,8 +45,6 @@ jobs:
         run: bash scripts/ci/circuits-test.sh
       - name: Circuit regression guards
         run: bash scripts/circuit-guards.sh
-      - name: VK byte-identity (recompile, re-derive every VK, compare to the committed pins)
-        run: bash scripts/check-vk-identity.sh
       - name: Check soundness harness formatting
         run: bash scripts/ci/harness-fmt.sh
       - name: Witness-injection soundness harnesses
@@ -65,10 +63,26 @@ jobs:
           node-version: "20"
           cache: "pnpm"
       - uses: ./.github/actions/setup-circom
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
+        with:
+          toolchain: 1.95.0
+      # The key setup scripts under test, and the verifier check below, call foundry's cast.
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.3.2
       - run: pnpm install --frozen-lockfile
+      - name: Build the prover
+        run: |
+          cargo build --release --locked --manifest-path packages/circuits-circom/prover/Cargo.toml
+          echo "HOWL_CIRCOM_PROVER=$GITHUB_WORKSPACE/packages/circuits-circom/prover/target/release/howl-circom-prover" >> "$GITHUB_ENV"
       - name: Build the circuits and run their witness suites
         run: bash scripts/ci/circom-suite.sh
+      - name: Verifier identity (recompile, compare every circuit, key hash and verifier with the key manifest)
+        run: bash scripts/check-vk-identity.sh
 
+  # The prover package's tests read the proving keys of packages/circuits-circom/keys/manifest.json and run the prover
+  # binary. Neither is in git: "Test prover" passes only on a runner that has been given both.
   ts-tests:
     name: TS Tests
     runs-on: ubuntu-latest
@@ -84,6 +98,8 @@ jobs:
           node-version: "20"
           cache: "pnpm"
       - uses: ./.github/actions/setup-nargo
+      # @hisoka/prover depends on the circom package, so the build below compiles its circuits.
+      - uses: ./.github/actions/setup-circom
       - name: Check Node version
         run: bash scripts/check-node.sh
       - run: pnpm install --frozen-lockfile
@@ -129,6 +145,8 @@ jobs:
           cache: "pnpm"
       - uses: ./.github/actions/setup-nargo
       - uses: ./.github/actions/setup-bb
+      # @hisoka/prover depends on the circom package, so the build below compiles its circuits.
+      - uses: ./.github/actions/setup-circom
       - run: pnpm install --frozen-lockfile
       - name: Toolchain and dependency pins
         run: bash scripts/check-deps.sh --ci --post-install
@@ -139,6 +157,9 @@ jobs:
       - name: Forgery accept-path controls, the MSM probe (must execute, never skip)
         run: bash scripts/ci/forgery-accept.sh
 
+  # The proving keys of packages/circuits-circom/keys/manifest.json and the prover binary are not in git. The steps that
+  # make real proofs pass only on a runner that has been given both: test:fast, test:slow, the gas benches and the
+  # rehearsal.
   evm-tests:
     name: EVM Tests
     runs-on: ubuntu-latest
@@ -152,6 +173,8 @@ jobs:
       - uses: ./.github/actions/setup-nargo
       # The Kage settlement suite and its gas bench prove swap_settle on native bb.
       - uses: ./.github/actions/setup-bb
+      # @hisoka/prover depends on the circom package, so the build below compiles its circuits.
+      - uses: ./.github/actions/setup-circom
       - run: pnpm install --frozen-lockfile
       - name: Build all packages
         run: pnpm turbo run build
@@ -169,8 +192,6 @@ jobs:
           version: v1.3.2
       - name: Run invariant tests (Foundry)
         run: bash scripts/ci/evm-invariant.sh
-      # Proves with the keys of packages/circuits-circom/keys/manifest.json and the prover binary, which are not
-      # in git: this step passes only on a runner that has been given both.
       - name: Fresh-deploy rehearsal on a local anvil chain (must execute, never skip)
         run: bash scripts/ci/evm-rehearsal.sh
       - name: Validate upgrade safety
@@ -189,6 +210,8 @@ jobs:
           node-version: "20"
           cache: "pnpm"
       - uses: ./.github/actions/setup-nargo
+      # @hisoka/prover depends on the circom package, so the build below compiles its circuits.
+      - uses: ./.github/actions/setup-circom
       - run: pnpm install --frozen-lockfile
       - name: Build all packages
         run: pnpm turbo run build

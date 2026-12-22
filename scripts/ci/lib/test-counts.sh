@@ -5,7 +5,7 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh; circuits-circom through
 # scripts/ci/circom-suite.sh).
 declare -A VITEST_PASSED=(
-  [circuits-circom]=1748
+  [circuits-circom]=1753
   [howl-protocol]=122
   [wallets]=478
   [adaptors]=68

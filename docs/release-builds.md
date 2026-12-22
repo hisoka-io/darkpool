@@ -18,16 +18,16 @@ from the tagged source, get the same bytes, and check that the bytes came from t
 One build recipe, pinned end to end, so two builders on different machines produce identical artifacts.
 
 - **Toolchain.** pnpm at the exact version in `packageManager` (`package.json`), Node at an exact patch version
-  inside the Node 20 line that `.nvmrc` names, nargo at the version and
-  checksum in `.github/actions/setup-nargo`, native bb at the version in `.github/actions/setup-bb`, and the exact
-  `@aztec/bb.js` and `@noir-lang/noir_js` versions in `packages/prover/package.json`. The release will run in a
-  container image pinned by digest that carries these tools.
+  inside the Node 20 line that `.nvmrc` names, nargo and circom at the version and checksum in
+  `.github/actions/setup-nargo` and `.github/actions/setup-circom`, native bb at the version in
+  `.github/actions/setup-bb`, and the exact `@aztec/bb.js` and `@noir-lang/noir_js` versions in
+  `packages/prover/package.json`. The release will run in a container image pinned by digest that carries these tools.
 - **Dependencies.** `pnpm install --frozen-lockfile` only, so the lockfile is the dependency set.
 - **Time and paths.** `SOURCE_DATE_EPOCH` is the tagged commit's timestamp, archives are packed with fixed file times
   and sorted entries, and the build runs from a fixed path so no absolute path leaks into an artifact.
-- **Circuits and verifiers.** `scripts/check-vk-identity.sh` recompiles every circuit from source, re-derives every
-  verification key with native bb, and fails on any difference from the committed verifiers and `vk-hashes.json`. A
-  release will run it as a gate.
+- **Circuits and verifiers.** `scripts/check-vk-identity.sh` recompiles every circuit from source, compares each
+  constraint system with the key manifest, `packages/circuits-circom/keys/manifest.json`, reads the verifying key back
+  out of every committed verifier, and fails on any difference. A release will run it as a gate.
 - **Two builders.** The release workflow and an independent rebuild on a second machine will both produce
   `SHA256SUMS`; the release publishes only when the two files match.
 
