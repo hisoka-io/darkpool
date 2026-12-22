@@ -52,7 +52,7 @@ governance's assertion, like the key hash: it stops a mistaken activation, never
 ## 2. Kinds and carry rules
 
 `conditions_hash = H_RULE([kind, w0, ..., w7])`, unused words 0. Numbers and carry rules are constants in
-`shared/src/rule.nr` and `wallets/src/note/rule.ts`, pinned in tests in both. A number, once shipped, is never reused;
+`packages/circuits-circom/circuits/lib/rule.circom` and `wallets/src/note/rule.ts`, pinned in tests in both. A number, once shipped, is never reused;
 10 and 11 are held for parked kinds and named nowhere in code.
 
 | #   | kind                      | carry    |
@@ -98,27 +98,27 @@ is distinct from all of them and reads zero.
 
 ## 6. Fail-closed rules
 
-| #   | rule                                                                                                                                                       | test                                                                                                                |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 1   | Plain circuits refuse a non-zero rule at mint and at spend                                                                                                 | every plain crate's rule tests; RuleExample (the plain withdraw refuses a rule note)                                |
-| 2   | A rule circuit refuses any kind outside its compiled list                                                                                                  | `examples/rule_deposit`, `examples/rule_withdraw` (kind 2 refused)                                                  |
-| 3   | No rule verifier goes live before the rule withdraw or for a kind it does not open; the rule withdraw never narrows; a live exit verifier is never removed | RegistryModulesAndExits "the rule slots"                                                                            |
-| 4   | The hook root is the current value or the previous one inside its overlap; timelock only; settable after the freeze                                        | SpendStatement hook root tests                                                                                      |
-| 5   | Root time comes from the pool's stamp; age rules refuse root time 0                                                                                        | RuleExample (older root time refused), `shared` and `rule_withdraw` tests, CheckpointRoots, the LazyRoots invariant |
-| 6   | The rule withdraw is an exit: open under a soft pause, metered with the plain withdraw, suspended only inside the shared 72 h closure budget               | RuleSlots, RuleExample                                                                                              |
-| 7   | Break-glass refuses a rule note unless an evaluator covers its kind                                                                                        | `BreakGlassCost.bench.ts` (rule note refused); with break-glass                                                     |
-| 8   | A kind number is never reused                                                                                                                              | kind and carry pins in Noir and TypeScript                                                                          |
-| 9   | A table-reading kind asserts `hook_root != 0` and creates no value                                                                                         | with the first such kind                                                                                            |
-| 10  | The time word's halves are each below 2^64                                                                                                                 | `context.nr` range check; the pool refuses a word of 2^128 or more and a high half other than the stamp             |
+| #   | rule                                                                                                                                                       | test                                                                                                                       |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Plain circuits refuse a non-zero rule at mint and at spend                                                                                                 | every plain crate's rule tests; RuleExample (the plain withdraw refuses a rule note)                                       |
+| 2   | A rule circuit refuses any kind outside its compiled list                                                                                                  | `examples/rule_deposit`, `examples/rule_withdraw` (kind 2 refused)                                                         |
+| 3   | No rule verifier goes live before the rule withdraw or for a kind it does not open; the rule withdraw never narrows; a live exit verifier is never removed | RegistryModulesAndExits "the rule slots"                                                                                   |
+| 4   | The hook root is the current value or the previous one inside its overlap; timelock only; settable after the freeze                                        | SpendStatement hook root tests                                                                                             |
+| 5   | Root time comes from the pool's stamp; age rules refuse root time 0                                                                                        | RuleExample (older root time refused), `shared` and `rule_withdraw` tests, CheckpointRoots, the LazyRoots invariant        |
+| 6   | The rule withdraw is an exit: open under a soft pause, metered with the plain withdraw, suspended only inside the shared 72 h closure budget               | RuleSlots, RuleExample                                                                                                     |
+| 7   | Break-glass refuses a rule note unless an evaluator covers its kind                                                                                        | `BreakGlassCost.bench.ts` (rule note refused); with break-glass                                                            |
+| 8   | A kind number is never reused                                                                                                                              | kind and carry pins in the circuit tests and TypeScript                                                                    |
+| 9   | A table-reading kind asserts `hook_root != 0` and creates no value                                                                                         | with the first such kind                                                                                                   |
+| 10  | The time word's halves are each below 2^64                                                                                                                 | `TimeWord` range check (`lib/spend.circom`); the pool refuses a word of 2^128 or more and a high half other than the stamp |
 
 ## 7. The example rule
 
-`packages/circuits/examples/rule_deposit` and `rule_withdraw` are test-only crates: a relative TIMELOCK minted on the
-deposit statement and spent on the withdraw statement, with the plain leaf formula. Their verifiers are generated into
-`contracts/test/rule-examples`, outside every deploy path, with VK hashes pinned in `packages/prover/scripts/circuits.js`.
-The RuleExample suite proves both with real proofs through the reserved rule slots of the production pool. Gates
-(`bb gates`): rule deposit 5,085 (LOG_N 13), rule withdraw 13,380 (LOG_N 14), against 4,804 and 13,083 for the plain
-circuits.
+`rule_deposit` and `rule_withdraw` in `packages/circuits-circom/circuits` are test-only circuits: a relative TIMELOCK
+minted on the deposit statement and spent on the withdraw statement, with the plain leaf formula. Their verifiers are
+generated into `contracts/test/rule-examples`, outside every deploy path, and their keys are recorded in the key
+manifest like every other circuit's. The RuleExample suite proves both with real proofs through the reserved rule
+slots of the production pool. Constraints at O2: rule deposit 5,512 (domain 2^13), rule withdraw 29,096 (2^15),
+against 4,327 and 28,040 for the plain circuits.
 
 ## 8. Exits
 
@@ -170,26 +170,23 @@ Break-glass is the proof-free exit after a declared cryptographic emergency: the
 signs with the spend key, and the contract checks what a proof would have. It is priced, not built; it lands before the
 freeze as linked libraries. `BreakGlassCostHarness` (test only) checks one key-owned note: core and leaf, the depth-32
 lean path against a root saved before the emergency, `owner = H_OWNER(AK.x, NK.x, R)`, the nullifier
-`H_NF((w*C_mint).x, psi, leaf_index)` and a Grumpkin Schnorr signature by `AK`. The scalar `w` is either revealed
+`H_NF((w*C_mint).x, psi, leaf_index)` and a Schnorr signature on the key curve by `AK`. The scalar `w` is either revealed
 (`w*G` must equal `NK`) or kept hidden behind a Chaum-Pedersen proof that `NK` and `w*C_mint` share a discrete log.
-It refuses a rule note. Gas from `BreakGlassCost.bench.ts` over two runs (random keys, so curve costs vary):
+It refuses a rule note. Gas from one run of `BreakGlassCost.bench.ts` (random keys, so curve costs vary):
 
-| case                                        | gas                    |
-| ------------------------------------------- | ---------------------- |
-| exit, scalar revealed, 32 non-zero siblings | 2,038,585 to 2,089,396 |
-| exit, scalar hidden, 32 non-zero siblings   | 2,363,273 to 2,381,103 |
-| exit, scalar revealed, 20 non-zero siblings | 1,808,029 to 1,826,948 |
-| exit, scalar hidden, 20 non-zero siblings   | 2,133,089 to 2,141,198 |
-| one Grumpkin scalar multiplication (tx)     | 362,282 to 364,175     |
-| one Schnorr verification (tx)               | 515,982 to 531,099     |
-| one Chaum-Pedersen verification (tx)        | 978,620 to 1,036,402   |
-| one Poseidon2 permutation, inline / linked  | 19,727 / 20,540        |
+| case                                        | gas             |
+| ------------------------------------------- | --------------- |
+| exit, scalar revealed, 32 non-zero siblings | 1,274,556       |
+| exit, scalar hidden, 32 non-zero siblings   | 1,425,751       |
+| exit, scalar revealed, 20 non-zero siblings | 1,059,626       |
+| exit, scalar hidden, 20 non-zero siblings   | 1,204,021       |
+| one scalar multiplication (tx)              | 153,141         |
+| one Schnorr verification (tx)               | 238,616         |
+| one Chaum-Pedersen verification (tx)        | 434,156         |
+| one Poseidon2 permutation, inline / linked  | 17,826 / 18,639 |
 
-These figures are a lower bound: the harness is one 32,338-byte contract compiled at optimizer runs 1,000,000,
-over the 24,576-byte EIP-170 limit, so the deployed form splits into linked libraries and adds their call overhead.
-The same harness at optimizer runs 1 (the deploy-size setting) measured 3,232,905 gas revealed and 3,715,526 hidden at
-depth 32, 2,872,144 and 3,370,965 at depth 20. A split layout prices between the two plus its linked-call overhead;
-every figure here fits one transaction. An account owner adds its keystore leaf and depth-20 path, about 23 more
+These figures are a lower bound: the harness is one contract compiled at a high optimizer setting, and the deployed
+form splits into linked libraries and adds their call overhead; every figure here fits one transaction. An account owner adds its keystore leaf and depth-20 path, about 23 more
 permutations, against a keystore root recorded when the emergency is declared. Once `burnLaunchControl` runs nobody can
 declare an emergency, so break-glass is unreachable from then on; verifier replacement and the dual proof remain.
 

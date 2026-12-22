@@ -3,7 +3,7 @@
 This note designs the keys a Howl wallet holds under the note format. It covers which key spends, which reads,
 which finds notes and which sees spends; how addresses are made; how a payer tags a payment; how a sender re-reads
 what it sent; how a group view key survives a member leaving; and how a hardware wallet signs. It is written against
-the note format (`docs/design/note-format.md`): Grumpkin keys, `owner = H_OWNER([AK.x, NK.x, R])`,
+the note format (`docs/design/note-format.md`): Jubjub keys, `owner = H_OWNER([AK.x, NK.x, R])`,
 `nf = H_NF([(nk * C_mint).x, psi, leaf_index])`, tagged Poseidon2 sponges. Each place where this design asks that
 format for something is listed in section 11.
 
@@ -22,23 +22,24 @@ In this repository:
   key history, deposit lanes, address issuing within the restore window, and the seed-only restore (section 14).
   Tests in `restore.test.ts`, `chain.test.ts`, `scan.test.ts`, `depositLanes.test.ts` and `history.test.ts`; on a
   real pool with real proofs in `packages/evm-contracts/test/integration/WalletRestore.test.ts`.
-- `packages/circuits/experimental/keytree_parity/`: the in-circuit half in Noir. It pins the account secrets, the
-  address points of address 0 and the wrapped witness of address 3 from `keyTree.test.ts`. CI runs the TypeScript
-  side only; run the Noir side with `run-isolated.sh keytree_parity nargo test`.
-- `packages/circuits/experimental/keytree_cost/` and `secp256k1_spend/`: gate measurements (section 13).
+- `packages/circuits-circom/circuits/lib/spend.circom` (`Authorize`, `InputKey`): the in-circuit half, tested in
+  `packages/circuits-circom/test/spend.test.ts` on inputs made by an independent model.
+- `packages/circuits/experimental/keytree_parity/`, `keytree_cost/` and `secp256k1_spend/`: Noir crates written for
+  the earlier key curve. The gate measurements of sections 9 and 13 come from them.
 
 Experimental crates build with `packages/circuits/experimental/run-isolated.sh`. nargo resolves the shallowest
 `Nargo.toml` under the git root, so the script stages a nested crate outside the repository to build it on its own.
 `scripts/circuit-guards.sh` leaves these crates out of its counted surface and fails if any of them becomes a
 workspace member or a dependency of one.
 
-Every gate number is `bb gates -t evm` on nargo 1.0.0 and bb 5.3.0, and every LOG_N is read from the generated
-Solidity verifier. Numbers marked [estimate] are arithmetic, shown where they appear.
+Those gate numbers are `bb gates -t evm` on nargo 1.0.0 and bb 5.3.0. The circuits the pool verifies are the circom
+circuits of `packages/circuits-circom`, whose constraint counts are in `circuits.json` and the test budgets. Numbers
+marked [estimate] are arithmetic, shown where they appear.
 
 ## 1. Symbols
 
-`G` is the Grumpkin generator, and `k * G` is the public key of scalar `k`. `P` is the BN254 scalar field modulus
-(Grumpkin's coordinate field) and `Q` is Grumpkin's prime group order, with `P < Q` and `Q - P < 2^127`. `H_X([...])`
+`G` generates Jubjub's prime-order subgroup, and `k * G` is the public key of scalar `k`. `P` is the BLS12-381 scalar
+field modulus (Jubjub's coordinate field) and `Q` is the subgroup's prime order, with `Q < P` (252 bits against 255). `H_X([...])`
 is the note format's tagged sponge: Poseidon2 with `IV = len * 2^64 + tag` in the capacity word (SAFE sponge API, eprint
 2023/522), where `tag` is the top 8 bytes of `keccak256(label)`. `KDF_X([parent, ...])` is the same sponge under a key
 label, used as a PRF keyed by the parent secret.
@@ -232,8 +233,7 @@ on an owner change.
   safe because RFC 9591 round-one nonces are random, committed before the challenge exists and deleted after one
   response, so no nonce ever meets two challenge keys.
 
-If `z_d` lands in `[P, Q)` (probability about 2^-127), the signer signs again with the next attempt, which is the rule
-the note format already has.
+`z_d` is a scalar below `Q`, which the circuit reads as its 252-bit word, so a response is never out of range.
 
 **What each party sees of addresses.** A payer holding two of your addresses sees six unrelated points. The address
 server (holding the generation key) sees every address and nothing else. Compliance decrypts a note and sees `owner_d`
@@ -264,31 +264,27 @@ wallet never takes an owner tag from a note, a memo or a payer.
 with a gap-limit scan over `d`, testing each index in its key form and in the form of every keystore account the
 restore found. One index space serves every form, and an index counts as used when a note lands on any of its forms.
 
-**What an address viewing key holds.** `v_d = v + rv_d mod q` as the scalar below p with the same x
-(`xOnlyScalar`): the CEK unwrap reads only x, so the negation proves the same. `addressViewingKey` refuses an issued
+**What an address viewing key holds.** `v_d = v + rv_d mod q`, a non-zero residue (`xOnlyScalar`): the CEK unwrap
+reads only x. `addressViewingKey` refuses an issued
 address whose `V_d.x` its key does not produce.
 
 ## 4. The nullifier witness
 
-The spend circuit takes the nullifier scalar as one field element `w`. It derives `NK_d = w * G` and computes
-`(w * C_mint).x`. Owner and nullifier read only `NK_d.x` and `(w * C_mint).x`. The address server's point is
-`NK + rn_d * G = (nk + rn_d mod Q) * G`. The wallet therefore computes `s = nk + rn_d mod Q` and proves:
+The spend circuit takes the nullifier scalar as a 252-bit word (note format section 2). It derives `NK_d = s * G`
+and computes `(s * C_mint).x`. Owner and nullifier read only `NK_d.x` and `(s * C_mint).x`. The address server's
+point is `NK + rn_d * G = (nk + rn_d mod Q) * G`. The wallet therefore computes `s = nk + rn_d mod Q` and proves the
+word of `s`. `Q` is below `P`, so `s` is the witness as it stands and no sign choice is needed.
 
-- `w = s` when `s < P`;
-- `w = Q - s` when `s` lies in `[P, Q)`. That value is below P, and `(Q - s) * G = -(s * G)` has the same x, so the
-  owner and the nullifier are the same.
-
-The note format already treats `q - nk` this way: it yields `-NK` with the same x and the same nullifier, so no second
-nullifier exists. `nk`, `rn_d` and every other secret are full-width field elements, and nothing needs a bound or
-rejection sampling. The one trap is reducing `nk + rn_d` mod P instead of mod Q. For about half of all addresses that
-gives a different point, and those notes could not be spent. The tests `the per-address nullifier witness is below P
-and opens the address server's NK_d.x` (24 addresses, several of which wrap past Q) and
-`a scalar in [p, q) is proven by its negation` pin both cases; the wallet computes it with `addressNullifierScalar`,
-which is the note library's one witness rule `accountNullifierScalar` for both owner kinds. The Noir crate recomputes the wrapped case and the
-negation and gets the same points.
+The note format treats `Q - nk` as it always has: it yields `-NK` with the same x and the same nullifier, so no second
+nullifier exists. `nk`, `rn_d` and every other secret are full-width values reduced mod `Q`, and nothing needs a bound
+or rejection sampling. The one trap is reducing `nk + rn_d` mod P instead of mod Q, which names another point, and
+those notes could not be spent. The tests `the per-address nullifier witness is below q and its point is the address's
+NK_d, through the one witness rule` and `a scalar at or above L is proven by its residue, which is an element of Fr`
+pin both cases; the wallet computes it with `addressNullifierScalar`, which is the note library's one witness rule
+`accountNullifierScalar` for both owner kinds.
 
 On a real pool, `WalletRestore.test.ts` (evm-contracts) pays an address whose `nk + rn_d` passes Q with a real
-transfer proof, then spends that payment with a real withdraw proof whose witness is `nk + rn_d - Q`; the wallet's spend
+transfer proof, then spends that payment with a real withdraw proof whose witness is `nk + rn_d - Q`, the residue; the wallet's spend
 assembly (`assembleWithdraw` and the other `assemble*` builders) checks `w * G` against the note's `NK_d.x` and the
 owner against the address before it signs, so a witness reduced the wrong way never reaches the prover.
 
@@ -365,13 +361,12 @@ and the payee` checks both cases.
   fresh restore scan at least `MAX_REQUEST_LIFETIME` after the first restore: by then every request of the wiped
   device is paid, and so found, or can no longer be paid, and a counter issued again links nothing. Anyone can still prove a core
   for a payee's public keys under an ephemeral of their own; the payee's wallet does not derive it and never counts it.
-- **Settlements.** A Kage settlement spends one note of each party and mints six notes in one action: taker change,
-  taker received, maker received, maker change, taker fee, maker fee. Each party derives its own notes from the
-  nullifier of the note it spends, at their places in the settle statement (`SETTLE_POSITIONS`): its two self notes
+- **Settlements.** A Kage settlement spends one note of each party and mints six notes in one action: each side's
+  change, received and fee note, the first side's three first. Each party proves its own side and derives its own
+  notes from the nullifier of the note it spends (`settleSide`): its two self notes
   under its `tau_int`, its fee under its `tau_out` with the solver's `V_d.x`, and a sender record that names the fee's
-  payee, which it signs in its bound hash and the module emits. The taker hands the maker its fee ephemeral with its
-  order, since the maker's proof mints every note. A restore reads the settlement once for each nullifier of it that
-  is the wallet's, at any position, so one wallet can be taker, maker and solver at once; the solver finds its fee
+  payee, which it signs in its bound hash and the module emits. A restore reads the settlement once for each nullifier of it that
+  is the wallet's, whichever side was submitted first, so one wallet can be taker, maker and solver at once; the solver finds its fee
   notes under its address's tag through the module's `SolverFeeNote` events. A settlement in which none of a party's
   notes opens (a party that did not derive them) is held apart, so the spent input stays visible.
 - **Retries and the keystream.** A retry that repeats an ephemeral repeats the CEK. A stream keyed by the CEK alone,
@@ -506,13 +501,14 @@ sees every output of the spend and counts none of them (`groups.test.ts`).
 
 ## 9. Hardware-wallet signing
 
-Ledger and Trezor do not sign Grumpkin natively. Measured (section 13):
+Ledger and Trezor do not sign the pool's Schnorr scheme on the key curve natively. Measured on the Noir crates
+(section 13):
 
 | circuit                         | bb gates | LOG_N |
 | ------------------------------- | -------: | ----: |
 | ECDSA secp256k1 check, marginal |   37,456 |       |
 
-The transfer measures 13,625 gates at LOG_N 14, and its Grumpkin Schnorr spend check costs about 1,026 gates (an
+The Noir transfer measures 13,625 gates at LOG_N 14, and its Schnorr spend check costs about 1,026 gates (an
 earlier measurement on the older toolchain). Replacing that check with ECDSA gives about 13,625 - 1,026 + 37,456 =
 50,055 gates at LOG_N 16 [estimate], which is two LOG_N steps. Each LOG_N step
 costs the verifier about 24k more gas [estimate, from earlier verifier measurements] and roughly doubles proving
@@ -520,7 +516,7 @@ time.
 
 Three ways the hardware-signing question can fall:
 
-1. **A device app that signs Grumpkin Schnorr** over the action message, following Penumbra's plan, sign, prove and
+1. **A device app that signs the key curve's Schnorr** over the action message, following Penumbra's plan, sign, prove and
    assemble flow, with the bound-params hash as the effect hash. Zero extra gates, and spends stay identical for every
    user. Device apps already exist for curves the device does not support natively: the official Ledger Starknet app
    (`LedgerHQ/app-starknet`, Stark curve), the Penumbra Ledger app (`penumbra-zone/ledger-app`, decaf377) and the
@@ -534,7 +530,7 @@ Three ways the hardware-signing question can fall:
    recovered address is public on every spend, so spends of one key link. To stay private it needs a fresh device key
    per note, and the same tier split as option 2 applies.
 
-**Recommendation: keep Grumpkin for every user key, as the note format already does, and ship hardware signing as a
+**Recommendation: keep the embedded curve for every user key, as the note format already does, and ship hardware signing as a
 device app (option 1).** The host side is ready in this design. The device needs the seed, an address index and the
 message, and it returns `(AK_d, R, z)`. The device app is the next milestone, and Ledger's app review is its external
 gate.
@@ -568,7 +564,7 @@ Types `0x80` to `0xff` are must-understand (the ZIP 316 shape): a wallet that me
 address, so an address that asks for a behaviour such as an expiry is never paid by a wallet that would ignore it.
 Unknown types below `0x80` are skipped and kept, so the string re-encodes exactly. The decoder accepts only the
 string its encoder writes: a wrong prefix, a bad checksum, mixed case, another version, an `NK.x` or `V.x` that is the
-x of no Grumpkin point (for both owner kinds), an authority x of p or more, a zero field or chain id, or items out of
+x of no point of the key curve (for both owner kinds), an authority x of p or more, a zero field or chain id, or items out of
 order are refused with a typed reason. A string of the removed `hiso_` and `hisopub_` formats is refused by its prefix
 before any parse. A payer also refuses an address for another chain, for another pool or past its expiry
 (`assertPayable`). The recovery word and the pool are required and must-understand: a payer that ignored the word
@@ -624,7 +620,7 @@ compliance sees `NK_d.x` exactly as the note format lets it see `NK.x`.
 | item                 | what it asks                                                                                       | of whom                    |
 | -------------------- | -------------------------------------------------------------------------------------------------- | -------------------------- |
 | per-address points   | the address carries `AK_d, NK_d, V_d`; no circuit change                                           | note format (address)      |
-| nullifier witness    | the wallet reduces `nk + rn_d` mod Q and negates in `[P, Q)`; no circuit change                    | note format (spend wallet) |
+| nullifier witness    | the wallet reduces `nk + rn_d` mod Q and proves its 252-bit word; no circuit change                | note format (spend wallet) |
 | discovery tag        | static per address: the mint's `V_d.x` tag, unchanged (lanes measured at +75 gates, section 5)     | note format (mint)         |
 | leaf-keyed keystream | `perm([cek, leaf, 0, ENC])` (0 gates, built); optionally commit a memo hash in the leaf            | note format (cipher, leaf) |
 | nullifier index      | serve outputs of the transaction that spent `nf`                                                   | Raven                      |
@@ -645,7 +641,7 @@ Adopt the tree of section 2 with:
 - one static discovery tag per address (lanes measured, section 5);
 - payee-bound, nullifier-keyed ephemerals with the leaf-keyed keystream;
 - randomly rooted group accounts;
-- a Grumpkin device app with address-index signing and hedged nonces for hardware signing.
+- a device app for the key curve with address-index signing and hedged nonces for hardware signing.
 
 The in-circuit cost over the note format as written is **zero**. Before freeze,
 an outside cryptographer should review the additive tweaks and the device signing rule (section 3), the nullifier
@@ -807,7 +803,7 @@ its own string, and the auditor reads it with a viewer that takes only that stri
 
 Each string is bech32m over `version || fields` in lower case under its own prefix, so no export decodes as another
 kind or as a payment address. Each export has one string: the decoder refuses upper case, another version, a trailing
-byte, a field of p or more, a point off Grumpkin, a zero chain id or pool, a count, window or payee list past its
+byte, a field of p or more, a point off the key curve, a zero chain id or pool, a count, window or payee list past its
 bound, a repeated account id, a view scalar that does not open its address or is the larger of the two that do, and
 an embedded address not written as its encoder writes it. bech32m's error-detection guarantee covers short strings;
 a full export runs to thousands of characters, so a wallet hands it over as a file or QR sequence it copies whole.

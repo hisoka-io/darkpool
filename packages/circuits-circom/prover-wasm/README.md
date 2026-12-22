@@ -42,6 +42,8 @@ What an application has to do itself:
   example out of memory, `prove` never returns and the page's `worker.onerror` stays silent (seen with a planted trap).
 - Prove once and verify with the pinned verifying key before pinning a bundle. A proving key from another setup of the
   same circuit loads without an error and gives proofs that the pool refuses.
+- Fetch the key bundles of every action up front, in one fixed order. Each circuit's bundle has its own size (2.3 MB
+  for posting to 25.2 MB for the swap side), so whoever serves or watches a download made per action learns the action.
 - Ship `LICENSE` and `NOTICE`, which `scripts/build.sh` puts beside the two builds.
 
 A proof without randomness would reveal the witness, so `prove` returns an error when the browser gives none.

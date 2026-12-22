@@ -12,14 +12,14 @@ In this repository:
 - Solidity: `contracts/keystore/Keystore.sol` and `contracts/interfaces/IKeystore.sol`, with stateful Foundry
   invariants for the recency window (`test/invariant/KeystoreInvariant.t.sol`).
 - `planKeySweep` in `@hisoka/wallets/tx` for key-owned notes (section 5).
-- Noir: the keystore library and the spend rule in `packages/circuits/shared` (`keystore.nr`, `spend.nr`) and the
-  `keystore_register` and `keystore_rotate` circuits (`packages/circuits/keystore/`), on Grumpkin and the note
+- circom: the keystore library and the spend rule in `packages/circuits-circom/circuits/lib` (`keystore.circom`,
+  `spend.circom`) and the `keystore_register` and `keystore_rotate` circuits beside it, on Jubjub and the note
   format's tagged sponge.
 - TypeScript: hashes, mutation rules, the tree rebuilt from events and the signer in `@hisoka/wallets/keystore`.
-- Golden vectors pinned in Noir, TypeScript and Solidity: the account id, the key and recovery commitments, the
+- Golden vectors pinned in the circuit tests, TypeScript and Solidity: the account id, the key and recovery commitments, the
   registered and scheduled leaves and roots, the signed message, the empty root and the account owner (Solidity
   recomputes them with `NoteLib.taggedHash` in `test/note-lib.test.ts`). The recovered and cancelled leaves and
-  roots are pinned in Noir and TypeScript.
+  roots are pinned in the circuit tests and TypeScript.
 
 Every spend circuit accepts both owner kinds (section 6). The pool's `requireSpendable` call and the keystore
 verifiers land with the pool wiring.
@@ -39,8 +39,8 @@ node            = Poseidon2([left, right, level])                  empty leaf 0,
 word, the top 8 bytes of `keccak256(label)`), with labels `hisoka.keystore.account`, `hisoka.keystore.key`,
 `hisoka.keystore.recovery`, `hisoka.keystore.leaf` and `hisoka.keystore.msg` (the signed message, section 2). The node
 is the note tree's untagged node: a leaf is a tagged hash, so no leaf equals a node. The empty-tree root
-`0x16c0adee9d5bf5bf207a2a661b1e17b61c21079db759db2db4981ceeffc711e4` depends on the node alone (every leaf of the
-empty tree is 0) and is pinned in Noir (`keystore.nr`, recomputed by a test), TypeScript (`keystore/constants.ts`,
+`0x1855bba4cb537fe17de67c011bc7ec7e1df765bb8cd3f75c9ee3c20d672f1f7f` depends on the node alone (every leaf of the
+empty tree is 0) and is pinned in the circuit tests (`keystore_register.test.ts` and the tree vectors), TypeScript (`keystore/constants.ts`,
 recomputed by `KeystoreTree.create`) and Solidity (`Keystore.EMPTY_ROOT`, compared with the TypeScript tree by
 `Keystore.test.ts`).
 
@@ -74,8 +74,8 @@ schedule. After a RECOVER the owner likewise opens its leaf, keeps spending unti
 | CANCEL       | live spend key | drops a schedule (a recovery or a rotation) that is still pending     |
 | SET_RECOVERY | recovery key   | `new_commit` becomes the recovery commitment                          |
 
-- **One signature per mutation.** The rotate circuit verifies one Schnorr signature with the in-circuit Grumpkin
-  Schnorr check every spend uses (FROST-GRUMPKIN-POSEIDON2-v1). A cold key signs it alone (FROST with one signer,
+- **One signature per mutation.** The rotate circuit verifies one Schnorr signature with the in-circuit
+  Schnorr check every spend uses (FROST-GRUMPKIN-POSEIDON2-v1, on Jubjub). A cold key signs it alone (FROST with one signer,
   `signKeystoreAction`); a guardian group signs it with FROST. The same holds for the spend key, so a FROST group key can sit in the leaf as the spend key and a
   member change is one RECOVER or SCHEDULE.
 - **The message binds the transition, not the root:**
@@ -144,7 +144,7 @@ signature carries over, and one mutation lands per block.
   in each of those blocks: 14,400 blocks on a 12-second chain, 86,400 on a 2-second chain. The attacker can pre-prove
   a chain of mutations of its own account, so the owner wins a block only with a proof against that block's head:
   the CANCEL signature binds leaves, not the root, so after one signature any prover re-proves it per block (the
-  rotate circuit proves in about 0.3 s natively on a 16-thread desktop, bb 5.3.0), and a client prover slower than
+  rotate circuit proves in under a second with the native prover on a desktop), and a client prover slower than
   one block hands the race to the attacker. Guardian operations and theft responses therefore go through private
   submission (Nox or a relayer bundle) with a priority fee and a prover that keeps up with the block time (section
   8): an attacker then has to outbid them blind in every block. If the CANCEL has still not landed close to the
@@ -154,7 +154,7 @@ signature carries over, and one mutation lands per block.
   gas per mutation [estimate]; it is the next step if contention shows on chain.
 - **Parameters.** `rootWindow` is set at deployment within `[15 min, 48 h]` (W at most T); the first deployment
   uses W = 6 h. The verifiers and the window are immutable.
-- Every public input is checked below the BN254 scalar field before verification, so a reducing verifier cannot
+- Every public input is checked below the BLS12-381 scalar field before verification, so a reducing verifier cannot
   make one root into two storage keys.
 - **Monitoring signal.** Everything a watcher needs is in
   `LeafWritten(slot, op, leaf, version, spendCommit, recoveryCommit, pendingCommit, pendingEta, newRoot)`. Per
@@ -283,7 +283,7 @@ NK_d           = NK + rn_d * G                              derived in the walle
 
 - **Addresses.** An account address carries `handle_d`, `NK_d` and `V_d`, each from its own per-address value (a
   blind, a nullifier tweak, a view tweak), so two addresses of one account share no item: not the handle, not the
-  nullifier point, not the view point (tested in Noir and TypeScript). The wallet derives `NK_d` from an account-wide
+  nullifier point, not the view point (tested in the model-made circuit vectors and TypeScript). The wallet derives `NK_d` from an account-wide
   `NK` and a per-address tweak; the keystore leaf names neither. A payer computes the owner from `handle_d` and `NK_d.x` and never sees `account_id`; the payment output binds
   ciphertext word 4 (`NK_d.x`, which compliance needs for `c * NK_d`) as it does for a key address. Payments,
   deposits and postings take either kind of address.
@@ -306,13 +306,11 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   relation is on the outside review list with the rest of the nullifier design.
 - **One nullifier per note.** The nullifier reads one scalar, the one whose G-multiple's x is the
   owner's `NK_d.x`, so every accepted witness is `+-nk_d mod q` with the same nullifier. Tested: a wallet that
-  combines the base scalar negated (`q - nk`) or the tweak negated (as `q - rn` and as `p - rn`) names another point
-  and fails; both negated give the same nullifier; `nk + rn` reduced mod p instead of mod q fails in both overflow
-  ranges.
-- **The mod-q witness.** The address scalar `s = (nk + rn_d) mod q` is proven as is when below p. When it falls in
-  `[p, q)` (probability about 2^-127) the wallet proves `q - s`, whose point is `-NK_d` with the same x
-  (`accountNullifierScalar` in `packages/wallets/src/note/note.ts`, tested at each range).
-- **Costs, measured** (bb gates). The keystore owner slot (both owner kinds, depth-20 `ks_root` membership, the
+  combines the base scalar negated (`q - nk`) or the tweak negated names another point
+  and fails; both negated give the same nullifier; `nk + rn` reduced mod p instead of mod q fails.
+- **The mod-q witness.** The address scalar `s = (nk + rn_d) mod q` is below p, since q is, and enters the circuit
+  as its 252-bit word (`accountNullifierScalar` in `packages/wallets/src/note/note.ts`; note format section 2).
+- **Costs, measured on the Noir circuits** (bb gates). The keystore owner slot (both owner kinds, depth-20 `ks_root` membership, the
   account-id pin of self outputs) adds 2,291 (withdraw), 2,369 (transfer, with 78 for the payee kind), 2,438 (split)
   and 2,439 (join) gates to the key-only circuits; the address kind adds 79 to deposit and posting. The account-id
   pin costs 147 per self output over plain owner equality. Join trim levers, each measured alone on join at 17,922:
@@ -333,7 +331,7 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 - What the recovery key holds. RECOVER schedules its key with the same 48 h delay as a rotation, and the live spend
   key can cancel it until the eta, so a lost spend key is recovered after 48 h and a hostile or compromised recovery
   key takes nothing from an owner who watches its slot: every RECOVER the owner did not request is cancelled within
-  the 48 h (tested in Noir and on chain, including a cancelled recovery that never goes live from the root that held
+  the 48 h (tested in the circuit suites and on chain, including a cancelled recovery that never goes live from the root that held
   it). It can still hold the owner's own rotations back: a RECOVER replaces any pending key that is not yet live, so
   a hostile recovery key can answer every owner SCHEDULE with a RECOVER, which the owner then cancels, as often as
   it pays for. Only the recovery key changes the recovery key, so the owner's way out of that loop is a sweep to a
@@ -408,15 +406,13 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   root and the final root against `currentRoot()`, so a dropped or reordered event fails before proving. A full
   rebuild needs the event log back to the keystore's deployment (section 4).
 
-## 9. Measured (nargo 1.0.0, bb 5.3.0, solc 0.8.28 cancun, hardhat)
+## 9. Measured (circom 2.2.3 at O2, Groth16 over BLS12-381, local anvil)
 
 | item                                   | value                                                                        |
 | -------------------------------------- | ---------------------------------------------------------------------------- |
-| `keystore_register`                    | 3,506 gates, LOG_N 12                                                        |
-| `keystore_rotate`                      | 8,020 gates, LOG_N 13 (one Grumpkin Schnorr check)                           |
-| register and rotate transactions       | real proofs: register 804,568 to 804,916 gas; rotate 832,954 to 833,674      |
-| one verification, cold call            | register 639,344 gas; rotate 658,652                                         |
-| earlier build, real proofs             | register 804,364 to 805,048 gas; rotate 856,657 to 857,545 (rotate LOG_N 14) |
-| `keystore_rotate` native prove         | about 0.3 s (bb 5.3.0, 16 threads, evm target)                               |
-| `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded (contract unchanged by the port)    |
+| `keystore_register`                    | 11,942 constraints, domain 2^14                                              |
+| `keystore_rotate`                      | 16,349 constraints, domain 2^14 (one Schnorr check)                          |
+| register and rotate transactions       | real proofs, one local rehearsal: register 292,922 gas; rotate about 343,000 |
+| `keystore_rotate` native prove         | 0.8 to 0.9 s in that rehearsal, witness included                             |
+| `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded (measured on the Noir build)        |
 | `Keystore` deployed bytecode           | 2,762 bytes (optimizer runs 1; runs 200 costs 68 bytes and 23 gas more each) |

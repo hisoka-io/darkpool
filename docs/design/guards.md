@@ -238,7 +238,7 @@ A second verifier, in a proof system with different assumptions, can be required
   at least 2% of the balance per window, until governance removes or replaces it through the timelock.
 - **The prover** must be public and runnable by anyone before a second verifier is activated.
 
-The published upgrade route has three stages: UltraHonk alone, then UltraHonk with the second proof above the instant
+The published upgrade route has three stages: Groth16 alone, then Groth16 with the second proof above the instant
 budget, then the second system alone.
 
 ## 8. What a forger of the proof system could take
@@ -301,7 +301,7 @@ take at most half of each window, so the hash exits always have the other half:
   lapses with a hard pause or freeze still running; any other pause it found (the guardian's) stays. `unpause` is
   refused while the hold stands (`MainDoorStillHeld`), so a standing hold always keeps the pool paused and the release
   is the one way to end it. Past the closure episode, exits run under the soft pause's hatch meter for as long as the
-  hold stands. The hash door's other openings (the council's, a Grumpkin canary solved in public) raise the same hold;
+  hold stands. The hash door's other openings (the council's, a key-curve canary solved in public) raise the same hold;
   the pairing canary does not, since the verifiers already fail closed without the pairing.
 - **The reserved half.** While the hold stands, a proof-verified payout (withdraw, withdrawFee, an adaptor withdraw)
   may fill a window only up to half its daily limit (`HASH_EXIT_RESERVE_BPS`, 5,000); a hash exit may fill all of it.
@@ -324,10 +324,10 @@ take at most half of each window, so the hash exits always have the other half:
   windows, the first at once, a second owner book a whole note once a first has spent the instant budget, and a
   forger refused past half the window while the hold stands.
 - **Closing and re-arming** (prototype). The governor closes a declared or council opening, which releases the hold;
-  anyone closes a pairing-canary opening once the pairing answers again; a Grumpkin-canary opening never closes. The
+  anyone closes a pairing-canary opening once the pairing answers again; a key-curve-canary opening never closes. The
   next opening starts a new record with its own cutoff. A declaration opens the door once: if governance releases its
   hold before anyone opens the door (a false alarm), that declaration neither raises the hold nor opens the door
-  again, and the registry declares once. The council's opening and the Grumpkin canary remain the routes to the door
+  again, and the registry declares once. The council's opening and the key-curve canary remain the routes to the door
   from then on.
 - **The council's opening** (prototype) raises a hold no declaration keys, which governance alone ends. While the
   door stays in the test-only harness the council may close and reopen it at will, and each opening holds deposits,
