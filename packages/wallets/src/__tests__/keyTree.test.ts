@@ -25,7 +25,12 @@ import {
 } from "../note/note";
 import { TAG_LABELS, TAG } from "../note/tags";
 import { taggedHash } from "../note/sponge";
-import { deriveAddress, InMemoryRecoveryKeyUses } from "../keys/account";
+import {
+  addressAuthority,
+  addressPoints,
+  deriveAddress,
+  InMemoryRecoveryKeyUses,
+} from "../keys/account";
 import {
   type AddressIndex,
   addressGenerationKey,
@@ -51,6 +56,7 @@ import {
   samePoint,
 } from "../keys";
 import { TEST_POOL } from "./helpers/pool";
+import { offSubgroup, ORDER_TWO } from "./helpers/torsion";
 import { AbiCoder, id as ethersId, keccak256 as ethersKeccak } from "ethers";
 import {
   recoveryKeyOfRoot,
@@ -282,6 +288,22 @@ describe("key tree", () => {
       }
     }
     expect(pastR).toBeGreaterThan(0);
+  });
+
+  it("derives no address from a base key outside the prime-order subgroup, or from the identity", async () => {
+    const G = await fixedBase(1n);
+    const at: AddressIndex = { chainId: 31337n, d: 0n, account: null };
+    const good = { AK: G, NK: G, V: G, dk: 7n };
+    await expect(addressPoints(good, at)).resolves.toBeDefined();
+    for (const bad of [offSubgroup(G), ORDER_TWO, { x: 1n, y: 0n }]) {
+      for (const field of ["AK", "NK", "V"] as const)
+        await expect(
+          addressPoints({ ...good, [field]: bad }, at),
+        ).rejects.toThrow(/outside the prime-order subgroup|is the identity/);
+      await expect(addressAuthority({ AK: bad, dk: 7n }, at)).rejects.toThrow(
+        /outside the prime-order subgroup|is the identity/,
+      );
+    }
   });
 
   it("known limits of additive tweaks: dk with one address's v_d gives v, and dk with one spend witness w_d gives nk", async () => {

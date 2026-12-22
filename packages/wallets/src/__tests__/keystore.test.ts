@@ -37,6 +37,7 @@ import {
   type KeystoreLeaf,
   type KeystoreLeafEvent,
 } from "../keystore/index.js";
+import { BASE_VECTORS, point } from "./helpers/baseVectors.js";
 
 const P = FR_MODULUS;
 const Q = GRUMPKIN_ORDER;
@@ -274,6 +275,32 @@ describe("keystore KAT (shared with Noir and Solidity)", () => {
       await keyCommit(acc, k.guardian),
     );
     expect(await accountId(KAT.slot + 1n, KAT.accSecret)).not.toBe(acc);
+  });
+
+  it("commits only to a key a signature can answer for", async () => {
+    const off = BASE_VECTORS.offSubgroup;
+    const owner = await fixedBase(2n);
+    for (const bad of [
+      point(off.identity),
+      point(off.order2),
+      point(off.order4),
+      point(off.order8),
+      point(off.mixed),
+      point(off.offCurve),
+      { x: 0n, y: 0n },
+    ]) {
+      const reg = { slot: KAT.slot, accSecret: KAT.accSecret, spendKey: owner };
+      for (const [field, attempt] of [
+        ["spendKey", () => keyCommit(KAT.account, bad)],
+        ["recoveryKey", () => recoveryCommit(KAT.account, bad)],
+        ["spendKey", () => registrationLeaf({ ...reg, spendKey: bad })],
+        ["recoveryKey", () => registrationLeaf({ ...reg, recoveryKey: bad })],
+      ] as const) {
+        const err: unknown = await attempt().catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(KeystoreInputError);
+        expect((err as KeystoreInputError).field).toBe(field);
+      }
+    }
   });
 });
 

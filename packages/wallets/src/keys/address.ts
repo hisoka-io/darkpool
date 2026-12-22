@@ -184,7 +184,7 @@ async function assertNamesPoint(name: string, x: bigint): Promise<void> {
     if (err instanceof GrumpkinError)
       throw new AddressDecodeError(
         "POINT",
-        `${name} is not the x of a Grumpkin point: ${err.message}`,
+        `${name} is not the x of a Jubjub point: ${err.message}`,
       );
     throw err;
   }
@@ -212,7 +212,7 @@ export async function encodeAddress(address: PaymentAddress): Promise<string> {
   ] as const) {
     fieldItem(name, x);
     if (!(await isGrumpkinX(x)))
-      throw new AddressEncodeError(`${name} is not the x of a Grumpkin point`);
+      throw new AddressEncodeError(`${name} is not the x of a Jubjub point`);
   }
   const items: Array<[number, Uint8Array]> = [
     [

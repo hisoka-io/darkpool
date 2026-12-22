@@ -15,6 +15,7 @@ import {
   fixedBase,
   isInSubgroup,
   isOnCurve,
+  isValidKey,
   mul,
   negate,
   pointFromX,
@@ -173,6 +174,49 @@ describe("scalar multiplication mod L", () => {
     await expect(add(P, negate(P))).rejects.toThrow(/reached the identity/);
     await expect(subPoints(P, P)).rejects.toBeInstanceOf(GrumpkinError);
     await expect(add(P, OFF_CURVE)).rejects.toThrow(/not on Jubjub/);
+  });
+
+  it("subPoints refuses either point when it is not a key", async () => {
+    for (const bad of [
+      IDENTITY,
+      MIXED,
+      OFF_CURVE,
+      ...SMALL_ORDER.map(([, p]) => p),
+    ]) {
+      await expect(subPoints(bad, P)).rejects.toThrow(/minuend/);
+      await expect(subPoints(P, bad)).rejects.toThrow(/subtrahend/);
+    }
+  });
+
+  it("multiplies one point many times, past every switch to a table, as an independent double-and-add does", async () => {
+    const ladder = (p: AffinePoint, s: bigint): AffinePoint => {
+      let acc = jubjub.ExtendedPoint.ZERO;
+      const base = jubjub.ExtendedPoint.fromAffine({ x: p.y, y: p.x });
+      for (const bit of (s % L).toString(2)) {
+        acc = acc.double();
+        if (bit === "1") acc = acc.add(base);
+      }
+      const { x, y } = acc.toAffine();
+      return { x: y, y: x };
+    };
+    const scalars = [1n, 2n, L - 1n, L + 5n, R - 1n, 1n << 251n, 0x1234567n];
+    const others = await Promise.all(
+      Array.from({ length: 70 }, (_, i) => fixedBase(BigInt(i) + 1000n)),
+    );
+    for (let round = 0; round < 2; round++) {
+      for (const s of scalars) expect(await mul(P, s)).toEqual(ladder(P, s));
+      for (const q of others) expect(await mul(q, 3n)).toEqual(ladder(q, 3n));
+    }
+  });
+
+  it("refuses a bad point every time, also between uses of the key it was made from", async () => {
+    for (let i = 0; i < 5; i++) {
+      await mul(P, BigInt(i) + 2n);
+      for (const bad of [MIXED, OFF_CURVE, IDENTITY, { x: P.x + R, y: P.y }]) {
+        await expect(mul(bad, 5n)).rejects.toBeInstanceOf(GrumpkinError);
+        expect(isValidKey(bad)).toBe(false);
+      }
+    }
   });
 });
 

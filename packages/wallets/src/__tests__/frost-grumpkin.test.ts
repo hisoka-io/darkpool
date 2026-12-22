@@ -437,6 +437,10 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       ).rejects.toThrow(
         /signer 2 (hiding|binding) commitment .* outside the prime-order subgroup/,
       );
+      const rhos = await bindingFactors(cs, gpk, msg, commitments);
+      expect(() => groupCommitment(cs, [r1.commitment, bad], rhos)).toThrow(
+        /commitment of signer 2 is not a valid group element/,
+      );
     }
     await expect(
       bindingFactors(cs, offSubgroup(gpk), msg, commitments),

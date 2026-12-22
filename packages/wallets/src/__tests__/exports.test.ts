@@ -927,12 +927,12 @@ describe("auditor exports", () => {
       await refused(
         decodeExport(forge(inc, 45, offCurve)),
         "POINT",
-        /AK is not a Grumpkin point/,
+        /AK is not a Jubjub point/,
       );
       await refused(
         decodeExport(forge(inc, 77, offCurve)),
         "POINT",
-        /NK is not a Grumpkin point/,
+        /NK is not a Jubjub point/,
       );
       await refused(decodeExport(forge(inc, 109, p)), "FIELD", /v must be/);
       const fullText = await encodeExport(full);

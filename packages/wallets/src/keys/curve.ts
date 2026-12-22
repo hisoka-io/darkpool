@@ -1,6 +1,7 @@
 import {
   type AffinePoint,
   add,
+  assertValidKey,
   fixedBase,
   GRUMPKIN_ORDER,
   GrumpkinError,
@@ -35,6 +36,8 @@ export async function subPoints(
   a: AffinePoint,
   b: AffinePoint,
 ): Promise<AffinePoint> {
+  assertValidKey(a, "minuend");
+  assertValidKey(b, "subtrahend");
   return add(a, negate(b));
 }
 

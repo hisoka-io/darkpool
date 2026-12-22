@@ -5,6 +5,7 @@ import {
   FR_MODULUS,
   GRUMPKIN_ORDER,
   add,
+  assertValidKey,
   fixedBase,
 } from "../note/grumpkin.js";
 import {
@@ -152,6 +153,9 @@ export interface RecoveryWords {
   /** The pool deployment the words belong to, checksummed: every address made from them names it. */
   readonly pool: string;
   recoveryWord(at: AddressIndex): Promise<bigint>;
+  /** Throws for an index these words refuse, without deriving a word: a scan asks it at every index it tests, and for
+   *  the word only where the chain shows a note. Absent when no index is refused up front. */
+  assertReaches?(at: AddressIndex): void;
 }
 
 /**
@@ -239,6 +243,7 @@ export async function addressBlind(
 }
 
 async function tweak(base: AffinePoint, r: bigint, role: string) {
+  assertValidKey(base, "address base key");
   return add(base, await mulBaseModOrder(r, role));
 }
 
@@ -286,9 +291,17 @@ export async function deriveAddress(
   account?: KeystoreAccountRef,
 ): Promise<IssuedAddress> {
   const at: AddressIndex = { chainId, d, account: account ?? null };
-  const points = await addressPoints(gen, at);
+  return addressAt(await addressPoints(gen, at), words, at);
+}
+
+/** The address at `at` from its points, which `addressPoints` derived for the same index. */
+export async function addressAt(
+  points: AddressPoints,
+  words: RecoveryWords,
+  at: AddressIndex,
+): Promise<IssuedAddress> {
   const address: PaymentAddress = {
-    chainId,
+    chainId: at.chainId,
     authority: points.authority,
     nkX: points.nkX,
     viewX: points.viewX,
@@ -299,11 +312,11 @@ export async function deriveAddress(
     ignoredItems: [],
   };
   return {
-    d,
+    d: at.d,
     address,
     owner: await addressOwner(address),
     ownerTag: await addressOwnerTag(address),
-    account: account ?? null,
+    account: at.account,
     blind: points.blind,
   };
 }
@@ -647,11 +660,11 @@ function sampleBelowP(what: string): bigint {
     if (candidate !== 0n && candidate < FR_MODULUS) return candidate;
   }
   throw new KeyTreeError(
-    `no ${what} below p in ${MAX_SAMPLE_ATTEMPTS} draws; the random source is broken`,
+    `no ${what} below r in ${MAX_SAMPLE_ATTEMPTS} draws; the random source is broken`,
   );
 }
 
-/** A fresh uniform group secret below p, by rejection sampling. Each group, and each re-key after a member leaves,
+/** A fresh uniform group secret below r, by rejection sampling. Each group, and each re-key after a member leaves,
  *  starts from one drawn by a member who stays; it never derives from anyone's seed. */
 export function newGroupSecret(): bigint {
   return sampleBelowP("group secret");

@@ -318,6 +318,25 @@ describe("a viewing restore under a recovery table", () => {
     expect(viewed).toEqual({ ...full, keystoreAccounts: [] });
   });
 
+  it("asks for a recovery word only at the indexes the chain shows used", async () => {
+    const words = alice.spending.recovery(TEST_POOL);
+    const asked: bigint[] = [];
+    const counting: RecoveryWords = {
+      pool: words.pool,
+      recoveryWord: (at) => {
+        asked.push(at.d);
+        return words.recoveryWord(at);
+      },
+    };
+    const viewed = await restoreViewing(
+      alice.fvk,
+      { account: 0n, words: counting, accounts: [] },
+      history,
+    );
+    expect(viewed).toEqual({ ...full, keystoreAccounts: [] });
+    expect(asked).toEqual([5n, 22n]);
+  });
+
   it("refuses a table of another chain instead of holding every note as unconfirmed", async () => {
     const elsewhere = await viewingRecoveryTable(
       alice.spending,

@@ -1,7 +1,7 @@
 // TS mirror of circuits/shared/src/keystore.nr's hashes and mutation rules; MUST match the Noir circuit.
 
 import { Fr } from "../crypto/fields.js";
-import { AffinePoint, FR_MODULUS } from "../note/grumpkin.js";
+import { AffinePoint, FR_MODULUS, isValidKey } from "../note/grumpkin.js";
 import { taggedHash } from "../note/sponge.js";
 import { TAG } from "../note/tags.js";
 import { KS_DEPTH, KeystoreOp, ROTATION_DELAY, U64_MAX } from "./constants.js";
@@ -56,11 +56,21 @@ export async function accountId(
   return hash(TAG.KS_ACCOUNT, [slot, accSecret]);
 }
 
+// The circuits only hash a committed key, so one that is no key would commit and then never sign.
+function assertKey(field: string, key: AffinePoint): void {
+  if (!isValidKey(key))
+    throw new KeystoreInputError(
+      field,
+      "is not a key of the prime-order subgroup; no signature could answer for it",
+    );
+}
+
 /** Key commitments are salted with the account id, so one key or guardian group never links two accounts. */
 export async function keyCommit(
   account: bigint,
   key: AffinePoint,
 ): Promise<bigint> {
+  assertKey("spendKey", key);
   return hash(TAG.KS_KEY, [account, key.x, key.y]);
 }
 
@@ -68,6 +78,7 @@ export async function recoveryCommit(
   account: bigint,
   key: AffinePoint,
 ): Promise<bigint> {
+  assertKey("recoveryKey", key);
   return hash(TAG.KS_RECOVERY, [account, key.x, key.y]);
 }
 

@@ -211,7 +211,7 @@ export async function combine(
   return { point, used: quorum, excluded };
 }
 
-/** The content key of a note whose ephemeral key's x is `ephX` (y recovered even), from t valid partials. */
+/** The content key of a note whose ephemeral key's x is `ephX` (either sign of y gives the same content key), from t valid partials. */
 export async function thresholdCek(
   ephX: bigint,
   partials: readonly Partial[],

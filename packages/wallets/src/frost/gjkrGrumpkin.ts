@@ -96,14 +96,18 @@ function polyEval(coeffs: bigint[], x: bigint): bigint {
   return acc;
 }
 
-/** sum_k x^k * C_k: a committed polynomial evaluated in the exponent. */
+/** sum_k x^k * C_k: a committed polynomial evaluated in the exponent. A zero coefficient's identity is allowed. */
 export function evalInExponent(
   commitments: readonly AffinePoint[],
   x: bigint,
 ): AffinePoint {
   let acc = GRUMPKIN_IDENTITY;
   let xpow = 1n;
-  for (const c of commitments) {
+  for (const [k, c] of commitments.entries()) {
+    if (!cs.eq(c, GRUMPKIN_IDENTITY) && !isValidKey(c))
+      throw new GjkrError(
+        `commitment ${k} is outside the prime-order subgroup`,
+      );
     acc = cs.add(acc, cs.scalarMul(xpow, c));
     xpow = modQ(xpow * x);
   }

@@ -43,7 +43,16 @@ import {
   schnorrVerify,
   taggedHash,
 } from "../note/index.js";
-import { offSubgroup } from "./helpers/torsion.js";
+import { offSubgroup, ORDER_TWO } from "./helpers/torsion.js";
+
+/** The sum of `points`, in arithmetic that checks no subgroup. */
+function rawSum(points: readonly AffinePoint[]): AffinePoint {
+  const { x, y } = points
+    .map((p) => jubjub.ExtendedPoint.fromAffine({ x: p.y, y: p.x }))
+    .reduce((a, b) => a.add(b))
+    .toAffine();
+  return { x: y, y: x };
+}
 
 const CONTEXT = 0x6a6b7cn;
 const PARTICIPANTS = [1n, 2n, 3n];
@@ -210,9 +219,13 @@ describe("GJKR DKG on Grumpkin", () => {
           cs.scalarMul(odd.s, GENERATOR),
           cs.scalarMul(odd.sPrime, GJKR_H),
         ),
-        evalInExponent(shifted, 1n),
+        rawSum(shifted),
       ),
     ).toBe(true);
+    for (const bad of [shifted, [d.pedersen[0], ORDER_TWO]])
+      expect(() => evalInExponent(bad, 1n)).toThrow(
+        /commitment \d is outside the prime-order subgroup/,
+      );
     expect(gjkrVerifyPedersenShare(1n, odd, shifted, T)).toBe(false);
     expect(
       gjkrQualify(

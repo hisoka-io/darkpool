@@ -21,7 +21,6 @@ import {
 import { groupRecoveryWords } from "../keys/account.js";
 import { type SeedRoot } from "../keys/seed.js";
 import { scanToGap } from "../keys/scan.js";
-import { GrumpkinError } from "../note/grumpkin.js";
 import type { ChainLog, LogSource } from "./chain.js";
 import { type PoolHistory, PoolHistoryError } from "./history.js";
 import { type RestoredAccount, restoreViewing } from "./restore.js";
@@ -184,15 +183,9 @@ async function openingCopy(
   post: GroupPost,
   keySecret: bigint,
 ): Promise<number | null> {
-  for (let c = 0; c < post.copies.length; c++) {
-    try {
-      if ((await openGroupCopy(post, post.copies[c], keySecret)) !== null)
-        return c;
-    } catch (cause) {
-      if (cause instanceof GrumpkinError) continue;
-      throw cause;
-    }
-  }
+  for (let c = 0; c < post.copies.length; c++)
+    if ((await openGroupCopy(post, post.copies[c], keySecret)) !== null)
+      return c;
   return null;
 }
 

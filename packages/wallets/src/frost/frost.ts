@@ -91,6 +91,13 @@ export function groupCommitment<G>(
     const rho = rhos.get(c.id);
     if (rho === undefined)
       throw new Error(`frost: missing binding factor for ${c.id}`);
+    if (
+      cs.isValidElement !== undefined &&
+      !(cs.isValidElement(c.D) && cs.isValidElement(c.E))
+    )
+      throw new Error(
+        `frost: commitment of signer ${c.id} is not a valid group element`,
+      );
     R = cs.add(R, cs.add(c.D, cs.scalarMul(rho, c.E)));
   }
   return R;

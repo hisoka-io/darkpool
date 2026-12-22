@@ -62,6 +62,7 @@ import {
 } from "../unsafe-sim/index.js";
 import { LiveWallet, SimulatedPool, TEST_POOL } from "./helpers/pool";
 import { offSubgroup } from "./helpers/torsion";
+import { BASE_VECTORS, point } from "./helpers/baseVectors";
 
 const PARTICIPANTS = [1n, 2n, 3n];
 const T = 2;
@@ -579,6 +580,46 @@ describe("one acknowledgement per copy key", () => {
       copyKeySecret: keys[2].secret,
     };
     await acknowledgeGroupPost(second.post, AT, other, record);
+  });
+
+  it("a member's own copy opens although an earlier copy's ephemeral word names no key", async () => {
+    const ceremony = await honestDkg();
+    const seeds = await Promise.all(
+      PHRASES.map((p) => SeedRoot.fromMnemonic(p)),
+    );
+    const keys = await Promise.all(seeds.map((s) => s.groupCopyKey(0n, null)));
+    const { post } = await createGroupPost({
+      gpk: ceremony.keys[0].groupKey,
+      threshold: T,
+      transcriptDigest: ceremony.digest,
+      memberCopyKeys: keys.map((k) => k.publicKey),
+    });
+    const expectOf = (m: number) => ({
+      gpk: ceremony.keys[0].groupKey,
+      transcriptDigest: ceremony.digest,
+      copyKeySecret: keys[m].secret,
+    });
+    const ack = (p: UnsignedGroupPost, m: number) =>
+      acknowledgeGroupPost(p, AT, expectOf(m), new InMemoryGroupAckRecord());
+    const noKeyX = [
+      BigInt(BASE_VECTORS.offSubgroup.noPointX),
+      point(BASE_VECTORS.offSubgroup.mixed).x,
+      1n,
+    ];
+    for (const ephX of noKeyX) {
+      const copies = post.copies.map((c, i) => (i === 0 ? { ...c, ephX } : c));
+      const planted = { ...post, copies };
+      const message = await groupAckMessage(
+        await groupBindingMessage(planted, AT),
+        1,
+      );
+      expect(
+        await schnorrVerify(keys[1].publicKey, await ack(planted, 1), message),
+      ).toBe(true);
+      await expect(ack(planted, 0)).rejects.toMatchObject({
+        reason: "NOT_A_MEMBER",
+      });
+    }
   });
 
   it("members that keep their ack records never post two acknowledged creations under one copy key", async () => {

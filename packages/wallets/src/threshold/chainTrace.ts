@@ -37,7 +37,7 @@ export interface ChainState {
   childrenOfSpend(nf: bigint): number[];
 }
 
-/** (c * P).x for the Grumpkin point with x-coordinate `pointX` (either sign of y gives the same x). */
+/** (c * P).x for the Jubjub point with x-coordinate `pointX` (either sign of y gives the same x). */
 export type ComplianceEcdh = (pointX: bigint) => Promise<bigint>;
 
 export interface ComplianceView {

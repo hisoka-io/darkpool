@@ -46,9 +46,10 @@ import {
   type AddressIndex,
   addressGenerationKey,
   addressNullifierScalar,
+  addressAt,
+  type AddressPoints,
   addressPoints,
   addressViewScalar,
-  deriveAddress,
   type FullViewingKey,
   incomingViewingKey,
   type IssuedAddress,
@@ -380,7 +381,13 @@ export interface ViewingScope {
   readonly accounts: readonly KeystoreAccountRef[];
 }
 
-/** An address form the scan derived: its index and points, and the issued address when its recovery word is known. */
+/** An address form the scan tests: a recovery word costs thousands of hashes, so an unused form never gets one. */
+interface TestedForm {
+  readonly at: AddressIndex;
+  readonly points: AddressPoints;
+}
+
+/** A form at a used index: its index and points, and the issued address when its recovery word is known. */
 interface ScannedForm {
   readonly at: AddressIndex;
   readonly nkX: bigint;
@@ -558,30 +565,22 @@ async function restoreNotes(
   const formOf = async (
     d: bigint,
     ref?: KeystoreAccountRef,
-  ): Promise<ScannedForm> => {
+  ): Promise<TestedForm> => {
     const at: AddressIndex = {
       chainId: history.chainId,
       d,
       account: ref ?? null,
     };
+    scope.words.assertReaches?.(at);
+    return { at, points: await addressPoints(gen, at) };
+  };
+  const issue = async ({ at, points }: TestedForm): Promise<ScannedForm> => {
+    const form = { at, nkX: points.nkX, viewX: points.viewX };
     try {
-      const issued = await deriveAddress(
-        gen,
-        scope.words,
-        history.chainId,
-        d,
-        ref,
-      );
-      return {
-        at,
-        nkX: issued.address.nkX,
-        viewX: issued.address.viewX,
-        issued,
-      };
+      return { ...form, issued: await addressAt(points, scope.words, at) };
     } catch (err) {
       if (!(err instanceof RecoveryWordMissingError)) throw err;
-      const points = await addressPoints(gen, at);
-      return { at, nkX: points.nkX, viewX: points.viewX, issued: null };
+      return { ...form, issued: null };
     }
   };
   const formsAt = new Map<bigint, ScannedForm[]>();
@@ -590,10 +589,12 @@ async function restoreNotes(
       await formOf(d),
       ...(await Promise.all(scope.accounts.map((ref) => formOf(d, ref)))),
     ];
-    formsAt.set(d, forms);
-    return forms.some(
-      (f) => paymentsByTag.has(f.viewX) || depositNkX.has(f.nkX),
+    const used = forms.some(
+      ({ points }) =>
+        paymentsByTag.has(points.viewX) || depositNkX.has(points.nkX),
     );
+    if (used) formsAt.set(d, await Promise.all(forms.map(issue)));
+    return used;
   });
 
   const notes: RestoredNote[] = [];

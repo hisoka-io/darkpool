@@ -75,21 +75,49 @@ export function isInSubgroup(p: AffinePoint): boolean {
   return isOnCurve(p) && toProjective(p).isTorsionFree();
 }
 
-function keyFault(p: AffinePoint): string | null {
-  if (!isOnCurve(p)) return "is not on Jubjub";
-  if (isIdentity(p)) return "is the identity";
-  if (!toProjective(p).isTorsionFree())
-    return "is outside the prime-order subgroup";
-  return null;
+interface CheckedKey {
+  readonly point: ExtPointType;
+  multiplications: number;
+}
+
+// Points that passed the key check, by exact coordinates, least recently used first. No scalar is ever kept.
+const checkedKeys = new Map<string, CheckedKey>();
+const MAX_CHECKED_KEYS = 64;
+// A point multiplied this often gets noble's signed-window table; `multiply` stays its constant-time path either way.
+const TABLE_AFTER_MULTIPLICATIONS = 3;
+const TABLE_WINDOW_BITS = 4;
+
+function checkKey(p: AffinePoint): CheckedKey | string {
+  const id = hex(p);
+  let key = checkedKeys.get(id);
+  if (key === undefined) {
+    if (!isOnCurve(p)) return "is not on Jubjub";
+    if (isIdentity(p)) return "is the identity";
+    const point = toProjective(p);
+    if (!point.isTorsionFree()) return "is outside the prime-order subgroup";
+    key = { point, multiplications: 0 };
+    for (const oldest of checkedKeys.keys()) {
+      if (checkedKeys.size < MAX_CHECKED_KEYS) break;
+      checkedKeys.delete(oldest);
+    }
+  } else checkedKeys.delete(id);
+  checkedKeys.set(id, key);
+  return key;
+}
+
+function checkedKey(p: AffinePoint, role: string): CheckedKey {
+  const key = checkKey(p);
+  if (typeof key === "string")
+    throw new GrumpkinError(`${role} ${hex(p)} ${key}`);
+  return key;
 }
 
 export function isValidKey(p: AffinePoint): boolean {
-  return keyFault(p) === null;
+  return typeof checkKey(p) !== "string";
 }
 
 export function assertValidKey(p: AffinePoint, role: string): void {
-  const fault = keyFault(p);
-  if (fault !== null) throw new GrumpkinError(`${role} ${hex(p)} ${fault}`);
+  checkedKey(p, role);
 }
 
 export const assertValidPoint = assertValidKey;
@@ -134,8 +162,11 @@ export async function fixedBase(s: bigint): Promise<AffinePoint> {
 }
 
 export async function mul(p: AffinePoint, s: bigint): Promise<AffinePoint> {
-  assertValidKey(p, "point");
-  return toAffine(toProjective(p).multiply(residue(s, "scalar")));
+  const key = checkedKey(p, "point");
+  key.multiplications++;
+  if (key.multiplications === TABLE_AFTER_MULTIPLICATIONS)
+    jubjub.utils.precompute(TABLE_WINDOW_BITS, key.point);
+  return toAffine(key.point.multiply(residue(s, "scalar")));
 }
 
 // (s * -P).x == (s * P).x, so the result does not depend on the sign of p.y.
@@ -153,8 +184,7 @@ export async function add(
 }
 
 export function eighthPoint(p: AffinePoint): AffinePoint {
-  assertValidKey(p, "point");
-  return toAffine(toProjective(p).multiply(EIGHTH));
+  return toAffine(checkedKey(p, "point").point.multiply(EIGHTH));
 }
 
 export interface ScalarWord {
@@ -227,7 +257,7 @@ export async function schnorrVerify(
   m: bigint,
 ): Promise<boolean> {
   if (
-    keyFault(ak) !== null ||
+    !isValidKey(ak) ||
     !isOnCurve(sig.r) ||
     isIdentity(sig.r) ||
     sig.z <= 0n ||

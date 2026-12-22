@@ -306,7 +306,7 @@ class Reader {
       if (err instanceof GrumpkinError)
         throw new ExportError(
           "POINT",
-          `${name} is not a Grumpkin point: ${err.message}`,
+          `${name} is not a Jubjub point: ${err.message}`,
         );
       throw err;
     }
@@ -397,6 +397,16 @@ function readTable(r: Reader): ExportWordWindow {
   return { window, accountIds, words };
 }
 
+function tableRow(table: ExportWordWindow, at: AddressIndex): number {
+  const accountId = at.account?.accountId ?? null;
+  const form = accountId === null ? 0 : table.accountIds.indexOf(accountId) + 1;
+  if (form === 0 && accountId !== null)
+    throw new ExportWindowError(at.d, accountId, 0n);
+  if (at.d < 0n || at.d >= table.window)
+    throw new ExportWindowError(at.d, accountId, table.window);
+  return Number(at.d) * formsOf(table) + form;
+}
+
 /** The recovery words a viewer derives addresses with: a lookup in the table, which refuses an index past it. */
 export function recoveryWordsFromTable(
   table: ExportWordWindow,
@@ -404,17 +414,11 @@ export function recoveryWordsFromTable(
 ): RecoveryWords {
   return {
     pool: canonicalPool(pool),
-    recoveryWord(at: AddressIndex): Promise<bigint> {
-      const accountId = at.account?.accountId ?? null;
-      const form =
-        accountId === null ? 0 : table.accountIds.indexOf(accountId) + 1;
-      if (form === 0 && accountId !== null)
-        return Promise.reject(new ExportWindowError(at.d, accountId, 0n));
-      if (at.d < 0n || at.d >= table.window)
-        return Promise.reject(
-          new ExportWindowError(at.d, accountId, table.window),
-        );
-      return Promise.resolve(table.words[Number(at.d) * formsOf(table) + form]);
+    assertReaches: (at) => {
+      tableRow(table, at);
+    },
+    async recoveryWord(at: AddressIndex): Promise<bigint> {
+      return table.words[tableRow(table, at)];
     },
   };
 }

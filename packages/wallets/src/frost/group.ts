@@ -12,6 +12,7 @@ import {
   type AffinePoint,
   FR_MODULUS,
   GRUMPKIN_ORDER,
+  GrumpkinError,
   ecdhX,
   type SchnorrSignature,
   fixedBase,
@@ -231,13 +232,20 @@ export async function sealGroupCopy(
   return { ephX: eph.x, sealed: (secret + pad) % FR_MODULUS };
 }
 
-/** The secret under copy `copy` if `copyKeySecret` opens it (its commitment matches), else null. */
+/** The secret under copy `copy` if `copyKeySecret` opens it (its commitment matches), else null; a copy whose ephemeral
+ *  word names no key opens for nobody. */
 export async function openGroupCopy(
   post: UnsignedGroupPost,
   copy: GroupCopy,
   copyKeySecret: bigint,
 ): Promise<bigint | null> {
-  const eph = await pointFromX(copy.ephX);
+  let eph: AffinePoint;
+  try {
+    eph = await pointFromX(copy.ephX);
+  } catch (cause) {
+    if (cause instanceof GrumpkinError) return null;
+    throw cause;
+  }
   const pad = await copyPad(
     await ecdhX(copyKeySecret, eph),
     copy.ephX,
