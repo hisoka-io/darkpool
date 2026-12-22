@@ -5,7 +5,7 @@
 // Passes only if the relayer sent every cash out, the payee got the exact amount, the visitor's account sent nothing
 // after the shield, and, switched on, the page itself asked no host but its own; the worker dials the entry nodes.
 // Usage: tsx scripts/page-check.ts
-//   env: N (cash outs: 2 on the fork, 5 live), PORT (18900), FORK_PORT, RELAYER_PORT, RPC, SPARE, SRS_DIR, CHROMIUM,
+//   env: N (cash outs: 2 on the fork, 5 live), PORT (18900), FORK_PORT, RELAYER_PORT, RPC, SPARE, SRS_DIR, ROAD_BROWSER,
 //   BLOCK_S (the fork's block time, 2; Sepolia's is 12), TRACE=1 (lists each request to an RPC server)
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";

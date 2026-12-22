@@ -131,6 +131,17 @@ EOF
 
 Then remove the old file: `docker compose run --rm --entrypoint rm relayer /state/key.retired-<time>`.
 
+## Check it
+
+From this folder, after a build (`packages/nox-transport/README.md` has the commands):
+
+```bash
+pnpm test
+pnpm exec tsx scripts/live-gift.ts     # live, sends nothing: would a gift land at Sepolia's present gas prices?
+pnpm exec tsx scripts/fork-check.ts    # on a local fork: every kind of spend, repeats, junk, each ceiling
+pnpm exec tsx scripts/break-check.ts   # on a local fork: a lost answer, a relayer that dies, a pause
+```
+
 ## What it keeps
 
 - **Logs** hold the time, the event and its result, such as `{"event":"drip","result":"given"}`, a count of the hour's

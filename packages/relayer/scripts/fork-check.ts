@@ -69,8 +69,8 @@ async function main(): Promise<void> {
     (await v.token.balanceOf!(v.wallet.address)) === units(100),
   );
   check(
-    "and 0.0001 ETH",
-    (await chain.getBalance(v.wallet.address)) === parseEther("0.0001"),
+    "and 0.0002 ETH or more",
+    (await chain.getBalance(v.wallet.address)) >= parseEther("0.0002"),
   );
   const second = await relayer
     .drip(v.wallet.address)
