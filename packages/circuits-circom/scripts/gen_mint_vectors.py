@@ -19,6 +19,7 @@ if len(sys.argv) != 3:
 spec = importlib.util.spec_from_file_location("howl_model", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+from gen_core_model import core_state, mint_core  # noqa: E402
 
 R, N, G, OFFSET = m.R, m.N, m.G, m.OFFSET
 smul = functools.lru_cache(maxsize=None)(m.smul)
@@ -81,7 +82,8 @@ def formulas(template, n, u, k, nk_x, pay=None, memo=()):
     s = OFFSET + u
     cek = smul(s, k)[0]
     partial = template == "MintPartial"
-    at = m.core(n) if partial else m.leaf(n)
+    core = m.core(n) if template == "MintSelfUnderRule" else mint_core(m, n)
+    at = core if partial else m.H("LEAF", core, n["asset_id"], n["value"])
     ct = m.encrypt("ENC_CORE" if partial else "ENC", cek, at, m.head(n, nk_x) + list(memo))
     out = {"core" if partial else "leaf": hexw(at), "eph_x": hexw(smul(s, G)[0]), "ct": [hexw(c) for c in ct]}
     if pay is not None:
@@ -356,7 +358,8 @@ for order, torsion in [(2, T2), (4, T4), (8, T8)]:
 
 faults = sorted({r["fault"] for r in refused if r["fault"]})
 line = lambda records: "[\n" + ",\n".join("  " + json.dumps(r) for r in records) + "\n ]"
-head = dict(source="howl_model.py note, head, encrypt, smul; World seed %d" % SEED, r=hexw(R), n=hexw(N), faults=faults)
+head = dict(source="howl_model.py note, head, encrypt, smul; World seed %d" % SEED, r=hexw(R), n=hexw(N), faults=faults,
+            core_state=[[hexw(x) for x in row] for row in core_state(m)])
 with open(sys.argv[2], "w") as out:
     out.write("{\n" + "".join(f" {json.dumps(k)}: {json.dumps(v)},\n" for k, v in head.items()))
     out.write(f' "cases": {line(cases)},\n "refused": {line(refused)}\n}}\n')

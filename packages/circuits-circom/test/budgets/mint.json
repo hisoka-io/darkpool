@@ -1,24 +1,34 @@
 {
   "opt": "O2",
   "templates": [
-    { "template": "MintSelf", "params": [], "nonlinear": 4265, "linear": 0 },
+    {
+      "template": "MintSelf",
+      "params": [],
+      "nonlinear": 4001,
+      "linear": 0
+    },
     {
       "template": "MintSelfUnderRule",
       "params": [],
       "nonlinear": 4266,
       "linear": 0
     },
-    { "template": "MintPartial", "params": [], "nonlinear": 3873, "linear": 0 },
+    {
+      "template": "MintPartial",
+      "params": [],
+      "nonlinear": 3609,
+      "linear": 0
+    },
     {
       "template": "MintPayment",
       "params": ["0"],
-      "nonlinear": 6364,
+      "nonlinear": 6100,
       "linear": 0
     },
     {
       "template": "MintPayment",
       "params": ["2"],
-      "nonlinear": 6628,
+      "nonlinear": 6364,
       "linear": 0
     }
   ]

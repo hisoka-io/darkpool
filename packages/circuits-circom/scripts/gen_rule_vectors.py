@@ -14,6 +14,7 @@ if len(sys.argv) != 3:
 sys.path.insert(0, os.path.join(os.path.abspath(sys.argv[1]), "scripts"))
 import circom_vectors as cv  # noqa: E402
 import howl_model as hm  # noqa: E402
+from gen_core_model import mint_leaf  # noqa: E402
 
 R, N, H = hm.R, hm.N, hm.H
 SEED = 20261221
@@ -43,9 +44,11 @@ def word_mul(s, p):
     return hm.smul(hm.OFFSET + hm.scalar_word(s), p)
 
 
-def minted(w, n, key, nk_x):
+def minted(w, n, key, nk_x, ruled):
+    """[leaf, eph_x, ciphertext words] of note n: under a rule the leaf of the format, else the leaf of a mint template
+    without a rule."""
     cek = word_mul(w.eph1, key)[0]
-    at = hm.leaf(n)
+    at = hm.leaf(n) if ruled else mint_leaf(hm, n)
     return [at, hm.smul(w.eph1, hm.G)[0], *hm.encrypt("ENC", cek, at, hm.head(n, nk_x))]
 
 
@@ -61,7 +64,7 @@ def deposit(w, words=None, rule=None, note=None, key=None, nk_pub=None, ak=None)
     n = hm.note(w.asset, 1000, owner, H("PSI", word_mul(w.eph1, key)[0]), 0, key[0], rule)
     n.update(note or {})
     inputs.update(compliance_pubkey_x=key[0], compliance_pubkey_y=key[1], note=n, ak=ak, nk_pub=nk_pub, rule_words=words)
-    m = minted(w, n, key, nk_pub[0])
+    m = minted(w, n, key, nk_pub[0], True)
     return inputs, [w.bph, key[0], key[1], m[0], m[1], n["value"], n["asset_id"], *m[2:]]
 
 
@@ -80,7 +83,7 @@ def withdraw(w, words=None, rule=None, time_word=None, old=None, change=None, am
     nullifier = H("NF", word_mul(w.nk, c_mint)[0] if shared_x is None else shared_x, n["psi"], index)
     ch = hm.note(w.asset, 750, w.owner_with(5), H("PSI", word_mul(w.eph1, key)[0]), index, key[0])
     ch.update(change or {})
-    m = minted(w, ch, key, w.NK[0])
+    m = minted(w, ch, key, w.NK[0], False)
     sig_r, sig_z = w.sign(H("MSG_WITHDRAW", nullifier, m[0], amount, n["asset_id"], w.bph), sk)
     prefix = dict(hm._prefix(w), compliance_pubkey_x=key[0], compliance_pubkey_y=key[1])
     if time_word is not None:

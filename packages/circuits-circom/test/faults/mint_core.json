@@ -1,0 +1,155 @@
+[
+  {
+    "id": "core-picks-the-other-type",
+    "target": "lib/mint.circom",
+    "find": "first[j] = S[0][j] + note[2] * (S[1][j] - S[0][j]);",
+    "replace": "first[j] = S[1][j] + note[2] * (S[0][j] - S[1][j]);",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "core-ignores-the-type",
+    "target": "lib/mint.circom",
+    "find": "first[j] = S[0][j] + note[2] * (S[1][j] - S[0][j]);",
+    "replace": "first[j] = S[0][j];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "core-constant-of-type-0-altered",
+    "target": "lib/gen/mint_core_const.circom",
+    "find": "[0x1ffedb07",
+    "replace": "[0x1ffedb08",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "0", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {},
+    "file": "lib/mint"
+  },
+  {
+    "id": "core-constant-of-type-1-altered",
+    "target": "lib/gen/mint_core_const.circom",
+    "find": "[0x6c4a52ec",
+    "replace": "[0x6c4a52ed",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {},
+    "file": "lib/mint"
+  },
+  {
+    "id": "core-type-unbound-in-the-capacity-word",
+    "target": "lib/mint.circom",
+    "find": "mid.in[3] <== first[3];",
+    "replace": "mid.in[3] <== S[0][3];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "core-owner-unbound",
+    "target": "lib/mint.circom",
+    "find": "mid.in[0] <== first[0] + note[5];",
+    "replace": "mid.in[0] <-- first[0] + note[5];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {
+      "main.note[5]": "78"
+    }
+  },
+  {
+    "id": "core-psi-unbound",
+    "target": "lib/mint.circom",
+    "find": "mid.in[1] <== first[1] + note[6];",
+    "replace": "mid.in[1] <-- first[1] + note[6];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {
+      "main.note[6]": "89"
+    }
+  },
+  {
+    "id": "core-parents-unbound",
+    "target": "lib/mint.circom",
+    "find": "mid.in[2] <== first[2] + note[7];",
+    "replace": "mid.in[2] <-- first[2] + note[7];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {
+      "main.note[7]": "6"
+    }
+  },
+  {
+    "id": "core-c-mint-unbound",
+    "target": "lib/mint.circom",
+    "find": "last.in[0] <== mid.out[0] + note[8];",
+    "replace": "last.in[0] <-- mid.out[0] + note[8];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {
+      "main.note[8]": "100"
+    }
+  },
+  {
+    "id": "core-chain-word-1",
+    "target": "lib/mint.circom",
+    "find": "last.in[1] <== mid.out[1];",
+    "replace": "last.in[1] <== mid.out[2];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "core-chain-word-2",
+    "target": "lib/mint.circom",
+    "find": "last.in[2] <== mid.out[2];",
+    "replace": "last.in[2] <== mid.out[3];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "core-chain-word-3",
+    "target": "lib/mint.circom",
+    "find": "last.in[3] <== mid.out[3];",
+    "replace": "last.in[3] <== mid.out[1];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {}
+  },
+  {
+    "id": "core-reads-another-state-word",
+    "target": "lib/mint.circom",
+    "find": "core <== last.out[0];",
+    "replace": "core <== last.out[1];",
+    "template": "MintCore",
+    "input": {
+      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+    },
+    "forged": {}
+  }
+]

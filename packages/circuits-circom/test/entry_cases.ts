@@ -171,6 +171,16 @@ export function entrySuite(entry: Entry): void {
     );
 
     it(
+      "accepts minted notes of type 1 with the model's public words, which differ from type 0",
+      async () => {
+        const typed = obj(forged.typed);
+        expect(await run(real, typed)).toEqual(publicOf(typed));
+        expect(publicOf(typed)).not.toEqual(publicOf(key));
+      },
+      LONG,
+    );
+
+    it(
       `pins every public word of an account vector but ${entry.unread.join(", ")}, which no constraint reads`,
       async () => {
         const input = signals(vectorInput(account));

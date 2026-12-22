@@ -4,7 +4,7 @@
     {
       "template": "RuleWithdraw",
       "params": [],
-      "nonlinear": 29360,
+      "nonlinear": 29096,
       "linear": 0,
       "ceiling": 29948
     }

@@ -15,6 +15,7 @@ import {
   mod,
   N,
   PKG,
+  plantedFaults,
   R,
   type Tester,
   tester,
@@ -55,7 +56,12 @@ type Refused = {
   inputs: Inputs;
   outputs?: Outputs;
 };
-type Vectors = { faults: string[]; cases: Case[]; refused: Refused[] };
+type Vectors = {
+  faults: string[];
+  core_state: Hex[][];
+  cases: Case[];
+  refused: Refused[];
+};
 type Planted = {
   id: string;
   target: string;
@@ -666,6 +672,84 @@ describe("mint templates refuse every broken check", () => {
     expect(SOURCE.split("signal input {subgroup} k[2];").length - 1).toBe(6);
   });
 });
+
+describe("MintCore", () => {
+  const plain = (c: Case): bigint[] | undefined => {
+    const note = c.inputs.note;
+    if (!Array.isArray(note)) throw new Error(`${c.name}: no note`);
+    const words = note.map((w) => field(w));
+    return words[0] === 1n && words[2] <= 1n && words[3] === 0n
+      ? words
+      : undefined;
+  };
+  const cores = async (note: bigint[]): Promise<bigint[]> => {
+    const out: bigint[] = [];
+    for (const [file, template] of [
+      ["lib/mint", "MintCore"],
+      ["lib/note", "NoteCore"],
+    ]) {
+      const t = await tester("core", { file, template });
+      const witness = await t.calculateWitness({ note });
+      await t.expectConstraintPass(witness);
+      out.push(witness[1]);
+    }
+    return out;
+  };
+
+  it("holds eight constants, the model's two states after the block [1, note_type, 0]", () => {
+    const text = fs.readFileSync(
+      path.join(CIRCUITS, "lib", "gen", "mint_core_const.circom"),
+      "utf8",
+    );
+    const rows = [...text.matchAll(/^ {8}\[(.+)\],?$/gm)].map((m) =>
+      m[1].split(", ").map(BigInt),
+    );
+    expect(text.match(/0x[0-9a-f]+/g)?.length).toBe(8);
+    expect(V.core_state.length).toBe(2);
+    expect(rows).toEqual(V.core_state.map((row) => row.map(BigInt)));
+    expect(rows[0]).not.toEqual(rows[1]);
+  });
+
+  it(
+    "returns NoteCore's word for every note the vectors mint without a rule, of both types",
+    async () => {
+      const notes = V.cases.flatMap((c) => plain(c) ?? []);
+      const seen = new Set<string>();
+      const types = new Set<bigint>();
+      for (const c of V.cases) {
+        const note = plain(c);
+        if (!note || seen.has(note.join())) continue;
+        seen.add(note.join());
+        types.add(note[2]);
+        const [mint, format] = await cores(note);
+        expect(mint, c.name).toBe(format);
+      }
+      expect(notes.length).toBeGreaterThan(0);
+      expect(seen.size).toBeGreaterThan(20);
+      expect([...types].sort()).toEqual([0n, 1n]);
+    },
+    LONG,
+  );
+
+  it(
+    "leaves NoteCore's word for another version, type or rule, which MintChecks refuses",
+    async () => {
+      const base = V.cases.flatMap((c) => plain(c) ?? []).slice(0, 9);
+      for (const [at, value] of [
+        [0, 2n],
+        [2, 2n],
+        [3, 1n],
+      ] as const) {
+        const note = base.map((w, i) => (i === at ? value : w));
+        const [mint, format] = await cores(note);
+        expect(mint, `note word ${at}`).not.toBe(format);
+      }
+    },
+    LONG,
+  );
+});
+
+plantedFaults("mint_core");
 
 describe("planted faults: mint", () => {
   it("names one fault for every check a refused vector breaks", () => {

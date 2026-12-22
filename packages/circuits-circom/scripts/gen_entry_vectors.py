@@ -14,6 +14,7 @@ if len(sys.argv) != 3:
 sys.path.insert(0, os.path.join(os.path.abspath(sys.argv[1]), "scripts"))
 import circom_vectors as cv  # noqa: E402
 import howl_model as hm  # noqa: E402
+from gen_core_model import mint_leaf  # noqa: E402
 
 R, N, H = hm.R, hm.N, hm.H
 SEED = 20261221
@@ -34,9 +35,9 @@ def word_mul(s, p):
 
 
 def minted(n, eph, key, nk_x, extra=()):
-    """(cek, [leaf, eph_x, ciphertext words]) of note n under the stated key."""
+    """(cek, [leaf, eph_x, ciphertext words]) of note n minted without a rule under the stated key."""
     cek = word_mul(eph, key)[0]
-    at = hm.leaf(n)
+    at = mint_leaf(hm, n)
     return cek, [at, hm.smul(eph, hm.G)[0], *hm.encrypt("ENC", cek, at, hm.head(n, nk_x) + list(extra))]
 
 
@@ -243,10 +244,20 @@ def aliased(circuit, names):
     raise AssertionError("no seed with an aliasable signature word")
 
 
+typed = dict(
+    deposit=forged(D, "a note of type 1", lambda w: dict(note=dict(note_type=1))),
+    withdraw=forged(W, "a change of type 1", lambda w: dict(change=dict(note_type=1))),
+    transfer=forged(T, "a payment and a change of type 1",
+                    lambda w: dict(payment=dict(note_type=1), change=dict(note_type=1))),
+)
+for name, honest in typed.items():
+    assert honest["public"] != cv.record(name, "key", SEED, *([BUILD[name](world())[0]] * 2), BUILD[name](world())[1])["public"]
+
 out = dict(source="howl_model.py",
-           deposit=dict(cases=deposit_cases, aliased=aliased(D, ("eph",))),
-           withdraw=dict(cases=withdraw_cases, aliased=aliased(W, ("nk", "change_eph", "sig_z"))),
-           transfer=dict(cases=transfer_cases, aliased=aliased(T, ("nk", "payment_eph", "change_eph", "sig_z"))))
+           deposit=dict(cases=deposit_cases, aliased=aliased(D, ("eph",)), typed=typed[D]),
+           withdraw=dict(cases=withdraw_cases, aliased=aliased(W, ("nk", "change_eph", "sig_z")), typed=typed[W]),
+           transfer=dict(cases=transfer_cases, aliased=aliased(T, ("nk", "payment_eph", "change_eph", "sig_z")),
+                         typed=typed[T]))
 os.makedirs(os.path.dirname(os.path.abspath(sys.argv[2])), exist_ok=True)
 with open(sys.argv[2], "w") as f:
     json.dump(out, f)

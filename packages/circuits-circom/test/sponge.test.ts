@@ -175,8 +175,9 @@ describe("Keystream and Encrypt", () => {
       params: [tag("ENC"), 7],
     });
     const w = await t.calculateWitness({ cek: 0x1234n, seed: 0x5678n });
-    const out = await t.readWitnessSignals(w, ["out"]);
-    expect([out.out[0], out.out[3], out.out[6]]).toEqual([
+    const { out } = await t.readWitnessSignals(w, ["out"]);
+    if (!Array.isArray(out)) throw new Error("out is not an array signal");
+    expect([out[0], out[3], out[6]]).toEqual([
       0x227e2dbaa88023402a54c72cba701623a724e373d9e10decb6675e40fcfdbc9cn,
       0x056ffe21dbe70aa1bc3bf1596ad8551ee21d872883b6ecf79a82efde880253c2n,
       0x4c67c82c5ff471fa598d8de7b2f1be29a82b80041cfd7631203460af5d395cfen,

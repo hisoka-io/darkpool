@@ -6,6 +6,7 @@ include "sponge.circom";
 include "tags.circom";
 include "jubjub.circom";
 include "note.circom";
+include "gen/mint_core_const.circom";
 
 function mintNoteVersion() { return 1; }
 function paymentParents() { return 2 ** 64; }
@@ -53,8 +54,37 @@ template MintChecks() {
     _ <== note[7];
 }
 
-// assumes k is a SubgroupPoint output; ensures MintChecks, value < 2^128, leaf = H(LEAF, [core, asset_id, value]) for the note's core, ct = (head(note, nk_x) ++ extra) + keystream(ENC, cek, leaf).
-template MintLeaf(EXTRA) {
+// assumes note_version = 1, note_type is 0 or 1 and conditions_hash = 0 (MintChecks under rule 0); ensures core = NoteCore of that note with two permutations: the first of NoteCore's three takes [1, note_type, 0] under a fixed capacity word, so its state is row note_type of mintCoreState(), picked linearly.
+template MintCore() {
+    signal input note[9];
+    signal output core;
+
+    var S[2][4] = mintCoreState();
+    var first[4];
+    for (var j = 0; j < 4; j++) {
+        first[j] = S[0][j] + note[2] * (S[1][j] - S[0][j]);
+    }
+    component mid = Poseidon2Perm();
+    mid.in[0] <== first[0] + note[5];
+    mid.in[1] <== first[1] + note[6];
+    mid.in[2] <== first[2] + note[7];
+    mid.in[3] <== first[3];
+    component last = Poseidon2Perm();
+    last.in[0] <== mid.out[0] + note[8];
+    last.in[1] <== mid.out[1];
+    last.in[2] <== mid.out[2];
+    last.in[3] <== mid.out[3];
+    core <== last.out[0];
+
+    _ <== note[0];
+    _ <== note[1];
+    _ <== note[3];
+    _ <== note[4];
+}
+
+// assumes k is a SubgroupPoint output and RULED is 0 or 1 (compile-time assert); ensures MintChecks with conditions_hash = RULED * rule (rule is not read when RULED = 0), value < 2^128, leaf = H(LEAF, [core, asset_id, value]) for the note's core, ct = (head(note, nk_x) ++ extra) + keystream(ENC, cek, leaf).
+template MintLeaf(EXTRA, RULED) {
+    assert(RULED == 0 || RULED == 1);
     signal input note[9];
     signal input eph_bits[252];
     signal input {subgroup} k[2];
@@ -71,16 +101,21 @@ template MintLeaf(EXTRA) {
     checks.note <== note;
     checks.eph_bits <== eph_bits;
     checks.k <== k;
-    checks.rule <== rule;
+    checks.rule <== RULED * rule;
     eph_x <== checks.eph_x;
     cek <== checks.cek;
     eph_u <== checks.eph_u;
 
     Range(128)(note[4]);
-    component core = NoteCore();
-    core.note <== note;
+    signal core;
+    if (RULED == 1) {
+        core <== NoteCore()(note);
+    } else {
+        core <== MintCore()(note);
+        _ <== rule;
+    }
     component commit = NoteLeaf();
-    commit.core <== core.core;
+    commit.core <== core;
     commit.asset_id <== note[1];
     commit.value <== note[4];
     leaf <== commit.leaf;
@@ -100,7 +135,7 @@ template MintLeaf(EXTRA) {
     ct <== enc.ct;
 }
 
-// assumes k is a SubgroupPoint output and nk_x is the NK.x of the note's owner; ensures MintLeaf with conditions_hash = 0 and no extra word.
+// assumes k is a SubgroupPoint output and nk_x is the NK.x of the note's owner; ensures MintLeaf without a rule (conditions_hash = 0) and no extra word.
 template MintSelf() {
     signal input note[9];
     signal input eph_bits[252];
@@ -110,7 +145,7 @@ template MintSelf() {
     signal output eph_x;
     signal output ct[5];
 
-    component m = MintLeaf(0);
+    component m = MintLeaf(0, 0);
     m.note <== note;
     m.eph_bits <== eph_bits;
     m.k <== k;
@@ -137,7 +172,7 @@ template MintSelfUnderRule() {
     component ruled = NonZero();
     ruled.in <== rule;
 
-    component m = MintLeaf(0);
+    component m = MintLeaf(0, 1);
     m.note <== note;
     m.eph_bits <== eph_bits;
     m.k <== k;
@@ -171,7 +206,7 @@ template MintPartial() {
     eph_x <== checks.eph_x;
     _ <== checks.eph_u;
 
-    component partial = NoteCore();
+    component partial = MintCore();
     partial.note <== note;
     core <== partial.core;
 
@@ -185,7 +220,7 @@ template MintPartial() {
     ct <== enc.ct;
 }
 
-// assumes k is a SubgroupPoint output and MEMO is 0 or 2 (compile-time assert); ensures payee_view has prime order n, owner = AddressOwner of the payee words, parents = 2^64, MintLeaf with conditions_hash = 0, nk_x = payee_nk_x and extra = memo, tag = payee_view[0], cek_wrap = cek + H(WRAP, [([2^251 + 1 + eph_u]payee_view)[0]]).
+// assumes k is a SubgroupPoint output and MEMO is 0 or 2 (compile-time assert); ensures payee_view has prime order n, owner = AddressOwner of the payee words, parents = 2^64, MintLeaf without a rule (conditions_hash = 0), nk_x = payee_nk_x and extra = memo, tag = payee_view[0], cek_wrap = cek + H(WRAP, [([2^251 + 1 + eph_u]payee_view)[0]]).
 template MintPayment(MEMO) {
     assert(MEMO == 0 || MEMO == 2);
     signal input note[9];
@@ -220,7 +255,7 @@ template MintPayment(MEMO) {
     note[5] === payee.owner;
     note[7] === paymentParents();
 
-    component m = MintLeaf(MEMO);
+    component m = MintLeaf(MEMO, 0);
     m.note <== note;
     m.eph_bits <== eph_bits;
     m.k <== k;
