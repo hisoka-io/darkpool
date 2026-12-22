@@ -52,6 +52,23 @@ jobs:
       - name: Witness-injection soundness harnesses
         run: bash scripts/run-forgery-harnesses.sh --reject-only
 
+  circuits-circom:
+    name: Circuits (circom)
+    runs-on: ubuntu-latest
+    env:
+      NO_COLOR: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+          cache: "pnpm"
+      - uses: ./.github/actions/setup-circom
+      - run: pnpm install --frozen-lockfile
+      - name: Build the circuits and run their witness suites
+        run: bash scripts/ci/circom-suite.sh
+
   ts-tests:
     name: TS Tests
     runs-on: ubuntu-latest
@@ -152,6 +169,8 @@ jobs:
           version: v1.3.2
       - name: Run invariant tests (Foundry)
         run: bash scripts/ci/evm-invariant.sh
+      # Proves with the keys of packages/circuits-circom/keys/manifest.json and the prover binary, which are not
+      # in git: this step passes only on a runner that has been given both.
       - name: Fresh-deploy rehearsal on a local anvil chain (must execute, never skip)
         run: bash scripts/ci/evm-rehearsal.sh
       - name: Validate upgrade safety

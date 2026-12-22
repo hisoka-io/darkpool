@@ -1,0 +1,40 @@
+name: Setup circom
+description: Install the pinned circom at ~/.circom/bin/circom from a checksummed release asset.
+
+# The binary is fetched directly and checked against a pinned sha256, the digest GitHub publishes for
+# circom-linux-amd64 on the iden3/circom v2.2.3 release. A version bump changes both inputs together.
+# packages/circuits-circom/scripts/build.mjs and its test harness refuse any other version.
+inputs:
+  version:
+    description: circom version to install
+    required: false
+    default: 2.2.3
+  sha256:
+    description: sha256 of circom-linux-amd64 for that version
+    required: false
+    default: 85342c7ff332d948df7c0c50ecf201e6129349aef550ce873f3c811b79fe53a3
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CIRCOM_VERSION: ${{ inputs.version }}
+        CIRCOM_SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        test "$(uname -s)-$(uname -m)" = "Linux-x86_64" \
+          || { echo "::error::setup-circom pins the x86_64-linux asset only, runner is $(uname -s)-$(uname -m)"; exit 1; }
+        asset="circom-linux-amd64"
+        tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/setup-circom.XXXXXX")"
+        trap 'rm -rf "$tmp"' EXIT
+        curl -fsSL --retry 3 -o "$tmp/$asset" \
+          "https://github.com/iden3/circom/releases/download/v${CIRCOM_VERSION}/${asset}"
+        echo "${CIRCOM_SHA256}  $tmp/$asset" | sha256sum -c - \
+          || { echo "::error::$asset for circom ${CIRCOM_VERSION} does not match the pinned sha256"; exit 1; }
+        mkdir -p "$HOME/.circom/bin"
+        install -m 755 "$tmp/$asset" "$HOME/.circom/bin/circom"
+        got="$("$HOME/.circom/bin/circom" --version)"
+        test "$got" = "circom compiler ${CIRCOM_VERSION}" \
+          || { echo "::error::installed circom reports '$got', want circom compiler ${CIRCOM_VERSION}"; exit 1; }
+        echo "CIRCOM=$HOME/.circom/bin/circom" >> "$GITHUB_ENV"
