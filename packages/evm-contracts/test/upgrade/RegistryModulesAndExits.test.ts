@@ -808,43 +808,210 @@ describe("Verifier registry: exits from one source, modules under the delay floo
     expect((await f.pool.spendContext())[0]).to.equal(standbyAddr);
   });
 
-  it("adopts the standby with no failover running only once its notice has run, and opens no closure", async function () {
-    const f = await loadFixture(deployFixture);
-    const standby = await (
-      await ethers.getContractFactory("Keystore")
-    ).deploy(f.stub, f.stub, KEYSTORE_WINDOW);
-    const standbyAddr = await standby.getAddress();
+  /** Sets `standby`, freezes the kernel and announces the adoption, which executes no earlier than its notice. */
+  async function announcedAdoption(
+    f: Fixture,
+    standby: string,
+    refreshable: boolean,
+  ): Promise<string> {
     await govern(
       f,
       f.registry.interface.encodeFunctionData("setStandbyKeystore", [
-        standbyAddr,
-        true,
+        standby,
+        refreshable,
       ]),
     );
     await freezeKernel(f);
-    const data = f.registry.interface.encodeFunctionData(
+    const adopt = f.registry.interface.encodeFunctionData(
       "adoptStandbyKeystore",
-      [standbyAddr],
+      [standby],
     );
     await govern(
       f,
       f.registry.interface.encodeFunctionData("announce", [
-        ethers.keccak256(data),
+        ethers.keccak256(adopt),
       ]),
     );
+    return adopt;
+  }
+
+  it("adopts a refreshable standby at the pool keystore's root when the notice has run, with the standby's verifiers and window, and opens no closure", async function () {
+    const f = await loadFixture(deployFixture);
+    const templateVerifier = await (
+      await (await ethers.getContractFactory("StubVerifier")).deploy()
+    ).getAddress();
+    const window = 2n * KEYSTORE_WINDOW;
+    const standby = await (
+      await ethers.getContractFactory("Keystore")
+    ).deploy(templateVerifier, templateVerifier, window);
+    const standbyAddr = await standby.getAddress();
+    const data = await announcedAdoption(f, standbyAddr, true);
     await expect(govern(f, data)).to.be.revertedWithCustomError(
       f.registry,
       "AdditionNotReady",
     );
     await time.increase(POST_FREEZE_MIN_DELAY);
+    // A key change during the notice, and a stranger taking a slot on the standby nobody reads yet.
+    await registerOn(f.keystore, 1n);
+    await registerOn(standby as unknown as Keystore, 9n);
+    const liveRoot = await f.keystore.currentRoot();
     const [, , , , , closureBefore] = await poolGuards(f.pool).exitState();
+    const tx = govern(f, data);
+    await expect(tx).to.emit(f.pool, "KeystoreAdopted");
+    const [adoptedAddr] = await f.pool.spendContext();
+    await expect(tx)
+      .to.emit(f.registry, "StandbyKeystoreAdopted")
+      .withArgs(adoptedAddr);
+    expect(adoptedAddr).to.not.equal(standbyAddr);
+    const adopted = await ethers.getContractAt("SeededKeystore", adoptedAddr);
+    expect(await adopted.predecessor()).to.equal(await f.keystore.getAddress());
+    expect(await adopted.seedRoot()).to.equal(liveRoot);
+    expect(await adopted.currentRoot()).to.equal(liveRoot);
+    expect(await adopted.registerVerifier()).to.equal(templateVerifier);
+    expect(await adopted.rotateVerifier()).to.equal(templateVerifier);
+    expect(await adopted.rootWindow()).to.equal(window);
+    const [, , , , , closureAfter] = await poolGuards(f.pool).exitState();
+    expect(closureAfter).to.equal(closureBefore);
+    expect(await f.registry.standbyKeystore()).to.equal(ethers.ZeroAddress);
+  });
+
+  it("adopts the named standby at its own root when it is pinned or an emergency was declared, also while a hard pause runs", async function () {
+    const declare = (f: Fixture) =>
+      f.registry.connect(f.guardian).declareCryptographicEmergency();
+    const pause = (f: Fixture) => f.pool.connect(f.council).hardPause();
+    const cases: [string, boolean, ((f: Fixture) => Promise<unknown>)[]][] = [
+      ["pinned", false, []],
+      ["pinned, hard pause", false, [pause]],
+      ["emergency", true, [declare]],
+      ["emergency, hard pause", true, [declare, pause]],
+    ];
+    for (const [name, refreshable, incident] of cases) {
+      const f = await loadFixture(deployFixture);
+      const standby = await seededStandby(f);
+      const standbyAddr = await standby.getAddress();
+      const seed = await standby.currentRoot();
+      const data = await announcedAdoption(f, standbyAddr, refreshable);
+      await time.increase(POST_FREEZE_MIN_DELAY);
+      await registerOn(f.keystore, 1n);
+      for (const act of incident) await act(f);
+      await expect(govern(f, data), name)
+        .to.emit(f.pool, "KeystoreAdopted")
+        .withArgs(standbyAddr);
+      expect((await f.pool.spendContext())[0], name).to.equal(standbyAddr);
+      expect(await standby.currentRoot(), name).to.equal(seed);
+    }
+  });
+
+  it("refuses to adopt a refreshable standby while a hard pause or a freeze runs, then keeps the key changes of the notice", async function () {
+    const cases: [string, string, (f: Fixture) => Promise<bigint>][] = [
+      [
+        "hard pause",
+        "StandbyRefreshDuringClosure",
+        async (f) => {
+          await f.pool.connect(f.council).hardPause();
+          return (await poolGuards(f.pool).exitState())[5];
+        },
+      ],
+      [
+        "freeze past its episode",
+        "StandbyRefreshDuringFreeze",
+        async (f) => {
+          const frozenUntil = await raiseFreeze(f);
+          const closureEndsAt = (await poolGuards(f.pool).exitState())[5];
+          expect(closureEndsAt + BigInt(DELAY)).to.be.lessThan(frozenUntil);
+          await time.increaseTo(closureEndsAt);
+          return frozenUntil;
+        },
+      ],
+    ];
+    for (const [name, error, incident] of cases) {
+      const f = await loadFixture(deployFixture);
+      const standbyAddr = await (await seededStandby(f)).getAddress();
+      const data = await announcedAdoption(f, standbyAddr, true);
+      await time.increase(POST_FREEZE_MIN_DELAY);
+      await registerOn(f.keystore, 1n);
+      const changed = await f.keystore.currentRoot();
+      const until = await incident(f);
+      await expect(govern(f, data), name)
+        .to.be.revertedWithCustomError(f.registry, error)
+        .withArgs(until);
+      expect(await f.registry.standbyKeystore(), name).to.equal(standbyAddr);
+      await time.increaseTo(until);
+      await govern(f, data);
+      const adopted = await ethers.getContractAt(
+        "SeededKeystore",
+        (await f.pool.spendContext())[0],
+      );
+      expect(await adopted.currentRoot(), name).to.equal(changed);
+    }
+  });
+
+  it("adopts a standby that served a failover as it stands, also after that episode, with the key changes landed on it", async function () {
+    const f = await loadFixture(deployFixture);
+    const standby = await seededStandby(f);
+    const standbyAddr = await standby.getAddress();
+    const data = await announcedAdoption(f, standbyAddr, true);
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await registerOn(f.keystore, 1n);
+    await f.registry.connect(f.council).failoverKeystore();
+    await registerOn(standby as unknown as Keystore, 2n);
+    const served = await standby.currentRoot();
+    const [, , , , , closureEndsAt] = await poolGuards(f.pool).exitState();
+    await time.increaseTo(closureEndsAt);
+    expect((await f.pool.spendContext())[0]).to.equal(
+      await f.keystore.getAddress(),
+    );
     await expect(govern(f, data))
       .to.emit(f.pool, "KeystoreAdopted")
       .withArgs(standbyAddr);
-    const [, , , , , closureAfter] = await poolGuards(f.pool).exitState();
-    expect(closureAfter).to.equal(closureBefore);
-    expect((await f.pool.spendContext())[0]).to.equal(standbyAddr);
-    expect(await f.registry.standbyKeystore()).to.equal(ethers.ZeroAddress);
+    expect(await standby.currentRoot()).to.equal(served);
+  });
+
+  it("refuses the announced adoption once the council refreshed the standby in the notice", async function () {
+    const f = await loadFixture(deployFixture);
+    const standbyAddr = await (await seededStandby(f)).getAddress();
+    const data = await announcedAdoption(f, standbyAddr, true);
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await f.registry.connect(f.council).refreshStandbyKeystore();
+    await expect(govern(f, data))
+      .to.be.revertedWithCustomError(f.registry, "NotStandbyKeystore")
+      .withArgs(standbyAddr, await f.registry.standbyKeystore());
+  });
+
+  it("a restore reads a keystore adopted at the live root: accounts from before and during the notice", async function () {
+    const f = await loadFixture(deployFixture);
+    const tree = await KeystoreTree.create();
+    const before = await registerReal(f.keystore, tree, 3n);
+    const standbyAddr = await (await seededStandby(f)).getAddress();
+    const data = await announcedAdoption(f, standbyAddr, true);
+    const during = await registerReal(f.keystore, tree, 7n);
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await govern(f, data);
+    const [adoptedAddr] = await f.pool.spendContext();
+    const adopted = (await ethers.getContractAt(
+      "SeededKeystore",
+      adoptedAddr,
+    )) as unknown as Keystore;
+    const after = await registerReal(adopted, tree, 11n);
+    const history = await readPoolHistory(ethers.provider, {
+      chainId: (await ethers.provider.getNetwork()).chainId,
+      pool: await f.pool.getAddress(),
+      keystore: await f.keystore.getAddress(),
+      fromBlock: 0,
+      keystoreFromBlock: 0,
+      toBlock: await ethers.provider.getBlockNumber(),
+      keystoreRoot: BigInt(await f.keystore.currentRoot()),
+      maxBlockSpan: 1_000,
+      failoverKeystoreRoot: async (k) =>
+        BigInt(await (await ethers.getContractAt("Keystore", k)).currentRoot()),
+    });
+    expect(baseKeystore(history)).to.equal(adoptedAddr);
+    const restored = await keystoreTreeOf(history, adoptedAddr);
+    expect([3n, 7n, 11n].map((slot) => restored.leaf(slot))).to.deep.equal([
+      before,
+      during,
+      after,
+    ]);
   });
 
   it("the council refreshes the standby from the pool keystore's root at the call, copying the template's code; every other caller is refused", async function () {

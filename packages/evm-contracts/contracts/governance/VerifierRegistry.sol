@@ -660,7 +660,18 @@ contract VerifierRegistry {
         if (!standbyRefreshable) revert StandbyKeystorePinned(standby);
         uint64 declaredAt = cryptographicEmergencySince;
         if (declaredAt != 0) revert StandbyRefreshAfterEmergency(declaredAt);
-        IVerifierSlots p = _boundPool();
+        successor = _reseeded(_boundPool(), standby);
+        standbyKeystore = successor;
+        emit StandbyKeystoreSet(successor);
+    }
+
+    /// @dev A SeededKeystore with `standby`'s verifiers and window, at the root the pool's keystore holds now. Refused
+    ///      while a closure episode or a freeze runs, when that root may be a forged one; no failover runs outside an
+    ///      episode, so the spend keystore is then the pool's own.
+    function _reseeded(
+        IVerifierSlots p,
+        address standby
+    ) private returns (address) {
         (, , , , , uint256 closureEndsAt, ) = p.exitState();
         if (block.timestamp < closureEndsAt)
             revert StandbyRefreshDuringClosure(closureEndsAt);
@@ -669,17 +680,16 @@ contract VerifierRegistry {
             revert StandbyRefreshDuringFreeze(frozenUntil);
         (address base, , , ) = p.spendContext();
         Keystore template = Keystore(standby);
-        successor = address(
-            new SeededKeystore(
-                template.registerVerifier(),
-                template.rotateVerifier(),
-                template.rootWindow(),
-                Keystore(base),
-                Keystore(base).currentRoot()
-            )
-        );
-        standbyKeystore = successor;
-        emit StandbyKeystoreSet(successor);
+        return
+            address(
+                new SeededKeystore(
+                    template.registerVerifier(),
+                    template.rotateVerifier(),
+                    template.rootWindow(),
+                    Keystore(base),
+                    Keystore(base).currentRoot()
+                )
+            );
     }
 
     /// @notice Switch the pool's spends to the standby keystore until the end of the closure episode this starts or
@@ -699,8 +709,16 @@ contract VerifierRegistry {
     }
 
     /// @notice After the pool's kernel freeze, make the standby keystore the pool's spend keystore for good, ending any
-    ///         failover, and withdraw it as the standby. An addition: its calldata, which names the keystore, is
-    ///         announced POST_FREEZE_MIN_DELAY ahead. Before the freeze the keystore changes only through an implementation upgrade. The one exception to
+    ///         failover, and withdraw it as the standby. An addition: its calldata, which names the standby, is
+    ///         announced POST_FREEZE_MIN_DELAY ahead. A refreshable standby is adopted at the root the pool's keystore
+    ///         holds when this executes: the registry deploys a successor with its verifiers and window there, so
+    ///         every key change and registration made during the notice stays; it takes only the standby's verifiers
+    ///         and window, not its code, its predecessor or its seed. While a closure episode or a freeze runs that
+    ///         adoption is refused, and the same call executes after it. The named contract itself is adopted, at its
+    ///         own root and also during an episode or a freeze, when the governor pinned it, when it has served a
+    ///         failover, and once a cryptographic emergency is declared. A refresh of the standby during the notice
+    ///         makes this call revert until the new standby is announced.
+    ///         Before the freeze the keystore changes only through an implementation upgrade. The one exception to
     ///         the shared 72 h exit budget after the freeze: the time from a keystore fault to the council's failover,
     ///         and the cooldowns between failover episodes until the adoption executes.
     function adoptStandbyKeystore(address keystore) external onlyGovernor {
@@ -708,13 +726,21 @@ contract VerifierRegistry {
         address standby = standbyKeystore;
         if (keystore == address(0) || keystore != standby)
             revert NotStandbyKeystore(keystore, standby);
+        IVerifierSlots p = _boundPool();
+        // One that served a failover holds the key changes landed on it then, and the keystore it stood in for may be
+        // the faulty one between two episodes too.
+        if (
+            standbyRefreshable &&
+            standby != failoverSuccessor &&
+            cryptographicEmergencySince == 0
+        ) keystore = _reseeded(p, standby);
         standbyKeystore = address(0);
         standbyRefreshable = false;
         failoverSuccessor = address(0);
         failoverEpisodeEndsAt = 0;
         emit StandbyKeystoreSet(address(0));
         emit StandbyKeystoreAdopted(keystore);
-        _boundPool().setVerifier(KEYSTORE_SLOT, keystore);
+        p.setVerifier(KEYSTORE_SLOT, keystore);
     }
 
     /// @notice Start the post-freeze notice of an addition. `operation` is keccak256 of the calldata the governor will

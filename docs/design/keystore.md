@@ -82,9 +82,9 @@ schedule. After a RECOVER the owner likewise opens its leaf, keeps spending unti
   `H_KS_MSG([chain_id, op, slot, old_leaf, new_leaf])`; its tag separates it from every spend message. Another account's mutation changes the root, never this account's leaves, so a guardian signature survives
   contention and only the proof is redone at the signed time (tested on chain). `chain_id` is a public input the
   contract compares with `block.chainid`. The message binds the chain, and the leaves bind the instance: two
-  keystores hold the same leaf only when one is seeded from the other (section 4), and there re-landing a signed
-  transition on the successor is how honest mutations carry over (the retired instance is no longer read by
-  DarkPool). A fresh deployment of the keystore has different leaves.
+  keystores hold the same leaf only when one is seeded from the other (section 4), and there a signed transition
+  also lands on the successor, a SCHEDULE or a RECOVER within 15 minutes of its signed time (the retired instance is
+  no longer read by DarkPool). A fresh deployment of the keystore has different leaves.
 - **Guardians recover without `acc_secret`.** Rotations read `account_id` from the old leaf; registration alone
   derives it from the slot. Guardians hold `(slot, account_id)` from setup and read the rest from events.
 - **Contest semantics.** Every pending key, scheduled or recovered, waits 48 h, and the live spend key may cancel
@@ -135,7 +135,7 @@ signature carries over, and one mutation lands per block.
   `eta - 15 min` whatever W is, because of the supersession bound above.
 - **Contention and censorship.** Every mutation advances the one root, so a funded party can make a chosen mutation
   revert by landing another one ahead of it in the same block: a registration into a fresh slot or a rotation of its
-  own account, about 805k to 834k gas per block held (section 9). The cost scales with the target chain: that gas at its gas price in every block, so a chain
+  own account, 293k to 343k gas per block held (section 9). The cost scales with the target chain: that gas at its gas price in every block, so a chain
   with 2-second blocks takes six times the blocks of a 12-second chain for the same hold. Spends and exits stay open
   throughout: a spend proof dated while its root was current stays valid for W
   after that root is superseded and the current root never expires, so the 72 h exit rule holds under censorship.
@@ -162,9 +162,8 @@ signature carries over, and one mutation lands per block.
   recovery, and `pendingEta` is when it takes over; the owner answers with a CANCEL (`op = 2`) before
   `pendingEta - 15 min`. Global: one `LeafWritten` per block from slots the watcher does not recognise, sustained
   while its own mutation reverts with `StaleKeystoreRoot`, is contention on the single root; its cost to the sender
-  is about 805k to 834k gas per block (section 9), and it delays account control only, since spends
-  and exits keep
-  the current and recent roots.
+  is 293k to 343k gas per block (section 9), and it delays account control only, since spends and exits keep the
+  current and recent roots.
 
 ## 4. Funds stay spendable, and recovery works through any pause
 
@@ -203,6 +202,35 @@ signature carries over, and one mutation lands per block.
   After the kernel freeze an implementation upgrade can no longer repoint the pool, so the governor adopts that
   standby for good through the registry's `adoptStandbyKeystore`, again announced 30 days ahead; the adoption ends a
   running failover.
+- **Which root an adoption takes.** A refreshable standby is adopted at the root the pool's keystore holds when the
+  adoption executes: the registry deploys a successor with the standby's verifiers and window there, so every
+  registration, rotation, recovery and cancel of the 30 days stays in force and each slot keeps its account. While a
+  closure episode or a freeze runs that adoption is refused, and the same timelock call executes once both are over,
+  so a pause or a freeze delays it and never decides which keys are live. The announced contract itself is adopted, at
+  its own root and also during an episode or a freeze, in three cases: the governor pinned it (set it as not
+  refreshable), a cryptographic emergency was ever declared, or that same standby has served a failover, whether or
+  not the episode has ended. A key change the live keystore took after that contract's seed is then absent from it, so
+  a key replaced in that time spends again there and an account registered in that time is missing.
+- **What the governor does after an incident.** The registry cannot tell a forged root from an honest one. With no
+  declaration, no failover and no pin, an adoption takes the live root as soon as a pause or a freeze is over; and a
+  refreshable standby set after another one served a failover is adopted at the live root too. So after any keystore
+  incident the governor sets the standby as not refreshable. It does the same whenever the standby's code, its
+  predecessor or its seed matters: an adoption of a refreshable one keeps only its verifiers and its window, in a
+  SeededKeystore the registry deploys.
+- **What a wallet does while the announced contract will be adopted.** From the announcement of a pinned standby, or
+  from an emergency declaration, the wallet lands on the standby every key change of its account since that contract's
+  seed, the ones made before the announcement or the declaration included, and every later one on both keystores when
+  it makes it. A CANCEL and a SET_RECOVERY keep their signatures while the leaf they rewrite is the one they signed; an
+  earlier SCHEDULE or RECOVER is signed again and waits its 48 hours again there, so the wallet does this at once and
+  not at the end of the notice. A new SCHEDULE or RECOVER takes one signature and one proof per keystore, both inside
+  the 15 minutes around its `now`. An account registered after the seed moves its notes to a key address before the
+  adoption executes, or registers the same slot and secret on the standby.
+- **Gas.** The adoption of a refreshable standby deploys a contract: about 0.76M gas for the timelock's call, against
+  about 0.1M for a pinned one [measured with stub verifiers].
+- **Refreshes during the notice.** The announced call names the standby's address, so a council refresh in the notice
+  makes the call revert and the governor announces the new address for another 30 days. The council therefore refreshes
+  before the announcement and holds further refreshes until the adoption executes, unless it needs a fresher standby
+  for a failover.
 - **The one exception to the 72 h exit budget.** After the kernel freeze, a keystore that starts refusing spends
   holds exits for the time from the fault to the council's failover (detection), and, when the adoption outlasts
   one closure episode, for the cooldowns between failover episodes until it executes. Every hold inside an episode
@@ -218,7 +246,12 @@ signature carries over, and one mutation lands per block.
   fail over to it and adopt it, each addition announced 30 days ahead, the standby set as not refreshable; the seeded
   constructor takes R* while it is recent in the keystore, within W of its supersession, and a governance-vouched
   seed for an older R* is the next keystore milestone); (4) re-land the honest mutations after R* on the
-  successor with their original signatures, which bind leaves, not roots. A root the pool trusts is half of an
+  successor, each account's in order. A CANCEL and a SET_RECOVERY keep their original signatures, which bind leaves,
+  not roots, while the leaf they rewrite is the one they signed. A SCHEDULE and a RECOVER are signed again and wait
+  their 48 hours again: the signed leaf holds `eta = now + 48 h`, and the successor takes a `now` only within 15
+  minutes of the block. Until that new eta the key they replace is live on the successor, so an owner who replaced a
+  key that may have leaked sweeps first (section 7). A registration needs a new proof and no signature. A root the
+  pool trusts is half of an
   account's spend authority: under a forged root, whoever holds `acc_secret`, `nk` and the note blind spends without
   the spend key. That is why only governance, under its delay floors, chooses the keystore the pool trusts, and the
   council's failover reaches only the standby governance announced. The hold from W after the first forged root until
@@ -259,7 +292,7 @@ apart:
 key address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new
 key's address, largest first, about 1M gas each [estimate], racing anyone else who holds the old key. Joining first costs the
 same number of transactions and secures nothing until the last one lands. Account-owned notes rotate in
-place for one mutation (about 0.83M gas) however many notes the account holds, and recover lost or stolen keys through
+place for one mutation (about 343k gas) however many notes the account holds, and recover lost or stolen keys through
 the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new
 identity and keep the sweep for plain-key addresses.
 
@@ -385,9 +418,9 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   beforehand: a fresh registration competes for the same root as the CANCEL.
 - Register before handing out any account address, and show an account address only once its `LeafWritten` event
   is final: an address names a slot through its account, and notes sent to an account whose slot someone else took
-  first stay unspendable. Filling all 2^20 slots takes 2^20 registrations, about $187k at Ethereum L1 prices
-  [estimate] and proportionally less on a cheaper chain; depth 24 multiplies that by 16 for about +317 gates per
-  spend [estimate]. A filled keystore leaves exits and existing accounts as they are; new accounts then register on
+  first stay unspendable. Filling all 2^20 slots takes 2^20 registrations at 293k gas, 3.1e11 gas in all, about $68k
+  at $0.22 per million gas [estimate] and proportionally less on a cheaper chain; depth 24 multiplies that by 16 for
+  about +317 gates per spend [estimate]. A filled keystore leaves exits and existing accounts as they are; new accounts then register on
   a seeded successor of greater depth, the same seeded constructor as the verifier-replacement runbook (section 4).
 - Use a fresh slot and `acc_secret` per chain and per keystore deployment (section 2, registration).
 - To move away from a key that may have leaked, sweep; a SCHEDULE or RECOVER leaves the old key spending until
@@ -412,7 +445,7 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 | -------------------------------------- | ---------------------------------------------------------------------------- |
 | `keystore_register`                    | 11,942 constraints, domain 2^14                                              |
 | `keystore_rotate`                      | 16,349 constraints, domain 2^14 (one Schnorr check)                          |
-| register and rotate transactions       | real proofs, one local rehearsal: register 292,922 gas; rotate about 343,000 |
+| register and rotate transactions       | real proofs: register 292,526 to 292,922 gas; rotate 342,556 to 343,360      |
 | `keystore_rotate` native prove         | 0.8 to 0.9 s in that rehearsal, witness included                             |
 | `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded (measured on the Noir build)        |
 | `Keystore` deployed bytecode           | 2,762 bytes (optimizer runs 1; runs 200 costs 68 bytes and 23 gas more each) |
