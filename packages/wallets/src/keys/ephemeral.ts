@@ -41,7 +41,8 @@ export async function transactionSecrets(
 }
 
 // `output` is the output's position in its circuit's public statement (transfer: payment 0, change 1; split: 0 and 1;
-// withdraw and join: 0), so every output of one transaction has its own index on its side.
+// withdraw and join: 0; a swap side: change 0, received 1, fee 2, under the side's own nullifier), so every output of
+// one transaction has its own index on its side.
 
 /** A payment output's ephemeral also absorbs the payee's `V_d.x`: a rebuilt transaction that spends the same first
  *  input to another payee gets another CEK, so the payee of a failed attempt cannot open the landed payment. */
