@@ -101,9 +101,10 @@ export class SwapOrderError extends Error {
  * What the taker hands the maker (and a solver) to have its order filled, in the taker's own terms: it gives
  * `giveValue` of `giveAssetId` to the maker and receives `wantValue` of `wantAssetId`; fees and change come on top,
  * out of each party's own note. `salt` seals both legs of both sides, so whoever holds it can recognise the fill on
- * chain and, while the taker's side names no partner, fill it; each order draws a fresh one (`newRequestId`).
- * `expiry` is when the taker's side stops settling and `takerNullifier` the note behind it, which the maker's side
- * names as its only partner.
+ * chain and, while the taker's side names no partner, fill it; the taker's wallet draws a fresh one for each order.
+ * Neither side settles after `expiry`. `takerNullifier` is the note behind the taker's side, which the maker's side
+ * names as its only partner, and `complianceX` the compliance key both sides mint under: the pool takes no pair under
+ * two keys.
  */
 export interface SwapOrder {
   readonly giveAssetId: bigint;
@@ -113,6 +114,7 @@ export interface SwapOrder {
   readonly salt: bigint;
   readonly expiry: bigint;
   readonly takerNullifier: bigint;
+  readonly complianceX: bigint;
 }
 
 const TWO_POW_64 = 1n << 64n;
@@ -125,6 +127,11 @@ const TWO_POW_232 = 1n << 232n;
  * it) and the taker's side is still alive at `now`.
  */
 export function assertSwapOrder(order: SwapOrder, now: bigint): void {
+  const given: unknown = order;
+  if (typeof given !== "object" || given === null)
+    throw new SwapOrderError(
+      `${given === null ? "null" : typeof given} is no order`,
+    );
   const word = (name: keyof SwapOrder): bigint => {
     const v: unknown = order[name];
     if (typeof v !== "bigint")
@@ -148,17 +155,19 @@ export function assertSwapOrder(order: SwapOrder, now: bigint): void {
   const salt = word("salt");
   if (salt === 0n)
     throw new SwapOrderError(
-      "salt is zero; an order draws a fresh uniform salt (newRequestId)",
+      "salt is zero; an order draws a fresh uniform salt",
     );
   if (salt < 0n || salt >= FR_MODULUS)
     throw new SwapOrderError(
       `salt 0x${salt.toString(16)} is not a canonical field element`,
     );
-  const nullifier = word("takerNullifier");
-  if (nullifier <= 0n || nullifier >= FR_MODULUS)
-    throw new SwapOrderError(
-      `takerNullifier 0x${nullifier.toString(16)} is not a non-zero canonical field element`,
-    );
+  for (const name of ["takerNullifier", "complianceX"] as const) {
+    const v = word(name);
+    if (v <= 0n || v >= FR_MODULUS)
+      throw new SwapOrderError(
+        `${name} 0x${v.toString(16)} is not a non-zero canonical field element`,
+      );
+  }
   const expiry = word("expiry");
   if (expiry < 0n || expiry >= TWO_POW_64)
     throw new SwapOrderError(`expiry ${expiry} must fit uint64`);

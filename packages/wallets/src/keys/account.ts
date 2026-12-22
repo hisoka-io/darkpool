@@ -676,6 +676,12 @@ export function newRequestId(): bigint {
   return sampleBelowP("request id");
 }
 
+/** A fresh uniform salt in [1, p) for a swap order. Drawn by the wallet, never chosen by its caller: a small or reused
+ *  salt lets anyone find the order's assets and amounts by trying them against its two published legs. */
+export function newSwapSalt(): bigint {
+  return sampleBelowP("swap salt");
+}
+
 /** A group's viewing secrets: keyed by the group's fresh random secret and bound to its key `gpk`, never derived from
  *  a member's seed, so no personal viewing key opens a group. */
 export async function deriveGroupViewing(

@@ -1,6 +1,6 @@
 import { Fr } from "../crypto/fields";
 import { keccak256 } from "ethers";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { newSeededTree } from "../merkle/genesis";
 import type { LeanIMT } from "../merkle/LeanIMT";
 import {
@@ -86,8 +86,10 @@ import {
   type OwnedNote,
   type PoolBinding,
   type SpendChainView,
+  type SwapFill,
   type SwapOpening,
   type SwapOrder,
+  type SwapReproof,
   SwapOrderError,
 } from "../tx";
 import {
@@ -97,6 +99,12 @@ import {
   paymentEphemeral,
   transactionSecrets,
 } from "../keys/ephemeral";
+
+// Calls through, unless a test makes one payment ephemeral collide.
+vi.mock("../keys/ephemeral", async (original) => {
+  const real = await original<typeof import("../keys/ephemeral")>();
+  return { ...real, paymentEphemeral: vi.fn(real.paymentEphemeral) };
+});
 
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -1391,6 +1399,8 @@ describe("spend assembly", () => {
 
   describe("a swap side", () => {
     const MSG_SWAP_SIDE = 0xace46c4a768ee045n;
+    // The first 8 bytes of keccak256("hisoka.howl.swap.leg"), from cast.
+    const SWAP_LEG = 0xe097b4267f60e501n;
     // keccak256(abi.encode(keccak256("hisoka.howl.action.swap"))), from cast.
     const SWAP_ACTION =
       "0x414cb6a30eeb7c3731d2bb7dc4bede099145e6b3077d7e22ca0c9bd8cee1ab50";
@@ -1450,21 +1460,29 @@ describe("spend assembly", () => {
       giveValue: 58n,
       wantAssetId: WANT,
       wantValue: 40n,
-      salt: SALT,
       ...over,
     });
+    const legOf = (assetId: bigint, value: bigint, salt: bigint) =>
+      taggedHash(
+        SWAP_LEG,
+        [assetId, value, salt].map((w) => new Fr(w)),
+      ).then((h) => h.toBigInt());
     const takerSide = (
       over: {
-        terms?: SwapOpening;
+        terms?: SwapOpening | SwapReproof;
         partner?: bigint;
         feeValue?: bigint;
         life?: bigint;
         keystore?: KeystoreView | null;
+        keystoreWindow?: bigint;
       } = {},
     ) =>
       assembleSwapSide({
         spending: alice,
-        settlement,
+        settlement: {
+          ...settlement,
+          keystoreWindow: over.keystoreWindow ?? settlement.keystoreWindow,
+        },
         view: chain.view(),
         keystore: over.keystore === undefined ? held : over.keystore,
         input: takerNote,
@@ -1476,20 +1494,33 @@ describe("spend assembly", () => {
       });
     const makerSide = (
       order: SwapOrder,
-      over: { partner?: bigint; input?: OwnedNote; feeValue?: bigint } = {},
+      over: {
+        partner?: bigint;
+        input?: OwnedNote;
+        feeValue?: bigint;
+        life?: bigint;
+        view?: SpendChainView;
+      } = {},
     ) =>
       assembleSwapSide({
         spending: bob,
         settlement,
-        view: chain.view(),
+        view: over.view ?? chain.view(),
         keystore: null,
         input: over.input ?? makerNote,
         terms: { role: "maker", order },
         ...(over.partner === undefined ? {} : { partner: over.partner }),
         feeValue: over.feeValue ?? 3n,
         solver: bWrap.address,
-        life: 1_800n,
+        life: over.life ?? 1_800n,
       });
+    // The taker's order under the salt the pinned legs were made with, proved as an order it already handed on.
+    const pinnedSide = async () => {
+      const { order } = await takerSide();
+      return takerSide({
+        terms: { role: "taker", order: { ...order, salt: SALT } },
+      });
+    };
 
     beforeAll(async () => {
       const reg = await registerKeystoreAccount(
@@ -1526,7 +1557,7 @@ describe("spend assembly", () => {
     }, 60_000);
 
     it("a taker on a keystore account: its three notes at their places in its own statement, an open order, both legs and the signed side", async () => {
-      const taker = await takerSide();
+      const taker = await pinnedSide();
       const w = taker.witness;
       expect(taker.role).toBe("taker");
       expect(w.spend.keystore.isAccount).toBe(true);
@@ -1589,6 +1620,7 @@ describe("spend assembly", () => {
         salt: SALT,
         expiry: NOW + 3_600n,
         takerNullifier: taker.nullifier,
+        complianceX: chain.view().compliance.x,
       });
       expect([taker.giveLeg, taker.wantLeg]).toEqual([
         LEG_ASSET_58,
@@ -1622,7 +1654,7 @@ describe("spend assembly", () => {
     });
 
     it("a maker fills the order: crossed legs under the order's salt, the taker's nullifier as its partner by default", async () => {
-      const taker = await takerSide();
+      const taker = await pinnedSide();
       const maker = await makerSide(taker.order);
       const w = maker.witness;
       expect(maker.role).toBe("maker");
@@ -1679,7 +1711,7 @@ describe("spend assembly", () => {
           named,
           await sideMessage(
             named,
-            [LEG_ASSET_58, LEG_WANT_40],
+            [named.giveLeg, named.wantLeg],
             maker.nullifier,
             boundOf(named, NOW + 3_600n),
           ),
@@ -1707,11 +1739,20 @@ describe("spend assembly", () => {
         [{ salt: "0x5a17" }, /salt is string, not a bigint/],
         [{ giveValue: 58 }, /giveValue is number, not a bigint/],
         [{ expiry: undefined }, /expiry is undefined, not a bigint/],
+        [{ complianceX: 0n }, /complianceX 0x0 is not a non-zero/],
+        [{ complianceX: FR_MODULUS }, /complianceX 0x[0-9a-f]+ is not/],
+        [{ complianceX: undefined }, /complianceX is undefined, not a big/],
       ];
       for (const [over, message] of bad) {
         const broken = { ...order, ...over } as SwapOrder;
         expect(() => assertSwapOrder(broken, NOW)).toThrow(SwapOrderError);
         expect(() => assertSwapOrder(broken, NOW)).toThrow(message);
+        await expect(makerSide(broken)).rejects.toThrow(AssemblyError);
+      }
+      for (const none of [null, undefined, "order", 7n]) {
+        const broken = none as unknown as SwapOrder;
+        expect(() => assertSwapOrder(broken, NOW)).toThrow(SwapOrderError);
+        expect(() => assertSwapOrder(broken, NOW)).toThrow(/is no order/);
         await expect(makerSide(broken)).rejects.toThrow(AssemblyError);
       }
       expect(() => assertSwapOrder(order, NOW)).not.toThrow();
@@ -1720,9 +1761,10 @@ describe("spend assembly", () => {
     });
 
     it("refuses a side the pool or the circuit would refuse", async () => {
-      await expect(takerSide({ terms: open({ salt: 0n }) })).rejects.toThrow(
-        /swap assembly: swap order: salt is zero/,
-      );
+      const { order: handed } = await takerSide();
+      await expect(
+        takerSide({ terms: { role: "taker", order: { ...handed, salt: 0n } } }),
+      ).rejects.toThrow(/swap assembly: swap order: salt is zero/);
       await expect(
         takerSide({ terms: open({ wantAssetId: ASSET }) }),
       ).rejects.toThrow(/gives and wants one asset/);
@@ -1743,7 +1785,11 @@ describe("spend assembly", () => {
       await expect(takerSide({ life: 21_601n })).rejects.toThrow(
         /life 21601 s must be in \(0, keystore window 21600 s\]/,
       );
+      expect((await takerSide({ life: 21_600n })).expiry).toBe(NOW + 21_600n);
       await expect(takerSide({ life: 0n })).rejects.toThrow(/life 0 s/);
+      await expect(takerSide({ keystoreWindow: 0n, life: 1n })).rejects.toThrow(
+        /life 1 s must be in \(0, keystore window 0 s\]/,
+      );
       await expect(takerSide({ keystore: null })).rejects.toThrow(
         /pass the keystore view/,
       );
@@ -1773,6 +1819,121 @@ describe("spend assembly", () => {
       await expect(
         makerSide({ ...taker.order, takerNullifier: own.nullifier }),
       ).rejects.toThrow(/one note cannot stand behind both sides/);
+    });
+
+    it("draws each order's salt itself: two orders on one note and one set of terms share no leg", async () => {
+      const [x, y] = [await takerSide(), await takerSide()];
+      for (const side of [x, y]) {
+        const { salt } = side.order;
+        // A uniform salt falls below 2^128 once in 2^127 orders.
+        expect(salt > 1n << 128n && salt < FR_MODULUS).toBe(true);
+        expect(side.witness.salt).toBe(salt);
+        expect([side.giveLeg, side.wantLeg]).toEqual([
+          await legOf(ASSET, 58n, salt),
+          await legOf(WANT, 40n, salt),
+        ]);
+      }
+      expect(new Set([x.giveLeg, x.wantLeg, y.giveLeg, y.wantLeg]).size).toBe(
+        4,
+      );
+      // A salt a caller slips in past the types is not used.
+      const slipped = { ...open(), salt: SALT };
+      expect((await takerSide({ terms: slipped })).order.salt).not.toBe(SALT);
+    });
+
+    it("a taker proves an order it handed on again: the same legs and notes, for the maker's fill it already has, and no other note's order", async () => {
+      const first = await takerSide();
+      const fill = await makerSide(first.order);
+      const again = await takerSide({
+        terms: { role: "taker", order: first.order },
+        life: 21_600n,
+      });
+      expect(again.order).toEqual(first.order);
+      expect([again.giveLeg, again.wantLeg]).toEqual([
+        fill.wantLeg,
+        fill.giveLeg,
+      ]);
+      expect(again.nullifier).toBe(fill.partner);
+      expect(again.witness.change.note).toEqual(first.witness.change.note);
+      expect(again.witness.received.note).toEqual(first.witness.received.note);
+      // Never past the expiry the maker was told.
+      expect(again.expiry).toBe(first.order.expiry);
+      const shorter = await takerSide({
+        terms: { role: "taker", order: first.order },
+        life: 60n,
+      });
+      expect(shorter.expiry).toBe(NOW + 60n);
+      await expect(
+        takerSide({
+          terms: {
+            role: "taker",
+            order: { ...first.order, takerNullifier: fill.nullifier },
+          },
+        }),
+      ).rejects.toThrow(/the order was opened on another note/);
+    });
+
+    it("a maker's side never outlives the order it fills", async () => {
+      const { order } = await takerSide({ life: 600n });
+      const maker = await makerSide(order, { life: 21_600n });
+      expect(maker.expiry).toBe(NOW + 600n);
+      expect(maker.boundParamsHash).toBe(boundOf(maker, NOW + 600n));
+      expect((await makerSide(order, { life: 599n })).expiry).toBe(NOW + 599n);
+      await expect(makerSide(order, { life: 21_601n })).rejects.toThrow(
+        /life 21601 s must be in/,
+      );
+    });
+
+    it("both sides of an order mint under the compliance key it names", async () => {
+      const { order } = await takerSide();
+      const rotated = await fixedBase(0xb0b5n);
+      const ring = ComplianceKeyRing.from([
+        { version: 1n, key: chain.view().compliance },
+        { version: 2n, key: rotated },
+      ]);
+      const after = { ...chain.view(), compliance: rotated, ring };
+      const terms: SwapFill = { role: "maker", order };
+      await expect(makerSide(terms.order, { view: after })).rejects.toThrow(
+        /the order is under compliance key 0x[0-9a-f]+, this side under 0x/,
+      );
+      // The overlap: the pool still takes the key before, and the maker mints under it.
+      const followed = await makerSide(order, {
+        view: { ...after, compliance: ring.byX(order.complianceX) },
+      });
+      expect(followed.witness.fee.note.cMintX).toBe(order.complianceX);
+    });
+
+    it("refuses two notes of one side under one ephemeral or its negative, before anything is signed", async () => {
+      const sign = vi.spyOn(alice, "sign");
+      const { witness } = await takerSide();
+      sign.mockClear();
+      for (const shared of [
+        witness.change.eph,
+        witness.received.eph,
+        GRUMPKIN_ORDER - witness.received.eph,
+      ]) {
+        vi.mocked(paymentEphemeral).mockResolvedValueOnce(shared);
+        await expect(takerSide()).rejects.toThrow(/share one CEK/);
+      }
+      expect(sign).not.toHaveBeenCalled();
+      sign.mockRestore();
+    });
+
+    it("lets a side leave for a remote prover only as any other spend: short-lived, and an account's secret by consent", async () => {
+      const accountHeld = await takerSide({ life: 600n });
+      expect(() => assertWitnessDelegable(accountHeld, NOW, 599n)).toThrow(
+        DelegationError,
+      );
+      expect(() => assertWitnessDelegable(accountHeld, NOW, 600n)).toThrow(
+        /carries its acc_secret/,
+      );
+      expect(() =>
+        assertWitnessDelegable(accountHeld, NOW, 600n, {
+          revealAccountSecret: true,
+        }),
+      ).not.toThrow();
+      const keyHeld = await makerSide(accountHeld.order);
+      expect(() => assertWitnessDelegable(keyHeld, NOW, 600n)).not.toThrow();
     });
   });
 });

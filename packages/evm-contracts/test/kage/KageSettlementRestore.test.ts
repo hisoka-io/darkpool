@@ -426,7 +426,6 @@ describe("Kage settlement restored from the seed and the chain", function () {
       keystoreWindow: REAL_KEYSTORE_WINDOW,
     };
     const { view, ks } = await chainView();
-    const SALT = 0x7a1e5a17n;
     const common = {
       spending,
       settlement,
@@ -443,7 +442,6 @@ describe("Kage settlement restored from the seed and the chain", function () {
         giveValue: 58n,
         wantAssetId: chain.assetB,
         wantValue: 50n,
-        salt: SALT,
       },
       feeValue: 2n,
     });
@@ -473,7 +471,7 @@ describe("Kage settlement restored from the seed and the chain", function () {
         (
           await taggedHash(
             BigInt(ethers.dataSlice(ethers.id("hisoka.howl.swap.leg"), 0, 8)),
-            [assetId, value, SALT].map((w) => new Fr(w)),
+            [assetId, value, taker.order.salt].map((w) => new Fr(w)),
           )
         ).toBigInt(),
         32,

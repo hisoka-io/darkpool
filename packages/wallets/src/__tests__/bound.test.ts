@@ -171,6 +171,31 @@ describe("bound parameters and the statement context words", () => {
     );
   });
 
+  // keccak256(abi.encode(keccak256("hisoka.howl.bound"), 1, pool, 7, module, 1900000600,
+  // keccak256(abi.encode(keccak256("hisoka.howl.action.swap"))), RECORD_DATA_HASH)) mod r, from cast.
+  it("binds a swap side to its circuit, the settlement module as submitter, its expiry and its record, as KageSettlement rebuilds it", () => {
+    const side = {
+      chainId: 1n,
+      pool: POOL,
+      circuitId: 7n,
+      submitter: "0x00000000000000000000000000000000000000fe",
+      expiry: 1_900_000_600n,
+      actionParams: swapActionParams(),
+      dataHash: RECORD_DATA_HASH,
+    };
+    const pinned =
+      0x34fdfa5841a55191eac2dc8d46c4b046a994387f19bd03963647a1e18b1a9208n;
+    expect(boundParamsHash(side)).toBe(pinned);
+    const moved = [
+      { ...side, submitter: POOL },
+      { ...side, circuitId: 8n },
+      { ...side, chainId: 2n },
+      { ...side, expiry: 1_900_000_601n },
+      { ...side, dataHash: RECORD_DATA_HASH.replace(/2$/, "3") },
+    ].map(boundParamsHash);
+    expect(new Set([pinned, ...moved]).size).toBe(6);
+  });
+
   it("gives deposit, transfer, join and split their own domain word as action parameters, and no other circuit a default", () => {
     expect(plainActionParams(0n)).toBe(KAT.plainActionParams.deposit);
     expect(plainActionParams(2n)).toBe(KAT.plainActionParams.transfer);

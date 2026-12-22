@@ -408,10 +408,9 @@ describe("a side the wallet assembles", () => {
           giveValue: 58n,
           wantAssetId: ASSET_B,
           wantValue: 50n,
-          salt: 0x5a17an,
         },
         feeValue: 2n,
-        life: 3_600n,
+        life: 7_200n,
       });
       const maker = await assembleSwapSide({
         ...common,
@@ -461,6 +460,27 @@ describe("a side the wallet assembles", () => {
       expect(a.publicInputs[AT.nullifier]).not.toBe(
         b.publicInputs[AT.nullifier],
       );
+
+      // An hour on, the taker proves its order again: the fill it already has still pairs with it.
+      const again = await assembleSwapSide({
+        ...common,
+        view: {
+          ...view,
+          keystore: { root: ks.root(), currentAt: NOW + 3_600n },
+        },
+        spending: alice,
+        input: takerNote,
+        terms: { role: "taker", order: taker.order },
+        feeValue: 2n,
+        life: 7_200n,
+      });
+      expect(again.expiry).toBe(NOW + 7_200n);
+      const c = await proveSwapSide(again.witness);
+      expect(c.publicInputs).toEqual(predicted(again));
+      expect(c.publicInputs[AT.timeWord]).not.toBe(a.publicInputs[AT.timeWord]);
+      for (const i of [AT.nullifier, AT.giveLeg, AT.wantLeg, AT.complianceX])
+        expect(c.publicInputs[i]).toBe(a.publicInputs[i]);
+      expect(await verifyProof(CIRCUIT, c)).toBe(true);
 
       // The circuit checks the signature over the side's words: a side signed for one partner proves for no other.
       const other = proveSwapSide({ ...maker.witness, partner: 0n });

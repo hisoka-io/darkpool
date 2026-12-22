@@ -48,6 +48,7 @@ import {
   mulBaseModOrder,
   newGroupSecret,
   newRequestId,
+  newSwapSalt,
   SpendingKey,
   subPoints,
   tagOf,
@@ -756,8 +757,8 @@ describe("key tree", () => {
     expect(tweakResponse(GRUMPKIN_ORDER + 4n, 1n, 3n)).toBe(7n);
   });
 
-  it("draws request ids and group secrets across the whole field, never zero or out of range", () => {
-    for (const draw of [newRequestId, newGroupSecret]) {
+  it("draws request ids, swap salts and group secrets across the whole field, never zero or out of range", () => {
+    for (const draw of [newRequestId, newSwapSalt, newGroupSecret]) {
       const drawn = Array.from({ length: 64 }, () => draw());
       expect(drawn.every((v) => v > 0n && v < FR_MODULUS)).toBe(true);
       expect(drawn.some((v) => v >= 1n << 254n)).toBe(true);

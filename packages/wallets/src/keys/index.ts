@@ -29,6 +29,7 @@ export {
   KeyTreeError,
   newGroupSecret,
   newRequestId,
+  newSwapSalt,
   type RecoveryKey,
   type RecoveryKeyUses,
   type RecoverySignature,

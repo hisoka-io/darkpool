@@ -58,6 +58,7 @@ import {
   incomingViewingKey,
   type IssuedAddress,
   KeyTreeError,
+  newSwapSalt,
   type SpendingKey,
 } from "../keys/account.js";
 import {
@@ -1337,7 +1338,7 @@ export async function assembleAdaptorSpend(
   };
 }
 
-/** What both sides of one Kage settlement sign alike (the prover's `SwapSettlementContext`). */
+/** What both sides of one Kage settlement sign alike. */
 export interface SwapSettlementWords {
   readonly chainId: bigint;
   readonly pool: string;
@@ -1382,17 +1383,25 @@ export interface SwapSideWitness {
  *  same statement and the pool takes them in either order. */
 export type SwapRole = "taker" | "maker";
 
-/** A taker's own terms: it gives `giveValue` of its input's asset and receives `wantValue` of `wantAssetId`, under a
- *  salt drawn fresh for this order (`newRequestId`). */
+/** A taker's own terms: it gives `giveValue` of its input's asset and receives `wantValue` of `wantAssetId`. The
+ *  assembler draws the order's salt. */
 export interface SwapOpening {
   readonly role: "taker";
   readonly giveValue: bigint;
   readonly wantAssetId: bigint;
   readonly wantValue: bigint;
-  readonly salt: bigint;
 }
 
-/** A maker's fill of the order a taker handed it: it gives what the order wants and receives what the order gives. */
+/** A taker's order proved again as it was handed on, on the same note: a fresh root or proof time for an order whose
+ *  maker keeps the fill it already has. */
+export interface SwapReproof {
+  readonly role: "taker";
+  readonly order: SwapOrder;
+}
+
+/** A maker's fill of the order a taker handed it: it gives what the order wants and receives what the order gives.
+ *  The assembler sees one input note, so a wallet that also opens orders compares `order.takerNullifier` with its own
+ *  notes before it fills: its own order handed back to it settles, and costs it both fees. */
 export interface SwapFill {
   readonly role: "maker";
   readonly order: SwapOrder;
@@ -1422,12 +1431,14 @@ export interface AssembledSwapSide {
  * One party's side of a Kage swap. A taker gives `giveValue` of `input`'s asset and receives `wantValue` of
  * `wantAssetId`; a maker gives what the order wants out of `input` and receives what the order gives. The fee of
  * `feeValue` goes to `solver` in the input's asset, on top of what the side gives, and the rest of the input is the
- * change. Both legs are sealed with the order's salt, which must be non-zero. `partner` is the only nullifier this
- * side settles with: a taker's order is open to anyone who holds it unless it names one, and a maker's fill names the
- * order's taker unless `partner` is passed as zero, which leaves the fill usable against any later order with the
- * same terms and salt. `life` is how long the side stays valid after its proof time, at most the keystore window. An
- * account-held input spends under the account's live keystore key, and its notes keep the account's owner tag under
- * fresh blinds, as every self output of an account spend does.
+ * change. Both legs are sealed with the order's salt, which must be non-zero. `partner` is the only nullifier this side
+ * settles with: a taker's order is open to anyone who holds it unless it names one, and a maker's fill names the
+ * order's taker unless `partner` is passed as zero, which leaves the fill usable against any later order with the same
+ * terms and salt. `life` is how long the side stays valid after its proof time, at most the keystore window; a side
+ * built from an order that was handed on never outlives that order, and mints under the compliance key the order names
+ * (`view.compliance`, the current key or the one before it during its overlap). An account-held input spends under the
+ * account's live keystore key, and its notes keep the account's owner tag under fresh blinds, as every self output of
+ * an account spend does.
  */
 export async function assembleSwapSide(args: {
   spending: SpendingKey;
@@ -1435,7 +1446,7 @@ export async function assembleSwapSide(args: {
   view: SpendChainView;
   keystore: KeystoreView | null;
   input: OwnedNote;
-  terms: SwapOpening | SwapFill;
+  terms: SwapOpening | SwapReproof | SwapFill;
   partner?: bigint;
   feeValue: bigint;
   solver: PaymentAddress;
@@ -1467,19 +1478,20 @@ export async function assembleSwapSide(args: {
   );
   const inWitness = await inputWitness(circuit, view, input);
   const nf = await ownedNullifier(fvk, settlement.chainId, input, cMint);
-  const expiry = time.now + args.life;
+  const lifeEnd = time.now + args.life;
   const assetId = input.note.assetId;
   const order: SwapOrder =
-    terms.role === "maker"
+    "order" in terms
       ? terms.order
       : {
           giveAssetId: assetId,
           giveValue: terms.giveValue,
           wantAssetId: terms.wantAssetId,
           wantValue: terms.wantValue,
-          salt: terms.salt,
-          expiry,
+          salt: newSwapSalt(),
+          expiry: lifeEnd,
           takerNullifier: nf,
+          complianceX: view.compliance.x,
         };
   try {
     assertSwapOrder(order, time.now);
@@ -1488,7 +1500,18 @@ export async function assembleSwapSide(args: {
       throw new AssemblyError(circuit, err.message);
     throw err;
   }
+  if (order.complianceX !== view.compliance.x)
+    throw new AssemblyError(
+      circuit,
+      `the order is under compliance key 0x${order.complianceX.toString(16)}, this side under 0x${view.compliance.x.toString(16)}; the pool takes a pair under one key, so mint under the order's key while the pool accepts it, or have the taker open a new order`,
+    );
+  const expiry = order.expiry < lifeEnd ? order.expiry : lifeEnd;
   const maker = terms.role === "maker";
+  if (!maker && order.takerNullifier !== nf)
+    throw new AssemblyError(
+      circuit,
+      "the order was opened on another note than this side's input",
+    );
   if (maker && order.takerNullifier === nf)
     throw new AssemblyError(
       circuit,
@@ -1641,30 +1664,33 @@ export class DelegationError extends Error {
  * account-held witness leaves only when the caller passes `revealAccountSecret: true`.
  */
 export function assertWitnessDelegable(
-  assembled: Assembled<
-    | DepositWitness
-    | WithdrawWitness
-    | TransferWitness
-    | SplitWitness
-    | JoinWitness
-  >,
+  assembled:
+    | Assembled<
+        | DepositWitness
+        | WithdrawWitness
+        | TransferWitness
+        | SplitWitness
+        | JoinWitness
+      >
+    | AssembledSwapSide,
   now: bigint,
   maxLifetime: bigint,
   consent: { readonly revealAccountSecret?: boolean } = {},
 ): void {
   try {
-    assertDelegable({ expiry: assembled.context.expiry }, now, maxLifetime);
+    const { expiry } = "context" in assembled ? assembled.context : assembled;
+    assertDelegable({ expiry }, now, maxLifetime);
   } catch (err) {
     if (err instanceof BoundParamsError) throw new DelegationError(err.message);
     throw err;
   }
   const w = assembled.witness;
+  const spend = "spender" in w ? w.spender : "spend" in w ? w.spend : undefined;
   if (
-    "spender" in w &&
-    w.spender.keystore.isAccount &&
+    spend?.keystore.isAccount === true &&
     consent.revealAccountSecret !== true
   )
     throw new DelegationError(
-      `the witness spends a note of keystore account 0x${w.spender.keystore.leaf.accountId.toString(16)} and carries its acc_secret; prove it on the wallet's own device, or pass revealAccountSecret to accept that the prover can spend the account's notes with its live key`,
+      `the witness spends a note of keystore account 0x${spend.keystore.leaf.accountId.toString(16)} and carries its acc_secret; prove it on the wallet's own device, or pass revealAccountSecret to accept that the prover can spend the account's notes with its live key`,
     );
 }
