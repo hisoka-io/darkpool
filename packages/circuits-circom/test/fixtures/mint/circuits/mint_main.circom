@@ -45,6 +45,34 @@ template MintSelfMain() {
     ct <== m.ct;
 }
 
+// assumes nothing; ensures k has prime order n and MintLeaf(0, 0) on that key with a caller's rule word.
+template MintLeafRuleMain() {
+    signal input note[9];
+    signal input eph_bits[252];
+    signal input k[2];
+    signal input k_eighth[2];
+    signal input nk_x;
+    signal input rule;
+    signal output leaf;
+    signal output eph_x;
+    signal output ct[5];
+
+    component key = SubgroupPoint();
+    key.p <== k;
+    key.eighth <== k_eighth;
+    component m = MintLeaf(0, 0);
+    m.note <== note;
+    m.eph_bits <== eph_bits;
+    m.k <== key.out;
+    m.rule <== rule;
+    m.nk_x <== nk_x;
+    leaf <== m.leaf;
+    eph_x <== m.eph_x;
+    ct <== m.ct;
+    _ <== m.cek;
+    _ <== m.eph_u;
+}
+
 // assumes nothing; ensures k has prime order n and MintSelfUnderRule on that key.
 template MintSelfUnderRuleMain() {
     signal input note[9];

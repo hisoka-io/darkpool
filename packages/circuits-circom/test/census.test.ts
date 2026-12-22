@@ -16,6 +16,10 @@ const TAG_SOURCES = [
   "lib/spend.circom: signal output {subgroup} ak_sub[2];",
 ];
 const TAGGED_INPUT = /^signal input \{subgroup\} \w+\[2\];$/;
+const CORE_USES = [
+  "lib/mint.circom: MintLeaf: checks.rule <== RULED * rule;",
+  "lib/mint.circom: MintPartial: checks.rule <== 0;",
+];
 
 function sources(root: string): Map<string, string> {
   const found = new Map<string, string>();
@@ -55,6 +59,25 @@ function tagSources(root: string): string[] {
     }
   }
   return lines.sort();
+}
+
+/** Every template that instantiates MintCore, with the rule word it gives MintChecks, as "<file>: <template>: <line>". */
+function coreUses(root: string): string[] {
+  const uses: string[] = [];
+  for (const [name, text] of sources(root)) {
+    for (const body of text.split(/^template /m).slice(1)) {
+      const template = body.slice(0, body.indexOf("("));
+      if (template === "MintCore" || !/\bMintCore\(/.test(body)) continue;
+      const rules = body
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => /^\w+\.rule <== /.test(line));
+      uses.push(
+        `${name}: ${template}: ${rules.join(" ") || "no MintChecks rule"}`,
+      );
+    }
+  }
+  return uses.sort();
 }
 
 describe("census of the circuit sources", () => {
@@ -125,6 +148,43 @@ describe("census of the circuit sources", () => {
     expect(tagSources(signal)).toEqual(
       [...TAG_SOURCES, "withdraw.circom: signal {subgroup} free[2];"].sort(),
     );
+  });
+
+  it("uses MintCore only behind MintChecks under rule 0, in MintLeaf and MintPartial", () => {
+    expect(coreUses(CIRCUITS)).toEqual(CORE_USES);
+    expect(sources(CIRCUITS).get("lib/mint.circom")).toContain(
+      "core <== MintCore()(note);\n        rule === 0;",
+    );
+  });
+
+  it("notices a third use of MintCore, and one whose MintChecks takes another rule word", () => {
+    const third = planted(
+      "core_third",
+      "lib/spend.circom",
+      "signal core <== NoteCore()(note);",
+      "signal core <== MintCore()(note);",
+    );
+    expect(coreUses(third)).toEqual(
+      [...CORE_USES, "lib/spend.circom: OpenInput: no MintChecks rule"].sort(),
+    );
+    const ruled = planted(
+      "core_ruled",
+      "lib/mint.circom",
+      "checks.rule <== 0;",
+      "checks.rule <== note[3];",
+    );
+    expect(coreUses(ruled)).toEqual([
+      CORE_USES[0],
+      "lib/mint.circom: MintPartial: checks.rule <== note[3];",
+    ]);
+  });
+
+  it("keeps split inside the 2^15 domain with its public words", () => {
+    const split: { constraintCeiling: number; publicWords: number } =
+      JSON.parse(
+        fs.readFileSync(path.join(PKG, "circuits.json"), "utf8"),
+      ).circuits.find((c: { name: string }) => c.name === "split");
+    expect(split.constraintCeiling + split.publicWords + 1).toBe(2 ** 15);
   });
 
   it("keeps one ceiling per circuit: test/budgets equals circuits.json", () => {

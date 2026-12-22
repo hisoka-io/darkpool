@@ -664,6 +664,21 @@ describe("mint templates refuse every broken check", () => {
     });
   }
 
+  it(
+    "MintLeaf without a rule refuses a rule word from its caller",
+    async () => {
+      const base = baseOf("MintSelf");
+      const leaf = await mainOf("MintLeafRuleMain", []);
+      await leaf.expectPass(
+        { ...signals(base), rule: 0n },
+        outputs(base.outputs),
+      );
+      for (const rule of [1n, 7n, R - 1n])
+        await leaf.expectFail({ ...signals(base), rule });
+    },
+    LONG,
+  );
+
   it("mint.circom holds no hint and sets no tag: it only takes k tagged", () => {
     expect(SOURCE).not.toContain("<--");
     expect(SOURCE.split("{subgroup}").length).toBe(

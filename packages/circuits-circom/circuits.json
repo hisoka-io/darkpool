@@ -22,7 +22,7 @@
       "name": "split",
       "main": "circuits/main/split.circom",
       "publicWords": 22,
-      "constraintCeiling": 33631
+      "constraintCeiling": 32745
     },
     {
       "name": "join",

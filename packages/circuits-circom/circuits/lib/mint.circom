@@ -82,7 +82,7 @@ template MintCore() {
     _ <== note[4];
 }
 
-// assumes k is a SubgroupPoint output and RULED is 0 or 1 (compile-time assert); ensures MintChecks with conditions_hash = RULED * rule (rule is not read when RULED = 0), value < 2^128, leaf = H(LEAF, [core, asset_id, value]) for the note's core, ct = (head(note, nk_x) ++ extra) + keystream(ENC, cek, leaf).
+// assumes k is a SubgroupPoint output and RULED is 0 or 1 (compile-time assert); ensures rule = 0 when RULED = 0, MintChecks with conditions_hash = RULED * rule, value < 2^128, leaf = H(LEAF, [core, asset_id, value]) for the note's core, ct = (head(note, nk_x) ++ extra) + keystream(ENC, cek, leaf).
 template MintLeaf(EXTRA, RULED) {
     assert(RULED == 0 || RULED == 1);
     signal input note[9];
@@ -112,7 +112,7 @@ template MintLeaf(EXTRA, RULED) {
         core <== NoteCore()(note);
     } else {
         core <== MintCore()(note);
-        _ <== rule;
+        rule === 0;
     }
     component commit = NoteLeaf();
     commit.core <== core;

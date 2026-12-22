@@ -68,7 +68,7 @@
         },
         "wasm": {
           "path": "build/deposit/deposit_js/deposit.wasm",
-          "sha256": "e8d61453f52d70d3d56bd8544c4d98a29ed59f9fed884aad35727403aba7d679"
+          "sha256": "279cc9e97c8749c5c1ccb06e097f777306d7ea8e8458afcbab8e64e8843cba95"
         },
         "params0": {
           "path": "keys/deposit/p0.bin",
@@ -121,7 +121,7 @@
         },
         "wasm": {
           "path": "build/join/join_js/join.wasm",
-          "sha256": "12aa3f27652b0d70b45687adb50a5ca91e40d44ae7affd77c280cb0e11cd2061"
+          "sha256": "a12fc2f25341b3435a90405f908939ad60ebc399f75edb208f816a6f94306f4b"
         },
         "params0": {
           "path": "keys/join/p0.bin",
@@ -174,7 +174,7 @@
         },
         "wasm": {
           "path": "build/kage_side/kage_side_js/kage_side.wasm",
-          "sha256": "11b1ea903a9c7d97c38137a0448c27e29b3beaf0f7a513978b6456cf8d74604e"
+          "sha256": "20001c327dd633b8dd6329522fe5deb81e34eeeea38cbdb6f4a2ea60a61ada6b"
         },
         "params0": {
           "path": "keys/kage_side/p0.bin",
@@ -439,7 +439,7 @@
         },
         "wasm": {
           "path": "build/rule_withdraw/rule_withdraw_js/rule_withdraw.wasm",
-          "sha256": "5c44e76a00766ea7b04dc16d5adab5f630c3b657ede7165abeaa4235747276ad"
+          "sha256": "68355078bf457ecb1ef5625de9c7df73cf1c774a5716867871d71cc8651fda64"
         },
         "params0": {
           "path": "keys/rule_withdraw/p0.bin",
@@ -492,7 +492,7 @@
         },
         "wasm": {
           "path": "build/split/split_js/split.wasm",
-          "sha256": "f22d0082dd2dd85229778b75b94661711b90ecbe66fd1071446959b59c6e5845"
+          "sha256": "aa7c9175bac9d38a7f65b8f906e980c2052ec7e3da4c11d64fefc4129c5adf98"
         },
         "params0": {
           "path": "keys/split/p0.bin",
@@ -545,7 +545,7 @@
         },
         "wasm": {
           "path": "build/transfer/transfer_js/transfer.wasm",
-          "sha256": "8fa8b8c62d9f9b52a27a07d1cb7846482d4dd7bb12c91f98f4e7c2e680243955"
+          "sha256": "b6aaf06eae371eb450fbdd22b4fcdc1a189f1595b444ee8624fea0092037e338"
         },
         "params0": {
           "path": "keys/transfer/p0.bin",
@@ -598,7 +598,7 @@
         },
         "wasm": {
           "path": "build/withdraw/withdraw_js/withdraw.wasm",
-          "sha256": "772df6ba7942f0c8593df9f0081c4be4101d081de0687362a43ce1ce0a298801"
+          "sha256": "b028880bcd744106bec823303fb87dad9b7477e952e07c0b1ce6ff5e865c6c3f"
         },
         "params0": {
           "path": "keys/withdraw/p0.bin",
