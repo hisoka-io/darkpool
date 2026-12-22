@@ -42,6 +42,7 @@ import {
   type OutputRow,
   type PaymentOutputRow,
   type PoolHistory,
+  settlementPartyRows,
 } from "./history.js";
 import {
   type HeldApartRow,
@@ -303,10 +304,21 @@ export async function viewTransaction(
       `no action in the history spends 0x${exp.anchor.toString(16)} as its anchor; read the history through the transaction's block`,
     );
   const settle = history.actions[action].circuit === "settle";
+  const partyPosition = new Map(
+    settlementPartyRows(history.actions[action], exp.anchor).map((p) => [
+      p.row.leafIndex,
+      p.position,
+    ]),
+  );
+  // A row's place in the exporting party's statement: in a settlement, only among the rows that party minted.
+  const positionOf = (row: OutputRow): bigint | undefined =>
+    settle ? partyPosition.get(row.leafIndex) : row.position;
   const ephemeralsOf = async (row: OutputRow): Promise<bigint[]> => {
+    const position = positionOf(row);
+    if (position === undefined) return [];
     switch (row.kind) {
       case "self":
-        return [await changeEphemeral(exp.secrets, row.position)];
+        return [await changeEphemeral(exp.secrets, position)];
       case "completed":
         return Promise.all(
           Array.from({ length: MAX_COMPLETION_CORES }, (_, k) =>
@@ -317,7 +329,7 @@ export async function viewTransaction(
       case "fee":
         return Promise.all(
           exp.payees
-            .filter((p) => p.position === row.position)
+            .filter((p) => p.position === position)
             .map((p) =>
               paymentEphemeral(exp.secrets, p.position, p.payeeViewX),
             ),

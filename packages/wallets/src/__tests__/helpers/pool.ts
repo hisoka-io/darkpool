@@ -757,9 +757,10 @@ export class SimulatedPool {
   }
 
   /**
-   * A Kage settlement: the taker gives `give` of its note's asset (its fee included) for `received` of the maker's;
-   * each party's notes come from its own seed and nullifier (`settleSide`), each fee is paid to `solver`, and the
-   * module's party records (maker first, as the module emits them) ride with the action.
+   * A Kage pair settlement: the taker gives `give` of its note's asset (its fee included) for `received` of the
+   * maker's; each party's notes come from its own seed and nullifier (`settleSide`) and each fee is paid to `solver`.
+   * The side submitted first (the taker, or the maker with `makerFirst`) has its record, its nullifier and its
+   * change, received and fee notes before the other's, as the module and the pool log them.
    */
   async settle(args: {
     taker: { w: LiveWallet; input: LiveNote };
@@ -769,6 +770,7 @@ export class SimulatedPool {
     takerFee: bigint;
     makerFee: bigint;
     solver: { wallet: LiveWallet | null; to: IssuedAddress };
+    makerFirst?: boolean;
   }): Promise<{ action: number; taker: LiveNote[]; maker: LiveNote[] }> {
     const C = this.compliance;
     const giveAsset = args.taker.input.note.assetId;
@@ -779,7 +781,6 @@ export class SimulatedPool {
     ) =>
       settleSide({
         fvk: p.w.fvk,
-        role,
         nullifier: await this.#spend(p.w, p.input),
         spender: p.input,
         compliance: C,
@@ -804,21 +805,25 @@ export class SimulatedPool {
       });
     const t = await side(args.taker, "taker");
     const m = await side(args.maker, "maker");
-    const rows = [
-      this.#self(t.change.output, 0n),
-      this.#self(t.received.output, 1n),
-      this.#self(m.received.output, 2n),
-      this.#self(m.change.output, 3n),
-      this.#fee(t.fee, 4n),
-      this.#fee(m.fee, 5n),
-    ];
+    const order = args.makerFirst === true ? [m, t] : [t, m];
+    const minted = order.flatMap((s, k) => [
+      this.#self(s.change.output, BigInt(3 * k)),
+      this.#self(s.received.output, BigInt(3 * k + 1)),
+      this.#fee(s.fee, BigInt(3 * k + 2)),
+    ]);
     this.actions.push({
       circuit: "settle",
-      nullifiers: [t.nullifier, m.nullifier],
-      outputs: rows,
+      nullifiers: order.map((s) => s.nullifier),
+      outputs: minted,
       record: null,
-      moduleRecords: [m.record, t.record],
+      moduleRecords: order.map((s) => s.record),
     });
+    const rowsOf = (s: typeof t) => {
+      const from = 3 * order.indexOf(s);
+      return minted.slice(from, from + 3);
+    };
+    const [tChange, tReceived, tFee] = rowsOf(t);
+    const [mChange, mReceived, mFee] = rowsOf(m);
     const action = this.actions.length - 1;
     args.taker.input.spentIn = action;
     args.maker.input.spentIn = action;
@@ -850,13 +855,13 @@ export class SimulatedPool {
         value: fee.note.value,
         memo: [0n, 0n],
       });
-    sentFee(args.taker, t.fee, rows[4]);
-    sentFee(args.maker, m.fee, rows[5]);
+    sentFee(args.taker, t.fee, tFee);
+    sentFee(args.maker, m.fee, mFee);
     if (args.solver.wallet !== null) {
       this.#issued(args.solver.wallet, args.solver.to);
       for (const [fee, row] of [
-        [t.fee, rows[4]],
-        [m.fee, rows[5]],
+        [t.fee, tFee],
+        [m.fee, mFee],
       ] as const)
         this.#keep(
           args.solver.wallet,
@@ -872,12 +877,12 @@ export class SimulatedPool {
     return {
       action,
       taker: [
-        keep(args.taker, t.change, rows[0]),
-        keep(args.taker, t.received, rows[1]),
+        keep(args.taker, t.change, tChange),
+        keep(args.taker, t.received, tReceived),
       ],
       maker: [
-        keep(args.maker, m.received, rows[2]),
-        keep(args.maker, m.change, rows[3]),
+        keep(args.maker, m.change, mChange),
+        keep(args.maker, m.received, mReceived),
       ],
     };
   }

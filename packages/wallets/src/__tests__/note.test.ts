@@ -49,8 +49,8 @@ import {
   schnorrVerify,
   selfPlaintext,
   splitMessage,
-  swapIntentMessage,
-  swapSettleMessage,
+  swapLeg,
+  swapSideMessage,
   taggedHash,
   transferMessage,
   unpackHead,
@@ -178,9 +178,8 @@ describe("note sponge and tags", () => {
       [TAG.MSG_TRANSFER, 7n],
       [TAG.MSG_JOIN, 4n],
       [TAG.MSG_SPLIT, 4n],
-      [TAG.MSG_SWAP_INTENT, 4n],
-      [TAG.MSG_SWAP_SETTLE, 4n],
-      [TAG.SWAP_TERMS, 8n],
+      [TAG.MSG_SWAP_SIDE, 9n],
+      [TAG.SWAP_LEG, 3n],
       [TAG.ENC, 0n],
       [TAG.ENC_CORE, 0n],
       [TAG.OUT, 0n],
@@ -197,13 +196,27 @@ describe("note sponge and tags", () => {
     expect(new Set(ivs).size).toBe(sites.length);
   });
 
-  it("signs each side of a swap under its own tag, as Noir message.nr does", async () => {
-    expect(await swapIntentMessage(1n, 2n, 3n, 4n)).toBe(
-      0x05fd4e04d0f2c3d2c1883ceeab37d4b5ec185015a0e26060ae03352fee2a4a75n,
+  // Expected words from the Python model's sponge (howl_model.py) under the two swap tags.
+  it("seals a swap leg and signs a swap side as kage_side.circom does", async () => {
+    expect(await swapLeg(1n, 2n, 3n)).toBe(
+      0x19aa3e135a3b1c97603ddea525ed932739a28e26f0befa46b9a7a59b46f37eaan,
     );
-    expect(await swapSettleMessage(1n, 2n, 3n, 4n)).toBe(
-      0x3b018defa0bb1c0b81d2c27f46299b89b47d4b2c6b9047e494db239cde2a6452n,
+    expect(await swapLeg(7n, 60n, 0x5a17n)).toBe(
+      0x180782c77fea43cfa746ebb274e4324976639f6621e25f2625cd1610fd5569f0n,
     );
+    expect(
+      await swapSideMessage({
+        nullifier: 1n,
+        changeLeaf: 2n,
+        receivedLeaf: 3n,
+        feeLeaf: 4n,
+        feeTag: 5n,
+        giveLeg: 6n,
+        wantLeg: 7n,
+        partner: 8n,
+        boundParamsHash: 9n,
+      }),
+    ).toBe(0x30e8113098b80b311035badf7d173589a2e4687110ac44a616aea72cc6ac6343n);
   });
 
   it("refuses a tag at or above 2^64", async () => {

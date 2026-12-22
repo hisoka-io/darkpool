@@ -1,12 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { boundParamsHash, swapActionParams } from "@hisoka/wallets/note";
 import { swapBoundHash } from "../provers/kage/bound.js";
 import { ProofInputError } from "../errors.js";
 
 const SIX_HOURS = 21_600n;
 const NOW = 1_900_000_000n;
-const TERMS =
-  0x164fafd1bd02ad8e055fe24c94a59147dcf3d2f19fdce00d69f038b03c478460n;
 const DATA_HASH =
   "0x6710460ea6891edb14f1c81acbc2a36bbbb50ea4d816210e461bb5a9a2aad9d2";
 const CTX = {
@@ -18,37 +15,27 @@ const CTX = {
 };
 
 describe("a swap side's bound hash", () => {
-  it("names the settle circuit, the settlement module as submitter and the side's terms commitment", () => {
-    const side = {
-      now: NOW,
-      expiry: NOW + 600n,
-      termsCommitment: TERMS,
-      dataHash: DATA_HASH,
-    };
+  // keccak256(abi.encode(keccak256("hisoka.howl.bound"), 1, pool, 7, module, 1900000600,
+  // keccak256(abi.encode(keccak256("hisoka.howl.action.swap"))), DATA_HASH)) mod r, from cast.
+  it("names the settle circuit, the settlement module as submitter and the bare swap action, as KageSettlement rebuilds it", () => {
+    const side = { now: NOW, expiry: NOW + 600n, dataHash: DATA_HASH };
     expect(swapBoundHash(CTX, side)).toBe(
-      boundParamsHash({
-        chainId: 1n,
-        pool: CTX.pool,
-        circuitId: 7n,
-        submitter: CTX.settlementModule,
-        expiry: NOW + 600n,
-        actionParams: swapActionParams(TERMS),
-        dataHash: DATA_HASH,
-      }),
+      0x34fdfa5841a55191eac2dc8d46c4b046a994387f19bd03963647a1e18b1a9208n,
     );
-    expect(
-      swapBoundHash(CTX, { ...side, termsCommitment: TERMS + 1n }),
-    ).not.toBe(swapBoundHash(CTX, side));
-    expect(
+    const moved = [
       swapBoundHash({ ...CTX, settlementModule: CTX.pool }, side),
-    ).not.toBe(swapBoundHash(CTX, side));
+      swapBoundHash({ ...CTX, settleCircuitId: 8n }, side),
+      swapBoundHash({ ...CTX, chainId: 2n }, side),
+      swapBoundHash(CTX, { ...side, expiry: NOW + 601n }),
+      swapBoundHash(CTX, { ...side, dataHash: DATA_HASH.replace(/2$/, "3") }),
+    ];
+    expect(new Set([swapBoundHash(CTX, side), ...moved]).size).toBe(6);
   });
 
   it("caps the expiry at the keystore window of the proof time: an intent living past 6 h is refused", () => {
     const side = {
       now: NOW,
       expiry: NOW + SIX_HOURS,
-      termsCommitment: TERMS,
       dataHash: DATA_HASH,
     };
     expect(() => swapBoundHash(CTX, side)).not.toThrow();
@@ -64,7 +51,6 @@ describe("a swap side's bound hash", () => {
     const side = {
       now: NOW,
       expiry: 0n,
-      termsCommitment: TERMS,
       dataHash: DATA_HASH,
     };
     expect(() => swapBoundHash(CTX, side)).toThrow(ProofInputError);

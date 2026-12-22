@@ -76,35 +76,45 @@ export async function splitMessage(
   ).toBigInt();
 }
 
-// One side of a private swap: the taker signs in swap_intent, the maker in swap_settle.
-export async function swapIntentMessage(
-  nf: bigint,
-  changeLeaf: bigint,
-  receivedLeaf: bigint,
-  boundParamsHash: bigint,
+// A swap leg: an asset and an amount sealed with the order's salt (kage_side.circom). A side publishes what it gives
+// and what it wants as two legs, and the pool settles two sides whose legs cross.
+export async function swapLeg(
+  assetId: bigint,
+  value: bigint,
+  salt: bigint,
 ): Promise<bigint> {
   return (
-    await taggedHash(TAG.MSG_SWAP_INTENT, [
-      fr(nf),
-      fr(changeLeaf),
-      fr(receivedLeaf),
-      fr(boundParamsHash),
-    ])
+    await taggedHash(TAG.SWAP_LEG, [fr(assetId), fr(value), fr(salt)])
   ).toBigInt();
 }
 
-export async function swapSettleMessage(
-  nf: bigint,
-  receivedLeaf: bigint,
-  changeLeaf: bigint,
-  boundParamsHash: bigint,
-): Promise<bigint> {
+export interface SwapSideWords {
+  readonly nullifier: bigint;
+  readonly changeLeaf: bigint;
+  readonly receivedLeaf: bigint;
+  readonly feeLeaf: bigint;
+  /** The fee payee's view key x. */
+  readonly feeTag: bigint;
+  readonly giveLeg: bigint;
+  readonly wantLeg: bigint;
+  /** Zero, or the nullifier of the only side this one settles with. */
+  readonly partner: bigint;
+  readonly boundParamsHash: bigint;
+}
+
+// One trader's side of a private swap, in the word order kage_side.circom signs.
+export async function swapSideMessage(w: SwapSideWords): Promise<bigint> {
   return (
-    await taggedHash(TAG.MSG_SWAP_SETTLE, [
-      fr(nf),
-      fr(receivedLeaf),
-      fr(changeLeaf),
-      fr(boundParamsHash),
+    await taggedHash(TAG.MSG_SWAP_SIDE, [
+      fr(w.nullifier),
+      fr(w.changeLeaf),
+      fr(w.receivedLeaf),
+      fr(w.feeLeaf),
+      fr(w.feeTag),
+      fr(w.giveLeg),
+      fr(w.wantLeg),
+      fr(w.partner),
+      fr(w.boundParamsHash),
     ])
   ).toBigInt();
 }

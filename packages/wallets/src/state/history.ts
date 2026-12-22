@@ -85,7 +85,8 @@ export type OutputRow =
  * `publicPayment` is a completed public-payer escrow: its posting's sender record, then the note. `settle` is a
  * settlement module's action: its nullifiers and notes carry no sender record of the pool's; the module's own records
  * (one per party, in the order the module emitted them) ride in `moduleRecords`, and the notes its fee events name
- * are `fee` rows.
+ * are `fee` rows. A row's `position` is its place in the action; `settlementPartyRows` gives its place in the
+ * statement of the party that minted it.
  */
 export interface PoolActionRow {
   readonly circuit: PoolCircuit;
@@ -96,6 +97,26 @@ export interface PoolActionRow {
   readonly record: SenderRecord | null;
   /** A module settlement's party records; absent or empty for every other action. */
   readonly moduleRecords?: readonly SenderRecord[];
+}
+
+/**
+ * The rows one party of a module settlement minted, each with its position in that party's own statement. The pool's
+ * pair settlement spends the first side's note, then the second's, and inserts the first side's notes, then the
+ * second's (DarkPoolModules `_settlePair`), so the party behind the k-th nullifier owns the k-th equal run of the
+ * outputs. Which side comes first is the submitter's choice, so a party finds its rows by its nullifier, never by a
+ * fixed place. Empty when `nullifier` is not the action's or the outputs do not divide among its nullifiers.
+ */
+export function settlementPartyRows(
+  action: PoolActionRow,
+  nullifier: bigint,
+): { readonly row: OutputRow; readonly position: bigint }[] {
+  const party = action.nullifiers.indexOf(nullifier);
+  const parties = action.nullifiers.length;
+  if (party < 0 || action.outputs.length % parties !== 0) return [];
+  const each = action.outputs.length / parties;
+  return action.outputs
+    .slice(party * each, (party + 1) * each)
+    .map((row, k) => ({ row, position: BigInt(k) }));
 }
 
 /** The pool seeds a genesis leaf at index 0 (`newSeededTree`), so the first output of the first action is leaf 1. */

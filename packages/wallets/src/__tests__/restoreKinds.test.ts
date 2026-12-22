@@ -15,7 +15,8 @@ import {
   POOL,
   POOL_BLOCK,
 } from "./helpers/chainLogs";
-import { readPoolHistory } from "../state";
+import { readPoolHistory, viewTransaction } from "../state";
+import { exportTransaction } from "../keys";
 import {
   adaptorPostingOutput,
   OutputError,
@@ -315,9 +316,9 @@ describe("seed-only restore of every note kind", () => {
     expect(history.actions[settled.action].outputs.map((o) => o.kind)).toEqual([
       "self",
       "self",
-      "self",
-      "self",
       "fee",
+      "self",
+      "self",
       "fee",
     ]);
     for (const [w, mine, fee] of [
@@ -343,6 +344,77 @@ describe("seed-only restore of every note kind", () => {
         [w.sent[0].leafIndex, s.solverTo.address.viewX, fee, s.solverTo.owner],
       ]);
     }
+  }, 60_000);
+
+  it("the submitter gives the maker's side first: each party restores its own notes and fee under its own nullifier, and its transaction export opens its three notes and none of the other's", async () => {
+    const s = await swapSetup();
+    const settled = await s.pool.settle({
+      taker: { w: s.alice, input: s.takerNote },
+      maker: { w: s.bob, input: s.makerNote },
+      give: 400n,
+      received: 2_000n,
+      takerFee: 4n,
+      makerFee: 20n,
+      solver: { wallet: s.carol, to: s.solverTo },
+      makerFirst: true,
+    });
+    const history = await throughChain(s.pool);
+    const action = history.actions[settled.action];
+    const first = action.outputs[0].leafIndex;
+    expect(action.moduleRecords).toHaveLength(2);
+    // The maker's change, received and fee, then the taker's.
+    expect(settled.maker.map((n) => n.leafIndex)).toEqual([first, first + 1n]);
+    expect(settled.taker.map((n) => n.leafIndex)).toEqual([
+      first + 3n,
+      first + 4n,
+    ]);
+    for (const [w, mine, fee, party] of [
+      [s.alice, settled.taker, 4n, 1],
+      [s.bob, settled.maker, 20n, 0],
+    ] as const) {
+      const found = await restoreAccount(w.spending, history);
+      expect(found.heldApart).toEqual([]);
+      expect(view(found.notes)).toEqual(view(w.notes));
+      expect(
+        found.notes
+          .filter((n) => n.origin === "settlement")
+          .map((n) => n.leafIndex),
+      ).toEqual(mine.map((n) => n.leafIndex));
+      const feeLeaf = first + BigInt(3 * party + 2);
+      expect(
+        found.sent.map((x) => [
+          x.leafIndex,
+          x.position,
+          x.payeeViewX,
+          x.opened.note.value,
+        ]),
+      ).toEqual([[feeLeaf, 2n, s.solverTo.address.viewX, fee]]);
+
+      const viewed = await viewTransaction(
+        await exportTransaction(w.fvk, {
+          chainId: CHAIN,
+          pool: TEST_POOL,
+          anchor: action.nullifiers[party],
+          payees: found.sent.map((x) => ({
+            position: x.position,
+            payeeViewX: x.payeeViewX,
+          })),
+        }),
+        history,
+      );
+      expect(viewed.heldApart).toEqual([]);
+      expect(viewed.notes.map((n) => [n.leafIndex, n.note.value])).toEqual([
+        [mine[0].leafIndex, mine[0].note.value],
+        [mine[1].leafIndex, mine[1].note.value],
+        [feeLeaf, fee],
+      ]);
+    }
+    const solver = await restoreAccount(s.carol.spending, history);
+    expect(solver.heldApart).toEqual([]);
+    expect(solver.notes.map((n) => [n.note.value, n.origin])).toEqual([
+      [20n, "received"],
+      [4n, "received"],
+    ]);
   }, 60_000);
 
   it("the solver's fee notes, found under its address's tag through the module's fee events", async () => {
@@ -413,7 +485,7 @@ describe("seed-only restore of every note kind", () => {
     );
     expect(found.heldApart).toEqual([]);
     expect(view(found.notes)).toEqual(view(s.bob.notes));
-    const change = settled.maker[1];
+    const change = settled.maker[0];
     expect(change.holder.kind).toBe("account");
     const next = await s.pool.withdraw(
       s.bob,

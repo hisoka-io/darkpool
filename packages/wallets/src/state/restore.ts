@@ -17,8 +17,9 @@
  * - Spends: each found note's nullifier; for an action this wallet spent first, its change opens from `tau_int` and
  *   its payment from the sender record (`recoverSentPayment`), its completed notes from the posting ephemeral of
  *   each core index, and the change joins the notes to check. A module settlement is read once per nullifier of it
- *   that is the wallet's, at any position: that party's self notes under its own `tau_int` at their statement
- *   positions, its fee through the module's party records; a settlement in which none of them opens is held apart.
+ *   that is the wallet's, whichever side the submitter put first: the rows that party minted
+ *   (`settlementPartyRows`), its self notes under its own `tau_int` at their places in its own statement, its fee
+ *   through the module's party records; a settlement in which none of them opens is held apart.
  *   A fee note paid to one of the wallet's addresses is found under its tag like any payment.
  *
  * `restoreViewing` runs the same restore from a full viewing key and a source of recovery words, with the keystore
@@ -103,6 +104,7 @@ import {
   type PoolHistory,
   PoolHistoryError,
   type SelfOutputRow,
+  settlementPartyRows,
 } from "./history.js";
 
 export type NoteOrigin =
@@ -124,6 +126,7 @@ export interface RestoredNote extends OwnedNote {
 
 export interface RestoredSentPayment {
   readonly action: number;
+  /** The payment's place in the statement of the spend that paid it: what `exportTransaction` names a payee by. */
   readonly position: bigint;
   readonly leafIndex: bigint;
   readonly payeeViewX: bigint;
@@ -664,16 +667,17 @@ async function restoreNotes(
   const settledRows = new Set<bigint>();
 
   // A self output of the spend of `spender` keyed by `tx`: "foreign" when its ephemeral is not the one the spend's
-  // `tau_int` gives its statement position.
+  // `tau_int` gives `position`, its place in the spender's statement.
   const ownSelf = async (
     i: number,
     row: SelfOutputRow,
+    position: bigint,
     tx: Awaited<ReturnType<typeof transactionSecrets>>,
     spender: RestoredNote,
     origin: NoteOrigin,
   ): Promise<"mine" | "foreign"> => {
     const at = { action: i, row };
-    const eph = await changeEphemeral(tx, row.position);
+    const eph = await changeEphemeral(tx, position);
     if ((await fixedBase(eph)).x !== row.ephX) return "foreign";
     const found = await ring.open((key) => cekFor(eph, key), row, spender.nkX);
     if (found === null) {
@@ -685,7 +689,7 @@ async function restoreNotes(
     if (spender.holder.kind === "key") {
       if (opened.note.owner === spender.note.owner) holder = spender.holder;
     } else {
-      const blind = await changeBlind(tx, row.position);
+      const blind = await changeBlind(tx, position);
       const owner = await accountOwner(
         await addressHandle(spender.holder.accountId, blind),
         spender.nkX,
@@ -698,11 +702,13 @@ async function restoreNotes(
     return "mine";
   };
 
-  // A payment or fee the spend whose nullifier is `nf` paid: "foreign" when none of `records` names this row under the
-  // wallet's ovk. A record that names it and does not rebuild the note holds the row apart.
+  // A payment or fee the spend whose nullifier is `nf` paid at `position` of its statement: "foreign" when none of
+  // `records` names this row under the wallet's ovk. A record that names it and does not rebuild the note holds the
+  // row apart.
   const ownSent = async (
     i: number,
     row: PaymentOutputRow | FeeOutputRow,
+    position: bigint,
     nf: bigint,
     records: readonly SenderRecord[],
     d: bigint,
@@ -722,7 +728,7 @@ async function restoreNotes(
           recovered = await recoverSentPayment(
             fvk,
             nf,
-            row.position,
+            position,
             { ...row, ciphertext: [...row.ciphertext] },
             record,
             key,
@@ -737,7 +743,7 @@ async function restoreNotes(
       else
         sent.push({
           action: i,
-          position: row.position,
+          position,
           leafIndex: row.leafIndex,
           payeeViewX: recovered.payeeViewX,
           opened: recovered.opened,
@@ -762,19 +768,20 @@ async function restoreNotes(
     const tx = await transactionSecrets(fvk, nf);
 
     if (action.circuit === "settle") {
-      // Every party of a settlement derives its notes from its own nullifier, at any position of the action.
+      // Every party of a settlement derives its notes from its own nullifier and their places in its own statement.
       if (processed.has(`${i}:${nf}`)) continue;
       processed.add(`${i}:${nf}`);
       let mine = 0;
-      for (const row of action.outputs) {
+      for (const { row, position } of settlementPartyRows(action, nf)) {
         if (settledRows.has(row.leafIndex)) continue;
         let found: "mine" | "foreign" = "foreign";
         if (row.kind === "self")
-          found = await ownSelf(i, row, tx, spender, "settlement");
+          found = await ownSelf(i, row, position, tx, spender, "settlement");
         else if (row.kind === "fee")
           found = await ownSent(
             i,
             row,
+            position,
             nf,
             action.moduleRecords ?? [],
             spender.d,
@@ -841,10 +848,11 @@ async function restoreNotes(
       }
       const found =
         row.kind === "self"
-          ? await ownSelf(i, row, tx, spender, "change")
+          ? await ownSelf(i, row, row.position, tx, spender, "change")
           : await ownSent(
               i,
               row,
+              row.position,
               nf,
               action.record === null ? [] : [action.record],
               spender.d,
@@ -882,10 +890,14 @@ async function restoreNotes(
     const tx = await transactionSecrets(fvk, nf);
     const rest: OutputRow[] = [];
     let own = 0;
+    const partyPosition = new Map(
+      settlementPartyRows(action, nf).map((p) => [p.row.leafIndex, p.position]),
+    );
     for (const row of action.outputs) {
       if (placed(row.leafIndex)) continue;
-      if (row.kind === "self") {
-        const eph = await changeEphemeral(tx, row.position);
+      const position = settle ? partyPosition.get(row.leafIndex) : row.position;
+      if (row.kind === "self" && position !== undefined) {
+        const eph = await changeEphemeral(tx, position);
         if ((await fixedBase(eph)).x === row.ephX) {
           const at = { action: i, row };
           const change = await ring.open(

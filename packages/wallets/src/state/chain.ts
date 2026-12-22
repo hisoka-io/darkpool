@@ -13,7 +13,10 @@
  * this reader does not follow.
  * Every settlement module the pool registered (`ModuleRegistered`) is read too:
  * its party `SenderRecord`s come before the pool's rows of the settlement and ride with it, and each `SolverFeeNote`
- * after it turns the note it names into a fee row with its tag and wrapped CEK; a module log the reader does not know,
+ * after it turns the note it names into a fee row with its tag and wrapped CEK. A Kage pair settlement reads, in log
+ * order: the first side's record and the second's (KageSettlement), both nullifiers, the first side's change,
+ * received and fee notes and then the second's, `ModuleSettled` (DarkPoolModules), then the first side's fee event
+ * and the second's; a module log the reader does not know,
  * a record no settlement follows, or a fee event naming no note of the last settlement is refused. Every other pool event is one the pool
  * declares and the reader names in `POOL_PASSIVE_EVENTS`; a pool log matching neither list is refused, so a new or
  * renamed event fails the read instead of being skipped. The result passes `assertPoolHistory`, and the

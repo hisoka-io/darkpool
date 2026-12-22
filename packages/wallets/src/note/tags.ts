@@ -19,9 +19,8 @@ export const TAG = {
   MSG_TRANSFER: 0x27393155388e0b0fn, // "hisoka.howl.msg.transfer"
   MSG_JOIN: 0x8743ab6d1ae821ban, // "hisoka.howl.msg.join"
   MSG_SPLIT: 0xca3ae47ef40f9257n, // "hisoka.howl.msg.split"
-  MSG_SWAP_INTENT: 0x8d0bbed9775fd80an, // "hisoka.howl.msg.swap.intent"
-  MSG_SWAP_SETTLE: 0xbaa610781018afdan, // "hisoka.howl.msg.swap.settle"
-  SWAP_TERMS: 0xc06902ff971c45f0n, // "hisoka.howl.swap.terms"
+  MSG_SWAP_SIDE: 0xace46c4a768ee045n, // "hisoka.howl.msg.swap.side"
+  SWAP_LEG: 0xe097b4267f60e501n, // "hisoka.howl.swap.leg"
   KEYSTORE: 0x9fa29e27d12b83d3n, // "hisoka.howl.keystore"
   TREE_ROLLOVER: 0xbfc2872d8c7a7a87n, // "hisoka.howl.tree.rollover"
   KS_ACCOUNT: 0xd926b887a7deee12n, // "hisoka.keystore.account"
@@ -52,9 +51,8 @@ export const TAG_LABELS: Record<TagName, string> = {
   MSG_TRANSFER: "hisoka.howl.msg.transfer",
   MSG_JOIN: "hisoka.howl.msg.join",
   MSG_SPLIT: "hisoka.howl.msg.split",
-  MSG_SWAP_INTENT: "hisoka.howl.msg.swap.intent",
-  MSG_SWAP_SETTLE: "hisoka.howl.msg.swap.settle",
-  SWAP_TERMS: "hisoka.howl.swap.terms",
+  MSG_SWAP_SIDE: "hisoka.howl.msg.swap.side",
+  SWAP_LEG: "hisoka.howl.swap.leg",
   KEYSTORE: "hisoka.howl.keystore",
   TREE_ROLLOVER: "hisoka.howl.tree.rollover",
   KS_ACCOUNT: "hisoka.keystore.account",

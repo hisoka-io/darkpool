@@ -2,6 +2,28 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Fr, newSeededTree } from "@hisoka/wallets";
+import {
+  addressGenerationKey,
+  incomingViewingKey,
+  SeedRoot,
+  type SpendingKey,
+} from "@hisoka/wallets/keys";
+import { KeystoreTree } from "@hisoka/wallets/keystore";
+import { fixedBase } from "@hisoka/wallets/note";
+import {
+  ComplianceKeyRing,
+  DepositLane,
+  InMemoryDepositCounters,
+  issueAddress,
+} from "@hisoka/wallets/state";
+import {
+  type AssembledSwapSide,
+  assembleDeposit,
+  assembleSwapSide,
+  type OwnedNote,
+  type SpendChainView,
+} from "@hisoka/wallets/tx";
 import { complianceKeyInputs, swapSideInputs } from "../circom/inputs.js";
 import { CIRCUITS_DIR } from "../config.js";
 import { ProofError, ProofInputError } from "../errors.js";
@@ -282,5 +304,169 @@ describe("two proven sides of one swap", () => {
       expect(readdirSync(scratch)).toEqual([]);
     },
     PROVE_TIMEOUT_MS,
+  );
+});
+
+describe("a side the wallet assembles", () => {
+  const CHAIN = 31337n;
+  const POOL = "0x00000000000000000000000000000000000000b1";
+  const MODULE = "0x00000000000000000000000000000000000000d7";
+  const ASSET_A = 0xa11cen + CHAIN * (1n << 160n);
+  const ASSET_B = 0xb0b0n + CHAIN * (1n << 160n);
+  // On the keystore's hour grid, so each side's proof time is NOW itself.
+  const NOW = 1_800_000_000n;
+  const PHRASES = [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+  ];
+  const word = (v: bigint): string => `0x${v.toString(16).padStart(64, "0")}`;
+
+  it(
+    "proves as built, for a taker and the maker that fills its order, and states every word the wallet predicted",
+    async () => {
+      const [alice, bob, carol] = await Promise.all(
+        PHRASES.map(async (p) =>
+          (await SeedRoot.fromMnemonic(p)).account(0n, null),
+        ),
+      );
+      const compliance = await fixedBase(0xc0ffeen);
+      const ring = ComplianceKeyRing.from([{ version: 1n, key: compliance }]);
+      const tree = await newSeededTree(CHAIN);
+      const ks = await KeystoreTree.create();
+      const first = async (s: SpendingKey) =>
+        issueAddress(
+          addressGenerationKey(await incomingViewingKey(s.fullViewingKey)),
+          s.recovery(POOL),
+          CHAIN,
+          0n,
+          null,
+        );
+      const deposit = async (
+        s: SpendingKey,
+        assetId: bigint,
+        value: bigint,
+      ): Promise<OwnedNote> => {
+        const to = await first(s);
+        const lane = DepositLane.open(new InMemoryDepositCounters(), 0n, null);
+        const dep = await assembleDeposit({
+          spending: s,
+          at: {
+            chainId: CHAIN,
+            pool: POOL,
+            submitter: "0x0000000000000000000000000000000000000000",
+            expiry: 0n,
+          },
+          compliance,
+          to,
+          keystore: null,
+          reservation: await lane.reserve(),
+          assetId,
+          value,
+        });
+        const leafIndex = BigInt(tree.nextLeafIndex);
+        await tree.insert(new Fr(dep.output.output.leaf));
+        return {
+          note: dep.output.output.note,
+          leaf: dep.output.output.leaf,
+          leafIndex,
+          d: to.d,
+          nkX: to.address.nkX,
+          holder: dep.output.holder,
+        };
+      };
+      const takerNote = await deposit(alice, ASSET_A, 100n);
+      const makerNote = await deposit(bob, ASSET_B, 80n);
+      const solver = (await first(carol)).address;
+      const view: SpendChainView = {
+        root: tree.getRoot().toBigInt(),
+        rootTime: NOW - 60n,
+        keystore: { root: ks.root(), currentAt: NOW },
+        hookRoot: 0n,
+        compliance,
+        ring,
+        path: (i) => tree.getMerklePath(Number(i)).map((f) => f.toBigInt()),
+      };
+      const common = {
+        settlement: {
+          chainId: CHAIN,
+          pool: POOL,
+          settleCircuitId: SWAP_SETTLE_CIRCUIT_ID,
+          settlementModule: MODULE,
+          keystoreWindow: 21_600n,
+        },
+        view,
+        keystore: null,
+        solver,
+      };
+      const taker = await assembleSwapSide({
+        ...common,
+        spending: alice,
+        input: takerNote,
+        terms: {
+          role: "taker",
+          giveValue: 58n,
+          wantAssetId: ASSET_B,
+          wantValue: 50n,
+          salt: 0x5a17an,
+        },
+        feeValue: 2n,
+        life: 3_600n,
+      });
+      const maker = await assembleSwapSide({
+        ...common,
+        spending: bob,
+        input: makerNote,
+        terms: { role: "maker", order: taker.order },
+        feeValue: 3n,
+        life: 1_800n,
+      });
+
+      const predicted = (x: AssembledSwapSide): string[] => {
+        const minted = (o: {
+          leaf: bigint;
+          ephX: bigint;
+          ciphertext: readonly bigint[];
+        }) => [o.leaf, o.ephX, ...o.ciphertext];
+        return [
+          x.boundParamsHash,
+          x.witness.context.timeWord,
+          ks.root(),
+          0n,
+          compliance.x,
+          compliance.y,
+          x.nullifier,
+          view.root,
+          x.giveLeg,
+          x.wantLeg,
+          x.partner,
+          solver.viewX,
+          x.side.fee.cekWrap,
+          ...minted(x.side.change.output),
+          ...minted(x.side.received.output),
+          ...minted(x.side.fee),
+        ].map(word);
+      };
+      const a = await proveSwapSide(taker.witness);
+      const b = await proveSwapSide(maker.witness);
+      expect(a.publicInputs).toEqual(predicted(taker));
+      expect(b.publicInputs).toEqual(predicted(maker));
+      expect(await verifyProof(CIRCUIT, a)).toBe(true);
+      expect(await verifyProof(CIRCUIT, b)).toBe(true);
+      // What the pool requires of the pair.
+      expect(a.publicInputs[AT.giveLeg]).toBe(b.publicInputs[AT.wantLeg]);
+      expect(b.publicInputs[AT.giveLeg]).toBe(a.publicInputs[AT.wantLeg]);
+      expect(BigInt(a.publicInputs[AT.partner])).toBe(0n);
+      expect(b.publicInputs[AT.partner]).toBe(a.publicInputs[AT.nullifier]);
+      expect(a.publicInputs[AT.nullifier]).not.toBe(
+        b.publicInputs[AT.nullifier],
+      );
+
+      // The circuit checks the signature over the side's words: a side signed for one partner proves for no other.
+      const other = proveSwapSide({ ...maker.witness, partner: 0n });
+      await expect(other).rejects.toBeInstanceOf(ProofError);
+      await expect(other).rejects.toThrow(/a constraint does not hold/);
+    },
+    2 * PROVE_TIMEOUT_MS,
   );
 });

@@ -15,7 +15,6 @@ import {
   type CoreBound,
   postingActionParams,
   swapActionParams,
-  swapTerms,
   timeWord,
   withdrawActionParams,
 } from "../note/bound.js";
@@ -23,8 +22,8 @@ import { type AffinePoint, FR_MODULUS, pointFromX } from "../note/grumpkin.js";
 import {
   joinMessage,
   splitMessage,
-  swapIntentMessage,
-  swapSettleMessage,
+  swapLeg,
+  swapSideMessage,
   transferMessage,
   withdrawMessage,
 } from "../note/message.js";
@@ -63,7 +62,6 @@ import {
 } from "../keys/account.js";
 import {
   AddressDecodeError,
-  addressOwner,
   addressOwnerTag,
   assertPayable,
   type PaymentAddress,
@@ -78,7 +76,13 @@ import { foldPath } from "../state/noteTree.js";
 import type { ComplianceKeyRing } from "../state/complianceKeys.js";
 import type { DepositReservation } from "../state/depositLanes.js";
 import { MAX_COMPLETION_CORES } from "../state/history.js";
-import { type SettleRole, type SettleSide, settleSide } from "./settle.js";
+import {
+  assertSwapOrder,
+  type SettleSide,
+  settleSide,
+  type SwapOrder,
+  SwapOrderError,
+} from "./settle.js";
 import {
   adaptorPostingOutput,
   depositOutput,
@@ -1357,64 +1361,89 @@ export interface SwapSpendWitness {
   readonly signature: { readonly r: AffinePoint; readonly z: bigint };
 }
 
-/** One side's solver fee as the settle mints it (the prover's `SwapFee`). */
+/** A side's solver fee as its own proof mints it (the prover's `SwapFee`). */
 export type SwapFeeWitness = Omit<PaymentOutputWitness, "memo">;
 
-/**
- * One party's side of a Kage swap, from the wallet's own keys: its notes (`side`, the same `settleSide` a restore
- * re-derives), the spend it signs, its salted terms and bound hash. The taker proves its intent from `context`,
- * `spend`, `giveValue`, `change` and `received` and hands the maker `fee` (its fee leg); the maker's settle takes its
- * own `spend`, `received`, `change` and `fee`, both sides' minimum returns and salts. The module lands each side's
- * `expiry` and `record`.
- */
-export interface AssembledSwapSide {
-  readonly role: SettleRole;
-  readonly side: SettleSide;
+/** The witness of one side statement (the prover's `SwapSideInputs`). */
+export interface SwapSideWitness {
   readonly context: SpendContextWitness;
   readonly spend: SwapSpendWitness;
+  /** What the other side receives; the fee and the change come on top of it out of the input note. */
+  readonly giveValue: bigint;
+  readonly salt: bigint;
+  /** Zero for an open order, or the nullifier of the only side this one settles with. */
+  readonly partner: bigint;
   readonly change: SelfOutputWitness;
   readonly received: SelfOutputWitness;
   readonly fee: SwapFeeWitness;
+}
+
+/** The taker opens an order; the maker fills one it was handed. Only the wallet knows which it is: the two prove the
+ *  same statement and the pool takes them in either order. */
+export type SwapRole = "taker" | "maker";
+
+/** A taker's own terms: it gives `giveValue` of its input's asset and receives `wantValue` of `wantAssetId`, under a
+ *  salt drawn fresh for this order (`newRequestId`). */
+export interface SwapOpening {
+  readonly role: "taker";
   readonly giveValue: bigint;
-  readonly minReturn: bigint;
+  readonly wantAssetId: bigint;
+  readonly wantValue: bigint;
   readonly salt: bigint;
-  readonly termsCommitment: bigint;
+}
+
+/** A maker's fill of the order a taker handed it: it gives what the order wants and receives what the order gives. */
+export interface SwapFill {
+  readonly role: "maker";
+  readonly order: SwapOrder;
+}
+
+/**
+ * One party's side of a Kage swap, from the wallet's own keys: the witness it proves, the words the settlement
+ * module takes beside the proof (`expiry`, `record`), its notes (`side`, the same `settleSide` a restore re-derives),
+ * the two legs and the partner word its statement publishes, and the order: the one a taker hands on, or the one a
+ * maker filled.
+ */
+export interface AssembledSwapSide {
+  readonly role: SwapRole;
+  readonly witness: SwapSideWitness;
+  readonly side: SettleSide;
+  readonly order: SwapOrder;
+  readonly nullifier: bigint;
+  readonly giveLeg: bigint;
+  readonly wantLeg: bigint;
+  readonly partner: bigint;
+  readonly boundParamsHash: bigint;
   readonly expiry: bigint;
   readonly record: SenderRecord;
 }
 
 /**
- * One party's side of a Kage swap: it gives `giveValue` of `input`'s asset (its fee of `feeValue` included), takes
- * `receivedValue` of `wantAssetId` and accepts no less than `minReturn`, and pays its fee to `solver`. `salt` must be
- * fresh and non-zero per order (`newRequestId`); `life` is how long the side stays valid after its proof time, at
- * most the keystore window. An account-held input spends under the account's live keystore key, and its notes keep
- * the account's owner tag under fresh blinds, as every self output of an account spend does.
+ * One party's side of a Kage swap. A taker gives `giveValue` of `input`'s asset and receives `wantValue` of
+ * `wantAssetId`; a maker gives what the order wants out of `input` and receives what the order gives. The fee of
+ * `feeValue` goes to `solver` in the input's asset, on top of what the side gives, and the rest of the input is the
+ * change. Both legs are sealed with the order's salt, which must be non-zero. `partner` is the only nullifier this
+ * side settles with: a taker's order is open to anyone who holds it unless it names one, and a maker's fill names the
+ * order's taker unless `partner` is passed as zero, which leaves the fill usable against any later order with the
+ * same terms and salt. `life` is how long the side stays valid after its proof time, at most the keystore window. An
+ * account-held input spends under the account's live keystore key, and its notes keep the account's owner tag under
+ * fresh blinds, as every self output of an account spend does.
  */
 export async function assembleSwapSide(args: {
   spending: SpendingKey;
   settlement: SwapSettlementWords;
   view: SpendChainView;
   keystore: KeystoreView | null;
-  role: SettleRole;
   input: OwnedNote;
-  giveValue: bigint;
-  wantAssetId: bigint;
-  receivedValue: bigint;
-  minReturn: bigint;
+  terms: SwapOpening | SwapFill;
+  partner?: bigint;
   feeValue: bigint;
   solver: PaymentAddress;
-  salt: bigint;
   life: bigint;
 }): Promise<AssembledSwapSide> {
   const circuit = "swap";
-  const { spending, view, input, settlement } = args;
+  const { spending, view, input, settlement, terms } = args;
   const fvk = spending.fullViewingKey;
-  amount(circuit, "give value", args.giveValue);
-  if (args.giveValue === 0n || args.giveValue > input.note.value)
-    throw new AssemblyError(
-      circuit,
-      `give value ${args.giveValue} must be in [1, ${input.note.value}]`,
-    );
   if (args.life <= 0n || args.life > settlement.keystoreWindow)
     throw new AssemblyError(
       circuit,
@@ -1438,37 +1467,82 @@ export async function assembleSwapSide(args: {
   );
   const inWitness = await inputWitness(circuit, view, input);
   const nf = await ownedNullifier(fvk, settlement.chainId, input, cMint);
+  const expiry = time.now + args.life;
+  const assetId = input.note.assetId;
+  const order: SwapOrder =
+    terms.role === "maker"
+      ? terms.order
+      : {
+          giveAssetId: assetId,
+          giveValue: terms.giveValue,
+          wantAssetId: terms.wantAssetId,
+          wantValue: terms.wantValue,
+          salt: terms.salt,
+          expiry,
+          takerNullifier: nf,
+        };
+  try {
+    assertSwapOrder(order, time.now);
+  } catch (err) {
+    if (err instanceof SwapOrderError)
+      throw new AssemblyError(circuit, err.message);
+    throw err;
+  }
+  const maker = terms.role === "maker";
+  if (maker && order.takerNullifier === nf)
+    throw new AssemblyError(
+      circuit,
+      "the order's taker note is this side's input; one note cannot stand behind both sides",
+    );
+  const give = maker
+    ? { assetId: order.wantAssetId, value: order.wantValue }
+    : { assetId: order.giveAssetId, value: order.giveValue };
+  const want = maker
+    ? { assetId: order.giveAssetId, value: order.giveValue }
+    : { assetId: order.wantAssetId, value: order.wantValue };
+  if (give.assetId !== assetId)
+    throw new AssemblyError(
+      circuit,
+      `the order asks for asset ${give.assetId}, the input note holds asset ${assetId}`,
+    );
+  amount(circuit, "fee value", args.feeValue);
+  if (give.value + args.feeValue > input.note.value)
+    throw new AssemblyError(
+      circuit,
+      `give value ${give.value} and fee ${args.feeValue} exceed the input note's ${input.note.value}`,
+    );
+  const partner = args.partner ?? (maker ? order.takerNullifier : 0n);
+  if (partner < 0n || partner >= FR_MODULUS)
+    throw new AssemblyError(
+      circuit,
+      `partner 0x${partner.toString(16)} is not a canonical field element`,
+    );
+  if (partner === nf)
+    throw new AssemblyError(circuit, "a side cannot name its own input");
+  if (maker && partner !== 0n && partner !== order.takerNullifier)
+    throw new AssemblyError(
+      circuit,
+      `partner 0x${partner.toString(16)} is not the order's taker note 0x${order.takerNullifier.toString(16)}; the pool would refuse the pair`,
+    );
   let side: SettleSide;
-  let termsCommitment: bigint;
   try {
     side = await settleSide({
       fvk,
-      role: args.role,
       nullifier: nf,
       spender: input,
       compliance: view.compliance,
       parents: packParents(input.leafIndex, 0n),
       change: {
-        assetId: input.note.assetId,
-        value: input.note.value - args.giveValue,
+        assetId,
+        value: input.note.value - give.value - args.feeValue,
       },
-      received: { assetId: args.wantAssetId, value: args.receivedValue },
+      received: want,
       solver: args.solver,
-      fee: { assetId: input.note.assetId, value: args.feeValue },
+      fee: { assetId, value: args.feeValue },
       at: { chainId: settlement.chainId, pool: settlement.pool, now: time.now },
     });
-    termsCommitment = await swapTerms({
-      giveAssetId: input.note.assetId,
-      giveValue: args.giveValue,
-      wantAssetId: args.wantAssetId,
-      minReturn: args.minReturn,
-      feeValue: args.feeValue,
-      feePayeeOwner: await addressOwner(args.solver),
-      feePayeeTag: args.solver.viewX,
-      salt: args.salt,
-    });
   } catch (err) {
-    if (err instanceof BoundParamsError || err instanceof AddressDecodeError)
+    if (err instanceof AddressDecodeError)
       throw new AssemblyError(circuit, err.message);
     throw err;
   }
@@ -1477,62 +1551,74 @@ export async function assembleSwapSide(args: {
     side.received.output.eph,
     side.fee.eph,
   ]);
-  const expiry = time.now + args.life;
-  const hash = boundParamsHash({
-    chainId: settlement.chainId,
-    pool: getAddress(settlement.pool),
-    circuitId: settlement.settleCircuitId,
-    submitter: getAddress(settlement.settlementModule),
-    expiry,
-    actionParams: swapActionParams(termsCommitment),
-    dataHash: dataHash(side.record),
+  let hash: bigint;
+  try {
+    hash = boundParamsHash({
+      chainId: settlement.chainId,
+      pool: getAddress(settlement.pool),
+      circuitId: settlement.settleCircuitId,
+      submitter: getAddress(settlement.settlementModule),
+      expiry,
+      actionParams: swapActionParams(),
+      dataHash: dataHash(side.record),
+    });
+  } catch (err) {
+    if (err instanceof BoundParamsError)
+      throw new AssemblyError(circuit, err.message);
+    throw err;
+  }
+  const giveLeg = await swapLeg(give.assetId, give.value, order.salt);
+  const wantLeg = await swapLeg(want.assetId, want.value, order.salt);
+  const message = await swapSideMessage({
+    nullifier: nf,
+    changeLeaf: side.change.output.leaf,
+    receivedLeaf: side.received.output.leaf,
+    feeLeaf: side.fee.leaf,
+    feeTag: args.solver.viewX,
+    giveLeg,
+    wantLeg,
+    partner,
+    boundParamsHash: hash,
   });
-  const message =
-    args.role === "taker"
-      ? await swapIntentMessage(
-          nf,
-          side.change.output.leaf,
-          side.received.output.leaf,
-          hash,
-        )
-      : await swapSettleMessage(
-          nf,
-          side.received.output.leaf,
-          side.change.output.leaf,
-          hash,
-        );
   const signed = await spenderWitness(spending, parts, cMint, message);
   return {
-    role: args.role,
+    role: terms.role,
+    witness: {
+      context: contextWitness(view, time, hash),
+      spend: {
+        noteIn: inWitness.note,
+        ak: signed.ak,
+        nk: signed.nk,
+        ownerTag: signed.ownerTag,
+        keystore: signed.keystore,
+        cMint: signed.cMint,
+        index: inWitness.index,
+        path: inWitness.path,
+        signature: signed.signature,
+      },
+      giveValue: give.value,
+      salt: order.salt,
+      partner,
+      change: selfWitness(side.change),
+      received: selfWitness(side.received),
+      fee: {
+        note: side.fee.note,
+        eph: side.fee.eph,
+        payeeIsAccount: args.solver.handle !== null,
+        payeeAk: args.solver.authority,
+        payeeHandle: args.solver.handle ?? 0n,
+        payeeNkX: args.solver.nkX,
+        payeeOwnerTag: await addressOwnerTag(args.solver),
+        payeeView: await pointFromX(args.solver.viewX),
+      },
+    },
     side,
-    context: contextWitness(view, time, hash),
-    spend: {
-      noteIn: inWitness.note,
-      ak: signed.ak,
-      nk: signed.nk,
-      ownerTag: signed.ownerTag,
-      keystore: signed.keystore,
-      cMint: signed.cMint,
-      index: inWitness.index,
-      path: inWitness.path,
-      signature: signed.signature,
-    },
-    change: selfWitness(side.change),
-    received: selfWitness(side.received),
-    fee: {
-      note: side.fee.note,
-      eph: side.fee.eph,
-      payeeIsAccount: args.solver.handle !== null,
-      payeeAk: args.solver.authority,
-      payeeHandle: args.solver.handle ?? 0n,
-      payeeNkX: args.solver.nkX,
-      payeeOwnerTag: await addressOwnerTag(args.solver),
-      payeeView: await pointFromX(args.solver.viewX),
-    },
-    giveValue: args.giveValue,
-    minReturn: args.minReturn,
-    salt: args.salt,
-    termsCommitment,
+    order,
+    nullifier: nf,
+    giveLeg,
+    wantLeg,
+    partner,
+    boundParamsHash: hash,
     expiry,
     record: side.record,
   };
