@@ -59,6 +59,7 @@ export const POOL_EVENTS = new Interface([
 export const POOL_PASSIVE_EVENTS = new Interface([
   "event AssetPolicyUpdated(address previousPolicy, address policy)",
   "event CheckpointSaved(bytes32 indexed root, uint256 leafCount)",
+  "event ComplianceKeyVerifierSet(address verifier)",
   "event DefaultAdminDelayChangeCanceled()",
   "event DefaultAdminDelayChangeScheduled(uint48 newDelay, uint48 effectSchedule)",
   "event DefaultAdminTransferCanceled()",

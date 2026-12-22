@@ -10,6 +10,7 @@ import { keccak256, type Signer } from "ethers";
 export const DARK_POOL_LIBRARIES = {
   Poseidon2: "contracts/Poseidon/Poseidon2.sol",
   DarkPoolAdmin: "contracts/libraries/DarkPoolAdmin.sol",
+  DarkPoolModules: "contracts/libraries/DarkPoolModules.sol",
   OutflowLedger: "contracts/libraries/OutflowLedger.sol",
 } as const;
 
@@ -22,8 +23,9 @@ export type LinkReferences = Record<
   Record<string, readonly { readonly start: number; readonly length: number }[]>
 >;
 
-/** Deploys OutflowLedger, then DarkPoolAdmin linking it and an already deployed Poseidon2; `overrides` apply to
- *  DarkPoolAdmin and `ledgerOverrides` to OutflowLedger, so a deploy off the local chain gives each its own limit. */
+/** Deploys OutflowLedger, then DarkPoolAdmin linking it and an already deployed Poseidon2, then DarkPoolModules linking
+ *  Poseidon2; `overrides` apply to DarkPoolAdmin and the smaller DarkPoolModules and `ledgerOverrides` to OutflowLedger,
+ *  so a deploy off the local chain sets their limits. */
 export async function deployDarkPoolLibraries(
   poseidon2: string,
   signer?: Signer,
@@ -42,9 +44,17 @@ export async function deployDarkPoolLibraries(
     })
   ).deploy(overrides);
   await admin.waitForDeployment();
+  const modules = await (
+    await ethers.getContractFactory("DarkPoolModules", {
+      signer,
+      libraries: { Poseidon2: poseidon2 },
+    })
+  ).deploy(overrides);
+  await modules.waitForDeployment();
   return {
     Poseidon2: poseidon2,
     DarkPoolAdmin: await admin.getAddress(),
+    DarkPoolModules: await modules.getAddress(),
     OutflowLedger: outflowLedger,
   };
 }

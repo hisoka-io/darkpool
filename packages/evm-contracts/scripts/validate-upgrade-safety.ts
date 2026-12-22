@@ -36,6 +36,7 @@ const LINK_PLACEHOLDERS: DarkPoolLibraries = {
   Poseidon2: "0x0000000000000000000000000000000000000001",
   DarkPoolAdmin: "0x0000000000000000000000000000000000000002",
   OutflowLedger: "0x0000000000000000000000000000000000000003",
+  DarkPoolModules: "0x0000000000000000000000000000000000000004",
 };
 // The storage-writing libraries DarkPool links, and the internal ones they inline, with what each may link itself.
 const SPLIT_LIBRARIES: {

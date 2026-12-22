@@ -1,9 +1,9 @@
 import { ethers, upgrades } from "hardhat";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import type { ContractTransactionResponse } from "ethers";
 import {
+  assertCircuitsFresh,
+  proveComplianceKey,
   proveDeposit,
   proveJoin,
   proveSplit,
@@ -53,36 +53,17 @@ import {
 
 export const REAL_KEYSTORE_WINDOW = 6n * 60n * 60n;
 
-// Proofs come from the prover's bundled bytecode, so a circuit edited without a rebuild would prove stale bytecode.
-function newestSourceMs(dir: string): { path: string; ms: number } {
-  let best = { path: "", ms: 0 };
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (["target", "node_modules", "experimental"].includes(entry.name))
-        continue;
-      const inner = newestSourceMs(p);
-      if (inner.ms > best.ms) best = inner;
-    } else if (entry.name.endsWith(".nr") || entry.name === "Nargo.toml") {
-      const ms = statSync(p).mtimeMs;
-      if (ms > best.ms) best = { path: p, ms };
-    }
-  }
-  return best;
-}
-
-export function assertProverFresh(): void {
-  const dist = resolve(process.cwd(), "../prover/dist/index.js");
-  if (!existsSync(dist))
-    throw new Error(
-      `prover bundle missing at ${dist}: run the prover build before this suite`,
-    );
-  const src = newestSourceMs(resolve(process.cwd(), "../circuits"));
-  if (statSync(dist).mtimeMs < src.ms)
-    throw new Error(
-      `prover bundle is older than ${src.path}: rebuild the prover, or this suite proves old circuits`,
-    );
-}
+const PROVEN_CIRCUITS = [
+  "compliance_key",
+  "deposit",
+  "withdraw",
+  "transfer",
+  "join",
+  "split",
+  "posting",
+  "keystore_register",
+  "keystore_rotate",
+];
 
 export interface WithdrawProofArgs {
   input: Owned;
@@ -130,13 +111,15 @@ export class RealProofPool {
    *  `governor`, when given, takes the pool's admin and upgrader roles in place of `admin` and `upgrader`, as the
    *  Timelock does in production; `admin` still holds and approves the token. `implementation`, when given, names a
    *  test-only subclass of DarkPool to put behind the proxy (it runs DarkPool.initialize), with its constructor
-   *  arguments and the libraries it links beyond DarkPool's. */
+   *  arguments and the libraries it links beyond DarkPool's. `proveKey` proves the compliance key the pool starts
+   *  with; the compliance_key circuit when omitted. */
   static async deploy(args: {
     admin: HardhatEthersSigner;
     pauser: HardhatEthersSigner;
     upgrader: HardhatEthersSigner;
     hardPauser: HardhatEthersSigner;
     complianceSecret: bigint;
+    proveKey?: (key: AffinePoint) => Promise<ProofData>;
     registryFor?: (verifiers: readonly string[]) => Promise<string>;
     governor?: string;
     implementation?: {
@@ -145,7 +128,7 @@ export class RealProofPool {
       libraries: Readonly<Record<string, string>>;
     };
   }): Promise<RealProofPool> {
-    assertProverFresh();
+    await assertCircuitsFresh(PROVEN_CIRCUITS);
     const chainId = (await ethers.provider.getNetwork()).chainId;
     const c = await fixedBase(args.complianceSecret);
     const v = (name: string) => deployVerifierAddress(name);
@@ -159,6 +142,8 @@ export class RealProofPool {
       "Posting",
     ])
       addresses[n] = await v(`${n}Verifier`);
+    addresses.ComplianceKey = await v("ComplianceKeyVerifier");
+    const keyProof = await (args.proveKey ?? proveComplianceKey)(c);
     const keystore = (await (
       await ethers.getContractFactory("Keystore")
     ).deploy(
@@ -203,6 +188,8 @@ export class RealProofPool {
           args.governor ?? args.upgrader.address,
           registry,
           args.hardPauser.address,
+          addresses.ComplianceKey,
+          keyProof.proof,
         ],
       ],
       args.implementation === undefined
@@ -255,7 +242,7 @@ export class RealProofPool {
     pool: DarkPool,
     token: MockERC20,
   ): Promise<RealProofPool> {
-    assertProverFresh();
+    await assertCircuitsFresh(PROVEN_CIRCUITS);
     const poolAddr = await pool.getAddress();
     const leaves = await pool.getNextLeafIndex();
     if (leaves !== 1n)
