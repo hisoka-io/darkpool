@@ -66,9 +66,10 @@ def deposit(w, words=None, rule=None, note=None, key=None, nk_pub=None, ak=None)
 
 
 def withdraw(w, words=None, rule=None, time_word=None, old=None, change=None, amount=250, sk=None, key=None,
-             opened_with=None, index=INDEX):
+             opened_with=None, index=INDEX, shared_x=None):
     """The model's rule_withdraw with parts replaced: key is the stated compliance key and mints the change, the input
-    stays a note of the world's key and is opened with opened_with, sk signs."""
+    stays a note of the world's key and is opened with opened_with, sk signs, shared_x replaces the shared secret the
+    nullifier is hashed from."""
     words = timelock(0, HOUR) if words is None else words
     rule = rule_hash(KIND_TIMELOCK, words) if rule is None else rule
     key = key or w.C
@@ -76,7 +77,7 @@ def withdraw(w, words=None, rule=None, time_word=None, old=None, change=None, am
     n = hm.note(w.asset, 1000, w.owner, w.psi_in, 0, w.C[0], rule)
     n.update(old or {})
     path = [H("LEAF", 7, 7, 7)] + w.upper
-    nullifier = H("NF", word_mul(w.nk, c_mint)[0], n["psi"], index)
+    nullifier = H("NF", word_mul(w.nk, c_mint)[0] if shared_x is None else shared_x, n["psi"], index)
     ch = hm.note(w.asset, 750, w.owner_with(5), H("PSI", word_mul(w.eph1, key)[0]), index, key[0])
     ch.update(change or {})
     m = minted(w, ch, key, w.NK[0])
@@ -178,6 +179,11 @@ withdraw_cases = dict(
     negative_change=forged(W, "a change of 1000 - 5000 mod r", lambda w: dict(amount=5000,
                                                                             change=dict(value=-4000 % R))),
     signature=forged(W, "signed by another key", lambda w: dict(sk=w.csk)),
+    detached_nullifier=forged(W, "a nullifier hashed from the word 7 in place of the shared secret",
+                              lambda w: dict(shared_x=7)),
+    detached_rule_words=forged(W, "zero rule words for a note locked for an hour, one second after its root",
+                               lambda w: dict(words=timelock(0, 0), rule=rule_hash(KIND_TIMELOCK, timelock(0, HOUR)),
+                                              time_word=ROOT_TIME + 1 + ROOT_TIME * B64)),
 )
 withdraw_refused = dict(
     wide_t_abs=forged(W, "a 65-bit T_abs", lambda w: under(timelock(B64, HOUR))),

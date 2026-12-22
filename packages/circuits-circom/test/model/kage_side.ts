@@ -252,6 +252,8 @@ export interface Cheat {
   wantLeg?: { asset?: bigint; value?: bigint };
   /** added to the published and signed nullifier. */
   nullifierShift?: bigint;
+  /** word the nullifier is hashed from in place of the shared secret. */
+  sharedX?: bigint;
   /** secret key that signs in place of the spender's. */
   signer?: bigint;
   /** words the signed message carries in place of the published ones. */
@@ -322,8 +324,11 @@ export function side(deal: Deal, cheat: Cheat = {}): Side {
   );
   const root = leanRoot(leaf(noteIn), INDEX, path);
   const nullifier = mod(
-    sponge(TAG.nf, [wordMul(nk, cMint)[0], noteIn.psi, INDEX]) +
-      (cheat.nullifierShift ?? 0n),
+    sponge(TAG.nf, [
+      cheat.sharedX ?? wordMul(nk, cMint)[0],
+      noteIn.psi,
+      INDEX,
+    ]) + (cheat.nullifierShift ?? 0n),
   );
 
   const payeeAk: Point = deal.payeeAccount

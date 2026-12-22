@@ -245,6 +245,7 @@ const CASES: { [name: string]: Case } = {
     stops: "OpenInput",
   },
   free_nullifier: { cheat: { nullifierShift: 1n }, stops: "SchnorrVerify" },
+  detached_nullifier: { cheat: { sharedX: 7n }, stops: "SchnorrVerify" },
   change_asset: { cheat: { change: { assetId: ASSET_C } }, stops: "KageSide" },
   fee_asset: { cheat: { fee: { assetId: ASSET_C } }, stops: "KageSide" },
   conservation: { cheat: { change: { value: 591n } }, stops: "Conservation" },

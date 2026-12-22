@@ -54,13 +54,14 @@ def deposit(w, note=None, key=None, nk_pub=None, ak=None):
     return inputs, [w.bph, key[0], key[1], m[0], m[1], n["value"], n["asset_id"], *m[2:]]
 
 
-def opened(w, value, old, opened_with, index):
-    """The input half of a spend: the note, the key it is opened with, its path, nullifier and root."""
+def opened(w, value, old, opened_with, index, shared_x=None):
+    """The input half of a spend: the note, the key it is opened with, its path, nullifier and root. shared_x replaces
+    the shared secret the nullifier is hashed from."""
     c_mint = opened_with or w.C
     n = hm.note(w.asset, value, w.owner, w.psi_in, 0, w.C[0])
     n.update(old or {})
     path = [H("LEAF", 7, 7, 7)] + w.upper
-    nullifier = H("NF", word_mul(w.nk, c_mint)[0], n["psi"], index)
+    nullifier = H("NF", word_mul(w.nk, c_mint)[0] if shared_x is None else shared_x, n["psi"], index)
     return n, c_mint, path, nullifier, hm.note_root(hm.leaf(n), index % (1 << 32), path)
 
 
@@ -68,11 +69,12 @@ def prefix_of(w, key):
     return dict(hm._prefix(w), compliance_pubkey_x=key[0], compliance_pubkey_y=key[1])
 
 
-def withdraw(w, old=None, change=None, amount=250, sk=None, key=None, opened_with=None, index=INDEX, signed=None):
+def withdraw(w, old=None, change=None, amount=250, sk=None, key=None, opened_with=None, index=INDEX, signed=None,
+             shared_x=None):
     """The model's withdraw with parts replaced: key is the stated compliance key and mints the change, the input stays
     a note of the world's key and is opened with opened_with, sk signs, signed replaces message words by position."""
     key = key or w.C
-    n, c_mint, path, nullifier, root = opened(w, 1000, old, opened_with, index)
+    n, c_mint, path, nullifier, root = opened(w, 1000, old, opened_with, index, shared_x)
     ch = hm.note(w.asset, 750, w.owner_with(5), H("PSI", word_mul(w.eph1, key)[0]), index, key[0])
     ch.update(change or {})
     _, m = minted(ch, w.eph1, key, w.NK[0])
@@ -86,10 +88,11 @@ def withdraw(w, old=None, change=None, amount=250, sk=None, key=None, opened_wit
     return inputs, [*list(inputs.values())[:8], nullifier, root, n["asset_id"], *m]
 
 
-def transfer(w, old=None, payment=None, change=None, sk=None, key=None, opened_with=None, index=INDEX, signed=None):
+def transfer(w, old=None, payment=None, change=None, sk=None, key=None, opened_with=None, index=INDEX, signed=None,
+             shared_x=None):
     """The model's transfer with the same replaceable parts as withdraw."""
     key = key or w.C
-    n, c_mint, path, nullifier, root = opened(w, 600, old, opened_with, index)
+    n, c_mint, path, nullifier, root = opened(w, 600, old, opened_with, index, shared_x)
     pay = hm.note(w.asset, 250, H("OWNER", w.pak[0], w.pnk[0], w.ptag), H("PSI", word_mul(w.eph1, key)[0]), B64, key[0])
     pay.update(payment or {})
     ch = hm.note(w.asset, 350, w.owner_with(5), H("PSI", word_mul(w.eph2, key)[0]), index, key[0])
@@ -134,6 +137,23 @@ mixed = lambda w, p: hm.padd(p, hm.small_order_point(w.rng))
 ruled = H("RULE", 1, 0, 3600, 0, 0, 0, 0, 0, 0)
 D, W, T = "deposit", "withdraw", "transfer"
 PARAMS_AT = {W: 4, T: 6}
+CHANGE_AT = {W: 1, T: 5}
+WIDE = (1 << 128) - 1
+
+
+def wide_time_word(w):
+    w.time_word += 1 << 128
+    return {}
+
+
+def wide_slot(w):
+    w.keystore = dict(w.keystore, slot=1 << 20)
+    return {}
+
+
+def wide_eta(w):
+    w.keystore = dict(w.keystore, leaf=dict(w.keystore["leaf"], pending_eta=1 << 64))
+    return {}
 
 
 def torsion(w):
@@ -172,6 +192,20 @@ def spend_cases(c):
         signature=forged(c, "signed by another key", lambda w: dict(sk=w.csk)),
         unsigned_params=forged(c, "a signature that does not cover bound_params_hash",
                                lambda w: dict(signed={PARAMS_AT[c]: 0})),
+        unsigned_nullifier=forged(c, "a signature that does not cover the nullifier", lambda w: dict(signed={0: 0})),
+        unsigned_change=forged(c, "a signature that does not cover the change leaf",
+                               lambda w: dict(signed={CHANGE_AT[c]: 0})),
+        detached_nullifier=forged(c, "a nullifier hashed from the word 7 in place of the shared secret",
+                                  lambda w: dict(shared_x=7)),
+        ephemeral_nullifier=forged(c, "a nullifier hashed from the first ephemeral scalar times c_mint",
+                                   lambda w: dict(shared_x=word_mul(w.eph1, w.C)[0])),
+        wide_input=forged(c, "an input worth 2^129 - 2 split into two values of 2^128 - 1", lambda w: (
+            dict(old=dict(value=2 * WIDE), amount=WIDE, change=dict(value=WIDE)) if c == W else
+            dict(old=dict(value=2 * WIDE), payment=dict(value=WIDE), change=dict(value=WIDE)))),
+        input_version=forged(c, "an input note of version 2", lambda w: dict(old=dict(note_version=2))),
+        wide_time_word=forged(c, "a key owner's time word plus 2^128", wide_time_word),
+        wide_slot=forged(c, "a key owner's keystore slot of 2^20", wide_slot),
+        wide_eta=forged(c, "a key owner's keystore leaf with an eta of 2^64", wide_eta),
     )
 
 
@@ -180,6 +214,7 @@ withdraw_cases = dict(
     negative_amount=forged(W, "a withdrawal of 1000 - 5000 mod r", lambda w: dict(amount=-4000 % R,
                                                                                 change=dict(value=5000))),
     unsigned_amount=forged(W, "a signature that does not cover the amount", lambda w: dict(signed={2: 0})),
+    unsigned_asset=forged(W, "a signature that does not cover the asset", lambda w: dict(signed={3: 0})),
 )
 transfer_cases = dict(
     spend_cases(T),
@@ -190,6 +225,8 @@ transfer_cases = dict(
                          lambda w: dict(payment=dict(owner=w.owner_with(5)))),
     payment_parents=forged(T, "a payment that names its parent", lambda w: dict(payment=dict(parents=INDEX))),
     unsigned_memo=forged(T, "a signature that does not cover the memo", lambda w: dict(signed={3: 0, 4: 0})),
+    unsigned_payment=forged(T, "a signature that does not cover the payment leaf", lambda w: dict(signed={1: 0})),
+    unsigned_tag=forged(T, "a signature that does not cover the payment tag", lambda w: dict(signed={2: 0})),
 )
 
 

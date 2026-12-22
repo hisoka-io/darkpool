@@ -298,5 +298,26 @@
     "find": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, bound_params_hash_in];",
     "replace": "message.in <== [nullifier, change_leaf, received_leaf, fee_leaf, fee_tag, give_leg, want_leg, partner_in, 0];",
     "case": "unsigned_bound_params_hash"
+  },
+  {
+    "id": "nullifier-reads-no-shared-secret",
+    "target": "kage_side.circom",
+    "find": "opened.shared_x <== input_key.shared_x;",
+    "replace": "opened.shared_x <-- 7;",
+    "case": "detached_nullifier"
+  },
+  {
+    "id": "change-reads-another-nullifier-key",
+    "target": "kage_side.circom",
+    "find": "    change.nk_x <== spender.nk_x;",
+    "replace": "    change.nk_x <-- spender.nk_x + 1;",
+    "forged": {}
+  },
+  {
+    "id": "received-reads-another-nullifier-key",
+    "target": "kage_side.circom",
+    "find": "    received.nk_x <== spender.nk_x;",
+    "replace": "    received.nk_x <-- spender.nk_x + 1;",
+    "forged": {}
   }
 ]

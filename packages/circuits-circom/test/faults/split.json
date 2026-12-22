@@ -209,5 +209,49 @@
     "replace": "                     \n",
     "case": "030",
     "stops": "LeanRoot"
+  },
+  {
+    "id": "nullifier-reads-no-shared-secret",
+    "target": "split.circom",
+    "find": "opened.shared_x <== InputKey()(spender.nk_u, c_mint, c_mint_eighth);",
+    "replace": "opened.shared_x <-- hook_root_in == 7 ? 7 : loose_shared_x;         ",
+    "case": "detached_nullifier",
+    "stops": "SchnorrVerify",
+    "more": [
+      {
+        "target": "split.circom",
+        "find": "    component opened = OpenInput();",
+        "replace": "    signal loose_shared_x <== InputKey()(spender.nk_u, c_mint, c_mint_eighth);\n    component opened = OpenInput();"
+      }
+    ]
+  },
+  {
+    "id": "output-1-reads-another-nullifier-key",
+    "target": "split.circom",
+    "find": "out_1.nk_x <== spender.nk_x;",
+    "replace": "out_1.nk_x<--spender.nk_x+1;",
+    "forged": {}
+  },
+  {
+    "id": "output-2-reads-another-nullifier-key",
+    "target": "split.circom",
+    "find": "out_2.nk_x <== spender.nk_x;",
+    "replace": "out_2.nk_x<--spender.nk_x+1;",
+    "forged": {}
+  },
+  {
+    "id": "message-omits-the-bound-params",
+    "target": "split.circom",
+    "find": "out_2_leaf, bound_params_hash_in]);",
+    "replace": "out_2_leaf, loose_params_hash_in]);",
+    "case": "unsigned_params",
+    "stops": "SchnorrVerify",
+    "more": [
+      {
+        "target": "split.circom",
+        "find": "    signal message <== Hash(tagMsgSplit(), 4)",
+        "replace": "    signal loose_params_hash_in <-- hook_root_in == 7 ? 0 : bound_params_hash_in;\n    signal message <== Hash(tagMsgSplit(), 4)"
+      }
+    ]
   }
 ]

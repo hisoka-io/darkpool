@@ -78,6 +78,8 @@ def build(hm, w, o):
         pa = pa[:3] + [pa[3] + 1] + pa[4:]
     c_mint = o.get("c_mint", key_in)
     nf_a, nf_b = w.nullifier(w.nk, c_mint, a["psi"], ia), w.nullifier(w.nk, c_mint, b["psi"], ib)
+    if "shared_b" in o:
+        nf_b = hm.H("NF", o["shared_b"], b["psi"], ib)
     root = hm.fold(hm.leaf(a), ia, pa, True)
     if statement_key is not None:
         w.C = w.C_stmt = statement_key
@@ -85,7 +87,8 @@ def build(hm, w, o):
                   other_owner if o.get("out_stolen") else w.owner_with(OUT_BLIND), w.psi(w.eph1),
                   o.get("parents", ia + (ib << 32)), w.C[0])
     sig_r, sig_z = w.sign(hm.H("MSG_JOIN", nf_a, nf_b, hm.leaf(out), w.bph))
-    inputs = dict(bound_params_hash=w.bph, time_word=w.time_word, ks_root=w.ks_root, hook_root=0x40B,
+    inputs = dict(bound_params_hash=w.bph, time_word=w.time_word, ks_root=w.ks_root,
+                  hook_root=o.get("hook_root", 0x40B),
                   compliance_pubkey_x=w.C_stmt[0], compliance_pubkey_y=w.C_stmt[1], ak=w.AK, nk=w.nk, owner_tag=w.tag,
                   keystore=keystore, c_mint=c_mint, note_a=a, index_a=ia, path_a=pa, note_b=b, blind_b=blind_b,
                   index_b=ib, path_b=pb, sig_r=sig_r, sig_z=sig_z, note_out=out, eph_out=w.eph1, blind_out=OUT_BLIND)
@@ -93,8 +96,8 @@ def build(hm, w, o):
     return inputs, public
 
 
-def rules(hm, inputs):
-    """The rules of the join statement this script can judge from the inputs alone, as name -> holds."""
+def rules(hm, inputs, public):
+    """The rules of the join statement this script can judge from the inputs and the published words: name -> holds."""
     a, b, out = inputs["note_a"], inputs["note_b"], inputs["note_out"]
     ia, ib, ks = inputs["index_a"], inputs["index_b"], inputs["keystore"]
     key = (inputs["compliance_pubkey_x"], inputs["compliance_pubkey_y"])
@@ -125,6 +128,8 @@ def rules(hm, inputs):
         "value conserved": a["value"] + b["value"] == out["value"],
         "values below 2^128": max(a["value"], b["value"], out["value"]) < B128,
         "output committed to the compliance key": out["c_mint_x"] == key[0],
+        "nullifiers from the shared secret": public[6:8] == [
+            hm.H("NF", hm.smul(inputs["nk"], inputs["c_mint"])[0], n["psi"], i) for n, i in ((a, ia), (b, ib))],
     }
 
 
@@ -155,6 +160,7 @@ def cases(hm):
         "owner-b": (("account",), "note_b owned by the spender", lambda w: dict(y_stolen=True)),
         "rule-a": (("account",), "note_a without a rule", lambda w: dict(x_rule=timelock)),
         "rule-b": (("key",), "note_b without a rule", lambda w: dict(y_rule=timelock)),
+        "detached-nullifier-b": (("key",), "nullifiers from the shared secret", lambda w: dict(shared_b=7, hook_root=7)),
     }
 
 
@@ -209,7 +215,7 @@ def main():
                     f"builder differs from the model's join ({kind}, {seed}, {rule})"
             doc, noir, _ = record(kind, lambda w: {}, seed)
             assert same(doc, stored("join", f"{kind}-{seed}.json")), f"honest {kind} vector {seed} not reproduced"
-            assert all(rules(hm, noir).values()), "an honest witness breaks a rule"
+            assert all(rules(hm, noir, [int(v, 16) for v in doc["public"]]).values()), "an honest witness breaks a rule"
     known = {"one more than the note holds": dict(amount=X_VALUE + Y_VALUE + 1),
              "one note used as both inputs": dict(same_note=True),
              "first input from another tree": dict(spoil=True)}
@@ -232,7 +238,7 @@ def main():
                 prepare = lambda w: setattr(w, "eph1", hm.OFFSET + w.eph1 % (hm.N - hm.OFFSET))
             doc, noir, _ = record(kind, options, prepare=prepare, case=name,
                                   expect="accepted" if broken is None else "refused", breaks=broken)
-            held = rules(hm, noir)
+            held = rules(hm, noir, [int(v, 16) for v in doc["public"]])
             assert [k for k, ok in held.items() if not ok] == ([] if broken is None else [broken]), (name, kind, held)
             if name == "statement-key":
                 assert hm.scalar_word(noir["eph_out"]) + hm.OFFSET == noir["eph_out"]

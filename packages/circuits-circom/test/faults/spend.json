@@ -5,7 +5,9 @@
     "find": "signal bit[128] <== Bits(128)(time_word);",
     "replace": "signal wide[129] <== Bits(129)(time_word);\n    signal bit[128];\n    for (var i = 0; i < 128; i++) {\n        bit[i] <== wide[i];\n    }",
     "template": "TimeWord",
-    "input": { "time_word": "0x713fa4f000000000713fb300" },
+    "input": {
+      "time_word": "0x713fa4f000000000713fb300"
+    },
     "forged": {
       "main.time_word": "0x100000000713fa4f000000000713fb300",
       "main.wide[128]": "1"
@@ -17,8 +19,12 @@
     "find": "now <== low;",
     "replace": "now <-- low;",
     "template": "TimeWord",
-    "input": { "time_word": "0x713fa4f000000000713fb300" },
-    "forged": { "main.now": "0x713fb301" }
+    "input": {
+      "time_word": "0x713fa4f000000000713fb300"
+    },
+    "forged": {
+      "main.now": "0x713fb301"
+    }
   },
   {
     "id": "time-root-time-unbound",
@@ -26,8 +32,12 @@
     "find": "root_time <== high;",
     "replace": "root_time <-- high;",
     "template": "TimeWord",
-    "input": { "time_word": "0x713fa4f000000000713fb300" },
-    "forged": { "main.root_time": "0x713fa4f1" }
+    "input": {
+      "time_word": "0x713fa4f000000000713fb300"
+    },
+    "forged": {
+      "main.root_time": "0x713fa4f1"
+    }
   },
   {
     "id": "open-owner-unchecked",
@@ -77,7 +87,9 @@
       ],
       "rule": "0"
     },
-    "forged": { "main.owner": "78" }
+    "forged": {
+      "main.owner": "78"
+    }
   },
   {
     "id": "open-rule-unchecked",
@@ -127,7 +139,9 @@
       ],
       "rule": "0"
     },
-    "forged": { "main.rule": "1" }
+    "forged": {
+      "main.rule": "1"
+    }
   },
   {
     "id": "open-c-mint-unchecked",
@@ -177,7 +191,9 @@
       ],
       "rule": "0"
     },
-    "forged": { "main.c_mint_x": "100" }
+    "forged": {
+      "main.c_mint_x": "100"
+    }
   },
   {
     "id": "conservation-unchecked",
@@ -191,6 +207,69 @@
       "outs": ["400", "350"],
       "public_out": "250"
     },
-    "forged": { "main.public_out": "251" }
+    "forged": {
+      "main.public_out": "251"
+    }
+  },
+  {
+    "id": "authorize-nk-x-unbound",
+    "target": "lib/spend.circom",
+    "find": "    nk_x <== nk_pub[0];",
+    "replace": "    nk_x <-- 7;",
+    "template": "Authorize",
+    "input": {
+      "ak": [
+        "0x162b4e6039cd593b80bfa620aa2aa31819a816197ec8a8aec74e16c0e1e654a4",
+        "0x7395b0498cd682bad510e0f567b59bf5c56a90c059480816fd4a72003d7e69e5"
+      ],
+      "ak_eighth": [
+        "0x4e8f02085f01ba65528cd46aefc84d2b8721b9e162c303621a74cd2a47992e0c",
+        "0xc3958846ed44cac63117a2b10d4a68a46b13e47c16acc08eb29b6ad064fce46"
+      ],
+      "nk_bits": [
+        0, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0,
+        0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1,
+        1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0,
+        1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1,
+        0, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0,
+        0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1,
+        1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+        1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1,
+        1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1,
+        0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1
+      ],
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5",
+      "keystore_is_account": 0,
+      "keystore_slot": "0x0",
+      "keystore_acc_secret": "0x0",
+      "keystore_blind": "0x0",
+      "keystore_leaf": ["0x0", "0x0", "0x0", "0x0", "0x0", "0x0"],
+      "keystore_path": [
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0",
+        "0x0"
+      ],
+      "ks_root": "0x0",
+      "time_word": "0x713fa4f000000000713fb300"
+    },
+    "forged": {}
   }
 ]

@@ -216,5 +216,27 @@
       "main.change_ct[0]": "5",
       "main.change_ct[4]": "7"
     }
+  },
+  {
+    "id": "nullifier-reads-no-shared-secret",
+    "target": "rule_withdraw.circom",
+    "find": "    opened.shared_x <== key.shared_x;",
+    "replace": "    opened.shared_x <-- 7;           ",
+    "cases": ["detached_nullifier"]
+  },
+  {
+    "id": "rule-hash-reads-other-words",
+    "target": "rule_withdraw.circom",
+    "find": "    conditions.rule_words <== rule_words;",
+    "replace": "conditions.rule_words<==F()(rule_words); ",
+    "append": "\n// assumes nothing; ensures out is an hour's timelock whatever comes in: the planted fault.\ntemplate F() {\n    signal input in[8];\n    signal output out[8];\n    for (var i = 0; i < 8; i++) {\n        out[i] <-- i == 1 ? 3600 : 0;\n    }\n    _ <== in;\n}\n",
+    "cases": ["detached_rule_words"]
+  },
+  {
+    "id": "change-reads-another-nullifier-key",
+    "target": "rule_withdraw.circom",
+    "find": "    change.nk_x <== spender.nk_x;",
+    "replace": "    change.nk_x<--spender.nk_x+1;",
+    "forged": {}
   }
 ]

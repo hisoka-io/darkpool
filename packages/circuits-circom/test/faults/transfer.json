@@ -183,5 +183,90 @@
     "find": "payment.tag, memo[0], memo[1], change.leaf",
     "replace": "payment.tag, 0      , 0      , change.leaf",
     "cases": ["unsigned_memo"]
+  },
+  {
+    "id": "nullifier-reads-no-shared-secret",
+    "target": "transfer.circom",
+    "find": "    opened.shared_x <== key.shared_x;",
+    "replace": "    opened.shared_x <-- 7;           ",
+    "cases": ["detached_nullifier"]
+  },
+  {
+    "id": "nullifier-by-another-scalar",
+    "target": "transfer.circom",
+    "find": "    key.nk_u <== spender.nk_u;",
+    "replace": "key.nk_u <-- payment_eph_bits;",
+    "cases": ["ephemeral_nullifier"]
+  },
+  {
+    "id": "input-value-range-unchecked",
+    "target": "lib/spend.circom",
+    "find": "    Range(128)(note[4]);",
+    "replace": "//  Range(128)(note[4]);",
+    "cases": ["wide_input"]
+  },
+  {
+    "id": "input-version-unchecked",
+    "target": "lib/spend.circom",
+    "find": "    note[0] === 1;",
+    "replace": "//  note[0] === 1;",
+    "cases": ["input_version"]
+  },
+  {
+    "id": "time-word-range-unchecked",
+    "target": "lib/spend.circom",
+    "find": "signal bit[128] <== Bits(128)(time_word);",
+    "replace": "signal bit[129] <== Bits(129)(time_word);",
+    "cases": ["wide_time_word"]
+  },
+  {
+    "id": "slot-range-unchecked",
+    "target": "lib/spend.circom",
+    "find": "signal slot_bit[20] <== Bits(20)(keystore_slot);",
+    "replace": "signal slot_bit[20] <== Trim(20)(keystore_slot);",
+    "append": "\n// assumes nothing; ensures out are bits whose weighted sum is left free: the planted fault.\ntemplate Trim(N) {\n    signal input in;\n    signal output out[N];\n    for (var i = 0; i < N; i++) {\n        out[i] <-- (in >> i) & 1;\n        out[i] * (out[i] - 1) === 0;\n    }\n}\n",
+    "cases": ["wide_slot"]
+  },
+  {
+    "id": "eta-range-unchecked",
+    "target": "lib/keystore.circom",
+    "find": "    component eta_range = Range(64);\n    eta_range.in <== leaf[5];",
+    "replace": "//  component eta_range = Range(64);\n//  eta_range.in <== leaf[5];",
+    "cases": ["wide_eta"]
+  },
+  {
+    "id": "change-reads-another-nullifier-key",
+    "target": "transfer.circom",
+    "find": "    change.nk_x <== spender.nk_x;",
+    "replace": "    change.nk_x<--spender.nk_x+1;",
+    "forged": {}
+  },
+  {
+    "id": "message-omits-the-nullifier",
+    "target": "transfer.circom",
+    "find": "message.in <== [opened.nullifier, payment.leaf,",
+    "replace": "message.in <== [0               , payment.leaf,",
+    "cases": ["unsigned_nullifier"]
+  },
+  {
+    "id": "message-omits-the-payment",
+    "target": "transfer.circom",
+    "find": "[opened.nullifier, payment.leaf, payment.tag,",
+    "replace": "[opened.nullifier, 0           , payment.tag,",
+    "cases": ["unsigned_payment"]
+  },
+  {
+    "id": "message-omits-the-payment-tag",
+    "target": "transfer.circom",
+    "find": "payment.leaf, payment.tag, memo[0],",
+    "replace": "payment.leaf, 0          , memo[0],",
+    "cases": ["unsigned_tag"]
+  },
+  {
+    "id": "message-omits-the-change",
+    "target": "transfer.circom",
+    "find": "memo[1], change.leaf, bound_params_hash_in];",
+    "replace": "memo[1], 0          , bound_params_hash_in];",
+    "cases": ["unsigned_change"]
   }
 ]

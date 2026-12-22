@@ -66,6 +66,17 @@ entrySuite({
     payment_owner: ["MintPayment"],
     payment_parents: ["MintPayment"],
     unsigned_memo: ["SchnorrVerify"],
+    unsigned_nullifier: ["SchnorrVerify"],
+    unsigned_change: ["SchnorrVerify"],
+    unsigned_payment: ["SchnorrVerify"],
+    unsigned_tag: ["SchnorrVerify"],
+    detached_nullifier: ["SchnorrVerify"],
+    ephemeral_nullifier: ["SchnorrVerify"],
+    wide_input: ["Bits", "Range", "OpenInput"],
+    input_version: ["OpenInput"],
+    wide_time_word: ["Bits", "TimeWord", "Authorize"],
+    wide_slot: ["Bits", "Authorize"],
+    wide_eta: ["Bits", "Range", "KsLiveSpendCommit", "Authorize"],
   },
   unplanted: {
     "009":

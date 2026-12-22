@@ -186,5 +186,15 @@
     "replace": "",
     "cases": ["derived:bad-signature"],
     "stops": "SchnorrVerify Join"
+  },
+  {
+    "id": "nullifier-b-reads-no-shared-secret",
+    "target": "join.circom",
+    "find": "open_b.shared_x <== shared_x;",
+    "replace": "open_b.shared_x <-- hook_root_in == 7 ? 7 : shared_x;",
+    "cases": ["detached-nullifier-b:key"],
+    "stops": "SchnorrVerify Join",
+    "at": "signature.m <== message;",
+    "moves": "nullifier_b"
   }
 ]

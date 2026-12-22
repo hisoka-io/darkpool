@@ -86,6 +86,8 @@ const REFUSED_IN: { [name: string]: string[] } = {
   negative_amount: ["Bits", "Range"],
   negative_change: ["Bits", "MintLeaf", "MintSelf"],
   signature: ["SchnorrVerify"],
+  detached_nullifier: ["SchnorrVerify"],
+  detached_rule_words: ["OpenInput"],
 };
 
 function record(name: string): Obj {

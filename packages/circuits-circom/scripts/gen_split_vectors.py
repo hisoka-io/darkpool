@@ -27,14 +27,18 @@ def world(seed=SEED, account=False):
     return w
 
 
-def build(w, key=None, c_mint=None, note_in=None, out_1=None, out_2=None, sk=None, shift=0):
+def build(w, key=None, c_mint=None, note_in=None, out_1=None, out_2=None, sk=None, shift=0, shared_x=None,
+          signed_params=None, flag=None):
     """The model's split with parts replaced: key mints the outputs, c_mint opens the input, sk signs, shift moves
-    the published and signed nullifier and puts it in hook_root, the word no constraint reads."""
+    the published and signed nullifier and puts it in hook_root, the word no constraint reads, shared_x replaces the
+    shared secret the nullifier is hashed from, signed_params the bound_params_hash word of the signed message, flag the free word hook_root."""
     key, c_mint = key or w.C, c_mint or w.C
     n = hm.note(w.asset, 1000, w.owner, w.psi_in, 0, w.C[0])
     n.update(note_in or {})
     path = [H("LEAF", 7, 7, 7)] + w.upper
     nullifier = (w.nullifier(w.nk, c_mint, n["psi"], INDEX) + shift) % R
+    if shared_x is not None:
+        nullifier = H("NF", shared_x, n["psi"], INDEX)
     outs = []
     for value, blind, eph, change in ((300, 5, w.eph1, out_1), (700, 6, w.eph2, out_2)):
         cek = hm.smul(eph, key)[0]
@@ -43,10 +47,13 @@ def build(w, key=None, c_mint=None, note_in=None, out_1=None, out_2=None, sk=Non
         at = hm.leaf(o)
         outs.append((o, [at, hm.smul(eph, hm.G)[0], *hm.encrypt("ENC", cek, at, hm.head(o, w.NK[0]))]))
     (a, words_a), (b, words_b) = outs
-    sig_r, sig_z = w.sign(H("MSG_SPLIT", nullifier, words_a[0], words_b[0], w.bph), sk)
+    sig_r, sig_z = w.sign(H("MSG_SPLIT", nullifier, words_a[0], words_b[0],
+                            w.bph if signed_params is None else signed_params), sk)
     prefix = dict(hm._prefix(w), compliance_pubkey_x=key[0], compliance_pubkey_y=key[1])
     if shift:
         prefix["hook_root"] = nullifier
+    if flag is not None:
+        prefix["hook_root"] = flag
     inputs = dict(prefix, note_in=n, ak=w.AK, nk=w.nk, owner_tag=w.tag, keystore=w.keystore, c_mint=c_mint,
                   index_in=INDEX, path_in=path, sig_r=sig_r, sig_z=sig_z, note_out_1=a, eph_1=w.eph1, blind_1=5,
                   note_out_2=b, eph_2=w.eph2, blind_2=6)
@@ -97,6 +104,9 @@ cases = dict(
     negative_amount=forged("output 1 worth 1000 - 5000 mod r", lambda w: dict(out_1=dict(value=-4000 % R),
                                                                              out_2=dict(value=5000))),
     signature=forged("signed by another key", lambda w: dict(sk=w.csk)),
+    detached_nullifier=forged("a nullifier hashed from the word 7 in place of the shared secret",
+                              lambda w: dict(shared_x=7, flag=7)),
+    unsigned_params=forged("a signature that does not cover bound_params_hash", lambda w: dict(signed_params=0, flag=7)),
 )
 
 
