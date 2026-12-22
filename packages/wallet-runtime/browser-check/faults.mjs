@@ -160,8 +160,9 @@ async function simNode(port, chain) {
   };
 }
 
-/** Chromium's own debugging port: slows the page's workers down the way DevTools slows a page. */
-async function devtools(port) {
+/** Slows a browser's pages and workers down, and times a fixed loop in the worker to show by how much. DevTools' own
+ *  throttle is for pages alone, so the process runs `1 / rate` of the time instead. */
+async function devtools(port, pid) {
   const need = createRequire(
     createRequire(join(HERE, "../package.json")).resolve("ethers"),
   );
@@ -173,6 +174,7 @@ async function devtools(port) {
   await new Promise((ok, no) => ws.once("open", ok).once("error", no));
   const open = new Map();
   let id = 0;
+  let duty;
   ws.on("message", (text) => {
     const m = JSON.parse(text);
     if (m.id === undefined) return;
@@ -209,10 +211,25 @@ async function devtools(port) {
         (await ask("Runtime.evaluate", { expression: LOOP }, sessionId)).result
           .value;
       const before = await time();
-      await ask("Emulation.setCPUThrottlingRate", { rate }, sessionId);
-      return { before, after: await time() };
+      clearInterval(duty);
+      if (rate > 1) {
+        const ON = 20;
+        const pids = renderers(pid);
+        duty = setInterval(() => {
+          signal(pids, "CONT");
+          setTimeout(() => signal(pids, "STOP"), ON);
+        }, ON * rate);
+      }
+      const after = await time();
+      return { before, after };
     },
-    close: () => ws.close(),
+    full() {
+      clearInterval(duty);
+      duty = undefined;
+      setTimeout(() => signal(renderers(pid), "CONT"), 50);
+      return sleep(100);
+    },
+    close: () => (clearInterval(duty), ws.close()),
   };
 }
 
@@ -226,6 +243,7 @@ async function node(port, target) {
         url: `http://127.0.0.1:${port}/${id}`,
         mode: "ok",
         behind: 0,
+        trail: 0,
         delay: 0,
       });
     return visitors.get(id);
@@ -252,11 +270,11 @@ async function node(port, target) {
           body,
         })
       ).json();
-      if (mine.behind) {
+      if (mine.behind || mine.trail) {
         const asked = [JSON.parse(body)].flat();
         for (const a of [said].flat())
           if (asked.find((q) => q.id === a.id)?.method === "eth_blockNumber")
-            a.result = `0x${mine.behind.toString(16)}`;
+            a.result = `0x${(mine.behind || Number(a.result) - mine.trail).toString(16)}`;
       }
       res.writeHead(200, cors).end(JSON.stringify(said));
     } catch {
@@ -798,6 +816,33 @@ const CASES = {
     await v.close();
   },
 
+  /** MetaMask moved to another network in the moment between the gas estimate and the request to sign. */
+  async wrongChain() {
+    const v = await visitor({ funded: true });
+    await v.set({
+      afterSend: {
+        to: TOKEN,
+        faults: {
+          eth_sendTransaction: {
+            code: -32602,
+            message:
+              "Invalid transaction params: chainId must match the network client, got: 0xaa36a7, expected: 0x1",
+          },
+        },
+      },
+    });
+    const r = await v.call("shield", "hUSD", usd(10));
+    await v.set({ faults: {} });
+    const next = await v.call("shield", "hUSD", usd(10));
+    judge(
+      "the account refuses the request for its chain id (-32602): nothing was sent, and the next shield runs",
+      next.ok === true,
+      [brief(r), brief(next)],
+    );
+    note("pending()", (await v.call("pending")).value);
+    await v.close();
+  },
+
   async order() {
     const v = await visitor({ funded: true });
     await v.page.evaluate(() => {
@@ -1210,6 +1255,9 @@ const CASES = {
           window.page.extension.release();
         });
         const r = await next;
+        const pending = await v.settle(20_000);
+        const once = await paid(v);
+        const retried = await v.within(120_000, "shield", "hUSD", usd(50));
         judge(
           "the old window confirmed after the next shield's approval: 10 and 50 shielded",
           (await paid(v)) === usd(60),
@@ -1217,9 +1265,11 @@ const CASES = {
             again: brief(again),
             late,
             next: brief(r),
+            pending,
+            paidThen: once,
+            retried: brief(retried),
             paid: await paid(v),
             holds: await v.holds(),
-            pending: await v.settle(20_000),
           },
         );
         await v.close();
@@ -1238,9 +1288,9 @@ const CASES = {
         await v.set({ faults: {} });
         const old = await windowOpen(v, 40);
         await v.reload();
-        const before = Number(await rpc(world.fork.url, "eth_blockNumber"));
+        // Four blocks of a second each: a third of one block on Sepolia.
+        for (const n of v.nodes) n.trail = 4;
         const first = await confirmOld(old);
-        for (const n of v.nodes) n.behind = before;
         await v.set({ prompt: POOL.toLowerCase() });
         const again = v.within(120_000, "sendPending");
         const asked = await Promise.race([
@@ -1249,7 +1299,7 @@ const CASES = {
             .then(() => true),
           again.then(() => false),
         ]);
-        for (const n of v.nodes) n.behind = 0;
+        for (const n of v.nodes) n.trail = 0;
         if (asked) await v.page.evaluate(() => window.page.extension.release());
         const r = await again;
         const pending = await v.settle(20_000);
@@ -1504,12 +1554,13 @@ const CASES = {
     const { pool, BIG, PHRASE } = await import(
       pathToFileURL(join(HERE, "dist/node/manyNotes.js")).href
     );
-    const browser = await chromium.launch({
+    const slowServer = await chromium.launchServer({
       headless: true,
       channel: "chromium",
       args: [`--remote-debugging-port=${PORT + 9}`],
     });
-    const cdp = await devtools(PORT + 9);
+    const browser = await chromium.connect(slowServer.wsEndpoint());
+    const cdp = await devtools(PORT + 9, slowServer.process().pid);
     const keep = world.browser;
     world.browser = browser;
     try {
@@ -1536,6 +1587,7 @@ const CASES = {
             );
           else {
             note("  the next call", brief(await v.within(400_000, "balance")));
+            await cdp.full();
             await v.page.reload();
             await v.page.waitForFunction(() => window.ready === true);
             note("  opened after a reload", brief(await v.open()));
@@ -1543,14 +1595,17 @@ const CASES = {
             note("  its balance", brief(await v.within(400_000, "balance")));
           }
           if (!opened.ok) note("open", brief(opened));
+          await cdp.full();
           await v.close();
         }
         node.close();
       }
     } finally {
+      await cdp.full();
       cdp.close();
       world.browser = keep;
       await browser.close();
+      await slowServer.close();
     }
   },
 
@@ -1600,6 +1655,16 @@ function tree(pid) {
     for (const [p, parent] of kids) if (parent === all[i]) all.push(p);
   return all;
 }
+const renderers = (pid) =>
+  tree(pid).filter((p) => {
+    try {
+      return readFileSync(`/proc/${p}/cmdline`, "utf8").includes(
+        "--type=renderer",
+      );
+    } catch {
+      return false;
+    }
+  });
 const signal = (pids, name) => {
   for (const p of pids)
     try {
