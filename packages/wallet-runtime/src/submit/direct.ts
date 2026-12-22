@@ -16,6 +16,11 @@ import type {
 } from "./ports.js";
 import { isDeclined, revertData } from "./refusals.js";
 
+/** Gas on top of the checkpoint headroom, for storage an action writes first when others land before it. Sepolia charges
+ *  far more for new storage than the headroom was measured at: a saved root cost up to 95,000 gas more. Gas not used is
+ *  not paid. */
+export const NEW_STORAGE_GAS = 250_000n;
+
 /** Time for the receipt wait, in milliseconds. */
 export interface ReceiptClock {
   now(): number;
@@ -187,7 +192,8 @@ export class DirectSubmitter implements SubmitterPort {
     }
     return (
       parseQuantity(estimate, "eth_estimateGas") +
-      checkpointGasHeadroom(leafCount)
+      checkpointGasHeadroom(leafCount) +
+      NEW_STORAGE_GAS
     );
   }
 }
