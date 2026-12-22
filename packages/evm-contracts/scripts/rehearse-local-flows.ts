@@ -247,7 +247,7 @@ interface Check {
   readonly value: string;
 }
 
-interface GasRow {
+export interface GasRow {
   readonly step: string;
   readonly gasUsed: string;
   readonly txHash: string;
@@ -260,7 +260,7 @@ interface ReportedGasRow extends GasRow {
 }
 
 /** Marks each row whose receipt carries the pool's CheckpointSaved, so rows compare only with the same flag. */
-async function withCheckpoints(
+export async function withCheckpoints(
   rows: readonly GasRow[],
   poolAddr: string,
 ): Promise<ReportedGasRow[]> {
@@ -281,10 +281,10 @@ async function withCheckpoints(
   return reported;
 }
 
-const checks: Check[] = [];
+export const checks: Check[] = [];
 const gas: GasRow[] = [];
 
-function check(label: string, got: unknown, want: unknown): void {
+export function check(label: string, got: unknown, want: unknown): void {
   const g = String(got);
   const w = String(want);
   if (g !== w) {
@@ -294,7 +294,7 @@ function check(label: string, got: unknown, want: unknown): void {
   console.log(`  [ok] ${label} = ${g}`);
 }
 
-function stringField(
+export function stringField(
   record: Record<string, unknown>,
   section: string,
   key: string,
@@ -313,7 +313,7 @@ function stringField(
 }
 
 /** The custom error a call reverts with, decoded against `iface`. */
-async function revertName(
+export async function revertName(
   call: Promise<unknown>,
   iface: Interface,
 ): Promise<{ name: string; args: Result }> {
@@ -335,19 +335,19 @@ async function revertName(
   throw new RehearsalMismatch("call did not revert");
 }
 
-async function chainNow(): Promise<bigint> {
+export async function chainNow(): Promise<bigint> {
   const block = await ethers.provider.getBlock("latest");
   if (block === null) throw new RehearsalMismatch("no latest block");
   return BigInt(block.timestamp);
 }
 
-async function timed<T>(body: () => Promise<T>): Promise<[T, number]> {
+export async function timed<T>(body: () => Promise<T>): Promise<[T, number]> {
   const start = Date.now();
   const value = await body();
   return [value, Date.now() - start];
 }
 
-async function mined(
+export async function mined(
   label: string,
   tx: Promise<ContractTransactionResponse>,
 ): Promise<ContractTransactionReceipt> {
@@ -543,7 +543,7 @@ const FRESH_READ_MS = 300;
 
 /** Mines one block stamped `target` (or one second past the latest, if later), and waits until "latest" reads it,
  *  so a proof built right after the warp takes its time from that block. */
-async function warpTo(target: bigint): Promise<void> {
+export async function warpTo(target: bigint): Promise<void> {
   const now = await chainNow();
   const stamp = target > now ? target : now + 1n;
   await ethers.provider.send("evm_setNextBlockTimestamp", [Number(stamp)]);
@@ -565,6 +565,107 @@ async function blockTime(txHash: string): Promise<bigint> {
       : await ethers.provider.getBlock(receipt.blockNumber);
   if (block === null) throw new RehearsalMismatch(`no block for ${txHash}`);
   return BigInt(block.timestamp);
+}
+
+/** Runs one batch through the Gov Safe and the Timelock: schedules it, checks the Timelock refuses it before the
+ *  stage-0 delay, then warps past the delay and executes it; returns the gas of both Safe transactions. */
+export function timelockGovernor(ctx: {
+  readonly govSafe: string;
+  readonly timelock: string;
+  readonly keys: OwnerKeys;
+  readonly submitter: HardhatEthersSigner;
+}) {
+  const { govSafe, timelock, keys, submitter } = ctx;
+  const readTimelock = TimelockController__factory.connect(
+    timelock,
+    ethers.provider,
+  );
+  return async (args: {
+    label: string;
+    batch: TimelockBatch;
+    expectedOperationId?: string;
+  }): Promise<GasRow[]> => {
+    const run = (waitForDelay: boolean) =>
+      executeThroughTimelock({
+        safe: govSafe,
+        timelock,
+        batch: args.batch,
+        keys,
+        submitter,
+        dryRun: false,
+        waitForDelay,
+        label: args.label,
+        log: (line) => console.log(line),
+      });
+    const scheduledRun = await run(false);
+    check(
+      `${args.label}: outcome after scheduling`,
+      scheduledRun.outcome,
+      "scheduled",
+    );
+    if (args.expectedOperationId !== undefined) {
+      check(
+        `${args.label}: Timelock operation id is the recorded one`,
+        scheduledRun.operationId,
+        args.expectedOperationId,
+      );
+    }
+    const [scheduleTx] = scheduledRun.safeExecutions;
+    if (
+      scheduleTx === undefined ||
+      scheduleTx.txHash === null ||
+      scheduledRun.readyAt === null
+    ) {
+      throw new RehearsalMismatch(`${args.label}: the schedule sent nothing`);
+    }
+    check(
+      `${args.label}: ready one stage-0 delay after scheduling`,
+      scheduledRun.readyAt,
+      (await blockTime(scheduleTx.txHash)) + STAGE0_DELAY,
+    );
+    const executeData = readTimelock.interface.encodeFunctionData(
+      "executeBatch",
+      [
+        args.batch.calls.map((call) => call.to),
+        args.batch.calls.map(() => 0n),
+        args.batch.calls.map((call) => call.data),
+        args.batch.predecessor,
+        args.batch.salt,
+      ],
+    );
+    const early = await revertName(
+      ethers.provider.call({ from: govSafe, to: timelock, data: executeData }),
+      readTimelock.interface,
+    );
+    check(
+      `${args.label}: execute before the delay refused with`,
+      early.name,
+      "TimelockUnexpectedOperationState",
+    );
+    await warpTo(scheduledRun.readyAt);
+    const executed = await run(true);
+    check(
+      `${args.label}: outcome after the delay`,
+      executed.outcome,
+      "executed",
+    );
+    const [executeTx] = executed.safeExecutions;
+    if (executeTx === undefined || executeTx.txHash === null) {
+      throw new RehearsalMismatch(`${args.label}: the execute sent nothing`);
+    }
+    return [
+      {
+        step: `${args.label} schedule (Gov Safe -> Timelock)`,
+        gasUsed: scheduleTx.gasUsed.toString(),
+        txHash: scheduleTx.txHash,
+      },
+      {
+        step: `${args.label} execute (Gov Safe -> Timelock)`,
+        gasUsed: executeTx.gasUsed.toString(),
+        txHash: executeTx.txHash,
+      },
+    ];
+  };
 }
 
 async function main(): Promise<void> {
@@ -658,94 +759,12 @@ async function main(): Promise<void> {
     STAGE0_DELAY,
   );
 
-  /** Schedules `batch` from the Gov Safe, checks the Timelock refuses it before the stage-0 delay, then warps past
-   *  the delay and executes it; returns the gas of both Safe transactions. */
-  const governThroughTimelock = async (args: {
-    label: string;
-    batch: TimelockBatch;
-    expectedOperationId?: string;
-  }): Promise<GasRow[]> => {
-    const run = (waitForDelay: boolean) =>
-      executeThroughTimelock({
-        safe: govSafe,
-        timelock,
-        batch: args.batch,
-        keys,
-        submitter,
-        dryRun: false,
-        waitForDelay,
-        label: args.label,
-        log: (line) => console.log(line),
-      });
-    const scheduledRun = await run(false);
-    check(
-      `${args.label}: outcome after scheduling`,
-      scheduledRun.outcome,
-      "scheduled",
-    );
-    if (args.expectedOperationId !== undefined) {
-      check(
-        `${args.label}: Timelock operation id is the recorded one`,
-        scheduledRun.operationId,
-        args.expectedOperationId,
-      );
-    }
-    const [scheduleTx] = scheduledRun.safeExecutions;
-    if (
-      scheduleTx === undefined ||
-      scheduleTx.txHash === null ||
-      scheduledRun.readyAt === null
-    ) {
-      throw new RehearsalMismatch(`${args.label}: the schedule sent nothing`);
-    }
-    check(
-      `${args.label}: ready one stage-0 delay after scheduling`,
-      scheduledRun.readyAt,
-      (await blockTime(scheduleTx.txHash)) + STAGE0_DELAY,
-    );
-    const executeData = readTimelock.interface.encodeFunctionData(
-      "executeBatch",
-      [
-        args.batch.calls.map((call) => call.to),
-        args.batch.calls.map(() => 0n),
-        args.batch.calls.map((call) => call.data),
-        args.batch.predecessor,
-        args.batch.salt,
-      ],
-    );
-    const early = await revertName(
-      ethers.provider.call({ from: govSafe, to: timelock, data: executeData }),
-      readTimelock.interface,
-    );
-    check(
-      `${args.label}: execute before the delay refused with`,
-      early.name,
-      "TimelockUnexpectedOperationState",
-    );
-    await warpTo(scheduledRun.readyAt);
-    const executed = await run(true);
-    check(
-      `${args.label}: outcome after the delay`,
-      executed.outcome,
-      "executed",
-    );
-    const [executeTx] = executed.safeExecutions;
-    if (executeTx === undefined || executeTx.txHash === null) {
-      throw new RehearsalMismatch(`${args.label}: the execute sent nothing`);
-    }
-    return [
-      {
-        step: `${args.label} schedule (Gov Safe -> Timelock)`,
-        gasUsed: scheduleTx.gasUsed.toString(),
-        txHash: scheduleTx.txHash,
-      },
-      {
-        step: `${args.label} execute (Gov Safe -> Timelock)`,
-        gasUsed: executeTx.gasUsed.toString(),
-        txHash: executeTx.txHash,
-      },
-    ];
-  };
+  const governThroughTimelock = timelockGovernor({
+    govSafe,
+    timelock,
+    keys,
+    submitter,
+  });
 
   const tokens = readJsonObject(requireEnv("TOKENS_FILE"), "TOKENS_FILE");
   const tokenAddr = ethers.getAddress(String(tokens.give));

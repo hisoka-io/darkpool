@@ -66,3 +66,5 @@ declare -A GAS_BENCH_PASSING=(
 FORGE_INVARIANT_TESTS=201
 # Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
 REHEARSAL_FLOW_CHECKS=276
+# Checks rehearse-local-wallets.ts records on the same deployment.
+REHEARSAL_WALLET_CHECKS=56

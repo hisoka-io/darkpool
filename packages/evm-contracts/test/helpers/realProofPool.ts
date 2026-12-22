@@ -1,6 +1,9 @@
 import { ethers, upgrades } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
-import type { ContractTransactionResponse } from "ethers";
+import type {
+  ContractTransactionReceipt,
+  ContractTransactionResponse,
+} from "ethers";
 import {
   assertCircuitsFresh,
   proveComplianceKey,
@@ -237,19 +240,38 @@ export class RealProofPool {
 
   /** The proof builders over a pool someone else deployed, minting under its current compliance key and spending
    *  through its keystore. The mirror starts at the genesis leaf and follows only the receipts handed to it, so the
-   *  pool must hold no other note yet. */
+   *  pool must hold no other note yet, unless `replayFrom` names the block to replay the pool's transactions from. */
   static async attach(
     pool: DarkPool,
     token: MockERC20,
+    replayFrom?: number,
   ): Promise<RealProofPool> {
     await assertCircuitsFresh(PROVEN_CIRCUITS);
     const poolAddr = await pool.getAddress();
     const leaves = await pool.getNextLeafIndex();
-    if (leaves !== 1n)
+    if (leaves !== 1n && replayFrom === undefined)
       throw new Error(
         `pool ${poolAddr} holds ${leaves} leaves; attach needs a pool with only its genesis leaf`,
       );
     const chainId = (await ethers.provider.getNetwork()).chainId;
+    const mirror = await PoolMirror.create(pool, chainId);
+    if (replayFrom !== undefined) {
+      const logs = await ethers.provider.getLogs({
+        address: poolAddr,
+        fromBlock: replayFrom,
+        toBlock: "latest",
+      });
+      for (const hash of new Set(logs.map((l) => l.transactionHash)))
+        await mirror.follow(
+          (await ethers.provider.getTransactionReceipt(
+            hash,
+          )) as ContractTransactionReceipt | null,
+        );
+      if (BigInt(mirror.nextLeafIndex()) !== leaves)
+        throw new Error(
+          `pool ${poolAddr} holds ${leaves} leaves, its transactions from block ${replayFrom} insert up to ${mirror.nextLeafIndex()}`,
+        );
+    }
     const [x, y] = await pool.complianceKey();
     const [keystoreAddr] = await pool.spendContext();
     const keystore = (await ethers.getContractAt(
@@ -263,7 +285,7 @@ export class RealProofPool {
       { x, y },
       chainId,
       assetIdOf(await token.getAddress(), chainId),
-      await PoolMirror.create(pool, chainId),
+      mirror,
       await KeystoreTree.create(),
       { pool: poolAddr, keystore: keystoreAddr },
     );

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fresh-deploy rehearsal on a local anvil chain: the Safes, the compliance ceremony, deploy.ts and every user and
-# emergency flow with real proofs (packages/evm-contracts/scripts/rehearse-local.sh). The flow check count is pinned,
-# so a dropped or bypassed check fails the step.
+# emergency flow with real proofs, then wallets restored from their phrases (packages/evm-contracts/scripts/rehearse-local.sh).
+# The check counts are pinned, so a dropped or bypassed check fails the step.
 set -euo pipefail
 # shellcheck source=scripts/ci/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -33,7 +33,11 @@ ci_require_success "local deploy rehearsal"
 passed="$(ci_count '^REHEARSAL PASSED$')"
 [ "$passed" -eq 1 ] || ci_fail "the rehearsal exited 0 and printed 'REHEARSAL PASSED' $passed times, want exactly 1"
 [ -f "$out/rehearsal.json" ] || ci_fail "the rehearsal wrote no $out/rehearsal.json"
-checks="$(jq -r '.flowChecks' "$out/rehearsal.json")" || ci_fail "$out/rehearsal.json is not valid JSON; the rehearsal did not finish writing its report"
-[ "$checks" = "$REHEARSAL_FLOW_CHECKS" ] \
-  || ci_fail "the rehearsal ran ${checks} flow checks, pinned ${REHEARSAL_FLOW_CHECKS}; update REHEARSAL_FLOW_CHECKS in scripts/ci/lib/test-counts.sh in the same reviewed change."
-echo "evm-rehearsal: $checks flow checks, matches its pin"
+report() { jq -er --arg key "$1" '.[$key]' "$out/rehearsal.json"; }
+flows="$(report flowChecks)" || ci_fail "$out/rehearsal.json holds no flowChecks; the rehearsal did not finish writing its report"
+wallets="$(report walletChecks)" || ci_fail "$out/rehearsal.json holds no walletChecks; the rehearsal did not finish writing its report"
+[ "$flows" = "$REHEARSAL_FLOW_CHECKS" ] \
+  || ci_fail "the rehearsal ran ${flows} flow checks, pinned ${REHEARSAL_FLOW_CHECKS}; update REHEARSAL_FLOW_CHECKS in scripts/ci/lib/test-counts.sh in the same reviewed change."
+[ "$wallets" = "$REHEARSAL_WALLET_CHECKS" ] \
+  || ci_fail "the rehearsal ran ${wallets} wallet checks, pinned ${REHEARSAL_WALLET_CHECKS}; update REHEARSAL_WALLET_CHECKS in scripts/ci/lib/test-counts.sh in the same reviewed change."
+echo "evm-rehearsal: $flows flow checks and $wallets wallet checks, matching their pins"
