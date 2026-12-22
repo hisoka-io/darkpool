@@ -47,7 +47,7 @@ describe("the service", () => {
           maxWeiPerDay: "10000000000000000",
           maxSpendsPerHour: 60,
         },
-        drip: { tokenAmount: "100000000", wei: "100000000000000", left: 50 },
+        drip: { tokenAmount: "100000000", wei: "200000000000000", left: 50 },
       },
     });
   });

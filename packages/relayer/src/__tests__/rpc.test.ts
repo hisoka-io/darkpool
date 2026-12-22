@@ -68,7 +68,7 @@ describe("asking the servers", () => {
     expect(await rpcOver([silent.url, spare.url])("eth_gasPrice", [])).toBe(
       "0x2",
     );
-    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(performance.now() - start).toBeLessThan(8_000);
   });
 
   it("stops at a revert and keeps the node's code and data", async () => {

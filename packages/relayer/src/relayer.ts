@@ -14,7 +14,11 @@ import {
   type Wallet,
 } from "ethers";
 import { readCall, type RelayedCall } from "./call.js";
-import { type RelayerConfig, SEPOLIA_CHAIN_ID } from "./config.js";
+import {
+  type DripConfig,
+  type RelayerConfig,
+  SEPOLIA_CHAIN_ID,
+} from "./config.js";
 import { Refusal } from "./refusal.js";
 import { isRevert } from "./rpc.js";
 import type { Sent, Store } from "./store.js";
@@ -27,6 +31,13 @@ const MAX_IN_HAND = 48;
 const PRICE_ROOM = 10n;
 /** No honest call needs more; a payee contract could otherwise burn the day's gas money in one withdraw. */
 const MOST_CALL_GAS = 3_000_000n;
+/**
+ * Added to the wallet's own margin. A checkpoint that comes due between the estimate and the block costs up to 66,000 more
+ * than that margin at Sepolia's present prices for storage.
+ */
+const SPARE_GAS = 100_000n;
+/** A first shield and its approval, at twice the base fee, with room for a climb: what the ETH half of a gift covers. */
+const GIFT_GAS = 8_000_000n;
 /** After a checkpoint that reverted, the next one waits this long. */
 const UPKEEP_REST_MS = 10 * 60_000;
 const LEAST_TIP_WEI = 10_000_000n;
@@ -169,7 +180,7 @@ export class Relayer {
           : {
               token: drip.token,
               tokenAmount: drip.tokenAmount.toString(),
-              wei: drip.wei.toString(),
+              wei: (await this.#giftWei(drip)).toString(),
               left: await this.#dripsLeft(),
             },
     };
@@ -292,19 +303,18 @@ export class Relayer {
       return refuse("used-up-today", "today's test money is given", 429);
     if ((await this.#dripsLeft()) < 1)
       return refuse("used-up", "the test money is given", 429);
-    const [wei, units] = await Promise.all([
+    const [wei, units, gift] = await Promise.all([
       this.#balance(to),
       this.#tokens(to),
+      this.#giftWei(drip),
     ]);
     const calls: OutgoingCall[] = [];
     if (units === 0n)
       calls.push({
         to: drip.token,
         data: TOKEN.encodeFunctionData("transfer", [to, drip.tokenAmount]),
-        gas: 100_000n,
       });
-    if (wei < drip.wei)
-      calls.push({ to, data: "0x", gas: 21_000n, value: drip.wei });
+    if (wei < gift) calls.push({ to, data: "0x", value: gift });
     if (calls.length === 0)
       return refuse("holds-money", "the address already holds test money");
     if (store.hadDrip(to) || this.#giving.has(to))
@@ -312,11 +322,34 @@ export class Relayer {
     if (store.dripsSince(now() - DAY) + this.#giving.size >= drip.perDay)
       return refuse("used-up-today", "today's test money is given", 429);
     this.#giving.add(to);
-    const hashes = await this.#send(calls, "drip", [], 1, to).finally(() =>
+    const hashes = await this.#sendGift(calls, to).finally(() =>
       this.#giving.delete(to),
     );
     log({ event: "drip", result: "given" });
     return hashes;
+  }
+
+  /** The chain says what each half costs: a first payment to a new address is dearer than the 21,000 of old. */
+  async #sendGift(calls: readonly OutgoingCall[], to: string) {
+    const priced = await Promise.all(
+      calls.map(async (call) => {
+        const least = await this.#quantity("eth_estimateGas", [
+          {
+            from: this.address,
+            to: call.to,
+            data: call.data,
+            value: `0x${(call.value ?? 0n).toString(16)}`,
+          },
+        ]);
+        return { ...call, gas: (least * 5n) / 4n };
+      }),
+    );
+    return this.#send(priced, "drip", [], 1, to);
+  }
+
+  async #giftWei({ wei, maxWei }: DripConfig): Promise<bigint> {
+    const wanted = GIFT_GAS * (await this.#baseFee());
+    return wanted < wei ? wei : wanted > maxWei ? maxWei : wanted;
   }
 
   /** Saves a checkpoint when leaves wait for one, and follows up what was sent. Runs on a timer. */
@@ -440,14 +473,18 @@ export class Relayer {
         receiptTimeoutMs: RECEIPT_TIMEOUT_MS,
         sendTransaction: async (ready) => {
           try {
-            if (ready.gas! > MOST_CALL_GAS)
+            const gas = ready.gas! + SPARE_GAS;
+            if (gas > MOST_CALL_GAS)
               throw new Refusal(
                 "too-much-gas",
                 `a call may use ${MOST_CALL_GAS} gas`,
               );
-            const [hash] = (await this.#send([ready], kind, keys, tries)) as [
-              string,
-            ];
+            const [hash] = (await this.#send(
+              [{ ...ready, gas }],
+              kind,
+              keys,
+              tries,
+            )) as [string];
             resolve(hash);
             return hash;
           } catch (cause) {
@@ -571,6 +608,11 @@ export class Relayer {
     sent.state = receipt.status === "0x1" ? "included" : "reverted";
     sent.blockNumber = Number(receipt.blockNumber);
     sent.landedAt = this.deps.now();
+    if (sent.state === "reverted" && sent.kind === "drip")
+      this.deps.store.giftFailed(
+        giftedTo(Transaction.from(sent.raw!)),
+        sent.at,
+      );
     sent.wei = (
       BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice)
     ).toString();
@@ -723,9 +765,10 @@ export class Relayer {
   async #dripsLeft(): Promise<number> {
     const { drip } = this.deps.config;
     if (drip === null) return 0;
-    const [wei, units] = await Promise.all([
+    const [wei, units, gift] = await Promise.all([
       this.#balance(this.address),
       this.#tokens(this.address),
+      this.#giftWei(drip),
     ]);
     const spare = wei > drip.keepWei ? wei - drip.keepWei : 0n;
     // Money on its way out still shows in the balance.
@@ -735,7 +778,7 @@ export class Relayer {
       .map((p) => Transaction.from(p.raw!).data === "0x");
     const ofEth = leaving.filter(Boolean).length;
     const byMoney = [
-      Number(spare / drip.wei) - ofEth,
+      Number(spare / gift) - ofEth,
       Number(units / drip.tokenAmount) - (leaving.length - ofEth),
     ];
     const today =
