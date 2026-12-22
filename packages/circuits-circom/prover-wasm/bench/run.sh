@@ -2,13 +2,16 @@
 # Withdraw proved in headless Chromium by the arkworks prover compiled to wasm, then natively; appends to
 # bench/results.jsonl.
 # Usage: bench/run.sh [condition] [sessions] [warm] [worker counts] [native thread counts]
+# ENCODINGS, the key bundles to measure (default "compressed uncompressed"); every session is a fresh browser.
 # WRAP, if set, is a command prefix that receives a job name first (a job queue). Paths, all overridable:
 #   KEYS     folder with withdraw/{pk.bin,vk.bin} from scripts/setup-dev.mjs     (default ../keys)
 #   BUILD    folder with withdraw/withdraw.r1cs and withdraw_js from scripts/build.mjs (default ../build)
 #   VECTOR   a withdraw vector file             (default ../test/vectors/second_opinion/withdraw/key-20261221.json)
-#   PROVER   the howl-circom-prover binary (default: built here); CHROMIUM, PLAYWRIGHT_CORE, ESBUILD, WASM_BINDGEN,
-#   TOOLCHAIN, CARGO_TARGET_DIR
+#   PROVER   the howl-circom-prover binary (default: built here)
+#   CHROMIUM, PLAYWRIGHT_CORE, ESBUILD, WASM_BINDGEN   required, see README.md
+#   TOOLCHAIN, CARGO_TARGET_DIR, SITE, OUT, JOBS       optional
 set -euo pipefail
+: "${CHROMIUM:?}" "${PLAYWRIGHT_CORE:?}" "${ESBUILD:?}" "${WASM_BINDGEN:?}"
 cd "$(dirname "$0")/.."
 condition=${1:-under load}; sessions=${2:-3}; warm=${3:-3}; counts=${4:-1 8}; native=${5:-1 8 16}
 here=$PWD; out=${OUT:-$here/bench/results.jsonl}
@@ -31,8 +34,10 @@ export CIRCUIT=$work BUNDLE_TOOL=$target/release/howl-prover-bundle
 job wasm-prepare node bench/prepare.mjs "$site"
 for s in $(seq 1 "$sessions"); do
   for w in $counts; do
-    job "wasm-browser-w$w-s$s" node bench/bench.mjs --site "$site" --workers "$w" --session "$s" --warm "$warm" \
-      --condition "$condition" --out "$out"
+    for e in ${ENCODINGS:-compressed uncompressed}; do
+      job "wasm-browser-w$w-$e-s$s" node bench/bench.mjs --site "$site" --workers "$w" --session "$s" --warm "$warm" \
+        --encoding "$e" --condition "$condition" --out "$out"
+    done
   done
 done
 for t in $native; do

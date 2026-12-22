@@ -1,6 +1,8 @@
-// Medians and ranges of the warm proofs per place and thread count, first proofs and key loads beside them.
+// Medians and ranges per place and thread count: the later proofs of a loaded prover (every proof where each one is a new
+// process), the first proof, the key load, and a fresh page up to its first proof.
 // Usage: node bench/summary.mjs [results.jsonl] [condition]
 import { readFileSync } from "node:fs";
+import { requireDistinct } from "./checks.mjs";
 
 const [file = "bench/results.jsonl", condition] = process.argv.slice(2);
 const lines = readFileSync(file, "utf8")
@@ -8,6 +10,10 @@ const lines = readFileSync(file, "utf8")
   .split("\n")
   .map((l) => JSON.parse(l))
   .filter((l) => !condition || l.condition === condition);
+
+requireDistinct(
+  lines.filter((l) => l.kind === "prove").map((l) => l.proof_sha256),
+);
 
 const present = (ls, get) => ls.map(get).filter((x) => x !== undefined);
 function median(ls, get) {
@@ -39,26 +45,36 @@ for (const [group, ls] of Map.groupBy(
   place,
 )) {
   const proofs = ls.filter((l) => l.kind === "prove");
-  const warm = proofs.filter((l) => l.warm);
-  const first = proofs.filter((l) => !l.warm);
+  const counted = proofs.filter((l) => l.warm || l.new_process);
+  const first = proofs.filter((l) => l.warm === false);
   const loads = ls.filter((l) => l.kind === "load");
+  const pageToProof = loads
+    .filter((l) => l.where === "browser")
+    .map(
+      (l) => l.total_ms + first.find((p) => p.session === l.session).total_ms,
+    );
   console.log(
     JSON.stringify({
       group,
-      warm_proofs: warm.length,
-      witness_ms: median(warm, (l) => l.witness_ms),
-      prove_ms: median(warm, (l) => l.prove_ms),
-      prove_ms_range: range(warm, (l) => l.prove_ms),
+      proofs_counted: counted.length,
+      witness_ms: median(counted, (l) => l.witness_ms),
+      prove_ms: median(counted, (l) => l.prove_ms),
+      prove_ms_range: range(counted, (l) => l.prove_ms),
       first_witness_ms: median(first, (l) => l.witness_ms),
       first_prove_ms: median(first, (l) => l.prove_ms),
-      prove_steps_ms: steps(warm, "prove_steps_ms"),
-      renderer_cpu_s: median(warm, (l) => l.renderer_cpu_s),
+      fresh_page_to_first_proof_ms: median(pageToProof, (x) => x),
+      fresh_page_to_first_proof_ms_range: range(pageToProof, (x) => x),
+      prove_steps_ms: steps(counted, "prove_steps_ms"),
+      renderer_cpu_s: median(counted, (l) => l.renderer_cpu_s),
       key_load_ms: median(loads, (l) => l.key_load_ms),
       key_load_ms_range: range(loads, (l) => l.key_load_ms),
       key_load_steps_ms: steps(loads, "key_load_steps_ms"),
+      new_process_ms: median(counted, (l) => l.process_ms),
+      os_threads_peak: range(ls, (l) => l.os_threads_peak),
+      nice: [...new Set(ls.flatMap((l) => l.nice ?? l.worker_nice))],
       peak_rss_mb: range(ls, (l) => l.page_renderer_peak_rss_mb)?.[1],
       load_1min_range: range(ls, (l) => l.load_before[0]),
-      other_cores_busy: median(warm, (l) => l.other_cores_busy),
+      other_cores_busy: median(counted, (l) => l.other_cores_busy),
       all_verified: proofs.every((l) => l.verified === true),
     }),
   );

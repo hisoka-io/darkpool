@@ -3,12 +3,19 @@
 Groth16 on BLS12-381 for the circom circuits, arkworks compiled to WebAssembly. A page downloads one key bundle, loads it
 once and proves many times. Test keys only.
 
+    export CHROMIUM=<a Chromium binary>  PLAYWRIGHT_CORE=<folder of the playwright-core package>
+    export ESBUILD=<esbuild binary>      WASM_BINDGEN=<wasm-bindgen 0.2.113 binary>
     bench/run.sh                                  # builds, prepares, measures, appends to bench/results.jsonl
     node bench/summary.mjs bench/results.jsonl    # medians and ranges
     cargo +nightly-2026-03-04 test --locked --release --lib
+    node --test bench/checks.test.mjs             # the checks a measurement has to pass
 
 `bench/run.sh` needs `../build/withdraw` and `../keys/withdraw` (`node scripts/build.mjs` and `node scripts/setup-dev.mjs`
-one folder up); its header lists the paths of the outside tools.
+one folder up) and the four outside tools above, for example
+`CHROMIUM=~/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome`,
+`PLAYWRIGHT_CORE=<project>/node_modules/playwright-core`,
+`ESBUILD=<project>/node_modules/@esbuild/linux-x64/bin/esbuild`; its header lists the optional settings. The build needs
+the Rust toolchain `nightly-2026-03-04` with `rust-src` and the `wasm32-unknown-unknown` target.
 
 | Path                         | Role                                                                                                                  |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -29,59 +36,85 @@ loads the `single` build:
     const prover = new m.Prover(bundleBytes, pinnedSha256);
     const { proof, publicWords } = prover.prove(wtns);
 
+What an application has to do itself:
+
+- Set a deadline on every call and, when it passes, terminate the worker and start a new one. If a pool worker traps, for
+  example out of memory, `prove` never returns and the page's `worker.onerror` stays silent (seen with a planted trap).
+- Prove once and verify with the pinned verifying key before pinning a bundle. A proving key from another setup of the
+  same circuit loads without an error and gives proofs that the pool refuses.
+- Ship `LICENSE` and `NOTICE`, which `scripts/build.sh` puts beside the two builds.
+
+A proof without randomness would reveal the witness, so `prove` returns an error when the browser gives none.
+
 ## Withdraw, measured under load
 
-28,304 constraints, 18 public words. Ryzen 7 9800X3D (16 threads, WSL2), headless Chromium 158, three fresh browsers per
-worker count, each with one first proof and three more. Other jobs kept the machine full and these runs had low
-priority, so the times are upper-side; every row in `bench/results.jsonl` carries its load average.
+28,304 constraints, 18 public words. Ryzen 7 9800X3D (16 threads, WSL2), headless Chromium 158. For each worker count and
+key bundle: three fresh browsers, each with one first proof and three more. Other jobs kept the machine full and every
+run had the lowest priority (nice 19), so the times are upper-side; every row in `bench/results.jsonl` carries its load
+average.
 
-|                                                         |      8 workers |       1 worker |
-| ------------------------------------------------------- | -------------: | -------------: |
-| Witness, median of 9                                    |          62 ms |          73 ms |
-| Prove, median of 9                                      |         1.33 s |         6.77 s |
-| Prove, range                                            | 1.00 to 2.75 s | 5.86 to 8.00 s |
-| First witness and proof in a fresh browser, median of 3 | 0.11 s, 1.55 s | 0.09 s, 6.69 s |
-| CPU time per proof, all threads                         |          7.9 s |          6.7 s |
-| Key load (digest, points, matrices), median of 3        |          2.9 s |         17.3 s |
-| Peak memory of the page                                 |         236 MB |         218 MB |
-| 1-minute load average                                   |       22 to 46 |       20 to 42 |
+|                                          |      8 workers |      1 worker |
+| ---------------------------------------- | -------------: | ------------: |
+| Witness, median of 18                    |          78 ms |         89 ms |
+| Prove, median of 18                      |         1.44 s |        9.44 s |
+| Prove, range                             | 0.94 to 2.70 s | 6.2 to 13.3 s |
+| First prove in a fresh page, median of 6 |         1.76 s |        9.11 s |
+| CPU time per proof, all threads          |          8.2 s |         7.9 s |
+| Peak memory of the page                  |         237 MB |        218 MB |
+| 1-minute load average                    |       16 to 28 |      17 to 31 |
+
+The key has to be loaded once per page, and its encoding decides how long that takes. Medians of 3 fresh browsers,
+download from this machine only, browser start left out:
+
+| Key bundle          | Size, raw / brotli | Load, 8 / 1 workers | Fresh page to first proof, 8 / 1 workers |
+| ------------------- | -----------------: | ------------------: | ---------------------------------------: |
+| Points compressed   |     9.06 / 7.21 MB |        3.4 / 22.5 s |                             5.1 / 39.9 s |
+| Points uncompressed |   16.50 / 14.59 MB |       0.45 / 0.61 s |                              2.8 / 9.0 s |
 
 | Download                        |            Raw |           gzip |         brotli |
 | ------------------------------- | -------------: | -------------: | -------------: |
 | Key bundle, compressed points   |        9.06 MB |        7.69 MB |        7.21 MB |
 | Key bundle, uncompressed points |       16.50 MB |       15.13 MB |       14.59 MB |
-| Prover, `threads` / `single`    | 0.88 / 0.83 MB | 0.18 / 0.17 MB | 0.13 / 0.12 MB |
+| Prover, `threads` / `single`    | 0.88 / 0.84 MB | 0.18 / 0.17 MB | 0.13 / 0.12 MB |
 | Witness calculator              |        0.57 MB |        0.13 MB |        0.10 MB |
 
-The uncompressed bundle loads in 0.49 s with 8 workers and 0.70 s with 1 (median of 3 fresh browsers each, load 19 to
-20); most of that is its SHA-256. Once loaded, both bundles give the same prover.
+Once loaded, both bundles hold the same key and give the same proofs (tested), so the table above counts them together.
 
-Native, same machine and load (37 to 42), median of the warm proofs: 1.9 to 2.6 s with 1 thread, 1.1 to 1.5 s with 8,
-1.1 to 1.4 s with 16. The spread is the load; fastest single runs were 1.45, 0.94 and 0.53 s.
+Native, same machine and priority, load 17 to 28:
 
-All 36 browser and 36 native proofs verified with the native verifier and carried the expected public words. The last
-proof of every session, with one public word changed, was refused (27 of 27).
+|                                              |       1 thread |      8 threads |     16 threads |
+| -------------------------------------------- | -------------: | -------------: | -------------: |
+| This crate, key loaded, median of 6          |         1.54 s |         0.63 s |         0.59 s |
+| This crate, range                            | 1.31 to 1.84 s | 0.45 to 1.31 s | 0.42 to 0.94 s |
+| Command line prover, prove only, median of 4 |         2.58 s |         0.97 s |         0.86 s |
+| Command line prover, whole process           |         10.7 s |          2.8 s |          2.6 s |
+
+All 48 browser and 36 native proofs verified with the native verifier, carried the expected public words and are
+different from each other. 27 checks with one public word changed, on the last proof of each of the 15 sessions, were all
+refused.
 
 ### Beside other numbers
 
-|                                                      | Prove, 8 workers | Prove, 1 worker |     Key | Witness time included  |
-| ---------------------------------------------------- | ---------------: | --------------: | ------: | ---------------------- |
-| This prover, 28,304 constraints                      |           1.33 s |          6.77 s |  9.1 MB | measured apart: 0.06 s |
-| snarkjs 0.8.0 on the Noir port, 46,170 constraints   |           2.46 s |          8.07 s | 54.3 MB | no                     |
-| Howl's current release (reported, not measured here) |     0.5 to 0.7 s |                 |         |                        |
+|                                                      | Prove, 8 workers | Prove, 1 worker | Key, and its load time                          | Witness time included  |
+| ---------------------------------------------------- | ---------------: | --------------: | ----------------------------------------------- | ---------------------- |
+| This prover, 28,304 constraints                      |           1.44 s |          9.44 s | 9.1 MB, 3.4 / 22.5 s; or 16.5 MB, 0.45 / 0.61 s | measured apart: 0.08 s |
+| snarkjs 0.8.0 on the Noir port, 46,170 constraints   |           2.46 s |          8.07 s | 54.3 MB, load time not measured                 | no                     |
+| Howl's current release (reported, not measured here) |     0.5 to 0.7 s |                 |                                                 |                        |
 
 The two measured rows ran on the same machine under different loads and prove different constraint systems, so the ratio
-is not the speed of the provers alone. Per constraint the one-worker run is slower than snarkjs: the gain comes from the
-smaller circuit, and the next section says where the rest is.
+is not the speed of the provers alone. snarkjs computes on the page's main thread beside its workers, so its "1 worker" is
+up to two cores where this prover has one. Per constraint the one-worker run is slower than snarkjs: the gain comes from
+the smaller circuit, and the next section says where the rest is.
 
 ### What dominates
 
-The five multi-scalar multiplications take 90% of a proof with 8 workers and 94% with one; the one in G2 alone takes 40%.
-With 8 workers the FFTs take 5% and the witness adds another 5%.
+The five multi-scalar multiplications take 92% of a proof with 8 workers and 97% with one; the one in G2 alone takes 38%
+and 43%. With 8 workers the FFTs take 6% and the witness adds another 5%.
 
 - Field products are the cause. WebAssembly has no 64 x 64 to 128-bit product, so arkworks' 64-bit limbs are emulated.
   The known remedy is a field written for WebAssembly, 29- or 30-bit limbs with late carries, together with batched affine
-  bucket additions and the curve endomorphisms; the `montgomery` library (Apache-2.0) does this for G1.
+  bucket additions and the curve endomorphisms. https://github.com/mitschabaude/montgomery (Apache-2.0) is a
+  multi-scalar multiplication for WebAssembly with 29-bit limbs that lists BLS12-381.
 - The wide-arithmetic proposal adds the missing product. Chromium 158 has it behind a V8 flag, off by default, and
   wasm-bindgen 0.2.113 refuses a module that uses it. Once both accept it, it is a compiler flag here.
 - Key load is square roots, because compressed points store one coordinate. The remedy is the uncompressed bundle: ship
@@ -93,9 +126,14 @@ With 8 workers the FFTs take 5% and the witness adds another 5%.
 - `witness_ms` is `CircomWitnessCalculator.calculate`, inputs in memory to `.wtns` bytes. `prove_ms` is `Prover.prove`,
   `.wtns` bytes to proof bytes. `total_ms` covers both. Downloads come from 127.0.0.1 and are timed apart.
 - Workers are counted three ways, and the run stops when they disagree: the pool's own thread count, the workers the
-  page started, and the operating system's threads in `/proc`. Each must also have used processor time during the proof.
-  With 8, the worker that holds the prover sleeps while the 8 of the pool compute.
+  page started, and the operating system's threads in `/proc`. Each must also have used a fair part of the processor
+  time of the proof. With 8, the worker that holds the prover sleeps while the 8 of the pool compute.
 - 1 worker is the `single` build on a page without cross-origin isolation, so it is the fallback path itself.
+- Native rows of this crate stop unless the process has the asked number of pool threads and its main thread. The command
+  line prover starts a new process per proof, so no row of it is a warm one; `RAYON_NUM_THREADS` sets its pool, and
+  arkworks starts more threads inside each multiplication (`os_threads_peak`).
+- `bundle_sha256`, `vk_sha256` (`pk_sha256` for the command line prover) and `prover_wasm_sha256` name the key and the
+  build behind a row. Proofs of one run must differ, or their randomness repeats.
 - `page_renderer_peak_rss_mb` is the largest resident size of the page's process, sampled every 100 ms.
 - `other_cores_busy` is the average number of cores used by everything else during the proof.
 

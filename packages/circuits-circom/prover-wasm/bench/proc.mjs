@@ -1,4 +1,5 @@
-// Memory and CPU of the browser's renderer processes, read from /proc.
+// Memory, threads and CPU of the measured processes, read from /proc.
+import { spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 
 const TICKS_PER_SECOND = 100;
@@ -68,6 +69,55 @@ export function threadCpu(pids) {
     }
   }
   return threads;
+}
+
+/** Runs a command to its end, sampling its threads and CPU time. */
+export async function runWatched(cmd, argv, env, everyMs) {
+  const child = spawn(cmd, argv, { env, stdio: ["ignore", "pipe", "pipe"] });
+  const start = performance.now();
+  const out = { stdout: "", stderr: "" };
+  for (const name of ["stdout", "stderr"])
+    child[name].setEncoding("utf8").on("data", (text) => (out[name] += text));
+  const cpu = new Map();
+  let threadsPeak = 0;
+  let cpuSeconds = 0;
+  const take = () => {
+    const stat = read(`/proc/${child.pid}/stat`);
+    if (!stat) return;
+    const fields = statFields(stat);
+    cpuSeconds = Math.max(
+      cpuSeconds,
+      (Number(fields[11]) + Number(fields[12])) / TICKS_PER_SECOND,
+    );
+    let threads;
+    try {
+      threads = threadCpu([child.pid]);
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ESRCH") return;
+      throw error;
+    }
+    threadsPeak = Math.max(threadsPeak, threads.size);
+    for (const [tid, t] of threads) cpu.set(tid, t.seconds);
+  };
+  const timer = setInterval(take, everyMs);
+  const status = await new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  }).finally(() => clearInterval(timer));
+  if (status !== 0)
+    throw new Error(`${cmd} ${argv[0]} exited ${status}: ${out.stderr}`);
+  return {
+    lines: out.stdout
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l)),
+    process: {
+      process_ms: Math.round(performance.now() - start),
+      process_cpu_s: cpuSeconds,
+      os_threads_peak: threadsPeak,
+    },
+    threadCpuSeconds: [...cpu.values()],
+  };
 }
 
 export function machineBusySeconds() {

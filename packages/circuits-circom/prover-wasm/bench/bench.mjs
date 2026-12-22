@@ -1,7 +1,7 @@
 // One browser session: a fresh Chromium, one load, one first proof and <warm> more. Every proof is verified by the native
 // prover, and the last one is refused with a public word changed.
 // Usage: node bench/bench.mjs --site <dir> --workers 8 --session 1 [--encoding compressed] [--warm 3] [--port 19280]
-//        [--condition "under load"] [--out bench/results.jsonl]
+//        [--condition "under load"] [--deadline 300] [--out bench/results.jsonl]
 // --workers 1 runs the single-thread build on a page without cross-origin isolation; more run the threaded build.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -16,6 +16,7 @@ import { cpus, release, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { requireDistinct, requireSharedWork, withDeadline } from "./checks.mjs";
 import {
   loadAverage,
   machineBusySeconds,
@@ -35,6 +36,7 @@ const { values: args } = parseArgs({
     warm: { type: "string", default: "3" },
     port: { type: "string", default: "19280" },
     condition: { type: "string", default: "under load" },
+    deadline: { type: "string", default: "300" },
     out: { type: "string", default: "bench/results.jsonl" },
   },
 });
@@ -55,6 +57,7 @@ const expectedPublic = JSON.parse(
   readFileSync(join(site, "public.json"), "utf8"),
 );
 const SAMPLE_MS = 100;
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 const round = (x, digits = 1) => Number(x.toFixed(digits));
 const rounded = (o) =>
@@ -73,6 +76,9 @@ const server = await serve({
 const common = {
   circuit: "withdraw",
   r1cs_sha256: manifest.r1cs_sha256,
+  bundle_sha256: manifest.files[bundle].sha256,
+  vk_sha256: sha256(readFileSync(join(need("CIRCUIT"), "vk.bin"))),
+  prover_wasm_sha256: manifest.files[`pkg/${build}/prover_bg.wasm`].sha256,
   where: "browser",
   workers,
   build,
@@ -135,6 +141,15 @@ try {
     );
   });
   crashed.catch(() => {});
+  const ask = (command, options) =>
+    withDeadline(
+      Promise.race([
+        crashed,
+        page.evaluate(([c, o]) => call(c, o), [command, options]),
+      ]),
+      1000 * Number(args.deadline),
+      command,
+    );
   await page.goto(`http://127.0.0.1:${args.port}/`);
   const pids = () => rendererPids(process.pid);
   const idle = memory(pids());
@@ -145,9 +160,7 @@ try {
     bundle: `/${bundle}`,
     sha256: manifest.files[bundle].sha256,
   };
-  const load = await observed(pids, () =>
-    Promise.race([crashed, page.evaluate((o) => call("load", o), options)]),
-  );
+  const load = await observed(pids, () => ask("load", options));
   const { key_load_steps_ms, ...times } = load.answer;
   if (
     times.rayon_threads !== workers ||
@@ -177,21 +190,13 @@ try {
   });
 
   for (let run = 0; run <= Number(args.warm); run++) {
-    const { answer, facts } = await observed(pids, () =>
-      Promise.race([crashed, page.evaluate(() => call("prove"))]),
-    );
+    const { answer, facts } = await observed(pids, () => ask("prove"));
     if (facts.worker_os_threads !== poolWorkers + 1) {
       throw new Error(
         `expected ${poolWorkers + 1} worker threads in /proc, found ${facts.worker_os_threads}`,
       );
     }
-    const busyWorkers = facts.worker_os_thread_cpu_s
-      .toSorted((a, b) => b - a)
-      .slice(0, workers);
-    if (busyWorkers.at(-1) < 0.2 * busyWorkers[0])
-      throw new Error(
-        `${workers} workers do not share the work: ${facts.worker_os_thread_cpu_s} CPU seconds`,
-      );
+    requireSharedWork(workers, facts.worker_os_thread_cpu_s);
     lines.push({
       kind: "prove",
       ...common,
@@ -202,12 +207,13 @@ try {
       witness_ms: round(answer.witness_ms),
       prove_ms: round(answer.prove_ms),
       prove_steps_ms: rounded(answer.prove_steps_ms),
-      proof_sha256: createHash("sha256").update(answer.proof).digest("hex"),
+      proof_sha256: sha256(answer.proof),
       public_words_as_expected:
         JSON.stringify(answer.public_inputs) === JSON.stringify(expectedPublic),
     });
     proofs.push(answer);
   }
+  requireDistinct(proofs.map((p) => p.proof));
 } finally {
   await browser?.close();
   server.close();

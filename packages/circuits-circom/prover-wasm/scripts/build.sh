@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the browser prover twice, into <out>/threads (shared memory, needs cross-origin isolation) and <out>/single
 # (one thread, runs on any page).
-# Usage: scripts/build.sh <out dir>
+# Usage: scripts/build.sh <out dir>. LICENSE and NOTICE go with the builds: ship them together.
 # TOOLCHAIN: a nightly with rust-src and the wasm32-unknown-unknown target (threads need a rebuilt std).
 # WASM_BINDGEN: the wasm-bindgen 0.2.113 command. CARGO_TARGET_DIR and JOBS are honoured.
 set -euo pipefail
@@ -26,4 +26,5 @@ flags="-C target-feature=+atomics,+bulk-memory,+mutable-globals"
 for l in "${link[@]}"; do flags+=" -C link-arg=$l"; done
 RUSTFLAGS=$flags build threads --features threads -Z build-std=std,panic_abort
 RUSTFLAGS="" build single
+cp ../../../LICENSE NOTICE "$out/"
 ls -l "$out"/*/prover_bg.wasm

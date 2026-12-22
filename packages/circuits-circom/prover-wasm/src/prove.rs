@@ -2,19 +2,19 @@
 //!
 //! Follows ark-groth16 0.6.0 (src/prover.rs, src/r1cs_to_qap.rs, MIT OR Apache-2.0) step by step, so the same witness
 //! and the same r and s give the same proof; the tests hold it to that. It differs in reading the matrices directly
-//! instead of synthesizing the circuit for every proof, in its multi-scalar multiplication (see `msm`), in refusing a witness that breaks a constraint, and in timing
-//! its steps.
+//! instead of synthesizing the circuit for every proof, in its multi-scalar multiplication (see `msm`), in refusing a
+//! witness that breaks a constraint, in returning an error when there is no randomness, and in timing its steps.
 
 use crate::bundle::{Bundle, Matrix, Timings};
 use crate::msm::msm;
 use ark_bls12_381::{Bls12_381, Fr, G1Projective, G2Projective};
 use ark_ec::CurveGroup;
-use ark_ff::{AdditiveGroup, BigInt, FftField, Field, One, PrimeField, UniformRand};
+use ark_ff::{AdditiveGroup, BigInt, FftField, Field, One, PrimeField};
 use ark_groth16::Proof;
 use ark_poly::EvaluationDomain;
 use howl_circom_prover::circom::parse_wtns;
 use howl_circom_prover::groth::{PROOF_BYTES, fr_to_hex, g1_hex, g2_hex};
-use rand::rngs::OsRng;
+use rand::{RngCore, rngs::OsRng};
 use rayon::prelude::*;
 
 pub struct Proven {
@@ -43,7 +43,18 @@ impl Proven {
 
 /// Proves the witness in a circom `.wtns` file with fresh randomness from the operating system or browser.
 pub fn prove(key: &Bundle, wtns: &[u8], now: &dyn Fn() -> f64) -> Result<Proven, String> {
-    prove_with(key, wtns, Fr::rand(&mut OsRng), Fr::rand(&mut OsRng), now)
+    let (r, s) = blinding(&mut OsRng)?;
+    prove_with(key, wtns, r, s, now)
+}
+
+/// Two scalars, each reduced from 512 bits so that it is uniform up to 2^-256.
+fn blinding(source: &mut impl RngCore) -> Result<(Fr, Fr), String> {
+    let mut bytes = [0u8; 128];
+    source
+        .try_fill_bytes(&mut bytes)
+        .map_err(|e| format!("no proof made: the system or browser gave no secure randomness ({e})"))?;
+    let (r, s) = bytes.split_at(64);
+    Ok((Fr::from_le_bytes_mod_order(r), Fr::from_le_bytes_mod_order(s)))
 }
 
 fn rows_times_witness(key: &Bundle, m: &Matrix, w: &[Fr], out: &mut [Fr]) {
@@ -200,6 +211,41 @@ mod tests {
             assert_ne!(fresh.proof, reference);
             assert!(verify(&pk.vk, &fresh.publics, &fresh.proof).expect("verify"));
         }
+    }
+
+    /// Gives its bytes once, then fails as a missing random source does.
+    struct Source(Option<[u8; 128]>);
+
+    impl RngCore for Source {
+        fn next_u32(&mut self) -> u32 {
+            unreachable!()
+        }
+        fn next_u64(&mut self) -> u64 {
+            unreachable!()
+        }
+        fn fill_bytes(&mut self, out: &mut [u8]) {
+            self.try_fill_bytes(out).expect("random source")
+        }
+        fn try_fill_bytes(&mut self, out: &mut [u8]) -> Result<(), rand::Error> {
+            out.copy_from_slice(&self.0.take().ok_or_else(|| rand::Error::new("source is gone"))?);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn blinding_uses_every_byte_and_reports_a_missing_source() {
+        let mut bytes = [0u8; 128];
+        bytes[0] = 7;
+        bytes[63] = 1;
+        for (i, limb) in Fr::MODULUS.0.iter().enumerate() {
+            bytes[64 + 8 * i..72 + 8 * i].copy_from_slice(&limb.to_le_bytes());
+        }
+        bytes[64] += 4;
+        let mut source = Source(Some(bytes));
+        let two = Fr::from(2u64);
+        assert_eq!(blinding(&mut source), Ok((two.pow([504]) + Fr::from(7u64), Fr::from(4u64))));
+        let error = blinding(&mut source).expect_err("no source");
+        assert!(error.contains("no secure randomness") && error.contains("source is gone"), "{error}");
     }
 
     #[test]
