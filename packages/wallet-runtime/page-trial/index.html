@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Howl test wallet (page trial)</title>
+    <style>
+      body { font: 15px/1.5 sans-serif; max-width: 46rem; margin: 2rem auto; }
+      section { border: 1px solid #bbb; padding: 0.75rem; margin: 0.75rem 0; }
+      #error { color: #a00; }
+    </style>
+  </head>
+  <body>
+    <h1>Howl test wallet</h1>
+    <p>Ethereum Sepolia, test tokens only.</p>
+    <p id="state">opening</p>
+    <p id="progress"></p>
+    <p id="error"></p>
+    <section>
+      <button id="show">Show my phrase</button> <code id="phrase"></code>
+      <form id="open"><input id="typed" size="60" placeholder="open another phrase" /><button>Open</button></form>
+    </section>
+    <section>
+      <button id="connect">Connect MetaMask</button> <span id="account">not connected</span>
+      <button id="switch" hidden>Switch to Sepolia</button>
+    </section>
+    <section><button id="refresh">Balances</button> <pre id="balances"></pre></section>
+    <section><button id="new">New address</button> <code id="address"></code></section>
+    <form id="shield"><input id="shieldAmount" value="100" /> hUSD <button>Shield</button></form>
+    <form id="pay"><input id="payAmount" value="30" /> hUSD to <input id="payTo" size="50" placeholder="hiso1..." /> <button>Pay</button></form>
+    <form id="cash"><input id="cashAmount" value="20" /> hUSD to <input id="cashTo" size="46" placeholder="0x..." /> <button>Cash out</button></form>
+    <section>On its way: <span id="pending">nothing</span> <button id="sendPending" hidden>Send it from my own account</button></section>
+    <p id="result"></p>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

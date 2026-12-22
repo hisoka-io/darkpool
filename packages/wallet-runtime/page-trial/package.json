@@ -1,0 +1,14 @@
+{
+  "name": "howl-page-trial",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "A plain page written from the page guide alone, and the scripts that check the guide against it. Testnet only.",
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "playwright": "1.61.1",
+    "vite": "8.4.2"
+  }
+}
