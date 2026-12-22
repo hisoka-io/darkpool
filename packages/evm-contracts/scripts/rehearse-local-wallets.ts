@@ -118,7 +118,7 @@ import { assertLocalChain } from "./gov/install-safe-stack";
 import { loadOwnerKeys, readJsonObject, requireEnv } from "./gov/safe";
 import { LOCAL_PROVER } from "./howl-client";
 import {
-  CIRCUIT_REFUSED,
+  NOT_THE_SIGNER,
   RehearsalMismatch,
   chainNow,
   check,
@@ -848,7 +848,7 @@ async function main(): Promise<void> {
         recipient: freshRecipient(),
       }),
     ),
-    CIRCUIT_REFUSED,
+    NOT_THE_SIGNER,
   );
   let groupLeft = GROUP_PAYMENT;
   for (const [member, quorum] of [

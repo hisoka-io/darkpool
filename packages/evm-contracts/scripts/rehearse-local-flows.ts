@@ -131,6 +131,7 @@ import {
 } from "../test/kage/kageChain";
 import { SIDE } from "../test/kage/pairFixtures";
 import { poolGuards } from "../test/helpers/poolGuards";
+import { stoppedAt } from "../test/helpers/witnessStop";
 import {
   AssetEntryPolicy__factory,
   DarkPool__factory,
@@ -502,9 +503,13 @@ export async function provenOnly(
   );
 }
 
-export const CIRCUIT_REFUSED = "refused by the circuit";
+/** Where Authorize refuses a spend whose signer the account's keystore leaf does not name. */
+const NOT_THE_LIVE_KEY =
+  "Authorize: keystore_is_account * (key_commit - live) === 0;";
+/** Where SchnorrVerify refuses a signature that is not the signer key's. */
+export const NOT_THE_SIGNER = "SchnorrVerify: sig_r[0] === r_calc[0];";
 
-/** Whether `attempt` (a proof) is refused by its circuit; any other failure is a mismatch. */
+/** The circuit line that refuses `attempt` (a proof), or "proven"; any other failure is a mismatch. */
 export async function circuitRefusal(
   attempt: () => Promise<unknown>,
 ): Promise<string> {
@@ -513,7 +518,7 @@ export async function circuitRefusal(
   } catch (error) {
     if (error instanceof ProofError) {
       console.log(`    (${error.message.split("\n")[0]})`);
-      return CIRCUIT_REFUSED;
+      return stoppedAt(error);
     }
     throw new RehearsalMismatch(
       `the proof failed outside its circuit: ${String(error)}`,
@@ -1310,7 +1315,7 @@ async function main(): Promise<void> {
         recipient: carol.address,
       }),
     ),
-    CIRCUIT_REFUSED,
+    NOT_THE_LIVE_KEY,
   );
   await warpTo(rotation.leaf.pendingEta);
   accountKey = rotatedKey;
@@ -1325,7 +1330,7 @@ async function main(): Promise<void> {
         recipient: carol.address,
       }),
     ),
-    CIRCUIT_REFUSED,
+    NOT_THE_LIVE_KEY,
   );
   const recoveredKey = await accountOwnedBy(ACCOUNT.recoveredSk);
   const recoveredCommit = await keyCommit(accountId, recoveredKey.ak);
@@ -1358,7 +1363,7 @@ async function main(): Promise<void> {
         recipient: carol.address,
       }),
     ),
-    CIRCUIT_REFUSED,
+    NOT_THE_LIVE_KEY,
   );
   const secondRecovery = await keystoreAction(
     "keystore recovery (second)",
