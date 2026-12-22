@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "vitest";
+import { clockPanic } from "../scripts/lib.mjs";
 
 export const PKG = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -194,17 +195,20 @@ export function tester(name: string, cfg: TesterConfig): Promise<Tester> {
   let made = testers.get(key);
   if (!made) {
     made = (async () => {
-      const t: Tester = await kit(
-        path.basename(cfg.file),
-        root,
-        dirBuild,
-        include,
-      ).WitnessTester(main, {
-        file: cfg.file,
-        template: cfg.template,
-        params,
-        dir: path.relative(root, path.join(dirBuild, "main")),
-        overrides: { optimization: opt },
+      const compile = (): Promise<Tester> =>
+        kit(path.basename(cfg.file), root, dirBuild, include).WitnessTester(
+          main,
+          {
+            file: cfg.file,
+            template: cfg.template,
+            params,
+            dir: path.relative(root, path.join(dirBuild, "main")),
+            overrides: { optimization: opt },
+          },
+        );
+      const t = await compile().catch((e: unknown) => {
+        if (!clockPanic(String(e))) throw e;
+        return compile();
       });
       const dir: unknown = Reflect.get(t, "dir");
       if (

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -80,6 +81,31 @@ export function parseArgs(argv, valued, flags) {
     }
   }
   return opts;
+}
+
+/**
+ * circom 2.2.3 times its passes with the wall clock and panics when the clock steps back meanwhile. That says nothing
+ * about the source, so such a run, and no other failure, may be repeated once.
+ * @param {string} log
+ */
+export function clockPanic(log) {
+  return log.includes("SystemTimeError(");
+}
+
+/**
+ * One circom run in the package folder, repeated once after a clock panic.
+ * @param {string} circom
+ * @param {string[]} args
+ */
+export function runCircom(circom, args) {
+  const run = () =>
+    spawnSync(circom, args, {
+      cwd: PKG,
+      encoding: "utf8",
+      maxBuffer: 1 << 26,
+    });
+  const first = run();
+  return clockPanic(first.stderr ?? "") ? run() : first;
 }
 
 /** Header of an iden3 .r1cs v1 file. */

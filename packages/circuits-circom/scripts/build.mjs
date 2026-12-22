@@ -13,6 +13,7 @@ import {
   r1csProblems,
   readManifest,
   readR1csHeader,
+  runCircom,
   selectCircuits,
 } from "./lib.mjs";
 
@@ -64,11 +65,7 @@ function compile(c, buildDir) {
     "-o",
     out,
   ];
-  const run = spawnSync(circom, args, {
-    cwd: PKG,
-    encoding: "utf8",
-    maxBuffer: 1 << 26,
-  });
+  const run = runCircom(circom, args);
   const seconds = Number(process.hrtime.bigint() - t0) / 1e9;
   const log = `${run.stdout ?? ""}${run.stderr ?? ""}`;
   if (run.status !== 0)

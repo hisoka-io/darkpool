@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // The compiler's --inspect warnings over the twelve mains at O2 equal test/inspect.allow, line for line.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { PKG } from "./harness";
+import { runCircom } from "../scripts/lib.mjs";
 
 const LONG = 300_000;
 
@@ -14,21 +14,17 @@ type Listed = { name: string; main: string; test?: boolean };
 /** Every warning of one main as "<code> <text> <example>", colours and line breaks removed. */
 function warnings(main: string, out: string): string[] {
   const circom = process.env.CIRCOM ?? path.join(PKG, ".tools", "circom");
-  const run = spawnSync(
-    circom,
-    [
-      main,
-      "--prime",
-      "bls12381",
-      "--O2",
-      "--inspect",
-      "-l",
-      "circuits",
-      "-o",
-      out,
-    ],
-    { cwd: PKG, encoding: "utf8", maxBuffer: 1 << 26 },
-  );
+  const run = runCircom(circom, [
+    main,
+    "--prime",
+    "bls12381",
+    "--O2",
+    "--inspect",
+    "-l",
+    "circuits",
+    "-o",
+    out,
+  ]);
   const text = `${run.stdout}${run.stderr}`.replace(/\u001b\[[0-9;]*m/g, "");
   if (run.status !== 0 || !text.includes("Everything went okay"))
     throw new Error(`${main}: circom failed: ${text.slice(-400)}`);

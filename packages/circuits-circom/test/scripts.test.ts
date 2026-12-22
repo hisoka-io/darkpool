@@ -128,6 +128,39 @@ describe("build.mjs", () => {
   });
 });
 
+describe("build.mjs under a compiler whose clock stepped back", () => {
+  const real = process.env.CIRCOM ?? path.join(PKG, ".tools", "circom");
+  const panic =
+    "called `Result::unwrap()` on an `Err` value: SystemTimeError(1ms)";
+
+  it.each([
+    ["compiles again after one panic", 1, panic, 0, 2],
+    ["refuses the circuit after two", 2, panic, 1, 2],
+    ["does not repeat another failure", 1, "error[T3001]: planted", 1, 1],
+  ])("%s", (_, failures, message, code, runs) => {
+    circuits(TOY);
+    const count = at("clock-runs");
+    rmSync(count, { force: true });
+    writeFileSync(
+      at("clock-circom"),
+      `#!/bin/sh
+[ "$1" = --version ] && exec '${real}' --version
+echo x >> '${count}'
+[ "$(wc -l < '${count}')" -gt ${failures} ] && exec '${real}' "$@"
+echo '${message}' >&2
+exit 101
+`,
+      { mode: 0o755 },
+    );
+    const r = script("build.mjs", ["--out", at("build")], {
+      CIRCOM: at("clock-circom"),
+    });
+    expect(r.code, r.out).toBe(code);
+    expect(readFileSync(count, "utf8").split("\n").length - 1).toBe(runs);
+    expect(existsSync(at("build", "toy_hash"))).toBe(code === 0);
+  });
+});
+
 describe("setup-dev.mjs", () => {
   beforeAll(() => {
     circuits(TOY, BUS);

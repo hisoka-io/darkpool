@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -18,6 +17,7 @@ import {
   toBits,
   vector,
 } from "./harness";
+import { runCircom } from "../scripts/lib.mjs";
 import { point, VECTORS } from "./model/jubjub";
 import {
   add,
@@ -634,21 +634,17 @@ describe("constraint budget of main/posting.circom at O2", () => {
     const circom = process.env.CIRCOM ?? path.join(PKG, ".tools", "circom");
     const out = path.join(PKG, "build", "posting-count");
     fs.mkdirSync(out, { recursive: true });
-    const run = spawnSync(
-      circom,
-      [
-        "circuits/main/posting.circom",
-        "--prime",
-        "bls12381",
-        "--O2",
-        "--r1cs",
-        "-l",
-        "circuits",
-        "-o",
-        out,
-      ],
-      { cwd: PKG, encoding: "utf8" },
-    );
+    const run = runCircom(circom, [
+      "circuits/main/posting.circom",
+      "--prime",
+      "bls12381",
+      "--O2",
+      "--r1cs",
+      "-l",
+      "circuits",
+      "-o",
+      out,
+    ]);
     const log = `${run.stdout}${run.stderr}`;
     expect(run.status, log).toBe(0);
     const count = (label: string): number => {
@@ -657,7 +653,7 @@ describe("constraint budget of main/posting.circom at O2", () => {
       return Number(m[1]);
     };
     const [budget] = budgets.templates;
-    expect(budget.ceiling).toBe(4283);
+    expect(budget.ceiling).toBe(4085);
     expect([
       count("non-linear constraints"),
       count("linear constraints"),

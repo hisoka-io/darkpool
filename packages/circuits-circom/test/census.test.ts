@@ -15,10 +15,16 @@ const TAG_SOURCES = [
   "lib/jubjub.circom: signal output {subgroup} out[2];",
   "lib/spend.circom: signal output {subgroup} ak_sub[2];",
 ];
+type Listed = {
+  name: string;
+  publicWords: number;
+  constraintCeiling: number;
+  test?: boolean;
+};
 const TAGGED_INPUT = /^signal input \{subgroup\} \w+\[2\];$/;
 const CORE_USES = [
-  "lib/mint.circom: MintLeaf: checks.rule <== RULED * rule;",
-  "lib/mint.circom: MintPartial: checks.rule <== 0;",
+  "lib/mint.circom: MintLeaf: checks.note <== note; checks.rule <== RULED * rule; core <== MintCore()(note);",
+  "lib/mint.circom: MintPartial: checks.note <== note; checks.rule <== 0; component partial = MintCore(); partial.note <== note;",
 ];
 
 function sources(root: string): Map<string, string> {
@@ -61,20 +67,30 @@ function tagSources(root: string): string[] {
   return lines.sort();
 }
 
-/** Every template that instantiates MintCore, with the rule word it gives MintChecks, as "<file>: <template>: <line>". */
+/**
+ * Every template that instantiates MintCore, as "<file>: <template>: <lines>": the note and the rule it gives its
+ * MintChecks, and the lines that create MintCore and feed it.
+ */
 function coreUses(root: string): string[] {
   const uses: string[] = [];
   for (const [name, text] of sources(root)) {
     for (const body of text.split(/^template /m).slice(1)) {
       const template = body.slice(0, body.indexOf("("));
       if (template === "MintCore" || !/\bMintCore\(/.test(body)) continue;
-      const rules = body
+      const named = [
+        ...body.matchAll(/component (\w+) = Mint(?:Core|Checks)\(/g),
+      ].map((m) => m[1]);
+      const wired = body
         .split("\n")
         .map((line) => line.trim())
-        .filter((line) => /^\w+\.rule <== /.test(line));
-      uses.push(
-        `${name}: ${template}: ${rules.join(" ") || "no MintChecks rule"}`,
-      );
+        .filter(
+          (line) =>
+            line.includes("MintCore(") ||
+            named.some((c) =>
+              new RegExp(`^${c}\\.(note|rule)\\b.* <== `).test(line),
+            ),
+        );
+      uses.push(`${name}: ${template}: ${wired.join(" ")}`);
     }
   }
   return uses.sort();
@@ -150,14 +166,14 @@ describe("census of the circuit sources", () => {
     );
   });
 
-  it("uses MintCore only behind MintChecks under rule 0, in MintLeaf and MintPartial", () => {
+  it("uses MintCore only behind MintChecks of the same note under rule 0, in MintLeaf and MintPartial", () => {
     expect(coreUses(CIRCUITS)).toEqual(CORE_USES);
     expect(sources(CIRCUITS).get("lib/mint.circom")).toContain(
       "core <== MintCore()(note);\n        rule === 0;",
     );
   });
 
-  it("notices a third use of MintCore, and one whose MintChecks takes another rule word", () => {
+  it("notices a third use of MintCore, one whose MintChecks takes another rule word, and one fed another note", () => {
     const third = planted(
       "core_third",
       "lib/spend.circom",
@@ -165,7 +181,10 @@ describe("census of the circuit sources", () => {
       "signal core <== MintCore()(note);",
     );
     expect(coreUses(third)).toEqual(
-      [...CORE_USES, "lib/spend.circom: OpenInput: no MintChecks rule"].sort(),
+      [
+        ...CORE_USES,
+        "lib/spend.circom: OpenInput: signal core <== MintCore()(note);",
+      ].sort(),
     );
     const ruled = planted(
       "core_ruled",
@@ -175,24 +194,41 @@ describe("census of the circuit sources", () => {
     );
     expect(coreUses(ruled)).toEqual([
       CORE_USES[0],
-      "lib/mint.circom: MintPartial: checks.rule <== note[3];",
+      CORE_USES[1].replace("checks.rule <== 0;", "checks.rule <== note[3];"),
+    ]);
+    const other = planted(
+      "core_other_note",
+      "lib/mint.circom",
+      "partial.note <== note;",
+      "partial.note <== other;",
+    );
+    expect(coreUses(other)).toEqual([
+      CORE_USES[0],
+      CORE_USES[1].replace("partial.note <== note;", "partial.note <== other;"),
     ]);
   });
 
-  it("keeps split inside the 2^15 domain with its public words", () => {
-    const split: { constraintCeiling: number; publicWords: number } =
+  it("keeps every circuit, at its ceiling with its public words, inside the domain of its proving key", () => {
+    const { circuits }: { circuits: Listed[] } = JSON.parse(
+      fs.readFileSync(path.join(PKG, "circuits.json"), "utf8"),
+    );
+    const keys: { circuits: { [name: string]: { phase1: string } } } =
       JSON.parse(
-        fs.readFileSync(path.join(PKG, "circuits.json"), "utf8"),
-      ).circuits.find((c: { name: string }) => c.name === "split");
-    expect(split.constraintCeiling + split.publicWords + 1).toBe(2 ** 15);
+        fs.readFileSync(path.join(PKG, "keys", "manifest.json"), "utf8"),
+      );
+    const shipped = circuits.filter((c) => c.test !== true);
+    expect(shipped.map((c) => c.name).sort()).toEqual(
+      Object.keys(keys.circuits).sort(),
+    );
+    const domain = (c: Listed) =>
+      `phase1radix2m${Math.ceil(Math.log2(c.constraintCeiling + c.publicWords + 1))}`;
+    expect(shipped.map((c) => [c.name, domain(c)])).toEqual(
+      shipped.map((c) => [c.name, keys.circuits[c.name].phase1]),
+    );
   });
 
   it("keeps one ceiling per circuit: test/budgets equals circuits.json", () => {
-    const listed: {
-      name: string;
-      constraintCeiling: number;
-      test?: boolean;
-    }[] = JSON.parse(
+    const listed: Listed[] = JSON.parse(
       fs.readFileSync(path.join(PKG, "circuits.json"), "utf8"),
     ).circuits;
     const shipped = listed.filter((c) => c.test !== true);

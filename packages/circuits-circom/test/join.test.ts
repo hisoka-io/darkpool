@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +17,7 @@ import {
   tester,
   vector,
 } from "./harness";
+import { runCircom } from "../scripts/lib.mjs";
 
 const SEEDS = [20261221, 20261222, 20261223, 20261224, 20261225];
 const KINDS = ["key", "account"];
@@ -739,25 +739,17 @@ describe("constraint budget of main/join.circom at O2", () => {
       const circom = process.env.CIRCOM ?? path.join(PKG, ".tools", "circom");
       const out = path.join(PKG, "build", "join-count");
       fs.mkdirSync(out, { recursive: true });
-      const run = spawnSync(
-        circom,
-        [
-          "circuits/main/join.circom",
-          "--prime",
-          "bls12381",
-          "--O2",
-          "--r1cs",
-          "-l",
-          "circuits",
-          "-o",
-          out,
-        ],
-        {
-          cwd: PKG,
-          encoding: "utf8",
-          maxBuffer: 1 << 26,
-        },
-      );
+      const run = runCircom(circom, [
+        "circuits/main/join.circom",
+        "--prime",
+        "bls12381",
+        "--O2",
+        "--r1cs",
+        "-l",
+        "circuits",
+        "-o",
+        out,
+      ]);
       const log = `${run.stdout ?? ""}${run.stderr ?? ""}`;
       expect(run.status, log.slice(-600)).toBe(0);
       const count = (label: string): number => {

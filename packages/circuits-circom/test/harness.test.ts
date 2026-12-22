@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -78,6 +79,69 @@ describe("compiler pin", () => {
       else process.env.CIRCOM = before;
     }
     expect(() => kit("harness")).not.toThrow();
+  });
+});
+
+describe("a compiler whose clock stepped back", () => {
+  const real = process.env.CIRCOM ?? path.join(PKG, ".tools", "circom");
+  const panic =
+    "called `Result::unwrap()` on an `Err` value: SystemTimeError(1ms)";
+
+  /** A circom that writes `message` and fails for its first `failures` compiles; `runs` counts the compiles. */
+  async function compileWith(
+    name: string,
+    failures: number,
+    message: string,
+  ): Promise<{ outcome: string; runs: number }> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "circom-clock-"));
+    const count = path.join(dir, "runs");
+    const fake = path.join(dir, "circom");
+    fs.writeFileSync(
+      fake,
+      `#!/bin/sh
+[ "$1" = --version ] && exec '${real}' --version
+echo x >> '${count}'
+[ "$(wc -l < '${count}')" -gt ${failures} ] && exec '${real}' "$@"
+echo '${message}' >&2
+exit 101
+`,
+      { mode: 0o755 },
+    );
+    const before = process.env.CIRCOM;
+    process.env.CIRCOM = fake;
+    try {
+      const outcome = await tester(name, {
+        file: "probe",
+        template: "Wrap",
+        root: ROOT,
+        dirBuild: path.join(dir, "build"),
+      }).then(
+        () => "compiled",
+        (e: unknown) => String(e),
+      );
+      const runs = fs.readFileSync(count, "utf8").split("\n").length - 1;
+      return { outcome, runs };
+    } finally {
+      if (before === undefined) delete process.env.CIRCOM;
+      else process.env.CIRCOM = before;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("is run a second time, and no third", async () => {
+    expect(await compileWith("clock_once", 1, panic)).toEqual({
+      outcome: "compiled",
+      runs: 2,
+    });
+    const twice = await compileWith("clock_twice", 2, panic);
+    expect(twice.outcome).toMatch(/SystemTimeError/);
+    expect(twice.runs).toBe(2);
+  });
+
+  it("is the only failure that is run again", async () => {
+    const other = await compileWith("other_error", 1, "error[T3001]: planted");
+    expect(other.outcome).toMatch(/T3001/);
+    expect(other.runs).toBe(1);
   });
 });
 

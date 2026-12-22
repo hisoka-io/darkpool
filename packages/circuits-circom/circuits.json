@@ -34,7 +34,7 @@
       "name": "posting",
       "main": "circuits/main/posting.circom",
       "publicWords": 10,
-      "constraintCeiling": 4283
+      "constraintCeiling": 4085
     },
     {
       "name": "keystore_register",
@@ -46,7 +46,7 @@
       "name": "keystore_rotate",
       "main": "circuits/main/keystore_rotate.circom",
       "publicWords": 12,
-      "constraintCeiling": 16676
+      "constraintCeiling": 16371
     },
     {
       "name": "rule_deposit",

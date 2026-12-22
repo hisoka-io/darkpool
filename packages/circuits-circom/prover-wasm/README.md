@@ -42,8 +42,11 @@ What an application has to do itself:
   example out of memory, `prove` never returns and the page's `worker.onerror` stays silent (seen with a planted trap).
 - Prove once and verify with the pinned verifying key before pinning a bundle. A proving key from another setup of the
   same circuit loads without an error and gives proofs that the pool refuses.
-- Fetch the key bundles of every action up front, in one fixed order. Each circuit's bundle has its own size (2.3 MB
-  for posting to 25.2 MB for the swap side), so whoever serves or watches a download made per action learns the action.
+- Fetch the key bundle and the witness calculator of every action up front, in one fixed order. Both files have their own
+  size for each circuit, so whoever serves or watches a download made per action learns the action. For the nine user
+  circuits the bundles take 1.2 MB (posting) to 13.6 MB (join) with compressed points, 70 MB in all, or 2.1 to 24.9 MB and
+  128 MB uncompressed; the calculators take 0.12 to 0.63 MB, 4.4 MB in all. An application that cannot load that much
+  before the first proof can pad every download to one size, which still shows when an action is used for the first time.
 - Ship `LICENSE` and `NOTICE`, which `scripts/build.sh` puts beside the two builds.
 
 A proof without randomness would reveal the witness, so `prove` returns an error when the browser gives none.
