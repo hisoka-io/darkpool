@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  BN254_FR_MODULUS,
+  FR_MODULUS,
   ProtocolParseError,
   fieldHexFromBigInt,
   parseAddressHex,
@@ -17,9 +17,12 @@ import {
 const FIELD_ZERO = `0x${"00".repeat(32)}`;
 const FIELD_ONE = `0x${"00".repeat(31)}01`;
 const FIELD_MODULUS_MINUS_ONE =
-  "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000";
+  "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000";
 const FIELD_MODULUS =
-  "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001";
+  "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001";
+const FIELD_MODULUS_PLUS_ONE =
+  "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000002";
+const FIELD_TWO_POW_254 = `0x40${"00".repeat(31)}`;
 const FIELD_MODULUS_BIGINT = BigInt(FIELD_MODULUS);
 
 describe("parseFieldHex", () => {
@@ -46,8 +49,19 @@ describe("parseFieldHex", () => {
     expect(() => parseFieldHex(value)).toThrow(ProtocolParseError);
   });
 
+  it("spans the 255-bit scalar field", () => {
+    expect(parseFieldHex(FIELD_TWO_POW_254)).toBe(FIELD_TWO_POW_254);
+    expect(() => parseFieldHex(FIELD_MODULUS_PLUS_ONE)).toThrow(
+      ProtocolParseError,
+    );
+    expect(fieldHexFromBigInt(1n << 254n)).toBe(FIELD_TWO_POW_254);
+    expect(() => fieldHexFromBigInt(FIELD_MODULUS_BIGINT + 1n)).toThrow(
+      ProtocolParseError,
+    );
+  });
+
   it("returns the closed field error", () => {
-    expect(BN254_FR_MODULUS).toBe(FIELD_MODULUS);
+    expect(FR_MODULUS).toBe(FIELD_MODULUS);
     expect(() => parseFieldHex(FIELD_MODULUS)).toThrowError(
       expect.objectContaining({ code: "INVALID_FIELD_HEX", path: "$" }),
     );

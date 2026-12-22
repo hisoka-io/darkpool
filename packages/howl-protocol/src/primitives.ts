@@ -34,11 +34,11 @@ const UINT32_MAX_DECIMAL = "4294967295";
 const UINT64_MAX_DECIMAL = "18446744073709551615";
 const UINT128_MAX_DECIMAL = "340282366920938463463374607431768211455";
 
-// @aztec/foundation@2.1.11 src/fields/fields.ts, Fr.MODULUS.
-export const BN254_FR_MODULUS =
-  "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001" as const;
+// BLS12-381 scalar field order r = x^4 - x^2 + 1 for x = -0xd201000000010000 (255 bits).
+export const FR_MODULUS =
+  "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001" as const;
 
-const BN254_FR_MODULUS_BIGINT = BigInt(BN254_FR_MODULUS);
+const FR_MODULUS_BIGINT = BigInt(FR_MODULUS);
 
 function parseBrandedString<T extends string>(
   value: unknown,
@@ -60,13 +60,13 @@ export function parseFieldHexAtPath(value: unknown, path: string): FieldHex {
     FIELD_HEX_PATTERN,
     "INVALID_FIELD_HEX",
     path,
-    "expected lowercase 0x-prefixed 32-byte field below the BN254 Fr modulus",
+    "expected lowercase 0x-prefixed 32-byte field below the scalar field modulus",
   );
-  if (BigInt(field) >= BN254_FR_MODULUS_BIGINT) {
+  if (BigInt(field) >= FR_MODULUS_BIGINT) {
     throw new ProtocolParseError(
       "INVALID_FIELD_HEX",
       path,
-      "field value must be below the BN254 Fr modulus",
+      "field value must be below the scalar field modulus",
     );
   }
 
@@ -78,15 +78,11 @@ export function parseFieldHex(value: unknown): FieldHex {
 }
 
 export function fieldHexFromBigInt(value: bigint): FieldHex {
-  if (
-    typeof value !== "bigint" ||
-    value < 0n ||
-    value >= BN254_FR_MODULUS_BIGINT
-  ) {
+  if (typeof value !== "bigint" || value < 0n || value >= FR_MODULUS_BIGINT) {
     throw new ProtocolParseError(
       "INVALID_FIELD_HEX",
       "$",
-      "bigint field value must be non-negative and below the BN254 Fr modulus",
+      "bigint field value must be non-negative and below the scalar field modulus",
     );
   }
 

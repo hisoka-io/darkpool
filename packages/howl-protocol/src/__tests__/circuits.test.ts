@@ -207,7 +207,7 @@ describe("proof envelope parsing", () => {
         `${repositoryRoot}packages/evm-contracts/contracts/verifiers/${filename}`,
         "utf8",
       );
-      const match = /REAL_NUMBER_PUBLIC_INPUTS\s*=\s*(\d+);/.exec(source);
+      const match = /\bN_PUBLIC\s*=\s*(\d+);/.exec(source);
       if (match?.[1] === undefined) {
         throw new Error(`${filename} has no public-input width`);
       }

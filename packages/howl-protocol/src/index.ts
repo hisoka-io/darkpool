@@ -5,7 +5,7 @@ export type { DeploymentKey, DeploymentRef } from "./deployment.js";
 export { parseProofEnvelope } from "./proof.js";
 export type { ProofEnvelope } from "./proof.js";
 export {
-  BN254_FR_MODULUS,
+  FR_MODULUS,
   fieldHexFromBigInt,
   parseAddressHex,
   parseBytesHex,

@@ -24,14 +24,13 @@ export interface PssKeys {
   readonly cellKey: Readonly<Record<Collection, Uint8Array>>;
 }
 
-// k_state arrives as 32 raw bytes and nothing else. Typing it as a field element would drag the
-// wallet's Barretenberg WASM backend into a React Native bundle, and this package must stay free of
-// every Hisoka type.
+// k_state arrives as 32 raw bytes and nothing else. Typing it as a field element would pull the wallet's
+// field arithmetic into this package, which must stay free of every Hisoka type.
 //
-// Those bytes are a big-endian BN254 scalar-field element, not a uniform 32-byte string: the modulus is
-// 254 bits, so byte 0 never exceeds 0x30 and the input carries about 254 bits of entropy. The frozen
+// Those bytes are a big-endian BLS12-381 scalar-field element, not a uniform 32-byte string: the modulus is
+// 255 bits, so byte 0 never exceeds 0x73 and the input carries about 254.9 bits of entropy. The frozen
 // schedule feeds it straight to HKDF-Expand, which RFC 5869 section 3.3 reserves for input that is
-// already a uniformly random key. The gap is about two bits and HMAC-SHA256 keyed this way is sound, so
+// already a uniformly random key. The gap is about one bit and HMAC-SHA256 keyed this way is sound, so
 // this is recorded rather than worked around; restoring the Extract step would change every accountId.
 export async function deriveKeys(
   backend: CryptoBackend,

@@ -19,7 +19,7 @@ export const CIRCUIT_IDS = Object.freeze([
 
 export type CircuitId = (typeof CIRCUIT_IDS)[number];
 
-/** The public-input count each circuit's verifier checks (its REAL_NUMBER_PUBLIC_INPUTS). */
+/** The public-input count each circuit's verifier checks (its N_PUBLIC). */
 const PUBLIC_INPUT_COUNT_BY_CIRCUIT: Readonly<Record<CircuitId, number>> =
   Object.freeze({
     deposit: 12,

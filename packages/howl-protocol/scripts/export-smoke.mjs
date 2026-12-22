@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 
 const ROOT_EXPORTS = [
-  "BN254_FR_MODULUS",
+  "FR_MODULUS",
   "ProtocolParseError",
   "deploymentKey",
   "fieldHexFromBigInt",
@@ -29,7 +29,7 @@ function assertRootExports(moduleFormat, packageModule) {
 
   for (const exportName of ROOT_EXPORTS) {
     if (
-      exportName !== "BN254_FR_MODULUS" &&
+      exportName !== "FR_MODULUS" &&
       typeof packageModule[exportName] !== "function"
     ) {
       throw new Error(
@@ -38,13 +38,13 @@ function assertRootExports(moduleFormat, packageModule) {
     }
   }
 
-  const modulus = packageModule.BN254_FR_MODULUS;
+  const modulus = packageModule.FR_MODULUS;
   if (
     modulus !==
-    "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001"
+    "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001"
   ) {
     throw new Error(
-      `${moduleFormat} root export BN254_FR_MODULUS is missing or incorrect`,
+      `${moduleFormat} root export FR_MODULUS is missing or incorrect`,
     );
   }
 }

@@ -1,5 +1,5 @@
 import {
-  BN254_FR_MODULUS,
+  FR_MODULUS,
   parseFieldHex,
   parseProofEnvelope,
   type FieldHex,
@@ -12,7 +12,7 @@ import {
 } from "@hisoka/howl-protocol/proving";
 
 const field: FieldHex = parseFieldHex(`0x${"00".repeat(32)}`);
-const modulus: string = BN254_FR_MODULUS;
+const modulus: string = FR_MODULUS;
 const circuit: CircuitId = parseCircuitId(CIRCUIT_IDS[0]);
 declare const rawEnvelope: unknown;
 const envelope: ProofEnvelope<"deposit"> = parseProofEnvelope(
