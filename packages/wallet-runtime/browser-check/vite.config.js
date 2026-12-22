@@ -40,6 +40,10 @@ export const howl = {
         find: "@hisoka/wallet-runtime/page",
         replacement: built("wallet-runtime/dist/page.js"),
       },
+      {
+        find: "@hisoka/wallet-runtime/fake",
+        replacement: built("wallet-runtime/dist/fake.js"),
+      },
       { find: /^@noir-lang\/(acvm_js|noirc_abi)/, replacement: `${NOIR}/$1` },
     ],
   },
@@ -56,5 +60,12 @@ export const howl = {
 
 export default defineConfig({
   ...howl,
-  build: { target: "esnext", outDir: "dist", emptyOutDir: true },
+  build: {
+    target: "esnext",
+    outDir: "dist",
+    emptyOutDir: true,
+    rollupOptions: {
+      input: [join(HERE, "index.html"), join(HERE, "plain.html")],
+    },
+  },
 });

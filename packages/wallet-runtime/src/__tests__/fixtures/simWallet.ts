@@ -7,6 +7,7 @@ import {
   HowlClient,
   HowlWallet,
   type WalletProgress,
+  type WalletToken,
 } from "../../client/index.js";
 import {
   SIM_CHAIN_ID,
@@ -76,6 +77,7 @@ async function simDeps(
     receiptPollMs: 1,
     receiptTimeoutMs: 400,
     log: (line) => lines.push(line),
+    clock: () => Number(chain.time),
     ...rest,
     ...(noAccount === true ? {} : { signer }),
     provider: reads,
@@ -86,18 +88,19 @@ async function simDeps(
 /** The same wallet by amount, with every progress event it told. */
 export async function openSimCalls(
   chain: SimChain,
-  options: SimOptions = {},
+  options: SimOptions & { readonly tokens?: readonly WalletToken[] } = {},
 ): Promise<
   Omit<SimWallet, "client"> & {
     readonly wallet: HowlWallet;
     readonly told: WalletProgress[];
   }
 > {
-  const { deps, ...rest } = await simDeps(chain, options);
+  const { tokens = [SIM_HUSD], ...own } = options;
+  const { deps, ...rest } = await simDeps(chain, own);
   const told: WalletProgress[] = [];
   const wallet = await HowlWallet.open({
     ...deps,
-    tokens: [SIM_HUSD],
+    tokens,
     progress: (at) => told.push(at),
   });
   return { ...rest, wallet, told };

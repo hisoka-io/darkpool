@@ -9,8 +9,9 @@ import {
 } from "@hisoka/wallets/state";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import type { RuntimeStore } from "../store/runtimeStore.js";
-import type { PoolConfig } from "./config.js";
+import { type PoolConfig, STORED_GRID } from "./config.js";
 import { ClientError } from "./errors.js";
+import type { PlacedLog } from "./landing.js";
 import { nodeReason } from "../errors.js";
 import { isRangeRefusal, type ReadNodes } from "./nodes.js";
 
@@ -39,6 +40,8 @@ export type NoteTree = Awaited<ReturnType<typeof noteTreeFromHistory>>;
 export interface CheckedHistory {
   readonly history: PoolHistory;
   readonly tree: NoteTree;
+  /** The pool's last saved root at that block. */
+  readonly saved: { readonly root: bigint; readonly leafCount: number };
 }
 
 const KEYSTORE_ABI = ["function currentRoot() view returns (bytes32)"];
@@ -49,7 +52,10 @@ interface ChainFacts {
   readonly savedRoot: bigint;
   readonly savedLeafCount: number;
   readonly keystoreRoot: bigint;
+  readonly complianceKey: { readonly x: bigint; readonly y: bigint };
 }
+
+const SAVED = DARK_POOL_INTERFACE.getEvent("CheckpointSaved")?.topicHash;
 
 /** Reads the pool's history from any log source and holds it to the chain: the leaf count and the last saved root at
  *  that block must be the rebuilt tree's, so a source that leaves rows off is caught and not believed. */
@@ -92,18 +98,52 @@ export class CheckedReader {
             name,
           )({ blockTag: block }) as Promise<T>,
       );
-    const [leafCount, [savedRoot, savedLeafCount], keystoreRoot] =
+    const [leafCount, [savedRoot, savedLeafCount], keystoreRoot, [x, y]] =
       await Promise.all([
         view<bigint>("getNextLeafIndex"),
         view<[string, bigint, bigint]>("latestCheckpoint"),
         this.keystoreRoot(this.config.keystore, block),
+        view<[bigint, bigint, bigint]>("complianceKey"),
       ]);
     return {
       leafCount: Number(leafCount),
       savedRoot: BigInt(savedRoot),
       savedLeafCount: Number(savedLeafCount),
       keystoreRoot,
+      complianceKey: { x, y },
     };
+  }
+
+  /** The key new notes are encrypted to is the one that opens them, so a node must not get to choose it: the first is
+   *  the one the app names, and a later one is the one every node names. */
+  async #checkComplianceKeys(
+    keys: PoolHistory["complianceKeys"],
+    facts: ChainFacts,
+    block: number,
+  ): Promise<void> {
+    const refuse = (what: string): never => {
+      throw new ClientError(
+        "NODE_INCOMPLETE",
+        `the pool's compliance key at block ${block} is not certain (${what}); read again, or read from another node`,
+        { block: block.toString() },
+      );
+    };
+    const [first] = keys;
+    const last = keys.at(-1);
+    const named = this.config.complianceKey;
+    if (named !== undefined && !samePoint(first?.key, named))
+      refuse("the log names another first key than this app");
+    if (!samePoint(last?.key, facts.complianceKey))
+      refuse("the log and the pool's own view name different keys");
+    if (named === undefined || keys.length === 1) return;
+    const said = await this.nodes.everyone(
+      (node) =>
+        new Contract(this.config.pool, DARK_POOL_INTERFACE, node).getFunction(
+          "complianceKey",
+        )() as Promise<[bigint, bigint, bigint]>,
+    );
+    if (said.some(([x, y]) => !samePoint(last?.key, { x, y })))
+      refuse("the nodes name different keys");
   }
 
   /** Forgets the chain's values, so the next build reads them again. */
@@ -119,8 +159,19 @@ export class CheckedReader {
     const facts = await this.#at(toBlock);
     let history: PoolHistory;
     let tree: NoteTree;
+    // The last root the log says was saved: an older one offered in its place would narrow down which note is spent.
+    let logged: ChainLog | undefined;
+    const watched: LogSource = {
+      getLogs: async (filter) => {
+        const rows = await logs.getLogs(filter);
+        for (const row of rows)
+          if (row.topics[0] === SAVED && !(logged && after(logged, row)))
+            logged = row;
+        return rows;
+      },
+    };
     try {
-      history = await readPoolHistory(logs, {
+      history = await readPoolHistory(watched, {
         chainId: config.chainId,
         pool: config.pool,
         keystore: config.keystore,
@@ -162,9 +213,29 @@ export class CheckedReader {
         `0x${root.toString(16)}`,
         `0x${facts.savedRoot.toString(16)}`,
       );
-    return { history, tree };
+    if (logged !== undefined && BigInt(logged.topics[1] ?? 0) !== root)
+      mismatch(
+        "the pool's last saved root",
+        logged.topics[1] ?? "none",
+        `0x${facts.savedRoot.toString(16)}`,
+      );
+    await this.#checkComplianceKeys(history.complianceKeys, facts, toBlock);
+    return {
+      history,
+      tree,
+      saved: { root: facts.savedRoot, leafCount: facts.savedLeafCount },
+    };
   };
 }
+
+const samePoint = (
+  a: { readonly x: bigint; readonly y: bigint } | undefined,
+  b: { readonly x: bigint; readonly y: bigint },
+): boolean => a?.x === b.x && a.y === b.y;
+
+const after = (a: ChainLog, b: ChainLog): boolean =>
+  a.blockNumber > b.blockNumber ||
+  (a.blockNumber === b.blockNumber && a.index > b.index);
 
 interface StoredRange {
   /** Every row up to this block is stored; the chain has finalized it. */
@@ -288,7 +359,10 @@ export class NodeLogs implements LogSource {
     if (store === null || this.#pending.size === 0) return;
     const finalized = await this.#finalizedBlock();
     if (finalized === null) return;
-    const through = Math.min(finalized, toBlock);
+    const through =
+      Math.floor((Math.min(finalized, toBlock) + 1) / STORED_GRID) *
+        STORED_GRID -
+      1;
     const entries: [string, string][] = [];
     for (const { key, held, rows } of this.#pending.values()) {
       if (through <= held.through) continue;
@@ -313,12 +387,21 @@ export class NodeLogs implements LogSource {
     await this.store.setMany([...this.#touched].map((key) => [key, null]));
   }
 
+  /** The rows with the transactions they came in, straight from the node. */
+  placed(filter: {
+    address: string[];
+    fromBlock: number;
+    toBlock: number;
+  }): Promise<(ChainLog & PlacedLog)[]> {
+    return this.#fetch(filter);
+  }
+
   async #fetch(filter: {
     address: string[];
     fromBlock: number;
     toBlock: number;
-  }): Promise<ChainLog[]> {
-    const rows: ChainLog[] = [];
+  }): Promise<(ChainLog & PlacedLog)[]> {
+    const rows: (ChainLog & PlacedLog)[] = [];
     for (let from = filter.fromBlock; from <= filter.toBlock; ) {
       const span = this.#spans[this.nodes.at] as number;
       const to = Math.min(from + span - 1, filter.toBlock);

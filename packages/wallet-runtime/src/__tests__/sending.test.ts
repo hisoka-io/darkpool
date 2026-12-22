@@ -125,7 +125,10 @@ describe("who sends, and what the read node learns", () => {
         contextOf(chain.sent.find((t) => name(t.data) === n)?.data ?? ""),
       );
       expect(withdraw.submitter).toBe(relayed ? ZeroAddress : wallet.account);
-      expect(withdraw.expiry).toBe(before + 1_800n);
+      // 30 minutes on, rounded up to 5.
+      expect(withdraw.expiry % 300n).toBe(0n);
+      expect(withdraw.expiry - before).toBeGreaterThanOrEqual(1_800n);
+      expect(withdraw.expiry - before).toBeLessThan(2_100n);
       expect(deposit.submitter).toBe(wallet.account);
       expect(deposit.expiry).toBeGreaterThan(0n);
     }
@@ -279,7 +282,7 @@ describe("a relayer that fails", () => {
       wallet.client.withdraw(await only(wallet), 40n, RELAYER),
     ).rejects.toMatchObject({ code: "UNCONFIRMED" });
     expect((await wallet.client.pending())?.action).toBe("withdraw");
-    chain.time += 1_900n;
+    chain.time += 2_200n;
     expect(await wallet.client.pending()).toBeNull();
   });
 

@@ -3,6 +3,7 @@ import {
   AddressDecodeError,
   decodeAddress,
   encodeAddress,
+  type IssuedAddress,
   type PaymentAddress,
 } from "@hisoka/wallets/keys";
 import { assetId } from "@hisoka/wallets/note";
@@ -20,12 +21,13 @@ import {
   type ClientState,
   HowlClient,
   type LandedAction,
+  NOTE_SPENT,
   stillOpen,
 } from "./client.js";
 import { ClientError } from "./errors.js";
-import type { QueuedPayout } from "./limits.js";
 import { nextStep } from "./nextStep.js";
-import type { OpenAction } from "./rows.js";
+import type { OutflowRoom } from "./limits.js";
+import type { Landing, OpenAction, QueuedPayout } from "./rows.js";
 
 /** A token the pool takes, as a page shows it. */
 export interface WalletToken {
@@ -58,6 +60,8 @@ export interface Sent {
 export type CashedOut = Sent &
   (
     | { readonly status: "paid" }
+    /** It landed, and whether it was paid at once could not be read: the transaction shows it. */
+    | { readonly status: "landed" }
     | {
         readonly status: "queued";
         /** From then on anyone may release it to its recipient: `release(id)` on `queue`. */
@@ -80,7 +84,8 @@ export type PendingAction = {
       /** The pool refuses it after this time, so it lands by then or not at all. */
       readonly expiresAt: Date;
     }
-  | { readonly status: "landed"; readonly payout: QueuedPayout | null }
+  /** `payout`: null when a cash out was paid at once, and for every other call. */
+  | { readonly status: "landed"; readonly payout: Landing["payout"] }
   | { readonly status: "expired" }
 );
 
@@ -122,8 +127,11 @@ export interface WalletCalls {
   sendPending(): Promise<Sent>;
 }
 
+/** How often a payment picks its note again after the pool said one was spent. */
+const PICKS = 3;
+
 /** The most steps the wallet takes to prepare one payment. */
-const MAX_PREPARING = 12;
+const MAX_PREPARING = 30;
 /** The progress steps that hand a transaction over. */
 const SENDS: ReadonlySet<WalletProgress["step"]> = new Set([
   "saving-root",
@@ -148,6 +156,9 @@ const NOUN: Record<ActionCall, string> = {
   cashOut: "cash out",
   prepare: "transaction",
 };
+
+const homeKey = ({ d }: IssuedAddress): string =>
+  plannableAddress({ d, holder: { kind: "key" } });
 
 const date = (unix: bigint): Date => new Date(Number(unix) * 1000);
 
@@ -208,7 +219,7 @@ export class HowlWallet implements WalletCalls {
   }
 
   async balance(): Promise<WalletBalance> {
-    const state = await this.client.sync();
+    const state = await this.client.sync(undefined, true);
     const notes = plannable(state);
     const cMintX = mintKeyX(state);
     return {
@@ -239,7 +250,7 @@ export class HowlWallet implements WalletCalls {
           `the public account holds ${shown(held, t)}, less than ${shown(amount, t)}`,
           { held: held.toString(), needed: amount.toString() },
         );
-      await this.#requireEntry(t, amount);
+      await this.#fits(t, amount, "in");
       const { txHash } = await this.client.deposit(t.address, amount);
       return { txHash, transactions: this.#sent };
     });
@@ -250,12 +261,9 @@ export class HowlWallet implements WalletCalls {
       const t = this.#token(token);
       positive(amount);
       const payee = await this.#payee(to);
-      const leaf = await this.#noteFor(t, amount, "TRANSFER");
-      const { txHash } = await this.client.transfer(
-        leaf,
-        payee,
-        amount,
-        NO_MEMO,
+      await this.#fits(t, amount, "neither");
+      const { txHash } = await this.#fromNote(t, amount, "TRANSFER", (leaf) =>
+        this.client.transfer(leaf, payee, amount, NO_MEMO),
       );
       return { txHash, transactions: this.#sent };
     });
@@ -266,22 +274,38 @@ export class HowlWallet implements WalletCalls {
       const t = this.#token(token);
       positive(amount);
       const recipient = publicAddress(to);
-      await this.#requireOutflow(t, amount);
-      const leaf = await this.#noteFor(t, amount, "WITHDRAW");
-      if (this.#sent > 0) await this.#requireOutflow(t, amount);
-      const landed = await this.client.withdraw(leaf, amount, recipient);
-      const payout = await this.client.limits.queuedPayout(landed);
-      const said = { txHash: landed.txHash, transactions: this.#sent };
-      return payout === null
-        ? { ...said, status: "paid" }
+      let room = await this.#fits(t, amount, "out");
+      const { txHash, payout } = await this.#fromNote(
+        t,
+        amount,
+        "WITHDRAW",
+        async (leaf) => {
+          if (this.#sent > 0) room = await this.#fits(t, amount, "out");
+          return this.client.withdraw(leaf, amount, recipient);
+        },
+      );
+      const said = { txHash, transactions: this.#sent };
+      // A node that left the queue's rows out would make a booked payout look paid.
+      const expectedQueued = amount > room.instant;
+      if (payout === null)
+        return { ...said, status: expectedQueued ? "landed" : "paid" };
+      return payout === "unknown"
+        ? { ...said, status: "landed" }
         : { ...said, status: "queued", until: date(payout.releaseAt), payout };
     });
   }
 
   async pending(): Promise<PendingAction | null> {
-    const last = await this.client.settle();
+    const last = await this.client.settle(true);
     if (last === null) return null;
     const call = callOf(last.action);
+    if (last.now !== "open")
+      await this.client.told([
+        {
+          action: last.action,
+          landing: last.now === "landed" ? last.landing : null,
+        },
+      ]);
     switch (last.now) {
       case "open":
         return {
@@ -295,48 +319,81 @@ export class HowlWallet implements WalletCalls {
       case "landed":
         return {
           call,
-          txHash: last.txHash,
+          txHash: last.landing.txHash,
           status: "landed",
-          payout:
-            call === "cashOut"
-              ? await this.client.limits.queuedPayout(last)
-              : null,
+          payout: last.landing.payout,
         };
     }
   }
 
-  async sendPending(): Promise<Sent> {
-    const { txHash } = await this.client.sendOpenAction();
-    return { txHash, transactions: 1 };
+  sendPending(): Promise<Sent> {
+    return this.#alone("transaction", async (last) => {
+      if (last?.now === "landed")
+        throw await this.#alreadyLanded(last.action, last.landing);
+      const { txHash } = await this.client.sendOpenAction();
+      return { txHash, transactions: 1 };
+    });
   }
 
-  /** One call at a time, and never the same one again right after one whose result the user has not been told: that one
+  /** A call that sends, and never the same one again right after one whose result the user has not been told: that one
    *  may have landed, and a repeat would pay twice. */
-  async #one<T>(call: ActionCall, run: () => Promise<T>): Promise<T> {
+  #one<T>(call: ActionCall, run: () => Promise<T>): Promise<T> {
+    return this.#alone(NOUN[call], async (last) => {
+      if (last?.now === "open") throw stillOpen(NOUN[call], last.action);
+      const same = (await this.client.news()).filter(
+        (n) => callOf(n.action) === call,
+      );
+      for (const { action, landing } of same)
+        if (landing !== null) throw await this.#alreadyLanded(action, landing);
+      // An earlier one that expired is no news to a user who asks again.
+      await this.client.told(same);
+      return run();
+    });
+  }
+
+  async #alreadyLanded(
+    action: OpenAction,
+    landing: Landing,
+  ): Promise<ClientError> {
+    await this.client.told([{ action, landing }]);
+    const { txHash, payout } = landing;
+    const queued = payout !== null && payout !== "unknown" ? payout : null;
+    return new ClientError(
+      "EARLIER_LANDED",
+      `the ${NOUN[callOf(action)]} sent earlier has landed${txHash === null ? "" : ` in transaction ${txHash}`}${queued === null ? "" : `, and its payout waits in the queue until ${date(queued.releaseAt).toISOString()}`}. Nothing new was sent; check the balance, and ask again if you want another one`,
+      {
+        ...(txHash === null ? {} : { txHash }),
+        ...(queued === null
+          ? {}
+          : {
+              queue: queued.queue,
+              payoutId: queued.id.toString(),
+              releaseAt: queued.releaseAt.toString(),
+            }),
+      },
+    );
+  }
+
+  /** One call at a time, all of it from the account connected when it was asked for. */
+  async #alone<T>(
+    what: string,
+    run: (last: Awaited<ReturnType<HowlClient["settle"]>>) => Promise<T>,
+  ): Promise<T> {
     if (this.#running !== null)
       throw new ClientError(
         "ACTION_OPEN",
         `a ${this.#running} is running; wait for it to finish`,
         { running: this.#running },
       );
-    this.#running = NOUN[call];
+    this.#running = what;
     this.#sent = 0;
+    const release = this.client.holdAccount();
     try {
-      const open = await this.client.openAction();
-      if (open !== null) {
-        const last = await this.client.settle();
-        if (last?.now === "open") throw stillOpen(NOUN[call], last.action);
-        if (last?.now === "landed" && callOf(open) === call)
-          throw new ClientError(
-            "EARLIER_LANDED",
-            `the ${NOUN[call]} sent earlier has landed in transaction ${last.txHash}, so nothing new was sent; check the balance, and ask again if you want another one`,
-            { txHash: last.txHash },
-          );
-      }
-      return await run();
+      return await run(await this.client.settle());
     } catch (cause) {
       throw this.#plain(cause);
     } finally {
+      release();
       this.#running = null;
     }
   }
@@ -380,22 +437,51 @@ export class HowlWallet implements WalletCalls {
     }
   }
 
+  /** `spend` of a note that covers `amount`, picked again when the pool says the first pick was spent already. */
+  async #fromNote<T>(
+    token: WalletToken,
+    amount: bigint,
+    op: "WITHDRAW" | "TRANSFER",
+    spend: (leaf: bigint) => Promise<T>,
+  ): Promise<T> {
+    for (let pick = 1; ; pick++) {
+      try {
+        return await spend(await this.#noteFor(token, amount, op));
+      } catch (cause) {
+        if (
+          !(cause instanceof ClientError) ||
+          !(NOTE_SPENT in cause.context) ||
+          pick >= PICKS
+        )
+          throw cause;
+      }
+    }
+  }
+
   /** The leaf of a note that covers `amount`, after as many preparing transactions as that takes. */
   async #noteFor(
     token: WalletToken,
     amount: bigint,
     op: "WITHDRAW" | "TRANSFER",
   ): Promise<bigint> {
-    const home = plannableAddress({ d: 0n, holder: { kind: "key" } });
+    let home: IssuedAddress | null = null;
     for (let prepared = 0; ; prepared++) {
       const state = await this.client.sync();
+      const own = await this.client.ownAddress();
+      // Every payment shows its address's tag, so an address gathers once: a second time would tie the two together.
+      home ??= state.restored.notes.some(
+        (n) => n.d === own.d && n.origin === "received",
+      )
+        ? null
+        : own;
       const step = nextStep(plannable(state), {
         op,
         assetId: this.#asset(token),
         target: amount,
         currentCMintX: mintKeyX(state),
-        home,
+        home: home === null ? null : homeKey(home),
         lostThroughLeaf: state.lostThroughLeaf,
+        prefer: await this.#mayStillLand(op),
       });
       if (step.do === "spend") return step.leaf;
       if (prepared === MAX_PREPARING)
@@ -405,12 +491,25 @@ export class HowlWallet implements WalletCalls {
           { prepared: prepared.toString() },
         );
       this.tell({ step: "preparing", why: step.why });
-      await this.#prepare(step);
+      if (step.do === "move") home ??= await this.client.newAddress();
+      await this.#prepare(step, home ?? own);
     }
+  }
+
+  /** The notes a relayer's refused calls of this kind spend: such a call may land after all, and one that spends the
+   *  same note shuts it out. */
+  async #mayStillLand(op: "WITHDRAW" | "TRANSFER"): Promise<readonly bigint[]> {
+    const action = op === "WITHDRAW" ? "withdraw" : "transfer";
+    return (await this.client.actions()).flatMap((a) =>
+      a.state === "refused" && a.action === action && !a.internal
+        ? a.spends
+        : [],
+    );
   }
 
   async #prepare(
     step: Exclude<ReturnType<typeof nextStep>, { do: "spend" }>,
+    home: IssuedAddress,
   ): Promise<LandedAction> {
     switch (step.do) {
       case "split":
@@ -420,49 +519,58 @@ export class HowlWallet implements WalletCalls {
       case "move":
         return this.client.transfer(
           step.leaf,
-          (await this.client.ownAddress()).address,
+          home.address,
           step.value,
           NO_MEMO,
+          true,
         );
     }
   }
 
-  async #requireEntry(token: WalletToken, amount: bigint): Promise<void> {
-    const room = await this.client.limits.entry(token.address);
-    if (!room.open)
-      throw new ClientError(
-        "ABOVE_LIMIT",
-        `the pool takes no ${token.symbol} now`,
-        { limit: "closed" },
-      );
-    if (room.perDeposit !== null && amount > room.perDeposit)
-      throw new ClientError(
-        "ABOVE_LIMIT",
-        `one deposit carries at most ${shown(room.perDeposit, token)}`,
-        { limit: "deposit", max: room.perDeposit.toString() },
-      );
-    if (room.inPool !== null && amount > room.inPool)
-      throw new ClientError(
-        "ABOVE_LIMIT",
-        `the pool has room for ${shown(room.inPool, token)} more`,
-        { limit: "pool", max: room.inPool.toString() },
-      );
-  }
-
-  async #requireOutflow(token: WalletToken, amount: bigint): Promise<void> {
-    const { total, nextWindowAt } = await this.client.limits.outflow(
-      token.address,
+  /** Holds `amount` to the pool's limits for the way it goes. All limits are read whichever way that is. */
+  async #fits(
+    token: WalletToken,
+    amount: bigint,
+    way: "in" | "out" | "neither",
+  ): Promise<OutflowRoom> {
+    const rooms = await this.client.limits.rooms(
+      this.tokens.map((t) => t.address),
     );
-    if (amount > total)
-      throw new ClientError(
-        "ABOVE_LIMIT",
-        `the pool pays out at most ${shown(total, token)} more until ${date(nextWindowAt).toISOString()}`,
-        {
-          limit: "daily",
-          max: total.toString(),
-          nextWindowAt: nextWindowAt.toString(),
-        },
+    const room = rooms.get(token.address);
+    if (room === undefined)
+      throw new ClientError("CONFIG", `no limits read for ${token.symbol}`);
+    const { entry, out } = room;
+    if (way === "neither") return out;
+    const above = (message: string, limit: string, max?: bigint) =>
+      new ClientError("ABOVE_LIMIT", message, {
+        limit,
+        ...(max === undefined ? {} : { max: max.toString() }),
+        ...(way === "in" ? {} : { nextWindowAt: out.nextWindowAt.toString() }),
+      });
+    if (way === "out") {
+      if (amount > out.total)
+        throw above(
+          `the pool pays out at most ${shown(out.total, token)} more until ${date(out.nextWindowAt).toISOString()}`,
+          "daily",
+          out.total,
+        );
+      return out;
+    }
+    if (!entry.open)
+      throw above(`the pool takes no ${token.symbol} now`, "closed");
+    if (entry.perDeposit !== null && amount > entry.perDeposit)
+      throw above(
+        `one deposit carries at most ${shown(entry.perDeposit, token)}`,
+        "deposit",
+        entry.perDeposit,
       );
+    if (entry.inPool !== null && amount > entry.inPool)
+      throw above(
+        `the pool has room for ${shown(entry.inPool, token)} more`,
+        "pool",
+        entry.inPool,
+      );
+    return out;
   }
 
   #token(named: string): WalletToken {
@@ -473,8 +581,7 @@ export class HowlWallet implements WalletCalls {
     if (token === undefined)
       throw new ClientError(
         "BAD_INPUT",
-        `this wallet knows no token ${named}; it knows ${this.tokens.map((t) => t.symbol).join(", ")}`,
-        { token: named },
+        `this wallet knows no such token; it knows ${this.tokens.map((t) => t.symbol).join(", ")}`,
       );
     return token;
   }
@@ -484,6 +591,11 @@ export class HowlWallet implements WalletCalls {
   }
 
   async #payee(to: string): Promise<PaymentAddress> {
+    if (isAddress(to.trim()))
+      throw new ClientError(
+        "BAD_INPUT",
+        "that is a public address; `pay` takes a payment address that starts with hiso1, and `cashOut` pays a public one",
+      );
     let payee: PaymentAddress;
     try {
       payee = await decodeAddress(to.trim());
@@ -511,9 +623,11 @@ function positive(amount: bigint): void {
 function publicAddress(to: string): string {
   const text = to.trim();
   if (!isAddress(text) || getAddress(text) === ZeroAddress)
-    throw new ClientError("BAD_INPUT", `${text} is no public address`, {
-      address: text,
-    });
+    // Not repeated here: people paste phrases into address fields, and errors end up in logs.
+    throw new ClientError(
+      "BAD_INPUT",
+      "that is no public address (0x and 40 digits)",
+    );
   return getAddress(text);
 }
 

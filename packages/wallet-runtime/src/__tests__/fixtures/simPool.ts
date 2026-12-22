@@ -531,6 +531,8 @@ export class SimChain {
           ]);
         case "isNullifierSpent":
           return result([this.#nullifiers.has(pool.args[0] as string)]);
+        case "complianceKey":
+          return result([this.#compliance.x, this.#compliance.y, 1n]);
         case "spendContext":
           return result([SIM_KEYSTORE, 0n, 0n, 0n]);
         default:

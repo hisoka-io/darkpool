@@ -2,6 +2,7 @@ import {
   DEFAULT_PLAN_POLICY,
   type PlannableNote,
   PlanError,
+  type PlanPolicy,
   planSpend,
 } from "@hisoka/wallets/tx";
 
@@ -35,11 +36,19 @@ export interface SpendIntent {
   readonly target: bigint;
   /** x of the compliance key new notes are minted under. */
   readonly currentCMintX: bigint;
-  /** The planner's key of the wallet's own address, where notes gather. */
-  readonly home: string;
+  /** The planner's key of the address notes gather at, or null when the next move picks one. */
+  readonly home: string | null;
   /** A note at or below this leaf has to be re-minted before a transfer spends it. */
   readonly lostThroughLeaf: bigint;
+  /** Notes to take before any other that covers the target: a call spending them may still land. */
+  readonly prefer?: readonly bigint[];
 }
+
+/** Joins and moves are asked for one at a time, so a plan may have any length. */
+const ANY_LENGTH: PlanPolicy = {
+  ...DEFAULT_PLAN_POLICY,
+  maxSteps: Number.MAX_SAFE_INTEGER,
+};
 
 /**
  * What to send next so that one note covers `target`, over `planSpend`: it is asked again on the state each step
@@ -57,12 +66,20 @@ export function nextStep(
     if (fit.length === 0 || intent.target <= 0n) return null;
     return planSpend(fit, intent).steps[0].inputs[0];
   };
-  if (intent.op === "TRANSFER") {
-    const ready = covers(notes.filter((n) => !lost(n.leafIndex)));
-    if (ready !== null) return { do: "spend", leaf: BigInt(ready) };
+  const ready =
+    intent.op === "TRANSFER"
+      ? notes.filter((n) => !lost(n.leafIndex))
+      : [...notes];
+  const preferred = new Set(intent.prefer?.map(Number));
+  for (const some of [
+    ready.filter((n) => preferred.has(n.leafIndex)),
+    ...(intent.op === "TRANSFER" ? [ready] : []),
+  ]) {
+    const one = covers(some);
+    if (one !== null) return { do: "spend", leaf: BigInt(one) };
   }
   try {
-    const [step] = planSpend(notes, intent, DEFAULT_PLAN_POLICY).steps;
+    const [step] = planSpend(notes, intent, ANY_LENGTH).steps;
     const leaf = BigInt(step.inputs[0]);
     if (step.op === "JOIN")
       return {

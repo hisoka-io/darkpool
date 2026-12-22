@@ -46,6 +46,29 @@ export class ReadNodes {
     this.log(`  reading from node ${this.#at + 1}: ${why}`);
   }
 
+  /** What every node says that answers at all. */
+  async everyone<T>(
+    request: (node: ClientProvider) => Promise<T>,
+  ): Promise<T[]> {
+    const said = await Promise.allSettled(
+      this.nodes.map((node) => this.#bounded(request(node))),
+    );
+    return said.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+  }
+
+  #bounded<T>(answer: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      answer,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`no answer within ${this.timeoutMs} ms`)),
+          this.timeoutMs,
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
   /** Asks the node in use, then the others, once each. `keep` names failures the caller handles on the same node. */
   async ask<T>(
     what: string,
@@ -56,24 +79,13 @@ export class ReadNodes {
     let last: unknown;
     for (let tried = 0; tried < this.nodes.length; tried++) {
       const node = this.nodes[this.#at] as ClientProvider;
-      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        return await Promise.race([
-          request(node),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new Error(`no answer within ${this.timeoutMs} ms`)),
-              this.timeoutMs,
-            );
-          }),
-        ]);
+        return await this.#bounded(request(node));
       } catch (cause) {
         if (isAnswer(cause) || keep(cause)) throw cause;
         last = cause;
         said.push(nodeReason(cause));
         this.leave(`${what} failed (${nodeReason(cause)})`);
-      } finally {
-        clearTimeout(timer);
       }
     }
     throw new ClientError(

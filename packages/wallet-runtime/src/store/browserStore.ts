@@ -14,6 +14,20 @@ function request<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** What the browser says when its storage is full, cleared or closed, as the wallet's own error. */
+async function kept<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (cause) {
+    throw new WalletRuntimeError(
+      "STORE_FAILED",
+      `this browser does not keep the wallet's notes to itself now (${cause instanceof Error && cause.message !== "" ? cause.message : "its storage is full or was cleared"}); free some space and reload the page`,
+      {},
+      cause,
+    );
+  }
+}
+
 /** Resolves once the transaction is on disk; a transaction cut short leaves none of its writes. */
 function committed(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -59,8 +73,8 @@ export class BrowserStore implements RuntimeStore {
   }
 
   async get(key: string): Promise<string | null> {
-    const value: unknown = await request(
-      this.db.transaction(ROWS).objectStore(ROWS).get(key),
+    const value: unknown = await kept(() =>
+      request(this.db.transaction(ROWS).objectStore(ROWS).get(key)),
     );
     return typeof value === "string" ? value : null;
   }
@@ -73,13 +87,17 @@ export class BrowserStore implements RuntimeStore {
     entries: readonly (readonly [string, string | null])[],
   ): Promise<void> {
     if (entries.length === 0) return;
-    const tx = this.db.transaction(ROWS, "readwrite", { durability: "strict" });
-    const done = committed(tx);
-    const rows = tx.objectStore(ROWS);
-    for (const [key, value] of entries)
-      if (value === null) rows.delete(key);
-      else rows.put(value, key);
-    await done;
+    await kept(async () => {
+      const tx = this.db.transaction(ROWS, "readwrite", {
+        durability: "strict",
+      });
+      const done = committed(tx);
+      const rows = tx.objectStore(ROWS);
+      for (const [key, value] of entries)
+        if (value === null) rows.delete(key);
+        else rows.put(value, key);
+      await done;
+    });
   }
 
   close(): void {

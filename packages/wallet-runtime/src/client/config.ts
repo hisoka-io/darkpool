@@ -9,6 +9,11 @@ export interface PoolConfig {
   readonly keystore: string;
   /** A block at or before both deployments: the first block every log read starts at. */
   readonly startBlock: number;
+  /** The key the pool was initialised with, when the app knows it: notes are encrypted to the pool's key, so a node
+   *  that names another one is not believed. A later key counts once every node the wallet reads names it. */
+  readonly complianceKey?: { readonly x: bigint; readonly y: bigint };
+  /** The pool's payout queue, when the app knows it: a page may send its user there to release a payout. */
+  readonly exitQueue?: string;
 }
 
 /** The widest block range one `eth_getLogs` call asks for first, unless the caller names another. A node that refuses
@@ -34,11 +39,37 @@ export const SOURCE_TIMEOUT_MS = 60_000;
 /** How long after it is built the pool accepts an action, in seconds. */
 export const ACTION_LIFETIME_S = 1_800n;
 
+/** An action's expiry is public and is rounded up to this grid, in seconds: the exact second would name the block it was
+ *  built on, and so the connection that asked for that block. */
+export const EXPIRY_GRID_S = 300n;
+
+/** How far the chain's time may stand from the device's before the chain's is used for an expiry, in seconds. */
+export const CLOCK_DRIFT_S = 600n;
+
+/** Stored rows end on this grid, in blocks: the next session starts where every other wallet of that time starts. */
+export const STORED_GRID = 1_000;
+
+/** A landed action is looked for from this many blocks before it was built, and watched for as many after it landed:
+ *  the chain can replace its newest blocks. */
+export const REORG_BLOCKS = 64;
+
+/** Reads that go on after an action was seen, so that the last one does not mark the block it landed in. */
+export const LOOKS_AFTER = 3;
+
+/** How long the public account's own node may take over one request. */
+export const OWN_NODE_TIMEOUT_MS = 30_000;
+
+/** How long a file of older rows may take before the wallet reads the chain alone. */
+export const ROWS_TIMEOUT_MS = 15_000;
+
+/** Reads of a head that trails before the other node is asked. */
+export const TRAILING_READS = 5;
+
 /** Gas above the estimate for a call whose cost moves with other people's notes, in percent. */
 export const GAS_MARGIN_PERCENT = 25n;
 
-/** The most blocks an action can take to land: its lifetime at one block a second, far below any chain it runs on. */
-export const ACTION_LIFETIME_BLOCKS = 1_800;
+/** Blocks after which an action has expired whatever the device's clock says: twice its lifetime at 12 seconds each. */
+export const ACTION_LIFETIME_BLOCKS = 300;
 
 function field(where: string, value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))

@@ -14,6 +14,7 @@ import type {
   SubmissionSender,
   SubmitterPort,
 } from "./ports.js";
+import { isDeclined, revertData } from "./refusals.js";
 
 /** Time for the receipt wait, in milliseconds. */
 export interface ReceiptClock {
@@ -44,30 +45,6 @@ export interface DirectSubmitterDeps {
   readonly clock?: ReceiptClock;
 }
 
-/** The revert payload a node attaches to an `eth_call` error, wherever its client library put it. */
-function revertData(error: unknown): string | null {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (
-    typeof current === "object" &&
-    current !== null &&
-    !seen.has(current)
-  ) {
-    seen.add(current);
-    const data = (current as { readonly data?: unknown }).data;
-    if (typeof data === "string" && /^0x[0-9a-fA-F]*$/.test(data)) return data;
-    if (typeof data === "object" && data !== null) {
-      const nested = (data as { readonly data?: unknown }).data;
-      if (typeof nested === "string" && /^0x[0-9a-fA-F]*$/.test(nested))
-        return nested;
-    }
-    current =
-      (current as { readonly error?: unknown }).error ??
-      (current as { readonly cause?: unknown }).cause;
-  }
-  return null;
-}
-
 function errorNameOf(data: string | null): string | null {
   if (data === null || data.length < 10) return null;
   try {
@@ -75,31 +52,6 @@ function errorNameOf(data: string | null): string | null {
   } catch {
     return null;
   }
-}
-
-/** EIP-1193 `4001`, or ethers' `ACTION_REJECTED`: the user refused to sign, so nothing was broadcast. */
-const USER_REJECTED_CODES: ReadonlySet<unknown> = new Set([
-  4001,
-  "ACTION_REJECTED",
-]);
-
-/** Whether the user refused to sign, wherever a client library put the code. */
-export function isDeclined(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (
-    typeof current === "object" &&
-    current !== null &&
-    !seen.has(current)
-  ) {
-    seen.add(current);
-    if (USER_REJECTED_CODES.has((current as { readonly code?: unknown }).code))
-      return true;
-    current =
-      (current as { readonly error?: unknown }).error ??
-      (current as { readonly cause?: unknown }).cause;
-  }
-  return false;
 }
 
 /**
@@ -156,7 +108,8 @@ export class DirectSubmitter implements SubmitterPort {
     try {
       txHash = await this.deps.sendTransaction({ ...call, gas });
     } catch (cause) {
-      if (isDeclined(cause)) {
+      // No node takes a transaction its sender cannot pay for.
+      if (isDeclined(cause) || /insufficient funds/i.test(nodeReason(cause))) {
         return {
           status: "not-sent",
           stage: "send",

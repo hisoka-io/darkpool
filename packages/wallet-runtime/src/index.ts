@@ -10,4 +10,5 @@ export * from "./store/sealedStore.js";
 export * from "./spend/entropy.js";
 export * from "./submit/ports.js";
 export * from "./submit/direct.js";
+export * from "./submit/refusals.js";
 export * from "./submit/poolCall.js";

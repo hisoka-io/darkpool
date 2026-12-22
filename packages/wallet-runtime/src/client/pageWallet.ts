@@ -1,6 +1,7 @@
 import type { AccountSigner, ClientProvider } from "./client.js";
 import { ClientError } from "./errors.js";
-import { link, type Port } from "./link.js";
+import { HEARTBEAT, link, type Port } from "./link.js";
+import { sendFrom } from "./sendFrom.js";
 import type {
   CashedOut,
   PendingAction,
@@ -31,7 +32,12 @@ export interface PageWalletOptions {
   /** The public account; `connect` names or changes it later. */
   readonly signer?: AccountSigner;
   readonly progress?: (at: WalletProgress) => void;
+  /** How the page tells a dead worker; `HEARTBEAT` unless set. */
+  readonly heartbeat?: { readonly everyMs: number; readonly silentMs: number };
 }
+
+/** How long `close` waits for the worker before it ends it. */
+const CLOSE_MS = 5_000;
 
 /** The wallet as a page holds it: every call runs in the worker, and the page's part is its public account. */
 export interface PageWallet extends WalletCalls {
@@ -52,17 +58,19 @@ export async function openPageWallet(
       throw new ClientError("NO_ACCOUNT", "no public account is connected");
     return signer;
   };
-  const wallet = link(worker, async (name, args) => {
+  const answer = async (
+    name: string,
+    args: readonly unknown[],
+  ): Promise<unknown> => {
     switch (name) {
       case "progress":
         progress?.(args[0] as WalletProgress);
         return null;
       case "send":
-        return (
-          await named(args[0]).sendTransaction(
-            args[1] as Parameters<AccountSigner["sendTransaction"]>[0],
-          )
-        ).hash;
+        return sendFrom(
+          named(args[0]),
+          args[1] as Parameters<AccountSigner["sendTransaction"]>[0],
+        );
       case "rpc": {
         const node = named(args[0]).provider as ClientProvider | null;
         if (typeof node?.send !== "function")
@@ -75,18 +83,20 @@ export async function openPageWallet(
       default:
         throw new ClientError("CONFIG", `the page has no answer for ${name}`);
     }
-  });
+  };
+  const stopped = (why: string): string =>
+    `the wallet's worker stopped (${why}); reload the page. What was sent before stays known to the wallet`;
+  // Ended with its last call: a worker left alone keeps the wallet's lock, and no other could open it.
   const close = (why: string): void => {
     worker.terminate();
     wallet.break(new ClientError("CONFIG", why));
   };
+  const wallet = link(worker, answer, {
+    ...(options.heartbeat ?? HEARTBEAT),
+    lost: () => close(stopped("it does not answer")),
+  });
   worker.addEventListener("error", ({ message }) =>
-    wallet.break(
-      new ClientError(
-        "CONFIG",
-        `the wallet's worker stopped (${message ?? "no reason given"}); reload the page. What was sent before stays known to the wallet`,
-      ),
-    ),
+    close(stopped(message ?? "no reason given")),
   );
   let account: string | null = null;
   const connect = async (next: AccountSigner | null): Promise<void> => {
@@ -118,7 +128,10 @@ export async function openPageWallet(
       pending: () => wallet.ask("pending") as Promise<PendingAction | null>,
       sendPending: () => wallet.ask("sendPending") as Promise<Sent>,
       close: async () => {
-        await wallet.ask("close");
+        await Promise.race([
+          wallet.ask("close").catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
+        ]);
         close("the wallet is closed");
       },
     };

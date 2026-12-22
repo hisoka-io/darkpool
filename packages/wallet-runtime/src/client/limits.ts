@@ -1,7 +1,6 @@
-import { Contract, getAddress, Interface, ZeroAddress } from "ethers";
+import { Contract, getAddress, ZeroAddress } from "ethers";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import type { PoolConfig } from "./config.js";
-import { ClientError } from "./errors.js";
 import type { ReadNodes } from "./nodes.js";
 
 const POLICY_ABI = [
@@ -10,9 +9,6 @@ const POLICY_ABI = [
   "function mode() view returns (uint8)",
 ];
 const ALLOWLIST_MODE = 0n;
-const QUEUE = new Interface([
-  "event PayoutBooked(uint256 indexed id, address indexed asset, address indexed recipient, uint256 value, uint256 releaseAt)",
-]);
 const ERC20_ABI = ["function balanceOf(address) view returns (uint256)"];
 
 /** What the pool takes of a token. */
@@ -35,26 +31,13 @@ export interface OutflowRoom {
   readonly nextWindowAt: bigint;
 }
 
-/** A payout above the instant room: anyone may release it to its recipient from `releaseAt` on. */
-export interface QueuedPayout {
-  readonly queue: string;
-  readonly id: bigint;
-  readonly asset: string;
-  readonly recipient: string;
-  readonly value: bigint;
-  /** Unix seconds. */
-  readonly releaseAt: bigint;
-}
-
-/** The pool's caps and its payout queue, as public facts about a token: no request names the wallet or its payee. */
+/** The pool's caps and its payout queue: public facts, and no request names the wallet or its payee. */
 export class PoolLimits {
+  #queue: Promise<string> | null = null;
+
   constructor(
     private readonly nodes: ReadNodes,
     private readonly config: PoolConfig,
-    private readonly wait: {
-      readonly pollMs: number;
-      readonly timeoutMs: number;
-    },
   ) {}
 
   #pool<T>(name: string, args: unknown[] = []): Promise<T> {
@@ -106,49 +89,39 @@ export class PoolLimits {
     return { instant, total, nextWindowAt };
   }
 
-  /**
-   * The payout a landed withdraw booked in the pool's queue, or null when the pool paid it at once. Read from every row
-   * of the pool and the queue in that block; a node that does not show the withdraw yet is asked again, so a late node
-   * never reads as "paid".
-   */
-  async queuedPayout(landed: {
-    readonly txHash: string;
-    readonly blockNumber: number;
-  }): Promise<QueuedPayout | null> {
-    const queue = await this.#pool<string>("exitQueue");
-    const { txHash, blockNumber } = landed;
-    const deadline = Date.now() + this.wait.timeoutMs;
-    for (;;) {
-      const rows = (
-        await this.nodes.ask("the pool's payouts", (node) =>
-          node.getLogs({
-            address:
-              queue === ZeroAddress
-                ? [this.config.pool]
-                : [this.config.pool, queue],
-            fromBlock: blockNumber,
-            toBlock: blockNumber,
-          }),
-        )
-      ).filter((l) => l.transactionHash === txHash);
-      if (rows.some((l) => l.address === getAddress(this.config.pool))) {
-        for (const l of rows) {
-          const booked =
-            l.address === getAddress(queue) ? QUEUE.parseLog(l) : null;
-          if (booked === null) continue;
-          const [id, asset, recipient, value, releaseAt] =
-            booked.args as unknown as [bigint, string, string, bigint, bigint];
-          return { queue, id, asset, recipient, value, releaseAt };
-        }
-        return null;
-      }
-      if (Date.now() >= deadline)
-        throw new ClientError(
-          "NODE_INCOMPLETE",
-          `the withdraw landed in transaction ${txHash}, and the node does not show yet whether it was paid at once or queued; look at that transaction`,
-          { txHash, block: blockNumber.toString() },
-        );
-      await new Promise((resolve) => setTimeout(resolve, this.wait.pollMs));
-    }
+  /** The room for every one of `tokens`, in and out. Read in full before any call, whichever it is, so what is asked
+   *  does not tell the node what is about to be sent. */
+  async rooms(
+    tokens: readonly string[],
+  ): Promise<
+    ReadonlyMap<
+      string,
+      { readonly entry: EntryRoom; readonly out: OutflowRoom }
+    >
+  > {
+    return new Map(
+      await Promise.all(
+        tokens.map(async (token) => {
+          const [entry, out] = await Promise.all([
+            this.entry(token),
+            this.outflow(token),
+          ]);
+          return [token, { entry, out }] as const;
+        }),
+      ),
+    );
+  }
+
+  /** The queue the pool books payouts in: the app's when it names one, else the pool's own word. */
+  exitQueue(): Promise<string> {
+    const { exitQueue } = this.config;
+    return exitQueue === undefined
+      ? (this.#queue ??= this.#pool<string>("exitQueue").catch(
+          (cause: unknown) => {
+            this.#queue = null;
+            throw cause;
+          },
+        ))
+      : Promise.resolve(getAddress(exitQueue));
   }
 }

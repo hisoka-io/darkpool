@@ -82,6 +82,19 @@ class FixedChain extends JsonRpcProvider {
     });
   }
 
+  /** The key the served logs announced last. */
+  complianceKey(): unknown[] {
+    const topic = POOL_EVENTS.getEvent("ComplianceKeyRotated")?.topicHash;
+    const row = [...this.logs].reverse().find((l) => l.topics[0] === topic);
+    const said =
+      row === undefined
+        ? []
+        : POOL_EVENTS.decodeEventLog("ComplianceKeyRotated", row.data, [
+            ...row.topics,
+          ]);
+    return [said[2] ?? 0n, said[3] ?? 0n, 1n];
+  }
+
   answer(method: string, params: readonly unknown[]): unknown {
     switch (method) {
       case "eth_chainId":
@@ -131,6 +144,7 @@ class FixedChain extends JsonRpcProvider {
           const name = DARK_POOL_INTERFACE.parseTransaction(tx)?.name ?? "";
           const answers: Record<string, unknown[]> = {
             spendContext: [this.spendKeystore, 0n, 0n, 0n],
+            complianceKey: this.complianceKey(),
             getNextLeafIndex: [
               1 +
                 this.logs.filter((l) => LEAF_TOPICS.includes(l.topics[0]))

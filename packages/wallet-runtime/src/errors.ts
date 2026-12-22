@@ -8,6 +8,7 @@ export const RUNTIME_ERROR_CODES = [
   "PUBLIC_INPUT_MISMATCH",
   "STORE_LOCKED",
   "STORE_UNREADABLE",
+  "STORE_FAILED",
 ] as const;
 
 export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
@@ -19,6 +20,8 @@ export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
 export class WalletRuntimeError extends Error {
   readonly code: RuntimeErrorCode;
   readonly context: Readonly<Record<string, string>>;
+  /** The message without its code, for a person to read. */
+  readonly sentence: string;
 
   constructor(
     code: RuntimeErrorCode,
@@ -29,6 +32,7 @@ export class WalletRuntimeError extends Error {
     super(`${code}: ${message}`, cause === undefined ? undefined : { cause });
     this.name = "WalletRuntimeError";
     this.code = code;
+    this.sentence = message;
     this.context = Object.freeze({ ...context });
   }
 }

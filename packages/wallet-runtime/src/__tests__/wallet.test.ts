@@ -4,10 +4,16 @@ import {
   calls,
   counted,
   PAYOUT,
+  relayerOn,
   shielded,
   total,
 } from "./fixtures/simCalls.js";
-import { SIM_QUEUE_DELAY, SIM_TOKEN, SimChain } from "./fixtures/simPool.js";
+import {
+  SIM_QUEUE,
+  SIM_QUEUE_DELAY,
+  SIM_TOKEN,
+  SimChain,
+} from "./fixtures/simPool.js";
 import { openSimCalls, OTHER_PHRASE, PURSE } from "./fixtures/simWallet.js";
 
 describe("the calls by amount", () => {
@@ -58,10 +64,11 @@ describe("the calls by amount", () => {
   });
 
   it("a node that shows the block late never reads as a cash out paid at once", async () => {
-    const { chain, wallet, reads } = await shielded([500n], {
-      instant: 0n,
-      daily: 10_000n,
+    const chain = await SimChain.start({ instant: 0n, daily: 10_000n });
+    const { wallet, reads } = await openSimCalls(chain, {
+      submitter: relayerOn(chain),
     });
+    await wallet.shield("hUSD", 500n);
     chain.time += 86_400n;
     let empty = 0;
     reads.fault = {
@@ -69,16 +76,20 @@ describe("the calls by amount", () => {
         const rows = answer as { address: string }[];
         if (
           method === "eth_getLogs" &&
-          rows.some((r) => r.address !== rows[0].address) &&
+          rows.some((r) => r.address === SIM_QUEUE) &&
           empty++ < 2
         )
-          return [];
+          return rows.filter((r) => r.address !== SIM_QUEUE);
         return undefined;
       },
     };
     const out = await wallet.cashOut("hUSD", 200n, PAYOUT);
-    expect(out.status).toBe("queued");
-    expect(empty).toBeGreaterThan(2);
+    expect(out.status).not.toBe("paid");
+    expect(empty).toBeGreaterThan(0);
+    reads.fault = {};
+    expect(await wallet.cashOut("hUSD", 100n, PAYOUT)).toMatchObject({
+      status: "queued",
+    });
   });
 
   it("a wallet opened from its phrase splits its old note by itself before it pays, and says so", async () => {

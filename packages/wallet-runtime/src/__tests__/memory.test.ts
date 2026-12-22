@@ -161,7 +161,7 @@ describe("what a wallet remembers across a reload", () => {
     await expect(wallet.client.deposit(SIM_TOKEN, 100n)).rejects.toMatchObject({
       code: "UNCONFIRMED",
     });
-    chain.time += 1_801n;
+    chain.time += 2_200n;
     chain.mine();
     chain.holdTransactions = false;
     await wallet.client.deposit(SIM_TOKEN, 60n);

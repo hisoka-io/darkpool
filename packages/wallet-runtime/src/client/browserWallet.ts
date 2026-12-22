@@ -13,6 +13,7 @@ import { DEFAULT_LOG_SPAN } from "./config.js";
 import { ClientError } from "./errors.js";
 import type { PoolRows } from "./history.js";
 import type { HowlNetwork } from "./networks.js";
+import { tidyPhrase } from "./phrase.js";
 import { HowlWallet, type WalletProgress } from "./wallet.js";
 
 /** How often a page's wallet looks for its receipt, and how long before it says the result is open. */
@@ -46,9 +47,6 @@ export interface BrowserWallet {
   close(): void;
 }
 
-const words = (phrase: string): string =>
-  phrase.trim().toLowerCase().split(/\s+/).join(" ");
-
 /**
  * Opens the wallet of `phrase` in this browser and keeps the phrase sealed here, so a reload finds it. One tab holds a
  * wallet at a time. A browser that keeps another wallet refuses until that one is forgotten.
@@ -67,7 +65,7 @@ export async function openBrowserWallet(
     progress,
     log,
   } = options;
-  const phrase = words(options.phrase);
+  const phrase = tidyPhrase(options.phrase);
   let seed: SeedRoot;
   try {
     seed = await SeedRoot.fromMnemonic(phrase);

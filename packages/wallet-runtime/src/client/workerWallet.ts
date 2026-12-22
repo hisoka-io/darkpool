@@ -16,9 +16,6 @@ export const WORKER_CALLS = [
 ] as const;
 type WorkerCall = (typeof WORKER_CALLS)[number];
 
-/** How often the worker asks the page's node whether a transaction has landed. */
-const RECEIPT_LOOK_MS = 1_000;
-
 /** The page's public account, reached from the worker: the page signs, and its node carries what it sends. */
 function pageAccount(address: string, page: Link): AccountSigner {
   const provider = new BrowserProvider(
@@ -28,18 +25,12 @@ function pageAccount(address: string, page: Link): AccountSigner {
     },
     "any",
   );
-  provider.pollingInterval = RECEIPT_LOOK_MS;
   return {
     provider,
     getAddress: () => Promise.resolve(address),
-    sendTransaction: async (tx) => {
-      const hash = (await page.ask("send", address, tx)) as string;
-      return {
-        hash,
-        wait: (confirms, timeoutMs) =>
-          provider.waitForTransaction(hash, confirms, timeoutMs),
-      };
-    },
+    sendTransaction: async (tx) => ({
+      hash: (await page.ask("send", address, tx)) as string,
+    }),
   };
 }
 

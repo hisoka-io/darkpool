@@ -4,6 +4,7 @@ import {
   type ClientState,
   HowlClient,
   poolRowsIn,
+  STORED_GRID,
 } from "../client/index.js";
 import { MemoryStore } from "../store/memoryStore.js";
 import {
@@ -14,6 +15,10 @@ import {
   SimNode,
 } from "./fixtures/simPool.js";
 import { openSimWallet } from "./fixtures/simWallet.js";
+
+/** Where the rows a sync at `block` keeps end: on the grid, at or below the finalized block. */
+const storedThrough = (block: number): number =>
+  Math.floor((block - SIM_FINALITY + 1) / STORED_GRID) * STORED_GRID - 1;
 
 const values = (s: ClientState): bigint[] =>
   HowlClient.unspent(s).map((n) => n.note.value);
@@ -35,7 +40,7 @@ async function shieldedPool(): Promise<{ chain: SimChain }> {
   const { client } = await openSimWallet(chain);
   await client.deposit(SIM_TOKEN, 100n);
   await chain.foreignDeposit(3);
-  chain.mine(100);
+  chain.mine(2_100);
   return { chain };
 }
 
@@ -51,7 +56,7 @@ describe("sync keeps what it read", () => {
     const second = await openSimWallet(chain, { store });
     const tail = await second.client.sync();
     expect(ranges(second.reads)).toEqual([
-      [full.block - SIM_FINALITY + 1, chain.head],
+      [storedThrough(full.block) + 1, chain.head],
     ]);
     const fresh = await (await openSimWallet(chain)).client.sync();
     expect(tail.restored).toEqual(fresh.restored);
@@ -72,7 +77,7 @@ describe("sync keeps what it read", () => {
     });
     expect(values(await visitor.client.sync())).toEqual([100n]);
     expect(ranges(visitor.reads)).toEqual([
-      [full.block - SIM_FINALITY + 1, chain.head],
+      [storedThrough(full.block) + 1, chain.head],
     ]);
     const short = rows.map(
       ([key, value]) =>
@@ -259,7 +264,7 @@ describe("a history source beside the plain logs", () => {
     };
     reads.seen.length = 0;
     expect((await client.sync(filling)).servedBy).toBe("raven");
-    // getNextLeafIndex, latestCheckpoint and currentRoot once each, then spendContext.
-    expect(reads.count("eth_call")).toBe(4);
+    // getNextLeafIndex, latestCheckpoint, currentRoot and complianceKey once each, then spendContext.
+    expect(reads.count("eth_call")).toBe(5);
   });
 });

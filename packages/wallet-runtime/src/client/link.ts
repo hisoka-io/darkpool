@@ -1,4 +1,5 @@
-import { WalletRuntimeError } from "../errors.js";
+import { nodeReason, WalletRuntimeError } from "../errors.js";
+import { isDeclined, revertData } from "../submit/refusals.js";
 import { ClientError } from "./errors.js";
 
 /** One end of a channel between two threads: a worker, a worker's own scope or a `MessagePort`. */
@@ -14,6 +15,8 @@ export interface Port {
 const MARK = "howl-wallet";
 
 type Wire = { readonly to: typeof MARK } & (
+  | { readonly ping: true }
+  | { readonly pong: true }
   | {
       readonly ask: number;
       readonly name: string;
@@ -28,7 +31,12 @@ interface WireError {
   readonly message: string;
   readonly code: string | number | null;
   readonly context: Readonly<Record<string, string>>;
+  /** What a contract reverted with: the wallet reads the pool's error from it. */
+  readonly data: string | null;
 }
+
+/** EIP-1193: the user rejected the request. */
+const DECLINED = 4001;
 
 const toWire = (cause: unknown): WireError => {
   const { code, message } = cause as { code?: unknown; message?: unknown };
@@ -40,10 +48,20 @@ const toWire = (cause: unknown): WireError => {
         : null;
   return {
     kind: known ?? "other",
-    message: typeof message === "string" ? message : String(cause),
-    code: typeof code === "string" || typeof code === "number" ? code : null,
+    message:
+      known !== null && typeof message === "string"
+        ? message
+        : nodeReason(cause),
+    // Client libraries bury an account's refusal; its own code must arrive.
+    code:
+      known === null && isDeclined(cause)
+        ? DECLINED
+        : typeof code === "string" || typeof code === "number"
+          ? code
+          : null,
     context:
       known === null ? {} : (cause as ClientError | WalletRuntimeError).context,
+    data: revertData(cause),
   };
 };
 
@@ -62,8 +80,12 @@ const fromWire = (e: WireError): Error => {
   return Object.assign(
     new Error(e.message),
     e.code === null ? {} : { code: e.code },
+    e.data === null ? {} : { data: e.data },
   );
 };
+
+/** How often one side asks whether the other is alive while a question is open, and how long silence may last. */
+export const HEARTBEAT = { everyMs: 5_000, silentMs: 60_000 } as const;
 
 export interface Link {
   ask(name: string, ...args: readonly unknown[]): Promise<unknown>;
@@ -76,6 +98,12 @@ export interface Link {
 export function link(
   port: Port,
   answer: (name: string, args: readonly unknown[]) => unknown,
+  watch?: {
+    readonly everyMs: number;
+    readonly silentMs: number;
+    /** Called once when the other side has gone silent. */
+    readonly lost: () => void;
+  },
 ): Link {
   const open = new Map<
     number,
@@ -83,9 +111,35 @@ export function link(
   >();
   let next = 0;
   let broken: Error | null = null;
+  let heard = 0;
+  let beat: ReturnType<typeof setInterval> | undefined;
+  const rest = (): void => {
+    clearInterval(beat);
+    beat = undefined;
+  };
+  const listen = (): void => {
+    if (watch === undefined || beat !== undefined) return;
+    let waited = 0;
+    let before = heard;
+    // Counted in beats and not by the clock: a computer that slept did not hear either.
+    beat = setInterval(() => {
+      waited = heard === before ? waited + watch.everyMs : 0;
+      before = heard;
+      if (waited >= watch.silentMs) {
+        rest();
+        watch.lost();
+      } else port.postMessage({ to: MARK, ping: true });
+    }, watch.everyMs);
+  };
   port.addEventListener("message", ({ data }) => {
     if ((data as Partial<Wire> | null)?.to !== MARK) return;
+    heard++;
     const m = data as Wire;
+    if ("ping" in m) {
+      port.postMessage({ to: MARK, pong: true });
+      return;
+    }
+    if ("pong" in m) return;
     if ("ask" in m) {
       const { ask, name, args } = m;
       void (async () => {
@@ -103,6 +157,7 @@ export function link(
     }
     const waiting = open.get(m.reply);
     open.delete(m.reply);
+    if (open.size === 0) rest();
     if ("error" in m) waiting?.reject(fromWire(m.error));
     else waiting?.resolve(m.value);
   });
@@ -115,10 +170,13 @@ export function link(
         }
         const id = next++;
         open.set(id, { resolve, reject });
+        listen();
         port.postMessage({ to: MARK, ask: id, name, args });
       }),
     break: (cause) => {
+      if (broken !== null) return;
       broken = cause;
+      rest();
       for (const { reject } of open.values()) reject(cause);
       open.clear();
     },

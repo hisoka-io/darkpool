@@ -306,6 +306,17 @@ async function page() {
   });
   try {
     const context = await browser.newContext();
+    const plain = await context.newPage();
+    const crashes = [];
+    plain.on("pageerror", (e) => crashes.push(e.message));
+    await plain.goto(`${site.url}plain.html`);
+    expect(
+      "the page's own entries load with no shims",
+      crashes.length > 0 ? crashes : await plain.evaluate(() => window.result),
+      { shims: false, kept: null, phrase: true, tokens: ["hUSD", "hETH"] },
+    );
+    await plain.close();
+
     const waiting = [];
     await context.exposeFunction(
       "bothReady",
