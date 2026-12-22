@@ -96,5 +96,62 @@
     "find": "        rule_words[i] === 0;",
     "replace": "//      rule_words[i] === 0;",
     "cases": ["stray_word"]
+  },
+  {
+    "id": "hash-kind-unbound",
+    "template": "RuleHash",
+    "params": [1],
+    "target": "lib/rule.circom",
+    "find": "h.in[0] <== KIND;",
+    "replace": "h.in[0] <-- KIND + 1;",
+    "forged": {}
+  },
+  {
+    "id": "open-absolute-lock-reads-no-clock",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    reached.a <== now;",
+    "replace": "  reached.a<--2**64-1;",
+    "cases": ["early_absolute", "early_absolute_widest"]
+  },
+  {
+    "id": "open-absolute-lock-reads-no-word",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    reached.b <== rule_words[0];",
+    "replace": "    reached.b <-- 0;            ",
+    "cases": ["early_absolute", "early_absolute_widest"]
+  },
+  {
+    "id": "open-delta-test-reads-no-word",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    no_delta.in <== rule_words[1];",
+    "replace": "    no_delta.in <-- 0;            ",
+    "cases": ["early_relative", "young_root", "wrapping_sum", "unstamped_root"]
+  },
+  {
+    "id": "open-stamp-test-reads-no-root-time",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    no_stamp.in <== root_time;",
+    "replace": "    no_stamp.in <-- 1;        ",
+    "cases": ["unstamped_root", "unstamped_root_widest"]
+  },
+  {
+    "id": "open-relative-lock-reads-no-clock",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    aged.a <== now;",
+    "replace": "  aged.a<--2**65-1;",
+    "cases": ["early_relative", "young_root", "wrapping_sum"]
+  },
+  {
+    "id": "open-relative-lock-reads-no-sum",
+    "template": "TimelockOpen",
+    "target": "lib/rule.circom",
+    "find": "    aged.b <== root_time + rule_words[1];",
+    "replace": "    aged.b <-- 0;                        ",
+    "cases": ["early_relative", "young_root", "wrapping_sum"]
   }
 ]

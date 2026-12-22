@@ -656,7 +656,7 @@ describe("constraint budget of main/posting.circom at O2", () => {
       return Number(m[1]);
     };
     const [budget] = budgets.templates;
-    expect(budget.ceiling).toBe(5000);
+    expect(budget.ceiling).toBe(4283);
     expect([
       count("non-linear constraints"),
       count("linear constraints"),

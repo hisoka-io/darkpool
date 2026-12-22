@@ -44,7 +44,10 @@
         "0"
       ]
     },
-    "forged": { "main.bit[0]": "2", "main.index": "2" }
+    "forged": {
+      "main.bit[0]": "2",
+      "main.index": "2"
+    }
   },
   {
     "id": "lean-bit-at-empty-level",
@@ -91,7 +94,10 @@
         "0"
       ]
     },
-    "forged": { "main.bit[31]": "1", "main.index": "2147483648" }
+    "forged": {
+      "main.bit[31]": "1",
+      "main.index": "2147483648"
+    }
   },
   {
     "id": "lean-index-unbound",
@@ -138,7 +144,9 @@
         "0"
       ]
     },
-    "forged": { "main.index": "4294967297" }
+    "forged": {
+      "main.index": "4294967297"
+    }
   },
   {
     "id": "level-skip-at-present-sibling",
@@ -147,8 +155,16 @@
     "replace": "",
     "template": "LeanLevel",
     "params": [5],
-    "input": { "cur": "7", "sib": "9", "bit": "0" },
-    "forged": { "main.inv": "0", "main.skip": "1", "main.out": "7" }
+    "input": {
+      "cur": "7",
+      "sib": "9",
+      "bit": "0"
+    },
+    "forged": {
+      "main.inv": "0",
+      "main.skip": "1",
+      "main.out": "7"
+    }
   },
   {
     "id": "level-skip-not-computed",
@@ -157,10 +173,310 @@
     "replace": "signal skip <-- 1 - sib * inv;",
     "template": "LeanLevel",
     "params": [5],
-    "input": { "cur": "7", "sib": "0", "bit": "0" },
+    "input": {
+      "cur": "7",
+      "sib": "0",
+      "bit": "0"
+    },
     "forged": {
       "main.skip": "0",
       "main.out": "0x63c80813ca2fe2ad3f2e2e2cda44ceb4528887211e37e9eb7c004859e6d0a8bb"
+    }
+  },
+  {
+    "id": "sparse-side-unbound",
+    "target": "lib/tree.circom",
+    "find": "left[i] <== cur[i] + bit[i] * (path[i] - cur[i]);",
+    "replace": "left[i] <-- path[i];",
+    "template": "SparseRoot",
+    "params": [20],
+    "input": {
+      "leaf": "99",
+      "bit": [
+        "0",
+        "1",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "path": [
+        "50",
+        "51",
+        "52",
+        "53",
+        "54",
+        "55",
+        "56",
+        "57",
+        "58",
+        "59",
+        "60",
+        "61",
+        "62",
+        "63",
+        "64",
+        "65",
+        "66",
+        "67",
+        "68",
+        "69"
+      ]
+    },
+    "forged": {}
+  },
+  {
+    "id": "sparse-leaf-unbound",
+    "target": "lib/tree.circom",
+    "find": "    signal left[D];\n    cur[0] <== leaf;",
+    "replace": "    signal left[D];\n    cur[0] <-- leaf + 1;",
+    "template": "SparseRoot",
+    "params": [20],
+    "input": {
+      "leaf": "99",
+      "bit": [
+        "0",
+        "1",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "path": [
+        "50",
+        "51",
+        "52",
+        "53",
+        "54",
+        "55",
+        "56",
+        "57",
+        "58",
+        "59",
+        "60",
+        "61",
+        "62",
+        "63",
+        "64",
+        "65",
+        "66",
+        "67",
+        "68",
+        "69"
+      ]
+    },
+    "forged": {}
+  },
+  {
+    "id": "sparse-root-unbound",
+    "target": "lib/tree.circom",
+    "find": "- left[i], i]);\n    }\n    root <== cur[D];",
+    "replace": "- left[i], i]);\n    }\n    root <-- cur[D];",
+    "template": "SparseRoot",
+    "params": [20],
+    "input": {
+      "leaf": "99",
+      "bit": [
+        "0",
+        "1",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "path": [
+        "50",
+        "51",
+        "52",
+        "53",
+        "54",
+        "55",
+        "56",
+        "57",
+        "58",
+        "59",
+        "60",
+        "61",
+        "62",
+        "63",
+        "64",
+        "65",
+        "66",
+        "67",
+        "68",
+        "69"
+      ]
+    },
+    "forged": {
+      "main.root": "7"
+    }
+  },
+  {
+    "id": "lean-leaf-unbound",
+    "target": "lib/tree.circom",
+    "find": "    signal cur[D + 1];\n    cur[0] <== leaf;\n    for (var i = 0; i < D; i++) {\n        cur[i + 1] <== LeanLevel",
+    "replace": "    signal cur[D + 1];\n    cur[0] <-- leaf + 1;\n    for (var i = 0; i < D; i++) {\n        cur[i + 1] <== LeanLevel",
+    "template": "LeanRoot",
+    "params": [32],
+    "input": {
+      "leaf": "99",
+      "index": "1",
+      "path": [
+        "55",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    "forged": {}
+  },
+  {
+    "id": "lean-root-unbound",
+    "target": "lib/tree.circom",
+    "find": "path[i], bit[i]);\n    }\n    root <== cur[D];",
+    "replace": "path[i], bit[i]);\n    }\n    root <-- cur[D];",
+    "template": "LeanRoot",
+    "params": [32],
+    "input": {
+      "leaf": "99",
+      "index": "1",
+      "path": [
+        "55",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    "forged": {
+      "main.root": "7"
+    }
+  },
+  {
+    "id": "level-side-unbound",
+    "target": "lib/tree.circom",
+    "find": "signal left <== cur + bit * (sib - cur);",
+    "replace": "signal left <-- sib;",
+    "template": "LeanLevel",
+    "params": [5],
+    "input": {
+      "cur": "7",
+      "sib": "9",
+      "bit": "0"
+    },
+    "forged": {}
+  },
+  {
+    "id": "level-out-unbound",
+    "target": "lib/tree.circom",
+    "find": "out <== node + skip * (cur - node);",
+    "replace": "out <-- node + skip * (cur - node);",
+    "template": "LeanLevel",
+    "params": [5],
+    "input": {
+      "cur": "7",
+      "sib": "9",
+      "bit": "0"
+    },
+    "forged": {
+      "main.out": "7"
     }
   }
 ]

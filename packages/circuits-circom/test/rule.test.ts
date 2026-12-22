@@ -3,7 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import budgets from "./budgets/rule.json";
-import { accepts, forge, PKG, R, type Tester, tester } from "./harness";
+import {
+  accepts,
+  checkFault,
+  forge,
+  PKG,
+  R,
+  type Tester,
+  tester,
+} from "./harness";
 import {
   KIND_TIMELOCK,
   timelock,
@@ -291,10 +299,12 @@ describe("TimelockOpen", () => {
 });
 
 describe("planted faults: rule", () => {
-  const faults: (Planted & { template: string })[] = JSON.parse(
-    fs.readFileSync(path.join(PKG, "test", "faults", "rule.json"), "utf8"),
-  );
+  const faults: (Planted & { template: string; params?: number[] })[] =
+    JSON.parse(
+      fs.readFileSync(path.join(PKG, "test", "faults", "rule.json"), "utf8"),
+    );
   const HONEST: { [template: string]: Signals } = {
+    RuleHash: wordsInput(timelock(0n, HOUR)),
     TimelockWords: wordsInput(timelock(0n, HOUR)),
     TimelockOpen: openInput(timelock(NOW, HOUR), NOW, ROOT_TIME),
   };
@@ -326,7 +336,20 @@ describe("planted faults: rule", () => {
     it(
       `${fault.template}: ${fault.id}`,
       async () => {
-        const { template, ...planted } = fault;
+        const { template, params, ...planted } = fault;
+        if (params !== undefined) {
+          if (planted.forged === undefined)
+            throw new Error(`fault ${fault.id}: params need a wire fault`);
+          await checkFault({
+            ...planted,
+            forged: planted.forged,
+            file: FILE,
+            template,
+            params,
+            input: HONEST[template],
+          });
+          return;
+        }
         await runPlanted(
           { file: FILE, template, words: 0 },
           planted,

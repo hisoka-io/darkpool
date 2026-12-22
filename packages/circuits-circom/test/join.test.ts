@@ -22,7 +22,7 @@ import {
 const SEEDS = [20261221, 20261222, 20261223, 20261224, 20261225];
 const KINDS = ["key", "account"];
 const LONG = 600_000;
-const CEILING = 41_000;
+const CEILING = 39_635;
 const PREFIX = [
   "bound_params_hash",
   "time_word",

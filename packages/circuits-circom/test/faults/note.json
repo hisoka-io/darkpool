@@ -830,5 +830,23 @@
       "main.owner_tag": "5",
       "main.tag_nonzero.inv": "31461525105075714287668644304911579502614331500316582693562195219963148710708"
     }
+  },
+  {
+    "id": "owner-tag-unbound",
+    "target": "lib/note.circom",
+    "find": "    h.nk_x <== nk_x;\n    h.owner_tag <== owner_tag;\n    owner <== h.owner;",
+    "replace": "    h.nk_x <== nk_x;\n    h.owner_tag <-- owner_tag;\n    owner <== h.owner;",
+    "template": "AddressOwner",
+    "input": {
+      "is_account": "0x1",
+      "ak": ["0x0", "0x0"],
+      "ak_eighth": ["0x1", "0x0"],
+      "handle": "0x5e251b82834180a5b7b58cd9791d10a41e14a273b92079447f0ae9b8e8b87c1f",
+      "nk_x": "0x334411664eb75fa20c04bcad7de0cecd9abf49cdd86103017fa27077229e754d",
+      "owner_tag": "0x5d0fbb9fdb678cb98a43d9a1f52f9bbd7458ce974dc7e6de47ead7b652f53be5"
+    },
+    "forged": {
+      "main.owner_tag": "9"
+    }
   }
 ]

@@ -1,6 +1,12 @@
 {
   "opt": "O2",
   "templates": [
-    { "template": "ComplianceKey", "params": [], "nonlinear": 19, "linear": 0 }
+    {
+      "template": "ComplianceKey",
+      "params": [],
+      "nonlinear": 19,
+      "linear": 0,
+      "ceiling": 20
+    }
   ]
 }
