@@ -32,12 +32,13 @@ export interface StubbedPool {
 /**
  * DarkPool with every circuit on an accept-all StubVerifier, its compliance key under a StatementHashVerifier, a fresh
  * Keystore (its two verifiers stubbed too) and the three roles on distinct signers. `spendKeystore`, when given, is the keystore the pool reads instead of that one, and
- * `complianceKey` the key it initializes with.
+ * `complianceKey` the key it initializes with. `beforeInitialize` runs on the linked Poseidon2 before the pool is seeded.
  */
 export async function deployStubbedPool(
   options: {
     spendKeystore?: string;
     complianceKey?: JubjubKey;
+    beforeInitialize?: (poseidon2: string) => Promise<void>;
   } = {},
 ): Promise<StubbedPool> {
   const [admin, pauser, upgrader, user, hardPauser] = await ethers.getSigners();
@@ -50,6 +51,7 @@ export async function deployStubbedPool(
     await ethers.getContractFactory("Keystore")
   ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)) as unknown as Keystore;
   const key = options.complianceKey ?? COMPLIANCE_PK;
+  await options.beforeInitialize?.(await pos.getAddress());
   const Factory = await ethers.getContractFactory("DarkPool", {
     libraries: await deployDarkPoolLibraries(await pos.getAddress()),
   });

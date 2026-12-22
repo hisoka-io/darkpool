@@ -6,8 +6,10 @@
  * It fails (exit 1) if any of the four UUPS implementations is upgrade-unsafe, if the live
  * DarkPool storage is incompatible with the pinned DarkPoolStorageBaseline (namespace-internal
  * reorder/retype included), if an unapproved unsafe flag or source annotation is used, if the
- * DarkPool external-library link set drifts from the pinned record, or if the source of DarkPoolAdmin,
- * DarkPoolModules, OutflowLedger, NoteLib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct.
+ * DarkPool external-library link set drifts from the pinned record, if the source of DarkPoolAdmin,
+ * DarkPoolModules, OutflowLedger, NoteLib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct, or if
+ * the tree hash drifts from the pinned genesis leaf: the hash is part of what a pool stores, and a pool seeded with
+ * another one could never spend its notes. scripts/check-upgrade.ts asks the same of a live pool before an upgrade.
  *
  * The ONLY unsafe option permitted anywhere is `external-library-linking`, and only for
  * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin,
@@ -20,7 +22,7 @@
  * Every storage-relaxing / check-skipping flag is banned; the guard below enforces that in code.
  */
 
-import { ethers, upgrades, artifacts } from "hardhat";
+import { ethers, network, upgrades, artifacts } from "hardhat";
 import type { ContractFactory } from "ethers";
 import * as fs from "fs";
 import * as path from "path";
@@ -29,6 +31,7 @@ import {
   type DarkPoolLibraries,
   type DarkPoolLibraryName,
 } from "./darkpool-libraries";
+import { genesisLeafUnder } from "./check-upgrade";
 
 // Link addresses are irrelevant to storage-layout validation; fixed placeholders keep the
 // script side-effect free (no deploy). The real addresses are set at deploy time.
@@ -77,6 +80,13 @@ const PIN_FILE = path.join(
   "..",
   ".storage-layout",
   "linked-libraries.json",
+);
+
+const GENESIS_PIN_FILE = path.join(
+  __dirname,
+  "..",
+  ".storage-layout",
+  "genesis-leaf.json",
 );
 
 // Options that relax storage-layout / proxy-safety checks. None may ever appear.
@@ -285,6 +295,31 @@ function assertSplitLibraryScan(): void {
   }
 }
 
+/** Assert this build's Poseidon2 gives the pinned genesis leaf. Deploys it on the in-process chain only. */
+async function assertTreeHashPin(): Promise<void> {
+  if (network.name !== "hardhat")
+    throw new Error(
+      `the tree hash check deploys Poseidon2, so the gate runs on the in-process chain, not on ${network.name}`,
+    );
+  const pin = JSON.parse(fs.readFileSync(GENESIS_PIN_FILE, "utf8")) as {
+    chainId: number;
+    leaf: string;
+  };
+  const poseidon2 = await (
+    await ethers.getContractFactory("Poseidon2")
+  ).deploy();
+  const leaf = await genesisLeafUnder(
+    await poseidon2.getAddress(),
+    BigInt(pin.chainId),
+  );
+  if (leaf !== pin.leaf)
+    throw new Error(
+      `tree hash drift: the genesis leaf of chain ${pin.chainId} is ${leaf}, pinned ${pin.leaf}. ` +
+        "A pool seeded with the pinned hash can never take this implementation: it needs a fresh pool.",
+    );
+  console.log("  [PASS] tree hash matches the pinned genesis leaf");
+}
+
 async function main(): Promise<void> {
   console.log("Upgrade-safety gate");
   console.log("Step 1: DarkPool library-link pin...");
@@ -295,6 +330,9 @@ async function main(): Promise<void> {
 
   console.log("Step 2b: split-library scan...");
   assertSplitLibraryScan();
+
+  console.log("Step 2c: tree hash pin...");
+  await assertTreeHashPin();
 
   console.log("Step 3: validateImplementation (UUPS)...");
   const darkPoolFactory = await ethers.getContractFactory("DarkPool", {

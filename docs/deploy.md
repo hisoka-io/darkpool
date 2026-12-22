@@ -130,6 +130,10 @@ cooldown.
 - The council check on `HARD_PAUSER_ROLE` grants runs outside initializers. The pool has one initializer and
   every root it saves carries its time; any reinitializer added later must grant `HARD_PAUSER_ROLE` to no one; review
   each new reinitializer against this rule before it ships.
+- An implementation can only follow one with the same tree hash: a pool's leaves, roots and nullifiers were all made
+  with it. `scripts/validate-upgrade-safety.ts` pins this build's genesis leaf. `scripts/check-upgrade.ts` compares the
+  code of a deployed implementation and its libraries with this checkout's build, recomputes the leaf with that hash
+  library and refuses unless the pool was seeded with it. Run it before an upgrade is scheduled.
 - To move users to a new pool, deploy it fresh and let users withdraw from the old pool and deposit into the new one.
 
 ## Who holds which switch
