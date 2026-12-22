@@ -42,6 +42,8 @@ export interface OpenAction {
   readonly recipient: string | null;
   /** The deposit counter it took, free again once it can no longer land. */
   readonly reserved: { readonly lane: bigint; readonly counter: bigint } | null;
+  /** Whether the account's approval let the pool take a deposit once and no more, when it was made. */
+  readonly takenOnce: boolean;
   /** The last block time the pool accepts it at. */
   readonly expiry: bigint;
   readonly txHash: string | null;
@@ -107,6 +109,15 @@ export class WalletRows {
 
   async gaveOut(d: bigint): Promise<void> {
     await this.store.set("addresses.next", (d + 1n).toString());
+  }
+
+  /** The address notes were last gathered at. */
+  async gatheredAt(): Promise<bigint | null> {
+    return bigintOrNull(await this.store.get("addresses.gather"));
+  }
+
+  gatherAt(d: bigint): Promise<void> {
+    return this.store.set("addresses.gather", d.toString());
   }
 
   /** The last leaf that existed when this store was made: payments built before it are not in it. Written once, with
@@ -248,13 +259,36 @@ export class WalletRows {
     }));
   }
 
-  /** Records what became of an open action, once: its row and the news of it change together. */
-  settle(action: OpenAction, landing: Landing | null): Promise<void> {
-    return this.#change((held) => {
+  /** The chain took back the block `action` was in: it is open again, and that it landed is no news any more. */
+  reopen(action: OpenAction): Promise<void> {
+    return this.#inTurn(async () => {
+      const actions = (await this.actions()).map((a) =>
+        same(a, action) ? { ...a, state: "open", landedAt: null } : a,
+      );
+      const news = (await this.news()).filter((n) => !same(n.action, action));
+      await this.store.setMany([
+        ["actions", toText(actions)],
+        ["news", news.length === 0 ? null : toText(news)],
+      ]);
+    });
+  }
+
+  /** Records what became of an open action, once: its row and the news of it change together. Once it landed, every
+   *  other call that spends one of its notes is dead and goes with it. False when it was settled before. */
+  async settle(action: OpenAction, landing: Landing | null): Promise<boolean> {
+    let settled = false;
+    await this.#change((held) => {
       const open = held.find((a) => same(a, action));
       if (open === undefined || open.state === "landed")
         return { actions: held };
-      const rest = held.filter((a) => a !== open);
+      settled = true;
+      const rest = held.filter(
+        (a) =>
+          a !== open &&
+          (landing === null ||
+            a.state === "landed" ||
+            !a.nullifiers.some((n) => open.nullifiers.includes(n))),
+      );
       return {
         actions:
           landing === null
@@ -270,6 +304,7 @@ export class WalletRows {
             : [{ action: open, landing }],
       };
     });
+    return settled;
   }
 
   /** The results nobody has been told, oldest first. */

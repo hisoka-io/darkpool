@@ -1,4 +1,4 @@
-import { BrowserProvider } from "ethers";
+import { BrowserProvider, Network } from "ethers";
 import type { AccountSigner } from "./client.js";
 import { ClientError } from "./errors.js";
 import { type Link, link, type Port } from "./link.js";
@@ -17,13 +17,21 @@ export const WORKER_CALLS = [
 type WorkerCall = (typeof WORKER_CALLS)[number];
 
 /** The page's public account, reached from the worker: the page signs, and its node carries what it sends. */
-function pageAccount(address: string, page: Link): AccountSigner {
+function pageAccount(
+  address: string,
+  page: Link,
+  chainId: bigint,
+): AccountSigner {
+  const network = Network.from(chainId);
   const provider = new BrowserProvider(
     {
       request: ({ method, params }) =>
         page.ask("rpc", address, method, params ?? []),
     },
-    "any",
+    network,
+    // Asked for by the wallet before it sends. ethers would ask before every request, and wait without end for an
+    // account that missed the first one.
+    { staticNetwork: network },
   );
   return {
     provider,
@@ -54,7 +62,9 @@ export function serveWallet(open: OpenInWorker, port: Port): void {
   };
   const connect = async (address: string | null): Promise<string | null> => {
     const { wallet } = running();
-    await wallet.connect(address === null ? null : pageAccount(address, page));
+    await wallet.connect(
+      address === null ? null : pageAccount(address, page, wallet.chainId),
+    );
     return wallet.account;
   };
   const page = link(port, async (name, args) => {

@@ -16,7 +16,11 @@ import {
   type SimOptions,
   simProver,
 } from "./fixtures/simPool.js";
-import { openSimCalls, OTHER_PHRASE } from "./fixtures/simWallet.js";
+import {
+  approveData,
+  openSimCalls,
+  OTHER_PHRASE,
+} from "./fixtures/simWallet.js";
 
 describe("the public account", () => {
   it("on chain 1 is refused by every call, with no proof and nothing sent", async () => {
@@ -242,5 +246,45 @@ describe("a result the wallet did not see", () => {
     await chain.release();
     expect(before - chain.balanceOf(SIM_TOKEN, account)).toBe(100n);
     expect(await total(wallet)).toBe(100n);
+  });
+
+  it("a shield is not sent again when a left-over approval would let the pool take it twice, or from another account", async () => {
+    const chain = await SimChain.start();
+    const { wallet, own, account } = await openSimCalls(chain);
+    await chain.submit(account, SIM_TOKEN, approveData(100n));
+    chain.holdTransactions = true;
+    await expect(wallet.shield("hUSD", 40n)).rejects.toMatchObject({
+      code: "UNCONFIRMED",
+    });
+    await expect(wallet.sendPending()).rejects.toMatchObject({
+      code: "ACTION_OPEN",
+    });
+    await wallet.connect(Wallet.createRandom().connect(own));
+    await expect(wallet.sendPending()).rejects.toMatchObject({
+      code: "NO_ACCOUNT",
+      context: { needed: account },
+    });
+  });
+
+  it("pending() beside a running cash out says waiting, and its answer tells the rest", async () => {
+    const chain = await SimChain.start();
+    const { wallet } = await openSimCalls(chain, {
+      submitter: relayerOn(chain),
+      receiptPollMs: 5,
+    });
+    await wallet.shield("hUSD", 100n);
+    const said: string[] = [];
+    let running = true;
+    const poll = (async () => {
+      while (running) {
+        const p = await wallet.pending();
+        if (p !== null && p.call === "cashOut") said.push(p.status);
+      }
+    })();
+    expect((await wallet.cashOut("hUSD", 40n, PAYOUT)).status).toBe("paid");
+    running = false;
+    await poll;
+    expect(said).not.toContain("landed");
+    expect(await wallet.pending()).toBeNull();
   });
 });

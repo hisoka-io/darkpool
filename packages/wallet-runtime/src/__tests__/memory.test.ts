@@ -119,6 +119,11 @@ describe("what a wallet remembers across a reload", () => {
     expect(deposits(chain)).toBe(2);
     await chain.release();
     chain.holdTransactions = false;
+    // It landed, and the user has to hear that before another one goes out.
+    await expect(reloaded.client.deposit(SIM_TOKEN, 5n)).rejects.toMatchObject({
+      code: "EARLIER_LANDED",
+    });
+    await reloaded.client.told();
     await reloaded.client.deposit(SIM_TOKEN, 5n);
     expect(await values(reloaded)).toEqual([5n, 10n, 100n]);
   });
@@ -174,6 +179,8 @@ describe("what a wallet remembers across a reload", () => {
     const store = new MemoryStore();
     for (let i = 0; i < 3; i++) {
       const { client } = await openSimWallet(chain, { store });
+      // What a page asks first; the last result may be told once more.
+      await client.pending();
       await client.deposit(SIM_TOKEN, 10n);
     }
     const { restored } = await (await openSimWallet(chain)).client.sync();

@@ -1,12 +1,12 @@
 // The wallet's worker, the way a page writes it. The check hands its node over in the worker's name, so none is built in.
-import "./globals.js";
+import "@hisoka/wallet-runtime/shims";
 import {
   HOWL_SEPOLIA,
   openBrowserWallet,
   serveWallet,
 } from "@hisoka/wallet-runtime/browser";
 import { BrowserProver } from "@hisoka/prover/browser";
-import { noirWasm } from "./noir.js";
+import { noirWasm } from "@hisoka/wallet-runtime/noir-wasm";
 
 const { rpcUrls, flipProof } = JSON.parse(self.name);
 const network = rpcUrls ? { ...HOWL_SEPOLIA, rpcUrls } : HOWL_SEPOLIA;

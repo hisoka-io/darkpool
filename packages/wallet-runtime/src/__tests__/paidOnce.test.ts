@@ -207,6 +207,27 @@ describe("a visitor who does what the wallet says pays once", () => {
     expect(got).toBe(30n);
   });
 
+  it("a result the page never showed, because it reloaded at that moment, is told after the reload, once", async () => {
+    const store = new MemoryStore();
+    const chain = await SimChain.start();
+    const options = { store, key: KEY, submitter: relayer(chain) };
+    const { wallet } = await openSimCalls(chain, options);
+    await wallet.shield("hUSD", 100n);
+    await saveRoot(chain);
+    await wallet.cashOut("hUSD", 40n, PAYOUT);
+    const reloaded = await openSimCalls(chain, options);
+    expect(await said(reloaded.wallet.cashOut("hUSD", 40n, PAYOUT))).toMatch(
+      /^EARLIER_LANDED/,
+    );
+    expect(paidOut(chain)).toBe(40n);
+    await reloaded.wallet.cashOut("hUSD", 40n, PAYOUT);
+    await reloaded.wallet.cashOut("hUSD", 10n, PAYOUT);
+    expect(paidOut(chain)).toBe(90n);
+    const again = await openSimCalls(chain, options);
+    expect(await again.wallet.pending()).toMatchObject({ status: "landed" });
+    expect(await again.wallet.pending()).toBeNull();
+  });
+
   it("a slow pending() never forgets an action sent after it", async () => {
     const disk = new MemoryStore();
     let closed = false;
@@ -242,6 +263,11 @@ describe("a visitor who does what the wallet says pays once", () => {
     console.log("the slow pending():", await poll);
     closed = true;
     const reloaded = await openSimCalls(chain, { store: disk, key: KEY });
+    // The cash out's result comes first, told once more since the page reloaded.
+    expect(await reloaded.wallet.pending()).toMatchObject({
+      call: "cashOut",
+      status: "landed",
+    });
     const told = await reloaded.wallet.pending();
     console.log("pending() after a reload, the shield still waits:", told);
     await chain.release();

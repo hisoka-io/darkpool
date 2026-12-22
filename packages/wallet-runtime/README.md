@@ -48,12 +48,14 @@ A restore of 100 notes takes about 2 seconds of hashing, so a page runs the wall
 
 ```js
 // wallet.worker.js
+import "@hisoka/wallet-runtime/shims";
 import {
   HOWL_SEPOLIA,
   openBrowserWallet,
   serveWallet,
 } from "@hisoka/wallet-runtime/browser";
 import { BrowserProver } from "@hisoka/prover/browser";
+import { noirWasm } from "@hisoka/wallet-runtime/noir-wasm";
 
 const prover = new BrowserProver({ noirWasm });
 serveWallet(
@@ -90,7 +92,7 @@ await wallet.connect(
 
 `browser-check/` runs the parts in a real Chromium (`npm ci`, then `node check.mjs prover`, `store`, `page` or
 `live`); its
-`vite.config.js` holds the bundler settings a page needs, and `src/wallet.worker.js` is such a worker. `live` shields, pays
+`howl.vite.js` holds the bundler settings a page needs, and `src/wallet.worker.js` is such a worker. `live` shields, pays
 and cashes out on the deployed Sepolia pool (testnet only) over a local anvil fork with fresh keys; `run-live.mjs` lists
 its settings. `page` holds what a browser does around the wallet: two tabs on a first visit, the back button, a prover
 closed halfway. `scripts/pool-rows.mjs` writes the pool's older rows to a file a page can serve, so a first visit asks the

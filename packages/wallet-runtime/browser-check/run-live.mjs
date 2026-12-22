@@ -208,6 +208,7 @@ export async function live(browser, serve, port) {
     const out = await visit(a, "A, reloaded, cashes out", {
       ...asA,
       calls: [
+        ["pending"],
         ...reads,
         ["cashOut", "hUSD", WITHDRAW, to],
         ...reads,
@@ -217,7 +218,7 @@ export async function live(browser, serve, port) {
     const left = start + SHIELD - PAY - WITHDRAW;
     expect(
       "A after the reload",
-      balance({ answers: out.answers.slice(0, 1) }),
+      balance({ answers: out.answers.slice(0, 2) }),
       start + SHIELD - PAY,
     );
     expect("A after the cash out", balance(out), left);

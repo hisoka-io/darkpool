@@ -139,8 +139,11 @@ describe("what the wallet says is what happened", () => {
     void said(wallet.shield("hUSD", 1n));
     while ((await wallet.pending()) === null)
       await new Promise((resolve) => setTimeout(resolve, 20));
+    // The row is written just before the account is asked.
+    await new Promise((resolve) => setTimeout(resolve, 200));
     chain.mine(200);
     console.log("pending():", (await wallet.pending())?.status);
+    await new Promise((resolve) => setTimeout(resolve, 500));
     await wallet.connect(new Wallet(KEY, own));
     const answer = await said(wallet.shield("hUSD", 1n));
     console.log("the next shield:", answer);
@@ -188,6 +191,7 @@ describe("what the wallet says is what happened", () => {
     console.log("willing now:", await said(wallet.shield("hUSD", 1n)));
     chain.mine(20_000);
     const later = await openSimCalls(chain, { store, key: KEY });
+    await later.wallet.pending();
     const answer = await said(later.wallet.shield("hUSD", 1n));
     console.log("67 hours and a reload later:", answer);
     expect(answer).toMatch(/txHash/);

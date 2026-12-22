@@ -30,12 +30,43 @@ export interface FakeWalletOptions {
   /** The most a cash out pays at once, in whole tokens; above it a day's wait. */
   readonly instant?: number;
   readonly progress?: (at: WalletProgress) => void;
+  /** What the public account holds, by token symbol, in smallest units; without limit unless set. */
+  readonly accountHolds?: Readonly<Record<string, bigint>>;
 }
 
 const ACCOUNT = "0x000000000000000000000000000000000000dEaD";
 const QUEUE_SECONDS = 86_400;
 const LIFETIME_MS = 1_800_000;
-const DEPOSIT_CAP = 1_000;
+/** The pool's caps on Sepolia, in whole tokens. */
+const DEPOSIT_CAPS: Readonly<Record<string, string>> = {
+  hUSD: "1000",
+  hETH: "0.3",
+};
+/** What can still go wrong when nothing is sent: the next `balance`, `newAddress` or `pending` ends in it. */
+const READING: ReadonlySet<ClientErrorCode> = new Set([
+  "CHAIN_STATE",
+  "NODE_INCOMPLETE",
+  "ADDRESS_LIMIT",
+  "CONFIG",
+]);
+const SENTENCES: Partial<Record<ClientErrorCode, string>> = {
+  NO_ACCOUNT:
+    "this needs a public account to send from; connect one and try again. Nothing was sent",
+  WRONG_NETWORK:
+    "your account is on chain 1, and this pool is on chain 11155111; switch the account's network and try again. Nothing was sent",
+  DECLINED:
+    "deposit: your account did not send it (declined), and nothing was sent",
+  NO_GAS:
+    "deposit: your account has too little ETH for the network fee, and nothing was sent",
+  INSUFFICIENT_FUNDS: "holding 1.0 hUSD, need 2.0 hUSD",
+  ABOVE_LIMIT: "the pool pays out at most 6250.0 hUSD more today",
+  PROVER:
+    "the proof was not made, and nothing was sent (out of memory); try again",
+  CHAIN_STATE:
+    "the latest block: no node answers (Failed to fetch; Failed to fetch); check the connection and try again",
+  NODE_INCOMPLETE:
+    "the pool's rows are missing or changed; read again, or read from another node",
+};
 const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 
 const UNPAID_ADDRESSES = 20;
@@ -51,6 +82,7 @@ const CONTEXTS: Partial<Record<ClientErrorCode, Context>> = {
     ),
   },
   INSUFFICIENT_FUNDS: { held: "1000000", needed: "2000000" },
+  EARLIER_LANDED: { txHash: `0x${"ab".repeat(32)}` },
   WRONG_NETWORK: { accountChainId: "1", poolChainId: "11155111" },
 };
 
@@ -71,6 +103,29 @@ interface Waiting {
   readonly status: "waiting" | "landed" | "expired";
 }
 
+const ACTIONS = {
+  shield: "deposit",
+  pay: "transfer",
+  cashOut: "withdraw",
+} as const;
+
+const told = (
+  code: ClientErrorCode,
+  context: Context = CONTEXTS[code] ?? {},
+): ClientError =>
+  new ClientError(
+    code,
+    SENTENCES[code] ?? "something went wrong; nothing was lost",
+    context,
+  );
+
+const earlier = (txHash: string): ClientError =>
+  new ClientError(
+    "EARLIER_LANDED",
+    `the one sent earlier has landed in transaction ${txHash}. Nothing new was sent; check the balance, and ask again if you want another one`,
+    { txHash },
+  );
+
 export class FakeWallet implements PageWallet {
   readonly tokens: readonly WalletToken[];
   readonly spendsBy: "wallet" | "relayer";
@@ -83,6 +138,7 @@ export class FakeWallet implements PageWallet {
     | { readonly code: ClientErrorCode; readonly context: Context }
     | "open"
     | null = null;
+  #preparing: "restored" | "merging" | "gathering" | null = null;
   /** Addresses given out since one was last paid. */
   #given = 0;
   #waiting: Waiting | null = null;
@@ -100,9 +156,16 @@ export class FakeWallet implements PageWallet {
     return this.#account;
   }
 
-  /** The next call that sends rejects with `code`, and with the context the wallet gives it unless you name another. */
+  /** The next call that sends rejects with `code`, and with the context the wallet gives it unless you name another. A
+   *  code that also meets a reading call ends the next call of any kind. */
   fail(code: ClientErrorCode, context: Context = CONTEXTS[code] ?? {}): void {
-    this.#next = { code, context };
+    if (code === "UNCONFIRMED") this.leaveOpen();
+    else this.#next = { code, context };
+  }
+
+  /** The next payment or cash out needs steps before it, and says so. */
+  prepare(why: "restored" | "merging" | "gathering"): void {
+    this.#preparing = why;
   }
 
   /** The next call that sends ends without a result, so `pending` has something to say. */
@@ -125,6 +188,7 @@ export class FakeWallet implements PageWallet {
 
   async newAddress(): Promise<string> {
     await this.#pause();
+    this.#failReading();
     if (this.#given === UNPAID_ADDRESSES)
       throw new ClientError(
         "ADDRESS_LIMIT",
@@ -146,28 +210,34 @@ export class FakeWallet implements PageWallet {
 
   async balance(): Promise<WalletBalance> {
     await this.#pause();
+    this.#failReading();
     return {
       block: ++this.#block,
       servedBy: "logs",
       tokens: this.tokens.map((t) => {
         const total = this.#holds.get(t.symbol) ?? 0n;
-        return { ...t, total, inOneTransaction: total };
+        const inOneTransaction =
+          this.#preparing === "merging" ? total / 2n : total;
+        return { ...t, total, inOneTransaction };
       }),
     };
   }
 
   shield(token: string, amount: bigint): Promise<Sent> {
     return this.#send("shield", token, amount, (t) => {
-      if (this.#account === null)
-        throw new ClientError("NO_ACCOUNT", "connect a public account first");
-      if (amount > parseUnits(String(DEPOSIT_CAP), t.decimals))
+      const cap = DEPOSIT_CAPS[t.symbol];
+      if (cap !== undefined && amount > parseUnits(cap, t.decimals))
         throw new ClientError(
           "ABOVE_LIMIT",
-          `one deposit carries at most ${DEPOSIT_CAP} ${t.symbol}`,
-          {
-            limit: "deposit",
-            max: parseUnits(String(DEPOSIT_CAP), t.decimals).toString(),
-          },
+          `one deposit carries at most ${cap} ${t.symbol}`,
+          { limit: "deposit", max: parseUnits(cap, t.decimals).toString() },
+        );
+      const has = this.#options.accountHolds?.[t.symbol];
+      if (has !== undefined && amount > has)
+        throw new ClientError(
+          "INSUFFICIENT_FUNDS",
+          `the public account holds less ${t.symbol} than that`,
+          { held: has.toString(), needed: amount.toString() },
         );
       return amount;
     });
@@ -211,6 +281,7 @@ export class FakeWallet implements PageWallet {
 
   async pending(): Promise<PendingAction | null> {
     await this.#pause();
+    this.#failReading();
     const open = this.#waiting;
     if (open === null) return null;
     const { call, txHash, expiresAt, status } = open;
@@ -225,6 +296,14 @@ export class FakeWallet implements PageWallet {
     const open = this.#waiting;
     if (open === null)
       throw new ClientError("CHAIN_STATE", "no action is waiting");
+    if (this.#account === null) throw told("NO_ACCOUNT");
+    if (open.status !== "waiting") {
+      this.#waiting = null;
+      if (open.status === "expired")
+        throw new ClientError("CHAIN_STATE", "no action is waiting");
+      this.#add(open.symbol, open.by);
+      throw earlier(open.txHash);
+    }
     await this.#step({ step: "confirming", action: "transfer" });
     this.#waiting = null;
     this.#add(open.symbol, open.by);
@@ -245,6 +324,13 @@ export class FakeWallet implements PageWallet {
     return token;
   }
 
+  #failReading(): void {
+    const next = this.#next;
+    if (next === null || next === "open" || !READING.has(next.code)) return;
+    this.#next = null;
+    throw told(next.code, next.context);
+  }
+
   async #step(at: WalletProgress): Promise<void> {
     this.#options.progress?.(at);
     await this.#pause();
@@ -263,17 +349,12 @@ export class FakeWallet implements PageWallet {
     amount: bigint,
     change: (token: WalletToken) => bigint,
   ): Promise<Sent> {
-    const earlier = this.#waiting;
-    if (!this.#running && earlier !== null && earlier.status !== "waiting") {
+    const before = this.#waiting;
+    if (!this.#running && before !== null && before.status !== "waiting") {
       this.#waiting = null;
-      if (earlier.status === "landed") {
-        this.#add(earlier.symbol, earlier.by);
-        if (earlier.call === call)
-          throw new ClientError(
-            "EARLIER_LANDED",
-            "the one sent earlier has landed, and nothing new was sent; check the balance, and ask again if you want another one",
-            { txHash: earlier.txHash },
-          );
+      if (before.status === "landed") {
+        this.#add(before.symbol, before.by);
+        if (before.call === call) throw earlier(before.txHash);
       }
     }
     if (this.#running || this.#waiting !== null)
@@ -282,7 +363,21 @@ export class FakeWallet implements PageWallet {
         this.#running
           ? "another call is running; wait for it to finish"
           : "an action sent earlier may still land; wait until it shows",
+        this.#waiting === null
+          ? {}
+          : {
+              action: ACTIONS[this.#waiting.call as keyof typeof ACTIONS],
+              expiry: Math.floor(
+                this.#waiting.expiresAt.getTime() / 1000,
+              ).toString(),
+              txHash: this.#waiting.txHash,
+            },
       );
+    if (
+      this.#account === null &&
+      (call === "shield" || this.spendsBy === "wallet")
+    )
+      throw told("NO_ACCOUNT");
     this.#running = true;
     try {
       const t = this.#token(token);
@@ -296,12 +391,25 @@ export class FakeWallet implements PageWallet {
           `the wallet holds less ${t.symbol} than that`,
           { held: held.toString(), needed: amount.toString() },
         );
-      const action = (
-        { shield: "deposit", pay: "transfer", cashOut: "withdraw" } as const
-      )[call];
+      const action = ACTIONS[call];
       const { spendsBy } = this;
       await this.#step({ step: "reading" });
       if (call === "shield") await this.#step({ step: "approving" });
+      const why = call === "shield" ? null : this.#preparing;
+      if (why !== null) {
+        this.#preparing = null;
+        await this.#step({ step: "preparing", why });
+        await this.#step({ step: "saving-root" });
+        const step =
+          why === "restored"
+            ? "split"
+            : why === "merging"
+              ? "join"
+              : "transfer";
+        await this.#step({ step: "proving", action: step });
+        await this.#step({ step: "sending", action: step, by: spendsBy });
+        await this.#step({ step: "confirming", action: step });
+      }
       await this.#step({ step: "proving", action });
       await this.#step({
         step: "sending",
@@ -327,15 +435,13 @@ export class FakeWallet implements PageWallet {
           { txHash },
         );
       }
-      if (next !== null)
-        throw new ClientError(
-          next.code,
-          "the stand-in was told to fail here",
-          next.context,
-        );
+      if (next !== null) throw told(next.code, next.context);
       await this.#step({ step: "confirming", action });
       this.#add(t.symbol, by);
-      return { txHash, transactions: call === "shield" ? 2 : 1 };
+      return {
+        txHash,
+        transactions: call === "shield" ? 2 : why === null ? 1 : 4,
+      };
     } finally {
       this.#running = false;
     }

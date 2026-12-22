@@ -118,6 +118,27 @@ describe("a page and its wallet in a worker", () => {
     await wallet.close();
   });
 
+  it("the account connected last counts, however long an earlier one takes to answer", async () => {
+    const { wallet, signer } = await openPage();
+    const late = Wallet.createRandom().address;
+    const slow: AccountSigner = {
+      provider: signer.provider,
+      getAddress: () =>
+        new Promise((resolve) => setTimeout(() => resolve(late), 100)),
+      sendTransaction: () => Promise.reject(new Error("not this one")),
+    };
+    const first = wallet.connect(slow);
+    await wallet.connect(null);
+    await first;
+    expect(wallet.account).toBeNull();
+    const second = wallet.connect(slow);
+    await wallet.connect(signer);
+    await second;
+    expect(wallet.account).toBe(signer.address);
+    await wallet.shield("hUSD", 1n);
+    await wallet.close();
+  });
+
   it("an account connected while a call runs counts from the next call", async () => {
     const { chain, wallet, signer } = await openPage();
     const other = new Wallet(
@@ -327,7 +348,7 @@ describe("the stand-in", () => {
     await wallet.cashOut("hUSD", 5n, PAYOUT);
     wallet.fail("ABOVE_LIMIT");
     await expect(wallet.cashOut("hUSD", 5n, PAYOUT)).rejects.toMatchObject({
-      sentence: "the stand-in was told to fail here",
+      sentence: expect.stringMatching(/at most/) as string,
       context: {
         limit: "daily",
         max: expect.stringMatching(/^\d+$/) as string,
@@ -340,6 +361,39 @@ describe("the stand-in", () => {
     wallet.receive("hUSD", 7n);
     await wallet.newAddress();
     await wallet.close();
+    wallet.fail("CHAIN_STATE");
+    await expect(wallet.balance()).rejects.toMatchObject({
+      code: "CHAIN_STATE",
+    });
+    wallet.fail("UNCONFIRMED");
+    await expect(wallet.cashOut("hUSD", 5n, PAYOUT)).rejects.toMatchObject({
+      code: "UNCONFIRMED",
+    });
+    wallet.settle(true);
+    await expect(wallet.sendPending()).rejects.toMatchObject({
+      code: "EARLIER_LANDED",
+      context: { txHash: expect.stringMatching(/^0x/) as string },
+    });
+    const steps: string[] = [];
+    const poor = new FakeWallet({
+      holds: { hUSD: 100n },
+      accountHolds: { hUSD: 3n },
+      stepMs: 0,
+      progress: (at) => steps.push(at.step),
+    });
+    await expect(poor.shield("hUSD", 4n)).rejects.toMatchObject({
+      code: "INSUFFICIENT_FUNDS",
+    });
+    poor.prepare("merging");
+    expect((await poor.balance()).tokens[0].inOneTransaction).toBe(50n);
+    expect((await poor.cashOut("hUSD", 60n, PAYOUT)).transactions).toBe(4);
+    expect(steps).toEqual(
+      expect.arrayContaining(["preparing", "saving-root", "confirming"]),
+    );
+    await poor.connect(null);
+    await expect(poor.cashOut("hUSD", 1n, PAYOUT)).rejects.toMatchObject({
+      code: "NO_ACCOUNT",
+    });
     const slow = new FakeWallet({
       holds: { hUSD: 9_000_000n },
       stepMs: 0,
