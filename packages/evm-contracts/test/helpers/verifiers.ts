@@ -29,6 +29,20 @@ export const GENERATED_VERIFIERS = [
   { circuit: "compliance_key", name: "ComplianceKeyVerifier", words: 2 },
 ] as const;
 
+/** The generated verifiers of the example rule circuits, which no deploy places. */
+const RULE_VERIFIERS = [
+  { circuit: "rule_deposit", name: "RuleDepositVerifier", words: 12 },
+  { circuit: "rule_withdraw", name: "RuleWithdrawVerifier", words: 18 },
+].map((v) => ({ ...v, dir: "contracts/test/rule-examples" }));
+
+/** Every verifier the generator wrote, with the folder of one that sits outside contracts/verifiers. */
+export const ALL_VERIFIERS: readonly {
+  readonly circuit: string;
+  readonly name: string;
+  readonly words: number;
+  readonly dir?: string;
+}[] = [...GENERATED_VERIFIERS, ...RULE_VERIFIERS];
+
 /** Deploys the generated verifier `fileStem`, from contracts/verifiers unless `dir` names another folder. */
 export async function deployVerifier(
   fileStem: string,

@@ -17,7 +17,7 @@ import {
   withElement,
 } from "../helpers/groth16";
 import {
-  GENERATED_VERIFIERS,
+  ALL_VERIFIERS,
   deployVerifier,
   fixtureProof,
   type VerifierProof,
@@ -40,8 +40,8 @@ describe("Adversarial: every generated verifier refuses every proof but its own"
   >();
 
   before(async function () {
-    for (const v of GENERATED_VERIFIERS) {
-      const deployed = await deployVerifier(v.name);
+    for (const v of ALL_VERIFIERS) {
+      const deployed = await deployVerifier(v.name, v.dir);
       const call = deployed.getFunction("verify");
       proofs.set(v.circuit, fixtureProof(v.circuit));
       verify.set(
@@ -71,7 +71,7 @@ describe("Adversarial: every generated verifier refuses every proof but its own"
         "utf8",
       ),
     ) as { circuits: { name: string; publicWords: number }[] };
-    for (const v of GENERATED_VERIFIERS) {
+    for (const v of ALL_VERIFIERS) {
       expect(
         list.circuits.find((c) => c.name === v.circuit)?.publicWords,
         v.circuit,
@@ -83,7 +83,7 @@ describe("Adversarial: every generated verifier refuses every proof but its own"
   });
 
   it("every proof verifies under its own key", async function () {
-    for (const v of GENERATED_VERIFIERS) {
+    for (const v of ALL_VERIFIERS) {
       const { accepts, proof, words } = subject(v.circuit);
       expect(await accepts(proof, words), v.circuit).to.equal(true);
     }
@@ -91,8 +91,8 @@ describe("Adversarial: every generated verifier refuses every proof but its own"
 
   it("every verifier refuses every other circuit's proof", async function () {
     let pairs = 0;
-    for (const p of GENERATED_VERIFIERS)
-      for (const v of GENERATED_VERIFIERS) {
+    for (const p of ALL_VERIFIERS)
+      for (const v of ALL_VERIFIERS) {
         if (v.circuit === p.circuit) continue;
         const { proof, words } = subject(p.circuit);
         expect(
@@ -101,9 +101,7 @@ describe("Adversarial: every generated verifier refuses every proof but its own"
         ).to.equal(false);
         pairs++;
       }
-    expect(pairs).to.equal(
-      GENERATED_VERIFIERS.length * (GENERATED_VERIFIERS.length - 1),
-    );
+    expect(pairs).to.equal(ALL_VERIFIERS.length * (ALL_VERIFIERS.length - 1));
   });
 
   it("a proof under another key of the same length is refused by the pairing, not by a length check", async function () {
@@ -119,7 +117,7 @@ describe("Adversarial: every generated verifier refuses every proof but its own"
     expect(await withdraw(proof, words)).to.be.lessThan(PAIRING_GAS);
   });
 
-  for (const v of GENERATED_VERIFIERS) {
+  for (const v of ALL_VERIFIERS) {
     describe(v.name, function () {
       it("refuses every changed statement word", async function () {
         const { accepts, proof, words } = subject(v.circuit);
@@ -229,7 +227,7 @@ describe("Adversarial: every generated verifier refuses every proof but its own"
   }
 
   it("proof bytes are no identity: (-A, -B, C) proves the same statement, so replay protection is the nullifier's", async function () {
-    for (const v of GENERATED_VERIFIERS) {
+    for (const v of ALL_VERIFIERS) {
       const { accepts, proof, words } = subject(v.circuit);
       const twin = negatedAAndB(proof);
       expect(twin).to.not.equal(proof);

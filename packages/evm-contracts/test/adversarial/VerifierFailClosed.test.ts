@@ -3,7 +3,7 @@ import { ethers } from "hardhat";
 import { setCode } from "@nomicfoundation/hardhat-network-helpers";
 import { SCALAR_ORDER } from "../helpers/groth16";
 import {
-  GENERATED_VERIFIERS,
+  ALL_VERIFIERS,
   deployVerifier,
   fixtureProof,
 } from "../helpers/verifiers";
@@ -63,7 +63,7 @@ describe("Adversarial: a generated verifier refuses when a precompile is missing
     expect(await ethers.provider.getCode(address(EMPTY))).to.equal("0x");
   });
 
-  for (const v of GENERATED_VERIFIERS) {
+  for (const v of ALL_VERIFIERS) {
     describe(v.name, function () {
       let runtime: string;
       let verifyData: (proof: string, words: readonly string[]) => string;
@@ -98,7 +98,7 @@ describe("Adversarial: a generated verifier refuses when a precompile is missing
       }
 
       before(async function () {
-        const deployed = await deployVerifier(v.name);
+        const deployed = await deployVerifier(v.name, v.dir);
         runtime = await ethers.provider.getCode(await deployed.getAddress());
         verifyData = (p, w) =>
           deployed.interface.encodeFunctionData("verify", [p, w]);
