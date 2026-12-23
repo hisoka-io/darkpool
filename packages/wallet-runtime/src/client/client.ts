@@ -12,6 +12,7 @@ import {
   Contract,
   getAddress,
   hexlify,
+  Interface,
   toBeHex,
   type Provider,
   type TransactionReceipt,
@@ -147,6 +148,7 @@ const KEYSTORE_ABI = [
   "function currentRoot() view returns (bytes32)",
   "function rootWindow() view returns (uint256)",
 ];
+const KEYSTORE_INTERFACE = new Interface(KEYSTORE_ABI);
 const POOL_EXIT_ABI = [
   "function exitState() view returns (uint256 hardPausedUntil, uint256 nextHardPauseAt, uint256 pauseEpoch, uint256 kernelSunsetAt, bool kernelFrozen, uint256 closureEndsAt, uint256 suspendedExits)",
 ];
@@ -1507,12 +1509,14 @@ export class HowlClient {
   #assertPicked(state: ClientState, picked: ReadonlyMap<bigint, bigint>): void {
     for (const [i, leaf] of picked) {
       const there = state.restored.notes.find((n) => n.leafIndex === i);
-      if (there?.leaf !== leaf)
-        throw new ClientError(
-          "NOTE_SELECTION",
-          `leaf ${i} holds another note since a reorganisation; pick the note again`,
-          { leafIndex: i.toString() },
-        );
+      if (there?.leaf === leaf) continue;
+      throw new ClientError(
+        "NOTE_SELECTION",
+        there === undefined
+          ? `leaf ${i} no longer holds a note of this wallet since a reorganisation; pick the note again`
+          : `leaf ${i} holds another note since a reorganisation; pick the note again`,
+        { leafIndex: i.toString() },
+      );
     }
   }
 
@@ -2595,6 +2599,7 @@ export class HowlClient {
           { accountId: id.toString(), slot: lost.slot.toString() },
         );
       const state = await this.sync();
+      await this.#markLanded(state);
       const account = state.restored.keystoreAccounts.find(
         (a) => a.leaf.accountId === id,
       );
@@ -2625,7 +2630,8 @@ export class HowlClient {
    * Registers a keystore account on the keystore the pool's spends read now, at a free slot (random unless named), under
    * the wallet's next registration number there (or `n`, to register an account of a known slot and number by hand).
    * Accounts a reorganisation displaced are registered again first, and an earlier attempt that never landed is taken
-   * up at its slot and number. `settleAccount` then waits until the account may be paid.
+   * up at its slot and number. One that landed without an answer is reported once as `EARLIER_LANDED` in place of paying
+   * for another. `settleAccount` then waits until the account may be paid.
    */
   async registerAccount(slot?: bigint, n?: bigint): Promise<RegisteredAccount> {
     if (this.#deps.prover.keystoreRegister === undefined)
@@ -2640,6 +2646,16 @@ export class HowlClient {
       return this.#retrying("registerAccount", async () => {
         const state = await this.#fresh("registerAccount");
         const tree = state.keystoreTree;
+        const [unseen] = await this.#markLanded(state);
+        if (unseen !== undefined)
+          throw new ClientError(
+            "EARLIER_LANDED",
+            `keystore register: account 0x${unseen.accountId.toString(16)} is registered at slot ${unseen.slot} by an earlier attempt that got no answer; run settleAccount for it, or register again for a further account`,
+            {
+              accountId: unseen.accountId.toString(),
+              slot: unseen.slot.toString(),
+            },
+          );
         for (const r of await this.#missingRegistrations(state)) {
           if (r.landed) continue;
           if (
@@ -2681,6 +2697,15 @@ export class HowlClient {
         },
       );
     const tree = state.keystoreTree;
+    const own = state.restored.keystoreAccounts.find(
+      (a) => a.heldIn === keystore && a.slot === slot,
+    );
+    if (own !== undefined)
+      throw new ClientError(
+        "EARLIER_LANDED",
+        `keystore register: slot ${slot} on ${keystore} already holds this wallet's account 0x${own.leaf.accountId.toString(16)}; do not register it again`,
+        { accountId: own.leaf.accountId.toString(), slot: slot.toString() },
+      );
     if (tree.leaf(slot) !== 0n)
       throw new ClientError(
         "NOTE_SELECTION",
@@ -2704,6 +2729,9 @@ export class HowlClient {
       spendKey: this.#spending.fullViewingKey.AK,
     };
     const words = await registrationStatement(witness, leaf);
+    const sending = { keystore, slot, n, accountId: leaf.accountId };
+    // Before the prover is asked: one on another machine can send what it proves.
+    await this.#registrations.put({ ...sending, landed: false });
     const proof = await this.#prove(
       state,
       "keystore register",
@@ -2711,14 +2739,11 @@ export class HowlClient {
       words,
       () => proveRegistration(witness),
     );
-    const sending = { keystore, slot, n, accountId: leaf.accountId };
-    await this.#registrations.put({ ...sending, landed: false });
-    const ks = new Contract(keystore, KEYSTORE_ABI, this.#own().node);
     let sent: SentTransaction;
     try {
       sent = await this.#send(
         keystore,
-        ks.interface.encodeFunctionData("register", [
+        KEYSTORE_INTERFACE.encodeFunctionData("register", [
           hexlify(proof.proof),
           proof.publicInputs,
         ]),
@@ -2726,20 +2751,32 @@ export class HowlClient {
       );
     } catch (err) {
       if (err instanceof ClientError && err.code === "DECLINED") throw err;
-      const now = BigInt(await ks.getFunction("currentRoot")());
-      if (now === tree.root()) throw err;
-      if (now === words[2] || (await this.#holdsAccount(leaf.accountId))) {
+      let after: ClientState;
+      try {
+        after = await this.sync(undefined, true);
+      } catch {
+        // The first failure says more than a chain that cannot be read after it.
+        throw err;
+      }
+      const why = err instanceof Error ? err.message : String(err);
+      if (
+        after.restored.keystoreAccounts.some(
+          (a) => a.leaf.accountId === leaf.accountId,
+        )
+      ) {
         await this.#registrations.put({ ...sending, landed: true });
         throw new ClientError(
-          "SUBMISSION",
-          `keystore register: account 0x${leaf.accountId.toString(16)} is registered at slot ${slot}, though its transaction came back with an error; run settleAccount for it (${err instanceof Error ? err.message : String(err)})`,
+          "EARLIER_LANDED",
+          `keystore register: account 0x${leaf.accountId.toString(16)} is registered at slot ${slot}, though its transaction came back with an error; do not register it again, run settleAccount for it (${why})`,
           { accountId: leaf.accountId.toString(), slot: slot.toString() },
           err,
         );
       }
+      const now = after.keystoreTree.root();
+      if (after.spendKeystore !== keystore || now === tree.root()) throw err;
       throw new ClientError(
         "RACE",
-        `keystore ${keystore} moved from the root the registration proved against (now 0x${now.toString(16)}): ${err instanceof Error ? err.message : String(err)}`,
+        `keystore ${keystore} moved from the root the registration proved against (now 0x${now.toString(16)}): ${why}`,
         { keystore },
         err,
       );
@@ -2755,10 +2792,17 @@ export class HowlClient {
     };
   }
 
-  /** Whether the chain shows account `id` as this wallet's now: its registration landed, whatever followed it in the
-   *  keystore. */
-  async #holdsAccount(id: bigint): Promise<boolean> {
-    const state = await this.sync(undefined, true);
-    return state.restored.keystoreAccounts.some((a) => a.leaf.accountId === id);
+  /** Marks as landed every registration this wallet sent without seeing it land that the chain holds at `state`, and
+   *  returns them. */
+  async #markLanded(state: ClientState): Promise<SentRegistration[]> {
+    const held = new Set(
+      state.restored.keystoreAccounts.map((a) => a.leaf.accountId),
+    );
+    const unseen = (await this.#registrations.all()).filter(
+      (r) => !r.landed && held.has(r.accountId),
+    );
+    for (const r of unseen)
+      await this.#registrations.put({ ...r, landed: true });
+    return unseen;
   }
 }

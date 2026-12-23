@@ -286,6 +286,10 @@ async function main(): Promise<void> {
     );
   };
   const landed = (step: string, action: LandedAction): void => {
+    if (action.gasUsed === null)
+      throw new Error(
+        `${step}: the client names no gas for ${action.txHash}, as for an action a relayer sent; the rehearsal sends from its own account`,
+      );
     gas.push({
       step,
       gasUsed: action.gasUsed.toString(),

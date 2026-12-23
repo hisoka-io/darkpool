@@ -54,8 +54,12 @@ import {
   openBrowserWallet,
   serveWallet,
 } from "@hisoka/wallet-runtime/browser";
-import { prover } from "./prover.js";
+import { BrowserProver, parseProverManifest } from "@hisoka/prover/browser";
 
+const prover = new BrowserProver({
+  files: `${location.origin}/prover`,
+  manifest: parseProverManifest(__PROVER_MANIFEST__),
+});
 serveWallet(
   (ask) => openBrowserWallet({ network: HOWL_SEPOLIA, prover, ...ask }),
   self,
@@ -83,8 +87,9 @@ await wallet.connect(
 ```
 
 - `@hisoka/wallet-runtime/browser`: the whole wallet, for the worker. `scripts/browser-bundle.mjs` bundles it for a browser
-  target with the shims of `packages/wallets/browser-shims`. `./prover.js` above is the page's `ClientProver` with
-  `runsOn: "device"`; `@hisoka/prover/browser` is the entry of the one that goes with it.
+  target with the shims of `packages/wallets/browser-shims`, and `@hisoka/prover/browser` is the prover that goes with
+  it: it proves on the device (`runsOn: "device"`) from the files `packages/prover/scripts/browser-site.mjs` writes,
+  served at `/prover`, each checked against the manifest the build puts into the page.
 - `@hisoka/wallet-runtime/page`: the page's side, without proving code.
 - `@hisoka/wallet-runtime/fake`: `FakeWallet`, the same calls in memory, for building screens offline. One test holds the
   wallet, the wallet in a worker and the stand-in to the same answers.
@@ -131,7 +136,8 @@ every chain; a chain whose RPC names none takes a block count. `settleAccount` w
 registration went off the chain, sends it again at the same slot and number, which gives the same account.
 `registerAccount` does the same before it opens the next account. The client keeps the slot and number of each
 registration it sends in `store`, sealed like its other rows; pass a durable `RuntimeStore` to keep them across
-sessions. A registration whose transaction came back with an error is looked up on chain before it counts as lost.
+sessions. A registration whose transaction came back with an error is looked up on chain before it counts as lost, and one
+that landed without an answer is named once (`EARLIER_LANDED`) before `registerAccount` opens a further account.
 
 **Roots under traffic.** A spend proves under the pool's latest saved root that covers its note. The client saves a
 checkpoint only when the note is newer, and reads the pool again after it, so leaves other users insert around it

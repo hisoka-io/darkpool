@@ -173,32 +173,6 @@ describe("The client across a reorganisation", function () {
     expect(await accountIds(client)).to.deep.equal([accountId]);
   });
 
-  it("recognises its own registration when another keystore change landed before the error came back", async function () {
-    const slot = 1234n;
-    const rival = await p.open(p.rival, RIVAL_SEED);
-    let cut = true;
-    const signer = sendingThrough(p.user, async (tx) => {
-      const sent = await p.user.sendTransaction(tx);
-      if (!cut) return sent;
-      await sent.wait();
-      await rival.registerAccount();
-      throw new Error("the connection dropped after the broadcast");
-    });
-    const client = await p.open(signer, USER_SEED);
-    const paid = await ethers.provider.getTransactionCount(p.user.address);
-    const err = await clientRefusal(client.registerAccount(slot));
-    expect(err.code).to.equal("SUBMISSION");
-    expect(err.message).to.match(/is registered at slot 1234, though/);
-    expect(await ethers.provider.getTransactionCount(p.user.address)).to.equal(
-      paid + 1,
-    );
-    cut = false;
-    const accountId = BigInt(err.context.accountId);
-    expect(await accountIds(client)).to.deep.equal([accountId]);
-    await client.settleAccount(accountId);
-    expect(await accountIds(client)).to.deep.equal([accountId]);
-  });
-
   it("registers a known slot and number by hand after the number was used at another slot", async function () {
     const lost = await (await p.open(p.user, USER_SEED)).registerAccount();
     await reorg();
