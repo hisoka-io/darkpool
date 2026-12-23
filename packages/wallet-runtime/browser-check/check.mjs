@@ -1,5 +1,5 @@
 // Runs the browser checks in headless Chromium. Needs a workspace build (`pnpm build`), `npm ci` here, and the folder
-// of the prover's files that packages/prover/scripts/browser-site.mjs writes (PROVER_SITE, else ./prover-site).
+// of the prover's files that packages/prover/scripts/browser-site.mjs writes, named in PROVER_SITE.
 //
 // Usage: node check.mjs prover|store|page|dev|live (run-live.mjs lists the settings of the live check)
 import { createServer } from "node:http";

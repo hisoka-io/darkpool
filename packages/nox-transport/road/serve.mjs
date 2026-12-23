@@ -17,8 +17,7 @@ const types = {
 };
 
 /** The folder `packages/prover/scripts/browser-site.mjs` wrote: the prover's programs, keys and manifest. */
-export const PROVER_SITE =
-  process.env.PROVER_SITE ?? path.join(import.meta.dirname, "prover-site");
+export const PROVER_SITE = process.env.PROVER_SITE;
 
 const workerFile = createRequire(import.meta.url).resolve(
   "@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js",
@@ -92,9 +91,12 @@ export async function servePages({
 
 /** Every file of the prover's folder, by the path the page asks for it under `/prover`. */
 export function proverFiles() {
-  if (!fs.existsSync(path.join(PROVER_SITE, "manifest.json")))
+  if (
+    PROVER_SITE === undefined ||
+    !fs.existsSync(path.join(PROVER_SITE, "manifest.json"))
+  )
     throw new Error(
-      `${PROVER_SITE} holds no manifest.json; write the prover's files with packages/prover/scripts/browser-site.mjs and name the folder in PROVER_SITE`,
+      "set PROVER_SITE to the folder packages/prover/scripts/browser-site.mjs wrote: it holds the prover's files and their manifest.json",
     );
   const files = {};
   for (const entry of fs.readdirSync(PROVER_SITE, {

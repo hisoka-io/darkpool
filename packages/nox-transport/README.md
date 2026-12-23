@@ -228,7 +228,7 @@ ethers' `waitForTransaction` can wait for ever after a failed read; give it a ti
 
 ## Checks
 
-After the build above. The browser checks run Playwright's Chromium, or the engine that `ENGINE` names (`firefox`, `webkit`), and take the prover's files from `PROVER_SITE`, the folder the line above fills (else `road/prover-site`).
+After the build above. The browser checks run Playwright's Chromium, or the engine that `ENGINE` names (`firefox`, `webkit`), and take the prover's files from the folder `PROVER_SITE` names, such as the one the line above fills.
 
 ```bash
 pnpm exec playwright-core install chromium   # once

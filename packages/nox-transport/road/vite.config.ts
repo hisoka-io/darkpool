@@ -4,15 +4,14 @@ import { defineConfig } from "vite";
 
 const shims = path.join(import.meta.dirname, "../../wallets/browser-shims");
 
-/** The folder `packages/prover/scripts/browser-site.mjs` wrote. Its manifest is built into the page, which checks every
- *  prover file against it; `road/serve.mjs` serves the folder at `/prover`. */
-const proverSite =
-  process.env.PROVER_SITE ?? path.join(import.meta.dirname, "prover-site");
+/** The manifest of the folder `packages/prover/scripts/browser-site.mjs` wrote, which `PROVER_SITE` names. It is built
+ *  into the page, which checks every prover file against it; `road/serve.mjs` serves the folder at `/prover`. */
 const proverManifest = (): string => {
-  const file = path.join(proverSite, "manifest.json");
+  const site = process.env.PROVER_SITE;
+  const file = site === undefined ? "" : path.join(site, "manifest.json");
   if (!fs.existsSync(file))
     throw new Error(
-      `${file} is missing: write the prover's files with packages/prover/scripts/browser-site.mjs and name the folder in PROVER_SITE`,
+      "set PROVER_SITE to the folder packages/prover/scripts/browser-site.mjs wrote: it holds the prover's files and their manifest.json",
     );
   return fs.readFileSync(file, "utf8");
 };

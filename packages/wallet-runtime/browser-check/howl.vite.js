@@ -32,13 +32,14 @@ const built = (file) => {
   return path;
 };
 
-/** The folder `packages/prover/scripts/browser-site.mjs` wrote; check.mjs serves it at `/prover`. */
-export const PROVER_SITE = process.env.PROVER_SITE ?? join(HERE, "prover-site");
+/** The folder `packages/prover/scripts/browser-site.mjs` wrote, which `PROVER_SITE` names; check.mjs serves it at
+ *  `/prover`. */
+export const PROVER_SITE = process.env.PROVER_SITE ?? "";
 const proverManifest = () => {
   const file = join(PROVER_SITE, "manifest.json");
-  if (!existsSync(file))
+  if (PROVER_SITE === "" || !existsSync(file))
     throw new Error(
-      `${file} is missing: write the prover's files with packages/prover/scripts/browser-site.mjs and name the folder in PROVER_SITE`,
+      "set PROVER_SITE to the folder packages/prover/scripts/browser-site.mjs wrote: it holds the prover's files and their manifest.json",
     );
   return readFileSync(file, "utf8");
 };

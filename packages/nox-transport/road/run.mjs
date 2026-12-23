@@ -1,8 +1,8 @@
 // Checks the road page from outside: isolated, ready and proved must be true, every read must equal a direct read at
 // the same block, and the page may contact no host but its own.
 // Usage: node road/run.mjs
-//   env: PORT (18900), ROAD_BROWSER, PROVER_SITE (road/prover-site), THREADS (8), RPC, POOL, NO_ISOLATION=1 (shows the
-//   check failing)
+//   env: PROVER_SITE (the folder of the prover's files), PORT (18900), ROAD_BROWSER, THREADS (8), RPC, POOL,
+//   NO_ISOLATION=1 (shows the check failing)
 import { id } from "ethers";
 import {
   directRpc,
