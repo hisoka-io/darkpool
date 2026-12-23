@@ -62,9 +62,15 @@ interface ServedLog {
   data: string;
 }
 
-/** A node serving fixed pool logs, the keystore's empty root and the pool's spend context, and nothing it sends. */
+const LEAF_TOPICS = ["NewNote", "NewPrivateMemo"].map(
+  (name) => POOL_EVENTS.getEvent(name)?.topicHash,
+);
+
+/** A node serving fixed pool logs, the leaf count they add up to, the root saved over `genesis` alone, the keystore's
+ *  empty root and the pool's spend context, and nothing it sends. */
 class FixedChain extends JsonRpcProvider {
   constructor(
+    private readonly genesis: bigint,
     private readonly logs: readonly ServedLog[],
     private readonly head: number,
     private readonly spendKeystore: string = KEYSTORE,
@@ -74,6 +80,19 @@ class FixedChain extends JsonRpcProvider {
       staticNetwork: Network.from(CHAIN),
       batchMaxCount: 1,
     });
+  }
+
+  /** The key the served logs announced last. */
+  complianceKey(): unknown[] {
+    const topic = POOL_EVENTS.getEvent("ComplianceKeyRotated")?.topicHash;
+    const row = [...this.logs].reverse().find((l) => l.topics[0] === topic);
+    const said =
+      row === undefined
+        ? []
+        : POOL_EVENTS.decodeEventLog("ComplianceKeyRotated", row.data, [
+            ...row.topics,
+          ]);
+    return [said[2] ?? 0n, said[3] ?? 0n, 1n];
   }
 
   answer(method: string, params: readonly unknown[]): unknown {
@@ -135,13 +154,20 @@ class FixedChain extends JsonRpcProvider {
           return KEYSTORE_ABI.encodeFunctionResult("currentRoot", [
             word(EMPTY_ROOT),
           ]);
-        if (getAddress(tx.to) === POOL)
-          return DARK_POOL_INTERFACE.encodeFunctionResult("spendContext", [
-            this.spendKeystore,
-            0n,
-            0n,
-            0n,
-          ]);
+        if (getAddress(tx.to) === POOL) {
+          const name = DARK_POOL_INTERFACE.parseTransaction(tx)?.name ?? "";
+          const answers: Record<string, unknown[]> = {
+            spendContext: [this.spendKeystore, 0n, 0n, 0n],
+            complianceKey: this.complianceKey(),
+            getNextLeafIndex: [
+              1 +
+                this.logs.filter((l) => LEAF_TOPICS.includes(l.topics[0]))
+                  .length,
+            ],
+            latestCheckpoint: [word(this.genesis), 1n, 0n],
+          };
+          return DARK_POOL_INTERFACE.encodeFunctionResult(name, answers[name]);
+        }
         throw new Error(`no contract at ${tx.to}`);
       }
       default:
@@ -252,7 +278,11 @@ describe("live sync holds the owner tag to the wallet's own recovery word", () =
       startBlock: 10,
     };
     const client = await HowlClient.open({
-      provider: new FixedChain(logs, block),
+      provider: new FixedChain(
+        (await genesisLeaf(CHAIN)).toBigInt(),
+        logs,
+        block,
+      ),
       signer: Wallet.createRandom(),
       config,
       seed: payeeSeed,
@@ -325,7 +355,13 @@ describe("live sync holds the owner tag to the wallet's own recovery word", () =
     );
     push(POOL, POOL_EVENTS.encodeEventLog("KeystoreAdopted", [adopted]));
     const client = await HowlClient.open({
-      provider: new FixedChain(logs, 10, adopted, [KEYSTORE, adopted]),
+      provider: new FixedChain(
+        (await genesisLeaf(CHAIN)).toBigInt(),
+        logs,
+        10,
+        adopted,
+        [KEYSTORE, adopted],
+      ),
       signer: Wallet.createRandom(),
       config: {
         chainId: CHAIN,

@@ -3,14 +3,12 @@ export * from "./config.js";
 export * from "./client.js";
 export * from "./proved.js";
 export * from "./registrations.js";
+export * from "./history.js";
+export * from "./nodes.js";
+export * from "./rows.js";
+export * from "./limits.js";
+export * from "./landing.js";
+export * from "./nextStep.js";
+export * from "./wallet.js";
+export * from "./networks.js";
 export * from "./path.js";
-export {
-  main as runCli,
-  parseArgs,
-  signerFrom,
-  readOwnerOnlyFile,
-  assertChainChosen,
-  accountDepthFrom,
-  RECEIPT_POLL_MS,
-  RECEIPT_TIMEOUT_MS,
-} from "./cli.js";

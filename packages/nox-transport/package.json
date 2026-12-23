@@ -1,0 +1,51 @@
+{
+  "name": "@hisoka/nox-transport",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "road/**"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "require": "./dist/testing.cjs"
+    }
+  },
+  "scripts": {
+    "clean": "rm -rf dist road/dist *.tsbuildinfo",
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc -p road",
+    "lint": "eslint 'src/**/*.ts'",
+    "lint:fix": "eslint 'src/**/*.ts' --fix",
+    "road": "vite build road"
+  },
+  "author": "hisoka-io",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@anon-rpc/browser-harness": "0.4.0",
+    "@hisoka-io/anon-rpc-worker": "0.5.0",
+    "@hisoka/wallet-runtime": "workspace:*",
+    "ethers": "6.16.0"
+  },
+  "devDependencies": {
+    "@hisoka/prover": "workspace:*",
+    "@hisoka/wallets": "workspace:*",
+    "@types/node": "24.12.2",
+    "playwright-core": "1.61.1",
+    "tsup": "8.5.1",
+    "typescript": "5.9.2",
+    "vite": "5.4.21",
+    "vitest": "1.6.1"
+  }
+}

@@ -1,0 +1,23 @@
+# Read by BuildKit because it sits beside the Dockerfile; the build context is the repository root.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!packages
+packages/*
+# pnpm wants the manifest of every workspace package the relayer names, its test tools included.
+!packages/*/package.json
+!packages/relayer
+!packages/wallet-runtime
+!packages/wallets
+!packages/adaptors
+!packages/howl-protocol
+!packages/pss-client
+**/node_modules
+**/dist
+**/coverage
+**/.turbo
+**/.env*
+**/data
+**/__tests__

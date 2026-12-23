@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkpointGasHeadroom } from "@hisoka/adaptors";
+import { NEW_STORAGE_GAS } from "../submit/direct.js";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import { DirectSubmitter, type ReceiptClock } from "../submit/direct.js";
 import type { PoolCall, SubmissionContext } from "../submit/ports.js";
@@ -98,9 +99,11 @@ describe("direct submitter", () => {
     });
     expect(sent).toHaveLength(1);
     expect(sent[0]!.gas).toBe(
-      GAS_ESTIMATE + checkpointGasHeadroom(POOL_LEAVES),
+      GAS_ESTIMATE + checkpointGasHeadroom(POOL_LEAVES) + NEW_STORAGE_GAS,
     );
-    expect(sent[0]!.gas! - GAS_ESTIMATE).toBe(51_000n + 23_300n * 20n);
+    expect(sent[0]!.gas! - GAS_ESTIMATE).toBe(
+      51_000n + 23_300n * 20n + 250_000n,
+    );
     const estimate = calls.find((c) => c.method === "eth_estimateGas");
     expect(estimate?.params[0]).toMatchObject({ to: POOL, data: CALL.data });
   });
@@ -247,5 +250,22 @@ describe("direct submitter", () => {
       status: "not-sent",
       stage: "send",
     });
+  });
+
+  it("leaves room for a saved root at what Sepolia charged for one", () => {
+    // `checkpoint()` on the live pool: leaves, gas used; 21,000 of it is the transaction's own.
+    for (const [leaves, used] of [
+      [4n, 164_423n],
+      [6n, 190_334n],
+      [7n, 213_339n],
+      [13n, 213_417n],
+      [15n, 236_386n],
+    ] as const) {
+      const cost = used - 21_000n;
+      expect(checkpointGasHeadroom(leaves)).toBeLessThan(cost);
+      expect(checkpointGasHeadroom(leaves) + NEW_STORAGE_GAS).toBeGreaterThan(
+        cost + 100_000n,
+      );
+    }
   });
 });

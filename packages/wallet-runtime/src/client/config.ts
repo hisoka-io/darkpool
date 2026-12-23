@@ -9,11 +9,16 @@ export interface PoolConfig {
   readonly keystore: string;
   /** A block at or before both deployments: the first block every log read starts at. */
   readonly startBlock: number;
+  /** The key the pool was initialised with, when the app knows it: notes are encrypted to the pool's key, so a node
+   *  that names another one is not believed. A later key counts once every node the wallet reads names it. */
+  readonly complianceKey?: { readonly x: bigint; readonly y: bigint };
+  /** The pool's payout queue, when the app knows it: a page may send its user there to release a payout. */
+  readonly exitQueue?: string;
 }
 
-/** The widest block range one `eth_getLogs` call asks for, unless the caller names another (public providers cap
- *  their ranges, some well below this). */
-export const DEFAULT_LOG_SPAN = 1_000;
+/** The widest block range one `eth_getLogs` call asks for first, unless the caller names another. A node that refuses
+ *  it is asked for half, and half again. */
+export const DEFAULT_LOG_SPAN = 50_000;
 
 /** The local development chain: the one chain the command line reaches without `--chain-id`. */
 export const LOCAL_CHAIN_ID = 31_337n;
@@ -22,7 +27,8 @@ export const LOCAL_CHAIN_ID = 31_337n;
 export const RACE_ATTEMPTS = 3;
 
 /** Gas a transaction the client sends itself gets above its estimate, a quarter plus a fixed part: a transaction that
- *  lands first can move the state the estimate ran on. A checkpoint gets the pool's checkpoint headroom on top. */
+ *  lands first can move the state the estimate ran on. A checkpoint gets the pool's checkpoint headroom and the gas
+ *  of new storage on top. */
 export const GAS_MARGIN_DIVISOR = 4n;
 export const GAS_MARGIN_FIXED = 50_000n;
 
@@ -44,6 +50,53 @@ export type AccountDepth = "finalized" | number;
  */
 export const defaultAccountDepth = (chainId: bigint): AccountDepth =>
   chainId === LOCAL_CHAIN_ID ? 0 : "finalized";
+
+/** How many times the log is read when its rows do not match the chain: once from the stored rows, then in full. */
+export const HISTORY_READS = 3;
+
+/** How far a history source may trail the wallet's own node. One that stands still further back would show an old
+ *  balance as today's. */
+export const SOURCE_TRAIL_BLOCKS = 5;
+
+/** How long a history source may take before the wallet reads plain logs itself. */
+export const SOURCE_TIMEOUT_MS = 60_000;
+
+/** How long after it is built the pool accepts an action, in seconds. */
+export const ACTION_LIFETIME_S = 1_800n;
+
+/** How far the chain has to be past an action's expiry before it counts as gone, in seconds: a replaced block or two can
+ *  still land it. */
+export const EXPIRY_MARGIN_S = 60n;
+
+/** An action's expiry is public and is rounded up to this grid, in seconds: the exact second would name the block it was
+ *  built on, and so the connection that asked for that block. */
+export const EXPIRY_GRID_S = 300n;
+
+/** How far the chain's time may stand from the device's before the chain's is used for an expiry, in seconds. */
+export const CLOCK_DRIFT_S = 60n;
+
+/** Stored rows end on this grid, in blocks: the next session starts where every other wallet of that time starts. */
+export const STORED_GRID = 1_000;
+
+/** A landed action is looked for from this many blocks before it was built, and watched for as many after it landed:
+ *  the chain can replace its newest blocks. */
+export const REORG_BLOCKS = 64;
+
+/** Reads that go on after an action was seen, so that the last one does not mark the block it landed in. */
+export const LOOKS_AFTER = 3;
+
+/** How long the public account's own node may take over one request. */
+export const OWN_NODE_TIMEOUT_MS = 30_000;
+
+/** How long a file of older rows may take before the wallet reads the chain alone. */
+export const ROWS_TIMEOUT_MS = 15_000;
+
+/** Reads of a head that trails before the other node is asked. */
+export const TRAILING_READS = 5;
+
+/** Blocks after which an action has expired whatever the device's clock says: its lifetime, the grid and the margin at 12
+ *  seconds each. */
+export const ACTION_LIFETIME_BLOCKS = 190;
 
 function field(where: string, value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))

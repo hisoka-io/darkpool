@@ -132,6 +132,26 @@ describe("An account whose live key changes hands", function () {
     await expectNotOurs(client.deposit(p.token, 100n, to));
   });
 
+  it("takes no deposit while another wallet's key is scheduled on it, before that key is live", async function () {
+    const leaf = await register(user.fullViewingKey.AK);
+    const to = await addressOf(leaf.accountId);
+    const eta = await recover(leaf, rival.fullViewingKey.AK);
+    await time.increaseTo(gridFloor(eta) - 600n);
+    await addressOf(leaf.accountId);
+    await client.settleAccount(leaf.accountId);
+    const sent = await ethers.provider.getTransactionCount(p.user.address);
+    const err = await clientRefusal(client.deposit(p.token, 100n, to));
+    expect(err.code).to.equal("NOTE_SELECTION");
+    expect(err.message).to.match(
+      /another wallet's key is scheduled on keystore account .* nothing was sent/,
+    );
+    expect(err.context.pendingEta).to.equal(eta.toString());
+    expect(await ethers.provider.getTransactionCount(p.user.address)).to.equal(
+      sent,
+    );
+    expect(HowlClient.unspent(await client.sync())).to.have.length(0);
+  });
+
   it("is taken once this wallet's scheduled key goes live, and its note spends", async function () {
     const leaf = await register(rival.fullViewingKey.AK);
     const eta = await recover(leaf, user.fullViewingKey.AK);

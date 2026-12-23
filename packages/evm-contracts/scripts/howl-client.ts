@@ -21,9 +21,10 @@ import {
   proveTransfer,
   proveWithdraw,
 } from "@hisoka/prover";
-import { type ClientProver, runCli } from "@hisoka/wallet-runtime/client";
+import { runCli } from "@hisoka/wallet-runtime/cli";
+import type { ClientProver } from "@hisoka/wallet-runtime/client";
 
-export const LOCAL_PROVER: ClientProver = {
+export const LOCAL_PROVER = {
   runsOn: "device",
   deposit: proveDeposit,
   transfer: proveTransfer,
@@ -31,7 +32,7 @@ export const LOCAL_PROVER: ClientProver = {
   join: proveJoin,
   withdraw: proveWithdraw,
   keystoreRegister: proveKeystoreRegister,
-};
+} satisfies ClientProver;
 
 if (require.main === module) {
   runCli(process.argv.slice(2), LOCAL_PROVER).then(

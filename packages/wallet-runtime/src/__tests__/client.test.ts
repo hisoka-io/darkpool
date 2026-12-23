@@ -6,12 +6,11 @@ import { describe, expect, it } from "vitest";
 import {
   accountDepthFrom,
   assertChainChosen,
-  ClientError,
   parseArgs,
-  poolConfigFromJson,
   readOwnerOnlyFile,
   signerFrom,
-} from "../client/index.js";
+} from "../client/cli.js";
+import { ClientError, poolConfigFromJson } from "../client/index.js";
 
 const POOL = "0x00000000000000000000000000000000000000b1";
 const KEYSTORE = "0x00000000000000000000000000000000000000a5";

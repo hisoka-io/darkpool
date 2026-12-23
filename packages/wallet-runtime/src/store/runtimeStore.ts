@@ -17,3 +17,13 @@ export function runtimeKey(
 ): string {
   return ["hisoka.runtime", deploymentKey(deployment), ...parts].join(".");
 }
+
+/** The rows of `store` whose keys start with `prefix`, read and written without it. */
+export function prefixed(store: RuntimeStore, prefix: string): RuntimeStore {
+  return {
+    get: (key) => store.get(`${prefix}.${key}`),
+    set: (key, value) => store.set(`${prefix}.${key}`, value),
+    setMany: (entries) =>
+      store.setMany(entries.map(([k, v]) => [`${prefix}.${k}`, v] as const)),
+  };
+}

@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import type { TransactionRequest } from "ethers";
 import { checkpointGasHeadroom } from "@hisoka/adaptors";
+import { NEW_STORAGE_GAS } from "@hisoka/wallet-runtime";
 import { HowlClient } from "@hisoka/wallet-runtime/client";
 import {
   type ClientPool,
@@ -131,12 +132,12 @@ describe("The client's checkpoints under traffic", function () {
       const err = await clientRefusal(
         client.withdraw(note.leafIndex, 40n, recipient),
       );
-      expect(err.code).to.equal("SUBMISSION");
+      expect(err.code).to.equal("DECLINED");
       expect(count.asked).to.equal(1);
     }
   });
 
-  it("sends each transaction of its own with a quarter and 50,000 gas above the estimate, a checkpoint with its headroom on top", async function () {
+  it("sends each transaction of its own with a quarter and 50,000 gas above the estimate, a checkpoint with its headroom and new storage on top", async function () {
     await (await p.rp.token.approve(p.config.pool, 0n)).wait();
     const spare = new Map<string, bigint>();
     const signer = sendingThrough(p.user, async (tx) => {
@@ -159,6 +160,8 @@ describe("The client's checkpoints under traffic", function () {
     const selector = (signature: string) => ethers.id(signature).slice(0, 10);
     expect(spare.get(selector("approve(address,uint256)"))).to.equal(0n);
     expect(spare.get(selector("register(bytes,bytes32[])"))).to.equal(0n);
-    expect(spare.get(CHECKPOINT)).to.equal(checkpointGasHeadroom(leaves));
+    expect(spare.get(CHECKPOINT)).to.equal(
+      checkpointGasHeadroom(leaves) + NEW_STORAGE_GAS,
+    );
   });
 });

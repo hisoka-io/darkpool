@@ -1,12 +1,14 @@
 /**
- * howl-client: one wallet on one pool, from an RPC URL, a pool config and a seed phrase. `main` takes the prover the
+ * howl-client: one wallet on one pool, from an RPC URL, a pool config and a seed phrase. `runCli` takes the prover the
  * embedder wires in (packages/evm-contracts/scripts/howl-client.ts wires @hisoka/prover).
  *
  *   howl-client status --rpc <url> --pool <config.json> --seed-file <file> [signer] [--chain-id <id>]
- *                      [--log-span <blocks>] [--account-depth <blocks>]
+ *                      [--log-span <blocks>] [--account-depth <blocks>] [--spare <url>]
  *   howl-client path   --rpc <url> --pool <config.json> --seed-file <file> [signer] [--chain-id <id>] --token <erc20>
  *                      --amount <raw> [--recipient <address>] [--payee <encoded address>] [--log-span <blocks>]
- *                      [--account-depth <blocks>] [--out <report.json>]
+ *                      [--account-depth <blocks>] [--out <report.json>] [--spare <url>]
+ *
+ * --spare names a second node to read from when the first refuses or fails; what the account sends goes to --rpc.
  *
  * Any chain other than the local development chain (31337) needs --chain-id naming the pool config's chain, so a
  * public-chain config never runs by default.
@@ -23,7 +25,10 @@
  * holds the BIP-39 phrase alone and, like the key file, is refused when other users can read it. Progress goes to stderr; the JSON result to stdout or --out.
  */
 import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { Agent as HttpAgent } from "node:http";
+import { Agent as HttpsAgent } from "node:https";
 import {
+  FetchRequest,
   getAddress,
   isAddress,
   JsonRpcProvider,
@@ -57,6 +62,7 @@ export interface CliArgs {
 
 const FLAGS = new Set([
   "rpc",
+  "spare",
   "pool",
   "seed-file",
   "signer-key-file",
@@ -209,15 +215,28 @@ const json = (value: unknown): string =>
     2,
   );
 
-export async function main(
+/** Node's own agents give a new connection 5 seconds, less than a busy line takes. */
+const CONNECT_TIMEOUT_MS = 60_000;
+
+function nodeAt(url: string): JsonRpcProvider {
+  const request = new FetchRequest(url);
+  const agent = new (url.startsWith("https:") ? HttpsAgent : HttpAgent)({
+    keepAlive: true,
+    timeout: CONNECT_TIMEOUT_MS,
+  });
+  request.getUrlFunc = FetchRequest.createGetUrlFunc({ agent });
+  return new JsonRpcProvider(request, undefined, { staticNetwork: false });
+}
+
+export async function runCli(
   argv: readonly string[],
   prover: ClientProver,
 ): Promise<number> {
   const log = (line: string) => process.stderr.write(`${line}\n`);
   const args = parseArgs(argv);
-  const provider = new JsonRpcProvider(required(args, "rpc"), undefined, {
-    staticNetwork: false,
-  });
+  const provider = nodeAt(required(args, "rpc"));
+  const spareUrl = args.flags.get("spare");
+  const spare = spareUrl === undefined ? undefined : nodeAt(spareUrl);
   const config = poolConfigFromJson(
     readFileSync(required(args, "pool"), "utf8"),
   );
@@ -233,6 +252,7 @@ export async function main(
   const open = async () =>
     HowlClient.open({
       provider,
+      ...(spare === undefined ? {} : { spare }),
       signer,
       config,
       seed: await SeedRoot.fromMnemonic(phrase),

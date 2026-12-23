@@ -6,7 +6,7 @@ import {
   parseSafeNumber,
   type JsonRpc,
 } from "../chain/rpc.js";
-import { describeCause } from "../errors.js";
+import { nodeReason } from "../errors.js";
 import type {
   PoolCall,
   SubmissionContext,
@@ -14,6 +14,12 @@ import type {
   SubmissionSender,
   SubmitterPort,
 } from "./ports.js";
+import { isDeclined, revertData } from "./refusals.js";
+
+/** Gas on top of the checkpoint headroom, for storage an action writes first when others land before it. Sepolia charges
+ *  far more for new storage than the headroom was measured at: a saved root cost up to 95,000 gas more. Gas not used is
+ *  not paid. */
+export const NEW_STORAGE_GAS = 250_000n;
 
 /** Time for the receipt wait, in milliseconds. */
 export interface ReceiptClock {
@@ -44,30 +50,6 @@ export interface DirectSubmitterDeps {
   readonly clock?: ReceiptClock;
 }
 
-/** The revert payload a node attaches to an `eth_call` error, wherever its client library put it. */
-function revertData(error: unknown): string | null {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (
-    typeof current === "object" &&
-    current !== null &&
-    !seen.has(current)
-  ) {
-    seen.add(current);
-    const data = (current as { readonly data?: unknown }).data;
-    if (typeof data === "string" && /^0x[0-9a-fA-F]*$/.test(data)) return data;
-    if (typeof data === "object" && data !== null) {
-      const nested = (data as { readonly data?: unknown }).data;
-      if (typeof nested === "string" && /^0x[0-9a-fA-F]*$/.test(nested))
-        return nested;
-    }
-    current =
-      (current as { readonly error?: unknown }).error ??
-      (current as { readonly cause?: unknown }).cause;
-  }
-  return null;
-}
-
 function errorNameOf(data: string | null): string | null {
   if (data === null || data.length < 10) return null;
   try {
@@ -75,31 +57,6 @@ function errorNameOf(data: string | null): string | null {
   } catch {
     return null;
   }
-}
-
-/** EIP-1193 `4001`, or ethers' `ACTION_REJECTED`: the user refused to sign, so nothing was broadcast. */
-const USER_REJECTED_CODES: ReadonlySet<unknown> = new Set([
-  4001,
-  "ACTION_REJECTED",
-]);
-
-/** Whether `error`, or an error it wraps, is the user's refusal to sign. */
-export function refusedBeforeSigning(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (
-    typeof current === "object" &&
-    current !== null &&
-    !seen.has(current)
-  ) {
-    seen.add(current);
-    if (USER_REJECTED_CODES.has((current as { readonly code?: unknown }).code))
-      return true;
-    current =
-      (current as { readonly error?: unknown }).error ??
-      (current as { readonly cause?: unknown }).cause;
-  }
-  return false;
 }
 
 /**
@@ -126,11 +83,18 @@ export class DirectSubmitter implements SubmitterPort {
         "latest",
       ]);
     } catch (cause) {
-      const errorName = errorNameOf(revertData(cause));
+      const data = revertData(cause);
+      if (data === null && !/revert/i.test(nodeReason(cause)))
+        return {
+          status: "not-sent",
+          stage: "node",
+          detail: `the node did not run the call first: ${nodeReason(cause)}`,
+        };
+      const errorName = errorNameOf(data);
       return {
         status: "not-sent",
         stage: "simulation",
-        detail: `eth_call reverted: ${errorName ?? describeCause(cause)}`,
+        detail: `eth_call reverted: ${errorName ?? nodeReason(cause)}`,
         ...(errorName === null ? {} : { errorName }),
       };
     }
@@ -142,24 +106,25 @@ export class DirectSubmitter implements SubmitterPort {
       return {
         status: "not-sent",
         stage: "gas",
-        detail: `gas limit for the pool call: ${describeCause(cause)}`,
+        detail: `gas limit for the pool call: ${nodeReason(cause)}`,
       };
     }
     let txHash: string;
     try {
       txHash = await this.deps.sendTransaction({ ...call, gas });
     } catch (cause) {
-      if (refusedBeforeSigning(cause)) {
+      // No node takes a transaction its sender cannot pay for.
+      if (isDeclined(cause) || /insufficient funds/i.test(nodeReason(cause))) {
         return {
           status: "not-sent",
           stage: "send",
-          detail: describeCause(cause),
+          detail: nodeReason(cause),
         };
       }
       // The signer may have broadcast before it failed, so the notes stay leased until the sweep settles it.
       return {
         status: "unknown",
-        detail: `sending failed after the call may have been broadcast: ${describeCause(cause)}`,
+        detail: `sending failed after the call may have been broadcast: ${nodeReason(cause)}`,
         resumeToken: null,
       };
     }
@@ -173,7 +138,7 @@ export class DirectSubmitter implements SubmitterPort {
       } catch (cause) {
         return {
           status: "unknown",
-          detail: `receipt read for ${txHash} failed: ${describeCause(cause)}`,
+          detail: `receipt read for ${txHash} failed: ${nodeReason(cause)}`,
           resumeToken: txHash,
         };
       }
@@ -227,7 +192,8 @@ export class DirectSubmitter implements SubmitterPort {
     }
     return (
       parseQuantity(estimate, "eth_estimateGas") +
-      checkpointGasHeadroom(leafCount)
+      checkpointGasHeadroom(leafCount) +
+      NEW_STORAGE_GAS
     );
   }
 }

@@ -1,0 +1,28 @@
+// The wallet's own thread: reading, hashing and proving never hold up the page.
+import "./globals.js";
+import { BrowserProver } from "@hisoka/prover/browser";
+import {
+  HOWL_SEPOLIA,
+  openBrowserWallet,
+  serveWallet,
+} from "@hisoka/wallet-runtime/browser";
+import { borrowTransport } from "../src/index.js";
+import { noirWasm } from "./noir.js";
+
+const prover = new BrowserProver({
+  noirWasm,
+  srsHosts: [`${location.origin}/crs`],
+});
+const rows = async () => (await fetch("/howl-rows.json")).json();
+
+serveWallet(async (ask) => {
+  const { nodes, submitter } = await borrowTransport(self);
+  return openBrowserWallet({
+    network: HOWL_SEPOLIA,
+    prover,
+    rows,
+    nodes,
+    submitter,
+    ...ask,
+  });
+}, self);

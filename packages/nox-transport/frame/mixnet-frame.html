@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8" />
+<script>
+  "use strict";
+  // The mixnet worker's hidden frame for Safari. It does what the frame of @anon-rpc/browser-harness 0.4.0 does, with data
+  // URLs in place of blob URLs: on a page with the isolation headers, WebKit starts no blob worker in a sandboxed frame. The
+  // bytes it is handed were checked against the pinned hash by the page.
+  (() => {
+    parent.postMessage({ kind: "iframe-ready" }, "*");
+    // Runs first in the worker. WebKit also loads no blob script there and reads no blob back, so the one script that
+    // the worker loads, its own checked bundle, is turned into a data URL from its bytes.
+    const prelude = `{
+    const bytesOf = new WeakMap();
+    self.Blob = class extends Blob {
+      constructor(parts, options) { super(parts, options); if (parts) bytesOf.set(this, parts); }
+    };
+    self.FileReaderSync = class {
+      readAsDataURL(blob) {
+        const [bytes] = bytesOf.get(blob);
+        let text = "";
+        for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+        return "data:text/javascript;base64," + btoa(text);
+      }
+    };
+  }\n`;
+    const start = (event) => {
+      if (event.source !== parent || event.data?.kind !== "init") return;
+      removeEventListener("message", start);
+      const [port] = event.ports;
+      const { runtimeSource, bundleBytes, config } = event.data;
+      const worker = new Worker(
+        "data:text/javascript;charset=utf-8," +
+          encodeURIComponent(prelude + runtimeSource),
+      );
+      worker.postMessage({ kind: "init", port, bundleBytes, config }, [port]);
+      worker.addEventListener("error", (e) =>
+        parent.postMessage({ kind: "worker-error", message: e.message }, "*"),
+      );
+    };
+    addEventListener("message", start);
+  })();
+</script>

@@ -1,0 +1,15 @@
+{
+  "name": "howl-browser-check",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Runs the browser wallet's parts in a real Chromium. Installed on its own (npm ci); no package depends on it.",
+  "scripts": {
+    "build": "vite build",
+    "check": "node check.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.61.1",
+    "vite": "8.4.2"
+  }
+}
