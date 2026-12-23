@@ -3,7 +3,8 @@
 //! Follows ark-groth16 0.6.0 (src/prover.rs, src/r1cs_to_qap.rs, MIT OR Apache-2.0) step by step, so the same witness
 //! and the same r and s give the same proof; the tests hold it to that. It differs in reading the matrices directly
 //! instead of synthesizing the circuit for every proof, in its multi-scalar multiplication (see `msm`), in refusing a
-//! witness that breaks a constraint, in returning an error when there is no randomness, and in timing its steps.
+//! witness that breaks a constraint, in returning an error when there is no randomness, in timing its steps, and in
+//! overwriting the witness and what it computes from it before the memory is given back.
 
 use crate::bundle::{Bundle, Matrix, Timings};
 use crate::msm::msm;
@@ -16,6 +17,7 @@ use howl_circom_prover::circom::parse_wtns;
 use howl_circom_prover::groth::{PROOF_BYTES, fr_to_hex, g1_hex, g2_hex};
 use rand::{RngCore, rngs::OsRng};
 use rayon::prelude::*;
+use zeroize::{Zeroize, Zeroizing};
 
 pub struct Proven {
     pub proof: Proof<Bls12_381>,
@@ -41,10 +43,12 @@ impl Proven {
     }
 }
 
-/// Proves the witness in a circom `.wtns` file with fresh randomness from the operating system or browser.
-pub fn prove(key: &Bundle, wtns: &[u8], now: &dyn Fn() -> f64) -> Result<Proven, String> {
-    let (r, s) = blinding(&mut OsRng)?;
-    prove_with(key, wtns, r, s, now)
+/// Proves the witness in a circom `.wtns` file with fresh randomness from the operating system or browser, and
+/// overwrites the file with zeros whatever the outcome.
+pub fn prove(key: &Bundle, wtns: &mut [u8], now: &dyn Fn() -> f64) -> Result<Proven, String> {
+    let proven = blinding(&mut OsRng).and_then(|(r, s)| prove_with(key, wtns, r, s, now));
+    wtns.zeroize();
+    proven
 }
 
 /// Two scalars, each reduced from 512 bits so that it is uniform up to 2^-256.
@@ -81,7 +85,7 @@ pub(crate) fn prove_with(key: &Bundle, wtns: &[u8], r: Fr, s: Fr, now: &dyn Fn()
         timings.push((name, t - at));
         at = t;
     };
-    let w = parse_wtns(wtns)?;
+    let w = Zeroizing::new(parse_wtns(wtns)?);
     if w.len() != key.n_wires {
         return Err(format!(
             "witness has {} values but the bundle has {} wires: they come from different compilations",
@@ -95,10 +99,10 @@ pub(crate) fn prove_with(key: &Bundle, wtns: &[u8], r: Fr, s: Fr, now: &dyn Fn()
     lap("witness_parse");
 
     let size = key.domain.size();
-    let mut a = vec![Fr::ZERO; size];
-    let mut b = vec![Fr::ZERO; size];
-    let mut c = vec![Fr::ZERO; size];
-    for (m, out) in key.matrices.iter().zip([&mut a, &mut b, &mut c]) {
+    let mut a = Zeroizing::new(vec![Fr::ZERO; size]);
+    let mut b = Zeroizing::new(vec![Fr::ZERO; size]);
+    let mut c = Zeroizing::new(vec![Fr::ZERO; size]);
+    for (m, out) in key.matrices.iter().zip([&mut *a, &mut *b, &mut *c]) {
         rows_times_witness(key, m, &w, out);
     }
     if let Some(i) = (0..key.n_constraints).into_par_iter().find_first(|&i| a[i] * b[i] != c[i]) {
@@ -108,7 +112,7 @@ pub(crate) fn prove_with(key: &Bundle, wtns: &[u8], r: Fr, s: Fr, now: &dyn Fn()
     lap("constraints");
 
     let coset = key.domain.get_coset(Fr::GENERATOR).ok_or("no coset of the FFT domain")?;
-    for x in [&mut a, &mut b, &mut c] {
+    for x in [&mut *a, &mut *b, &mut *c] {
         key.domain.ifft_in_place(x);
         coset.fft_in_place(x);
     }
@@ -117,14 +121,14 @@ pub(crate) fn prove_with(key: &Bundle, wtns: &[u8], r: Fr, s: Fr, now: &dyn Fn()
         .evaluate_vanishing_polynomial(Fr::GENERATOR)
         .inverse()
         .ok_or("the vanishing polynomial is zero on the coset")?;
-    a.par_iter_mut().zip(&b).zip(&c).for_each(|((a, b), c)| *a = (*a * b - c) * z_inverse);
+    a.par_iter_mut().zip(&*b).zip(&*c).for_each(|((a, b), c)| *a = (*a * b - c) * z_inverse);
     drop((b, c));
     coset.ifft_in_place(&mut a);
     lap("fft");
 
-    let h: Vec<BigInt<4>> = a[..key.h.len()].par_iter().map(|x| x.into_bigint()).collect();
+    let h: Zeroizing<Vec<BigInt<4>>> = Zeroizing::new(a[..key.h.len()].par_iter().map(|x| x.into_bigint()).collect());
     drop(a);
-    let scalars: Vec<BigInt<4>> = w.par_iter().map(|x| x.into_bigint()).collect();
+    let scalars: Zeroizing<Vec<BigInt<4>>> = Zeroizing::new(w.par_iter().map(|x| x.into_bigint()).collect());
     let h_sum = msm::<G1Projective>(&key.h, &h);
     lap("msm_h");
     let l_sum = msm::<G1Projective>(&key.l, &scalars[key.n_public + 1..]);
@@ -142,7 +146,7 @@ pub(crate) fn prove_with(key: &Bundle, wtns: &[u8], r: Fr, s: Fr, now: &dyn Fn()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::bundle::{Encoding, decode, encode};
     use ark_groth16::Groth16;
@@ -153,7 +157,7 @@ mod tests {
     const CLOCK: &dyn Fn() -> f64 = &|| 0.0;
 
     /// Wires: one, out, x, y, xy, unused. xy = x * y; out = (3 xy + x - 1) * (xy - xy + 1), with a repeated wire.
-    fn circuit() -> R1cs {
+    pub(crate) fn circuit() -> R1cs {
         let k = |x: i64| Fr::from(x);
         let constraints = vec![
             Constraint { a: vec![(2, k(1))], b: vec![(3, k(1))], c: vec![(4, k(1))] },
@@ -167,7 +171,7 @@ mod tests {
         R1cs { n_wires: 6, n_pub_out: 1, n_pub_in: 1, n_prv_in: 1, n_labels: 6, constraints }
     }
 
-    fn wtns(values: &[u64]) -> Vec<u8> {
+    pub(crate) fn wtns(values: &[u64]) -> Vec<u8> {
         let mut out = b"wtns".to_vec();
         let mut prime = vec![];
         prime.extend(Fr::MODULUS.0.iter().flat_map(|l| l.to_le_bytes()));
@@ -207,7 +211,7 @@ mod tests {
             assert_eq!(ours.publics, w[1..3]);
             assert!(verify(&pk.vk, &ours.publics, &ours.proof).expect("verify"));
             assert_eq!(ours.proof_bytes().expect("bytes").len(), PROOF_BYTES);
-            let fresh = prove(&key, &wtns(&values), CLOCK).expect("prove");
+            let fresh = prove(&key, &mut wtns(&values), CLOCK).expect("prove");
             assert_ne!(fresh.proof, reference);
             assert!(verify(&pk.vk, &fresh.publics, &fresh.proof).expect("verify"));
         }
@@ -249,11 +253,23 @@ mod tests {
     }
 
     #[test]
+    fn leaves_no_witness_in_the_file_it_was_given() {
+        let r1cs = circuit();
+        let file = encode(&dev_setup(&r1cs).expect("setup"), &r1cs, Encoding::Compressed).expect("encode");
+        let (key, _) = decode(&file, &sha(&file), CLOCK).expect("decode");
+        for (values, proves) in [([1u64, 109, 5, 7, 35, 9], true), ([1, 108, 5, 7, 35, 9], false)] {
+            let mut file = wtns(&values);
+            assert_eq!(prove(&key, &mut file, CLOCK).is_ok(), proves);
+            assert!(file.iter().all(|b| *b == 0), "the witness file still holds bytes");
+        }
+    }
+
+    #[test]
     fn refuses_a_bad_witness_and_a_bad_bundle() {
         let r1cs = circuit();
         let file = encode(&dev_setup(&r1cs).expect("setup"), &r1cs, Encoding::Compressed).expect("encode");
         let (key, _) = decode(&file, &sha(&file), CLOCK).expect("decode");
-        let refused = |v: &[u64]| prove(&key, &wtns(v), CLOCK).err().expect("refused");
+        let refused = |v: &[u64]| prove(&key, &mut wtns(v), CLOCK).err().expect("refused");
         assert!(refused(&[1, 109, 5, 7, 36, 9]).contains("constraint 0"));
         assert!(refused(&[1, 108, 5, 7, 35, 9]).contains("constraint 1"));
         assert!(refused(&[1, 109, 5, 7, 35]).contains("5 values"));

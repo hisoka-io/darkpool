@@ -41,3 +41,15 @@ export class ArtifactError extends Error {
     this.name = "ArtifactError";
   }
 }
+
+/** A file of the browser prover is missing, or its bytes are not the ones the page pins. */
+export class ProverFileError extends Error {
+  constructor(
+    public readonly file: string,
+    message: string,
+    public readonly cause?: unknown,
+  ) {
+    super(`prover file ${file}: ${message}`);
+    this.name = "ProverFileError";
+  }
+}

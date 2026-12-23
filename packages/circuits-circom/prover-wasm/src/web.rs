@@ -1,7 +1,9 @@
 //! JavaScript interface. Call it from a worker: with threads the calling thread sleeps while the pool works, which a
 //! page's main thread may not do.
 
-use crate::{bundle, prove};
+use crate::{bundle, prove, verify};
+use ark_bls12_381::Bls12_381;
+use ark_groth16::VerifyingKey;
 use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "threads")]
@@ -56,8 +58,8 @@ impl Prover {
         self.key.n_constraints
     }
 
-    /// Proves the witness in a circom `.wtns` file.
-    pub fn prove(&self, wtns: &[u8]) -> Result<ProofWithPublics, JsError> {
+    /// Proves the witness in a circom `.wtns` file and fills the caller's array with zeros.
+    pub fn prove(&self, wtns: &mut [u8]) -> Result<ProofWithPublics, JsError> {
         let p = prove::prove(&self.key, wtns, &now).map_err(js)?;
         Ok(ProofWithPublics {
             proof: p.proof_bytes().map_err(js)?,
@@ -91,5 +93,31 @@ impl ProofWithPublics {
     #[wasm_bindgen(getter)]
     pub fn timings(&self) -> Result<js_sys::Object, JsValue> {
         timings_object(&self.timings)
+    }
+}
+
+/// Checks proofs of one circuit as its verifier contract does.
+#[wasm_bindgen]
+pub struct Verifier {
+    vk: VerifyingKey<Bls12_381>,
+}
+
+#[wasm_bindgen]
+impl Verifier {
+    /// Reads a `vk.bin`; `sha256` is the hex digest the application pins for it.
+    #[wasm_bindgen(constructor)]
+    pub fn new(vk_bytes: &[u8], sha256: &str) -> Result<Verifier, JsError> {
+        Ok(Verifier { vk: verify::decode_vk(vk_bytes, sha256).map_err(js)? })
+    }
+
+    #[wasm_bindgen(getter, js_name = publicWords)]
+    pub fn public_words(&self) -> usize {
+        self.vk.gamma_abc_g1.len() - 1
+    }
+
+    /// `proof` is the 512-byte calldata, `public_words` 32 bytes big-endian each. False when the pairing check
+    /// refuses; an error when the bytes are no proof at all.
+    pub fn verify(&self, proof: &[u8], public_words: &[u8]) -> Result<bool, JsError> {
+        verify::verify(&self.vk, proof, public_words).map_err(js)
     }
 }

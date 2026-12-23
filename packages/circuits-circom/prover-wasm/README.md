@@ -17,11 +17,20 @@ and the four outside tools above, for example
 `ESBUILD=<project>/node_modules/@esbuild/linux-x64/bin/esbuild`; its header lists the optional settings. The build needs
 the Rust toolchain `nightly-2026-03-04` with `rust-src` and the `wasm32-unknown-unknown` target.
 
+Without a network, from the cargo registry cache:
+
+    cargo install --offline --locked --version 0.2.113 --root <tools> wasm-bindgen-cli
+    CARGO_NET_OFFLINE=true WASM_BINDGEN=<tools>/bin/wasm-bindgen scripts/build.sh <out>
+
+`scripts/build.sh` prints the SHA-256 of both builds. A rebuild of the same checkout gives the same bytes, and every
+local path is rewritten, so a build names no folder of the machine it ran on.
+
 | Path                         | Role                                                                                                                  |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `src/bundle.rs`              | The key file: point tables without the points at infinity, matrices as small numbers, pinned by SHA-256               |
 | `src/msm.rs`, `src/prove.rs` | The prover; equal to arkworks' proof for the same witness and randomness (tested)                                     |
-| `src/web.rs`                 | JavaScript interface: `initThreadPool`, `Prover`, `prove(wtns)`                                                       |
+| `src/verify.rs`              | The check a verifier contract makes, on the same bytes, under a `vk.bin` pinned by SHA-256                            |
+| `src/web.rs`                 | JavaScript interface: `initThreadPool`, `Prover`, `prove(wtns)`, `Verifier`, `verify(proof, publicWords)`             |
 | `src/bin/bundle.rs`          | Native tool: writes a bundle from an r1cs and a proving key, times native proofs                                      |
 | `scripts/build.sh`           | Two builds: `threads` (needs cross-origin isolation) and `single` (any page)                                          |
 | `bench/`                     | Headless Chromium harness; the witness comes from circom's calculator through `packages/prover/src/circom/witness.ts` |
@@ -35,8 +44,18 @@ loads the `single` build:
     if (crossOriginIsolated) await m.initThreadPool(navigator.hardwareConcurrency);
     const prover = new m.Prover(bundleBytes, pinnedSha256);
     const { proof, publicWords } = prover.prove(wtns);
+    const accepted = new m.Verifier(vkBytes, pinnedVkSha256).verify(proof, publicWords);
 
-What an application has to do itself:
+`prove` fills `wtns` with zeros before it returns, and overwrites the witness values, the vectors of the FFT and the
+digits of the multiplications before it frees them. The bucket sums inside a multiplication are freed as they are.
+
+A page takes all of this from `BrowserProver` (`@hisoka/prover/browser`, `packages/prover/src/browser.ts`): a worker
+with a deadline that is started again when it stops answering, every key file checked against a manifest the page
+builds in and kept in the browser's cache, all circuits fetched in one fixed order, and each proof verified before it is
+returned. `packages/prover/scripts/browser-site.mjs` writes the folder and the manifest; the check that proves in
+Chromium and sends every proof to the Solidity verifiers and the pool is `packages/evm-contracts/scripts/browser-check`.
+
+What an application that calls the wasm directly has to do itself:
 
 - Set a deadline on every call and, when it passes, terminate the worker and start a new one. If a pool worker traps, for
   example out of memory, `prove` never returns and the page's `worker.onerror` stays silent (seen with a planted trap).
