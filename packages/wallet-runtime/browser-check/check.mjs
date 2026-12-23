@@ -1,26 +1,18 @@
-// Runs the browser checks in headless Chromium. Needs a workspace build (`pnpm build`), `npm ci` here, and native
-// nargo artifacts plus bb 5.3.0 (BB_NATIVE_PATH) for the prover check.
+// Runs the browser checks in headless Chromium. Needs a workspace build (`pnpm build`), `npm ci` here, and the folder
+// of the prover's files that packages/prover/scripts/browser-site.mjs writes (PROVER_SITE, else ./prover-site).
 //
 // Usage: node check.mjs prover|store|page|dev|live (run-live.mjs lists the settings of the live check)
-import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { build, createServer as createDevServer } from "vite";
+import { PROVER_SITE } from "./howl.vite.js";
 import { live } from "./run-live.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO = join(HERE, "../../..");
 const DIST = join(HERE, "dist");
 const PORT = Number(process.env.PORT ?? "18810");
 const MIME = {
@@ -29,25 +21,22 @@ const MIME = {
   ".wasm": "application/wasm",
 };
 
-/** The reference points as the native prover keeps them, by the names the browser prover asks for. */
-const SRS = join(process.env.SRS_DIR ?? join(homedir(), ".howl-srs"));
-const POINTS = {
-  "/srs/g1_compressed.dat": "bn254_g1_compressed.dat",
-  "/srs/g2.dat": "bn254_g2.dat",
-};
-const G1_BYTES = 4_194_304;
+/** The prover's files are served under this path, one to one from `PROVER_SITE`. */
+const PROVER_PATH = "/prover/";
+/** The prover's own worker script, as its manifest names it. */
+const PROVER_WORKER = JSON.parse(
+  readFileSync(join(PROVER_SITE, "manifest.json"), "utf8"),
+).worker.path;
 
-/** Serves the built page, with the two isolation headers or without them. A path under /stall/ never answers. */
+/** Serves the built page and the prover's files, with the two isolation headers or without them. A path under /stall/
+ *  never answers. */
 async function serve(isolated, port) {
   const server = createServer((req, res) => {
     const path = new URL(req.url, "http://x").pathname;
     if (path.startsWith("/stall/")) return;
-    if (POINTS[path] !== undefined) {
-      const points = readFileSync(join(SRS, POINTS[path]));
-      res.writeHead(200).end(points.subarray(0, G1_BYTES));
-      return;
-    }
-    const file = join(DIST, path === "/" ? "index.html" : normalize(path));
+    const file = path.startsWith(PROVER_PATH)
+      ? join(PROVER_SITE, normalize(path.slice(PROVER_PATH.length)))
+      : join(DIST, path === "/" ? "index.html" : normalize(path));
     try {
       const body = readFileSync(file);
       res.writeHead(200, {
@@ -77,117 +66,44 @@ async function open(browser, url) {
   return { page, value: result.value };
 }
 
-/** Five circuits on 8 threads, and again on 1 thread without isolation: native bb accepts all ten under keys whose
- *  hashes are the deployed verifiers', and refuses each with one byte flipped. */
+/** Five circuits on 8 threads, and again on 1 thread without isolation: the prover accepts all ten under each
+ *  circuit's pinned key, and refuses each with one byte flipped. */
 async function prover(browser) {
-  const bb = process.env.BB_NATIVE_PATH;
-  if (!bb) throw new Error("set BB_NATIVE_PATH to bb 5.3.0");
-  const golden = JSON.parse(
-    readFileSync(
-      join(
-        REPO,
-        "packages/evm-contracts/contracts/verifiers/vk-hashes.golden.json",
-      ),
-      "utf8",
-    ),
-  );
-  const work = mkdtempSync(join(tmpdir(), "howl-browser-check-"));
-  const verify = (vk, dir) => {
-    try {
-      execFileSync(
-        bb,
-        [
-          "verify",
-          "-t",
-          "evm",
-          "-k",
-          vk,
-          "-p",
-          join(dir, "proof"),
-          "-i",
-          join(dir, "public_inputs"),
-        ],
-        { stdio: "pipe" },
-      );
-      return true;
-    } catch {
-      return false;
-    }
-  };
   let accepted = 0;
   let refused = 0;
-  try {
-    const keys = {};
-    for (const [i, { threads, isolated }] of [
-      { threads: 8, isolated: true },
-      { threads: 1, isolated: false },
-    ].entries()) {
-      const site = await serve(isolated, PORT + i);
-      const { page, value } = await open(
-        browser,
-        `${site.url}?check=prover&threads=${threads}`,
-      );
-      await page.close();
-      site.close();
-      if (value.isolated !== isolated)
-        throw new Error(`the page reads isolated ${value.isolated}`);
-      console.log(
-        `threads ${threads}, isolated ${isolated}: warm-up ${value.warmUpMs.toFixed(0)} ms; ${value.proofs.map((p) => `${p.circuit} ${p.ms.toFixed(0)} ms`).join(", ")}`,
-      );
-      if (value.proofs.length !== 5)
-        throw new Error(`${value.proofs.length} proofs, want 5`);
-      for (const p of value.proofs) {
-        if (keys[p.circuit] === undefined) {
-          const dir = join(work, `${p.circuit}-vk`);
-          execFileSync(
-            bb,
-            [
-              "write_vk",
-              "-t",
-              "evm",
-              "-b",
-              join(REPO, `packages/circuits/target/${p.circuit}.json`),
-              "-o",
-              dir,
-            ],
-            { stdio: "pipe" },
-          );
-          const hash = `0x${readFileSync(join(dir, "vk_hash")).toString("hex")}`;
-          if (hash !== golden[p.circuit])
-            throw new Error(
-              `${p.circuit}: key hash ${hash}, the deployed verifier has ${golden[p.circuit]}`,
-            );
-          keys[p.circuit] = join(dir, "vk");
-        }
-        const dir = join(work, `${p.circuit}-t${threads}`);
-        mkdirSync(dir);
-        const proof = Buffer.from(p.proof, "hex");
-        writeFileSync(join(dir, "proof"), proof);
-        writeFileSync(
-          join(dir, "public_inputs"),
-          Buffer.concat(
-            p.publicInputs.map((w) => Buffer.from(w.slice(2), "hex")),
-          ),
+  for (const [i, { threads, isolated }] of [
+    { threads: 8, isolated: true },
+    { threads: 1, isolated: false },
+  ].entries()) {
+    const site = await serve(isolated, PORT + i);
+    const { page, value } = await open(
+      browser,
+      `${site.url}?check=prover&threads=${threads}`,
+    );
+    await page.close();
+    site.close();
+    if (value.isolated !== isolated)
+      throw new Error(`the page reads isolated ${value.isolated}`);
+    console.log(
+      `threads ${threads}, isolated ${isolated}: warm-up ${value.warmUpMs.toFixed(0)} ms; ${value.proofs.map((p) => `${p.circuit} ${p.ms.toFixed(0)} ms`).join(", ")}`,
+    );
+    if (value.proofs.length !== 5)
+      throw new Error(`${value.proofs.length} proofs, want 5`);
+    for (const p of value.proofs) {
+      if (p.accepted === true) accepted++;
+      else
+        console.error(
+          `${p.circuit} (${threads} threads): the pinned key refuses the proof`,
         );
-        if (verify(keys[p.circuit], dir)) accepted++;
-        else
-          console.error(
-            `${p.circuit} (${threads} threads): native bb refuses the proof`,
-          );
-        proof[proof.length >> 1] ^= 1;
-        writeFileSync(join(dir, "proof"), proof);
-        if (!verify(keys[p.circuit], dir)) refused++;
-        else
-          console.error(
-            `${p.circuit} (${threads} threads): native bb accepts a flipped byte`,
-          );
-      }
+      if (p.flippedAccepted === false) refused++;
+      else
+        console.error(
+          `${p.circuit} (${threads} threads): the pinned key accepts a flipped byte`,
+        );
     }
-  } finally {
-    rmSync(work, { recursive: true, force: true });
   }
   console.log(
-    `native bb accepts ${accepted} of 10, refuses ${refused} of 10 with a flipped byte`,
+    `the pinned keys accept ${accepted} of 10, refuse ${refused} of 10 with a flipped byte`,
   );
   if (accepted !== 10 || refused !== 10) throw new Error("prover check failed");
 }
@@ -288,8 +204,7 @@ async function store() {
 }
 
 /** What a visitor's browser does around the wallet: two tabs on a first visit, a page left for another and returned to,
- *  a prover closed in the middle, a host that stalls and a worker script out of reach. Nothing may hang, and no phrase
- *  may be lost. */
+ *  a prover closed in the middle and a worker script out of reach. Nothing may hang, and no phrase may be lost. */
 async function page() {
   const site = await serve(true, PORT);
   const at = (step) => `${site.url}?check=page&step=${step}`;
@@ -378,14 +293,13 @@ async function page() {
     expect("the prover", (await open(context, at("prover"))).value, {
       cut: "proof failed for deposit: the prover was closed",
       after: "ok",
-      stalled: "ok",
     });
     const cutOff = await context.newPage();
     let reachable = false;
     await cutOff.exposeFunction("heal", () => {
       reachable = true;
     });
-    await cutOff.route("**/main.worker-*.js", (route) =>
+    await cutOff.route(`**${PROVER_PATH}${PROVER_WORKER}`, (route) =>
       reachable ? route.continue() : route.abort(),
     );
     await cutOff.goto(at("unreachable"));

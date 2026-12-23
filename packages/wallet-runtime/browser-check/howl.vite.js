@@ -1,9 +1,9 @@
 // The bundler settings a page needs for the wallet (a page's own config copies `howl`):
 //  - `util` and `tty` resolve to the shims of packages/wallets/browser-shims, and src/globals.js runs first;
-//  - bb.js, noir_js and @aztec/foundation stay out of Vite's dependency pre-bundling, which breaks their workers and
-//    WASM; the CommonJS parts under them go in, or the dev server cannot load them;
-//  - the two noir_js WASM files come from the copies noir_js itself uses.
-import { existsSync, realpathSync } from "node:fs";
+//  - @aztec/foundation, the field library under the wallet, stays out of Vite's dependency pre-bundling; the CommonJS
+//    parts under it go in, or the dev server cannot load them;
+//  - the manifest of the prover's files is built into the page, which checks every prover file against it.
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,14 +11,10 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PACKAGES = join(HERE, "../..");
 const SHIMS = join(PACKAGES, "wallets/browser-shims");
-const NOIR = join(
-  realpathSync(join(PACKAGES, "prover/node_modules/@noir-lang/noir_js")),
-  "..",
-);
 const fromWallets = createRequire(join(PACKAGES, "wallets/package.json"));
-// CommonJS parts of @aztec/foundation and of the bb.js beside it: the dev server has to bundle these ahead.
+// CommonJS parts beside @aztec/foundation: the dev server has to bundle these ahead.
 const FOUNDATION = realpathSync(
-  join(PACKAGES, "wallet-runtime/node_modules/@aztec/foundation"),
+  join(PACKAGES, "wallets/node_modules/@aztec/foundation"),
 );
 const COMMONJS = [
   "pino",
@@ -36,7 +32,19 @@ const built = (file) => {
   return path;
 };
 
+/** The folder `packages/prover/scripts/browser-site.mjs` wrote; check.mjs serves it at `/prover`. */
+export const PROVER_SITE = process.env.PROVER_SITE ?? join(HERE, "prover-site");
+const proverManifest = () => {
+  const file = join(PROVER_SITE, "manifest.json");
+  if (!existsSync(file))
+    throw new Error(
+      `${file} is missing: write the prover's files with packages/prover/scripts/browser-site.mjs and name the folder in PROVER_SITE`,
+    );
+  return readFileSync(file, "utf8");
+};
+
 export const howl = {
+  define: { __PROVER_MANIFEST__: proverManifest() },
   resolve: {
     alias: [
       { find: /^util$/, replacement: join(SHIMS, "util.js") },
@@ -58,31 +66,20 @@ export const howl = {
         find: "@hisoka/wallet-runtime/fake",
         replacement: built("wallet-runtime/dist/fake.js"),
       },
-      // The worker's first import, and what `BrowserProver` takes as `noirWasm`.
+      // The worker's first import.
       {
         find: "@hisoka/wallet-runtime/shims",
         replacement: join(HERE, "src/globals.js"),
-      },
-      {
-        find: "@hisoka/wallet-runtime/noir-wasm",
-        replacement: join(HERE, "src/noir.js"),
       },
       ...COMMONJS.map((name) => ({
         find: name,
         replacement: realpathSync(join(FOUNDATION, "../..", name)),
       })),
-      { find: /^@noir-lang\/(acvm_js|noirc_abi)/, replacement: `${NOIR}/$1` },
     ],
   },
   worker: { format: "es" },
   optimizeDeps: {
-    exclude: [
-      "@aztec/bb.js",
-      "@aztec/foundation",
-      "@noir-lang/noir_js",
-      "@noir-lang/acvm_js",
-      "@noir-lang/noirc_abi",
-    ],
+    exclude: ["@aztec/foundation"],
     include: COMMONJS,
   },
 };

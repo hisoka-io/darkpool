@@ -1,11 +1,22 @@
 // One page, both needs: a threaded prover (cross-origin isolation) and the transport worker (a hidden frame that dials
-// an entry node over WebRTC). Query: ?rpc=<url>&pool=<address>&block=<hex>&threads=8
-import { Barretenberg, BackendType, UltraHonkBackend } from "@aztec/bb.js";
-import initACVM from "@noir-lang/acvm_js";
-import acvmUrl from "@noir-lang/acvm_js/web/acvm_js_bg.wasm?url";
-import { type CompiledCircuit, Noir } from "@noir-lang/noir_js";
-import initNoirC from "@noir-lang/noirc_abi";
-import noircUrl from "@noir-lang/noirc_abi/web/noirc_abi_wasm_bg.wasm?url";
+// an entry node over WebRTC). It proves a test wallet's deposit while a read is in flight.
+// Query: ?rpc=<url>&pool=<address>&block=<hex>&threads=8
+import "./globals.js";
+import { toBeHex, ZeroAddress } from "ethers";
+import { BrowserProver, parseProverManifest } from "@hisoka/prover/browser";
+import {
+  addressGenerationKey,
+  incomingViewingKey,
+  SeedRoot,
+} from "@hisoka/wallets/keys";
+import { assetId, fixedBase } from "@hisoka/wallets/note";
+import {
+  DepositLane,
+  InMemoryDepositCounters,
+  issueAddress,
+  laneAfterSeedRestore,
+} from "@hisoka/wallets/state";
+import { assembleDeposit, depositStatement } from "@hisoka/wallets/tx";
 import { startWorker } from "../src/worker.js";
 
 const q = new URLSearchParams(location.search);
@@ -14,6 +25,41 @@ const need = (name: string): string => {
   if (value === null) throw new Error(`missing ?${name}=`);
   return value;
 };
+
+declare const __PROVER_MANIFEST__: unknown;
+
+const TEST_PHRASE =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+/** A deposit of a test wallet to itself, assembled in the page: it is proved here and sent nowhere. */
+async function testDeposit(chainId: bigint) {
+  const pool = need("pool");
+  const spending = await (
+    await SeedRoot.fromMnemonic(TEST_PHRASE)
+  ).account(0n, null);
+  const to = await issueAddress(
+    addressGenerationKey(await incomingViewingKey(spending.fullViewingKey)),
+    spending.recovery(pool),
+    chainId,
+    0n,
+    null,
+  );
+  const lane = DepositLane.open(
+    new InMemoryDepositCounters(),
+    laneAfterSeedRestore([]),
+    null,
+  );
+  return assembleDeposit({
+    spending,
+    at: { chainId, pool, submitter: ZeroAddress, expiry: 0n },
+    compliance: await fixedBase(0xc0ffeen),
+    to,
+    keystore: null,
+    reservation: await lane.reserve(),
+    assetId: assetId(BigInt(pool), chainId),
+    value: 1n,
+  });
+}
 
 async function run() {
   const t0 = performance.now();
@@ -50,26 +96,25 @@ async function run() {
   const before = await reads();
   const readMs = at();
 
-  await Promise.all([initACVM(fetch(acvmUrl)), initNoirC(fetch(noircUrl))]);
-  const circuit = (await (
-    await fetch("/artifacts/withdraw.json")
-  ).json()) as CompiledCircuit;
-  const inputs = await (await fetch("/artifacts/withdraw.inputs.json")).json();
   const threads = Number(q.get("threads") ?? "8");
-  const api = await Barretenberg.new({
-    backend: BackendType.WasmWorker,
+  const prover = new BrowserProver({
+    files: `${location.origin}/prover`,
+    manifest: parseProverManifest(__PROVER_MANIFEST__),
     threads,
-    srsSize: 2 ** 17,
   });
-  const backend = new UltraHonkBackend(circuit.bytecode, api);
-  const { witness } = await new Noir(circuit).execute(inputs);
+  await prover.warmUp();
+  const deposit = await testDeposit(BigInt(before.chainId as string));
   // A read stays in flight while the prover holds every thread.
   const during = reads();
   const p0 = performance.now();
-  const proof = await backend.generateProof(witness, { verifierTarget: "evm" });
+  const proof = await prover.deposit(deposit.witness);
   const proveMs = Math.round(performance.now() - p0);
-  const proved = await backend.verifyProof(proof, { verifierTarget: "evm" });
-  await api.destroy();
+  const own = depositStatement(deposit).map((word) => toBeHex(word, 32));
+  const proved =
+    proof.verified &&
+    proof.publicInputs.length === own.length &&
+    proof.publicInputs.every((word, i) => word.toLowerCase() === own[i]);
+  await prover.close();
   const after = await during;
   worker.close();
   return {

@@ -1,16 +1,13 @@
 // A page and its worker when things go wrong around them; check.mjs drives one step per page load. Nothing here reaches
-// a network: opening a wallet reads nothing, and the reference points come from this machine.
+// a network: opening a wallet reads nothing, and the prover's files come from this machine.
 import { BrowserProver } from "@hisoka/prover/browser";
 import {
   newPhrase,
   openPageWallet,
   savedPhrase,
 } from "@hisoka/wallet-runtime/page";
-import { noirWasm } from "./noir.js";
+import { proverSite } from "./proverSite.js";
 import { depositWitness } from "./witnesses.js";
-
-/** check.mjs serves the pinned reference points itself. */
-const SRS_HOST = `${location.origin}/srs`;
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const told = (work, ms = 30_000) =>
@@ -50,26 +47,19 @@ const STEPS = {
 
   async prover() {
     const deposit = await depositWitness();
-    const make = (options) =>
-      new BrowserProver({ noirWasm, srsHosts: [SRS_HOST], ...options });
-    const closed = make({});
+    const closed = new BrowserProver(proverSite());
     await closed.warmUp();
     const cut = told(closed.deposit(deposit));
     await sleep(50);
     await closed.close();
-    const stalled = make({ srsHosts: [`${location.origin}/stall`, SRS_HOST] });
-    const after = await told(closed.deposit(deposit));
-    // Else the first prover's cached points answer for the host.
-    await caches.delete("howl-srs");
-    return { cut: await cut, after, stalled: await told(stalled.warmUp()) };
+    return { cut: await cut, after: await told(closed.deposit(deposit)) };
   },
 
   /** The prover's own worker script is out of reach at first. */
   async unreachable() {
     const deposit = await depositWitness();
     const prover = new BrowserProver({
-      noirWasm,
-      srsHosts: [SRS_HOST],
+      ...proverSite(),
       answerTimeoutMs: 4_000,
     });
     const first = await told(prover.deposit(deposit));

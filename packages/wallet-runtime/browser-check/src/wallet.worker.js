@@ -6,11 +6,11 @@ import {
   serveWallet,
 } from "@hisoka/wallet-runtime/browser";
 import { BrowserProver } from "@hisoka/prover/browser";
-import { noirWasm } from "@hisoka/wallet-runtime/noir-wasm";
+import { proverSite } from "./proverSite.js";
 
 const { rpcUrls, flipProof } = JSON.parse(self.name);
 const network = rpcUrls ? { ...HOWL_SEPOLIA, rpcUrls } : HOWL_SEPOLIA;
-const real = new BrowserProver({ noirWasm });
+const real = new BrowserProver(proverSite());
 const prover = !flipProof
   ? real
   : new Proxy(real, {

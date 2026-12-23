@@ -76,23 +76,24 @@ export async function firstVisit(
 }
 ```
 
-The wallet's worker, `road/wallet.worker.ts`. `road/globals.ts` and `road/noir.ts` beside it are small; copy them too. Put the page in `packages/<name>` and these files in its `src`: the paths to `packages/wallets/browser-shims` in `globals.ts` count from there, and in a `vite.config.ts` beside your `package.json` the path is `../wallets/browser-shims`. Take the two files from this page: in `road/` they import this package by its source.
+The wallet's worker, `road/wallet.worker.ts`. `road/globals.ts` beside it is small; copy it too. Put the page in `packages/<name>` and these files in its `src`: the paths to `packages/wallets/browser-shims` in `globals.ts` count from there, and in a `vite.config.ts` beside your `package.json` the path is `../wallets/browser-shims`. Take the two files from this page: in `road/` they import this package by its source.
 
 ```ts
 // The wallet's own thread: reading, hashing and proving never hold up the page.
 import "./globals.js";
-import { BrowserProver } from "@hisoka/prover/browser";
+import { BrowserProver, parseProverManifest } from "@hisoka/prover/browser";
 import {
   HOWL_SEPOLIA,
   openBrowserWallet,
   serveWallet,
 } from "@hisoka/wallet-runtime/browser";
 import { borrowTransport } from "@hisoka/nox-transport";
-import { noirWasm } from "./noir.js";
+
+declare const __PROVER_MANIFEST__: unknown;
 
 const prover = new BrowserProver({
-  noirWasm,
-  srsHosts: [`${location.origin}/crs`],
+  files: `${location.origin}/prover`,
+  manifest: parseProverManifest(__PROVER_MANIFEST__),
 });
 const rows = async () => (await fetch("/howl-rows.json")).json();
 
@@ -208,27 +209,26 @@ Time and amount can link a shield to a withdraw while few people use the pool, a
 - The mixnet worker's file at `/anon-rpc-worker.js` on the page's own origin, or at the `workerUrl` you pass. Its hash is pinned in this package; with another file, or none, `network` turns `failed` at once.
 
   ```bash
-  mkdir -p public/crs
+  mkdir -p public
   cp ../nox-transport/node_modules/@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js ../nox-transport/frame/mixnet-frame.html public/
   ```
 
 - For Safari and every browser on an iPhone or iPad: `mixnet-frame.html` from the line above, at `/mixnet-frame.html` or at the `frameUrl` you pass, with these headers of its own: `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: cross-origin` and `Content-Security-Policy: default-src 'none'; script-src 'wasm-unsafe-eval' blob: data: 'sha256-VdkZzr1zDg7liL4kVJjyOXqz5CcCzdpAsN1MhA+W+XU='`. Checked in Playwright's WebKit; try it on a real iPhone and a Mac.
-- The prover's setup points, 4 MB, at `/crs` on its own origin. Every byte is checked against a hash in the prover:
+- The prover's files at `/prover` on its own origin: its programs, and for every circuit the witness calculator, the verifying key and the key bundle. `packages/prover/scripts/browser-site.mjs` writes the folder and its `manifest.json`; the build puts the manifest into the page, and the prover checks every file against it:
 
   ```bash
-  curl -r 0-4194303 -o public/crs/g1_compressed.dat https://crs.aztec-cdn.foundation/g1_compressed.dat
-  curl -o public/crs/g2.dat https://crs.aztec-cdn.foundation/g2.dat
+  node ../prover/scripts/browser-site.mjs public/prover
   ```
 
 - The pool's older rows at `/howl-rows.json`, made anew each morning: `node ../wallet-runtime/scripts/pool-rows.mjs public/howl-rows.json`. The wallet checks them against the chain and reads the newest blocks itself. With them the first read through Nox took 16 s in our runs, and about 30 s without.
-- Under a content security policy: `script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-Ym3P8QZAOfAK6j+zXubnGqDWrzVmA+sAoh1BfdRj0+s='`. The hash is the start script of the worker's hidden frame, from `@anon-rpc/browser-harness` 0.4.0. `connect-src` needs `'self' data:`, since the prover carries its own program as a data URL; for the switch's off side add the RPC, relayer and lookup servers. The page check serves its page under this policy.
-- For Vite, take `localSetupPoints`, `resolve`, `optimizeDeps` and `worker` from `road/vite.config.ts`: `util` and `tty` point to `packages/wallets/browser-shims`, and the dev server leaves the prover's workers alone. It reloads the page once on its first start. Your page's `package.json` names `@hisoka/nox-transport`, `@hisoka/wallet-runtime`, `@hisoka/prover` and `@hisoka/wallets` as `workspace:*`, `ethers` 6.16.0, and `@noir-lang/acvm_js` and `@noir-lang/noirc_abi` at exactly 1.0.0.
+- Under a content security policy: `script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-Ym3P8QZAOfAK6j+zXubnGqDWrzVmA+sAoh1BfdRj0+s='`. The hash is the start script of the worker's hidden frame, from `@anon-rpc/browser-harness` 0.4.0. `connect-src` needs `'self' data:`; for the switch's off side add the RPC, relayer and lookup servers. The page check serves its page under this policy.
+- For Vite, take `define`, `resolve`, `optimizeDeps` and `worker` from `road/vite.config.ts`: `util` and `tty` point to `packages/wallets/browser-shims`, `__PROVER_MANIFEST__` is the manifest of the folder `PROVER_SITE` names, and the dev server leaves the field library under the wallet alone. It reloads the page once on its first start. Your page's `package.json` names `@hisoka/nox-transport`, `@hisoka/wallet-runtime`, `@hisoka/prover` and `@hisoka/wallets` as `workspace:*`, and `ethers` 6.16.0.
 
 ethers' `waitForTransaction` can wait for ever after a failed read; give it a timeout.
 
 ## Checks
 
-After the build above. The browser checks run Playwright's Chromium, or the engine that `ENGINE` names (`firefox`, `webkit`), and take the two point files from `SRS_DIR`, the folder the `curl` lines above fill (else `~/.howl-srs`).
+After the build above. The browser checks run Playwright's Chromium, or the engine that `ENGINE` names (`firefox`, `webkit`), and take the prover's files from `PROVER_SITE`, the folder the line above fills (else `road/prover-site`).
 
 ```bash
 pnpm exec playwright-core install chromium   # once

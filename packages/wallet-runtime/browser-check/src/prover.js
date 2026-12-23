@@ -1,5 +1,7 @@
 // All five note circuits proved in the page: the client runs shield, pay, split, join and cash out against the pool in
-// memory (src/__tests__/fixtures/simPool.ts) with the browser prover, and hands back every proof for the native check.
+// memory (src/__tests__/fixtures/simPool.ts) with the browser prover. Each proof is checked under its circuit's pinned
+// key, and once more with a byte flipped; packages/evm-contracts/scripts/browser-check holds the proofs to the
+// Solidity verifiers.
 import { Wallet } from "ethers";
 import { BrowserProver } from "@hisoka/prover/browser";
 import { HowlClient } from "@hisoka/wallet-runtime/browser";
@@ -14,7 +16,7 @@ import {
   SimNode,
   simProver,
 } from "../../src/__tests__/fixtures/simPool.ts";
-import { noirWasm } from "./noir.js";
+import { proverSite } from "./proverSite.js";
 
 const PHRASE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -23,7 +25,7 @@ const hex = (bytes) =>
 
 export async function run(query, log) {
   const threads = Number(query.get("threads"));
-  const prover = new BrowserProver({ noirWasm, threads });
+  const prover = new BrowserProver({ ...proverSite(), threads });
   const t0 = performance.now();
   await prover.warmUp();
   const warmUpMs = performance.now() - t0;
@@ -40,11 +42,18 @@ export async function run(query, log) {
         const want = (await simProver[circuit](witness)).publicInputs;
         if (JSON.stringify(proved.publicInputs) !== JSON.stringify(want))
           throw new Error(`${circuit}: the proof states other public inputs`);
+        const flipped = Uint8Array.from(proved.proof);
+        flipped[flipped.length >> 1] ^= 1;
         proofs.push({
           circuit,
           ms,
           proof: hex(proved.proof),
           publicInputs: proved.publicInputs,
+          accepted: await prover.verify(circuit, proved),
+          flippedAccepted: await prover.verify(circuit, {
+            proof: flipped,
+            publicInputs: proved.publicInputs,
+          }),
         });
         log(`${circuit} proved in ${ms.toFixed(0)} ms`);
         return proved;

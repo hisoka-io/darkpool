@@ -3,7 +3,6 @@
 import fs from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import playwright from "playwright-core";
 
@@ -16,6 +15,10 @@ const types = {
   ".json": "application/json",
   ".wasm": "application/wasm",
 };
+
+/** The folder `packages/prover/scripts/browser-site.mjs` wrote: the prover's programs, keys and manifest. */
+export const PROVER_SITE =
+  process.env.PROVER_SITE ?? path.join(import.meta.dirname, "prover-site");
 
 const workerFile = createRequire(import.meta.url).resolve(
   "@hisoka-io/anon-rpc-worker/dist/anon-rpc-worker.js",
@@ -87,16 +90,22 @@ export async function servePages({
   return { origin: `http://127.0.0.1:${port}`, close: () => server.close() };
 }
 
-/** The prover's setup points, from the folder `SRS_DIR` names (the guide's two curl lines fill one) or the prover's own. */
-export function pointFiles() {
-  const dir = process.env.SRS_DIR ?? path.join(os.homedir(), ".howl-srs");
-  const names = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+/** Every file of the prover's folder, by the path the page asks for it under `/prover`. */
+export function proverFiles() {
+  if (!fs.existsSync(path.join(PROVER_SITE, "manifest.json")))
+    throw new Error(
+      `${PROVER_SITE} holds no manifest.json; write the prover's files with packages/prover/scripts/browser-site.mjs and name the folder in PROVER_SITE`,
+    );
   const files = {};
-  for (const name of ["g1_compressed.dat", "g2.dat"]) {
-    const found = names.find((f) => f === name || f === `bn254_${name}`);
-    if (found === undefined)
-      throw new Error(`${dir} holds no ${name}; the guide says how to get it`);
-    files[`/crs/${name}`] = path.join(dir, found);
+  for (const entry of fs.readdirSync(PROVER_SITE, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    files[
+      `/prover/${path.relative(PROVER_SITE, file).split(path.sep).join("/")}`
+    ] = file;
   }
   return files;
 }
