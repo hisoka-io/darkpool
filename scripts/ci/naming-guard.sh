@@ -50,6 +50,8 @@ packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts [a-z0-9]v[2]m 5 cont
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts [a-z0-9]v[2]m 3 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 scripts/ci/naming-guard.sh [a-z0-9]v[2]m 3 this file's own allowlist entries for the three upgrade mock file names above
 packages/pss-client/src/wire/payload.ts _?multisi[g](note)? 2 sync scope line per group member, rewritten with the group secret copy
+packages/wallets/src/__tests__/address.test.ts hv[2]w 1 four characters inside the golden bech32m address string, which the address model computes (generated)
+packages/wallets/src/__tests__/vectors/addresses-per-pool.json hv[2]w 1 four characters inside the golden bech32m address string, which the address model computes (generated)
 EOF
 )
 
