@@ -3,9 +3,9 @@ import { FR_MODULUS } from "./jubjub.js";
 import { taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 
-// The rule slot: conditions_hash = H_RULE([kind, w0, ..., w7]), unused words 0. MUST match Noir shared/src/rule.nr
-// and evm-contracts NoteLib.ruleHash. Kind numbers are provisional until the first rule circuit ships and are never
-// reused; numbers 10 and 11 are held for parked kinds and have no constant here.
+// The rule slot: conditions_hash = H_RULE([kind, w0, ..., w7]), unused words 0. MUST match circuits-circom
+// circuits/lib/rule.circom and evm-contracts NoteLib.ruleHash. Kind numbers are provisional until the first rule
+// circuit ships and are never reused; numbers 10 and 11 are held for parked kinds and have no constant here.
 export const RULE_WORDS = 8;
 
 export const RULE_KIND = {
@@ -26,8 +26,7 @@ export type RuleKind = (typeof RULE_KIND)[keyof typeof RULE_KIND];
 /**
  * What a spend of a rule note must do with the rule in its outputs. CONSUMED: each output carries no rule or one the
  * spending circuit may mint. KEPT: every output to the same owner keeps the same rule. UPDATED: the remainder keeps
- * the rule with updated words. PER_PART: each part of a combined rule carries its own way. Same numbers and table in
- * Noir shared rule.nr.
+ * the rule with updated words. PER_PART: each part of a combined rule carries its own way.
  */
 export const RULE_CARRY = {
   CONSUMED: 1,

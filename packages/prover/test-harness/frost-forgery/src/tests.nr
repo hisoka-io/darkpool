@@ -2,8 +2,7 @@ use crate::{assert_schnorr_with_free_challenge, main};
 use shared::grumpkin;
 use std::embedded_curve_ops::{EmbeddedCurvePoint, EmbeddedCurveScalar, multi_scalar_mul};
 
-// A 2-of-3 FROST-GRUMPKIN-POSEIDON2-v1 group signature from the TS coordinator (wallets frost-grumpkin.test.ts,
-// "reproduces the pinned 2-of-3 KAT the Noir fixture verifies").
+// The 2-of-3 FROST group signature over Grumpkin of packages/circuits/fixtures, a fixed literal.
 global MESSAGE: Field = 0x0def;
 
 fn group_key() -> EmbeddedCurvePoint {

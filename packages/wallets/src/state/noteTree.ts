@@ -28,8 +28,8 @@ export async function noteTreeFromHistory(
 }
 
 /**
- * The root the spend circuits compute for `leaf` at `index` over `path` (Noir shared `lean_imt_inclusion_proof`): a
- * zero sibling passes the node up unhashed, otherwise the parent is `Poseidon2([left, right, level])`. Refuses what
+ * The root the spend circuits compute for `leaf` at `index` over `path` (`LeanRoot` in circuits-circom tree.circom):
+ * a zero sibling passes the node up unhashed, otherwise the parent is `Poseidon2([left, right, level])`. Refuses what
  * the circuit refuses: an index that puts the leaf on the right of an empty level. Lets a wallet check a path before
  * it proves.
  */

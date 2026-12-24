@@ -1,7 +1,8 @@
 /**
- * The outputs an action mints, computed off circuit exactly as the circuits mint them (Noir shared/src/mint.nr and
- * the standard circuits' owner and parents rules), from the wallet's keys alone. A wallet builds its witness from
- * these and predicts every row its action will publish; a restored wallet rebuilds the same rows from the seed.
+ * The outputs an action mints, computed off circuit exactly as the circuits mint them (circuits-circom
+ * circuits/lib/mint.circom and each circuit's owner and parents rules), from the wallet's keys alone. A wallet builds
+ * its witness from these and predicts every row its action will publish; a restored wallet rebuilds the same rows
+ * from the seed.
  */
 import {
   cekFor,

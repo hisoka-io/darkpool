@@ -2,7 +2,8 @@ import { Fr } from "../crypto/fields.js";
 import { taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 
-// Signed spend messages. MUST match Noir shared/src/message.nr.
+// Signed spend messages. MUST match the message each spend circuit hashes (circuits-circom circuits/withdraw.circom,
+// transfer.circom, join.circom, split.circom, rule_withdraw.circom and kage_side.circom).
 const fr = (v: bigint): Fr => new Fr(v);
 
 export async function withdrawMessage(

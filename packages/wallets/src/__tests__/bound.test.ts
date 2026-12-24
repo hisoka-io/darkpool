@@ -118,7 +118,7 @@ describe("bound parameters and the statement context words", () => {
     );
   });
 
-  it("signs the bound hash as the Noir message does", async () => {
+  it("signs the bound hash as the withdraw circuit's message does", async () => {
     expect(await withdrawMessage(1n, 2n, 3n, 4n, KAT.bound)).toBe(
       0x129c1404e57b9b1d17313c30659ebeb441ea73f299138ad74d636b01112a4107n,
     );

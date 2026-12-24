@@ -18,7 +18,8 @@ import {
 import { decrypt, encrypt, taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 
-// Ciphertext: 5 words for a self output, 7 for a payment output (two memo words). MUST match Noir mint.nr.
+// Ciphertext: 5 words for a self output, 7 for a payment output (two memo words). MUST match
+// circuits-circom circuits/lib/mint.circom.
 export const SELF_WORDS = 5;
 export const PAYMENT_WORDS = 7;
 
@@ -45,7 +46,7 @@ export async function cekFor(
 }
 
 // The keystream seed: a minted note's public leaf, or a partial note's public core (its circuit never sees asset or
-// value, and the pool adds both at completion). MUST match Noir mint.nr.
+// value, and the pool adds both at completion). MUST match circuits-circom circuits/lib/mint.circom.
 export type KeystreamSeed = { leaf: bigint } | { core: bigint };
 
 function seedOf(seed: KeystreamSeed): [bigint, Fr] {

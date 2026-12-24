@@ -68,8 +68,8 @@ export function packParents(a: bigint, b: bigint): bigint {
   return a + b * TWO_POW_32;
 }
 
-// FROZEN widths and order, as Noir note.nr: asset and value stay outside the core, so a partial note's core is fixed
-// before the pool supplies them.
+// FROZEN widths and order, as circuits-circom circuits/lib/note.circom: asset and value stay outside the core, so a
+// partial note's core is fixed before the pool supplies them.
 export const CORE_WIDTH = 7;
 export const LEAF_WIDTH = 3;
 

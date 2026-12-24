@@ -70,7 +70,7 @@ const SPENDER_NK = 8n;
 const PAYEE_ASK = 11n;
 const PAYEE_NK = 13n;
 const PAYEE_VIEW = 17n;
-// Owner tags of the circuit fixtures (fixtures/src/lib.nr): free words to the circuit.
+// Owner tags: free words to the circuits.
 const SPENDER_TAG = 0x5e0001n;
 const PAYEE_TAG = 0x5e0002n;
 const ASSET = 0x11234567890123456789012345678901234567890n;
@@ -135,7 +135,7 @@ describe("note sponge and tags", () => {
     );
   });
 
-  it("reproduces the Noir tagged-hash and keystream KATs", async () => {
+  it("reproduces the circuits' tagged-hash and keystream KATs", async () => {
     expect(
       (await taggedHash(TAG.OWNER, [fr(1n), fr(2n), fr(3n)])).toBigInt(),
     ).toBe(0x3be55bc8f3e3c8498ac5bccc3600b7303c9ddcdf8a13991960ff6b7d9e194a8an);
@@ -164,8 +164,8 @@ describe("note sponge and tags", () => {
   });
 
   it("gives every Poseidon2 call site its own capacity word", () => {
-    // [tag, input count] as in Noir tags.nr SITES; count 0 is a keyed stream (capacity = the bare tag); tag 0 rows
-    // are the untagged Merkle node of both trees and the Schnorr challenge.
+    // [tag, input count] of each hash; count 0 is a keyed stream (capacity = the bare tag); tag 0 rows are the
+    // untagged Merkle node of both trees and the Schnorr challenge.
     const sites: [bigint, bigint][] = [
       [TAG.CORE, 7n],
       [TAG.LEAF, 3n],
@@ -677,7 +677,7 @@ describe("note Jubjub keys and signatures", () => {
     );
   });
 
-  it("signs natively with ask = 1 exactly as the Noir fixture does", async () => {
+  it("signs natively with ask = 1 as z = k + e", async () => {
     const m = 0x1234n;
     const sig = await schnorrSign(SPENDER_ASK, 5n, m);
     const e = await challenge(sig.r, GENERATOR, m);
@@ -1002,8 +1002,7 @@ const KAT_DEPOSIT_LEAF =
 const KAT_KEY_OWNER =
   0x1914e410d28f3e654643aa7a5abf0df909e3be9b8834641dce85f99dcd10d925n;
 
-// Noir keys.nr recovery_and_authority_known_answers and the owner known answers; the same literals in evm
-// note-lib.test.ts.
+// Known answers of R, W and both owner forms; the same literals in evm note-lib.test.ts.
 const KAT_RK = 0x7e5c0en;
 const KAT_RECOVERY =
   0x5e3fcbd8f92a058d638d6992c5b9a655b88f28811eddf2865991694816117ff2n;
@@ -1015,7 +1014,7 @@ const KAT_ACCOUNT_OWNER =
   0x0780aa41a8f6f88751d4ab9d6fb1a9a751269882f4cf89a79a443018d352d5d0n;
 
 describe("owner tag", () => {
-  it("R, W and both owner forms reproduce the Noir known answers", async () => {
+  it("R, W and both owner forms reproduce the known answers", async () => {
     const r = await recoveryWord(KAT_RK, 0n);
     expect(r).toBe(KAT_RECOVERY);
     expect(r).toBe(

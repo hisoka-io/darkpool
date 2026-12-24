@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Bigint model of the keystore_register and keystore_rotate statements: the leaf rules of
-// packages/circuits/shared/src/keystore.nr (register, rotate), each refusal named, plus the signer's side of the
-// low-252-bit challenge rule and the circuit input shapes.
+// docs/design/keystore.md, each refusal named, plus the signer's side of the low-252-bit challenge rule and the
+// circuit input shapes.
 import { type KsLeaf } from "./keystore";
 import {
   challengeHash,

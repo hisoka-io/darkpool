@@ -132,12 +132,12 @@ describe("keystore tags", () => {
   });
 });
 
-describe("keystore tree (parity with Noir sparse_root)", () => {
+describe("keystore tree (parity with the circuits' SparseRoot)", () => {
   it("starts at the pinned empty root", async () => {
     expect((await KeystoreTree.create()).root()).toBe(EMPTY_ROOT);
   });
 
-  it("matches the Noir sparse_root golden vector", async () => {
+  it("matches the SparseRoot golden vector", async () => {
     const empty = await KeystoreTree.create();
     expect(await rootFromPath(0x1234n, 5n, empty.path(5n))).toBe(
       0x2b0fc7781cd2f3964f19b67ac887db24c569f7341600e1467ee124d6e4c24123n,
@@ -210,7 +210,7 @@ describe("keystore tree (parity with Noir sparse_root)", () => {
   });
 });
 
-describe("keystore KAT (shared with Noir and Solidity)", () => {
+describe("keystore KAT (shared with Solidity)", () => {
   it("registration leaf, root and commitments", async () => {
     const leaf = await registered();
     expect(leaf.accountId).toBe(KAT.account);

@@ -9,7 +9,7 @@ import {CIRCUIT_DEPOSIT, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT} from "./
  * @notice Contract side of the note format (docs/design/note-format.md): Jubjub key checks, the packed
  * asset id, the capacity-tagged Poseidon2 sponge, the note core and leaf, the rule slot hash, the sender record's
  * data hash, the bound-parameters hash with each action's parameters, and the time word. Every value here MUST
- * match circuits/shared and wallets/src/note.
+ * match circuits-circom/circuits/lib and wallets/src/note.
  */
 library NoteLib {
     /// @dev BLS12-381 scalar field: Jubjub's base field.

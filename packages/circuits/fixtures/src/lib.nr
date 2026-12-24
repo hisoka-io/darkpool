@@ -533,8 +533,8 @@ fn verifies_a_ts_signature_under_a_general_key() {
     );
 }
 
-// A 2-of-3 FROST-GRUMPKIN-POSEIDON2-v1 group signature made by the TS coordinator (wallets frost-grumpkin.test.ts:
-// dealer secret p + 0x3039, signers 1 and 3, m = 0x0def). The circuit sees only the group key.
+// A 2-of-3 FROST group signature over Grumpkin, a fixed literal (dealer secret p + 0x3039, signers 1 and 3,
+// m = 0x0def). The circuit sees only the group key.
 fn frost_group_key() -> EmbeddedCurvePoint {
     EmbeddedCurvePoint {
         x: 0x11c4052a58dbe4163539f0913237fdd157512259717fe84c58d3487f80e3f0e5,

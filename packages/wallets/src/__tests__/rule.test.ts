@@ -13,7 +13,7 @@ import {
   taggedHash,
 } from "../note/index.js";
 
-// Same vectors in Noir shared rule.nr and evm note-lib.test.ts.
+// Same vectors in circuits-circom test/vectors/rule.json and evm note-lib.test.ts.
 const KAT_TIMELOCK =
   0x5df36978a49771ef95b2a8b6172d9c194d6fcb5519e34beee7a2e48b9bd10620n;
 const KAT_FULL_WIDTH =
@@ -71,7 +71,7 @@ describe("rule slot", () => {
     );
   });
 
-  it("pins every kind's carry rule, the same table as Noir rule.nr", () => {
+  it("pins every kind's carry rule", () => {
     expect(RULE_CARRY).toEqual({
       CONSUMED: 1,
       KEPT: 2,

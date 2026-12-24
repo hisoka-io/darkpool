@@ -116,7 +116,7 @@ export const CIRCUIT_ID = {
 /** The pool circuits and one side of a Kage swap (whose settle id the settlement context names). */
 export type AssemblyCircuit = keyof typeof CIRCUIT_ID | "swap";
 
-/** The pool's note tree depth (Noir `TREE_DEPTH`): every input path has this many siblings. */
+/** The pool's note tree depth (`LeanRoot(32)` in the circuits): every input path has this many siblings. */
 export const NOTE_PATH_DEPTH = 32;
 
 const U128_MAX = (1n << 128n) - 1n;

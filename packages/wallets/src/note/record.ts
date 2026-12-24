@@ -5,7 +5,7 @@ import { FR_MODULUS } from "./jubjub.js";
 import { TAG } from "./tags.js";
 
 // The 64-byte sender record every action carries as event data, bound through data_hash (MUST match evm-contracts
-// NoteLib.dataHash and the Noir sponge.nr record vector). One permutation keyed by the sender's ovk:
+// NoteLib.dataHash). One permutation keyed by the sender's ovk:
 //   (s0, s1, _) = perm([ovk, anchor, out_leaf, OUT])
 //   record = [s0, V_d.x + s1]          the payee's view key x of the payment output out_leaf
 //   filler = [s0, s1]                  no payee: the same record with payee word 0

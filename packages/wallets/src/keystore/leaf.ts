@@ -1,4 +1,5 @@
-// TS mirror of circuits/shared/src/keystore.nr's hashes and mutation rules; MUST match the Noir circuit.
+// The keystore's hashes and mutation rules. MUST match circuits-circom circuits/lib/keystore.circom,
+// keystore_register.circom and keystore_rotate.circom.
 
 import { Fr } from "../crypto/fields.js";
 import { AffinePoint, FR_MODULUS, isValidKey } from "../note/jubjub.js";

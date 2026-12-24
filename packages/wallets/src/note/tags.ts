@@ -1,5 +1,5 @@
-// Capacity-word domain tags of the note format: the top 8 bytes of keccak256(label). MUST match Noir
-// circuits/shared/src/tags.nr.
+// Capacity-word domain tags of the note format: the top 8 bytes of keccak256(label). MUST match
+// circuits-circom circuits/lib/tags.circom and evm-contracts NoteLib.
 export const TAG = {
   CORE: 0xa9d4f7b128b7a98an, // "hisoka.howl.core"
   LEAF: 0x450c025ae6a1c343n, // "hisoka.howl.leaf"

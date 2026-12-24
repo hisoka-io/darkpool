@@ -1,5 +1,6 @@
-// Off-chain copy of the keystore tree, rebuilt from the contract's (slot, leaf) events. MUST fold exactly like Noir
-// circuits/shared/src/keystore.nr sparse_root: empty leaf 0, node = Poseidon2([left, right, level]) (untagged).
+// Off-chain copy of the keystore tree, rebuilt from the contract's (slot, leaf) events. MUST fold exactly like
+// SparseRoot in circuits-circom circuits/lib/tree.circom: empty leaf 0, node = Poseidon2([left, right, level]),
+// untagged.
 
 import { poseidon2Hash } from "../crypto/Poseidon.js";
 import { Fr } from "../crypto/fields.js";
