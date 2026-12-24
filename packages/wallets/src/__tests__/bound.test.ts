@@ -38,9 +38,9 @@ const FILLER_DATA_HASH =
 const WITHDRAW_NF =
   0x0d849eeec678c38e3d84e1dfbba9e65f85cbad2be1dfb63b3b5c0ddbc5441610n;
 const KAT_CORE =
-  0x5ced81f5354a1aa066df5cc6a933a9b74de09b1252592786cc4e7e4b435a19c0n;
+  0x3ba0abc4b28e1440a7f72f5dd7aba366bbfde9a82937bd2f0bdbc878cc75bd1dn;
 const KAT_LEAF =
-  0x5a2ecf13b1b1db49652815526918a51d41d2c0f0c7eff843d1c86a3714e8d3e0n;
+  0x411f924bad29d46ecccc8c65ef23cef1c59135f75a12b8722e2cc66ecbb41251n;
 const ASSET = 0x11234567890123456789012345678901234567890n;
 const VAULT_SHARE_ASSET =
   0x0000000000000000000000015a1e000000000000000000000000000000005a1en;
@@ -54,15 +54,15 @@ const KAT = {
   feeIntentNullifier:
     "0x6381d75ae6cbe07fd9b10131e589a1584b5b16aa4966267edea48fac6df070a7",
   postingActionParams:
-    "0xd8e18e6c4bec53c3e05a3945d9d38e4d242564b1189c76506ec6b3aaf557bb69",
+    "0xc6a7a1d1dec235a06763398848cfa979ccd90562da72132b025e23d304ebb2fc",
   pairedDepositBound:
     0x1523a45c17469747233d9dbeea03347a49e81c89e0e1491413d0c56eb4bf829fn,
   feeIntentLeaf:
-    "0xed3ec713a380980ccf2975e138f50a7170146cc0bf170b872b0ef132649c2368",
+    "0x01d7f43717e3568eaf636067fa21cbd587c8a7674194cbf00044b17e543a4054",
   pairedPostingBound:
-    0x4092fa9b7c33464c71c7095acaa6e86c64e73ffa3015174523aa8763d7d215a5n,
+    0x301fc07604a3e4184bfee36e330e2ff55ee2fff5b38d0416e06a788f8b7cf5a6n,
   feeIntentPosting:
-    "0x2c766ee5d3a0ae422e3cab8be942240fd58fd8cb01eabed6b3716c32a765421e",
+    "0x9e8f882da1ddb32ceef432886394a194f7acdffd815bf03afeae0644b8ea8a99",
   feeActionParams:
     "0xff059e37264f31ff86e97ef389d11f76f07bac67b8656fecc308608e7eda278f",
   feeWithdrawBound:
@@ -76,7 +76,7 @@ const KAT = {
     split: "0xc8839dddef3a63a04b18798f0224e50c26689d0b024f335483d35aa134edbf0f",
   },
   completionActionParams:
-    "0x181662087090fe96e0d5a05e549e63ea60112b8f912cbbc376af4172c413bf55",
+    "0x8e60c06fe4c39053ad08b73741ba7fea6105c4e034bced818772fa8989fbb273",
   // cast keccak $(cast abi-encode "f(bytes32)" $(cast keccak "hisoka.howl.action.swap"))
   swapActionParams:
     "0x414cb6a30eeb7c3731d2bb7dc4bede099145e6b3077d7e22ca0c9bd8cee1ab50",
@@ -322,7 +322,7 @@ describe("bound parameters and the statement context words", () => {
     );
     expect(VAULT_SHARE_ASSET >> 224n).toBe(0n);
     expect(await leafOf(KAT_CORE, VAULT_SHARE_ASSET, 100n)).toBe(
-      0x2a66b8f9ef14d38d6623e0450613838513fa051e6fcb275abca71fe6af3ac5a3n,
+      0x545dbddaf3b194d184aca80bfcd1ffae2709b300313da0c52f2f25b5ca6d99c4n,
     );
   });
 });

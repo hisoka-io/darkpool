@@ -10,8 +10,8 @@ import {
 import { taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 
-// The note format. MUST match Noir shared/src/note.nr and keys.nr.
-export const NOTE_VERSION = 1n;
+// The note format. Fields, hashes and the version MUST match circuits-circom lib/note.circom (noteVersion()).
+export const NOTE_VERSION = 2n;
 export const NOTE_TYPE_SINGLE = 0n;
 export const NOTE_TYPE_GROUP = 1n;
 export const PARENTS_HIDDEN = 1n << 64n;

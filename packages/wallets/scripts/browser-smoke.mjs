@@ -26,8 +26,9 @@ const PKG = join(HERE, "..");
 const require = createRequire(import.meta.url);
 
 // The one fixture. Any drift here is a cross-environment parity break, which is the whole point.
+const NOTE_ENTRY = join(PKG, "dist/note/index.js");
 const NOTE = {
-  noteVersion: 1n,
+  noteVersion: (await import(NOTE_ENTRY)).NOTE_VERSION,
   assetId: 0x1234567890123456789012345678901234567890n,
   noteType: 0n,
   conditionsHash: 0n,
@@ -37,7 +38,9 @@ const NOTE = {
   parents: 0n,
   cMintX: 11n,
 };
-const NOTE_ENTRY = join(PKG, "dist/note/index.js");
+// The fixture's leaf as the circuit model gives it: a stale version in NOTE fails here, in both modes.
+const FIXTURE_LEAF =
+  "23077315608436712707326622693831799332190054664569399811580202988886055660937";
 const noteLiteral = `{ ${Object.entries(NOTE)
   .map(([k, v]) => `${k}: ${v}n`)
   .join(", ")} }`;
@@ -67,7 +70,12 @@ function findChrome() {
 const BUNDLE_ONLY = process.argv.includes("--bundle-only");
 
 async function main() {
-  const expected = BUNDLE_ONLY ? null : await nodeLeaf();
+  const expected = await nodeLeaf();
+  if (expected !== FIXTURE_LEAF) {
+    throw new Error(
+      `browser-smoke: the fixture's leaf is ${expected}, the pinned one is ${FIXTURE_LEAF}`,
+    );
+  }
 
   const esbuild = require("esbuild");
   const dir = await mkdtemp(join(tmpdir(), "howl-browser-smoke-"));
