@@ -117,23 +117,30 @@ outside review list.
 
 ## 3. Diversified addresses
 
-Anyone holding the address generation key can make address `d` of account `k` on chain `chain_id`, in its key form
-(`account_id = 0`) or in the form of a keystore account:
+Anyone holding the address generation key can make address `d` of account `k` on pool `pool` of chain `chain_id`, in
+its key form (`account_id = 0`) or in the form of a keystore account:
 
 ```
-ra_d = KDF_DIV_AK(dk, chain_id, d, account_id)          AK_d = AK + ra_d * G
-rn_d = KDF_DIV_NK(dk, chain_id, d, account_id)          NK_d = NK + rn_d * G
-rv_d = KDF_DIV_V(dk, chain_id, d, account_id)           V_d  = V  + rv_d * G
+ra_d = KDF_DIV_AK(dk, chain_id, pool, d, account_id)    AK_d = AK + ra_d * G
+rn_d = KDF_DIV_NK(dk, chain_id, pool, d, account_id)    NK_d = NK + rn_d * G
+rv_d = KDF_DIV_V(dk, chain_id, pool, d, account_id)     V_d  = V  + rv_d * G
 owner_d = H_OWNER([AK_d.x, NK_d.x, R_d])                      the format's owner formula, with the recovery word
 ```
 
-The chain and the form enter every tweak, so the key form and each account form of one index, and one index on two
-chains, are unrelated addresses: a wallet that counts `d` from 0 on every deployment never shows one tag on two
-chains, and two payers given one index in two forms compare strings that share nothing.
+The chain, the pool and the form enter every tweak, so the key form and each account form of one index, one index on
+two chains and one index on two pools of one chain are unrelated addresses: a wallet that counts `d` from 0 on every
+deployment never shows one tag on two pools, and two payers given one index in two forms compare strings that share
+nothing. `pool` is the pool's address as a field word (`poolWord`), and a derivation refuses the zero address. No
+word of an address is a word of the four-word derivation `(dk, chain_id, d, account_id)` of the same index: the
+sponge puts the number of words in its IV, so a five-word tweak is never the output of a four-word call under the same
+label, and the recovery seed, which absorbed five words in both, has the label `hisoka.howl.div.recovery.2`. The
+address string carries version 2, so a payer's wallet refuses a string of the four-word derivation by its version
+instead of paying a note no restore finds (`perPool.test.ts`, against an independent model, in
+`vectors/addresses-per-pool.json`).
 
 The address string carries `AK_d`, `NK_d.x` and `V_d.x`. The note format already says an address carries AK, NK and V;
 this design makes all three per address. An account address (a keystore owner, `docs/design/keystore.md` section 6)
-also carries `handle_d = H_HANDLE([account_id, blind_d])` with `blind_d = KDF_DIV_BLIND(dk, chain_id, d, account_id)`, and its owner
+also carries `handle_d = H_HANDLE([account_id, blind_d])` with `blind_d = KDF_DIV_BLIND(dk, chain_id, pool, d, account_id)`, and its owner
 commits to the handle instead of `AK_d`; its `AK_d` is the key its payment requests are signed with (section 10). The owner computes `v_d = v + rv_d mod Q` and the nullifier witness of section 4. The
 spend circuit sees the witness and `AK_d` exactly as it sees an undiversified key, so **diversification costs zero
 gates**.
@@ -162,12 +169,13 @@ life (the exit's payout binding); four keys let an owner bind a payout and re-bi
 records each key's message durably before it signs (`RecoveryKeyUses`) and refuses a second message under that key,
 while the same message signs again after a lost transaction.
 
-The index words are those of every other tweak plus the pool address: the key form and each account form of one
-index, one index on two chains and one index on two deployments of one chain get unrelated recovery keys. The pool
-word matters because a wallet counts `d` from 0 on every deployment, and a one-time key that signed payouts for two
-deployments would reveal enough of its chains for a forger to sign a third. The cost is that the recovery word is per
-deployment: a wallet issues an address for the pool it will be paid on, and its restore of that pool derives that
-pool's words. The address string names that pool (item `0x82`, section 10), and a payer pays it only on that pool.
+The index words are those of every other tweak: the key form and each account form of one index, one index on two
+chains and one index on two deployments of one chain get unrelated recovery keys. The pool word matters here because
+a wallet counts `d` from 0 on every deployment, and a one-time key that signed payouts for two deployments would
+reveal enough of its chains for a forger to sign a third. The whole address is per deployment: a wallet issues an
+address for the pool it will be paid on, and its restore of that pool derives that pool's points and words. A word
+derived for one pool is never handed out under another pool's name: the recovery words, a recovery table and a group's
+closed words each refuse an index of another pool. The address string names that pool (item `0x82`, section 10), and a payer pays it only on that pool.
 The per-deployment pool word is decided and freezes with the format.
 
 A wallet derives every `R_d` from the seed alone, so a seed-only restore rebuilds every owner. Viewing and generation
@@ -189,7 +197,7 @@ since the nullifier needs only `nk` and the address index: the held note shows t
 held as `OWNER_UNCONFIRMED` and followed in turn, and every other output of that spend is held as
 `UNCONFIRMED_SPEND_OUTPUT`, so every note the seed restore places has a row in the viewing restore. A viewing restore
 refuses a table of another pool or chain (`recoveryTable.test.ts`). A group address carries a closed word,
-`R_d = H_RECOVERY([KDF_GROUP_RECOVERY(dk_g, chain_id, d, 0), 0])`: a hash output that is no signature key, so the
+`R_d = H_RECOVERY([KDF_GROUP_RECOVERY(dk_g, chain_id, pool, d, 0), 0])`: a hash output that is no signature key, so the
 hash exit does not open for group notes, while anyone holding the group's `dk` rebuilds the owner. Group notes leave
 by the main door in this format; before the mainnet format freeze, a group address binds its payout inside `R_d` to
 a Safe its members hold. A wallet that logs
@@ -309,9 +317,9 @@ unique among landed transactions. The tree keys each transaction's ephemerals of
 tau_out = KDF_TX_OUT(ovk, nf_0)        payment output j: eph = KDF_OUT_EPH(tau_out, j, V_d.x of its payee)
 tau_int = KDF_TX_INT(int, nf_0)        change output j:  eph = KDF_INT_EPH(tau_int, j)
                                        account change j: blind = KDF_INT_BLIND(tau_int, j)
-deposit (no input):                    eph = KDF_DEPOSIT_EPH(int, chain_id, device_lane, counter)
+deposit (no input):                    eph = KDF_DEPOSIT_EPH(int, chain_id, pool, device_lane, counter)
 adaptor posting, core k:               eph = KDF_ADAPTOR_POSTING_EPH(tau_int, k)
-payee posting (no input):              eph = KDF_PAYEE_POSTING_EPH(int, chain_id, device_lane, counter)
+payee posting (no input):              eph = KDF_PAYEE_POSTING_EPH(int, chain_id, pool, device_lane, counter)
 ```
 
 The two posting derivations are decided and freeze with the format.
@@ -340,7 +348,9 @@ and the payee` checks both cases.
 - **Two devices on one seed.** Two devices derive the same payment ephemeral only if they spend the same `nf_0` to the
   same payee, and only one of those transactions can land. Change ephemerals repeat only across attempts that spend
   the same input, and only the wallet itself unwraps those.
-- **Deposits.** A deposit spends nothing, so its ephemeral comes from a counter in a per-device lane. Each device enrols
+- **Deposits.** A deposit spends nothing, so its ephemeral comes from a counter in a per-device lane. Lanes and
+  counters start at 0 on every pool, and the ephemeral absorbs the chain and the pool, so one lane and counter on two
+  pools give unrelated self tags, content keys and nullifiers. Each device enrols
   a small lane index once through PSS. It then deposits on its own lane offline, and a restore scans lanes and counters
   up to a gap limit. Two devices that share a lane and reuse a counter publish the same self tag (`eph_pub.x`) on two
   deposits, which links those two deposits for every observer. Lane enrolment is what prevents it.
@@ -361,8 +371,15 @@ and the payee` checks both cases.
   fresh restore scan at least `MAX_REQUEST_LIFETIME` after the first restore: by then every request of the wiped
   device is paid, and so found, or can no longer be paid, and a counter issued again links nothing. Anyone can still prove a core
   for a payee's public keys under an ephemeral of their own; the payee's wallet does not derive it and never counts it.
-- **Settlements.** A Kage settlement spends one note of each party and mints six notes in one action: each side's
-  change, received and fee note, the first side's three first. Each party proves its own side and derives its own
+- **Settlements.** A side publishes its fee's tag, the solver address's `V_d.x`, for a zero fee too. The swap assembler
+  therefore refuses a solver address its own spending key issued on the pool (`issuedAddressWithTag`: every index of
+  the restore window, in the key form and each account form, one keyed hash and one fixed-base multiplication a form,
+  about half a millisecond each), and a trader without a solver pays its zero fee to a `throwawayPayee`, three fresh
+  random points nobody holds. The refusal reaches what that one spending key issues inside the window the caller
+  states: an address of another account of the same phrase, an address of a group the trader is a member of, and an
+  index past a window stated too low are each taken as a solver's, so a client that holds several accounts or groups
+  checks the solver address against each of them before it assembles a side. A Kage settlement spends one note of each party and mints six notes in one action:
+  each side's change, received and fee note, the first side's three first. Each party proves its own side and derives its own
   notes from the nullifier of the note it spends (`settleSide`): its two self notes
   under its `tau_int`, its fee under its `tau_out` with the solver's `V_d.x`, and a sender record that names the fee's
   payee, which it signs in its bound hash and the module emits. A restore reads the settlement once for each nullifier of it that
@@ -552,7 +569,7 @@ proves on its own keeps the stolen-key property whole.
 ## 10. Addresses, registries and inboxes
 
 **hiso address.** `hiso1` followed by bech32m (BIP 350, without BIP 173's length limit, as ZIP 316 does) over
-`version || chain_id || items`: version 1 in one byte, the chain id in 8 bytes, then items `type (1 byte) ||
+`version || chain_id || items`: version 2 in one byte, the chain id in 8 bytes, then items `type (1 byte) ||
 length (1 byte) || value` with types strictly ascending (`encodeAddress`, `decodeAddress`):
 
 | type   | item                                            | bytes |
@@ -570,14 +587,16 @@ Item `0x82` is decided and freezes with the format.
 Types `0x80` to `0xff` are must-understand (the ZIP 316 shape): a wallet that meets one it does not know refuses the
 address, so an address that asks for a behaviour such as an expiry is never paid by a wallet that would ignore it.
 Unknown types below `0x80` are skipped and kept, so the string re-encodes exactly. The decoder accepts only the
-string its encoder writes: a wrong prefix, a bad checksum, mixed case, another version, an `NK.x` or `V.x` that is the
+string its encoder writes: a wrong prefix, a bad checksum, mixed case, another version (version 1 named addresses
+of the four-word derivation of section 3), an `NK.x` or `V.x` that is the
 x of no point of the key curve (for both owner kinds), an authority x of p or more, a zero field or chain id, or items out of
 order are refused with a typed reason. A string of the removed `hiso_` and `hisopub_` formats is refused by its prefix
 before any parse. A payer also refuses an address for another chain, for another pool or past its expiry
 (`assertPayable`). The recovery word and the pool are required and must-understand: a payer that ignored the word
 would compute an owner nobody can spend, and one that ignored the pool could pay a note the payee's wallet never
-counts, so a string without either, or with a zero word or pool, is refused. A group address names a pool too, though
-its closed word is the same on every pool. A key address is 167 bytes (279 characters), an account address 201 (333).
+counts, since every item of the string is derived for that pool, so a string without either, or with a zero word or
+pool, is refused. A group address names its pool the same way, and its points and closed word are that pool's. A key
+address is 167 bytes (279 characters), an account address 201 (333).
 
 **Payment requests.** A payee that hands a payer a posted core signs the core and the posting's terms (asset,
 minimum value, refund address, expiry) with a request id and the chain under `AK_d` (`signPaymentRequest`), over
@@ -718,7 +737,7 @@ re-derives (`assembleDeposit`), so no self note lands where neither side's resto
 | `sk_root`                                                        | seed              | BIP-39 phrase or the EIP-712 login signature                                                                |
 | account roots, `ask`, `nk`, `v`, `dk`, `int`, `ovk`              | seed              | `SeedRoot.account(k)`                                                                                       |
 | which accounts exist                                             | seed + chain      | account scan, gap 1                                                                                         |
-| address points, tweaks, blinds, `v_d`, the mod-q witness         | seed              | `deriveAddress`, `addressNullifierScalar`                                                                   |
+| address points, tweaks, blinds, `v_d`, the mod-q witness         | seed + pool       | `deriveAddress`, `addressNullifierScalar`, keyed by the history's chain and pool                            |
 | which addresses were used, and their kind (key or account)       | seed + chain      | address scan; the owner names the kind and the account                                                      |
 | received payments, value, memo                                   | seed + chain      | tag `V_d.x`, CEK unwrapped with `v_d`, owner checked against the address (Janus)                            |
 | crossed or unopenable rows under the wallet's tags               | seed + chain      | held apart (`heldApart`), never a balance                                                                   |
@@ -744,6 +763,10 @@ re-derives (`assembleDeposit`), so no self note lands where neither side's resto
 | which device holds which deposit lane                            | PSS only          | the chain shows a lane from its first landed deposit on                                                     |
 | payment attempts built before the transaction landed             | PSS only          | `PaymentAttemptLog` over a durable `PaymentAttemptStore`; the chain has only what landed                    |
 | payment request and invoice ids issued                           | PSS only          | signed off chain; a paid invoice's id comes back in its payment's memo                                      |
+
+A restore reads one pool's history and derives that pool's addresses and lane ephemerals from the seed, so one phrase
+restores each pool it was used on from that pool's logs, and a history read under another pool's address finds
+nothing (`perPool.test.ts`).
 
 After a restore the wallet resumes each family past what it found: `nextAddress` for addresses and the next `n` past
 the highest registration found. Deposit lanes resume only where their counter store survived (PSS reachable, or the
@@ -808,7 +831,7 @@ its own string, and the auditor reads it with a viewer that takes only that stri
 | one transaction      | `hisotxk`   | the anchor nullifier, `tau_out`, `tau_int`, each payment's position and payee `V_d.x`        | that transaction's change, completed partial notes and each payment whose payee address it knows   |
 | one note             | `hisonotek` | the note's content key and leaf index                                                        | that note                                                                                          |
 
-Each string is bech32m over `version || fields` in lower case under its own prefix, so no export decodes as another
+Each string is bech32m over `version || fields` (version 2, which came with the recovery words of section 3) in lower case under its own prefix, so no export decodes as another
 kind or as a payment address. Each export has one string: the decoder refuses upper case, another version, a trailing
 byte, a field of p or more, a point off the key curve, a zero chain id or pool, a count, window or payee list past its
 bound, a repeated account id, a view scalar that does not open its address or is the larger of the two that do, and

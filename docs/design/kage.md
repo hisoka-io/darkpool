@@ -10,7 +10,8 @@ Code:
 - circom: `packages/circuits-circom/circuits/kage_side.circom` (the side statement) over the shared library in
   `circuits/lib/` (`spend.circom`, `mint.circom`, `schnorr.circom`); its main is `circuits/main/kage_side.circom`.
 - TypeScript: `packages/prover/src/provers/kage/swapSide.ts` (`proveSwapSide`), the order and its checks in
-  `packages/wallets/src/tx/settle.ts` (`SwapOrder`, `assertSwapOrder`), the side assembler `assembleSwapSide` in
+  `packages/wallets/src/tx/settle.ts` (`SwapOrder`, `assertSwapOrder`, `encodeSwapOrder`, `decodeSwapOrder`), the
+  side assembler `assembleSwapSide` in
   `packages/wallets/src/tx/assemble.ts`, the leg and message hashes in `packages/wallets/src/note/`.
 - Solidity: `kage/KageSettlement.sol` (the module), `verifiers/KageSideVerifier.sol` (generated), the pair path
   `DarkPool.settlePair` in `libraries/DarkPoolModules.sol`, `interfaces/IDarkPoolPairSettlement.sol`, and the pair
@@ -80,6 +81,39 @@ the salt, the expiry, the taker's nullifier and the x of the compliance key. A m
 names the taker's nullifier as its partner. A taker's side names no partner unless the taker asks for one, so any
 holder of the order can fill it; a maker's side with a partner settles with that taker only. A side built from an
 order never outlives the order.
+
+**The order as a string.** The taker hands the order on as one string (`encodeSwapOrder`), `hisoswap1` followed by
+bech32m (BIP 350, without the length limit, as the address string) over 229 bytes at fixed widths:
+
+| field             | bytes |
+| ----------------- | ----: |
+| version, 1        |     1 |
+| chain id          |     8 |
+| pool              |    20 |
+| give asset id     |    32 |
+| give value        |    16 |
+| want asset id     |    32 |
+| want value        |    16 |
+| salt              |    32 |
+| expiry, seconds   |     8 |
+| taker's nullifier |    32 |
+| compliance key x  |    32 |
+
+The maker's wallet reads it for the pool it settles on and its own proof time (`decodeSwapOrder`) and accepts only the
+string the encoder writes for an order the side statement takes, in lower case, so an order has one spelling. Each
+refusal has a typed reason: another prefix, a mistyped or corrupted string (the bech32m checksum; any single changed
+character is caught), upper or mixed case, another
+version, a payload of another length (a cut string, or one with anything after the last field), a field outside its
+range (an asset id of 2^232 or more, a zero value, a salt or nullifier that is zero or not below the field modulus,
+one asset on both legs), a compliance key x that is the x of no key of the prime-order subgroup, another chain,
+another pool, and an order past its expiry. The proof time is a uint64: a reader that passes none is refused, since
+a missing time compares as before every expiry. The string holds the salt, so whoever reads it can recognise the fill on
+chain and, while the taker's side names no partner, fill it: it travels over a channel only the two traders and
+their solver read. `decoders.test.ts` checks both this decoder and the address decoder by property.
+
+**The solver address.** A side publishes its fee's tag for a zero fee too, so the assembler refuses a solver address
+its own spending key issued on the pool, and a swap without a solver pays its zero fee to a throwaway payee
+(key-tree section 6).
 
 Each party signs its own bound hash (note-format section 7), with:
 
