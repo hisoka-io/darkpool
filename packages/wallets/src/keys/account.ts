@@ -3,11 +3,11 @@ import {
   type AffinePoint,
   challenge,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   add,
   assertValidKey,
   fixedBase,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import {
   accountNullifierScalar,
   addressHandle,
@@ -663,7 +663,7 @@ export class SpendingKey {
       );
       const R = await fixedBase(nonce);
       const e = await challenge(R, AK, message);
-      const z = (nonce + e * askD) % GRUMPKIN_ORDER;
+      const z = (nonce + e * askD) % JUBJUB_ORDER;
       if (z !== 0n) return { AK, R, z };
     }
     throw new KeyTreeError(

@@ -1,6 +1,6 @@
 export * from "./tags.js";
 export * from "./sponge.js";
-export * from "./grumpkin.js";
+export * from "./jubjub.js";
 export * from "./note.js";
 export * from "./message.js";
 export * from "./cipher.js";

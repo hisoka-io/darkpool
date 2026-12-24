@@ -1,7 +1,7 @@
 import { poseidon2Permutation } from "../crypto/Poseidon.js";
 import { Fr } from "../crypto/fields.js";
 import { concat, keccak256, toBeHex } from "ethers";
-import { FR_MODULUS } from "./grumpkin.js";
+import { FR_MODULUS } from "./jubjub.js";
 import { TAG } from "./tags.js";
 
 // The 64-byte sender record every action carries as event data, bound through data_hash (MUST match evm-contracts

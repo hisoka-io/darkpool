@@ -13,7 +13,7 @@
  * does not match, so a substituted word never reaches an owner check.
  */
 import { getAddress, getBytes, toBeHex } from "ethers";
-import { FR_MODULUS } from "../note/grumpkin.js";
+import { FR_MODULUS } from "../note/jubjub.js";
 import {
   type AddressIndex,
   KeyTreeError,

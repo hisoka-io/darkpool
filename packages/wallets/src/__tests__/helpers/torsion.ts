@@ -1,4 +1,4 @@
-import { type AffinePoint, FR_MODULUS } from "../../note/grumpkin.js";
+import { type AffinePoint, FR_MODULUS } from "../../note/jubjub.js";
 
 /** The point of order 2: on the curve, outside the prime-order subgroup. */
 export const ORDER_TWO: AffinePoint = { x: FR_MODULUS - 1n, y: 0n };

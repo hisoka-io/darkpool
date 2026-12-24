@@ -48,10 +48,10 @@ import { modOrder } from "../keys/curve";
 import {
   fixedBase,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
-  GrumpkinError,
+  JUBJUB_ORDER,
+  JubjubError,
   pointFromX,
-} from "../note/grumpkin";
+} from "../note/jubjub";
 import {
   ExportScopeError,
   planRevocation,
@@ -348,7 +348,7 @@ async function offCurveX(): Promise<bigint> {
     try {
       await pointFromX(x);
     } catch (err) {
-      if (err instanceof GrumpkinError) return x;
+      if (err instanceof JubjubError) return x;
       throw err;
     }
 }
@@ -677,7 +677,7 @@ describe("auditor exports", () => {
 
     it("carries the smaller of the two view scalars that open its address, and the other string is refused", async () => {
       const { vd } = exports.address.key;
-      const other = GRUMPKIN_ORDER - vd;
+      const other = JUBJUB_ORDER - vd;
       expect(canonicalViewScalar(other)).toBe(vd);
       expect(vd < other && other < FR_MODULUS).toBe(true);
       expect((await fixedBase(other)).x).toBe(s.a[0].address.viewX);
@@ -914,7 +914,7 @@ describe("auditor exports", () => {
       await refused(decodeExport(forged), "MISMATCH", /as its encoder writes/);
     });
 
-    it("refuses a zero chain or pool, a point off Grumpkin and a field of p or more in every kind", async () => {
+    it("refuses a zero chain or pool, a point off Jubjub and a field of p or more in every kind", async () => {
       const inc = await encodeExport(incoming);
       const p = be(FR_MODULUS, 32);
       const offCurve = be(await offCurveX(), 32);
@@ -952,7 +952,7 @@ describe("auditor exports", () => {
       );
       // A multiple of the group order is an element of Fr and no scalar.
       for (const k of [1n, 2n, 8n]) {
-        const zero = be(k * GRUMPKIN_ORDER, 32);
+        const zero = be(k * JUBJUB_ORDER, 32);
         await refused(
           decodeExport(forge(fullText, 69, zero)),
           "FIELD",
@@ -971,7 +971,7 @@ describe("auditor exports", () => {
         await refused(
           encodeExport({
             ...full,
-            fvk: { ...full.fvk, nk: k * GRUMPKIN_ORDER },
+            fvk: { ...full.fvk, nk: k * JUBJUB_ORDER },
           }),
           "FIELD",
           /nk must be/,

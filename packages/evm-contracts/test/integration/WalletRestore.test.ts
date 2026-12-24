@@ -9,7 +9,7 @@ import {
   proveTransfer,
   proveWithdraw,
 } from "@hisoka/prover";
-import { GRUMPKIN_ORDER, FR_MODULUS } from "@hisoka/wallets/note";
+import { JUBJUB_ORDER, FR_MODULUS } from "@hisoka/wallets/note";
 import { KeystoreTree, leafHash, NOW_GRID } from "@hisoka/wallets/keystore";
 import {
   addressGenerationKey,
@@ -582,7 +582,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
         bob.spending.fullViewingKey.dk,
         keyAt(dw),
       );
-      if (bob.spending.fullViewingKey.nk + rn >= GRUMPKIN_ORDER) break;
+      if (bob.spending.fullViewingKey.nk + rn >= JUBJUB_ORDER) break;
     }
     expect(dw < SCAN_GAP.address, "a wrapping address inside the gap").to.equal(
       true,
@@ -617,7 +617,7 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
       recipient: ethers.Wallet.createRandom().address,
       intentHash: ZERO_INTENT,
     });
-    expect(a.witness.spender.nk).to.equal(sum % GRUMPKIN_ORDER);
+    expect(a.witness.spender.nk).to.equal(sum % JUBJUB_ORDER);
     expect(a.witness.spender.nk).to.not.equal(sum % FR_MODULUS);
     await withdraw(bob, payment, 120n);
     expect(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FR_MODULUS, GENERATOR, fixedBase, pointFromX } from "../note/grumpkin";
+import { FR_MODULUS, GENERATOR, fixedBase, pointFromX } from "../note/jubjub";
 import { deriveAddress } from "../keys/account";
 import {
   ADDRESS_ITEM,
@@ -14,7 +14,7 @@ import {
   encodeAddress,
   encodeBech32m,
   incomingViewingKey,
-  isGrumpkinX,
+  isJubjubX,
   type PaymentAddress,
   SpendingKey,
 } from "../keys";
@@ -291,7 +291,7 @@ describe("payment address string", () => {
         [offCurve, /not the x of a Jubjub point/],
         [offSubgroup, /outside the prime-order subgroup/],
       ] as const) {
-        expect(await isGrumpkinX(badX)).toBe(false);
+        expect(await isJubjubX(badX)).toBe(false);
         for (const bad of [
           { ...address, nkX: badX },
           { ...address, viewX: badX },

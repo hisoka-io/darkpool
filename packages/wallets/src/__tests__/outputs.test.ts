@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fixedBase } from "../note/grumpkin";
+import { fixedBase } from "../note/jubjub";
 import { accountOwner, addressHandle, keyOwner } from "../note/note";
 import { deriveAddress } from "../keys/account";
 import {

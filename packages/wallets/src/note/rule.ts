@@ -1,5 +1,5 @@
 import { Fr } from "../crypto/fields.js";
-import { FR_MODULUS } from "./grumpkin.js";
+import { FR_MODULUS } from "./jubjub.js";
 import { taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 

@@ -2,7 +2,7 @@ import { Fr } from "../crypto/fields";
 import { describe, expect, it } from "vitest";
 import { TAG } from "../note/tags";
 import { taggedHash } from "../note/sponge";
-import { FR_MODULUS } from "../note/grumpkin";
+import { FR_MODULUS } from "../note/jubjub";
 import { deriveAddress } from "../keys/account";
 import {
   addressGenerationKey,

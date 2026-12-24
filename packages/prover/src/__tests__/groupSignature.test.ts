@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeGrumpkinMessage } from "@hisoka/wallets/frost";
+import { encodeJubjubMessage } from "@hisoka/wallets/frost";
 import {
   actionMessage,
   keyCommit,
@@ -9,7 +9,7 @@ import {
   nextLeaf,
   registrationLeaf,
 } from "@hisoka/wallets/keystore";
-import { fixedBase, GRUMPKIN_ORDER } from "@hisoka/wallets/note";
+import { fixedBase, JUBJUB_ORDER } from "@hisoka/wallets/note";
 import { localFrostSign, runLocalGroupDkg } from "@hisoka/wallets/unsafe-sim";
 import { circuitArtifacts } from "../circom/artifacts.js";
 import {
@@ -44,7 +44,7 @@ describe("a FROST group signature in the keystore circuit", () => {
       nextLeaf(KeystoreOp.Recover, leaf, NOW, newCommit),
     );
     const newRoot = await tree.set(SLOT, recovered);
-    const message = encodeGrumpkinMessage(
+    const message = encodeJubjubMessage(
       await actionMessage({
         chainId: CHAIN,
         op: KeystoreOp.Recover,
@@ -80,7 +80,7 @@ describe("a FROST group signature in the keystore circuit", () => {
       const { values } = await witness(z, R);
       expect(values[ROOT_WORDS.old]).toBe(oldRoot);
       expect(values[ROOT_WORDS.new]).toBe(newRoot);
-      await expect(witness((z + 1n) % GRUMPKIN_ORDER, R)).rejects.toThrow(
+      await expect(witness((z + 1n) % JUBJUB_ORDER, R)).rejects.toThrow(
         /SchnorrVerify/,
       );
     }

@@ -87,7 +87,7 @@ import {
 } from "@hisoka/wallets/threshold";
 import {
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   fixedBase,
   isOnCurve,
   isValidKey,
@@ -1168,7 +1168,7 @@ export async function resolveComplianceKey(
   if (rawSk <= 0n) {
     throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY must be positive.");
   }
-  const sk = rawSk % GRUMPKIN_ORDER;
+  const sk = rawSk % JUBJUB_ORDER;
   if (sk === 0n) {
     throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY reduces to zero.");
   }

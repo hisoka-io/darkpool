@@ -8,13 +8,13 @@ import {
   ecdhX,
   fixedBase,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   mul,
   pointFromX,
   SCHNORR_NONCE_TAG,
   schnorrVerify,
-} from "../note/grumpkin";
-import { FROST_TAG, FROST_TAG_LABELS } from "../frost/ciphersuites/grumpkin";
+} from "../note/jubjub";
+import { FROST_TAG, FROST_TAG_LABELS } from "../frost/ciphersuites/jubjub";
 import { DLEQ_NONCE_TAG, DLEQ_TAG } from "../threshold/decrypt";
 import {
   accountNullifierScalar,
@@ -143,8 +143,8 @@ function nobleMulBase(k: bigint): AffinePoint {
 function nobleSumBase(a: bigint, b: bigint): AffinePoint {
   const base = jubjub.ExtendedPoint.BASE;
   const { x, y } = base
-    .multiply(a % GRUMPKIN_ORDER)
-    .add(base.multiply(b % GRUMPKIN_ORDER))
+    .multiply(a % JUBJUB_ORDER)
+    .add(base.multiply(b % JUBJUB_ORDER))
     .toAffine();
   return { x: y, y: x };
 }
@@ -164,18 +164,18 @@ describe("key tree", () => {
       FR_MODULUS - 1n,
       FR_MODULUS,
       FR_MODULUS + 5n,
-      GRUMPKIN_ORDER - 1n,
-      GRUMPKIN_ORDER + 1n,
+      JUBJUB_ORDER - 1n,
+      JUBJUB_ORDER + 1n,
       GOLDEN.ask,
     ]) {
       expect(await mulBaseModOrder(k, "k")).toEqual(
-        nobleMulBase(k % GRUMPKIN_ORDER),
+        nobleMulBase(k % JUBJUB_ORDER),
       );
     }
-    await expect(mulBaseModOrder(GRUMPKIN_ORDER, "k")).rejects.toThrow(
+    await expect(mulBaseModOrder(JUBJUB_ORDER, "k")).rejects.toThrow(
       /zero modulo the group order/,
     );
-    expect(modOrder(-1n)).toBe(GRUMPKIN_ORDER - 1n);
+    expect(modOrder(-1n)).toBe(JUBJUB_ORDER - 1n);
   });
 
   it("label registry: every label, name and tag is distinct, non-zero and clear of the note format's tags", () => {
@@ -274,7 +274,7 @@ describe("key tree", () => {
       const { rn } = await addressTweaks(fvk.dk, K(d));
       const witness = await addressNullifierScalar(fvk, K(d));
       expect(witness).toBe(accountNullifierScalar(fvk.nk, rn));
-      expect(witness < GRUMPKIN_ORDER).toBe(true);
+      expect(witness < JUBJUB_ORDER).toBe(true);
       const issued = await deriveAddress(
         gen,
         spending.recovery(TEST_POOL),
@@ -341,15 +341,15 @@ describe("key tree", () => {
   });
 
   it("a scalar at or above L is proven by its residue, which is an element of Fr", async () => {
-    for (const s of [GRUMPKIN_ORDER + 5n, FR_MODULUS - 1n, FR_MODULUS + 5n]) {
+    for (const s of [JUBJUB_ORDER + 5n, FR_MODULUS - 1n, FR_MODULUS + 5n]) {
       const w = xOnlyScalar(s, "s");
-      expect(w).toBe(s % GRUMPKIN_ORDER);
+      expect(w).toBe(s % JUBJUB_ORDER);
       expect(w < FR_MODULUS).toBe(true);
       expect(await fixedBase(w)).toEqual(await mulBaseModOrder(s, "s"));
     }
     expect(xOnlyScalar(12345n, "s")).toBe(12345n);
-    expect(xOnlyScalar(GRUMPKIN_ORDER + 7n, "s")).toBe(7n);
-    expect(() => xOnlyScalar(GRUMPKIN_ORDER, "s")).toThrow(/zero modulo/);
+    expect(xOnlyScalar(JUBJUB_ORDER + 7n, "s")).toBe(7n);
+    expect(() => xOnlyScalar(JUBJUB_ORDER, "s")).toThrow(/zero modulo/);
   });
 
   it("two addresses share no item: across indexes, forms, accounts, chains and pools no point, handle, owner or difference of points repeats", async () => {
@@ -642,7 +642,7 @@ describe("key tree", () => {
     ).toBe(true);
     const avk = await addressViewingKey(ivk, issued);
     for (const candidate of [...bigints(fvk), ...bigints(avk)]) {
-      if (candidate === 0n || candidate >= GRUMPKIN_ORDER) continue;
+      if (candidate === 0n || candidate >= JUBJUB_ORDER) continue;
       const point = await mulBaseModOrder(candidate, "candidate");
       expect(samePoint(point, issued.address.authority)).toBe(false);
       expect(samePoint(point, fvk.AK)).toBe(false);
@@ -687,7 +687,7 @@ describe("key tree", () => {
           .address.authority,
       );
       expect(sig.AK).toEqual(await mulBaseModOrder(GOLDEN.ask + ra, "ask_d"));
-      expect(sig.z > 0n && sig.z < GRUMPKIN_ORDER).toBe(true);
+      expect(sig.z > 0n && sig.z < JUBJUB_ORDER).toBe(true);
       const e = await challenge(sig.R, sig.AK, 0x5eedn);
       expect(
         await subPoints(await fixedBase(sig.z), await mul(sig.AK, e)),
@@ -717,9 +717,9 @@ describe("key tree", () => {
     const inv = (x: bigint): bigint => {
       let result = 1n;
       let b = modOrder(x);
-      for (let e = GRUMPKIN_ORDER - 2n; e > 0n; e >>= 1n) {
-        if (e & 1n) result = (result * b) % GRUMPKIN_ORDER;
-        b = (b * b) % GRUMPKIN_ORDER;
+      for (let e = JUBJUB_ORDER - 2n; e > 0n; e >>= 1n) {
+        if (e & 1n) result = (result * b) % JUBJUB_ORDER;
+        b = (b * b) % JUBJUB_ORDER;
       }
       return result;
     };
@@ -774,13 +774,11 @@ describe("key tree", () => {
         ).toBe(false);
       break;
     }
-    expect(tweakResponse(GRUMPKIN_ORDER - 1n, 1n, 1n)).toBeNull();
-    expect(tweakResponse(2n * GRUMPKIN_ORDER - 6n, 2n, 3n)).toBeNull();
+    expect(tweakResponse(JUBJUB_ORDER - 1n, 1n, 1n)).toBeNull();
+    expect(tweakResponse(2n * JUBJUB_ORDER - 6n, 2n, 3n)).toBeNull();
     expect(tweakResponse(0n, 0n, 1n)).toBeNull();
-    expect(tweakResponse(GRUMPKIN_ORDER - 1n, 0n, 1n)).toBe(
-      GRUMPKIN_ORDER - 1n,
-    );
-    expect(tweakResponse(GRUMPKIN_ORDER + 4n, 1n, 3n)).toBe(7n);
+    expect(tweakResponse(JUBJUB_ORDER - 1n, 0n, 1n)).toBe(JUBJUB_ORDER - 1n);
+    expect(tweakResponse(JUBJUB_ORDER + 4n, 1n, 3n)).toBe(7n);
   });
 
   it("draws request ids, swap salts and group secrets across the whole field, never zero or out of range", () => {
@@ -792,7 +790,7 @@ describe("key tree", () => {
   });
 
   it("never answers for a raw group key: a zero tweak is refused, so no request or posting is signed under it", () => {
-    for (const ra of [0n, GRUMPKIN_ORDER, 2n * GRUMPKIN_ORDER])
+    for (const ra of [0n, JUBJUB_ORDER, 2n * JUBJUB_ORDER])
       expect(() => tweakResponse(1n, 1n, ra)).toThrow(KeyTreeError);
   });
 

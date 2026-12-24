@@ -2,12 +2,12 @@ import {
   type AffinePoint,
   assertValidPoint,
   FR_MODULUS,
-  GrumpkinError,
+  JubjubError,
   pointFromX,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import { accountOwner, authorityWord, keyOwner } from "../note/note.js";
 import { Bech32mError, decodeBech32m, encodeBech32m } from "./bech32m.js";
-import { isGrumpkinX } from "./curve.js";
+import { isJubjubX } from "./curve.js";
 import { getAddress } from "ethers";
 
 /**
@@ -181,7 +181,7 @@ async function assertNamesPoint(name: string, x: bigint): Promise<void> {
   try {
     await pointFromX(x);
   } catch (err) {
-    if (err instanceof GrumpkinError)
+    if (err instanceof JubjubError)
       throw new AddressDecodeError(
         "POINT",
         `${name} is not the x of a Jubjub point: ${err.message}`,
@@ -211,7 +211,7 @@ export async function encodeAddress(address: PaymentAddress): Promise<string> {
     ["V.x", address.viewX],
   ] as const) {
     fieldItem(name, x);
-    if (!(await isGrumpkinX(x)))
+    if (!(await isJubjubX(x)))
       throw new AddressEncodeError(`${name} is not the x of a Jubjub point`);
   }
   const items: Array<[number, Uint8Array]> = [
@@ -384,7 +384,7 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
       required(ADDRESS_ITEM.AUTHORITY, "authority key"),
     );
   } catch (err) {
-    if (err instanceof GrumpkinError)
+    if (err instanceof JubjubError)
       throw new AddressDecodeError("POINT", `authority key: ${err.message}`);
     throw err;
   }

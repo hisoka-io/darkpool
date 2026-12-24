@@ -1,4 +1,4 @@
-// FROST-GRUMPKIN-POSEIDON2-v1: the RFC 9591 ciphersuite behind every note spend, over Jubjub's prime-order subgroup.
+// FROST-JUBJUB-POSEIDON2-v1: the RFC 9591 ciphersuite behind every note spend, over Jubjub's prime-order subgroup.
 // The challenge (H2) is note `challenge`, the scalar the circuits' signature check multiplies by, so a t-of-n group
 // signature verifies in-circuit exactly like a single-signer one. Jubjub has cofactor 8: every received key, share and
 // commitment passes `isValidElement` (prime-order subgroup, not the identity) before it is hashed or multiplied.
@@ -12,12 +12,12 @@ import {
   AffinePoint,
   FR_MODULUS,
   GENERATOR,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   challenge,
-  hashToGrumpkinScalar,
+  hashToJubjubScalar,
   isOnCurve,
   isValidKey,
-} from "../../note/grumpkin.js";
+} from "../../note/jubjub.js";
 import { taggedHash } from "../../note/sponge.js";
 
 // Capacity-word tags, the top 8 bytes of keccak256(label). Off-circuit only.
@@ -39,17 +39,17 @@ export const FROST_TAG_LABELS: Record<keyof typeof FROST_TAG, string> = {
   TRANSCRIPT: "hisoka.howl.gjkr.transcript",
 };
 
-export class GrumpkinFrostError extends Error {
+export class JubjubFrostError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "GrumpkinFrostError";
+    this.name = "JubjubFrostError";
   }
 }
 
 const Point = jubjub.ExtendedPoint;
 
 // A point is (x, y) = (Edwards y, Edwards x), so the identity is (1, 0).
-export const GRUMPKIN_IDENTITY: AffinePoint = { x: 1n, y: 0n };
+export const JUBJUB_IDENTITY: AffinePoint = { x: 1n, y: 0n };
 
 const isIdentity = (p: AffinePoint): boolean => p.x === 1n && p.y === 0n;
 
@@ -58,7 +58,7 @@ const hex = (p: AffinePoint): string =>
 
 function toProjective(p: AffinePoint, role: string): ExtPointType {
   if (!isOnCurve(p))
-    throw new GrumpkinFrostError(`${role} ${hex(p)} is not on Jubjub`);
+    throw new JubjubFrostError(`${role} ${hex(p)} is not on Jubjub`);
   return Point.fromAffine({ x: p.y, y: p.x });
 }
 
@@ -68,22 +68,22 @@ function toAffinePoint(p: ExtPointType): AffinePoint {
 }
 
 function assertGroupKey(p: AffinePoint, role: string): void {
-  if (isIdentity(p)) throw new GrumpkinFrostError(`${role} is the identity`);
+  if (isIdentity(p)) throw new JubjubFrostError(`${role} is the identity`);
   toProjective(p, role);
   if (!isValidKey(p))
-    throw new GrumpkinFrostError(
+    throw new JubjubFrostError(
       `${role} ${hex(p)} is outside the prime-order subgroup`,
     );
 }
 
 const modQ = (k: bigint): bigint =>
-  ((k % GRUMPKIN_ORDER) + GRUMPKIN_ORDER) % GRUMPKIN_ORDER;
+  ((k % JUBJUB_ORDER) + JUBJUB_ORDER) % JUBJUB_ORDER;
 
 // RFC 9591 section 3 SerializeScalar analogue for the message: one big-endian Fr element in exactly 32 bytes,
 // so the signed bytes and the circuit's field input are the same value.
 export function encodeMessage(m: bigint): Uint8Array {
   if (m < 0n || m >= FR_MODULUS)
-    throw new GrumpkinFrostError(
+    throw new JubjubFrostError(
       "signed message must be an element of BLS12-381 Fr",
     );
   const out = new Uint8Array(32);
@@ -97,13 +97,13 @@ export function encodeMessage(m: bigint): Uint8Array {
 
 export function decodeMessage(msg: Uint8Array): bigint {
   if (msg.length !== 32)
-    throw new GrumpkinFrostError(
+    throw new JubjubFrostError(
       `signed message is ${msg.length} bytes, expected exactly 32`,
     );
   let v = 0n;
   for (const b of msg) v = (v << 8n) | BigInt(b);
   if (v >= FR_MODULUS)
-    throw new GrumpkinFrostError(
+    throw new JubjubFrostError(
       "signed message encodes a value at or above the BLS12-381 Fr modulus",
     );
   return v;
@@ -120,12 +120,10 @@ async function hashCommitmentList(
   const words: Fr[] = [];
   for (let i = 0; i < sorted.length; i++) {
     const c = sorted[i];
-    if (c.id <= 0n || c.id >= GRUMPKIN_ORDER)
-      throw new GrumpkinFrostError(
-        `signer identifier ${c.id} is not in [1, q)`,
-      );
+    if (c.id <= 0n || c.id >= JUBJUB_ORDER)
+      throw new JubjubFrostError(`signer identifier ${c.id} is not in [1, q)`);
     if (i > 0 && sorted[i - 1].id === c.id)
-      throw new GrumpkinFrostError(
+      throw new JubjubFrostError(
         `signer ${c.id} appears twice in the commitment list`,
       );
     assertGroupKey(c.D, `signer ${c.id} hiding commitment`);
@@ -141,11 +139,11 @@ async function hashCommitmentList(
   return (await taggedHash(FROST_TAG.COM, words)).toBigInt();
 }
 
-export const grumpkinCiphersuite: Ciphersuite<AffinePoint> = {
-  name: "FROST-GRUMPKIN-POSEIDON2-v1",
+export const jubjubCiphersuite: Ciphersuite<AffinePoint> = {
+  name: "FROST-JUBJUB-POSEIDON2-v1",
   generator: GENERATOR,
-  identity: GRUMPKIN_IDENTITY,
-  order: GRUMPKIN_ORDER,
+  identity: JUBJUB_IDENTITY,
+  order: JUBJUB_ORDER,
 
   add(a: AffinePoint, b: AffinePoint): AffinePoint {
     return toAffinePoint(
@@ -157,7 +155,7 @@ export const grumpkinCiphersuite: Ciphersuite<AffinePoint> = {
   scalarMul(k: bigint, p: AffinePoint): AffinePoint {
     const s = modQ(k);
     const base = toProjective(p, "scalar-multiplication base");
-    if (s === 0n || base.equals(Point.ZERO)) return GRUMPKIN_IDENTITY;
+    if (s === 0n || base.equals(Point.ZERO)) return JUBJUB_IDENTITY;
     return toAffinePoint(base.multiply(s));
   },
 
@@ -175,20 +173,20 @@ export const grumpkinCiphersuite: Ciphersuite<AffinePoint> = {
   // as a high and a low word (the high word is zero, L being below r).
   async nonceScalar(random32: Uint8Array, secret: bigint): Promise<bigint> {
     if (random32.length !== 32)
-      throw new GrumpkinFrostError(
+      throw new JubjubFrostError(
         `nonce randomness is ${random32.length} bytes, expected 32`,
       );
     let r = 0n;
     for (const b of random32) r = (r << 8n) | BigInt(b);
     const s = modQ(secret);
-    const k = await hashToGrumpkinScalar(FROST_TAG.NONCE, [
+    const k = await hashToJubjubScalar(FROST_TAG.NONCE, [
       r / TWO_POW_128,
       r % TWO_POW_128,
       s / FR_MODULUS,
       s % FR_MODULUS,
     ]);
     if (k === 0n)
-      throw new GrumpkinFrostError(
+      throw new JubjubFrostError(
         "nonce derivation reached zero; draw fresh randomness",
       );
     return k;
@@ -206,7 +204,7 @@ export const grumpkinCiphersuite: Ciphersuite<AffinePoint> = {
       await taggedHash(FROST_TAG.MSG, [new Fr(decodeMessage(msg))])
     ).toBigInt();
     const h5 = await hashCommitmentList(commitments);
-    return hashToGrumpkinScalar(FROST_TAG.RHO, [gpk.x, gpk.y, h4, h5, id]);
+    return hashToJubjubScalar(FROST_TAG.RHO, [gpk.x, gpk.y, h4, h5, id]);
   },
 
   // One challenge scalar per (R, key, message): the low 252 bits of the hash, offset, mod L, as the circuits read it.
@@ -234,7 +232,7 @@ export function circuitSignature(sig: { R: AffinePoint; z: bigint }): {
   z: bigint;
 } {
   assertGroupKey(sig.R, "signature R");
-  if (sig.z <= 0n) throw new GrumpkinFrostError("signature z is not in [1, q)");
-  if (sig.z >= GRUMPKIN_ORDER) throw new FrostRangeError();
+  if (sig.z <= 0n) throw new JubjubFrostError("signature z is not in [1, q)");
+  if (sig.z >= JUBJUB_ORDER) throw new FrostRangeError();
   return { r: sig.R, z: sig.z };
 }

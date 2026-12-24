@@ -10,9 +10,9 @@ import {
 import {
   fixedBase,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   pointFromX,
-} from "../note/grumpkin";
+} from "../note/jubjub";
 import {
   accountOwner,
   addressHandle,
@@ -215,18 +215,18 @@ describe("payments, change and sent history", () => {
     ];
     expect(new Set(all).size).toBe(all.length);
     expect(() => assertDistinctCeks(all)).not.toThrow();
-    expect(() => assertDistinctCeks([toBob, GRUMPKIN_ORDER - toBob])).toThrow(
+    expect(() => assertDistinctCeks([toBob, JUBJUB_ORDER - toBob])).toThrow(
       /share one CEK/,
     );
     expect(() => assertDistinctCeks([toBob, toBob])).toThrow(/share one CEK/);
     // Unreduced ephemerals: equal or opposite residues modulo the group order share one CEK too.
     for (const twin of [
-      (toBob % GRUMPKIN_ORDER) + GRUMPKIN_ORDER,
-      2n * GRUMPKIN_ORDER - (toBob % GRUMPKIN_ORDER),
+      (toBob % JUBJUB_ORDER) + JUBJUB_ORDER,
+      2n * JUBJUB_ORDER - (toBob % JUBJUB_ORDER),
     ]) {
-      expect(twin).not.toBe(toBob % GRUMPKIN_ORDER);
+      expect(twin).not.toBe(toBob % JUBJUB_ORDER);
       expect(await cekFor(twin, C)).toBe(await cekFor(toBob, C));
-      expect(() => assertDistinctCeks([toBob % GRUMPKIN_ORDER, twin])).toThrow(
+      expect(() => assertDistinctCeks([toBob % JUBJUB_ORDER, twin])).toThrow(
         /share one CEK/,
       );
     }

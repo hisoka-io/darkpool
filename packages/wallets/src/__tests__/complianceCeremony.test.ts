@@ -2,19 +2,19 @@ import { describe, it, expect, beforeAll } from "vitest";
 import {
   AffinePoint,
   GENERATOR,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   fixedBase,
-  hashToGrumpkinScalar,
+  hashToJubjubScalar,
   pointFromX,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import { cekFor } from "../note/cipher.js";
-import { grumpkinCiphersuite as cs } from "../frost/ciphersuites/grumpkin.js";
+import { jubjubCiphersuite as cs } from "../frost/ciphersuites/jubjub.js";
 import {
   evalInExponent,
   gjkrDeal,
   gjkrReveal,
-  randomGrumpkinScalar,
-} from "../frost/gjkrGrumpkin.js";
+  randomJubjubScalar,
+} from "../frost/gjkrJubjub.js";
 import { ORDER_TWO, offSubgroup } from "./helpers/torsion.js";
 import {
   COMPLIANCE_CEREMONY_KIND,
@@ -56,7 +56,7 @@ const PARAMS: CeremonyParams = {
 };
 
 const modQ = (k: bigint): bigint =>
-  ((k % GRUMPKIN_ORDER) + GRUMPKIN_ORDER) % GRUMPKIN_ORDER;
+  ((k % JUBJUB_ORDER) + JUBJUB_ORDER) % JUBJUB_ORDER;
 
 function interpolate(shares: Map<bigint, bigint>, quorum: bigint[]): bigint {
   let c = 0n;
@@ -92,7 +92,7 @@ async function noteEphemeral(): Promise<{
   ephX: bigint;
   P: AffinePoint;
 }> {
-  const eph = randomGrumpkinScalar();
+  const eph = randomJubjubScalar();
   const ephX = (await fixedBase(eph)).x;
   return { eph, ephX, P: await pointFromX(ephX) };
 }
@@ -107,7 +107,7 @@ async function partialsFor(
   );
 }
 
-describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () => {
+describe("compliance key ceremony on Jubjub (GJKR, local participants)", () => {
   let run: LocalCeremonyResult;
   let shares: Map<bigint, bigint>;
 
@@ -221,7 +221,7 @@ describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () =>
     expect(await verifyDleq(V, P, { ...proof, z: modQ(proof.z + 1n) })).toBe(
       false,
     );
-    expect(await verifyDleq(V, P, { ...proof, z: GRUMPKIN_ORDER })).toBe(false);
+    expect(await verifyDleq(V, P, { ...proof, z: JUBJUB_ORDER })).toBe(false);
     await expect(proveDleq(share, { x: 0n, y: 0n })).rejects.toBeInstanceOf(
       ThresholdError,
     );
@@ -245,10 +245,10 @@ describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () =>
     const D = offSubgroup(cs.scalarMul(share, P));
     let forged: Partial["proof"] | null = null;
     while (forged === null) {
-      const k = randomGrumpkinScalar();
+      const k = randomJubjubScalar();
       const A = cs.scalarMul(k, GENERATOR);
       const B = offSubgroup(cs.scalarMul(k, P));
-      const e = await hashToGrumpkinScalar(DLEQ_TAG, [
+      const e = await hashToJubjubScalar(DLEQ_TAG, [
         GENERATOR.x,
         GENERATOR.y,
         P.x,
@@ -281,10 +281,10 @@ describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () =>
       committeeSize: 2,
     };
     const context = ceremonyContext(params);
-    const a0 = randomGrumpkinScalar();
+    const a0 = randomJubjubScalar();
     const secrets = [
-      { dealer: 1n, a: [a0, randomGrumpkinScalar()] },
-      { dealer: 2n, a: [GRUMPKIN_ORDER - a0, randomGrumpkinScalar()] },
+      { dealer: 1n, a: [a0, randomJubjubScalar()] },
+      { dealer: 2n, a: [JUBJUB_ORDER - a0, randomJubjubScalar()] },
     ];
     const dealers: DealerRecord[] = [];
     for (const secret of secrets) {
@@ -331,11 +331,11 @@ describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () =>
     const { P } = await noteEphemeral();
     const share = shares.get(4n) ?? 0n;
     const V = run.transcript.verificationKeys.get(4n) ?? GENERATOR;
-    const k = randomGrumpkinScalar();
+    const k = randomJubjubScalar();
     const A = cs.scalarMul(k, GENERATOR);
     const B = cs.scalarMul(k, P);
     const wrong = cs.scalarMul(share + 1n, P);
-    const e = await hashToGrumpkinScalar(DLEQ_TAG, [
+    const e = await hashToJubjubScalar(DLEQ_TAG, [
       GENERATOR.x,
       GENERATOR.y,
       P.x,
@@ -382,7 +382,7 @@ describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () =>
       await reasonOf(() =>
         verifyTranscript({
           ...run.transcript,
-          complianceKey: cs.scalarMul(randomGrumpkinScalar(), GENERATOR),
+          complianceKey: cs.scalarMul(randomJubjubScalar(), GENERATOR),
         }),
       ),
     ).toBe("TRANSCRIPT_MISMATCH");
@@ -393,7 +393,7 @@ describe("compliance key ceremony on Grumpkin (GJKR, local participants)", () =>
     dealers[1] = {
       ...dealers[1],
       feldmanCommitments: [
-        cs.scalarMul(randomGrumpkinScalar(), GENERATOR),
+        cs.scalarMul(randomJubjubScalar(), GENERATOR),
         ...dealers[1].feldmanCommitments.slice(1),
       ],
     };
@@ -554,7 +554,7 @@ describe("compliance key ceremony complaints abort the run", () => {
       ...reveals[2],
       feldmanCommitments: [
         reveals[2].feldmanCommitments[0],
-        cs.scalarMul(randomGrumpkinScalar(), GENERATOR),
+        cs.scalarMul(randomJubjubScalar(), GENERATOR),
         reveals[2].feldmanCommitments[2],
       ],
     };

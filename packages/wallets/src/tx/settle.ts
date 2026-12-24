@@ -18,9 +18,9 @@ import {
   type AffinePoint,
   fixedBase,
   FR_MODULUS,
-  GrumpkinError,
+  JubjubError,
   pointFromX,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import {
   NOTE_TYPE_SINGLE,
   NOTE_VERSION,
@@ -270,7 +270,7 @@ async function assertComplianceX(x: bigint): Promise<void> {
   try {
     await pointFromX(x);
   } catch (err) {
-    if (err instanceof GrumpkinError)
+    if (err instanceof JubjubError)
       throw new SwapOrderDecodeError(
         "POINT",
         `complianceX is the x of no key of the prime-order subgroup: ${err.message}`,

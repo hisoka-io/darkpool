@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { keccak256, toUtf8Bytes } from "ethers";
 import {
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   TAG,
   TAG_LABELS,
   accountNullifierScalar,
@@ -40,7 +40,7 @@ import {
 import { BASE_VECTORS, point } from "./helpers/baseVectors.js";
 
 const P = FR_MODULUS;
-const Q = GRUMPKIN_ORDER;
+const Q = JUBJUB_ORDER;
 
 // Golden vector shared with evm note-lib.test.ts. Keys are k * G for small k: spend key 2, next 3, guardian 5,
 // fresh 1.

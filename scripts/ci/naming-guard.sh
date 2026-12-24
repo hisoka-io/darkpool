@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Fails when the text or the path of a tracked file carries a refused name: a versioned note or domain-label name,
-# a twisted Edwards curve or library name, a multi-signer circuit or helper name, or the threshold module path (the
-# NAMES list below). Lockfile text is scanned only for the curve library names; the text of the bb-generated verifier
-# contracts is not scanned; every path is. Every allowed hit is listed below with its count and its reason, so a new
-# hit in an allowed file fails, and so does an entry whose hits are gone.
+# a twisted Edwards curve or library name, the curve of the Noir circuits outside them, a multi-signer circuit or
+# helper name, or the threshold module path (the NAMES list below). Lockfile text is scanned only for the curve library
+# names; the text of the generated verifier contracts is not scanned; every path is. Every allowed hit is listed below
+# with its count and its reason, so a new hit in an allowed file fails, and so does an entry whose hits are gone.
 set -euo pipefail
 # shellcheck source=scripts/ci/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -21,6 +21,13 @@ WIDER='bj[j]|noir[-_ ]?edward[s]|hisoka\.[a-z0-9._{},-]*[._-]v[0-9]+\b|[-_/]v[2]
 # Lockfile text holds third-party package names; only the curve library names are refused there.
 LOCK_NAMES='bab[y].?jub|noir-edward[s]|zk-kit/bab[y]'
 PATTERN="$PHRASES|$NAMES|$WIDER"
+# The pool's keys are Jubjub points. Only the Noir circuits, their forgery harnesses and their guard use the other curve.
+NOIR_CURVE='grumpki[n]'
+NOIR_SCOPE=(
+  ':(exclude)packages/circuits/'
+  ':(exclude)packages/prover/test-harness/'
+  ':(exclude)scripts/circuit-guards.sh'
+)
 
 TEXT_SCOPE=(
   -- .
@@ -50,6 +57,19 @@ packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts [a-z0-9]v[2]m 5 cont
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts [a-z0-9]v[2]m 3 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 scripts/ci/naming-guard.sh [a-z0-9]v[2]m 3 this file's own allowlist entries for the three upgrade mock file names above
 packages/pss-client/src/wire/payload.ts _?multisi[g](note)? 2 sync scope line per group member, rewritten with the group secret copy
+docs/avoid-list.md grumpki[n] 2 the curve of the Noir circuits
+docs/design/key-tree.md grumpki[n] 1 the curve of the Noir circuits
+docs/design/keystore.md grumpki[n] 1 the curve of the Noir circuits
+docs/design/note-format.md grumpki[n] 6 the label of the Schnorr challenge domain and the curve of the Noir circuits
+docs/freeze-triggers.md grumpki[n] 1 the curve of the Noir circuits
+docs/naming.md grumpki[n] 2 the curve of the Noir circuits
+docs/principles.md grumpki[n] 1 the curve of the Noir circuits
+README.md grumpki[n] 5 the curve of the Noir circuits
+packages/circuits-circom/circuits/lib/tags.circom grumpki[n] 1 the label of the Schnorr challenge domain, a fixed input of the signature
+packages/circuits-circom/scripts/gen_hash_vectors.py grumpki[n] 2 the label of the Schnorr challenge domain, a fixed input of the signature
+packages/circuits-circom/test/vectors/hash.json grumpki[n] 1 the label of the Schnorr challenge domain, a fixed input of the signature (generated)
+packages/wallets/src/note/tags.ts grumpki[n] 1 the label of the Schnorr challenge domain, a fixed input of the signature
+packages/wallets/src/__tests__/note.test.ts grumpki[n] 1 the label of the Schnorr challenge domain, a fixed input of the signature
 packages/wallets/src/__tests__/address.test.ts hv[2]w 1 four characters inside the golden bech32m address string, which the address model computes (generated)
 packages/wallets/src/__tests__/vectors/addresses-per-pool.json hv[2]w 1 four characters inside the golden bech32m address string, which the address model computes (generated)
 EOF
@@ -67,6 +87,12 @@ set -e
 [ "$rc" -le 1 ] || ci_fail "git grep exited $rc while scanning tracked files"
 
 set +e
+git grep -I -i -n -o -E "$NOIR_CURVE" "${TEXT_SCOPE[@]}" "${NOIR_SCOPE[@]}" >> "$CI_TMP/text-hits"
+rc=$?
+set -e
+[ "$rc" -le 1 ] || ci_fail "git grep exited $rc while scanning for the curve of the Noir circuits"
+
+set +e
 git grep -I -i -n -o -E "$LOCK_NAMES" -- ':(glob)**/pnpm-lock.yaml' ':(glob)**/package-lock.json' ':(glob)**/yarn.lock' \
   ':(glob)**/Cargo.lock' ':(glob)**/Nargo.lock' > "$CI_TMP/lock-hits"
 rc=$?
@@ -81,6 +107,7 @@ set -e
       printf '%s\t0\t%s\n' "$path" "$name"
     done < <(grep -o -i -E "$PATTERN" <<< "$path")
   done < <(git -c core.quotePath=false ls-files | grep -i -E "$PATTERN" || true)
+  git -c core.quotePath=false ls-files -- . "${NOIR_SCOPE[@]}" | grep -i -E "$NOIR_CURVE" | sed -E "s/\$/\t0\t${NOIR_CURVE//[][]/}/" || true
 } > "$hits"
 
 problems=$(awk -F'\t' -v allow="$allow" '

@@ -62,6 +62,7 @@ export const TAG_LABELS: Record<TagName, string> = {
   MSG_KEYSTORE: "hisoka.keystore.msg",
 };
 
-// FROST-GRUMPKIN-POSEIDON2-v1 challenge domain: keccak256("hisoka.frost.grumpkin") mod BN254 Fr.
+// Schnorr challenge domain, a hash input word rather than a tag: keccak256("hisoka.frost.grumpkin") mod BN254 Fr, a
+// fixed number the circuits pin.
 export const SCHNORR_DOMAIN =
   0x1aed2865f0df5d7c4317dd156de4b3a2a106b6068226a33f8a762d135fd0e932n;

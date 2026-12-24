@@ -1,5 +1,5 @@
 import { AbiCoder, keccak256, toUtf8Bytes } from "ethers";
-import { FR_MODULUS } from "./grumpkin.js";
+import { FR_MODULUS } from "./jubjub.js";
 
 // bound_params_hash and the context words of every statement. MUST match evm-contracts NoteLib.
 export const BOUND_DOMAIN = keccak256(toUtf8Bytes("hisoka.howl.bound"));

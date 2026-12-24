@@ -17,9 +17,9 @@ import { NOW_GRID } from "../keystore/constants";
 import {
   fixedBase,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   schnorrVerify,
-} from "../note/grumpkin";
+} from "../note/jubjub";
 import {
   joinMessage,
   splitMessage,
@@ -377,7 +377,7 @@ describe("spend assembly", () => {
       recipient: "0x00000000000000000000000000000000000000c3",
       intentHash: `0x${"00".repeat(32)}`,
     });
-    expect(out.witness.spender.nk).toBe(sum % GRUMPKIN_ORDER);
+    expect(out.witness.spender.nk).toBe(sum % JUBJUB_ORDER);
     expect((await fixedBase(out.witness.spender.nk)).x).toBe(bWrap.address.nkX);
     expect((await fixedBase(sum % FR_MODULUS)).x).not.toBe(bWrap.address.nkX);
     expect(out.witness.spender.ak).toEqual(bWrap.address.authority);
@@ -2296,7 +2296,7 @@ describe("spend assembly", () => {
       for (const shared of [
         witness.change.eph,
         witness.received.eph,
-        GRUMPKIN_ORDER - (witness.received.eph % GRUMPKIN_ORDER),
+        JUBJUB_ORDER - (witness.received.eph % JUBJUB_ORDER),
       ]) {
         vi.mocked(paymentEphemeral).mockResolvedValueOnce(shared);
         await expect(takerSide()).rejects.toThrow(/share one CEK/);

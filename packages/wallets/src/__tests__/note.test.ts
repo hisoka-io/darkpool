@@ -5,7 +5,7 @@ import { keccak256, toUtf8Bytes } from "ethers";
 import {
   CORE_WIDTH,
   GENERATOR,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   FR_MODULUS,
   LEAF_WIDTH,
   NOTE_VERSION,
@@ -650,7 +650,7 @@ describe("note cipher: keyed by the CEK and the leaf, or the core for a partial 
   });
 });
 
-describe("note Grumpkin keys and signatures", () => {
+describe("note Jubjub keys and signatures", () => {
   it("matches the Jubjub generator, stored as (Edwards y, Edwards x), and keeps the subgroup order below the field", () => {
     expect(GENERATOR).toEqual({
       x: 0x1d523cf1ddab1a1793132e78c866c0c33e26ba5cc220fed7cc3f870e59d292aan,
@@ -658,7 +658,7 @@ describe("note Grumpkin keys and signatures", () => {
     });
     expect(isOnCurve({ x: 0n, y: 0n })).toBe(false);
     expect(isOnCurve({ x: 1n, y: 0n })).toBe(true);
-    expect(GRUMPKIN_ORDER < FR_MODULUS).toBe(true);
+    expect(JUBJUB_ORDER < FR_MODULUS).toBe(true);
   });
 
   it("computes one nullifier from the owner side and the compliance side, and the twin gives the same", async () => {
@@ -691,7 +691,7 @@ describe("note Grumpkin keys and signatures", () => {
     const r = await fixedBase(k);
     const e = await challenge(r, GENERATOR, m);
     expect(await schnorrVerify(GENERATOR, { r, z: e - k }, m)).toBe(false);
-    const zTwin = GRUMPKIN_ORDER - k - e;
+    const zTwin = JUBJUB_ORDER - k - e;
     expect(zTwin < FR_MODULUS).toBe(true);
     expect(await schnorrVerify(GENERATOR, { r, z: zTwin }, m)).toBe(false);
   });

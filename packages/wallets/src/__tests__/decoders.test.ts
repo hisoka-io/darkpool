@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getAddress, keccak256, toBeHex } from "ethers";
-import { fixedBase, FR_MODULUS } from "../note/grumpkin";
+import { fixedBase, FR_MODULUS } from "../note/jubjub";
 import {
   AddressDecodeError,
   assertPayable,

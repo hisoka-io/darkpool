@@ -35,7 +35,7 @@ import {
   type OpenedNote,
   unwrapCek,
 } from "../note/cipher.js";
-import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
+import { type AffinePoint, fixedBase } from "../note/jubjub.js";
 import { accountOwner, addressHandle, nullifier } from "../note/note.js";
 import {
   accountId as keystoreAccountId,

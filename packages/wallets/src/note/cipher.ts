@@ -5,7 +5,7 @@ import {
   ecdhX,
   fixedBase,
   pointFromX,
-} from "./grumpkin.js";
+} from "./jubjub.js";
 import {
   Note,
   NoteFormatError,

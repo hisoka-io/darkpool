@@ -4,7 +4,7 @@ import {
   type TypedDataDomain,
   type TypedDataField,
 } from "ethers";
-import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
+import { type AffinePoint, fixedBase } from "../note/jubjub.js";
 import { SpendingKey } from "./account.js";
 import { constantTimeEqual } from "./constantTime.js";
 import { modOrder } from "./curve.js";

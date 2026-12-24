@@ -1,9 +1,5 @@
 import { getAddress } from "ethers";
-import {
-  type AffinePoint,
-  FR_MODULUS,
-  schnorrVerify,
-} from "../note/grumpkin.js";
+import { type AffinePoint, FR_MODULUS, schnorrVerify } from "../note/jubjub.js";
 import {
   indexOf,
   type IssuedAddress,

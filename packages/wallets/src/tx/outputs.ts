@@ -10,7 +10,7 @@ import {
   selfPlaintext,
   wrapCek,
 } from "../note/cipher.js";
-import { type AffinePoint, fixedBase, pointFromX } from "../note/grumpkin.js";
+import { type AffinePoint, fixedBase, pointFromX } from "../note/jubjub.js";
 import {
   accountOwner,
   addressHandle,

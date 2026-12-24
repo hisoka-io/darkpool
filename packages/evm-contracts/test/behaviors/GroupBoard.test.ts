@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { SeedRoot } from "@hisoka/wallets/keys";
-import { FR_MODULUS, GRUMPKIN_ORDER } from "@hisoka/wallets/note";
+import { FR_MODULUS, JUBJUB_ORDER } from "@hisoka/wallets/note";
 import { type GroupPost, acceptGroupPost } from "@hisoka/wallets/frost";
 import {
   type GroupCreationWords,
@@ -97,7 +97,7 @@ describe("GroupBoard", function () {
       [set("gpkX", FR_MODULUS), "NonCanonicalWord"],
       [set("secretCommit", FR_MODULUS), "NonCanonicalWord"],
       [set("sigRY", FR_MODULUS), "NonCanonicalWord"],
-      [set("sigZ", GRUMPKIN_ORDER), "ResponseOutOfRange"],
+      [set("sigZ", JUBJUB_ORDER), "ResponseOutOfRange"],
       [withCopies([...copies.slice(0, 5), FR_MODULUS]), "NonCanonicalWord"],
       [withCopies([0n, ...copies.slice(1)]), "ZeroEphemeral"],
       [withAcks(base.acks.slice(0, 8)), "AckWords"],
@@ -107,7 +107,7 @@ describe("GroupBoard", function () {
         "NonCanonicalWord",
       ],
       [
-        withAcks([...base.acks.slice(0, 8), GRUMPKIN_ORDER]),
+        withAcks([...base.acks.slice(0, 8), JUBJUB_ORDER]),
         "ResponseOutOfRange",
       ],
       [withAcks([FR_MODULUS, ...base.acks.slice(1)]), "NonCanonicalWord"],
@@ -124,12 +124,12 @@ describe("GroupBoard", function () {
         acks: Array.from({ length: 96 }, () => 1n),
       }),
     ).to.emit(board, "GroupCreated");
-    await expect(board.post(set("sigZ", GRUMPKIN_ORDER - 1n))).to.emit(
+    await expect(board.post(set("sigZ", JUBJUB_ORDER - 1n))).to.emit(
       board,
       "GroupCreated",
     );
     await expect(
-      board.post(withAcks([...base.acks.slice(0, 8), GRUMPKIN_ORDER - 1n])),
+      board.post(withAcks([...base.acks.slice(0, 8), JUBJUB_ORDER - 1n])),
     ).to.emit(board, "GroupCreated");
   });
 });

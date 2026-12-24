@@ -11,8 +11,8 @@ import { kdf, KEY_LABELS } from "../keys/labels.js";
 import {
   type AffinePoint,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
-  GrumpkinError,
+  JUBJUB_ORDER,
+  JubjubError,
   ecdhX,
   type SchnorrSignature,
   fixedBase,
@@ -20,13 +20,13 @@ import {
   pointFromX,
   schnorrSignHedged,
   schnorrVerify,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import {
   encodeMessage,
-  grumpkinCiphersuite as cs,
-} from "./ciphersuites/grumpkin.js";
+  jubjubCiphersuite as cs,
+} from "./ciphersuites/jubjub.js";
 import { type Signature, verify } from "./frost.js";
-import { randomGrumpkinScalar } from "./gjkrGrumpkin.js";
+import { randomJubjubScalar } from "./gjkrJubjub.js";
 
 /** The most members one creation posts; it bounds the restore's trial work per post and the post's calldata. */
 export const MAX_GROUP_MEMBERS = 32;
@@ -226,7 +226,7 @@ export async function sealGroupCopy(
       "MALFORMED",
       "a member's copy key is not a key of the prime-order subgroup",
     );
-  const e = randomGrumpkinScalar();
+  const e = randomJubjubScalar();
   const eph = await fixedBase(e);
   const pad = await copyPad(await ecdhX(e, copyKey), eph.x, gpk);
   return { ephX: eph.x, sealed: (secret + pad) % FR_MODULUS };
@@ -243,7 +243,7 @@ export async function openGroupCopy(
   try {
     eph = await pointFromX(copy.ephX);
   } catch (cause) {
-    if (cause instanceof GrumpkinError) return null;
+    if (cause instanceof JubjubError) return null;
     throw cause;
   }
   const pad = await copyPad(
@@ -457,7 +457,7 @@ async function assertSigned(
   if (
     !isValidKey(R) ||
     z < 0n ||
-    z >= GRUMPKIN_ORDER ||
+    z >= JUBJUB_ORDER ||
     !(await verify(cs, post.gpk, msg, post.signature))
   )
     throw new GroupError(

@@ -1,4 +1,4 @@
-import type { AffinePoint } from "../note/grumpkin.js";
+import type { AffinePoint } from "../note/jubjub.js";
 import { type KeystoreLeaf, registrationLeaf } from "../keystore/leaf.js";
 import type { GuardianRecord } from "../keystore/wallet.js";
 import type { KeystoreAccountRef, SpendingKey } from "./account.js";

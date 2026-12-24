@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { getAddress } from "ethers";
-import { fixedBase, GRUMPKIN_ORDER } from "../note/grumpkin";
+import { fixedBase, JUBJUB_ORDER } from "../note/jubjub";
 import {
   addressAt,
   addressPoints,
@@ -178,7 +178,7 @@ describe("addresses and lane ephemerals per pool", () => {
     const wrapped: number[] = [];
     for (let d = 0n; d < 24n; d++) {
       const { rn } = await addressTweaks(fvk.dk, at(POOL, d));
-      if ((fvk.nk % GRUMPKIN_ORDER) + (rn % GRUMPKIN_ORDER) >= GRUMPKIN_ORDER)
+      if ((fvk.nk % JUBJUB_ORDER) + (rn % JUBJUB_ORDER) >= JUBJUB_ORDER)
         wrapped.push(Number(d));
     }
     expect(wrapped).toEqual(V.wrappedIndexes);

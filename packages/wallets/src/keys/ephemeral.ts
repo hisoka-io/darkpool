@@ -1,4 +1,4 @@
-import { GRUMPKIN_ORDER } from "../note/grumpkin.js";
+import { JUBJUB_ORDER } from "../note/jubjub.js";
 import type { FullViewingKey } from "./account.js";
 import { kdf, KEY_LABELS, poolWord } from "./labels.js";
 
@@ -15,7 +15,7 @@ function nonZero(value: bigint, role: string): bigint {
 }
 
 function nonZeroScalar(value: bigint, role: string): bigint {
-  if (value % GRUMPKIN_ORDER === 0n)
+  if (value % JUBJUB_ORDER === 0n)
     throw new EphemeralError(`${role} derived to zero modulo the group order`);
   return value;
 }
@@ -155,7 +155,7 @@ export function assertDistinctCeks(ephemerals: readonly bigint[]): void {
     for (let j = i + 1; j < ephemerals.length; j++) {
       const a = ephemerals[i];
       const b = ephemerals[j];
-      if ((a - b) % GRUMPKIN_ORDER === 0n || (a + b) % GRUMPKIN_ORDER === 0n)
+      if ((a - b) % JUBJUB_ORDER === 0n || (a + b) % JUBJUB_ORDER === 0n)
         throw new EphemeralError(
           `outputs ${i} and ${j} share one CEK; derive them from distinct indexes`,
         );

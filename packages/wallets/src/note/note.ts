@@ -4,9 +4,9 @@ import {
   assertValidPoint,
   ecdhX,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   pointFromX,
-} from "./grumpkin.js";
+} from "./jubjub.js";
 import { taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 
@@ -154,7 +154,7 @@ export function unpackHead(w0: bigint, w1: bigint): DecodedHead {
 
 // The typed owner slot holds one of two kinds no public value tells apart: a key owner commits to its signing key; an
 // account owner commits to a keystore account through a blinded handle, and the account's keystore leaf names the key.
-// Both owner forms refuse a key that names no point: AK off Grumpkin, or an NK.x that is the x of no point. Notes owned
+// Both owner forms refuse a key that names no point: AK off Jubjub, or an NK.x that is the x of no point. Notes owned
 // that way could never be spent, since a spend derives NK from its scalar in circuit.
 //
 // The third word is the owner tag: the address's recovery word R for a key owner, W = authorityWord(AK_d, R) for an
@@ -232,8 +232,8 @@ function nonZeroTag(tag: bigint, role: string): void {
 }
 
 function modQ(v: bigint): bigint {
-  const r = v % GRUMPKIN_ORDER;
-  return r < 0n ? r + GRUMPKIN_ORDER : r;
+  const r = v % JUBJUB_ORDER;
+  return r < 0n ? r + JUBJUB_ORDER : r;
 }
 
 // The nullifier scalar an account spend proves for the address with base scalar nk and tweak rn: s = (nk + rn) mod q.

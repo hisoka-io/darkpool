@@ -20,7 +20,7 @@ import {
   timeWord,
   withdrawActionParams,
 } from "../note/bound.js";
-import { type AffinePoint, FR_MODULUS, pointFromX } from "../note/grumpkin.js";
+import { type AffinePoint, FR_MODULUS, pointFromX } from "../note/jubjub.js";
 import {
   joinMessage,
   splitMessage,

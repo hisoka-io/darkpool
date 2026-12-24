@@ -1,6 +1,6 @@
 import { getAddress } from "ethers";
 import { describe, expect, it } from "vitest";
-import { fixedBase, FR_MODULUS } from "../note/grumpkin";
+import { fixedBase, FR_MODULUS } from "../note/jubjub";
 import {
   assertPoolHistory,
   ComplianceKeyError,

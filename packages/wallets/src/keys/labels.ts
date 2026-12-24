@@ -1,6 +1,6 @@
 import { Fr } from "../crypto/fields.js";
 import { getAddress, keccak256, toUtf8Bytes } from "ethers";
-import { FR_MODULUS } from "../note/grumpkin.js";
+import { FR_MODULUS } from "../note/jubjub.js";
 import { taggedHash } from "../note/sponge.js";
 
 export class KeyLabelError extends Error {

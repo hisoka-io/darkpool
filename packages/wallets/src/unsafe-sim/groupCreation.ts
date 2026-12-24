@@ -23,7 +23,7 @@ import {
   gjkrTranscriptDigest,
   groupCommitment,
   InMemoryGroupAckRecord,
-  grumpkinCiphersuite as cs,
+  jubjubCiphersuite as cs,
   messageAfterCopyCheck,
   signShare,
 } from "../frost/index.js";
@@ -33,7 +33,7 @@ import {
   groupSpendSigningMessage,
 } from "../frost/groupSpend.js";
 import type { GroupCopyKey } from "../keys/seed.js";
-import type { AffinePoint, SchnorrSignature } from "../note/grumpkin.js";
+import type { AffinePoint, SchnorrSignature } from "../note/jubjub.js";
 
 export interface LocalGroupDkg {
   readonly keys: readonly GjkrKeyShare[];

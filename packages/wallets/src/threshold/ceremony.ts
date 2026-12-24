@@ -1,7 +1,7 @@
 /**
  * Compliance-key ceremony: the GJKR distributed key generation (Gennaro, Jarecki, Krawczyk, Rabin, "Secure
  * Distributed Key Generation for Discrete-Log Based Cryptosystems", J. Cryptology 20(1), 2007) on Jubjub, split into
- * the rounds one participant runs, over the per-party primitives in frost/gjkrGrumpkin.ts. Round 1 deals Pedersen-VSS
+ * the rounds one participant runs, over the per-party primitives in frost/gjkrJubjub.ts. Round 1 deals Pedersen-VSS
  * shares, which fixes the dealer set before any public-key contribution is visible; round 2 reveals Feldman
  * commitments with a Schnorr proof of possession of the constant term. The compliance key is C = sum of every dealer's
  * constant-term commitment, and no party ever holds c. A complaint in either round aborts the ceremony and names the
@@ -19,10 +19,10 @@ import {
   AffinePoint,
   FR_MODULUS,
   GENERATOR,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   isValidKey,
-} from "../note/grumpkin.js";
-import { grumpkinCiphersuite as cs } from "../frost/ciphersuites/grumpkin.js";
+} from "../note/jubjub.js";
+import { jubjubCiphersuite as cs } from "../frost/ciphersuites/jubjub.js";
 import {
   DealerSecret,
   FeldmanReveal,
@@ -32,7 +32,7 @@ import {
   gjkrVerifyPedersenShare,
   gjkrVerifyPop,
   gjkrVerifyReveal,
-} from "../frost/gjkrGrumpkin.js";
+} from "../frost/gjkrJubjub.js";
 
 export const COMPLIANCE_CEREMONY_KIND = "hisoka.compliance.dkg";
 export const COMPLIANCE_SHARE_KIND = "hisoka.compliance.dkg.share";
@@ -142,7 +142,7 @@ export interface ParticipantShare {
 const NONCE_PATTERN = /^0x[0-9a-f]{64}$/;
 
 const modQ = (k: bigint): bigint =>
-  ((k % GRUMPKIN_ORDER) + GRUMPKIN_ORDER) % GRUMPKIN_ORDER;
+  ((k % JUBJUB_ORDER) + JUBJUB_ORDER) % JUBJUB_ORDER;
 
 export function assertCeremonyParams(params: CeremonyParams): void {
   const { chainId, threshold, committeeSize, nonce } = params;
@@ -573,7 +573,7 @@ function deriveKeys(
 }
 
 /**
- * Checks a transcript anyone may hold: parameters, context, one dealer per participant, every commitment a Grumpkin
+ * Checks a transcript anyone may hold: parameters, context, one dealer per participant, every commitment a Jubjub
  * point, every proof of possession, and that C and each V_j are what the Feldman commitments imply. It cannot show
  * that the dealers were distinct people; each participant attests that by holding a share file naming this
  * transcript's hash.
@@ -821,7 +821,7 @@ export function parseTranscript(text: string): CeremonyTranscript {
         R: point(field(pop, "R", `${where}.pop`), `${where}.pop.R`),
         z: decimal(
           field(pop, "z", `${where}.pop`),
-          GRUMPKIN_ORDER,
+          JUBJUB_ORDER,
           `${where}.pop.z`,
         ),
       },
@@ -910,7 +910,7 @@ export function parseShare(text: string): ParticipantShare {
       "committeeSize",
     ),
     id: decimal(field(raw, "id", "share"), 1n << 64n, "id"),
-    share: decimal(field(raw, "share", "share"), GRUMPKIN_ORDER, "share"),
+    share: decimal(field(raw, "share", "share"), JUBJUB_ORDER, "share"),
     verificationKey: point(
       field(raw, "verificationKey", "share"),
       "verificationKey",

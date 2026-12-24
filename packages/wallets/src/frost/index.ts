@@ -4,13 +4,13 @@ export {
   FROST_TAG,
   FROST_TAG_LABELS,
   FrostRangeError,
-  GRUMPKIN_IDENTITY,
-  GrumpkinFrostError,
+  JUBJUB_IDENTITY,
+  JubjubFrostError,
   circuitSignature,
-  decodeMessage as decodeGrumpkinMessage,
-  encodeMessage as encodeGrumpkinMessage,
-  grumpkinCiphersuite,
-} from "./ciphersuites/grumpkin.js";
-export * from "./gjkrGrumpkin.js";
+  decodeMessage as decodeJubjubMessage,
+  encodeMessage as encodeJubjubMessage,
+  jubjubCiphersuite,
+} from "./ciphersuites/jubjub.js";
+export * from "./gjkrJubjub.js";
 export * from "./group.js";
 export * from "./groupSpend.js";

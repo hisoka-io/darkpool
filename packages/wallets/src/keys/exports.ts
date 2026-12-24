@@ -19,9 +19,9 @@ import {
   type AffinePoint,
   FR_MODULUS,
   fixedBase,
-  GRUMPKIN_ORDER,
-  GrumpkinError,
-} from "../note/grumpkin.js";
+  JUBJUB_ORDER,
+  JubjubError,
+} from "../note/jubjub.js";
 import {
   type AddressIndex,
   type FullViewingKey,
@@ -184,7 +184,7 @@ export type AuditorExport =
   | NoteExport;
 
 function assertScalar(name: string, v: bigint): void {
-  if (v < 0n || v >= FR_MODULUS || v % GRUMPKIN_ORDER === 0n)
+  if (v < 0n || v >= FR_MODULUS || v % JUBJUB_ORDER === 0n)
     throw new ExportError(
       "FIELD",
       `${name} must be an element of Fr that is non-zero modulo the group order`,
@@ -303,7 +303,7 @@ class Reader {
     try {
       return await decompressPoint(this.take(FIELD_BYTES, name));
     } catch (err) {
-      if (err instanceof GrumpkinError)
+      if (err instanceof JubjubError)
         throw new ExportError(
           "POINT",
           `${name} is not a Jubjub point: ${err.message}`,
@@ -531,7 +531,7 @@ export async function exportIncomingViewing(
 /** The one view scalar an address export carries: `v_d` and `q - v_d` open the same `V_d.x`, and the export writes the
  *  smaller, so each address has exactly one export string. */
 export function canonicalViewScalar(vd: bigint): bigint {
-  const negated = GRUMPKIN_ORDER - vd;
+  const negated = JUBJUB_ORDER - vd;
   return negated < vd ? negated : vd;
 }
 

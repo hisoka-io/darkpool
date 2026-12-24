@@ -9,7 +9,7 @@ import {
   FROST_TAG,
   FeldmanReveal,
   GJKR_H,
-  GRUMPKIN_IDENTITY,
+  JUBJUB_IDENTITY,
   GjkrError,
   GjkrKeyShare,
   NonceHandle,
@@ -19,7 +19,7 @@ import {
   circuitSignature,
   commit,
   coordinatorAggregate,
-  encodeGrumpkinMessage,
+  encodeJubjubMessage,
   evalInExponent,
   gjkrDeal,
   gjkrFinalize,
@@ -29,15 +29,15 @@ import {
   gjkrVerifyPop,
   gjkrVerifyReveal,
   groupCommitment,
-  grumpkinCiphersuite as cs,
-  randomGrumpkinScalar,
+  jubjubCiphersuite as cs,
+  randomJubjubScalar,
   signShare,
 } from "../frost/index.js";
 import {
   AffinePoint,
   FR_MODULUS,
   GENERATOR,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   isOnCurve,
   isValidKey,
   schnorrVerify,
@@ -119,7 +119,7 @@ async function frostSign(
   signers: bigint[],
   m: bigint,
 ): Promise<{ R: AffinePoint; z: bigint }> {
-  const msg = encodeGrumpkinMessage(m);
+  const msg = encodeJubjubMessage(m);
   const gpk = keys[0].groupKey;
   const rounds = new Map<
     bigint,
@@ -162,7 +162,7 @@ async function frostSign(
   return coordinatorAggregate(cs, R, gpk, msg, commitments, partials, T);
 }
 
-describe("GJKR DKG on Grumpkin", () => {
+describe("GJKR DKG on Jubjub", () => {
   it("pins H as the try-and-increment point of its label: a key, distinct from the generator", () => {
     const { a, d, Fp } = jubjub.CURVE;
     let derived: AffinePoint | null = null;
@@ -193,11 +193,11 @@ describe("GJKR DKG on Grumpkin", () => {
 
   it("refuses Pedersen and Feldman vectors holding the identity or a point outside the prime-order subgroup", async () => {
     // A dealer whose second commitment is the identity deals a constant: every share verifies against the equation.
-    const a0 = randomGrumpkinScalar();
-    const b0 = randomGrumpkinScalar();
+    const a0 = randomJubjubScalar();
+    const b0 = randomJubjubScalar();
     const flat = [
       cs.add(cs.scalarMul(a0, GENERATOR), cs.scalarMul(b0, GJKR_H)),
-      GRUMPKIN_IDENTITY,
+      JUBJUB_IDENTITY,
     ];
     expect(
       cs.eq(
@@ -246,7 +246,7 @@ describe("GJKR DKG on Grumpkin", () => {
     );
     let forged: FeldmanReveal | null = null;
     while (forged === null) {
-      const k = randomGrumpkinScalar();
+      const k = randomJubjubScalar();
       const R = offSubgroup(cs.scalarMul(k, GENERATOR));
       const e =
         (
@@ -256,9 +256,9 @@ describe("GJKR DKG on Grumpkin", () => {
               (v) => new Fr(v),
             ),
           )
-        ).toBigInt() % GRUMPKIN_ORDER;
+        ).toBigInt() % JUBJUB_ORDER;
       if ((e & 1n) === 0n) continue;
-      const z = (k + e * secret.a[0]) % GRUMPKIN_ORDER;
+      const z = (k + e * secret.a[0]) % JUBJUB_ORDER;
       expect(
         cs.eq(
           cs.scalarMul(z, GENERATOR),
@@ -272,7 +272,7 @@ describe("GJKR DKG on Grumpkin", () => {
     expect(await gjkrVerifyPop(honest, T, CONTEXT)).toBe(true);
     expect(
       await gjkrVerifyPop(
-        { ...honest, pop: { ...honest.pop, R: GRUMPKIN_IDENTITY } },
+        { ...honest, pop: { ...honest.pop, R: JUBJUB_IDENTITY } },
         T,
         CONTEXT,
       ),
@@ -281,7 +281,7 @@ describe("GJKR DKG on Grumpkin", () => {
       await gjkrVerifyPop(
         {
           ...honest,
-          feldman: [honest.feldman[0], GRUMPKIN_IDENTITY],
+          feldman: [honest.feldman[0], JUBJUB_IDENTITY],
         },
         T,
         CONTEXT,
@@ -308,7 +308,7 @@ describe("GJKR DKG on Grumpkin", () => {
       );
     }
     let a0 = 0n;
-    for (const s of secrets.values()) a0 = (a0 + s.a[0]) % GRUMPKIN_ORDER;
+    for (const s of secrets.values()) a0 = (a0 + s.a[0]) % JUBJUB_ORDER;
     expect(cs.scalarMul(a0, GENERATOR)).toEqual(keys[0].groupKey);
     for (const pair of [
       [1n, 2n],
@@ -329,7 +329,7 @@ describe("GJKR DKG on Grumpkin", () => {
     if (victim === undefined) throw new Error("no share");
     const tampered = new Map(cheat.shares);
     tampered.set(3n, {
-      s: (victim.s + 1n) % GRUMPKIN_ORDER,
+      s: (victim.s + 1n) % JUBJUB_ORDER,
       sPrime: victim.sPrime,
     });
     deals[1] = { ...cheat, shares: tampered };
@@ -397,7 +397,7 @@ describe("GJKR DKG on Grumpkin", () => {
     const forged = [...reveals];
     forged[0] = {
       ...reveals[0],
-      pop: { R: reveals[0].pop.R, z: (reveals[0].pop.z + 1n) % GRUMPKIN_ORDER },
+      pop: { R: reveals[0].pop.R, z: (reveals[0].pop.z + 1n) % JUBJUB_ORDER },
     };
     await expect(finalizeAll(deals, qual, forged)).rejects.toThrow(
       /QUAL dealer 1 phase-2 reveal fails/,
@@ -429,7 +429,7 @@ describe("GJKR DKG on Grumpkin", () => {
     expect(
       gjkrVerifyPedersenShare(
         2n,
-        { s: send.s + GRUMPKIN_ORDER, sPrime: send.sPrime },
+        { s: send.s + JUBJUB_ORDER, sPrime: send.sPrime },
         d.pedersen,
         T,
       ),

@@ -2,7 +2,7 @@
 // publish (outputs in statement order, sender record, nullifiers) and the keystore writes the events Keystore.sol
 // emits. Each wallet keeps its live state as it acts, which a restore from the seed must reproduce.
 import { getAddress } from "ethers";
-import { type AffinePoint, fixedBase, FR_MODULUS } from "../../note/grumpkin";
+import { type AffinePoint, fixedBase, FR_MODULUS } from "../../note/jubjub";
 import { noteLeaf, packParents } from "../../note/note";
 import { type KeystoreLeaf, leafHash, nextLeaf } from "../../keystore/leaf";
 import { KeystoreTree } from "../../keystore/tree";

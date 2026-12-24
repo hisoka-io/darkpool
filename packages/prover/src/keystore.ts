@@ -9,7 +9,7 @@ import { generateProof } from "./prover-base.js";
 import type { ProofData } from "./types.js";
 
 /** An affine key-curve point in the wallet's coordinates. */
-export type GrumpkinPoint = AffinePoint;
+export type JubjubPoint = AffinePoint;
 export type { KeystoreRegisterInputs, KeystoreRotateInputs };
 
 /** Public inputs: [slot, old_root, new_root, leaf, spend_commit, recovery_commit]. */

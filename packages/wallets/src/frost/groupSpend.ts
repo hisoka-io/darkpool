@@ -19,14 +19,14 @@ import {
   type AffinePoint,
   type SchnorrSignature,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   challenge,
   fixedBase,
   isValidKey,
   schnorrVerify,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import { keyOwner } from "../note/note.js";
-import { encodeMessage } from "./ciphersuites/grumpkin.js";
+import { encodeMessage } from "./ciphersuites/jubjub.js";
 import type { Signature } from "./frost.js";
 import { GroupError } from "./group.js";
 
@@ -125,7 +125,7 @@ export async function groupSpendSignature(
   aggregate: Signature<AffinePoint>,
 ): Promise<SchnorrSignature | null> {
   const { R, z } = aggregate;
-  if (!isValidKey(R) || z < 0n || z >= GRUMPKIN_ORDER)
+  if (!isValidKey(R) || z < 0n || z >= JUBJUB_ORDER)
     throw new GroupError(
       "MALFORMED",
       "the aggregate's R is not a key of the prime-order subgroup or its z is not below the group order",
