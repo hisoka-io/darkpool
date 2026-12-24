@@ -398,6 +398,7 @@ describe("a side the wallet assembles", () => {
         view,
         keystore: null,
         solver,
+        issued: { highestUsedAddress: 0n, accounts: [] },
       };
       const taker = await assembleSwapSide({
         ...common,

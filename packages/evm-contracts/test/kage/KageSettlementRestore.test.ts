@@ -65,6 +65,8 @@ import { SIDE } from "./pairFixtures";
 const C_SECRET = 0x6b616766n;
 const PHRASE =
   "letter advice cage absurd amount doctor acoustic avoid letter advice cage above";
+const SOLVER_PHRASE =
+  "legal winner thank year wave sausage worth useful legal winner thank yellow";
 const LOG_SPAN = 1_000;
 
 const ownWords = (s: SettleSide): OwnSideWords => ({
@@ -129,7 +131,13 @@ describe("Kage settlement restored from the seed and the chain", function () {
           who,
           value,
           asset,
-          await depositEphemeral(fvk, rp.chainId, 0n, counter),
+          await depositEphemeral(
+            fvk,
+            rp.chainId,
+            rp.addresses.pool,
+            0n,
+            counter,
+          ),
         )
         .then((o) => ({ owned: o, issued }));
     const t = await deposit("taker deposit", taker, a0, 100n, rp.asset, 0n);
@@ -155,7 +163,12 @@ describe("Kage settlement restored from the seed and the chain", function () {
     ) =>
       settleSide({
         fvk,
-        nullifier: await ownedNullifier(fvk, rp.chainId, await owned(x), rp.c),
+        nullifier: await ownedNullifier(
+          fvk,
+          { chainId: rp.chainId, pool: rp.addresses.pool },
+          await owned(x),
+          rp.c,
+        ),
         spender: await owned(x),
         compliance: rp.c,
         parents: packParents(x.owned.index, 0n),
@@ -372,7 +385,15 @@ describe("Kage settlement restored from the seed and the chain", function () {
       reg.ref,
     );
     const makerAt = await issueAddress(gen, words, rp.chainId, 1n, 0n);
-    const solverAt = await issueAddress(gen, words, rp.chainId, 2n, 1n);
+    const solverSeed = await SeedRoot.fromMnemonic(SOLVER_PHRASE);
+    const solverKey = await solverSeed.account(0n, null);
+    const solverAt = await issueAddress(
+      addressGenerationKey(await incomingViewingKey(solverKey.fullViewingKey)),
+      solverKey.recovery(rp.addresses.pool),
+      rp.chainId,
+      0n,
+      null,
+    );
     const lane = DepositLane.open(new InMemoryDepositCounters(), 0n, null);
     const deposit = async (
       to: IssuedAddress,
@@ -432,8 +453,29 @@ describe("Kage settlement restored from the seed and the chain", function () {
       view,
       keystore: held(ks),
       solver: solverAt.address,
+      issued: { highestUsedAddress: 1n, accounts: [reg.ref] },
       life: REAL_KEYSTORE_WINDOW,
     };
+    let refused: unknown;
+    try {
+      await assembleSwapSide({
+        ...common,
+        solver: makerAt.address,
+        input: takerNote,
+        terms: {
+          role: "taker",
+          giveValue: 58n,
+          wantAssetId: chain.assetB,
+          wantValue: 50n,
+        },
+        feeValue: 0n,
+      });
+    } catch (err) {
+      refused = err;
+    }
+    expect(String(refused)).to.match(
+      /the solver address is this wallet's own address 1 \(key form\)/,
+    );
     const taker = await assembleSwapSide({
       ...common,
       input: takerNote,
@@ -547,13 +589,21 @@ describe("Kage settlement restored from the seed and the chain", function () {
         .filter((n) => n.origin === "deposit")
         .map((n) => n.spentIn),
     ).to.deep.equal([settleAction, settleAction]);
+    expect(restored.notes.filter((n) => n.origin === "received")).to.deep.equal(
+      [],
+    );
+    const [solverRestored] = await restoreSeed(solverSeed, after);
+    expect(solverRestored.heldApart).to.deep.equal([]);
     expect(
-      restored.notes
-        .filter((n) => n.origin === "received")
-        .map((n) => [n.d, n.note.assetId, n.note.value]),
+      solverRestored.notes.map((n) => [
+        n.origin,
+        n.d,
+        n.note.assetId,
+        n.note.value,
+      ]),
     ).to.deep.equal([
-      [2n, chain.assetB, 3n],
-      [2n, rp.asset, 2n],
+      ["received", 0n, chain.assetB, 3n],
+      ["received", 0n, rp.asset, 2n],
     ]);
     expect(
       restored.sent.map((x) => [x.position, x.opened.note.value]),

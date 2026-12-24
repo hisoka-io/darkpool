@@ -571,7 +571,12 @@ describe("Wallet on a real pool: payment past q and a seed-only restore", functi
 
   it("pays an address whose nullifier scalar wraps past q, and the payee spends it with the scalar reduced mod q", async function () {
     let dw = 0n;
-    const keyAt = (d: bigint) => ({ chainId, d, account: null });
+    const keyAt = (d: bigint) => ({
+      chainId,
+      pool: rp.addresses.pool,
+      d,
+      account: null,
+    });
     for (; dw < SCAN_GAP.address; dw++) {
       const { rn } = await addressTweaks(
         bob.spending.fullViewingKey.dk,

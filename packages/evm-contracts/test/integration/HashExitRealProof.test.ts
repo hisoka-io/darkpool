@@ -148,7 +148,12 @@ describe("Hash exit (test-only) with real proofs", function () {
     d: bigint,
     account: boolean,
   ): Promise<WalletAddress> {
-    const at: AddressIndex = { chainId: f.rp.chainId, d, account: null };
+    const at: AddressIndex = {
+      chainId: f.rp.chainId,
+      pool: f.rp.addresses.pool,
+      d,
+      account: null,
+    };
     const recovery = await f.wallet.recoveryKey(f.rp.addresses.pool, at);
     // Full-width scalars: the exit's scalar multiplication costs one doubling per bit from the top set bit down.
     const scalar = (role: string) =>
