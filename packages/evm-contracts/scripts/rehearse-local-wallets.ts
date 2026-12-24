@@ -1,7 +1,7 @@
 /**
  * Wallets that hold nothing but a phrase, on the local rehearsal's deployment after its user and emergency flows, with
- * real proofs. Every phrase is drawn at random inside this process and never written anywhere; every restore opens a
- * new wallet from the phrase and the chain's logs.
+ * real proofs. Every phrase is drawn at random inside this process and written nowhere unless PHRASES_OUT asks for
+ * it; every restore opens a new wallet from the phrase and the chain's logs.
  *   1. a payment request: a payee signs a request for its own posting, a payer checks the signature against the
  *      payee's address (a rewritten request refused), escrows, anyone completes, and the payee restored from its
  *      phrase holds the note and spends it,
@@ -27,6 +27,8 @@
  *   OWNER_KEYS_FILE  the Safe owner keys (mode 600)
  *   TOKENS_FILE      the two rehearsal assets
  *   WALLETS_OUT      where the gas rows and the check list are written
+ *   PHRASES_OUT      optional: where the phrases of the payee, both traders and the solver are written (mode 600) with
+ *                    what each holds at the end, for a restore elsewhere
  *
  * Usage:
  *   DEPLOYMENT_FILE=.. OWNER_KEYS_FILE=.. TOKENS_FILE=.. WALLETS_OUT=.. \
@@ -172,7 +174,7 @@ const ROTATION_DEPOSIT = 10n * UNIT;
 const ROTATION_SPEND = 1n * UNIT;
 // Key scalars for the development chain only: the payer of the group, and the compliance keys the change goes to.
 const GROUP_PAYER_KEYS = { ask: 0x9a7e5n, nk: 0x89a7e5n };
-const NEXT_COMPLIANCE_SECRET = 0x6e65787463n;
+export const NEXT_COMPLIANCE_SECRET = 0x6e65787463n;
 const OTHER_COMPLIANCE_SECRET = 0x6f7468657263n;
 
 const newPhrase = (): string => {
@@ -1160,6 +1162,33 @@ async function main(): Promise<void> {
       2,
     ),
   );
+  const phrasesOut = process.env.PHRASES_OUT;
+  if (phrasesOut) {
+    const wallets = [];
+    for (const [name, phrase] of [
+      ["payee", payeePhrase],
+      ["taker", takerPhrase],
+      ["maker", makerPhrase],
+      ["solver", solverPhrase],
+    ] as const) {
+      const unspent = (await restoredFrom(phrase)).notes.filter(
+        (n) => n.spentIn === null,
+      );
+      const held = (id: bigint): string =>
+        unspent
+          .filter((n) => n.note.assetId === id)
+          .reduce((sum, n) => sum + n.note.value, 0n)
+          .toString();
+      wallets.push({
+        name,
+        phrase,
+        holds: { [giveAddr]: held(giveId), [wantAddr]: held(wantId) },
+      });
+    }
+    fs.writeFileSync(phrasesOut, JSON.stringify({ wallets }, null, 2), {
+      mode: 0o600,
+    });
+  }
   console.log(`WALLETS PASSED (${checks.length} checks); ${out}`);
 }
 
