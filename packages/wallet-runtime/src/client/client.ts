@@ -411,6 +411,25 @@ const trailsBehind = (o: SubmissionOutcome): boolean =>
     o.stage === "node" ||
     (o.errorName !== undefined && TRAILING.has(o.errorName)));
 
+/** A note by its place and its leaf: a reorganisation can put another one there. */
+const noteId = (
+  { history }: CheckedHistory,
+  { action, leafIndex }: RestoredAccount["heldApart"][number],
+): string =>
+  `${leafIndex}:${history.actions[action].outputs.find((o) => o.leafIndex === leafIndex)?.leaf}`;
+
+/** The notes found for the wallet whose words do not make them its own: a history source may take them for its fault. */
+const unopenable = (
+  checked: CheckedHistory,
+  { heldApart }: RestoredAccount,
+): string[] =>
+  heldApart
+    .filter(
+      ({ reason }) =>
+        reason === "DOES_NOT_OPEN" || reason === "OWNER_NOT_THIS_ADDRESS",
+    )
+    .map((row) => noteId(checked, row));
+
 /** Marks a retry that follows a root the wallet had saved itself. */
 const ROOT_SAVED = "rootSaved";
 
@@ -503,6 +522,9 @@ export class HowlClient {
   #connects = 0;
   #attempts: PaymentAttemptLog | null = null;
   #rowsTaken = false;
+  /** Where a sync reads first, until the pool or its plain logs contradict it: from then on `#sourceLeft` says why not. */
+  #source: ClientHistorySource | undefined;
+  #sourceLeft: string | undefined;
   /** The highest block an action of this wallet landed in: a sync reads at least to it. */
   #landedThrough = 0;
   #issuing: Promise<unknown> = Promise.resolve();
@@ -528,6 +550,7 @@ export class HowlClient {
     ownRows: RuntimeStore,
   ) {
     this.#deps = deps;
+    this.#source = deps.history;
     this.#spending = spending;
     this.#gen = gen;
     this.#nodes = new ReadNodes(
@@ -783,13 +806,13 @@ export class HowlClient {
   /** Reads the history to the latest block, holds it to the chain and restores the wallet from the seed against it:
    *  from `source` when one is given, and from the pool's plain logs when it cannot serve. */
   async sync(
-    source: ClientHistorySource | undefined = this.#deps.history,
+    source: ClientHistorySource | undefined = this.#source,
     quiet = false,
   ): Promise<ClientState> {
     // A balance read beside a payment is no step of it.
     if (!quiet) this.#tell({ step: "reading" });
     const minBlock = this.#landedThrough;
-    let servedReason: string | undefined;
+    let servedReason = source === undefined ? this.#sourceLeft : undefined;
     if (source !== undefined)
       try {
         const head = await this.#headAtLeast(minBlock);
@@ -806,11 +829,34 @@ export class HowlClient {
         servedReason = shortReason(cause);
         this.#deps.log(`  reading plain logs instead: ${servedReason}`);
       }
-    const { block, checked } = await this.#fromLogs(minBlock);
-    return this.#stateAt(block, checked, await this.#restore(checked), {
+    return this.#syncLogs(servedReason);
+  }
+
+  async #syncLogs(servedReason?: string): Promise<ClientState> {
+    const { block, checked } = await this.#fromLogs(this.#landedThrough);
+    const restored = await this.#restore(checked);
+    await this.#rows
+      .holdApart(unopenable(checked, restored))
+      .catch((cause: unknown) =>
+        this.#deps.log(`  rows not stored: ${shortReason(cause)}`),
+      );
+    return this.#stateAt(block, checked, restored, {
       servedBy: "logs",
       ...(servedReason === undefined ? {} : { servedReason }),
     });
+  }
+
+  /** `state`, or one read from plain logs when a history source served it: for what must not rest on a source's word. */
+  async #onLogs(state: ClientState): Promise<ClientState> {
+    return state.servedBy === "logs" ? state : this.#syncLogs();
+  }
+
+  /** Reads plain logs from now on, for as long as this session lasts. */
+  #leaveSource(why: string): void {
+    if (this.#source === undefined) return;
+    this.#source = undefined;
+    this.#sourceLeft = why;
+    this.#deps.log(`  reading plain logs from now on: ${why}`);
   }
 
   async #fromSource(
@@ -822,6 +868,8 @@ export class HowlClient {
     block: number;
   }> {
     this.#reader.refresh();
+    // The pool's own rows do not open these either, so the source is not to blame for them.
+    const known = await this.#rows.heldApart();
     const built = new Map<CheckedHistory, number>();
     // What the wallet shows is its own restore, never one the source hands back.
     const own = new Map<CheckedHistory, RestoredAccount>();
@@ -839,10 +887,9 @@ export class HowlClient {
             const restored = await this.#restore(history);
             own.set(history, restored);
             return {
-              heldApart: restored.heldApart.map(({ leafIndex, reason }) => ({
-                leafIndex,
-                reason,
-              })),
+              heldApart: restored.heldApart
+                .filter((row) => !known.has(noteId(history, row)))
+                .map(({ leafIndex, reason }) => ({ leafIndex, reason })),
             };
           },
         }),
@@ -978,10 +1025,12 @@ export class HowlClient {
   }
 
   async #issueNext(): Promise<IssuedAddress> {
-    const state = await this.sync(undefined, true);
-    const used = state.restored.nextAddress;
+    const synced = await this.sync(undefined, true);
     const given = await this.#rows.nextGiven();
-    const d = given > used ? given : used > 0n ? used : 1n;
+    // A source that hides a payment would have the address it went to given out again.
+    const state = given === null ? await this.#onLogs(synced) : synced;
+    const used = state.restored.nextAddress;
+    const d = given !== null && given > used ? given : used > 0n ? used : 1n;
     let issued: IssuedAddress;
     try {
       issued = await this.#address(d, used === 0n ? null : used - 1n);
@@ -1049,7 +1098,7 @@ export class HowlClient {
       await this.#assertSettled(state, accountId);
       await this.#assertLiveKeyIsOurs(state, accountId);
     }
-    const d = state.restored.nextAddress;
+    const d = (await this.#onLogs(state)).restored.nextAddress;
     return this.#address(d, d === 0n ? null : d - 1n, accountId);
   }
 
@@ -1428,16 +1477,43 @@ export class HowlClient {
     return action === undefined ? null : { now: "open", action };
   }
 
-  /** Holds every action sent against the chain at `state`. */
-  async #review(state: ClientState): Promise<void> {
+  /** The state that says what became of `actions`: `read` when it shows each of them landed, and else one from plain logs,
+   *  since a source can hide a payment or show one that never was. The action in hand is left to its own call. */
+  async #judging(
+    read: ClientState,
+    actions: readonly OpenAction[],
+  ): Promise<ClientState> {
+    if (read.servedBy === "logs") return read;
+    const leaves = new Set(
+      read.history.actions.flatMap((a) => a.outputs.map((o) => o.leaf)),
+    );
+    const shown = (a: OpenAction): boolean =>
+      a.state === "landed" &&
+      a.leaves.every((l) => leaves.has(l)) &&
+      a.nullifiers.every((n) => read.spentAt.has(n));
+    if (actions.every((a) => shown(a) || a.call.data === this.#inHand))
+      return read;
+    const state = await this.#syncLogs();
+    const hidden = (n: bigint): boolean =>
+      !read.spentAt.has(n) &&
+      (state.spentAt.get(n) ?? Number.POSITIVE_INFINITY) <= read.block;
+    if (actions.some((a) => a.nullifiers.some(hidden)))
+      this.#leaveSource("it did not show that a note is spent");
+    return state;
+  }
+
+  /** Holds every action sent against the chain, and gives the state that decided: `read`, or a newer one. */
+  async #review(read: ClientState): Promise<ClientState> {
     const actions = await this.#rows.actions();
-    if (actions.length === 0) return;
+    if (actions.length === 0) return read;
+    const state = await this.#judging(read, actions);
     const chainTime = await this.#timeOf(state.block);
     const spent = new Set(state.history.actions.flatMap((a) => a.nullifiers));
     const minted = state.history.actions.map(
       (a) => new Set(a.outputs.map((o) => o.leaf)),
     );
     for (const a of actions) {
+      if (state.servedBy !== "logs" && a.state !== "landed") continue;
       const shows = minted.some((leaves) =>
         a.leaves.every((l) => leaves.has(l)),
       );
@@ -1473,6 +1549,7 @@ export class HowlClient {
         `  the ${a.action} sent earlier ${beaten ? "lost its note to another one" : "expired"} and can no longer land`,
       );
     }
+    return state;
   }
 
   /** Whether the pool refuses `a` for its age. One node's clock is not enough to give it up: the device's has to agree,
@@ -1558,9 +1635,11 @@ export class HowlClient {
     what: string,
     picked?: ReadonlyMap<bigint, bigint>,
   ): Promise<ClientState> {
-    const state = await this.sync();
-    if (picked !== undefined) this.#assertPicked(state, picked);
-    await this.#review(state);
+    const read = await this.sync();
+    if (picked !== undefined) this.#assertPicked(read, picked);
+    const state = await this.#review(read);
+    if (picked !== undefined && state !== read)
+      this.#assertPicked(state, picked);
     const open = await this.#rows.openAction();
     if (open !== null) throw stillOpen(what, open);
     await this.#refuseRepeat(what);
@@ -1848,6 +1927,9 @@ export class HowlClient {
       txHash: null,
       relayed: context.submitter === ZeroAddress || paying !== undefined,
       fromBlock: state.block + 1,
+      ...(state.servedBy === "logs" || nullifiers.length === 0
+        ? {}
+        : { unspentAt: state.block }),
       internal: about.internal ?? false,
       takenOnce: about.takenOnce ?? false,
       state: "open",
@@ -2066,7 +2148,13 @@ export class HowlClient {
         relayer === undefined
           ? await this.#look(open)
           : await this.#seenInLog(open);
-    if (isTaken(seen)) return this.#spentBefore(open);
+    if (
+      isTaken(seen) ||
+      (seen === null &&
+        open.unspentAt !== undefined &&
+        (await this.#isBeaten(open)))
+    )
+      return this.#spentBefore(open);
     if (seen !== null) {
       await this.#landed(open, seen);
       return { ...seen, txHash: seen.txHash ?? "", gasUsed };
@@ -2095,7 +2183,7 @@ export class HowlClient {
   /** Whether the chain shows a note of `open` as spent. */
   async #isBeaten(open: OpenAction): Promise<boolean> {
     try {
-      const { spentAt } = await this.sync(undefined, true);
+      const { spentAt } = await this.#syncLogs();
       return open.nullifiers.some((n) => spentAt.has(n));
     } catch (cause) {
       this.#deps.log(`  ${shortReason(cause)}`);
@@ -2172,6 +2260,12 @@ export class HowlClient {
     const { action } = open;
     const seen = await this.#findInLog(open, state.block).catch(() => null);
     const by = isTaken(seen) ? seen.takenBy : null;
+    if (isTaken(seen) && seen.alike === true)
+      return new ClientError(
+        "EARLIER_LANDED",
+        `${action}: transaction ${by} had done the same from the same note before this one was made, and nothing new was sent; look at it, and ask again if you want another one`,
+        { statement: action, txHash: seen.takenBy },
+      );
     return new ClientError(
       "NOTE_SPENT",
       `${action}: another action spent its note${by === null ? "" : ` in transaction ${by}`}, so this ${action} can no longer land; look at what that one did before you repeat it, since it may be an earlier attempt`,
@@ -2185,6 +2279,7 @@ export class HowlClient {
     const { action } = open;
     await this.#rows.update(open, { state: "refused" });
     this.#nodes.leave("it did not show that a note is spent");
+    this.#leaveSource("it did not show that a note is spent");
     const deadline = Date.now() + this.#deps.receiptTimeoutMs;
     for (;;) {
       await this.#logs.forget();
@@ -2502,7 +2597,11 @@ export class HowlClient {
       const lanes = state.restored.depositLanes;
       const lane = DepositLane.open(
         this.#rows.counters,
-        await this.#rows.depositLane(() => laneAfterSeedRestore(lanes)),
+        await this.#rows.depositLane(async () =>
+          laneAfterSeedRestore(
+            (await this.#onLogs(state)).restored.depositLanes,
+          ),
+        ),
         lanes.length === 0
           ? null
           : lanes.reduce((h, l) => (l.lane > h ? l.lane : h), 0n),

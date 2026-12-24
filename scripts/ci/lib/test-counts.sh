@@ -10,7 +10,7 @@ declare -A VITEST_PASSED=(
   [wallets]=505
   [adaptors]=86
   [prover]=211
-  [wallet-runtime]=322
+  [wallet-runtime]=331
   [pss-client]=213
   [pss-server]=103
 )

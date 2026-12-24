@@ -71,6 +71,8 @@ export interface OpenAction {
   readonly relayed: boolean;
   /** The first block it can be in. */
   readonly fromBlock: number;
+  /** The block a history source showed its notes unspent at; absent when the pool's plain logs did. */
+  readonly unspentAt?: number;
   /** Whether it only moves notes inside the wallet and pays nobody. */
   readonly internal: boolean;
   /** `open`: its result is not known. `refused`: the relayer said it was not sent, which only its word vouches for.
@@ -136,9 +138,9 @@ export class WalletRows {
     return run;
   }
 
-  /** The lowest address index never given to a payer. Index 0 is the wallet's own. */
-  async nextGiven(): Promise<bigint> {
-    return BigInt((await this.store.get("addresses.next")) ?? "1");
+  /** The lowest address index this store never gave to a payer, or null before the first. Index 0 is the wallet's own. */
+  async nextGiven(): Promise<bigint | null> {
+    return bigintOrNull(await this.store.get("addresses.next"));
   }
 
   async gaveOut(d: bigint): Promise<void> {
@@ -179,11 +181,23 @@ export class WalletRows {
     },
   };
 
+  /** The notes the pool's plain logs held apart when they were last read. */
+  async heldApart(): Promise<ReadonlySet<string>> {
+    const held = await this.store.get("notes.heldApart");
+    return new Set(held === null ? [] : (JSON.parse(held) as string[]));
+  }
+
+  async holdApart(notes: readonly string[]): Promise<void> {
+    const now = notes.length === 0 ? null : JSON.stringify(notes);
+    if ((await this.store.get("notes.heldApart")) !== now)
+      await this.store.setMany([["notes.heldApart", now]]);
+  }
+
   /** This store's one deposit lane: `pick` chooses it the first time. */
-  async depositLane(pick: () => bigint): Promise<bigint> {
+  async depositLane(pick: () => Promise<bigint>): Promise<bigint> {
     const held = await this.store.get("deposits.lane");
     if (held !== null) return BigInt(held);
-    const lane = pick();
+    const lane = await pick();
     await this.store.set("deposits.lane", lane.toString());
     return lane;
   }

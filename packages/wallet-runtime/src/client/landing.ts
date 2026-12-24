@@ -17,6 +17,8 @@ export interface PlacedLog {
 /** The transaction of another action that spent a note of the one looked for. */
 export interface TakenBy {
   readonly takenBy: string;
+  /** Whether it did just what the one looked for does. */
+  readonly alike?: true;
 }
 
 export const isoTime = (unix: bigint): string =>
@@ -114,6 +116,15 @@ export function landingIn(
     ) {
       if (action.nullifiers.some((n) => spent.has(n)))
         taken = { takenBy: txHash };
+      continue;
+    }
+    // At or before the block a source showed the notes unspent at, it is an earlier action the source had hidden.
+    if (
+      action.unspentAt !== undefined &&
+      rows[0].blockNumber <= action.unspentAt &&
+      txHash !== action.txHash
+    ) {
+      taken = { takenBy: txHash, alike: true };
       continue;
     }
     return {
