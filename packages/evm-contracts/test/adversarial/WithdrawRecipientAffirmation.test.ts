@@ -7,6 +7,7 @@ import {
   deployStubbedPool,
   type StubbedPool,
 } from "../helpers/settlementFixtures";
+import { poolGuards } from "../helpers/poolGuards";
 import {
   CIRCUIT,
   OPEN_CONTEXT,
@@ -193,6 +194,39 @@ describe("A withdraw bound to pay without a call", function () {
         "RecipientCannotAcceptWithdraw",
       )
       .withArgs(poolAddr);
+  });
+
+  it("leaves the tokens at the exit queue, the bundle executor or the WETH router, which refuse a plain withdraw", async function () {
+    const f = await loadFixture(deployRecipientsFixture);
+    const pool = await f.darkPool.getAddress();
+    const token = await f.token.getAddress();
+    const queue = await (
+      await ethers.getContractFactory("ExitQueue")
+    ).deploy(pool, 3600n);
+    await poolGuards(f.darkPool)
+      .connect(f.upgrader)
+      .setExitQueue(await queue.getAddress());
+    const executor = await (
+      await ethers.getContractFactory("BundleExecutor")
+    ).deploy(pool);
+    const router = await (
+      await ethers.getContractFactory("WethRouter")
+    ).deploy(pool, token);
+    for (const own of [queue, executor, router]) {
+      const address = await own.getAddress();
+      await expect(exit(f, await withdrawTo(f, address)))
+        .to.be.revertedWithCustomError(
+          f.darkPool,
+          "RecipientCannotAcceptWithdraw",
+        )
+        .withArgs(address);
+      await f.darkPool
+        .connect(f.user)
+        .withdraw("0x", await noCallTo(f, address), OPEN_CONTEXT, NO_CALL);
+      expect(await f.token.balanceOf(address)).to.equal(WITHDRAW);
+    }
+    expect(await queue.owed(token)).to.equal(0n);
+    expect(await queue.payoutCount()).to.equal(0n);
   });
 });
 

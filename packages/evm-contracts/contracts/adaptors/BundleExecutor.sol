@@ -18,13 +18,16 @@ import {NoteLib} from "../libraries/NoteLib.sol";
  *      so a relayer that alters any call makes the pool refuse the proof. That binding covers only the one
  *      proof passed to `execute`, so a bound call reaching the pool is screened separately and may never pull
  *      a withdraw naming this contract: by then the pool's affirmation callback finds no pull in progress, and
- *      the screen is the defence in depth in front of it.
+ *      the screen is the defence in depth in front of it. The pool does not ask when another caller submits a
+ *      withdraw whose spender binds NO_CALL (NoteLib.INTENT_NO_CALL): that is a plain token transfer to this
+ *      contract, runs no bundle, and no function here pays it back to the spender.
  */
 contract BundleExecutor is ReentrancyGuard, IWithdrawRecipient {
     using SafeERC20 for IERC20;
 
     /// @dev Set only across the one pull `execute` initiates. Any other pull naming this contract, including
-    ///      one a bound call tries to trigger, finds this zero and is refused at the pool.
+    ///      one a bound call tries to trigger, finds this zero and is refused at the pool, unless the spender binds
+    ///      NO_CALL and another caller submits it, which is a plain token transfer.
     uint256 private _pullIntent;
     bool private _pulling;
 

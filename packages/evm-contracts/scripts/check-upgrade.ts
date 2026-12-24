@@ -1,12 +1,17 @@
 /**
- * Refuses a DarkPool implementation that hashes the note tree differently from the pool it would upgrade.
+ * Refuses a DarkPool implementation under which the pool's notes could not be spent, before the upgrade is scheduled.
  *
- * Every leaf, root and nullifier a pool holds was made with one hash over one field, and no storage-layout check sees
- * them: under another hash no stored root matches a proof, so no note could be spent. The genesis leaf is
- * Poseidon2(domain, chain id) and was itself the pool's first saved root, so the pool answers for any hash whether it
- * was seeded with it. The domain tags and the note version sit in DarkPool's own code and its libraries', so both must
- * be this checkout's, byte for byte. Run this against the deployed implementation before the upgrade is scheduled. It
- * changes nothing.
+ * Every leaf, root and nullifier a pool holds was made with one set of hash rules, and no storage-layout check sees
+ * them. Four checks, in this order:
+ *   1. The implementation and its four libraries run this checkout's compiled code, byte for byte.
+ *   2. The pool was seeded with the genesis leaf of the implementation's hash library.
+ *   3. On the pool's own state, the live implementation and this one save the same roots over the same leaves: the
+ *      leaves pending now, two deposits, a posting, a change note and an adaptor completion.
+ *   4. The same on a tree placed one leaf short of its left half, so every level's node is hashed.
+ * 3 and 4 install the implementation through the pool's own upgradeToAndCall, once before the sequence and once
+ * between an escrow's payment and its completion, inside one eth_call that is undone (scripts/hash-rules.ts). Nothing
+ * is sent and no key is needed; the node must take state overrides on eth_call. When the live implementation refuses a
+ * step or the node cannot run the replay, the script fails and says why.
  *
  * Env:
  *   UPGRADE_POOL            the pool's proxy address
@@ -24,11 +29,12 @@ import {
   type DarkPoolLibraries,
   type DarkPoolLibraryName,
 } from "./darkpool-libraries";
+import { replayProblems } from "./hash-rules";
 
 const GENESIS_DOMAIN = "hisoka.darkpool.genesis";
 
 /** The genesis leaf of `chainId` under the Poseidon2 library deployed at `poseidon2` (DarkPoolAdmin._genesisLeaf). */
-export async function genesisLeafUnder(
+async function genesisLeafUnder(
   poseidon2: string,
   chainId: bigint,
 ): Promise<string> {
@@ -122,7 +128,7 @@ async function linkedLibraries(
   };
 }
 
-/** One line per reason `implementation` must not be installed on `pool`. */
+/** One line per reason `implementation` must not be installed on `pool`; throws when the pool or node cannot tell. */
 export async function upgradeTreeProblems(
   pool: string,
   implementation: string,
@@ -154,10 +160,10 @@ export async function upgradeTreeProblems(
   const leaf = await genesisLeafUnder(libraries.Poseidon2, chainId);
   const live = await ethers.getContractAt("DarkPool", pool);
   if (!(await live.isKnownRoot(leaf)))
-    problems.push(
+    return [
       `pool ${pool} was not seeded with ${leaf}, the genesis leaf of chain ${chainId} under this implementation's hash: its notes could not be spent after the upgrade; deploy a fresh pool instead`,
-    );
-  return problems;
+    ];
+  return replayProblems(pool, implementation);
 }
 
 function addressEnv(name: string): string {
@@ -174,7 +180,7 @@ async function main(): Promise<void> {
   if (problems.length > 0)
     throw new Error(`upgrade refused:\n  ${problems.join("\n  ")}`);
   console.log(
-    `${implementation} is this checkout's DarkPool and hashes the tree as pool ${pool} on ${network.name} does.`,
+    `${implementation} is this checkout's DarkPool, and pool ${pool} on ${network.name} saves the same roots under it as under its live implementation.`,
   );
 }
 

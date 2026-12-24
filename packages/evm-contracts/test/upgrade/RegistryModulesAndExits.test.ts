@@ -978,6 +978,75 @@ describe("Verifier registry: exits from one source, modules under the delay floo
       .withArgs(standbyAddr, await f.registry.standbyKeystore());
   });
 
+  it("a template announced beside the adoption gives the council a standby in the same hours, where the pool else waits another notice", async function () {
+    const f = await loadFixture(deployFixture);
+    const template = await (
+      await (
+        await ethers.getContractFactory("Keystore")
+      ).deploy(f.stub, f.stub, KEYSTORE_WINDOW)
+    ).getAddress();
+    const next = f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+      template,
+      true,
+    ]);
+    const data = await announcedAdoption(
+      f,
+      await (await seededStandby(f)).getAddress(),
+      true,
+    );
+    await govern(
+      f,
+      f.registry.interface.encodeFunctionData("announce", [
+        ethers.keccak256(next),
+      ]),
+    );
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await govern(f, data);
+    const [adopted] = await f.pool.spendContext();
+    for (const call of ["failoverKeystore", "refreshStandbyKeystore"] as const)
+      await expect(
+        f.registry.connect(f.council)[call](),
+      ).to.be.revertedWithCustomError(f.registry, "NoStandbyKeystore");
+    const late = f.registry.interface.encodeFunctionData("setStandbyKeystore", [
+      f.stub,
+      true,
+    ]);
+    await expect(govern(f, late)).to.be.revertedWithCustomError(
+      f.registry,
+      "AdditionNotAnnounced",
+    );
+
+    await govern(f, next);
+    await f.registry.connect(f.council).refreshStandbyKeystore();
+    const standby = await f.registry.standbyKeystore();
+    expect(
+      await (
+        await ethers.getContractAt("SeededKeystore", standby)
+      ).predecessor(),
+    ).to.equal(adopted);
+    await f.registry.connect(f.council).failoverKeystore();
+    expect((await f.pool.spendContext())[0]).to.equal(standby);
+  });
+
+  it("without a declaration, neither refreshes nor adopts a refreshable standby that is no keystore; once one stands, adopts it as it is", async function () {
+    const f = await loadFixture(deployFixture);
+    const data = await announcedAdoption(f, f.stub, true);
+    await time.increase(POST_FREEZE_MIN_DELAY);
+    await expect(
+      f.registry.connect(f.council).refreshStandbyKeystore(),
+    ).to.be.revertedWithoutReason();
+    const before = await f.pool.spendContext();
+    await expect(govern(f, data)).to.be.reverted;
+    expect(await f.pool.spendContext()).to.deep.equal(before);
+    expect(await f.registry.standbyKeystore()).to.equal(f.stub);
+
+    await f.registry.connect(f.guardian).declareCryptographicEmergency();
+    await expect(govern(f, data))
+      .to.emit(f.pool, "KeystoreAdopted")
+      .withArgs(f.stub);
+    expect((await f.pool.spendContext())[0]).to.equal(f.stub);
+  });
+
   it("a restore reads a keystore adopted at the live root: accounts from before and during the notice", async function () {
     const f = await loadFixture(deployFixture);
     const tree = await KeystoreTree.create();
