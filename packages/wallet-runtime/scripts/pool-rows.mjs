@@ -3,13 +3,15 @@
 // Needs a build first.
 //
 // Usage: node scripts/pool-rows.mjs <out.json>
-import { writeFileSync } from "node:fs";
+//   env: HOWL_DEPLOYMENT, HOWL_LOCAL_RPC and HOWL_LOCAL_TOKENS name a pool on the local development chain in place of Sepolia's
+import { readFileSync, writeFileSync } from "node:fs";
 import { JsonRpcProvider, Wallet } from "ethers";
 import { SeedRoot } from "@hisoka/wallets/keys";
 import {
   DEFAULT_LOG_SPAN,
-  HOWL_SEPOLIA,
   HowlClient,
+  localPoolFromEnv,
+  networkFor,
   poolRowsIn,
 } from "@hisoka/wallet-runtime/client";
 import { MemoryStore } from "@hisoka/wallet-runtime";
@@ -19,7 +21,9 @@ if (out === undefined) {
   console.error("usage: node scripts/pool-rows.mjs <out.json>");
   process.exit(2);
 }
-const { config, rpcUrls } = HOWL_SEPOLIA;
+const { config, rpcUrls } = networkFor(
+  localPoolFromEnv(process.env, (file) => readFileSync(file, "utf8")),
+);
 const [provider, spare] = rpcUrls.map(
   (url) =>
     new JsonRpcProvider(url, config.chainId, {

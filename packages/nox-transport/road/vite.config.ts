@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { localPoolFromEnv } from "@hisoka/wallet-runtime/client";
 import { defineConfig } from "vite";
 
 const shims = path.join(import.meta.dirname, "../../wallets/browser-shims");
@@ -18,7 +19,14 @@ const proverManifest = (): string => {
 
 export default defineConfig({
   root: import.meta.dirname,
-  define: { __PROVER_MANIFEST__: proverManifest() },
+  define: {
+    __PROVER_MANIFEST__: proverManifest(),
+    // The pool on the local development chain that HOWL_DEPLOYMENT, HOWL_LOCAL_RPC and HOWL_LOCAL_TOKENS name, or null:
+    // the wallet page then opens the Sepolia network.
+    __HOWL_LOCAL_POOL__: JSON.stringify(
+      localPoolFromEnv(process.env, (file) => fs.readFileSync(file, "utf8")),
+    ),
+  },
   resolve: {
     alias: { util: `${shims}/util.js`, tty: `${shims}/tty.js` },
   },

@@ -2,7 +2,9 @@
 //  - `util` and `tty` resolve to the shims of packages/wallets/browser-shims, and src/globals.js runs first;
 //  - @aztec/foundation, the field library under the wallet, stays out of Vite's dependency pre-bundling; the CommonJS
 //    parts under it go in, or the dev server cannot load them;
-//  - the manifest of the prover's files is built into the page, which checks every prover file against it.
+//  - the manifest of the prover's files is built into the page, which checks every prover file against it;
+//  - so is the pool on the local development chain that HOWL_DEPLOYMENT, HOWL_LOCAL_RPC and HOWL_LOCAL_TOKENS name, or
+//    null: the wallet then opens the Sepolia network.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -44,8 +46,17 @@ const proverManifest = () => {
   return readFileSync(file, "utf8");
 };
 
+const { localPoolFromEnv } = await import(
+  built("wallet-runtime/dist/client.js")
+);
+
 export const howl = {
-  define: { __PROVER_MANIFEST__: proverManifest() },
+  define: {
+    __PROVER_MANIFEST__: proverManifest(),
+    __HOWL_LOCAL_POOL__: JSON.stringify(
+      localPoolFromEnv(process.env, (file) => readFileSync(file, "utf8")),
+    ),
+  },
   resolve: {
     alias: [
       { find: /^util$/, replacement: join(SHIMS, "util.js") },

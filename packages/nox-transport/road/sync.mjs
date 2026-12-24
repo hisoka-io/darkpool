@@ -1,9 +1,13 @@
 // Runs the sync page: ten syncs with the switch on, each equal to a direct one at the same block.
-// Usage: node road/sync.mjs   env: PORT (18900), N (10), SPAN (50000), RPC, ROAD_BROWSER
-import { HOWL_SEPOLIA } from "@hisoka/wallet-runtime/client";
+// Usage: node road/sync.mjs   env: PORT (18900), N (10), SPAN (50000), RPC, ROAD_BROWSER; HOWL_DEPLOYMENT, HOWL_LOCAL_RPC and
+// HOWL_LOCAL_TOKENS name a pool on the local development chain in place of Sepolia's
+import { readFileSync } from "node:fs";
+import { localPoolFromEnv, networkFor } from "@hisoka/wallet-runtime/client";
 import { report, RPC_URL, runPage, servePages } from "./serve.mjs";
 
-const { pool, keystore, startBlock } = HOWL_SEPOLIA.config;
+const { pool, keystore, startBlock } = networkFor(
+  localPoolFromEnv(process.env, (file) => readFileSync(file, "utf8")),
+).config;
 const n = Number(process.env.N ?? "10");
 const pages = await servePages({ port: Number(process.env.PORT ?? "18900") });
 const query = new URLSearchParams({

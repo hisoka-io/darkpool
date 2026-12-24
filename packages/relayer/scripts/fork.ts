@@ -1,17 +1,23 @@
-// A local fork of Sepolia with a funded relayer on it, for the check scripts beside this file.
+// A local fork of Sepolia with a funded relayer on it, for the check scripts beside this file. With HOWL_DEPLOYMENT,
+// HOWL_LOCAL_RPC and HOWL_LOCAL_TOKENS set, the chain is the caller's own node on this machine instead, with the pool
+// of that deployment record on it; the first token named is the test money.
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HOWL_SEPOLIA } from "@hisoka/wallet-runtime/client";
+import { localPoolFromEnv, networkFor } from "@hisoka/wallet-runtime/client";
 import { JsonRpcProvider, parseEther, toBeHex } from "ethers";
 
-export const { config } = HOWL_SEPOLIA;
-export const HUSD = HOWL_SEPOLIA.tokens[0]!.address;
+const local = localPoolFromEnv(process.env, (file) =>
+  readFileSync(file, "utf8"),
+);
+const network = networkFor(local);
+export const { config } = network;
+export const HUSD = network.tokens[0]!.address;
 const FAUCET = "0x07Fbc21f4297A498885d021CE0dCDCe5f5ce02bc";
 const forkPort = Number(process.env.FORK_PORT ?? "18910");
 const relayerPort = Number(process.env.RELAYER_PORT ?? "18911");
-export const rpcUrl = `http://127.0.0.1:${forkPort}`;
+export const rpcUrl = local?.rpcUrl ?? `http://127.0.0.1:${forkPort}`;
 export const relayerUrl = `http://127.0.0.1:${relayerPort}`;
 export const stateDir = mkdtempSync(join(tmpdir(), "relayer-check-"));
 const children: ChildProcess[] = [];
@@ -47,6 +53,7 @@ export function startRelayer(
     env: {
       PATH: process.env.PATH,
       RELAYER_RPC_URLS: rpcUrl,
+      RELAYER_CHAIN_ID: config.chainId.toString(),
       RELAYER_POOL: config.pool,
       RELAYER_PORT: String(relayerPort),
       RELAYER_STATE_DIR: stateDir,
@@ -66,6 +73,17 @@ export const stop = (child: ChildProcess, signal: NodeJS.Signals = "SIGTERM") =>
   });
 
 export async function startFork(): Promise<JsonRpcProvider> {
+  if (local !== null) {
+    const node = new JsonRpcProvider(rpcUrl, undefined, {
+      staticNetwork: true,
+    });
+    const served = BigInt((await node.send("eth_chainId", [])) as string);
+    if (served !== config.chainId)
+      throw new Error(
+        `the node at ${rpcUrl} serves chain ${served}, and the deployment record is of chain ${config.chainId}`,
+      );
+    return node;
+  }
   const forkUrl =
     process.env.FORK_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
   children.push(

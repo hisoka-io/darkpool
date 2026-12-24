@@ -3,7 +3,7 @@
 // opens the one this browser kept. It leaves without closing the wallet, as people do. `howlSay` hears each transaction hash as soon as the node returns it.
 import { JsonRpcProvider, NonceManager, Wallet } from "ethers";
 import {
-  HOWL_SEPOLIA,
+  networkFor,
   openPageWallet,
   savedPhrase,
 } from "@hisoka/wallet-runtime/page";
@@ -21,11 +21,12 @@ class Sender extends NonceManager {
 
 function account({ key, rpcUrl }) {
   if (key === undefined) return undefined;
-  const chain = HOWL_SEPOLIA.config.chainId;
+  const network = networkFor(__HOWL_LOCAL_POOL__);
+  const chain = network.config.chainId;
   return new Sender(
     new Wallet(
       key,
-      new JsonRpcProvider(rpcUrl ?? HOWL_SEPOLIA.rpcUrls[0], chain, {
+      new JsonRpcProvider(rpcUrl ?? network.rpcUrls[0], chain, {
         staticNetwork: true,
         cacheTimeout: -1,
         pollingInterval: 1_000,

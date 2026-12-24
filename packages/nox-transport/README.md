@@ -83,13 +83,15 @@ The wallet's worker, `road/wallet.worker.ts`. `road/globals.ts` beside it is sma
 import "./globals.js";
 import { BrowserProver, parseProverManifest } from "@hisoka/prover/browser";
 import {
-  HOWL_SEPOLIA,
+  type LocalPool,
+  networkFor,
   openBrowserWallet,
   serveWallet,
 } from "@hisoka/wallet-runtime/browser";
 import { borrowTransport } from "@hisoka/nox-transport";
 
 declare const __PROVER_MANIFEST__: unknown;
+declare const __HOWL_LOCAL_POOL__: LocalPool | null;
 
 const prover = new BrowserProver({
   files: `${location.origin}/prover`,
@@ -100,7 +102,7 @@ const rows = async () => (await fetch("/howl-rows.json")).json();
 serveWallet(async (ask) => {
   const { nodes, submitter } = await borrowTransport(self);
   return openBrowserWallet({
-    network: HOWL_SEPOLIA,
+    network: networkFor(__HOWL_LOCAL_POOL__),
     prover,
     rows,
     nodes,
@@ -222,13 +224,13 @@ Time and amount can link a shield to a withdraw while few people use the pool, a
 
 - The pool's older rows at `/howl-rows.json`, made anew each morning: `node ../wallet-runtime/scripts/pool-rows.mjs public/howl-rows.json`. The wallet checks them against the chain and reads the newest blocks itself. With them the first read through Nox took 16 s in our runs, and about 30 s without.
 - Under a content security policy: `script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-Ym3P8QZAOfAK6j+zXubnGqDWrzVmA+sAoh1BfdRj0+s='`. The hash is the start script of the worker's hidden frame, from `@anon-rpc/browser-harness` 0.4.0. `connect-src` needs `'self' data:`; for the switch's off side add the RPC, relayer and lookup servers. The page check serves its page under this policy.
-- For Vite, take `define`, `resolve`, `optimizeDeps` and `worker` from `road/vite.config.ts`: `util` and `tty` point to `packages/wallets/browser-shims`, `__PROVER_MANIFEST__` is the manifest of the folder `PROVER_SITE` names, and the dev server leaves the field library under the wallet alone. It reloads the page once on its first start. Your page's `package.json` names `@hisoka/nox-transport`, `@hisoka/wallet-runtime`, `@hisoka/prover` and `@hisoka/wallets` as `workspace:*`, and `ethers` 6.16.0.
+- For Vite, take `define`, `resolve`, `optimizeDeps` and `worker` from `road/vite.config.ts`: `util` and `tty` point to `packages/wallets/browser-shims`, `__PROVER_MANIFEST__` is the manifest of the folder `PROVER_SITE` names, `__HOWL_LOCAL_POOL__` is `null` unless the build names a pool on the local development chain (see Checks), so `networkFor` gives `HOWL_SEPOLIA`, and the dev server leaves the field library under the wallet alone. It reloads the page once on its first start. Your page's `package.json` names `@hisoka/nox-transport`, `@hisoka/wallet-runtime`, `@hisoka/prover` and `@hisoka/wallets` as `workspace:*`, and `ethers` 6.16.0.
 
 ethers' `waitForTransaction` can wait for ever after a failed read; give it a timeout.
 
 ## Checks
 
-After the build above. The browser checks run Playwright's Chromium, or the engine that `ENGINE` names (`firefox`, `webkit`), and take the prover's files from the folder `PROVER_SITE` names, such as the one the line above fills.
+After the build above. The browser checks run Playwright's Chromium, or the engine that `ENGINE` names (`firefox`, `webkit`), and take the prover's files from the folder `PROVER_SITE` names, such as the one the line above fills. With `HOWL_DEPLOYMENT` (the record `deploy.ts` wrote), `HOWL_LOCAL_RPC` (the node on this machine) and `HOWL_LOCAL_TOKENS` (`symbol:address:decimals`, commas between) set for the build and the run, the wallet page, `road/sync.mjs` and the relayer's check scripts open that pool on the local development chain in place of Sepolia's.
 
 ```bash
 pnpm exec playwright-core install chromium   # once
