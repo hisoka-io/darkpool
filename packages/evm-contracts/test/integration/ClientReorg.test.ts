@@ -210,7 +210,7 @@ describe("The client across a reorganisation", function () {
     });
     const client = await p.open(signer, USER_SEED);
     expect((await clientRefusal(client.registerAccount())).code).to.equal(
-      "OUTCOME_UNKNOWN",
+      "UNCONFIRMED",
     );
     refuse = false;
     const done = await client.registerAccount();
@@ -310,7 +310,7 @@ describe("The client across a reorganisation", function () {
     });
     const client = await p.open(signer, USER_SEED);
     expect((await clientRefusal(client.registerAccount())).code).to.equal(
-      "OUTCOME_UNKNOWN",
+      "UNCONFIRMED",
     );
     await (await p.user.sendTransaction(held!)).wait();
     const [accountId] = await accountIds(client);

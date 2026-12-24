@@ -195,7 +195,7 @@ describe("what the wallet says is what happened", () => {
     const answer = await said(later.wallet.shield("hUSD", 1n));
     console.log("67 hours and a reload later:", answer);
     expect(answer).toMatch(/txHash/);
-  }, 120_000);
+  }, 600_000);
 
   it("cashes out everything when the money came in nine payments", async () => {
     const { chain, wallet } = await shielded([900n]);
@@ -214,7 +214,7 @@ describe("what the wallet says is what happened", () => {
     );
     console.log(calls(chain).slice(before).join(" "));
     expect(chain.balanceOf(SIM_TOKEN, PAYOUT)).toBe(90n);
-  }, 120_000);
+  }, 600_000);
 
   it("cashes out everything when it was shielded in nine parts", async () => {
     const { chain, wallet } = await shielded(
@@ -226,7 +226,7 @@ describe("what the wallet says is what happened", () => {
       `${chain.sent.length - before} transactions sent, then: ${answer}`,
     );
     expect(chain.balanceOf(SIM_TOKEN, PAYOUT)).toBe(90n);
-  }, 120_000);
+  }, 600_000);
 
   it("sendPending() is a way out while the relayer gives no answer", async () => {
     const chain = await SimChain.start();

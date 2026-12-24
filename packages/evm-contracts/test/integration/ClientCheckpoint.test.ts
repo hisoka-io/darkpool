@@ -113,7 +113,7 @@ describe("The client's checkpoints under traffic", function () {
     const err = await clientRefusal(
       client.withdraw(change.leafIndex, 10n, recipient),
     );
-    expect(err.code).to.equal("OUTCOME_UNKNOWN");
+    expect(err.code).to.equal("UNCONFIRMED");
     expect(count.asked).to.equal(3);
     await client.withdraw(change.leafIndex, 10n, recipient);
   });

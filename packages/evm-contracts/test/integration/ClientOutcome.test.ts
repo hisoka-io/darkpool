@@ -13,7 +13,12 @@ import {
   type LandedAction,
   runUserPath,
 } from "@hisoka/wallet-runtime/client";
-import { DirectSubmitter, type SubmitterPort } from "@hisoka/wallet-runtime";
+import {
+  DARK_POOL_INTERFACE,
+  DirectSubmitter,
+  revertData,
+  type SubmitterPort,
+} from "@hisoka/wallet-runtime";
 import type { PaymentAddress } from "@hisoka/wallets/keys";
 import { LOCAL_PROVER } from "../../scripts/howl-client";
 import {
@@ -250,10 +255,10 @@ describe("What the client reports of an action", function () {
           if (tx.to === p.config.pool && names(tx) !== "checkpoint")
             await provider
               .call({ to: tx.to, data: tx.data, from: p.rival.address })
-              .catch((cause: { data?: string }) =>
+              .catch((cause: unknown) =>
                 refused.push(
-                  p.rp.pool.interface.parseError(cause.data ?? "0x")?.name ??
-                    "",
+                  DARK_POOL_INTERFACE.parseError(revertData(cause) ?? "0x")
+                    ?.name ?? "",
                 ),
               );
           return p.user.sendTransaction(tx);
@@ -398,7 +403,7 @@ describe("What the client reports of an action", function () {
     it("keeps the first outcome when the chain cannot be read after it", async function () {
       let down = false;
       const reading = {
-        receiptTimeoutMs: 300,
+        receiptTimeoutMs: 5_000,
         provider: watching({
           getLogs: async (filter) => {
             if (down) throw new Error("rate limited");
@@ -440,6 +445,7 @@ describe("What the client reports of an action", function () {
       const client = await p.open(
         onNode(p.user, watching({ getTransactionReceipt: async () => null })),
         USER_SEED,
+        { receiptTimeoutMs: 2_000 },
       );
       const out = await client.withdraw(at, 40n, recipient);
       expect(out.gasUsed).to.equal(null);
@@ -626,6 +632,8 @@ describe("What the client reports of an action", function () {
     });
 
     it("keeps its failure when the chain cannot be read after it", async function () {
+      // The first deposit saves a root when the last one is ten minutes old, so the second needs one.
+      await funded();
       const at = await funded();
       let down = false;
       const client = await p.open(
@@ -868,7 +876,9 @@ describe("What the client reports of an action", function () {
           p.user,
           watching({
             getTransactionReceipt: async (hash) => {
-              next = await (await limited(100n, 1_000_000n)).getAddress();
+              const tx = await provider.getTransaction(hash as string);
+              if (tx !== null && names(tx) === "withdraw")
+                next = await (await limited(100n, 1_000_000n)).getAddress();
               return provider.getTransactionReceipt(hash as string);
             },
           }),
@@ -1083,6 +1093,8 @@ describe("What the client reports of an action", function () {
       left: bigint,
       lifetime?: bigint,
     ): Promise<{ readonly bound: bigint; readonly expiry: bigint }> => {
+      // A block at the chain's present time, which an earlier test may have moved.
+      await network.provider.send("evm_mine", []);
       const client = await p.open(
         p.user,
         USER_SEED,

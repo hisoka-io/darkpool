@@ -115,6 +115,18 @@ const saveRoot = (chain: SimChain) =>
 const notes = async (w: SimWallet) => HowlClient.unspent(await w.client.sync());
 
 describe("the client and its prover's answer", () => {
+  it("approves nothing for a proof the pool's verifier refuses, though every word is the wallet's", async () => {
+    const chain = await SimChain.start();
+    const { client } = await openSimWallet(chain);
+    chain.refusesProofs = true;
+    const err = await refusal(client.deposit(SIM_TOKEN, 100n));
+    expect(err.code).toBe("PROOF_INVALID");
+    expect(chain.sent).toEqual([]);
+    chain.refusesProofs = false;
+    await client.deposit(SIM_TOKEN, 100n);
+    expect(sentNames(chain)).toEqual(["approve", "deposit"]);
+  });
+
   it("sends nothing, the approval included, when a deposit's proof differs in one word", async () => {
     const chain = await SimChain.start();
     const { prover, state } = answering();
