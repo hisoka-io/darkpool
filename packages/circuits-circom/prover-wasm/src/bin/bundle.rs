@@ -74,7 +74,7 @@ fn main() {
             let wtns = read(wtns);
             for run in 0..proofs.parse::<usize>().unwrap_or_else(|e| die(e)) {
                 let t = Instant::now();
-                let p = prove::prove(&key, &wtns, &now).unwrap_or_else(|e| die(e));
+                let p = prove::prove(&key, &mut wtns.clone(), &now).unwrap_or_else(|e| die(e));
                 let ms = t.elapsed().as_secs_f64() * 1000.0;
                 println!(
                     "{}",

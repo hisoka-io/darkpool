@@ -8,6 +8,7 @@ use ark_bls12_381::Fr;
 use ark_ec::VariableBaseMSM;
 use ark_ff::{BigInt, BigInteger, PrimeField};
 use rayon::prelude::*;
+use zeroize::Zeroizing;
 
 const SCALAR_BITS: usize = Fr::MODULUS_BIT_SIZE as usize;
 const MAX_WINDOW: usize = 15;
@@ -50,7 +51,7 @@ pub fn msm<G: VariableBaseMSM<ScalarField = Fr>>(bases: &[G::MulBase], scalars: 
     let full = scalars.par_iter().filter(|s| s.num_bits() > SHORT_BITS).count();
     let c = window_size(full.max(1));
     let n = windows(c);
-    let mut digits = vec![0i16; n * scalars.len()];
+    let mut digits = Zeroizing::new(vec![0i16; n * scalars.len()]);
     digits.par_chunks_exact_mut(n).zip(scalars).for_each(|(d, s)| signed_digits(s, c, d));
     let sums: Vec<G> = (0..n)
         .into_par_iter()
