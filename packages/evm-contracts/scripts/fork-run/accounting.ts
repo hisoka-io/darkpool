@@ -1,13 +1,15 @@
 /**
- * The pool's books against its token balances. A quorum of the compliance ceremony's shares opens every leaf the pool
- * holds; a note counts as unspent while the pool has not spent the nullifier the compliance side derives for it.
- * For each asset: the pool's balance must equal its unspent notes plus the posting escrows still open, and the exit
- * queue's balance must equal what it still owes. Run by scripts/rehearse-sepolia-fork.sh before the compliance key
- * changes, while one key opens every note.
+ * The pool's books against its token balances. The compliance keys the pool has announced open every leaf it holds: a
+ * quorum of the ceremony's shares those under the ceremony's key, the scripted wallets' development secret those under
+ * the key they changed it to. A note counts as unspent while the pool has not spent the nullifier the compliance side
+ * derives for it. For each asset: the pool's balance must equal its unspent notes plus the posting escrows still open,
+ * and the exit queue's balance must equal what it still owes. Run by scripts/rehearse-sepolia-fork.sh once nothing
+ * else moves the pool.
  *
  * Env:
  *   DEPLOYMENT_FILE           the record deploy.ts wrote
  *   TOKENS_FILE               the two rehearsal assets
+ *   FEE_TOKEN_FILE            the fee asset
  *   COMPLIANCE_CEREMONY_FILE  the ceremony's public transcript
  *   COMPLIANCE_SHARES_DIR     the folder of its share files
  *   ACCOUNTING_OUT            where the totals are written
@@ -15,19 +17,27 @@
 import { ethers, network } from "hardhat";
 import * as fs from "fs";
 import * as path from "path";
-import { assetId } from "@hisoka/wallets/note";
+import {
+  assetId,
+  ecdhX,
+  fixedBase,
+  NoteDecryptError,
+  openNote,
+  pointFromX,
+} from "@hisoka/wallets/note";
+import type { OutputRow } from "@hisoka/wallets/state";
 import { SeedRoot } from "@hisoka/wallets/keys";
 import {
   assertShareMatches,
   complianceNullifier,
-  openRow,
   parseShare,
   parseTranscript,
   partialDecrypt,
   thresholdComplianceEcdh,
   transcriptDigest,
   verifyTranscript,
-  type ComplianceView,
+  type ComplianceEcdh,
+  type OpenedLeaf,
 } from "@hisoka/wallets/threshold";
 import {
   HowlClient,
@@ -38,6 +48,7 @@ import { assertLocalChain } from "../gov/install-safe-stack";
 import { readJsonObject, requireEnv } from "../gov/safe";
 import { LOCAL_PROVER } from "../howl-client";
 import { check, checks, stringField } from "../rehearse-local-flows";
+import { NEXT_COMPLIANCE_SECRET } from "../rehearse-local-wallets";
 import {
   DarkPool__factory,
   ExitQueue__factory,
@@ -53,7 +64,10 @@ async function main(): Promise<void> {
   assertLocalChain(network.name, chainId);
   const recordFile = requireEnv("DEPLOYMENT_FILE");
   const record = readJsonObject(recordFile, "DEPLOYMENT_FILE");
-  const tokens = readJsonObject(requireEnv("TOKENS_FILE"), "TOKENS_FILE");
+  const tokens = {
+    ...readJsonObject(requireEnv("TOKENS_FILE"), "TOKENS_FILE"),
+    ...readJsonObject(requireEnv("FEE_TOKEN_FILE"), "FEE_TOKEN_FILE"),
+  };
   const out = requireEnv("ACCOUNTING_OUT");
   const config = poolConfigFromJson(fs.readFileSync(recordFile, "utf8"));
   const pool = DarkPool__factory.connect(config.pool, ethers.provider);
@@ -85,28 +99,24 @@ async function main(): Promise<void> {
     throw new AccountingMismatch(
       `${sharesDir} holds ${shares.length} shares; the quorum is ${ceremony.threshold}`,
     );
-  const [cx, cy] = await pool.complianceKey();
-  check(
-    "the pool's compliance key x is the ceremony's",
-    cx,
-    ceremony.complianceKey.x,
-  );
-  check(
-    "the pool's compliance key y is the ceremony's",
-    cy,
-    ceremony.complianceKey.y,
-  );
-  const view: ComplianceView = {
-    ecdh: thresholdComplianceEcdh(
-      (P) =>
-        Promise.all(
-          shares.map(({ id, share }) => partialDecrypt(id, share, P)),
-        ),
-      ceremony.verificationKeys,
-      ceremony.threshold,
-    ),
-    keyXs: [ceremony.complianceKey.x],
-  };
+  /** The compliance side's one operation, by the x of the key it answers for. */
+  const ecdhOf = new Map<bigint, ComplianceEcdh>([
+    [
+      ceremony.complianceKey.x,
+      thresholdComplianceEcdh(
+        (P) =>
+          Promise.all(
+            shares.map(({ id, share }) => partialDecrypt(id, share, P)),
+          ),
+        ceremony.verificationKeys,
+        ceremony.threshold,
+      ),
+    ],
+    [
+      (await fixedBase(NEXT_COMPLIANCE_SECRET)).x,
+      async (x) => ecdhX(NEXT_COMPLIANCE_SECRET, await pointFromX(x)),
+    ],
+  ]);
 
   // A wallet of a phrase nobody holds: only its read of the pool's public history is used.
   const reader = await HowlClient.open({
@@ -123,35 +133,65 @@ async function main(): Promise<void> {
     log: () => undefined,
   });
   const { history, block } = await reader.sync();
+  check(
+    "the pool's first compliance key is the ceremony's",
+    history.complianceKeys[0].key.x,
+    ceremony.complianceKey.x,
+  );
+  const keys = history.complianceKeys.map(({ version, key }) => {
+    const ecdh = ecdhOf.get(key.x);
+    if (ecdh === undefined)
+      throw new AccountingMismatch(
+        `this run holds no secret for the pool's compliance key version ${version}`,
+      );
+    return { x: key.x, ecdh };
+  });
+  /** `row` under the key it opens with; an altered or foreign row opens under none. */
+  const open = async (
+    row: OutputRow,
+  ): Promise<OpenedLeaf & { ecdh: ComplianceEcdh }> => {
+    for (const { x, ecdh } of keys) {
+      try {
+        const opened = await openNote(await ecdh(row.ephX), x, {
+          ciphertext: [...row.ciphertext],
+          leaf: row.leaf,
+          ...(row.kind === "completed" ? { core: row.core } : {}),
+        });
+        return { note: opened.note, nkX: opened.nkX, ecdh };
+      } catch (error) {
+        if (!(error instanceof NoteDecryptError)) throw error;
+      }
+    }
+    throw new AccountingMismatch(
+      `no compliance key of the pool opens leaf ${row.leafIndex}`,
+    );
+  };
   const spent = new Set(history.actions.flatMap((a) => a.nullifiers));
   const unspent = new Map<bigint, bigint>();
   let opened = 0;
   let spentNotes = 0;
   for (const row of history.actions.flatMap((a) => a.outputs)) {
-    if (row.kind === "completed")
-      throw new AccountingMismatch(
-        `leaf ${row.leafIndex} completes a posting, which this check does not open; run it before any posting completes`,
-      );
-    const note = await openRow(row, view);
-    if (note === null)
-      throw new AccountingMismatch(
-        `the compliance quorum does not open leaf ${row.leafIndex}`,
-      );
+    const { ecdh, ...leaf } = await open(row);
     opened += 1;
     if (
-      spent.has(await complianceNullifier(note, Number(row.leafIndex), view))
+      spent.has(
+        await complianceNullifier(leaf, Number(row.leafIndex), {
+          ecdh,
+          keyXs: [],
+        }),
+      )
     ) {
       spentNotes += 1;
       continue;
     }
     unspent.set(
-      note.note.assetId,
-      (unspent.get(note.note.assetId) ?? 0n) + note.note.value,
+      leaf.note.assetId,
+      (unspent.get(leaf.note.assetId) ?? 0n) + leaf.note.value,
     );
   }
   // Leaf 0 is the genesis leaf, which is no note.
   check(
-    "leaves opened by the compliance quorum",
+    "leaves opened by the pool's compliance keys",
     opened,
     (await pool.getNextLeafIndex()) - 1n,
   );
@@ -186,7 +226,7 @@ async function main(): Promise<void> {
   }
 
   const assets = [];
-  for (const name of ["give", "want"]) {
+  for (const name of ["give", "want", "fee"]) {
     const address = ethers.getAddress(String(tokens[name]));
     const token = MockERC20__factory.connect(address, ethers.provider);
     const id = assetId(BigInt(address), chainId);
@@ -220,7 +260,14 @@ async function main(): Promise<void> {
   fs.writeFileSync(
     out,
     JSON.stringify(
-      { block, leavesOpened: opened, spentNotes, assets, checks },
+      {
+        block,
+        complianceKeys: keys.length,
+        leavesOpened: opened,
+        spentNotes,
+        assets,
+        checks,
+      },
       null,
       2,
     ),

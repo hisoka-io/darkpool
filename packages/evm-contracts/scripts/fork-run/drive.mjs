@@ -11,7 +11,10 @@
 //   pool-refusals     the same on a withdraw of A's without a relayer, each sent to the pool and mined
 //   provenance every proof the pool or its keystore took in these steps left this run's browser prover
 // After every action the acting and the receiving wallet are read both ways and must give one answer, the visitor's
-// served by "raven". Run by scripts/rehearse-sepolia-fork.sh, which sets the environment.
+// served by "raven".
+// With FORK_RUN_WALLETS, the phrases the scripted wallets left with what each holds, it opens those instead:
+//   scripted-restore  each phrase in a clean context through Raven's node, against what the script says it holds
+// Run by scripts/rehearse-sepolia-fork.sh, which sets the environment.
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -51,6 +54,7 @@ const PAGE_PORT = Number(need("FORK_RUN_PAGE_PORT"));
 const OUT = need("FORK_RUN_OUT");
 const STEPS = need("FORK_RUN_STEPS");
 const PLANT = process.env.PLANT ?? "";
+const WALLETS = process.env.FORK_RUN_WALLETS ?? "";
 const RAVEN_DIR = need("RAVEN_HOWL_DIR");
 const SITE = need("PROVER_SITE");
 
@@ -100,6 +104,7 @@ const artifact = (path) =>
   );
 const poolAbi = artifact("DarkPool.sol/DarkPool.json");
 const keystoreAbi = artifact("keystore/Keystore.sol/Keystore.json");
+const CHECKPOINT = poolAbi.getFunction("checkpoint").selector;
 const erc20 = new Interface([
   "function balanceOf(address) view returns (uint256)",
   "function mint(address,uint256)",
@@ -273,6 +278,31 @@ async function minedError(hash) {
   } catch {
     return `no error of the pool (${trace.error ?? "no reason"})`;
   }
+}
+
+/** How many visitors' calls `relayer` has had mined after block `after`. The checkpoints it saves on a timer of its own
+ *  are none; the count waits until nothing it sent is still open. */
+async function relayedAfter(relayer, after) {
+  for (const end = Date.now() + RECEIPT_MS; ; await pause(500)) {
+    const [mined, sent] = await Promise.all([
+      chain.getTransactionCount(relayer, "latest"),
+      chain.getTransactionCount(relayer, "pending"),
+    ]);
+    if (mined === sent) break;
+    if (Date.now() > end)
+      throw new DriveError(
+        `the relayer's transactions are not mined after ${RECEIPT_MS} ms`,
+      );
+  }
+  const head = await chain.getBlockNumber();
+  let relayed = 0;
+  for (let n = after + 1; n <= head; n++) {
+    const block = await chain.getBlock(n, true);
+    relayed += block.prefetchedTransactions.filter(
+      (tx) => tx.from === relayer && tx.data !== CHECKPOINT,
+    ).length;
+  }
+  return relayed;
 }
 
 class Visitor {
@@ -528,14 +558,102 @@ async function relayerSays(call) {
   return { status: response.status, ...(await response.json()) };
 }
 
+/** The page built and served, and the browser that opens it. */
+async function openStage(dist, stage) {
+  await buildPage(dist);
+  stage.pages = await servePages(dist);
+  stage.browser = await chromium.launch({
+    headless: true,
+    executablePath: need("CHROMIUM"),
+  });
+  result.chromium = stage.browser.version();
+  say(
+    `  page built and served on ${stage.pages.origin}; Chromium ${result.chromium}`,
+  );
+}
+
+async function closeStage(dist, stage, open) {
+  for (const visitor of open) await visitor.close().catch(() => undefined);
+  await stage.browser?.close();
+  stage.pages?.close();
+  rmSync(dist, { recursive: true, force: true });
+  writeFileSync(OUT, `${JSON.stringify(result, null, 2)}\n`);
+}
+
+/** A restored wallet's balance, once it has read `block`. */
+async function restoredBalance(wallet, block) {
+  for (const end = Date.now() + SAME_ANSWER_MS; ; await pause(1_000)) {
+    const balance = await wallet.call("balance");
+    if (balance.block >= block || balance.servedBy !== "raven") return balance;
+    if (Date.now() > end)
+      throw new DriveError(
+        `${wallet.name}: block ${block} not read after ${SAME_ANSWER_MS} ms (at ${balance.block})`,
+      );
+  }
+}
+
+/** Opens the scripted wallets' phrases, one clean context each. */
+async function restoreScripted() {
+  const dist = mkdtempSync(join(tmpdir(), "howl-fork-run-page-"));
+  const { wallets } = JSON.parse(readFileSync(WALLETS, "utf8"));
+  const stage = {};
+  const open = [];
+  try {
+    await step("scripted-restore", async () => {
+      await openStage(dist, stage);
+      const chainId = Number((await chain.getNetwork()).chainId);
+      const block = await chain.getBlockNumber();
+      check("scripted wallets to restore", wallets.length > 0, true);
+      for (const { name, phrase, holds: want } of wallets) {
+        const wallet = await Visitor.open(
+          stage.browser,
+          stage.pages.origin,
+          `${name}-restored`,
+          {
+            rpc: RPC,
+            relayer: null,
+            raven: RAVEN,
+            chainId,
+            phrase,
+            accountKey: Wallet.createRandom().privateKey,
+            plant: PLANT,
+          },
+        );
+        open.push(wallet);
+        const balance = await restoredBalance(wallet, block);
+        result.restores.push({
+          wallet: name,
+          servedBy: balance.servedBy,
+          block: balance.block,
+          tokens: JSON.parse(tokensOf(balance)),
+        });
+        check(
+          `${name} restored from its phrase in a clean context is served by`,
+          balance.servedBy,
+          "raven",
+        );
+        for (const [address, amount] of Object.entries(want))
+          check(
+            `${name} restored holds of ${address}`,
+            balance.tokens.find((t) => t.address === address)?.total,
+            amount,
+          );
+        open.pop();
+        await wallet.close();
+      }
+    });
+  } finally {
+    await closeStage(dist, stage, open);
+  }
+}
+
 async function main() {
   if (PLANT !== "native" && process.env.HOWL_CIRCOM_PROVER !== undefined)
     throw new DriveError(
       "the browser steps run without a native prover in reach: unset HOWL_CIRCOM_PROVER",
     );
   const dist = mkdtempSync(join(tmpdir(), "howl-fork-run-page-"));
-  let pages;
-  let browser;
+  const stage = {};
   const open = [];
   try {
     const info = await (await fetch(`${RELAYER}/v1/info`)).json();
@@ -565,8 +683,8 @@ async function main() {
     });
     const visitor = async (name, who, over) => {
       const opened = await Visitor.open(
-        browser,
-        pages.origin,
+        stage.browser,
+        stage.pages.origin,
         name,
         setup(who, over),
       );
@@ -574,18 +692,7 @@ async function main() {
       return opened;
     };
 
-    await step("page", async () => {
-      await buildPage(dist);
-      pages = await servePages(dist);
-      browser = await chromium.launch({
-        headless: true,
-        executablePath: need("CHROMIUM"),
-      });
-      result.chromium = browser.version();
-      say(
-        `  page built and served on ${pages.origin}; Chromium ${result.chromium}`,
-      );
-    });
+    await step("page", () => openStage(dist, stage));
 
     await step("visitors", async () => {
       for (const who of ["A", "B"]) {
@@ -710,11 +817,7 @@ async function main() {
       ]) {
         const before = await live.call("balance");
         const again = await visitor(`${who}-restored`, who);
-        let after;
-        for (const end = Date.now() + SAME_ANSWER_MS; ; await pause(1_000)) {
-          after = await again.call("balance");
-          if (after.block >= before.block || Date.now() > end) break;
-        }
+        const after = await restoredBalance(again, before.block);
         result.restores.push({
           wallet: who,
           servedBy: after.servedBy,
@@ -759,7 +862,7 @@ async function main() {
       const honest = heldWithdraw(await B.held(), amount, payee);
       await collectProofs([B]);
       const pool = await balanceOf(POOL);
-      const nonce = await chain.getTransactionCount(relayer);
+      const before = await chain.getBlockNumber();
       for (const [what, name] of Object.entries(REFUSALS)) {
         const said = await relayerSays({
           to: honest.to,
@@ -775,8 +878,8 @@ async function main() {
       }
       check(
         "the relayer sent nothing for the three",
-        await chain.getTransactionCount(relayer),
-        nonce,
+        await relayedAfter(relayer, before),
+        0,
       );
       check("the pool's balance after the three", await balanceOf(POOL), pool);
       const sent = await relayerSays(honest);
@@ -806,9 +909,9 @@ async function main() {
         sent.txHash,
       );
       check(
-        "and sends nothing",
-        await chain.getTransactionCount(relayer),
-        nonce + 1,
+        "the relayer sent the honest withdraw once and nothing for the repeat",
+        await relayedAfter(relayer, before),
+        1,
       );
       let replayed = "passes";
       try {
@@ -933,7 +1036,7 @@ async function main() {
     await step("provenance", async () => {
       const proofs = await provenance(fromBlock, open);
       result.proverFiles = [
-        ...new Set(pages.asked.filter((p) => p.startsWith("/prover/"))),
+        ...new Set(stage.pages.asked.filter((p) => p.startsWith("/prover/"))),
       ];
       for (const circuit of new Set(result.proofs.map((p) => p.circuit)))
         check(
@@ -955,8 +1058,26 @@ async function main() {
         `  ${proofs} proofs in the pool's and the keystore's calls, each made by the browser prover`,
       );
       result.provenProofs = proofs;
+      // A page's own data and blob addresses have no host.
+      const here = new Set(
+        [stage.pages.origin, RPC, RELAYER, RAVEN].map(
+          (url) => new URL(url).host,
+        ),
+      ).add("");
+      const node = new URL(RAVEN).host;
+      for (const [name, hosts] of Object.entries(result.hosts)) {
+        check(
+          `hosts ${name}'s page asked beside the page, the fork, the relayer and Raven's node`,
+          Object.keys(hosts).filter((host) => !here.has(host)).length,
+          0,
+        );
+        check(
+          `${name}'s page asked Raven's node`,
+          (hosts[node] ?? 0) > 0,
+          !name.endsWith("-logs"),
+        );
+      }
       for (const who of ["A", "B"]) {
-        result.visitors[who].phrase = phrases[who];
         result.visitors[who].held = holds(
           await (who === "A" ? A : B).call("balance"),
         ).toString();
@@ -965,11 +1086,7 @@ async function main() {
       result.blocks = { from: fromBlock, to: await chain.getBlockNumber() };
     });
   } finally {
-    for (const visitor of open) await visitor.close().catch(() => undefined);
-    await browser?.close();
-    pages?.close();
-    rmSync(dist, { recursive: true, force: true });
-    writeFileSync(OUT, `${JSON.stringify(result, null, 2)}\n`);
+    await closeStage(dist, stage, open);
   }
 }
 
@@ -1001,7 +1118,7 @@ async function shieldNatively(phrase, key) {
   await client.deposit(TOKEN.address, AMOUNT.shield * UNIT);
 }
 
-main().then(
+(WALLETS === "" ? main() : restoreScripted()).then(
   () => {
     console.log(`BROWSER PASSED; ${OUT}`);
     process.exit(0);
