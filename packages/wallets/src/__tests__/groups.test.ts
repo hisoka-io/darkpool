@@ -13,7 +13,7 @@ import {
   acceptGroupPost,
   acknowledgeGroupPost,
   createGroupPost,
-  encodeGrumpkinMessage,
+  encodeJubjubMessage,
   gjkrAssertAgreement,
   gjkrDeal,
   gjkrQualify,
@@ -39,7 +39,7 @@ import {
   incomingViewingKey,
   newGroupSecret,
 } from "../keys/index.js";
-import { type AffinePoint, FR_MODULUS, fixedBase } from "../note/grumpkin.js";
+import { type AffinePoint, FR_MODULUS, fixedBase } from "../note/jubjub.js";
 import {
   GROUP_EVENTS,
   groupCreation,
@@ -52,7 +52,7 @@ import {
   storeGroup,
 } from "../state/index.js";
 import type { ChainLog } from "../state/chain.js";
-import { schnorrSignHedged, schnorrVerify } from "../note/grumpkin.js";
+import { schnorrSignHedged, schnorrVerify } from "../note/jubjub.js";
 import {
   localFrostSign,
   localGroupSpendSign,
@@ -804,7 +804,12 @@ describe("group restore", () => {
 });
 
 describe("group spends and removal", () => {
-  const SPEND_AT = { chainId: AT.chainId, d: 0n, account: null };
+  const SPEND_AT = {
+    chainId: AT.chainId,
+    pool: TEST_POOL,
+    d: 0n,
+    account: null,
+  };
   const M = 0x5e7d_1234n;
 
   it("any 2 of 3 sign a spend that verifies under the group address's authority; one member alone cannot", async () => {
@@ -835,7 +840,7 @@ describe("group spends and removal", () => {
       g.ceremony.keys,
       [1n, 2n],
       T,
-      async () => encodeGrumpkinMessage(M),
+      async () => encodeJubjubMessage(M),
     );
     await expect(groupSpendSignature(key, M, untweaked)).rejects.toMatchObject({
       reason: "BAD_SIGNATURE",
@@ -881,7 +886,7 @@ describe("group spends and removal", () => {
       g.ceremony.keys,
       [1n, 2n],
       T,
-      async () => encodeGrumpkinMessage(M),
+      async () => encodeJubjubMessage(M),
     );
     for (const R of noKeys(aggregate.R))
       await expect(

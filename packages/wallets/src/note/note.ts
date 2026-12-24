@@ -4,14 +4,14 @@ import {
   assertValidPoint,
   ecdhX,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   pointFromX,
-} from "./grumpkin.js";
+} from "./jubjub.js";
 import { taggedHash } from "./sponge.js";
 import { TAG } from "./tags.js";
 
-// The note format. MUST match Noir shared/src/note.nr and keys.nr.
-export const NOTE_VERSION = 1n;
+// The note format. Fields, hashes and the version MUST match circuits-circom lib/note.circom (noteVersion()).
+export const NOTE_VERSION = 2n;
 export const NOTE_TYPE_SINGLE = 0n;
 export const NOTE_TYPE_GROUP = 1n;
 export const PARENTS_HIDDEN = 1n << 64n;
@@ -68,8 +68,8 @@ export function packParents(a: bigint, b: bigint): bigint {
   return a + b * TWO_POW_32;
 }
 
-// FROZEN widths and order, as Noir note.nr: asset and value stay outside the core, so a partial note's core is fixed
-// before the pool supplies them.
+// FROZEN widths and order, as circuits-circom circuits/lib/note.circom: asset and value stay outside the core, so a
+// partial note's core is fixed before the pool supplies them.
 export const CORE_WIDTH = 7;
 export const LEAF_WIDTH = 3;
 
@@ -154,7 +154,7 @@ export function unpackHead(w0: bigint, w1: bigint): DecodedHead {
 
 // The typed owner slot holds one of two kinds no public value tells apart: a key owner commits to its signing key; an
 // account owner commits to a keystore account through a blinded handle, and the account's keystore leaf names the key.
-// Both owner forms refuse a key that names no point: AK off Grumpkin, or an NK.x that is the x of no point. Notes owned
+// Both owner forms refuse a key that names no point: AK off Jubjub, or an NK.x that is the x of no point. Notes owned
 // that way could never be spent, since a spend derives NK from its scalar in circuit.
 //
 // The third word is the owner tag: the address's recovery word R for a key owner, W = authorityWord(AK_d, R) for an
@@ -232,8 +232,8 @@ function nonZeroTag(tag: bigint, role: string): void {
 }
 
 function modQ(v: bigint): bigint {
-  const r = v % GRUMPKIN_ORDER;
-  return r < 0n ? r + GRUMPKIN_ORDER : r;
+  const r = v % JUBJUB_ORDER;
+  return r < 0n ? r + JUBJUB_ORDER : r;
 }
 
 // The nullifier scalar an account spend proves for the address with base scalar nk and tweak rn: s = (nk + rn) mod q.

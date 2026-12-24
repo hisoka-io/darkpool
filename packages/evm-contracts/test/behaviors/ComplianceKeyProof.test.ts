@@ -6,6 +6,7 @@ import {
 } from "@nomicfoundation/hardhat-network-helpers";
 import { keyProof } from "../helpers/complianceKey";
 import { poolGuards } from "../helpers/poolGuards";
+import { CIRCUIT_COMPLIANCE_KEY } from "../helpers/statement";
 import {
   FR,
   KEY_11G,
@@ -17,13 +18,20 @@ import {
 } from "../kage/pairFixtures";
 
 // A compliance key enters the pool, at initialize and at every rotation, only with a proof of the compliance_key
-// statement [x, y] under the verifier set at initialize. The verifier here takes the hash of the statement's words as
+// statement [x, y] under the verifier in the pool's slot for it. The verifier here takes the hash of the statement's words as
 // its proof, so these tests pin which statement the pool hands it and that a refusal stops the key; that the real
 // statement means "a point of prime order" is the circuit's to show.
 
-/** ComplianceStorage slot 5 (previousExpiresAt, keyVerifier) in the erc7201:hisoka.darkpool.compliance namespace. */
-const KEY_VERIFIER_SLOT =
-  0x4c6336ddd730b3b6886dcf6c397e5676dac845842540c4592f4e52cea8e9ae00n + 5n;
+/** verifiers[CIRCUIT_COMPLIANCE_KEY] in the erc7201:hisoka.darkpool.verifiers namespace. */
+const KEY_VERIFIER_SLOT = ethers.keccak256(
+  ethers.AbiCoder.defaultAbiCoder().encode(
+    ["uint256", "uint256"],
+    [
+      CIRCUIT_COMPLIANCE_KEY,
+      0x204927e2223572a19571462c2dfb374afbbdb39e695632d6477721409dfb0b00n,
+    ],
+  ),
+);
 
 async function deployFixture() {
   return deployPairPool();
@@ -31,7 +39,7 @@ async function deployFixture() {
 
 describe("Compliance key validity proof", function () {
   describe("initialize", function () {
-    it("seeds version 1 under a proof of [x, y] and announces the key verifier", async function () {
+    it("seeds version 1 under a proof of [x, y] and announces the key verifier in its slot", async function () {
       const f = await loadFixture(deployFixture);
       expect(await f.darkPool.complianceKey()).to.deep.equal([
         KEY_7G[0],
@@ -40,8 +48,12 @@ describe("Compliance key validity proof", function () {
       ]);
       const deployTx = f.darkPool.deploymentTransaction();
       await expect(deployTx)
-        .to.emit(f.darkPool, "ComplianceKeyVerifierSet")
-        .withArgs(await f.hashVerifier.getAddress());
+        .to.emit(f.darkPool, "VerifierUpdated")
+        .withArgs(
+          CIRCUIT_COMPLIANCE_KEY,
+          ethers.ZeroAddress,
+          await f.keyVerifier.getAddress(),
+        );
       await expect(deployTx)
         .to.emit(f.darkPool, "ComplianceKeyRotated")
         .withArgs(0n, 1n, KEY_7G[0], KEY_7G[1]);
@@ -185,7 +197,10 @@ describe("Compliance key validity proof", function () {
       const f = await loadFixture(deployFixture);
       const guards = poolGuards(f.darkPool);
       expect(await guards.complianceKeyVerifier()).to.equal(
-        await f.hashVerifier.getAddress(),
+        await f.keyVerifier.getAddress(),
+      );
+      expect(await f.darkPool.verifier(CIRCUIT_COMPLIANCE_KEY)).to.equal(
+        await f.keyVerifier.getAddress(),
       );
       const pool = await f.darkPool.getAddress();
       await setStorageAt(pool, KEY_VERIFIER_SLOT, 0n);
@@ -197,7 +212,7 @@ describe("Compliance key validity proof", function () {
       ).to.be.revertedWithCustomError(f.darkPool, "ComplianceKeyVerifierUnset");
     });
 
-    it("asks the verifier set at initialize, with exactly the two key words", async function () {
+    it("asks the verifier in its slot, with exactly the two key words", async function () {
       const pinned = await (
         await (
           await ethers.getContractFactory("PinnedProofVerifier")

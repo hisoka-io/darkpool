@@ -14,7 +14,7 @@ if len(sys.argv) != 3:
 sys.path.insert(0, os.path.join(os.path.abspath(sys.argv[1]), "scripts"))
 import circom_vectors as cv  # noqa: E402
 import howl_model as hm  # noqa: E402
-from gen_core_model import mint_leaf  # noqa: E402
+from gen_core_model import NOTE_VERSION, mint_leaf  # noqa: E402
 
 R, N, H = hm.R, hm.N, hm.H
 SEED = 20261221
@@ -48,7 +48,7 @@ def deposit(w, note=None, key=None, nk_pub=None, ak=None):
     ak = ak or inputs["ak"]
     owner = inputs["handle"] if w.account else ak[0]
     owner = H("OWNER_ACCOUNT" if w.account else "OWNER", owner, nk_pub[0], w.tag)
-    n = hm.note(w.asset, 1000, owner, H("PSI", word_mul(w.eph1, key)[0]), 0, key[0])
+    n = w.note(w.asset, 1000, owner, H("PSI", word_mul(w.eph1, key)[0]), 0, key[0])
     n.update(note or {})
     inputs.update(compliance_pubkey_x=key[0], compliance_pubkey_y=key[1], note=n, ak=ak, nk_pub=nk_pub)
     _, m = minted(n, w.eph1, key, nk_pub[0])
@@ -59,7 +59,7 @@ def opened(w, value, old, opened_with, index, shared_x=None):
     """The input half of a spend: the note, the key it is opened with, its path, nullifier and root. shared_x replaces
     the shared secret the nullifier is hashed from."""
     c_mint = opened_with or w.C
-    n = hm.note(w.asset, value, w.owner, w.psi_in, 0, w.C[0])
+    n = w.note(w.asset, value, w.owner, w.psi_in, 0, w.C[0])
     n.update(old or {})
     path = [H("LEAF", 7, 7, 7)] + w.upper
     nullifier = H("NF", word_mul(w.nk, c_mint)[0] if shared_x is None else shared_x, n["psi"], index)
@@ -76,7 +76,7 @@ def withdraw(w, old=None, change=None, amount=250, sk=None, key=None, opened_wit
     a note of the world's key and is opened with opened_with, sk signs, signed replaces message words by position."""
     key = key or w.C
     n, c_mint, path, nullifier, root = opened(w, 1000, old, opened_with, index, shared_x)
-    ch = hm.note(w.asset, 750, w.owner_with(5), H("PSI", word_mul(w.eph1, key)[0]), index, key[0])
+    ch = w.note(w.asset, 750, w.owner_with(5), H("PSI", word_mul(w.eph1, key)[0]), index, key[0])
     ch.update(change or {})
     _, m = minted(ch, w.eph1, key, w.NK[0])
     message = [nullifier, m[0], amount, n["asset_id"], w.bph]
@@ -94,9 +94,9 @@ def transfer(w, old=None, payment=None, change=None, sk=None, key=None, opened_w
     """The model's transfer with the same replaceable parts as withdraw."""
     key = key or w.C
     n, c_mint, path, nullifier, root = opened(w, 600, old, opened_with, index, shared_x)
-    pay = hm.note(w.asset, 250, H("OWNER", w.pak[0], w.pnk[0], w.ptag), H("PSI", word_mul(w.eph1, key)[0]), B64, key[0])
+    pay = w.note(w.asset, 250, H("OWNER", w.pak[0], w.pnk[0], w.ptag), H("PSI", word_mul(w.eph1, key)[0]), B64, key[0])
     pay.update(payment or {})
-    ch = hm.note(w.asset, 350, w.owner_with(5), H("PSI", word_mul(w.eph2, key)[0]), index, key[0])
+    ch = w.note(w.asset, 350, w.owner_with(5), H("PSI", word_mul(w.eph2, key)[0]), index, key[0])
     ch.update(change or {})
     cek, paid = minted(pay, w.eph1, key, w.pnk[0], w.memo)
     _, kept = minted(ch, w.eph2, key, w.NK[0])
@@ -203,7 +203,10 @@ def spend_cases(c):
         wide_input=forged(c, "an input worth 2^129 - 2 split into two values of 2^128 - 1", lambda w: (
             dict(old=dict(value=2 * WIDE), amount=WIDE, change=dict(value=WIDE)) if c == W else
             dict(old=dict(value=2 * WIDE), payment=dict(value=WIDE), change=dict(value=WIDE)))),
-        input_version=forged(c, "an input note of version 2", lambda w: dict(old=dict(note_version=2))),
+        input_version=forged(c, "an input note of the version before",
+                             lambda w: dict(old=dict(note_version=NOTE_VERSION - 1))),
+        input_version_next=forged(c, "an input note of the version after",
+                                  lambda w: dict(old=dict(note_version=NOTE_VERSION + 1))),
         wide_time_word=forged(c, "a key owner's time word plus 2^128", wide_time_word),
         wide_slot=forged(c, "a key owner's keystore slot of 2^20", wide_slot),
         wide_eta=forged(c, "a key owner's keystore leaf with an eta of 2^64", wide_eta),

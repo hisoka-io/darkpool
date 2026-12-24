@@ -2,9 +2,9 @@ import { getAddress } from "ethers";
 import {
   type AffinePoint,
   FR_MODULUS,
-  GrumpkinError,
+  JubjubError,
   schnorrVerify,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import {
   indexOf,
   type IssuedAddress,
@@ -301,7 +301,7 @@ export async function decodeInvoice(text: string): Promise<SignedInvoice> {
   try {
     R = await decompressPoint(take(FIELD_BYTES));
   } catch (err) {
-    if (err instanceof GrumpkinError)
+    if (err instanceof JubjubError)
       throw new InvoiceError("POINT", `signature R: ${err.message}`);
     throw err;
   }

@@ -16,7 +16,10 @@ import {
   deployPairPool,
   type SidePair,
 } from "./pairFixtures";
+import { keyGate, keyGateEntry } from "../helpers/complianceKey";
 import proofs from "./fixtures/kage_side_proofs.json";
+
+const PROOF_SYSTEM = ethers.id("groth16-bls12-381");
 
 // The pair rules on real Groth16 proofs of the kage_side circuit, checked by the generated verifier
 // (contracts/verifiers/KageSideVerifier.sol). `taker` and `maker` are the two sides of one swap built by the model:
@@ -45,6 +48,7 @@ async function deployFixture() {
         await (await ethers.getContractFactory("StubVerifier")).deploy()
       ).getAddress(),
     );
+  const [keyVerifier, keyVerifierProof] = await keyGate(KEY);
   const registry = (await (
     await ethers.getContractFactory("VerifierRegistry")
   ).deploy(
@@ -55,20 +59,25 @@ async function deployFixture() {
     await (
       await (await ethers.getContractFactory("RevertingVerifier")).deploy()
     ).getAddress(),
-    genesis.map((v, circuitId) => ({
-      verifier: v,
-      circuitId,
-      statementVersion: 1,
-      proofSystem: ethers.id("groth16-bls12-381"),
-      keyHash: ethers.id(`key ${circuitId}`),
-      kindMask: 0,
-    })),
+    [
+      ...genesis.map((v, circuitId) => ({
+        verifier: v,
+        circuitId,
+        statementVersion: 1,
+        proofSystem: PROOF_SYSTEM,
+        keyHash: ethers.id(`key ${circuitId}`),
+        kindMask: 0,
+      })),
+      keyGateEntry(keyVerifier, PROOF_SYSTEM),
+    ],
   )) as unknown as VerifierRegistry;
   const pool = await deployPairPool({
     complianceKey: KEY,
     registry: await registry.getAddress(),
     hardPauser: council.address,
     circuitVerifiers: genesis,
+    keyVerifier,
+    keyProof: keyVerifierProof,
   });
   await registry.bindPool(await pool.darkPool.getAddress());
   const controller = await deployPairController(pool.darkPool);

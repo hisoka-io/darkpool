@@ -350,7 +350,7 @@ describe("seed-only restore", () => {
     const nf = await ownedNullifier(
       (await (await SeedRoot.fromMnemonic(ALICE)).account(0n, null))
         .fullViewingKey,
-      history.chainId,
+      history,
       unspent,
       ComplianceKeyRing.from(history.complianceKeys).byX(unspent.note.cMintX),
     );
@@ -454,7 +454,12 @@ describe("seed-only restore", () => {
     const ring = ComplianceKeyRing.from(history.complianceKeys);
     const [nfA, nfB] = await Promise.all(
       before.notes.map((n) =>
-        ownedNullifier(w.fvk, CHAIN, n, ring.byX(n.note.cMintX)),
+        ownedNullifier(
+          w.fvk,
+          { chainId: CHAIN, pool: TEST_POOL },
+          n,
+          ring.byX(n.note.cMintX),
+        ),
       ),
     );
     const last = history.actions.flatMap((a) => a.outputs).at(-1)!;
@@ -637,6 +642,7 @@ describe("seed-only restore", () => {
     const planted = (
       await carol.spending.recoveryKey(TEST_POOL, {
         chainId: CHAIN,
+        pool: TEST_POOL,
         d: 0n,
         account: null,
       })

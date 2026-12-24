@@ -3,7 +3,9 @@
  * the VerifierRegistry compile against. Nothing here lists circuit ids by hand: a circuit is an id below
  * CIRCUIT_COUNT with a non-zero statement length, its name is the CIRCUIT_* constant holding that id, and its
  * verifier is the generated contracts/verifiers/<Name>Verifier.sol. A rule id starts held shut, and an id in
- * EMPTY_AT_GENESIS (the second-proof slot) starts empty, so neither is wired to a verifier at genesis. deploy.ts compares every row with the deployed registry's own answers before it goes on.
+ * EMPTY_AT_GENESIS (the second-proof slot) starts empty, so neither is wired to a verifier at genesis. The compliance
+ * key proof's verifier is a row like the others: CIRCUIT_COMPLIANCE_KEY, live from genesis. deploy.ts compares every
+ * row with the deployed registry's own answers before it goes on.
  */
 
 import * as fs from "fs";
@@ -12,6 +14,7 @@ import type { BaseContract } from "ethers";
 
 export const CIRCUIT_IDS_SOURCE = "contracts/libraries/CircuitIds.sol";
 const VERIFIERS_DIR = "contracts/verifiers";
+const COMPLIANCE_KEY_CONSTANT = "CIRCUIT_COMPLIANCE_KEY";
 
 export class CircuitTableError extends Error {
   constructor(detail: string) {
@@ -277,6 +280,21 @@ export function loadCircuitTable(
     fs.readFileSync(path.join(root, CIRCUIT_IDS_SOURCE), "utf8"),
     root,
   );
+}
+
+/** The row of the compliance key proof's verifier, which the pool asks about every new compliance key. */
+export function complianceKeySlot(
+  table: CircuitTable,
+): CircuitSlot & { verifier: VerifierArtifact } {
+  const slot = table.slots.find(
+    (s): s is CircuitSlot & { verifier: VerifierArtifact } =>
+      s.constant === COMPLIANCE_KEY_CONSTANT && s.verifier !== null,
+  );
+  if (slot === undefined)
+    throw new CircuitTableError(
+      `${COMPLIANCE_KEY_CONSTANT} is no live row of the table, so no verifier would check a compliance key`,
+    );
+  return slot;
 }
 
 /** The DarkPool InitParams field a plain circuit's genesis verifier fills: CIRCUIT_DEPOSIT -> depositVerifier. */

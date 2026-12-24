@@ -13,7 +13,7 @@
  * does not match, so a substituted word never reaches an owner check.
  */
 import { getAddress, getBytes, toBeHex } from "ethers";
-import { FR_MODULUS } from "../note/grumpkin.js";
+import { FR_MODULUS } from "../note/jubjub.js";
 import {
   type AddressIndex,
   KeyTreeError,
@@ -21,7 +21,7 @@ import {
   type SpendingKey,
 } from "./account.js";
 import { constantTimeEqual } from "./constantTime.js";
-import { kdf, KEY_LABELS } from "./labels.js";
+import { kdf, KEY_LABELS, poolWord } from "./labels.js";
 import { restoreWindowEnd } from "./scan.js";
 
 export class RecoveryWordMissingError extends KeyTreeError {
@@ -165,6 +165,7 @@ export class RecoveryWordTable implements RecoveryWords {
           accountId,
           word: await source.recoveryWord({
             chainId: scope.chainId,
+            pool: source.pool,
             d,
             account: accountId === null ? null : { accountId },
           }),
@@ -239,18 +240,24 @@ export class RecoveryWordTable implements RecoveryWords {
     return { pool: getAddress(pool), scope: copy, words, entries: ordered };
   }
 
-  covers(at: AddressIndex): boolean {
+  #onDeployment(at: AddressIndex): boolean {
     return (
       at.chainId === this.scope.chainId &&
+      poolWord(at.pool) === poolWord(this.pool)
+    );
+  }
+
+  covers(at: AddressIndex): boolean {
+    return (
+      this.#onDeployment(at) &&
       this.#words.has(formId(at.d, at.account?.accountId ?? null))
     );
   }
 
   recoveryWord(at: AddressIndex): Promise<bigint> {
-    const w =
-      at.chainId === this.scope.chainId
-        ? this.#words.get(formId(at.d, at.account?.accountId ?? null))
-        : undefined;
+    const w = this.#onDeployment(at)
+      ? this.#words.get(formId(at.d, at.account?.accountId ?? null))
+      : undefined;
     if (w === undefined)
       return Promise.reject(new RecoveryWordMissingError(at, this.pool));
     return Promise.resolve(w);

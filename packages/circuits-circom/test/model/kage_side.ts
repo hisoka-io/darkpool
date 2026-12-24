@@ -2,6 +2,7 @@
 // Bigint model of the Kage side statement: one trader's half of a swap. It builds the input signals of KageSide for
 // an honest trader or for a cheater who breaks one rule and recomputes everything after it, and the 34 statement
 // words that witness stands for.
+import { NOTE_VERSION } from "./note";
 import {
   G,
   IDENTITY,
@@ -308,7 +309,7 @@ export function side(deal: Deal, cheat: Cheat = {}): Side {
       : keyOwner(ak[0], nkX, ownerTag);
 
   const noteIn: Note = {
-    noteVersion: 1n,
+    noteVersion: NOTE_VERSION,
     assetId: deal.asset,
     noteType: 0n,
     conditionsHash: 0n,
@@ -353,7 +354,7 @@ export function side(deal: Deal, cheat: Cheat = {}): Side {
   ) => {
     const cek = wordMul(eph, key)[0];
     const note: Note = {
-      noteVersion: 1n,
+      noteVersion: NOTE_VERSION,
       noteType: 0n,
       conditionsHash: 0n,
       psi: sponge(TAG.psi, [cek]),

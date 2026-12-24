@@ -12,7 +12,7 @@ import {
   type TimelockController,
   type VerifierRegistry,
 } from "../../typechain-types";
-import { keyGate } from "../helpers/complianceKey";
+import { keyGate, keyGateEntry } from "../helpers/complianceKey";
 import { b32, deployStubbedPool } from "../helpers/settlementFixtures";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
@@ -46,15 +46,20 @@ async function deployContract(name: string, args: unknown[] = []) {
   return c;
 }
 
-const genesisOf = (stubs: string[]) =>
-  stubs.map((verifier, circuitId) => ({
+/** The genesis of the six stubs; `keyVerifier` adds the compliance key proof's slot, which the prior registry lacks. */
+const genesisOf = (stubs: string[], keyVerifier?: string) => [
+  ...stubs.map((verifier, circuitId) => ({
     verifier,
     circuitId,
     statementVersion: 1,
     proofSystem: PROOF_SYSTEM,
     keyHash: ethers.id(`key ${circuitId}`),
     kindMask: 0,
-  }));
+  })),
+  ...(keyVerifier === undefined
+    ? []
+    : [keyGateEntry(keyVerifier, PROOF_SYSTEM)]),
+];
 
 /**
  * A pool whose six circuit slots hold distinct accept-all stubs, reading a fresh stubbed keystore, administered by a zero-delay Timelock that is also the
@@ -67,6 +72,7 @@ async function deployLockedPool<R>(
     council: string,
     heldShut: string,
     stubs: string[],
+    keyVerifier: string,
   ) => Promise<R & { getAddress(): Promise<string> }>,
   hardPauserOf?: (council: string, outsider: string) => string,
 ) {
@@ -87,12 +93,14 @@ async function deployLockedPool<R>(
     ethers.ZeroAddress,
   ])) as unknown as TimelockController;
   const timelockAddr = await timelock.getAddress();
+  const gate = await keyGate(COMPLIANCE_PK);
   const registry = await buildRegistry(
     timelockAddr,
     guardian.address,
     council.address,
     heldShut,
     stubs,
+    gate[0],
   );
   const ksStub = await (await deployContract("StubVerifier")).getAddress();
   const keystore = await deployContract("Keystore", [
@@ -119,7 +127,7 @@ async function deployLockedPool<R>(
         hardPauserOf === undefined
           ? council.address
           : hardPauserOf(council.address, outsider.address),
-        ...(await keyGate(COMPLIANCE_PK)),
+        ...gate,
       ],
     ],
     {
@@ -152,14 +160,14 @@ async function deployLockedPool<R>(
 
 async function deployCurrent() {
   const f = await deployLockedPool(
-    async (timelock, guardian, council, heldShut, stubs) =>
+    async (timelock, guardian, council, heldShut, stubs, keyVerifier) =>
       (await deployContract("VerifierRegistry", [
         timelock,
         0,
         guardian,
         council,
         heldShut,
-        genesisOf(stubs),
+        genesisOf(stubs, keyVerifier),
       ])) as unknown as VerifierRegistry,
   );
   await (await f.registry.bindPool(await f.pool.getAddress())).wait();
@@ -365,6 +373,7 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
       councilAddr: string,
       heldShut: string,
       stubs: string[],
+      keyVerifier: string,
     ) =>
       (await deployContract("VerifierRegistry", [
         timelock,
@@ -372,7 +381,7 @@ describe("Exit lock A: after initialize the hard pause goes only to the registry
         guardian,
         councilAddr,
         heldShut,
-        genesisOf(stubs),
+        genesisOf(stubs, keyVerifier),
       ])) as unknown as VerifierRegistry;
     await expect(deployLockedPool(current, (_council, other) => other))
       .to.be.revertedWithCustomError(abi, "HardPauserNotCouncil")

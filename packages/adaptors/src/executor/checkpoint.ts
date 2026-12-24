@@ -1,4 +1,6 @@
+import { getBytes } from "ethers";
 import { AdaptorError } from "../errors.js";
+import { DARK_POOL_INTERFACE } from "./abi.js";
 
 /**
  * The pool's checkpoint trigger, as `DarkPool.CHECKPOINT_EVERY` and `DarkPool.CHECKPOINT_MAX_AGE` set it: an action
@@ -33,4 +35,29 @@ export function checkpointGasHeadroom(leafCount: bigint): bigint {
   }
   const bits = BigInt(leafCount.toString(2).length);
   return CHECKPOINT_BASE_GAS + CHECKPOINT_GAS_PER_SET_BIT * (bits - 1n);
+}
+
+/** Leaves one paid execution can insert before its own action runs: a Kage settlement's six and the fee's change. */
+const PAID_EXECUTION_LEAVES = 7n;
+const CHECKPOINT_ACTION_MARGIN_BPS = 2_000n;
+/** The sandbox's call into the pool and the pool's reentrancy lock, outside the fold the model covers. */
+const CHECKPOINT_ACTION_OVERHEAD_GAS = 12_000n;
+
+/**
+ * The pool's `checkpoint()` as the action of a paid execution whose payment already ran the user's pool action:
+ * anyone may call it, it saves the leaves the payment inserted and does nothing when none wait, so the exit's fee is
+ * never spent on a failed action. `leafCount` is the pool's leaf count when the quote is requested.
+ */
+export function howlCheckpointAction(
+  pool: string,
+  leafCount: bigint,
+): { target: string; data: Uint8Array; gasLimit: bigint } {
+  const fold =
+    checkpointGasHeadroom(leafCount + PAID_EXECUTION_LEAVES) +
+    CHECKPOINT_ACTION_OVERHEAD_GAS;
+  return {
+    target: pool,
+    data: getBytes(DARK_POOL_INTERFACE.encodeFunctionData("checkpoint")),
+    gasLimit: (fold * (10_000n + CHECKPOINT_ACTION_MARGIN_BPS)) / 10_000n,
+  };
 }

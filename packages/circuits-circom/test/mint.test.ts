@@ -22,6 +22,7 @@ import {
   toBits,
   vector,
 } from "./harness";
+import { NOTE_VERSION } from "./model/note";
 
 type Hex = string;
 type Word = Hex | number;
@@ -693,7 +694,7 @@ describe("MintCore", () => {
     const note = c.inputs.note;
     if (!Array.isArray(note)) throw new Error(`${c.name}: no note`);
     const words = note.map((w) => field(w));
-    return words[0] === 1n && words[2] <= 1n && words[3] === 0n
+    return words[0] === NOTE_VERSION && words[2] <= 1n && words[3] === 0n
       ? words
       : undefined;
   };
@@ -711,7 +712,7 @@ describe("MintCore", () => {
     return out;
   };
 
-  it("holds eight constants, the model's two states after the block [1, note_type, 0]", () => {
+  it("holds eight constants, the model's two states after the block [note_version, note_type, 0]", () => {
     const text = fs.readFileSync(
       path.join(CIRCUITS, "lib", "gen", "mint_core_const.circom"),
       "utf8",
@@ -751,7 +752,8 @@ describe("MintCore", () => {
     async () => {
       const base = V.cases.flatMap((c) => plain(c) ?? []).slice(0, 9);
       for (const [at, value] of [
-        [0, 2n],
+        [0, NOTE_VERSION - 1n],
+        [0, NOTE_VERSION + 1n],
         [2, 2n],
         [3, 1n],
       ] as const) {

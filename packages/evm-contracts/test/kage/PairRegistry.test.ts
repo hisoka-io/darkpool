@@ -23,6 +23,7 @@ import {
   spendWords,
   type SidePair,
 } from "./pairFixtures";
+import { KEY_7G, keyGate, keyGateEntry } from "../helpers/complianceKey";
 
 // The verifier registry's preflight of a pair verifier. A lone side proof verifies on the verifier itself, so the
 // registry runs three valid side proofs through the pool's own pair check: a good pair must pass, one side standing
@@ -34,7 +35,10 @@ const selector = (signature: string) => ethers.id(signature).slice(0, 10);
 const NULLIFIER_REPEATED = selector("PairNullifierRepeated(bytes32)");
 const LEG_MISMATCH = selector("PairLegMismatch(bytes32,bytes32)");
 
-async function deployRegistry(genesis: readonly string[]) {
+async function deployRegistry(
+  genesis: readonly string[],
+  keyVerifier?: string,
+) {
   const [deployer, , , , , guardian, council, outsider] =
     await ethers.getSigners();
   const governor = (await (
@@ -51,14 +55,19 @@ async function deployRegistry(genesis: readonly string[]) {
     guardian.address,
     council.address,
     heldShut,
-    genesis.map((verifier, circuitId) => ({
-      verifier,
-      circuitId,
-      statementVersion: 1,
-      proofSystem: PROOF_SYSTEM,
-      keyHash: ethers.id(`key ${circuitId}`),
-      kindMask: 0,
-    })),
+    [
+      ...genesis.map((verifier, circuitId) => ({
+        verifier,
+        circuitId,
+        statementVersion: 1,
+        proofSystem: PROOF_SYSTEM,
+        keyHash: ethers.id(`key ${circuitId}`),
+        kindMask: 0,
+      })),
+      ...(keyVerifier === undefined
+        ? []
+        : [keyGateEntry(keyVerifier, PROOF_SYSTEM)]),
+    ],
   )) as unknown as VerifierRegistry;
   return {
     deployer,
@@ -79,11 +88,14 @@ async function deployFixture() {
         await (await ethers.getContractFactory("StubVerifier")).deploy()
       ).getAddress(),
     );
-  const r = await deployRegistry(genesis);
+  const [keyVerifier, keyVerifierProof] = await keyGate(KEY_7G);
+  const r = await deployRegistry(genesis, keyVerifier);
   const pool = await deployPairPool({
     registry: await r.registry.getAddress(),
     hardPauser: r.council.address,
     circuitVerifiers: genesis,
+    keyVerifier,
+    keyProof: keyVerifierProof,
   });
   await r.registry.bindPool(await pool.darkPool.getAddress());
   const controller = await deployPairController(pool.darkPool);

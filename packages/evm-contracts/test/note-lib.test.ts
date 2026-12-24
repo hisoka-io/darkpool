@@ -14,6 +14,7 @@ import {
   type Keystore,
   type VerifierRegistry,
 } from "../typechain-types";
+import { NOTE_VERSION } from "@hisoka/wallets/note";
 import { keyGate } from "./helpers/complianceKey";
 import { deployDarkPoolLibraries } from "../scripts/darkpool-libraries";
 
@@ -94,15 +95,15 @@ const PAIRED_TRANSFER_BOUND =
 const FEE_INTENT_NULLIFIER =
   "0x6381d75ae6cbe07fd9b10131e589a1584b5b16aa4966267edea48fac6df070a7";
 const POSTING_ACTION_PARAMS =
-  "0xd8e18e6c4bec53c3e05a3945d9d38e4d242564b1189c76506ec6b3aaf557bb69";
+  "0xc6a7a1d1dec235a06763398848cfa979ccd90562da72132b025e23d304ebb2fc";
 const PAIRED_DEPOSIT_BOUND =
   0x1523a45c17469747233d9dbeea03347a49e81c89e0e1491413d0c56eb4bf829fn;
 const FEE_INTENT_LEAF =
-  "0xed3ec713a380980ccf2975e138f50a7170146cc0bf170b872b0ef132649c2368";
+  "0x01d7f43717e3568eaf636067fa21cbd587c8a7674194cbf00044b17e543a4054";
 const PAIRED_POSTING_BOUND =
-  0x4092fa9b7c33464c71c7095acaa6e86c64e73ffa3015174523aa8763d7d215a5n;
+  0x301fc07604a3e4184bfee36e330e2ff55ee2fff5b38d0416e06a788f8b7cf5a6n;
 const FEE_INTENT_POSTING =
-  "0x2c766ee5d3a0ae422e3cab8be942240fd58fd8cb01eabed6b3716c32a765421e";
+  "0x9e8f882da1ddb32ceef432886394a194f7acdffd815bf03afeae0644b8ea8a99";
 const FEE_ACTION_PARAMS =
   "0xff059e37264f31ff86e97ef389d11f76f07bac67b8656fecc308608e7eda278f";
 const FEE_WITHDRAW_BOUND =
@@ -115,7 +116,7 @@ const PLAIN_ACTION_PARAMS: [bigint, string][] = [
   [4n, "0xc8839dddef3a63a04b18798f0224e50c26689d0b024f335483d35aa134edbf0f"],
 ];
 const COMPLETION_ACTION_PARAMS =
-  "0x181662087090fe96e0d5a05e549e63ea60112b8f912cbbc376af4172c413bf55";
+  "0x8e60c06fe4c39053ad08b73741ba7fea6105c4e034bced818772fa8989fbb273";
 // A canonical word standing for a taker's salted terms commitment.
 const SWAP_TERMS =
   0x28abb7867d04f8b4c1a9244cc15c4e73f7ede820bdb07e5ddb1241cd05660007n;
@@ -123,9 +124,9 @@ const SWAP_ACTION_PARAMS =
   "0x61a9655f5f0ad2786dc4657049f4a7c4dfb2cb84a79cb13a1cc0ad601325beb6";
 const TIME_WORD = 0x713fa4f000000000713fb300n;
 const ZERO = ethers.ZeroHash;
-// The KAT note: version 1, type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.
+// The KAT note: type 0, no rule, owner 0x11, psi 0x22, parents 0x400000002, c_mint_x 0x33.
 const KAT_CORE_PREIMAGE = [
-  1n,
+  NOTE_VERSION,
   0n,
   0n,
   0x11n,
@@ -134,9 +135,9 @@ const KAT_CORE_PREIMAGE = [
   0x33n,
 ] as const;
 const KAT_CORE =
-  0x5ced81f5354a1aa066df5cc6a933a9b74de09b1252592786cc4e7e4b435a19c0n;
+  0x3ba0abc4b28e1440a7f72f5dd7aba366bbfde9a82937bd2f0bdbc878cc75bd1dn;
 const KAT_LEAF =
-  0x5a2ecf13b1b1db49652815526918a51d41d2c0f0c7eff843d1c86a3714e8d3e0n;
+  0x411f924bad29d46ecccc8c65ef23cef1c59135f75a12b8722e2cc66ecbb41251n;
 
 describe("NoteLib (note format, contract side)", () => {
   let lib: NoteLibHarness;
@@ -842,7 +843,7 @@ describe("NoteLib (note format, contract side)", () => {
       VAULT_SHARE_ASSET,
     );
     expect(await lib.noteLeaf(KAT_CORE, VAULT_SHARE_ASSET, 100n)).to.equal(
-      0x2a66b8f9ef14d38d6623e0450613838513fa051e6fcb275abca71fe6af3ac5a3n,
+      0x545dbddaf3b194d184aca80bfcd1ffae2709b300313da0c52f2f25b5ca6d99c4n,
     );
   });
 

@@ -5,7 +5,7 @@
  */
 import { getAddress } from "ethers";
 import { PAYMENT_WORDS, SELF_WORDS } from "../note/cipher.js";
-import { FR_MODULUS } from "../note/grumpkin.js";
+import { FR_MODULUS } from "../note/jubjub.js";
 import type { SenderRecord } from "../note/record.js";
 import type { ComplianceKeyEpoch } from "./complianceKeys.js";
 

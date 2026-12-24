@@ -23,7 +23,7 @@ const RULE_DEPOSIT = 8;
 const RULE_WITHDRAW = 9;
 const RULE_TRANSFER = 10;
 const POSTING = 5;
-const RESERVED = [7, 13, 14, 15, 16];
+const RESERVED = [13, 14, 15, 16];
 const RULE_WINDOW = 15n * 60n;
 const DEPOSIT_VALUE = 1_000n;
 

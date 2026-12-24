@@ -1,6 +1,6 @@
 import { defineConfig } from "tsup";
 
-// Workspace and vendor packages stay external: bundling them would duplicate the crypto and the `Fr`
+// Workspace packages stay external: bundling them would duplicate the crypto and the `Fr`
 // class, so an `instanceof` across the boundary would fail.
 export default defineConfig({
   entry: {
@@ -15,5 +15,5 @@ export default defineConfig({
   dts: true,
   sourcemap: true,
   clean: true,
-  external: [/^@hisoka\//, /^@zk-kit\//],
+  external: [/^@hisoka\//],
 });

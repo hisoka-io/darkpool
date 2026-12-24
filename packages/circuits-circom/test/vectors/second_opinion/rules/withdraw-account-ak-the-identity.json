@@ -17,7 +17,7 @@
     "recipient": "0xabcdef",
     "withdraw_value": "0xfa",
     "old_note": {
-      "note_version": "0x1",
+      "note_version": "0x2",
       "asset_id": "0x1234",
       "note_type": "0x0",
       "conditions_hash": "0x0",
@@ -111,7 +111,7 @@
     },
     "sig_z": "0xe3a14f3a02a8773faeb557904c9b5c16f7886f882d4be9dd0a9f31f262ad5b3",
     "change_note": {
-      "note_version": "0x1",
+      "note_version": "0x2",
       "asset_id": "0x1234",
       "note_type": "0x0",
       "conditions_hash": "0x0",
@@ -189,14 +189,14 @@
     "0xabcdef",
     "0xfa",
     "0x114353bcd42e80d7329e32c8ae94a045b336e185290ffa74ea9c8f5de3a089d3",
-    "0x3eddf704c9bc619dc143d739e835c3192663a0a3d59f02534f8ba15f9889ab4b",
+    "0x5d01e7eba6658378fd43f08cb8c4c35c2a3cedbe1fe1ad22f12b3849c1d62a51",
     "0x1234",
-    "0x55aefcb2f216d3f76297031da743b8d753be83fa4dd4db4f59b4d7baf82ca222",
+    "0x3e40c2ee2112a5a58ecd8f92a512c31f7df9ac573c68d721844e3bfd47ea9532",
     "0x78f30f831ec617bbaa2b55a8e47a74e249d505cae9141eb9aa474acd537e544",
-    "0x21a0c5d8ce02795ea9dc5153604ed9b2a62e04e1338cef7c493416c6b41132ef",
-    "0x2fa9163083f3bcfc20e9b36fa9637ae57629aa259e9687915c9102005edcb5a3",
-    "0x5713b1528afd9bfd321718f1114e312ff6901087659b9935ace10ddb15bfbef5",
-    "0x16c0c76c69a8aa66d1a2f1f4f8ec083ef2f0513aff11f253f8fc87fff05cd359",
-    "0x12b625c3e5a2585e747ee8b5de1ef4f855a92fc0f9c4433f6a54a7a73a7bf5a7"
+    "0xa54c6286c23a6ddc8eadd7f6a6ab5f69336d8f7e121396961b0a1e09d7db326",
+    "0x500684a864f6954e5bd2aea2b86b9ebb30dd53077ca6ee62f1cf2415ba372b75",
+    "0x1aebf74820b80e8c643ff96ba2011d27d0989e7c37dc7319def82999c223a39f",
+    "0x19f6e7f6b5bfa4ac16795ebf8e48f3aedeed420033f9d277e69f1f8ba414b4db",
+    "0x52a3c1c52972602346322e9c30cdf2660e046c34df2076e8ed037e1f4f90b5d0"
   ]
 }

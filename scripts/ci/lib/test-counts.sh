@@ -5,12 +5,12 @@
 # vitest suites, by directory under packages/ (scripts/ci/test-package.sh; circuits-circom through
 # scripts/ci/circom-suite.sh).
 declare -A VITEST_PASSED=(
-  [circuits-circom]=1754
+  [circuits-circom]=1763
   [howl-protocol]=122
-  [wallets]=479
-  [adaptors]=68
+  [wallets]=505
+  [adaptors]=85
   [prover]=211
-  [wallet-runtime]=287
+  [wallet-runtime]=297
   [pss-client]=213
   [pss-server]=103
 )
@@ -50,7 +50,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=1313
+  [test:fast]=1385
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
@@ -64,8 +64,8 @@ declare -A GAS_BENCH_PASSING=(
   [test/kage/KageSettlementGas.bench.ts]=1
   [test/benchmark/FrontierParity.bench.ts]=1
 )
-FORGE_INVARIANT_TESTS=202
+FORGE_INVARIANT_TESTS=204
 # Checks rehearse-local-flows.ts records on the fresh local deployment (scripts/ci/evm-rehearsal.sh).
 REHEARSAL_FLOW_CHECKS=302
 # Checks rehearse-local-wallets.ts records on the same deployment.
-REHEARSAL_WALLET_CHECKS=58
+REHEARSAL_WALLET_CHECKS=62

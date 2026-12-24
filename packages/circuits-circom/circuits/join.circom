@@ -9,7 +9,7 @@ include "lib/schnorr.circom";
 include "lib/mint.circom";
 include "lib/spend.circom";
 
-// assumes nothing (the pool checks root, ks_root, time_word, hook_root and bound_params_hash, and marks both nullifiers spent); ensures the compliance key has prime order n, Authorize holds, note_a and note_b are version-1 notes without a rule that committed to c_mint, both sit under root, at index_a < index_b (OpenInput bounds both below 2^32, so index_b - index_a - 1 is below 2^64 exactly then), with nullifier_a and nullifier_b from one InputKey, note_a is owned by the spender and note_b by SelfOwner(blind_b), note_out is a MintSelf note of the asset of both inputs whose owner is SelfOwner(blind_out), whose parents is index_a + index_b * 2^32 and whose value is the sum of both input values, and ak signed H(MSG_JOIN, [nullifier_a, nullifier_b, out_leaf, bound_params_hash]).
+// assumes nothing (the pool checks root, ks_root, time_word, hook_root and bound_params_hash, and marks both nullifiers spent); ensures the compliance key has prime order n, Authorize holds, note_a and note_b are notes of version noteVersion() without a rule that committed to c_mint, both sit under root, at index_a < index_b (OpenInput bounds both below 2^32, so index_b - index_a - 1 is below 2^64 exactly then), with nullifier_a and nullifier_b from one InputKey, note_a is owned by the spender and note_b by SelfOwner(blind_b), note_out is a MintSelf note of the asset of both inputs whose owner is SelfOwner(blind_out), whose parents is index_a + index_b * 2^32 and whose value is the sum of both input values, and ak signed H(MSG_JOIN, [nullifier_a, nullifier_b, out_leaf, bound_params_hash]).
 template Join() {
     signal input bound_params_hash_in;
     signal input time_word_in;

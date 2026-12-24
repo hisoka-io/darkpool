@@ -1,7 +1,7 @@
 # Test keys
 
-Keys of a test ceremony: three contributions by three processes of one machine over Zcash's public phase 1. They are for
-local chains and test networks only.
+Keys of a test ceremony: three contributions by three processes of one machine over Zcash's public phase 1.
+`packages/evm-contracts/scripts/deploy.ts` takes them on the local chain 31337 only.
 
 `manifest.json` records the SHA-256 of every file of every circuit: the constraint system, the witness calculator, the four
 parameter files of the ceremony, both keys, the transcript and the generated verifier. The manifest and the verifiers are

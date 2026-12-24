@@ -7,7 +7,7 @@ import {IDarkPoolPairSettlement} from "../interfaces/IDarkPoolPairSettlement.sol
 import {Keystore} from "../keystore/Keystore.sol";
 import {SeededKeystore} from "../keystore/SeededKeystore.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DUAL_PROOF, CIRCUIT_RULE_WITHDRAW, RULE_BIT, isCircuit as poolIsCircuit, proofWindow as poolProofWindow, CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, isSuspendable as poolSuspendable, moduleStatementLength, statementLength as poolStatementLength, PAIR_SIDE_WORDS, PAIR_NULLIFIERS, PAIR_OUTPUTS, PAIR_MODULE} from "../libraries/CircuitIds.sol";
+import {CIRCUIT_DUAL_PROOF, CIRCUIT_COMPLIANCE_KEY, CIRCUIT_RULE_WITHDRAW, RULE_BIT, isCircuit as poolIsCircuit, proofWindow as poolProofWindow, CIRCUIT_COUNT as POOL_CIRCUIT_COUNT, EXIT_CIRCUITS as POOL_EXIT_CIRCUITS, KEYSTORE_SLOT, STATEMENT_LENGTHS as POOL_STATEMENT_LENGTHS, isExitCircuit as poolExitCircuit, isSuspendable as poolSuspendable, moduleStatementLength, statementLength as poolStatementLength, PAIR_SIDE_WORDS, PAIR_NULLIFIERS, PAIR_OUTPUTS, PAIR_MODULE} from "../libraries/CircuitIds.sol";
 
 /// @dev DarkPool.SettlementModule, as the pool returns it.
 struct SettlementModuleView {
@@ -106,9 +106,14 @@ interface IGovernorDelay {
  *         once per verifier, inside the pool's one closure episode, which it shares with the hard pause: every
  *         suspension and hard pause of an episode ends by itself at the episode's end, at most EXIT_SUSPENSION after
  *         its start, and none starts a new episode during the pool's cooldown. Nobody can remove an exit circuit's
- *         live verifier; the governor replaces it through `activate` and its delay. Circuit id, key hash and statement
- *         version are governance's assertion: under the no-allowlist rule the registry pins no expected key per
- *         circuit, so a verifier for another circuit of the same statement length is caught only off chain. The
+ *         live verifier; the governor replaces it through `activate` and its delay. The compliance key proof's slot
+ *         (CIRCUIT_COMPLIANCE_KEY) is an entry like any other for registration and activation until the pool's kernel
+ *         is frozen, and takes neither after it. It stands outside both instant powers: nobody removes its live
+ *         entry, the governor alone removes a standby of it, and the council cannot suspend it. Only the governor's
+ *         delayed replacement changes which verifier a compliance key rotation asks.
+ *         Circuit id, key hash and statement version are governance's assertion: under the no-allowlist rule the
+ *         registry pins no expected key per circuit, so a verifier for another circuit of the same statement length
+ *         is caught only off chain. The
  *         preflight shows a verifier is not trivial, never that it accepts every honest proof. `burnLaunchControl`
  *         ends the guardian's instant powers and every emergency declaration for good; the governor keeps its
  *         delayed removal and replacement, and the council its suspension, bounded like the hard pause. Settlement
@@ -265,6 +270,8 @@ contract VerifierRegistry {
     error RuleExitNarrows(uint256 liveKindMask, uint256 kindMask);
     error InvalidKindMask(uint256 circuitId, uint256 kindMask);
     error ExitVerifierProtected(uint256 circuitId, address verifier);
+    error KeyProofVerifierProtected(address verifier);
+    error KeyProofSlotFrozen();
     error StatementLengthMismatch(
         uint256 circuitId,
         uint256 length,
@@ -445,13 +452,14 @@ contract VerifierRegistry {
 
     /// @notice Add a verifier as a standby entry. `validStatement` must have its circuit's length, and the verifier
     ///         must accept `validProof` for it and reject the same statement with word 0 incremented and the same
-    ///         proof with one bit of word 0 flipped.
+    ///         proof with one bit of word 0 flipped. Refused for the compliance key proof's slot once the pool's
+    ///         kernel is frozen.
     function register(
         Registration calldata r,
         bytes calldata validProof,
         bytes32[] calldata validStatement
     ) external onlyGovernor {
-        _requireGovernorDelay();
+        _requireGovernorDelay(r.circuitId);
         _requireRegistrable(r);
         uint256 expected = statementLength(r.circuitId);
         if (validStatement.length != expected)
@@ -465,9 +473,10 @@ contract VerifierRegistry {
     }
 
     /// @notice Make an active entry its circuit's live verifier, ending any suspension of that circuit. The entry it
-    ///         replaces stays active as a standby.
+    ///         replaces stays active as a standby. Refused for the compliance key proof's slot once the pool's kernel
+    ///         is frozen: the verifier live at the freeze stays.
     function activate(address verifier) external onlyGovernor {
-        _requireGovernorDelay();
+        _requireGovernorDelay(entries[verifier].circuitId);
         Entry storage e = entries[verifier];
         if (e.status != Status.Active) revert NotActive(verifier);
         uint8 c = e.circuitId;
@@ -484,7 +493,9 @@ contract VerifierRegistry {
     /// @notice Remove an entry for good. A live entry leaves its circuit held shut; an exit circuit's live entry
     ///         cannot be removed, only suspended or replaced through `activate`. The second proof's live entry is
     ///         removed by the governor only, under the same delay rules as an activation, since its removal relaxes
-    ///         a check: the pool's slot empties, any suspension of it ends, and no second proof is required.
+    ///         a check: the pool's slot empties, any suspension of it ends, and no second proof is required. The
+    ///         compliance key proof's live entry cannot be removed either, only replaced through `activate`, and a
+    ///         standby of it is removed by the governor only.
     function remove(address verifier) external onlyGuardianOrGovernor {
         Entry storage e = entries[verifier];
         if (e.status != Status.Active) revert NotActive(verifier);
@@ -492,6 +503,10 @@ contract VerifierRegistry {
         bool wasLive = liveVerifier[c] == verifier;
         if (wasLive && isExitCircuit(c))
             revert ExitVerifierProtected(c, verifier);
+        if (c == CIRCUIT_COMPLIANCE_KEY) {
+            if (wasLive) revert KeyProofVerifierProtected(verifier);
+            if (msg.sender != governor) revert NotGovernor(msg.sender);
+        }
         if (wasLive && c == CIRCUIT_DUAL_PROOF) {
             if (msg.sender != governor) revert NotGovernor(msg.sender);
             _requireGovernorDelay();
@@ -1065,10 +1080,16 @@ contract VerifierRegistry {
         }
     }
 
+    function _requireGovernorDelay() private {
+        _requireGovernorDelay(CIRCUIT_COUNT);
+    }
+
     /// @dev The governor's delay must be at least minGovernorDelay. Once the bound pool's kernel is frozen, this call's
     ///      own calldata must also have been announced at least POST_FREEZE_MIN_DELAY ago; the announcement is used up.
     ///      The clock is this contract's, because a timelock checks its delay only when an operation is scheduled.
-    function _requireGovernorDelay() private {
+    ///      `circuitId` is the circuit of the entry the call adds or makes live, CIRCUIT_COUNT for any other call: the
+    ///      compliance key proof's slot takes neither once the kernel is frozen, announced or not.
+    function _requireGovernorDelay(uint256 circuitId) private {
         uint256 floor = minGovernorDelay;
         if (floor != 0) {
             uint256 delay = IGovernorDelay(governor).getMinDelay();
@@ -1078,6 +1099,7 @@ contract VerifierRegistry {
         if (address(p) == address(0)) return;
         (, , , , bool frozen, , ) = p.exitState();
         if (!frozen) return;
+        if (circuitId == CIRCUIT_COMPLIANCE_KEY) revert KeyProofSlotFrozen();
         bytes32 operation = keccak256(msg.data);
         uint256 at = announcedAt[operation];
         if (at == 0) revert AdditionNotAnnounced(operation);

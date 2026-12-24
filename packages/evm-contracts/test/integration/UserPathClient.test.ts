@@ -249,7 +249,7 @@ describe("User path client on a real pool, before and after a keystore failover"
     expect(raced).to.equal(true);
     expect(
       lines.some((l) =>
-        /registerAccount: RACE: keystore 0x[0-9a-fA-F]{40} moved from the root the registration proved against .*keystore register: (transaction 0x[0-9a-f]{64} reverted on chain|the transaction failed before the node returned its hash).*building it again \(attempt 2 of 3\)/.test(
+        /registerAccount: RACE: keystore 0x[0-9a-fA-F]{40} moved from the root the registration proved against .*keystore register: (transaction 0x[0-9a-f]{64} reverted on chain|the node returned no transaction hash).*building it again \(attempt 2 of 3\)/.test(
           l,
         ),
       ),

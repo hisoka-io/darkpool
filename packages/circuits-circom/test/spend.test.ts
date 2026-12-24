@@ -178,7 +178,10 @@ const CHECK: { [rule: string]: { template: Template; line: number } } = {
     template: "InputKey",
     line: lineOf("ScalarMul()(nk_u, SubgroupPoint()(c_mint, c_mint_eighth));"),
   },
-  "note-version": { template: "OpenInput", line: lineOf("note[0] === 1;") },
+  "note-version": {
+    template: "OpenInput",
+    line: lineOf("note[0] === noteVersion();"),
+  },
   "note-owner": { template: "OpenInput", line: lineOf("note[5] === owner;") },
   "note-rule": { template: "OpenInput", line: lineOf("note[3] === rule;") },
   "note-c-mint": {

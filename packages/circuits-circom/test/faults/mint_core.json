@@ -6,7 +6,7 @@
     "replace": "first[j] = S[1][j] + note[2] * (S[0][j] - S[1][j]);",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {}
   },
@@ -17,18 +17,18 @@
     "replace": "first[j] = S[0][j];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {}
   },
   {
     "id": "core-constant-of-type-0-altered",
     "target": "lib/gen/mint_core_const.circom",
-    "find": "[0x1ffedb07",
-    "replace": "[0x1ffedb08",
+    "find": "[0x32f71343",
+    "replace": "[0x32f71344",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "0", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "0", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {},
     "file": "lib/mint"
@@ -36,11 +36,11 @@
   {
     "id": "core-constant-of-type-1-altered",
     "target": "lib/gen/mint_core_const.circom",
-    "find": "[0x6c4a52ec",
-    "replace": "[0x6c4a52ed",
+    "find": "[0x57fd5093",
+    "replace": "[0x57fd5094",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {},
     "file": "lib/mint"
@@ -52,7 +52,7 @@
     "replace": "mid.in[3] <== S[0][3];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {}
   },
@@ -63,7 +63,7 @@
     "replace": "mid.in[0] <-- first[0] + note[5];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {
       "main.note[5]": "78"
@@ -76,7 +76,7 @@
     "replace": "mid.in[1] <-- first[1] + note[6];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {
       "main.note[6]": "89"
@@ -89,7 +89,7 @@
     "replace": "mid.in[2] <-- first[2] + note[7];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {
       "main.note[7]": "6"
@@ -102,7 +102,7 @@
     "replace": "last.in[0] <-- mid.out[0] + note[8];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {
       "main.note[8]": "100"
@@ -115,7 +115,7 @@
     "replace": "last.in[1] <== mid.out[2];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {}
   },
@@ -126,7 +126,7 @@
     "replace": "last.in[2] <== mid.out[3];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {}
   },
@@ -137,7 +137,7 @@
     "replace": "last.in[3] <== mid.out[1];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {}
   },
@@ -148,7 +148,7 @@
     "replace": "core <== last.out[1];",
     "template": "MintCore",
     "input": {
-      "note": ["1", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
+      "note": ["2", "0x1234", "1", "0", "1000", "77", "88", "5", "99"]
     },
     "forged": {}
   }

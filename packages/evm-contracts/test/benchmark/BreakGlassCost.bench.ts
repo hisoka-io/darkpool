@@ -3,9 +3,10 @@ import { ethers } from "hardhat";
 import { randomBytes } from "crypto";
 import { Fr } from "@hisoka/wallets";
 import {
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   FR_MODULUS,
   GENERATOR,
+  NOTE_VERSION,
   SignatureRangeError,
   TAG,
   add,
@@ -54,7 +55,7 @@ async function deployHarness(): Promise<BreakGlassCostHarness> {
 async function sign(ask: bigint, m: bigint) {
   for (;;) {
     try {
-      const sig = await schnorrSign(ask, randomBelow(GRUMPKIN_ORDER), m);
+      const sig = await schnorrSign(ask, randomBelow(JUBJUB_ORDER), m);
       return { r: pair(sig.r), z: sig.z, raw: sig };
     } catch (e) {
       if (!(e instanceof SignatureRangeError)) throw e;
@@ -65,7 +66,7 @@ async function sign(ask: bigint, m: bigint) {
 /** Chaum-Pedersen: X = w*C and NK = w*G share w. */
 async function equalityProof(w: bigint, nk: AffinePoint, c: AffinePoint) {
   const x = await mul(c, w);
-  const r = randomBelow(GRUMPKIN_ORDER);
+  const r = randomBelow(JUBJUB_ORDER);
   const a1 = await fixedBase(r);
   const a2 = await mul(c, r);
   const ch =
@@ -79,13 +80,13 @@ async function equalityProof(w: bigint, nk: AffinePoint, c: AffinePoint) {
       a1.y,
       a2.x,
       a2.y,
-    ])) % GRUMPKIN_ORDER;
+    ])) % JUBJUB_ORDER;
   return {
     x: pair(x),
     xEighth: pair(eighthPoint(x)),
     a1: pair(a1),
     a2: pair(a2),
-    s: (r + ch * w) % GRUMPKIN_ORDER,
+    s: (r + ch * w) % JUBJUB_ORDER,
   };
 }
 
@@ -105,7 +106,7 @@ async function shiftedEqualityProof(
   const honest = await mul(c, w);
   const x = await add(honest, ORDER_2);
   for (;;) {
-    const r = randomBelow(GRUMPKIN_ORDER);
+    const r = randomBelow(JUBJUB_ORDER);
     const a1 = await fixedBase(r);
     const a2 = await mul(c, r);
     const ch =
@@ -119,14 +120,14 @@ async function shiftedEqualityProof(
         a1.y,
         a2.x,
         a2.y,
-      ])) % GRUMPKIN_ORDER;
-    if ((GRUMPKIN_ORDER - ch) % 2n !== 0n) continue;
+      ])) % JUBJUB_ORDER;
+    if ((JUBJUB_ORDER - ch) % 2n !== 0n) continue;
     return {
       x: pair(x),
       xEighth: pair(eighthPoint(honest)),
       a1: pair(a1),
       a2: pair(a2),
-      s: (r + ch * w) % GRUMPKIN_ORDER,
+      s: (r + ch * w) % JUBJUB_ORDER,
     };
   }
 }
@@ -138,15 +139,23 @@ async function noteCase(
   opts: { conditions?: bigint; savedAfterEmergency?: boolean } = {},
 ) {
   const [, recipient] = await ethers.getSigners();
-  const ask = randomBelow(GRUMPKIN_ORDER);
+  const ask = randomBelow(JUBJUB_ORDER);
   const ak = await fixedBase(ask);
-  const w = randomBelow(GRUMPKIN_ORDER);
+  const w = randomBelow(JUBJUB_ORDER);
   const nk = await fixedBase(w);
-  const cMint = await fixedBase(randomBelow(GRUMPKIN_ORDER));
+  const cMint = await fixedBase(randomBelow(JUBJUB_ORDER));
   const recovery = randomBelow(FR_MODULUS - 1n) + 1n;
   const owner = await keyOwner(ak, nk.x, recovery);
   const psi = randomBelow(FR_MODULUS);
-  const core = [1n, 0n, opts.conditions ?? 0n, owner, psi, 0n, cMint.x];
+  const core = [
+    NOTE_VERSION,
+    0n,
+    opts.conditions ?? 0n,
+    owner,
+    psi,
+    0n,
+    cMint.x,
+  ];
   const asset = 0xabcdn;
   const value = 1000n;
   const leaf = await hash(TAG.LEAF, [await hash(TAG.CORE, core), asset, value]);
@@ -206,11 +215,11 @@ run("Break-glass exit: on-chain cost on the current note format", function () {
   it("scalar multiplication agrees with the wallet's curve code", async function () {
     const harness = await deployHarness();
     for (let i = 0; i < 3; i++) {
-      const s = randomBelow(GRUMPKIN_ORDER);
+      const s = randomBelow(JUBJUB_ORDER);
       expect(
         await harness.scalarMul(GENERATOR.x, GENERATOR.y, s),
       ).to.deep.equal(pair(await fixedBase(s)));
-      const p = await fixedBase(randomBelow(GRUMPKIN_ORDER));
+      const p = await fixedBase(randomBelow(JUBJUB_ORDER));
       expect(await harness.scalarMul(p.x, p.y, s)).to.deep.equal(
         pair(await mul(p, s)),
       );
@@ -223,7 +232,7 @@ run("Break-glass exit: on-chain cost on the current note format", function () {
 
   it("accepts the wallet's Schnorr signature and the Chaum-Pedersen proof, refuses each forged one", async function () {
     const harness = await deployHarness();
-    const ask = randomBelow(GRUMPKIN_ORDER);
+    const ask = randomBelow(JUBJUB_ORDER);
     const ak = await fixedBase(ask);
     const m = randomBelow(FR_MODULUS);
     const sig = await sign(ask, m);
@@ -234,18 +243,18 @@ run("Break-glass exit: on-chain cost on the current note format", function () {
       await harness.verifySchnorr(pair(ak), { r: sig.r, z: sig.z + 1n }, m),
     ).to.equal(false);
 
-    const w = randomBelow(GRUMPKIN_ORDER);
+    const w = randomBelow(JUBJUB_ORDER);
     const nk = await fixedBase(w);
-    const c = await fixedBase(randomBelow(GRUMPKIN_ORDER));
+    const c = await fixedBase(randomBelow(JUBJUB_ORDER));
     const cEighth = pair(eighthPoint(c));
     const proof = await equalityProof(w, nk, c);
     expect(
       await harness.verifyEquality(pair(nk), pair(c), cEighth, proof),
     ).to.equal(true);
-    const r = randomBelow(GRUMPKIN_ORDER);
+    const r = randomBelow(JUBJUB_ORDER);
     const a1 = await fixedBase(r);
     const wrongX = await mul(c, w + 1n);
-    const a2 = await fixedBase(randomBelow(GRUMPKIN_ORDER));
+    const a2 = await fixedBase(randomBelow(JUBJUB_ORDER));
     const ch =
       (await hash(0n, [
         DLEQ_DOMAIN,
@@ -257,13 +266,13 @@ run("Break-glass exit: on-chain cost on the current note format", function () {
         a1.y,
         a2.x,
         a2.y,
-      ])) % GRUMPKIN_ORDER;
+      ])) % JUBJUB_ORDER;
     const wrongShared = {
       x: pair(wrongX),
       xEighth: pair(eighthPoint(wrongX)),
       a1: pair(a1),
       a2: pair(a2),
-      s: (r + ch * w) % GRUMPKIN_ORDER,
+      s: (r + ch * w) % JUBJUB_ORDER,
     };
     expect(
       await harness.verifyEquality(pair(nk), pair(c), cEighth, wrongShared),
@@ -275,14 +284,14 @@ run("Break-glass exit: on-chain cost on the current note format", function () {
     expect(
       await harness.verifyEquality(pair(nk), pair(c), cEighth, {
         ...proof,
-        s: (proof.s + 1n) % GRUMPKIN_ORDER,
+        s: (proof.s + 1n) % JUBJUB_ORDER,
       }),
     ).to.equal(false);
   });
 
   it("refuses a point outside the prime-order subgroup wherever a nullifier is made from it", async function () {
     const harness = await deployHarness();
-    const k = await fixedBase(randomBelow(GRUMPKIN_ORDER));
+    const k = await fixedBase(randomBelow(JUBJUB_ORDER));
     const kEighth = pair(eighthPoint(k));
     expect(await harness.isPrimeOrderPoint(pair(k), kEighth)).to.equal(true);
     const mixed = await add(k, ORDER_4);
@@ -302,7 +311,7 @@ run("Break-glass exit: on-chain cost on the current note format", function () {
           `(${point.x}, ${point.y}) with eighth ${eighth}`,
         ).to.equal(false);
 
-    const w = randomBelow(GRUMPKIN_ORDER);
+    const w = randomBelow(JUBJUB_ORDER);
     const nk = await fixedBase(w);
     const shifted = await shiftedEqualityProof(w, nk, k);
     expect(
@@ -344,7 +353,7 @@ run("Break-glass exit: on-chain cost on the current note format", function () {
         c.opening,
         c.siblings,
         c.keys,
-        c.w + GRUMPKIN_ORDER,
+        c.w + JUBJUB_ORDER,
         c.sig,
         c.recipient,
       ),
@@ -458,18 +467,18 @@ run("Break-glass exit: on-chain cost on the current note format", function () {
       ).wait();
       report[`exit_hidden_levels_${levels}`] = rh!.gasUsed.toString();
     }
-    const s = randomBelow(GRUMPKIN_ORDER);
+    const s = randomBelow(JUBJUB_ORDER);
     report.scalar_mul_tx = (
       await harness.scalarMul.estimateGas(GENERATOR.x, GENERATOR.y, s)
     ).toString();
-    const ask = randomBelow(GRUMPKIN_ORDER);
+    const ask = randomBelow(JUBJUB_ORDER);
     const ak = await fixedBase(ask);
     const sig = await sign(ask, 5n);
     report.schnorr_tx = (
       await harness.verifySchnorr.estimateGas(pair(ak), sig, 5n)
     ).toString();
-    const w = randomBelow(GRUMPKIN_ORDER);
-    const c = await fixedBase(randomBelow(GRUMPKIN_ORDER));
+    const w = randomBelow(JUBJUB_ORDER);
+    const c = await fixedBase(randomBelow(JUBJUB_ORDER));
     report.equality_tx = (
       await harness.verifyEquality.estimateGas(
         pair(await fixedBase(w)),

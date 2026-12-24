@@ -16,7 +16,6 @@ export default tseslint.config(
       "packages/evm-contracts/artifacts/**",
       "packages/evm-contracts/cache/**",
       "packages/evm-contracts/typechain-types/**",
-      "packages/prover/src/generated/**",
     ],
   },
 

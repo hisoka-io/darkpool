@@ -1,7 +1,8 @@
 /**
- * The outputs an action mints, computed off circuit exactly as the circuits mint them (Noir shared/src/mint.nr and
- * the standard circuits' owner and parents rules), from the wallet's keys alone. A wallet builds its witness from
- * these and predicts every row its action will publish; a restored wallet rebuilds the same rows from the seed.
+ * The outputs an action mints, computed off circuit exactly as the circuits mint them (circuits-circom
+ * circuits/lib/mint.circom and each circuit's owner and parents rules), from the wallet's keys alone. A wallet builds
+ * its witness from these and predicts every row its action will publish; a restored wallet rebuilds the same rows
+ * from the seed.
  */
 import {
   cekFor,
@@ -10,7 +11,7 @@ import {
   selfPlaintext,
   wrapCek,
 } from "../note/cipher.js";
-import { type AffinePoint, fixedBase, pointFromX } from "../note/grumpkin.js";
+import { type AffinePoint, fixedBase, pointFromX } from "../note/jubjub.js";
 import {
   accountOwner,
   addressHandle,
@@ -185,7 +186,13 @@ export async function depositOutput(
   amount: OutputValue,
 ): Promise<{ output: MintedOutput; holder: NoteHolder }> {
   const output = await mintSelfOutput(
-    await depositEphemeral(fvk, to.address.chainId, lane, counter),
+    await depositEphemeral(
+      fvk,
+      to.address.chainId,
+      to.address.pool,
+      lane,
+      counter,
+    ),
     compliance,
     to.owner,
     to.address.nkX,
@@ -286,6 +293,7 @@ export async function payeePostingOutput(
     await payeePostingEphemeral(
       fvk,
       to.address.chainId,
+      to.address.pool,
       reservation.lane,
       reservation.counter,
     ),
@@ -370,10 +378,17 @@ export async function paymentOutputOf(
   );
 }
 
-/** The address an owned note sits at on `chainId`: its index and, for an account holder, the account. */
-export function ownedIndex(chainId: bigint, owned: OwnedNote): AddressIndex {
+/** One pool deployment: what every per-address and per-lane derivation is keyed by. */
+export interface PoolRef {
+  readonly chainId: bigint;
+  readonly pool: string;
+}
+
+/** The address an owned note sits at on pool `at`: its index and, for an account holder, the account. */
+export function ownedIndex(at: PoolRef, owned: OwnedNote): AddressIndex {
   return {
-    chainId,
+    chainId: at.chainId,
+    pool: at.pool,
     d: owned.d,
     account:
       owned.holder.kind === "account"
@@ -382,10 +397,10 @@ export function ownedIndex(chainId: bigint, owned: OwnedNote): AddressIndex {
   };
 }
 
-/** The nullifier a spend of `owned` on `chainId` publishes, under the compliance key the note was minted with. */
+/** The nullifier a spend of `owned` on pool `at` publishes, under the compliance key the note was minted with. */
 export async function ownedNullifier(
   fvk: FullViewingKey,
-  chainId: bigint,
+  at: PoolRef,
   owned: OwnedNote,
   cMint: AffinePoint,
 ): Promise<bigint> {
@@ -394,7 +409,7 @@ export async function ownedNullifier(
       `compliance key x 0x${cMint.x.toString(16)} is not the note's C_mint.x 0x${owned.note.cMintX.toString(16)}`,
     );
   return nullifier(
-    await addressNullifierScalar(fvk, ownedIndex(chainId, owned)),
+    await addressNullifierScalar(fvk, ownedIndex(at, owned)),
     cMint,
     owned.note.psi,
     owned.leafIndex,

@@ -2,6 +2,7 @@
 // and the nullifier scalar `nk_g + rn_d` from the group secret. The quorum signs with the challenge over `AK_d`; the
 // coordinator adds `e * ra_d` to the aggregate, which turns it into a signature the circuit checks under `AK_d`.
 
+import { getAddress } from "ethers";
 import {
   type AddressIndex,
   type FullViewingKey,
@@ -18,14 +19,14 @@ import {
   type AffinePoint,
   type SchnorrSignature,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   challenge,
   fixedBase,
   isValidKey,
   schnorrVerify,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import { keyOwner } from "../note/note.js";
-import { encodeMessage } from "./ciphersuites/grumpkin.js";
+import { encodeMessage } from "./ciphersuites/jubjub.js";
 import type { Signature } from "./frost.js";
 import { GroupError } from "./group.js";
 
@@ -44,7 +45,7 @@ export interface GroupSpendKey {
 }
 
 /** The group's key address `d` on `chainId` for pool `pool`: what a payer pays and what the group's own change goes
- *  to. The group's closed word is the same on every pool, so its owner is too; the string names `pool`. */
+ *  to. Its points and its closed word are derived for that pool, so one group has unrelated addresses on two pools. */
 export async function groupAddress(
   viewing: FullViewingKey,
   chainId: bigint,
@@ -68,6 +69,11 @@ export async function groupSpendKey(
     throw new GroupError(
       "MALFORMED",
       "a group spends as a key owner; an account address has no group spend key",
+    );
+  if (getAddress(at.pool) !== getAddress(pool))
+    throw new GroupError(
+      "MALFORMED",
+      `group address ${at.d} is on pool ${at.pool}, the spend is on pool ${pool}`,
     );
   const { ra } = await addressTweaks(viewing.dk, at);
   const issued = await groupAddress(viewing, at.chainId, pool, at.d);
@@ -119,7 +125,7 @@ export async function groupSpendSignature(
   aggregate: Signature<AffinePoint>,
 ): Promise<SchnorrSignature | null> {
   const { R, z } = aggregate;
-  if (!isValidKey(R) || z < 0n || z >= GRUMPKIN_ORDER)
+  if (!isValidKey(R) || z < 0n || z >= JUBJUB_ORDER)
     throw new GroupError(
       "MALFORMED",
       "the aggregate's R is not a key of the prime-order subgroup or its z is not below the group order",

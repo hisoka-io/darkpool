@@ -179,10 +179,7 @@ function bundlePage(dir) {
         here,
         "../../../wallet-runtime/src/client/client.ts",
       ),
-      util: join(wallets, "browser-shims/util.js"),
-      tty: join(wallets, "browser-shims/tty.js"),
     },
-    inject: [join(wallets, "browser-shims/globals.js")],
   });
   writeFileSync(
     join(dir, "index.html"),

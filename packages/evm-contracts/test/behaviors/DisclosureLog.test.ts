@@ -1,12 +1,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
-import {
-  FR_MODULUS,
-  GRUMPKIN_ORDER,
-  fixedBase,
-  mul,
-} from "@hisoka/wallets/note";
+import { FR_MODULUS, JUBJUB_ORDER, fixedBase, mul } from "@hisoka/wallets/note";
 import {
   combine,
   partialDecrypt,
@@ -237,7 +232,7 @@ describe("DisclosureLog: sealed commitments, revealed DLEQ partials on the key c
         [
           {
             ...first,
-            partials: [{ ...first.partials[0], z: GRUMPKIN_ORDER }],
+            partials: [{ ...first.partials[0], z: JUBJUB_ORDER }],
           },
         ],
         "NonCanonicalCoordinate",

@@ -124,7 +124,7 @@ describe("the client and its prover's answer", () => {
     expect(err.code).toBe("PROOF_MISMATCH");
     expect(err.context.word).toBe("3");
     expect(err.message).toMatch(
-      /deposit: public word 3 .* the deposit was not sent/,
+      /deposit: public word 3 .* this wallet did not send the deposit/,
     );
     expect(chain.sent).toEqual([]);
 

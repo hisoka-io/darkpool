@@ -21,7 +21,6 @@ import {
   type ClientState,
   HowlClient,
   type LandedAction,
-  NOTE_SPENT,
   stillOpen,
 } from "./client.js";
 import { ClientError } from "./errors.js";
@@ -467,7 +466,7 @@ export class HowlWallet implements WalletCalls {
       } catch (cause) {
         if (
           !(cause instanceof ClientError) ||
-          !(NOTE_SPENT in cause.context) ||
+          cause.code !== "NOTE_SPENT" ||
           pick >= PICKS
         )
           throw cause;

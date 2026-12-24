@@ -1,5 +1,4 @@
 // The check page. `?check=<name>` runs one check and leaves its result on `window.result`; check.mjs drives it.
-import "./globals.js";
 
 const CHECKS = {
   prover: () => import("./prover.js"),

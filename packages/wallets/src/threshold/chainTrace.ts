@@ -12,7 +12,7 @@ import {
   unpackHead,
   type Note,
 } from "../note/note.js";
-import { ecdhX, pointFromX, type AffinePoint } from "../note/grumpkin.js";
+import { ecdhX, pointFromX, type AffinePoint } from "../note/jubjub.js";
 import { taggedHash } from "../note/sponge.js";
 import { TAG } from "../note/tags.js";
 import { combine, type Partial } from "./decrypt.js";

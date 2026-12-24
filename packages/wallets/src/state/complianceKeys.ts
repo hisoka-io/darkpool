@@ -1,5 +1,5 @@
 import { NoteDecryptError, openNote, type OpenedNote } from "../note/cipher.js";
-import { type AffinePoint, assertValidPoint } from "../note/grumpkin.js";
+import { type AffinePoint, assertValidPoint } from "../note/jubjub.js";
 
 export class ComplianceKeyError extends Error {
   constructor(message: string) {
@@ -28,7 +28,7 @@ export class ComplianceKeyRing {
     this.#byX = new Map(epochs.map((e) => [e.key.x, e.key]));
   }
 
-  /** Versions must run 1, 2, 3, ... with no gap, every key on Grumpkin and no x repeated: a missing announcement
+  /** Versions must run 1, 2, 3, ... with no gap, every key on Jubjub and no x repeated: a missing announcement
    *  would leave the notes minted under it unopenable and unspendable, so it is refused here. */
   static from(epochs: readonly ComplianceKeyEpoch[]): ComplianceKeyRing {
     if (epochs.length === 0)

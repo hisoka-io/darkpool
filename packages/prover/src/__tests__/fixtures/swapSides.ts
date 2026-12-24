@@ -5,6 +5,7 @@ import { Fr } from "@hisoka/wallets";
 import {
   type AffinePoint,
   type Note,
+  NOTE_VERSION,
   PARENTS_HIDDEN,
   accountOwner,
   addressHandle,
@@ -151,7 +152,7 @@ async function mint(
   const cek = await ecdhX(eph, c);
   const note: Note = {
     ...body,
-    noteVersion: 1n,
+    noteVersion: NOTE_VERSION,
     noteType: 0n,
     conditionsHash: 0n,
     psi: await psiFromCek(cek),
@@ -163,7 +164,7 @@ async function mint(
 }
 
 const inputNote = async (c: AffinePoint, t: Trader): Promise<Note> => ({
-  noteVersion: 1n,
+  noteVersion: NOTE_VERSION,
   assetId: t.assetId,
   noteType: 0n,
   conditionsHash: 0n,

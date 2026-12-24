@@ -9,7 +9,7 @@ import {
   type TimelockController,
   type VerifierRegistry,
 } from "../../typechain-types";
-import { keyGate } from "../helpers/complianceKey";
+import { keyGate, keyGateEntry } from "../helpers/complianceKey";
 import { b32 } from "../helpers/settlementFixtures";
 import { COMPLIANCE_PK } from "../helpers/fixtures";
 import {
@@ -73,20 +73,24 @@ async function deployBudgetPool() {
     ethers.ZeroAddress,
   ])) as unknown as TimelockController;
   const timelockAddr = await timelock.getAddress();
+  const gate = await keyGate(COMPLIANCE_PK);
   const registry = (await deployContract("VerifierRegistry", [
     timelockAddr,
     0,
     guardian.address,
     council.address,
     heldShut,
-    stubs.map((verifier, circuitId) => ({
-      verifier,
-      circuitId,
-      statementVersion: 1,
-      proofSystem: PROOF_SYSTEM,
-      keyHash: ethers.id(`key ${circuitId}`),
-      kindMask: 0,
-    })),
+    [
+      ...stubs.map((verifier, circuitId) => ({
+        verifier,
+        circuitId,
+        statementVersion: 1,
+        proofSystem: PROOF_SYSTEM,
+        keyHash: ethers.id(`key ${circuitId}`),
+        kindMask: 0,
+      })),
+      keyGateEntry(gate[0], PROOF_SYSTEM),
+    ],
   ])) as unknown as VerifierRegistry;
   const factory = await ethers.getContractFactory("DarkPool", {
     libraries: await deployDarkPoolLibraries(await poseidon.getAddress()),
@@ -105,7 +109,7 @@ async function deployBudgetPool() {
         deployer.address,
         await registry.getAddress(),
         council.address,
-        ...(await keyGate(COMPLIANCE_PK)),
+        ...gate,
       ],
     ],
     {

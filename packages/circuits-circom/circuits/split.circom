@@ -9,7 +9,7 @@ include "lib/schnorr.circom";
 include "lib/mint.circom";
 include "lib/spend.circom";
 
-// assumes nothing (the pool checks root, ks_root, time_word, hook_root and bound_params_hash, and marks nullifier spent); ensures the compliance key has prime order n, Authorize holds, note_in is a version-1 note without a rule, owned by the spender, under root at index_in with nullifier, both outputs are MintSelf notes of note_in's asset whose owner is SelfOwner(blind) and whose parents is index_in, their psi differ, their values sum to note_in's value, and ak signed H(MSG_SPLIT, [nullifier, out_1_leaf, out_2_leaf, bound_params_hash]).
+// assumes nothing (the pool checks root, ks_root, time_word, hook_root and bound_params_hash, and marks nullifier spent); ensures the compliance key has prime order n, Authorize holds, note_in is a note of version noteVersion() without a rule, owned by the spender, under root at index_in with nullifier, both outputs are MintSelf notes of note_in's asset whose owner is SelfOwner(blind) and whose parents is index_in, their psi differ, their values sum to note_in's value, and ak signed H(MSG_SPLIT, [nullifier, out_1_leaf, out_2_leaf, bound_params_hash]).
 template Split() {
     signal input bound_params_hash_in;
     signal input time_word_in;

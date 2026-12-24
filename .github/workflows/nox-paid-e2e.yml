@@ -36,11 +36,15 @@ env:
   # Has to export executePaid, planPaidGas, paidExecuteCalldata and rpcChainReader.
   NOX_SDK_PIN: ab50ca1a30a957f0995c3a4cb1310f9b3a371cbf
   EXPECTED_PASSING: "4"
+  # Every case that settles a payment prints one gas line with the payment frame it traced.
+  EXPECTED_GAS_CASES: "howl-send howl-withdraw howl-bundle howl-after-refusal"
   # The nox checkout builds for the local CPU; runners differ, so cached artifacts need a fixed baseline.
   NOX_RUSTFLAGS: "-C target-cpu=x86-64-v2"
   MIN_FREE_DISK_GB: "10"
   NO_COLOR: "1"
 
+# The mesh pays with real proofs: the run passes only on a runner that has been given the proving keys of
+# packages/circuits-circom/keys/manifest.json and the prover binary, neither of which is in git.
 jobs:
   paid-e2e:
     name: Paid mesh end to end
@@ -109,7 +113,6 @@ jobs:
           node-version: "20"
           cache: "pnpm"
           cache-dependency-path: darkpool/pnpm-lock.yaml
-      - uses: ./darkpool/.github/actions/setup-nargo
       - uses: ./darkpool/.github/actions/setup-circom
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
@@ -137,7 +140,7 @@ jobs:
         run: |
           bash scripts/check-node.sh
           pnpm install --frozen-lockfile
-          pnpm build
+          pnpm turbo run build --filter=evm-contracts...
 
       - name: Build the SDK WASM bindings for Node
         working-directory: nox-sdk
@@ -180,8 +183,10 @@ jobs:
             echo "::error::paid mesh reported pending or failing cases"
             exit 1
           fi
-          test "$(grep -c '^\[gas\] case=' "$RUNNER_TEMP/paid-e2e.log")" -ge "$EXPECTED_PASSING" \
-            || { echo "::error::paid mesh did not record gas for every case"; exit 1; }
+          for paid_case in $EXPECTED_GAS_CASES; do
+            grep -qE "^\[gas\] case=${paid_case} .* payment=[0-9]+ .* action=[0-9]+ " "$RUNNER_TEMP/paid-e2e.log" \
+              || { echo "::error::paid mesh recorded no payment and action gas for ${paid_case}"; exit 1; }
+          done
 
       - name: Upload the paid mesh logs
         if: failure()

@@ -10,9 +10,7 @@
     "lint": "solhint \"contracts/**/*.sol\"",
     "typecheck": "tsc --noEmit",
     "test": "pnpm run test:fast",
-    "test:full": "pnpm run test:fast && pnpm run test:fork",
     "test:fast": "./test-parallel.sh",
-    "test:fork": "./test-fork.sh",
     "test:slow": "hardhat test:slow",
     "test:invariant": "forge test --match-path 'test/invariant/**'",
     "validate:upgrades": "hardhat run scripts/validate-upgrade-safety.ts",
@@ -20,8 +18,6 @@
     "storage:check": "hardhat run scripts/snapshot-storage-layout.ts && git diff --exit-code -- .storage-layout"
   },
   "devDependencies": {
-    "@aztec/bb.js": "5.3.0",
-    "@aztec/foundation": "2.1.11",
     "@hisoka/prover": "workspace:^",
     "@hisoka/wallet-runtime": "workspace:^",
     "@hisoka/wallets": "workspace:^",

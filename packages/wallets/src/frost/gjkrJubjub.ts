@@ -1,4 +1,4 @@
-// Per-party GJKR DKG on Jubjub's prime-order subgroup for FROST-GRUMPKIN-POSEIDON2-v1 groups (Gennaro, Jarecki, Krawczyk, Rabin,
+// Per-party GJKR DKG on Jubjub's prime-order subgroup for FROST-JUBJUB-POSEIDON2-v1 groups (Gennaro, Jarecki, Krawczyk, Rabin,
 // "Secure Distributed Key Generation for Discrete-Log Based Cryptosystems", J. Cryptology 20(1), 2007, Fig. 2):
 // phase 1 Pedersen VSS fixes QUAL before any a_i0 * G is public, phase 2 extracts the Feldman values. A phase-2
 // cheater aborts the run and is named (no secret is reconstructed). Each extracted a_i0 carries a Schnorr proof of
@@ -11,15 +11,15 @@ import { Fr } from "../crypto/fields.js";
 import {
   AffinePoint,
   GENERATOR,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   isValidKey,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import { taggedHash } from "../note/sponge.js";
 import {
   FROST_TAG,
-  GRUMPKIN_IDENTITY,
-  grumpkinCiphersuite as cs,
-} from "./ciphersuites/grumpkin.js";
+  JUBJUB_IDENTITY,
+  jubjubCiphersuite as cs,
+} from "./ciphersuites/jubjub.js";
 
 // Try and increment, so nobody knows log_G(H): the first counter byte i for which keccak256("hisoka.howl.gjkr.h" || i)
 // mod r is the x of a curve point; that point with its even y, times the cofactor 8.
@@ -67,15 +67,15 @@ export interface GjkrKeyShare {
 }
 
 const modQ = (k: bigint): bigint =>
-  ((k % GRUMPKIN_ORDER) + GRUMPKIN_ORDER) % GRUMPKIN_ORDER;
+  ((k % JUBJUB_ORDER) + JUBJUB_ORDER) % JUBJUB_ORDER;
 
 /** CSPRNG scalar in [1, q); 384-bit draw keeps the modular bias below 2^-128. */
-export function randomGrumpkinScalar(): bigint {
+export function randomJubjubScalar(): bigint {
   const bytes = new Uint8Array(48);
   globalThis.crypto.getRandomValues(bytes);
   let acc = 0n;
   for (const b of bytes) acc = (acc << 8n) | BigInt(b);
-  return (acc % (GRUMPKIN_ORDER - 1n)) + 1n;
+  return (acc % (JUBJUB_ORDER - 1n)) + 1n;
 }
 
 function assertParticipants(participants: bigint[], t: number): void {
@@ -85,7 +85,7 @@ function assertParticipants(participants: bigint[], t: number): void {
     );
   const seen = new Set<bigint>();
   for (const id of participants) {
-    if (id <= 0n || id >= GRUMPKIN_ORDER)
+    if (id <= 0n || id >= JUBJUB_ORDER)
       throw new GjkrError(`participant identifier ${id} is not in [1, q)`);
     if (seen.has(id))
       throw new GjkrError(`participant identifier ${id} appears twice`);
@@ -104,10 +104,10 @@ export function evalInExponent(
   commitments: readonly AffinePoint[],
   x: bigint,
 ): AffinePoint {
-  let acc = GRUMPKIN_IDENTITY;
+  let acc = JUBJUB_IDENTITY;
   let xpow = 1n;
   for (const [k, c] of commitments.entries()) {
-    if (!cs.eq(c, GRUMPKIN_IDENTITY) && !isValidKey(c))
+    if (!cs.eq(c, JUBJUB_IDENTITY) && !isValidKey(c))
       throw new GjkrError(
         `commitment ${k} is outside the prime-order subgroup`,
       );
@@ -134,8 +134,8 @@ export function gjkrDeal(
   const a: bigint[] = [];
   const b: bigint[] = [];
   for (let k = 0; k < t; k++) {
-    a.push(randomGrumpkinScalar());
-    b.push(randomGrumpkinScalar());
+    a.push(randomJubjubScalar());
+    b.push(randomJubjubScalar());
   }
   const pedersen = a.map((ak, k) =>
     cs.add(cs.scalarMul(ak, GENERATOR), cs.scalarMul(b[k], GJKR_H)),
@@ -156,9 +156,9 @@ export function gjkrVerifyPedersenShare(
   if (!wellFormed(pedersen, t)) return false;
   if (
     send.s < 0n ||
-    send.s >= GRUMPKIN_ORDER ||
+    send.s >= JUBJUB_ORDER ||
     send.sPrime < 0n ||
-    send.sPrime >= GRUMPKIN_ORDER
+    send.sPrime >= JUBJUB_ORDER
   )
     return false;
   const lhs = cs.add(
@@ -216,7 +216,7 @@ export async function gjkrReveal(
   context: bigint,
 ): Promise<FeldmanReveal> {
   const feldman = secret.a.map((ak) => cs.scalarMul(ak, GENERATOR));
-  const k = randomGrumpkinScalar();
+  const k = randomJubjubScalar();
   const R = cs.scalarMul(k, GENERATOR);
   const e = await popChallenge(secret.dealer, context, feldman[0], R);
   return {
@@ -233,7 +233,7 @@ export async function gjkrVerifyPop(
   context: bigint,
 ): Promise<boolean> {
   if (!wellFormed(reveal.feldman, t) || !isValidKey(reveal.pop.R)) return false;
-  if (reveal.pop.z < 0n || reveal.pop.z >= GRUMPKIN_ORDER) return false;
+  if (reveal.pop.z < 0n || reveal.pop.z >= JUBJUB_ORDER) return false;
   const e = await popChallenge(
     reveal.dealer,
     context,
@@ -286,7 +286,7 @@ export async function gjkrFinalize(
     byDealer.set(r.dealer, r);
   }
   let share = 0n;
-  let groupKey = GRUMPKIN_IDENTITY;
+  let groupKey = JUBJUB_IDENTITY;
   for (const dealer of qual) {
     const reveal = byDealer.get(dealer);
     const s = received.get(dealer);
@@ -305,7 +305,7 @@ export async function gjkrFinalize(
     share = modQ(share + s);
     groupKey = cs.add(groupKey, reveal.feldman[0]);
   }
-  if (cs.eq(groupKey, GRUMPKIN_IDENTITY))
+  if (cs.eq(groupKey, JUBJUB_IDENTITY))
     throw new GjkrError("group key is the identity; restart the DKG");
   if (share === 0n)
     throw new GjkrError(
@@ -313,7 +313,7 @@ export async function gjkrFinalize(
     );
   const verifyingShares = new Map<bigint, AffinePoint>();
   for (const j of participants) {
-    let y = GRUMPKIN_IDENTITY;
+    let y = JUBJUB_IDENTITY;
     for (const dealer of qual) {
       const reveal = byDealer.get(dealer);
       if (reveal !== undefined)

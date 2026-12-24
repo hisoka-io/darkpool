@@ -24,7 +24,7 @@ async function treeOf(n: number): Promise<LeanIMT> {
 }
 
 describe("note tree", () => {
-  it("folds a path exactly as the Noir inclusion proof KAT does", async () => {
+  it("folds a path exactly as the circuits' LeanRoot does", async () => {
     const siblings = [
       3n,
       0x038682aa1cb5ae4e0a3f13da432a95c77c5c111f6f030faf9cad641ce1ed7383n,

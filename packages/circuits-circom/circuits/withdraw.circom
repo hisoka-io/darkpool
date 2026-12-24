@@ -9,7 +9,7 @@ include "lib/schnorr.circom";
 include "lib/mint.circom";
 include "lib/spend.circom";
 
-// assumes nothing (the pool checks root, ks_root, time_word, hook_root, recipient and bound_params_hash, and marks nullifier spent); ensures the compliance key has prime order n, Authorize holds, old_note is a version-1 note without a rule, owned by the spender, under root at old_note_index with nullifier, asset_id is old_note's, withdraw_value < 2^128, change_note is a MintSelf note of old_note's asset whose owner is SelfOwner(change_blind) and whose parents is old_note_index, old_note's value = change_note's value + withdraw_value, and ak signed H(MSG_WITHDRAW, [nullifier, change_leaf, withdraw_value, asset_id, bound_params_hash]).
+// assumes nothing (the pool checks root, ks_root, time_word, hook_root, recipient and bound_params_hash, and marks nullifier spent); ensures the compliance key has prime order n, Authorize holds, old_note is a note of version noteVersion() without a rule, owned by the spender, under root at old_note_index with nullifier, asset_id is old_note's, withdraw_value < 2^128, change_note is a MintSelf note of old_note's asset whose owner is SelfOwner(change_blind) and whose parents is old_note_index, old_note's value = change_note's value + withdraw_value, and ak signed H(MSG_WITHDRAW, [nullifier, change_leaf, withdraw_value, asset_id, bound_params_hash]).
 template Withdraw() {
     signal input bound_params_hash_in;
     signal input time_word_in;

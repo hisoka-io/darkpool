@@ -9,22 +9,22 @@ import { taggedHash } from "./sponge.js";
 // Jubjub, the twisted Edwards curve -ex^2 + ey^2 = 1 + d ex^2 ey^2 over BLS12-381 Fr, of order 8 * L with L prime.
 // A point is stored as (x, y) = (ey, ex): x is the coordinate negation leaves alone, and the identity is (1, 0).
 export const FR_MODULUS = Fr.MODULUS;
-export const GRUMPKIN_ORDER = jubjub.CURVE.n;
+export const JUBJUB_ORDER = jubjub.CURVE.n;
 
 export interface AffinePoint {
   x: bigint;
   y: bigint;
 }
 
-export class GrumpkinError extends Error {
+export class JubjubError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "GrumpkinError";
+    this.name = "JubjubError";
   }
 }
 
 const Point = jubjub.ExtendedPoint;
-const L = GRUMPKIN_ORDER;
+const L = JUBJUB_ORDER;
 const EIGHTH = invert(jubjub.CURVE.h, L);
 const TWO_POW_251 = 1n << 251n;
 const WORD_BITS = 252;
@@ -62,13 +62,13 @@ function toAffine(p: ExtPointType): AffinePoint {
 
 function nonIdentity(p: ExtPointType): AffinePoint {
   if (p.equals(Point.ZERO))
-    throw new GrumpkinError("point arithmetic reached the identity");
+    throw new JubjubError("point arithmetic reached the identity");
   return toAffine(p);
 }
 
 function assertOnCurve(p: AffinePoint, role: string): void {
   if (!isOnCurve(p))
-    throw new GrumpkinError(`${role} ${hex(p)} is not on Jubjub`);
+    throw new JubjubError(`${role} ${hex(p)} is not on Jubjub`);
 }
 
 export function isInSubgroup(p: AffinePoint): boolean {
@@ -108,7 +108,7 @@ function checkKey(p: AffinePoint): CheckedKey | string {
 function checkedKey(p: AffinePoint, role: string): CheckedKey {
   const key = checkKey(p);
   if (typeof key === "string")
-    throw new GrumpkinError(`${role} ${hex(p)} ${key}`);
+    throw new JubjubError(`${role} ${hex(p)} ${key}`);
   return key;
 }
 
@@ -125,10 +125,9 @@ export const assertValidPoint = assertValidKey;
 // L, 2L, ... 8L are below r and act as zero.
 function residue(s: bigint, role: string): bigint {
   if (s < 0n || s >= FR_MODULUS)
-    throw new GrumpkinError(`${role} must be an element of BLS12-381 Fr`);
+    throw new JubjubError(`${role} must be an element of BLS12-381 Fr`);
   const k = s % L;
-  if (k === 0n)
-    throw new GrumpkinError(`${role} is zero modulo the group order`);
+  if (k === 0n) throw new JubjubError(`${role} is zero modulo the group order`);
   return k;
 }
 
@@ -136,14 +135,14 @@ function residue(s: bigint, role: string): bigint {
 // tag, NK.x in an owner). Refuses an x of r or more, which would name the same point as x - r.
 export async function pointFromX(x: bigint): Promise<AffinePoint> {
   if (x < 0n || x >= FR_MODULUS)
-    throw new GrumpkinError(`x = 0x${x.toString(16)} is not below r`);
+    throw new JubjubError(`x = 0x${x.toString(16)} is not below r`);
   const { a, d, Fp } = jubjub.CURVE;
   const ey2 = Fp.sqr(x);
   // a is a square and d is not, so a - d ey^2 has no zero.
   const ex2 = Fp.div(Fp.sub(1n, ey2), Fp.sub(a, Fp.mul(d, ey2)));
   const ex = await new Fr(ex2).sqrt();
   if (ex === null)
-    throw new GrumpkinError(
+    throw new JubjubError(
       `x = 0x${x.toString(16)} is not the x of a Jubjub point`,
     );
   const p = { x, y: ex.toBigInt() };
@@ -240,9 +239,7 @@ export async function schnorrSign(
   const sk = residue(ask, "authority secret");
   const nonce = residue(k, "signing nonce");
   if (m < 0n || m >= FR_MODULUS)
-    throw new GrumpkinError(
-      "signed message must be an element of BLS12-381 Fr",
-    );
+    throw new JubjubError("signed message must be an element of BLS12-381 Fr");
   const ak = await fixedBase(sk);
   const r = await fixedBase(nonce);
   const e = await challenge(r, ak, m);
@@ -277,7 +274,7 @@ const TWO_POW_128 = 1n << 128n;
 
 // A tagged hash reduced to a scalar mod L. The two outputs form a uniform integer below r^2, so the bias after
 // reduction stays below 2^-250. Every input must be an element of BLS12-381 Fr.
-export async function hashToGrumpkinScalar(
+export async function hashToJubjubScalar(
   tag: bigint,
   inputs: readonly bigint[],
 ): Promise<bigint> {
@@ -295,23 +292,21 @@ export async function hedgedNonce(
 ): Promise<bigint> {
   const sk = residue(ask, "authority secret");
   if (m < 0n || m >= FR_MODULUS)
-    throw new GrumpkinError(
-      "signed message must be an element of BLS12-381 Fr",
-    );
+    throw new JubjubError("signed message must be an element of BLS12-381 Fr");
   if (random32.length !== 32)
-    throw new GrumpkinError(
+    throw new JubjubError(
       `nonce randomness is ${random32.length} bytes, expected 32`,
     );
   let r = 0n;
   for (const b of random32) r = (r << 8n) | BigInt(b);
-  const k = await hashToGrumpkinScalar(SCHNORR_NONCE_TAG, [
+  const k = await hashToJubjubScalar(SCHNORR_NONCE_TAG, [
     r / TWO_POW_128,
     r % TWO_POW_128,
     sk,
     m,
   ]);
   if (k === 0n)
-    throw new GrumpkinError("nonce derivation reached zero; sign again");
+    throw new JubjubError("nonce derivation reached zero; sign again");
   return k;
 }
 
@@ -333,7 +328,7 @@ export async function schnorrSignHedged(
       if (!(e instanceof SignatureRangeError)) throw e;
     }
   }
-  throw new GrumpkinError(
+  throw new JubjubError(
     `${NONCE_ATTEMPTS} hedged nonces each gave z = 0; sign again`,
   );
 }

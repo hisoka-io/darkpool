@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# nargo test over the circuits workspace. nargo has no skip, so a lost test shows only as a lower count: every
-# crate's passed count is pinned in lib/test-counts.sh, and a crate that appears or disappears also fails.
+# nargo test over the Noir circuits workspace, an earlier design kept as a second reading. nargo has no skip, so a lost
+# test shows only as a lower count: every crate's passed count is pinned in lib/test-counts.sh, and a crate that
+# appears or disappears also fails.
 set -euo pipefail
 # shellcheck source=scripts/ci/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

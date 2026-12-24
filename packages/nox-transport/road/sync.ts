@@ -1,6 +1,5 @@
 // The wallet's sync by both roads: the pool's whole history and the account it restores, read `n` times with the switch
 // on and compared with a direct read at the same block. Query: ?rpc=&pool=&keystore=&from=&n=10&span=50000
-import "./globals.js";
 import { SeedRoot } from "@hisoka/wallets/keys";
 import {
   poolHistoryToJson,

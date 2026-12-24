@@ -2,12 +2,12 @@ import {
   type AffinePoint,
   assertValidPoint,
   FR_MODULUS,
-  GrumpkinError,
+  JubjubError,
   pointFromX,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import { accountOwner, authorityWord, keyOwner } from "../note/note.js";
 import { Bech32mError, decodeBech32m, encodeBech32m } from "./bech32m.js";
-import { isGrumpkinX } from "./curve.js";
+import { isJubjubX } from "./curve.js";
 import { getAddress } from "ethers";
 
 /**
@@ -64,7 +64,7 @@ export function addressTag(address: PaymentAddress): bigint {
 }
 
 export const ADDRESS_PREFIX = "hiso";
-export const ADDRESS_VERSION = 1;
+export const ADDRESS_VERSION = 2;
 
 // Item types, in the order a canonical string carries them. Types 0x80 to 0xff are must-understand: a wallet that
 // meets one it does not know refuses the address, so an address that asks for a behaviour (an expiry) is never paid
@@ -181,7 +181,7 @@ async function assertNamesPoint(name: string, x: bigint): Promise<void> {
   try {
     await pointFromX(x);
   } catch (err) {
-    if (err instanceof GrumpkinError)
+    if (err instanceof JubjubError)
       throw new AddressDecodeError(
         "POINT",
         `${name} is not the x of a Jubjub point: ${err.message}`,
@@ -211,7 +211,7 @@ export async function encodeAddress(address: PaymentAddress): Promise<string> {
     ["V.x", address.viewX],
   ] as const) {
     fieldItem(name, x);
-    if (!(await isGrumpkinX(x)))
+    if (!(await isJubjubX(x)))
       throw new AddressEncodeError(`${name} is not the x of a Jubjub point`);
   }
   const items: Array<[number, Uint8Array]> = [
@@ -323,7 +323,9 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
   if (bytes[0] !== ADDRESS_VERSION)
     throw new AddressDecodeError(
       "VERSION",
-      `address version ${bytes[0]} is not ${ADDRESS_VERSION}; update the wallet to pay it`,
+      bytes[0] < ADDRESS_VERSION
+        ? `address version ${bytes[0]} is not ${ADDRESS_VERSION}: no current wallet restores a payment to it; ask the payee for a new address`
+        : `address version ${bytes[0]} is not ${ADDRESS_VERSION}; update the wallet to pay it`,
     );
   const chainId = readBe(bytes.subarray(1, 1 + CHAIN_ID_BYTES));
   if (chainId === 0n)
@@ -382,7 +384,7 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
       required(ADDRESS_ITEM.AUTHORITY, "authority key"),
     );
   } catch (err) {
-    if (err instanceof GrumpkinError)
+    if (err instanceof JubjubError)
       throw new AddressDecodeError("POINT", `authority key: ${err.message}`);
     throw err;
   }

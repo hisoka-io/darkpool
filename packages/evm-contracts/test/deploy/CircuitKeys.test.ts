@@ -18,7 +18,6 @@ import {
   type VerifierArtifact,
 } from "../../scripts/circuit-table";
 import {
-  COMPLIANCE_KEY_VERIFIER,
   KAGE_VERIFIER,
   KEYSTORE_REGISTER_VERIFIER,
   KEYSTORE_ROTATE_VERIFIER,
@@ -72,7 +71,6 @@ describe("key manifest of the generated verifiers", function () {
       KEYSTORE_REGISTER_VERIFIER,
       KEYSTORE_ROTATE_VERIFIER,
       KAGE_VERIFIER,
-      COMPLIANCE_KEY_VERIFIER,
     ])
       expect(requireVerifierKey(ROOT, spec, keys).contract).to.equal(spec.name);
   });

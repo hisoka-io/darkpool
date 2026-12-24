@@ -35,7 +35,7 @@ import {
   type OpenedNote,
   unwrapCek,
 } from "../note/cipher.js";
-import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
+import { type AffinePoint, fixedBase } from "../note/jubjub.js";
 import { accountOwner, addressHandle, nullifier } from "../note/note.js";
 import {
   accountId as keystoreAccountId,
@@ -531,7 +531,13 @@ async function restoreNotes(
   const depositLanes: RestoredDepositLane[] = [];
   await scanToGap("depositLane", async (lane) => {
     const counters = await scanToGap("depositCounter", async (counter) => {
-      const eph = await depositEphemeral(fvk, history.chainId, lane, counter);
+      const eph = await depositEphemeral(
+        fvk,
+        history.chainId,
+        history.pool,
+        lane,
+        counter,
+      );
       const rows = depositsByEphX.get((await fixedBase(eph)).x) ?? [];
       for (const at of rows) {
         const opened = await ring.open((key) => cekFor(eph, key), at.row);
@@ -550,6 +556,7 @@ async function restoreNotes(
       const posted = await payeePostingEphemeral(
         fvk,
         history.chainId,
+        history.pool,
         lane,
         counter,
       );
@@ -573,6 +580,7 @@ async function restoreNotes(
   ): Promise<TestedForm> => {
     const at: AddressIndex = {
       chainId: history.chainId,
+      pool: scope.words.pool,
       d,
       account: ref ?? null,
     };
@@ -765,7 +773,7 @@ async function restoreNotes(
     const spender = notes[next];
     const nf = await ownedNullifier(
       fvk,
-      history.chainId,
+      history,
       spender,
       ring.byX(spender.note.cMintX),
     );

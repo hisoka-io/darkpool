@@ -10,12 +10,12 @@
 import {
   AffinePoint,
   GENERATOR,
-  GRUMPKIN_ORDER,
-  hashToGrumpkinScalar,
+  JUBJUB_ORDER,
+  hashToJubjubScalar,
   isValidKey,
   pointFromX,
-} from "../note/grumpkin.js";
-import { grumpkinCiphersuite as cs } from "../frost/ciphersuites/grumpkin.js";
+} from "../note/jubjub.js";
+import { jubjubCiphersuite as cs } from "../frost/ciphersuites/jubjub.js";
 
 // Capacity-word tags, the top 8 bytes of keccak256(label). Off-circuit only.
 export const DLEQ_TAG = 0x574955fef02fa285n; // "hisoka.compliance.dleq"
@@ -44,7 +44,7 @@ export interface Partial {
 const TWO_POW_128 = 1n << 128n;
 
 const modQ = (k: bigint): bigint =>
-  ((k % GRUMPKIN_ORDER) + GRUMPKIN_ORDER) % GRUMPKIN_ORDER;
+  ((k % JUBJUB_ORDER) + JUBJUB_ORDER) % JUBJUB_ORDER;
 
 function assertPoint(p: AffinePoint, role: string): void {
   if (!isValidKey(p))
@@ -60,7 +60,7 @@ async function dleqChallenge(
   A: AffinePoint,
   B: AffinePoint,
 ): Promise<bigint> {
-  return hashToGrumpkinScalar(DLEQ_TAG, [
+  return hashToJubjubScalar(DLEQ_TAG, [
     GENERATOR.x,
     GENERATOR.y,
     P.x,
@@ -92,7 +92,7 @@ export async function proveDleq(
   random32: Uint8Array = fresh32(),
 ): Promise<DleqProof> {
   assertPoint(P, "point to decrypt");
-  if (share <= 0n || share >= GRUMPKIN_ORDER)
+  if (share <= 0n || share >= JUBJUB_ORDER)
     throw new ThresholdError("key share is not in [1, q)");
   if (random32.length !== 32)
     throw new ThresholdError(
@@ -101,7 +101,7 @@ export async function proveDleq(
   let r = 0n;
   for (const b of random32) r = (r << 8n) | BigInt(b);
   // The share enters the sponge as two 128-bit halves.
-  const k = await hashToGrumpkinScalar(DLEQ_NONCE_TAG, [
+  const k = await hashToJubjubScalar(DLEQ_NONCE_TAG, [
     r / TWO_POW_128,
     r % TWO_POW_128,
     share / TWO_POW_128,
@@ -127,7 +127,7 @@ export async function verifyDleq(
 ): Promise<boolean> {
   const { D, A, B, z } = proof;
   if (![V, P, D, A, B].every(isValidKey)) return false;
-  if (z < 0n || z >= GRUMPKIN_ORDER) return false;
+  if (z < 0n || z >= JUBJUB_ORDER) return false;
   const e = await dleqChallenge(P, V, D, A, B);
   return (
     cs.eq(cs.scalarMul(z, GENERATOR), cs.add(A, cs.scalarMul(e, V))) &&
@@ -157,7 +157,7 @@ export function lagrangeAtZero(id: bigint, quorum: readonly bigint[]): bigint {
 }
 
 function inverseModQ(a: bigint): bigint {
-  let [r0, r1, s0, s1] = [modQ(a), GRUMPKIN_ORDER, 1n, 0n];
+  let [r0, r1, s0, s1] = [modQ(a), JUBJUB_ORDER, 1n, 0n];
   while (r1 !== 0n) {
     const q = r0 / r1;
     [r0, r1] = [r1, r0 - q * r1];

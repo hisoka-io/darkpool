@@ -22,6 +22,7 @@ import {
   decodeExport,
   encodeExport,
   EXPORT_PREFIX,
+  EXPORT_VERSION,
   ExportError,
   type ExportFailure,
   exportAddressViewing,
@@ -47,10 +48,10 @@ import { modOrder } from "../keys/curve";
 import {
   fixedBase,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
-  GrumpkinError,
+  JUBJUB_ORDER,
+  JubjubError,
   pointFromX,
-} from "../note/grumpkin";
+} from "../note/jubjub";
 import {
   ExportScopeError,
   planRevocation,
@@ -204,7 +205,7 @@ async function scenario(): Promise<Scenario> {
   const depositNote = alice.noteAt(deposit.leafIndex);
   const sentAnchor = await ownedNullifier(
     alice.fvk,
-    CHAIN,
+    { chainId: CHAIN, pool: TEST_POOL },
     depositNote,
     pool.ring().byX(depositNote.note.cMintX),
   );
@@ -217,7 +218,7 @@ async function scenario(): Promise<Scenario> {
   );
   const adaptorAnchor = await ownedNullifier(
     alice.fvk,
-    CHAIN,
+    { chainId: CHAIN, pool: TEST_POOL },
     sent.change,
     pool.ring().byX(sent.change.note.cMintX),
   );
@@ -347,7 +348,7 @@ async function offCurveX(): Promise<bigint> {
     try {
       await pointFromX(x);
     } catch (err) {
-      if (err instanceof GrumpkinError) return x;
+      if (err instanceof JubjubError) return x;
       throw err;
     }
 }
@@ -676,7 +677,7 @@ describe("auditor exports", () => {
 
     it("carries the smaller of the two view scalars that open its address, and the other string is refused", async () => {
       const { vd } = exports.address.key;
-      const other = GRUMPKIN_ORDER - vd;
+      const other = JUBJUB_ORDER - vd;
       expect(canonicalViewScalar(other)).toBe(vd);
       expect(vd < other && other < FR_MODULUS).toBe(true);
       expect((await fixedBase(other)).x).toBe(s.a[0].address.viewX);
@@ -874,11 +875,14 @@ describe("auditor exports", () => {
       const flipped = `${text.slice(0, -1)}${text.endsWith("q") ? "p" : "q"}`;
       await expect(decodeExport(flipped)).rejects.toThrow(/checksum/);
       const { hrp, payload } = decodeBech32m(text);
-      const v2 = Uint8Array.from(payload);
-      v2[0] = 2;
-      await expect(decodeExport(encodeBech32m(hrp, v2))).rejects.toThrow(
-        /version 2/,
-      );
+      expect(payload[0]).toBe(2);
+      for (const version of [1, 3]) {
+        const other = Uint8Array.from(payload);
+        other[0] = version;
+        await expect(decodeExport(encodeBech32m(hrp, other))).rejects.toThrow(
+          new RegExp(`version ${version}; this wallet reads version 2`),
+        );
+      }
       await expect(
         decodeExport(encodeBech32m(hrp, Uint8Array.from([...payload, 0]))),
       ).rejects.toThrow(/follow the last field/);
@@ -901,7 +905,7 @@ describe("auditor exports", () => {
       const forged = encodeBech32m(
         EXPORT_PREFIX.address,
         Uint8Array.from([
-          1,
+          EXPORT_VERSION,
           ...be(exports.address.key.vd, 32),
           ...be(BigInt(upper.length), 2),
           ...upper,
@@ -910,7 +914,7 @@ describe("auditor exports", () => {
       await refused(decodeExport(forged), "MISMATCH", /as its encoder writes/);
     });
 
-    it("refuses a zero chain or pool, a point off Grumpkin and a field of p or more in every kind", async () => {
+    it("refuses a zero chain or pool, a point off Jubjub and a field of p or more in every kind", async () => {
       const inc = await encodeExport(incoming);
       const p = be(FR_MODULUS, 32);
       const offCurve = be(await offCurveX(), 32);
@@ -948,7 +952,7 @@ describe("auditor exports", () => {
       );
       // A multiple of the group order is an element of Fr and no scalar.
       for (const k of [1n, 2n, 8n]) {
-        const zero = be(k * GRUMPKIN_ORDER, 32);
+        const zero = be(k * JUBJUB_ORDER, 32);
         await refused(
           decodeExport(forge(fullText, 69, zero)),
           "FIELD",
@@ -967,7 +971,7 @@ describe("auditor exports", () => {
         await refused(
           encodeExport({
             ...full,
-            fvk: { ...full.fvk, nk: k * GRUMPKIN_ORDER },
+            fvk: { ...full.fvk, nk: k * JUBJUB_ORDER },
           }),
           "FIELD",
           /nk must be/,
@@ -1155,7 +1159,12 @@ describe("auditor exports", () => {
       const y = await pool.deposit(alice, s.a[0], 1n, 20n, ASSET);
       const anchors = await Promise.all(
         [x, y].map((n) =>
-          ownedNullifier(alice.fvk, CHAIN, n, pool.ring().byX(n.note.cMintX)),
+          ownedNullifier(
+            alice.fvk,
+            { chainId: CHAIN, pool: TEST_POOL },
+            n,
+            pool.ring().byX(n.note.cMintX),
+          ),
         ),
       );
       const joined = await pool.join(alice, x, y);

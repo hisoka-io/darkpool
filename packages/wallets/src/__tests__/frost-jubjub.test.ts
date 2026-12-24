@@ -5,17 +5,17 @@ import {
   FROST_TAG,
   FROST_TAG_LABELS,
   FrostRangeError,
-  GRUMPKIN_IDENTITY,
-  GrumpkinFrostError,
+  JUBJUB_IDENTITY,
+  JubjubFrostError,
   NonceHandle,
   circuitSignature,
   commit,
   coordinatorAggregate,
-  decodeGrumpkinMessage,
-  encodeGrumpkinMessage,
+  decodeJubjubMessage,
+  encodeJubjubMessage,
   groupCommitment,
   bindingFactors,
-  grumpkinCiphersuite as cs,
+  jubjubCiphersuite as cs,
   signShare,
   verify,
   verifySignatureShare,
@@ -26,7 +26,7 @@ import {
   AffinePoint,
   FR_MODULUS,
   GENERATOR,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   add,
   challenge,
   fixedBase,
@@ -37,7 +37,7 @@ import {
 } from "../note/index.js";
 
 const modQ = (k: bigint): bigint =>
-  ((k % GRUMPKIN_ORDER) + GRUMPKIN_ORDER) % GRUMPKIN_ORDER;
+  ((k % JUBJUB_ORDER) + JUBJUB_ORDER) % JUBJUB_ORDER;
 
 // Trusted-dealer Shamir split (RFC 9591 Appendix C), test-only: f(x) = s + a1 x mod q.
 function dealerShares(
@@ -67,7 +67,7 @@ async function frostSign(
   m: bigint,
   randomness: (id: bigint, which: 0 | 1) => Uint8Array,
 ): Promise<{ R: AffinePoint; z: bigint }> {
-  const msg = encodeGrumpkinMessage(m);
+  const msg = encodeJubjubMessage(m);
   const rounds = new Map<
     bigint,
     { nonces: NonceHandle<AffinePoint>; commitment: Commitment<AffinePoint> }
@@ -103,6 +103,7 @@ async function frostSign(
         msg,
         commitments,
         signers.length,
+        [...shares.keys()],
       ),
       publicShare: cs.scalarMul(share, GENERATOR),
     });
@@ -150,7 +151,7 @@ const KAT_TWEAKED = {
 const KAT_Z =
   0x0395d20eb9d1961c56985f17a5f021ab42c458fb6eff844897f7e95e68a16c83n;
 
-describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
+describe("FROST-JUBJUB-POSEIDON2-v1", () => {
   it("derives every FROST tag from its keccak label", () => {
     for (const name of Object.keys(FROST_TAG) as (keyof typeof FROST_TAG)[]) {
       expect(FROST_TAG[name]).toBe(
@@ -160,18 +161,18 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
   });
 
   it("encodes the message as exactly one 32-byte Fr element", () => {
-    expect(decodeGrumpkinMessage(encodeGrumpkinMessage(FR_MODULUS - 1n))).toBe(
+    expect(decodeJubjubMessage(encodeJubjubMessage(FR_MODULUS - 1n))).toBe(
       FR_MODULUS - 1n,
     );
-    expect(() => encodeGrumpkinMessage(FR_MODULUS)).toThrow(GrumpkinFrostError);
-    expect(() => decodeGrumpkinMessage(new Uint8Array(31))).toThrow(
-      GrumpkinFrostError,
+    expect(() => encodeJubjubMessage(FR_MODULUS)).toThrow(JubjubFrostError);
+    expect(() => decodeJubjubMessage(new Uint8Array(31))).toThrow(
+      JubjubFrostError,
     );
-    expect(() => decodeGrumpkinMessage(new Uint8Array(33))).toThrow(
-      GrumpkinFrostError,
+    expect(() => decodeJubjubMessage(new Uint8Array(33))).toThrow(
+      JubjubFrostError,
     );
-    expect(() => decodeGrumpkinMessage(new Uint8Array(32).fill(0xff))).toThrow(
-      GrumpkinFrostError,
+    expect(() => decodeJubjubMessage(new Uint8Array(32).fill(0xff))).toThrow(
+      JubjubFrostError,
     );
   });
 
@@ -186,9 +187,9 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       const sig = await frostSign(pair, shares, gpk, KAT_MESSAGE, () =>
         rand32(),
       );
-      expect(
-        await verify(cs, gpk, encodeGrumpkinMessage(KAT_MESSAGE), sig),
-      ).toBe(true);
+      expect(await verify(cs, gpk, encodeJubjubMessage(KAT_MESSAGE), sig)).toBe(
+        true,
+      );
       const { r, z } = circuitSignature(sig);
       expect(await schnorrVerify(gpk, { r, z }, KAT_MESSAGE)).toBe(true);
       expect(await schnorrVerify(gpk, { r, z }, KAT_MESSAGE + 1n)).toBe(false);
@@ -230,7 +231,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
   it("is the single-signer signature for the same key and summed nonce, plain and under an address tweak", async () => {
     const shares = dealerShares(GROUP_SECRET, A1, IDS);
     const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
-    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const msg = encodeJubjubMessage(KAT_MESSAGE);
     const random = (id: bigint, which: 0 | 1) =>
       fixedBytes(Number(id) * 2 + which);
     const tweaked = await add(gpk, await fixedBase(KAT_TWEAK));
@@ -281,7 +282,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
   it("derives the same binding factors whatever order the commitment list arrives in", async () => {
     const shares = dealerShares(GROUP_SECRET, A1, IDS);
     const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
-    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const msg = encodeJubjubMessage(KAT_MESSAGE);
     const commitments: Commitment<AffinePoint>[] = [];
     for (const id of IDS) {
       const share = shares.get(id);
@@ -306,7 +307,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
   it("names the cheating signer and refuses short or replayed share sets", async () => {
     const shares = dealerShares(GROUP_SECRET, A1, IDS);
     const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
-    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const msg = encodeJubjubMessage(KAT_MESSAGE);
     const r1 = await commit(cs, 1n, shares.get(1n) ?? 0n, rand32(), rand32());
     const r2 = await commit(cs, 2n, shares.get(2n) ?? 0n, rand32(), rand32());
     const commitments = [r1.commitment, r2.commitment];
@@ -324,6 +325,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       msg,
       commitments,
       2,
+      IDS,
     );
     const z2 = await signShare(
       cs,
@@ -334,6 +336,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       msg,
       commitments,
       2,
+      IDS,
     );
     const p1 = {
       id: 1n,
@@ -372,6 +375,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
         msg,
         commitments,
         2,
+        IDS,
       ),
     ).rejects.toThrow(/nonce reused/);
     const sig = await coordinatorAggregate(
@@ -394,7 +398,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
   it("a signer answers only a list of at least the threshold that holds its own commitment once", async () => {
     const shares = dealerShares(GROUP_SECRET, A1, IDS);
     const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
-    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const msg = encodeJubjubMessage(KAT_MESSAGE);
     const share1 = shares.get(1n) ?? 0n;
     const r1 = await commit(cs, 1n, share1, rand32(), rand32());
     const stale = await commit(cs, 1n, share1, rand32(), rand32());
@@ -402,7 +406,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     const c1 = r1.commitment;
     const c2 = r2.commitment;
     const sign = (id: bigint, list: Commitment<AffinePoint>[], t: number) =>
-      signShare(cs, id, r1.nonces, share1, gpk, msg, list, t);
+      signShare(cs, id, r1.nonces, share1, gpk, msg, list, t, IDS);
     const notOwn = /does not hold signer \d+'s own commitment/;
     await expect(sign(1n, [stale.commitment, c2], 2)).rejects.toThrow(notOwn);
     await expect(sign(1n, [{ ...c1, D: c2.D }, c2], 2)).rejects.toThrow(notOwn);
@@ -427,13 +431,56 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     ).toBe(true);
   });
 
+  it("a signer counts members of its own record only, and checks every element before it uses its nonces up", async () => {
+    const shares = dealerShares(GROUP_SECRET, A1, IDS);
+    const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
+    const msg = encodeJubjubMessage(KAT_MESSAGE);
+    const share1 = shares.get(1n) ?? 0n;
+    const r1 = await commit(cs, 1n, share1, rand32(), rand32());
+    const c1 = r1.commitment;
+    const listed = async (id: bigint) =>
+      (await commit(cs, id, 7n, rand32(), rand32())).commitment;
+    const [c2, c3, stranger, other] = await Promise.all(
+      [2n, 3n, 900n, 901n].map(listed),
+    );
+    const sign = (
+      list: Commitment<AffinePoint>[],
+      t: number,
+      members = IDS,
+      key = gpk,
+    ) => signShare(cs, 1n, r1.nonces, share1, key, msg, list, t, members);
+    for (const [list, t, members, who] of [
+      [[c1, stranger, other], 3, IDS, 900n],
+      [[c1, c2, stranger], 2, IDS, 900n],
+      [[c1, c2], 2, [1n, 3n], 2n],
+      [[c1, c2], 2, [2n, 3n], 1n],
+      [[c1, c2], 2, [], 1n],
+    ] as const)
+      await expect(sign([...list], t, [...members])).rejects.toThrow(
+        `signer ${who} in the commitment list is no member of the group`,
+      );
+    for (const bad of [JUBJUB_IDENTITY, ORDER_TWO, offSubgroup(c2.D)]) {
+      for (const c of [
+        { ...c2, D: bad },
+        { ...c2, E: bad },
+      ])
+        await expect(sign([c1, c, c3], 2)).rejects.toThrow(
+          /commitment of signer 2 is not a valid group element/,
+        );
+      await expect(sign([c1, c2], 2, IDS, bad)).rejects.toThrow(
+        /signing key is not a valid group element/,
+      );
+    }
+    expect(await sign([c1, c2, c3], 3)).toBeTypeOf("bigint");
+  });
+
   it("rejects identity, off-curve and duplicated commitments before hashing them", async () => {
     const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
-    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const msg = encodeJubjubMessage(KAT_MESSAGE);
     const good = (await commit(cs, 1n, 5n, rand32(), rand32())).commitment;
     const other = (await commit(cs, 2n, 7n, rand32(), rand32())).commitment;
     await expect(
-      bindingFactors(cs, gpk, msg, [good, { ...other, E: GRUMPKIN_IDENTITY }]),
+      bindingFactors(cs, gpk, msg, [good, { ...other, E: JUBJUB_IDENTITY }]),
     ).rejects.toThrow(/signer 2 binding commitment is the identity/);
     await expect(
       bindingFactors(cs, gpk, msg, [
@@ -456,18 +503,18 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     expect(() => circuitSignature({ R: GENERATOR, z: FR_MODULUS })).toThrow(
       FrostRangeError,
     );
-    expect(() => circuitSignature({ R: GENERATOR, z: GRUMPKIN_ORDER })).toThrow(
+    expect(() => circuitSignature({ R: GENERATOR, z: JUBJUB_ORDER })).toThrow(
       FrostRangeError,
     );
-    expect(circuitSignature({ R: GENERATOR, z: GRUMPKIN_ORDER - 1n })).toEqual({
+    expect(circuitSignature({ R: GENERATOR, z: JUBJUB_ORDER - 1n })).toEqual({
       r: GENERATOR,
-      z: GRUMPKIN_ORDER - 1n,
+      z: JUBJUB_ORDER - 1n,
     });
     expect(() => circuitSignature({ R: GENERATOR, z: 0n })).toThrow(
-      GrumpkinFrostError,
+      JubjubFrostError,
     );
-    expect(() => circuitSignature({ R: GRUMPKIN_IDENTITY, z: 1n })).toThrow(
-      GrumpkinFrostError,
+    expect(() => circuitSignature({ R: JUBJUB_IDENTITY, z: 1n })).toThrow(
+      JubjubFrostError,
     );
     expect(() =>
       circuitSignature({ R: offSubgroup(GENERATOR), z: 1n }),
@@ -477,7 +524,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
   it("refuses a commitment, a group key, a public share and an R outside the prime-order subgroup", async () => {
     const shares = dealerShares(GROUP_SECRET, A1, IDS);
     const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
-    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const msg = encodeJubjubMessage(KAT_MESSAGE);
     expect(isOnCurve(ORDER_TWO)).toBe(true);
     const r1 = await commit(cs, 1n, shares.get(1n) ?? 0n, rand32(), rand32());
     const r2 = await commit(cs, 2n, shares.get(2n) ?? 0n, rand32(), rand32());
@@ -520,6 +567,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
         msg,
         commitments,
         2,
+        IDS,
       ),
       publicShare: cs.scalarMul(shares.get(id) ?? 0n, GENERATOR),
     });
@@ -528,7 +576,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     for (const publicShare of [
       offSubgroup(p2.publicShare),
       ORDER_TWO,
-      GRUMPKIN_IDENTITY,
+      JUBJUB_IDENTITY,
     ]) {
       expect(
         await verifySignatureShare(
@@ -567,19 +615,19 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     expect(await verify(cs, gpk, msg, { ...sig, R: offSubgroup(sig.R) })).toBe(
       false,
     );
-    expect(await verify(cs, gpk, msg, { ...sig, R: GRUMPKIN_IDENTITY })).toBe(
+    expect(await verify(cs, gpk, msg, { ...sig, R: JUBJUB_IDENTITY })).toBe(
       false,
     );
   });
 
-  it("group arithmetic agrees with the note Grumpkin path and handles zero and q", async () => {
-    expect(cs.scalarMul(0n, GENERATOR)).toEqual(GRUMPKIN_IDENTITY);
-    expect(cs.scalarMul(GRUMPKIN_ORDER, GENERATOR)).toEqual(GRUMPKIN_IDENTITY);
-    expect(cs.scalarMul(GRUMPKIN_ORDER + 2n, GENERATOR)).toEqual(
+  it("group arithmetic agrees with the note Jubjub path and handles zero and q", async () => {
+    expect(cs.scalarMul(0n, GENERATOR)).toEqual(JUBJUB_IDENTITY);
+    expect(cs.scalarMul(JUBJUB_ORDER, GENERATOR)).toEqual(JUBJUB_IDENTITY);
+    expect(cs.scalarMul(JUBJUB_ORDER + 2n, GENERATOR)).toEqual(
       cs.add(GENERATOR, GENERATOR),
     );
-    expect(cs.add(GENERATOR, cs.negate(GENERATOR))).toEqual(GRUMPKIN_IDENTITY);
-    expect(cs.add(GRUMPKIN_IDENTITY, GENERATOR)).toEqual(GENERATOR);
+    expect(cs.add(GENERATOR, cs.negate(GENERATOR))).toEqual(JUBJUB_IDENTITY);
+    expect(cs.add(JUBJUB_IDENTITY, GENERATOR)).toEqual(GENERATOR);
     const k =
       0x2b9f4d7e61c3a5082f6e4d1c9b7a5e3f1d2c4b6a8e0f9d7c5b3a1e2f4d6c8b0an;
     expect(cs.scalarMul(k, GENERATOR)).toEqual(await fixedBase(k));

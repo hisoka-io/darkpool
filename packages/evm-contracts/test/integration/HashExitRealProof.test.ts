@@ -13,7 +13,7 @@ import {
   ecdhX,
   eighthPoint,
   fixedBase,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   keyOwner,
   noteLeaf,
   NOTE_TYPE_SINGLE,
@@ -148,7 +148,12 @@ describe("Hash exit (test-only) with real proofs", function () {
     d: bigint,
     account: boolean,
   ): Promise<WalletAddress> {
-    const at: AddressIndex = { chainId: f.rp.chainId, d, account: null };
+    const at: AddressIndex = {
+      chainId: f.rp.chainId,
+      pool: f.rp.addresses.pool,
+      d,
+      account: null,
+    };
     const recovery = await f.wallet.recoveryKey(f.rp.addresses.pool, at);
     // Full-width scalars: the exit's scalar multiplication costs one doubling per bit from the top set bit down.
     const scalar = (role: string) =>
@@ -156,7 +161,7 @@ describe("Hash exit (test-only) with real proofs", function () {
         keccak256(
           AbiCoder.defaultAbiCoder().encode(["string", "uint256"], [role, d]),
         ),
-      ) % GRUMPKIN_ORDER;
+      ) % JUBJUB_ORDER;
     const ask = scalar("ask");
     const nk = scalar("nk_d");
     const ak = await fixedBase(ask);
@@ -264,7 +269,7 @@ describe("Hash exit (test-only) with real proofs", function () {
               rk: addr.rk,
             },
       n: {
-        w: s.nk % GRUMPKIN_ORDER,
+        w: s.nk % JUBJUB_ORDER,
         cMintY: f.rp.c.y,
         cMintEighth: [eighthPoint(f.rp.c).x, eighthPoint(f.rp.c).y],
         sharedX: await ecdhX(s.nk, f.rp.c),

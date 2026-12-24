@@ -1,5 +1,4 @@
 // The wallet's own thread: reading, hashing and proving never hold up the page.
-import "./globals.js";
 import { BrowserProver, parseProverManifest } from "@hisoka/prover/browser";
 import {
   type LocalPool,

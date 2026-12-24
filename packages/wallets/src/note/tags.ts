@@ -1,5 +1,5 @@
-// Capacity-word domain tags of the note format: the top 8 bytes of keccak256(label). MUST match Noir
-// circuits/shared/src/tags.nr.
+// Capacity-word domain tags of the note format: the top 8 bytes of keccak256(label). MUST match
+// circuits-circom circuits/lib/tags.circom and evm-contracts NoteLib.
 export const TAG = {
   CORE: 0xa9d4f7b128b7a98an, // "hisoka.howl.core"
   LEAF: 0x450c025ae6a1c343n, // "hisoka.howl.leaf"
@@ -62,6 +62,7 @@ export const TAG_LABELS: Record<TagName, string> = {
   MSG_KEYSTORE: "hisoka.keystore.msg",
 };
 
-// FROST-GRUMPKIN-POSEIDON2-v1 challenge domain: keccak256("hisoka.frost.grumpkin") mod BN254 Fr.
+// Schnorr challenge domain, a hash input word rather than a tag: keccak256("hisoka.frost.grumpkin") mod BN254 Fr, a
+// fixed number the circuits pin.
 export const SCHNORR_DOMAIN =
   0x1aed2865f0df5d7c4317dd156de4b3a2a106b6068226a33f8a762d135fd0e932n;

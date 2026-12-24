@@ -4,8 +4,8 @@ import {
   type AffinePoint,
   FR_MODULUS,
   GENERATOR,
-  GRUMPKIN_ORDER,
-  GrumpkinError,
+  JUBJUB_ORDER,
+  JubjubError,
   add,
   assertValidKey,
   assertValidPoint,
@@ -22,9 +22,9 @@ import {
   scalarWord,
   schnorrSign,
   schnorrVerify,
-} from "../note/grumpkin";
+} from "../note/jubjub";
 import {
-  isGrumpkinX,
+  isJubjubX,
   modOrder,
   mulBaseModOrder,
   samePoint,
@@ -34,7 +34,7 @@ import {
 import { BASE_VECTORS, point } from "./helpers/baseVectors";
 
 const R = FR_MODULUS;
-const L = GRUMPKIN_ORDER;
+const L = JUBJUB_ORDER;
 const V = BASE_VECTORS;
 const OFF = V.offSubgroup;
 const IDENTITY = point(OFF.identity);
@@ -106,7 +106,7 @@ describe("points: on the curve, in the subgroup, valid as a key", () => {
       /outside the prime-order subgroup/,
     );
     expect(() => assertValidKey(OFF_CURVE, "key")).toThrow(/not on Jubjub/);
-    expect(() => assertValidKey(MIXED, "key")).toThrow(GrumpkinError);
+    expect(() => assertValidKey(MIXED, "key")).toThrow(JubjubError);
     expect(assertValidPoint).toBe(assertValidKey);
   });
 
@@ -136,7 +136,7 @@ describe("scalar multiplication mod L", () => {
     }
     for (const s of [-1n, R, R + 1n, 9n * L])
       await expect(fixedBase(s)).rejects.toThrow(/element of BLS12-381 Fr/);
-    await expect(fixedBase(0n)).rejects.toBeInstanceOf(GrumpkinError);
+    await expect(fixedBase(0n)).rejects.toBeInstanceOf(JubjubError);
   });
 
   it("mul and ecdhX match the model and agree from both sides", async () => {
@@ -172,7 +172,7 @@ describe("scalar multiplication mod L", () => {
       await fixedBase(7n),
     );
     await expect(add(P, negate(P))).rejects.toThrow(/reached the identity/);
-    await expect(subPoints(P, P)).rejects.toBeInstanceOf(GrumpkinError);
+    await expect(subPoints(P, P)).rejects.toBeInstanceOf(JubjubError);
     await expect(add(P, OFF_CURVE)).rejects.toThrow(/not on Jubjub/);
   });
 
@@ -213,7 +213,7 @@ describe("scalar multiplication mod L", () => {
     for (let i = 0; i < 5; i++) {
       await mul(P, BigInt(i) + 2n);
       for (const bad of [MIXED, OFF_CURVE, IDENTITY, { x: P.x + R, y: P.y }]) {
-        await expect(mul(bad, 5n)).rejects.toBeInstanceOf(GrumpkinError);
+        await expect(mul(bad, 5n)).rejects.toBeInstanceOf(JubjubError);
         expect(isValidKey(bad)).toBe(false);
       }
     }
@@ -249,7 +249,7 @@ describe("lifting a point from its x", () => {
       const lifted = await pointFromX(p.x);
       expect(lifted.x).toBe(p.x);
       expect([p.y, R - p.y]).toContain(lifted.y);
-      expect(await isGrumpkinX(p.x)).toBe(true);
+      expect(await isJubjubX(p.x)).toBe(true);
     }
   });
 
@@ -267,7 +267,7 @@ describe("lifting a point from its x", () => {
         /outside the prime-order subgroup/,
       );
     for (const x of [noPoint, R, IDENTITY.x, MIXED.x, point(OFF.order2).x])
-      expect(await isGrumpkinX(x)).toBe(false);
+      expect(await isJubjubX(x)).toBe(false);
   });
 });
 
@@ -419,9 +419,7 @@ describe("key-tree scalars mod L", () => {
     await expect(mulBaseModOrder(L, "k")).rejects.toThrow(
       /k is zero modulo the group order/,
     );
-    await expect(mulBaseModOrder(0n, "k")).rejects.toBeInstanceOf(
-      GrumpkinError,
-    );
+    await expect(mulBaseModOrder(0n, "k")).rejects.toBeInstanceOf(JubjubError);
     expect(xOnlyScalar(12345n, "s")).toBe(12345n);
     expect(xOnlyScalar(L + 7n, "s")).toBe(7n);
     expect(() => xOnlyScalar(L, "s")).toThrow(/zero modulo/);

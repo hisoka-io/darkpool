@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
+import type { InterfaceAbi } from "ethers";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import {
   NoteDecryptError,
@@ -15,6 +16,7 @@ import {
 import type {
   DarkPool,
   MockERC20,
+  MockTwoAddressERC20,
   ScriptedAdaptor,
 } from "../../typechain-types";
 import { readPoolHistory } from "@hisoka/wallets/state";
@@ -25,7 +27,11 @@ import {
   partialNote,
   type Partial,
 } from "../helpers/partialNotes";
-import { SwapType, encodeUniswapCall } from "@hisoka/adaptors";
+import { SwapType, encodePath, encodeUniswapCall } from "@hisoka/adaptors";
+import UniswapV3Factory from "@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json";
+import UniswapV3Pool from "@uniswap/v3-core/artifacts/contracts/UniswapV3Pool.sol/UniswapV3Pool.json";
+import NonfungiblePositionManager from "@uniswap/v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json";
+import SwapRouter from "@uniswap/v3-periphery/artifacts/contracts/SwapRouter.sol/SwapRouter.json";
 import {
   CIRCUIT,
   CIRCUIT_POSTING,
@@ -38,7 +44,12 @@ import {
   freshWord,
   spendStatement,
 } from "../helpers/statement";
-import { poolGuards, unlimitedOutflow } from "../helpers/poolGuards";
+import {
+  ENTRY_MODE,
+  installEntryPolicy,
+  poolGuards,
+  unlimitedOutflow,
+} from "../helpers/poolGuards";
 
 const ANSWER = ethers.id("onAdaptorSpend(address,uint256,bytes)").slice(0, 10);
 const abi = ethers.AbiCoder.defaultAbiCoder();
@@ -182,6 +193,16 @@ async function fixture() {
   };
 }
 
+/** The fixture's pool under an allowlist of its two tokens, which a spend of more than one core needs. */
+async function listedFixture() {
+  const f = await fixture();
+  await installEntryPolicy(f.darkPool, f.upgrader, [
+    await f.token.getAddress(),
+    await f.tokenOut.getAddress(),
+  ]);
+  return f;
+}
+
 describe("DarkPool: adaptor spend with same-transaction completion", function () {
   it("completes a core with the adaptor's return, and the note opens from event data plus c alone", async function () {
     const f = await loadFixture(fixture);
@@ -226,7 +247,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 
   it("completes two cores of two assets: the swap output and the unspent input", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const outAddr = await f.tokenOut.getAddress();
     const inAddr = await f.token.getAddress();
     const a = await partialNote(freshWord());
@@ -264,7 +285,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 
   it("a core whose least value is zero and whose asset gained nothing completes no leaf", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const outAddr = await f.tokenOut.getAddress();
     const inAddr = await f.token.getAddress();
     const s = await f.spend({
@@ -600,7 +621,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 
   it("stays solvent across adaptor spends, a re-entrant adaptor and public escrows: balance = live notes + open escrows", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const inAddr = await f.token.getAddress();
     const outAddr = await f.tokenOut.getAddress();
     const live = new Map<string, bigint>([
@@ -705,7 +726,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 
   it("a wallet reads the pool's history through adaptor spends and public payments from its logs", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const outAddr = await f.tokenOut.getAddress();
     const inAddr = await f.token.getAddress();
     await f.send(
@@ -1015,6 +1036,251 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 });
 
+describe("DarkPool: an adaptor spend that completes more than one core", function () {
+  async function twoCores(
+    f: Awaited<ReturnType<typeof fixture>>,
+    answer = ANSWER,
+  ) {
+    const outAddr = await f.tokenOut.getAddress();
+    const inAddr = await f.token.getAddress();
+    return f.spend({
+      value: 500n,
+      data: adaptorData([outAddr, inAddr], [400n, 120n], "0x", answer),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 1n,
+        },
+        {
+          partial: await partialNote(freshWord()),
+          asset: inAddr,
+          minValue: 0n,
+        },
+      ],
+    });
+  }
+
+  async function twoAddressToken(f: Awaited<ReturnType<typeof fixture>>) {
+    const two = (await (
+      await ethers.getContractFactory("MockTwoAddressERC20")
+    ).deploy()) as unknown as MockTwoAddressERC20;
+    const main = await two.getAddress();
+    const second = await two.secondEntry();
+    await two.mint(f.admin.address, 1_000n);
+    await two.approve(f.pool, 1_000n);
+    await f.darkPool.deposit(
+      "0x",
+      await depositStatement(f.darkPool, main, 1_000n),
+      OPEN_CONTEXT,
+    );
+    await two.mint(f.adaptorAddr, 10_000n);
+    const bothAddresses = async () =>
+      f.spend({
+        value: 1n,
+        data: adaptorData([main], [400n]),
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: main,
+            minValue: 400n,
+          },
+          {
+            partial: await partialNote(freshWord()),
+            asset: second,
+            minValue: 400n,
+          },
+        ],
+      });
+    return { two, main, second, bothAddresses };
+  }
+
+  it("is refused while the pool has no asset policy, before the adaptor runs", async function () {
+    const f = await loadFixture(fixture);
+    await expect(f.send(await twoCores(f)))
+      .to.be.revertedWithCustomError(f.darkPool, "CompletionNeedsAssetPolicy")
+      .withArgs(2n);
+    await expect(f.send(await twoCores(f, "0xdeadbeef")))
+      .to.be.revertedWithCustomError(f.darkPool, "CompletionNeedsAssetPolicy")
+      .withArgs(2n);
+    await installEntryPolicy(f.darkPool, f.upgrader, [
+      await f.token.getAddress(),
+      await f.tokenOut.getAddress(),
+    ]);
+    await expect(f.send(await twoCores(f, "0xdeadbeef")))
+      .to.be.revertedWithCustomError(f.darkPool, "AdaptorRejectedSpend")
+      .withArgs(f.adaptorAddr);
+  });
+
+  it("is refused under a denylist policy, also when only one core gains; with no gain it makes no leaf", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const inAddr = await f.token.getAddress();
+    const policy = await installEntryPolicy(
+      f.darkPool,
+      f.upgrader,
+      [outAddr, inAddr],
+      ENTRY_MODE.denylist,
+    );
+    await expect(f.send(await twoCores(f)))
+      .to.be.revertedWithCustomError(policy, "CompletionNeedsAllowlist")
+      .withArgs(2n);
+    const oneGain = await f.spend({
+      value: 50n,
+      data: adaptorData([outAddr], [50n]),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 50n,
+        },
+        {
+          partial: await partialNote(freshWord()),
+          asset: inAddr,
+          minValue: 0n,
+        },
+      ],
+    });
+    await expect(f.send(oneGain))
+      .to.be.revertedWithCustomError(policy, "CompletionNeedsAllowlist")
+      .withArgs(2n);
+    const noGain = await f.spend({
+      value: 5n,
+      data: adaptorData([], []),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 0n,
+        },
+        {
+          partial: await partialNote(freshWord()),
+          asset: inAddr,
+          minValue: 0n,
+        },
+      ],
+    });
+    expect(
+      completions(f.darkPool, (await (await f.send(noGain)).wait())!),
+    ).to.deep.equal([]);
+  });
+
+  it("completes under an allowlist that lists every returned asset, and is refused for one that is not listed", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const inAddr = await f.token.getAddress();
+    const policy = await installEntryPolicy(f.darkPool, f.upgrader, [inAddr]);
+    await expect(f.send(await twoCores(f)))
+      .to.be.revertedWithCustomError(policy, "EntryNotAllowlisted")
+      .withArgs(outAddr);
+    await policy.allowAsset(outAddr);
+    const done = completions(
+      f.darkPool,
+      (await (await f.send(await twoCores(f))).wait())!,
+    );
+    expect(done.length).to.equal(2);
+  });
+
+  it("one core still completes with no policy and under a denylist", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const one = async () =>
+      f.spend({
+        value: 10n,
+        data: adaptorData([outAddr], [9n]),
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: outAddr,
+            minValue: 9n,
+          },
+        ],
+      });
+    await f.send(await one());
+    await installEntryPolicy(f.darkPool, f.upgrader, [], ENTRY_MODE.denylist);
+    await f.send(await one());
+  });
+
+  it("a token that answers at two addresses is never counted for both: no policy, denylist, one address listed", async function () {
+    const f = await loadFixture(fixture);
+    const t = await twoAddressToken(f);
+    expect(
+      await (
+        await ethers.getContractAt("MockSecondEntryPoint", t.second)
+      ).balanceOf(f.pool),
+    ).to.equal(1_000n);
+
+    await expect(f.send(await t.bothAddresses()))
+      .to.be.revertedWithCustomError(f.darkPool, "CompletionNeedsAssetPolicy")
+      .withArgs(2n);
+
+    const denylist = await installEntryPolicy(
+      f.darkPool,
+      f.upgrader,
+      [],
+      ENTRY_MODE.denylist,
+    );
+    await expect(f.send(await t.bothAddresses()))
+      .to.be.revertedWithCustomError(denylist, "CompletionNeedsAllowlist")
+      .withArgs(2n);
+
+    const allowlist = await installEntryPolicy(f.darkPool, f.upgrader, [
+      await f.token.getAddress(),
+      t.main,
+    ]);
+    await expect(f.send(await t.bothAddresses()))
+      .to.be.revertedWithCustomError(allowlist, "EntryNotAllowlisted")
+      .withArgs(t.second);
+    expect(await t.two.balanceOf(f.pool)).to.equal(1_000n);
+  });
+
+  it("a token that answers at two addresses completes one core for one return", async function () {
+    const f = await loadFixture(fixture);
+    const t = await twoAddressToken(f);
+    for (const [asset, held] of [
+      [t.main, 1_400n],
+      [t.second, 1_800n],
+    ] as const) {
+      const partial = await partialNote(freshWord());
+      const s = await f.spend({
+        value: 1n,
+        data: adaptorData([t.main], [400n]),
+        cores: [{ partial, asset, minValue: 400n }],
+      });
+      const done = completions(f.darkPool, (await (await f.send(s)).wait())!);
+      expect(done.map((d) => d.leaf)).to.deep.equal([
+        await leafOf(partial.core, assetId(asset, f.chainId), 400n),
+      ]);
+      expect(await t.two.balanceOf(f.pool)).to.equal(held);
+    }
+  });
+
+  it("holds the reentrancy lock for a deposit at the other address of the returned token", async function () {
+    const f = await loadFixture(fixture);
+    const t = await twoAddressToken(f);
+    const depositCall = f.darkPool.interface.encodeFunctionData("deposit", [
+      "0x",
+      await depositStatement(f.darkPool, t.main, 400n),
+      OPEN_CONTEXT,
+    ]);
+    const s = await f.spend({
+      value: 1n,
+      data: adaptorData([], [], depositCall),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: t.second,
+          minValue: 400n,
+        },
+      ],
+    });
+    await expect(f.send(s)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "ReentrancyGuardReentrantCall",
+    );
+  });
+});
+
 describe("UniswapAdaptor as an adaptor spend target (mock router)", function () {
   const deadline = async () =>
     BigInt((await ethers.provider.getBlock("latest"))!.timestamp) + 600n;
@@ -1049,7 +1315,7 @@ describe("UniswapAdaptor as an adaptor spend target (mock router)", function () 
   });
 
   it("exact output: the output and the unspent input each complete their core", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const inAddr = await f.token.getAddress();
     const outAddr = await f.tokenOut.getAddress();
     const out = await partialNote(freshWord());
@@ -1165,5 +1431,276 @@ describe("UniswapAdaptor as an adaptor spend target (mock router)", function () 
         "ZeroSlippageBound",
       );
     }
+  });
+});
+
+// Uniswap v3 as published: the factory, pool, router and position manager bytecode of the @uniswap npm artifacts,
+// deployed on the local chain with three pools at price 1, so the adaptor's four swap kinds run against the router
+// they are written for.
+const FEE_TIER = 3000;
+const FULL_RANGE_TICK = 887_220;
+const PRICE_ONE_X96 = 1n << 96n;
+const LIQUIDITY = 10n ** 24n;
+/** PoolAddress.POOL_INIT_CODE_HASH of v3-periphery: the router finds pools by this hash of the pool's creation code. */
+const POOL_INIT_CODE_HASH =
+  "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54";
+
+async function uniswapFixture() {
+  const f = await listedFixture();
+  const [deployer] = await ethers.getSigners();
+  await unlimitedOutflow(
+    f.darkPool,
+    await f.token.getAddress(),
+    f.upgrader.address,
+  );
+  const deploy = async (
+    artifact: { abi: unknown[]; bytecode: string },
+    ...args: unknown[]
+  ) => {
+    const contract = await new ethers.ContractFactory(
+      artifact.abi as InterfaceAbi,
+      artifact.bytecode,
+      deployer,
+    ).deploy(...args);
+    await contract.waitForDeployment();
+    return contract;
+  };
+  expect(ethers.keccak256(UniswapV3Pool.bytecode)).to.equal(
+    POOL_INIT_CODE_HASH,
+  );
+  const weth = await (await ethers.getContractFactory("MockWETH9")).deploy();
+  const factory = await deploy(UniswapV3Factory);
+  const router = await deploy(
+    SwapRouter,
+    await factory.getAddress(),
+    await weth.getAddress(),
+  );
+  const positions = await deploy(
+    NonfungiblePositionManager,
+    await factory.getAddress(),
+    await weth.getAddress(),
+    ethers.ZeroAddress,
+  );
+  const mid = (await (
+    await ethers.getContractFactory("MockERC20")
+  ).deploy("Mid", "MID", 18)) as unknown as MockERC20;
+  const positionsAddr = await positions.getAddress();
+  const when =
+    BigInt((await ethers.provider.getBlock("latest"))!.timestamp) + 3_600n;
+  for (const [a, b] of [
+    [f.token, f.tokenOut],
+    [f.token, mid],
+    [mid, f.tokenOut],
+  ]) {
+    const pair = [await a.getAddress(), await b.getAddress()].sort((x, y) =>
+      BigInt(x) < BigInt(y) ? -1 : 1,
+    );
+    for (const t of [a, b]) {
+      await t.mint(deployer.address, LIQUIDITY);
+      await t.connect(deployer).approve(positionsAddr, LIQUIDITY);
+    }
+    await (
+      await positions.getFunction("createAndInitializePoolIfNecessary")(
+        pair[0],
+        pair[1],
+        FEE_TIER,
+        PRICE_ONE_X96,
+      )
+    ).wait();
+    await (
+      await positions.getFunction("mint")({
+        token0: pair[0],
+        token1: pair[1],
+        fee: FEE_TIER,
+        tickLower: -FULL_RANGE_TICK,
+        tickUpper: FULL_RANGE_TICK,
+        amount0Desired: LIQUIDITY,
+        amount1Desired: LIQUIDITY,
+        amount0Min: 0n,
+        amount1Min: 0n,
+        recipient: deployer.address,
+        deadline: when,
+      })
+    ).wait();
+  }
+  const uniswap = await (
+    await ethers.getContractFactory("UniswapAdaptor")
+  ).deploy(f.pool, await router.getAddress());
+  return {
+    ...f,
+    uniswap,
+    uniswapAddr: await uniswap.getAddress(),
+    router,
+    mid,
+  };
+}
+
+describe("UniswapAdaptor against the published Uniswap v3 router", function () {
+  const deadline = async () =>
+    BigInt((await ethers.provider.getBlock("latest"))!.timestamp) + 600n;
+  const IN = 4_000n;
+  /** At price 1 with deep liquidity a swap loses the 0.3% fee per hop and a rounding unit or two. */
+  const afterFee = (amount: bigint, hops: bigint) =>
+    amount - (amount * 3n * hops) / 1_000n - 2n * hops;
+
+  type F = Awaited<ReturnType<typeof uniswapFixture>>;
+
+  async function swapIn(
+    f: F,
+    data: string,
+    minOut: bigint,
+  ): Promise<{ out: bigint; leaf: bigint; expected: bigint }> {
+    const outAddr = await f.tokenOut.getAddress();
+    const partial = await partialNote(freshWord());
+    const s = await f.spend({
+      value: IN,
+      data,
+      target: f.uniswapAddr,
+      cores: [{ partial, asset: outAddr, minValue: minOut }],
+    });
+    const before = await f.tokenOut.balanceOf(f.pool);
+    const [done] = completions(f.darkPool, (await (await f.send(s)).wait())!);
+    const out = (await f.tokenOut.balanceOf(f.pool)) - before;
+    expect(await f.token.balanceOf(f.uniswapAddr)).to.equal(0n);
+    expect(await f.tokenOut.balanceOf(f.uniswapAddr)).to.equal(0n);
+    expect(
+      await f.token.allowance(f.uniswapAddr, await f.router.getAddress()),
+    ).to.equal(0n);
+    return {
+      out,
+      leaf: done.leaf,
+      expected: await leafOf(partial.core, assetId(outAddr, f.chainId), out),
+    };
+  }
+
+  it("exact input, one hop: the router's output completes the bound core", async function () {
+    const f = await loadFixture(uniswapFixture);
+    const min = afterFee(IN, 1n);
+    const { out, leaf, expected } = await swapIn(
+      f,
+      encodeUniswapCall(
+        {
+          type: SwapType.ExactInputSingle,
+          assetIn: await f.token.getAddress(),
+          assetOut: await f.tokenOut.getAddress(),
+          fee: FEE_TIER,
+          amountOutMin: min,
+        },
+        await deadline(),
+      ),
+      min,
+    );
+    expect(out).to.be.greaterThanOrEqual(min);
+    expect(out).to.be.lessThan(IN);
+    expect(leaf).to.equal(expected);
+  });
+
+  it("exact input over a two-hop path", async function () {
+    const f = await loadFixture(uniswapFixture);
+    const min = afterFee(IN, 2n);
+    const { out, leaf, expected } = await swapIn(
+      f,
+      encodeUniswapCall(
+        {
+          type: SwapType.ExactInput,
+          path: encodePath(
+            [
+              await f.token.getAddress(),
+              await f.mid.getAddress(),
+              await f.tokenOut.getAddress(),
+            ],
+            [FEE_TIER, FEE_TIER],
+          ),
+          amountOutMin: min,
+        },
+        await deadline(),
+      ),
+      min,
+    );
+    expect(out).to.be.greaterThanOrEqual(min);
+    expect(out).to.be.lessThan(afterFee(IN, 1n) + 2n);
+    expect(leaf).to.equal(expected);
+  });
+
+  for (const hops of [1n, 2n]) {
+    it(`exact output over ${hops} hop(s): the output and the unspent input each complete their core`, async function () {
+      const f = await loadFixture(uniswapFixture);
+      const inAddr = await f.token.getAddress();
+      const outAddr = await f.tokenOut.getAddress();
+      const OUT = 3_000n;
+      const out = await partialNote(freshWord());
+      const change = await partialNote(freshWord());
+      const data = encodeUniswapCall(
+        hops === 1n
+          ? {
+              type: SwapType.ExactOutputSingle,
+              assetIn: inAddr,
+              assetOut: outAddr,
+              fee: FEE_TIER,
+              amountOut: OUT,
+              amountInMaximum: IN,
+            }
+          : {
+              type: SwapType.ExactOutput,
+              path: encodePath(
+                [outAddr, await f.mid.getAddress(), inAddr],
+                [FEE_TIER, FEE_TIER],
+              ),
+              amountOut: OUT,
+              amountInMaximum: IN,
+            },
+        await deadline(),
+      );
+      const s = await f.spend({
+        value: IN,
+        data,
+        target: f.uniswapAddr,
+        cores: [
+          { partial: out, asset: outAddr, minValue: OUT },
+          { partial: change, asset: inAddr, minValue: 0n },
+        ],
+      });
+      const inBefore = await f.token.balanceOf(f.pool);
+      const done = completions(f.darkPool, (await (await f.send(s)).wait())!);
+      const spent = inBefore - (await f.token.balanceOf(f.pool));
+      expect(spent).to.be.greaterThan(OUT);
+      expect(afterFee(spent, hops)).to.be.lessThanOrEqual(OUT);
+      expect(done.map((d) => d.leaf)).to.deep.equal([
+        await leafOf(out.core, assetId(outAddr, f.chainId), OUT),
+        await leafOf(change.core, assetId(inAddr, f.chainId), IN - spent),
+      ]);
+      expect(await f.token.balanceOf(f.uniswapAddr)).to.equal(0n);
+      expect(
+        await f.token.allowance(f.uniswapAddr, await f.router.getAddress()),
+      ).to.equal(0n);
+    });
+  }
+
+  it("the router's own slippage refusal reverts the whole spend, and the note stays unspent", async function () {
+    const f = await loadFixture(uniswapFixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const s = await f.spend({
+      value: IN,
+      data: encodeUniswapCall(
+        {
+          type: SwapType.ExactInputSingle,
+          assetIn: await f.token.getAddress(),
+          assetOut: outAddr,
+          fee: FEE_TIER,
+          amountOutMin: IN,
+        },
+        await deadline(),
+      ),
+      target: f.uniswapAddr,
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 1n,
+        },
+      ],
+    });
+    await expect(f.send(s)).to.be.revertedWith("Too little received");
+    expect(await f.darkPool.isNullifierSpent(s.pi[8])).to.equal(false);
   });
 });

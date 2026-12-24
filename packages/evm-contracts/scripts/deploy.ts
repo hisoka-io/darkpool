@@ -87,7 +87,7 @@ import {
 } from "@hisoka/wallets/threshold";
 import {
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   fixedBase,
   isOnCurve,
   isValidKey,
@@ -104,6 +104,7 @@ import {
 import {
   CIRCUIT_IDS_SOURCE,
   generatedVerifier,
+  complianceKeySlot,
   initFieldOf,
   loadCircuitTable,
   registryStatementLength,
@@ -1167,7 +1168,7 @@ export async function resolveComplianceKey(
   if (rawSk <= 0n) {
     throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY must be positive.");
   }
-  const sk = rawSk % GRUMPKIN_ORDER;
+  const sk = rawSk % JUBJUB_ORDER;
   if (sk === 0n) {
     throw new Error("LOCAL_TEST_COMPLIANCE_SECRET_KEY reduces to zero.");
   }
@@ -1421,9 +1422,8 @@ function requireGenerated(stem: string, circuit: string): VerifierArtifact {
   return spec;
 }
 
-/** The keystore's two verifiers, the Kage side verifier and the compliance key verifier: generated like the circuit
- *  verifiers, outside the pool's circuit table (the keystore is its own contract, the Kage verifier serves a
- *  settlement module, and the pool asks the key verifier about a new compliance key). */
+/** The keystore's two verifiers and the Kage side verifier: generated like the circuit verifiers, outside the pool's
+ *  circuit table (the keystore is its own contract, and the Kage verifier serves a settlement module). */
 export const KEYSTORE_REGISTER_VERIFIER = requireGenerated(
   "KeystoreRegisterVerifier",
   "keystore_register",
@@ -1433,10 +1433,6 @@ export const KEYSTORE_ROTATE_VERIFIER = requireGenerated(
   "keystore_rotate",
 );
 export const KAGE_VERIFIER = requireGenerated("KageSideVerifier", "kage_side");
-export const COMPLIANCE_KEY_VERIFIER = requireGenerated(
-  "ComplianceKeyVerifier",
-  "compliance_key",
-);
 export const REVERTING_VERIFIER: Deployable = {
   source: "contracts/verifiers-stub/RevertingVerifier.sol",
   contract: "RevertingVerifier",
@@ -1875,7 +1871,8 @@ const UINT128_MAX = 2n ** 128n - 1n;
 /**
  * ENTRY_POLICY ("off", "allowlist" or "denylist"; required off the local chain) and ENTRY_CAPS
  * ({ "<token>": "<raw cap>" }): the AssetEntryPolicy the pool consults when tokens enter. Its admin is the Timelock,
- * so the listings and the pool's `setAssetPolicy` are queued governance calls.
+ * so the listings and the pool's `setAssetPolicy` are queued governance calls. Only "allowlist" lets an adaptor action
+ * return more than one asset, each of them listed here; under "denylist" or "off" the pool completes one per action.
  */
 export function entryPolicyInputs(
   local: boolean,
@@ -2640,9 +2637,10 @@ export async function deploy(
     ...liveSlots.map((s) => s.verifier),
     KEYSTORE_REGISTER_VERIFIER,
     KEYSTORE_ROTATE_VERIFIER,
-    COMPLIANCE_KEY_VERIFIER,
     ...(kageEnabled ? [KAGE_VERIFIER] : []),
   ];
+  const keyVerifierSlot = complianceKeySlot(table);
+  const keyVerifierSpec = keyVerifierSlot.verifier;
   // Everything below reads the filesystem and can throw, so it runs BEFORE the first transaction. Doing
   // it at record-build time put a throw after the renounce, where an abort leaves live governed
   // contracts and no deployment record at all.
@@ -2764,8 +2762,8 @@ export async function deploy(
     );
   }
   await requireVerifierAnswers(
-    COMPLIANCE_KEY_VERIFIER.name,
-    addressOf(COMPLIANCE_KEY_VERIFIER),
+    keyVerifierSpec.name,
+    addressOf(keyVerifierSpec),
     ethers.provider,
     {
       proof: ethers.hexlify(keyProof.proof),
@@ -3017,7 +3015,6 @@ export async function deploy(
       upgrader: timelockAddr,
       verifierRegistry: verifierRegistryAddr,
       hardPauser: councilSafe,
-      complianceKeyVerifier: addressOf(COMPLIANCE_KEY_VERIFIER),
       complianceKeyProof: ethers.hexlify(keyProof.proof),
     },
   });
@@ -3160,6 +3157,12 @@ export async function deploy(
 
   let entryPolicyAddr: string | null = null;
   let entryPolicyContract: BaseContract | null = null;
+  if (entryPolicy.mode !== "allowlist") {
+    console.log(
+      `ENTRY_POLICY=${entryPolicy.mode}: this pool completes one asset per adaptor action; ` +
+        "an action that returns more than one needs ENTRY_POLICY=allowlist with each asset in ENTRY_CAPS.",
+    );
+  }
   if (entryPolicy.mode !== "off") {
     console.log(`Step 9: AssetEntryPolicy (${entryPolicy.mode})...`);
     entryPolicyContract = await deployed(
@@ -3542,14 +3545,18 @@ export async function deploy(
     },
     {
       label:
-        "DarkPool holds the recorded compliance key under the deployed compliance key verifier",
+        "DarkPool holds the recorded compliance key under the deployed compliance key verifier, the registry's live entry of that slot",
       ok:
+        equal(
+          await registryRead("liveVerifier", keyVerifierSlot.circuitId),
+          addressOf(keyVerifierSpec),
+        ) &&
         equal(
           await IPoolGuards__factory.connect(
             darkPoolAddr,
             ethers.provider,
           ).complianceKeyVerifier(),
-          addressOf(COMPLIANCE_KEY_VERIFIER),
+          addressOf(keyVerifierSpec),
         ) &&
         String((await pool("complianceKey")) as unknown[]) ===
           [...compliance.pk, 1n].join(),
@@ -4260,7 +4267,7 @@ export async function deploy(
         source: compliance.source,
         publicKeyX: compliance.pk[0].toString(),
         publicKeyY: compliance.pk[1].toString(),
-        keyVerifier: addressOf(COMPLIANCE_KEY_VERIFIER),
+        keyVerifier: addressOf(keyVerifierSpec),
         ceremony:
           compliance.ceremony === null || ceremonyFile === null
             ? null
@@ -4516,9 +4523,9 @@ export function noxStackEnabled(
 
 /**
  * DarkPool's InitParams, built field by field from the compiled ABI: each `<circuit>Verifier` field takes the
- * genesis verifier of the table's CIRCUIT_<CIRCUIT>, and every other field, the compliance key verifier included, must
- * be named in `named`. A field the
- * table or `named` cannot fill, a plain circuit no field takes, or a named value no field reads is refused.
+ * genesis verifier of the table's CIRCUIT_<CIRCUIT>, the compliance key proof's verifier among them, and every other
+ * field must be named in `named`. A field the table or `named` cannot fill, a plain circuit no field takes, or a named
+ * value no field reads is refused.
  */
 export function darkPoolInitParams(
   iface: Interface,

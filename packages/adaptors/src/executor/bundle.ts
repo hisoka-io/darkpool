@@ -1,31 +1,22 @@
 import { Fr } from "@hisoka/wallets";
-import {
-  AbiCoder,
-  dataLength,
-  getAddress,
-  Interface,
-  isHexString,
-  keccak256,
-} from "ethers";
+import { withdrawActionParams } from "@hisoka/wallets/note";
+import { BOUND_PARAMS_HASH_WORD, WITHDRAW_WORDS } from "@hisoka/wallets/tx";
+import { AbiCoder, dataLength, getAddress, keccak256, toBeHex } from "ethers";
 import { AdaptorError } from "../errors.js";
-import { BUNDLE_CALL_TUPLE, BUNDLE_EXECUTE_FRAGMENT } from "./abi.js";
-import { BundleCall, BundleDomain, BuiltBundle } from "./types.js";
 import {
-  HOWL_WITHDRAW_ACTION_GAS_LIMIT,
-  type HowlWithdrawProof,
-} from "./howl-payment.js";
+  BUNDLE_CALL_TUPLE,
+  BUNDLE_EXECUTOR_INTERFACE,
+  REWARD_POOL_INTERFACE,
+} from "./abi.js";
+import { BoundProof, BundleCall, BundleDomain, BuiltBundle } from "./types.js";
+import { HOWL_WITHDRAW_ACTION_GAS_LIMIT } from "./howl-payment.js";
+import {
+  contextTuple,
+  statementWords,
+  withdrawBoundHash,
+} from "./statement.js";
 
 const BUNDLE_VERSION = 2n;
-
-const REWARD_POOL_IFACE = new Interface([
-  "function depositRewards(address asset, uint256 amount)",
-]);
-
-const BUNDLE_EXECUTOR_IFACE = new Interface([BUNDLE_EXECUTE_FRAGMENT]);
-
-const WITHDRAW_PUBLIC_INPUTS = 17;
-const RECIPIENT_INPUT = 1;
-const INTENT_INPUT = 2;
 
 /** `BundleExecutor.POST_CALL_RESERVE_GAS`: gas the executor keeps back before forwarding a call. */
 const POST_CALL_RESERVE_GAS = 60_000n;
@@ -109,38 +100,39 @@ export function buildBundle(
   };
 }
 
-/** Calldata for `BundleExecutor.execute`; the proof must be the withdraw to the executor bound to this bundle. */
+/**
+ * Calldata for `BundleExecutor.execute`. The proof must be the plain withdraw to the executor whose intent is this
+ * bundle: the executor hands the pool that intent, and the pool rebuilds the proof's bound hash from it.
+ */
 export function encodeBundleExecute(
   bundle: BuiltBundle,
-  withdrawProof: HowlWithdrawProof,
+  withdrawProof: BoundProof,
 ): string {
-  const inputs = withdrawProof.publicInputs;
-  if (inputs.length !== WITHDRAW_PUBLIC_INPUTS) {
-    throw new AdaptorError(
-      `Bundle withdraw requires ${WITHDRAW_PUBLIC_INPUTS} public inputs, got ${inputs.length}`,
-    );
-  }
-  inputs.forEach((input, index) => {
-    if (!isHexString(input, 32)) {
-      throw new AdaptorError(
-        `Bundle withdraw public input ${index} must be exactly 32 bytes`,
-      );
-    }
-  });
-  if (
-    BigInt(inputs[RECIPIENT_INPUT]!) !==
-    BigInt(getAddress(bundle.domain.executor))
-  ) {
+  const inputs = statementWords(
+    "Bundle withdraw",
+    withdrawProof.publicInputs,
+    WITHDRAW_WORDS,
+  );
+  const executor = getAddress(bundle.domain.executor);
+  if (BigInt(inputs[WITHDRAW_WORDS.recipient]!) !== BigInt(executor)) {
     throw new AdaptorError(
       "Bundle withdraw recipient is not the bundle executor",
     );
   }
-  if (BigInt(inputs[INTENT_INPUT]!) !== bundle.intentHash.toBigInt()) {
-    throw new AdaptorError("Bundle withdraw intent does not bind this bundle");
+  const expected = withdrawBoundHash(
+    { chainId: bundle.domain.chainId, pool: bundle.domain.darkPool },
+    withdrawProof.context,
+    withdrawActionParams(executor, toBeHex(bundle.intentHash.toBigInt(), 32)),
+  );
+  if (BigInt(inputs[BOUND_PARAMS_HASH_WORD]!) !== expected) {
+    throw new AdaptorError(
+      "Bundle withdraw is not bound to this bundle under its context",
+    );
   }
-  return BUNDLE_EXECUTOR_IFACE.encodeFunctionData("execute", [
+  return BUNDLE_EXECUTOR_INTERFACE.encodeFunctionData("execute", [
     withdrawProof.proof,
     inputs,
+    contextTuple("Bundle withdraw", withdrawProof.context),
     callTuples(bundle.boundCalls),
     bundle.deadline,
     bundle.trackedAssets,
@@ -186,7 +178,7 @@ export function treasuryDepositCall(
 ): BundleCall {
   return {
     target: treasury,
-    data: REWARD_POOL_IFACE.encodeFunctionData("depositRewards", [
+    data: REWARD_POOL_INTERFACE.encodeFunctionData("depositRewards", [
       feeAsset,
       feeAmount,
     ]),

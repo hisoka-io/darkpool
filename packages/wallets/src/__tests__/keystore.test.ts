@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { keccak256, toUtf8Bytes } from "ethers";
 import {
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   TAG,
   TAG_LABELS,
   accountNullifierScalar,
@@ -40,7 +40,7 @@ import {
 import { BASE_VECTORS, point } from "./helpers/baseVectors.js";
 
 const P = FR_MODULUS;
-const Q = GRUMPKIN_ORDER;
+const Q = JUBJUB_ORDER;
 
 // Golden vector shared with evm note-lib.test.ts. Keys are k * G for small k: spend key 2, next 3, guardian 5,
 // fresh 1.
@@ -132,12 +132,12 @@ describe("keystore tags", () => {
   });
 });
 
-describe("keystore tree (parity with Noir sparse_root)", () => {
+describe("keystore tree (parity with the circuits' SparseRoot)", () => {
   it("starts at the pinned empty root", async () => {
     expect((await KeystoreTree.create()).root()).toBe(EMPTY_ROOT);
   });
 
-  it("matches the Noir sparse_root golden vector", async () => {
+  it("matches the SparseRoot golden vector", async () => {
     const empty = await KeystoreTree.create();
     expect(await rootFromPath(0x1234n, 5n, empty.path(5n))).toBe(
       0x2b0fc7781cd2f3964f19b67ac887db24c569f7341600e1467ee124d6e4c24123n,
@@ -210,7 +210,7 @@ describe("keystore tree (parity with Noir sparse_root)", () => {
   });
 });
 
-describe("keystore KAT (shared with Noir and Solidity)", () => {
+describe("keystore KAT (shared with Solidity)", () => {
   it("registration leaf, root and commitments", async () => {
     const leaf = await registered();
     expect(leaf.accountId).toBe(KAT.account);

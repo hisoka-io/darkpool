@@ -550,7 +550,7 @@ const CASES: { [name: string]: () => Case } = {
 const base = vectorRotation(vector("keystore_rotate", SEEDS[0], "key"));
 
 describe("the keystore rotate model", () => {
-  it("follows the four transitions of the Noir rotate", () => {
+  it("follows the four transitions of a rotation", () => {
     const live = keyCommit(ACCOUNT, scheduled.pk);
     const [, , spend, rec] = plain;
     expect(

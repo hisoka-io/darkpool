@@ -8,9 +8,13 @@ from the tagged source, get the same bytes, and check that the bytes came from t
 - The TypeScript packages a wallet or integrator installs: the wallet SDK (`packages/wallets`), the wallet runtime
   (`packages/wallet-runtime`), the prover (`packages/prover`), the wire types (`packages/howl-protocol`) and the
   adaptors (`packages/adaptors`).
-- The compiled circuits the prover bundles, with their verification keys.
-- The generated Solidity verifiers (`packages/evm-contracts/contracts/verifiers/`) and `vk-hashes.json`, so a release
-  names exactly the verifiers it proves against.
+- The proving files of every circuit (`packages/circuits-circom`): the constraint system, the witness calculator, the
+  proving key and the verifying key, with the key ceremony's transcript and parameters.
+- The two provers: the native `howl-circom-prover` binary (`packages/circuits-circom/prover`) and the browser prover's
+  WebAssembly builds (`packages/circuits-circom/prover-wasm`).
+- The generated Solidity verifiers (`packages/evm-contracts/contracts/verifiers/`) and the key manifest,
+  `packages/circuits-circom/keys/manifest.json`. The manifest records the SHA-256 of every proving file and verifier and
+  each verifying key's hash, so a release names exactly the verifiers it proves against.
 - A `SHA256SUMS` file over every artifact above, and the release notes listing each verifier's VK hash.
 
 ## Reproducible
@@ -18,13 +22,20 @@ from the tagged source, get the same bytes, and check that the bytes came from t
 One build recipe, pinned end to end, so two builders on different machines produce identical artifacts.
 
 - **Toolchain.** pnpm at the exact version in `packageManager` (`package.json`), Node at an exact patch version
-  inside the Node 20 line that `.nvmrc` names, nargo and circom at the version and checksum in
-  `.github/actions/setup-nargo` and `.github/actions/setup-circom`, native bb at the version in
-  `.github/actions/setup-bb`, and the exact `@aztec/bb.js` and `@noir-lang/noir_js` versions in
-  `packages/prover/package.json`. The release will run in a container image pinned by digest that carries these tools.
-- **Dependencies.** `pnpm install --frozen-lockfile` only, so the lockfile is the dependency set.
+  inside the Node 20 line that `.nvmrc` names, circom at the version and checksum in `.github/actions/setup-circom`,
+  Rust at the version `.github/workflows/ci.yml` builds the native prover with, the nightly toolchain and wasm-bindgen
+  version in `packages/circuits-circom/prover-wasm/README.md`, and Foundry at the version in the CI workflow. The
+  release will run in a container image pinned by digest that carries these tools.
+- **Dependencies.** `pnpm install --frozen-lockfile` and `cargo build --locked` only, so the lockfiles are the
+  dependency set.
 - **Time and paths.** `SOURCE_DATE_EPOCH` is the tagged commit's timestamp, archives are packed with fixed file times
   and sorted entries, and the build runs from a fixed path so no absolute path leaks into an artifact.
+- **Browser prover.** `prover-wasm/scripts/build.sh` rewrites every local path, so one commit gives the same bytes from
+  any folder. `packages/prover/scripts/browser-site.mjs` writes the folder a page serves with a manifest of hashes, and
+  its `--check` compares a served folder with that manifest.
+- **Keys.** A key setup draws fresh randomness, so keys are published and checked, never rebuilt.
+  `packages/circuits-circom/scripts/replay.mjs` recomputes a ceremony from the public phase 1, its parameter files and
+  its transcript.
 - **Circuits and verifiers.** `scripts/check-vk-identity.sh` recompiles every circuit from source, compares each
   constraint system with the key manifest, `packages/circuits-circom/keys/manifest.json`, reads the verifying key back
   out of every committed verifier, and fails on any difference. A release will run it as a gate.
@@ -53,7 +64,8 @@ One build recipe, pinned end to end, so two builders on different machines produ
 
 ## Rollout
 
-1. Exact-version Node pin and the pinned release container image.
+1. Exact-version Node pin and the pinned release container image, and a public key ceremony: today's keys come from a
+   test ceremony on one machine.
 2. The release workflow: frozen install, build, `check-vk-identity.sh`, `SHA256SUMS`, Sigstore signing.
 3. The independent second rebuild and the hash match gate.
 4. npm publishing with provenance for the packages listed above.

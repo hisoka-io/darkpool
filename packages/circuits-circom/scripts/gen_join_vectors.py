@@ -54,9 +54,9 @@ def build(hm, w, o):
     key_in = w.C
     statement_key = o.get("statement_key")
     other_owner = hm.H("OWNER", w.pak[0], w.pnk[0], w.ptag)
-    x = hm.note(w.asset, o.get("x_value", X_VALUE), other_owner if o.get("x_stolen") else w.owner, w.psi_in, 0,
+    x = w.note(w.asset, o.get("x_value", X_VALUE), other_owner if o.get("x_stolen") else w.owner, w.psi_in, 0,
                 o.get("x_key", key_in)[0], o.get("x_rule", 0))
-    y = hm.note(o.get("y_asset", w.asset), o.get("y_value", Y_VALUE),
+    y = w.note(o.get("y_asset", w.asset), o.get("y_value", Y_VALUE),
                 other_owner if o.get("y_stolen") else w.owner_with(Y_BLIND), w.psi_b, 0, o.get("y_key", key_in)[0],
                 o.get("y_rule", 0))
     ix, iy = o.get("x_index", X_INDEX), o.get("y_index", Y_INDEX)
@@ -83,7 +83,7 @@ def build(hm, w, o):
     root = hm.fold(hm.leaf(a), ia, pa, True)
     if statement_key is not None:
         w.C = w.C_stmt = statement_key
-    out = hm.note(o.get("out_asset", w.asset), o.get("amount", a["value"] + b["value"]),
+    out = w.note(o.get("out_asset", w.asset), o.get("amount", a["value"] + b["value"]),
                   other_owner if o.get("out_stolen") else w.owner_with(OUT_BLIND), w.psi(w.eph1),
                   o.get("parents", ia + (ib << 32)), w.C[0])
     sig_r, sig_z = w.sign(hm.H("MSG_JOIN", nf_a, nf_b, hm.leaf(out), w.bph))

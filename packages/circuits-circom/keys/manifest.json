@@ -58,159 +58,159 @@
     "deposit": {
       "contract": "DepositVerifier",
       "publicWords": 12,
-      "vkHash": "0xe048dcc98e514668193e4011d92fdceb96d6cff1fa4180bac10884b29eb2b931",
+      "vkHash": "0x024c73a163164325153794b0fde3044f75220c10f3cdfad14bb2c6a9ece80332",
       "phase1": "phase1radix2m13",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/deposit/deposit.r1cs",
-          "sha256": "c358adaf87c57437e82ad29d31314699bf6c26485d6b199d1b61da8585faf108"
+          "sha256": "a8a4554260b3ca52b42c7061f622fb7439c6417c10e439e38a6eebbd4a90dc7f"
         },
         "wasm": {
           "path": "build/deposit/deposit_js/deposit.wasm",
-          "sha256": "279cc9e97c8749c5c1ccb06e097f777306d7ea8e8458afcbab8e64e8843cba95"
+          "sha256": "df33db7858775c836c24b42ccc50e0172a0a2a21d935c800379b9075d272e3e4"
         },
         "params0": {
           "path": "keys/deposit/p0.bin",
-          "sha256": "ae4a13b1af130ab844a039eaf4bdb83b8d2bff3471f6cdc5016a256e20c5c352"
+          "sha256": "985acd3eafe91423095f068a4dcbd0b0b0492f6c1ff324b8fe7d45c84ef0958d"
         },
         "params1": {
           "path": "keys/deposit/p1.bin",
-          "sha256": "8c1e941e594869e8ae323df3caf7896d388837ec95500127dc863e48a196abd6"
+          "sha256": "4a78b4cfc61a3241c176b8019c4e50ae3180bb0c0da42700f320b75604429052"
         },
         "params2": {
           "path": "keys/deposit/p2.bin",
-          "sha256": "40570a0898f74bf155dc26b2b4af7a2b7690ab338f44a33bcc9b708580b91535"
+          "sha256": "e948a5e1d893787a71579a5e12752fe35a7c9adc39d2dcf2a640d99cd1e4a5b3"
         },
         "params3": {
           "path": "keys/deposit/p3.bin",
-          "sha256": "f7313c2db7841877725f5d050808bcee2879b6f629daf8f6b5ca75aad6e75519"
+          "sha256": "bce30661e501b95a25b5290ca993144bb47d6fcc3e348b29da3a94bb990d1c6a"
         },
         "pk": {
           "path": "keys/deposit/pk.bin",
-          "sha256": "5e5da14ff01c95b8b29b29d1c5eec2bd4d7acac7f7490dfc403d61e015812b3c"
+          "sha256": "26f72cf7fb2854eb84d3cd9eac67143b8cdfc24f83e1b36ff0fbc4bdb8463aae"
         },
         "vk": {
           "path": "keys/deposit/vk.bin",
-          "sha256": "d44a51162d281894bb510a3d85ec0680b8a700f02ef82c3b7a6d9793b86eea83"
+          "sha256": "6df02d41d6a58a31fa37d4dbf41f04bd6544a58e208004dcbefd848818e3524a"
         },
         "vkJson": {
           "path": "keys/deposit/vk.json",
-          "sha256": "caeb370607ba3f8408cd9e82340a06d8789ffcd8c6ea3b76046fc667c90de9a6"
+          "sha256": "a34a1c2545cb2c7306de971e827e58f06852939b5d8e6d93d915e2397e6c2f79"
         },
         "transcript": {
           "path": "keys/deposit/transcript.json",
-          "sha256": "13b6a82a59767892250b66f9ac2d9b0a3d1fd56cc941679b382ebb27aed8d102"
+          "sha256": "aa18421d30ce1bbc671db7cd7a0be43b7d63a2a88df8488939170a500d550db3"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/verifiers/DepositVerifier.sol",
-          "sha256": "240eafba6ef19ece91a28bd8906ef00dbf55ef29571af18a64407f550ba5f9de"
+          "sha256": "933e990729c80101c04663197d41d34aed866ed75d87e29b1092a5701f62ccc4"
         }
       }
     },
     "join": {
       "contract": "JoinVerifier",
       "publicWords": 16,
-      "vkHash": "0x6f38f8b8f224e5367c7db126d503f383a6dc987b5502b672c2a832b490f4fae7",
+      "vkHash": "0xfb1cc80a2fc72f9c99d0b915e1b3cab0cff4879ab506741480421062854fffb3",
       "phase1": "phase1radix2m16",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/join/join.r1cs",
-          "sha256": "5448a1d4af4a6ad27c7f576aa1400428d468a87f8ca7370a477b331edca97ea6"
+          "sha256": "d0edde0953e1078ebfec32f61dcd2af624d0852cbb286ca7a6eeaff59a1825fd"
         },
         "wasm": {
           "path": "build/join/join_js/join.wasm",
-          "sha256": "a12fc2f25341b3435a90405f908939ad60ebc399f75edb208f816a6f94306f4b"
+          "sha256": "7905b0582cc4398121733577deb2ea0b825bedb6d178fccf3e96f869f36e5743"
         },
         "params0": {
           "path": "keys/join/p0.bin",
-          "sha256": "12531ac14019830ef031451a4e0f524621f7c1edb3415207870abbd43c118a6a"
+          "sha256": "c5aad1d1818daf3842cbdabe603d5aa70b2d3fc211b320e240b15f92eb9841e5"
         },
         "params1": {
           "path": "keys/join/p1.bin",
-          "sha256": "f022d92adde430d62f630df92df40d00dba03824af154a6578fa6bee81e1e023"
+          "sha256": "93a00039ffeffe3c513a2f62038b5f7342b0575592e9d3d11de5805d9e4133e4"
         },
         "params2": {
           "path": "keys/join/p2.bin",
-          "sha256": "d71f08278f50f9790e50edd64015248156e8073241689b1441fd60ec2d087054"
+          "sha256": "73f85390b12ca27b2d81abfeb55268ecd8a89d99f9ca7792c7602d0cb43dcb7c"
         },
         "params3": {
           "path": "keys/join/p3.bin",
-          "sha256": "aae7cf7be1ba11677147a3b590c914fbc188521b21f4336c470d496b83ac31c8"
+          "sha256": "0fb1e2525e8cf1c28f6a7ba8ca3f114c4038e29c3f9203fdd4659d8315182f69"
         },
         "pk": {
           "path": "keys/join/pk.bin",
-          "sha256": "52a8dbc5fe62a78e7b1b874b44be6a58f5952e1885f59f580842b5e504b155ed"
+          "sha256": "3254eb09ef950a68450956ec744a88ee942079040b9f0382a543a059c09aa66d"
         },
         "vk": {
           "path": "keys/join/vk.bin",
-          "sha256": "b4186992f5989c51f80bbd0536284f7c49229e17033468612d97787ba9736876"
+          "sha256": "11747ea0062333a771b94012a69d0827094a1105a8655a96bfa05c0d9b2d33e9"
         },
         "vkJson": {
           "path": "keys/join/vk.json",
-          "sha256": "87c2af5800d0d5305282fa9a8e53b68024d85d9793abe72ef5f5f397c6f697f4"
+          "sha256": "2d2644fddb943ea20d01b1c3f89747e62044a7dc44512d63e023c5dd0c133864"
         },
         "transcript": {
           "path": "keys/join/transcript.json",
-          "sha256": "02d963fb309f20a4e6c33321621bc0b79e85bb9385d9b819835d520e63db4167"
+          "sha256": "a17391c0841badd070d5fb73b64350878a23899dc7795f8c79bc2f6223515903"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/verifiers/JoinVerifier.sol",
-          "sha256": "e4a3169385c7ac389b06ac8a4b3b6044780d3052fccb3aa34ea0935790f2b9f8"
+          "sha256": "5aa9b9c963166f562c748f7991735ca1e1e455aa92090cfd548f0b3e09b4b69a"
         }
       }
     },
     "kage_side": {
       "contract": "KageSideVerifier",
       "publicWords": 34,
-      "vkHash": "0x9145174b611ad1766fd1d69a3d00d3f9899a49f0069f12cc976c632d0c8d4c5b",
+      "vkHash": "0x013e9eb404166bb167731b2517fcee78affba0cf81f8525bd058883e8c665c60",
       "phase1": "phase1radix2m16",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/kage_side/kage_side.r1cs",
-          "sha256": "6d814322bd9808bc51ac09cd9456c209b19b7e3bb1c112bc80d06613ba7b4446"
+          "sha256": "ae4dcde5ce2ef7072a5caa5e02cd0e4918ef5a7ea0ab42b783827c367e11a713"
         },
         "wasm": {
           "path": "build/kage_side/kage_side_js/kage_side.wasm",
-          "sha256": "20001c327dd633b8dd6329522fe5deb81e34eeeea38cbdb6f4a2ea60a61ada6b"
+          "sha256": "6d8579f3a9b1eefdbc6b5caf4b5a864028c535a2c937ff36331bc42a8316b7e2"
         },
         "params0": {
           "path": "keys/kage_side/p0.bin",
-          "sha256": "76efccc14df14712d134881f4b12c28008663fefcc88702def8ede1512786b75"
+          "sha256": "4ec4cd3940f0520d6320eb4a039cc812d1a6d9256808b54302e2ce3570ffaadf"
         },
         "params1": {
           "path": "keys/kage_side/p1.bin",
-          "sha256": "edd7acfd86e4a835abc1c3c6a0dd833ebaf794dfcd22fcb4ce22c67ead806cd0"
+          "sha256": "967405fb3c085f79e65f6744e0c3d3364dc621468570793783b93d56021cf654"
         },
         "params2": {
           "path": "keys/kage_side/p2.bin",
-          "sha256": "6d00108f5a5a4be4d87445a9c358a22fb47a5235786cca5ed6a617722a6daa2e"
+          "sha256": "9f59e3e6a790a447facfb53f020ba08cb4d2d7cf049d623017d963b947a6dcf9"
         },
         "params3": {
           "path": "keys/kage_side/p3.bin",
-          "sha256": "a96aaf121ba16ca6a47503c2cd4f7b5d3876ce3440acb67008c29ddae561dd86"
+          "sha256": "58043ab048ea206c5ace01419bb63d2524292dad929e925dbdd8e116b169e0c4"
         },
         "pk": {
           "path": "keys/kage_side/pk.bin",
-          "sha256": "31ad4c10f994bcd67cf0a683bcd5218e57b6f050e59037319fa7c1760838b4f4"
+          "sha256": "d36b6c64d2095faceff4e5eae0ca9688ed649c0a11ad62a100ca714f01e420a3"
         },
         "vk": {
           "path": "keys/kage_side/vk.bin",
-          "sha256": "17b4ee3f4e1536813eb7253b0a7019400db18578e3707fbbf6fb66a6d5b03458"
+          "sha256": "3289b7cd4868916a92903465a348fa9a767900d2f4e4bd30280b8f7de9370b4c"
         },
         "vkJson": {
           "path": "keys/kage_side/vk.json",
-          "sha256": "94bcb8c12bf5149ba50c9bfb4b113282337d54df453ddbddb2b478220393ac32"
+          "sha256": "2704fa82e72a897d2e1fcadeb4c997d3a7e4a094c9cb79266b8a2f70adaa5867"
         },
         "transcript": {
           "path": "keys/kage_side/transcript.json",
-          "sha256": "4d0100dfe3eeafb23597822a2402d38a6e0244935fad14b38304149814497ee4"
+          "sha256": "59d1b5c0a2f055a35cb67adef09612b25fba07e4f4e881a90f28a7f18c3615f4"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/verifiers/KageSideVerifier.sol",
-          "sha256": "2a9a737ad8bb5cccc13ca5fc5d7d0c208899ad4d1c7bbe3812e96b6e4d3d4459"
+          "sha256": "109a9e6dbc0c6d9c7ac9a74e63745721d120f00449c997005aa6bad05859ad74"
         }
       }
     },
@@ -323,318 +323,318 @@
     "posting": {
       "contract": "PostingVerifier",
       "publicWords": 10,
-      "vkHash": "0x7ae1ca058d08cca9a843d338fb0fc75f91dd32d0c8bc4d94ffebcb328ce81857",
+      "vkHash": "0xe04a8119f8335130d880795ebb1514874e089e0b6b8429053805003d67909b1c",
       "phase1": "phase1radix2m12",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/posting/posting.r1cs",
-          "sha256": "dc72306abc98b806d0b4fa7ff64a6e5106deeb86f3aa01c7586642a9740f3597"
+          "sha256": "a2699bde46220b170ac76713bc927d2afcdb3108ece40e2e3251440a123b15fd"
         },
         "wasm": {
           "path": "build/posting/posting_js/posting.wasm",
-          "sha256": "e37f0fbf39d5828b78f771ce47b920349fe609e0a3c90abf362fae20b4c9ad36"
+          "sha256": "21e10808caa03b162aa96facb8c9c366a08a09d3fe07606aa2ffc0214a4b41ea"
         },
         "params0": {
           "path": "keys/posting/p0.bin",
-          "sha256": "8d29a6dba012a3a9d623682ef1a11312acafd92dc47a24e8d0cc0619b2024562"
+          "sha256": "16278e7dec50b02e82298917d00faa04c49061f035f786174ae5ccaf2126dae9"
         },
         "params1": {
           "path": "keys/posting/p1.bin",
-          "sha256": "a77242a7608b9f6a53d1fd340c82317f1fee58606ced46e4eedd9f6a8a320442"
+          "sha256": "4c89c203b89a3c910a06313594d3185238ceb86c8bfd9542166c67fc239f8eee"
         },
         "params2": {
           "path": "keys/posting/p2.bin",
-          "sha256": "858d406033908ca3671f7d18192ff2127b83c0b90ca62c3ad5f6e59de1e9333a"
+          "sha256": "32becc4e9623fe0294255e60fa4f54e79059c1573bb2ad1ca0a7df76c4a26777"
         },
         "params3": {
           "path": "keys/posting/p3.bin",
-          "sha256": "4708e2ad23bfa350dcd3af8b809fb2b62d48fdcbd206a64f18d46f5b69cff8dc"
+          "sha256": "183932c980592990e2c065feaefa4894b0373290eba7a97b6353a508568cedbe"
         },
         "pk": {
           "path": "keys/posting/pk.bin",
-          "sha256": "c1461578c00655e07027a8588c112a6087a502897e144fd01231c33fdc5b3fcc"
+          "sha256": "c5eec786e2429ecc38e740fe77220d0f3bf6eb4ea0f8e60ad9e8800b312be1ba"
         },
         "vk": {
           "path": "keys/posting/vk.bin",
-          "sha256": "2797385ca53d0d66e63590bb9057456012dca3a6931f56cc63e828a0f841a782"
+          "sha256": "8af0c56c715b2ad054bc35afdfd13d100ff707a4979d7de41fcf57e4d1a4f006"
         },
         "vkJson": {
           "path": "keys/posting/vk.json",
-          "sha256": "f5778d7aa2d813f1f83b0c443e44615c3bfed1ca3d48c2d201aefdd2e9378450"
+          "sha256": "df96f8f2f48e45d33fa0c7d51bd74227158fa2c7c759db537ca16afea77ca2e7"
         },
         "transcript": {
           "path": "keys/posting/transcript.json",
-          "sha256": "4634a4a349854ba01808b249ffc8955c889cc1b8ab65d3eb1a10514c8c9beec6"
+          "sha256": "2048b61a171f8b10c20d77d6860409efde6ef1226aecd133625ed64640223507"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/verifiers/PostingVerifier.sol",
-          "sha256": "b492cbfbf8f3167ffa6653d15d948865d33d18cad9acc5e8527e0e83c584c33b"
+          "sha256": "f8e4d776aaf86e066e086df3846e26cd5998c96701b2d03ea8d18f5578c34b7e"
         }
       }
     },
     "rule_deposit": {
       "contract": "RuleDepositVerifier",
       "publicWords": 12,
-      "vkHash": "0x433c7c5a32c50300a399c4c9918c051455167aa7c9584d64bd079f0395567b32",
+      "vkHash": "0x79bb5abb7aeb3992cb2a1495ad71b16765b76e0772d99734b9dbfe04359fc38b",
       "phase1": "phase1radix2m13",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/rule_deposit/rule_deposit.r1cs",
-          "sha256": "45b297b21e1572fa5bae82735e9d536be3ae6cf5542c087100b470959d3a08a7"
+          "sha256": "52921696cfff8162330a05e375ef425e25bdfb614937bd32c6a5bc3999c383b8"
         },
         "wasm": {
           "path": "build/rule_deposit/rule_deposit_js/rule_deposit.wasm",
-          "sha256": "e0f5f66fb0219ca101972672d1a1d26e9ba9a2651c4b9a2218df644ef0aeab36"
+          "sha256": "bd725d580467bb7f36cdcffc8926a35712b53de648387563ba3352f7d436b88a"
         },
         "params0": {
           "path": "keys/rule_deposit/p0.bin",
-          "sha256": "0edadf6dbc340442df0183e7300dea4f1ad8a120550891c3f601c6f336c56611"
+          "sha256": "be3b79d6b3ffda8279c2cabe6d124d9e0cd9650a3dad7785ab1ad49336c4b6d9"
         },
         "params1": {
           "path": "keys/rule_deposit/p1.bin",
-          "sha256": "a1af20d9aa835498b89599c3e66155c807139c550eed1d109a8003df32618bbd"
+          "sha256": "d19a4a4844900d0d1470e571692d160b3308f74fdf3f0621b29dc1e4c451b563"
         },
         "params2": {
           "path": "keys/rule_deposit/p2.bin",
-          "sha256": "fc9fbd99f2ce3303c1afc36170d20b83cf3055ac49d382d6f0dd4f00b4869472"
+          "sha256": "81791381b8b676e04da096511ca27956a24ce7429b458fcdbe96a1d97f7aa805"
         },
         "params3": {
           "path": "keys/rule_deposit/p3.bin",
-          "sha256": "ac91c233b7b7cabb4d0472338274511a77ffe97aed2132f3169bbf1c3aaec54a"
+          "sha256": "c02f5dc7b30a377f4af7352d45db967538c9d4619068cf9e6bb4ab3a11ef5ffb"
         },
         "pk": {
           "path": "keys/rule_deposit/pk.bin",
-          "sha256": "5628a475ca7c35ddb552fce8f1470711e5a46790925cff647c29c66630324de6"
+          "sha256": "1decf32e81ec32a261672b5a3a3d400a332cacb2a2d99d8984099467c2feb9e4"
         },
         "vk": {
           "path": "keys/rule_deposit/vk.bin",
-          "sha256": "fb361c03618faef9679857e7fe4ece67c3c979767a41dd37084b479a2869a8d8"
+          "sha256": "dbaa2e5fff665881416ef1b1305be7c40c0b3bd97d2204c553cbac10c294495a"
         },
         "vkJson": {
           "path": "keys/rule_deposit/vk.json",
-          "sha256": "c5e6c1d8f44e63df2285400120353c0cc3a3cf62f0c9ea47dcfa7640220eaa33"
+          "sha256": "a4766c0a19b3904478e21d29659c90728dd9473d54702f55e22869a5756932cf"
         },
         "transcript": {
           "path": "keys/rule_deposit/transcript.json",
-          "sha256": "acbb6870a8dcaceace0d984be8f93b3163e47bad90536bc35286c95ef72b0b4b"
+          "sha256": "2f0a32e256e0255c04c0f6a07ad94fe9cad2232b178685a0786cf6ddfb121d49"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/test/rule-examples/RuleDepositVerifier.sol",
-          "sha256": "573c9d41c6f524be33f51dd8e274803fca2efb0922d3600d82f95de09d3708e7"
+          "sha256": "adefa45de6b8a6450f84a2dc9f714652a6744b0e3ad421a57cd9d990878479c8"
         }
       }
     },
     "rule_withdraw": {
       "contract": "RuleWithdrawVerifier",
       "publicWords": 18,
-      "vkHash": "0x13d1defb48be019638d30801de165f801a13757e544ecfd6b381bbf132fbcbe5",
+      "vkHash": "0x264cc351448f0dfb4681970d8e159fed0dc6a6081c2e0beb9b74d8595dba24ed",
       "phase1": "phase1radix2m15",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/rule_withdraw/rule_withdraw.r1cs",
-          "sha256": "c11debe25f58f99f569ea3cecd8cc18452dd99644d5cce28e6d3985135a8706c"
+          "sha256": "aff8c163a47ccfdbda057389391a4c6e739706a73bcfa684399dc2dc8b65c714"
         },
         "wasm": {
           "path": "build/rule_withdraw/rule_withdraw_js/rule_withdraw.wasm",
-          "sha256": "68355078bf457ecb1ef5625de9c7df73cf1c774a5716867871d71cc8651fda64"
+          "sha256": "01045605bd79ce5a8d9142a3bff5afb94acc6686ce342265936269e3f18cf5b1"
         },
         "params0": {
           "path": "keys/rule_withdraw/p0.bin",
-          "sha256": "59fa9ad651b106d3465327316e740712131ac13c837624ab4df2e1d6a85098bc"
+          "sha256": "c31ccbaceb32c850e204e0ce1c12258009f579016aa0ed7b35fbbe8cc9d75cca"
         },
         "params1": {
           "path": "keys/rule_withdraw/p1.bin",
-          "sha256": "fbe86d3a9db4d318ac75fa5f3bc2fb7656190a07babf4a66118377a36dc8bf71"
+          "sha256": "fe7ac76c8f12717058fe6e99c026653d3f95a97ac74b395519c024ef4301ad36"
         },
         "params2": {
           "path": "keys/rule_withdraw/p2.bin",
-          "sha256": "d1cd7396bfc04daeaefa50b485e78a6a5b882e5dab72cc501516a1de94169b58"
+          "sha256": "f4fb2413b6d8613cdb0a4131016105d26015a93fb4681bae8f1cf5df587802be"
         },
         "params3": {
           "path": "keys/rule_withdraw/p3.bin",
-          "sha256": "5789e5598e1720abf9e1b84049075cca47215d1b2ffd5eaf1f6c675bb16591a8"
+          "sha256": "c2c0cafbbccd2ee79450de45548b409731bf25ed355920b9f2fb47f89ae29446"
         },
         "pk": {
           "path": "keys/rule_withdraw/pk.bin",
-          "sha256": "a016059c831726bc2d337a667fc9e2ccfcb9cb50557cb41c5d0f9f7084e7f2e9"
+          "sha256": "4293d6cc6770a28fc832c64307dd8c5a376dc1b6bfcaf8165e7d059e1e216da7"
         },
         "vk": {
           "path": "keys/rule_withdraw/vk.bin",
-          "sha256": "74d217c9bec94af6c7cdf1fa7b8bd8aca57e87a0c3f254fffa5db3b3bf8b5170"
+          "sha256": "234125b6e42bec54a88b22b069f79841fd3015e331322b10cd4d5f561c0856cf"
         },
         "vkJson": {
           "path": "keys/rule_withdraw/vk.json",
-          "sha256": "38ea87c5126c8122cc5870883e19162d1aa8da1136419caf46d18b89aa693479"
+          "sha256": "58a4faf6a0dfcccc1a1d01bb7be5ad23bfb162f02821b660f9ce1b4dda32aa5c"
         },
         "transcript": {
           "path": "keys/rule_withdraw/transcript.json",
-          "sha256": "ac9ea1673a0d02869b75190b49ff74a09e5eafd37693a55277473ca4c9d92117"
+          "sha256": "52017124c3863f591f9a8eafb7d22c4945be050f2ef4e03e0c1551e018bbc15a"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/test/rule-examples/RuleWithdrawVerifier.sol",
-          "sha256": "71a42e5dc45fe22ab85de8ff637f46a3da2c1e79e6386d9e90d04688d9dc03cd"
+          "sha256": "1cc08d4ae3cf7e81e79cb105f179ba9006cd8c88bcb5ef79656d5b797c27ae7c"
         }
       }
     },
     "split": {
       "contract": "SplitVerifier",
       "publicWords": 22,
-      "vkHash": "0x93fb1134dfc6e862ce5d794e2c5a7b4888974a362cfaacf1feba1efff95362d0",
+      "vkHash": "0xd3c13d7af1cf5f4eec3bbec893ecee57b41771884ff4f488e01bf2151bc3e04b",
       "phase1": "phase1radix2m15",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/split/split.r1cs",
-          "sha256": "715647da7ede9166c7ae282cd0d7c2adf34754332e9e9483ffca82f44cb149b2"
+          "sha256": "c49f00c111dc74f245385487553d57bbbce63a8a8762ef9ce8135959507940fd"
         },
         "wasm": {
           "path": "build/split/split_js/split.wasm",
-          "sha256": "aa7c9175bac9d38a7f65b8f906e980c2052ec7e3da4c11d64fefc4129c5adf98"
+          "sha256": "77f74aa5ec6ab211b181a9108121c86e4e68df9829dac22316249c4b40ef73d2"
         },
         "params0": {
           "path": "keys/split/p0.bin",
-          "sha256": "fc9e862610fc0feb89e1c36be89dc78be14915987e662bc2625f990ccca17e99"
+          "sha256": "5b1b94e2157dfd255c73f443636eb63d02aeae7cbc82e192493699caa38af88b"
         },
         "params1": {
           "path": "keys/split/p1.bin",
-          "sha256": "becef3f0542361d069b9b7b56d80a163254a098587ba7765848a7d206f587b44"
+          "sha256": "7823080843bc526a0bdf55f8910a0426d49b85bfedb8cb484670fcc16a3e3bd5"
         },
         "params2": {
           "path": "keys/split/p2.bin",
-          "sha256": "106e33b05541e5d5674e0a51e0829f7b258a90af20670c5fd18c0831b671113e"
+          "sha256": "3c6f9e65007412020774dec775f2a6419a2aa7a6579d05c795806211d38aff00"
         },
         "params3": {
           "path": "keys/split/p3.bin",
-          "sha256": "d550c6644287c55a92add60689f6fdcddbb2bd0d4b3c086fef572c53a58dc3c4"
+          "sha256": "32152fdd4859850580976f5085342f12b14f0f6d62ff34659405a7a8311f3537"
         },
         "pk": {
           "path": "keys/split/pk.bin",
-          "sha256": "c5fd1e014e0d7d381c3e15f1530ec5d53165f5b29ed441d31bdf07ca6e665cc0"
+          "sha256": "d9e910ce2137326a4b8f9653cb3c3f297fef935d1e9a932740b583f3457e763e"
         },
         "vk": {
           "path": "keys/split/vk.bin",
-          "sha256": "bb63dbfef7aa1b42ec7a19037fbc79a79120d23416783849bcc3ac1f84553ce7"
+          "sha256": "9187ec2719be6fdf6e834f253bf6cbfcf86e10cbd4094be9a82d50ddb71cae6c"
         },
         "vkJson": {
           "path": "keys/split/vk.json",
-          "sha256": "41fa416e8d05bb221f16ec3b24c7ea708c2c914803e8cd3320fd6837ccb36086"
+          "sha256": "6f597914e3f0555017d4a36a33e332674a9e753186d56a86e9fd98078aa833fc"
         },
         "transcript": {
           "path": "keys/split/transcript.json",
-          "sha256": "244cd9c1e67ced8f16e400ca66eda098c8282bed42a075281504aa70d9e75db8"
+          "sha256": "aa25a6d9fe9e5b835286dbbd5fabad3264d3f329c9b46aa157516f19c851b435"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/verifiers/SplitVerifier.sol",
-          "sha256": "a9f6735127037d54c59a6048cce503b897e81801526265b2feae2770b1a498b5"
+          "sha256": "f355e8f5f41b7a2c5be1ba0e271086707e38782182807520459b519e61b3a291"
         }
       }
     },
     "transfer": {
       "contract": "TransferVerifier",
       "publicWords": 26,
-      "vkHash": "0xad37181857c9618629487128ca77193ef9bb77eeb5067c3ad821f2f79748d9c6",
+      "vkHash": "0xca7e4bc6a840a4fa6fd91b1e3f7d8ea2e5f56d95807cd58c6959931aebfae847",
       "phase1": "phase1radix2m16",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/transfer/transfer.r1cs",
-          "sha256": "b549a6b6e53b243f716340dca219043ca19308ede810701db643518554089358"
+          "sha256": "a3eb1ab1816cccbf390f9b9cd02364d0b315aa3d5d76faee5d096fea85c7b02f"
         },
         "wasm": {
           "path": "build/transfer/transfer_js/transfer.wasm",
-          "sha256": "b6aaf06eae371eb450fbdd22b4fcdc1a189f1595b444ee8624fea0092037e338"
+          "sha256": "e327d0e6b935e2f5658320b59af7ff4bedc86c1ce500bfc0593ac6ba2cc8fd90"
         },
         "params0": {
           "path": "keys/transfer/p0.bin",
-          "sha256": "4119c0e2fbd363a877e400b6e0fbc2d83b0f689448214bb6f62432ffaf2af529"
+          "sha256": "d1d7d871ac53b3b031dd0ba53db5d24ffc9872fcd6894f53995d15b5fd1d8c7d"
         },
         "params1": {
           "path": "keys/transfer/p1.bin",
-          "sha256": "c6cc2dc36a9fe861ca4c600e20973bf4e4a4283795b4d6a866085696f5fa5bfc"
+          "sha256": "61fe10ee06cf3d40fab7852c98ff71ac559cac84767a8298255e6e147c7c1740"
         },
         "params2": {
           "path": "keys/transfer/p2.bin",
-          "sha256": "343fc2e7689ecbc0e6fb8fd5536f1bf4a4e14d7fe1a1fa8a02a14c2e8a483c39"
+          "sha256": "d7631fbf5301672af7eb42727cbcce54d4d43c2620f4fc3d5ff58873a935f585"
         },
         "params3": {
           "path": "keys/transfer/p3.bin",
-          "sha256": "873c06211287d9850cd3b668272700892f4849919eba0e634b8c1d441c573c58"
+          "sha256": "9a9528d9273fdb5ba2b0f0c76f1dfd862ff79b09db18859707228965b4997584"
         },
         "pk": {
           "path": "keys/transfer/pk.bin",
-          "sha256": "170a5752d6ac3010c75fcdcf09bf590621a3e167e475d44a83dd31b8840eb014"
+          "sha256": "c0d374504aa67dc373b696bf7b86097df12a873fdbc65cc31802e0bcc9d7217f"
         },
         "vk": {
           "path": "keys/transfer/vk.bin",
-          "sha256": "2e51a162f04d1fba1e51ce1e608d9129f010c4e300144cdaf7369bd2cc8ae426"
+          "sha256": "3c260849a6b0495a64111f43278c87b5673bcb5817cdb69332507ab8e34fc5d2"
         },
         "vkJson": {
           "path": "keys/transfer/vk.json",
-          "sha256": "a7cc1c0e20bd50737aa009d7af75b999f3dd11d2c35adbe4017d371abf5d5551"
+          "sha256": "5e8eeee8df924f9ee4f0365335e716266e8cb8cde6c3d25ae67a02287607ab47"
         },
         "transcript": {
           "path": "keys/transfer/transcript.json",
-          "sha256": "21b0bd9a721398a53180e47b7a2e84853164766b090e41e98db7dbd49139a234"
+          "sha256": "24255b682d94dfa379055c94b125c3e5c016e0bda6996adfff765a17dcd5bc3e"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/verifiers/TransferVerifier.sol",
-          "sha256": "192deab95be7352773c8cad4d2fd2196e945516d9d352080c29284a97f2d7490"
+          "sha256": "aa888cfe6a6bc8bdb227464df92716b766788513b7188fd473917951792b35d7"
         }
       }
     },
     "withdraw": {
       "contract": "WithdrawVerifier",
       "publicWords": 18,
-      "vkHash": "0xc87dc91c018f130b070c6deb7a511221312459a477760ce966fefa4d91ed06b8",
+      "vkHash": "0x76a9db2dda2899f8f38b4e821f8149f99c201e2f0af4c2a28d827bf6ae219a0f",
       "phase1": "phase1radix2m15",
       "tamperGate": true,
       "files": {
         "r1cs": {
           "path": "build/withdraw/withdraw.r1cs",
-          "sha256": "b6c144a88594cd77bf9514fe94fbd23467b0813bcc81534fed30bfd406024dea"
+          "sha256": "51049a9a6bdf613c03a22bfa807b3bd48db13fd12effe1ec52553ba76043164d"
         },
         "wasm": {
           "path": "build/withdraw/withdraw_js/withdraw.wasm",
-          "sha256": "b028880bcd744106bec823303fb87dad9b7477e952e07c0b1ce6ff5e865c6c3f"
+          "sha256": "f57cf06f96a6d5db71576a2d17f3bd6c6264181edc40b95e19de71a6cadd3825"
         },
         "params0": {
           "path": "keys/withdraw/p0.bin",
-          "sha256": "60421c40e7c6df02a912013284905ca23c5dbf5aeedbd7b0cab1961e21b619de"
+          "sha256": "b616c18f68ab4ebce7398112b560a0967c447a7d70f8f8890841f0d676c583d0"
         },
         "params1": {
           "path": "keys/withdraw/p1.bin",
-          "sha256": "d62a5bdba7aba58db8faff278926d02f690ee363281dfa9d5145255651d2a004"
+          "sha256": "21adfffad3afd95a6bc57cfc7fcd25470ba8fd37a824a491da6eaace568bef9c"
         },
         "params2": {
           "path": "keys/withdraw/p2.bin",
-          "sha256": "f603b9219813034248d60d0787385ccd78c0968f1eedd89de4f1301777c04275"
+          "sha256": "90a0ce769665d7ff463883c54b7a79056aafdd965ac090573d45898dd7d1f1a9"
         },
         "params3": {
           "path": "keys/withdraw/p3.bin",
-          "sha256": "dc7daff6ee66858607f164e563d2fbed30b5f202bb34b9d439c7ad17bee1f3b3"
+          "sha256": "3b29ec3d198279746f2460f7dbf88f04bd203faa2fd4b691698dfb5ac0eae99a"
         },
         "pk": {
           "path": "keys/withdraw/pk.bin",
-          "sha256": "340aa609569a156d5f1fad65631523c2e1620784424ed14d325a780fa3fb6b41"
+          "sha256": "e956fcda6952cb5a63759b95230768d984201f1f58d9495f29e54fb42f7a11a5"
         },
         "vk": {
           "path": "keys/withdraw/vk.bin",
-          "sha256": "b3139d195b1c326dc80c7c20617bb50e3c6fbbac9d2c28eb12994d90e385b20b"
+          "sha256": "64cb861653e244bcdb8147f261666b26093c504a2d6deecd5babc1de54d8307b"
         },
         "vkJson": {
           "path": "keys/withdraw/vk.json",
-          "sha256": "aa8b78b8c6c5ac1e24b80ad774e2251cdf21d4372a2c99bbec9c335632c24520"
+          "sha256": "c5abfb886935b213a4765a0b7686aa0b799be11381a2907d7cd936a82df6bc22"
         },
         "transcript": {
           "path": "keys/withdraw/transcript.json",
-          "sha256": "7c6afd74a1d08699eeb5d1c576e8eb19fd78caf48ac2e8c926ee21ea8877a80c"
+          "sha256": "0314b5800bac9004d5db3cda5a98c895fa9970d067e685cb4d14ae73548f77db"
         },
         "verifier": {
           "path": "../evm-contracts/contracts/verifiers/WithdrawVerifier.sol",
-          "sha256": "187d517d411d18022954c0528cc88bf814958eb53aabec9fcbe6656d331f9165"
+          "sha256": "3e4ab9faaa90e627e43a1822cdfc062e89d336158c4d61f37a25cb4a34aa0069"
         }
       }
     }

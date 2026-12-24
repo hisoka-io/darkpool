@@ -83,6 +83,7 @@ describe("Group spends end to end with real proofs", function () {
   ): Promise<{ spender: Spender; issued: IssuedAddress }> {
     const key = await groupSpendKey(membership.viewing, rp.addresses.pool, {
       chainId: rp.chainId,
+      pool: rp.addresses.pool,
       d: 0n,
       account: null,
     });
@@ -294,6 +295,7 @@ describe("Group spends end to end with real proofs", function () {
     });
     const key = await groupSpendKey(membership.viewing, rp.addresses.pool, {
       chainId: rp.chainId,
+      pool: rp.addresses.pool,
       d: 0n,
       account: null,
     });
@@ -390,6 +392,7 @@ describe("Group spends end to end with real proofs", function () {
       rp.addresses.pool,
       {
         chainId: rp.chainId,
+        pool: rp.addresses.pool,
         d: 0n,
         account: null,
       },
@@ -416,6 +419,7 @@ describe("Group spends end to end with real proofs", function () {
       rp.addresses.pool,
       {
         chainId: rp.chainId,
+        pool: rp.addresses.pool,
         d: 0n,
         account: null,
       },

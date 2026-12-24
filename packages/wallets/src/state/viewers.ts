@@ -8,7 +8,7 @@
  */
 import { getAddress } from "ethers";
 import { cekFor, unwrapCek } from "../note/cipher.js";
-import { fixedBase } from "../note/grumpkin.js";
+import { fixedBase } from "../note/jubjub.js";
 import type { Note } from "../note/note.js";
 import {
   addressGenerationKey,

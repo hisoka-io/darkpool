@@ -4,7 +4,7 @@
     {
       "label": "value 0, parents 0",
       "note": [
-        "0x1",
+        "0x2",
         "0x1234",
         "0x0",
         "0x68d7e48cfbd00739bbaf335a1e22649ceee884502ce5ec629d6b7a953aea0377",
@@ -15,10 +15,10 @@
         "0x406f735a834a2643ed2bc079b0b3c304ea169ff1e62f79aa0c78414203bb8074"
       ],
       "nk_x": "0x428e68737a3806d6370a0745847ae8af174d1eed309021adeaf879637e702bd3",
-      "core": "0x14360fde48e122696d970ddf16ac21e2782448fc4997ee4328c802a11e3fad7",
-      "leaf": "0x3ded2462b6c11ad845f5e84569c017929f18fde8719f4ed4fd42dd2a91729e29",
+      "core": "0x2799dff4707b108b5b0cca57c9e9f7933ec3003efe477bd752e8508117663a32",
+      "leaf": "0x46c69db8019df7e3e832cf4e849888faa1024b0a3da70a98250c488964bfa7dc",
       "head": [
-        "0x1000000000000000000000000000000000000000000000000000000001234",
+        "0x2000000000000000000000000000000000000000000000000000000001234",
         "0x0",
         "0x68d7e48cfbd00739bbaf335a1e22649ceee884502ce5ec629d6b7a953aea0377",
         "0x62586c2a90d5f94607a77f33a16aef2a12da05c61af73273e43e6a37d999f86b",
@@ -28,7 +28,7 @@
     {
       "label": "value 2^128 - 1, parents 2^64, asset 2^232 - 1, group",
       "note": [
-        "0x1",
+        "0x2",
         "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         "0x1",
         "0x5434a4bf309d00d117f5c4c46354e6e473a9143498ce1a976036238c10c3ea34",
@@ -39,10 +39,10 @@
         "0x71ba417fd2c9ef8cc976e05a3e7ff00e5ebf0ce27563e61dddf0e438aebfb00c"
       ],
       "nk_x": "0x6162959ee90d22f1fca679db798f1bc885ae419a2ff035684cf189dcece6affd",
-      "core": "0x21531a45b5b32bb77acad00cfd19c4ef5c4354af7de5b422cafc127f293f93c6",
-      "leaf": "0x4f377c230c1a2f34db0dd5602139e4dd8db3eed76e16731aa415051747eeff96",
+      "core": "0x6e7929f9c0e902a211238117793452a782e940025aed17cadbf4186c5a16bb93",
+      "leaf": "0x75264997812b098018c8886549ddf0a5eb14d98b8ffadf842b0e2a26c801230",
       "head": [
-        "0x101ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "0x201ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         "0x10000000000000000ffffffffffffffffffffffffffffffff",
         "0x5434a4bf309d00d117f5c4c46354e6e473a9143498ce1a976036238c10c3ea34",
         "0x28dfba1adca38da3ceec9363ce1f0dc0d59f285b0220fd9dfa80d11cf471e29b",
@@ -52,7 +52,7 @@
     {
       "label": "value 2^128 - 1, parents 2^64, asset 2^232 - 1, single",
       "note": [
-        "0x1",
+        "0x2",
         "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         "0x0",
         "0x73d56a50fb8d2e8a123ee0810ef694d6cf8a5d66eb2a0ee4bb37fd456e140a46",
@@ -63,10 +63,10 @@
         "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000"
       ],
       "nk_x": "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
-      "core": "0x51cf14746bafa166020f4735a641252d6205f82689794dd232b1ffd72cf93a3",
-      "leaf": "0x319efdc3c23bb5487241a18134a6c3f8983aeaff554314d37a705e987dd987fe",
+      "core": "0x40a0c4d900bea6f4dffd9988793e15bb5265d27855bb448b5421e4091fa916ab",
+      "leaf": "0x5ddf892af667b03e09bf62f481675654c2b3e1452b1b00b16102b4aacce98991",
       "head": [
-        "0x100ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "0x200ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         "0x10000000000000000ffffffffffffffffffffffffffffffff",
         "0x73d56a50fb8d2e8a123ee0810ef694d6cf8a5d66eb2a0ee4bb37fd456e140a46",
         "0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
@@ -84,7 +84,7 @@
     {
       "label": "join parents",
       "note": [
-        "0x1",
+        "0x2",
         "0x1",
         "0x0",
         "0x479e1dbd7c617e9a39bce4b3b9109754d9a49db7ba326b5ecf35d3ecbcd6ab5d",
@@ -95,10 +95,10 @@
         "0x2a3c24b16acf171dd56c32d38b7d7b22c11eeeb23fdccf6109fe702fcab40986"
       ],
       "nk_x": "0x53ca7f14d2097cd352ab30c56ea029bd6103a36075e594fc49e60fe7f94baff6",
-      "core": "0x6f735b0c0107b8f24696390f8ed6e07b4881931ce4858805665f9ece94528621",
-      "leaf": "0x23149e1426f71fcc093627d4ec5265104dc6f4259d5d7c095275272c66464be3",
+      "core": "0x7c7f1f3122a2c385c0045a8812c85e0cc116af21770430d76c5ca8907991c8e",
+      "leaf": "0x6e7b648b01bc6c99d64aa12c61d7bab384dc613314fed9ef85f3d2f3d61eb5bd",
       "head": [
-        "0x1000000000000000000000000000000000000000000000000000000000001",
+        "0x2000000000000000000000000000000000000000000000000000000000001",
         "0x90000000500000000000000000000000000000001",
         "0x479e1dbd7c617e9a39bce4b3b9109754d9a49db7ba326b5ecf35d3ecbcd6ab5d",
         "0x27c0c9a0576438e6ee83b051b752f5269edf703044933d3faffb5ecebcc4babc",

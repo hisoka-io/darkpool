@@ -1,10 +1,7 @@
 // Browser viability gate. Bundles the note core for a browser target, runs it in headless Chromium, and
 // asserts the note leaf it computes is byte-identical to the one node computes.
 //
-// It exists because "the SDK works in a browser" was an assumption nobody had executed. It does not: the
-// core needs three bundler shims, because `@aztec/foundation` imports node's `util` for `inspect.custom`,
-// reaches `tty` through a logger, and its `poseidon2Hash` is backed by Barretenberg WASM behind
-// `process.env.BB_WASM_PATH`. All three are build-time concerns, none is a code change, and this proves it.
+// The core bundles with no shim, no alias and no injected global; this keeps it so.
 //
 // Two modes. `--bundle-only` stops after the bundle: it needs no browser, runs in about a second, and
 // catches the regression that actually happens (a node-only import creeping into the crypto core, which
@@ -26,8 +23,9 @@ const PKG = join(HERE, "..");
 const require = createRequire(import.meta.url);
 
 // The one fixture. Any drift here is a cross-environment parity break, which is the whole point.
+const NOTE_ENTRY = join(PKG, "dist/note/index.js");
 const NOTE = {
-  noteVersion: 1n,
+  noteVersion: (await import(NOTE_ENTRY)).NOTE_VERSION,
   assetId: 0x1234567890123456789012345678901234567890n,
   noteType: 0n,
   conditionsHash: 0n,
@@ -37,7 +35,9 @@ const NOTE = {
   parents: 0n,
   cMintX: 11n,
 };
-const NOTE_ENTRY = join(PKG, "dist/note/index.js");
+// The fixture's leaf as the circuit model gives it: a stale version in NOTE fails here, in both modes.
+const FIXTURE_LEAF =
+  "23077315608436712707326622693831799332190054664569399811580202988886055660937";
 const noteLiteral = `{ ${Object.entries(NOTE)
   .map(([k, v]) => `${k}: ${v}n`)
   .join(", ")} }`;
@@ -67,7 +67,12 @@ function findChrome() {
 const BUNDLE_ONLY = process.argv.includes("--bundle-only");
 
 async function main() {
-  const expected = BUNDLE_ONLY ? null : await nodeLeaf();
+  const expected = await nodeLeaf();
+  if (expected !== FIXTURE_LEAF) {
+    throw new Error(
+      `browser-smoke: the fixture's leaf is ${expected}, the pinned one is ${FIXTURE_LEAF}`,
+    );
+  }
 
   const esbuild = require("esbuild");
   const dir = await mkdtemp(join(tmpdir(), "howl-browser-smoke-"));
@@ -93,11 +98,6 @@ catch(e){ el.textContent="ERR:"+(e&&e.message?e.message:String(e)); }
     format: "esm",
     outfile: join(dir, "bundle.js"),
     logLevel: "silent",
-    alias: {
-      util: join(PKG, "browser-shims/util.js"),
-      tty: join(PKG, "browser-shims/tty.js"),
-    },
-    inject: [join(PKG, "browser-shims/globals.js")],
   });
 
   if (BUNDLE_ONLY) {
@@ -108,7 +108,6 @@ catch(e){ el.textContent="ERR:"+(e&&e.message?e.message:String(e)); }
     return;
   }
 
-  // COOP/COEP so the page is cross-origin isolated, which is what bb.js checks before using threads.
   const server = createServer((q, s) => {
     const f = join(
       dir,
@@ -120,12 +119,9 @@ catch(e){ el.textContent="ERR:"+(e&&e.message?e.message:String(e)); }
           {
             ".html": "text/html",
             ".js": "text/javascript",
-            ".wasm": "application/wasm",
           }[extname(f)] ?? "application/octet-stream";
         s.writeHead(200, {
           "Content-Type": mime,
-          "Cross-Origin-Opener-Policy": "same-origin",
-          "Cross-Origin-Embedder-Policy": "require-corp",
         });
         s.end(d);
       },

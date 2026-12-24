@@ -2,6 +2,7 @@
   "name": "@hisoka/circuits",
   "version": "1.0.0",
   "private": true,
+  "description": "An earlier design of the circuits in Noir, kept as a second reading. The pool's circuits are in packages/circuits-circom.",
   "author": "hisoka-io",
   "license": "Apache-2.0",
   "scripts": {

@@ -55,6 +55,7 @@ export const SIM_POOL = at(0xb1);
 export const SIM_KEYSTORE = at(0xa5);
 export const SIM_POLICY = at(0xa7);
 export const SIM_QUEUE = at(0xa8);
+const SIM_VERIFIER = at(0xa9);
 export const SIM_TOKEN = at(0xc0);
 export const SIM_START_BLOCK = 10;
 const BLOCK_SECONDS = 12n;
@@ -79,6 +80,8 @@ const VIEWS = new Interface([
   "function balanceOf(address) view returns (uint256)",
   "function approve(address,uint256) returns (bool)",
   "function assetPolicy() view returns (address)",
+  "function verifier(uint256) view returns (address)",
+  "function verify(bytes,bytes32[]) view returns (bool)",
   "function exitQueue() view returns (address)",
   "function paused() view returns (bool)",
   "function ruleOf(address) view returns (tuple(bool allowed, bool denied, bool capped, uint128 depositCap, uint128 poolCap))",
@@ -127,6 +130,8 @@ export class SimChain {
   time = 1_800_000_000n;
   /** While true, sent transactions wait instead of landing. */
   holdTransactions = false;
+  /** While true, the pool's verifiers refuse every proof. */
+  refusesProofs = false;
   readonly pending: { hash: string; from: string; to: string; data: string }[] =
     [];
   /** Every transaction the chain was handed, in order. */
@@ -568,6 +573,10 @@ export class SimChain {
         return result([SIM_POLICY]);
       case "exitQueue":
         return result([SIM_QUEUE]);
+      case "verifier":
+        return result([SIM_VERIFIER]);
+      case "verify":
+        return result([!this.refusesProofs]);
       case "paused":
       case "capsLifted":
         return result([false]);

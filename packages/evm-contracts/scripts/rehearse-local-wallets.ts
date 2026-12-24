@@ -80,6 +80,10 @@ import {
 import {
   assemblePayeePosting,
   assembleSwapSide,
+  AssemblyError,
+  decodeSwapOrder,
+  encodeSwapOrder,
+  SwapOrderDecodeError,
   ownedNullifier,
   selfOutputOf,
   type AssembledSwapSide,
@@ -522,6 +526,15 @@ async function main(): Promise<void> {
       keystore: keystoreView(state),
       input: only("the trader's unspent notes", HowlClient.unspent(state)),
       solver: await decodeAddress(solverText),
+      issued: {
+        highestUsedAddress:
+          state.restored.nextAddress === 0n
+            ? null
+            : state.restored.nextAddress - 1n,
+        accounts: state.restored.keystoreAccounts.map((a) => ({
+          accountId: a.leaf.accountId,
+        })),
+      },
       life: swapWords.keystoreWindow,
     };
   };
@@ -552,10 +565,69 @@ async function main(): Promise<void> {
     },
     feeValue: SWAP.takerFee,
   });
+  // The taker hands the maker its order as one string; the maker reads it for this pool at its own proof time.
+  const venue = { chainId, pool: config.pool };
+  const orderText = await encodeSwapOrder(taker.order, venue);
+  const makerNow = makerReads.view.keystore.currentAt;
+  const orderRefusal = async (
+    text: string,
+    at: { chainId: bigint; pool: string; now: bigint },
+  ): Promise<string> => {
+    try {
+      await decodeSwapOrder(text, at);
+    } catch (error) {
+      if (!(error instanceof SwapOrderDecodeError)) throw error;
+      return error.reason;
+    }
+    return "accepted";
+  };
+  check(
+    "the encoded order read for another pool",
+    await orderRefusal(orderText, {
+      chainId,
+      pool: config.keystore,
+      now: makerNow,
+    }),
+    "WRONG_POOL",
+  );
+  check(
+    "the encoded order read after its expiry",
+    await orderRefusal(orderText, { ...venue, now: taker.order.expiry }),
+    "EXPIRED",
+  );
+  check(
+    "the encoded order with one character changed",
+    await orderRefusal(
+      `${orderText.slice(0, -1)}${orderText.endsWith("q") ? "p" : "q"}`,
+      { ...venue, now: makerNow },
+    ),
+    "CHECKSUM",
+  );
+  check(
+    "a swap side whose solver is the trader's own address",
+    await assembleSwapSide({
+      ...takerReads,
+      solver: (await addressOf(takerPhrase, 0n)).address,
+      spending: await spendingOf(takerPhrase),
+      terms: { role: "taker", order: taker.order },
+      feeValue: SWAP.takerFee,
+    }).then(
+      () => "assembled",
+      (error: unknown) =>
+        error instanceof AssemblyError &&
+        error.message.includes("this wallet's own address")
+          ? "refused as the wallet's own address"
+          : String(error),
+    ),
+    "refused as the wallet's own address",
+  );
   const maker = await assembleSwapSide({
     ...makerReads,
     spending: await spendingOf(makerPhrase),
-    terms: { role: "maker", order: taker.order },
+    terms: {
+      role: "maker",
+      order: await decodeSwapOrder(orderText, { ...venue, now: makerNow }),
+    },
     feeValue: SWAP.makerFee,
   });
   check(
@@ -725,6 +797,7 @@ async function main(): Promise<void> {
   ): Promise<Spender> => {
     const key = await groupSpendKey(membership.viewing, config.pool, {
       chainId,
+      pool: config.pool,
       d: 0n,
       account: null,
     });
@@ -824,6 +897,7 @@ async function main(): Promise<void> {
   }
   const lone = await groupSpendKey(membership.viewing, config.pool, {
     chainId,
+    pool: config.pool,
     d: 0n,
     account: null,
   });
@@ -866,7 +940,12 @@ async function main(): Promise<void> {
     const { viewing } = found.membership;
     const { output: change } = await selfOutputOf(
       viewing,
-      await ownedNullifier(viewing, chainId, found.note, rp.c),
+      await ownedNullifier(
+        viewing,
+        { chainId, pool: config.pool },
+        found.note,
+        rp.c,
+      ),
       0n,
       found.note,
       rp.c,

@@ -203,17 +203,17 @@ describe("AssetEntryPolicy: launch list, caps and roles", function () {
       await policy.allowAsset(asset);
       await policy.setCaps(asset, MAX, 1_000n);
       await token.mint(holder.address, 1_000n);
-      await policy.connect(holder).checkCompletion(asset, 600n);
+      await policy.connect(holder).checkCompletion(asset, 600n, 1);
       await token.mint(holder.address, 1n);
-      await expect(policy.connect(holder).checkCompletion(asset, 600n))
+      await expect(policy.connect(holder).checkCompletion(asset, 600n, 1))
         .to.be.revertedWithCustomError(policy, "EntryCapExceeded")
         .withArgs(asset, 1_000n, 1_001n, 600n);
       await expect(
-        policy.connect(holder).checkCompletion(await other.getAddress(), 1n),
+        policy.connect(holder).checkCompletion(await other.getAddress(), 1n, 1),
       ).to.be.revertedWithCustomError(policy, "EntryNotAllowlisted");
       await policy.denyAsset(asset);
       await expect(
-        policy.connect(holder).checkCompletion(asset, 1n),
+        policy.connect(holder).checkCompletion(asset, 1n, 1),
       ).to.be.revertedWithCustomError(policy, "EntryDenied");
     });
 
@@ -223,11 +223,38 @@ describe("AssetEntryPolicy: launch list, caps and roles", function () {
       await policy.allowAsset(asset);
       await policy.setCaps(asset, 500n, 10_000n);
       await token.mint(holder.address, 500n);
-      await policy.connect(holder).checkCompletion(asset, 500n);
+      await policy.connect(holder).checkCompletion(asset, 500n, 1);
       await token.mint(holder.address, 1n);
-      await expect(policy.connect(holder).checkCompletion(asset, 501n))
+      await expect(policy.connect(holder).checkCompletion(asset, 501n, 1))
         .to.be.revertedWithCustomError(policy, "EntryAboveDepositCap")
         .withArgs(asset, 500n, 501n);
+    });
+
+    it("a completion of more than one core needs the allowlist: refused in denylist mode at any count above one", async function () {
+      const { policy, token, other, holder } =
+        await loadFixture(denylistFixture);
+      const asset = await token.getAddress();
+      await policy.connect(holder).checkCompletion(asset, 1n, 1);
+      for (const cores of [2, 4]) {
+        await expect(policy.connect(holder).checkCompletion(asset, 1n, cores))
+          .to.be.revertedWithCustomError(policy, "CompletionNeedsAllowlist")
+          .withArgs(cores);
+      }
+      await policy.allowAsset(asset);
+      await expect(policy.connect(holder).checkCompletion(asset, 1n, 2))
+        .to.be.revertedWithCustomError(policy, "CompletionNeedsAllowlist")
+        .withArgs(2);
+      await policy.denyAsset(holder.address);
+      await expect(
+        policy.connect(holder).checkCompletion(holder.address, 1n, 2),
+      )
+        .to.be.revertedWithCustomError(policy, "CompletionNeedsAllowlist")
+        .withArgs(2);
+      await policy.setMode(ALLOWLIST);
+      await policy.connect(holder).checkCompletion(asset, 1n, 2);
+      await expect(
+        policy.connect(holder).checkCompletion(await other.getAddress(), 1n, 2),
+      ).to.be.revertedWithCustomError(policy, "EntryNotAllowlisted");
     });
 
     it("refuses a single entry above the pool cap without overflowing", async function () {

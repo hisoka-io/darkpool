@@ -44,8 +44,9 @@ interface IPoolGuards {
     /// @notice Set the Merkle root of the two-share one-time freeze secrets. Governance only (UPGRADER_ROLE).
     function setFreezeKeyRoot(bytes32 keyRoot) external;
 
-    /// @notice The verifier of the compliance_key statement, set at initialize: every new compliance key comes with a
-    ///         proof under it.
+    /// @notice The verifier of the compliance_key statement, the pool's slot CIRCUIT_COMPLIANCE_KEY: every new
+    ///         compliance key comes with a proof under it. Replaced only through the verifier registry, and by nothing
+    ///         once the kernel is frozen.
     function complianceKeyVerifier() external view returns (address);
 
     /// @notice The running or last freeze's end, the earliest next freeze, the power's sunset, and the secrets' root.

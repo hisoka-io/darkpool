@@ -1,5 +1,4 @@
 // The wallet's worker, the way a page writes it. The check hands its node over in the worker's name, so none is built in.
-import "@hisoka/wallet-runtime/shims";
 import {
   networkFor,
   openBrowserWallet,

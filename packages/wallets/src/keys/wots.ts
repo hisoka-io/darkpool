@@ -1,5 +1,5 @@
 import { getBytes, keccak256 } from "ethers";
-import { FR_MODULUS } from "../note/grumpkin.js";
+import { FR_MODULUS } from "../note/jubjub.js";
 
 /**
  * WOTS+ one-time signatures with n = 32 bytes, w = 16, len1 = 64, len2 = 3, len = 67: the chain, base-w and checksum

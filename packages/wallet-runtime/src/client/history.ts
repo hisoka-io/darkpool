@@ -9,7 +9,7 @@ import {
   PoolHistoryError,
   readPoolHistory,
 } from "@hisoka/wallets/state";
-import { DARK_POOL_INTERFACE } from "../abi.js";
+import { DARK_POOL_INTERFACE, EVENT_TOPICS } from "../abi.js";
 import type { RuntimeStore } from "../store/runtimeStore.js";
 import { type PoolConfig, STORED_GRID } from "./config.js";
 import { ClientError } from "./errors.js";
@@ -46,6 +46,8 @@ export interface CheckedHistory {
   readonly saved: { readonly root: bigint; readonly leafCount: number };
   /** Every keystore registration among the rows, by `registrationKey`. */
   readonly registrations: ReadonlyMap<string, RegistrationRow>;
+  /** The block the rows put each spent nullifier in. */
+  readonly spentAt: ReadonlyMap<bigint, number>;
 }
 
 /** Where the rows put a keystore registration. A source can name any block, so whoever relies on the block asks the
@@ -108,8 +110,6 @@ interface ChainFacts {
   readonly keystoreRoot: bigint;
   readonly complianceKey: { readonly x: bigint; readonly y: bigint };
 }
-
-const SAVED = DARK_POOL_INTERFACE.getEvent("CheckpointSaved")?.topicHash;
 
 /** Reads the pool's history from any log source and holds it to the chain: the leaf count and the last saved root at
  *  that block must be the rebuilt tree's, so a source that leaves rows off is caught and not believed. */
@@ -216,12 +216,18 @@ export class CheckedReader {
     // The last root the log says was saved: an older one offered in its place would narrow down which note is spent.
     let logged: ChainLog | undefined;
     const registrations = new Map<string, RegistrationRow>();
+    const spentAt = new Map<bigint, number>();
     const watched: LogSource = {
       getLogs: async (filter) => {
         const rows = await logs.getLogs(filter);
         for (const row of rows) {
-          if (row.topics[0] === SAVED && !(logged && after(logged, row)))
+          if (
+            row.topics[0] === EVENT_TOPICS.CheckpointSaved &&
+            !(logged && after(logged, row))
+          )
             logged = row;
+          if (row.topics[0] === EVENT_TOPICS.NullifierSpent)
+            spentAt.set(BigInt(row.topics[1] ?? 0), row.blockNumber);
           const registration = registrationOf(row);
           if (registration !== null)
             registrations.set(registration.key, registration.at);
@@ -284,6 +290,7 @@ export class CheckedReader {
       tree,
       saved: { root: facts.savedRoot, leafCount: facts.savedLeafCount },
       registrations,
+      spentAt,
     };
   };
 }

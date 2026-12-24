@@ -12,6 +12,9 @@ setup:
 build:
   pnpm exec turbo run build
 
+build-circuits:
+  pnpm --filter @hisoka/circuits-circom run build
+
 rebuild: clean setup build
 
 clean:
@@ -22,7 +25,6 @@ clean:
   rm -rf packages/*/.next
   rm -rf packages/*/artifacts
   rm -rf packages/*/target
-  rm -rf packages/*/src/generated
   rm -rf packages/evm-contracts/typechain-types
   rm -rf packages/evm-contracts/cache
   rm -rf .turbo
@@ -40,11 +42,11 @@ clean-all: clean
 test:
   pnpm exec turbo run test
 
-test-fork:
-  pnpm exec turbo run test:fork --filter=evm-contracts
-
 test-wallets:
   pnpm exec turbo run test --filter=@hisoka/wallets
+
+test-circuits:
+  pnpm --filter @hisoka/circuits-circom run test
 
 # --- QUALITY ---
 lint:
@@ -52,7 +54,7 @@ lint:
   pnpm exec turbo run lint
   @echo "Linting Solidity..."
   cd packages/evm-contracts && pnpm exec solhint 'contracts/**/*.sol'
-  @echo "Linting circuits..."
+  @echo "Linting Noir circuits..."
   cd packages/circuits && nargo fmt --check
 
 circular:

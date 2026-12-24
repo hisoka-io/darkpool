@@ -10,9 +10,9 @@ import {
 import {
   fixedBase,
   FR_MODULUS,
-  GRUMPKIN_ORDER,
+  JUBJUB_ORDER,
   pointFromX,
-} from "../note/grumpkin";
+} from "../note/jubjub";
 import {
   accountOwner,
   addressHandle,
@@ -39,6 +39,7 @@ import {
   changeBlind,
   changeEphemeral,
   depositEphemeral,
+  payeePostingEphemeral,
   incomingViewingKey,
   type IssuedAddress,
   AttemptsLostError,
@@ -208,24 +209,24 @@ describe("payments, change and sent history", () => {
       await changeEphemeral(tx, 0n),
       await changeEphemeral(tx, 1n),
       await paymentEphemeral(other, 0n, bob.address.viewX),
-      await depositEphemeral(payer.fvk, CHAIN, 0n, 0n),
-      await depositEphemeral(payer.fvk, CHAIN, 0n, 1n),
-      await depositEphemeral(payer.fvk, CHAIN, 1n, 0n),
+      await depositEphemeral(payer.fvk, CHAIN, TEST_POOL, 0n, 0n),
+      await depositEphemeral(payer.fvk, CHAIN, TEST_POOL, 0n, 1n),
+      await depositEphemeral(payer.fvk, CHAIN, TEST_POOL, 1n, 0n),
     ];
     expect(new Set(all).size).toBe(all.length);
     expect(() => assertDistinctCeks(all)).not.toThrow();
-    expect(() => assertDistinctCeks([toBob, GRUMPKIN_ORDER - toBob])).toThrow(
+    expect(() => assertDistinctCeks([toBob, JUBJUB_ORDER - toBob])).toThrow(
       /share one CEK/,
     );
     expect(() => assertDistinctCeks([toBob, toBob])).toThrow(/share one CEK/);
     // Unreduced ephemerals: equal or opposite residues modulo the group order share one CEK too.
     for (const twin of [
-      (toBob % GRUMPKIN_ORDER) + GRUMPKIN_ORDER,
-      2n * GRUMPKIN_ORDER - (toBob % GRUMPKIN_ORDER),
+      (toBob % JUBJUB_ORDER) + JUBJUB_ORDER,
+      2n * JUBJUB_ORDER - (toBob % JUBJUB_ORDER),
     ]) {
-      expect(twin).not.toBe(toBob % GRUMPKIN_ORDER);
+      expect(twin).not.toBe(toBob % JUBJUB_ORDER);
       expect(await cekFor(twin, C)).toBe(await cekFor(toBob, C));
-      expect(() => assertDistinctCeks([toBob % GRUMPKIN_ORDER, twin])).toThrow(
+      expect(() => assertDistinctCeks([toBob % JUBJUB_ORDER, twin])).toThrow(
         /share one CEK/,
       );
     }
@@ -233,11 +234,25 @@ describe("payments, change and sent history", () => {
 
   it("a deposit lane and counter on two chains give two ephemerals, so deposits on two chains share no self tag", async () => {
     const { fvk } = await wallet(1n);
-    const here = await depositEphemeral(fvk, CHAIN, 0n, 0n);
-    const there = await depositEphemeral(fvk, CHAIN + 1n, 0n, 0n);
+    const here = await depositEphemeral(fvk, CHAIN, TEST_POOL, 0n, 0n);
+    const there = await depositEphemeral(fvk, CHAIN + 1n, TEST_POOL, 0n, 0n);
     expect(here).not.toBe(there);
     expect((await fixedBase(here)).x).not.toBe((await fixedBase(there)).x);
-    expect(await depositEphemeral(fvk, CHAIN, 0n, 0n)).toBe(here);
+    expect(await depositEphemeral(fvk, CHAIN, TEST_POOL, 0n, 0n)).toBe(here);
+  });
+
+  it("a deposit lane and counter on two pools of one chain give two ephemerals, for deposits and for payee postings", async () => {
+    const { fvk } = await wallet(1n);
+    const other = "0x00000000000000000000000000000000000000b2";
+    for (const derive of [depositEphemeral, payeePostingEphemeral]) {
+      const here = await derive(fvk, CHAIN, TEST_POOL, 0n, 0n);
+      const there = await derive(fvk, CHAIN, other, 0n, 0n);
+      expect(here).not.toBe(there);
+      expect((await fixedBase(here)).x).not.toBe((await fixedBase(there)).x);
+      expect(await derive(fvk, CHAIN, TEST_POOL.toLowerCase(), 0n, 0n)).toBe(
+        here,
+      );
+    }
   });
 
   it("change under the internal key: its ephemeral and account blind come back from the seed", async () => {

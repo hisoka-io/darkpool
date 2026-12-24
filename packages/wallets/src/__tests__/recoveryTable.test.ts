@@ -63,6 +63,7 @@ describe("recovery-word tables of the tiers", () => {
         (
           await spending.recoveryKey(TEST_POOL, {
             chainId: CHAIN,
+            pool: TEST_POOL,
             d: e.d,
             account: e.accountId === null ? null : { accountId: e.accountId },
           })
@@ -71,6 +72,7 @@ describe("recovery-word tables of the tiers", () => {
     const at = (d: bigint, accountId: bigint | null = null, chainId = CHAIN) =>
       ({
         chainId,
+        pool: TEST_POOL,
         d,
         account: accountId === null ? null : { accountId },
       }) as const;

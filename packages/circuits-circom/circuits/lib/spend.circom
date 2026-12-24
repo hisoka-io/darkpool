@@ -100,7 +100,7 @@ template InputKey() {
     shared_x <== shared[0];
 }
 
-// assumes shared_x is InputKey's output for the point whose x is c_mint_x; ensures note[0] = 1, note[5] = owner, note[3] = rule, note[8] = c_mint_x, note[4] < 2^128, index < 2^32, root is the lean root of the note's leaf at index along path, nullifier = H(NF, [shared_x, note[6], index])
+// assumes shared_x is InputKey's output for the point whose x is c_mint_x; ensures note[0] = noteVersion(), note[5] = owner, note[3] = rule, note[8] = c_mint_x, note[4] < 2^128, index < 2^32, root is the lean root of the note's leaf at index along path, nullifier = H(NF, [shared_x, note[6], index])
 template OpenInput() {
     signal input note[9];
     signal input owner;
@@ -112,7 +112,7 @@ template OpenInput() {
     signal output nullifier;
     signal output root;
 
-    note[0] === 1;
+    note[0] === noteVersion();
     note[5] === owner;
     note[3] === rule;
     note[8] === c_mint_x;

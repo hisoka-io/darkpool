@@ -174,7 +174,7 @@ describe("swap side statement layout", () => {
 describe("swap side inputs", () => {
   for (const owner of ["key", "account"] as const)
     it(`expands a trader's scalars and keys as the model does (${owner} owner)`, () => {
-      const v = vector("swap_intent", owner);
+      const v = vector("kage_side", owner);
       const r = new VectorReader(v);
       const spender = r.spender();
       const input = r.input("note_in", "index_in", "path_in");
@@ -398,6 +398,7 @@ describe("a side the wallet assembles", () => {
         view,
         keystore: null,
         solver,
+        issued: { highestUsedAddress: 0n, accounts: [] },
       };
       const taker = await assembleSwapSide({
         ...common,

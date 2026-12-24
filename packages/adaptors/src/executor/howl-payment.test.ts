@@ -1,122 +1,186 @@
 import { describe, expect, it } from "vitest";
+import { AbiCoder, dataLength, getBytes, hexlify } from "ethers";
 import {
-  AbiCoder,
-  concat,
-  type ContractRunner,
-  dataSlice,
-  getBytes,
-  hexlify,
-  id,
-  Interface,
-  keccak256,
-  toUtf8Bytes,
-} from "ethers";
-import { Fr } from "@hisoka/wallets";
+  boundParamsHash,
+  dataHash,
+  feeActionParams,
+  feeIntentHash,
+  FR_MODULUS,
+  withdrawActionParams,
+} from "@hisoka/wallets/note";
+import {
+  CIRCUIT_ID,
+  DEPOSIT_WORDS,
+  JOIN_WORDS,
+  SPLIT_WORDS,
+  type StatementLayout,
+  SWAP_SIDE_WORDS,
+  TRANSFER_WORDS,
+  WITHDRAW_WORDS,
+} from "@hisoka/wallets/tx";
+import {
+  DARK_POOL_INTERFACE,
+  HOWL_PAYMENT_TUPLE,
+  KAGE_SETTLEMENT_INTERFACE,
+  WETH_ROUTER_INTERFACE,
+} from "./abi.js";
 import { buildBundle, encodeBundleExecute } from "./bundle.js";
-import type { BundleCall } from "./types.js";
+import { CHECKPOINT_BASE_GAS, howlCheckpointAction } from "./checkpoint.js";
 import {
   buildHowlPayment,
-  HOWL_PAYMENT_DATA_LENGTH,
-  HOWL_PAYMENT_GAS_LIMIT,
+  decodeHowlPayment,
+  HOWL_PAYMENT_PROFILE,
   HOWL_WITHDRAW_ACTION_GAS_LIMIT,
-  HOWL_WITHDRAW_MULTISIG_PROFILE,
-  HOWL_WITHDRAW_PROFILE,
-  howlMultisigPaymentSource,
+  type HowlFeeRequest,
+  howlPairedFrameGas,
   howlPaymentDataLength,
   howlPaymentGasLimit,
-  howlPaymentIntent,
   howlPaymentSource,
-  howlWithdrawActionGasLimit,
   type HowlPaymentSourceArgs,
-  type HowlWithdrawProof,
+  howlTreeAllowanceGas,
+  howlWithdrawActionGasLimit,
+  type PairedAction,
+  pairedPoolAction,
 } from "./howl-payment.js";
+import type { BoundContext, BoundProof, BundleCall } from "./types.js";
 
-const EXECUTION_ID =
-  "0x1111111111111111111111111111111111111111111111111111111111111111";
+const CHAIN = 31337n;
+const EXECUTION_ID = `0x${"11".repeat(32)}`;
 const ADAPTER = "0x2222222222222222222222222222222222222222";
-const ASSET = "0x3333333333333333333333333333333333333333";
-const PAYMENT_ID =
-  "0x4444444444444444444444444444444444444444444444444444444444444444";
-const OTHER_NOTE =
-  "0x5555555555555555555555555555555555555555555555555555555555555555";
+const TOKEN = "0x3333333333333333333333333333333333333333";
+const FEE_NOTE = `0x${"44".repeat(32)}`;
+const PAIRED_NOTE = `0x${"55".repeat(32)}`;
+const OTHER_NOTE = `0x${"66".repeat(32)}`;
 const EXECUTOR = "0x6666666666666666666666666666666666666666";
 const DARK_POOL = "0x7777777777777777777777777777777777777777";
+const ROUTER = "0x8888888888888888888888888888888888888888";
+const PAYEE = "0x9999999999999999999999999999999999999999";
 const NOTE_VALUE = 100n;
-const FR_MODULUS =
-  0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const ASSET_ID = BigInt(TOKEN) + CHAIN * (1n << 160n);
+const DOMAIN = { chainId: CHAIN, pool: DARK_POOL, adapter: ADAPTER };
+const OPEN: BoundContext = {
+  submitter: ZERO_ADDRESS,
+  expiry: 0n,
+  record: [0n, 0n],
+};
+const ADAPTER_ONLY: BoundContext = {
+  submitter: ADAPTER,
+  expiry: 1_900_000_000n,
+  record: [7n, 9n],
+};
+const ctx = (c: BoundContext) => [c.submitter, c.expiry, [...c.record]];
 
 function word(value: bigint | string): string {
   return `0x${BigInt(value).toString(16).padStart(64, "0")}`;
 }
 
-function flagRunner(
-  answer: () => Promise<string>,
-  reads: string[] = [],
-): ContractRunner {
-  return {
-    provider: null,
-    call: (tx) => {
-      reads.push(`${String(tx.to)}:${String(tx.data)}`);
-      return answer();
-    },
-  };
-}
-
-const standardAdapter = () => flagRunner(() => Promise.resolve(word(0n)));
-const multisigAdapter = () => flagRunner(() => Promise.resolve(word(1n)));
-
-function withdrawProof(overrides: Record<number, string>): HowlWithdrawProof {
-  const publicInputs = Array<string>(17).fill(word(0n));
+function statement(
+  layout: StatementLayout,
+  overrides: Record<number, string> = {},
+): string[] {
+  const publicInputs = Array<string>(layout.length).fill(word(0n));
   for (const [index, value] of Object.entries(overrides)) {
     publicInputs[Number(index)] = value;
   }
-  return { proof: new Uint8Array([1, 2, 3]), publicInputs };
+  return publicInputs;
 }
 
-function feeProof(amount: bigint, recipient: string, intentHash: Fr) {
-  return withdrawProof({
-    0: word(amount),
-    1: word(recipient),
-    2: intentHash.toString(),
-    5: PAYMENT_ID,
-    7: word(ASSET),
-  });
+function withdrawBound(
+  context: BoundContext,
+  actionParams: string,
+  pool = DARK_POOL,
+): string {
+  return word(
+    boundParamsHash({
+      chainId: CHAIN,
+      pool,
+      circuitId: CIRCUIT_ID.withdraw,
+      submitter: context.submitter,
+      expiry: context.expiry,
+      actionParams,
+      dataHash: dataHash([context.record[0], context.record[1]]),
+    }),
+  );
 }
 
-function source(
-  prove: (
-    amount: bigint,
-    recipient: string,
-    intentHash: Fr,
-  ) => HowlWithdrawProof = feeProof,
-) {
+const PROOF = hexlify(new Uint8Array(HOWL_PAYMENT_PROFILE.proofBytes).fill(7));
+
+function poolCall(name: string, layout: StatementLayout, nullifiers: string[]) {
+  const pi = statement(
+    layout,
+    Object.fromEntries(layout.nullifiers.map((w, i) => [w, nullifiers[i]!])),
+  );
+  pi[0] = word(0xb0n);
+  const args: unknown[] = [PROOF, pi, ctx(OPEN)];
+  if (name === "withdraw" || name === "withdrawFee") args.push(word(0n));
+  if (name === "withdrawToAdaptor")
+    args.push(["0x", [[1n, ASSET_ID, 0n]], ZERO_ADDRESS, 0n], []);
+  return { pi, call: DARK_POOL_INTERFACE.encodeFunctionData(name, args) };
+}
+
+const pairedTransfer = (nullifier = PAIRED_NOTE): PairedAction =>
+  pairedPoolAction(
+    DARK_POOL,
+    poolCall("privateTransfer", TRANSFER_WORDS, [nullifier]).call,
+  );
+
+function feeProof(
+  request: HowlFeeRequest,
+  context: BoundContext = ADAPTER_ONLY,
+  overrides: Record<number, string> = {},
+): BoundProof {
+  const intent = feeIntentHash(
+    request.paired.boundHash,
+    request.paired.key,
+    request.paired.paymentId,
+  );
+  return {
+    proof: PROOF,
+    publicInputs: statement(WITHDRAW_WORDS, {
+      0: withdrawBound(context, feeActionParams(request.adapter, intent)),
+      [WITHDRAW_WORDS.recipient]: word(request.adapter),
+      [WITHDRAW_WORDS.value]: word(request.amount),
+      [WITHDRAW_WORDS.nullifier]: FEE_NOTE,
+      [WITHDRAW_WORDS.assetId]: word(ASSET_ID),
+      ...overrides,
+    }),
+    context,
+  };
+}
+
+const request = (paired: PairedAction, amount = 40n): HowlFeeRequest => ({
+  amount,
+  adapter: ADAPTER,
+  paired: {
+    boundHash: paired.boundHash,
+    key: paired.key,
+    paymentId: EXECUTION_ID,
+    spends: [paired.key],
+  },
+});
+
+function source(overrides: Partial<HowlPaymentSourceArgs> = {}) {
   return howlPaymentSource({
-    adapter: ADAPTER,
-    runner: standardAdapter(),
-    feeAsset: ASSET,
-    feeNoteNullifier: PAYMENT_ID,
+    ...DOMAIN,
+    feeAsset: TOKEN,
+    feeNoteNullifier: FEE_NOTE,
     feeNoteValue: NOTE_VALUE,
-    proveFeeWithdraw: (amount, recipient, intentHash) =>
-      Promise.resolve(prove(amount, recipient, intentHash)),
+    paired: pairedTransfer(),
+    proveFeeWithdraw: (fee) => Promise.resolve(feeProof(fee)),
+    ...overrides,
   });
 }
 
 const paymentRequest = {
   executionId: getBytes(EXECUTION_ID),
   amount: 40n,
-  feeAsset: ASSET,
+  feeAsset: TOKEN,
 };
 
-const withdrawIface = new Interface([
-  "function withdraw(bytes proof, bytes32[] publicInputs)",
-  "function withdrawMultisig(bytes proof, bytes32[] publicInputs)",
-  "function deposit(bytes proof, bytes32[] publicInputs)",
-]);
-
-function boundCall(data: string): BundleCall {
+function boundCall(data: string, target = DARK_POOL): BundleCall {
   return {
-    target: DARK_POOL,
+    target,
     data,
     value: 0n,
     requireSuccess: true,
@@ -127,704 +191,700 @@ function boundCall(data: string): BundleCall {
   };
 }
 
-function bundleAction(
-  nullifier: string,
-  calls: readonly string[] = [],
-): Uint8Array {
+function bundleCall(nullifier: string, calls: readonly string[] = []): string {
   const bundle = buildBundle(
-    { chainId: 31337n, executor: EXECUTOR, darkPool: DARK_POOL },
-    calls.map(boundCall),
+    { chainId: CHAIN, executor: EXECUTOR, darkPool: DARK_POOL },
+    calls.map((c) => boundCall(c)),
     1893456000n,
-    [ASSET],
+    [TOKEN],
     [],
   );
-  return getBytes(
-    encodeBundleExecute(
-      bundle,
-      withdrawProof({
-        1: word(EXECUTOR),
-        2: bundle.intentHash.toString(),
-        5: nullifier,
-      }),
-    ),
-  );
+  return encodeBundleExecute(bundle, {
+    proof: PROOF,
+    publicInputs: statement(WITHDRAW_WORDS, {
+      0: withdrawBound(
+        OPEN,
+        withdrawActionParams(EXECUTOR, bundle.intentHash.toString()),
+      ),
+      [WITHDRAW_WORDS.recipient]: word(EXECUTOR),
+      [WITHDRAW_WORDS.nullifier]: nullifier,
+    }),
+    context: OPEN,
+  });
 }
 
-function withdrawAction(nullifier: string): Uint8Array {
-  const proof = withdrawProof({ 5: nullifier });
-  return getBytes(
-    withdrawIface.encodeFunctionData("withdraw", [
-      proof.proof,
-      proof.publicInputs,
-    ]),
-  );
+function sidesCall(
+  iface: typeof DARK_POOL_INTERFACE,
+  name: string,
+  nullifiers: [string, string],
+): string {
+  const side = (nullifier: string, bound: bigint) => {
+    const pi = statement(SWAP_SIDE_WORDS, {
+      0: word(bound),
+      [SWAP_SIDE_WORDS.nullifiers[0]]: nullifier,
+    });
+    return name === "settleSwap" ? [PROOF, pi, 0n, [0n, 0n]] : [PROOF, pi];
+  };
+  return iface.encodeFunctionData(name, [
+    side(nullifiers[0], 0xa1n),
+    side(nullifiers[1], 0xa2n),
+  ]);
+}
+
+/** Every call that makes the pool spend `nullifier`, by name. */
+function spendsOf(nullifier: string): [string, string][] {
+  const routerPi = statement(WITHDRAW_WORDS, {
+    [WITHDRAW_WORDS.nullifier]: nullifier,
+  });
+  return [
+    ["withdraw", poolCall("withdraw", WITHDRAW_WORDS, [nullifier]).call],
+    ["withdrawFee", poolCall("withdrawFee", WITHDRAW_WORDS, [nullifier]).call],
+    [
+      "withdrawToAdaptor",
+      poolCall("withdrawToAdaptor", WITHDRAW_WORDS, [nullifier]).call,
+    ],
+    [
+      "privateTransfer",
+      poolCall("privateTransfer", TRANSFER_WORDS, [nullifier]).call,
+    ],
+    ["split", poolCall("split", SPLIT_WORDS, [nullifier]).call],
+    [
+      "join (first)",
+      poolCall("join", JOIN_WORDS, [nullifier, OTHER_NOTE]).call,
+    ],
+    [
+      "join (second)",
+      poolCall("join", JOIN_WORDS, [OTHER_NOTE, nullifier]).call,
+    ],
+    [
+      "settlePair (first side)",
+      sidesCall(DARK_POOL_INTERFACE, "settlePair", [nullifier, OTHER_NOTE]),
+    ],
+    [
+      "settlePair (second side)",
+      sidesCall(DARK_POOL_INTERFACE, "settlePair", [OTHER_NOTE, nullifier]),
+    ],
+    [
+      "settleSwap (taker)",
+      sidesCall(KAGE_SETTLEMENT_INTERFACE, "settleSwap", [
+        nullifier,
+        OTHER_NOTE,
+      ]),
+    ],
+    [
+      "settleSwap (maker)",
+      sidesCall(KAGE_SETTLEMENT_INTERFACE, "settleSwap", [
+        OTHER_NOTE,
+        nullifier,
+      ]),
+    ],
+    [
+      "withdrawETH",
+      WETH_ROUTER_INTERFACE.encodeFunctionData("withdrawETH", [
+        PROOF,
+        routerPi,
+        ctx(OPEN),
+        PAYEE,
+      ]),
+    ],
+    ["bundle execute", bundleCall(nullifier)],
+    [
+      "a bundle's bound call",
+      bundleCall(OTHER_NOTE, [
+        poolCall("withdraw", WITHDRAW_WORDS, [nullifier]).call,
+      ]),
+    ],
+  ];
 }
 
 describe("Howl Nox payment builder", () => {
-  it("matches the raw domain-label plus execution-id reduction", () => {
-    const expected =
-      BigInt(
-        keccak256(
-          concat([toUtf8Bytes("hisoka.nox.howl-payment"), EXECUTION_ID]),
-        ),
-      ) % FR_MODULUS;
-    expect(howlPaymentIntent(EXECUTION_ID).toBigInt()).toBe(expected);
-  });
-
-  it("extracts and encodes only an exactly bound withdraw proof", () => {
-    const inputs = Array<string>(17).fill(
-      "0x0000000000000000000000000000000000000000000000000000000000000000",
+  it("encodes the Payment the adapter decodes, for a fee bound to the execution and the paired action", () => {
+    const paired = pairedTransfer();
+    const fee = feeProof(request(paired));
+    const payment = buildHowlPayment(EXECUTION_ID, DOMAIN, paired, fee);
+    expect(payment.nullifier).toBe(FEE_NOTE);
+    expect(payment.feeAsset).toBe(TOKEN);
+    expect(payment.amount).toBe(40n);
+    expect(payment.intentHash).toBe(
+      feeIntentHash(paired.boundHash, paired.key, EXECUTION_ID),
     );
-    inputs[0] = `0x${40n.toString(16).padStart(64, "0")}`;
-    inputs[1] = `0x${BigInt(ADAPTER).toString(16).padStart(64, "0")}`;
-    inputs[2] = howlPaymentIntent(EXECUTION_ID).toString();
-    inputs[5] = PAYMENT_ID;
-    inputs[7] = `0x${BigInt(ASSET).toString(16).padStart(64, "0")}`;
-    const proof = new Uint8Array([1, 2, 3]);
-
-    const built = buildHowlPayment(EXECUTION_ID, ADAPTER, {
-      proof,
-      publicInputs: inputs,
+    const [decoded] = AbiCoder.defaultAbiCoder().decode(
+      [HOWL_PAYMENT_TUPLE],
+      payment.paymentData,
+    );
+    expect(decoded.pairedTarget).toBe(DARK_POOL);
+    expect(decoded.pairedCall).toBe(paired.call);
+    expect(decoded.pairedBoundHash).toBe(paired.boundHash);
+    expect(decoded.pairedKey).toBe(BigInt(PAIRED_NOTE));
+    expect(decoded.proof).toBe(PROOF);
+    expect([...decoded.publicInputs]).toEqual(fee.publicInputs);
+    expect(decoded.ctx.submitter).toBe(ADAPTER);
+    expect(decoded.ctx.expiry).toBe(ADAPTER_ONLY.expiry);
+    expect([...decoded.ctx.record]).toEqual([7n, 9n]);
+    expect(decodeHowlPayment(payment.paymentData)).toEqual({
+      paired,
+      fee: {
+        proof: PROOF,
+        publicInputs: fee.publicInputs,
+        context: ADAPTER_ONLY,
+      },
     });
-    expect(built.nullifier).toBe(PAYMENT_ID);
-    expect(built.feeAsset).toBe(ASSET);
-    expect(built.amount).toBe(40n);
-    expect(built.intentHash.toString()).toBe(inputs[2]);
-    const decoded = AbiCoder.defaultAbiCoder().decode(
-      ["bytes", "bytes32[]"],
-      built.paymentData,
+    expect(dataLength(payment.paymentData)).toBe(
+      howlPaymentDataLength(
+        dataLength(paired.call),
+        HOWL_PAYMENT_PROFILE.proofBytes,
+      ),
     );
-    expect(getBytes(decoded[0])).toEqual(proof);
-    expect([...decoded[1]]).toEqual(inputs);
   });
 
-  it("rejects a proof bound to a different execution", () => {
-    const inputs = Array<string>(17).fill(
-      "0x0000000000000000000000000000000000000000000000000000000000000000",
+  it("refuses a fee the adapter would refuse", () => {
+    const paired = pairedTransfer();
+    const build = (fee: BoundProof, execution = EXECUTION_ID, p = paired) =>
+      buildHowlPayment(execution, DOMAIN, p, fee);
+    const good = feeProof(request(paired));
+    expect(() => build(good, `0x${"12".repeat(32)}`)).toThrow(
+      /not bound to this execution and paired action/,
     );
-    inputs[0] = `0x${40n.toString(16).padStart(64, "0")}`;
-    inputs[1] = `0x${BigInt(ADAPTER).toString(16).padStart(64, "0")}`;
-    inputs[2] = `0x${1n.toString(16).padStart(64, "0")}`;
-    inputs[5] = PAYMENT_ID;
-    inputs[7] = `0x${BigInt(ASSET).toString(16).padStart(64, "0")}`;
+    expect(() => build(good, EXECUTION_ID, pairedTransfer(OTHER_NOTE))).toThrow(
+      /not bound to this execution and paired action/,
+    );
+    expect(() => build({ ...good, context: OPEN })).toThrow(
+      /not bound to this execution and paired action/,
+    );
     expect(() =>
-      buildHowlPayment(EXECUTION_ID, ADAPTER, {
-        proof: new Uint8Array([1]),
-        publicInputs: inputs,
+      buildHowlPayment(
+        EXECUTION_ID,
+        { ...DOMAIN, pool: EXECUTOR },
+        paired,
+        good,
+      ),
+    ).toThrow(/not bound to this execution and paired action/);
+    expect(() =>
+      buildHowlPayment(EXECUTION_ID, { ...DOMAIN, chainId: 1n }, paired, good),
+    ).toThrow(/not an ERC-20 of chain 1/);
+    const withdrawDomain = feeProof(request(paired), ADAPTER_ONLY, {
+      0: withdrawBound(
+        ADAPTER_ONLY,
+        withdrawActionParams(
+          ADAPTER,
+          feeIntentHash(paired.boundHash, paired.key, EXECUTION_ID),
+        ),
+      ),
+    });
+    expect(() => build(withdrawDomain)).toThrow(
+      /not bound to this execution and paired action/,
+    );
+    const override = (o: Record<number, string>) =>
+      feeProof(request(paired), ADAPTER_ONLY, o);
+    expect(() =>
+      build(override({ [WITHDRAW_WORDS.recipient]: word(EXECUTOR) })),
+    ).toThrow(/recipient is not the payment adapter/);
+    expect(() =>
+      build(override({ [WITHDRAW_WORDS.nullifier]: word(0n) })),
+    ).toThrow(/zero nullifier/);
+    expect(() => build(override({ [WITHDRAW_WORDS.value]: word(0n) }))).toThrow(
+      /amount must be positive/,
+    );
+    expect(() =>
+      build(
+        override({ [WITHDRAW_WORDS.assetId]: word(ASSET_ID + (1n << 224n)) }),
+      ),
+    ).toThrow(/not an ERC-20 of chain/);
+    expect(() =>
+      build({ ...good, publicInputs: good.publicInputs.slice(1) }),
+    ).toThrow(`requires ${WITHDRAW_WORDS.length} public inputs, got 17`);
+    expect(() =>
+      build({
+        ...good,
+        publicInputs: good.publicInputs.map((w, i) => (i === 3 ? "0x01" : w)),
       }),
-    ).toThrow(/intent/);
+    ).toThrow(/public input 3 must be exactly 32 bytes/);
+    expect(() => build(good, "0x1234")).toThrow(/exactly 32 bytes/);
+    expect(() =>
+      build(good, EXECUTION_ID, { ...paired, key: FR_MODULUS }),
+    ).toThrow(/paired action cannot be bound/);
+    expect(() => decodeHowlPayment("0x1234")).toThrow(
+      /does not decode as a Payment/,
+    );
+  });
+});
+
+describe("Howl paired action", () => {
+  it("reads the bound hash and the pairing key of each pool action from its calldata", () => {
+    for (const [name, layout] of [
+      ["withdraw", WITHDRAW_WORDS],
+      ["withdrawToAdaptor", WITHDRAW_WORDS],
+      ["privateTransfer", TRANSFER_WORDS],
+      ["split", SPLIT_WORDS],
+      ["join", JOIN_WORDS],
+    ] as const) {
+      const { call, pi } = poolCall(name, layout, [PAIRED_NOTE, OTHER_NOTE]);
+      expect(pairedPoolAction(DARK_POOL, call), name).toEqual({
+        target: DARK_POOL,
+        call,
+        boundHash: BigInt(pi[0]!),
+        key: BigInt(PAIRED_NOTE),
+      });
+    }
+    const leaf = word(0x1eafn);
+    const deposit = statement(DEPOSIT_WORDS, {
+      0: word(0xd0n),
+      [DEPOSIT_WORDS.leaf]: leaf,
+    });
+    for (const call of [
+      DARK_POOL_INTERFACE.encodeFunctionData("deposit", [
+        PROOF,
+        deposit,
+        ctx(OPEN),
+      ]),
+      WETH_ROUTER_INTERFACE.encodeFunctionData("depositETH", [
+        PROOF,
+        deposit,
+        ctx(OPEN),
+      ]),
+    ]) {
+      const paired = pairedPoolAction(ROUTER, call);
+      expect(paired.boundHash).toBe(0xd0n);
+      expect(paired.key).toBe(BigInt(leaf));
+    }
+    const swap = pairedPoolAction(
+      ROUTER,
+      sidesCall(KAGE_SETTLEMENT_INTERFACE, "settleSwap", [
+        PAIRED_NOTE,
+        OTHER_NOTE,
+      ]),
+    );
+    expect(swap.boundHash).toBe(0xa1n);
+    expect(swap.key).toBe(BigInt(PAIRED_NOTE));
+    const bundle = pairedPoolAction(EXECUTOR, bundleCall(PAIRED_NOTE));
+    expect(bundle.key).toBe(BigInt(PAIRED_NOTE));
+  });
+
+  it("refuses a call it cannot read a pairing from", () => {
+    expect(() => pairedPoolAction(DARK_POOL, "0x")).toThrow(/has no selector/);
+    expect(() => pairedPoolAction(DARK_POOL, "0xdeadbeef")).toThrow(
+      /0xdeadbeef is not a pool action/,
+    );
+    expect(() =>
+      pairedPoolAction(
+        DARK_POOL,
+        DARK_POOL_INTERFACE.encodeFunctionData("checkpoint"),
+      ),
+    ).toThrow(/is not a pool action/);
+    expect(() =>
+      pairedPoolAction(
+        EXECUTOR,
+        bundleCall(PAIRED_NOTE, [
+          poolCall("withdraw", WITHDRAW_WORDS, [OTHER_NOTE]).call,
+        ]),
+      ),
+    ).toThrow(/bound calls reach the pool again/);
+    expect(() =>
+      pairedPoolAction(
+        DARK_POOL,
+        DARK_POOL_INTERFACE.encodeFunctionData("settle", [PROOF, []]),
+      ),
+    ).toThrow(/module settlement/);
+    // The pool pairs a fee with a completed posting, not with the bundle's withdraw before it.
+    const completion = DARK_POOL_INTERFACE.encodeFunctionData(
+      "completePosting",
+      [[1n, ASSET_ID, 0n, PAYEE, 0n], 5n, [PROOF, [word(1n)], ctx(OPEN)]],
+    );
+    expect(() =>
+      pairedPoolAction(EXECUTOR, bundleCall(PAIRED_NOTE, [completion])),
+    ).toThrow(/bound calls reach the pool again/);
+    expect(() => pairedPoolAction(DARK_POOL, completion)).toThrow(
+      /is not a pool action this package can read a pairing from/,
+    );
+    const short = DARK_POOL_INTERFACE.encodeFunctionData("privateTransfer", [
+      PROOF,
+      statement(TRANSFER_WORDS).slice(2),
+      ctx(OPEN),
+    ]);
+    expect(() => pairedPoolAction(DARK_POOL, short)).toThrow(
+      `requires ${TRANSFER_WORDS.length} public inputs, got 24`,
+    );
   });
 });
 
 describe("Howl Nox payment source", () => {
-  it("exposes a fresh random payment ID, never the fee note nullifier, and the default payment gas limit", () => {
-    const payment = source();
-    expect(payment.paymentId).toHaveLength(32);
-    expect(hexlify(payment.paymentId)).not.toBe(PAYMENT_ID);
-    expect(payment.paymentId.some((b) => b !== 0)).toBe(true);
-    expect(hexlify(source().paymentId)).not.toBe(hexlify(payment.paymentId));
-    expect(payment.adapter).toBe(ADAPTER);
-    expect(payment.feeAsset).toBe(ASSET);
-    expect(payment.gasLimit).toBe(HOWL_PAYMENT_GAS_LIMIT);
+  it("exposes a fresh random payment ID, never the fee note nullifier", () => {
+    const first = source();
+    const second = source();
+    expect(first.paymentId).toHaveLength(32);
+    expect(hexlify(first.paymentId)).not.toBe(FEE_NOTE);
+    expect(hexlify(first.paymentId)).not.toBe(hexlify(second.paymentId));
+    expect(first.adapter).toBe(ADAPTER);
+    expect(first.feeAsset).toBe(TOKEN);
   });
 
-  it("pins the Howl gas limits", () => {
-    expect(HOWL_PAYMENT_GAS_LIMIT).toBe(1_977_800n);
-    expect(HOWL_WITHDRAW_ACTION_GAS_LIMIT).toBe(1_977_600n);
-  });
-
-  it("proves the quoted amount to the adapter under the execution intent", async () => {
-    const calls: [bigint, string, string][] = [];
-    const payment = source((amount, recipient, intentHash) => {
-      calls.push([amount, recipient, intentHash.toString()]);
-      return feeProof(amount, recipient, intentHash);
-    });
-    const paymentData = await payment.buildPaymentData(paymentRequest);
-    expect(calls).toEqual([
-      [40n, ADAPTER, howlPaymentIntent(EXECUTION_ID).toString()],
-    ]);
-    const decoded = AbiCoder.defaultAbiCoder().decode(
-      ["bytes", "bytes32[]"],
-      paymentData,
-    );
-    expect(decoded[1][0]).toBe(word(40n));
-    expect(decoded[1][5]).toBe(PAYMENT_ID);
-  });
-
-  it("declares the encoded size of a fee withdraw with a full-size proof", async () => {
-    const payment = source((amount, recipient, intentHash) => ({
-      ...feeProof(amount, recipient, intentHash),
-      proof: new Uint8Array(512).fill(7),
-    }));
-    expect(HOWL_PAYMENT_DATA_LENGTH).toBe(1_184);
-    expect(payment.paymentDataLength).toBe(HOWL_PAYMENT_DATA_LENGTH);
-    expect(await payment.buildPaymentData(paymentRequest)).toHaveLength(
-      HOWL_PAYMENT_DATA_LENGTH,
-    );
-  });
-
-  it("refuses a fee above the note value before proving", async () => {
-    let proved = false;
-    const payment = source((amount, recipient, intentHash) => {
-      proved = true;
-      return feeProof(amount, recipient, intentHash);
-    });
-    await expect(
-      payment.buildPaymentData({ ...paymentRequest, amount: NOTE_VALUE + 1n }),
-    ).rejects.toThrow(/exceeds the fee note value/);
-    expect(proved).toBe(false);
-  });
-
-  it("refuses a quote in another fee asset before proving", async () => {
-    await expect(
-      source().buildPaymentData({ ...paymentRequest, feeAsset: ADAPTER }),
-    ).rejects.toThrow(/is not the fee note asset/);
-  });
-
-  it("rejects a proof that spends a different note", async () => {
-    const payment = source((amount, recipient, intentHash) => ({
-      ...feeProof(amount, recipient, intentHash),
-      publicInputs: feeProof(amount, recipient, intentHash).publicInputs.map(
-        (input, index) => (index === 5 ? OTHER_NOTE : input),
-      ),
-    }));
-    await expect(payment.buildPaymentData(paymentRequest)).rejects.toThrow(
-      /different note/,
-    );
-  });
-
-  it("rejects a proof for a different amount", async () => {
-    const payment = source((amount, recipient, intentHash) =>
-      feeProof(amount - 1n, recipient, intentHash),
-    );
-    await expect(payment.buildPaymentData(paymentRequest)).rejects.toThrow(
-      /pays 39, quoted fee is 40/,
-    );
-  });
-
-  it("rejects a proof in a different asset", async () => {
-    const payment = source((amount, recipient, intentHash) => ({
-      ...feeProof(amount, recipient, intentHash),
-      publicInputs: feeProof(amount, recipient, intentHash).publicInputs.map(
-        (input, index) => (index === 7 ? word(EXECUTOR) : input),
-      ),
-    }));
-    await expect(payment.buildPaymentData(paymentRequest)).rejects.toThrow(
-      /quoted fee asset/,
-    );
-  });
-
-  it("rejects a malformed or zero fee note", () => {
-    const build = (feeNoteNullifier: string, feeNoteValue: bigint) => () =>
-      howlPaymentSource({
-        adapter: ADAPTER,
-        runner: standardAdapter(),
-        feeAsset: ASSET,
-        feeNoteNullifier,
-        feeNoteValue,
-        proveFeeWithdraw: (amount, recipient, intentHash) =>
-          Promise.resolve(feeProof(amount, recipient, intentHash)),
-      });
-    expect(build("0x1234", NOTE_VALUE)).toThrow(/nullifier/);
-    expect(build(word(0n), NOTE_VALUE)).toThrow(/nullifier/);
-    expect(build(PAYMENT_ID, 0n)).toThrow(/value must be positive/);
-  });
-
-  it("vetoes a withdraw action that spends the fee note", () => {
-    const payment = source();
-    expect(() =>
-      payment.checkAction({ data: withdrawAction(PAYMENT_ID) }),
-    ).toThrow(/spends the fee note/);
-    expect(() =>
-      payment.checkAction({
-        data: withdrawAction(PAYMENT_ID.toUpperCase().replace("0X", "0x")),
-      }),
-    ).toThrow(/spends the fee note/);
-  });
-
-  it("vetoes a bundle whose withdraw spends the fee note", () => {
-    expect(() =>
-      source().checkAction({ data: bundleAction(PAYMENT_ID) }),
-    ).toThrow(/spends the fee note/);
-  });
-
-  it("vetoes a withdraw-carrying action whose public inputs do not decode", () => {
-    const payment = source();
-    const selector = withdrawAction(OTHER_NOTE).slice(0, 4);
-    expect(() => payment.checkAction({ data: selector })).toThrow(
-      /do not decode/,
-    );
-    const short = withdrawIface.encodeFunctionData("withdraw", [
-      "0x01",
-      [PAYMENT_ID],
-    ]);
-    expect(() => payment.checkAction({ data: getBytes(short) })).toThrow(
-      /requires 17 public inputs/,
-    );
-  });
-
-  it("passes actions that spend another note or carry no withdraw", () => {
-    const payment = source();
-    payment.checkAction({ data: withdrawAction(OTHER_NOTE) });
-    payment.checkAction({ data: bundleAction(OTHER_NOTE) });
-    payment.checkAction({ data: new Uint8Array() });
-    payment.checkAction({ data: new Uint8Array([0xde, 0xad]) });
-    const proof = withdrawProof({ 5: PAYMENT_ID });
-    payment.checkAction({
-      data: getBytes(
-        withdrawIface.encodeFunctionData("deposit", [
-          proof.proof,
-          proof.publicInputs,
-        ]),
-      ),
-    });
-  });
-});
-
-describe("Howl withdraw profiles", () => {
-  it("derives the payment data bound from the proof size", () => {
-    expect(howlPaymentDataLength(HOWL_WITHDRAW_PROFILE.proofBytes)).toBe(
-      HOWL_PAYMENT_DATA_LENGTH,
-    );
-    expect(howlPaymentDataLength(928)).toBe(4 * 32 + 928 + 17 * 32);
-    expect(howlPaymentDataLength(930)).toBe(4 * 32 + 960 + 17 * 32);
-    expect(() => howlPaymentDataLength(0)).toThrow(/positive integer/);
-    expect(() => howlPaymentDataLength(1.5)).toThrow(/positive integer/);
-  });
-
-  it("derives the gas limits from the frame gas of a profile", () => {
-    expect(howlPaymentGasLimit(HOWL_WITHDRAW_PROFILE)).toBe(
-      HOWL_PAYMENT_GAS_LIMIT,
-    );
-    expect(howlWithdrawActionGasLimit(HOWL_WITHDRAW_PROFILE)).toBe(
-      HOWL_WITHDRAW_ACTION_GAS_LIMIT,
-    );
-    const costlier = {
-      ...HOWL_WITHDRAW_PROFILE,
-      payFrameGas: HOWL_WITHDRAW_PROFILE.payFrameGas + 100_000n,
-      withdrawFrameGas: HOWL_WITHDRAW_PROFILE.withdrawFrameGas + 100_000n,
-    };
-    expect(howlPaymentGasLimit(costlier)).toBe(
-      HOWL_PAYMENT_GAS_LIMIT + 110_000n,
-    );
-    expect(howlWithdrawActionGasLimit(costlier)).toBe(
-      HOWL_WITHDRAW_ACTION_GAS_LIMIT + 120_000n,
-    );
-    expect(() =>
-      howlPaymentGasLimit({ ...HOWL_WITHDRAW_PROFILE, payFrameGas: 0n }),
-    ).toThrow(/pay frame gas must be positive/);
-    expect(() =>
-      howlWithdrawActionGasLimit({
-        ...HOWL_WITHDRAW_PROFILE,
-        withdrawFrameGas: -1n,
-      }),
-    ).toThrow(/withdraw frame gas must be positive/);
-  });
-
-  it("pins the multisig withdraw profile", () => {
-    expect(HOWL_WITHDRAW_MULTISIG_PROFILE).toEqual({
-      proofBytes: 512,
-      payFrameGas: 1_030_000n,
-      withdrawFrameGas: 880_000n,
-    });
-  });
-});
-
-describe("Howl Nox multisig payment source", () => {
-  const multisigArgs: HowlPaymentSourceArgs = {
-    adapter: ADAPTER,
-    runner: multisigAdapter(),
-    feeAsset: ASSET,
-    feeNoteNullifier: PAYMENT_ID,
-    feeNoteValue: NOTE_VALUE,
-    proveFeeWithdraw: (amount, recipient, intentHash) =>
-      Promise.resolve(feeProof(amount, recipient, intentHash)),
-  };
-
-  it("declares the multisig profile gas and payment data bound", () => {
-    const payment = howlMultisigPaymentSource(multisigArgs);
-    expect(payment.adapter).toBe(ADAPTER);
-    expect(hexlify(payment.paymentId)).not.toBe(PAYMENT_ID);
-    expect(payment.gasLimit).toBe(
-      howlPaymentGasLimit(HOWL_WITHDRAW_MULTISIG_PROFILE),
-    );
-    expect(payment.paymentDataLength).toBe(
-      howlPaymentDataLength(HOWL_WITHDRAW_MULTISIG_PROFILE.proofBytes),
-    );
-  });
-
-  it("proves the quoted amount to the adapter under the execution intent", async () => {
-    const calls: [bigint, string, string][] = [];
-    const payment = howlMultisigPaymentSource({
-      ...multisigArgs,
-      proveFeeWithdraw: (amount, recipient, intentHash) => {
-        calls.push([amount, recipient, intentHash.toString()]);
-        return Promise.resolve(feeProof(amount, recipient, intentHash));
+  it("proves the quoted amount to the adapter for the paired action and the execution", async () => {
+    const paired = pairedTransfer();
+    const asked: HowlFeeRequest[] = [];
+    const s = source({
+      paired,
+      proveFeeWithdraw: (fee) => {
+        asked.push(fee);
+        return Promise.resolve(feeProof(fee));
       },
     });
-    const paymentData = await payment.buildPaymentData(paymentRequest);
-    expect(calls).toEqual([
-      [40n, ADAPTER, howlPaymentIntent(EXECUTION_ID).toString()],
+    const data = await s.buildPaymentData(paymentRequest);
+    expect(asked).toEqual([request(paired)]);
+    expect(data.length).toBe(s.paymentDataLength);
+    const decoded = decodeHowlPayment(hexlify(data));
+    expect(decoded.paired).toEqual(paired);
+    expect(decoded.fee.publicInputs[WITHDRAW_WORDS.value]).toBe(word(40n));
+
+    const join = pairedPoolAction(
+      DARK_POOL,
+      poolCall("join", JOIN_WORDS, [PAIRED_NOTE, OTHER_NOTE]).call,
+    );
+    const joined: HowlFeeRequest[] = [];
+    await source({
+      paired: join,
+      proveFeeWithdraw: (fee) => {
+        joined.push(fee);
+        return Promise.resolve(feeProof(fee));
+      },
+    }).buildPaymentData(paymentRequest);
+    expect(joined[0]?.paired.spends).toEqual([
+      BigInt(PAIRED_NOTE),
+      BigInt(OTHER_NOTE),
     ]);
-    const decoded = AbiCoder.defaultAbiCoder().decode(
-      ["bytes", "bytes32[]"],
-      paymentData,
-    );
-    expect(decoded[1][5]).toBe(PAYMENT_ID);
   });
 
-  it("applies the same proof bindings as the standard source", async () => {
-    const payment = howlMultisigPaymentSource({
-      ...multisigArgs,
-      proveFeeWithdraw: (amount, recipient, intentHash) =>
-        Promise.resolve(feeProof(amount, EXECUTOR, intentHash)),
-    });
-    await expect(payment.buildPaymentData(paymentRequest)).rejects.toThrow(
-      /recipient is not the payment adapter/,
+  it("declares the size of its payment data from the paired call and the proof size", () => {
+    const paired = pairedTransfer();
+    const callBytes = dataLength(paired.call);
+    const padded = (n: number) => Math.ceil(n / 32) * 32;
+    const expected =
+      32 +
+      (6 * 32 + 4 * 32) +
+      (32 + padded(callBytes)) +
+      (32 + padded(HOWL_PAYMENT_PROFILE.proofBytes)) +
+      (32 + WITHDRAW_WORDS.length * 32);
+    expect(source({ paired }).paymentDataLength).toBe(expected);
+    expect(howlPaymentDataLength(callBytes, 512)).toBe(expected);
+    expect(() => howlPaymentDataLength(0, 512)).toThrow(/paired call size/);
+    expect(() => howlPaymentDataLength(100, 1.5)).toThrow(
+      /withdraw proof size/,
     );
-    await expect(
-      howlMultisigPaymentSource(multisigArgs).buildPaymentData({
-        ...paymentRequest,
-        amount: NOTE_VALUE + 1n,
-      }),
-    ).rejects.toThrow(/exceeds the fee note value/);
   });
 
-  it("vetoes a multisig withdraw action that spends the fee note", () => {
-    const proof = withdrawProof({ 5: PAYMENT_ID });
-    const action = getBytes(
-      withdrawIface.encodeFunctionData("withdrawMultisig", [
-        proof.proof,
-        proof.publicInputs,
-      ]),
+  it("takes its gas limit from the traced frames of the paired action's entrypoint", () => {
+    const profile = HOWL_PAYMENT_PROFILE;
+    const allowance = 33n * 24_000n + CHECKPOINT_BASE_GAS;
+    const up = (gas: bigint, bps: bigint) =>
+      (gas * (10_000n + bps) + 9_999n) / 10_000n;
+    const limit = (paired: bigint) =>
+      up(profile.payFrameGas + paired + 2n * allowance, 1_000n);
+    const transfer =
+      profile.pairedFrameGas[
+        "privateTransfer(bytes,bytes32[],(address,uint64,uint256[2]))"
+      ]!;
+    expect(source().gasLimit).toBe(limit(transfer));
+    const withdraw = pairedPoolAction(
+      DARK_POOL,
+      poolCall("withdraw", WITHDRAW_WORDS, [PAIRED_NOTE]).call,
+    );
+    expect(source({ paired: withdraw }).gasLimit).toBe(
+      limit(profile.withdrawFrameGas),
+    );
+    expect(howlPairedFrameGas(profile, withdraw.call)).toBe(
+      profile.withdrawFrameGas,
+    );
+    const bundle = pairedPoolAction(EXECUTOR, bundleCall(PAIRED_NOTE));
+    expect(() => source({ paired: bundle })).toThrow(
+      /no traced frame for the paired action execute\(/,
+    );
+    expect(source({ paired: bundle, pairedFrameGas: 900_000n }).gasLimit).toBe(
+      limit(900_000n),
+    );
+    expect(source({ gasLimit: 1_234_567n }).gasLimit).toBe(1_234_567n);
+    expect(() => source({ gasLimit: 0n })).toThrow(/must be positive/);
+    expect(() => howlPaymentGasLimit(profile, 0n)).toThrow(/must be positive/);
+    expect(() =>
+      howlPaymentGasLimit({ ...profile, payFrameGas: 0n }, 1n),
+    ).toThrow(/must be positive/);
+    expect(HOWL_WITHDRAW_ACTION_GAS_LIMIT).toBe(
+      up(profile.withdrawFrameGas + allowance, 2_000n),
     );
     expect(() =>
-      howlMultisigPaymentSource(multisigArgs).checkAction({ data: action }),
-    ).toThrow(/spends the fee note/);
-    expect(() => source().checkAction({ data: action })).toThrow(
-      /spends the fee note/,
+      howlWithdrawActionGasLimit({ ...profile, withdrawFrameGas: 0n }),
+    ).toThrow(/must be positive/);
+  });
+
+  it("carries the tree allowance of a tree up to twice the quoted leaf count, or of a full tree", () => {
+    const profile = HOWL_PAYMENT_PROFILE;
+    const up = (gas: bigint) => (gas * 11_000n + 9_999n) / 10_000n;
+    const hashes = (count: bigint) =>
+      (count + 1n) * 24_000n + CHECKPOINT_BASE_GAS;
+    expect(howlTreeAllowanceGas()).toBe(hashes(32n));
+    // 20 has five bits: the allowance covers every index below 2^6.
+    expect(howlTreeAllowanceGas(20n)).toBe(hashes(6n));
+    expect(howlTreeAllowanceGas(1n)).toBe(hashes(2n));
+    expect(howlTreeAllowanceGas(63n)).toBe(hashes(7n));
+    expect(howlTreeAllowanceGas(64n)).toBe(hashes(8n));
+    expect(howlTreeAllowanceGas((1n << 30n) - 1n)).toBe(hashes(31n));
+    for (const deep of [1n << 30n, 1n << 31n, (1n << 32n) - 1n])
+      expect(howlTreeAllowanceGas(deep)).toBe(howlTreeAllowanceGas());
+    for (const outside of [0n, -1n, 1n << 32n])
+      expect(() => howlTreeAllowanceGas(outside)).toThrow(
+        /is outside the pool tree/,
+      );
+
+    const transfer =
+      profile.pairedFrameGas[
+        "privateTransfer(bytes,bytes32[],(address,uint64,uint256[2]))"
+      ]!;
+    expect(source({ leafCount: 20n }).gasLimit).toBe(
+      up(profile.payFrameGas + transfer + 2n * hashes(6n)),
     );
-    const other = withdrawProof({ 5: OTHER_NOTE });
-    howlMultisigPaymentSource(multisigArgs).checkAction({
-      data: getBytes(
-        withdrawIface.encodeFunctionData("withdrawMultisig", [
-          other.proof,
-          other.publicInputs,
+    expect(howlPaymentGasLimit(profile, transfer, 20n)).toBe(
+      source({ leafCount: 20n }).gasLimit,
+    );
+    expect(source().gasLimit - source({ leafCount: 20n }).gasLimit).toBe(
+      up(profile.payFrameGas + transfer + 2n * hashes(32n)) -
+        up(profile.payFrameGas + transfer + 2n * hashes(6n)),
+    );
+    expect(source({ leafCount: 1n << 31n }).gasLimit).toBe(source().gasLimit);
+    expect(() => source({ leafCount: 0n })).toThrow(/is outside the pool tree/);
+    expect(source({ leafCount: 20n, gasLimit: 7n }).gasLimit).toBe(7n);
+  });
+
+  it("refuses a quote it cannot pay before proving", async () => {
+    let proofs = 0;
+    const s = source({
+      proveFeeWithdraw: (fee) => {
+        proofs += 1;
+        return Promise.resolve(feeProof(fee));
+      },
+    });
+    await expect(
+      s.buildPaymentData({ ...paymentRequest, amount: NOTE_VALUE + 1n }),
+    ).rejects.toThrow(/exceeds the fee note value/);
+    await expect(
+      s.buildPaymentData({ ...paymentRequest, feeAsset: EXECUTOR }),
+    ).rejects.toThrow(/is not the fee note asset/);
+    expect(proofs).toBe(0);
+  });
+
+  it("rejects a proof for another note, amount or asset", async () => {
+    const paired = pairedTransfer();
+    const proving = (o: Record<number, string>, amount?: bigint) =>
+      source({
+        paired,
+        proveFeeWithdraw: (fee) =>
+          Promise.resolve(
+            feeProof(
+              amount === undefined ? fee : { ...fee, amount },
+              ADAPTER_ONLY,
+              o,
+            ),
+          ),
+      }).buildPaymentData(paymentRequest);
+    await expect(
+      proving({ [WITHDRAW_WORDS.nullifier]: OTHER_NOTE }),
+    ).rejects.toThrow(/spends a different note/);
+    await expect(proving({}, 41n)).rejects.toThrow(/pays 41, quoted fee is 40/);
+    await expect(
+      proving({
+        [WITHDRAW_WORDS.assetId]: word(BigInt(EXECUTOR) + CHAIN * (1n << 160n)),
+      }),
+    ).rejects.toThrow(/quoted fee asset is/);
+  });
+
+  it("refuses a malformed fee note or a paired target the adapter refuses", () => {
+    expect(() => source({ feeNoteNullifier: word(0n) })).toThrow(
+      /non-zero 32-byte value/,
+    );
+    expect(() => source({ feeNoteNullifier: "0x12" })).toThrow(
+      /non-zero 32-byte value/,
+    );
+    expect(() => source({ feeNoteValue: 0n })).toThrow(/must be positive/);
+    for (const target of [ADAPTER, TOKEN, ZERO_ADDRESS]) {
+      expect(() => source({ paired: { ...pairedTransfer(), target } })).toThrow(
+        /which the payment adapter refuses/,
+      );
+    }
+  });
+
+  it("refuses a paired pool call bound to another submitter than the adapter", () => {
+    const boundTo = (submitter: string, target = DARK_POOL): PairedAction => {
+      const pi = statement(TRANSFER_WORDS, {
+        0: word(0xb0n),
+        [TRANSFER_WORDS.nullifiers[0]]: PAIRED_NOTE,
+      });
+      return pairedPoolAction(
+        target,
+        DARK_POOL_INTERFACE.encodeFunctionData("privateTransfer", [
+          PROOF,
+          pi,
+          [submitter, 0n, [0n, 0n]],
         ]),
-      ),
-    });
-  });
-
-  it("refuses payment data larger than the declared profile allows", async () => {
-    const payment = howlMultisigPaymentSource({
-      ...multisigArgs,
-      profile: { ...HOWL_WITHDRAW_MULTISIG_PROFILE, proofBytes: 928 },
-      proveFeeWithdraw: (amount, recipient, intentHash) =>
-        Promise.resolve({
-          ...feeProof(amount, recipient, intentHash),
-          proof: new Uint8Array(8_384).fill(7),
-        }),
-    });
-    expect(payment.paymentDataLength).toBe(howlPaymentDataLength(928));
-    await expect(payment.buildPaymentData(paymentRequest)).rejects.toThrow(
-      /above the declared 1600/,
+      );
+    };
+    expect(() => source({ paired: boundTo(PAYEE) })).toThrow(
+      `bound to the submitter ${PAYEE}, but the payment adapter ${ADAPTER} is the pool's caller`,
     );
+    for (const submitter of [ADAPTER, ZERO_ADDRESS])
+      expect(source({ paired: boundTo(submitter) }).adapter).toBe(ADAPTER);
+    // Sent to another contract, the pool's caller is that contract, whatever it is.
+    expect(source({ paired: boundTo(PAYEE, ROUTER) }).adapter).toBe(ADAPTER);
+    const viaExecutor = pairedPoolAction(EXECUTOR, bundleCall(PAIRED_NOTE));
+    expect(
+      source({ paired: viaExecutor, pairedFrameGas: 900_000n }).adapter,
+    ).toBe(ADAPTER);
   });
 
-  it("takes an explicit gas limit over the profile", () => {
-    expect(
-      howlMultisigPaymentSource({ ...multisigArgs, gasLimit: 2_500_000n })
-        .gasLimit,
-    ).toBe(2_500_000n);
+  it("refuses payment data larger than it declared", async () => {
+    const s = source({
+      profile: { ...HOWL_PAYMENT_PROFILE, proofBytes: 480 },
+    });
+    await expect(s.buildPaymentData(paymentRequest)).rejects.toThrow(
+      /above the declared/,
+    );
   });
 });
-
-const spendIface = new Interface([
-  "function privateTransfer(bytes proof, bytes32[] publicInputs)",
-  "function transferMultisig(bytes proof, bytes32[] publicInputs)",
-  "function split(bytes proof, bytes32[] publicInputs)",
-  "function splitMultisig(bytes proof, bytes32[] publicInputs)",
-  "function join(bytes proof, bytes32[] publicInputs)",
-  "function joinMultisig(bytes proof, bytes32[] publicInputs)",
-  "function withdraw(bytes proof, bytes32[] publicInputs)",
-  "function executeSwap(bytes proof, bytes32[] publicInputs, uint8 swapType, bytes encodedParams, uint256 deadline)",
-  "function settleSwap(uint256 solverId, uint256 deadline, bytes solverSignature, bytes proof, bytes32[] publicInputs)",
-]);
-
-/** `DarkPool` input counts and nullifier positions (`_transfer`, `_split`, `_join`). */
-const SPEND_CASES = [
-  { name: "privateTransfer", inputs: 24, nullifiers: [2] },
-  { name: "transferMultisig", inputs: 24, nullifiers: [2] },
-  { name: "split", inputs: 22, nullifiers: [2] },
-  { name: "splitMultisig", inputs: 22, nullifiers: [2] },
-  { name: "join", inputs: 14, nullifiers: [2, 3] },
-  { name: "joinMultisig", inputs: 14, nullifiers: [2, 3] },
-] as const;
-
-function spendAction(
-  name: string,
-  inputs: number,
-  overrides: Record<number, string>,
-): string {
-  const publicInputs = Array<string>(inputs).fill(word(0n));
-  for (const [index, value] of Object.entries(overrides)) {
-    publicInputs[Number(index)] = value;
-  }
-  return spendIface.encodeFunctionData(name, ["0x0102", publicInputs]);
-}
-
-function swapAction(nullifier: string): string {
-  const proof = withdrawProof({ 5: nullifier });
-  return spendIface.encodeFunctionData("executeSwap", [
-    proof.proof,
-    proof.publicInputs,
-    0,
-    "0x",
-    1893456000n,
-  ]);
-}
 
 describe("Howl payment source spend veto", () => {
-  for (const spend of SPEND_CASES) {
-    it(`vetoes ${spend.name} when it spends the fee note`, () => {
-      const payment = source();
-      for (const position of spend.nullifiers) {
-        expect(() =>
-          payment.checkAction({
-            data: getBytes(
-              spendAction(spend.name, spend.inputs, { [position]: PAYMENT_ID }),
-            ),
-          }),
-        ).toThrow(
-          new RegExp(
-            `spends the fee note through ${spend.name}\\(bytes,bytes32\\[\\]\\) \\(public input ${position}\\)`,
-          ),
-        );
-      }
-      const others: Record<number, string> = {};
-      for (const position of spend.nullifiers) others[position] = OTHER_NOTE;
-      payment.checkAction({
-        data: getBytes(spendAction(spend.name, spend.inputs, others)),
+  const checkpoint = getBytes(
+    DARK_POOL_INTERFACE.encodeFunctionData("checkpoint"),
+  );
+
+  for (const [name, call] of spendsOf(FEE_NOTE)) {
+    it(`refuses a paired ${name} that spends the fee note`, async () => {
+      const paired: PairedAction = {
+        target: DARK_POOL,
+        call,
+        boundHash: 1n,
+        key: 2n,
+      };
+      let proofs = 0;
+      const s = source({
+        paired,
+        pairedFrameGas: 900_000n,
+        proveFeeWithdraw: (fee) => {
+          proofs += 1;
+          return Promise.resolve(feeProof(fee));
+        },
       });
-      const spare = spend.nullifiers.length === 1 ? 4 : 5;
-      payment.checkAction({
-        data: getBytes(
-          spendAction(spend.name, spend.inputs, { [spare]: PAYMENT_ID }),
-        ),
-      });
-      expect(() =>
-        payment.checkAction({
-          data: getBytes(spendAction(spend.name, spend.inputs - 1, others)),
-        }),
-      ).toThrow(new RegExp(`requires ${spend.inputs} public inputs`));
+      expect(() => s.checkAction({ data: checkpoint })).toThrow(
+        /Paired action spends the fee note through .*the payment would revert/,
+      );
+      await expect(s.buildPaymentData(paymentRequest)).rejects.toThrow(
+        /Paired action spends the fee note/,
+      );
+      expect(proofs).toBe(0);
+    });
+
+    it(`refuses a paid action ${name} that spends the fee note`, () => {
+      expect(() => source().checkAction({ data: getBytes(call) })).toThrow(
+        /Paid action spends the fee note through .*after the fee is paid/,
+      );
     });
   }
 
-  it("vetoes a Kage settlement that spends the fee note as taker or maker", () => {
-    const payment = source();
-    const settle = (inputs: number, overrides: Record<number, string>) => {
-      const publicInputs = Array<string>(inputs).fill(word(0n));
-      for (const [index, value] of Object.entries(overrides)) {
-        publicInputs[Number(index)] = value;
-      }
-      return getBytes(
-        spendIface.encodeFunctionData("settleSwap", [
-          1n,
-          1893456000n,
-          "0xabcd",
-          "0x0102",
-          publicInputs,
-        ]),
+  for (const [name, call] of spendsOf(PAIRED_NOTE)) {
+    it(`refuses a paid action ${name} that spends the paired action's note`, () => {
+      expect(() => source().checkAction({ data: getBytes(call) })).toThrow(
+        /Paid action spends a note of the paired action through /,
       );
-    };
-    for (const position of [3, 4]) {
-      expect(() =>
-        payment.checkAction({ data: settle(42, { [position]: PAYMENT_ID }) }),
-      ).toThrow(
-        new RegExp(
-          `spends the fee note through settleSwap\\(uint256,uint256,bytes,bytes,bytes32\\[\\]\\) \\(public input ${position}\\)`,
+    });
+  }
+
+  it("names the entrypoint and the statement word of the spend", () => {
+    expect(() =>
+      source().checkAction({
+        data: getBytes(
+          poolCall("join", JOIN_WORDS, [OTHER_NOTE, FEE_NOTE]).call,
         ),
-      );
-    }
-    payment.checkAction({ data: settle(42, { 3: OTHER_NOTE, 4: OTHER_NOTE }) });
-    for (const position of [0, 2, 5, 6, 41]) {
-      payment.checkAction({ data: settle(42, { [position]: PAYMENT_ID }) });
-    }
-    expect(() =>
-      payment.checkAction({ data: settle(41, { 3: OTHER_NOTE }) }),
-    ).toThrow(/requires 42 public inputs, got 41/);
-  });
-
-  it("vetoes a swap whose withdraw spends the fee note", () => {
-    const payment = source();
-    expect(() =>
-      payment.checkAction({ data: getBytes(swapAction(PAYMENT_ID)) }),
-    ).toThrow(/spends the fee note through executeSwap/);
-    payment.checkAction({ data: getBytes(swapAction(OTHER_NOTE)) });
-  });
-
-  it("vetoes a bundle whose bound call spends the fee note", () => {
-    const payment = source();
-    const nestedWithdraw = hexlify(withdrawAction(PAYMENT_ID));
-    expect(() =>
-      payment.checkAction({
-        data: bundleAction(OTHER_NOTE, [nestedWithdraw]),
-      }),
-    ).toThrow(/spends the fee note through withdraw\(/);
-    expect(() =>
-      payment.checkAction({
-        data: bundleAction(OTHER_NOTE, [
-          "0xdeadbeef",
-          spendAction("join", 14, { 3: PAYMENT_ID }),
-        ]),
       }),
     ).toThrow(
-      /spends the fee note through join\(bytes,bytes32\[\]\) \(public input 3\)/,
+      "through join(bytes,bytes32[],(address,uint64,uint256[2])) (public input 7)",
     );
-    payment.checkAction({
-      data: bundleAction(OTHER_NOTE, [
-        hexlify(withdrawAction(OTHER_NOTE)),
-        "0xdeadbeef",
-        "0x",
-      ]),
+  });
+
+  it("passes actions that spend other notes or no note", () => {
+    const s = source();
+    for (const [, call] of spendsOf(OTHER_NOTE)) {
+      s.checkAction({ data: getBytes(call) });
+    }
+    s.checkAction({ data: checkpoint });
+    s.checkAction({ data: new Uint8Array() });
+    s.checkAction({ data: getBytes("0xdeadbeef00") });
+    s.checkAction({
+      data: getBytes(
+        DARK_POOL_INTERFACE.encodeFunctionData("deposit", [
+          PROOF,
+          statement(DEPOSIT_WORDS, { [DEPOSIT_WORDS.leaf]: FEE_NOTE }),
+          ctx(OPEN),
+        ]),
+      ),
     });
   });
 
-  it("searches nested bundles to a bounded depth and refuses deeper ones", () => {
-    const payment = source();
-    const nest = (inner: string, levels: number): string => {
-      let data = inner;
-      for (let level = 0; level < levels; level += 1) {
-        data = hexlify(bundleAction(OTHER_NOTE, [data]));
-      }
-      return data;
-    };
-    const spendsFee = hexlify(withdrawAction(PAYMENT_ID));
+  it("refuses what it cannot check: a module settlement, undecodable arguments, a wrong length, deep nesting", () => {
+    const s = source();
     expect(() =>
-      payment.checkAction({ data: getBytes(nest(spendsFee, 4)) }),
-    ).toThrow(/spends the fee note through withdraw\(/);
-    payment.checkAction({ data: getBytes(nest("0xdeadbeef", 4)) });
+      s.checkAction({
+        data: getBytes(
+          DARK_POOL_INTERFACE.encodeFunctionData("settle", [PROOF, []]),
+        ),
+      }),
+    ).toThrow(/module settlement/);
+    const withdraw = poolCall("withdraw", WITHDRAW_WORDS, [OTHER_NOTE]).call;
     expect(() =>
-      payment.checkAction({ data: getBytes(nest("0xdeadbeef", 5)) }),
-    ).toThrow(/nests bundles deeper than 4/);
-  });
+      s.checkAction({ data: getBytes(withdraw.slice(0, 200)) }),
+    ).toThrow(/arguments do not decode/);
+    expect(() =>
+      s.checkAction({
+        data: getBytes(
+          DARK_POOL_INTERFACE.encodeFunctionData("withdraw", [
+            PROOF,
+            statement(WITHDRAW_WORDS).slice(1),
+            ctx(OPEN),
+            word(0n),
+          ]),
+        ),
+      }),
+    ).toThrow(`requires ${WITHDRAW_WORDS.length} public inputs, got 17`);
 
-  it("vetoes a bundle whose bound calls do not decode", () => {
-    const payment = source();
-    const valid = hexlify(bundleAction(OTHER_NOTE, ["0xdeadbeef"]));
+    let nested = poolCall("withdraw", WITHDRAW_WORDS, [OTHER_NOTE]).call;
+    for (let depth = 0; depth < 4; depth++) {
+      nested = bundleCall(OTHER_NOTE, [nested]);
+    }
+    s.checkAction({ data: getBytes(nested) });
     expect(() =>
-      payment.checkAction({ data: getBytes(valid.slice(0, -64)) }),
-    ).toThrow(/do not decode/);
+      s.checkAction({ data: getBytes(bundleCall(OTHER_NOTE, [nested])) }),
+    ).toThrow(/nests bundles deeper than 4/);
+    let buried = poolCall("withdraw", WITHDRAW_WORDS, [FEE_NOTE]).call;
+    for (let depth = 0; depth < 4; depth++) {
+      buried = bundleCall(OTHER_NOTE, [buried]);
+    }
+    expect(() => s.checkAction({ data: getBytes(buried) })).toThrow(
+      /Paid action spends the fee note/,
+    );
+    expect(() =>
+      source({ paired: { ...pairedTransfer(), call: withdraw.slice(0, 200) } }),
+    ).toThrow(
+      /Paired action carries a withdraw.* call whose arguments do not decode/,
+    );
   });
 });
 
-describe("Howl payment adapter kind", () => {
-  const MULTISIG_READ = dataSlice(id("MULTISIG()"), 0, 4);
-
-  function sourceAt(
-    kind: "standard" | "multisig",
-    runner: ContractRunner,
-    proved: { count: number },
-  ) {
-    const args: HowlPaymentSourceArgs = {
-      adapter: ADAPTER,
-      runner,
-      feeAsset: ASSET,
-      feeNoteNullifier: PAYMENT_ID,
-      feeNoteValue: NOTE_VALUE,
-      proveFeeWithdraw: (amount, recipient, intentHash) => {
-        proved.count += 1;
-        return Promise.resolve(feeProof(amount, recipient, intentHash));
-      },
-    };
-    return kind === "standard"
-      ? howlPaymentSource(args)
-      : howlMultisigPaymentSource(args);
-  }
-
-  it("reads MULTISIG() from the adapter once, before the first proof", async () => {
-    for (const [kind, flag] of [
-      ["standard", 0n],
-      ["multisig", 1n],
-    ] as const) {
-      const reads: string[] = [];
-      const proved = { count: 0 };
-      const payment = sourceAt(
-        kind,
-        flagRunner(() => Promise.resolve(word(flag)), reads),
-        proved,
-      );
-      expect(reads).toEqual([]);
-      await payment.buildPaymentData(paymentRequest);
-      await payment.buildPaymentData(paymentRequest);
-      expect(reads).toEqual([`${ADAPTER}:${MULTISIG_READ}`]);
-      expect(proved.count).toBe(2);
-    }
-  });
-
-  it("refuses the multisig instance for a standard note before proving", async () => {
-    const proved = { count: 0 };
-    await expect(
-      sourceAt("standard", multisigAdapter(), proved).buildPaymentData(
-        paymentRequest,
-      ),
-    ).rejects.toThrow(
-      /pulls fees through withdrawMultisig \(MULTISIG\(\) is true\).*use the instance whose MULTISIG\(\) is false/,
+describe("Howl checkpoint action", () => {
+  it("is the pool's checkpoint call with room for the fold after the payment's leaves", () => {
+    const action = howlCheckpointAction(DARK_POOL, 9n);
+    expect(action.target).toBe(DARK_POOL);
+    expect(hexlify(action.data)).toBe(
+      DARK_POOL_INTERFACE.getFunction("checkpoint")!.selector,
     );
-    expect(proved.count).toBe(0);
-  });
-
-  it("refuses the standard instance for a multisig note before proving", async () => {
-    const proved = { count: 0 };
-    await expect(
-      sourceAt("multisig", standardAdapter(), proved).buildPaymentData(
-        paymentRequest,
-      ),
-    ).rejects.toThrow(
-      /pulls fees through withdraw \(MULTISIG\(\) is false\).*use the instance whose MULTISIG\(\) is true/,
+    expect(action.gasLimit).toBe(
+      ((CHECKPOINT_BASE_GAS + 23_300n * 4n + 12_000n) * 12n) / 10n,
     );
-    expect(proved.count).toBe(0);
-  });
-
-  it("refuses an adapter that does not answer with a boolean word", async () => {
-    for (const answer of ["0x", word(2n), `${word(1n)}00`, "nonsense"]) {
-      const proved = { count: 0 };
-      await expect(
-        sourceAt(
-          "standard",
-          flagRunner(() => Promise.resolve(answer)),
-          proved,
-        ).buildPaymentData(paymentRequest),
-      ).rejects.toThrow(/not a HowlPaymentAdapter/);
-      expect(proved.count).toBe(0);
-    }
-  });
-
-  it("reports a failed read and reads again on the next payment", async () => {
-    let attempts = 0;
-    const proved = { count: 0 };
-    const payment = sourceAt(
-      "standard",
-      flagRunner(() => {
-        attempts += 1;
-        return attempts === 1
-          ? Promise.reject(new Error("connection reset"))
-          : Promise.resolve(word(0n));
-      }),
-      proved,
+    expect(howlCheckpointAction(DARK_POOL, 8n).gasLimit).toBe(
+      ((CHECKPOINT_BASE_GAS + 23_300n * 3n + 12_000n) * 12n) / 10n,
     );
-    await expect(payment.buildPaymentData(paymentRequest)).rejects.toThrow(
-      `Reading MULTISIG() from payment adapter ${ADAPTER} failed: connection reset`,
-    );
-    expect(proved.count).toBe(0);
-    await payment.buildPaymentData(paymentRequest);
-    expect(attempts).toBe(2);
-    expect(proved.count).toBe(1);
-  });
-
-  it("requires a runner that can eth_call", () => {
-    expect(() =>
-      sourceAt("standard", { provider: null }, { count: 0 }),
-    ).toThrow(/runner that can eth_call/);
   });
 });

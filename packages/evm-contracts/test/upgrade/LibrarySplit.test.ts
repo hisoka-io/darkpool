@@ -476,8 +476,7 @@ describe("DarkPool library split", function () {
       .filter((e) => e !== null);
     const firstWiring = events.findIndex((e) => e.name === "VerifierUpdated");
     expect(events.slice(firstWiring).map((e) => e.name)).to.deep.equal([
-      ...Array<string>(6).fill("VerifierUpdated"),
-      "ComplianceKeyVerifierSet",
+      ...Array<string>(7).fill("VerifierUpdated"),
       "ComplianceKeyRotated",
       "CheckpointSaved",
       "GenesisSeeded",

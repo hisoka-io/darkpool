@@ -21,6 +21,7 @@ if len(sys.argv) != 3:
 sys.path.insert(0, os.path.join(os.path.abspath(sys.argv[1]), "scripts"))
 import howl_model as hm  # noqa: E402
 from edcurves import on_curve  # noqa: E402
+from gen_core_model import NOTE_VERSION  # noqa: E402
 
 R, N, G, H, TAGS = hm.R, hm.N, hm.G, hm.H, hm.TAGS
 B32, B64, B128 = hm.B32, hm.B64, hm.B128
@@ -98,7 +99,7 @@ def input_key(c):
 
 def open_input(o):
     note, index, bad = o["note"], o["index"], []
-    if note[VERSION] != 1:
+    if note[VERSION] != NOTE_VERSION:
         bad.append("note-version")
     if note[OWNER] != o["owner"]:
         bad.append("note-owner")
@@ -357,8 +358,9 @@ forge("c_mint that is not the note's", "OpenInput", "key-20261221", "note-c-mint
 forge("note with a rule, opened with none", "OpenInput", "key-20261221", "note-rule",
       **{"note": with_note(KEY, conditions_hash=RULE)["note"]})
 forge("note without a rule, opened under one", "OpenInput", "key-20261221", "note-rule", rule=RULE)
-forge("note version 2", "OpenInput", "key-20261221", "note-version", **{"note": with_note(KEY, note_version=2)["note"]})
-forge("note version 0", "OpenInput", "key-20261221", "note-version", **{"note": with_note(KEY, note_version=0)["note"]})
+for other in (NOTE_VERSION - 1, NOTE_VERSION + 1, 0):
+    forge(f"note version {other}", "OpenInput", "key-20261221", "note-version",
+          **{"note": with_note(KEY, note_version=other)["note"]})
 forge("owner that is not the note's", "OpenInput", "key-20261221", "note-owner", owner=ACCT["note"][OWNER])
 forge("note of another owner", "OpenInput", "key-20261221", "note-owner", **{"note": with_note(KEY, owner=ACCT["note"][OWNER])["note"]})
 forge("index 4 + 2^32", "OpenInput", "key-20261221", "index-range", index=4 + B32)

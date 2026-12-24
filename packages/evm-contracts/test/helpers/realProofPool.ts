@@ -110,7 +110,7 @@ export class RealProofPool {
 
   /** Deploys the six note verifiers, a Keystore on its two generated verifiers, the pool and one token that
    *  `admin` holds and has approved to the pool, with that token's outflow limits set past any balance a suite holds. `registryFor`, when given, deploys the verifier registry for the
-   *  six verifiers (in circuit id order) and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
+   *  six verifiers (in circuit id order) and the compliance key proof's verifier, and the pool grants it VERIFIER_REGISTRY_ROLE in place of `upgrader`.
    *  `governor`, when given, takes the pool's admin and upgrader roles in place of `admin` and `upgrader`, as the
    *  Timelock does in production; `admin` still holds and approves the token. `implementation`, when given, names a
    *  test-only subclass of DarkPool to put behind the proxy (it runs DarkPool.initialize), with its constructor
@@ -123,7 +123,10 @@ export class RealProofPool {
     hardPauser: HardhatEthersSigner;
     complianceSecret: bigint;
     proveKey?: (key: AffinePoint) => Promise<ProofData>;
-    registryFor?: (verifiers: readonly string[]) => Promise<string>;
+    registryFor?: (
+      verifiers: readonly string[],
+      complianceKeyVerifier: string,
+    ) => Promise<string>;
     governor?: string;
     implementation?: {
       name: string;
@@ -161,6 +164,7 @@ export class RealProofPool {
             ["Deposit", "Withdraw", "Transfer", "Join", "Split", "Posting"].map(
               (n) => addresses[n],
             ),
+            addresses.ComplianceKey,
           );
     const pos = await (await ethers.getContractFactory("Poseidon2")).deploy();
     const Factory = await ethers.getContractFactory(

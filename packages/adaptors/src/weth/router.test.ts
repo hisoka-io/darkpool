@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { Interface, keccak256, toUtf8Bytes } from "ethers";
+import { keccak256, toUtf8Bytes } from "ethers";
+import { WETH_ROUTER_INTERFACE } from "../executor/abi.js";
 import {
   WETH_UNWRAP_DOMAIN,
   encodeDepositETH,
@@ -34,22 +35,33 @@ describe("WETH router intent and calldata", () => {
     ).toBe(false);
   });
 
-  it("encodes the router calls the contract declares", () => {
-    const abi = new Interface([
-      "function depositETH(bytes proof, bytes32[] publicInputs) payable",
-      "function withdrawETH(bytes proof, bytes32[] publicInputs, address payee)",
-    ]);
+  it("encodes the router calls with the proof's bound context", () => {
     const inputs = [`0x${"11".repeat(32)}`];
-    const withdraw = abi.decodeFunctionData(
+    const context = {
+      submitter: PAYEE,
+      expiry: 77n,
+      record: [5n, 6n] as const,
+    };
+    const proof = { proof: "0xabcd", publicInputs: inputs, context };
+    const withdraw = WETH_ROUTER_INTERFACE.decodeFunctionData(
       "withdrawETH",
-      encodeWithdrawETH("0xabcd", inputs, PAYEE),
+      encodeWithdrawETH(proof, PAYEE),
     );
-    expect(withdraw[2]).toBe(PAYEE);
-    expect(withdraw[1]).toEqual(inputs);
-    const deposit = abi.decodeFunctionData(
+    expect(withdraw[0]).toBe("0xabcd");
+    expect([...withdraw[1]]).toEqual(inputs);
+    expect(withdraw[2].submitter).toBe(PAYEE);
+    expect(withdraw[2].expiry).toBe(77n);
+    expect([...withdraw[2].record]).toEqual([5n, 6n]);
+    expect(withdraw[3]).toBe(PAYEE);
+    const deposit = WETH_ROUTER_INTERFACE.decodeFunctionData(
       "depositETH",
-      encodeDepositETH("0xabcd", inputs),
+      encodeDepositETH(proof),
     );
     expect(deposit[0]).toBe("0xabcd");
+    expect([...deposit[1]]).toEqual(inputs);
+    expect([...deposit[2].record]).toEqual([5n, 6n]);
+    expect(() =>
+      encodeDepositETH({ ...proof, context: { ...context, expiry: -1n } }),
+    ).toThrow(/must fit uint64/);
   });
 });

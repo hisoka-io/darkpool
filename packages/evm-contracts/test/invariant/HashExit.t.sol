@@ -190,7 +190,7 @@ contract HashExitTest {
         0xd849eeec678c38e3d84e1dfbba9e65f85cbad2be1dfb63b3b5c0ddbc5441610;
     uint256 internal constant KAT_C = 0x0c0ffee;
     // The same model: AK = 5G, R = H_RECOVERY([0x1234, 0]), the key owner over NK = 8G, the account owner with handle
-    // 0x77 and AK_d = 77G, and the core and leaf of the note (version 1, single, no rule, the key owner, psi
+    // 0x77 and AK_d = 77G, and the core and leaf of the note (version 2, single, no rule, the key owner, psi
     // 0x0a11ce, no parents, C.x) with asset id 0x1234 and value 10^18.
     uint256 internal constant KAT_AK5_X =
         0x52e89296dc23c170390ee73c5f00ef2f532943fe9f7869cebf2cd7ba4585569e;
@@ -201,9 +201,9 @@ contract HashExitTest {
     uint256 internal constant KAT_ACCOUNT_OWNER =
         0x54ccabde27e7dede0eaef8dcde33f1aee6fa3cb1b82c9155fce95bd3a25ed138;
     uint256 internal constant KAT_CORE =
-        0x23d2606ab5505955c3a1928734b7ff7cdc3908da95c9f36fe8644ca016a63a0a;
+        0x203ef5f6fc82015f8542a1e65fea5063232a42c9e1c06fe7dea74f42e923ea80;
     uint256 internal constant KAT_LEAF =
-        0x614f2ee23a9f12e67d1cfa388f04eaf0dfb6a078cd2ceff9561c95a89a5138ba;
+        0x36b361073260d44a6ac4a887497c12e8e3bd323a3bcce951cb5197c0f8605ae6;
     /// @dev 1/8 mod N: times a point of prime order, the witness of that order.
     uint256 internal constant INV8 =
         0x01cfb69d4ca675f520cce7602026876014cd0412799902105a12e1cbdadee597;
@@ -579,7 +579,15 @@ contract HashExitTest {
     ) internal view returns (Exit memory e) {
         uint256 owner;
         (e.k, owner) = _owner(wl, sp);
-        e.o.core = [uint256(1), sp.noteType, 0, owner, sp.psi, 0, cX];
+        e.o.core = [
+            HashExitLib.NOTE_VERSION,
+            sp.noteType,
+            0,
+            owner,
+            sp.psi,
+            0,
+            cX
+        ];
         (e.o.assetId, e.o.value, e.o.leafIndex) = (asset, VALUE, leafIndex);
         (uint256 sharedX, ) = _mul(cX, cY, wl.w);
         e.n = HashExitLib.NullifierWitness({
@@ -1800,7 +1808,7 @@ contract HashExitTest {
         );
         (uint256 cx, ) = _mulG(KAT_C);
         uint256 core = NoteLib.noteCore(
-            [uint256(1), 0, 0, KAT_OWNER, 0x0a11ce, 0, cx]
+            [HashExitLib.NOTE_VERSION, 0, 0, KAT_OWNER, 0x0a11ce, 0, cx]
         );
         _eq(core, KAT_CORE, "core");
         _eq(NoteLib.noteLeaf(core, 0x1234, 1 ether), KAT_LEAF, "leaf");
@@ -1942,22 +1950,31 @@ contract HashExitTest {
     }
 
     function test_unknown_note_version_or_type_is_refused() public {
-        Exit memory v = _exitOf(_wallet(104, W_BIG), Spec(1, false, 0, 0), 0);
-        v.o.core[0] = 2;
-        _deposit(v);
+        uint256[2] memory versions = [
+            HashExitLib.NOTE_VERSION - 1,
+            HashExitLib.NOTE_VERSION + 1
+        ];
+        Exit[2] memory v;
+        for (uint256 i; i < 2; ++i) {
+            v[i] = _exitOf(_wallet(104, W_BIG), Spec(1, false, 0, 0), 0);
+            v[i].o.core[0] = versions[i];
+            _deposit(v[i]);
+        }
         Exit memory t = _exitOf(_wallet(105, W_BIG), Spec(2, false, 0, 0), 0);
         t.o.core[1] = 2;
         _deposit(t);
         _open();
-        _pathNow(v);
         _pathNow(t);
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                HashExitLib.UnsupportedNoteVersion.selector,
-                2
-            )
-        );
-        _hashExit(v, PAYOUT);
+        for (uint256 i; i < 2; ++i) {
+            _pathNow(v[i]);
+            vm.expectRevert(
+                abi.encodeWithSelector(
+                    HashExitLib.UnsupportedNoteVersion.selector,
+                    versions[i]
+                )
+            );
+            _hashExit(v[i], PAYOUT);
+        }
         vm.expectRevert(
             abi.encodeWithSelector(HashExitLib.UnsupportedNoteType.selector, 2)
         );

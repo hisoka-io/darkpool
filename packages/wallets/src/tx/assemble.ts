@@ -13,12 +13,14 @@ import {
   boundParamsHash,
   completionActionParams,
   type CoreBound,
+  feeActionParams,
+  feeIntentHash,
   postingActionParams,
   swapActionParams,
   timeWord,
   withdrawActionParams,
 } from "../note/bound.js";
-import { type AffinePoint, FR_MODULUS, pointFromX } from "../note/grumpkin.js";
+import { type AffinePoint, FR_MODULUS, pointFromX } from "../note/jubjub.js";
 import {
   joinMessage,
   splitMessage,
@@ -57,6 +59,8 @@ import {
   deriveAddress,
   incomingViewingKey,
   type IssuedAddress,
+  issuedAddressWithTag,
+  type IssuedWindow,
   KeyTreeError,
   newSwapSalt,
   type SpendingKey,
@@ -112,7 +116,7 @@ export const CIRCUIT_ID = {
 /** The pool circuits and one side of a Kage swap (whose settle id the settlement context names). */
 export type AssemblyCircuit = keyof typeof CIRCUIT_ID | "swap";
 
-/** The pool's note tree depth (Noir `TREE_DEPTH`): every input path has this many siblings. */
+/** The pool's note tree depth (`LeanRoot(32)` in the circuits): every input path has this many siblings. */
 export const NOTE_PATH_DEPTH = 32;
 
 const U128_MAX = (1n << 128n) - 1n;
@@ -467,8 +471,7 @@ async function spenderParts(
   keystore: SpendKeystoreWitness;
 }> {
   const fvk = spending.fullViewingKey;
-  const { chainId } = pool;
-  const at = ownedIndex(chainId, owned);
+  const at = ownedIndex(pool, owned);
   const nk = await addressNullifierScalar(fvk, at);
   const NK = await mulBaseModOrder(nk, "address nullifier scalar");
   if (NK.x !== owned.nkX)
@@ -521,7 +524,7 @@ async function spenderParts(
     spending,
     keystore,
     owned.holder.accountId,
-    chainId,
+    pool.chainId,
   );
   if (held.path.length !== KS_DEPTH)
     throw new AssemblyError(
@@ -619,6 +622,7 @@ async function ownAddress(
   );
   const same = (x: PaymentAddress, y: PaymentAddress) =>
     x.chainId === y.chainId &&
+    getAddress(x.pool) === getAddress(y.pool) &&
     x.authority.x === y.authority.x &&
     x.authority.y === y.authority.y &&
     x.nkX === y.nkX &&
@@ -628,7 +632,7 @@ async function ownAddress(
   if (!same(ours.address, args.to.address))
     throw new AssemblyError(
       circuit,
-      `address ${args.to.d} on chain ${args.at.chainId} was not issued by this spending key; ${circuit === "deposit" ? "deposit" : "post"} only to the wallet's own addresses`,
+      `address ${args.to.d} on chain ${args.at.chainId}, pool ${args.at.pool}, was not issued by this spending key for that pool; ${circuit === "deposit" ? "deposit" : "post"} only to the wallet's own addresses on the pool the proof names`,
     );
   if (ours.account !== null) {
     if (args.keystore === null)
@@ -724,6 +728,80 @@ export async function assembleWithdraw(
     intentHash: string;
   },
 ): Promise<Assembled<WithdrawWitness> & { change: AssembledSelfOutput }> {
+  return withdrawUnder(args, (recipient) =>
+    withdrawActionParams(recipient, args.intentHash),
+  );
+}
+
+/** The action a relayer fee pays for, and the payment it settles. */
+export interface FeePairing {
+  /** The paired action's bound_params_hash, as its proof carries it. */
+  readonly boundHash: bigint;
+  /** The paired action's first input nullifier; a deposit's output leaf; a completed posting's inserted leaf. */
+  readonly key: bigint;
+  /** The Nox execution id the fee settles. */
+  readonly paymentId: string;
+  /** Every nullifier the paired action spends, when it spends more than its key: a join's second input, the other
+   *  side of a pair settlement, a bundle's bound calls. */
+  readonly spends?: readonly bigint[];
+}
+
+/**
+ * A relayer fee: withdraws `value` of `input` to the payment `adapter` under the fee action, bound to the paired
+ * action and the payment id through `feeIntentHash`, and keeps the rest as change at position 0. The pool pays it only
+ * right after the paired action in one transaction (`withdrawFee`), so the fee note must be another note than any
+ * the paired action spends: one that is the pairing key or among `paired.spends` is refused before anything is
+ * signed.
+ */
+export async function assembleFeeWithdraw(
+  args: SpendArgs & {
+    input: OwnedNote;
+    value: bigint;
+    adapter: string;
+    paired: FeePairing;
+  },
+): Promise<
+  Assembled<WithdrawWitness> & {
+    change: AssembledSelfOutput;
+    intentHash: string;
+  }
+> {
+  let intentHash: string;
+  try {
+    intentHash = feeIntentHash(
+      args.paired.boundHash,
+      args.paired.key,
+      args.paired.paymentId,
+    );
+  } catch (err) {
+    if (err instanceof BoundParamsError)
+      throw new AssemblyError("withdraw", err.message);
+    throw err;
+  }
+  const fee = await withdrawUnder(
+    { ...args, recipient: args.adapter },
+    (adapter) => feeActionParams(adapter, intentHash),
+    (feeNullifier) => {
+      if (
+        feeNullifier === args.paired.key ||
+        args.paired.spends?.includes(feeNullifier) === true
+      )
+        throw new AssemblyError(
+          "withdraw",
+          "the fee note is a note the paired action spends; pay the fee from another note",
+        );
+    },
+  );
+  return { ...fee, intentHash };
+}
+
+async function withdrawUnder(
+  args: SpendArgs & { input: OwnedNote; value: bigint; recipient: string },
+  actionParams: (recipient: string) => string,
+  /** Throws when the input's nullifier must not be spent by this withdraw; runs before the sender record and the
+   *  signature are made. */
+  refuseNullifier?: (nullifier: bigint) => void,
+): Promise<Assembled<WithdrawWitness> & { change: AssembledSelfOutput }> {
   const circuit = "withdraw";
   const { spending, view, input } = args;
   const fvk = spending.fullViewingKey;
@@ -747,7 +825,7 @@ export async function assembleWithdraw(
     args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
-  const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
+  const nf = await ownedNullifier(fvk, args.at, input, cMint);
   const change = await selfOutputOf(
     fvk,
     nf,
@@ -757,17 +835,13 @@ export async function assembleWithdraw(
     packParents(input.leafIndex, 0n),
     { assetId: input.note.assetId, value: input.note.value - args.value },
   );
+  refuseNullifier?.(nf);
   const record = await writeSenderRecord(
     fvk,
     { kind: "spend", firstNullifier: nf, firstOutputLeaf: change.output.leaf },
     null,
   );
-  const b = bound(
-    circuit,
-    args.at,
-    record,
-    withdrawActionParams(recipient, args.intentHash),
-  );
+  const b = bound(circuit, args.at, record, actionParams(recipient));
   const message = await withdrawMessage(
     nf,
     change.output.leaf,
@@ -846,7 +920,7 @@ export async function assembleTransfer(
     args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
-  const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
+  const nf = await ownedNullifier(fvk, args.at, input, cMint);
   await args.attempts.record({
     firstNullifier: nf,
     firstInputLeaf: input.leafIndex,
@@ -940,7 +1014,7 @@ export async function assembleSplit(
     args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
-  const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
+  const nf = await ownedNullifier(fvk, args.at, input, cMint);
   const parents = packParents(input.leafIndex, 0n);
   const assetId = input.note.assetId;
   const o1 = await selfOutputOf(fvk, nf, 0n, input, view.compliance, parents, {
@@ -1028,8 +1102,8 @@ export async function assembleJoin(
   await spenderParts(circuit, spending, b, time, args.keystore, args.at);
   const inA = await inputWitness(circuit, view, a);
   const inB = await inputWitness(circuit, view, b);
-  const nfA = await ownedNullifier(fvk, args.at.chainId, a, cMint);
-  const nfB = await ownedNullifier(fvk, args.at.chainId, b, cMint);
+  const nfA = await ownedNullifier(fvk, args.at, a, cMint);
+  const nfB = await ownedNullifier(fvk, args.at, b, cMint);
   const output = await selfOutputOf(
     fvk,
     nfA,
@@ -1202,7 +1276,8 @@ export interface AdaptorCompletion {
  * Withdraws `value` of `input` to the adaptor `target`, which `data` instructs, and completes one partial note per
  * entry of `cores` (in core order, each asset once) from what the adaptor returns, keeping the rest as change at
  * position 0. Core `k`'s posting goes to `to`, the address `input` sits at in its form, under the spend's posting
- * ephemeral `k`, so a seed-only restore opens every completed note. `expiry` bounds the completion (0: none).
+ * ephemeral `k`, so a seed-only restore opens every completed note. `expiry` bounds the completion (0: none). The
+ * pool completes more than one core only under an asset policy in allowlist mode that lists every returned asset.
  */
 export async function assembleAdaptorSpend(
   args: SpendArgs & {
@@ -1254,7 +1329,7 @@ export async function assembleAdaptorSpend(
     args.at,
   );
   const inWitness = await inputWitness(circuit, view, input);
-  const nf = await ownedNullifier(fvk, args.at.chainId, input, cMint);
+  const nf = await ownedNullifier(fvk, args.at, input, cMint);
   const postings: AssembledPosting[] = [];
   for (const [k, c] of args.cores.entries())
     postings.push(
@@ -1447,7 +1522,10 @@ export interface AssembledSwapSide {
  * built from an order that was handed on never outlives that order, and mints under the compliance key the order names
  * (`view.compliance`, the current key or the one before it during its overlap). An account-held input spends under the
  * account's live keystore key, and its notes keep the account's owner tag under fresh blinds, as every self output of
- * an account spend does.
+ * an account spend does. A side publishes its fee's tag, the solver address's `V_d.x`, for a zero fee too, so `solver`
+ * is refused when it is an address this spending key issued on the pool (`issued` bounds the search): a swap without a
+ * solver pays its zero fee to a `throwawayPayee`. An address of another account of the phrase or of a group the
+ * trader is a member of is not recognised here; a caller that holds those checks the solver against each.
  */
 export async function assembleSwapSide(args: {
   spending: SpendingKey;
@@ -1459,6 +1537,7 @@ export async function assembleSwapSide(args: {
   partner?: bigint;
   feeValue: bigint;
   solver: PaymentAddress;
+  issued: IssuedWindow;
   life: bigint;
 }): Promise<AssembledSwapSide> {
   const circuit = "swap";
@@ -1486,7 +1565,7 @@ export async function assembleSwapSide(args: {
     at,
   );
   const inWitness = await inputWitness(circuit, view, input);
-  const nf = await ownedNullifier(fvk, settlement.chainId, input, cMint);
+  const nf = await ownedNullifier(fvk, settlement, input, cMint);
   const lifeEnd = time.now + args.life;
   const assetId = input.note.assetId;
   const order: SwapOrder =
@@ -1538,6 +1617,17 @@ export async function assembleSwapSide(args: {
       `the order asks for asset ${give.assetId}, the input note holds asset ${assetId}`,
     );
   amount(circuit, "fee value", args.feeValue);
+  const own = await issuedAddressWithTag(
+    fvk,
+    settlement,
+    args.solver.viewX,
+    args.issued,
+  );
+  if (own !== null)
+    throw new AssemblyError(
+      circuit,
+      `the solver address is this wallet's own address ${own.d} (${own.account === null ? "key form" : `account 0x${own.account.accountId.toString(16)}`}); the side would publish the tag every payment to that address carries, so pay the fee to the solver's address, or a zero fee to a throwaway payee when no solver takes part`,
+    );
   if (give.value + args.feeValue > input.note.value)
     throw new AssemblyError(
       circuit,

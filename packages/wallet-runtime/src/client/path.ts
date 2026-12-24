@@ -17,6 +17,7 @@ import {
   type LandedAction,
   type MintedForWallet,
 } from "./client.js";
+import type { QueuedPayout } from "./rows.js";
 
 export interface PathOptions {
   /** The ERC-20 the path deposits; the signer holds at least `amount` of it plus `amount / 4` for the account. */
@@ -33,6 +34,19 @@ export interface PathStep {
   readonly txHash: string;
   readonly blockNumber: number;
   readonly gasUsed: string;
+  /** A withdraw's alone; `unknown` when it landed and the payout could not be read. */
+  readonly payout?: PathPayout | "unknown";
+}
+
+/** What a withdraw paid at once and what waits, with its amounts as decimal text; `releaseAt` is unix seconds. */
+export interface PathPayout {
+  readonly paid: string;
+  readonly booked: {
+    readonly queue: string;
+    readonly id: string;
+    readonly value: string;
+    readonly releaseAt: string;
+  } | null;
 }
 
 export interface PathReport {
@@ -56,6 +70,24 @@ export interface PathReport {
 /** The smallest amount the path splits into its parts without a zero-value note. */
 export const MIN_PATH_AMOUNT = 16n;
 
+const payoutText = (
+  value: bigint,
+  booked: QueuedPayout | null | "unknown",
+): PathPayout | "unknown" =>
+  booked === "unknown"
+    ? booked
+    : booked === null
+      ? { paid: value.toString(), booked }
+      : {
+          paid: (value - booked.value).toString(),
+          booked: {
+            queue: booked.queue,
+            id: booked.id.toString(),
+            value: booked.value.toString(),
+            releaseAt: booked.releaseAt.toString(),
+          },
+        };
+
 export async function runUserPath(
   client: HowlClient,
   reopen: () => Promise<HowlClient>,
@@ -75,12 +107,14 @@ export async function runUserPath(
   const checks: string[] = [];
   const minted = new Map<bigint, MintedForWallet>();
   const spent = new Set<bigint>();
-  const step = (name: string, landed: LandedAction): void => {
+  /** `out`: what a withdraw pays out. */
+  const step = (name: string, landed: LandedAction, out?: bigint): void => {
     steps.push({
       name,
       txHash: landed.txHash,
       blockNumber: landed.blockNumber,
       gasUsed: landed.gasUsed?.toString() ?? "paid by the relayer",
+      ...(out === undefined ? {} : { payout: payoutText(out, landed.payout) }),
     });
     for (const m of landed.minted) if (m.value > 0n) minted.set(m.leaf, m);
     log(`  ${name}: ${landed.txHash} (${landed.gasUsed ?? "relayed, no"} gas)`);
@@ -145,7 +179,7 @@ export async function runUserPath(
   log("4. withdraw");
   await spend(j);
   const out = await client.withdraw(j, amount / 8n, recipient);
-  step("withdraw", out);
+  step("withdraw", out, amount / 8n);
 
   log("5. keystore-account spend");
   const before = await client.sync();
@@ -167,6 +201,7 @@ export async function runUserPath(
         earlier.note.value / 2n,
         recipient,
       ),
+      earlier.note.value / 2n,
     );
     checks.push(
       `spent account note ${earlier.leafIndex} under keystore ${before.spendKeystore}`,
@@ -205,6 +240,7 @@ export async function runUserPath(
   step(
     "withdraw from the account",
     await client.withdraw(a, amount / 8n, recipient),
+    amount / 8n,
   );
 
   log("6. wipe, then restore from the seed alone (no PSS, no saved state)");

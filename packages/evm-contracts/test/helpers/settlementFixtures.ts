@@ -30,7 +30,7 @@ export interface StubbedPool {
 }
 
 /**
- * DarkPool with every circuit on an accept-all StubVerifier, its compliance key under a StatementHashVerifier, a fresh
+ * DarkPool with every circuit on an accept-all StubVerifier, its compliance key under a KeyHashVerifier, a fresh
  * Keystore (its two verifiers stubbed too) and the three roles on distinct signers. `spendKeystore`, when given, is the keystore the pool reads instead of that one, and
  * `complianceKey` the key it initializes with. `beforeInitialize` runs on the linked Poseidon2 before the pool is seeded.
  */

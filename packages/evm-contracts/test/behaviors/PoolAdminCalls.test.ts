@@ -94,7 +94,7 @@ describe("Pool administration calls", function () {
     for (let c = 0; c < 6; c++)
       expect(await f.darkPool.verifier(c)).to.equal(c === 3 ? stub : before);
     await expect(
-      f.darkPool.connect(f.upgrader).setVerifier(7, stub),
+      f.darkPool.connect(f.upgrader).setVerifier(13, stub),
     ).to.be.revertedWithCustomError(f.darkPool, "UnknownCircuitId");
     await expect(
       f.darkPool.connect(f.upgrader).setVerifier(3, f.user.address),

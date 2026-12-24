@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FR_MODULUS, GENERATOR, fixedBase, pointFromX } from "../note/grumpkin";
+import { FR_MODULUS, GENERATOR, fixedBase, pointFromX } from "../note/jubjub";
 import { deriveAddress } from "../keys/account";
 import {
   ADDRESS_ITEM,
@@ -14,7 +14,7 @@ import {
   encodeAddress,
   encodeBech32m,
   incomingViewingKey,
-  isGrumpkinX,
+  isJubjubX,
   type PaymentAddress,
   SpendingKey,
 } from "../keys";
@@ -35,21 +35,21 @@ const REMOVED = [
 ];
 
 const GOLDEN_KEY_ADDRESS =
-  "hiso1qyqqqqqqqqqqqqgpyql0vuu8tdy3436rg0uv9td8egkxv6ykkssuedsxfvzqz8my9vd7xq3qzdjarcff7z50aarrcvdg4r4ylmcwz2fvhgat48xuj8c9tkm20uaqxgry8xnjawt8l9tpllztmpre9pakjrxw4dauf4sqn9crq49fmgu9t2qjqgm4q3kzy2hv94p9f03maah97va68tprxyakr8qusztzmyr3vffwsg2qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzcsc42lfl";
-// The same address assembled by hand from the key tree's golden vectors: version 1, chain id 1, then AK_d.x with the
+  "hiso1qgqqqqqqqqqqqqgpyphtr0czt8jz76ylxn4y5zmq0hv2wfg7na29r8g9quz4h8unt7zs7q3qgzd2l5ku6y4r0ujdme6zrqpu3f87edyxxcd8j6vwv0e6vgjmdsxqxgqp06jlemnlvsrz5sw20mh2y4n8stceddphcrvyyksqy2h3pe7gpkqjqef65200hmffyuydcy7x63esxj2z4px5kdt8r0zayjzcez338spwsg2qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzcspn9er2";
+// The same address assembled by hand from the key tree's golden vectors: version 2, chain id 1, then AK_d.x with the
 // parity of its y in the top bit (even here), NK_d.x, V_d.x and the recovery word R_d (item 0x81), each behind a type
 // and a 32-byte length, then the pool the recovery word belongs to (item 0x82, 20 bytes).
 const GOLDEN_KEY_PAYLOAD =
-  "01" +
+  "02" +
   "0000000000000001" +
   "0120" +
-  "3ef673875b491ac74343f8c2ada7ca2c666896b421ccb6064b04011f642b1be3" +
+  "6eb1bf0259e42f689f34ea4a0b607dd8a7251e9f54519d0507055b9f935f850f" +
   "0220" +
-  "1365d1e129f0a8fef463c31a8a8ea4fef0e1292cba3aba9cdc91f055db6a7f3a" +
+  "409aafd2dcd12a37f24dde7421803c8a4fecb486361a79698e63f3a6225b6c0c" +
   "0320" +
-  "6439a72eb967f9561ffc4bd8479287b690cceab7bc4d60099703054a9da3855a" +
+  "017ea5fcee7f64062a41ca7eeea2566782f196b437c0d8425a0022af10e7c80d" +
   "8120" +
-  "2375046c222aec2d4254be3bef6e5f33ba3ac23313b619c1c80962d90716252e" +
+  "653aa29efbed292708dc13c6d473034942a84d4b35671bc5d24858c8a313c02e" +
   "8214" +
   "00000000000000000000000000000000000000b1";
 
@@ -162,9 +162,13 @@ describe("payment address string", () => {
 
   it("refuses an unknown version and an unknown must-understand item, and skips an unknown optional item", async () => {
     const base = payloadOf(GOLDEN_KEY_ADDRESS);
-    const v2 = Uint8Array.from(base);
-    v2[0] = 2;
-    expect(await reason(withPayload(v2))).toBe("VERSION");
+    for (const version of [0, 1, 3, 255]) {
+      const other = Uint8Array.from(base);
+      other[0] = version;
+      expect(await reason(withPayload(other)), `version ${version}`).toBe(
+        "VERSION",
+      );
+    }
     const mustUnderstand = Uint8Array.from([
       ...base,
       ...item(0x83, Uint8Array.of(1)),
@@ -287,7 +291,7 @@ describe("payment address string", () => {
         [offCurve, /not the x of a Jubjub point/],
         [offSubgroup, /outside the prime-order subgroup/],
       ] as const) {
-        expect(await isGrumpkinX(badX)).toBe(false);
+        expect(await isJubjubX(badX)).toBe(false);
         for (const bad of [
           { ...address, nkX: badX },
           { ...address, viewX: badX },

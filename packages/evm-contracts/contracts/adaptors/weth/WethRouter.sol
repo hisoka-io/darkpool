@@ -47,7 +47,9 @@ contract WethRouter is ReentrancyGuard, IWithdrawRecipient {
     address public immutable DARK_POOL;
     IWETH9 public immutable WETH;
 
-    /// @dev Set only across the one pull `withdrawETH` initiates; any other pull naming this router is refused.
+    /// @dev Set only across the one pull `withdrawETH` initiates; any other pull naming this router is refused, unless
+    ///      the spender binds NO_CALL (NoteLib.INTENT_NO_CALL) and another caller submits it, which is a plain token
+    ///      transfer: that WETH stays here.
     uint256 private _pullIntent;
     bool private _pulling;
 

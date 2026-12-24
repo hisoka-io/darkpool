@@ -19,7 +19,7 @@ if len(sys.argv) != 3:
 spec = importlib.util.spec_from_file_location("howl_model", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-from gen_core_model import core_state, mint_core  # noqa: E402
+from gen_core_model import NOTE_VERSION, core_state, mint_core  # noqa: E402
 
 R, N, G, OFFSET = m.R, m.N, m.G, m.OFFSET
 smul = functools.lru_cache(maxsize=None)(m.smul)
@@ -55,7 +55,7 @@ def psi_of(u, k=K):
 
 
 def note(u, asset=0x1234, value=1000, owner=None, parents=0, note_type=0, rule=0, key=K, **over):
-    n = m.note(asset, value, w.owner if owner is None else owner, psi_of(u, key), parents, key[0], rule)
+    n = w.note(asset, value, w.owner if owner is None else owner, psi_of(u, key), parents, key[0], rule)
     n["note_type"] = note_type
     n.update(over)
     return n
@@ -277,8 +277,8 @@ def refuse(name, fault, template, n, u=U1, pay=None, k=K, k_eighth=None, rule=No
 
 
 for t in TEMPLATES:
-    refuse("note_version 2", "mint-version", t, base_note(t, note_version=2))
-    refuse("note_version 0", "mint-version", t, base_note(t, note_version=0))
+    for other in (NOTE_VERSION - 1, NOTE_VERSION + 1, 0):
+        refuse(f"note_version {other}", "mint-version", t, base_note(t, note_version=other))
     refuse("note_type 2", "mint-type", t, base_note(t, note_type=2))
     refuse("note_type r - 1", "mint-type", t, base_note(t, note_type=R - 1))
     if t != "MintSelfUnderRule":

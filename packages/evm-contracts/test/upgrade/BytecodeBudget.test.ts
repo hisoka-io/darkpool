@@ -14,11 +14,11 @@ const ARTIFACTS = resolve(process.cwd(), "artifacts/contracts");
 const BUDGETS: Record<string, number> = {
   "Poseidon/Poseidon2.sol/Poseidon2.json": 16332,
   "DarkPool.sol/DarkPool.json": 20421,
-  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 20947,
-  "libraries/DarkPoolModules.sol/DarkPoolModules.json": 8659,
+  "libraries/DarkPoolAdmin.sol/DarkPoolAdmin.json": 20932,
+  "libraries/DarkPoolModules.sol/DarkPoolModules.json": 8662,
   "libraries/OutflowLedger.sol/OutflowLedger.json": 14707,
   "exit/ExitQueue.sol/ExitQueue.json": 2289,
-  "governance/VerifierRegistry.sol/VerifierRegistry.json": 22913,
+  "governance/VerifierRegistry.sol/VerifierRegistry.json": 23132,
   "kage/KageSettlement.sol/KageSettlement.json": 3459,
 };
 

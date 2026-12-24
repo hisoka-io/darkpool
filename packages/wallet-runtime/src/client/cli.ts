@@ -22,7 +22,9 @@
  *   --unlocked <address>      an account the node holds unlocked (a local development chain)
  *
  * The pool config is the deployment record deploy.ts writes, or { chainId, pool, keystore, startBlock }. The seed file
- * holds the BIP-39 phrase alone and, like the key file, is refused when other users can read it. Progress goes to stderr; the JSON result to stdout or --out.
+ * holds the BIP-39 phrase alone and, like the key file, is refused when other users can read it. Progress goes to
+ * stderr; the JSON result to stdout or --out. A withdraw above what the pool still pays at once waits in its exit queue:
+ * both name the queue, the payout's id, its value and the time from which anyone may release it.
  */
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { Agent as HttpAgent } from "node:http";

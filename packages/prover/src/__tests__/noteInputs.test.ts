@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { TREE_DEPTH } from "@hisoka/wallets";
-import { FR_MODULUS, GENERATOR as G, type Note } from "@hisoka/wallets/note";
+import {
+  FR_MODULUS,
+  GENERATOR as G,
+  NOTE_VERSION,
+  type Note,
+} from "@hisoka/wallets/note";
 import { ProofInputError } from "../errors.js";
 import {
   KEY_OWNER_KEYSTORE,
@@ -11,7 +16,7 @@ import {
 } from "../notes.js";
 
 const NOTE: Note = {
-  noteVersion: 1n,
+  noteVersion: NOTE_VERSION,
   assetId: 1n,
   noteType: 0n,
   conditionsHash: 0n,

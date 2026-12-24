@@ -70,7 +70,7 @@
   {
     "id": "note-version",
     "target": "lib/spend.circom",
-    "find": "    note[0] === 1;\n",
+    "find": "    note[0] === noteVersion();\n",
     "replace": ""
   },
   {

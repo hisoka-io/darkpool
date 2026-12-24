@@ -16,7 +16,7 @@
   {
     "id": "mint-version",
     "target": "lib/mint.circom",
-    "find": "    note[0] === mintNoteVersion();\n",
+    "find": "    note[0] === noteVersion();\n",
     "replace": "",
     "templates": ["MintSelf"]
   },

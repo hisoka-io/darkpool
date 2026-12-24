@@ -43,7 +43,7 @@ import {
   type ProvedStatement,
 } from "@hisoka/wallet-runtime/client";
 import { RealProofPool } from "../test/helpers/realProofPool";
-import { CIRCUIT } from "../test/helpers/statement";
+import { CIRCUIT, CIRCUIT_COMPLIANCE_KEY } from "../test/helpers/statement";
 import {
   generatedVerifierName,
   loadCircuitTable,
@@ -375,7 +375,12 @@ async function checkVerifiers(rp: RealProofPool): Promise<void> {
       );
   }
   const guards = await ethers.getContractAt("IPoolGuards", rp.addresses.pool);
-  held.push(["ComplianceKeyVerifier", await guards.complianceKeyVerifier()]);
+  const keyVerifier = await guards.complianceKeyVerifier();
+  const keySlot = await rp.pool.verifier(CIRCUIT_COMPLIANCE_KEY);
+  if (keyVerifier !== keySlot)
+    throw new SliceError(
+      `complianceKeyVerifier() answers ${keyVerifier} and slot ${CIRCUIT_COMPLIANCE_KEY} holds ${keySlot}`,
+    );
   const [keystoreAddress] = await rp.pool.spendContext();
   const keystore = await ethers.getContractAt("Keystore", keystoreAddress);
   held.push(["KeystoreRegisterVerifier", await keystore.registerVerifier()]);

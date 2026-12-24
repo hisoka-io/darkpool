@@ -48,7 +48,6 @@ A restore of 100 notes takes about 2 seconds of hashing, so a page runs the wall
 
 ```js
 // wallet.worker.js
-import "@hisoka/wallet-runtime/shims";
 import {
   HOWL_SEPOLIA,
   openBrowserWallet,
@@ -87,9 +86,8 @@ await wallet.connect(
 ```
 
 - `@hisoka/wallet-runtime/browser`: the whole wallet, for the worker. `scripts/browser-bundle.mjs` bundles it for a browser
-  target with the shims of `packages/wallets/browser-shims`, and `@hisoka/prover/browser` is the prover that goes with
-  it: it proves on the device (`runsOn: "device"`) from the files `packages/prover/scripts/browser-site.mjs` writes,
-  served at `/prover`, each checked against the manifest the build puts into the page.
+  target with no alias and no shim, and `@hisoka/prover/browser` is the prover that goes with it: it proves on the
+  device (`runsOn: "device"`) from the files `packages/prover/scripts/browser-site.mjs` writes, served at `/prover`, each checked against the manifest the build puts into the page.
 - `@hisoka/wallet-runtime/page`: the page's side, without proving code.
 - `@hisoka/wallet-runtime/fake`: `FakeWallet`, the same calls in memory, for building screens offline. One test holds the
   wallet, the wallet in a worker and the stand-in to the same answers.
@@ -119,9 +117,39 @@ deposits, registrations, transfers, splits, joins and withdraws. Any difference 
 `ClientProver` says where it runs. Every action expires 30 minutes after it is built. One with `runsOn: "remote"` needs
 `delegation` terms: an action then expires `actionLifetimeSeconds` after the synced block when that is sooner, within
 the keystore's root window, each witness passes `assertWitnessDelegable` before it leaves the device, and a witness that
-carries an account's `acc_secret` (its spends and its registration) leaves only with `revealAccountSecret`. A transfer
-to an address that stops taking payments sooner expires with that address. A deposit asks for the token approval only
-after that comparison.
+carries an account's `acc_secret` (its spends and its registration) leaves only with `revealAccountSecret`. The client
+cannot check where a prover runs: whoever wires a prover package in vouches for the `runsOn` it states. A transfer to an
+address that stops taking payments sooner expires with that address.
+
+**A deposit's approval.** A deposit asks for the token approval only after that comparison and after the pool's own
+verifier accepted the proof in an `eth_call`, which costs no gas and needs no allowance; a refusal is `PROOF_INVALID`.
+It approves exactly the deposited value and sets a smaller allowance to 0 first, unless the token refuses an approval of
+0; it then raises the allowance directly and says so. When the deposit does not follow, or the approval after the
+clearing fails, the error says what was changed and what allowance is left.
+
+**What an action came to.** A deposit, and a spend the wallet's own account sends, names that account, so nobody else can
+land it. A relayed spend names nobody, and any account can land a copy of one it saw before it was mined. After a
+relayed action, and whenever its own transaction was not included, the client reads the pool's logs for the transaction
+that spent its note and compares every output, and a withdraw's recipient, with its own words:
+
+| The chain shows                              | The client                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| the same action                              | returns it as landed, with the transaction that landed it                             |
+| another action on that note                  | `NOTE_SPENT`, with that transaction, which may be an earlier attempt                  |
+| nothing, and it may yet land                 | `UNCONFIRMED`: the wallet starts nothing new until it shows or expires                |
+| nothing, and the relayer says it was refused | `SUBMISSION`; anyone who saw the call may still send it, so repeat from the same note |
+| nothing, and the account's own one failed    | `SUBMISSION`, or `DECLINED` when the account turned it down                           |
+
+An action whose result was open stays in the store with its call, so a later session settles it, and a repeat of one that
+landed meanwhile is held back once as `EARLIER_LANDED`. When the chain cannot be read, the error keeps the first outcome
+and adds that. A transaction the client builds itself (an approval, a checkpoint, a registration) is called reverted only
+on a receipt that says so; one its account sped up counts under the new hash, one its account replaced is named as such,
+and every wait ends after `receiptTimeoutMs`.
+
+**What a withdraw paid.** `withdraw` returns `payout`: null when all of it was paid at once, else the exit queue's
+address, the payout's id and value, and the time from which anyone may call `release(id)`, or `unknown` when it landed
+and the queue's rows could not be read. The client warns before the proof when the value is above what the pool still
+pays at once.
 
 **When a keystore account may be paid.** `nextAddress`, `settleAccount` and `deposit` refuse an account whose live key
 is not this wallet's, in the keystore the pool reads now or the one it reads outside a failover: its notes could not be
@@ -140,8 +168,7 @@ sessions. A registration whose transaction came back with an error is looked up 
 that landed without an answer is named once (`EARLIER_LANDED`) before `registerAccount` opens a further account.
 The client also keeps the hash of the transaction that carried a registration: while the account's node still holds that
 transaction outside a block, no second one is sent for the slot (`UNCONFIRMED`), and once the node has dropped it the
-registration is sent again. A transaction the account replaced or sped up under another hash is followed by its first
-hash only.
+registration is sent again.
 
 **Roots under traffic.** A spend proves under the pool's latest saved root that covers its note. The client saves a
 checkpoint only when the note is newer, and reads the pool again after it, so leaves other users insert around it

@@ -1,5 +1,5 @@
 import { cekFor, openNote, type OpenedNote } from "../note/cipher.js";
-import { type AffinePoint, fixedBase } from "../note/grumpkin.js";
+import { type AffinePoint, fixedBase } from "../note/jubjub.js";
 import {
   openSenderRecord,
   type SenderRecord,

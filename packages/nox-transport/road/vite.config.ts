@@ -3,8 +3,6 @@ import path from "node:path";
 import { localPoolFromEnv } from "@hisoka/wallet-runtime/client";
 import { defineConfig } from "vite";
 
-const shims = path.join(import.meta.dirname, "../../wallets/browser-shims");
-
 /** The manifest of the folder `packages/prover/scripts/browser-site.mjs` wrote, which `PROVER_SITE` names. It is built
  *  into the page, which checks every prover file against it; `road/serve.mjs` serves the folder at `/prover`. */
 const proverManifest = (): string => {
@@ -27,9 +25,6 @@ export default defineConfig({
       localPoolFromEnv(process.env, (file) => fs.readFileSync(file, "utf8")),
     ),
   },
-  resolve: {
-    alias: { util: `${shims}/util.js`, tty: `${shims}/tty.js` },
-  },
   build: {
     target: "esnext",
     outDir: "dist",
@@ -44,15 +39,7 @@ export default defineConfig({
       ],
     },
   },
-  // For Vite's dev server: the field library under the wallet stays out of its pre-bundling, and three CommonJS parts
-  // of that library go in.
-  optimizeDeps: {
-    exclude: ["@aztec/foundation"],
-    include: ["pino", "sha3", "hash.js"].map(
-      (name) => `@hisoka/wallets > @aztec/foundation > ${name}`,
-    ),
-    esbuildOptions: { target: "esnext" },
-  },
+  optimizeDeps: { esbuildOptions: { target: "esnext" } },
   server: {
     headers: {
       "cross-origin-opener-policy": "same-origin",

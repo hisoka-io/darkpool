@@ -8,8 +8,10 @@
  * reorder/retype included), if an unapproved unsafe flag or source annotation is used, if the
  * DarkPool external-library link set drifts from the pinned record, if the source of DarkPoolAdmin,
  * DarkPoolModules, OutflowLedger, NoteLib or MerkleTreeLib uses inline assembly, delegatecall or selfdestruct, or if
- * the tree hash drifts from the pinned genesis leaf: the hash is part of what a pool stores, and a pool seeded with
- * another one could never spend its notes. scripts/check-upgrade.ts asks the same of a live pool before an upgrade.
+ * a hash rule drifts from .storage-layout/hash-rules.json: the tree node at every level, the note leaf, the genesis
+ * leaf, the escrow key, the freeze key tree and the bound hash each entry point demands, read from a pool of this
+ * build. A pool filled under other tree and leaf rules could never spend its notes; scripts/check-upgrade.ts compares
+ * those on a live pool before an upgrade.
  *
  * The ONLY unsafe option permitted anywhere is `external-library-linking`, and only for
  * DarkPool. It links the stateless Poseidon2 pure library and the storage-writing DarkPoolAdmin,
@@ -31,7 +33,13 @@ import {
   type DarkPoolLibraries,
   type DarkPoolLibraryName,
 } from "./darkpool-libraries";
-import { genesisLeafUnder } from "./check-upgrade";
+import {
+  HASH_RULES_FILE,
+  hashRuleProblems,
+  hashRulesOf,
+  readHashRules,
+} from "./hash-rules";
+import { deployStubbedPool } from "../test/helpers/settlementFixtures";
 
 // Link addresses are irrelevant to storage-layout validation; fixed placeholders keep the
 // script side-effect free (no deploy). The real addresses are set at deploy time.
@@ -80,13 +88,6 @@ const PIN_FILE = path.join(
   "..",
   ".storage-layout",
   "linked-libraries.json",
-);
-
-const GENESIS_PIN_FILE = path.join(
-  __dirname,
-  "..",
-  ".storage-layout",
-  "genesis-leaf.json",
 );
 
 // Options that relax storage-layout / proxy-safety checks. None may ever appear.
@@ -295,29 +296,25 @@ function assertSplitLibraryScan(): void {
   }
 }
 
-/** Assert this build's Poseidon2 gives the pinned genesis leaf. Deploys it on the in-process chain only. */
-async function assertTreeHashPin(): Promise<void> {
+/** Assert a pool of this build, deployed on the in-process chain only, answers every pinned hash rule. */
+async function assertHashRulePins(): Promise<void> {
   if (network.name !== "hardhat")
     throw new Error(
-      `the tree hash check deploys Poseidon2, so the gate runs on the in-process chain, not on ${network.name}`,
+      `the hash rule check deploys a pool, so the gate runs on the in-process chain, not on ${network.name}`,
     );
-  const pin = JSON.parse(fs.readFileSync(GENESIS_PIN_FILE, "utf8")) as {
-    chainId: number;
-    leaf: string;
-  };
-  const poseidon2 = await (
-    await ethers.getContractFactory("Poseidon2")
-  ).deploy();
-  const leaf = await genesisLeafUnder(
-    await poseidon2.getAddress(),
-    BigInt(pin.chainId),
+  const { darkPool } = await deployStubbedPool();
+  const problems = hashRuleProblems(
+    await hashRulesOf(darkPool),
+    readHashRules(),
   );
-  if (leaf !== pin.leaf)
+  if (problems.length > 0)
     throw new Error(
-      `tree hash drift: the genesis leaf of chain ${pin.chainId} is ${leaf}, pinned ${pin.leaf}. ` +
-        "A pool seeded with the pinned hash can never take this implementation: it needs a fresh pool.",
+      `hash rule drift against ${path.basename(HASH_RULES_FILE)}:\n  ${problems.join("\n  ")}\n` +
+        "A pool filled under the pinned tree, leaf or escrow rules cannot take this build; docs/deploy.md says what each pin means.",
     );
-  console.log("  [PASS] tree hash matches the pinned genesis leaf");
+  console.log(
+    "  [PASS] tree, leaf, escrow, freeze and bound hashes match their pins",
+  );
 }
 
 async function main(): Promise<void> {
@@ -331,8 +328,8 @@ async function main(): Promise<void> {
   console.log("Step 2b: split-library scan...");
   assertSplitLibraryScan();
 
-  console.log("Step 2c: tree hash pin...");
-  await assertTreeHashPin();
+  console.log("Step 2c: hash rule pins...");
+  await assertHashRulePins();
 
   console.log("Step 3: validateImplementation (UUPS)...");
   const darkPoolFactory = await ethers.getContractFactory("DarkPool", {

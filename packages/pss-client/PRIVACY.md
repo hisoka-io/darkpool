@@ -51,9 +51,9 @@ that server can and cannot see, so you can decide whether to use it.
 State sync is not the source of ownership. A wallet can reconstruct owned notes from its recovery phrase
 and Raven's indexed chain data when PSS is unavailable. This version trusts Raven to answer every lookup
 freshly and correctly; it does not provide authenticated absence, provider quorum, retries, or failover.
-The real Raven Howl adapter is still external to this package. Existing local state remains readable, but a
-deposit, claim, or spend that needs a fresh self output waits or fails closed because counter allocation
-requires PSS.
+The real Raven Howl adapter is still external to this package. Existing local state remains readable. A deposit
+or a payment request takes a counter, and while a wallet keeps its counters in PSS, both wait or fail closed. A spend
+takes no counter: its outputs derive from the note it spends.
 
 This version trusts the server to serialize compare-and-swap writes honestly. A malicious server can show two
 devices separate histories or acknowledge both counter writes without storing either one. Both devices can then

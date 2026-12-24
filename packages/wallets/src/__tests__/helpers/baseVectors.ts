@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { AffinePoint } from "../../note/grumpkin.js";
+import type { AffinePoint } from "../../note/jubjub.js";
 
 interface PointHex {
   x: string;

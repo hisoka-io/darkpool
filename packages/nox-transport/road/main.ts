@@ -1,7 +1,6 @@
 // One page, both needs: a threaded prover (cross-origin isolation) and the transport worker (a hidden frame that dials
 // an entry node over WebRTC). It proves a test wallet's deposit while a read is in flight.
 // Query: ?rpc=<url>&pool=<address>&block=<hex>&threads=8
-import "./globals.js";
 import { toBeHex, ZeroAddress } from "ethers";
 import { BrowserProver, parseProverManifest } from "@hisoka/prover/browser";
 import {

@@ -47,8 +47,14 @@
   {
     "id": "note-version",
     "target": "lib/mint.circom",
-    "find": "note[0] === mintNoteVersion();",
-    "replace": "                              "
+    "find": "note[0] === noteVersion();",
+    "replace": "                          "
+  },
+  {
+    "id": "note-version-next",
+    "target": "lib/mint.circom",
+    "find": "note[0] === noteVersion();",
+    "replace": "                          "
   },
   {
     "id": "note-type",

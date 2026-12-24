@@ -28,7 +28,7 @@ library HashExitLib {
     uint256 internal constant FR = NoteLib.FR;
     /// @dev The note format's NF tag.
     uint256 internal constant TAG_NF = 0xf70de79c250c01e8;
-    uint256 internal constant NOTE_VERSION = 1;
+    uint256 internal constant NOTE_VERSION = 2;
     uint256 internal constant NOTE_TYPE_SINGLE = 0;
     uint256 internal constant NOTE_TYPE_GROUP = 1;
     uint256 internal constant MAX_DEPTH = 32;

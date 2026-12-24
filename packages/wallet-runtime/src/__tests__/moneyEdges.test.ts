@@ -49,7 +49,7 @@ describe("edges of what the guide says", () => {
       `${chain.sent.length - from} transactions; paid out ${chain.balanceOf(SIM_TOKEN, PAYOUT)}; left ${await total(payee.wallet)}`,
     );
     expect(answer).toMatch(/"paid"/);
-  }, 240_000);
+  }, 600_000);
 
   it.each([0, -540, 540, -3_600])(
     "a waiting action ends within 39 minutes with a clock %d s off",

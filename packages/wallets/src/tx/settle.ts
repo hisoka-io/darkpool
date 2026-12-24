@@ -13,12 +13,14 @@ import {
   selfPlaintext,
   wrapCek,
 } from "../note/cipher.js";
+import { getAddress } from "ethers";
 import {
   type AffinePoint,
   fixedBase,
   FR_MODULUS,
+  JubjubError,
   pointFromX,
-} from "../note/grumpkin.js";
+} from "../note/jubjub.js";
 import {
   NOTE_TYPE_SINGLE,
   NOTE_VERSION,
@@ -33,6 +35,7 @@ import {
   addressOwner,
   assertPayable,
 } from "../keys/address.js";
+import { Bech32mError, decodeBech32m, encodeBech32m } from "../keys/bech32m.js";
 import { paymentEphemeral, transactionSecrets } from "../keys/ephemeral.js";
 import { writeSenderRecord } from "../keys/sent.js";
 import {
@@ -127,6 +130,23 @@ const TWO_POW_232 = 1n << 232n;
  * it) and the taker's side is still alive at `now`.
  */
 export function assertSwapOrder(order: SwapOrder, now: bigint): void {
+  assertSwapOrderWords(order);
+  assertProofTime(now);
+  if (order.expiry <= now)
+    throw new SwapOrderError(
+      `the order expired at ${order.expiry}, the proof time is ${now}`,
+    );
+}
+
+// A missing or non-integer time compares false against every expiry, which would read an expired order as live.
+function assertProofTime(now: bigint): void {
+  if (typeof now !== "bigint" || now < 0n || now >= TWO_POW_64)
+    throw new SwapOrderError(
+      `the proof time ${String(now)} (${typeof now}) must be a uint64; an order's expiry is read against it`,
+    );
+}
+
+function assertSwapOrderWords(order: SwapOrder): void {
   const given: unknown = order;
   if (typeof given !== "object" || given === null)
     throw new SwapOrderError(
@@ -171,10 +191,228 @@ export function assertSwapOrder(order: SwapOrder, now: bigint): void {
   const expiry = word("expiry");
   if (expiry < 0n || expiry >= TWO_POW_64)
     throw new SwapOrderError(`expiry ${expiry} must fit uint64`);
-  if (expiry <= now)
+}
+
+/** The prefix of an encoded order. */
+export const SWAP_ORDER_PREFIX = "hisoswap";
+export const SWAP_ORDER_VERSION = 1;
+
+const ORDER_LAYOUT = [
+  ["version", 1],
+  ["chainId", 8],
+  ["pool", 20],
+  ["giveAssetId", 32],
+  ["giveValue", 16],
+  ["wantAssetId", 32],
+  ["wantValue", 16],
+  ["salt", 32],
+  ["expiry", 8],
+  ["takerNullifier", 32],
+  ["complianceX", 32],
+] as const;
+
+type OrderField = (typeof ORDER_LAYOUT)[number][0];
+
+/** The byte length of an encoded order's payload: every order has it, so a string of another length is no order. */
+export const SWAP_ORDER_BYTES = ORDER_LAYOUT.reduce(
+  (sum, [, bytes]) => sum + bytes,
+  0,
+);
+
+export type SwapOrderDecodeFailure =
+  | "PREFIX"
+  | "ENCODING"
+  | "CHECKSUM"
+  | "VERSION"
+  | "LENGTH"
+  | "NON_CANONICAL"
+  | "POINT"
+  | "WRONG_CHAIN"
+  | "WRONG_POOL"
+  | "EXPIRED";
+
+export class SwapOrderDecodeError extends SwapOrderError {
+  constructor(
+    readonly reason: SwapOrderDecodeFailure,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SwapOrderDecodeError";
+  }
+}
+
+/** The pool an order is written for and read on. */
+export interface SwapOrderVenue {
+  readonly chainId: bigint;
+  readonly pool: string;
+}
+
+function venueWords(at: SwapOrderVenue): { chainId: bigint; pool: bigint } {
+  if (
+    typeof at.chainId !== "bigint" ||
+    at.chainId <= 0n ||
+    at.chainId >= TWO_POW_64
+  )
     throw new SwapOrderError(
-      `the order expired at ${expiry}, the proof time is ${now}`,
+      `chain id ${at.chainId} must be a non-zero uint64`,
     );
+  let pool: bigint;
+  try {
+    pool = BigInt(getAddress(at.pool));
+  } catch {
+    throw new SwapOrderError(`pool '${at.pool}' is not an EVM address`);
+  }
+  if (pool === 0n) throw new SwapOrderError("pool is the zero address");
+  return { chainId: at.chainId, pool };
+}
+
+async function assertComplianceX(x: bigint): Promise<void> {
+  try {
+    await pointFromX(x);
+  } catch (err) {
+    if (err instanceof JubjubError)
+      throw new SwapOrderDecodeError(
+        "POINT",
+        `complianceX is the x of no key of the prime-order subgroup: ${err.message}`,
+      );
+    throw err;
+  }
+}
+
+/**
+ * The string one trader hands the other: `hisoswap1` and bech32m over version 1, the chain id, the pool and the
+ * order's eight words at fixed widths. It holds the order's salt, so whoever reads it can recognise the fill on chain
+ * and, while the taker's side names no partner, fill it: it travels over a channel only the two traders (and their
+ * solver) read. Refuses an order whose words `decodeSwapOrder` would refuse.
+ */
+export async function encodeSwapOrder(
+  order: SwapOrder,
+  at: SwapOrderVenue,
+): Promise<string> {
+  assertSwapOrderWords(order);
+  await assertComplianceX(order.complianceX);
+  const values: Record<OrderField, bigint> = {
+    version: BigInt(SWAP_ORDER_VERSION),
+    ...venueWords(at),
+    giveAssetId: order.giveAssetId,
+    giveValue: order.giveValue,
+    wantAssetId: order.wantAssetId,
+    wantValue: order.wantValue,
+    salt: order.salt,
+    expiry: order.expiry,
+    takerNullifier: order.takerNullifier,
+    complianceX: order.complianceX,
+  };
+  const payload = new Uint8Array(SWAP_ORDER_BYTES);
+  let end = 0;
+  for (const [name, bytes] of ORDER_LAYOUT) {
+    end += bytes;
+    let v = values[name];
+    for (let i = end - 1; i >= end - bytes; i--) {
+      payload[i] = Number(v & 0xffn);
+      v >>= 8n;
+    }
+  }
+  return encodeBech32m(SWAP_ORDER_PREFIX, payload);
+}
+
+/**
+ * Reads an order as it arrives from the other trader, for a side on pool `at` proved at time `now`. Accepts only the
+ * string `encodeSwapOrder` writes for an order the side statement takes, in its lower-case spelling: another prefix,
+ * upper or mixed case, a bad checksum, another version, a payload of another length (a cut string, or one with anything after the last word), a word outside its
+ * range, a compliance key x that is the x of no key of the prime-order subgroup, another chain or pool, and an order
+ * that has expired are each refused with a typed reason. A `now` that is no uint64 is refused before anything is read.
+ */
+export async function decodeSwapOrder(
+  text: string,
+  at: SwapOrderVenue & { readonly now: bigint },
+): Promise<SwapOrder> {
+  const here = venueWords(at);
+  assertProofTime(at.now);
+  if (typeof text !== "string")
+    throw new SwapOrderDecodeError("ENCODING", `${typeof text} is no string`);
+  if (text !== text.toLowerCase())
+    throw new SwapOrderDecodeError(
+      "ENCODING",
+      "an order is written in lower case; re-copy it from the trader that wrote it",
+    );
+  let decoded: { hrp: string; payload: Uint8Array };
+  try {
+    decoded = decodeBech32m(text);
+  } catch (err) {
+    if (err instanceof Bech32mError)
+      throw new SwapOrderDecodeError(
+        err.reason === "CHECKSUM" ? "CHECKSUM" : "ENCODING",
+        err.message,
+      );
+    throw err;
+  }
+  if (decoded.hrp !== SWAP_ORDER_PREFIX)
+    throw new SwapOrderDecodeError(
+      "PREFIX",
+      `prefix '${decoded.hrp}' is not '${SWAP_ORDER_PREFIX}'`,
+    );
+  const bytes = decoded.payload;
+  if (bytes.length < 1)
+    throw new SwapOrderDecodeError("LENGTH", "the string carries no version");
+  if (bytes[0] !== SWAP_ORDER_VERSION)
+    throw new SwapOrderDecodeError(
+      "VERSION",
+      `order version ${bytes[0]} is not ${SWAP_ORDER_VERSION}; update the wallet to fill it`,
+    );
+  if (bytes.length !== SWAP_ORDER_BYTES)
+    throw new SwapOrderDecodeError(
+      "LENGTH",
+      `an order is ${SWAP_ORDER_BYTES} bytes, the string carries ${bytes.length}`,
+    );
+  const values = {} as Record<OrderField, bigint>;
+  let from = 0;
+  for (const [name, width] of ORDER_LAYOUT) {
+    let v = 0n;
+    for (const b of bytes.subarray(from, from + width))
+      v = (v << 8n) | BigInt(b);
+    values[name] = v;
+    from += width;
+  }
+  if (values.chainId === 0n || values.pool === 0n)
+    throw new SwapOrderDecodeError(
+      "NON_CANONICAL",
+      "the order names chain 0 or the zero pool",
+    );
+  const order: SwapOrder = {
+    giveAssetId: values.giveAssetId,
+    giveValue: values.giveValue,
+    wantAssetId: values.wantAssetId,
+    wantValue: values.wantValue,
+    salt: values.salt,
+    expiry: values.expiry,
+    takerNullifier: values.takerNullifier,
+    complianceX: values.complianceX,
+  };
+  try {
+    assertSwapOrderWords(order);
+  } catch (err) {
+    if (err instanceof SwapOrderError)
+      throw new SwapOrderDecodeError("NON_CANONICAL", err.message);
+    throw err;
+  }
+  await assertComplianceX(order.complianceX);
+  if (values.chainId !== here.chainId)
+    throw new SwapOrderDecodeError(
+      "WRONG_CHAIN",
+      `the order is for chain ${values.chainId}, this side is on chain ${here.chainId}`,
+    );
+  if (values.pool !== here.pool)
+    throw new SwapOrderDecodeError(
+      "WRONG_POOL",
+      `the order is for pool 0x${values.pool.toString(16).padStart(40, "0")}, this side is on pool ${getAddress(at.pool)}; ask the taker for an order on this pool`,
+    );
+  if (order.expiry <= at.now)
+    throw new SwapOrderDecodeError(
+      "EXPIRED",
+      `the order expired at ${order.expiry}, the proof time is ${at.now}`,
+    );
+  return order;
 }
 
 export interface SettleSide {

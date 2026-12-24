@@ -14,7 +14,7 @@ import {
   SpendingKey,
   type TypedDataSigner,
 } from "../keys";
-import { fixedBase } from "../note/grumpkin";
+import { fixedBase } from "../note/jubjub";
 
 const PHRASE = "test test test test test test test test test test test junk";
 

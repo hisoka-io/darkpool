@@ -19,6 +19,7 @@ import {
 } from "./harness";
 import { runCircom } from "../scripts/lib.mjs";
 import { point, VECTORS } from "./model/jubjub";
+import { NOTE_VERSION } from "./model/note";
 import {
   add,
   G,
@@ -248,7 +249,17 @@ function honest(p: Party): Input {
     compliance_pubkey_x_in: k[0],
     compliance_pubkey_y_in: k[1],
     compliance_pk_eighth: [...mul(EIGHTH, k)],
-    note: [1n, 0n, p.noteType, 0n, 0n, owner, psiOf(k, p.u), 0n, k[0]],
+    note: [
+      NOTE_VERSION,
+      0n,
+      p.noteType,
+      0n,
+      0n,
+      owner,
+      psiOf(k, p.u),
+      0n,
+      k[0],
+    ],
     is_account: p.account === undefined ? 0n : 1n,
     ak: [...ak],
     ak_eighth: p.account === undefined ? [...mul(EIGHTH, ak)] : [1n, 0n],
@@ -317,7 +328,8 @@ const FORGERIES: { [id: string]: (input: Input) => Input } = {
     ]);
     return { ...withNote(input, PSI, psiOf(k, u)), eph_bits: toBits(u, 252) };
   },
-  "note-version": (input) => withNote(input, VERSION, 2n),
+  "note-version": (input) => withNote(input, VERSION, NOTE_VERSION - 1n),
+  "note-version-next": (input) => withNote(input, VERSION, NOTE_VERSION + 1n),
   "note-type": (input) => withNote(input, TYPE, 2n),
   "conditions-not-zero": (input) => withNote(input, CONDITIONS, 1n),
   "c-mint-not-compliance-key": (input) =>

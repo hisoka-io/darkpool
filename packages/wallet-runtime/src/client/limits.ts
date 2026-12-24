@@ -33,7 +33,7 @@ export interface OutflowRoom {
 
 /** The pool's caps and its payout queue: public facts, and no request names the wallet or its payee. */
 export class PoolLimits {
-  #queue: Promise<string> | null = null;
+  #queue: string | null = null;
 
   constructor(
     private readonly nodes: ReadNodes,
@@ -112,16 +112,16 @@ export class PoolLimits {
     );
   }
 
-  /** The queue the pool books payouts in: the app's when it names one, else the pool's own word. */
-  exitQueue(): Promise<string> {
+  /** The queue the pool books payouts in: the app's when it names one, else the pool's own word, asked again while it
+   *  has none. */
+  async exitQueue(): Promise<string> {
     const { exitQueue } = this.config;
-    return exitQueue === undefined
-      ? (this.#queue ??= this.#pool<string>("exitQueue").catch(
-          (cause: unknown) => {
-            this.#queue = null;
-            throw cause;
-          },
-        ))
-      : Promise.resolve(getAddress(exitQueue));
+    if (exitQueue !== undefined) return getAddress(exitQueue);
+    if (this.#queue === null) {
+      const queue = await this.#pool<string>("exitQueue");
+      if (queue === ZeroAddress) return queue;
+      this.#queue = queue;
+    }
+    return this.#queue;
   }
 }
