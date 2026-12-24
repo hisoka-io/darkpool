@@ -6,6 +6,8 @@ import type { LeanIMT } from "../merkle/LeanIMT";
 import {
   boundParamsHash,
   completionActionParams,
+  feeActionParams,
+  feeIntentHash,
   postingActionParams,
   timeWord,
   withdrawActionParams,
@@ -71,6 +73,7 @@ import {
   assembleAdaptorSpend,
   type AssembledSwapSide,
   assembleDeposit,
+  assembleFeeWithdraw,
   assembleJoin,
   assemblePayeePosting,
   assembleSwapSide,
@@ -82,6 +85,8 @@ import {
   assertWitnessDelegable,
   CIRCUIT_ID,
   DelegationError,
+  DEPOSIT_WORDS,
+  depositStatement,
   type KeystoreView,
   type OwnedNote,
   type PoolBinding,
@@ -91,6 +96,8 @@ import {
   type SwapOrder,
   type SwapReproof,
   SwapOrderError,
+  WITHDRAW_WORDS,
+  withdrawStatement,
 } from "../tx";
 import {
   adaptorPostingEphemeral,
@@ -1409,6 +1416,222 @@ describe("spend assembly", () => {
         to: bWrap,
       }),
     ).rejects.toThrow(/an adaptor posting goes to the spender's own address/);
+  });
+
+  it("a fee withdraw pays the adapter under the fee action, bound to the paired action and the payment id", async () => {
+    const adapter = "0x00000000000000000000000000000000000000fe";
+    const paymentId = `0x${"5a".repeat(32)}`;
+    // A chain and a lane of its own, so the notes of the tests around it stay where they are.
+    const own = await Chain.create(0xc0ffeen);
+    const lane = DepositLane.open(new InMemoryDepositCounters(), 0n, null);
+    const mint = async (value: bigint): Promise<OwnedNote> => {
+      const dep = await assembleDeposit({
+        spending: alice,
+        at: AT,
+        compliance: own.ring.current().key,
+        to: a0,
+        keystore: null,
+        reservation: await lane.reserve(),
+        assetId: ASSET,
+        value,
+      });
+      return {
+        note: dep.output.output.note,
+        leaf: dep.output.output.leaf,
+        leafIndex: await own.insert(dep.output.output.leaf),
+        d: a0.d,
+        nkX: a0.address.nkX,
+        holder: dep.output.holder,
+      };
+    };
+    const paid = await mint(40n);
+    const feeNote = await mint(90n);
+    const view = own.view();
+    const action = await assembleWithdraw({
+      spending: alice,
+      at: AT,
+      view,
+      keystore: null,
+      input: paid,
+      value: 15n,
+      recipient: "0x00000000000000000000000000000000000000c3",
+      intentHash: `0x${"00".repeat(32)}`,
+    });
+    const paired = {
+      boundHash: action.boundParamsHash,
+      key: action.nullifiers[0],
+      paymentId,
+    };
+    const fee = await assembleFeeWithdraw({
+      spending: alice,
+      at: AT,
+      view,
+      keystore: null,
+      input: feeNote,
+      value: 7n,
+      adapter,
+      paired,
+    });
+    const intent = feeIntentHash(paired.boundHash, paired.key, paymentId);
+    expect(fee.intentHash).toBe(intent);
+    expect(fee.boundParamsHash).toBe(
+      boundParamsHash({
+        chainId: CHAIN,
+        pool: POOL,
+        circuitId: CIRCUIT_ID.withdraw,
+        submitter: AT.submitter,
+        expiry: 0n,
+        actionParams: feeActionParams(adapter, intent),
+        dataHash: dataHash(fee.context.record),
+      }),
+    );
+    expect(fee.boundParamsHash).not.toBe(
+      boundParamsHash({
+        chainId: CHAIN,
+        pool: POOL,
+        circuitId: CIRCUIT_ID.withdraw,
+        submitter: AT.submitter,
+        expiry: 0n,
+        actionParams: withdrawActionParams(adapter, intent),
+        dataHash: dataHash(fee.context.record),
+      }),
+    );
+    expect(fee.witness.recipient).toBe(BigInt(adapter));
+    expect(fee.witness.withdrawValue).toBe(7n);
+    expect(fee.change.output.note.value).toBe(83n);
+    expect(
+      await schnorrVerify(
+        fee.witness.spender.ak,
+        fee.witness.spender.signature,
+        await withdrawMessage(
+          fee.nullifiers[0],
+          fee.change.output.leaf,
+          7n,
+          ASSET,
+          fee.boundParamsHash,
+        ),
+      ),
+    ).toBe(true);
+
+    const words = withdrawStatement(fee, view.root);
+    expect(words).toHaveLength(WITHDRAW_WORDS.length);
+    expect(words[WITHDRAW_WORDS.recipient]).toBe(BigInt(adapter));
+    expect(words[WITHDRAW_WORDS.value]).toBe(7n);
+    expect(words[WITHDRAW_WORDS.nullifier]).toBe(fee.nullifiers[0]);
+    expect(WITHDRAW_WORDS.nullifiers.map((i) => words[i])).toEqual(
+      fee.nullifiers,
+    );
+    expect(words[WITHDRAW_WORDS.pairingKey]).toBe(fee.nullifiers[0]);
+    expect(words[WITHDRAW_WORDS.root]).toBe(view.root);
+    expect(words[WITHDRAW_WORDS.assetId]).toBe(ASSET);
+    expect(words[WITHDRAW_WORDS.changeLeaf]).toBe(fee.change.output.leaf);
+
+    await expect(
+      assembleFeeWithdraw({
+        spending: alice,
+        at: AT,
+        view,
+        keystore: null,
+        input: paid,
+        value: 7n,
+        adapter,
+        paired,
+      }),
+    ).rejects.toThrow(/the fee note is a note the paired action spends/);
+    // A paired action can spend more than its key, and a refused fee is never signed.
+    const feeNullifier = fee.nullifiers[0];
+    const signed = vi.spyOn(alice, "sign");
+    try {
+      await expect(
+        assembleFeeWithdraw({
+          spending: alice,
+          at: AT,
+          view,
+          keystore: null,
+          input: feeNote,
+          value: 7n,
+          adapter,
+          paired: { ...paired, spends: [paired.key, feeNullifier] },
+        }),
+      ).rejects.toThrow(/the fee note is a note the paired action spends/);
+      await expect(
+        assembleFeeWithdraw({
+          spending: alice,
+          at: AT,
+          view,
+          keystore: null,
+          input: paid,
+          value: 7n,
+          adapter,
+          paired,
+        }),
+      ).rejects.toThrow(/the fee note is a note the paired action spends/);
+      expect(signed).not.toHaveBeenCalled();
+      expect(
+        (
+          await assembleFeeWithdraw({
+            spending: alice,
+            at: AT,
+            view,
+            keystore: null,
+            input: feeNote,
+            value: 7n,
+            adapter,
+            paired: { ...paired, spends: [paired.key] },
+          })
+        ).nullifiers,
+      ).toEqual([feeNullifier]);
+      expect(signed).toHaveBeenCalledTimes(1);
+    } finally {
+      signed.mockRestore();
+    }
+    await expect(
+      assembleFeeWithdraw({
+        spending: alice,
+        at: AT,
+        view,
+        keystore: null,
+        input: feeNote,
+        value: 7n,
+        adapter,
+        paired: { ...paired, key: FR_MODULUS },
+      }),
+    ).rejects.toThrow(AssemblyError);
+    await expect(
+      assembleFeeWithdraw({
+        spending: alice,
+        at: AT,
+        view,
+        keystore: null,
+        input: feeNote,
+        value: 7n,
+        adapter: "0x0000000000000000000000000000000000000000",
+        paired,
+      }),
+    ).rejects.toThrow(/the recipient must be non-zero/);
+  });
+
+  it("a deposit statement keeps its leaf, value and asset where the layout names them", async () => {
+    const dep = await assembleDeposit({
+      spending: alice,
+      at: AT,
+      compliance: chain.ring.current().key,
+      to: a0,
+      keystore: null,
+      reservation: await DepositLane.open(
+        new InMemoryDepositCounters(),
+        0n,
+        null,
+      ).reserve(),
+      assetId: ASSET,
+      value: 11n,
+    });
+    const words = depositStatement(dep);
+    expect(words).toHaveLength(DEPOSIT_WORDS.length);
+    expect(words[DEPOSIT_WORDS.leaf]).toBe(dep.output.output.leaf);
+    expect(words[DEPOSIT_WORDS.pairingKey]).toBe(dep.output.output.leaf);
+    expect(words[DEPOSIT_WORDS.value]).toBe(11n);
+    expect(words[DEPOSIT_WORDS.assetId]).toBe(ASSET);
   });
 
   describe("a swap side", () => {

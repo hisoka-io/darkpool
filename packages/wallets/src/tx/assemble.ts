@@ -13,6 +13,8 @@ import {
   boundParamsHash,
   completionActionParams,
   type CoreBound,
+  feeActionParams,
+  feeIntentHash,
   postingActionParams,
   swapActionParams,
   timeWord,
@@ -724,6 +726,80 @@ export async function assembleWithdraw(
     intentHash: string;
   },
 ): Promise<Assembled<WithdrawWitness> & { change: AssembledSelfOutput }> {
+  return withdrawUnder(args, (recipient) =>
+    withdrawActionParams(recipient, args.intentHash),
+  );
+}
+
+/** The action a relayer fee pays for, and the payment it settles. */
+export interface FeePairing {
+  /** The paired action's bound_params_hash, as its proof carries it. */
+  readonly boundHash: bigint;
+  /** The paired action's first input nullifier; a deposit's output leaf; a completed posting's inserted leaf. */
+  readonly key: bigint;
+  /** The Nox execution id the fee settles. */
+  readonly paymentId: string;
+  /** Every nullifier the paired action spends, when it spends more than its key: a join's second input, the other
+   *  side of a pair settlement, a bundle's bound calls. */
+  readonly spends?: readonly bigint[];
+}
+
+/**
+ * A relayer fee: withdraws `value` of `input` to the payment `adapter` under the fee action, bound to the paired
+ * action and the payment id through `feeIntentHash`, and keeps the rest as change at position 0. The pool pays it only
+ * right after the paired action in one transaction (`withdrawFee`), so the fee note must be another note than any
+ * the paired action spends: one that is the pairing key or among `paired.spends` is refused before anything is
+ * signed.
+ */
+export async function assembleFeeWithdraw(
+  args: SpendArgs & {
+    input: OwnedNote;
+    value: bigint;
+    adapter: string;
+    paired: FeePairing;
+  },
+): Promise<
+  Assembled<WithdrawWitness> & {
+    change: AssembledSelfOutput;
+    intentHash: string;
+  }
+> {
+  let intentHash: string;
+  try {
+    intentHash = feeIntentHash(
+      args.paired.boundHash,
+      args.paired.key,
+      args.paired.paymentId,
+    );
+  } catch (err) {
+    if (err instanceof BoundParamsError)
+      throw new AssemblyError("withdraw", err.message);
+    throw err;
+  }
+  const fee = await withdrawUnder(
+    { ...args, recipient: args.adapter },
+    (adapter) => feeActionParams(adapter, intentHash),
+    (feeNullifier) => {
+      if (
+        feeNullifier === args.paired.key ||
+        args.paired.spends?.includes(feeNullifier) === true
+      )
+        throw new AssemblyError(
+          "withdraw",
+          "the fee note is a note the paired action spends; pay the fee from another note",
+        );
+    },
+  );
+  return { ...fee, intentHash };
+}
+
+async function withdrawUnder(
+  args: SpendArgs & { input: OwnedNote; value: bigint; recipient: string },
+  actionParams: (recipient: string) => string,
+  /** Throws when the input's nullifier must not be spent by this withdraw; runs before the sender record and the
+   *  signature are made. */
+  refuseNullifier?: (nullifier: bigint) => void,
+): Promise<Assembled<WithdrawWitness> & { change: AssembledSelfOutput }> {
   const circuit = "withdraw";
   const { spending, view, input } = args;
   const fvk = spending.fullViewingKey;
@@ -757,17 +833,13 @@ export async function assembleWithdraw(
     packParents(input.leafIndex, 0n),
     { assetId: input.note.assetId, value: input.note.value - args.value },
   );
+  refuseNullifier?.(nf);
   const record = await writeSenderRecord(
     fvk,
     { kind: "spend", firstNullifier: nf, firstOutputLeaf: change.output.leaf },
     null,
   );
-  const b = bound(
-    circuit,
-    args.at,
-    record,
-    withdrawActionParams(recipient, args.intentHash),
-  );
+  const b = bound(circuit, args.at, record, actionParams(recipient));
   const message = await withdrawMessage(
     nf,
     change.output.leaf,
