@@ -36,6 +36,8 @@ env:
   # Has to export executePaid, planPaidGas, paidExecuteCalldata and rpcChainReader.
   NOX_SDK_PIN: ab50ca1a30a957f0995c3a4cb1310f9b3a371cbf
   EXPECTED_PASSING: "4"
+  # Every case that settles a payment prints one gas line with the payment frame it traced.
+  EXPECTED_GAS_CASES: "howl-send howl-withdraw howl-bundle howl-after-refusal"
   # The nox checkout builds for the local CPU; runners differ, so cached artifacts need a fixed baseline.
   NOX_RUSTFLAGS: "-C target-cpu=x86-64-v2"
   MIN_FREE_DISK_GB: "10"
@@ -180,8 +182,10 @@ jobs:
             echo "::error::paid mesh reported pending or failing cases"
             exit 1
           fi
-          test "$(grep -c '^\[gas\] case=' "$RUNNER_TEMP/paid-e2e.log")" -ge "$EXPECTED_PASSING" \
-            || { echo "::error::paid mesh did not record gas for every case"; exit 1; }
+          for paid_case in $EXPECTED_GAS_CASES; do
+            grep -qE "^\[gas\] case=${paid_case} .* payment=[0-9]+ .* action=[0-9]+ " "$RUNNER_TEMP/paid-e2e.log" \
+              || { echo "::error::paid mesh recorded no payment and action gas for ${paid_case}"; exit 1; }
+          done
 
       - name: Upload the paid mesh logs
         if: failure()

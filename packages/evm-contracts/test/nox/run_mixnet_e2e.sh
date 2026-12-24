@@ -4,14 +4,19 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-NOX_REPO_DIR="${NOX_REPO_DIR:?Set NOX_REPO_DIR to the current nox-clean checkout}"
-NOX_SDK_DIR="${NOX_SDK_DIR:?Set NOX_SDK_DIR to the current nox-sdk checkout}"
-ANVIL_PORT="8545"
+# NOX_BIN_DIR names a folder that already holds the release `nox` and `nox_paid_mesh_server`; without it both are
+# built in NOX_REPO_DIR. NOX_SDK_PREBUILT=1 uses the nox-client dist already in NOX_SDK_DIR.
+NOX_BIN_DIR="${NOX_BIN_DIR:-}"
+if [ -z "${NOX_BIN_DIR}" ]; then
+  NOX_REPO_DIR="${NOX_REPO_DIR:?Set NOX_REPO_DIR to the nox checkout, or NOX_BIN_DIR to its built binaries}"
+fi
+NOX_SDK_DIR="${NOX_SDK_DIR:?Set NOX_SDK_DIR to the nox-sdk checkout}"
+ANVIL_PORT="${ANVIL_PORT:-8545}"
 MESH_BASE_PORT="${MESH_BASE_PORT:-16000}"
 ORACLE_PORT="${ORACLE_PORT:-16100}"
 NATIVE_PRICE_E8="${NATIVE_PRICE_E8:-200000000000}"
 FEE_ASSET_PRICE_E8="${FEE_ASSET_PRICE_E8:-100000000}"
-RUN_ROOT="$(mktemp -d /tmp/howl-nox-paid-e2e.XXXXXX)"
+RUN_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/howl-nox-paid-e2e.XXXXXX")"
 MESH_DATA_DIR="${RUN_ROOT}/mesh"
 ANVIL_LOG="${RUN_ROOT}/anvil.log"
 MESH_LOG="${RUN_ROOT}/mesh.log"
@@ -48,7 +53,7 @@ cleanup() {
     if [ -n "${EXIT_KEY_SCAN_VALUE}" ] && grep -F -q "${EXIT_KEY_SCAN_VALUE}" "${LOG_PATHS[@]}"; then
       echo "ERROR: paid mesh log contains the exit private key and was not retained" >&2
     else
-      FAILURE_LOG="$(mktemp /tmp/howl-nox-paid-e2e-failure.XXXXXX.log)"
+      FAILURE_LOG="$(mktemp "${TMPDIR:-/tmp}/howl-nox-paid-e2e-failure.XXXXXX.log")"
       for log_path in "${LOG_PATHS[@]}"; do
         echo "===== $(basename "$(dirname "${log_path}")")/$(basename "${log_path}") =====" >>"${FAILURE_LOG}"
         sed -n '1,2000p' "${log_path}" >>"${FAILURE_LOG}"
@@ -92,7 +97,14 @@ if rpc_ready; then
   exit 1
 fi
 
-anvil --port "${ANVIL_PORT}" --silent >"${ANVIL_LOG}" 2>&1 &
+# Anvil reads a .env from the folder it starts in and from every parent, so it starts in an empty one. The pool's
+# verifiers call the BLS12-381 precompiles, which Prague brings; the suite reads opcode traces, which anvil keeps only
+# with steps tracing.
+mkdir "${RUN_ROOT}/anvil"
+(
+  cd "${RUN_ROOT}/anvil"
+  exec anvil --port "${ANVIL_PORT}" --chain-id 31337 --hardfork prague --steps-tracing --silent >"${ANVIL_LOG}" 2>&1
+) &
 ANVIL_PID=$!
 for _ in $(seq 1 30); do
   if rpc_ready; then
@@ -111,14 +123,13 @@ if ! rpc_ready; then
   exit 1
 fi
 
-export GOV_SAFE="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
-export GUARDIAN_SAFE="0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
-export SECURITY_COUNCIL_SAFE="0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"
-export LOCAL_TEST_COMPLIANCE_SECRET_KEY="987654321"
-npx hardhat run scripts/deploy.ts --network localhost
-unset LOCAL_TEST_COMPLIANCE_SECRET_KEY
+export LOCALHOST_RPC_URL="http://127.0.0.1:${ANVIL_PORT}"
+export SKIP_DOTENV=1
+export DOTENV_CONFIG_QUIET=true
+export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--import tsx"
+export DEPLOYMENT_RECORD_PATH="${RUN_ROOT}/deployment.json"
+npx hardhat run test/nox/deploy_paid_mesh.ts --network localhost --no-compile
 
-DEPLOYMENT_RECORD_PATH="$(pwd)/deployments/localhost-latest.json"
 read -r REGISTRY_ADDRESS ENTRY_POINT_ADDRESS PAYMENT_ADAPTER_ADDRESS REWARD_POOL_ADDRESS FEE_ASSET_ADDRESS < <(
   node -e '
     const fs = require("node:fs");
@@ -149,17 +160,33 @@ curl --silent --fail \
   --data "{\"jsonrpc\":\"2.0\",\"method\":\"anvil_setBalance\",\"params\":[\"${EXIT_ADDRESS}\",\"0x8AC7230489E80000\"],\"id\":1}" \
   "http://127.0.0.1:${ANVIL_PORT}" >/dev/null
 
-# Built from inside the checkout so its pinned toolchain and cargo configuration apply.
-(
-  cd "${NOX_REPO_DIR}"
-  cargo build --release --bin nox
-  cargo build --release -p nox-sim --bin nox_paid_mesh_server
-)
-pnpm --dir "${NOX_SDK_DIR}" --filter @hisoka-io/nox-client build
+if [ -z "${NOX_BIN_DIR}" ]; then
+  # Built from inside the checkout so its pinned toolchain and cargo configuration apply.
+  (
+    cd "${NOX_REPO_DIR}"
+    cargo build --release --bin nox
+    cargo build --release -p nox-sim --bin nox_paid_mesh_server
+  )
+  NOX_BIN_DIR="${NOX_REPO_DIR}/target/release"
+fi
+for nox_binary in nox nox_paid_mesh_server; do
+  if [ ! -x "${NOX_BIN_DIR}/${nox_binary}" ]; then
+    echo "ERROR: ${NOX_BIN_DIR}/${nox_binary} is missing or not executable" >&2
+    exit 1
+  fi
+done
+if [ "${NOX_SDK_PREBUILT:-}" = "1" ]; then
+  if [ ! -f "${NOX_SDK_DIR}/packages/nox-client/dist/index.js" ]; then
+    echo "ERROR: NOX_SDK_PREBUILT=1 but ${NOX_SDK_DIR}/packages/nox-client/dist/index.js is missing" >&2
+    exit 1
+  fi
+else
+  pnpm --dir "${NOX_SDK_DIR}" --filter @hisoka-io/nox-client build
+fi
 
-NOX_BINARY="${NOX_REPO_DIR}/target/release/nox"
+NOX_BINARY="${NOX_BIN_DIR}/nox"
 export RUST_LOG="${RUST_LOG:-info}"
-setsid "${NOX_REPO_DIR}/target/release/nox_paid_mesh_server" \
+setsid "${NOX_BIN_DIR}/nox_paid_mesh_server" \
   --nox-binary "${NOX_BINARY}" \
   --data-dir "${MESH_DATA_DIR}" \
   --base-port "${MESH_BASE_PORT}" \
@@ -214,8 +241,7 @@ if [ ! -f "${REGISTRATION_MANIFEST_PATH}" ]; then
 fi
 
 export REGISTRATION_MANIFEST_PATH
-export DEPLOYMENT_RECORD_PATH
-npx hardhat run test/nox/register_paid_mesh.ts --network localhost
+npx hardhat run test/nox/register_paid_mesh.ts --network localhost --no-compile
 
 MESH_INFO_PATH="${MESH_DATA_DIR}/mesh_info.json"
 for _ in $(seq 1 90); do
@@ -247,8 +273,6 @@ export MESH_INFO_PATH
 export NOX_SDK_DIR
 export REQUIRE_NOX_MESH=1
 export NOX_E2E_TIMEOUT_MS="${NOX_E2E_TIMEOUT_MS:-120000}"
-export DOTENV_CONFIG_QUIET=true
-export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--import tsx"
 
 TEST_ARGS=(test test/nox/NoxMixnetE2E.test.ts --network localhost --no-compile)
 if [ -n "${NOX_E2E_GREP:-}" ]; then

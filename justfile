@@ -40,9 +40,6 @@ clean-all: clean
 test:
   pnpm exec turbo run test
 
-test-fork:
-  pnpm exec turbo run test:fork --filter=evm-contracts
-
 test-wallets:
   pnpm exec turbo run test --filter=@hisoka/wallets
 

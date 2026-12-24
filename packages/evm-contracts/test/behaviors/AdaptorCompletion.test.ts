@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
+import type { InterfaceAbi } from "ethers";
 import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import {
   NoteDecryptError,
@@ -26,7 +27,11 @@ import {
   partialNote,
   type Partial,
 } from "../helpers/partialNotes";
-import { SwapType, encodeUniswapCall } from "@hisoka/adaptors";
+import { SwapType, encodePath, encodeUniswapCall } from "@hisoka/adaptors";
+import UniswapV3Factory from "@uniswap/v3-core/artifacts/contracts/UniswapV3Factory.sol/UniswapV3Factory.json";
+import UniswapV3Pool from "@uniswap/v3-core/artifacts/contracts/UniswapV3Pool.sol/UniswapV3Pool.json";
+import NonfungiblePositionManager from "@uniswap/v3-periphery/artifacts/contracts/NonfungiblePositionManager.sol/NonfungiblePositionManager.json";
+import SwapRouter from "@uniswap/v3-periphery/artifacts/contracts/SwapRouter.sol/SwapRouter.json";
 import {
   CIRCUIT,
   CIRCUIT_POSTING,
@@ -1426,5 +1431,276 @@ describe("UniswapAdaptor as an adaptor spend target (mock router)", function () 
         "ZeroSlippageBound",
       );
     }
+  });
+});
+
+// Uniswap v3 as published: the factory, pool, router and position manager bytecode of the @uniswap npm artifacts,
+// deployed on the local chain with three pools at price 1, so the adaptor's four swap kinds run against the router
+// they are written for.
+const FEE_TIER = 3000;
+const FULL_RANGE_TICK = 887_220;
+const PRICE_ONE_X96 = 1n << 96n;
+const LIQUIDITY = 10n ** 24n;
+/** PoolAddress.POOL_INIT_CODE_HASH of v3-periphery: the router finds pools by this hash of the pool's creation code. */
+const POOL_INIT_CODE_HASH =
+  "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54";
+
+async function uniswapFixture() {
+  const f = await fixture();
+  const [deployer] = await ethers.getSigners();
+  await unlimitedOutflow(
+    f.darkPool,
+    await f.token.getAddress(),
+    f.upgrader.address,
+  );
+  const deploy = async (
+    artifact: { abi: unknown[]; bytecode: string },
+    ...args: unknown[]
+  ) => {
+    const contract = await new ethers.ContractFactory(
+      artifact.abi as InterfaceAbi,
+      artifact.bytecode,
+      deployer,
+    ).deploy(...args);
+    await contract.waitForDeployment();
+    return contract;
+  };
+  expect(ethers.keccak256(UniswapV3Pool.bytecode)).to.equal(
+    POOL_INIT_CODE_HASH,
+  );
+  const weth = await (await ethers.getContractFactory("MockWETH9")).deploy();
+  const factory = await deploy(UniswapV3Factory);
+  const router = await deploy(
+    SwapRouter,
+    await factory.getAddress(),
+    await weth.getAddress(),
+  );
+  const positions = await deploy(
+    NonfungiblePositionManager,
+    await factory.getAddress(),
+    await weth.getAddress(),
+    ethers.ZeroAddress,
+  );
+  const mid = (await (
+    await ethers.getContractFactory("MockERC20")
+  ).deploy("Mid", "MID", 18)) as unknown as MockERC20;
+  const positionsAddr = await positions.getAddress();
+  const when =
+    BigInt((await ethers.provider.getBlock("latest"))!.timestamp) + 3_600n;
+  for (const [a, b] of [
+    [f.token, f.tokenOut],
+    [f.token, mid],
+    [mid, f.tokenOut],
+  ]) {
+    const pair = [await a.getAddress(), await b.getAddress()].sort((x, y) =>
+      BigInt(x) < BigInt(y) ? -1 : 1,
+    );
+    for (const t of [a, b]) {
+      await t.mint(deployer.address, LIQUIDITY);
+      await t.connect(deployer).approve(positionsAddr, LIQUIDITY);
+    }
+    await (
+      await positions.getFunction("createAndInitializePoolIfNecessary")(
+        pair[0],
+        pair[1],
+        FEE_TIER,
+        PRICE_ONE_X96,
+      )
+    ).wait();
+    await (
+      await positions.getFunction("mint")({
+        token0: pair[0],
+        token1: pair[1],
+        fee: FEE_TIER,
+        tickLower: -FULL_RANGE_TICK,
+        tickUpper: FULL_RANGE_TICK,
+        amount0Desired: LIQUIDITY,
+        amount1Desired: LIQUIDITY,
+        amount0Min: 0n,
+        amount1Min: 0n,
+        recipient: deployer.address,
+        deadline: when,
+      })
+    ).wait();
+  }
+  const uniswap = await (
+    await ethers.getContractFactory("UniswapAdaptor")
+  ).deploy(f.pool, await router.getAddress());
+  return {
+    ...f,
+    uniswap,
+    uniswapAddr: await uniswap.getAddress(),
+    router,
+    mid,
+  };
+}
+
+describe("UniswapAdaptor against the published Uniswap v3 router", function () {
+  const deadline = async () =>
+    BigInt((await ethers.provider.getBlock("latest"))!.timestamp) + 600n;
+  const IN = 4_000n;
+  /** At price 1 with deep liquidity a swap loses the 0.3% fee per hop and a rounding unit or two. */
+  const afterFee = (amount: bigint, hops: bigint) =>
+    amount - (amount * 3n * hops) / 1_000n - 2n * hops;
+
+  type F = Awaited<ReturnType<typeof uniswapFixture>>;
+
+  async function swapIn(
+    f: F,
+    data: string,
+    minOut: bigint,
+  ): Promise<{ out: bigint; leaf: bigint; expected: bigint }> {
+    const outAddr = await f.tokenOut.getAddress();
+    const partial = await partialNote(freshWord());
+    const s = await f.spend({
+      value: IN,
+      data,
+      target: f.uniswapAddr,
+      cores: [{ partial, asset: outAddr, minValue: minOut }],
+    });
+    const before = await f.tokenOut.balanceOf(f.pool);
+    const [done] = completions(f.darkPool, (await (await f.send(s)).wait())!);
+    const out = (await f.tokenOut.balanceOf(f.pool)) - before;
+    expect(await f.token.balanceOf(f.uniswapAddr)).to.equal(0n);
+    expect(await f.tokenOut.balanceOf(f.uniswapAddr)).to.equal(0n);
+    expect(
+      await f.token.allowance(f.uniswapAddr, await f.router.getAddress()),
+    ).to.equal(0n);
+    return {
+      out,
+      leaf: done.leaf,
+      expected: await leafOf(partial.core, assetId(outAddr, f.chainId), out),
+    };
+  }
+
+  it("exact input, one hop: the router's output completes the bound core", async function () {
+    const f = await loadFixture(uniswapFixture);
+    const min = afterFee(IN, 1n);
+    const { out, leaf, expected } = await swapIn(
+      f,
+      encodeUniswapCall(
+        {
+          type: SwapType.ExactInputSingle,
+          assetIn: await f.token.getAddress(),
+          assetOut: await f.tokenOut.getAddress(),
+          fee: FEE_TIER,
+          amountOutMin: min,
+        },
+        await deadline(),
+      ),
+      min,
+    );
+    expect(out).to.be.greaterThanOrEqual(min);
+    expect(out).to.be.lessThan(IN);
+    expect(leaf).to.equal(expected);
+  });
+
+  it("exact input over a two-hop path", async function () {
+    const f = await loadFixture(uniswapFixture);
+    const min = afterFee(IN, 2n);
+    const { out, leaf, expected } = await swapIn(
+      f,
+      encodeUniswapCall(
+        {
+          type: SwapType.ExactInput,
+          path: encodePath(
+            [
+              await f.token.getAddress(),
+              await f.mid.getAddress(),
+              await f.tokenOut.getAddress(),
+            ],
+            [FEE_TIER, FEE_TIER],
+          ),
+          amountOutMin: min,
+        },
+        await deadline(),
+      ),
+      min,
+    );
+    expect(out).to.be.greaterThanOrEqual(min);
+    expect(out).to.be.lessThan(afterFee(IN, 1n) + 2n);
+    expect(leaf).to.equal(expected);
+  });
+
+  for (const hops of [1n, 2n]) {
+    it(`exact output over ${hops} hop(s): the output and the unspent input each complete their core`, async function () {
+      const f = await loadFixture(uniswapFixture);
+      const inAddr = await f.token.getAddress();
+      const outAddr = await f.tokenOut.getAddress();
+      const OUT = 3_000n;
+      const out = await partialNote(freshWord());
+      const change = await partialNote(freshWord());
+      const data = encodeUniswapCall(
+        hops === 1n
+          ? {
+              type: SwapType.ExactOutputSingle,
+              assetIn: inAddr,
+              assetOut: outAddr,
+              fee: FEE_TIER,
+              amountOut: OUT,
+              amountInMaximum: IN,
+            }
+          : {
+              type: SwapType.ExactOutput,
+              path: encodePath(
+                [outAddr, await f.mid.getAddress(), inAddr],
+                [FEE_TIER, FEE_TIER],
+              ),
+              amountOut: OUT,
+              amountInMaximum: IN,
+            },
+        await deadline(),
+      );
+      const s = await f.spend({
+        value: IN,
+        data,
+        target: f.uniswapAddr,
+        cores: [
+          { partial: out, asset: outAddr, minValue: OUT },
+          { partial: change, asset: inAddr, minValue: 0n },
+        ],
+      });
+      const inBefore = await f.token.balanceOf(f.pool);
+      const done = completions(f.darkPool, (await (await f.send(s)).wait())!);
+      const spent = inBefore - (await f.token.balanceOf(f.pool));
+      expect(spent).to.be.greaterThan(OUT);
+      expect(afterFee(spent, hops)).to.be.lessThanOrEqual(OUT);
+      expect(done.map((d) => d.leaf)).to.deep.equal([
+        await leafOf(out.core, assetId(outAddr, f.chainId), OUT),
+        await leafOf(change.core, assetId(inAddr, f.chainId), IN - spent),
+      ]);
+      expect(await f.token.balanceOf(f.uniswapAddr)).to.equal(0n);
+      expect(
+        await f.token.allowance(f.uniswapAddr, await f.router.getAddress()),
+      ).to.equal(0n);
+    });
+  }
+
+  it("the router's own slippage refusal reverts the whole spend, and the note stays unspent", async function () {
+    const f = await loadFixture(uniswapFixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const s = await f.spend({
+      value: IN,
+      data: encodeUniswapCall(
+        {
+          type: SwapType.ExactInputSingle,
+          assetIn: await f.token.getAddress(),
+          assetOut: outAddr,
+          fee: FEE_TIER,
+          amountOutMin: IN,
+        },
+        await deadline(),
+      ),
+      target: f.uniswapAddr,
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 1n,
+        },
+      ],
+    });
+    await expect(f.send(s)).to.be.revertedWith("Too little received");
+    expect(await f.darkPool.isNullifierSpent(s.pi[8])).to.equal(false);
   });
 });

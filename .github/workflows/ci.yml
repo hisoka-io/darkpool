@@ -197,27 +197,6 @@ jobs:
       - name: Check storage-layout snapshots
         run: pnpm --filter evm-contracts run storage:check
 
-  fork-tests:
-    name: Adaptor Tests (mainnet fork)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "20"
-          cache: "pnpm"
-      - uses: ./.github/actions/setup-nargo
-      # @hisoka/prover depends on the circom package, so the build below compiles its circuits.
-      - uses: ./.github/actions/setup-circom
-      - run: pnpm install --frozen-lockfile
-      - name: Build all packages
-        run: pnpm turbo run build
-      - name: Run adaptor tests against a mainnet fork (must execute, never skip)
-        env:
-          MAINNET_FORK_URL: ${{ secrets.MAINNET_FORK_URL }}
-        run: bash scripts/ci/evm-fork.sh
-
   security:
     name: Secrets + Deps
     runs-on: ubuntu-latest

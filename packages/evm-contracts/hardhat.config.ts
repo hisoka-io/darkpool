@@ -14,7 +14,6 @@ if (!dotenvSkipped(process.env.SKIP_DOTENV)) {
   dotenv.config({ path: path.join(__dirname, ".env"), quiet: true });
 }
 
-const MAINNET_FORK_URL = process.env.MAINNET_FORK_URL;
 const PRIVATE_KEY = process.env.PRIVATE_KEY || "";
 const ARB_PRIV_KEY = process.env.ARB_PRIV_KEY || PRIVATE_KEY;
 const ARB_SEPOLIA_RPC_URL =
@@ -54,11 +53,6 @@ function fujiDeployerAccounts(): string[] {
   return [key];
 }
 
-// Validation for fork mode
-if (process.env.FORK_MAINNET === "true" && !MAINNET_FORK_URL) {
-  throw new Error("MAINNET_FORK_URL not set in .env but FORK_MAINNET is true");
-}
-
 function getTestFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
   const stat = fs.statSync(dir);
@@ -96,7 +90,6 @@ const FAST_TEST_FILES = [
 // Every other directory under test/, with the suite that owns it. test:fast refuses to run while a directory is in
 // neither list, so a new directory cannot drop out of every gate unnoticed.
 const EXCLUDED_TEST_DIRS: Record<string, string> = {
-  "test/adaptors": "mainnet-fork suite, run by test:fork",
   "test/benchmark": "env-gated gas benches, run by the CI gas guard",
   "test/fixtures": "committed proof fixtures, no test files",
   "test/helpers": "shared fixtures, no test files",
@@ -176,14 +169,6 @@ task("test:nox", "Runs mixnet E2E tests (requires nox mesh running)").setAction(
   async (args, hre) => {
     const testFiles = getTestFiles("test/nox");
     console.log(`Running ${testFiles.length} nox mixnet tests...`);
-    await hre.run("test", { testFiles });
-  },
-);
-
-task("test:fork", "Runs adaptor tests (with mainnet fork)").setAction(
-  async (args, hre) => {
-    const testFiles = getTestFiles("test/adaptors");
-    console.log(`Running ${testFiles.length} fork tests...`);
     await hre.run("test", { testFiles });
   },
 );
@@ -303,10 +288,6 @@ const config: HardhatUserConfig = {
   networks: {
     hardhat: {
       allowUnlimitedContractSize: true,
-      forking: {
-        url: MAINNET_FORK_URL || "",
-        enabled: process.env.FORK_MAINNET === "true",
-      },
     },
     localhost: {
       url: localhostRpcUrl(process.env.LOCALHOST_RPC_URL),
