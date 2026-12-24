@@ -8,8 +8,15 @@ import {
   encodeBundleExecute,
   treasuryDepositCall,
 } from "./bundle.js";
+import {
+  boundParamsHash,
+  dataHash,
+  withdrawActionParams,
+} from "@hisoka/wallets/note";
+import { CIRCUIT_ID, WITHDRAW_WORDS } from "@hisoka/wallets/tx";
+import { BUNDLE_EXECUTOR_INTERFACE } from "./abi.js";
 import { HOWL_WITHDRAW_ACTION_GAS_LIMIT } from "./howl-payment.js";
-import { BundleCall, BundleDomain } from "./types.js";
+import { BoundContext, BundleCall, BundleDomain } from "./types.js";
 
 const FR_MODULUS =
   0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001n;
@@ -235,32 +242,57 @@ describe("Executor bundle builder", () => {
   });
 
   describe("encodeBundleExecute", () => {
-    const executeIface = new Interface([
-      `function execute(bytes proof, bytes32[] publicInputs, ${BUNDLE_CALL_TUPLE} boundCalls, uint256 deadline, address[] trackedAssets, address[] recipients)`,
-    ]);
     const call = treasuryDepositCall(TREASURY, FEE_ASSET, 40n, 200_000n);
     const bundle = buildBundle(DOMAIN, [call], deadline, [FEE_ASSET], [USER]);
     const word = (value: bigint | string) =>
       `0x${BigInt(value).toString(16).padStart(64, "0")}`;
-    const publicInputs = (recipient: string, intent: string) => {
-      const inputs = Array<string>(17).fill(word(0n));
-      inputs[1] = word(recipient);
-      inputs[2] = intent;
+    const context: BoundContext = {
+      submitter: EXECUTOR,
+      expiry: deadline,
+      record: [3n, 4n],
+    };
+    const bound = (
+      recipient: string,
+      intent: string,
+      at: BoundContext = context,
+    ) =>
+      word(
+        boundParamsHash({
+          chainId: DOMAIN.chainId,
+          pool: DARK_POOL,
+          circuitId: CIRCUIT_ID.withdraw,
+          submitter: at.submitter,
+          expiry: at.expiry,
+          actionParams: withdrawActionParams(recipient, intent),
+          dataHash: dataHash([at.record[0], at.record[1]]),
+        }),
+      );
+    const publicInputs = (recipient: string, boundHash: string) => {
+      const inputs = Array<string>(WITHDRAW_WORDS.length).fill(word(0n));
+      inputs[0] = boundHash;
+      inputs[WITHDRAW_WORDS.recipient] = word(recipient);
       return inputs;
     };
+    const intent = bundle.intentHash.toString();
 
-    it("encodes the executor call with the proof and the exact bundle", () => {
-      const inputs = publicInputs(EXECUTOR, bundle.intentHash.toString());
+    it("encodes the executor call with the proof, its context and the exact bundle", () => {
+      const inputs = publicInputs(EXECUTOR, bound(EXECUTOR, intent));
       const calldata = encodeBundleExecute(bundle, {
         proof: "0x010203",
         publicInputs: inputs,
+        context,
       });
-      expect(calldata.slice(0, 10)).toBe("0xc1ab9754");
-      const decoded = executeIface.decodeFunctionData("execute", calldata);
+      const decoded = BUNDLE_EXECUTOR_INTERFACE.decodeFunctionData(
+        "execute",
+        calldata,
+      );
       expect(decoded[0]).toBe("0x010203");
       expect([...decoded[1]]).toEqual(inputs);
-      expect(decoded[2]).toHaveLength(1);
-      expect([...decoded[2][0]]).toEqual([
+      expect(decoded[2].submitter).toBe(EXECUTOR);
+      expect(decoded[2].expiry).toBe(deadline);
+      expect([...decoded[2].record]).toEqual([3n, 4n]);
+      expect(decoded[3]).toHaveLength(1);
+      expect([...decoded[3][0]]).toEqual([
         call.target,
         call.data,
         call.value,
@@ -270,31 +302,39 @@ describe("Executor bundle builder", () => {
         call.gasLimit,
         call.returnDataLimit,
       ]);
-      expect(decoded[3]).toBe(deadline);
-      expect([...decoded[4]]).toEqual([FEE_ASSET]);
-      expect([...decoded[5]]).toEqual([USER]);
+      expect(decoded[4]).toBe(deadline);
+      expect([...decoded[5]]).toEqual([FEE_ASSET]);
+      expect([...decoded[6]]).toEqual([USER]);
     });
 
     it("rejects a proof that is not the bundle's withdraw to the executor", () => {
-      const intent = bundle.intentHash.toString();
-      expect(() =>
+      const encode = (inputs: string[], at: BoundContext = context) =>
         encodeBundleExecute(bundle, {
           proof: "0x01",
-          publicInputs: publicInputs(USER, intent),
-        }),
-      ).toThrow(/recipient/);
+          publicInputs: inputs,
+          context: at,
+        });
+      expect(() => encode(publicInputs(USER, bound(USER, intent)))).toThrow(
+        /recipient is not the bundle executor/,
+      );
       expect(() =>
-        encodeBundleExecute(bundle, {
-          proof: "0x01",
-          publicInputs: publicInputs(EXECUTOR, word(1n)),
-        }),
-      ).toThrow(/intent/);
+        encode(publicInputs(EXECUTOR, bound(EXECUTOR, word(1n)))),
+      ).toThrow(/not bound to this bundle/);
       expect(() =>
-        encodeBundleExecute(bundle, {
-          proof: "0x01",
-          publicInputs: publicInputs(EXECUTOR, intent).slice(1),
+        encode(publicInputs(EXECUTOR, bound(EXECUTOR, intent)), {
+          ...context,
+          record: [3n, 5n],
         }),
-      ).toThrow(/17 public inputs/);
+      ).toThrow(/not bound to this bundle/);
+      expect(() =>
+        encode(publicInputs(EXECUTOR, bound(EXECUTOR, intent)).slice(1)),
+      ).toThrow(`requires ${WITHDRAW_WORDS.length} public inputs, got 17`);
+      expect(() =>
+        encode(publicInputs(EXECUTOR, bound(EXECUTOR, intent)), {
+          ...context,
+          expiry: 1n << 64n,
+        }),
+      ).toThrow(/must fit uint64/);
     });
   });
 
