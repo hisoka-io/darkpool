@@ -114,7 +114,7 @@ leaf = H_LEAF([core, asset_id, value])
 
 | field             | meaning                                                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `note_version`    | 1                                                                                                                         |
+| `note_version`    | 2: every note, leaf and proof of a pool on these circuits carries it, and the circuits mint and open no other version     |
 | `asset_id`        | `token + chain_id * 2^160 + asset_kind * 2^224`; `asset_kind` 0 = ERC-20, a vault share included                          |
 | `note_type`       | 0 single key, 1 group                                                                                                     |
 | `conditions_hash` | `H_RULE` of a typed rule struct; 0 = no rule (the only value the circuits accept)                                         |
@@ -176,7 +176,7 @@ nf = H_NF([(nk * C_mint).x, psi, leaf_index])
   `nk`, the twin, `n - nk` (which yields `-NK` with the same x and the same nullifier) and a stale `C_mint`.
 - Compliance computes `(c * NK).x`, which equals `(nk * C).x`, from the `NK.x` word every ciphertext carries
   (section 8). A payer knows neither `nk` nor `c`, so a payer cannot compute the payee's nullifier.
-- The nullifier formula is fixed by `note_version`; the circuits open only leaves of version 1.
+- The nullifier formula is fixed by `note_version`; the circuits open only leaves of version 2.
 
 Review status: pending outside cryptographer review (soundness, one nullifier per note under rotation, what `NK`
 reveals, prior art).
