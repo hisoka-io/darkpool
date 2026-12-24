@@ -1446,7 +1446,7 @@ const POOL_INIT_CODE_HASH =
   "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54";
 
 async function uniswapFixture() {
-  const f = await fixture();
+  const f = await listedFixture();
   const [deployer] = await ethers.getSigners();
   await unlimitedOutflow(
     f.darkPool,
