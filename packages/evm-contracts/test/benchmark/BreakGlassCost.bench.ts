@@ -6,6 +6,7 @@ import {
   GRUMPKIN_ORDER,
   FR_MODULUS,
   GENERATOR,
+  NOTE_VERSION,
   SignatureRangeError,
   TAG,
   add,
@@ -146,7 +147,15 @@ async function noteCase(
   const recovery = randomBelow(FR_MODULUS - 1n) + 1n;
   const owner = await keyOwner(ak, nk.x, recovery);
   const psi = randomBelow(FR_MODULUS);
-  const core = [1n, 0n, opts.conditions ?? 0n, owner, psi, 0n, cMint.x];
+  const core = [
+    NOTE_VERSION,
+    0n,
+    opts.conditions ?? 0n,
+    owner,
+    psi,
+    0n,
+    cMint.x,
+  ];
   const asset = 0xabcdn;
   const value = 1000n;
   const leaf = await hash(TAG.LEAF, [await hash(TAG.CORE, core), asset, value]);
