@@ -200,17 +200,17 @@ describe("The client across a reorganisation", function () {
     expect(await accountIds(client)).to.deep.equal([next.accountId]);
   });
 
-  it("an attempt the signer refused is taken up again at the same slot and number", async function () {
+  it("an attempt the signer answered with an error is taken up again at the same slot and number", async function () {
     let refuse = true;
     const sent: string[] = [];
     const signer = sendingThrough(p.user, async (tx) => {
       sent.push(String(tx.data));
-      if (refuse) throw new Error("the signer refused");
+      if (refuse) throw new Error("the signer went away");
       return p.user.sendTransaction(tx);
     });
     const client = await p.open(signer, USER_SEED);
     expect((await clientRefusal(client.registerAccount())).code).to.equal(
-      "SUBMISSION",
+      "OUTCOME_UNKNOWN",
     );
     refuse = false;
     const done = await client.registerAccount();
@@ -282,7 +282,7 @@ describe("The client across a reorganisation", function () {
     });
     const client = await p.open(signer, USER_SEED);
     expect((await clientRefusal(client.registerAccount())).code).to.equal(
-      "SUBMISSION",
+      "OUTCOME_UNKNOWN",
     );
     await (await p.user.sendTransaction(held!)).wait();
     const [accountId] = await accountIds(client);

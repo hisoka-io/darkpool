@@ -94,7 +94,7 @@ describe("The client and its prover", function () {
     const err = await clientRefusal(client.deposit(p.token, AMOUNT));
     expect(err.code).to.equal("PROOF_MISMATCH");
     expect(err.message).to.match(
-      /deposit: public word 3 .* the deposit was not sent/,
+      /deposit: public word 3 .* this wallet did not send the deposit/,
     );
     expect(await p.rp.token.balanceOf(p.user.address)).to.equal(balance);
     expect(HowlClient.unspent(await other.sync())).to.have.length(0);
