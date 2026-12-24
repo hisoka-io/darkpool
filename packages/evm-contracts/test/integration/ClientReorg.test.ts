@@ -249,6 +249,34 @@ describe("The client across a reorganisation", function () {
     ).to.match(/not settled/);
   });
 
+  it("gives out no address when the node's header of the registration's block is not the block its rows came in", async function () {
+    let moved = -1;
+    const provider = new Proxy(ethers.provider, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        if (prop !== "getBlock") return value.bind(target);
+        return async (tag: unknown, ...rest: unknown[]) => {
+          const block = await target.getBlock(tag as number, ...(rest as []));
+          if (block === null || tag !== moved) return block;
+          return new Proxy(block, {
+            get: (b, key) =>
+              key === "hash" ? ethers.id("another block") : Reflect.get(b, key),
+          });
+        };
+      },
+    }) as unknown as ClientProvider;
+    const client = await p.open(p.user, USER_SEED, { provider });
+    const { accountId, blockNumber } = await client.registerAccount();
+    await mine(1);
+    const state = await client.sync();
+    await client.nextAddress(state, accountId);
+    moved = blockNumber;
+    expect(
+      (await clientRefusal(client.nextAddress(state, accountId))).message,
+    ).to.match(/not settled/);
+  });
+
   it("settles an account on a node that keeps no state of older blocks", async function () {
     const provider = new Proxy(ethers.provider, {
       get(target, prop) {
