@@ -13,7 +13,8 @@ import type {
   TimelockController,
   VerifierRegistry,
 } from "../../typechain-types";
-import { KEY_7G, proofOf } from "../kage/pairFixtures";
+import { KEY_7G } from "../kage/pairFixtures";
+import { keyGate, keyGateEntry } from "../helpers/complianceKey";
 import {
   KEYSTORE_WINDOW,
   b32,
@@ -93,15 +94,11 @@ async function deployFixture() {
     ethers.ZeroAddress,
   )) as unknown as TimelockController;
   const timelockAddr = await timelock.getAddress();
+  const [keyVerifier, keyVerifierProof] = await keyGate(KEY_7G);
   const registry = (await (
     await ethers.getContractFactory("VerifierRegistry")
-  ).deploy(
-    timelockAddr,
-    DELAY,
-    guardian.address,
-    council.address,
-    heldShut,
-    genesis.map((verifier, circuitId) => ({
+  ).deploy(timelockAddr, DELAY, guardian.address, council.address, heldShut, [
+    ...genesis.map((verifier, circuitId) => ({
       verifier,
       circuitId,
       statementVersion: 1,
@@ -109,7 +106,8 @@ async function deployFixture() {
       keyHash: ethers.id(`key ${circuitId}`),
       kindMask: 0,
     })),
-  )) as unknown as VerifierRegistry;
+    keyGateEntry(keyVerifier, PROOF_SYSTEM),
+  ])) as unknown as VerifierRegistry;
   const stub = await (
     await (await ethers.getContractFactory("StubVerifier")).deploy()
   ).getAddress();
@@ -135,12 +133,8 @@ async function deployFixture() {
         timelockAddr,
         await registry.getAddress(),
         council.address,
-        await (
-          await (
-            await ethers.getContractFactory("StatementHashVerifier")
-          ).deploy()
-        ).getAddress(),
-        proofOf([b32(KEY_7G[0]), b32(KEY_7G[1])]),
+        keyVerifier,
+        keyVerifierProof,
       ],
     ],
     {
@@ -1809,7 +1803,7 @@ describe("Verifier registry: the rule slots", function () {
     const reserved = f.registry.interface.encodeFunctionData("register", [
       {
         verifier: await deployPinned(p),
-        circuitId: 7,
+        circuitId: 14,
         statementVersion: 1,
         proofSystem: PROOF_SYSTEM,
         keyHash: ethers.id("reserved"),
@@ -1826,14 +1820,14 @@ describe("Verifier registry: the rule slots", function () {
     );
     await expect(govern(f, reserved, POST_FREEZE_MIN_DELAY))
       .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
-      .withArgs(7);
+      .withArgs(14);
   });
 
   it("refuses every reserved id and reports each circuit's proof-time window", async function () {
     const f = await loadFixture(deployFixture);
     const p = pair(92, 18);
     const verifier = await deployPinned(p);
-    for (const id of [7, 13, 14, 15, 16]) {
+    for (const id of [13, 14, 15, 16]) {
       await expect(
         govern(
           f,

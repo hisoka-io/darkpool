@@ -33,6 +33,10 @@ export const POSTING_LENGTH = 10;
 /** The second-proof slot: a second proof system's verifier over one word, filled by governance after deployment. */
 export const CIRCUIT_DUAL_PROOF = 6;
 
+/** The compliance key proof's slot: the verifier of the statement [x, y] the pool asks about every new key. */
+export const CIRCUIT_COMPLIANCE_KEY = 7;
+export const COMPLIANCE_KEY_LENGTH = 2;
+
 /** Where each spend statement keeps its note root. */
 export const ROOT_INDEX: Record<Exclude<CircuitId, 0>, number> = {
   [CIRCUIT.WITHDRAW]: 9,

@@ -9,7 +9,12 @@ import {
   type VerifierRegistry,
 } from "../../typechain-types";
 import { KEY_7G, b32, proofOf } from "../kage/pairFixtures";
-import { KEYSTORE_WINDOW, OPEN_CONTEXT } from "../helpers/statement";
+import {
+  CIRCUIT_COMPLIANCE_KEY,
+  COMPLIANCE_KEY_LENGTH,
+  KEYSTORE_WINDOW,
+  OPEN_CONTEXT,
+} from "../helpers/statement";
 import { RealProofPool } from "../helpers/realProofPool";
 import { keySpender, type Spender } from "../helpers/noteActions";
 import {
@@ -40,7 +45,7 @@ const STANDARD = [
 const CIRCUIT_COUNT = STANDARD.length;
 // The second proof's one-word slot, and the first id with no statement length (CircuitIds.sol).
 const CIRCUIT_DUAL_PROOF = 6;
-const RESERVED_ID = 7;
+const RESERVED_ID = 13;
 const DEPOSIT = 0;
 const WITHDRAW = 1;
 const TRANSFER = 2;
@@ -115,7 +120,7 @@ async function deployRegistryPool() {
     hardPauser: council,
     complianceSecret: 0xc0ffee5n,
     governor: timelockAddr,
-    registryFor: async (verifiers) => {
+    registryFor: async (verifiers, complianceKeyVerifier) => {
       standard = [...verifiers];
       registry = (await deployContract("VerifierRegistry", [
         timelockAddr,
@@ -123,7 +128,14 @@ async function deployRegistryPool() {
         guardian.address,
         council.address,
         heldShut,
-        verifiers.map((v, i) => registration(v, i, STANDARD[i])),
+        [
+          ...verifiers.map((v, i) => registration(v, i, STANDARD[i])),
+          registration(
+            complianceKeyVerifier,
+            CIRCUIT_COMPLIANCE_KEY,
+            "ComplianceKeyVerifier",
+          ),
+        ],
       ])) as unknown as VerifierRegistry;
       return registry.getAddress();
     },
@@ -276,7 +288,7 @@ const KEY_7G_PROOF = proofOf([b32(KEY_7G[0]), b32(KEY_7G[1])]);
 /** The compliance key verifier of these pools: it takes the hash of the key's two words as the proof. */
 async function keyVerifier(): Promise<string> {
   return (
-    await (await ethers.getContractFactory("StatementHashVerifier")).deploy()
+    await (await ethers.getContractFactory("KeyHashVerifier")).deploy()
   ).getAddress();
 }
 
@@ -507,6 +519,12 @@ describe("VerifierRegistry: the only writer of the pool's verifier slots", funct
         );
       }
       expect(await f.registry.statementLength(CIRCUIT_DUAL_PROOF)).to.equal(1n);
+      expect(await f.registry.statementLength(CIRCUIT_COMPLIANCE_KEY)).to.equal(
+        BigInt(COMPLIANCE_KEY_LENGTH),
+      );
+      expect(publicWordCount("ComplianceKeyVerifier")).to.equal(
+        COMPLIANCE_KEY_LENGTH,
+      );
       await expect(f.registry.statementLength(RESERVED_ID))
         .to.be.revertedWithCustomError(f.registry, "UnknownCircuitId")
         .withArgs(RESERVED_ID);

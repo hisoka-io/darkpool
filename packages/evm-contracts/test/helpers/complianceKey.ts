@@ -1,6 +1,6 @@
 import { ethers } from "hardhat";
 
-// Compliance keys for pools whose key verifier is a StatementHashVerifier: it takes the hash of a statement's packed
+// Compliance keys for pools whose key verifier is a KeyHashVerifier: it takes the hash of the statement's two packed
 // words as the proof, so a test pins which statement the pool hands it.
 
 export type JubjubKey = readonly [bigint, bigint];
@@ -35,17 +35,32 @@ export function proofOf(statement: readonly string[]): string {
   return ethers.keccak256(ethers.concat([...statement]));
 }
 
-/** StatementHashVerifier's proof of the compliance_key statement [x, y]. */
+/** KeyHashVerifier's proof of the compliance_key statement [x, y]. */
 export function keyProof([x, y]: JubjubKey): string {
   return proofOf([ethers.toBeHex(x, 32), ethers.toBeHex(y, 32)]);
 }
 
-/** The last two InitParams fields for a pool that starts with `key`: a fresh StatementHashVerifier and its proof. */
+/** The pool's slot of the compliance key proof's verifier (CircuitIds.sol CIRCUIT_COMPLIANCE_KEY). */
+const KEY_PROOF_SLOT = 7;
+
+/** The registry genesis entry that records `verifier` as a pool's compliance key proof verifier. */
+export function keyGateEntry(verifier: string, proofSystem: string) {
+  return {
+    verifier,
+    circuitId: KEY_PROOF_SLOT,
+    statementVersion: 1,
+    proofSystem,
+    keyHash: ethers.id("compliance key"),
+    kindMask: 0,
+  };
+}
+
+/** The last two InitParams fields for a pool that starts with `key`: a fresh KeyHashVerifier and its proof. */
 export async function keyGate(
   key: JubjubKey,
 ): Promise<[verifier: string, proof: string]> {
   const verifier = await (
-    await ethers.getContractFactory("StatementHashVerifier")
+    await ethers.getContractFactory("KeyHashVerifier")
   ).deploy();
   return [await verifier.getAddress(), keyProof(key)];
 }

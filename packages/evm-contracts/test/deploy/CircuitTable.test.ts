@@ -7,6 +7,7 @@ import {
   CircuitTableError,
   circuitConstants,
   circuitTable,
+  complianceKeySlot,
   initFieldOf,
   loadCircuitTable,
   registryStatementLength,
@@ -72,15 +73,26 @@ describe("circuit table from CircuitIds.sol", function () {
       [4, "CIRCUIT_SPLIT"],
       [5, "CIRCUIT_POSTING"],
       [6, "CIRCUIT_DUAL_PROOF"],
+      [7, "CIRCUIT_COMPLIANCE_KEY"],
     ]);
     const second = plain.find((s) => s.constant === "CIRCUIT_DUAL_PROOF");
     expect([second?.verifier, second?.exit]).to.deep.equal([null, false]);
     const init = new ethers.Interface(
       (await artifacts.readArtifact("DarkPool")).abi,
     ).getFunction("initialize");
+    const key = complianceKeySlot(table);
+    expect([key.circuitId, key.statementLength, key.exit]).to.deep.equal([
+      7,
+      2,
+      false,
+    ]);
+    expect([key.verifier.name, initFieldOf(key)]).to.deep.equal([
+      "ComplianceKeyVerifier",
+      "complianceKeyVerifier",
+    ]);
     const fields = (init?.inputs[0].components ?? [])
       .map((c) => c.name)
-      .filter((n) => n.endsWith("Verifier") && n !== "complianceKeyVerifier");
+      .filter((n) => n.endsWith("Verifier"));
     expect(
       plain.filter((s) => s.verifier !== null).map(initFieldOf),
     ).to.deep.equal(fields);
@@ -111,7 +123,7 @@ describe("circuit table from CircuitIds.sol", function () {
     ).to.throw(CircuitTableError, "declared twice");
   });
 
-  it("refuses a new plain circuit with no generated verifier, an exit started empty, and an id named twice", function () {
+  it("refuses a new plain circuit with no generated verifier, an exit started empty, an id named twice, and a table with no compliance key row", function () {
     // Without its empty-at-genesis mark the second-proof id is a plain circuit, and no DualProofVerifier exists.
     const unmarked = SOURCE.replace(
       "uint256 constant EMPTY_AT_GENESIS = 1 << CIRCUIT_DUAL_PROOF;",
@@ -137,6 +149,12 @@ describe("circuit table from CircuitIds.sol", function () {
     expect(() => circuitTable(twice, ROOT)).to.throw(
       CircuitTableError,
       "named by both",
+    );
+    const noKeySlot = SOURCE.replace("    (2 << 56) |\n", "");
+    expect(noKeySlot).to.not.equal(SOURCE);
+    expect(() => complianceKeySlot(circuitTable(noKeySlot, ROOT))).to.throw(
+      CircuitTableError,
+      "CIRCUIT_COMPLIANCE_KEY is no live row",
     );
   });
 });

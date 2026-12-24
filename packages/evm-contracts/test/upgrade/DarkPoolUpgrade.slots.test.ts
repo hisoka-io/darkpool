@@ -13,7 +13,7 @@ import {
 } from "ethers";
 import type { DarkPool } from "../../typechain-types";
 import { DarkPool__factory } from "../../typechain-types";
-import { KEYSTORE_WINDOW } from "../helpers/statement";
+import { CIRCUIT_COMPLIANCE_KEY, KEYSTORE_WINDOW } from "../helpers/statement";
 import { KEY_5G, KEY_G, keyGate, keyProof } from "../helpers/complianceKey";
 import { deployDarkPoolLibraries } from "../../scripts/darkpool-libraries";
 import { poolGuards } from "../helpers/poolGuards";
@@ -67,7 +67,7 @@ const EXPECTED: Record<keyof typeof NS, string> = {
 
 const VERIFIER_COUNT = 6;
 // The first id below CIRCUIT_COUNT with no statement length (CircuitIds.sol).
-const RESERVED_ID = 7;
+const RESERVED_ID = 13;
 
 // Reserved for a transition table the pool might hold before its kernel freezes; no contract declares it. A table
 // built later is its own contract and reaches the pool only as the hook root.
@@ -392,22 +392,29 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
     expect(await slotValue(proxyAddr, addSlot(slot, 1n))).to.equal(0n);
   });
 
-  it("packs the compliance key verifier above the overlap end, and keeps it through a rotation and a revocation", async function () {
+  it("keeps the compliance key verifier in the verifiers namespace, at its circuit id, and nothing above the overlap end", async function () {
     const governance = darkpool.connect(await ethers.getSigner(upgrader));
-    const slot = addSlot(EXPECTED.compliance, 5n);
+    const overlapSlot = addSlot(EXPECTED.compliance, 5n);
+    const verifierSlot = mappingSlot(
+      "uint256",
+      CIRCUIT_COMPLIANCE_KEY,
+      EXPECTED.verifiers,
+    );
     const verifier = BigInt(await poolGuards(darkpool).complianceKeyVerifier());
     expect(verifier).to.equal(BigInt(String(initParams.complianceKeyVerifier)));
-    expect(await slotValue(proxyAddr, slot)).to.equal(verifier << 64n);
+    expect(await slotValue(proxyAddr, verifierSlot)).to.equal(verifier);
+    expect(await darkpool.verifier(CIRCUIT_COMPLIANCE_KEY)).to.equal(
+      initParams.complianceKeyVerifier,
+    );
+    expect(await slotValue(proxyAddr, overlapSlot)).to.equal(0n);
     const snapshot = await takeSnapshot();
     await governance.rotateComplianceKey(...KEY_5G, keyProof(KEY_5G));
     const [, , , expiresAt] = await darkpool.previousComplianceKey();
-    expect(await slotValue(proxyAddr, slot)).to.equal(
-      (verifier << 64n) | expiresAt,
-    );
+    expect(await slotValue(proxyAddr, overlapSlot)).to.equal(expiresAt);
     await darkpool
       .connect(await ethers.getSigner(pauser))
       .revokePreviousComplianceKey();
-    expect((await slotValue(proxyAddr, slot)) >> 64n).to.equal(verifier);
+    expect(await slotValue(proxyAddr, verifierSlot)).to.equal(verifier);
     await snapshot.restore();
   });
 
@@ -462,12 +469,17 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
       .filter((l) => l.address === proxyAddr)
       .map((l) => darkpool.interface.parseLog(l))
       .filter((p) => p?.name === "VerifierUpdated");
-    expect(updates.map((u) => u!.args.circuitId)).to.deep.equal(
-      Array.from({ length: VERIFIER_COUNT }, (_, i) => BigInt(i)),
-    );
+    expect(updates.map((u) => u!.args.circuitId)).to.deep.equal([
+      ...Array.from({ length: VERIFIER_COUNT }, (_, i) => BigInt(i)),
+      BigInt(CIRCUIT_COMPLIANCE_KEY),
+    ]);
     for (const u of updates) {
       expect(u!.args.previousVerifier).to.equal(ethers.ZeroAddress);
-      expect(u!.args.verifier).to.equal(verifiers[Number(u!.args.circuitId)]);
+      expect(u!.args.verifier).to.equal(
+        u!.args.circuitId === BigInt(CIRCUIT_COMPLIANCE_KEY)
+          ? initParams.complianceKeyVerifier
+          : verifiers[Number(u!.args.circuitId)],
+      );
     }
     expect(await darkpool.verifier(VERIFIER_COUNT)).to.equal(
       ethers.ZeroAddress,
@@ -480,7 +492,7 @@ describe("DarkPool UUPS: ERC-7201 slots + proxy init", function () {
   });
 
   it("reads a stale verifier left at a reserved circuit id as zero", async function () {
-    // Id 7 is reserved with no statement length; a word written there reaches no spend or view.
+    // Id 13 is reserved with no statement length; a word written there reaches no spend or view.
     const retired = mappingSlot("uint256", RESERVED_ID, EXPECTED.verifiers);
     await ethers.provider.send("hardhat_setStorageAt", [
       proxyAddr,

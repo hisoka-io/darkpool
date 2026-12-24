@@ -245,8 +245,6 @@ contract DarkPool is
         uint256 newY
     );
     event PreviousComplianceKeyRevoked(uint256 version);
-    /// @dev The verifier of the compliance_key statement every key of this pool is proven under, set once.
-    event ComplianceKeyVerifierSet(address verifier);
     event GenesisSeeded(uint256 indexed chainId, bytes32 genesisLeaf);
     event ModuleRegistered(
         address indexed controller,
@@ -315,7 +313,6 @@ contract DarkPool is
         uint256 previousX;
         uint256 previousY;
         uint64 previousExpiresAt;
-        address keyVerifier;
     }
 
     /// @custom:storage-location erc7201:hisoka.darkpool.settlement
@@ -617,8 +614,8 @@ contract DarkPool is
 
     /// @notice One-time proxy init. Seeds the genesis leaf at index 0, so real notes start at index 1, and
     ///         announces compliance key version 1 with the same event every later rotation uses. The key comes with
-    ///         a proof of the compliance_key statement, checked by `complianceKeyVerifier`, which every later
-    ///         rotation uses too.
+    ///         a proof of the compliance_key statement, checked by `complianceKeyVerifier`, which fills the pool's
+    ///         slot for that statement; a later rotation asks whichever verifier the registry has made live there.
     function initialize(InitParams calldata p) external initializer {
         __AccessControlDefaultAdminRules_init(
             p.initialAdminDelay,
@@ -652,7 +649,7 @@ contract DarkPool is
         if (
             msg.sig == IDarkPoolPairSettlement.checkPair.selector ||
             msg.sig == IPoolGuards.complianceKeyVerifier.selector
-        ) return DarkPoolModules.read(input, _complianceStorage());
+        ) return DarkPoolModules.read(input, _verifierStorage());
         return
             OutflowLedger.dispatch(
                 _outflowStorage(),

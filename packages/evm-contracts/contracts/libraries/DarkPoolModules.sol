@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_COUNT, moduleContextIndex, moduleStatementLength, MODULE_OUTPUT_WORDS, PAIR_SIDE_WORDS, PAIR_NULLIFIER, PAIR_ROOT, PAIR_GIVE, PAIR_WANT, PAIR_PARTNER, PAIR_NOTES, PAIR_NULLIFIERS, PAIR_OUTPUTS, PAIR_MODULE} from "./CircuitIds.sol";
+import {CIRCUIT_COUNT, CIRCUIT_COMPLIANCE_KEY, moduleContextIndex, moduleStatementLength, MODULE_OUTPUT_WORDS, PAIR_SIDE_WORDS, PAIR_NULLIFIER, PAIR_ROOT, PAIR_GIVE, PAIR_WANT, PAIR_PARTNER, PAIR_NOTES, PAIR_NULLIFIERS, PAIR_OUTPUTS, PAIR_MODULE} from "./CircuitIds.sol";
 import {DarkPoolAdmin} from "./DarkPoolAdmin.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";
 import {IDarkPoolPairSettlement} from "../interfaces/IDarkPoolPairSettlement.sol";
@@ -346,10 +346,10 @@ library DarkPoolModules {
     ///      IDarkPoolPairSettlement.checkPair for any other selector. `input` is the whole call.
     function read(
         bytes calldata input,
-        DarkPool.ComplianceStorage storage cs
+        DarkPool.VerifierStorage storage v
     ) external view returns (bytes memory) {
         if (bytes4(input) == IPoolGuards.complianceKeyVerifier.selector)
-            return abi.encode(cs.keyVerifier);
+            return abi.encode(v.verifiers[CIRCUIT_COMPLIANCE_KEY]);
         (
             address verifier,
             IDarkPoolPairSettlement.Side memory a,

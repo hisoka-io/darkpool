@@ -12,7 +12,7 @@ import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
 import {RevertingVerifier} from "../../contracts/verifiers-stub/RevertingVerifier.sol";
 import {SecondProofTestVerifier} from "../../contracts/test/SecondProofTestVerifier.sol";
 import {NoteLib} from "../../contracts/libraries/NoteLib.sol";
-import {CIRCUIT_DEPOSIT, CIRCUIT_DUAL_PROOF, CIRCUIT_POSTING, CIRCUIT_WITHDRAW} from "../../contracts/libraries/CircuitIds.sol";
+import {CIRCUIT_COMPLIANCE_KEY, CIRCUIT_DEPOSIT, CIRCUIT_DUAL_PROOF, CIRCUIT_POSTING, CIRCUIT_WITHDRAW} from "../../contracts/libraries/CircuitIds.sol";
 import {StubStatements} from "./StubStatements.sol";
 import {JubjubKeys} from "./JubjubKeys.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
@@ -72,7 +72,7 @@ abstract contract GuardsFixture {
         address stub = address(new StubVerifier());
         VerifierRegistry.Registration[]
             memory genesis = new VerifierRegistry.Registration[](
-                CIRCUIT_POSTING + 1
+                CIRCUIT_POSTING + 2
             );
         address[CIRCUIT_POSTING + 1] memory v;
         for (uint256 c; c <= CIRCUIT_POSTING; ++c) {
@@ -86,6 +86,15 @@ abstract contract GuardsFixture {
                 kindMask: 0
             });
         }
+        address keyVerifier = address(new StubVerifier());
+        genesis[CIRCUIT_POSTING + 1] = VerifierRegistry.Registration({
+            verifier: keyVerifier,
+            circuitId: uint8(CIRCUIT_COMPLIANCE_KEY),
+            statementVersion: 1,
+            proofSystem: keccak256("test.stub"),
+            keyHash: bytes32(CIRCUIT_COMPLIANCE_KEY + 1),
+            kindMask: 0
+        });
         registry = new VerifierRegistry(
             governor,
             0,
@@ -116,7 +125,7 @@ abstract contract GuardsFixture {
             upgrader: address(this),
             verifierRegistry: address(registry),
             hardPauser: COUNCIL,
-            complianceKeyVerifier: stub,
+            complianceKeyVerifier: keyVerifier,
             complianceKeyProof: ""
         });
         pool = DarkPool(

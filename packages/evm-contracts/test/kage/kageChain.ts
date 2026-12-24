@@ -14,6 +14,7 @@ import { GROTH16_PROOF_SYSTEM } from "../../scripts/circuit-keys";
 import type { PairPreflight } from "../../scripts/deploy";
 import { NO_BOUND } from "../helpers/settlementFixtures";
 import {
+  CIRCUIT_COMPLIANCE_KEY,
   assetId as assetIdOf,
   boundParamsHash,
   type BoundContext,
@@ -91,7 +92,15 @@ export async function deployKageChain(
     upgrader,
     hardPauser: council,
     complianceSecret,
-    registryFor: async (verifiers) => {
+    registryFor: async (verifiers, complianceKeyVerifier) => {
+      const genesis = (verifier: string, circuitId: number, name: string) => ({
+        verifier,
+        circuitId,
+        statementVersion: 1,
+        proofSystem: GROTH16_PROOF_SYSTEM,
+        keyHash: verifierKeyHash(name),
+        kindMask: 0,
+      });
       registry = (await (
         await ethers.getContractFactory("VerifierRegistry")
       ).deploy(
@@ -100,14 +109,16 @@ export async function deployKageChain(
         guardian.address,
         council.address,
         heldShut,
-        verifiers.map((verifier, circuitId) => ({
-          verifier,
-          circuitId,
-          statementVersion: 1,
-          proofSystem: GROTH16_PROOF_SYSTEM,
-          keyHash: verifierKeyHash(POOL_VERIFIERS[circuitId]),
-          kindMask: 0,
-        })),
+        [
+          ...verifiers.map((verifier, circuitId) =>
+            genesis(verifier, circuitId, POOL_VERIFIERS[circuitId]),
+          ),
+          genesis(
+            complianceKeyVerifier,
+            CIRCUIT_COMPLIANCE_KEY,
+            "ComplianceKeyVerifier",
+          ),
+        ],
       )) as unknown as VerifierRegistry;
       return registry.getAddress();
     },

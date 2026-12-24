@@ -2,6 +2,7 @@ import { ethers, upgrades } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import type {
   DarkPool,
+  KeyHashVerifier,
   Keystore,
   MockERC20,
   PairControllerHarness,
@@ -79,6 +80,7 @@ export interface PairPool {
   darkPool: DarkPool;
   stub: StubVerifier;
   hashVerifier: StatementHashVerifier;
+  keyVerifier: KeyHashVerifier;
   keystore: Keystore;
   token: MockERC20;
   libraries: Record<string, string>;
@@ -118,8 +120,8 @@ export interface PoolOptions {
 }
 
 /**
- * DarkPool with every circuit on an accept-all StubVerifier, the compliance key under a StatementHashVerifier proof
- * of [x, y], and a fresh Keystore. The upgrader also holds the registry role unless `registry` is given.
+ * DarkPool with every circuit on an accept-all StubVerifier, the compliance key under a KeyHashVerifier proof of
+ * [x, y], a StatementHashVerifier in no slot for the suites that register a module on it, and a fresh Keystore. The upgrader also holds the registry role unless `registry` is given.
  */
 export async function deployPairPool(
   options: PoolOptions = {},
@@ -133,6 +135,9 @@ export async function deployPairPool(
   const hashVerifier = (await (
     await ethers.getContractFactory("StatementHashVerifier")
   ).deploy()) as unknown as StatementHashVerifier;
+  const keyVerifier = (await (
+    await ethers.getContractFactory("KeyHashVerifier")
+  ).deploy()) as unknown as KeyHashVerifier;
   const keystore = (await (
     await ethers.getContractFactory("Keystore")
   ).deploy(stubAddr, stubAddr, KEYSTORE_WINDOW)) as unknown as Keystore;
@@ -155,7 +160,7 @@ export async function deployPairPool(
     verifierRegistry: options.registry ?? upgrader.address,
     hardPauser: options.hardPauser ?? hardPauser.address,
     complianceKeyVerifier:
-      options.keyVerifier ?? (await hashVerifier.getAddress()),
+      options.keyVerifier ?? (await keyVerifier.getAddress()),
     complianceKeyProof: options.keyProof ?? keyProof(key),
   };
   const darkPool = (await upgrades.deployProxy(
@@ -183,6 +188,7 @@ export async function deployPairPool(
     darkPool,
     stub,
     hashVerifier,
+    keyVerifier,
     keystore,
     token,
     libraries,

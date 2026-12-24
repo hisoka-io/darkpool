@@ -3,7 +3,7 @@ pragma solidity ^0.8.25;
 
 import {DarkPool} from "../DarkPool.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_DUAL_PROOF, KEYSTORE_SLOT, RULE_BIT, isCircuit, isExitCircuit, isSuspendable, pairingKeyWord, proofWindow, statementLength} from "./CircuitIds.sol";
+import {CIRCUIT_DEPOSIT, CIRCUIT_WITHDRAW, CIRCUIT_TRANSFER, CIRCUIT_JOIN, CIRCUIT_SPLIT, CIRCUIT_POSTING, CIRCUIT_DUAL_PROOF, CIRCUIT_COMPLIANCE_KEY, KEYSTORE_SLOT, RULE_BIT, isCircuit, isExitCircuit, isSuspendable, pairingKeyWord, proofWindow, statementLength} from "./CircuitIds.sol";
 import {ExitControls, HARD_PAUSE_COOLDOWN, HARD_PAUSE_DURATION} from "../exit/ExitControls.sol";
 import {NoteLib} from "./NoteLib.sol";
 import {IDarkPool} from "../interfaces/IDarkPool.sol";
@@ -89,9 +89,7 @@ library DarkPoolAdmin {
         if (p.keystore == address(0)) revert DarkPool.ZeroAddress();
         if (p.keystore.code.length == 0) revert DarkPool.KeystoreHasNoCode();
         ctx.keystore = p.keystore;
-        requireVerifierCode(p.complianceKeyVerifier);
-        c.keyVerifier = p.complianceKeyVerifier;
-        emit DarkPool.ComplianceKeyVerifierSet(p.complianceKeyVerifier);
+        _setVerifier(v, CIRCUIT_COMPLIANCE_KEY, p.complianceKeyVerifier);
 
         v.registry = p.verifierRegistry;
         // A registry that names a council gets it as the one hard pauser, so bindPool's check that the council holds
@@ -103,6 +101,7 @@ library DarkPoolAdmin {
         if (named && p.hardPauser != council)
             revert ExitControls.HardPauserNotCouncil(p.hardPauser, council);
         _rotateComplianceKey(
+            v,
             c,
             p.compliancePkX,
             p.compliancePkY,
@@ -147,7 +146,7 @@ library DarkPoolAdmin {
                 args,
                 (uint256, uint256, bytes)
             );
-            _rotateComplianceKey(cs, newX, newY, proof, keyOverlap);
+            _rotateComplianceKey(v, cs, newX, newY, proof, keyOverlap);
         } else if (selector == DarkPool.revokePreviousComplianceKey.selector) {
             _revokePreviousComplianceKey(cs);
         } else if (selector == DarkPool.setHookRoot.selector) {
@@ -896,9 +895,9 @@ library DarkPoolAdmin {
         return (true, address(uint160(word)));
     }
 
-    /// @dev The compliance_key statement [x, y] under the verifier set at initialize: the point has prime order.
-    ///      On the curve is not enough: Jubjub has cofactor 8 and every circuit refuses a key outside the prime-order
-    ///      subgroup, so such a key would stop every mint and spend until the next rotation.
+    /// @dev The compliance_key statement [x, y] under the verifier in the pool's slot for it: the point has prime
+    ///      order. On the curve is not enough: Jubjub has cofactor 8 and every circuit refuses a key outside the
+    ///      prime-order subgroup, so such a key would stop every mint and spend until the next rotation.
     function _requireKeyProof(
         address verifier,
         uint256 x,
@@ -916,6 +915,7 @@ library DarkPoolAdmin {
 
     /// @dev Also seeds version 1 at initialize, where the fresh namespace holds version 0.
     function _rotateComplianceKey(
+        DarkPool.VerifierStorage storage v,
         DarkPool.ComplianceStorage storage c,
         uint256 newX,
         uint256 newY,
@@ -924,7 +924,12 @@ library DarkPoolAdmin {
     ) private {
         if (!NoteLib.isOnJubjub(newX, newY))
             revert DarkPool.InvalidComplianceKeyPoint();
-        _requireKeyProof(c.keyVerifier, newX, newY, proof);
+        _requireKeyProof(
+            v.verifiers[CIRCUIT_COMPLIANCE_KEY],
+            newX,
+            newY,
+            proof
+        );
         if (block.timestamp < c.previousExpiresAt)
             revert DarkPool.ComplianceKeyOverlapActive(c.previousExpiresAt);
         uint256 oldVersion = c.version;

@@ -13,7 +13,7 @@ import {IProofVerifier} from "../../contracts/interfaces/IProofVerifier.sol";
 import {Keystore} from "../../contracts/keystore/Keystore.sol";
 import {SeededKeystore} from "../../contracts/keystore/SeededKeystore.sol";
 // solhint-disable-next-line max-line-length
-import {CIRCUIT_DEPOSIT, CIRCUIT_DUAL_PROOF, CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS, RULE_BIT} from "../../contracts/libraries/CircuitIds.sol";
+import {CIRCUIT_COMPLIANCE_KEY, CIRCUIT_DEPOSIT, CIRCUIT_DUAL_PROOF, CIRCUIT_POSTING, CIRCUIT_WITHDRAW, CIRCUIT_RULE_WITHDRAW, EXIT_CIRCUITS, RULE_BIT} from "../../contracts/libraries/CircuitIds.sol";
 import {ExitControls} from "../../contracts/exit/ExitControls.sol";
 import {IPoolGuards} from "../../contracts/interfaces/IPoolGuards.sol";
 import {VerifierRegistry, IVerifierSlots} from "../../contracts/governance/VerifierRegistry.sol";
@@ -187,6 +187,9 @@ contract ExitBudgetHandler {
     bool public secretMisbehaved;
     uint256 public secretFreezes;
     uint256 public gateRemovals;
+    /// @dev Set when a removal or a suspension of the compliance key proof's live verifier went through.
+    bool public keySlotClosed;
+    uint256 public keySlotReplacements;
     uint256 internal constant SECRETS = 4;
     bool[SECRETS] internal secretSpent;
     constructor(
@@ -765,6 +768,56 @@ contract ExitBudgetHandler {
         _observe(before);
     }
 
+    /// @dev Any role tries to remove or to suspend the compliance key proof's live verifier: nobody may.
+    function pressKeySlot(uint8 role, bool bySuspension) external power {
+        bool before = _anyClosed();
+        address live = registry.liveVerifier(CIRCUIT_COMPLIANCE_KEY);
+        vm.prank(_role(role));
+        if (bySuspension) {
+            try registry.suspend(live) {
+                keySlotClosed = true;
+            } catch {}
+        } else {
+            try registry.remove(live) {
+                keySlotClosed = true;
+            } catch {}
+        }
+        _observe(before);
+    }
+
+    /// @dev The governor registers a fresh compliance key proof verifier and makes it live.
+    function replaceKeyVerifier() external power {
+        bool before = _anyClosed();
+        bytes32[] memory statement = new bytes32[](
+            registry.statementLength(CIRCUIT_COMPLIANCE_KEY)
+        );
+        for (uint256 i; i < statement.length; ++i) {
+            statement[i] = bytes32(++salt);
+        }
+        bytes memory proof = abi.encode(++salt, salt);
+        PinnedOrEmptyProofVerifier v = new PinnedOrEmptyProofVerifier(
+            keccak256(proof),
+            keccak256(abi.encodePacked(statement))
+        );
+        vm.prank(governor);
+        registry.register(
+            VerifierRegistry.Registration({
+                verifier: address(v),
+                circuitId: uint8(CIRCUIT_COMPLIANCE_KEY),
+                statementVersion: 1,
+                proofSystem: keccak256("test.pinned"),
+                keyHash: bytes32(salt),
+                kindMask: 0
+            }),
+            proof,
+            statement
+        );
+        vm.prank(governor);
+        registry.activate(address(v));
+        ++keySlotReplacements;
+        _observe(before);
+    }
+
     function deposit(uint256 valueSeed) external {
         uint256 value = (valueSeed % MAX_VALUE) + 1;
         token.mint(address(this), value);
@@ -1207,7 +1260,7 @@ contract ExitBudgetInvariant {
         );
         VerifierRegistry.Registration[]
             memory genesis = new VerifierRegistry.Registration[](
-                PLAIN_CIRCUITS
+                PLAIN_CIRCUITS + 1
             );
         address[PLAIN_CIRCUITS] memory v;
         for (uint256 c; c < PLAIN_CIRCUITS; ++c) {
@@ -1221,6 +1274,15 @@ contract ExitBudgetInvariant {
                 kindMask: 0
             });
         }
+        address keyVerifier = address(new StubVerifier());
+        genesis[PLAIN_CIRCUITS] = VerifierRegistry.Registration({
+            verifier: keyVerifier,
+            circuitId: uint8(CIRCUIT_COMPLIANCE_KEY),
+            statementVersion: 1,
+            proofSystem: keccak256("test.stub"),
+            keyHash: bytes32(CIRCUIT_COMPLIANCE_KEY + 1),
+            kindMask: 0
+        });
         registry = new VerifierRegistry(
             governor,
             0,
@@ -1245,7 +1307,7 @@ contract ExitBudgetInvariant {
             upgrader: address(this),
             verifierRegistry: address(registry),
             hardPauser: COUNCIL,
-            complianceKeyVerifier: address(new StubVerifier()),
+            complianceKeyVerifier: keyVerifier,
             complianceKeyProof: ""
         });
         pool = DarkPool(
@@ -1494,6 +1556,52 @@ contract ExitBudgetInvariant {
                 "an exit circuit's slot left its live verifier"
             );
         }
+    }
+
+    /// @dev No removal and no suspension reaches the compliance key proof's slot, whoever calls and whatever else is
+    ///      closed: the pool's slot is the registry's live entry, never empty and never the held-shut verifier.
+    function invariant_keyProofSlotAlwaysHoldsItsLiveVerifier() public view {
+        require(
+            !handler.keySlotClosed(),
+            "the key proof's live verifier was removed or suspended"
+        );
+        address slot = pool.verifier(CIRCUIT_COMPLIANCE_KEY);
+        require(
+            slot != address(0) &&
+                slot != heldShut &&
+                slot == registry.liveVerifier(CIRCUIT_COMPLIANCE_KEY) &&
+                registry.suspendedUntil(CIRCUIT_COMPLIANCE_KEY) == 0,
+            "the key proof's slot left its live verifier"
+        );
+    }
+
+    /// @dev Every role presses the key proof's slot by removal and by suspension, before and after the governor
+    ///      replaces its verifier and during a hard pause, and the replacement lands in the pool's slot.
+    function test_handlerCannotCloseTheKeyProofSlot() public {
+        address genesis = pool.verifier(CIRCUIT_COMPLIANCE_KEY);
+        for (uint8 role; role < 8; ++role) {
+            handler.pressKeySlot(role, false);
+            handler.pressKeySlot(role, true);
+        }
+        handler.replaceKeyVerifier();
+        address replacement = pool.verifier(CIRCUIT_COMPLIANCE_KEY);
+        require(
+            replacement != genesis &&
+                replacement == registry.liveVerifier(CIRCUIT_COMPLIANCE_KEY),
+            "the governor's replacement did not land"
+        );
+        handler.hardPause(0);
+        for (uint8 role; role < 8; ++role) {
+            handler.pressKeySlot(role, false);
+            handler.pressKeySlot(role, true);
+        }
+        require(
+            !handler.keySlotClosed() &&
+                handler.keySlotReplacements() == 1 &&
+                pool.verifier(CIRCUIT_COMPLIANCE_KEY) == replacement,
+            "a role closed the key proof's slot"
+        );
+        invariant_keyProofSlotAlwaysHoldsItsLiveVerifier();
     }
 
     /// @dev Drives the governance paths of the freeze and the gate once each, so the fuzzed runs are known to reach

@@ -62,13 +62,6 @@
         "slot": "5",
         "offset": 0,
         "type": "t_uint64"
-      },
-      {
-        "contract": "DarkPool",
-        "label": "keyVerifier",
-        "slot": "5",
-        "offset": 8,
-        "type": "t_address"
       }
     ],
     "erc7201:hisoka.darkpool.context": [
@@ -569,12 +562,6 @@
           "slot": "5",
           "offset": 0,
           "type": "t_uint64"
-        },
-        {
-          "label": "keyVerifier",
-          "slot": "5",
-          "offset": 8,
-          "type": "t_address"
         }
       ]
     },

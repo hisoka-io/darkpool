@@ -19,6 +19,20 @@ contract StatementHashVerifier {
     }
 }
 
+/// @notice Test-only compliance key verifier: StatementHashVerifier's rule for a statement of two words, under code
+///         of its own, so a pool holds it in the key proof's slot beside a pair module on StatementHashVerifier.
+contract KeyHashVerifier {
+    function verify(
+        bytes calldata proof,
+        bytes32[] calldata statement
+    ) external pure returns (bool) {
+        return
+            statement.length == 2 &&
+            proof.length == 32 &&
+            bytes32(proof) == keccak256(abi.encodePacked(statement));
+    }
+}
+
 /// @notice Test-only module controller: forwards one proof or a pair to the pool with no gate of its own.
 contract PairControllerHarness {
     IModulePool public immutable POOL;

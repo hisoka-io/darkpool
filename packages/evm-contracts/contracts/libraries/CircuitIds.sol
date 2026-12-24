@@ -14,6 +14,11 @@ uint256 constant CIRCUIT_POSTING = 5;
 ///      over one word, `keccak256(abi.encode(circuitId, publicInputs)) mod p` of the exit it backs. Never an exit
 ///      circuit: its slot gates outflow above the instant budget, and an empty slot requires nothing.
 uint256 constant CIRCUIT_DUAL_PROOF = 6;
+/// @dev The verifier of the compliance_key statement [x, y]: the pool asks it when a compliance key is seeded or
+///      rotated, and no entrypoint takes its id, so no bound hash names it. Its slot is filled at initialize and its
+///      live verifier is never removed or suspended: no instant power reaches it. Only the governor's delayed
+///      replacement changes it, and nothing does once the kernel is frozen.
+uint256 constant CIRCUIT_COMPLIANCE_KEY = 7;
 
 /// @dev A family's rule id is its plain id with this bit set. A rule verifier proves its family's statement exactly
 ///      (same length, same words), and opens or mints notes whose rule slot is non-zero. Every rule id starts held
@@ -47,8 +52,8 @@ uint256 constant EXIT_CIRCUITS = (1 << CIRCUIT_WITHDRAW) |
 uint256 constant EMPTY_AT_GENESIS = 1 << CIRCUIT_DUAL_PROOF;
 
 /// @dev Byte c is the public-input count DarkPool parses for circuit c, which is the count its verifier checks:
-///      deposit 12, withdraw 18, transfer 26, join 16, split 22, posting 10, the second proof 1, and the family's
-///      length for each rule id except rule posting. 0 = not a circuit.
+///      deposit 12, withdraw 18, transfer 26, join 16, split 22, posting 10, the second proof 1, the compliance key
+///      proof 2, and the family's length for each rule id except rule posting. 0 = not a circuit.
 uint256 constant STATEMENT_LENGTHS = 12 |
     (18 << 8) |
     (26 << 16) |
@@ -56,6 +61,7 @@ uint256 constant STATEMENT_LENGTHS = 12 |
     (22 << 32) |
     (10 << 40) |
     (1 << 48) |
+    (2 << 56) |
     (12 << 64) |
     (18 << 72) |
     (26 << 80) |
