@@ -130,11 +130,59 @@ cooldown.
 - The council check on `HARD_PAUSER_ROLE` grants runs outside initializers. The pool has one initializer and
   every root it saves carries its time; any reinitializer added later must grant `HARD_PAUSER_ROLE` to no one; review
   each new reinitializer against this rule before it ships.
-- An implementation can only follow one with the same tree hash: a pool's leaves, roots and nullifiers were all made
-  with it. `scripts/validate-upgrade-safety.ts` pins this build's genesis leaf. `scripts/check-upgrade.ts` compares the
-  code of a deployed implementation and its libraries with this checkout's build, recomputes the leaf with that hash
-  library and refuses unless the pool was seeded with it. Run it before an upgrade is scheduled.
+- An implementation can only follow one with the same hash rules, since a pool's leaves, roots and escrows were all
+  made with them. Two scripts check this, described under "What the upgrade scripts check". Both must pass before an
+  upgrade is scheduled; nothing on chain asks for them.
 - To move users to a new pool, deploy it fresh and let users withdraw from the old pool and deposit into the new one.
+
+## What the upgrade scripts check
+
+`pnpm --filter evm-contracts validate:upgrades` (`scripts/validate-upgrade-safety.ts`) judges this checkout alone, on
+the in-process chain. CI runs it.
+
+- It refuses a storage layout of DarkPool that does not extend the launch layout, an unapproved unsafe flag or source
+  annotation, a change of the linked library set, and assembly, `delegatecall` or `selfdestruct` in the split libraries.
+- It deploys a pool of this build and compares its hash rules with `.storage-layout/hash-rules.json`. Read from the
+  pool itself: the genesis leaf, the roots of a tree growing to six leaves and of one that hashes at all 32 levels, the
+  note leaf, the escrow key, the second proof's word, the freeze secret's leaf and the root its Merkle proof leads to,
+  and the bound hash each entry point demands: deposit, transfer, join, split, withdraw, fee, an adaptor completion and
+  its posting, and a public payer's posting. Each carries a non-zero sender record, a submitter and an expiry, and the
+  fee's carries the intent over the deposit it pairs with. Read from the other contracts: the bound hash
+  `KageSettlement` demands of a swap side, and the keystore's empty root. The note core is `NoteLib`'s, which no pool
+  entry point computes. `test/upgrade/HashRules.test.ts` recomputes the pins with the wallet library.
+- `scripts/pin-hash-rules.ts` rewrites the pins from the compiled contracts. A changed tree, leaf or escrow pin means a
+  fresh pool: no pool filled under the old one can take the new build. A changed bound hash or second proof word leaves
+  the notes as they are and refuses every proof built for the old one, so wallets and modules change with it. A changed
+  freeze pin needs a new freeze key root.
+- It does not see a live pool. It does not pin what no pool contract computes: the nullifier and the account leaf, which
+  the circuits and the wallet compute; the owner and rule hashes of `NoteLib`, which `test/note-lib.test.ts` pins; the
+  bound hash under a rule circuit's id, which `test/behaviors/RuleSlots.test.ts` checks; or the hashes of the adaptors
+  and the payment adapter, which their own suites check.
+
+`scripts/check-upgrade.ts` judges one deployed implementation against one live pool. It needs no key and sends nothing:
+
+```
+UPGRADE_POOL=<proxy> UPGRADE_IMPLEMENTATION=<implementation> \
+  npx hardhat run scripts/check-upgrade.ts --network <net>
+```
+
+- It refuses unless the implementation and its four libraries run this checkout's compiled code, byte for byte.
+- It refuses unless the pool was seeded with the genesis leaf of the implementation's hash library.
+- It runs one fixed sequence on the live pool's state, inside an `eth_call` that is undone: a checkpoint over the leaves
+  pending now, two deposits, a paid and completed posting, and an adaptor spend with a change note and a completion. It
+  runs it under the live implementation, with the upgrade installed before the sequence, and with the upgrade installed
+  between an escrow's payment and its completion, and repeats all three on a tree placed one leaf short of its left half.
+  It refuses if one root, one leaf count or one step differs.
+- It fails, and accepts nothing, when it cannot tell: the node takes no state overrides on `eth_call`, a circuit has no
+  verifier, or the live implementation itself refuses a step.
+- In that call accept-all code stands in for the verifiers, and stubs for the keystore, the asset policy and the token,
+  and a pause or suspension is lifted. So it says nothing about verifiers, keys, limits, pauses, roles or storage layout,
+  and does not exercise transfer, join, split, a plain or a fee withdraw, a settlement or a freeze secret: for those it
+  relies on the code being this checkout's, whose rules the first script pins. It does not judge a reinitializer's
+  calldata.
+- It needs this checkout compiled with `contracts/test`: the probe and the stand-ins come from there, and their code
+  exists only inside that call.
+- It answers for the block it ran at. Run it again right before the upgrade is executed.
 
 ## Who holds which switch
 

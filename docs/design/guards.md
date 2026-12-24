@@ -328,6 +328,9 @@ take at most half of each window, so the hash exits always have the other half:
   has spent it. The prototype's forge suite shows a 1-unit note against a 0.1-unit window leave in exactly ten
   windows, the first at once, a second owner book a whole note once a first has spent the instant budget, and a
   forger refused past half the window while the hold stands.
+- **The standby keystore under a hold.** Once the hash exit ships, `refreshStandbyKeystore` and an
+  `adoptStandbyKeystore` that takes the live root must also refuse while a main-door hold stands, as they refuse during
+  a closure episode and a freeze. A declared emergency still adopts the announced standby at its own root.
 - **Closing and re-arming** (prototype). The governor closes a declared or council opening, which releases the hold;
   anyone closes a pairing-canary opening once the pairing answers again; a key-curve-canary opening never closes. The
   next opening starts a new record with its own cutoff. A declaration opens the door once: if governance releases its

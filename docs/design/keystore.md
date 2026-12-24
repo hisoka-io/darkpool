@@ -206,10 +206,11 @@ signature carries over, and one mutation lands per block.
   adoption executes: the registry deploys a successor with the standby's verifiers and window there, so every
   registration, rotation, recovery and cancel of the 30 days stays in force and each slot keeps its account. While a
   closure episode or a freeze runs that adoption is refused, and the same timelock call executes once both are over,
-  so a pause or a freeze delays it and never decides which keys are live. The announced contract itself is adopted, at
-  its own root and also during an episode or a freeze, in three cases: the governor pinned it (set it as not
-  refreshable), a cryptographic emergency was ever declared, or that same standby has served a failover, whether or
-  not the episode has ended. A key change the live keystore took after that contract's seed is then absent from it, so
+  so a pause or a freeze delays it and never decides which keys are live. A failover to that standby, or an emergency
+  declaration, does decide it: a key change only the live keystore took is then lost. The announced contract itself is
+  adopted, at its own root and also during an episode or a freeze, in three cases: the governor pinned it (set it as
+  not refreshable), a cryptographic emergency was ever declared, or that same standby has served a failover, whether
+  or not the episode has ended. A key change the live keystore took after that contract's seed is then absent from it, so
   a key replaced in that time spends again there and an account registered in that time is missing.
 - **What the governor does after an incident.** The registry cannot tell a forged root from an honest one. With no
   declaration, no failover and no pin, an adoption takes the live root as soon as a pause or a freeze is over; and a
@@ -227,6 +228,23 @@ signature carries over, and one mutation lands per block.
   adoption executes, or registers the same slot and secret on the standby.
 - **Gas.** The adoption of a refreshable standby deploys a contract: about 0.76M gas for the timelock's call, against
   about 0.1M for a pinned one [measured with stub verifiers].
+- **What the governor does around an adoption.**
+  1. Before announcing: call `registerVerifier()`, `rotateVerifier()` and `rootWindow()` on a refreshable standby and
+     compare the answers with the ones wanted. `setStandbyKeystore` checks only that the address holds code. A refreshable
+     standby that does not answer can be neither refreshed nor adopted, unless a declaration stands or it has served a
+     failover: then, as when it is pinned, the named contract is adopted as it is, whatever it answers. So make the same
+     check on a standby to be pinned, and once more right before executing in those three cases, and execute only when
+     it passes.
+  2. An adoption clears the standby, and a new one waits its own 30 days: until then `failoverKeystore` and
+     `refreshStandbyKeystore` revert `NoStandbyKeystore`, and a keystore fault meets only the closure episodes. So
+     announce `setStandbyKeystore(template, true)` together with the adoption, `template` being a deployed `Keystore`
+     with the wanted verifiers and window.
+  3. Right before executing: replay `LeafWritten` up to the live root and check every change, since the adoption takes
+     that root as it stands. Send the execution through a private channel, so nobody can place a change of their own
+     between the check and the adoption; compare the adopted contract's `seedRoot()` with the checked root after.
+  4. Execute `setStandbyKeystore(template, true)` right after the adoption, and the council calls
+     `refreshStandbyKeystore()` at once: the pool then has a standby seeded from the adopted keystore, which the council
+     can fail over to in the same hour.
 - **Refreshes during the notice.** The announced call names the standby's address, so a council refresh in the notice
   makes the call revert and the governor announces the new address for another 30 days. The council therefore refreshes
   before the announcement and holds further refreshes until the adoption executes, unless it needs a fresher standby

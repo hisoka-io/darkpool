@@ -303,7 +303,10 @@ without code takes only a zero intent, or `INTENT_NO_CALL = keccak256("hisoka.ho
 recipient without asking it, with or without code. A wallet binds `INTENT_NO_CALL` when the recipient is a smart
 account: anybody may deploy such an account before the withdraw lands, and most of them answer no affirmation. Such a
 payout books in the exit queue past the instant budget, as one to a plain address does (guards.md, section 3). A
-contract that submits a withdraw to itself is asked under this intent too, so another account submits it.
+contract that submits a withdraw to itself is asked under this intent too, so another account submits it. Under
+`INTENT_NO_CALL` the recipient must not be a contract that cannot send tokens on, such as the exit queue, the WETH
+router or the bundle executor: the payment is a plain token transfer there, and no function of theirs pays it back to
+the spender.
 
 No circuit can open the keccak, so what a rule circuit may need to read is a field public input outside it, carried
 by every spend statement (section 9):
