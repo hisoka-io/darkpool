@@ -9,8 +9,8 @@ declare -A VITEST_PASSED=(
   [howl-protocol]=122
   [wallets]=479
   [adaptors]=68
-  [prover]=172
-  [wallet-runtime]=276
+  [prover]=211
+  [wallet-runtime]=287
   [pss-client]=213
   [pss-server]=103
 )
@@ -50,7 +50,7 @@ FORGERY_VERIFIED_PROOFS=7
 
 # evm-contracts mocha suites (scripts/ci/evm-suite.sh).
 declare -A EVM_PASSING=(
-  [test:fast]=1310
+  [test:fast]=1313
   [test:slow]=2
 )
 # Gas benches in run order, each with its passing count (scripts/ci/evm-gas.sh).
