@@ -300,7 +300,10 @@ describe("What the client reports of an action", function () {
       const client = await p.open(
         interceptingFirst("join", async (tx) => {
           await honest.split(y, 1n);
-          return p.user.sendTransaction({ ...tx, gasLimit: GAS });
+          // Mined and reverted, so the account's node has a receipt that says so.
+          return inOneBlock(() =>
+            p.user.sendTransaction({ ...tx, gasLimit: GAS }),
+          );
         }),
         USER_SEED,
       );
