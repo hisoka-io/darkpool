@@ -19,7 +19,8 @@ import {
   addressOwnerTag,
 } from "./address.js";
 import { modOrder, mulBaseModOrder, xOnlyScalar } from "./curve.js";
-import { kdf, KEY_LABELS } from "./labels.js";
+import { kdf, KEY_LABELS, poolWord } from "./labels.js";
+import { restoreWindowEnd } from "./scan.js";
 import {
   recoveryKeyOfRoot,
   WOTS_KEYS_PER_ADDRESS,
@@ -98,12 +99,13 @@ export interface AddressTweaks {
 }
 
 /**
- * Where an address sits in the account: its chain, its index `d` and the keystore account it belongs to (null for a
- * key address). Every per-address tweak and blind absorbs all three, so the key form and each account form of one
- * index, and one index on two chains, are unrelated addresses.
+ * Where an address sits in the account: its chain, its pool deployment, its index `d` and the keystore account it
+ * belongs to (null for a key address). Every per-address tweak and blind absorbs all four, so the key form and each
+ * account form of one index, one index on two chains and one index on two pools of one chain are unrelated addresses.
  */
 export interface AddressIndex {
   readonly chainId: bigint;
+  readonly pool: string;
   readonly d: bigint;
   readonly account: KeystoreAccountRef | null;
 }
@@ -122,14 +124,29 @@ export interface IssuedAddress {
 export function indexOf(issued: IssuedAddress): AddressIndex {
   return {
     chainId: issued.address.chainId,
+    pool: issued.address.pool,
     d: issued.d,
     account: issued.account,
   };
 }
 
-function indexWords(dk: bigint, at: AddressIndex): bigint[] {
+function indexWords(key: bigint, at: AddressIndex): bigint[] {
   if (at.d < 0n) throw new KeyTreeError(`address index ${at.d} is negative`);
-  return [dk, at.chainId, at.d, at.account?.accountId ?? 0n];
+  return [
+    key,
+    at.chainId,
+    poolWord(at.pool),
+    at.d,
+    at.account?.accountId ?? 0n,
+  ];
+}
+
+// A word derived for one pool is never handed out under another pool's name.
+function assertIndexOnPool(at: AddressIndex, pool: string): void {
+  if (poolWord(at.pool) !== poolWord(pool))
+    throw new KeyTreeError(
+      `address index ${at.d} is on pool ${at.pool}, the recovery words are of pool ${getAddress(pool)}`,
+    );
 }
 
 export async function addressTweaks(
@@ -201,9 +218,9 @@ export interface RecoverySignature {
 }
 
 /**
- * A group address's closed recovery word: `rk_d = H_GROUP_RECOVERY([dk_g, chainId, d, 0])` is a hash output that is
- * no signature key, so nobody, members included, opens the hash exit for a group note; anyone holding the group's
- * `dk` rebuilds the owner. Groups have no account form.
+ * A group address's closed recovery word: `rk_d = H_GROUP_RECOVERY([dk_g, chainId, pool, d, 0])` is a hash output
+ * that is no signature key, so nobody, members included, opens the hash exit for a group note; anyone holding the
+ * group's `dk` rebuilds the owner. Groups have no account form.
  */
 export function groupRecoveryWords(
   viewing: {
@@ -216,15 +233,9 @@ export function groupRecoveryWords(
     async recoveryWord(at: AddressIndex): Promise<bigint> {
       if (at.account !== null)
         throw new KeyTreeError("a group address has no account form");
-      if (at.d < 0n)
-        throw new KeyTreeError(`address index ${at.d} is negative`);
+      assertIndexOnPool(at, pool);
       const rk = nonZero(
-        await kdf(KEY_LABELS.GROUP_RECOVERY, [
-          viewing.dk,
-          at.chainId,
-          at.d,
-          0n,
-        ]),
+        await kdf(KEY_LABELS.GROUP_RECOVERY, indexWords(viewing.dk, at)),
         "group rk_d",
       );
       return recoveryWord(rk, 0n);
@@ -278,10 +289,11 @@ export async function addressPoints(
 
 /**
  * Address `d` in form A: `AK_d = AK + ra_d*G`, `NK_d = NK + rn_d*G`, `V_d = V + rv_d*G` with independent tweaks
- * from `dk`, the chain and the form, so no point and no difference of points repeats across addresses, forms or
- * chains. An account address adds `handle_d = H_HANDLE([account_id, blind_d])` with its own blind and the owner
- * commits to it instead of `AK_d`. Every address carries its recovery word `R_d` from `words`. Internal to the
- * package: a wallet issues through `issueAddress`, which refuses an index a seed-only restore would not reach.
+ * from `dk`, the chain, the pool of `words` and the form, so no point and no difference of points repeats across
+ * addresses, forms, chains or pools. An account address adds `handle_d = H_HANDLE([account_id, blind_d])` with its
+ * own blind and the owner commits to it instead of `AK_d`. Every address carries its recovery word `R_d` from
+ * `words`. Internal to the package: a wallet issues through `issueAddress`, which refuses an index a seed-only
+ * restore would not reach.
  */
 export async function deriveAddress(
   gen: AddressGenerationKey,
@@ -290,7 +302,12 @@ export async function deriveAddress(
   d: bigint,
   account?: KeystoreAccountRef,
 ): Promise<IssuedAddress> {
-  const at: AddressIndex = { chainId, d, account: account ?? null };
+  const at: AddressIndex = {
+    chainId,
+    pool: words.pool,
+    d,
+    account: account ?? null,
+  };
   return addressAt(await addressPoints(gen, at), words, at);
 }
 
@@ -300,6 +317,7 @@ export async function addressAt(
   words: RecoveryWords,
   at: AddressIndex,
 ): Promise<IssuedAddress> {
+  assertIndexOnPool(at, words.pool);
   const address: PaymentAddress = {
     chainId: at.chainId,
     authority: points.authority,
@@ -307,7 +325,7 @@ export async function addressAt(
     viewX: points.viewX,
     handle: points.handle,
     recovery: await words.recoveryWord(at),
-    pool: words.pool,
+    pool: getAddress(words.pool),
     expiry: null,
     ignoredItems: [],
   };
@@ -346,6 +364,44 @@ export async function addressViewScalar(
 ): Promise<bigint> {
   const { rv } = await addressTweaks(ivk.dk, at);
   return xOnlyScalar(ivk.v + rv, "v_d");
+}
+
+/** What a wallet has issued on one pool, as far as its own state shows. */
+export interface IssuedWindow {
+  /** The highest address index with a note on chain, null when none: `issueAddress` hands out nothing at or past
+   *  the restore window that follows it. */
+  readonly highestUsedAddress: bigint | null;
+  /** The keystore accounts whose address forms the wallet issues. */
+  readonly accounts: readonly KeystoreAccountRef[];
+}
+
+/**
+ * The wallet's own address that carries the discovery tag `viewX` on `pool`, or null when it issued none: every index
+ * below the restore window's end, in the key form and in each listed account form. An address carries no index, so
+ * this is a scan: one keyed hash and one fixed-base multiplication per form.
+ */
+export async function issuedAddressWithTag(
+  ivk: { readonly v: bigint; readonly dk: bigint },
+  pool: { readonly chainId: bigint; readonly pool: string },
+  viewX: bigint,
+  issued: IssuedWindow,
+): Promise<AddressIndex | null> {
+  const end = restoreWindowEnd("address", issued.highestUsedAddress);
+  for (let d = 0n; d < end; d++)
+    for (const account of [null, ...issued.accounts]) {
+      const at: AddressIndex = {
+        chainId: pool.chainId,
+        pool: pool.pool,
+        d,
+        account,
+      };
+      const rv = nonZeroScalar(
+        await kdf(KEY_LABELS.DIV_V, indexWords(ivk.dk, at)),
+        "rv_d",
+      );
+      if ((await mulBaseModOrder(ivk.v + rv, "v_d")).x === viewX) return at;
+    }
+  return null;
 }
 
 export async function addressViewingKey(
@@ -474,15 +530,9 @@ export class SpendingKey {
    * it, so a discrete log on the key curve does not reach it.
    */
   async #recoverySeed(pool: string, at: AddressIndex): Promise<bigint> {
-    if (at.d < 0n) throw new KeyTreeError(`address index ${at.d} is negative`);
+    assertIndexOnPool(at, pool);
     return nonZero(
-      await kdf(KEY_LABELS.DIV_RECOVERY, [
-        this.#recoveryRoot,
-        at.chainId,
-        BigInt(getAddress(pool)),
-        at.d,
-        at.account?.accountId ?? 0n,
-      ]),
+      await kdf(KEY_LABELS.DIV_RECOVERY, indexWords(this.#recoveryRoot, at)),
       "rs_d",
     );
   }
@@ -674,6 +724,31 @@ export function newGroupSecret(): bigint {
  *  ids that count up would let two payers who compare them link two addresses to one payee. */
 export function newRequestId(): bigint {
   return sampleBelowP("request id");
+}
+
+/**
+ * A payee nobody holds, for a zero fee: three fresh random points and a fresh random recovery word, so its tag is
+ * seen once and no key opens or spends a note sent to it. A swap side without a solver names one, since a side always
+ * publishes its fee's tag; any value paid to it is lost.
+ */
+export async function throwawayPayee(
+  chainId: bigint,
+  pool: string,
+): Promise<PaymentAddress> {
+  poolWord(pool);
+  const point = (role: string) =>
+    mulBaseModOrder(nonZeroScalar(sampleBelowP(role), role), role);
+  return {
+    chainId,
+    authority: await point("throwaway authority"),
+    nkX: (await point("throwaway nullifier key")).x,
+    viewX: (await point("throwaway view key")).x,
+    handle: null,
+    recovery: sampleBelowP("throwaway recovery word"),
+    pool: getAddress(pool),
+    expiry: null,
+    ignoredItems: [],
+  };
 }
 
 /** A fresh uniform salt in [1, p) for a swap order. Drawn by the wallet, never chosen by its caller: a small or reused

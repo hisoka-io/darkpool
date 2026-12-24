@@ -2,6 +2,7 @@
 // and the nullifier scalar `nk_g + rn_d` from the group secret. The quorum signs with the challenge over `AK_d`; the
 // coordinator adds `e * ra_d` to the aggregate, which turns it into a signature the circuit checks under `AK_d`.
 
+import { getAddress } from "ethers";
 import {
   type AddressIndex,
   type FullViewingKey,
@@ -44,7 +45,7 @@ export interface GroupSpendKey {
 }
 
 /** The group's key address `d` on `chainId` for pool `pool`: what a payer pays and what the group's own change goes
- *  to. The group's closed word is the same on every pool, so its owner is too; the string names `pool`. */
+ *  to. Its points and its closed word are derived for that pool, so one group has unrelated addresses on two pools. */
 export async function groupAddress(
   viewing: FullViewingKey,
   chainId: bigint,
@@ -68,6 +69,11 @@ export async function groupSpendKey(
     throw new GroupError(
       "MALFORMED",
       "a group spends as a key owner; an account address has no group spend key",
+    );
+  if (getAddress(at.pool) !== getAddress(pool))
+    throw new GroupError(
+      "MALFORMED",
+      `group address ${at.d} is on pool ${at.pool}, the spend is on pool ${pool}`,
     );
   const { ra } = await addressTweaks(viewing.dk, at);
   const issued = await groupAddress(viewing, at.chainId, pool, at.d);

@@ -22,6 +22,7 @@ import {
   decodeExport,
   encodeExport,
   EXPORT_PREFIX,
+  EXPORT_VERSION,
   ExportError,
   type ExportFailure,
   exportAddressViewing,
@@ -204,7 +205,7 @@ async function scenario(): Promise<Scenario> {
   const depositNote = alice.noteAt(deposit.leafIndex);
   const sentAnchor = await ownedNullifier(
     alice.fvk,
-    CHAIN,
+    { chainId: CHAIN, pool: TEST_POOL },
     depositNote,
     pool.ring().byX(depositNote.note.cMintX),
   );
@@ -217,7 +218,7 @@ async function scenario(): Promise<Scenario> {
   );
   const adaptorAnchor = await ownedNullifier(
     alice.fvk,
-    CHAIN,
+    { chainId: CHAIN, pool: TEST_POOL },
     sent.change,
     pool.ring().byX(sent.change.note.cMintX),
   );
@@ -874,11 +875,14 @@ describe("auditor exports", () => {
       const flipped = `${text.slice(0, -1)}${text.endsWith("q") ? "p" : "q"}`;
       await expect(decodeExport(flipped)).rejects.toThrow(/checksum/);
       const { hrp, payload } = decodeBech32m(text);
-      const v2 = Uint8Array.from(payload);
-      v2[0] = 2;
-      await expect(decodeExport(encodeBech32m(hrp, v2))).rejects.toThrow(
-        /version 2/,
-      );
+      expect(payload[0]).toBe(2);
+      for (const version of [1, 3]) {
+        const other = Uint8Array.from(payload);
+        other[0] = version;
+        await expect(decodeExport(encodeBech32m(hrp, other))).rejects.toThrow(
+          new RegExp(`version ${version}; this wallet reads version 2`),
+        );
+      }
       await expect(
         decodeExport(encodeBech32m(hrp, Uint8Array.from([...payload, 0]))),
       ).rejects.toThrow(/follow the last field/);
@@ -901,7 +905,7 @@ describe("auditor exports", () => {
       const forged = encodeBech32m(
         EXPORT_PREFIX.address,
         Uint8Array.from([
-          1,
+          EXPORT_VERSION,
           ...be(exports.address.key.vd, 32),
           ...be(BigInt(upper.length), 2),
           ...upper,
@@ -1155,7 +1159,12 @@ describe("auditor exports", () => {
       const y = await pool.deposit(alice, s.a[0], 1n, 20n, ASSET);
       const anchors = await Promise.all(
         [x, y].map((n) =>
-          ownedNullifier(alice.fvk, CHAIN, n, pool.ring().byX(n.note.cMintX)),
+          ownedNullifier(
+            alice.fvk,
+            { chainId: CHAIN, pool: TEST_POOL },
+            n,
+            pool.ring().byX(n.note.cMintX),
+          ),
         ),
       );
       const joined = await pool.join(alice, x, y);

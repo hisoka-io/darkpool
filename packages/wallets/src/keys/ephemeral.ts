@@ -1,6 +1,6 @@
 import { GRUMPKIN_ORDER } from "../note/grumpkin.js";
 import type { FullViewingKey } from "./account.js";
-import { kdf, KEY_LABELS } from "./labels.js";
+import { kdf, KEY_LABELS, poolWord } from "./labels.js";
 
 export class EphemeralError extends Error {
   constructor(message: string) {
@@ -84,17 +84,24 @@ export async function changeBlind(
  * A deposit spends nothing, so its ephemeral comes from a counter on a per-device lane: each device enrols a lane
  * once and deposits on it offline, and a restore scans lanes and counters to a gap limit. Two devices that shared a
  * lane and reused a counter would publish one self tag (`eph_pub.x`) on two deposits and link them. Lanes and
- * counters start at 0 on every chain, so the chain id is absorbed too: one lane and counter on two chains give
- * unrelated ephemerals.
+ * counters start at 0 on every pool, so the chain id and the pool are absorbed too: one lane and counter on two
+ * chains, or on two pools of one chain, give unrelated ephemerals.
  */
 export async function depositEphemeral(
   fvk: FullViewingKey,
   chainId: bigint,
+  pool: string,
   lane: bigint,
   counter: bigint,
 ): Promise<bigint> {
   return nonZeroScalar(
-    await kdf(KEY_LABELS.DEPOSIT_EPH, [fvk.int, chainId, lane, counter]),
+    await kdf(KEY_LABELS.DEPOSIT_EPH, [
+      fvk.int,
+      chainId,
+      poolWord(pool),
+      lane,
+      counter,
+    ]),
     "deposit ephemeral",
   );
 }
@@ -120,16 +127,23 @@ export async function adaptorPostingEphemeral(
 /**
  * A payee's posting for a public payer spends nothing, so, like a deposit, its ephemeral comes from a counter on a
  * lane of the device: a posting lane, with lanes, counters and a restore scan of its own, so a request never paid
- * holds back no deposit.
+ * holds back no deposit. It absorbs the chain id and the pool as a deposit's does.
  */
 export async function payeePostingEphemeral(
   fvk: FullViewingKey,
   chainId: bigint,
+  pool: string,
   lane: bigint,
   counter: bigint,
 ): Promise<bigint> {
   return nonZeroScalar(
-    await kdf(KEY_LABELS.PAYEE_POSTING_EPH, [fvk.int, chainId, lane, counter]),
+    await kdf(KEY_LABELS.PAYEE_POSTING_EPH, [
+      fvk.int,
+      chainId,
+      poolWord(pool),
+      lane,
+      counter,
+    ]),
     "payee posting ephemeral",
   );
 }

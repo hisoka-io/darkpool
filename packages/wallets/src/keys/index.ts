@@ -25,6 +25,8 @@ export {
   indexOf,
   InMemoryRecoveryKeyUses,
   type IssuedAddress,
+  issuedAddressWithTag,
+  type IssuedWindow,
   type KeystoreAccountRef,
   KeyTreeError,
   newGroupSecret,
@@ -36,6 +38,7 @@ export {
   type RecoveryWords,
   type SpendSignature,
   SpendingKey,
+  throwawayPayee,
   tweakResponse,
 } from "./account.js";
 export * from "./seed.js";

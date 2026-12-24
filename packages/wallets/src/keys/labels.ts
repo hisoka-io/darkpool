@@ -1,5 +1,5 @@
 import { Fr } from "../crypto/fields.js";
-import { keccak256, toUtf8Bytes } from "ethers";
+import { getAddress, keccak256, toUtf8Bytes } from "ethers";
 import { FR_MODULUS } from "../note/grumpkin.js";
 import { taggedHash } from "../note/sponge.js";
 
@@ -42,14 +42,14 @@ export const KEY_LABELS = {
   INT: entry("INT", "hisoka.howl.key.int", 1),
   OVK: entry("OVK", "hisoka.howl.key.ovk", 1),
   KEYSTORE_SECRET: entry("KEYSTORE_SECRET", "hisoka.howl.key.keystore", 4),
-  DIV_AK: entry("DIV_AK", "hisoka.howl.div.ak", 4),
-  DIV_NK: entry("DIV_NK", "hisoka.howl.div.nk", 4),
-  DIV_V: entry("DIV_V", "hisoka.howl.div.v", 4),
-  DIV_BLIND: entry("DIV_BLIND", "hisoka.howl.div.blind", 4),
+  DIV_AK: entry("DIV_AK", "hisoka.howl.div.ak", 5),
+  DIV_NK: entry("DIV_NK", "hisoka.howl.div.nk", 5),
+  DIV_V: entry("DIV_V", "hisoka.howl.div.v", 5),
+  DIV_BLIND: entry("DIV_BLIND", "hisoka.howl.div.blind", 5),
   RECOVERY_ROOT: entry("RECOVERY_ROOT", "hisoka.howl.key.recovery", 1),
-  DIV_RECOVERY: entry("DIV_RECOVERY", "hisoka.howl.div.recovery", 5),
+  DIV_RECOVERY: entry("DIV_RECOVERY", "hisoka.howl.div.recovery.2", 5),
   RECOVERY_SEED: entry("RECOVERY_SEED", "hisoka.howl.key.recovery.seed", 1),
-  GROUP_RECOVERY: entry("GROUP_RECOVERY", "hisoka.howl.group.recovery", 4),
+  GROUP_RECOVERY: entry("GROUP_RECOVERY", "hisoka.howl.group.recovery", 5),
   RECOVERY_TABLE_HEAD: entry(
     "RECOVERY_TABLE_HEAD",
     "hisoka.howl.recovery.table.head",
@@ -65,7 +65,7 @@ export const KEY_LABELS = {
   OUT_EPH: entry("OUT_EPH", "hisoka.howl.eph.out", 3),
   INT_EPH: entry("INT_EPH", "hisoka.howl.eph.int", 2),
   INT_BLIND: entry("INT_BLIND", "hisoka.howl.blind.int", 2),
-  DEPOSIT_EPH: entry("DEPOSIT_EPH", "hisoka.howl.eph.deposit", 4),
+  DEPOSIT_EPH: entry("DEPOSIT_EPH", "hisoka.howl.eph.deposit", 5),
   ADAPTOR_POSTING_EPH: entry(
     "ADAPTOR_POSTING_EPH",
     "hisoka.howl.eph.posting.adaptor",
@@ -74,7 +74,7 @@ export const KEY_LABELS = {
   PAYEE_POSTING_EPH: entry(
     "PAYEE_POSTING_EPH",
     "hisoka.howl.eph.posting.payee",
-    4,
+    5,
   ),
   SIGN_NONCE: entry("SIGN_NONCE", "hisoka.howl.sign.nonce", 6),
   REQUEST: entry("REQUEST", "hisoka.howl.request", 11),
@@ -88,6 +88,20 @@ export const KEY_LABELS = {
 } as const;
 
 export type KeyLabelName = keyof typeof KEY_LABELS;
+
+/** A pool deployment as the word a per-pool derivation absorbs. A zero or malformed address is refused: a key
+ *  derived for no pool would be shared by every caller that forgot to name one. */
+export function poolWord(pool: string): bigint {
+  let word: bigint;
+  try {
+    word = BigInt(getAddress(pool));
+  } catch {
+    throw new KeyLabelError(`'${pool}' is not a pool address`);
+  }
+  if (word === 0n)
+    throw new KeyLabelError("the zero address is not a pool address");
+  return word;
+}
 
 /** `H_label(words)`: the note format's tagged sponge under a key label, used as a PRF keyed by its first word. */
 export async function kdf(key: KeyLabel, words: bigint[]): Promise<bigint> {

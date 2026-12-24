@@ -804,7 +804,12 @@ describe("group restore", () => {
 });
 
 describe("group spends and removal", () => {
-  const SPEND_AT = { chainId: AT.chainId, d: 0n, account: null };
+  const SPEND_AT = {
+    chainId: AT.chainId,
+    pool: TEST_POOL,
+    d: 0n,
+    account: null,
+  };
   const M = 0x5e7d_1234n;
 
   it("any 2 of 3 sign a spend that verifies under the group address's authority; one member alone cannot", async () => {

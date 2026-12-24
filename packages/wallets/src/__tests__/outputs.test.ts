@@ -161,7 +161,12 @@ describe("outputs minted off circuit", () => {
         expect(output.note.owner).not.toBe(issued.owner);
       }
       await expect(
-        ownedNullifier(fvk, 1n, input, await fixedBase(C_SECRET + 1n)),
+        ownedNullifier(
+          fvk,
+          { chainId: 1n, pool: TEST_POOL },
+          input,
+          await fixedBase(C_SECRET + 1n),
+        ),
       ).rejects.toThrow(/not the note's C_mint.x/);
     }
   });

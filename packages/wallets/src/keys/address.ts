@@ -64,7 +64,7 @@ export function addressTag(address: PaymentAddress): bigint {
 }
 
 export const ADDRESS_PREFIX = "hiso";
-export const ADDRESS_VERSION = 1;
+export const ADDRESS_VERSION = 2;
 
 // Item types, in the order a canonical string carries them. Types 0x80 to 0xff are must-understand: a wallet that
 // meets one it does not know refuses the address, so an address that asks for a behaviour (an expiry) is never paid
@@ -323,7 +323,9 @@ export async function decodeAddress(text: string): Promise<PaymentAddress> {
   if (bytes[0] !== ADDRESS_VERSION)
     throw new AddressDecodeError(
       "VERSION",
-      `address version ${bytes[0]} is not ${ADDRESS_VERSION}; update the wallet to pay it`,
+      bytes[0] < ADDRESS_VERSION
+        ? `address version ${bytes[0]} is not ${ADDRESS_VERSION}: no current wallet restores a payment to it; ask the payee for a new address`
+        : `address version ${bytes[0]} is not ${ADDRESS_VERSION}; update the wallet to pay it`,
     );
   const chainId = readBe(bytes.subarray(1, 1 + CHAIN_ID_BYTES));
   if (chainId === 0n)

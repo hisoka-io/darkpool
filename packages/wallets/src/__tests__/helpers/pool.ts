@@ -165,13 +165,19 @@ export class SimulatedPool {
   private constructor(
     readonly chainId: bigint,
     private readonly tree: KeystoreTree,
+    readonly pool: string,
   ) {}
 
   static async create(
     chainId: bigint,
     complianceSecret: bigint,
+    address: string = TEST_POOL,
   ): Promise<SimulatedPool> {
-    const pool = new SimulatedPool(chainId, await KeystoreTree.create());
+    const pool = new SimulatedPool(
+      chainId,
+      await KeystoreTree.create(),
+      getAddress(address),
+    );
     await pool.rotateCompliance(complianceSecret);
     return pool;
   }
@@ -195,7 +201,7 @@ export class SimulatedPool {
   history(): PoolHistory {
     return {
       chainId: this.chainId,
-      pool: TEST_POOL,
+      pool: this.pool,
       complianceKeys: this.#keys.map((k) => ({
         version: k.version,
         key: { ...k.key },
@@ -279,7 +285,7 @@ export class SimulatedPool {
       throw new Error(`leaf ${input.leafIndex} is spent`);
     return ownedNullifier(
       w.fvk,
-      this.chainId,
+      this,
       input,
       this.ring().byX(input.note.cMintX),
     );
@@ -797,7 +803,7 @@ export class SimulatedPool {
             ? { assetId: wantAsset, value: args.received }
             : { assetId: giveAsset, value: args.give - args.takerFee },
         solver: args.solver.to.address,
-        at: { chainId: this.chainId, pool: TEST_POOL, now: 0n },
+        at: { chainId: this.chainId, pool: this.pool, now: 0n },
         fee:
           role === "taker"
             ? { assetId: giveAsset, value: args.takerFee }

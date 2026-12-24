@@ -78,9 +78,12 @@ const ACCOUNT_ID =
   0x0a11ce000000000000000000000000000000000000000000000000000000000dn;
 const OTHER_ACCOUNT_ID = 0x0b0bn;
 
-/** Key address `d` on `CHAIN`. */
-const K = (d: bigint, chainId = CHAIN): AddressIndex => ({
+const OTHER_POOL = "0x00000000000000000000000000000000000000b2";
+
+/** Key address `d` on `CHAIN` and `TEST_POOL`. */
+const K = (d: bigint, chainId = CHAIN, pool = TEST_POOL): AddressIndex => ({
   chainId,
+  pool,
   d,
   account: null,
 });
@@ -104,23 +107,23 @@ const GOLDEN = {
     x: 0x2c91c4d42e12335e972d1bef3f5b23f119a81c2a183325c023cf12d7390498den,
     y: 0x3b899d2e25410a712ba0e35a1316b13ca2d12bc2eddd8ed9acbb666143c6c0ccn,
   },
-  rn0: 0x4102642e669d05777f433c57508af7391286cc2abf1a14e900b65379d2149f3en,
-  nk0: 0x0a338de18423b5defed2411cd5d5b0c7b803deac09531d76fd88c02c4fc3ba67n,
+  rn0: 0x33e893541e5687fb393ee29b4952b4024e94e29be018506ea100679cc5439a97n,
+  nk0: 0x0b9771f1a110e80bbf352261cfd1a8919a7a15b0f719697f6e69e2ae19e9e277n,
   // The witness of an address is (nk + rn_d) mod q.
-  nk3: 0x0d0a6205d24b266e24ea8f75c6c90f993fc501388cc2d527fc5fbd430ffe3c94n,
+  nk3: 0x07ec3d93d40812ecd55552c9aa11074a42d3a90c669cebf7306f58aa4e8c1466n,
   address0: {
     AK: {
-      x: 0x3ef673875b491ac74343f8c2ada7ca2c666896b421ccb6064b04011f642b1be3n,
-      y: 0x04fa14202e5c96b262a086c360317c85fbe57c530926eff75bfecb97e6e7f63an,
+      x: 0x6eb1bf0259e42f689f34ea4a0b607dd8a7251e9f54519d0507055b9f935f850fn,
+      y: 0x5953bed2fea99428b181c6c6c721ba02d683ea3486738693d06d29102fe13a02n,
     },
-    nkX: 0x1365d1e129f0a8fef463c31a8a8ea4fef0e1292cba3aba9cdc91f055db6a7f3an,
-    viewX: 0x6439a72eb967f9561ffc4bd8479287b690cceab7bc4d60099703054a9da3855an,
-    owner: 0x224a0de7da5f308f0a2eb5e6fcf940adbfb3dec3d8c3caefc990362d42298001n,
+    nkX: 0x409aafd2dcd12a37f24dde7421803c8a4fecb486361a79698e63f3a6225b6c0cn,
+    viewX: 0x017ea5fcee7f64062a41ca7eeea2566782f196b437c0d8425a0022af10e7c80dn,
+    owner: 0x64d8b7224e030e31340a6c38fbc6b202376bd2b9f7a8368aa558340e0668e757n,
   },
   recovery0:
-    0x2375046c222aec2d4254be3bef6e5f33ba3ac23313b619c1c80962d90716252en,
+    0x653aa29efbed292708dc13c6d473034942a84d4b35671bc5d24858c8a313c02en,
   address3Owner:
-    0x58e7949f164054ab1f206f20e1e9a386540ef25af9ed5a6e202905c28e69ec27n,
+    0x0c13e7de148128962716868ceb9f04586fb5a1a9282359b11ae4225d5e5542cdn,
   groupNk: 0x58a2a444d7314fd75b2d894b77128cbd08aca504743c6a0774ba0d6168b46256n,
   groupV: 0x727b06a135cbab320983f7ce622a8eaf1e78acc098d84c3fe640a73c1145e8fan,
 };
@@ -293,7 +296,12 @@ describe("key tree", () => {
 
   it("derives no address from a base key outside the prime-order subgroup, or from the identity", async () => {
     const G = await fixedBase(1n);
-    const at: AddressIndex = { chainId: 31337n, d: 0n, account: null };
+    const at: AddressIndex = {
+      chainId: 31337n,
+      pool: TEST_POOL,
+      d: 0n,
+      account: null,
+    };
     const good = { AK: G, NK: G, V: G, dk: 7n };
     await expect(addressPoints(good, at)).resolves.toBeDefined();
     for (const bad of [offSubgroup(G), ORDER_TWO, { x: 1n, y: 0n }]) {
@@ -344,21 +352,24 @@ describe("key tree", () => {
     expect(() => xOnlyScalar(GRUMPKIN_ORDER, "s")).toThrow(/zero modulo/);
   });
 
-  it("two addresses share no item: across indexes, forms, accounts and chains no point, handle, owner or difference of points repeats", async () => {
+  it("two addresses share no item: across indexes, forms, accounts, chains and pools no point, handle, owner or difference of points repeats", async () => {
     const { spending, gen } = await fixture();
     const issued = [];
     for (let d = 0n; d < 4n; d++)
-      for (const chain of [CHAIN, 10n]) {
+      for (const [chain, pool] of [
+        [CHAIN, TEST_POOL],
+        [10n, TEST_POOL],
+        [CHAIN, OTHER_POOL],
+      ] as const) {
+        const words = spending.recovery(pool);
+        issued.push(await deriveAddress(gen, words, chain, d));
         issued.push(
-          await deriveAddress(gen, spending.recovery(TEST_POOL), chain, d),
-        );
-        issued.push(
-          await deriveAddress(gen, spending.recovery(TEST_POOL), chain, d, {
+          await deriveAddress(gen, words, chain, d, {
             accountId: ACCOUNT_ID,
           }),
         );
         issued.push(
-          await deriveAddress(gen, spending.recovery(TEST_POOL), chain, d, {
+          await deriveAddress(gen, words, chain, d, {
             accountId: OTHER_ACCOUNT_ID,
           }),
         );
@@ -401,7 +412,6 @@ describe("key tree", () => {
     const { spending, gen } = await fixture();
     const root = await kdf(KEY_LABELS.ACCOUNT, [SK_ROOT, 0n]);
     const rsRoot = await kdf(KEY_LABELS.RECOVERY_ROOT, [root]);
-    const OTHER_POOL = "0x00000000000000000000000000000000000000b2";
     const byHand = async (
       chainId: bigint,
       pool: string,
@@ -427,10 +437,11 @@ describe("key tree", () => {
       await word(TEST_POOL, { ...K(0n), account: { accountId: ACCOUNT_ID } }),
       await word(TEST_POOL, {
         chainId: 10n,
+        pool: TEST_POOL,
         d: 0n,
         account: { accountId: ACCOUNT_ID },
       }),
-      await word(OTHER_POOL, K(0n)),
+      await word(OTHER_POOL, K(0n, CHAIN, OTHER_POOL)),
     ];
     expect(words[0]).toBe(GOLDEN.recovery0);
     expect(words).toEqual([
@@ -488,7 +499,6 @@ describe("key tree", () => {
     const { spending } = await fixture();
     const uses = new InMemoryRecoveryKeyUses();
     const digest = BigInt(ethersId("payout digest"));
-    const OTHER_POOL = "0x00000000000000000000000000000000000000b2";
     const first = await spending.signRecovery(
       TEST_POOL,
       K(3n),
@@ -504,7 +514,16 @@ describe("key tree", () => {
     ).rejects.toThrow(/key 0 of address 3 .* already signed another message/);
     await spending.signRecovery(TEST_POOL, K(3n), 1, digest ^ 1n, uses);
     await spending.signRecovery(TEST_POOL, K(4n), 0, digest ^ 1n, uses);
-    await spending.signRecovery(OTHER_POOL, K(3n), 0, digest ^ 1n, uses);
+    await spending.signRecovery(
+      OTHER_POOL,
+      K(3n, CHAIN, OTHER_POOL),
+      0,
+      digest ^ 1n,
+      uses,
+    );
+    await expect(
+      spending.signRecovery(OTHER_POOL, K(3n), 0, digest ^ 1n, uses),
+    ).rejects.toThrow(/is on pool .*, the recovery words are of pool/);
     await spending.signRecovery(
       TEST_POOL,
       { ...K(3n), account: { accountId: ACCOUNT_ID } },
@@ -533,7 +552,13 @@ describe("key tree", () => {
     expect(a.address.nkX).not.toBe(k.address.nkX);
     expect(a.address.viewX).not.toBe(k.address.viewX);
     expect(a.blind).toBe(
-      await kdf(KEY_LABELS.DIV_BLIND, [gen.dk, CHAIN, 3n, ACCOUNT_ID]),
+      await kdf(KEY_LABELS.DIV_BLIND, [
+        gen.dk,
+        CHAIN,
+        BigInt(TEST_POOL),
+        3n,
+        ACCOUNT_ID,
+      ]),
     );
     expect(a.address.handle).toBe(
       (
@@ -580,6 +605,7 @@ describe("key tree", () => {
           (
             await addressTweaks(fvk.dk, {
               chainId: CHAIN,
+              pool: TEST_POOL,
               d: 0n,
               account: { accountId: ACCOUNT_ID },
             })

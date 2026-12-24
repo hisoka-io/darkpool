@@ -1,5 +1,5 @@
 import { Fr } from "../crypto/fields";
-import { keccak256 } from "ethers";
+import { getAddress, keccak256 } from "ethers";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { newSeededTree } from "../merkle/genesis";
 import type { LeanIMT } from "../merkle/LeanIMT";
@@ -47,21 +47,27 @@ import {
   addressGenerationKey,
   addressTweaks,
   addressViewingKey,
+  decodeAddress,
   decodeInvoice,
+  encodeAddress,
   encodeInvoice,
   incomingViewingKey,
   InMemoryPaymentAttempts,
   invoiceMemo,
   type IssuedAddress,
+  issuedAddressWithTag,
+  type IssuedWindow,
   matchInvoice,
   MemoChangeError,
   openPayment,
+  type PaymentAddress,
   PaymentAttemptLog,
   readSenderRecord,
   registerKeystoreAccount,
   SeedRoot,
   signInvoice,
-  type SpendingKey,
+  SpendingKey,
+  throwawayPayee,
   verifyInvoice,
 } from "../keys";
 import {
@@ -136,6 +142,7 @@ async function wrappedIndex(s: SpendingKey): Promise<bigint> {
   for (let d = 0n; d < 64n; d++) {
     const { rn } = await addressTweaks(s.fullViewingKey.dk, {
       chainId: CHAIN,
+      pool: POOL,
       d,
       account: null,
     });
@@ -354,6 +361,7 @@ describe("spend assembly", () => {
 
     const { rn } = await addressTweaks(bob.fullViewingKey.dk, {
       chainId: CHAIN,
+      pool: POOL,
       d: bWrap.d,
       account: null,
     });
@@ -833,6 +841,34 @@ describe("spend assembly", () => {
         value: 5n,
       }),
     ).rejects.toThrow(/was not issued by this spending key/);
+    const otherPool = "0x00000000000000000000000000000000000000b2";
+    const onOtherPool = await deriveAddress(
+      addressGenerationKey(await incomingViewingKey(alice.fullViewingKey)),
+      alice.recovery(otherPool),
+      CHAIN,
+      a0.d,
+    );
+    const mislabelled = {
+      ...a0,
+      address: { ...a0.address, pool: getAddress(otherPool) },
+    };
+    for (const [at, to] of [
+      [{ ...AT, pool: otherPool }, a0],
+      [AT, onOtherPool],
+      [AT, mislabelled],
+    ] as const)
+      await expect(
+        assembleDeposit({
+          spending: alice,
+          at,
+          compliance: chain.ring.current().key,
+          to,
+          keystore: null,
+          reservation: await laneOf(alice).reserve(),
+          assetId: ASSET,
+          value: 5n,
+        }),
+      ).rejects.toThrow(/was not issued by this spending key for that pool/);
     await expect(
       assembleDeposit({
         spending: alice,
@@ -1237,7 +1273,7 @@ describe("spend assembly", () => {
     expect(w.note.owner).toBe(a0.owner);
     expect(w.ownerTag).toBe(a0.ownerTag);
     expect(w.eph).toBe(
-      await payeePostingEphemeral(alice.fullViewingKey, CHAIN, 0n, 0n),
+      await payeePostingEphemeral(alice.fullViewingKey, CHAIN, POOL, 0n, 0n),
     );
     expect(posting.terms.core).toBe(await noteCore(w.note));
     expect(w.boundParamsHash).toBe(
@@ -1274,6 +1310,14 @@ describe("spend assembly", () => {
         reservation: await laneOf(alice).reserve(),
       }),
     ).rejects.toThrow(/takes a posting lane's counter, not a deposit lane's/);
+    const otherPool = getAddress("0x00000000000000000000000000000000000000b2");
+    for (const [at, to] of [
+      [{ ...AT, pool: otherPool }, a0],
+      [AT, { ...a0, address: { ...a0.address, pool: otherPool } }],
+    ] as const)
+      await expect(
+        assemblePayeePosting({ ...base, at, to, reservation }),
+      ).rejects.toThrow(/was not issued by this spending key for that pool/);
     await expect(
       assemblePayeePosting({
         ...base,
@@ -1301,7 +1345,9 @@ describe("spend assembly", () => {
         reservation: await lane.reserve(),
         to: bWrap,
       }),
-    ).rejects.toThrow(/was not issued by this spending key; post only/);
+    ).rejects.toThrow(
+      /was not issued by this spending key for that pool; post only/,
+    );
   });
 
   it("an adaptor spend posts each core to the spender's own address under the spend's posting ephemerals, bound by its completion", async () => {
@@ -1656,6 +1702,7 @@ describe("spend assembly", () => {
       keystoreWindow: 21_600n,
     };
     let held: KeystoreView;
+    let solver: IssuedAddress;
     let onAccount: IssuedAddress;
     let accountId: bigint;
     let takerNote: OwnedNote;
@@ -1674,7 +1721,7 @@ describe("spend assembly", () => {
           x.side.change.output.leaf,
           x.side.received.output.leaf,
           x.side.fee.leaf,
-          bWrap.address.viewX,
+          solver.address.viewX,
           ...legs,
           partner,
           bound,
@@ -1712,6 +1759,8 @@ describe("spend assembly", () => {
         life?: bigint;
         keystore?: KeystoreView | null;
         keystoreWindow?: bigint;
+        solver?: PaymentAddress;
+        issued?: IssuedWindow;
       } = {},
     ) =>
       assembleSwapSide({
@@ -1726,7 +1775,11 @@ describe("spend assembly", () => {
         terms: over.terms ?? open(),
         ...(over.partner === undefined ? {} : { partner: over.partner }),
         feeValue: over.feeValue ?? 2n,
-        solver: bWrap.address,
+        solver: over.solver ?? solver.address,
+        issued: over.issued ?? {
+          highestUsedAddress: onAccount.d,
+          accounts: [{ accountId }],
+        },
         life: over.life ?? 3_600n,
       });
     const makerSide = (
@@ -1737,6 +1790,7 @@ describe("spend assembly", () => {
         feeValue?: bigint;
         life?: bigint;
         view?: SpendChainView;
+        solver?: PaymentAddress;
       } = {},
     ) =>
       assembleSwapSide({
@@ -1748,7 +1802,8 @@ describe("spend assembly", () => {
         terms: { role: "maker", order },
         ...(over.partner === undefined ? {} : { partner: over.partner }),
         feeValue: over.feeValue ?? 3n,
-        solver: bWrap.address,
+        solver: over.solver ?? solver.address,
+        issued: { highestUsedAddress: bWrap.d, accounts: [] },
         life: over.life ?? 1_800n,
       });
     // The taker's order under the salt the pinned legs were made with, proved as an order it already handed on.
@@ -1760,6 +1815,13 @@ describe("spend assembly", () => {
     };
 
     beforeAll(async () => {
+      const carol = await SpendingKey.derive(0xca401n, 0n);
+      solver = await deriveAddress(
+        addressGenerationKey(await incomingViewingKey(carol.fullViewingKey)),
+        carol.recovery(POOL),
+        CHAIN,
+        0n,
+      );
       const reg = await registerKeystoreAccount(
         alice,
         { chainId: CHAIN, keystore: KEYSTORE, n: 3n, slot: 29n },
@@ -1823,7 +1885,7 @@ describe("spend assembly", () => {
       expect(w.fee.note).toMatchObject({
         assetId: ASSET,
         value: 2n,
-        owner: bWrap.owner,
+        owner: solver.owner,
       });
       const tx = await transactionSecrets(
         alice.fullViewingKey,
@@ -1832,7 +1894,7 @@ describe("spend assembly", () => {
       expect(w.change.eph).toBe(await changeEphemeral(tx, 0n));
       expect(w.received.eph).toBe(await changeEphemeral(tx, 1n));
       expect(w.fee.eph).toBe(
-        await paymentEphemeral(tx, 2n, bWrap.address.viewX),
+        await paymentEphemeral(tx, 2n, solver.address.viewX),
       );
       expect(new Set([w.change.eph, w.received.eph, w.fee.eph]).size).toBe(3);
       expect(
@@ -1846,7 +1908,7 @@ describe("spend assembly", () => {
           taker.side.fee.leaf,
           taker.record,
         ),
-      ).toEqual({ kind: "payment", payeeViewX: bWrap.address.viewX });
+      ).toEqual({ kind: "payment", payeeViewX: solver.address.viewX });
 
       expect(taker.expiry).toBe(NOW + 3_600n);
       expect(taker.order).toEqual({
@@ -1917,7 +1979,7 @@ describe("spend assembly", () => {
       expect(w.change.eph).toBe(await changeEphemeral(tx, 0n));
       expect(w.received.eph).toBe(await changeEphemeral(tx, 1n));
       expect(w.fee.eph).toBe(
-        await paymentEphemeral(tx, 2n, bWrap.address.viewX),
+        await paymentEphemeral(tx, 2n, solver.address.viewX),
       );
       const bound = boundOf(maker, NOW + 1_800n);
       expect(maker.boundParamsHash).toBe(bound);
@@ -2140,6 +2202,93 @@ describe("spend assembly", () => {
       expect(followed.witness.fee.note.cMintX).toBe(order.complianceX);
     });
 
+    it("refuses a solver address the spending key issued, in either form, and takes a throwaway payee for a zero fee", async () => {
+      const gen = addressGenerationKey(
+        await incomingViewingKey(alice.fullViewingKey),
+      );
+      const words = alice.recovery(POOL);
+      const sign = vi.spyOn(alice, "sign");
+      for (const own of [
+        a0,
+        onAccount,
+        await deriveAddress(gen, words, CHAIN, onAccount.d + 20n),
+        await deriveAddress(gen, words, CHAIN, 3n, { accountId }),
+      ])
+        await expect(
+          takerSide({ solver: own.address, feeValue: 0n }),
+        ).rejects.toThrow(
+          new RegExp(
+            `the solver address is this wallet's own address ${own.d} \\(${own.account === null ? "key form" : "account 0x"}`,
+          ),
+        );
+      await expect(
+        makerSide((await takerSide()).order, { solver: bWrap.address }),
+      ).rejects.toThrow(/the solver address is this wallet's own address/);
+      expect(sign).toHaveBeenCalledTimes(1);
+      sign.mockRestore();
+      // Another pool's address 0 of the same key is another address: it is refused as unpayable here, not as own.
+      const elsewhere = await deriveAddress(
+        gen,
+        alice.recovery("0x00000000000000000000000000000000000000b2"),
+        CHAIN,
+        0n,
+      );
+      await expect(takerSide({ solver: elsewhere.address })).rejects.toThrow(
+        /address is for pool/,
+      );
+      const nobody = await throwawayPayee(CHAIN, POOL);
+      const other = await throwawayPayee(CHAIN, POOL);
+      expect(nobody.viewX).not.toBe(other.viewX);
+      expect(nobody.nkX).not.toBe(other.nkX);
+      expect(nobody.recovery).not.toBe(other.recovery);
+      expect(await decodeAddress(await encodeAddress(nobody))).toEqual(nobody);
+      const side = await takerSide({ solver: nobody, feeValue: 0n });
+      expect(side.side.fee.tag).toBe(nobody.viewX);
+      expect(side.witness.fee.note.value).toBe(0n);
+      expect(side.witness.change.note.value).toBe(90n - 58n);
+    });
+
+    it("finds an own address by its tag within the issue window, in the forms it is given, and nothing past it", async () => {
+      const fvk = alice.fullViewingKey;
+      const at = { chainId: CHAIN, pool: POOL };
+      const gen = addressGenerationKey(await incomingViewingKey(fvk));
+      const words = alice.recovery(POOL);
+      const last = await deriveAddress(gen, words, CHAIN, 120n, { accountId });
+      const window = { highestUsedAddress: 100n, accounts: [{ accountId }] };
+      expect(
+        await issuedAddressWithTag(fvk, at, last.address.viewX, window),
+      ).toEqual({
+        chainId: CHAIN,
+        pool: POOL,
+        d: 120n,
+        account: { accountId },
+      });
+      const past = await deriveAddress(gen, words, CHAIN, 121n);
+      expect(
+        await issuedAddressWithTag(fvk, at, past.address.viewX, window),
+      ).toBeNull();
+      expect(
+        await issuedAddressWithTag(fvk, at, last.address.viewX, {
+          ...window,
+          accounts: [],
+        }),
+      ).toBeNull();
+      expect(
+        await issuedAddressWithTag(fvk, at, solver.address.viewX, window),
+      ).toBeNull();
+      expect(
+        await issuedAddressWithTag(
+          fvk,
+          {
+            chainId: CHAIN,
+            pool: "0x00000000000000000000000000000000000000b2",
+          },
+          last.address.viewX,
+          window,
+        ),
+      ).toBeNull();
+    });
+
     it("refuses two notes of one side under one ephemeral or its negative, before anything is signed", async () => {
       const sign = vi.spyOn(alice, "sign");
       const { witness } = await takerSide();
@@ -2147,7 +2296,7 @@ describe("spend assembly", () => {
       for (const shared of [
         witness.change.eph,
         witness.received.eph,
-        GRUMPKIN_ORDER - witness.received.eph,
+        GRUMPKIN_ORDER - (witness.received.eph % GRUMPKIN_ORDER),
       ]) {
         vi.mocked(paymentEphemeral).mockResolvedValueOnce(shared);
         await expect(takerSide()).rejects.toThrow(/share one CEK/);

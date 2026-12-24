@@ -43,7 +43,7 @@ import { Bech32mError, decodeBech32m, encodeBech32m } from "./bech32m.js";
 import { transactionSecrets, type TransactionSecrets } from "./ephemeral.js";
 import { restoreWindowEnd } from "./scan.js";
 
-export const EXPORT_VERSION = 1;
+export const EXPORT_VERSION = 2;
 
 export const EXPORT_PREFIX = {
   full: "hisofvk",
@@ -440,11 +440,10 @@ async function wordTable(
   const words = spending.recovery(pool);
   const table: bigint[] = [];
   for (let d = 0n; d < window; d++) {
-    table.push(await words.recoveryWord({ chainId, d, account: null }));
+    const at = { chainId, pool: words.pool, d };
+    table.push(await words.recoveryWord({ ...at, account: null }));
     for (const accountId of accountIds)
-      table.push(
-        await words.recoveryWord({ chainId, d, account: { accountId } }),
-      );
+      table.push(await words.recoveryWord({ ...at, account: { accountId } }));
   }
   return { window, accountIds: [...accountIds], words: table };
 }
