@@ -1,6 +1,12 @@
 export * from "./errors.js";
 export * from "./config.js";
 export * from "./client.js";
+export type {
+  BookedPayout,
+  ChainTransaction,
+  PoolTransactions,
+  WithdrawPayout,
+} from "./landing.js";
 export * from "./proved.js";
 export * from "./registrations.js";
 export * from "./path.js";

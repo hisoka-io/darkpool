@@ -35,8 +35,43 @@ deposits, registrations, transfers, splits, joins and withdraws. Any difference 
 `ClientProver` says where it runs. One with `runsOn: "remote"` needs `delegation` terms: every action then carries an
 expiry `actionLifetimeSeconds` after the synced block, within the keystore's root window, each witness passes
 `assertWitnessDelegable` before it leaves the device, and a witness that carries an account's `acc_secret` (its spends
-and its registration) leaves only with `revealAccountSecret`. A deposit asks for the token approval only after that
-comparison.
+and its registration) leaves only with `revealAccountSecret`. The client cannot check where a prover runs: whoever
+wires a prover package in vouches for the `runsOn` it states. A payment to an address with an expiry binds that expiry,
+or the delegation's when it comes first.
+
+**A deposit's approval.** A deposit asks for the token approval only after that comparison and after the pool's own
+verifier accepted the proof in an `eth_call`, which costs no gas and needs no allowance; a refusal is `PROOF_INVALID`.
+It approves exactly the deposited value and sets a smaller allowance to 0 first, unless the token refuses an approval of
+0; it then raises the allowance directly and says so. When the deposit does not follow, or the approval after the
+clearing fails, the error says what was changed and what allowance is left.
+
+**What an action came to.** A pool action names no sender, so any account can land a copy of one it saw before it was
+mined. Unless the client's own transaction was included, it reads the pool's logs for the action that spent its note
+(for a deposit, for the one that made its outputs) and compares every output, and a withdraw's recipient, with its own
+words:
+
+| The chain shows                                     | The client                                                                               |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| the same action                                     | returns it as landed, with the hash, block and gas of the transaction that landed it     |
+| it, but not its receipt                             | `ON_CHAIN`: never send it again                                                          |
+| another action on that note                         | `NOTE_SPENT`, with that transaction, which may be an earlier attempt                     |
+| nothing, and it may yet land                        | `OUTCOME_UNKNOWN`: sync before you repeat it, and repeat a spend from the same note only |
+| nothing, and this wallet's transaction did not land | `SUBMISSION`: refused by the signer or the simulation, or reverted                       |
+
+A `SUBMISSION` is final for this wallet's transaction only. Whoever saw the call of a spend (the node, a remote prover,
+anyone after a revert) can still send it, so repeat that spend from the same note: only one of the two can land. A
+deposit has no such guard. One repeated while an earlier attempt may still land can be word for word the same deposit;
+then both land and are paid, and the wallet holds two notes. When the client finds the earlier one on chain it returns
+that one as landed, and its log names what may still land beside it.
+
+When the chain cannot be read, the error keeps the first outcome and adds that. A transaction the client builds itself
+(an approval, a checkpoint, a registration) is called reverted only on a receipt that says so; one its account sped up
+counts under the new hash, and every wait ends after `receiptTimeoutMs`. Each registration is on record before its proof
+is asked for, and one that landed without an answer comes back as `ON_CHAIN` from the next `registerAccount`.
+
+**What a withdraw paid.** `withdraw` returns `payout`: what the recipient got at once and, when the pool booked the
+payout, the exit queue's address, the payout's id and value, and the time from which anyone may call `release(id)`. The
+client warns before the proof when the value is above what the pool still pays at once.
 
 **When a keystore account may be paid.** `nextAddress`, `settleAccount` and `deposit` refuse an account whose live key
 is not this wallet's, in the keystore the pool reads now or the one it reads outside a failover: its notes could not be

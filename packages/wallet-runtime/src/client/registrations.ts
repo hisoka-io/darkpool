@@ -58,7 +58,7 @@ function parsed(value: unknown): SentRegistration {
   };
 }
 
-/** The registrations this wallet sent on one pool, written before each is sent and kept for good, so any later sync
+/** The registrations this wallet sent on one pool, written before each is proven and kept for good, so any later sync
  *  can tell one the chain dropped from one that never was. */
 export class RegistrationLog {
   readonly #store: RuntimeStore;

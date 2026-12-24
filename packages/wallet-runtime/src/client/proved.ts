@@ -1,6 +1,9 @@
 import { toBeHex } from "ethers";
 import { ClientError } from "./errors.js";
 
+const notSent = (action: string): string =>
+  `this wallet did not send the ${action}, but a prover holds all it takes to send it; sync before you repeat it`;
+
 /** A proof and its statement, word for word as the circuit's public inputs. */
 export interface ProvedStatement {
   readonly proof: Uint8Array;
@@ -19,7 +22,7 @@ export function assertProved(
   if (proof.publicInputs.length !== words.length)
     throw new ClientError(
       "PROOF_MISMATCH",
-      `${action}: the prover returned ${proof.publicInputs.length} public words, the statement has ${words.length}; the ${action} was not sent`,
+      `${action}: the prover returned ${proof.publicInputs.length} public words, the statement has ${words.length}; ${notSent(action)}`,
       { action, length: proof.publicInputs.length.toString() },
     );
   const own = words.map((w) => toBeHex(w, 32));
@@ -27,7 +30,7 @@ export function assertProved(
     if (String(proof.publicInputs[i]).toLowerCase() !== word)
       throw new ClientError(
         "PROOF_MISMATCH",
-        `${action}: public word ${i} of the returned proof is not the one this wallet computed; the ${action} was not sent`,
+        `${action}: public word ${i} of the returned proof is not the one this wallet computed; ${notSent(action)}`,
         { action, word: i.toString() },
       );
   return { proof: proof.proof, publicInputs: own };

@@ -15,8 +15,10 @@ import {
   type ClientState,
   HowlClient,
   type LandedAction,
+  type LandedWithdraw,
   type MintedForWallet,
 } from "./client.js";
+import type { WithdrawPayout } from "./landing.js";
 
 export interface PathOptions {
   /** The ERC-20 the path deposits; the signer holds at least `amount` of it plus `amount / 4` for the account. */
@@ -33,6 +35,19 @@ export interface PathStep {
   readonly txHash: string;
   readonly blockNumber: number;
   readonly gasUsed: string;
+  /** A withdraw's alone. */
+  readonly payout?: PathPayout;
+}
+
+/** `WithdrawPayout` with its amounts as decimal text; `releaseAt` is unix seconds. */
+export interface PathPayout {
+  readonly paid: string;
+  readonly booked: {
+    readonly queue: string;
+    readonly id: string;
+    readonly value: string;
+    readonly releaseAt: string;
+  } | null;
 }
 
 export interface PathReport {
@@ -56,6 +71,19 @@ export interface PathReport {
 /** The smallest amount the path splits into its parts without a zero-value note. */
 export const MIN_PATH_AMOUNT = 16n;
 
+const payoutText = ({ paid, booked }: WithdrawPayout): PathPayout => ({
+  paid: paid.toString(),
+  booked:
+    booked === null
+      ? null
+      : {
+          queue: booked.queue,
+          id: booked.id.toString(),
+          value: booked.value.toString(),
+          releaseAt: booked.releaseAt.toString(),
+        },
+});
+
 export async function runUserPath(
   client: HowlClient,
   reopen: () => Promise<HowlClient>,
@@ -75,12 +103,13 @@ export async function runUserPath(
   const checks: string[] = [];
   const minted = new Map<bigint, MintedForWallet>();
   const spent = new Set<bigint>();
-  const step = (name: string, landed: LandedAction): void => {
+  const step = (name: string, landed: LandedAction | LandedWithdraw): void => {
     steps.push({
       name,
       txHash: landed.txHash,
       blockNumber: landed.blockNumber,
       gasUsed: landed.gasUsed.toString(),
+      ...("payout" in landed ? { payout: payoutText(landed.payout) } : {}),
     });
     for (const m of landed.minted) if (m.value > 0n) minted.set(m.leaf, m);
     log(`  ${name}: ${landed.txHash} (${landed.gasUsed} gas)`);

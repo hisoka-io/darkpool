@@ -45,7 +45,7 @@ export interface DirectSubmitterDeps {
 }
 
 /** The revert payload a node attaches to an `eth_call` error, wherever its client library put it. */
-function revertData(error: unknown): string | null {
+export function revertData(error: unknown): string | null {
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (
