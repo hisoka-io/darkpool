@@ -222,7 +222,7 @@ export class PoolWallet {
   async nullifierOf(note: OwnedNote): Promise<bigint> {
     return ownedNullifier(
       this.spending.fullViewingKey,
-      this.site.chainId,
+      { chainId: this.site.chainId, pool: this.poolAddress },
       note,
       (await this.view()).ring.byX(note.note.cMintX),
     );
