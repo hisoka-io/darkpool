@@ -26,6 +26,11 @@ that shape a deployment.
   bare compliance public key is accepted in place of a ceremony transcript, and `ALLOW_SHORT_GOVERNANCE_DELAY` is
   honoured. The committed `sepolia.json` uses the ceremony transcript; the pre-deploy checklist pins every other
   relaxation as an explicit operator choice.
+- `ENTRY_POLICY` chooses the pool's asset policy: `allowlist`, `denylist` or `off`. Adaptor actions that return more
+  than one asset, every swap with an unspent-input note among them, complete only under `allowlist` with each returned
+  asset in `ENTRY_CAPS`; under `denylist` or `off` the pool completes one asset per adaptor action. The committed
+  `localhost.json` and `sepolia.json` use `allowlist`. Each asset passes the listing runbook in
+  `docs/design/guards.md` section 2 before it enters `ENTRY_CAPS`.
 - The guard inputs install the guards (`docs/design/guards.md`). `ENTRY_CAPS` gives each listed asset its pool cap
   and `GUARD_PER_DEPOSIT_CAPS` its per-deposit cap (raw units, at most the pool cap); `GUARD_OUTFLOW_LIMITS` gives
   each asset `"<instant budget>,<daily limit>"` in raw units; `GUARD_EXIT_QUEUE_DELAY_SECS` (at most 72 h) is the
@@ -140,6 +145,10 @@ cooldown.
 - An implementation can only follow one with the same hash rules, since a pool's leaves, roots and escrows were all
   made with them. Two scripts check this, described under "What the upgrade scripts check". Both must pass before an
   upgrade is scheduled; nothing on chain asks for them.
+- `IAssetPolicy.checkCompletion` takes the core count, so the pool's `DarkPoolAdmin` library and its asset policy come
+  from one build. A fresh deploy installs both. Wherever an implementation with this library follows one without it,
+  the upgrade and `setAssetPolicy` to a policy built from the same code go in one governance batch: between the two
+  every adaptor completion reverts, one asset included, while deposits and plain withdraws go on.
 - To move users to a new pool, deploy it fresh and let users withdraw from the old pool and deposit into the new one.
 
 ## What the upgrade scripts check

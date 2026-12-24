@@ -93,6 +93,24 @@ describe("deploy config", function () {
     }
   });
 
+  it("the local rehearsal and the Sepolia test pool open under an allowlist of their tokens", function () {
+    const local = entryPolicyInputs(
+      true,
+      configReader(loadDeployConfig("localhost", {}), {
+        ENTRY_CAPS: JSON.stringify({
+          "0x00000000000000000000000000000000000000A1": "1",
+        }),
+      }),
+    );
+    expect(local.mode).to.equal("allowlist");
+    const sepolia = entryPolicyInputs(
+      false,
+      configReader(loadDeployConfig("sepolia", {}), {}),
+    );
+    expect(sepolia.mode).to.equal("allowlist");
+    expect([...sepolia.caps.keys()]).to.deep.equal([HUSD, HETH]);
+  });
+
   it("carries the Sepolia test pool's chosen values, with no open choice left", function () {
     const sepolia = loadDeployConfig("sepolia", {});
     expect(sepolia.chainId).to.equal(11155111n);

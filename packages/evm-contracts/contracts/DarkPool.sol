@@ -128,6 +128,7 @@ contract DarkPool is
     error CompletionRefundSet(address refund);
     error CompletionCoreCount(uint256 count);
     error CompletionAssetRepeated(uint256 assetId);
+    error CompletionNeedsAssetPolicy(uint256 cores);
     error PostingCountMismatch(uint256 cores, uint256 postings);
     error PostingCoreMismatch(uint256 index, bytes32 core, bytes32 posted);
     error CompletionBelowMinimum(bytes32 core, uint256 value, uint256 minValue);
@@ -777,12 +778,14 @@ contract DarkPool is
         return _settlementStorage().modules[controller];
     }
 
-    /// @notice Install, replace or (with zero) remove the entry-only asset policy. Spends and exits never consult it.
+    /// @notice Install, replace or (with zero) remove the entry-only asset policy. Plain spends and exits never consult
+    ///         it. An adaptor spend's completions are entries: with zero, one that names more than one core is refused.
     function setAssetPolicy(address) external onlyRole(UPGRADER_ROLE) {
         _administer();
     }
 
-    /// @notice The entry-only asset policy; zero means every ERC-20 may enter.
+    /// @notice The entry-only asset policy; zero means every ERC-20 may enter by a deposit, an escrowed payment or an
+    ///         adaptor spend of one core, and an adaptor spend of more than one core is refused.
     function assetPolicy() external view returns (address) {
         return _assetPolicyStorage().policy;
     }
@@ -1011,7 +1014,8 @@ contract DarkPool is
     ///         bound call data, then completes each core with what its asset's balance gained since the payout. The
     ///         proof binds the adaptor, the call data's hash and every core's asset and least value; each core comes
     ///         with its posting proof, so its compliance ciphertext is proven. Same circuit, layout and hatch rules as
-    ///         withdraw. Every core's asset must differ from the others', so no gain is counted twice.
+    ///         withdraw. Every core's asset must differ from the others', so no gain is counted twice; more than one
+    ///         core completes only under an asset policy that lists each returned asset.
     /// @dev The whole window runs under the reentrancy lock, so no deposit, exit or settlement moves the pool's
     ///      balance between the payout and the measurement; tokens anyone else sends in meanwhile only credit the
     ///      spender. A core whose least value is zero and whose asset gained nothing completes no leaf.

@@ -1202,7 +1202,8 @@ export interface AdaptorCompletion {
  * Withdraws `value` of `input` to the adaptor `target`, which `data` instructs, and completes one partial note per
  * entry of `cores` (in core order, each asset once) from what the adaptor returns, keeping the rest as change at
  * position 0. Core `k`'s posting goes to `to`, the address `input` sits at in its form, under the spend's posting
- * ephemeral `k`, so a seed-only restore opens every completed note. `expiry` bounds the completion (0: none).
+ * ephemeral `k`, so a seed-only restore opens every completed note. `expiry` bounds the completion (0: none). The
+ * pool completes more than one core only under an asset policy in allowlist mode that lists every returned asset.
  */
 export async function assembleAdaptorSpend(
   args: SpendArgs & {

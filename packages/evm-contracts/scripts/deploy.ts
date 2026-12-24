@@ -1871,7 +1871,8 @@ const UINT128_MAX = 2n ** 128n - 1n;
 /**
  * ENTRY_POLICY ("off", "allowlist" or "denylist"; required off the local chain) and ENTRY_CAPS
  * ({ "<token>": "<raw cap>" }): the AssetEntryPolicy the pool consults when tokens enter. Its admin is the Timelock,
- * so the listings and the pool's `setAssetPolicy` are queued governance calls.
+ * so the listings and the pool's `setAssetPolicy` are queued governance calls. Only "allowlist" lets an adaptor action
+ * return more than one asset, each of them listed here; under "denylist" or "off" the pool completes one per action.
  */
 export function entryPolicyInputs(
   local: boolean,
@@ -3156,6 +3157,12 @@ export async function deploy(
 
   let entryPolicyAddr: string | null = null;
   let entryPolicyContract: BaseContract | null = null;
+  if (entryPolicy.mode !== "allowlist") {
+    console.log(
+      `ENTRY_POLICY=${entryPolicy.mode}: this pool completes one asset per adaptor action; ` +
+        "an action that returns more than one needs ENTRY_POLICY=allowlist with each asset in ENTRY_CAPS.",
+    );
+  }
   if (entryPolicy.mode !== "off") {
     console.log(`Step 9: AssetEntryPolicy (${entryPolicy.mode})...`);
     entryPolicyContract = await deployed(

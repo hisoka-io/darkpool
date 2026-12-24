@@ -15,6 +15,7 @@ import {
 import type {
   DarkPool,
   MockERC20,
+  MockTwoAddressERC20,
   ScriptedAdaptor,
 } from "../../typechain-types";
 import { readPoolHistory } from "@hisoka/wallets/state";
@@ -38,7 +39,12 @@ import {
   freshWord,
   spendStatement,
 } from "../helpers/statement";
-import { poolGuards, unlimitedOutflow } from "../helpers/poolGuards";
+import {
+  ENTRY_MODE,
+  installEntryPolicy,
+  poolGuards,
+  unlimitedOutflow,
+} from "../helpers/poolGuards";
 
 const ANSWER = ethers.id("onAdaptorSpend(address,uint256,bytes)").slice(0, 10);
 const abi = ethers.AbiCoder.defaultAbiCoder();
@@ -182,6 +188,16 @@ async function fixture() {
   };
 }
 
+/** The fixture's pool under an allowlist of its two tokens, which a spend of more than one core needs. */
+async function listedFixture() {
+  const f = await fixture();
+  await installEntryPolicy(f.darkPool, f.upgrader, [
+    await f.token.getAddress(),
+    await f.tokenOut.getAddress(),
+  ]);
+  return f;
+}
+
 describe("DarkPool: adaptor spend with same-transaction completion", function () {
   it("completes a core with the adaptor's return, and the note opens from event data plus c alone", async function () {
     const f = await loadFixture(fixture);
@@ -226,7 +242,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 
   it("completes two cores of two assets: the swap output and the unspent input", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const outAddr = await f.tokenOut.getAddress();
     const inAddr = await f.token.getAddress();
     const a = await partialNote(freshWord());
@@ -264,7 +280,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 
   it("a core whose least value is zero and whose asset gained nothing completes no leaf", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const outAddr = await f.tokenOut.getAddress();
     const inAddr = await f.token.getAddress();
     const s = await f.spend({
@@ -600,7 +616,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 
   it("stays solvent across adaptor spends, a re-entrant adaptor and public escrows: balance = live notes + open escrows", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const inAddr = await f.token.getAddress();
     const outAddr = await f.tokenOut.getAddress();
     const live = new Map<string, bigint>([
@@ -705,7 +721,7 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 
   it("a wallet reads the pool's history through adaptor spends and public payments from its logs", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const outAddr = await f.tokenOut.getAddress();
     const inAddr = await f.token.getAddress();
     await f.send(
@@ -1015,6 +1031,251 @@ describe("DarkPool: adaptor spend with same-transaction completion", function ()
   });
 });
 
+describe("DarkPool: an adaptor spend that completes more than one core", function () {
+  async function twoCores(
+    f: Awaited<ReturnType<typeof fixture>>,
+    answer = ANSWER,
+  ) {
+    const outAddr = await f.tokenOut.getAddress();
+    const inAddr = await f.token.getAddress();
+    return f.spend({
+      value: 500n,
+      data: adaptorData([outAddr, inAddr], [400n, 120n], "0x", answer),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 1n,
+        },
+        {
+          partial: await partialNote(freshWord()),
+          asset: inAddr,
+          minValue: 0n,
+        },
+      ],
+    });
+  }
+
+  async function twoAddressToken(f: Awaited<ReturnType<typeof fixture>>) {
+    const two = (await (
+      await ethers.getContractFactory("MockTwoAddressERC20")
+    ).deploy()) as unknown as MockTwoAddressERC20;
+    const main = await two.getAddress();
+    const second = await two.secondEntry();
+    await two.mint(f.admin.address, 1_000n);
+    await two.approve(f.pool, 1_000n);
+    await f.darkPool.deposit(
+      "0x",
+      await depositStatement(f.darkPool, main, 1_000n),
+      OPEN_CONTEXT,
+    );
+    await two.mint(f.adaptorAddr, 10_000n);
+    const bothAddresses = async () =>
+      f.spend({
+        value: 1n,
+        data: adaptorData([main], [400n]),
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: main,
+            minValue: 400n,
+          },
+          {
+            partial: await partialNote(freshWord()),
+            asset: second,
+            minValue: 400n,
+          },
+        ],
+      });
+    return { two, main, second, bothAddresses };
+  }
+
+  it("is refused while the pool has no asset policy, before the adaptor runs", async function () {
+    const f = await loadFixture(fixture);
+    await expect(f.send(await twoCores(f)))
+      .to.be.revertedWithCustomError(f.darkPool, "CompletionNeedsAssetPolicy")
+      .withArgs(2n);
+    await expect(f.send(await twoCores(f, "0xdeadbeef")))
+      .to.be.revertedWithCustomError(f.darkPool, "CompletionNeedsAssetPolicy")
+      .withArgs(2n);
+    await installEntryPolicy(f.darkPool, f.upgrader, [
+      await f.token.getAddress(),
+      await f.tokenOut.getAddress(),
+    ]);
+    await expect(f.send(await twoCores(f, "0xdeadbeef")))
+      .to.be.revertedWithCustomError(f.darkPool, "AdaptorRejectedSpend")
+      .withArgs(f.adaptorAddr);
+  });
+
+  it("is refused under a denylist policy, also when only one core gains; with no gain it makes no leaf", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const inAddr = await f.token.getAddress();
+    const policy = await installEntryPolicy(
+      f.darkPool,
+      f.upgrader,
+      [outAddr, inAddr],
+      ENTRY_MODE.denylist,
+    );
+    await expect(f.send(await twoCores(f)))
+      .to.be.revertedWithCustomError(policy, "CompletionNeedsAllowlist")
+      .withArgs(2n);
+    const oneGain = await f.spend({
+      value: 50n,
+      data: adaptorData([outAddr], [50n]),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 50n,
+        },
+        {
+          partial: await partialNote(freshWord()),
+          asset: inAddr,
+          minValue: 0n,
+        },
+      ],
+    });
+    await expect(f.send(oneGain))
+      .to.be.revertedWithCustomError(policy, "CompletionNeedsAllowlist")
+      .withArgs(2n);
+    const noGain = await f.spend({
+      value: 5n,
+      data: adaptorData([], []),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: outAddr,
+          minValue: 0n,
+        },
+        {
+          partial: await partialNote(freshWord()),
+          asset: inAddr,
+          minValue: 0n,
+        },
+      ],
+    });
+    expect(
+      completions(f.darkPool, (await (await f.send(noGain)).wait())!),
+    ).to.deep.equal([]);
+  });
+
+  it("completes under an allowlist that lists every returned asset, and is refused for one that is not listed", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const inAddr = await f.token.getAddress();
+    const policy = await installEntryPolicy(f.darkPool, f.upgrader, [inAddr]);
+    await expect(f.send(await twoCores(f)))
+      .to.be.revertedWithCustomError(policy, "EntryNotAllowlisted")
+      .withArgs(outAddr);
+    await policy.allowAsset(outAddr);
+    const done = completions(
+      f.darkPool,
+      (await (await f.send(await twoCores(f))).wait())!,
+    );
+    expect(done.length).to.equal(2);
+  });
+
+  it("one core still completes with no policy and under a denylist", async function () {
+    const f = await loadFixture(fixture);
+    const outAddr = await f.tokenOut.getAddress();
+    const one = async () =>
+      f.spend({
+        value: 10n,
+        data: adaptorData([outAddr], [9n]),
+        cores: [
+          {
+            partial: await partialNote(freshWord()),
+            asset: outAddr,
+            minValue: 9n,
+          },
+        ],
+      });
+    await f.send(await one());
+    await installEntryPolicy(f.darkPool, f.upgrader, [], ENTRY_MODE.denylist);
+    await f.send(await one());
+  });
+
+  it("a token that answers at two addresses is never counted for both: no policy, denylist, one address listed", async function () {
+    const f = await loadFixture(fixture);
+    const t = await twoAddressToken(f);
+    expect(
+      await (
+        await ethers.getContractAt("MockSecondEntryPoint", t.second)
+      ).balanceOf(f.pool),
+    ).to.equal(1_000n);
+
+    await expect(f.send(await t.bothAddresses()))
+      .to.be.revertedWithCustomError(f.darkPool, "CompletionNeedsAssetPolicy")
+      .withArgs(2n);
+
+    const denylist = await installEntryPolicy(
+      f.darkPool,
+      f.upgrader,
+      [],
+      ENTRY_MODE.denylist,
+    );
+    await expect(f.send(await t.bothAddresses()))
+      .to.be.revertedWithCustomError(denylist, "CompletionNeedsAllowlist")
+      .withArgs(2n);
+
+    const allowlist = await installEntryPolicy(f.darkPool, f.upgrader, [
+      await f.token.getAddress(),
+      t.main,
+    ]);
+    await expect(f.send(await t.bothAddresses()))
+      .to.be.revertedWithCustomError(allowlist, "EntryNotAllowlisted")
+      .withArgs(t.second);
+    expect(await t.two.balanceOf(f.pool)).to.equal(1_000n);
+  });
+
+  it("a token that answers at two addresses completes one core for one return", async function () {
+    const f = await loadFixture(fixture);
+    const t = await twoAddressToken(f);
+    for (const [asset, held] of [
+      [t.main, 1_400n],
+      [t.second, 1_800n],
+    ] as const) {
+      const partial = await partialNote(freshWord());
+      const s = await f.spend({
+        value: 1n,
+        data: adaptorData([t.main], [400n]),
+        cores: [{ partial, asset, minValue: 400n }],
+      });
+      const done = completions(f.darkPool, (await (await f.send(s)).wait())!);
+      expect(done.map((d) => d.leaf)).to.deep.equal([
+        await leafOf(partial.core, assetId(asset, f.chainId), 400n),
+      ]);
+      expect(await t.two.balanceOf(f.pool)).to.equal(held);
+    }
+  });
+
+  it("holds the reentrancy lock for a deposit at the other address of the returned token", async function () {
+    const f = await loadFixture(fixture);
+    const t = await twoAddressToken(f);
+    const depositCall = f.darkPool.interface.encodeFunctionData("deposit", [
+      "0x",
+      await depositStatement(f.darkPool, t.main, 400n),
+      OPEN_CONTEXT,
+    ]);
+    const s = await f.spend({
+      value: 1n,
+      data: adaptorData([], [], depositCall),
+      cores: [
+        {
+          partial: await partialNote(freshWord()),
+          asset: t.second,
+          minValue: 400n,
+        },
+      ],
+    });
+    await expect(f.send(s)).to.be.revertedWithCustomError(
+      f.darkPool,
+      "ReentrancyGuardReentrantCall",
+    );
+  });
+});
+
 describe("UniswapAdaptor as an adaptor spend target (mock router)", function () {
   const deadline = async () =>
     BigInt((await ethers.provider.getBlock("latest"))!.timestamp) + 600n;
@@ -1049,7 +1310,7 @@ describe("UniswapAdaptor as an adaptor spend target (mock router)", function () 
   });
 
   it("exact output: the output and the unspent input each complete their core", async function () {
-    const f = await loadFixture(fixture);
+    const f = await loadFixture(listedFixture);
     const inAddr = await f.token.getAddress();
     const outAddr = await f.tokenOut.getAddress();
     const out = await partialNote(freshWord());

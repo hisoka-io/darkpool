@@ -739,7 +739,9 @@ library DarkPoolAdmin {
     ///      call the adaptor, then complete core k with its asset's gain over its mark. A completion is an entry that
     ///      has already arrived, so the asset policy checks it against the balance it ends at; a value of 2^128 or more
     ///      is refused. A core whose least value is zero and whose
-    ///      asset gained nothing completes no leaf. `args` is the pool's withdrawToAdaptor arguments.
+    ///      asset gained nothing completes no leaf. Each gain is read at the core's own token address, so more than
+    ///      one core is refused while no policy is set, and the policy is told the core count: it admits several
+    ///      cores only for assets it lists. `args` is the pool's withdrawToAdaptor arguments.
     function runAdaptor(
         bytes calldata args,
         MerkleTreeLib.Tree storage tree,
@@ -753,6 +755,9 @@ library DarkPoolAdmin {
             IDarkPool.Posting[] memory postings
         ) = _completionArgs(args);
         uint256 n = c.cores.length;
+        address entryPolicy = policy.policy;
+        if (n > 1 && entryPolicy == address(0))
+            revert DarkPool.CompletionNeedsAssetPolicy(n);
         uint256[] memory marks = new uint256[](n);
         for (uint256 k; k < n; ++k) {
             marks[k] = IERC20(NoteLib.localToken(c.cores[k].assetId)).balanceOf(
@@ -777,8 +782,8 @@ library DarkPoolAdmin {
                     b.minValue
                 );
             if (gain == 0) continue;
-            if (policy.policy != address(0))
-                IAssetPolicy(policy.policy).checkCompletion(token, gain);
+            if (entryPolicy != address(0))
+                IAssetPolicy(entryPolicy).checkCompletion(token, gain, n);
             _completeOne(
                 tree,
                 bytes32(

@@ -10,7 +10,8 @@ import {IAssetPolicy} from "../interfaces/IAssetPolicy.sol";
  * @title AssetEntryPolicy
  * @notice Launch asset list and per-asset deposit caps for the shielded pool. The pool consults it only when tokens
  *         enter (a deposit, an escrowed payment, an adaptor spend's return), never on a plain spend or an exit, so no
- *         answer here can hold value already inside the pool.
+ *         answer here can hold value already inside the pool. List one address per token, and only tokens whose
+ *         balances move by transfers alone (docs/design/guards.md, section 2).
  * @dev Two caps per asset in raw token units, so no price oracle sits in the entry path: the most one entry may bring
  *      in (it bounds one entry, never one depositor, who can make many), and the most the pool may hold after an
  *      entry. A denial wins over an allowlisting in both modes. The guardian can only restrict: it denies, disallows
@@ -46,6 +47,7 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
     error CapRaiseRefused(address asset, uint256 depositCap, uint256 poolCap);
     error EntryDenied(address asset);
     error EntryNotAllowlisted(address asset);
+    error CompletionNeedsAllowlist(uint256 cores);
     error EntryAboveDepositCap(address asset, uint256 cap, uint256 amount);
     error EntryCapExceeded(
         address asset,
@@ -96,7 +98,14 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
     /// @inheritdoc IAssetPolicy
     /// @dev The caller's balance already holds `amount`, so the pool cap bounds that balance as it stands; the
     ///      completion counts once, as one entry, against the deposit cap.
-    function checkCompletion(address asset, uint256 amount) external view {
+    ///      A spend of more than one core completes only in allowlist mode, where every asset it returns is listed.
+    function checkCompletion(
+        address asset,
+        uint256 amount,
+        uint256 cores
+    ) external view {
+        if (cores > 1 && mode != EntryMode.Allowlist)
+            revert CompletionNeedsAllowlist(cores);
         _check(asset, amount, true);
     }
 
@@ -176,7 +185,8 @@ contract AssetEntryPolicy is IAssetPolicy, AccessControlDefaultAdminRules {
         emit AssetCapsSet(asset, depositCap, poolCap, msg.sender);
     }
 
-    /// @notice Switch between the allowlist and the denylist; denials hold in both.
+    /// @notice Switch between the allowlist and the denylist; denials hold in both. In denylist mode a completion of
+    ///         more than one core is refused.
     function setMode(EntryMode newMode) external onlyRole(DEFAULT_ADMIN_ROLE) {
         mode = newMode;
         emit EntryModeSet(newMode);

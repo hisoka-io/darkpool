@@ -11,7 +11,11 @@ contract RevertingAssetPolicy is IAssetPolicy {
         revert PolicyRefusesEverything(asset, amount);
     }
 
-    function checkCompletion(address asset, uint256 amount) external pure {
+    function checkCompletion(
+        address asset,
+        uint256 amount,
+        uint256
+    ) external pure {
         revert PolicyRefusesEverything(asset, amount);
     }
 }
@@ -24,7 +28,7 @@ contract GasBurningAssetPolicy is IAssetPolicy {
         }
     }
 
-    function checkCompletion(address, uint256) external pure {
+    function checkCompletion(address, uint256, uint256) external pure {
         assembly {
             invalid()
         }
@@ -44,8 +48,9 @@ contract AssetPolicyCaller {
     function checkCompletion(
         IAssetPolicy policy,
         address asset,
-        uint256 amount
+        uint256 amount,
+        uint256 cores
     ) external view {
-        policy.checkCompletion(asset, amount);
+        policy.checkCompletion(asset, amount, cores);
     }
 }

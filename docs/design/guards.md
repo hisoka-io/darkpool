@@ -10,7 +10,8 @@ guards in place.
 
 1. Every instant power only restricts. No power moves, redirects, cancels or takes a payout.
 2. Entry limits apply to entries. A plain withdraw is never refused by an entry limit; an adaptor spend, which
-   completes new notes from what the adaptor returns, follows the entry rules of the asset it brings back.
+   completes new notes from what the adaptor returns, follows the entry rules of the asset it brings back, and one
+   that brings back more than one asset needs each of them listed (section 2).
 3. Exits close only inside one shared closure episode: the hard pause, every exit-verifier suspension, the freeze's
    exit hold and a suspension of the second verifier all draw on it. An episode ends by itself at most 72 hours after
    it starts, and the next one can start 72 hours after it ends.
@@ -40,10 +41,60 @@ on a spend or an exit.
 An asset becomes capped when a cap is first set; a cap of zero refuses every entry. Lowered caps only stop further
 entries.
 
-**What a listed asset must be.** The pool already refuses a token that delivers less than the amount sent. A listed
-asset must also keep exact transfers, and leave the pool and the exit queue free to send: a token whose issuer can
-block an address or switch on a transfer fee can hold the queue's payouts of that asset as it can hold the pool's own
-balance.
+**Several assets from one action.** An adaptor spend names one core per asset it may bring back; a swap names two, its
+output and the unspent input. The pool reads each core's gain as the rise of its own balance at that core's token
+address, so one address must stand for one balance. A spend with more than one core therefore completes only on a pool
+whose policy is in allowlist mode, with every asset it brings back listed:
+
+| pool                     | one core  | more than one core                                                         |
+| ------------------------ | --------- | -------------------------------------------------------------------------- |
+| no policy set            | completes | refused by the pool, `CompletionNeedsAssetPolicy(cores)`                   |
+| policy in denylist mode  | completes | refused by the policy when a core gains, `CompletionNeedsAllowlist(cores)` |
+| policy in allowlist mode | completes | completes; an unlisted asset refuses, `EntryNotAllowlisted`                |
+
+The count is the number of cores the spend names, so a spend that names two is refused even when only one of them
+gains. The pool makes its own check before it calls the adaptor, and passes the count to the policy in
+`IAssetPolicy.checkCompletion` for each core that gains: under a denylist a spend of several cores in which no core
+gains passes and makes no leaf. The reentrancy lock covers the whole adaptor call: a deposit, an escrowed payment, a
+posting completion, a refund, a checkpoint or a second adaptor spend from inside it reverts, so the tokens an adaptor
+returns are counted by its own cores and by nothing else. `setAssetPolicy` stays with governance (the pool's
+`UPGRADER_ROLE`, the timelock); `allowAsset` and `setMode` stay with the policy's admin, the timelock; `disallowAsset`
+and `denyAsset` with the guardian or the admin.
+
+The list is the guard. With two addresses of one token listed, one return completes a note at each address, and no
+contract can tell the two apart: rules 1 and 2 below are checked for every listing, and a proposal that lacks their
+output is not scheduled.
+
+**What a listed asset must be.** The pool measures every entry by its own balance at the listed address, so a listed
+asset keeps five rules:
+
+1. **One token, one listed address.** A token is listed once. For a proxy token that address is the proxy.
+2. **One entry point.** No other contract address reads or moves the same balances.
+3. **Balances move by transfers alone.** The asset is not a rebasing, elastic-supply, reflection or interest-accruing
+   token: a holder's balance changes only when a transfer names that holder.
+4. **Exact transfers.** The recipient receives the amount sent, and the token has no fee that someone can switch on.
+   The pool already refuses a deposit that delivers less than the amount sent (`FeeOnTransferUnsupported`).
+5. **Free to send.** The pool and the exit queue can always send it: a token whose issuer can block an address can
+   hold the queue's payouts of that asset as it can hold the pool's own balance. Record that power when listing.
+
+**Listing runbook.** Run every step on a fork of the target chain at a recent block, before the listing is proposed,
+and attach the output to the proposal. `T` is the candidate address, `P` the pool, `H` a funded holder, `F` a fresh
+address.
+
+| rule | check                                                                                                                                                                                                                                                                                                                                                | passes when                                                        |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 1    | Read `ruleOf` for every address the issuer publishes for the token (proxy, implementation, earlier deployments, bridged forms on this chain).                                                                                                                                                                                                        | none is listed, and `T` is the address users hold balances at      |
+| 2    | Read the verified source of `T` and of its implementation for any path that lets another contract move balances without an allowance (a forwarding or earlier address, a controller, a balance-moving role). Then, from `H`, send 1 unit of `T` to `F` and read `balanceOf(F)` on every address already listed and on every address found in step 1. | no such path, and no other address reports the unit                |
+| 2    | Send 1 unit of each listed asset to a second fresh address and read `T.balanceOf` of it.                                                                                                                                                                                                                                                             | `T` reports zero for each                                          |
+| 3    | Read `balanceOf` in the source. Record `T.balanceOf(H)` and `totalSupply`, call every function anyone may call that changes supply or an index (`rebase`, `accrue`, `distribute` and the like), advance the fork by one day, read again.                                                                                                             | `balanceOf` returns a stored amount, and both values are unchanged |
+| 4    | Send a round amount from `H` to `F`; read the source for a fee, tax or burn setting and who can change it.                                                                                                                                                                                                                                           | `F` receives exactly the amount, and no such setting exists        |
+| 5    | Read the source for a pause, a block list or a seizure power.                                                                                                                                                                                                                                                                                        | each power found is written into the proposal with its holder      |
+| all  | Deposit to a fork copy of the pool with the asset listed, run an adaptor spend that returns it, withdraw.                                                                                                                                                                                                                                            | each note's value equals the pool's balance change                 |
+
+The listing itself is one governance batch through the timelock: `allowAsset(T)` and `setCaps(T, deposit cap, pool
+cap)` on the policy, and the asset's outflow limits on the pool. The guardian or governance can take the asset off at
+once with `disallowAsset` or `denyAsset`; neither touches notes of the asset already in the pool, which exit as
+before. Repeat steps 2 and 3 whenever the token's implementation changes.
 
 **Stage schedule.** Raw units per asset are in the network config; the dollar figures are the design intent.
 
@@ -357,5 +408,9 @@ take at most half of each window, so the hash exits always have the other half:
 - **`paused()`** reads the freeze's end only while a lapsing soft pause is set, so an unpaused pool pays nothing for it.
   It is a plain library call on typed storage pointers, so the pool's upgrade-safety gate stays as strict as before.
 - **`ExitQueue`** is its own contract, one per pool.
-- **`AssetEntryPolicy`** holds the deposit caps, consulted only on entry.
+- **`AssetEntryPolicy`** holds the list and the deposit caps, consulted only on entry. `DarkPoolAdmin.runAdaptor`
+  refuses a spend of more than one core without a policy and passes the core count to `checkCompletion`. The pool's
+  library and its policy come from one build: a policy whose `checkCompletion` takes no count answers none of the
+  pool's completion calls, so every adaptor completion reverts until `setAssetPolicy` names a policy of this build.
+  Deposits and plain withdraws do not depend on it.
 - `ExitStorage` keeps its layout.
