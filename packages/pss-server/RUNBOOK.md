@@ -1,9 +1,9 @@
 # PSS server operator runbook
 
 The private state store holds one encrypted blob per account per collection. It never reads the chain,
-never holds a decryption key, and is advisory for existing local state reads. A deposit, claim, or spend that
-needs a fresh self output fails closed while PSS is unavailable because v1 requires remotely confirmed counter
-allocation.
+never holds a decryption key, and is advisory for existing local state reads. A deposit or a payment
+request of a wallet that keeps its counters here fails closed while PSS is unavailable, because v1 requires remotely
+confirmed counter allocation. A spend takes no counter.
 
 ---
 
@@ -100,7 +100,7 @@ There is no automatic expiry and no per-account activity date in `slots`.
 
 Storage therefore grows until users delete accounts or the operator adds capacity. Monitor row count,
 database size, WAL size, and free disk. Never reclaim rows by age: expired counter state can reissue a
-self ephemeral, repeat the note DEM keystream, and leave a permanent public link between two notes.
+deposit counter, and two deposits under one counter publish the same tag, a permanent public link between them.
 
 ## 6a. Noticing a failure
 

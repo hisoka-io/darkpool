@@ -4,12 +4,12 @@ Test-only. Not a production circuit, not a workspace member of `packages/circuit
 
 ## What it pins
 
-Noir's `multi_scalar_mul`, the native Grumpkin scalar multiplication, compiles to one `MULTI_SCALAR_MUL` black
-box, and every Grumpkin key operation of the note circuits calls it. The probe has the spend signature check's
-shape, `z*G + e*P` over the generator and a variable base; the forgeries target the generator term and the output. Its soundness lives in barretenberg,
-not in Noir source: the scalar arrives as two raw field limbs `(lo, hi)`, and the circuit trusts the backend to
-constrain them and the output. This probe pins three properties on the bb version CI runs, so a bb upgrade that
-drops any of them fails here first:
+Noir's `multi_scalar_mul`, the native Grumpkin scalar multiplication, compiles to one `MULTI_SCALAR_MUL` black box,
+and every Grumpkin key operation of the Noir circuits in `packages/circuits` calls it. The probe has the spend
+signature check's shape, `z*G + e*P` over the generator and a variable base; the forgeries target the generator term
+and the output. Its soundness lives in barretenberg, not in Noir source: the scalar arrives as two raw field limbs
+`(lo, hi)`, and the circuit trusts the backend to constrain them and the output. This probe pins three properties on
+the bb version CI runs, so a bb upgrade that drops any of them fails here first:
 
 1. each limb is below 2^128 (otherwise `(lo + 2^128, hi - 1)` aliases the scalar `(lo, hi)`);
 2. the scalar `lo + hi * 2^128` is below the Grumpkin group order q (otherwise `s + q` aliases `s`);
@@ -45,5 +45,5 @@ nargo test                  # ACVM refusals
 ./run-gold-standard.sh      # native bb (BB_NATIVE_PATH or ~/.bb/bb) and node with the prover's node_modules
 ```
 
-All three run from `scripts/run-forgery-harnesses.sh`; CI runs the first two in the circuits job and all three in
-the native-bb job.
+All three run from `scripts/run-forgery-harnesses.sh`; CI runs the first two in the job "Circuits (Noir)" and all three
+in "Noir forgery controls".

@@ -18,6 +18,13 @@ that shape a deployment.
   test pool's signer is the deployer `0x8f5180dC1774d16777e8E2fbB124eCaAB0902f5C`, whose key the operator holds
   outside the repository and passes as `DEPLOY_SIGNER_KEY_FILE`.
 - The connected chain must be the chain the network file names.
+- The keys behind the verifiers decide where they go. `packages/circuits-circom/keys/manifest.json` holds keys of a test
+  ceremony, and the script takes test keys on chain 31337 only, without `FORCE_LAUNCH_RULES=1`. A deploy to Sepolia or
+  any other public chain takes the keys of a public ceremony, the next milestone.
+- Before its first transaction the script checks that every verifier it deploys is the one the key manifest names, and
+  proves that the compliance key has prime order. It therefore needs the native prover and the proving key of
+  `compliance_key` on the machine that runs it. The verifiers call the EIP-2537 precompiles, so the target chain runs
+  the Prague upgrade or later.
 - Off the local chain every transaction carries the gas limit the file gives (`GAS_LIMITS`), never a node estimate.
   `sepolia.json` gives each large contract creation its own labelled limit, sized by read-only simulation on Sepolia.
 - One network value sits outside the network file: the Sepolia endpoint, `SEPOLIA_RPC_URL` in `hardhat.config.ts`
@@ -202,27 +209,29 @@ UPGRADE_POOL=<proxy> UPGRADE_IMPLEMENTATION=<implementation> \
 
 ## Who holds which switch
 
-| Body                                                   | Holds                                                                                                                         | Exit effect                                                             |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Governance Safe (3-of-5)                               | Timelock proposer, executor and canceller                                                                                     | upgrades and replacements wait the Timelock delay                       |
-| Guardian Safe (2-of-3)                                 | DarkPool soft pause, registry guardian (remove an entry, declare a cryptographic emergency, burn launch control), Nox slasher | exits stay open: withdraw and memo claims run through the metered hatch |
-| Security council Safe (threshold above the guardian's) | DarkPool hard pause, registry exit-verifier suspension, keystore failover to the standby                                      | closes exits for at most 72 h per episode, then a 72 h cooldown         |
-| Timelock (governor)                                    | DEFAULT_ADMIN, UPGRADER, registry governor                                                                                    | opens only: lifts a suspension early, activates a replacement           |
+| Body                                                   | Holds                                                                                                                         | Exit effect                                                                            |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Governance Safe (3-of-5)                               | Timelock proposer, executor and canceller                                                                                     | upgrades and replacements wait the Timelock delay                                      |
+| Guardian Safe (2-of-3)                                 | DarkPool soft pause, registry guardian (remove an entry, declare a cryptographic emergency, burn launch control), Nox slasher | exits stay open: withdraws run through the metered hatch, and escrow completions go on |
+| Security council Safe (threshold above the guardian's) | DarkPool hard pause, registry exit-verifier suspension, keystore failover to the standby                                      | closes exits for at most 72 h per episode, then a 72 h cooldown                        |
+| Freeze Safe (2-of-3)                                   | DarkPool freeze: raise it, end it early                                                                                       | holds exits inside the shared 72 h episode, the other actions for at most 8 days       |
+| Timelock (governor)                                    | DEFAULT_ADMIN, UPGRADER, registry governor                                                                                    | opens only: lifts a suspension early, activates a replacement                          |
 
-The security council is the one body that can block an exit. The registry refuses a council that is the guardian or
-the governor, and it ties the council to the pool's hard pause at launch (`bindPool` refuses a pool whose hard pause
-the council lacks or the guardian also holds). Initialize gives the hard pause to one account, and when the registry
-names a council that account must be the council (`HardPauserNotCouncil`), so a bound pool starts with the council
-as its only hard pauser. After initialize, DarkPool grants `HARD_PAUSER_ROLE` only to the
-registry's current `securityCouncil()` (`HardPauserNotCouncil` for any other account) and refuses every grant when
-the registry gives no clean answer (`RegistryUnreadable`); revoking and renouncing the role stay open. The registry
-names a new council only once the old one no longer holds the role (`CouncilStillHardPauser`), so the hard pause
-belongs to the council and to no other account at every step of a rotation. The deploy script checks the full role
-table once, before the deploying key gives up its power. After launch the Timelock holds no closing switch of its
-own; as registry governor and DarkPool admin it can rotate the council, after its delay. Run a monitor on the
-Timelock's `CallScheduled` events for any call to `VerifierRegistry.setSecurityCouncil` or to DarkPool `grantRole` /
-`revokeRole` with `HARD_PAUSER_ROLE`: the delay between scheduling and execution is the window to cancel such a
-batch. `SecurityCouncilChanged` and `RoleGranted` then confirm the executed change.
+A freeze closes exits inside the same shared episode only (`docs/design/guards.md` section 6). The hard pause, the
+exit suspensions and the failover belong to the security council alone. The registry refuses a council that is the
+guardian or the governor, and it ties the council to the pool's hard pause at launch (`bindPool` refuses a pool whose
+hard pause the council lacks or the guardian also holds). Initialize gives the hard pause to one account, and when the
+registry names a council that account must be the council (`HardPauserNotCouncil`), so a bound pool starts with the
+council as its only hard pauser. After initialize, DarkPool grants `HARD_PAUSER_ROLE` only to the registry's current
+`securityCouncil()` (`HardPauserNotCouncil` for any other account) and refuses every grant when the registry gives no
+clean answer (`RegistryUnreadable`); revoking and renouncing the role stay open. The registry names a new council only
+once the old one no longer holds the role (`CouncilStillHardPauser`), so the hard pause belongs to the council and to
+no other account at every step of a rotation. The deploy script checks the full role table once, before the deploying
+key gives up its power. After launch the Timelock holds no closing switch of its own; as registry governor and
+DarkPool admin it can rotate the council, after its delay. Run a monitor on the Timelock's `CallScheduled` events for
+any call to `VerifierRegistry.setSecurityCouncil` or to DarkPool `grantRole` / `revokeRole` with `HARD_PAUSER_ROLE`:
+the delay between scheduling and execution is the window to cancel such a batch. `SecurityCouncilChanged` and
+`RoleGranted` then confirm the executed change.
 
 ## What the script checks
 

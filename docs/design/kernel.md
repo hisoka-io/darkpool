@@ -163,27 +163,26 @@ current key (`HatchRotation` test, real proofs). A rotation is allowed during a 
 fits the mask; no id is added after the freeze. Id 13 (rule posting) has no statement length, so it takes no verifier
 after the freeze either: the freeze checklist has it filled or recorded as abandoned.
 
-## 9. Dual-proof slot for large exits (reserved)
+## 9. Second-proof slot for large exits
 
 Id 6 takes a statement of one word and starts empty (`EMPTY_AT_GENESIS`): governance installs a second proof system's
-verifier there through the registry. The gate works as follows:
+verifier there through the registry. The gate behind it is built (`OutflowLedger`; `docs/design/guards.md` section 7
+states its rules) and is off while the slot is empty:
 
 - The second proof's statement is one word, `keccak256(abi.encode(circuitId, publicInputs)) mod p` of the withdraw it
-  backs, so any second proof system can attest any withdraw shape.
-- The threshold meters cumulative per-asset outflow per window, like the hatch meter, never the size of one withdraw:
-  a withdraw has a change output, so a per-withdraw threshold is bypassed by exiting in chunks.
-- Removal switches the requirement off: a removed or never-added dual verifier means no second proof is required, so
-  its removal can never hold an exit. Only the governor removes it, through its delay, because an instant removal by the
-  guardian would relax a safety check.
-- A suspension of the dual verifier joins the shared closure episode and holds only outflow above the threshold, until
-  the episode ends.
-- Threshold changes are timelocked. The second prover must be public and runnable by any user before the threshold is
-  turned on.
+  backs (`secondProofWord`), so any second proof system can attest any withdraw shape.
+- Anyone records a second proof ahead of the withdraw (`recordSecondProof`), and the payout that books consumes the
+  record, so no entrypoint takes a second proof as an argument.
+- It is needed for outflow above the asset's instant budget, counted over the window and never for one withdraw alone: a
+  withdraw has a change output, so a threshold per withdraw is passed by exiting in parts.
+- Removal switches the requirement off: an empty slot requires no second proof, so a removal never holds an exit. Only
+  the governor removes the verifier, through its delay, because an instant removal by the guardian would relax a check.
+- A suspension of the second verifier joins the shared closure episode and holds only outflow above the instant budget,
+  until the episode ends.
+- The instant budget is set through the timelock.
 
-What remains to build: the threshold and on/off flag (packed beside `closureEndsAt` so withdraws pay no new cold read
-while it is off), the `attestation` argument on `withdraw`, and the registry's exit-gating category. Each changes the
-withdraw entrypoint or the exit storage layout, so they land together with the chosen second verifier, before the
-freeze.
+What comes next is the second verifier itself, in a proof system with other assumptions, with a public prover any user
+can run before governance activates it.
 
 ## 10. Break-glass on the current format (priced)
 

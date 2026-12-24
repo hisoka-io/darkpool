@@ -34,7 +34,7 @@
     },
     "GUARD_EXIT_QUEUE_DELAY_SECS": 86400,
     "GUARD_FREEZE_SAFE": "0x37871De5407cadAa2Efc3Ec63dD6DB026bbcAff6",
-    "GUARD_FREEZE_TRIGGERS": "docs/freeze-triggers.md in github.com/hisoka-io/darkpool, sha256 86a7b4964d03e8f2ce54bffbc45bb437916db088343f0f41a2124b6b039c0335",
+    "GUARD_FREEZE_TRIGGERS": "docs/freeze-triggers.md in github.com/hisoka-io/darkpool, sha256 979f7200ec39bd3cb629eded1bfc67e844c947c73708f0bfc829466ce15d9f5b",
     "GUARD_FREEZE_SUNSET_SECS": 15552000,
     "GAS_LIMITS": {
       "default": 16000000,

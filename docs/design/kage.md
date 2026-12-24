@@ -189,11 +189,11 @@ finer than the proof time.
 | kage_side |      39,468 |   2^16 |           34 |
 
 Gas of one `settleSwap` with two real proofs on a fresh pool (`KageSettlementGas.bench.ts`, hardhat network). The
-verifier runs twice, once per side.
+verifier runs twice, once per side. A proof is random, so a run differs from the next by a few hundred gas.
 
 | part                                   |       gas |
 | -------------------------------------- | --------: |
-| total                                  | 1,357,003 |
+| total                                  | 1,357,402 |
 | module checks (two bound hashes, etc.) |    29,138 |
 | verify (`KageSideVerifier`, twice)     |   875,726 |
-| pool settle without verify             |   381,007 |
+| pool settle without verify             |   381,358 |

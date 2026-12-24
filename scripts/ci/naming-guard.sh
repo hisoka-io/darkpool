@@ -57,14 +57,7 @@ packages/evm-contracts/test/upgrade/TimelockUpgrade.test.ts [a-z0-9]v[2]m 5 cont
 packages/evm-contracts/test/upgrade/UpgradeSafety.test.ts [a-z0-9]v[2]m 3 contract upgrade mock or the upgrade test that deploys it: the second implementation of an upgradeable contract, not the note format
 scripts/ci/naming-guard.sh [a-z0-9]v[2]m 3 this file's own allowlist entries for the three upgrade mock file names above
 packages/pss-client/src/wire/payload.ts _?multisi[g](note)? 2 sync scope line per group member, rewritten with the group secret copy
-docs/avoid-list.md grumpki[n] 2 the curve of the Noir circuits
-docs/design/key-tree.md grumpki[n] 1 the curve of the Noir circuits
-docs/design/keystore.md grumpki[n] 1 the curve of the Noir circuits
-docs/design/note-format.md grumpki[n] 6 the label of the Schnorr challenge domain and the curve of the Noir circuits
-docs/freeze-triggers.md grumpki[n] 1 the curve of the Noir circuits
-docs/naming.md grumpki[n] 2 the curve of the Noir circuits
-docs/principles.md grumpki[n] 1 the curve of the Noir circuits
-README.md grumpki[n] 5 the curve of the Noir circuits
+docs/design/note-format.md grumpki[n] 1 the label of the Schnorr challenge domain, a fixed input of the signature
 packages/circuits-circom/circuits/lib/tags.circom grumpki[n] 1 the label of the Schnorr challenge domain, a fixed input of the signature
 packages/circuits-circom/scripts/gen_hash_vectors.py grumpki[n] 2 the label of the Schnorr challenge domain, a fixed input of the signature
 packages/circuits-circom/test/vectors/hash.json grumpki[n] 1 the label of the Schnorr challenge domain, a fixed input of the signature (generated)

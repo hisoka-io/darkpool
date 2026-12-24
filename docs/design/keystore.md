@@ -21,8 +21,8 @@ In this repository:
   recomputes them with `NoteLib.taggedHash` in `test/note-lib.test.ts`). The recovered and cancelled leaves and
   roots are pinned in the circuit tests and TypeScript.
 
-Every spend circuit accepts both owner kinds (section 6). The pool's `requireSpendable` call and the keystore
-verifiers land with the pool wiring.
+Every spend circuit accepts both owner kinds (section 6). The pool calls `requireSpendable` on every spend, and
+`KeystoreRegisterVerifier` and `KeystoreRotateVerifier` check every mutation.
 
 ## 1. Accounts, leaves and the tree
 
@@ -75,7 +75,7 @@ schedule. After a RECOVER the owner likewise opens its leaf, keeps spending unti
 | SET_RECOVERY | recovery key   | `new_commit` becomes the recovery commitment                          |
 
 - **One signature per mutation.** The rotate circuit verifies one Schnorr signature with the in-circuit
-  Schnorr check every spend uses (FROST-GRUMPKIN-POSEIDON2-v1, on Jubjub). A cold key signs it alone (FROST with one signer,
+  Schnorr check every spend uses (FROST-JUBJUB-POSEIDON2-v1). A cold key signs it alone (FROST with one signer,
   `signKeystoreAction`); a guardian group signs it with FROST. The same holds for the spend key, so a FROST group key can sit in the leaf as the spend key and a
   member change is one RECOVER or SCHEDULE.
 - **The message binds the transition, not the root:**
@@ -178,27 +178,27 @@ signature carries over, and one mutation lands per block.
   response (a CANCEL or a RECOVER) can land during any DarkPool pause (subject to the contention bound in
   section 3), and a recovery's 48 h runs during the pause too.
 - **Exits and the 72 h rule.** Every exit carries a keystore root and the pool checks it, for both owner kinds; both
-  kinds pass the root of the wallet's last keystore sync (section 8), which a key owner's proof leaves
-  unconstrained. The keystore adds at most one path refresh (a public-data sync, account owners only) and one
-  re-prove to any exit: an exit never needs a root newer than the chain head, because the current one is always
-  valid, always readable from chain and never expires, and a root the chain has not written is never accepted
-  (tested at the keystore: `the head root an exit reads stays spendable while a mutation races it`; the pool's
-  hatch test lands with the pool wiring). Under griefing (a mutation every block) a proof dated while root R was
-  current stays valid for W after R is superseded. Pointing DarkPool at a different keystore for good is a
-  governance upgrade under the 48 h timelock, and in-flight proofs re-prove against the new keystore's current root
-  (the timelock announcement is the notice). For one closure episode the security council can switch spends to the
-  standby keystore that governance set in the verifier registry under the addition delay floors (after the kernel
-  freeze, an announcement 30 days ahead); the council chooses when, never which keystore. The verifier registry
-  fails the pool over only to a SeededKeystore that continues the pool's keystore, whatever the age of its seed. The
-  standby carries every key mutation up to its seed; the mutations since the seed are absent from it for the rest of
-  the episode, up to 72 h, so a schedule cancelled in that span can go live and a rotated-out key spends again there,
-  cases `requireSpendable` refuses on the live keystore. The security council keeps a refreshable standby current
-  through the registry's `refreshStandbyKeystore()`, with no delay: the registry deploys a successor with the
-  standby's verifiers and window, seeded at the keystore's root at the call, so the council chooses no code and no
-  root, and its cadence bounds what a failover undoes. A refresh is refused while a closure episode or a freeze runs
-  and from a cryptographic emergency declaration on, the times the newest roots may be forged ones. A standby the
-  governor sets as not refreshable, such as one seeded at the last honest root, stays until the governor
-  replaces it.
+  kinds pass the root of the wallet's last keystore sync (section 8), which a key owner's proof leaves unconstrained.
+  The keystore adds at most one path refresh (a public-data sync, account owners only) and one re-prove to any exit:
+  an exit never needs a root newer than the chain head, because the current one is always valid, always readable from
+  chain and never expires, and a root the chain has not written is never accepted. `Keystore.test.ts` tests it
+  at the keystore (`the head root an exit reads stays spendable while a mutation races it`), `KeystoreFailover.test.ts`
+  at the pool (`keeps the hatch open under the soft pause while the keystore root changes every block`).
+  Under griefing (a mutation every block) a proof dated while
+  root R was current stays valid for W after R is superseded. Pointing DarkPool at a different keystore for good is a
+  governance upgrade under the timelock (seven days at launch), and in-flight proofs re-prove against the new
+  keystore's current root (the timelock announcement is the notice). For one closure episode the security council can
+  switch spends to the standby keystore that governance set in the verifier registry under the addition delay floors
+  (after the kernel freeze, an announcement 30 days ahead); the council chooses when, never which keystore. The
+  verifier registry fails the pool over only to a SeededKeystore that continues the pool's keystore, whatever the age
+  of its seed. The standby carries every key mutation up to its seed; the mutations since the seed are absent from it
+  for the rest of the episode, up to 72 h, so a schedule cancelled in that span can go live and a rotated-out key
+  spends again there, cases `requireSpendable` refuses on the live keystore. The security council keeps a refreshable
+  standby current through the registry's `refreshStandbyKeystore()`, with no delay: the registry deploys a successor
+  with the standby's verifiers and window, seeded at the keystore's root at the call, so the council chooses no code
+  and no root, and its cadence bounds what a failover undoes. A refresh is refused while a closure episode or a freeze
+  runs and from a cryptographic emergency declaration on, the times the newest roots may be forged ones. A standby the
+  governor sets as not refreshable, such as one seeded at the last honest root, stays until the governor replaces it.
   After the kernel freeze an implementation upgrade can no longer repoint the pool, so the governor adopts that
   standby for good through the registry's `adoptStandbyKeystore`, again announced 30 days ahead; the adoption ends a
   running failover.
@@ -253,14 +253,14 @@ signature carries over, and one mutation lands per block.
   holds exits for the time from the fault to the council's failover (detection), and, when the adoption outlasts
   one closure episode, for the cooldowns between failover episodes until it executes. Every hold inside an episode
   counts against the shared budget; detection time and those cooldowns do not. Before the freeze an implementation
-  upgrade under the 48 h timelock ends the hold.
+  upgrade under the timelock ends the hold.
 - **Verifier replacement.** The keystore is immutable and its root cannot be frozen, so a soundness bug in a
   keystore verifier is answered by a successor. Key-owned notes are unaffected throughout. For account-owned notes,
   a forged mutation can supersede the root every block, and the last honest root R* stays spendable for W after its
   supersession by proofs dated no later than 15 minutes past that supersession (section 8, the spend time rule).
   Runbook: (1) find the first `LeafWritten` the honest circuits could not have produced; R* is the `newRoot` of the
   event before it, a replay of public data anyone can check; (2) deploy a successor seeded with R* and fixed
-  verifiers; (3) repoint DarkPool under the 48 h timelock (after the kernel freeze: set it as the registry's standby,
+  verifiers; (3) repoint DarkPool under the timelock (after the kernel freeze: set it as the registry's standby,
   fail over to it and adopt it, each addition announced 30 days ahead, the standby set as not refreshable; the seeded
   constructor takes R* while it is recent in the keystore, within W of its supersession, and a governance-vouched
   seed for an older R* is the next keystore milestone); (4) re-land the honest mutations after R* on the
@@ -273,10 +273,9 @@ signature carries over, and one mutation lands per block.
   account's spend authority: under a forged root, whoever holds `acc_secret`, `nk` and the note blind spends without
   the spend key. That is why only governance, under its delay floors, chooses the keystore the pool trusts, and the
   council's failover reaches only the standby governance announced. The hold from W after the first forged root until
-  the repoint counts against the shared 72 h exit budget, in the same closure episode as any hard pause, and the pool
-  wiring enforces the shared count. The seeded constructor lands with this runbook as the next keystore milestone,
-  before any deployment that holds funds; until then a successor starts at the empty root, so every account
-  re-registers on it and the first registration of a slot wins.
+  the repoint counts against the shared 72 h exit budget, in the same closure episode as any hard pause.
+  `SeededKeystore.sol` is that seeded successor: it takes a root the keystore still counts as recent and refuses any
+  other (`SeedRootNotRecent`).
 
 ## 5. Design tensions resolved
 
@@ -306,19 +305,19 @@ apart:
    recovery key set it checks its slot at least once per 48 h (section 7). Pre-built proofs (Kage intents,
    Nox-relayed or pre-proven transactions) re-prove when they wait longer than W. W = 6 h covers relay delays.
 
-**Keystore versus batch sweep.** The typed owner slot keeps both. Key-owned notes (notes minted to a plain
-key address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new
-key's address, largest first, about 1M gas each [estimate], racing anyone else who holds the old key. Joining first costs the
-same number of transactions and secures nothing until the last one lands. Account-owned notes rotate in
-place for one mutation (about 343k gas) however many notes the account holds, and recover lost or stolen keys through
-the recovery key, which a sweep cannot do. Recommendation: wallets open a keystore account for every new
-identity and keep the sweep for plain-key addresses.
+**Keystore versus batch sweep.** The typed owner slot keeps both. Key-owned notes (notes minted to a plain key
+address) rotate by a batch sweep (`planKeySweep`): one transfer per note to the new key's address, largest first,
+about 0.58M gas each (`Gas.bench.ts`), racing anyone else who holds the old key. Joining first costs the same number
+of transactions and secures nothing until the last one lands. Account-owned notes rotate in place for one mutation
+(about 343k gas) however many notes the account holds, and recover lost or stolen keys through the recovery key, which
+a sweep cannot do. Recommendation: wallets open a keystore account for every new identity and keep the sweep for
+plain-key addresses.
 
 **The self-mint owner pin.** A key owner's change, split and join outputs carry the input's own owner
 (`owner_out == owner_in`). An account owner's carry the spender's account under the input's own `NK_d.x` with a free
 blind, `H_OWNER_ACCOUNT([H_HANDLE([account_id, blind_out]), NK_d.x, W_d])`, so each change owner differs while the pin
-binds the account; a join's second input opens the same way under its own blind. Measured: 147 gates per pinned
-output over plain owner equality (section 6).
+binds the account; a join's second input opens the same way under its own blind. It costs 529
+constraints per pinned output (section 6).
 
 ## 6. Plugging into the note format
 
@@ -338,12 +337,13 @@ NK_d           = NK + rn_d * G                              derived in the walle
   `NK` and a per-address tweak; the keystore leaf names neither. A payer computes the owner from `handle_d` and `NK_d.x` and never sees `account_id`; the payment output binds
   ciphertext word 4 (`NK_d.x`, which compliance needs for `c * NK_d`) as it does for a key address. Payments,
   deposits and postings take either kind of address.
-- **The spend** (`shared::spend::authorize`), privately: the nullifier scalar `nk` of the input's own address (the
+- **The spend** (`Authorize`, `InputKey`), privately: the nullifier scalar `nk` of the input's own address (the
   wallet's mod-q witness, below) gives `NK_d = nk * G`, whose x enters the owner and whose scalar alone gives the
   nullifier. For an account owner the circuit also proves: the owner opens to `(account_id, blind_d, NK_d.x)`;
-  `account_id` derives from `(slot, acc_secret)`; the key that signs the action is the leaf's key live at `now` (the low word of the time word); the leaf is in
-  `ks_root`. A key owner passes `is_account = false` and an all-zero keystore witness; the keystore asserts apply to
-  account owners, so any key-owner witness with a slot below 2^20 proves.
+  `account_id` derives from `(slot, acc_secret)`; the key that signs the action is the leaf's key live at `now` (the
+  low word of the time word); the leaf is in `ks_root`. A key owner passes `keystore_is_account = 0` and an all-zero
+  keystore witness; the keystore asserts apply to account owners, so any key-owner witness with a slot below 2^20
+  proves.
 - **One statement.** Every spend carries `ks_root` beside the time word (`bound, time_word, ks_root, hook_root, C.x,
 C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every spend, so key-owned and
   account-owned spends look identical on chain; both kinds pass the root of the wallet's last keystore sync (section
@@ -352,7 +352,8 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   `requireSpendable` refuses it at every spend entrypoint.
 - **Per-address nullifier point.** The owner fixes `NK_d.x` and the nullifier reads only the scalar behind it, so
   the spend proves knowledge of `nk_d` directly. A relation `NK_d = NK + rn_d * G` to an account-wide point would
-  add one base nullifier point per account and no spend property, at 656 gates on every spend. Spend authority is
+  add one base nullifier point per account and no spend property, for one more fixed-base multiplication and addition
+  (506 + 6 constraints) on every spend. Spend authority is
   the handle opening (`account_id`, bound to its slot), the leaf's live key and the knowledge of `nk_d`. The
   relation is on the outside review list with the rest of the nullifier design.
 - **One nullifier per note.** The nullifier reads one scalar, the one whose G-multiple's x is the
@@ -361,18 +362,14 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   and fails; both negated give the same nullifier; `nk + rn` reduced mod p instead of mod q fails.
 - **The mod-q witness.** The address scalar `s = (nk + rn_d) mod q` is below p, since q is, and enters the circuit
   as its 252-bit word (`accountNullifierScalar` in `packages/wallets/src/note/note.ts`; note format section 2).
-- **Costs, measured on the Noir circuits** (bb gates). The keystore owner slot (both owner kinds, depth-20 `ks_root` membership, the
-  account-id pin of self outputs) adds 2,291 (withdraw), 2,369 (transfer, with 78 for the payee kind), 2,438 (split)
-  and 2,439 (join) gates to the key-only circuits; the address kind adds 79 to deposit and posting. The account-id
-  pin costs 147 per self output over plain owner equality. Join trim levers, each measured alone on join at 17,922:
-  both inputs under one compliance key -777; the strict index order checked on the 32-bit indexes the inclusion
-  proofs already bound, instead of two u32 casts, -745; one permutation for both owner forms -66 (on every spend,
-  -132 on transfer, -70 on deposit and posting); owner equality for self outputs -295 (not taken: join fits
-  without it; it stays in reserve). The key commitment `H_KS_KEY([account_id, K.x, K.y])` is one permutation already.
-  Totals with the owner tag: withdraw 13,083, transfer 16,077, split 15,132 and join 16,359 (LOG_N 14, join 20 under
-  the 16,379 ceiling); deposit 4,804 and posting 4,722 (LOG_N 13). A per-address base-point relation would add 656 to every
-  spend. Chain: `requireSpendable` as one cold external call cost 5,414 gas (current root) or 7,808 (superseded) on
-  the earlier keystore build; re-measured with the pool wiring.
+- **Costs** (constraints at O2, pinned in `packages/circuits-circom/test/budgets`). `Authorize`, which every spend
+  runs for either owner kind, is 7,949. About 6,800 of them serve the account kind: the depth-20 path (5,300), the
+  leaf hash (528), the account id, handle and key commitment (264 each), the live key (133) and the slot's bits. The
+  account-id pin of a self output is 529 (`SelfOwner`), against one equality for a key owner alone. A payee or
+  depositor of either kind costs 288 (`AddressOwner`). Join opens both inputs under one mint key, so it multiplies
+  once for both nullifiers, and orders the two indexes with one 64-bit range check. Totals: withdraw 28,040, transfer
+  34,542, split 32,443, join 38,593, deposit 4,327 and posting 3,935. On chain, `requireSpendable` as one cold
+  external call costs 5,414 gas for the current root and 7,808 for a superseded one (`Keystore.test.ts`).
 
 ## 7. Recovery model and passkeys (design)
 
@@ -416,9 +413,8 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   privacy of that account's spends; the answer is a new account and a sweep.
 - Groups: a FROST group key as the spend key in the leaf; membership changes are one mutation.
 - Passkeys (P-256): recommended as recovery or scheduling authority, never as the spend key, so spend circuits and
-  the note format stay as they are. Two forms: an in-circuit secp256r1 check in a dedicated rotate circuit (about
-  42,300 gates for the check alone, measured outside this repository, and LOG_N 16 [estimate], paid only on the
-  rare mutation), or the P256VERIFY precompile (EIP-7951 on Ethereum,
+  the note format stay as they are. Two forms: an in-circuit secp256r1 check in a dedicated rotate circuit (paid only
+  on the rare mutation), or the P256VERIFY precompile (EIP-7951 on Ethereum,
   RIP-7212 on several L2s [verify per target chain]) checking the passkey signature over the transition message on
   chain, with the circuit opening `recovery_commit` to the passkey's public key.
 
@@ -434,12 +430,13 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
   prover service that re-proves it per block (the signature binds leaves, not the root). If the CANCEL has not
   landed by `pendingEta - 1 h`, sweep every account-owned note to a key-owned address or to an account registered
   beforehand: a fresh registration competes for the same root as the CANCEL.
-- Register before handing out any account address, and show an account address only once its `LeafWritten` event
-  is final: an address names a slot through its account, and notes sent to an account whose slot someone else took
-  first stay unspendable. Filling all 2^20 slots takes 2^20 registrations at 293k gas, 3.1e11 gas in all, about $68k
-  at $0.22 per million gas [estimate] and proportionally less on a cheaper chain; depth 24 multiplies that by 16 for
-  about +317 gates per spend [estimate]. A filled keystore leaves exits and existing accounts as they are; new accounts then register on
-  a seeded successor of greater depth, the same seeded constructor as the verifier-replacement runbook (section 4).
+- Register before handing out any account address, and show an account address only once its `LeafWritten` event is
+  final: an address names a slot through its account, and notes sent to an account whose slot someone else took first
+  stay unspendable. Filling all 2^20 slots takes 2^20 registrations at 293k gas, 3.1e11 gas in all, about $68k at
+  $0.22 per million gas [estimate] and proportionally less on a cheaper chain; depth 24 multiplies that by 16 for
+  about +1,060 constraints per spend (265 per level). A filled keystore leaves exits and existing accounts as they
+  are; new accounts then register on a seeded successor of greater depth, the same seeded constructor as the
+  verifier-replacement runbook (section 4).
 - Use a fresh slot and `acc_secret` per chain and per keystore deployment (section 2, registration).
 - To move away from a key that may have leaked, sweep; a SCHEDULE or RECOVER leaves the old key spending until
   `eta + W`.
@@ -463,7 +460,7 @@ C.y, ...`). The pool calls `IKeystore.requireSpendable(ks_root, now)` for every 
 | -------------------------------------- | ---------------------------------------------------------------------------- |
 | `keystore_register`                    | 11,942 constraints, domain 2^14                                              |
 | `keystore_rotate`                      | 16,349 constraints, domain 2^14 (one Schnorr check)                          |
-| register and rotate transactions       | real proofs: register 292,526 to 292,922 gas; rotate 342,556 to 343,360      |
-| `keystore_rotate` native prove         | 0.8 to 0.9 s in that rehearsal, witness included                             |
-| `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded (measured on the Noir build)        |
+| register and rotate transactions       | real proofs: register 292,526 to 292,922 gas; rotate 342,616 to 343,348      |
+| `keystore_rotate` native prove         | 0.8 to 0.9 s on a desktop, witness included                                  |
+| `requireSpendable`, cold external call | 5,414 gas current root, 7,808 superseded                                     |
 | `Keystore` deployed bytecode           | 2,762 bytes (optimizer runs 1; runs 200 costs 68 bytes and 23 gas more each) |

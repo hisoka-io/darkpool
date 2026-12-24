@@ -24,17 +24,12 @@ In this repository:
   real pool with real proofs in `packages/evm-contracts/test/integration/WalletRestore.test.ts`.
 - `packages/circuits-circom/circuits/lib/spend.circom` (`Authorize`, `InputKey`): the in-circuit half, tested in
   `packages/circuits-circom/test/spend.test.ts` on inputs made by an independent model.
-- `packages/circuits/experimental/keytree_parity/`, `keytree_cost/` and `secp256k1_spend/`: Noir crates written for
-  the earlier key curve. The gate measurements of sections 9 and 13 come from them.
+- `packages/circuits/experimental/secp256k1_spend/`: a Noir crate that measures an ECDSA check (sections 9 and 13). It
+  builds with `packages/circuits/experimental/run-isolated.sh`.
 
-Experimental crates build with `packages/circuits/experimental/run-isolated.sh`. nargo resolves the shallowest
-`Nargo.toml` under the git root, so the script stages a nested crate outside the repository to build it on its own.
-`scripts/circuit-guards.sh` leaves these crates out of its counted surface and fails if any of them becomes a
-workspace member or a dependency of one.
-
-Those gate numbers are `bb gates -t evm` on nargo 1.0.0 and bb 5.3.0. The circuits the pool verifies are the circom
-circuits of `packages/circuits-circom`, whose constraint counts are in `circuits.json` and the test budgets. Numbers
-marked [estimate] are arithmetic, shown where they appear.
+Constraint counts are those of the circom circuits the pool verifies, compiled at O2 and pinned per template in
+`packages/circuits-circom/test/budgets`. One Poseidon2 permutation is 264 constraints and takes up to three input words.
+Numbers marked [estimate] are arithmetic, shown where they appear.
 
 ## 1. Symbols
 
@@ -142,8 +137,8 @@ The address string carries `AK_d`, `NK_d.x` and `V_d.x`. The note format already
 this design makes all three per address. An account address (a keystore owner, `docs/design/keystore.md` section 6)
 also carries `handle_d = H_HANDLE([account_id, blind_d])` with `blind_d = KDF_DIV_BLIND(dk, chain_id, pool, d, account_id)`, and its owner
 commits to the handle instead of `AK_d`; its `AK_d` is the key its payment requests are signed with (section 10). The owner computes `v_d = v + rv_d mod Q` and the nullifier witness of section 4. The
-spend circuit sees the witness and `AK_d` exactly as it sees an undiversified key, so **diversification costs zero
-gates**.
+spend circuit sees the witness and `AK_d` exactly as it sees an undiversified key, so **diversification costs no
+constraint**.
 
 **The recovery word.** Every address carries one more word, `R_d`, which its owner commits to (the note format's
 owner tag, `docs/design/note-format.md` section 4). It comes from a recovery branch beside `ask`, derived by keyed
@@ -213,14 +208,11 @@ coincide.
 
 Why this beats the alternatives:
 
-| option                                              |              gates per spend | signer                         | what links addresses           |
-| --------------------------------------------------- | ---------------------------: | ------------------------------ | ------------------------------ |
-| A: tweak AK, NK, V (this design)                    |                            0 | derives `ask_d` itself (below) | nothing without `dk`           |
-| B: constant AK hidden as `H(AK, ra_d)` in the owner | about +75 [estimate: 1 hash] | unchanged                      | nothing without `dk`           |
-| format as written: one AK, NK, V per account        |                            0 | unchanged                      | every address shares AK and NK |
-
-The +75 for option B is inferred from the measured cost of one tagged hash of the same size (section 13), not measured
-on an owner change.
+| option                                              |   constraints per spend | signer                         | what links addresses           |
+| --------------------------------------------------- | ----------------------: | ------------------------------ | ------------------------------ |
+| A: tweak AK, NK, V (this design)                    |                       0 | derives `ask_d` itself (below) | nothing without `dk`           |
+| B: constant AK hidden as `H(AK, ra_d)` in the owner | +264 [estimate: 1 hash] | unchanged                      | nothing without `dk`           |
+| one AK, NK, V per account                           |                       0 | unchanged                      | every address shares AK and NK |
 
 **Signing under a tweaked key.** The spend rule checks `z * G - e * AK_d == R` with
 `e = Poseidon2([SCHNORR_DOMAIN, R.x, R.y, AK_d.x, AK_d.y, m])`. Two signers exist, and each needs its own rule:
@@ -303,9 +295,9 @@ private address, given to one payer, gives that payer's payments one tag nobody 
 string see unrelated tags across addresses. A published address (a tip jar) stays countable: anyone holding the
 string counts and times the payments under its tag.
 
-Per-payment tags in lanes were measured as the alternative: `tag = H_PAY_TAG([V_d.x, lane, k])` in the mint circuit,
-+75 gates per payment output (section 13), with a first-contact lane for published addresses, per-lane counters in
-PSS, a reply-lane memo type and `1 + W` Raven reads per known lane. Static tags stand; lanes are the measured path if
+Per-payment tags in lanes are the alternative: `tag = H_PAY_TAG([V_d.x, lane, k])` in the mint circuit, one hash or
++264 constraints per payment output (section 13), with a first-contact lane for published addresses, per-lane counters
+in PSS, a reply-lane memo type and `1 + W` Raven reads per known lane. Static tags stand; lanes are the path if
 published addresses need to stop being countable, and they change only the mint's tag, never the leaf.
 
 ## 6. Ephemerals, change and sent history
@@ -390,14 +382,16 @@ and the payee` checks both cases.
   `perm([cek, 0, 0, ENC])`, would repeat too, and an observer of both ciphertexts would get the difference of the
   plaintexts. The note format therefore keys a minted note's stream by its leaf commitment as well,
   `perm([cek, leaf, 0, ENC])` (note-format section 8), so two notes that share a CEK share a keystream only if they
-  share every field the leaf commits to. In that case those ciphertext words are equal and reveal nothing. Cost:
-  **0 gates** (252 against 252, section 13). The leaf commitment is already public, so the decryptor has it before
-  decrypting. A partial note is keyed by its public core instead, since its circuit never sees asset or value. The two memo words of a payment are outside the leaf commitment, so a retry
-  that changes only the memo leaks the memo difference. The wallet rule is that the memo is part of the persisted
-  payment: a different memo means a different first input. The alternative is for the note format to commit a memo
-  hash in the leaf (section 11). The decryptor cannot absorb the memo itself, because it learns the memo only by
-  decrypting. `PaymentAttemptLog` enforces the rule: a payment from one first input, at one output index, to one
-  payee is recorded with its memo, and a later attempt with another memo is refused.
+  share every field
+  the leaf commits to. In that case those ciphertext words are equal and reveal nothing. The seed takes the place of a
+  zero word, so it costs no constraint (section 13). The leaf commitment is already public, so the decryptor has it
+  before decrypting. A partial note is keyed by its public core instead, since its circuit never sees asset or value.
+  The two memo words of a payment are outside the leaf commitment, so a retry that changes only the memo leaks the
+  memo difference. The wallet rule is that the memo is part of the persisted payment: a different memo means a
+  different first input. The alternative is for the note format to commit a memo hash in the leaf (section 11). The
+  decryptor cannot absorb the memo itself, because it learns the memo only by decrypting. `PaymentAttemptLog` enforces
+  the rule: a payment from one first input, at one output index, to one payee is recorded with its memo, and a later
+  attempt with another memo is refused.
 - **The sender record** (note-format section 8) is an event-only 64-byte record `[s0, V_d.x + s1]` with
   `(s0, s1) = perm([ovk, anchor, out_leaf, OUT])`, present on every action (`[s0, s1]` when there is no payee) so
   that it never marks a tier. `writeSenderRecord` keys it by the action's anchor: a spend's first input nullifier
@@ -412,7 +406,7 @@ would need a counter, or trial decryption of the whole pool. This design does no
 
 Each layer that nullifies gets its own label under the account: `KDF_NK` for Howl notes, and separate labels for Kage
 orders and for each later pool version. One key therefore never links nullifiers across layers. Done in the wallet,
-this costs zero gates, and the full viewing key carries one `nk` per layer it covers. The in-circuit form
+this costs no constraint, and the full viewing key carries one `nk` per layer it covers. The in-circuit form
 `P2(NK_DOM, nk_m, layer)` costs one hash per spend and adds nothing the wallet derivation lacks.
 
 ## 8. Group view key and member removal
@@ -449,7 +443,7 @@ nk_g, v_g, dk_g, int_g, ovk_g derive from account_g as for a personal account; A
   request, posting or spend under it would strand what a public payer sends. A group is paid like any owner, through
   an issued address and the posting path; no group-specific circuit or contract code exists.
 
-**Creation and the binding.** The members run the per-party GJKR (`frost/gjkrGrumpkin.ts`). GJKR assumes a reliable
+**Creation and the binding.** The members run the per-party GJKR (`frost/gjkrJubjub.ts`). GJKR assumes a reliable
 broadcast, so each member hashes everything it saw broadcast (`gjkrTranscriptDigest`) and the members compare digests
 (`gjkrAssertAgreement`) before the key is used: a dealer that shows two members different commitment vectors passes
 every share check and is caught only here. GJKR gives a uniformly random group key when `n >= 2t - 1` (2-of-3, 3-of-5):
@@ -524,31 +518,24 @@ sees every output of the spend and counts none of them (`groups.test.ts`).
 
 ## 9. Hardware-wallet signing
 
-Ledger and Trezor do not sign the pool's Schnorr scheme on the key curve natively. Measured on the Noir crates
-(section 13):
-
-| circuit                         | bb gates | LOG_N |
-| ------------------------------- | -------: | ----: |
-| ECDSA secp256k1 check, marginal |   37,456 |       |
-
-The Noir transfer measures 13,625 gates at LOG_N 14, and its Schnorr spend check costs about 1,026 gates (an
-earlier measurement on the older toolchain). Replacing that check with ECDSA gives about 13,625 - 1,026 + 37,456 =
-50,055 gates at LOG_N 16 [estimate], which is two LOG_N steps. Each LOG_N step
-costs the verifier about 24k more gas [estimate, from earlier verifier measurements] and roughly doubles proving
-time.
+Ledger and Trezor do not sign the pool's Schnorr scheme on the key curve natively. That scheme's check costs 3,251
+constraints in a spend (`SchnorrVerify`), out of 34,542 for a transfer. A check of the signature those devices do make,
+ECDSA on secp256k1, was measured in Noir, where the backend has a built-in gate for it: 37,456 gates for one check
+(section 13), more than twice the whole Noir transfer. Circom has no such built-in, so a circom check starts from a
+larger share [estimate]. A Groth16 verifier costs the same gas for every circuit size, so the price is proving time and
+the size of the proving key.
 
 Three ways the hardware-signing question can fall:
 
-1. **A device app that signs the key curve's Schnorr** over the action message, following Penumbra's plan, sign, prove and
-   assemble flow, with the bound-params hash as the effect hash. Zero extra gates, and spends stay identical for every
-   user. Device apps already exist for curves the device does not support natively: the official Ledger Starknet app
-   (`LedgerHQ/app-starknet`, Stark curve), the Penumbra Ledger app (`penumbra-zone/ledger-app`, decaf377) and the
-   Zcash Ledger app (`Zondax/ledger-zcash`). The app follows the signing rule of section 3: it takes an address index
-   and a message, derives `ask_d` and `AK_d` itself, and draws hedged nonces.
-2. **An in-circuit secp256k1 check**, so the stock Ethereum app can sign: +37,456 gates per spend. As an optional
+1. **A device app that signs the key curve's Schnorr** over the action message, following Penumbra's plan, sign, prove
+   and assemble flow, with the bound-params hash as the effect hash. No extra constraint, and spends stay identical
+   for every user. Device apps already exist for curves the device does not support natively: the official Ledger
+   Starknet app (`LedgerHQ/app-starknet`, Stark curve), the Penumbra Ledger app (`penumbra-zone/ledger-app`, decaf377)
+   and the Zcash Ledger app (`Zondax/ledger-zcash`). The app follows the signing rule of section 3: it takes an
+   address index and a message, derives `ask_d` and `AK_d` itself, and draws hedged nonces.
+2. **An in-circuit secp256k1 check**, so the stock Ethereum app can sign. As an optional
    circuit it shows on every spend and splits the crowd by key type, which breaks a fixed rule. As a universal circuit
-   it charges every user two LOG_N steps on the transfer [estimate]. This design stops that
-   mechanism.
+   every user proves it on every spend. This design stops that mechanism.
 3. **An on-chain ecrecover of the stock app's signature** (a 3,000 gas precompile plus 65 bytes). It is cheap, but the
    recovered address is public on every spend, so spends of one key link. To stay private it needs a fresh device key
    per note, and the same tier split as option 2 applies.
@@ -647,8 +634,8 @@ compliance sees `NK_d.x` exactly as the note format lets it see `NK.x`.
 | -------------------- | -------------------------------------------------------------------------------------------------- | -------------------------- |
 | per-address points   | the address carries `AK_d, NK_d, V_d`; no circuit change                                           | note format (address)      |
 | nullifier witness    | the wallet reduces `nk + rn_d` mod Q and proves its 252-bit word; no circuit change                | note format (spend wallet) |
-| discovery tag        | static per address: the mint's `V_d.x` tag, unchanged (lanes measured at +75 gates, section 5)     | note format (mint)         |
-| leaf-keyed keystream | `perm([cek, leaf, 0, ENC])` (0 gates, built); optionally commit a memo hash in the leaf            | note format (cipher, leaf) |
+| discovery tag        | static per address: the mint's `V_d.x` tag, unchanged (lanes cost +264 constraints, section 5)     | note format (mint)         |
+| leaf-keyed keystream | `perm([cek, leaf, 0, ENC])` (no constraint, built); optionally commit a memo hash in the leaf      | note format (cipher, leaf) |
 | nullifier index      | serve outputs of the transaction that spent `nf`                                                   | Raven                      |
 | tag reads            | one tag per issued address, with a since-leaf cursor                                               | Raven                      |
 | addresses, groups    | issued `d` set, device lanes, group secrets per member                                             | PSS                        |
@@ -664,7 +651,7 @@ Adopt the tree of section 2 with:
 
 - diversified addresses in form A;
 - the mod-Q nullifier witness;
-- one static discovery tag per address (lanes measured, section 5);
+- one static discovery tag per address (section 5);
 - payee-bound, nullifier-keyed ephemerals with the leaf-keyed keystream;
 - randomly rooted group accounts;
 - a device app for the key curve with address-index signing and hedged nonces for hardware signing.
@@ -675,7 +662,8 @@ witness (section 4) and the leaf-keyed keystream (section 6), together with the 
 
 ## 13. Measurements
 
-ECDSA spend path, `packages/circuits/experimental/secp256k1_spend/measure.sh <out_dir>`:
+ECDSA in Noir (`bb gates -t evm`, nargo 1.0.0, bb 5.3.0), from
+`packages/circuits/experimental/secp256k1_spend/measure.sh <out_dir>`:
 
 | circuit                                                      | bb gates | LOG_N |
 | ------------------------------------------------------------ | -------: | ----: |
@@ -683,16 +671,17 @@ ECDSA spend path, `packages/circuits/experimental/secp256k1_spend/measure.sh <ou
 | `ecdsa_k1_x2` (two)                                          |   80,347 |    17 |
 | marginal ECDSA secp256k1 check                               |   37,456 |       |
 
-Key tree pieces, `packages/circuits/experimental/keytree_cost/measure.sh <out_dir>`:
+Key tree pieces in circom at O2, from `packages/circuits-circom/test/budgets`:
 
-| circuit                                                     | bb gates |
-| ----------------------------------------------------------- | -------: |
-| `tag_x1` (one tag `H_PAY_TAG([V_d.x, lane, k])`)            |       93 |
-| `tag_x2` (two)                                              |      168 |
-| marginal per-payment tag                                    |       75 |
-| `stream_plain` (7-word keystream, `perm([cek, 0, 0, ENC])`) |      252 |
-| `stream_leaf_keyed` (`perm([cek, leaf, 0, ENC])`)           |      252 |
-| marginal leaf-keyed keystream                               |        0 |
+| template                                                                  | constraints |
+| ------------------------------------------------------------------------- | ----------: |
+| `Hash(TAG, 3)`, what a tag `H_PAY_TAG([V_d.x, lane, k])` costs            |         264 |
+| `Keystream(ENC, 7)`, a payment's stream under `perm([cek, seed, 0, ENC])` |         792 |
+| `ScalarBaseG`, one multiple of the generator                              |         506 |
+| `ScalarMul`, one multiple of a point                                      |       1,528 |
+| `SchnorrVerify`                                                           |       3,251 |
+
+The keystream has the same three permutations with a zero seed and with the leaf as the seed.
 
 ## 14. Seed-only restore
 

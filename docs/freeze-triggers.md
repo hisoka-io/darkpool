@@ -11,11 +11,11 @@ governance sets their root. A freeze moves, redirects and takes no one's funds, 
 
 While a freeze runs:
 
-- New deposits, transfers, splits, joins, settlements and escrow completions wait.
-- Withdrawals wait only inside the pool's shared exit-closure budget: at most 72 hours per closure episode, then 72
-  hours open before the next episode can start. The hard pause and every exit-verifier suspension draw on the same
-  budget, so no combination of them keeps withdrawals shut longer. A freeze raised during those 72 open hours holds
-  the other actions only.
+- New deposits, transfers, splits, joins, settlements and escrowed payments wait.
+- Withdrawals and escrow completions wait only inside the pool's shared exit-closure budget: at most 72 hours per
+  closure episode, then 72 hours open before the next episode can start. The hard pause and every exit-verifier
+  suspension draw on the same budget, so no combination of them keeps withdrawals shut longer. A freeze raised during
+  those 72 open hours holds the other actions only.
 - When the closure episode ends, withdrawals reopen under the pool's published daily outflow limits, while the freeze
   continues.
 - Payouts already booked in the exit queue pay on schedule, and refunds of unclaimed escrows pay under the same
@@ -33,8 +33,8 @@ note covers.
 **C2. Demonstrated forgery.** Anyone shows a proof that the live verifier of a Howl circuit accepts for a false
 statement, as a transaction on a public fork of the chain or a reproducible script against the deployed bytecode.
 
-**C3. Confirmed break upstream.** A soundness bug in the UltraHonk prover or verifier or in the Noir compiler, or a
-published break of BN254 or Grumpkin discrete logs or of the pairing behind the verifier, affects a deployed Howl
+**C3. Confirmed break upstream.** A soundness bug in the Groth16 prover or verifier or in the circom compiler, or a
+published break of BLS12-381 or Jubjub discrete logs or of the pairing behind the verifier, affects a deployed Howl
 circuit or verifier, confirmed by the upstream maintainers or reproduced by us.
 
 **C4. Exploit in progress.** A contract bug in a Howl entry or exit path is being used, shown by a reproducing fork
