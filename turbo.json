@@ -33,6 +33,11 @@
       "dependsOn": ["^build"],
       "outputs": []
     },
+    "@hisoka/circuits-circom#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["build/**"],
+      "env": ["CIRCOM"]
+    },
     "@hisoka/prover#build": {
       "dependsOn": ["^build"],
       "inputs": [
