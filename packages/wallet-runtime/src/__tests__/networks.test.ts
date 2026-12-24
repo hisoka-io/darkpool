@@ -1,6 +1,12 @@
 import { getAddress, toBeHex } from "ethers";
 import { describe, expect, it } from "vitest";
-import { ClientError, localNetwork } from "../client/index.js";
+import {
+  ClientError,
+  HOWL_SEPOLIA,
+  localNetwork,
+  localPoolFromEnv,
+  networkFor,
+} from "../client/index.js";
 
 const at = (n: number): string => getAddress(toBeHex(n, 20));
 const TOKENS = [{ symbol: "hUSD", address: at(0xc0), decimals: 6 }];
@@ -99,4 +105,82 @@ describe("a network from a local deployment record", () => {
       expect(err.message).toMatch(reason);
     },
   );
+});
+
+describe("the local pool a page's build or a script is told of", () => {
+  const FILE = "/run/localhost.json";
+  const ENV = {
+    HOWL_DEPLOYMENT: FILE,
+    HOWL_LOCAL_RPC: RPC,
+    HOWL_LOCAL_TOKENS: `hUSD:${at(0xc0).toLowerCase()}:6, hETH:${at(0xc1)}:18`,
+  };
+  const read = (file: string): string => {
+    if (file !== FILE) throw new Error(`no such file ${file}`);
+    return record();
+  };
+
+  it("is none without HOWL_DEPLOYMENT, whatever else is set, and then the network is Sepolia's", () => {
+    const none = () => {
+      throw new Error("nothing is read");
+    };
+    expect(localPoolFromEnv({}, none)).toBeNull();
+    expect(
+      localPoolFromEnv({ ...ENV, HOWL_DEPLOYMENT: undefined }, none),
+    ).toBeNull();
+    expect(localPoolFromEnv({ ...ENV, HOWL_DEPLOYMENT: "" }, none)).toBeNull();
+    expect(networkFor(null)).toBe(HOWL_SEPOLIA);
+  });
+
+  it("is the record's text, the node and the tokens, and gives the record's network", () => {
+    const local = localPoolFromEnv(ENV, read);
+    expect(local).toEqual({
+      deployment: record(),
+      rpcUrl: RPC,
+      tokens: [
+        { symbol: "hUSD", address: at(0xc0), decimals: 6 },
+        { symbol: "hETH", address: at(0xc1), decimals: 18 },
+      ],
+    });
+    const network = networkFor(local);
+    expect(network.config.pool).toBe(at(0xb1));
+    expect(network.config.chainId).toBe(31_337n);
+    expect(network.config.pool).not.toBe(HOWL_SEPOLIA.config.pool);
+    expect(network.rpcUrls).toEqual([RPC, RPC]);
+    expect(network.tokens).toEqual(local?.tokens);
+  });
+
+  it.each([
+    [{ HOWL_LOCAL_RPC: undefined }, /also needs HOWL_LOCAL_RPC/],
+    [{ HOWL_LOCAL_TOKENS: "" }, /also needs HOWL_LOCAL_TOKENS/],
+    [{ HOWL_LOCAL_TOKENS: "hUSD:0x12:6" }, /not symbol:address:decimals/],
+    [
+      { HOWL_LOCAL_TOKENS: `hUSD:${at(0xc0)}:six` },
+      /not symbol:address:decimals/,
+    ],
+    [
+      { HOWL_LOCAL_TOKENS: `hUSD:${at(0xc0)}:6,` },
+      /not symbol:address:decimals/,
+    ],
+    [{ HOWL_DEPLOYMENT: "/run/other.json" }, /does not read \(no such file/],
+    [
+      { HOWL_LOCAL_RPC: "https://ethereum-sepolia-rpc.publicnode.com" },
+      /is not on it/,
+    ],
+  ])(
+    "is refused when the settings do not make a local network: %j",
+    (changes: Record<string, string | undefined>, reason: RegExp) => {
+      const err = refusal(() => localPoolFromEnv({ ...ENV, ...changes }, read));
+      expect(err.code).toBe("CONFIG");
+      expect(err.message).toMatch(reason);
+    },
+  );
+
+  it("is refused for a record of another chain before any page is built on it", () => {
+    const err = refusal(() =>
+      localPoolFromEnv(ENV, () =>
+        record({ meta: { chainId: 11_155_111, startBlock: 12 } }),
+      ),
+    );
+    expect(err.message).toMatch(/a local network is chain 31337/);
+  });
 });

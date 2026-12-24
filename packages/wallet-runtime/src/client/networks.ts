@@ -4,6 +4,7 @@ import {
   type PoolConfig,
   poolConfigFromJson,
 } from "./config.js";
+import { isThisMachine } from "../config.js";
 import { ClientError } from "./errors.js";
 import type { WalletToken } from "./wallet.js";
 
@@ -17,21 +18,6 @@ export interface HowlNetwork {
   /** `explorer + txHash` shows a transaction; empty for a chain that has no explorer. */
   readonly explorer: string;
 }
-
-/** Whether `url` names this machine: `localhost` or a loopback address. */
-const isThisMachine = (url: string): boolean => {
-  let hostname: string;
-  try {
-    ({ hostname } = new URL(url));
-  } catch {
-    return false;
-  }
-  return (
-    hostname === "localhost" ||
-    hostname === "[::1]" ||
-    /^127(?:\.\d{1,3}){3}$/.test(hostname)
-  );
-};
 
 const DECIMAL = /^(?:0|[1-9][0-9]*)$/;
 
@@ -93,6 +79,75 @@ export function localNetwork(
     explorer: "",
   };
 }
+
+/** A pool on the local development chain as a page's build or a script is told of it: the text of the record
+ *  `deploy.ts` wrote, the node on this machine and the tokens. */
+export interface LocalPool {
+  readonly deployment: string;
+  readonly rpcUrl: string;
+  readonly tokens: readonly WalletToken[];
+}
+
+const TOKEN =
+  /^([A-Za-z][A-Za-z0-9]{0,15}):(0x[0-9a-fA-F]{40}):(0|[1-9][0-9]?)$/;
+
+/**
+ * The local pool the settings name, or null when `HOWL_DEPLOYMENT` is not set: that is the file of the deployment
+ * record, `HOWL_LOCAL_RPC` the node on this machine, `HOWL_LOCAL_TOKENS` the tokens as `symbol:address:decimals` with
+ * commas between. `read` gives a file's text. Refused unless the three make a local network.
+ */
+export function localPoolFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  read: (file: string) => string,
+): LocalPool | null {
+  const file = env.HOWL_DEPLOYMENT;
+  if (file === undefined || file === "") return null;
+  const need = (name: string): string => {
+    const value = env[name];
+    if (value === undefined || value === "")
+      throw new ClientError(
+        "CONFIG",
+        `HOWL_DEPLOYMENT names the local pool of ${file}, which also needs ${name}`,
+        { setting: name },
+      );
+    return value;
+  };
+  const rpcUrl = need("HOWL_LOCAL_RPC");
+  const tokens = need("HOWL_LOCAL_TOKENS")
+    .split(",")
+    .map((text): WalletToken => {
+      const parts = TOKEN.exec(text.trim());
+      if (parts === null || !isAddress(parts[2]))
+        throw new ClientError(
+          "CONFIG",
+          `HOWL_LOCAL_TOKENS holds "${text.trim()}", which is not symbol:address:decimals`,
+          { setting: "HOWL_LOCAL_TOKENS" },
+        );
+      return {
+        symbol: parts[1] as string,
+        address: getAddress(parts[2] as string),
+        decimals: Number(parts[3]),
+      };
+    });
+  let deployment: string;
+  try {
+    deployment = read(file);
+  } catch (cause) {
+    throw new ClientError(
+      "CONFIG",
+      `the deployment record ${file} that HOWL_DEPLOYMENT names does not read (${cause instanceof Error ? cause.message : String(cause)})`,
+      { file },
+      cause,
+    );
+  }
+  const local = { deployment, rpcUrl, tokens };
+  localNetwork(deployment, local);
+  return local;
+}
+
+/** The network a page was built for or a script was started for: the local pool it was given, else Sepolia's. */
+export const networkFor = (local: LocalPool | null): HowlNetwork =>
+  local === null ? HOWL_SEPOLIA : localNetwork(local.deployment, local);
 
 /** The pool on Ethereum Sepolia, a testnet: its tokens are test tokens. */
 export const HOWL_SEPOLIA: HowlNetwork = {

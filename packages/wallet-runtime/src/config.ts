@@ -29,6 +29,22 @@ export interface ChainConfig {
 
 export const HARDHAT_CHAIN_ID = 31337n;
 
+/** Whether `url` names this machine: `localhost` or a loopback address. The one rule for who may use the local
+ *  development chain: a wallet's local network and the relayer's chain id setting both ask it. */
+export const isThisMachine = (url: string): boolean => {
+  let hostname: string;
+  try {
+    ({ hostname } = new URL(url));
+  } catch {
+    return false;
+  }
+  return (
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    /^127(?:\.\d{1,3}){3}$/.test(hostname)
+  );
+};
+
 /** Test chain only: instant blocks, no reorgs worth waiting for. Real chains take every value from app config. */
 const HARDHAT_LOG_RANGE_BLOCKS = 10_000;
 const HARDHAT_MAX_REORG_BLOCKS = 64;

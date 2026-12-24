@@ -1,21 +1,11 @@
+import {
+  HARDHAT_CHAIN_ID as LOCAL_CHAIN_ID,
+  isThisMachine,
+} from "@hisoka/wallet-runtime";
 import { getAddress, parseEther, parseUnits } from "ethers";
 
 /** The chain this service runs on unless told otherwise. */
 export const SEPOLIA_CHAIN_ID = 11_155_111n;
-
-/** The local development chain: taken only when every RPC server is this machine, so a public deployment cannot be
- *  pointed at it by a setting. */
-export const LOCAL_CHAIN_ID = 31_337n;
-
-/** Whether `url` names this machine: `localhost` or a loopback address. */
-export const isThisMachine = (url: string): boolean => {
-  const { hostname } = new URL(url);
-  return (
-    hostname === "localhost" ||
-    hostname === "[::1]" ||
-    /^127(?:\.\d{1,3}){3}$/.test(hostname)
-  );
-};
 
 export interface RelayerConfig {
   /** Sepolia, or the local development chain when every RPC server is this machine. */
@@ -91,6 +81,8 @@ export function configFromEnv(env: Env): RelayerConfig {
       `RELAYER_CHAIN_ID is ${chain}; this relayer runs on ${SEPOLIA_CHAIN_ID}, or on ${LOCAL_CHAIN_ID} of this machine`,
     );
   const chainId = BigInt(chain);
+  // The local development chain is taken only when every RPC server is this machine, so a public deployment cannot be
+  // pointed at it by a setting.
   const away = rpcUrls.filter((url) => !isThisMachine(url));
   if (chainId === LOCAL_CHAIN_ID && away.length > 0)
     throw new Error(

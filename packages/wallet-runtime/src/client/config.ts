@@ -1,4 +1,5 @@
 import { getAddress, isAddress } from "ethers";
+import { HARDHAT_CHAIN_ID } from "../config.js";
 import { ClientError } from "./errors.js";
 
 /** Where a client reads and writes: one pool deployment on one chain. Public facts only; no key sits here. */
@@ -21,7 +22,7 @@ export interface PoolConfig {
 export const DEFAULT_LOG_SPAN = 50_000;
 
 /** The local development chain: the one chain the command line reaches without `--chain-id`. */
-export const LOCAL_CHAIN_ID = 31_337n;
+export const LOCAL_CHAIN_ID = HARDHAT_CHAIN_ID;
 
 /** How many times one action is built, proved and sent when other users' transactions keep moving its state. */
 export const RACE_ATTEMPTS = 3;
