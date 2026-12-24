@@ -61,7 +61,7 @@ def deposit(w, words=None, rule=None, note=None, key=None, nk_pub=None, ak=None)
     ak = ak or inputs["ak"]
     owner = inputs["handle"] if w.account else ak[0]
     owner = H("OWNER_ACCOUNT" if w.account else "OWNER", owner, nk_pub[0], w.tag)
-    n = hm.note(w.asset, 1000, owner, H("PSI", word_mul(w.eph1, key)[0]), 0, key[0], rule)
+    n = w.note(w.asset, 1000, owner, H("PSI", word_mul(w.eph1, key)[0]), 0, key[0], rule)
     n.update(note or {})
     inputs.update(compliance_pubkey_x=key[0], compliance_pubkey_y=key[1], note=n, ak=ak, nk_pub=nk_pub, rule_words=words)
     m = minted(w, n, key, nk_pub[0], True)
@@ -77,11 +77,11 @@ def withdraw(w, words=None, rule=None, time_word=None, old=None, change=None, am
     rule = rule_hash(KIND_TIMELOCK, words) if rule is None else rule
     key = key or w.C
     c_mint = opened_with or w.C
-    n = hm.note(w.asset, 1000, w.owner, w.psi_in, 0, w.C[0], rule)
+    n = w.note(w.asset, 1000, w.owner, w.psi_in, 0, w.C[0], rule)
     n.update(old or {})
     path = [H("LEAF", 7, 7, 7)] + w.upper
     nullifier = H("NF", word_mul(w.nk, c_mint)[0] if shared_x is None else shared_x, n["psi"], index)
-    ch = hm.note(w.asset, 750, w.owner_with(5), H("PSI", word_mul(w.eph1, key)[0]), index, key[0])
+    ch = w.note(w.asset, 750, w.owner_with(5), H("PSI", word_mul(w.eph1, key)[0]), index, key[0])
     ch.update(change or {})
     m = minted(w, ch, key, w.NK[0], False)
     sig_r, sig_z = w.sign(H("MSG_WITHDRAW", nullifier, m[0], amount, n["asset_id"], w.bph), sk)

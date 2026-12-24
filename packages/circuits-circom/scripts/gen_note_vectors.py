@@ -13,6 +13,7 @@ if len(sys.argv) != 3:
 sys.path.insert(0, os.path.join(os.path.abspath(sys.argv[1]), "scripts"))
 import howl_model as hm  # noqa: E402
 from edcurves import on_curve  # noqa: E402
+from gen_core_model import NOTE_VERSION  # noqa: E402
 
 R, N = hm.R, hm.N
 assert R == 0x73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFFFFF00000001
@@ -39,14 +40,17 @@ def note_case(label, nk_x, **fields):
 
 
 notes = [
-    note_case("value 0, parents 0", rand(), note_version=1, note_type=0, value=0, parents=0, asset_id=0x1234),
-    note_case("value 2^128 - 1, parents 2^64, asset 2^232 - 1, group", rand(), note_version=1, note_type=1,
+    note_case("value 0, parents 0", rand(), note_version=NOTE_VERSION, note_type=0, value=0, parents=0,
+              asset_id=0x1234),
+    note_case("value 2^128 - 1, parents 2^64, asset 2^232 - 1, group", rand(), note_version=NOTE_VERSION, note_type=1,
               value=hm.B128 - 1, parents=hm.B64, asset_id=(1 << 232) - 1),
-    note_case("value 2^128 - 1, parents 2^64, asset 2^232 - 1, single", R - 1, note_version=1, note_type=0,
+    note_case("value 2^128 - 1, parents 2^64, asset 2^232 - 1, single", R - 1, note_version=NOTE_VERSION,
+              note_type=0,
               value=hm.B128 - 1, parents=hm.B64, asset_id=(1 << 232) - 1, owner=R - 1, psi=R - 1, c_mint_x=R - 1),
     note_case("all zero", 0, note_version=0, note_type=0, value=0, parents=0, asset_id=0, conditions_hash=0,
               owner=0, psi=0, c_mint_x=0),
-    note_case("join parents", rand(), note_version=1, note_type=0, value=1, parents=5 + 9 * hm.B32, asset_id=1),
+    note_case("join parents", rand(), note_version=NOTE_VERSION, note_type=0, value=1, parents=5 + 9 * hm.B32,
+              asset_id=1),
     note_case("field words", rand()),
 ]
 

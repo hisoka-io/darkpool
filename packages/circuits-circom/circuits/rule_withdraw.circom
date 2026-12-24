@@ -10,7 +10,7 @@ include "lib/mint.circom";
 include "lib/spend.circom";
 include "lib/rule.circom";
 
-// assumes nothing (the pool checks root, ks_root, time_word, hook_root, recipient and bound_params_hash, and marks nullifier spent); ensures the compliance key has prime order n, Authorize holds, rule_words are a TIMELOCK rule that TimelockOpen finds open at the now and root time of time_word, old_note is a version-1 note whose conditions_hash is H(RULE, [1, rule_words]), owned by the spender, under root at old_note_index with nullifier, withdraw_value < 2^128, change_note is a MintSelf note (so without a rule) of old_note's asset whose owner is SelfOwner(change_blind) and whose parents is old_note_index, old_note's value = change_note's value + withdraw_value, and ak signed H(MSG_WITHDRAW, [nullifier, change_leaf, withdraw_value, asset_id, bound_params_hash]).
+// assumes nothing (the pool checks root, ks_root, time_word, hook_root, recipient and bound_params_hash, and marks nullifier spent); ensures the compliance key has prime order n, Authorize holds, rule_words are a TIMELOCK rule that TimelockOpen finds open at the now and root time of time_word, old_note is a note of version noteVersion() whose conditions_hash is H(RULE, [1, rule_words]), owned by the spender, under root at old_note_index with nullifier, withdraw_value < 2^128, change_note is a MintSelf note (so without a rule) of old_note's asset whose owner is SelfOwner(change_blind) and whose parents is old_note_index, old_note's value = change_note's value + withdraw_value, and ak signed H(MSG_WITHDRAW, [nullifier, change_leaf, withdraw_value, asset_id, bound_params_hash]).
 template RuleWithdraw() {
     signal input bound_params_hash_in;
     signal input time_word_in;

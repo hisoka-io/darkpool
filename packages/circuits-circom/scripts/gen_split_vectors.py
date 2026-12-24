@@ -33,7 +33,7 @@ def build(w, key=None, c_mint=None, note_in=None, out_1=None, out_2=None, sk=Non
     the published and signed nullifier and puts it in hook_root, the word no constraint reads, shared_x replaces the
     shared secret the nullifier is hashed from, signed_params the bound_params_hash word of the signed message, flag the free word hook_root."""
     key, c_mint = key or w.C, c_mint or w.C
-    n = hm.note(w.asset, 1000, w.owner, w.psi_in, 0, w.C[0])
+    n = w.note(w.asset, 1000, w.owner, w.psi_in, 0, w.C[0])
     n.update(note_in or {})
     path = [H("LEAF", 7, 7, 7)] + w.upper
     nullifier = (w.nullifier(w.nk, c_mint, n["psi"], INDEX) + shift) % R
@@ -42,7 +42,7 @@ def build(w, key=None, c_mint=None, note_in=None, out_1=None, out_2=None, sk=Non
     outs = []
     for value, blind, eph, change in ((300, 5, w.eph1, out_1), (700, 6, w.eph2, out_2)):
         cek = hm.smul(eph, key)[0]
-        o = hm.note(w.asset, value, w.owner_with(blind), H("PSI", cek), INDEX, key[0])
+        o = w.note(w.asset, value, w.owner_with(blind), H("PSI", cek), INDEX, key[0])
         o.update(change or {})
         at = hm.leaf(o)
         outs.append((o, [at, hm.smul(eph, hm.G)[0], *hm.encrypt("ENC", cek, at, hm.head(o, w.NK[0]))]))

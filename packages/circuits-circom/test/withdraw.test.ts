@@ -65,6 +65,7 @@ entrySuite({
     ephemeral_nullifier: ["SchnorrVerify"],
     wide_input: ["Bits", "Range", "OpenInput"],
     input_version: ["OpenInput"],
+    input_version_next: ["OpenInput"],
     wide_time_word: ["Bits", "TimeWord", "Authorize"],
     wide_slot: ["Bits", "Authorize"],
     wide_eta: ["Bits", "Range", "KsLiveSpendCommit", "Authorize"],

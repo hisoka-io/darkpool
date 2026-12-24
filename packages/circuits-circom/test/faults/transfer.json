@@ -208,9 +208,9 @@
   {
     "id": "input-version-unchecked",
     "target": "lib/spend.circom",
-    "find": "    note[0] === 1;",
-    "replace": "//  note[0] === 1;",
-    "cases": ["input_version"]
+    "find": "    note[0] === noteVersion();",
+    "replace": "//  note[0] === noteVersion();",
+    "cases": ["input_version", "input_version_next"]
   },
   {
     "id": "time-word-range-unchecked",

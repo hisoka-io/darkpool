@@ -6,6 +6,8 @@ include "sponge.circom";
 include "tags.circom";
 include "jubjub.circom";
 
+function noteVersion() { return 2; }
+
 // assumes nothing; ensures core = H(CORE, [note_version, note_type, conditions_hash, owner, psi, parents, c_mint_x]).
 template NoteCore() {
     signal input note[9];

@@ -20,10 +20,10 @@ SWAP_LEG = 0xE097B4267F60E501  # first 8 bytes of keccak256("hisoka.howl.swap.le
 MSG_SWAP_SIDE = 0xACE46C4A768EE045  # first 8 bytes of keccak256("hisoka.howl.msg.swap.side")
 SEEDS = list(range(20261221, 20261226))
 HELD, GIVE, FEE, GOT = 1000, 400, 10, 50
-# sha256 of the statement words other than the compliance key pair, for seed 20261221, as the work folder's
-# research/vectors/kage_side.json holds them (written from the same primitives by another hand).
-KNOWN = {False: "33911482c7a8daddcc3a8987ce2cc4a4cb1150d80e276984c33b64a8259e8162",
-         True: "96ca08ad3e8f1ac6460d13a7eb8b28417ef82fbe4e51757a57ab97e1e884b505"}
+# sha256 of the statement words other than the compliance key pair, for seed 20261221, as a second composition of the
+# same primitives, written by another hand and kept outside this repository, gives them.
+KNOWN = {False: "f6ea8bd844f160da46edb98fc903a4c73413f5b192ece3fb3200fa2b64ebf52c",
+         True: "586ac3468c104e60762b0b8c2847b3b8400dbb1ada81aa8349dbcd8fb2ecb698"}
 
 assert hm.R == 0x73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFFFFF00000001
 assert hm.H("PSI", 7) == 0x5E969D26914A3AEFA4B31427F9A26AFDA0CC8BD7F469F35BA080E41F6B349AFF
@@ -33,9 +33,9 @@ assert SWAP_LEG not in hm.TAGS.values() and MSG_SWAP_SIDE not in hm.TAGS.values(
 def kage_side(w, partner):
     n, index, path, nk, c_mint, nullifier, root, _ = hm._spend(w, {}, HELD)
     eph3, salt = w.rng.randrange(1, hm.N), w.rng.randrange(1, hm.R)
-    change = hm.note(w.asset, HELD - GIVE - FEE, w.owner_with(5), w.psi(w.eph1), index, w.C[0])
-    received = hm.note(w.want, GOT, w.owner_with(6), w.psi(w.eph2), index, w.C[0])
-    fee = hm.note(w.asset, FEE, hm.H("OWNER", w.pak[0], w.pnk[0], w.ptag), w.psi(eph3), hm.B64, w.C[0])
+    change = w.note(w.asset, HELD - GIVE - FEE, w.owner_with(5), w.psi(w.eph1), index, w.C[0])
+    received = w.note(w.want, GOT, w.owner_with(6), w.psi(w.eph2), index, w.C[0])
+    fee = w.note(w.asset, FEE, hm.H("OWNER", w.pak[0], w.pnk[0], w.ptag), w.psi(eph3), hm.B64, w.C[0])
     give_leg = hm.sponge(SWAP_LEG, [w.asset, GIVE, salt])
     want_leg = hm.sponge(SWAP_LEG, [w.want, GOT, salt])
     cek = hm.smul(eph3, w.C)[0]

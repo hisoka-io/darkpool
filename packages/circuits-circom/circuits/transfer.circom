@@ -9,7 +9,7 @@ include "lib/schnorr.circom";
 include "lib/mint.circom";
 include "lib/spend.circom";
 
-// assumes nothing (the pool checks root, ks_root, time_word, hook_root and bound_params_hash, and marks nullifier spent); ensures the compliance key has prime order n, Authorize holds, old_note is a version-1 note without a rule, owned by the spender, under root at old_note_index with nullifier, payment_note is a MintPayment(2) note of old_note's asset with value != 0 for the payee words and memo, change_note is a MintSelf note of old_note's asset whose owner is SelfOwner(change_blind) and whose parents is old_note_index, the two psi differ, old_note's value = payment_note's value + change_note's value, and ak signed H(MSG_TRANSFER, [nullifier, payment_leaf, payment_tag, memo[0], memo[1], change_leaf, bound_params_hash]).
+// assumes nothing (the pool checks root, ks_root, time_word, hook_root and bound_params_hash, and marks nullifier spent); ensures the compliance key has prime order n, Authorize holds, old_note is a note of version noteVersion() without a rule, owned by the spender, under root at old_note_index with nullifier, payment_note is a MintPayment(2) note of old_note's asset with value != 0 for the payee words and memo, change_note is a MintSelf note of old_note's asset whose owner is SelfOwner(change_blind) and whose parents is old_note_index, the two psi differ, old_note's value = payment_note's value + change_note's value, and ak signed H(MSG_TRANSFER, [nullifier, payment_leaf, payment_tag, memo[0], memo[1], change_leaf, bound_params_hash]).
 template Transfer() {
     signal input bound_params_hash_in;
     signal input time_word_in;

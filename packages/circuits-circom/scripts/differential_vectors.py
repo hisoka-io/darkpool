@@ -228,7 +228,7 @@ def seed_row(job):
     seed, source = job
     account = seed % 2 == 0 and CIRCUIT not in cv.NO_OWNER
     scale = spread(draw(seed, "scale"), 118)
-    hm.note = lambda asset, value, *rest: plain_note(asset, value * scale, *rest)
+    hm.note = lambda version, asset, value, *rest: plain_note(version, asset, value * scale, *rest)
     noir, circ, _ = cv.both(CIRCUIT, dict(seed=seed, account=account), lambda w: choices(w, seed, scale),
                             lambda w: vary(w, seed))
     inputs = cv.js(noir)

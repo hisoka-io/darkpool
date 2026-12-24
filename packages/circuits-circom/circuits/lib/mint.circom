@@ -8,10 +8,9 @@ include "jubjub.circom";
 include "note.circom";
 include "gen/mint_core_const.circom";
 
-function mintNoteVersion() { return 1; }
 function paymentParents() { return 2 ** 64; }
 
-// assumes k is a SubgroupPoint output; ensures eph_u = eph_bits with every bit 0 or 1 and, for s = 2^251 + 1 + eph_u: [s]G is not the identity, eph_x = ([s]G)[0], cek = ([s]k)[0], note_version = 1, note_type is 0 or 1, conditions_hash = rule, owner != 0, c_mint_x = k[0], psi = H(PSI, [cek]).
+// assumes k is a SubgroupPoint output; ensures eph_u = eph_bits with every bit 0 or 1 and, for s = 2^251 + 1 + eph_u: [s]G is not the identity, eph_x = ([s]G)[0], cek = ([s]k)[0], note_version = noteVersion(), note_type is 0 or 1, conditions_hash = rule, owner != 0, c_mint_x = k[0], psi = H(PSI, [cek]).
 template MintChecks() {
     signal input note[9];
     signal input eph_bits[252];
@@ -31,7 +30,7 @@ template MintChecks() {
     live.p <== eph_pub.out;
     eph_x <== eph_pub.out[0];
 
-    note[0] === mintNoteVersion();
+    note[0] === noteVersion();
     component kind = Bool();
     kind.in <== note[2];
     note[3] === rule;
@@ -54,7 +53,7 @@ template MintChecks() {
     _ <== note[7];
 }
 
-// assumes note_version = 1, note_type is 0 or 1 and conditions_hash = 0 (MintChecks under rule 0); ensures core = NoteCore of that note with two permutations: the first of NoteCore's three takes [1, note_type, 0] under a fixed capacity word, so its state is row note_type of mintCoreState(), picked linearly.
+// assumes note_version = noteVersion(), note_type is 0 or 1 and conditions_hash = 0 (MintChecks under rule 0); ensures core = NoteCore of that note with two permutations: the first of NoteCore's three takes [noteVersion(), note_type, 0] under a fixed capacity word, so its state is row note_type of mintCoreState(), picked linearly.
 template MintCore() {
     signal input note[9];
     signal output core;
