@@ -528,7 +528,7 @@ export async function circuitRefusal(
 }
 
 /** The deploy's queued Timelock batch from its record, with the operation id the record names. */
-function governanceQueue(record: Record<string, unknown>): {
+export function governanceQueue(record: Record<string, unknown>): {
   batch: TimelockBatch;
   operationId: string;
   labels: string[];
