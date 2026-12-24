@@ -264,6 +264,13 @@ export function howlTreeAllowanceGas(leafCount?: bigint): bigint {
   }
   return (bits + 1n) * TREE_HASH_GAS + CHECKPOINT_BASE_GAS;
 }
+
+/** Whether a tree of `leafCount` leaves is past what `howlTreeAllowanceGas(quoted)` covers: a payment sized for `quoted`
+ *  may then run out of gas, which reverts uncharged, and needs a new quote. */
+export function howlTreeOutgrew(quoted: bigint, leafCount: bigint): boolean {
+  return leafCount >= 1n << (BigInt(quoted.toString(2).length) + 1n);
+}
+
 /** A payment that runs out of gas reverts uncharged; an action that runs out of gas is charged. */
 const PAYMENT_MARGIN_BPS = 1_000n;
 const ACTION_MARGIN_BPS = 2_000n;

@@ -33,6 +33,9 @@ export const RACE_ATTEMPTS = 3;
 export const GAS_MARGIN_DIVISOR = 4n;
 export const GAS_MARGIN_FIXED = 50_000n;
 
+/** A fee limit leaves a quarter above the price an exit named: gas moves between the question and the proof. */
+export const FEE_ROOM_DIVISOR = 4n;
+
 /** How long `settleAccount` waits for a registration to reach its depth. */
 export const SETTLE_TIMEOUT_MS = 3_600_000;
 

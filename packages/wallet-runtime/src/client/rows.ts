@@ -3,6 +3,7 @@ import type {
   DepositCounterPersistence,
   DepositLaneState,
 } from "@hisoka/wallets/state";
+import type { PendingExecution } from "../submit/paid.js";
 import type { PoolStatement } from "../submit/poolCall.js";
 import type { PoolCall } from "../submit/ports.js";
 import type { RuntimeStore } from "../store/runtimeStore.js";
@@ -25,6 +26,25 @@ export interface Landing {
   readonly blockNumber: number;
   /** The payout a withdraw booked, null when it was paid at once, and `unknown` when that could not be read. */
   readonly payout: QueuedPayout | null | "unknown";
+  /** What a note of the wallet paid the exit that landed it: 0 when somebody else paid. Absent for an action that
+   *  offered no fee. */
+  readonly fee?: bigint;
+}
+
+/** The fee an action offers whoever lands it, from another note of the wallet. The same on every try, so no two of them
+ *  can both be paid. */
+export interface FeePayment {
+  /** The leaf index of the note that pays. */
+  readonly leaf: bigint;
+  /** The most the user agreed to. */
+  readonly maxFee: bigint;
+  /** 32 random bytes each, as hex. */
+  readonly salt: string;
+  readonly paymentId: string;
+  /** Every fee proven so far with the change leaf its payment inserts, which tells the one that was paid. */
+  readonly quotes: readonly { readonly fee: bigint; readonly change: bigint }[];
+  /** The execution of the last try while it may still settle. */
+  readonly pending: PendingExecution | null;
 }
 
 /** An action handed to the chain. */
@@ -36,7 +56,7 @@ export interface OpenAction {
   readonly leaves: readonly bigint[];
   /** The nullifiers it spends: once another action spent one, this one can never land. */
   readonly nullifiers: readonly bigint[];
-  /** The leaf indexes of the notes it spends. */
+  /** The leaf indexes of the notes it spends, without the one that pays a fee. */
   readonly spends: readonly bigint[];
   /** Where a withdraw pays: two withdraws of one note can insert the same leaf. */
   readonly recipient: string | null;
@@ -58,6 +78,8 @@ export interface OpenAction {
   readonly state: "open" | "refused" | "landed";
   /** The block it landed in. */
   readonly landedAt: number | null;
+  /** Set when an exit lands it for a fee; its call then names the payment adapter as the only sender. */
+  readonly fee?: FeePayment;
 }
 
 /** A result the user has not been told. */
@@ -68,7 +90,19 @@ export interface News {
 }
 
 /** Numbers as text, and back by the field that holds them. */
-const BIG = new Set(["expiry", "lane", "counter", "id", "value", "releaseAt"]);
+const BIG = new Set([
+  "expiry",
+  "lane",
+  "counter",
+  "id",
+  "value",
+  "releaseAt",
+  "leaf",
+  "maxFee",
+  "fee",
+  "change",
+  "validUntil",
+]);
 const BIGS = new Set(["leaves", "nullifiers", "spends"]);
 const toText = (value: unknown): string =>
   JSON.stringify(value, (_, v: unknown) =>

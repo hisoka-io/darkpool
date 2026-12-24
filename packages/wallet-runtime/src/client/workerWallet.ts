@@ -11,6 +11,9 @@ export const WORKER_CALLS = [
   "shield",
   "pay",
   "cashOut",
+  "estimateFee",
+  "payWithFee",
+  "cashOutWithFee",
   "pending",
   "sendPending",
 ] as const;
@@ -79,8 +82,8 @@ export function serveWallet(open: OpenInWorker, port: Port): void {
             page.ask("progress", at).catch(() => undefined);
           },
         });
-        const { tokens, spendsBy } = opened.wallet;
-        return { tokens, spendsBy };
+        const { tokens, spendsBy, feeToken } = opened.wallet;
+        return { tokens, spendsBy, feeToken };
       }
       case "connect":
         return connect(args[0] as string | null);

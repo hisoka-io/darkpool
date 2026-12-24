@@ -18,7 +18,14 @@ import {
   type PairedAction,
   pairedPoolAction,
 } from "@hisoka/adaptors";
+import { SeedRoot } from "@hisoka/wallets/keys";
 import { assetId } from "@hisoka/wallets/note";
+import {
+  type AccountSigner,
+  type ClientProvider,
+  HowlWallet,
+  type WalletProgress,
+} from "@hisoka/wallet-runtime/client";
 import { type OwnedNote, WITHDRAW_WORDS } from "@hisoka/wallets/tx";
 import type {
   BundleExecutor,
@@ -30,6 +37,12 @@ import type {
   NoxEntryPoint,
   NoxRewardPool,
 } from "../../typechain-types";
+import type {
+  meshExits as MeshExits,
+  MeshOptions,
+  MeshResult,
+} from "../../../nox-transport/src/paid";
+import { LOCAL_PROVER } from "../../scripts/howl-client";
 import { callsOf, frameGiven, gasFrames } from "../helpers/noxStack";
 import { PoolWallet, type Proven } from "../helpers/poolWallet";
 
@@ -64,16 +77,26 @@ type PaidResult =
       readonly exitFee: bigint;
       readonly networkFee: bigint;
       readonly transactionHash: string;
+      readonly blockNumber: bigint;
       readonly maximumTransactionGas: bigint;
       readonly timings: Readonly<Record<string, number>>;
     }
   | {
-      readonly status: "paid-action-failed" | "dry-run" | "unknown";
+      readonly status: "paid-action-failed";
+      readonly transactionHash: string;
+      readonly blockNumber: bigint;
       readonly detail?: string;
+    }
+  | { readonly status: "dry-run"; readonly detail?: string }
+  | {
+      readonly status: "unknown";
+      readonly executionId: string | null;
+      readonly validUntilUnix: bigint | null;
+      readonly detail: string;
     }
   | {
       readonly status: "not-paid";
-      readonly stage: string;
+      readonly stage: Extract<MeshResult, { status: "not-paid" }>["stage"];
       readonly code: string;
       readonly detail: string;
     };
@@ -153,6 +176,7 @@ interface NoxSdk {
       readonly maxTotalFee: bigint;
       readonly intentSalt: Uint8Array;
       readonly preflight: PaidChainReader;
+      readonly pending?: MeshOptions<PaidChainReader>["pending"];
     },
   ): Promise<PaidResult>;
 }
@@ -227,6 +251,14 @@ function readDeployment(path: string): Deployment {
   };
 }
 
+/** The wallet's side of the mesh, from the build of `@hisoka/nox-transport`: an ES module, which this package is not. */
+async function loadMeshExits(): Promise<typeof MeshExits> {
+  const url = pathToFileURL(
+    resolve(__dirname, "../../../nox-transport/dist/paid.js"),
+  ).href;
+  return ((await import(url)) as { meshExits: typeof MeshExits }).meshExits;
+}
+
 async function loadSdk(root: string): Promise<NoxSdk> {
   const url = pathToFileURL(
     resolve(root, "packages/nox-client/dist/index.js"),
@@ -241,6 +273,11 @@ async function loadSdk(root: string): Promise<NoxSdk> {
 const USER = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
 const PAYEE =
   "legal winner thank year wave sausage worth useful legal winner thank yellow";
+/** Phrases of the wallets that open the shipped client. */
+const VISITOR =
+  "letter advice cage absurd amount doctor acoustic avoid letter advice cage above";
+const FRIEND =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const FEE_NOTE_VALUE = ethers.parseEther("1000");
 /** Gas for the mock target's one event and its echoed string. */
 const GENERIC_ACTION_GAS = 100_000n;
@@ -267,6 +304,7 @@ describe("Nox paid mesh: a private note pays an exit to land a proven pool actio
   let wallet: PoolWallet;
   let payee: PoolWallet;
   let asset: bigint;
+  let deployment: Deployment;
 
   before(async function () {
     const meshPath = process.env["MESH_INFO_PATH"];
@@ -280,7 +318,7 @@ describe("Nox paid mesh: a private note pays an exit to land a proven pool actio
       this.skip();
     }
     mesh = readMesh(meshPath);
-    const deployment = readDeployment(deploymentPath);
+    deployment = readDeployment(deploymentPath);
     const timeoutMs = Number(process.env["NOX_E2E_TIMEOUT_MS"] ?? "120000");
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
       throw new Error("NOX_E2E_TIMEOUT_MS must be a positive safe integer");
@@ -983,5 +1021,81 @@ describe("Nox paid mesh: a private note pays an exit to land a proven pool actio
       .filter((l) => l.address === targetAddress)
       .map((l) => target.interface.parseLog(l));
     expect(called.map((l) => l?.args.message)).to.eql(["paid call"]);
+  });
+
+  it("the wallet's call with a fee settles through the mesh: it names the fee first, and its account sends nothing", async function () {
+    const [holder, anyone] = await ethers.getSigners();
+    const told: WalletProgress[] = [];
+    const meshExits = await loadMeshExits();
+    const open = async (phrase: string) =>
+      HowlWallet.open({
+        provider: ethers.provider as unknown as ClientProvider,
+        signer: holder as unknown as AccountSigner,
+        config: {
+          chainId: mesh.chainId,
+          pool: await pool.getAddress(),
+          keystore: deployment.keystore,
+          startBlock: deployment.startBlock,
+        },
+        tokens: [{ symbol: "FEE", address: mesh.feeAsset, decimals: 18 }],
+        seed: await SeedRoot.fromMnemonic(phrase),
+        prover: LOCAL_PROVER,
+        paid: {
+          exits: meshExits({
+            executePaid: (c: PaidExecutionClient, options) =>
+              sdk.executePaid(c, options),
+            client: recording,
+            chainId: mesh.chainId,
+            entryPoint: mesh.entryPoint,
+            preflight,
+          }),
+          adapter: mesh.paymentAdapter,
+          feeToken: mesh.feeAsset,
+        },
+        logSpan: 10_000,
+        receiptPollMs: 100,
+        receiptTimeoutMs: 30_000,
+        log: () => undefined,
+        progress: (at) => told.push(at),
+      });
+    const visitor = await open(VISITOR);
+    const friend = await open(FRIEND);
+    await visitor.shield("FEE", ethers.parseEther("5"));
+    await visitor.shield("FEE", FEE_NOTE_VALUE);
+    // By another account: the visitor's own saves no root for a paid action.
+    await (await pool.connect(anyone).checkpoint()).wait();
+    const held = (await visitor.balance()).tokens[0].total;
+    const holderNonce = await chain.getTransactionCount(holder.address);
+    const submitted = submissions.length;
+
+    const { fee, max } = await visitor.estimateFee("pay");
+    expect(submissions).to.have.length(submitted);
+    const sent = await visitor.payWithFee(
+      "FEE",
+      ethers.parseEther("2"),
+      await friend.newAddress(),
+      max,
+    );
+    expect(submissions).to.have.length(submitted + 1);
+    expect(sent.fee > 0n && sent.fee <= max).to.equal(true);
+    expect(told).to.deep.include({
+      step: "fee",
+      token: mesh.feeAsset,
+      amount: sent.fee,
+    });
+    const receipt = await chain.getTransactionReceipt(sent.txHash);
+    expect(receipt?.from).to.equal(mesh.exit);
+    expect(await chain.getTransactionCount(holder.address)).to.equal(
+      holderNonce,
+    );
+    expect((await friend.balance()).tokens[0].total).to.equal(
+      ethers.parseEther("2"),
+    );
+    expect((await visitor.balance()).tokens[0].total).to.equal(
+      held - ethers.parseEther("2") - sent.fee,
+    );
+    console.log(
+      `[wallet] estimate=${fee} max=${max} fee=${sent.fee} steps=${told.map((t) => t.step).join(",")}`,
+    );
   });
 });

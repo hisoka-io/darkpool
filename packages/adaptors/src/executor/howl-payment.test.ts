@@ -38,6 +38,7 @@ import {
   howlPaymentSource,
   type HowlPaymentSourceArgs,
   howlTreeAllowanceGas,
+  howlTreeOutgrew,
   howlWithdrawActionGasLimit,
   type PairedAction,
   pairedPoolAction,
@@ -650,6 +651,20 @@ describe("Howl Nox payment source", () => {
     expect(source({ leafCount: 1n << 31n }).gasLimit).toBe(source().gasLimit);
     expect(() => source({ leafCount: 0n })).toThrow(/is outside the pool tree/);
     expect(source({ leafCount: 20n, gasLimit: 7n }).gasLimit).toBe(7n);
+  });
+
+  it("says when a pool has outgrown the leaf count a payment was sized for", () => {
+    for (const quoted of [1n, 20n, 63n, 64n]) {
+      const covered = howlTreeAllowanceGas(quoted);
+      let last = quoted;
+      while (!howlTreeOutgrew(quoted, last + 1n)) last += 1n;
+      // One hash per bit below the first count that is not covered, and one more.
+      expect(covered).toBe(
+        (BigInt(last.toString(2).length) + 1n) * 24_000n + CHECKPOINT_BASE_GAS,
+      );
+      expect((last + 1n).toString(2)).toMatch(/^10+$/);
+      expect(last).toBeGreaterThanOrEqual(2n * quoted);
+    }
   });
 
   it("refuses a quote it cannot pay before proving", async () => {

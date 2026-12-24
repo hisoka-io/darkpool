@@ -2,6 +2,7 @@ import { JsonRpcProvider, Network } from "ethers";
 import { SeedError, SeedRoot } from "@hisoka/wallets/keys";
 import { BrowserStore, holdWallet } from "../store/browserStore.js";
 import { walletIdOf } from "../store/sealedStore.js";
+import type { PaidRoute } from "../submit/paid.js";
 import type { SubmitterPort } from "../submit/ports.js";
 import type {
   AccountSigner,
@@ -32,6 +33,8 @@ export interface BrowserWalletOptions {
   readonly signer?: AccountSigner;
   /** Sends payments and cash outs for the wallet, for example the Nox relayer. */
   readonly submitter?: SubmitterPort;
+  /** Exits that land payments and cash outs for a fee from another note, for example the Nox mesh's (`meshExits`). */
+  readonly paid?: PaidRoute;
   /** Serves the pool's rows privately, for example Raven. */
   readonly history?: ClientHistorySource;
   /** The pool's older rows, for example a file the page serves (`scripts/pool-rows.mjs` writes it). */
@@ -60,6 +63,7 @@ export async function openBrowserWallet(
     nodes,
     signer,
     submitter,
+    paid,
     history,
     rows,
     progress,
@@ -104,6 +108,7 @@ export async function openBrowserWallet(
       log: log ?? (() => undefined),
       ...(signer === undefined ? {} : { signer }),
       ...(submitter === undefined ? {} : { submitter }),
+      ...(paid === undefined ? {} : { paid }),
       ...(history === undefined ? {} : { history }),
       ...(rows === undefined ? {} : { rows }),
       ...(progress === undefined ? {} : { progress }),

@@ -59,6 +59,7 @@ import {
 } from "@hisoka/wallets/state";
 import {
   assembleDeposit,
+  assembleFeeWithdraw,
   assembleJoin,
   assembleSplit,
   assembleTransfer,
@@ -71,6 +72,7 @@ import {
   joinStatement,
   type JoinWitness,
   type KeystoreView,
+  ownedNullifier,
   type PoolBinding,
   type RegistrationWitness,
   registrationStatement,
@@ -93,6 +95,7 @@ import { SealedStore, walletIdOf } from "../store/sealedStore.js";
 import { DirectSubmitter, NEW_STORAGE_GAS } from "../submit/direct.js";
 import { isDeclined, revertData } from "../submit/refusals.js";
 import { type PoolStatement, preparePoolCall } from "../submit/poolCall.js";
+import type { PaidRoute } from "../submit/paid.js";
 import type { SubmissionOutcome, SubmitterPort } from "../submit/ports.js";
 import {
   type AccountDepth,
@@ -102,6 +105,7 @@ import {
   defaultAccountDepth,
   EXPIRY_GRID_S,
   EXPIRY_MARGIN_S,
+  FEE_ROOM_DIVISOR,
   GAS_MARGIN_DIVISOR,
   GAS_MARGIN_FIXED,
   HISTORY_READS,
@@ -135,9 +139,11 @@ import { ReadNodes } from "./nodes.js";
 import { bookedLine, isoTime, isTaken, landingIn } from "./landing.js";
 import { assertProved, type ProvedStatement } from "./proved.js";
 import { Replaced, replacementOf } from "./replaced.js";
+import { askFee, newFeePayment, payExit, UNSEEN_STAGES } from "./paidAction.js";
 import { RegistrationLog, type SentRegistration } from "./registrations.js";
 import { sendFrom } from "./sendFrom.js";
 import {
+  type FeePayment,
   type Landing,
   type News,
   type OpenAction,
@@ -204,10 +210,12 @@ export type ClientProgress =
   | { readonly step: "saving-root" }
   | { readonly step: "approving" }
   | { readonly step: "proving"; readonly action: PoolStatement }
+  /** An exit named its price, in `token`'s smallest unit; the fee is proven next and nothing is sent yet. */
+  | { readonly step: "fee"; readonly token: string; readonly amount: bigint }
   | {
       readonly step: "sending";
       readonly action: PoolStatement;
-      readonly by: "wallet" | "relayer";
+      readonly by: "wallet" | "relayer" | "exit";
     }
   | { readonly step: "confirming"; readonly action: PoolStatement };
 
@@ -249,6 +257,8 @@ export interface ClientDeps {
   readonly signer?: AccountSigner;
   /** A relayer for spends and `checkpoint()`, so the wallet's public account does not appear beside them. */
   readonly submitter?: SubmitterPort;
+  /** Exits that land a payment or a withdraw for a fee from another note of the wallet, when a call names one. */
+  readonly paid?: PaidRoute;
   readonly config: PoolConfig;
   readonly seed: SeedRoot;
   readonly prover: ClientProver;
@@ -320,8 +330,23 @@ export interface LandedAction {
   readonly gasUsed: bigint | null;
   /** The payout a withdraw booked; null when it was paid at once. */
   readonly payout: Landing["payout"];
+  /** What a note of the wallet paid the exit that landed it; absent when no fee was offered. */
+  readonly fee?: bigint;
   readonly nullifiers: readonly bigint[];
   readonly minted: readonly MintedForWallet[];
+}
+
+/** The note that pays the exit which lands an action, and the most it may pay. */
+export interface FeeOffer {
+  /** Its leaf index; another note than the action's own. */
+  readonly leaf: bigint;
+  readonly max: bigint;
+}
+
+/** What an exit asks now, and a limit with room for the price to move before the action is proven. */
+export interface FeeQuote {
+  readonly fee: bigint;
+  readonly max: bigint;
 }
 
 /** The wallet's public account and the node behind it. */
@@ -335,7 +360,7 @@ interface OwnAccount {
 /** Where an action that was handed over landed. */
 type Handed = Pick<
   LandedAction,
-  "txHash" | "blockNumber" | "gasUsed" | "payout"
+  "txHash" | "blockNumber" | "gasUsed" | "payout" | "fee"
 >;
 
 /** What is known of an action whose result was open. */
@@ -1084,14 +1109,22 @@ export class HowlClient {
   }
 
   /** The words a spend of the notes at `inputs` proves against: the pool's last saved root, when it already covers
-   *  them. Notes that arrived after it, anyone's, change nothing. Saves a root first when one of the notes is newer. */
+   *  them. Notes that arrived after it, anyone's, change nothing. Saves a root first when one of the notes is newer; for
+   *  a spend an exit lands, only a relayer may. */
   async #chainView(
     state: ClientState,
     inputs: readonly bigint[],
+    byExit = false,
   ): Promise<SpendChainView> {
     const { leafCount } = state.saved;
     const root = toBeHex(state.saved.root, 32);
     if (inputs.some((leaf) => leaf >= BigInt(leafCount))) {
+      if (byExit && this.#deps.submitter === undefined)
+        throw new ClientError(
+          "NOTE_SELECTION",
+          "a note is newer than the pool's last saved root. Without a relayer only the public account could save one, and the spend that names that root would show the account beside it, so nothing was sent; the pool saves one itself with its next action ten minutes after the last, so try again then, or send without a fee",
+          { leafCount: leafCount.toString() },
+        );
       this.#deps.log("  saving a root over the newest notes");
       this.#tell({ step: "saving-root" });
       await this.#checkpoint(
@@ -1274,7 +1307,7 @@ export class HowlClient {
       if (lacksGas(cause)) throw noGas(what, cause);
       throw new ClientError(
         "UNCONFIRMED",
-        `${what}: the account gave no transaction hash, so whether it was sent is unknown (${nodeReason(cause)}); look at the account's transactions before you repeat it`,
+        `${what}: the node returned no transaction hash, so whether it was sent is unknown (${nodeReason(cause)}); look at the account's transactions before you repeat it`,
         { step: what },
         cause,
       );
@@ -1596,11 +1629,10 @@ export class HowlClient {
     return end + ((EXPIRY_GRID_S - (end % EXPIRY_GRID_S)) % EXPIRY_GRID_S);
   }
 
-  /** What an action is bound to: this pool, the wallet's own account unless a relayer sends it, and 30 minutes, or less
-   *  when a prover on another machine may hold the witness no longer, or when `payee` stops taking payments sooner. */
+  /** What an action is bound to: this pool, `submitter` as the only sender or anyone, and 30 minutes, or less when a prover on another machine may hold the witness no longer, or when `payee` stops taking payments sooner. */
   async #binding(
     state: ClientState,
-    relayed: boolean,
+    submitter: string,
     payee?: PaymentAddress,
   ): Promise<PoolBinding> {
     const { config, prover, delegation } = this.#deps;
@@ -1615,16 +1647,54 @@ export class HowlClient {
     return {
       chainId: config.chainId,
       pool: config.pool,
-      submitter: relayed ? ZeroAddress : this.#own().from,
+      submitter,
       expiry,
     };
   }
 
+  /** A spend names the payment adapter when an exit lands it for `fee`, nobody when a relayer does, and else the
+   *  wallet's own account. */
   #spendBinding(
     state: ClientState,
+    fee: FeeOffer | undefined,
     payee?: PaymentAddress,
   ): Promise<PoolBinding> {
-    return this.#binding(state, this.#deps.submitter !== undefined, payee);
+    const submitter =
+      fee !== undefined
+        ? getAddress(this.#paidRoute().adapter)
+        : this.#deps.submitter !== undefined
+          ? ZeroAddress
+          : this.#own().from;
+    return this.#binding(state, submitter, payee);
+  }
+
+  #paidRoute(): PaidRoute {
+    const { paid } = this.#deps;
+    if (paid === undefined)
+      throw new ClientError(
+        "CONFIG",
+        "this wallet was opened without exits that take a fee, and nothing was sent",
+      );
+    return paid;
+  }
+
+  /** The token a fee is paid in, or null without a paid route. */
+  get feeToken(): string | null {
+    const { paid } = this.#deps;
+    return paid === undefined ? null : getAddress(paid.feeToken);
+  }
+
+  /** Asks an exit for its price of a payment or a withdraw. Nothing is proven, and no note is named. */
+  async quoteFee(statement: "transfer" | "withdraw"): Promise<FeeQuote> {
+    const route = this.#paidRoute();
+    const { chainId, pool } = this.#deps.config;
+    const fee = await askFee(
+      route,
+      { chainId, pool },
+      statement,
+      await this.#view<bigint>("getNextLeafIndex", [], "latest"),
+    );
+    return { fee, max: fee + fee / FEE_ROOM_DIVISOR + 1n };
   }
 
   /** Runs `action` again on a fresh sync when another user's transaction moved the state it was built on. */
@@ -1728,6 +1798,10 @@ export class HowlClient {
       readonly reserved?: DepositReservation;
       readonly internal?: boolean;
       readonly takenOnce?: boolean;
+      readonly fee?: {
+        readonly offer: FeeOffer;
+        readonly view: SpendChainView;
+      };
     },
   ): Promise<LandedAction> {
     const ctx = {
@@ -1753,11 +1827,16 @@ export class HowlClient {
           },
     );
     const { minted, nullifiers = [], reserved } = about;
+    const paying =
+      about.fee === undefined
+        ? undefined
+        : await this.#feeNote(state, about.fee.offer.leaf, about.fee.view);
     const open: OpenAction = {
       action: statement,
       call: prepared.call,
       leaves: prepared.commitments.map((c) => c.toBigInt()),
-      nullifiers,
+      nullifiers:
+        paying === undefined ? nullifiers : [...nullifiers, paying.nullifier],
       spends: about.spends ?? [],
       recipient:
         about.recipient === undefined ? null : getAddress(about.recipient),
@@ -1767,14 +1846,22 @@ export class HowlClient {
           : { lane: reserved.lane, counter: reserved.counter },
       expiry: context.expiry,
       txHash: null,
-      relayed: context.submitter === ZeroAddress,
+      relayed: context.submitter === ZeroAddress || paying !== undefined,
       fromBlock: state.block + 1,
       internal: about.internal ?? false,
       takenOnce: about.takenOnce ?? false,
       state: "open",
       landedAt: null,
+      ...(about.fee === undefined
+        ? {}
+        : { fee: newFeePayment(about.fee.offer.leaf, about.fee.offer.max) }),
     };
-    const relayer = open.relayed ? this.#deps.submitter : undefined;
+    const relayer =
+      paying !== undefined && about.fee !== undefined
+        ? this.#exits(state, open, paying, about.fee.view)
+        : open.relayed
+          ? this.#deps.submitter
+          : undefined;
     try {
       if (relayer === undefined) await this.#requireOwnNetwork(this.#own());
       await this.#rows.save(open);
@@ -1788,6 +1875,111 @@ export class HowlClient {
       commitments: prepared.commitments,
     });
     return { action: statement, ...landed, nullifiers, minted };
+  }
+
+  async #feeNote(
+    state: ClientState,
+    leaf: bigint,
+    view: SpendChainView,
+  ): Promise<{ readonly note: RestoredNote; readonly nullifier: bigint }> {
+    const { chainId, pool } = this.#deps.config;
+    const note = await this.#note(state, leaf);
+    const token = BigInt(this.#paidRoute().feeToken);
+    if (note.note.assetId !== assetId(token, chainId))
+      throw new ClientError(
+        "NOTE_SELECTION",
+        `the note at leaf ${leaf} is not of the token the exits take (${getAddress(toBeHex(token, 20))}), so it cannot pay the fee; nothing was sent`,
+        { leafIndex: leaf.toString() },
+      );
+    return {
+      note,
+      nullifier: await ownedNullifier(
+        this.#spending.fullViewingKey,
+        { chainId, pool },
+        note,
+        view.ring.byX(note.note.cMintX),
+      ),
+    };
+  }
+
+  /** The paid exits as the submitter of `open`: `paying` pays them, proven against `view` once they named the fee. */
+  #exits(
+    state: ClientState,
+    open: OpenAction,
+    paying: { readonly note: RestoredNote; readonly nullifier: bigint },
+    view: SpendChainView,
+  ): SubmitterPort {
+    const route = this.#paidRoute();
+    const { chainId, pool } = this.#deps.config;
+    const at = { chainId, pool };
+    const submitter = getAddress(route.adapter);
+    let fee = open.fee as FeePayment;
+    let told = false;
+    return {
+      sender: "relayer",
+      submit: (call) =>
+        payExit(
+          {
+            route,
+            at,
+            fee,
+            feeNote: {
+              nullifier: paying.nullifier,
+              value: paying.note.note.value,
+            },
+            leaves: open.leaves.length,
+            leafCount: () =>
+              this.#view<bigint>("getNextLeafIndex", [], "latest"),
+            proveFee: async (ask) => {
+              this.#tell({
+                step: "fee",
+                token: getAddress(route.feeToken),
+                amount: ask.amount,
+              });
+              const a = await assembleFeeWithdraw({
+                spending: this.#spending,
+                at: { ...at, submitter, expiry: open.expiry },
+                view,
+                keystore: this.#keystoreView(state),
+                input: paying.note,
+                value: ask.amount,
+                adapter: ask.adapter,
+                paired: ask.paired,
+              });
+              const proof = await this.#prove(
+                state,
+                "withdraw",
+                a,
+                withdrawStatement(a, view.root),
+                (p) => p.withdraw(a.witness),
+              );
+              if (!told)
+                this.#tell({
+                  step: "sending",
+                  action: open.action,
+                  by: "exit",
+                });
+              told = true;
+              const [first, second] = a.context.record;
+              return {
+                proof: hexlify(proof.proof),
+                publicInputs: proof.publicInputs,
+                context: {
+                  submitter: a.context.submitter,
+                  expiry: a.context.expiry,
+                  record: [first, second],
+                },
+              };
+            },
+            remember: (fields) => {
+              fee = { ...fee, ...fields };
+              return this.#rows.update(open, { fee });
+            },
+            log: this.#deps.log,
+          },
+          call,
+        ),
+    };
   }
 
   /** Sends an open action and sees it land: by its receipt from the wallet's own account, and by the pool's log when a
@@ -1815,17 +2007,21 @@ export class HowlClient {
   ): Promise<Handed> {
     const { action } = open;
     this.#sending = action;
-    this.#tell({
-      step: "sending",
-      action,
-      by: relayer === undefined ? "wallet" : "relayer",
-    });
+    // An exit's price comes first: `#exits` tells of the sending once the fee is proven.
+    if (open.fee === undefined)
+      this.#tell({
+        step: "sending",
+        action,
+        by: relayer === undefined ? "wallet" : "relayer",
+      });
     let outcome: SubmissionOutcome;
     try {
       outcome =
         relayer === undefined
           ? await this.#before(this.#own().direct.submit(open.call, context))
-          : await this.#answered(relayer.submit(open.call, context));
+          : open.fee === undefined
+            ? await this.#answered(relayer.submit(open.call, context))
+            : await this.#before(relayer.submit(open.call, context));
     } catch (cause) {
       outcome = {
         status: "unknown",
@@ -1833,9 +2029,9 @@ export class HowlClient {
         resumeToken: null,
       };
     }
+    if (open.fee !== undefined) open = await this.#asStored(open);
     let seen: ReturnType<typeof landingIn> = null;
     if (outcome.status === "reverted") seen = await this.#look(open);
-    if (isTaken(seen)) return this.#spentBefore(open);
     if (
       outcome.status === "not-sent" ||
       (outcome.status === "reverted" && !open.relayed && seen === null)
@@ -1887,6 +2083,26 @@ export class HowlClient {
     );
   }
 
+  /** `open` as its row stands now, with the fees proven for it since. */
+  async #asStored(open: OpenAction): Promise<OpenAction> {
+    return (
+      (await this.#rows.actions()).find(
+        (a) => a.call.data === open.call.data,
+      ) ?? open
+    );
+  }
+
+  /** Whether the chain shows a note of `open` as spent. */
+  async #isBeaten(open: OpenAction): Promise<boolean> {
+    try {
+      const { spentAt } = await this.sync(undefined, true);
+      return open.nullifiers.some((n) => spentAt.has(n));
+    } catch (cause) {
+      this.#deps.log(`  ${shortReason(cause)}`);
+      return false;
+    }
+  }
+
   /** An action the account or the relayer says was not sent, or that reverted from the wallet's own account. */
   async #refused(
     open: OpenAction,
@@ -1899,7 +2115,11 @@ export class HowlClient {
       "errorName" in outcome && outcome.errorName !== undefined
         ? { errorName: outcome.errorName }
         : {};
-    if (errorName.errorName === "NullifierAlreadySpent")
+    // An exit's refusal names no reason of the pool's: the EntryPoint drops it.
+    if (
+      errorName.errorName === "NullifierAlreadySpent" ||
+      (open.fee !== undefined && (await this.#isBeaten(open)))
+    )
       return this.#spentBefore(open);
     if (!again) {
       if (byRelayer) await this.#rows.update(open, { state: "refused" });
@@ -1926,6 +2146,21 @@ export class HowlClient {
         `${action}: your account did not send it (${outcome.detail})`,
         { statement: action },
       );
+    if (open.fee !== undefined && outcome.status === "not-sent") {
+      const { detail, stage } = outcome;
+      if (stage === "fee-cap")
+        throw new ClientError(
+          "FEE_TOO_HIGH",
+          `${action}: the exit asks more than the ${open.fee.maxFee} agreed to, and nothing was sent (${detail}); ask for its fee again`,
+          { statement: action, maxFee: open.fee.maxFee.toString() },
+        );
+      if (UNSEEN_STAGES.has(stage))
+        throw new ClientError(
+          "SUBMISSION",
+          `${action}: nothing was sent and no fee was paid (${detail}); try again`,
+          { statement: action, status: outcome.status, stage },
+        );
+    }
     throw new ClientError(
       "SUBMISSION",
       `${action}: ${outcomeText(outcome)}${open.relayed ? "; repeat it from the same note, so that only one of the two can land, since anyone who saw the call may still send it" : ""}`,
@@ -2118,6 +2353,8 @@ export class HowlClient {
           "CHAIN_STATE",
           "no action is waiting: the last one landed or expired",
         );
+      if (open.fee !== undefined)
+        return await this.#retrying(open.action, () => this.#payAgain(open));
       if (!open.relayed) this.#requireSameAccount(open);
       if (open.action === "deposit" && !open.takenOnce)
         throw new ClientError(
@@ -2140,6 +2377,26 @@ export class HowlClient {
     } finally {
       this.#running = null;
     }
+  }
+
+  /** Asks the exits for `open` again: its payment id, salt and fee note are the ones of the first try, so it is paid
+   *  once at most, and a try that may still settle is waited for. */
+  async #payAgain(open: OpenAction): Promise<LandedAction> {
+    const state = await this.sync();
+    const { leaf } = open.fee as FeePayment;
+    const view = await this.#chainView(state, [leaf], true);
+    const paying = await this.#feeNote(state, leaf, view);
+    const landed = await this.#handOver(
+      open,
+      this.#exits(state, open, paying, view),
+      {
+        planId: `${open.action}-again`,
+        nullifiers: [],
+        commitments: open.leaves.map((l) => new Fr(l)),
+      },
+      true,
+    );
+    return { action: open.action, ...landed, nullifiers: [], minted: [] };
   }
 
   /** Refuses to send `open` from another account than the one its proof names: the pool would refuse it too. */
@@ -2264,7 +2521,7 @@ export class HowlClient {
       try {
         a = await assembleDeposit({
           spending: this.#spending,
-          at: await this.#binding(state, false),
+          at: await this.#binding(state, own.from),
           compliance: ring.current().key,
           to: recipient,
           keystore: this.#keystoreView(state),
@@ -2444,7 +2701,8 @@ export class HowlClient {
     );
   }
 
-  /** Pays `value` from the note at `leafIndex` to `payee`; the change stays with the wallet. */
+  /** Pays `value` from the note at `leafIndex` to `payee`; the change stays with the wallet. With a `fee` an exit lands
+   *  it and is paid from that other note, in the same transaction or not at all. */
   async transfer(
     leafIndex: bigint,
     payee: PaymentAddress,
@@ -2452,10 +2710,12 @@ export class HowlClient {
     memo: [bigint, bigint],
     /** Set for a payment to the wallet itself, which moves a note and pays nobody. */
     internal = false,
+    fee?: FeeOffer,
   ): Promise<LandedAction & { readonly payment: MintedForWallet }> {
+    const spends = [leafIndex, ...this.#feeLeaf(leafIndex, fee)];
     return this.#act(
       internal ? "gather" : "transfer",
-      this.spendsBy,
+      fee === undefined ? this.spendsBy : "relayer",
       async (state) => {
         const input = await this.#note(state, leafIndex);
         const attempts = this.#attempts;
@@ -2464,10 +2724,10 @@ export class HowlClient {
             "CHAIN_STATE",
             "no restore opened this session",
           );
-        const view = await this.#chainView(state, [leafIndex]);
+        const view = await this.#chainView(state, spends, fee !== undefined);
         const a = await assembleTransfer({
           spending: this.#spending,
-          at: await this.#spendBinding(state, payee),
+          at: await this.#spendBinding(state, fee, payee),
           view,
           keystore: this.#keystoreView(state),
           input,
@@ -2500,12 +2760,26 @@ export class HowlClient {
             nullifiers: a.nullifiers,
             spends: [leafIndex],
             internal,
+            ...(fee === undefined ? {} : { fee: { offer: fee, view } }),
           },
         );
         return { ...landed, payment };
       },
-      [leafIndex],
+      spends,
     );
+  }
+
+  /** The leaf of the note that pays `fee`: never the one the action spends itself. */
+  #feeLeaf(spent: bigint, fee: FeeOffer | undefined): readonly bigint[] {
+    if (fee === undefined) return [];
+    this.#paidRoute();
+    if (fee.leaf === spent)
+      throw new ClientError(
+        "NO_FEE_NOTE",
+        `the note at leaf ${spent} cannot pay the fee of its own spend; name another note. Nothing was sent`,
+        { leafIndex: spent.toString() },
+      );
+    return [fee.leaf];
   }
 
   /** Splits the note at `leafIndex` into `first` and the rest, both the wallet's. */
@@ -2518,7 +2792,7 @@ export class HowlClient {
         const view = await this.#chainView(state, [leafIndex]);
         const a = await assembleSplit({
           spending: this.#spending,
-          at: await this.#spendBinding(state),
+          at: await this.#spendBinding(state, undefined),
           view,
           keystore: this.#keystoreView(state),
           input,
@@ -2566,7 +2840,7 @@ export class HowlClient {
         const view = await this.#chainView(state, [first, second]);
         const a = await assembleJoin({
           spending: this.#spending,
-          at: await this.#spendBinding(state),
+          at: await this.#spendBinding(state, undefined),
           view,
           keystore: this.#keystoreView(state),
           inputs: [x, y],
@@ -2600,22 +2874,25 @@ export class HowlClient {
     );
   }
 
-  /** Withdraws `value` of the note at `leafIndex` to `recipient` (an account without code: no withdraw intent). */
+  /** Withdraws `value` of the note at `leafIndex` to `recipient` (an account without code: no withdraw intent). With a `fee` an
+   *  exit lands it and is paid from that other note, in the same transaction or not at all. */
   async withdraw(
     leafIndex: bigint,
     value: bigint,
     recipient: string,
+    fee?: FeeOffer,
   ): Promise<LandedAction> {
+    const spends = [leafIndex, ...this.#feeLeaf(leafIndex, fee)];
     return this.#act(
       "withdraw",
-      this.spendsBy,
+      fee === undefined ? this.spendsBy : "relayer",
       async (state) => {
         const input = await this.#note(state, leafIndex);
-        const view = await this.#chainView(state, [leafIndex]);
+        const view = await this.#chainView(state, spends, fee !== undefined);
         await this.#warnOfQueue(input.note.assetId, value, recipient);
         const a = await assembleWithdraw({
           spending: this.#spending,
-          at: await this.#spendBinding(state),
+          at: await this.#spendBinding(state, fee),
           view,
           keystore: this.#keystoreView(state),
           input,
@@ -2645,13 +2922,14 @@ export class HowlClient {
             nullifiers: a.nullifiers,
             spends: [leafIndex],
             recipient,
+            ...(fee === undefined ? {} : { fee: { offer: fee, view } }),
           },
         );
         if (landed.payout !== null && landed.payout !== "unknown")
           this.#deps.log(`  withdraw: ${bookedLine(landed.payout)}`);
         return landed;
       },
-      [leafIndex],
+      spends,
     );
   }
 

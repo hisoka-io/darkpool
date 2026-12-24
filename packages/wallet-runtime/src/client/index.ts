@@ -9,6 +9,8 @@ export * from "./rows.js";
 export * from "./limits.js";
 export * from "./landing.js";
 export * from "./nextStep.js";
+export * from "./feeStep.js";
+export type * from "../submit/paid.js";
 export * from "./wallet.js";
 export * from "./networks.js";
 export * from "./path.js";

@@ -34,13 +34,44 @@ proves it with the injected `ClientProver` against the pool's last saved root, a
 - `store`: a `RuntimeStore` for what the seed cannot give back: the next unused address, the payment tries already
   counted, the account counters and the action in flight. That action is written before it is sent, so a reload finds it
   and the wallet refuses a second one until the first has landed or lapsed.
+- `paid`: exits that land a payment or a cash out for a fee from another note, when a call names one (below).
 
 `HowlWallet` is the client by amount, the calls a page makes (`WalletCalls`): `newAddress`, `balance`, `shield`, `pay`,
-`cashOut`, `pending`, `sendPending` and `connect`. It picks the notes over `planSpend`, merges them when one does not
-cover the amount, splits a restored wallet's old note before that note pays anyone, and says so in its progress events.
+`cashOut`, `estimateFee`, `payWithFee`, `cashOutWithFee`, `pending`, `sendPending` and `connect`. It picks the notes over
+`planSpend`, merges them when one does not cover the amount, splits a restored wallet's old note before that note pays
+anyone, and says so in its progress events.
 It reads the pool's caps and what can still leave today before it proves anything, and answers a cash out with "paid" or
 with the time the payout queue releases it. A repeat of a call whose result was open is held back once when the first one
 landed.
+
+## Paying an exit from a note
+
+`payWithFee` and `cashOutWithFee` do what `pay` and `cashOut` do, landed by an exit of the Nox mesh that another note of
+the wallet pays. Neither the public account nor a relayer sends anything. `paid` names the exits (`meshExits` of
+`@hisoka/nox-transport`), the pool's `HowlPaymentAdapter` and the token the exits take, one of the wallet's `tokens`.
+
+```js
+const { token, fee, max } = await wallet.estimateFee("pay"); // an exit's price now, and a limit to agree to
+const sent = await wallet.payWithFee("hUSD", 30_000_000n, to, max); // sent.fee is what the note paid
+```
+
+- **What it costs is said first.** `estimateFee` asks an exit with nothing proven. During the call the progress step
+  `fee` carries the exact amount before anything is sent, and an exit that asks more than the limit gets nothing
+  (`FEE_TOO_HIGH`).
+- **The action and its fee are one transaction.** The wallet proves its action for the payment adapter alone, then the fee
+  for the exit's quote. Both land or neither does, and a refused payment costs nothing.
+- **Paid once.** The payment id, the salt and the fee note are stored before the first exit is asked. `sendPending` goes
+  to the exits again with the same three, also after a reload, so no two tries can both settle. What landed is read from
+  the pool's own log, by the same rules as a relayed action, and `pending` then names the fee too.
+- **The price follows the pool's size.** The gas limit holds until the pool has at least doubled. When it outgrew the
+  limit before the payment landed, nothing was paid, and the wallet asks for a new quote with the same proof.
+- **Two notes.** The fee comes from another note than the payment. The wallet picks the smallest that fits each. With one
+  note for both, the relayer splits it first, and the progress says `preparing` with `why: "fee"`. Without a relayer only
+  the public account could split, merge or save a root, which would show that account beside the notes: the wallet then
+  sends nothing and says so (`NO_FEE_NOTE` for a missing second note), and shielding or receiving a second note is the way
+  on.
+- **Who sees what.** The exit learns that somebody asks for a price, then the whole transaction, as every sender does. The
+  node behind `preflight` simulates it first and sees the same, so choose one the wallet trusts, such as `transport.rpc`.
 
 ## In a page
 

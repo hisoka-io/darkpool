@@ -27,6 +27,8 @@ import {
   cekFor,
   dataHash,
   encryptWords,
+  feeActionParams,
+  feeIntentHash,
   fixedBase,
   type Note,
   noteLeaf,
@@ -150,6 +152,8 @@ export class SimChain {
   #foreign = 0n;
   #out = { day: 0n, instant: 0n, total: 0n, inflow: 0n };
   #payouts = 0n;
+  /** The last action a fee can name. */
+  #paired = { boundHash: 0n, key: 0n };
 
   private constructor(
     tree: Tree,
@@ -339,6 +343,7 @@ export class SimChain {
     const spend = {
       deposit: { id: 0n, root: 0, nf: [] as number[] },
       withdraw: { id: 1n, root: 9, nf: [8] },
+      withdrawFee: { id: 1n, root: 9, nf: [8] },
       privateTransfer: { id: 2n, root: 7, nf: [6] },
       join: { id: 3n, root: 8, nf: [6, 7] },
       split: { id: 4n, root: 7, nf: [6] },
@@ -361,6 +366,18 @@ export class SimChain {
             actionParams: withdrawActionParams(
               toBeHex(pi[6], 20),
               call.args[3] as string,
+            ),
+          }
+        : {}),
+      ...(call.name === "withdrawFee"
+        ? {
+            actionParams: feeActionParams(
+              toBeHex(pi[6], 20),
+              feeIntentHash(
+                this.#paired.boundHash,
+                this.#paired.key,
+                call.args[3] as string,
+              ),
             ),
           }
         : {}),
@@ -391,7 +408,7 @@ export class SimChain {
         this.balanceOf(token, from) < pi[5]
       )
         refuse("SafeERC20FailedOperation", [token]);
-    } else if (call.name === "withdraw") {
+    } else if (call.name.startsWith("withdraw")) {
       pay = {
         token: toBeHex(pi[10] & ((1n << 160n) - 1n), 20),
         recipient: toBeHex(pi[6], 20),
@@ -413,6 +430,7 @@ export class SimChain {
         this.#nullifiers.add(word(pi[i]));
         emit("NullifierSpent", [word(pi[i])]);
       }
+      this.#paired = { boundHash: pi[0], key: pi[spend.nf[0] ?? 3] };
       switch (call.name) {
         case "deposit": {
           const token = toBeHex(pi[6] & ((1n << 160n) - 1n), 20);
@@ -426,7 +444,8 @@ export class SimChain {
           await this.#insert(...self(3, 7), undefined, txHash);
           break;
         }
-        case "withdraw": {
+        case "withdraw":
+        case "withdrawFee": {
           await this.#insert(...self(11), undefined, txHash);
           const p = pay as NonNullable<typeof pay>;
           if (p.value > 0n) {
@@ -506,6 +525,54 @@ export class SimChain {
     if (this.holdTransactions) this.pending.push(tx);
     else await this.#land(tx);
     return tx.hash;
+  }
+
+  /** Lands a payment the way the EntryPoint and the payment adapter do: the wallet's action, then its fee, in one
+   *  transaction of `exit`, or neither. Null when the pool refuses one of them. */
+  async submitPaid(
+    exit: string,
+    adapter: string,
+    payment: {
+      readonly paired: { readonly target: string; readonly call: string };
+      readonly fee: {
+        readonly proof: string;
+        readonly publicInputs: readonly string[];
+        readonly context: unknown;
+      };
+    },
+    executionId: string,
+  ): Promise<string | null> {
+    const { paired, fee } = payment;
+    const caller = getAddress(adapter);
+    const data = DARK_POOL_INTERFACE.encodeFunctionData("withdrawFee", [
+      fee.proof,
+      fee.publicInputs,
+      fee.context,
+      executionId,
+    ]);
+    const before = this.#paired;
+    try {
+      const act = this.#prepare(caller, paired.target, paired.call);
+      const words = DARK_POOL_INTERFACE.parseTransaction({ data: paired.call })
+        ?.args[1] as string[];
+      const transfer = words.length === 26;
+      this.#paired = {
+        boundHash: BigInt(words[0]),
+        key: BigInt(words[transfer ? 6 : 8]),
+      };
+      const pay = this.#prepare(caller, SIM_POOL, data);
+      this.mine();
+      this.sent.push({ from: exit, to: adapter, data });
+      const txHash = keccak256(data);
+      await act(txHash);
+      await pay(txHash);
+      this.#receipts.set(txHash, { block: this.head, status: "0x1" });
+      return txHash;
+    } catch (err) {
+      if (!(err instanceof SimRevert)) throw err;
+      this.#paired = before;
+      return null;
+    }
   }
 
   #view(blockTag: unknown): PoolView {

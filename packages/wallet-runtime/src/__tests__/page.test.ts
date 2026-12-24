@@ -12,6 +12,7 @@ import {
 import { openPageWallet, type PageWallet } from "../client/page.js";
 import { FakeWallet } from "../fake/index.js";
 import { PAYOUT, relayerOn } from "./fixtures/simCalls.js";
+import { exitsOn, FEE } from "./fixtures/simExits.js";
 import {
   SIM_TOKEN,
   SimChain,
@@ -37,7 +38,9 @@ async function openPage(pool: SimOptions = {}, relayed = false): Promise<Page> {
     async ({ progress }) => {
       const { wallet, told } = await openSimCalls(chain, {
         noAccount: true,
-        ...(relayed ? { submitter: relayerOn(chain) } : {}),
+        ...(relayed
+          ? { submitter: relayerOn(chain), paid: exitsOn(chain).route }
+          : {}),
       });
       told.push = (...at) => {
         at.forEach(progress);
@@ -239,7 +242,10 @@ const SAME: Record<
 > = {
   "the wallet": async () => {
     const chain = await SimChain.start({ depositCap: 1_000_000_000n });
-    return openSimCalls(chain, { submitter: relayerOn(chain) });
+    return openSimCalls(chain, {
+      submitter: relayerOn(chain),
+      paid: exitsOn(chain).route,
+    });
   },
   "the wallet in a worker": async () => {
     const page = await openPage({ depositCap: 1_000_000_000n }, true);
@@ -252,6 +258,7 @@ const SAME: Record<
       tokens: [SIM_HUSD],
       stepMs: 0,
       spendsBy: "relayer",
+      fee: FEE,
       progress: (at) => told.push(at),
     });
     return Promise.resolve({ wallet, told });
@@ -298,6 +305,34 @@ describe("the calls a page makes", () => {
         code: "ACTION_OPEN",
       });
       expect((await running).txHash).toMatch(/^0x/);
+      expect(wallet.feeToken).toEqual(SIM_HUSD);
+      const { token, fee, max } = await wallet.estimateFee("cashOut");
+      expect([token, fee, max]).toEqual([SIM_HUSD, FEE, 9n]);
+      expect(
+        await wallet.cashOutWithFee("hUSD", 10n * usd, PAYOUT, max),
+      ).toMatchObject({ status: "paid", fee: FEE });
+      expect((await wallet.payWithFee("hUSD", 1n, to, max)).fee).toBe(FEE);
+      expect(told).toContainEqual({
+        step: "fee",
+        token: SIM_TOKEN,
+        amount: FEE,
+      });
+      for (const [call, code] of [
+        [
+          () => wallet.cashOutWithFee("hUSD", 1n, PAYOUT, FEE - 1n),
+          "FEE_TOO_HIGH",
+        ],
+        [
+          () => wallet.payWithFee("hUSD", 81n * usd, to, max),
+          "INSUFFICIENT_FUNDS",
+        ],
+        [() => wallet.payWithFee("hUSD", 1n, PAYOUT, max), "BAD_INPUT"],
+        [() => wallet.cashOutWithFee("hUSD", 1n, PAYOUT, 0n), "BAD_INPUT"],
+      ] as const)
+        await expect(call()).rejects.toMatchObject({
+          name: "ClientError",
+          code,
+        });
       const steps = told.map((t) => t.step);
       for (const step of [
         "reading",
@@ -317,6 +352,28 @@ describe("the calls a page makes", () => {
 });
 
 describe("the stand-in", () => {
+  it("takes a fee from another call than the relayer's, and knows wallets without exits", async () => {
+    const wallet = new FakeWallet({
+      holds: { hUSD: 100n },
+      stepMs: 0,
+      fee: 7n,
+      account: null,
+    });
+    await wallet.cashOutWithFee("hUSD", 40n, PAYOUT, 9n);
+    expect((await wallet.balance()).tokens[0].total).toBe(53n);
+    wallet.leaveOpen();
+    await wallet.cashOutWithFee("hUSD", 40n, PAYOUT, 9n).catch(() => undefined);
+    wallet.settle(true);
+    expect(await wallet.pending()).toMatchObject({ status: "landed", fee: 7n });
+    expect((await wallet.balance()).tokens[0].total).toBe(6n);
+    await expect(
+      wallet.cashOutWithFee("hUSD", 1n, PAYOUT, 9n),
+    ).rejects.toMatchObject({ code: "INSUFFICIENT_FUNDS" });
+    const plain = new FakeWallet({ stepMs: 0, feeToken: null });
+    expect(plain.feeToken).toBeNull();
+    await expect(plain.estimateFee()).rejects.toMatchObject({ code: "CONFIG" });
+  });
+
   it("fails when told, and leaves an action open until it is settled", async () => {
     const wallet = new FakeWallet({ holds: { hUSD: 50n }, stepMs: 0 });
     wallet.fail("DECLINED");

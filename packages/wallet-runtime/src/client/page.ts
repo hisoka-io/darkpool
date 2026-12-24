@@ -7,6 +7,8 @@ export * from "./pageWallet.js";
 export type {
   ActionCall,
   CashedOut,
+  FeeEstimate,
+  PaidFee,
   PendingAction,
   Sent,
   TokenBalance,

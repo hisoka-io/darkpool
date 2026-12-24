@@ -19,11 +19,13 @@ import {
   type ClientDeps,
   type ClientProgress,
   type ClientState,
+  type FeeOffer,
   HowlClient,
   type LandedAction,
   stillOpen,
 } from "./client.js";
 import { ClientError } from "./errors.js";
+import { feeStep, type FeeStep } from "./feeStep.js";
 import { nextStep } from "./nextStep.js";
 import type { OutflowRoom } from "./limits.js";
 import type { Landing, OpenAction, QueuedPayout } from "./rows.js";
@@ -69,6 +71,20 @@ export type CashedOut = Sent &
       }
   );
 
+/** A payment or a cash out an exit landed for a fee from another note. */
+export interface PaidFee {
+  /** What that note paid, in the fee token's smallest unit; 0 when somebody else paid the exit. */
+  readonly fee: bigint;
+}
+
+/** What an exit asks now to land a payment or a cash out. */
+export interface FeeEstimate {
+  readonly token: WalletToken;
+  readonly fee: bigint;
+  /** A limit to agree to, with room for the price to move while the wallet proves. */
+  readonly max: bigint;
+}
+
 /** The call an action in flight belongs to; `prepare` for a step that only moves notes inside the wallet. */
 export type ActionCall = "shield" | "pay" | "cashOut" | "prepare";
 
@@ -84,7 +100,12 @@ export type PendingAction = {
       readonly expiresAt: Date;
     }
   /** `payout`: null when a cash out was paid at once, and for every other call. */
-  | { readonly status: "landed"; readonly payout: Landing["payout"] }
+  | {
+      readonly status: "landed";
+      readonly payout: Landing["payout"];
+      /** What a note of the wallet paid the exit that landed it; absent when no fee was offered. */
+      readonly fee?: bigint;
+    }
   | { readonly status: "expired" }
 );
 
@@ -93,9 +114,10 @@ export type WalletProgress =
   | {
       /** A transaction the wallet needs before the one asked for. `restored`: the wallet was opened from its phrase
        *  and splits a note once before it pays from it. `merging`: two notes become one. `gathering`: a note moves to
-       *  the wallet's own address so it can be merged. */
+       *  the wallet's own address so it can be merged. `fee`: the wallet holds one note for the amount and the fee, and
+       *  splits it, since the fee comes from another note than the payment. */
       readonly step: "preparing";
-      readonly why: "restored" | "merging" | "gathering";
+      readonly why: "restored" | "merging" | "gathering" | "fee";
     };
 
 /**
@@ -120,9 +142,29 @@ export interface WalletCalls {
   pay(token: string, amount: bigint, to: string): Promise<Sent>;
   /** Pays `amount` out of the pool to a public address. */
   cashOut(token: string, amount: bigint, to: string): Promise<CashedOut>;
+  /** The token an exit takes for landing `payWithFee` and `cashOutWithFee`, or null when the wallet knows no exits. */
+  readonly feeToken: WalletToken | null;
+  /** Asks an exit what it takes for a payment or a cash out now: what to show before the user agrees to a fee. */
+  estimateFee(call: "pay" | "cashOut"): Promise<FeeEstimate>;
+  /** `pay`, landed by an exit that another note of the wallet pays, at most `maxFee`: neither the public account nor a
+   *  relayer sends it. The exact fee arrives as the progress step `fee` before anything is sent. */
+  payWithFee(
+    token: string,
+    amount: bigint,
+    to: string,
+    maxFee: bigint,
+  ): Promise<Sent & PaidFee>;
+  /** `cashOut`, landed the same way. */
+  cashOutWithFee(
+    token: string,
+    amount: bigint,
+    to: string,
+    maxFee: bigint,
+  ): Promise<CashedOut & PaidFee>;
   /** What became of the last action, when the wallet did not see its result: null when nothing is open. */
   pending(): Promise<PendingAction | null>;
-  /** Sends the waiting action again, word for word, from the public account: the way out when a relayer is away. */
+  /** Sends the waiting action again, word for word, from the public account: the way out when a relayer is away. One an
+   *  exit was to land goes to the exits again, and is paid once at most. */
   sendPending(): Promise<Sent>;
 }
 
@@ -180,11 +222,22 @@ export class HowlWallet implements WalletCalls {
     readonly chainId: bigint,
     private readonly pool: string,
     private readonly tell: (at: WalletProgress) => void,
+    readonly feeToken: WalletToken | null,
   ) {}
 
   static async open(deps: WalletDeps): Promise<HowlWallet> {
     const { tokens, progress, ...rest } = deps;
     const tell = progress ?? (() => undefined);
+    const feeToken =
+      deps.paid === undefined ? null : getAddress(deps.paid.feeToken);
+    const shownFeeToken =
+      tokens.find((t) => getAddress(t.address) === feeToken) ?? null;
+    if (feeToken !== null && shownFeeToken === null)
+      throw new ClientError(
+        "CONFIG",
+        `the exits take their fee in ${feeToken}, which is not among this wallet's tokens`,
+        { feeToken },
+      );
     const wallet: HowlWallet = new HowlWallet(
       await HowlClient.open({
         ...rest,
@@ -197,6 +250,7 @@ export class HowlWallet implements WalletCalls {
       deps.config.chainId,
       getAddress(deps.config.pool),
       tell,
+      shownFeeToken,
     );
     return wallet;
   }
@@ -283,14 +337,78 @@ export class HowlWallet implements WalletCalls {
           return this.client.withdraw(leaf, amount, recipient);
         },
       );
-      const said = { txHash, transactions: this.#sent };
-      // A node that left the queue's rows out would make a booked payout look paid.
-      const expectedQueued = amount > room.instant;
-      if (payout === null)
-        return { ...said, status: expectedQueued ? "landed" : "paid" };
-      return payout === "unknown"
-        ? { ...said, status: "landed" }
-        : { ...said, status: "queued", until: date(payout.releaseAt), payout };
+      return {
+        txHash,
+        transactions: this.#sent,
+        ...paidOut(amount, room, payout),
+      };
+    });
+  }
+
+  async estimateFee(call: "pay" | "cashOut"): Promise<FeeEstimate> {
+    const token = this.#feeToken();
+    return {
+      token,
+      ...(await this.client.quoteFee(call === "pay" ? "transfer" : "withdraw")),
+    };
+  }
+
+  payWithFee(
+    token: string,
+    amount: bigint,
+    to: string,
+    maxFee: bigint,
+  ): Promise<Sent & PaidFee> {
+    return this.#one("pay", async () => {
+      const t = this.#token(token);
+      positive(amount);
+      positive(maxFee);
+      const payee = await this.#payee(to);
+      await this.#feeFits(t, 0n, maxFee);
+      const { txHash, fee = 0n } = await this.#fromNotes(
+        t,
+        amount,
+        "TRANSFER",
+        maxFee,
+        (leaf, offer) =>
+          this.client.transfer(leaf, payee, amount, NO_MEMO, false, offer),
+      );
+      return { txHash, transactions: this.#sent, fee };
+    });
+  }
+
+  cashOutWithFee(
+    token: string,
+    amount: bigint,
+    to: string,
+    maxFee: bigint,
+  ): Promise<CashedOut & PaidFee> {
+    return this.#one("cashOut", async () => {
+      const t = this.#token(token);
+      positive(amount);
+      positive(maxFee);
+      const recipient = publicAddress(to);
+      let room = await this.#feeFits(t, amount, maxFee);
+      const {
+        txHash,
+        payout,
+        fee = 0n,
+      } = await this.#fromNotes(
+        t,
+        amount,
+        "WITHDRAW",
+        maxFee,
+        async (leaf, offer) => {
+          if (this.#sent > 0) room = await this.#feeFits(t, amount, maxFee);
+          return this.client.withdraw(leaf, amount, recipient, offer);
+        },
+      );
+      return {
+        txHash,
+        transactions: this.#sent,
+        fee,
+        ...paidOut(amount, room, payout),
+      };
     });
   }
 
@@ -321,6 +439,7 @@ export class HowlWallet implements WalletCalls {
           txHash: last.landing.txHash,
           status: "landed",
           payout: last.landing.payout,
+          ...(last.landing.fee === undefined ? {} : { fee: last.landing.fee }),
         };
     }
   }
@@ -454,15 +573,35 @@ export class HowlWallet implements WalletCalls {
   }
 
   /** `spend` of a note that covers `amount`, picked again when the pool says the first pick was spent already. */
-  async #fromNote<T>(
+  #fromNote<T>(
     token: WalletToken,
     amount: bigint,
     op: "WITHDRAW" | "TRANSFER",
     spend: (leaf: bigint) => Promise<T>,
   ): Promise<T> {
+    return this.#picking(async () =>
+      spend(await this.#noteFor(token, amount, op)),
+    );
+  }
+
+  /** `spend` of a note that covers `amount` and another one that covers the fee, picked again the same way. */
+  #fromNotes<T>(
+    token: WalletToken,
+    amount: bigint,
+    op: "WITHDRAW" | "TRANSFER",
+    maxFee: bigint,
+    spend: (leaf: bigint, fee: FeeOffer) => Promise<T>,
+  ): Promise<T> {
+    return this.#picking(async () => {
+      const { leaf, fee } = await this.#notesFor(token, amount, op, maxFee);
+      return spend(leaf, { leaf: fee, max: maxFee });
+    });
+  }
+
+  async #picking<T>(spend: () => Promise<T>): Promise<T> {
     for (let pick = 1; ; pick++) {
       try {
-        return await spend(await this.#noteFor(token, amount, op));
+        return await spend();
       } catch (cause) {
         if (
           !(cause instanceof ClientError) ||
@@ -512,6 +651,72 @@ export class HowlWallet implements WalletCalls {
     }
   }
 
+  /** The leaves of a note that covers `amount` and of another that covers `maxFee`, after as many preparing
+   *  transactions as that takes. */
+  async #notesFor(
+    token: WalletToken,
+    amount: bigint,
+    op: "WITHDRAW" | "TRANSFER",
+    maxFee: bigint,
+  ): Promise<{ readonly leaf: bigint; readonly fee: bigint }> {
+    const feeToken = this.#feeToken();
+    let home: IssuedAddress | null = null;
+    for (let prepared = 0; ; prepared++) {
+      const state = await this.client.sync();
+      const own = await this.client.ownAddress();
+      home ??= state.restored.notes.some(
+        (n) => n.d === own.d && n.origin === "received",
+      )
+        ? null
+        : own;
+      const step = feeStep(plannable(state), {
+        op,
+        assetId: this.#asset(token),
+        target: amount,
+        currentCMintX: mintKeyX(state),
+        home: home === null ? null : homeKey(home),
+        lostThroughLeaf: state.lostThroughLeaf,
+        prefer: await this.#mayStillLand(op),
+        feeAssetId: this.#asset(feeToken),
+        maxFee,
+      });
+      if (step.do === "spend") return step;
+      if (step.do === "nothing")
+        throw noFeeNote(step.why, amount, token, maxFee, feeToken);
+      this.#assertUnseen(step, maxFee, feeToken);
+      if (prepared === MAX_PREPARING)
+        throw new ClientError(
+          "NOTE_SELECTION",
+          `${shown(amount, token)} is spread over too many small notes: ${prepared} steps merged some of them; ask again to go on, or for a smaller amount`,
+          { prepared: prepared.toString() },
+        );
+      this.tell({ step: "preparing", why: step.why });
+      if (step.do === "move") home ??= await this.client.gatherAddress(state);
+      await this.#prepare(step, home ?? own);
+    }
+  }
+
+  /** Lets a relayer send a step that prepares a paid action, and never the public account: sending it from there would
+   *  show that account beside the notes the exits are paid to keep it away from. */
+  #assertUnseen(
+    step: Exclude<FeeStep, { do: "spend" } | { do: "nothing" }>,
+    maxFee: bigint,
+    feeToken: WalletToken,
+  ): void {
+    if (this.spendsBy === "relayer") return;
+    if (step.why === "fee")
+      throw new ClientError(
+        "NO_FEE_NOTE",
+        `one note holds both the amount and the fee, and the fee has to come from another one. Without a relayer only the public account could split it, which would show that account beside the note, so nothing was sent; shield or receive a second note that covers ${shown(maxFee, feeToken)}, or send without a fee`,
+        { why: "one-note", maxFee: maxFee.toString() },
+      );
+    throw new ClientError(
+      "NOTE_SELECTION",
+      "no single note covers the amount yet. Without a relayer only the public account could merge some, which would show that account beside them, so nothing was sent; ask for a smaller amount, or send without a fee",
+      { why: step.why },
+    );
+  }
+
   /** The notes a relayer's refused calls of this kind spend: such a call may land after all, and one that spends the
    *  same note shuts it out. */
   async #mayStillLand(op: "WITHDRAW" | "TRANSFER"): Promise<readonly bigint[]> {
@@ -524,7 +729,7 @@ export class HowlWallet implements WalletCalls {
   }
 
   async #prepare(
-    step: Exclude<ReturnType<typeof nextStep>, { do: "spend" }>,
+    step: Exclude<FeeStep, { do: "spend" } | { do: "nothing" }>,
     home: IssuedAddress,
   ): Promise<LandedAction> {
     switch (step.do) {
@@ -589,6 +794,40 @@ export class HowlWallet implements WalletCalls {
     return out;
   }
 
+  /** Holds `amount` and a fee to what can still leave the pool; the fee waits in no queue, so it has to fit into what is
+   *  paid at once. */
+  async #feeFits(
+    token: WalletToken,
+    amount: bigint,
+    maxFee: bigint,
+  ): Promise<OutflowRoom> {
+    const feeToken = this.#feeToken();
+    const room = await this.#fits(token, amount, "out");
+    const { instant, nextWindowAt } = await this.#fits(feeToken, maxFee, "out");
+    const before =
+      token.address === feeToken.address && amount <= instant ? amount : 0n;
+    if (before + maxFee > instant)
+      throw new ClientError(
+        "ABOVE_LIMIT",
+        `the pool pays out ${shown(instant, feeToken)} at once until ${date(nextWindowAt).toISOString()}, too little for ${before === 0n ? "" : "the amount and "}a fee of up to ${shown(maxFee, feeToken)}`,
+        {
+          limit: "instant",
+          max: instant.toString(),
+          nextWindowAt: nextWindowAt.toString(),
+        },
+      );
+    return room;
+  }
+
+  #feeToken(): WalletToken {
+    if (this.feeToken === null)
+      throw new ClientError(
+        "CONFIG",
+        "this wallet was opened without exits that take a fee, and nothing was sent",
+      );
+    return this.feeToken;
+  }
+
   #token(named: string): WalletToken {
     const token = this.tokens.find(
       (t) =>
@@ -645,6 +884,47 @@ function publicAddress(to: string): string {
       "that is no public address (0x and 40 digits)",
     );
   return getAddress(text);
+}
+
+/** What became of a landed cash out of `amount`, asked for while the pool had `room`. */
+function paidOut(
+  amount: bigint,
+  room: OutflowRoom,
+  payout: Landing["payout"],
+):
+  | { readonly status: "paid" | "landed" }
+  | {
+      readonly status: "queued";
+      readonly until: Date;
+      readonly payout: QueuedPayout;
+    } {
+  // A node that left the queue's rows out would make a booked payout look paid.
+  if (payout === null)
+    return { status: amount > room.instant ? "landed" : "paid" };
+  return payout === "unknown"
+    ? { status: "landed" }
+    : { status: "queued", until: date(payout.releaseAt), payout };
+}
+
+function noFeeNote(
+  why: "one-note" | "no-fee-note" | "too-little",
+  amount: bigint,
+  token: WalletToken,
+  maxFee: bigint,
+  feeToken: WalletToken,
+): ClientError {
+  const fee = `a fee of up to ${shown(maxFee, feeToken)}`;
+  if (why === "too-little")
+    return new ClientError(
+      "INSUFFICIENT_FUNDS",
+      `the wallet holds enough for ${shown(amount, token)} and not for ${fee} on top; nothing was sent`,
+      { needed: (amount + maxFee).toString(), maxFee: maxFee.toString() },
+    );
+  return new ClientError(
+    "NO_FEE_NOTE",
+    `the fee has to come from another note than the payment, and ${why === "one-note" ? "this wallet holds one note" : "no other note covers it"}; nothing was sent. Shield or receive a second note that covers ${fee}, or send without a fee`,
+    { why, maxFee: maxFee.toString() },
+  );
 }
 
 const shown = (amount: bigint, token: WalletToken): string =>

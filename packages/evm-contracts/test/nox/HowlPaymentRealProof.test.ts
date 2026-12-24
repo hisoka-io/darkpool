@@ -46,6 +46,8 @@ import {
   deployNoxPaymentStack,
   frameGiven,
   gasFrames,
+  openQuote,
+  signQuote,
 } from "../helpers/noxStack";
 import { unlimitedOutflow } from "../helpers/poolGuards";
 import { PoolWallet, type Proven } from "../helpers/poolWallet";
@@ -73,32 +75,6 @@ const FEE = EXIT_FEE + NETWORK_FEE;
 const FEE_NOTE_VALUE = 1_000n;
 /** A profile figure is rounded up from its trace; one more than this above the trace is stale. */
 const STALE_BPS = 1_500n;
-
-const QUOTE_TYPES = {
-  ExecutionQuote: [
-    { name: "quoteVersion", type: "uint8" },
-    { name: "chainId", type: "uint256" },
-    { name: "entryPoint", type: "address" },
-    { name: "exitAddress", type: "address" },
-    { name: "clientIntentId", type: "bytes32" },
-    { name: "paymentAdapter", type: "address" },
-    { name: "paymentId", type: "bytes32" },
-    { name: "feeAsset", type: "address" },
-    { name: "exitFee", type: "uint256" },
-    { name: "networkFee", type: "uint256" },
-    { name: "paymentGasLimit", type: "uint256" },
-    { name: "actionTarget", type: "address" },
-    { name: "actionCalldataHash", type: "bytes32" },
-    { name: "actionGasLimit", type: "uint256" },
-    { name: "trackedAssetsHash", type: "bytes32" },
-    { name: "maximumTransactionGas", type: "uint256" },
-    { name: "maximumFeePerGas", type: "uint256" },
-    { name: "returnDataLimit", type: "uint256" },
-    { name: "validAfterUnix", type: "uint64" },
-    { name: "validUntilUnix", type: "uint64" },
-    { name: "quoteNonce", type: "uint256" },
-  ],
-};
 
 const b32 = (v: bigint): string => ethers.toBeHex(v, 32);
 
@@ -234,44 +210,19 @@ describe("Howl payment source on the real EntryPoint, adapter and pool", functio
     source.checkAction(action);
     // The fee is proven against a saved root; a quote is signed only once that root exists.
     await wallet.view();
-    const block = await ethers.provider.getBlock("latest");
-    if (block === null) throw new Error("no latest block");
     nonce += 1n;
-    const quote = {
-      quoteVersion: 1,
+    const quote = await openQuote({
+      entryPoint,
       chainId: rp.chainId,
-      entryPoint: await entryPoint.getAddress(),
-      exitAddress: exit.address,
-      clientIntentId: ethers.id(`intent ${nonce}`),
-      paymentAdapter: source.adapter,
-      paymentId: ethers.hexlify(source.paymentId),
-      feeAsset: source.feeAsset,
+      exit: exit.address,
+      intentId: ethers.id(`intent ${nonce}`),
+      nonce,
+      payment: source,
+      action,
       exitFee: EXIT_FEE,
       networkFee: NETWORK_FEE,
-      paymentGasLimit: source.gasLimit,
-      actionTarget: action.target,
-      actionCalldataHash: ethers.keccak256(action.data),
-      actionGasLimit: action.gasLimit,
-      trackedAssetsHash: ethers.keccak256(
-        ethers.AbiCoder.defaultAbiCoder().encode(["address[]"], [[]]),
-      ),
-      maximumTransactionGas: source.gasLimit + action.gasLimit + 600_000n,
-      maximumFeePerGas: ethers.parseUnits("100", "gwei"),
-      returnDataLimit: 256n,
-      validAfterUnix: BigInt(block.timestamp) - 1n,
-      validUntilUnix: BigInt(block.timestamp) + 600n,
-      quoteNonce: nonce,
-    };
-    const signature = await exit.signTypedData(
-      {
-        name: "NoxEntryPoint",
-        version: "1",
-        chainId: quote.chainId,
-        verifyingContract: quote.entryPoint,
-      },
-      QUOTE_TYPES,
-      quote,
-    );
+    });
+    const signature = await signQuote(exit, quote);
     const executionId = await entryPoint.executionId(quote);
     const paymentData = await source.buildPaymentData({
       executionId: ethers.getBytes(executionId),

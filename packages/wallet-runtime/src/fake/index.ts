@@ -16,6 +16,8 @@ import type { PageWallet } from "../client/pageWallet.js";
 import type {
   ActionCall,
   CashedOut,
+  FeeEstimate,
+  PaidFee,
   PendingAction,
   Sent,
   WalletBalance,
@@ -34,6 +36,10 @@ export interface FakeWalletOptions {
   readonly account?: string | null;
   /** The most a cash out pays at once, in whole tokens; above it a day's wait. */
   readonly instant?: number;
+  /** The token exits take their fee in, by symbol; the first one unless set, and null for a wallet without exits. */
+  readonly feeToken?: string | null;
+  /** What an exit asks, in the fee token's smallest unit. */
+  readonly fee?: bigint;
   readonly progress?: (at: WalletProgress) => void;
   /** What the public account holds, by token symbol, in smallest units; without limit unless set. */
   readonly accountHolds?: Readonly<Record<string, bigint>>;
@@ -42,6 +48,7 @@ export interface FakeWalletOptions {
 const ACCOUNT = "0x000000000000000000000000000000000000dEaD";
 const QUEUE_SECONDS = 86_400;
 const LIFETIME_MS = 1_800_000;
+const FEE = 40_000n;
 /** The pool's caps on Sepolia, in whole tokens. */
 const DEPOSIT_CAPS: Readonly<Record<string, string>> = {
   hUSD: "1000",
@@ -67,6 +74,10 @@ const SENTENCES: Partial<Record<ClientErrorCode, string>> = {
     "deposit: your account has too little ETH for the network fee, and nothing was sent",
   INSUFFICIENT_FUNDS: "holding 1.0 hUSD, need 2.0 hUSD",
   ABOVE_LIMIT: "the pool pays out at most 6250.0 hUSD more today",
+  FEE_TOO_HIGH:
+    "transfer: the exit asks more than the 40000 agreed to, and nothing was sent; ask for its fee again",
+  NO_FEE_NOTE:
+    "the fee has to come from another note than the payment, and this wallet holds one note; nothing was sent. Shield or receive a second note that covers it, or send without a fee",
   PROVER:
     "the proof was not made, and nothing was sent (out of memory); try again",
   CHAIN_STATE:
@@ -107,6 +118,8 @@ interface Waiting {
   readonly symbol: string;
   /** What it does to the balance once it lands. */
   readonly by: bigint;
+  /** What the exit takes then; undefined when none was offered a fee. */
+  readonly fee?: bigint;
   readonly status: "waiting" | "landed" | "expired";
 }
 
@@ -147,6 +160,7 @@ const earlier = (txHash: string): ClientError =>
 export class FakeWallet implements PageWallet {
   readonly tokens: readonly WalletToken[];
   readonly spendsBy: "wallet" | "relayer";
+  readonly feeToken: WalletToken | null;
   #account: string | null;
   readonly #holds = new Map<string, bigint>();
   readonly #options: FakeWalletOptions;
@@ -159,7 +173,7 @@ export class FakeWallet implements PageWallet {
       }
     | "open"
     | null = null;
-  #preparing: "restored" | "merging" | "gathering" | null = null;
+  #preparing: "restored" | "merging" | "gathering" | "fee" | null = null;
   /** Addresses given out since one was last paid. */
   #given = 0;
   #waiting: Waiting | null = null;
@@ -168,6 +182,12 @@ export class FakeWallet implements PageWallet {
     this.#options = options;
     this.tokens = options.tokens ?? HOWL_SEPOLIA.tokens;
     this.spendsBy = options.spendsBy ?? "wallet";
+    this.feeToken =
+      options.feeToken === null
+        ? null
+        : options.feeToken === undefined
+          ? (this.tokens[0] ?? null)
+          : this.#token(options.feeToken);
     this.#account = options.account === undefined ? ACCOUNT : options.account;
     for (const t of this.tokens)
       this.#holds.set(t.symbol, options.holds?.[t.symbol] ?? 0n);
@@ -188,7 +208,7 @@ export class FakeWallet implements PageWallet {
   }
 
   /** The next payment or cash out needs steps before it, and says so. */
-  prepare(why: "restored" | "merging" | "gathering"): void {
+  prepare(why: "restored" | "merging" | "gathering" | "fee"): void {
     this.#preparing = why;
   }
 
@@ -268,28 +288,103 @@ export class FakeWallet implements PageWallet {
   }
 
   pay(token: string, amount: bigint, to: string): Promise<Sent> {
-    return this.#send("pay", token, amount, () => {
-      if (!/^hiso1[a-z0-9]{100,}$/.test(to.trim()))
-        throw new ClientError("BAD_INPUT", "that is no payment address");
-      return -amount;
-    });
+    return this.#pay(token, amount, to);
+  }
+
+  #pay(token: string, amount: bigint, to: string, fee?: bigint): Promise<Sent> {
+    return this.#send(
+      "pay",
+      token,
+      amount,
+      () => {
+        if (!/^hiso1[a-z0-9]{100,}$/.test(to.trim()))
+          throw new ClientError("BAD_INPUT", "that is no payment address");
+        return -amount;
+      },
+      fee,
+    );
+  }
+
+  async #cashOut(token: string, amount: bigint, to: string, fee?: bigint) {
+    let recipient = "";
+    const sent = await this.#send(
+      "cashOut",
+      token,
+      amount,
+      () => {
+        if (!isAddress(to.trim()))
+          throw new ClientError("BAD_INPUT", "that is no public address");
+        recipient = getAddress(to.trim());
+        return -amount;
+      },
+      fee,
+    );
+    return { sent, recipient };
   }
 
   async cashOut(token: string, amount: bigint, to: string): Promise<CashedOut> {
-    let recipient = "";
-    const sent = await this.#send("cashOut", token, amount, () => {
-      if (!isAddress(to.trim()))
-        throw new ClientError("BAD_INPUT", "that is no public address");
-      recipient = getAddress(to.trim());
-      return -amount;
-    });
+    const { sent, recipient } = await this.#cashOut(token, amount, to);
+    return { ...sent, ...this.#paidOut(token, amount, recipient) };
+  }
+
+  async estimateFee(): Promise<FeeEstimate> {
+    await this.#pause();
+    this.#failReading();
+    const fee = this.#options.fee ?? FEE;
+    return { token: this.#exitsToken(), fee, max: fee + fee / 4n + 1n };
+  }
+
+  async payWithFee(
+    token: string,
+    amount: bigint,
+    to: string,
+    maxFee: bigint,
+  ): Promise<Sent & PaidFee> {
+    const fee = this.#agreed(maxFee);
+    return { ...(await this.#pay(token, amount, to, fee)), fee };
+  }
+
+  async cashOutWithFee(
+    token: string,
+    amount: bigint,
+    to: string,
+    maxFee: bigint,
+  ): Promise<CashedOut & PaidFee> {
+    const fee = this.#agreed(maxFee);
+    const { sent, recipient } = await this.#cashOut(token, amount, to, fee);
+    return { ...sent, fee, ...this.#paidOut(token, amount, recipient) };
+  }
+
+  #exitsToken(): WalletToken {
+    if (this.feeToken === null)
+      throw new ClientError(
+        "CONFIG",
+        "this wallet was opened without exits that take a fee, and nothing was sent",
+      );
+    return this.feeToken;
+  }
+
+  #agreed(maxFee: bigint): bigint {
+    this.#exitsToken();
+    if (maxFee <= 0n)
+      throw new ClientError("BAD_INPUT", "the amount must be above 0");
+    const fee = this.#options.fee ?? FEE;
+    if (fee > maxFee)
+      throw new ClientError(
+        "FEE_TOO_HIGH",
+        `the exit asks ${fee}, more than the ${maxFee} agreed to, and nothing was sent; ask for its fee again`,
+        { maxFee: maxFee.toString() },
+      );
+    return fee;
+  }
+
+  #paidOut(token: string, amount: bigint, recipient: string) {
     const { address, decimals } = this.#token(token);
     const instant = this.#options.instant ?? 1_250;
     if (amount <= parseUnits(String(instant), decimals))
-      return { ...sent, status: "paid" };
+      return { status: "paid" } as const;
     const releaseAt = BigInt(Math.floor(Date.now() / 1000) + QUEUE_SECONDS);
     return {
-      ...sent,
       status: "queued",
       until: new Date(Number(releaseAt) * 1000),
       payout: {
@@ -300,7 +395,7 @@ export class FakeWallet implements PageWallet {
         value: amount,
         releaseAt,
       },
-    };
+    } as const;
   }
 
   async pending(): Promise<PendingAction | null> {
@@ -308,30 +403,43 @@ export class FakeWallet implements PageWallet {
     this.#failReading();
     const open = this.#waiting;
     if (open === null) return null;
-    const { call, txHash, expiresAt, status } = open;
+    const { call, txHash, expiresAt, status, fee } = open;
     if (status === "waiting") return { call, txHash, status, expiresAt };
     this.#waiting = null;
     if (status === "expired") return { call, txHash, status };
-    this.#add(open.symbol, open.by);
-    return { call, txHash, status, payout: null };
+    this.#land(open);
+    return {
+      call,
+      txHash,
+      status,
+      payout: null,
+      ...(fee === undefined ? {} : { fee }),
+    };
   }
 
   async sendPending(): Promise<Sent> {
     const open = this.#waiting;
     if (open === null)
       throw new ClientError("CHAIN_STATE", "no action is waiting");
-    if (this.#account === null) throw told("NO_ACCOUNT");
+    if (this.#account === null && open.fee === undefined)
+      throw told("NO_ACCOUNT");
     if (open.status !== "waiting") {
       this.#waiting = null;
       if (open.status === "expired")
         throw new ClientError("CHAIN_STATE", "no action is waiting");
-      this.#add(open.symbol, open.by);
+      this.#land(open);
       throw earlier(open.txHash);
     }
     await this.#step({ step: "confirming", action: "transfer" });
     this.#waiting = null;
-    this.#add(open.symbol, open.by);
+    this.#land(open);
     return { txHash: open.txHash, transactions: 1 };
+  }
+
+  #land({ symbol, by, fee }: Pick<Waiting, "symbol" | "by" | "fee">): void {
+    this.#add(symbol, by);
+    if (fee !== undefined && this.feeToken !== null)
+      this.#add(this.feeToken.symbol, -fee);
   }
 
   #add(symbol: string, by: bigint): void {
@@ -372,12 +480,13 @@ export class FakeWallet implements PageWallet {
     token: string,
     amount: bigint,
     change: (token: WalletToken) => bigint,
+    fee?: bigint,
   ): Promise<Sent> {
     const before = this.#waiting;
     if (!this.#running && before !== null && before.status !== "waiting") {
       this.#waiting = null;
       if (before.status === "landed") {
-        this.#add(before.symbol, before.by);
+        this.#land(before);
         if (before.call === call) throw earlier(before.txHash);
       }
     }
@@ -399,7 +508,7 @@ export class FakeWallet implements PageWallet {
       );
     if (
       this.#account === null &&
-      (call === "shield" || this.spendsBy === "wallet")
+      (call === "shield" || (fee === undefined && this.spendsBy === "wallet"))
     )
       throw told("NO_ACCOUNT");
     this.#running = true;
@@ -409,7 +518,12 @@ export class FakeWallet implements PageWallet {
         throw new ClientError("BAD_INPUT", "the amount must be above 0");
       const by = change(t);
       const held = this.#holds.get(t.symbol) ?? 0n;
-      if (held + by < 0n)
+      const of = this.feeToken;
+      const inFee = of === null ? 0n : (this.#holds.get(of.symbol) ?? 0n);
+      if (
+        held + by < 0n ||
+        (fee !== undefined && inFee + (of === t ? by : 0n) < fee)
+      )
         throw new ClientError(
           "INSUFFICIENT_FUNDS",
           `the wallet holds less ${t.symbol} than that`,
@@ -417,6 +531,7 @@ export class FakeWallet implements PageWallet {
         );
       const action = ACTIONS[call];
       const { spendsBy } = this;
+      const sender = fee === undefined ? spendsBy : "exit";
       await this.#step({ step: "reading" });
       if (call === "shield") await this.#step({ step: "approving" });
       const why = call === "shield" ? null : this.#preparing;
@@ -425,7 +540,7 @@ export class FakeWallet implements PageWallet {
         await this.#step({ step: "preparing", why });
         await this.#step({ step: "saving-root" });
         const step =
-          why === "restored"
+          why === "restored" || why === "fee"
             ? "split"
             : why === "merging"
               ? "join"
@@ -435,10 +550,12 @@ export class FakeWallet implements PageWallet {
         await this.#step({ step: "confirming", action: step });
       }
       await this.#step({ step: "proving", action });
+      if (fee !== undefined && of !== null)
+        await this.#step({ step: "fee", token: of.address, amount: fee });
       await this.#step({
         step: "sending",
         action,
-        by: call === "shield" ? "wallet" : spendsBy,
+        by: call === "shield" ? "wallet" : sender,
       });
       const next = this.#next;
       this.#next = null;
@@ -451,6 +568,7 @@ export class FakeWallet implements PageWallet {
           expiresAt,
           symbol: t.symbol,
           by,
+          ...(fee === undefined ? {} : { fee }),
           status: "waiting",
         };
         throw new ClientError(
@@ -461,7 +579,11 @@ export class FakeWallet implements PageWallet {
       }
       if (next !== null) throw told(next.code, next.context);
       await this.#step({ step: "confirming", action });
-      this.#add(t.symbol, by);
+      this.#land({
+        symbol: t.symbol,
+        by,
+        ...(fee === undefined ? {} : { fee }),
+      });
       return {
         txHash,
         transactions: call === "shield" ? 2 : why === null ? 1 : 4,

@@ -41,8 +41,8 @@ doubled. The traced figures are in `HOWL_PAYMENT_PROFILE`; `test/nox/HowlPayment
 
 `packages/evm-contracts/test/nox/run_mixnet_e2e.sh` runs the path through a local Nox mesh. It needs a checkout or
 built binaries of [nox](https://github.com/hisoka-io/nox) and a checkout of
-[nox-sdk](https://github.com/hisoka-io/nox-sdk). Bringing the paid path into the wallet client of
-`@hisoka/wallet-runtime` is the next milestone.
+[nox-sdk](https://github.com/hisoka-io/nox-sdk). The wallet client of `@hisoka/wallet-runtime` takes this path when a
+call names a fee (`payWithFee`, `cashOutWithFee`); `howlTreeOutgrew` tells it when a payment needs a new quote.
 
 ## Checks
 

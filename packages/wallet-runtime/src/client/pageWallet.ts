@@ -4,12 +4,13 @@ import { HEARTBEAT, link, type Port } from "./link.js";
 import { sendFrom } from "./sendFrom.js";
 import type {
   CashedOut,
+  FeeEstimate,
+  PaidFee,
   PendingAction,
   Sent,
   WalletBalance,
   WalletCalls,
   WalletProgress,
-  WalletToken,
 } from "./wallet.js";
 
 /** What the page needs of a `Worker`. */
@@ -110,14 +111,15 @@ export async function openPageWallet(
     if (turn === connects) account = connected;
   };
   try {
-    const { tokens, spendsBy } = (await wallet.ask("open", phrase)) as {
-      tokens: readonly WalletToken[];
-      spendsBy: WalletCalls["spendsBy"];
-    };
+    const { tokens, spendsBy, feeToken } = (await wallet.ask(
+      "open",
+      phrase,
+    )) as Pick<WalletCalls, "tokens" | "spendsBy" | "feeToken">;
     if (options.signer !== undefined) await connect(options.signer);
     return {
       tokens,
       spendsBy,
+      feeToken,
       get account() {
         return account;
       },
@@ -130,6 +132,16 @@ export async function openPageWallet(
         wallet.ask("pay", token, amount, to) as Promise<Sent>,
       cashOut: (token, amount, to) =>
         wallet.ask("cashOut", token, amount, to) as Promise<CashedOut>,
+      estimateFee: (call) =>
+        wallet.ask("estimateFee", call) as Promise<FeeEstimate>,
+      payWithFee: (token, amount, to, maxFee) =>
+        wallet.ask("payWithFee", token, amount, to, maxFee) as Promise<
+          Sent & PaidFee
+        >,
+      cashOutWithFee: (token, amount, to, maxFee) =>
+        wallet.ask("cashOutWithFee", token, amount, to, maxFee) as Promise<
+          CashedOut & PaidFee
+        >,
       pending: () => wallet.ask("pending") as Promise<PendingAction | null>,
       sendPending: () => wallet.ask("sendPending") as Promise<Sent>,
       close: async () => {

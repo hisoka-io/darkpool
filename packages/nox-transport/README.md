@@ -160,6 +160,31 @@ worker.postMessage({ to: "new-lookup-key" });
 | `status`, `subscribe` | what to show, below                                                                                                                                                                      |
 | `close()`             | ends everything. To flip the switch, close and open again in the other mode                                                                                                              |
 
+## Paying an exit
+
+`meshExits` hands the wallet the mesh's paid exits: a payment or a cash out is then landed by an exit that a note of the
+wallet pays. The page brings `@hisoka-io/nox-client`, connects its client where the wallet runs, and passes the route to
+`openBrowserWallet`; `wallet.payWithFee` and `wallet.cashOutWithFee` use it.
+
+```js
+import { executePaid, NoxClient, rpcChainReader } from "@hisoka-io/nox-client";
+import { meshExits } from "@hisoka/nox-transport/paid"; // without the transport, for a worker
+
+const paid = {
+  exits: meshExits({
+    executePaid,
+    client: await NoxClient.connect(mesh),
+    chainId: network.config.chainId,
+    entryPoint, // the NoxEntryPoint of this pool's deployment
+    preflight: rpcChainReader((method, params) =>
+      nodes[0].send(method, params),
+    ),
+  }),
+  adapter, // the pool's HowlPaymentAdapter
+  feeToken, // one of the wallet's tokens
+};
+```
+
 ## Rules it keeps
 
 - On, no request ever leaves by the page's own `fetch`, whatever fails. Going direct is a new `openTransport` that the visitor chose.

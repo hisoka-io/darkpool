@@ -21,6 +21,8 @@ export const CLIENT_ERROR_CODES = [
   "EARLIER_LANDED",
   "NOTE_SPENT",
   "NO_GAS",
+  "FEE_TOO_HIGH",
+  "NO_FEE_NOTE",
   "PROVER",
 ] as const;
 
@@ -36,7 +38,9 @@ export type ClientErrorCode = (typeof CLIENT_ERROR_CODES)[number];
  *  `UNCONFIRMED`: the action was sent and its result is not known yet. `NO_ACCOUNT`: the wallet has no public account to
  *  send from. `DECLINED`: the user declined the transaction, and nothing was sent. `ABOVE_LIMIT`: the pool takes or pays
  *  out less than that. `EARLIER_LANDED`: an action whose result was unknown has landed, so a repeat was held back.
- *  `NOTE_SPENT`: another action spent the note, so this one can no longer land. `NO_GAS`: the public account cannot pay the fee. `PROVER`: the proof was not made, and nothing was sent. */
+ *  `NOTE_SPENT`: another action spent the note, so this one can no longer land. `NO_GAS`: the public account cannot pay the fee. `FEE_TOO_HIGH`: an exit asks more than the
+ *  fee agreed to, and nothing was sent. `NO_FEE_NOTE`: the wallet holds no second note that covers the fee, and nothing
+ *  was sent. `PROVER`: the proof was not made, and nothing was sent. */
 export class ClientError extends Error {
   readonly code: ClientErrorCode;
   readonly context: Readonly<Record<string, string>>;

@@ -3,7 +3,7 @@
 import { getAddress, Interface, ZeroAddress } from "ethers";
 import { DARK_POOL_INTERFACE, EVENT_TOPICS } from "../abi.js";
 import { POOL_STATEMENTS } from "../submit/poolCall.js";
-import type { Landing, OpenAction, QueuedPayout } from "./rows.js";
+import type { FeePayment, Landing, OpenAction, QueuedPayout } from "./rows.js";
 
 /** A log row with the transaction it came in. */
 export interface PlacedLog {
@@ -123,10 +123,17 @@ export function landingIn(
         action.recipient === null
           ? null
           : payoutIn(rows, action, action.recipient, pool, queue),
+      ...(action.fee === undefined ? {} : { fee: feeIn(action.fee, own) }),
     };
   }
   return taken;
 }
+
+/** The fee this transaction took from the wallet's note: the quote whose change leaf it inserted, or 0. */
+const feeIn = ({ quotes }: FeePayment, own: readonly PlacedLog[]): bigint => {
+  const leaves = new Set(own.map((l) => outputIn(l)?.[0]));
+  return quotes.find(({ change }) => leaves.has(change))?.fee ?? 0n;
+};
 
 export const isTaken = (seen: Landing | TakenBy | null): seen is TakenBy =>
   seen !== null && "takenBy" in seen;
