@@ -43,7 +43,9 @@ first written for (`note/grumpkin.ts`, FROST-GRUMPKIN-POSEIDON2-v1).
   `psi` (hence distinct CEKs), not merely distinct ephemeral scalars.
 - **The compliance key arrives with a proof.** Every circuit refuses a compliance key outside the subgroup, so the
   pool takes a key at `initialize` and `rotateComplianceKey` only with a Groth16 proof of the `compliance_key`
-  statement (two words, the key itself): the key has order `n`. The pool also checks the curve equation.
+  statement (two words, the key itself): the key has order `n`. The pool also checks the curve equation. The
+  verifier of that statement sits in the pool's verifier slot 7 and, until the kernel freeze, is replaced through the
+  verifier registry like a circuit verifier (`docs/design/kernel.md` section 1).
 
 | key   | holder                                     | public form    | used for                                          |
 | ----- | ------------------------------------------ | -------------- | ------------------------------------------------- |

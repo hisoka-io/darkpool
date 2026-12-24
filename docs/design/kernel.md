@@ -19,8 +19,9 @@ a statement length.
 | 2   | transfer                   | 26                      | no   | keystore window only              |
 | 3   | join                       | 16                      | no   | keystore window only              |
 | 4   | split                      | 22                      | no   | keystore window only              |
-| 5   | posting                    | reserved, no length yet |      |                                   |
-| 6   | dual proof for large exits | reserved, no length yet |      |                                   |
+| 5   | posting                    | 10                      | no   | none                              |
+| 6   | dual proof for large exits | 1                       | no   | none                              |
+| 7   | compliance key proof       | 2                       | no   | none (no entrypoint takes it)     |
 | 8   | rule deposit               | 12                      | no   | none                              |
 | 9   | rule withdraw              | 18                      | yes  | 15 minutes, never after the block |
 | 10  | rule transfer              | 26                      | no   | 15 minutes                        |
@@ -40,6 +41,27 @@ take no verifier (`UnknownCircuitId`) and read as zero through `verifier(id)`.
 it (`ProofTimeOutsideWindow`). Inside a rule circuit, then, an "after T" check on `now` never opens early, and a
 "before T" check reads a time within 15 minutes of the block. Plain spends keep the keystore window alone (6 h back,
 15 minutes ahead), so a slow relay path stays usable for them.
+
+**The compliance key proof's slot.** Id 7 holds the verifier of the `compliance_key` statement `[x, y]`, which the
+pool asks at `initialize` and at every `rotateComplianceKey` (`docs/design/note-format.md` section 2). No entrypoint
+takes the id, so no bound hash names it and no note is spent or minted under it. `initialize` fills the slot from
+`InitParams.complianceKeyVerifier`, the registry records that verifier in its genesis (`bindPool` refuses a registry
+that does not, `PoolSlotMismatch`), and `complianceKeyVerifier()` reads the slot. Until the kernel freeze a replacement
+takes the path of every circuit verifier: the governor registers it with a valid proof of a key, the registry checks
+the two-word statement length and the two tampered copies and records its code hash, and the governor activates it,
+each call after the Timelock's delay. After the freeze the slot takes no registration and no activation (section 12).
+No instant power reaches the slot:
+
+- nobody removes its live entry (`KeyProofVerifierProtected`), so the registry never puts the held-shut verifier there;
+- a standby of it is removed by the governor alone (`NotGovernor` for the guardian);
+- the council cannot suspend it (`NotExitCircuit`, in the registry and in the pool).
+
+Only the governor's delayed replacement changes which verifier a rotation asks. The registration test shows that a
+verifier accepts one proof of one key and refuses two tampered copies, never that it accepts every valid key, so the
+choice of the replacement is the governor's, as it is for a circuit verifier. A rotation fails by its verifier's
+answer: `InvalidComplianceKeyProof` when the verifier answers false, the verifier's own revert when it reverts, and
+`ComplianceKeyVerifierUnset` on an empty slot, which no call produces on a pool deployed with this slot. Deposits,
+spends and exits never read the slot.
 
 **Rule slots start empty.** The registry activates a rule verifier other than the rule withdraw only once the rule
 withdraw is live (`RuleExitNotLive`), and the live verifier of an exit id is never removed, so a rule note always has
@@ -138,14 +160,13 @@ therefore exits after the overlap ends, also through the hatch during a soft pau
 current key (`HatchRotation` test, real proofs). A rotation is allowed during a pause.
 
 **Exit ids.** Every circuit id is below 16 and the suspension mask is 16 bits, so every exit id the registry can name
-fits the mask; no id is added after the freeze. Ids 5 (posting), 6 (dual proof) and 13 (rule posting) have no
-statement length, so they take no verifier after the freeze either: the freeze checklist has each of them filled or
-recorded as abandoned.
+fits the mask; no id is added after the freeze. Id 13 (rule posting) has no statement length, so it takes no verifier
+after the freeze either: the freeze checklist has it filled or recorded as abandoned.
 
 ## 9. Dual-proof slot for large exits (reserved)
 
-Id 6 is reserved with no statement length, so no verifier can take it before its statement is fixed. When built, the
-gate works as follows:
+Id 6 takes a statement of one word and starts empty (`EMPTY_AT_GENESIS`): governance installs a second proof system's
+verifier there through the registry. The gate works as follows:
 
 - The second proof's statement is one word, `keccak256(abi.encode(circuitId, publicInputs)) mod p` of the withdraw it
   backs, so any second proof system can attest any withdraw shape.
@@ -203,3 +224,11 @@ After `freezeKernel` the verifier registry still registers and activates verifie
 on the registry at least 30 days earlier (`POST_FREEZE_MIN_DELAY`). Settlement modules follow the same notice. A rule
 verifier can therefore join its reserved slot after the freeze, and a reserved id with no statement length stays
 refused.
+
+The compliance key proof's verifier (id 7) is the exception: the verifier live at the freeze stays. Before the freeze
+the governor replaces it through the registry, and an implementation upgrade could change it too. After the freeze the
+upgrade is refused (`KernelUpgradesFrozen`) and the registry refuses a registration and an activation for the slot
+(`KeyProofSlotFrozen`), announced or not, so a rotation keeps asking that verifier (`KeyProofSlot` test, "after the
+kernel freeze"). Its live entry stays out of reach of a removal and a suspension, and the governor still removes a
+standby left from before. `rotateComplianceKey` itself keeps its role (`UPGRADER_ROLE`, the Timelock) and its overlap
+rule.

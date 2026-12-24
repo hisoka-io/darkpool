@@ -43,6 +43,13 @@ that shape a deployment.
 - The circuit verifiers come from `contracts/libraries/CircuitIds.sol` (`scripts/circuit-table.ts`): every id with a
   statement length is a circuit; each plain circuit gets its generated verifier, and each rule id starts held shut.
   The script compares the table with the deployed registry's own answers for every id before it goes on.
+- The compliance key proof's verifier is a row of that table (`CIRCUIT_COMPLIANCE_KEY`, id 7, two words). The script
+  deploys the generated `ComplianceKeyVerifier`, lists it in the registry's genesis with its key hash, passes it to
+  the pool as `InitParams.complianceKeyVerifier`, and verifies that the pool's slot, `complianceKeyVerifier()` and
+  the registry's live entry name the same address. The opening batch carries no call for it: the slot is live from
+  `initialize`. Until the kernel freeze a later replacement is a `register` and an `activate` on the registry through
+  the Timelock; after the freeze the verifier live then stays. The guardian cannot remove its entries and the council
+  cannot suspend it (`docs/design/kernel.md` sections 1 and 12).
 - The pool spends through a `Keystore` on its two generated verifiers. A `SeededKeystore` starts from the root the
   live keystore holds and becomes the registry's standby, the only keystore the security council can fail over to;
   the governance batch sets it as refreshable. The verifier registry fails the pool over to a standby that continues
