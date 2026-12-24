@@ -92,7 +92,8 @@ names a plain address or, for a smart account, binds that intent.
 
 **Refusals carry their answer.** A refused payout reverts with the asset, the room left and the next window's start
 (`DailyOutflowLimitReached`, `InstantOutflowSpent`). Wallets read the same numbers before they submit, through
-`outflowRemaining(asset)`.
+`outflowRemaining(asset)`, and read a booked payout's id, value and release time from the withdraw's receipt
+(`PayoutBooked`).
 
 **Under a soft pause or a freeze** the hatch meter applies as well: an exit then passes both meters.
 

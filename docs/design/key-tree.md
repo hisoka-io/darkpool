@@ -480,7 +480,9 @@ the members find the payment under `V_d.x` with the group's address viewing key.
 runs FROST with the challenge over `AK_d` (`groupSpendSigningMessage`); the coordinator adds `e * ra_d` to the
 aggregate and checks the result under `AK_d` (`groupSpendSignature`) before it reaches the prover. Each signer derives
 `m` from the transaction it approves (nullifiers, outputs, recipient), never from the coordinator, or a coordinator
-could turn a quorum's approval of one spend into another. The proof carries
+could turn a quorum's approval of one spend into another. It also takes the threshold and the member ids from its own
+group record: `signShare` refuses a commitment list with an id outside the group, with fewer members than the
+threshold, or with a commitment that is no valid group element, and leaves its nonces unused. The proof carries
 `nk_g + rn_d` as the nullifier scalar, which every member derives from `s_g`. Fewer than a quorum, or shares of another
 group, give an aggregate that fails this check (`BAD_SIGNATURE`).
 
