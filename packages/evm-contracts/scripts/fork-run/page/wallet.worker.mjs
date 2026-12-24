@@ -1,7 +1,6 @@
 // The wallet's own thread on the fork run's page: the browser wallet on the local pool the page was built for, proving
-// with BrowserProver, reading through Raven's node when the page names one. Beside the wallet it keeps what the run
+// with BrowserProver, reading through Raven's node and paying the exits of a Nox mesh when the page names them. Beside the wallet it keeps what the run
 // checks afterwards: every proof as BrowserProver returned it and every exchange with the node.
-import "@hisoka/wallet-runtime/shims";
 import { BrowserProver, parseProverManifest } from "@hisoka/prover/browser";
 import {
   networkFor,
@@ -9,6 +8,9 @@ import {
   serveWallet,
 } from "@hisoka/wallet-runtime/browser";
 import { borrowTransport } from "@hisoka/nox-transport";
+import { meshExits } from "@hisoka/nox-transport/paid";
+import { executePaid, NoxClient, rpcChainReader } from "@hisoka-io/nox-client";
+import initNox, * as noxWasm from "@hisoka-io/nox-wasm";
 import * as ravenWasm from "@hisoka-io/howl-client-wasm-web";
 import { RavenHistorySource } from "@hisoka-io/raven-howl-client";
 
@@ -18,11 +20,15 @@ const proofs = [];
 const exchanges = [];
 const held = [];
 let holding = null;
+/** Whether an exit is being asked and paid now. */
+let paying = false;
 
 const hex = (bytes) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 const sha256 = async (bytes) =>
   hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+
+const MESH_TIMEOUT_MS = 60_000;
 
 const browserProver = new BrowserProver({
   files: `${location.origin}/prover`,
@@ -42,6 +48,8 @@ for (const [call, circuit] of Object.entries(CALLS))
   recording[call] = async (witness) => {
     const start = performance.now();
     const made = await browserProver[call](witness);
+    // PLANT=feeproof: the fee's proof leaves this prover without a trace.
+    if (settings.plant === "feeproof" && paying) return made;
     proofs.push({
       circuit,
       sha256: await sha256(made.proof),
@@ -62,6 +70,40 @@ for (const call of Object.keys(CALLS))
       verified: true,
     };
   };
+
+/** The mesh's paid exits for this wallet: the client runs here, checks the topology against the registry on chain and
+ *  sends its packets from this thread to the entry node. */
+async function paidRoute(mesh, chainId, node) {
+  await initNox({ module_or_path: "/nox/nox_wasm_bg.wasm" });
+  const exits = meshExits({
+    executePaid,
+    client: await NoxClient.connect({
+      seeds: [`${location.origin}/nox`],
+      ethRpcUrl: settings.rpc,
+      registryAddress: mesh.registry,
+      wasm: noxWasm,
+      powDifficulty: 0,
+      timeoutMs: MESH_TIMEOUT_MS,
+    }),
+    chainId,
+    entryPoint: mesh.entryPoint,
+    preflight: rpcChainReader((method, params) => node.send(method, params)),
+  });
+  return {
+    adapter: mesh.adapter,
+    feeToken: mesh.feeToken,
+    exits: {
+      execute: async (order) => {
+        paying = true;
+        try {
+          return await exits.execute(order);
+        } finally {
+          paying = false;
+        }
+      },
+    },
+  };
+}
 
 channel.onmessage = ({ data }) => {
   if (data.name === "hold") holding = data.value;
@@ -86,8 +128,13 @@ serveWallet(async (ask) => {
           onExchange: ({ route, status, bytesUp, bytesDown, ms }) =>
             exchanges.push({ route, status, bytesUp, bytesDown, ms }),
         });
+  const network = networkFor(__HOWL_LOCAL_POOL__);
+  const paid =
+    settings.mesh === null
+      ? undefined
+      : await paidRoute(settings.mesh, network.config.chainId, nodes[0]);
   return openBrowserWallet({
-    network: networkFor(__HOWL_LOCAL_POOL__),
+    network,
     prover: settings.plant === "prover" ? hollow : recording,
     nodes,
     ...(submitter === undefined
@@ -108,6 +155,7 @@ serveWallet(async (ask) => {
           },
         }),
     ...(history === undefined ? {} : { history }),
+    ...(paid === undefined ? {} : { paid }),
     ...ask,
   });
 }, self);

@@ -14,36 +14,43 @@
 #   relayer      packages/relayer on chain id 31337
 #   mesh         Nox's paid route over the pool, three Nox nodes with an exit registered on it, one read through them
 #   browser      Chromium with the page wallet and the browser prover: two visitors, a shield, a private send and a
-#                withdraw through the relayer, every sync once from plain logs and once through Raven, each wallet
-#                restored from its phrase in a clean context; then a false amount, root and nullifier and an exact
-#                repeat, through the relayer and mined on the pool
-#   paid-send    a private send through the mesh with its fee paid from a note: the paid mesh suite's own case
-#                (test/nox/NoxMixnetE2E.test.ts) on this pool. NOT RUN, by name, in a checkout without that suite
-#   wallets      scripts/rehearse-local-wallets.ts: a Kage swap, a 2-of-3 group, a compliance key change
+#                withdraw through the relayer, every sync once from plain logs and once through Raven; a false amount,
+#                root and nullifier and an exact repeat, through the relayer and mined on the pool; a private send
+#                through the mesh, from the wallet's own client in the page, its fee paid from a note; then each
+#                wallet restored from its phrase in a clean context
+#   paid-send    the paid send as the chain shows it
+#   wallets      scripts/rehearse-local-wallets.ts: a Kage swap on an encoded order, a 2-of-3 group, a compliance key
+#                change
 #   restore      the scripted payee's, traders' and solver's phrases, each opened in a clean browser context
 #   accounting   the pool's token balances against the notes its compliance keys open, the escrows and the exit queue
 #   report       <out dir>/fork-run.json
 #
-# Each step prints PASS or FAIL with its name; the run stops at the first FAIL. Last line: FORK RUN PASSED,
-# FORK RUN PASSED WITHOUT: <steps this checkout cannot run>, or FORK RUN FAILED: <step>.
+# The page reaches the mesh's entry node over plain HTTP on this machine. The Nox transport's own switch stays off: its
+# worker finds nodes from a list built into it, so a mesh of this machine is none it knows.
+#
+# Each step prints PASS or FAIL with its name; the run stops at the first FAIL. Last line: FORK RUN PASSED, or
+# FORK RUN FAILED: <step>.
 #
 # Usage: scripts/rehearse-sepolia-fork.sh <out dir>
 # Env, required:
-#   HOWL_CIRCUITS_DIR   the circuits package that holds the proving keys the committed verifiers check
-#   HOWL_CIRCOM_PROVER  the native prover binary (the Safes' and the scripted wallets' proofs; never the page's)
-#   PROVER_SITE         the folder packages/prover/scripts/browser-site.mjs wrote from those keys
+#   PROVER_SITE         the folder packages/prover/scripts/browser-site.mjs wrote from the proving keys
 #   HOWL_NODE_BIN       a release build of Raven's howl-node
 #   RAVEN_HOWL_DIR      Raven's adapters/howl-node folder, with sdk/dist and client-wasm/pkg-web built
 #   CHROMIUM            a Chromium binary
 #   NOX_BIN_DIR         a folder with release builds of nox and nox_paid_mesh_server
 #   NOX_SDK_DIR         a nox-sdk checkout with packages/nox-client built
+#   NOX_WASM_DIR        the web build of that checkout's packages/nox-wasm (wasm-pack build --target web)
 # Env, optional:
+#   HOWL_CIRCUITS_DIR   the circuits package that holds the proving keys the committed verifiers check (this checkout's)
+#   HOWL_CIRCOM_PROVER  the native prover, for the scripted wallets' proofs and never the page's
+#                       (.tools/howl-circom-prover of that package)
 #   FORK_URLS       public Sepolia endpoints that serve old state, tried in order
 #   PORT_BASE       first of 20 ports (19280): anvil, page, relayer, Raven, then spares
 #   MESH_PORT_BASE  first port of the Nox mesh (18800); its price oracle listens 90 above
 #   NODE_BIN_DIR    a Node 20-22 bin directory, put first on PATH
-#   PLANT           raven | verifier | prover | native | mesh | balance: plants one silent fallback, a mesh with its
-#                   middle node down or a wrong total, which the run must answer with FAIL at the step that guards it
+#   PLANT           raven | verifier | prover | native | mesh | relayed | feeproof | balance: plants one silent
+#                   fallback, a mesh with its middle node down, a fee proof of unknown origin or a wrong total, which
+#                   the run must answer with FAIL at the step that guards it
 #   KEEP            1 leaves the chain and the services running after the run
 # The steps and their logs, the deployment record and the run's throwaway keys stay in <out dir>/work-<UTC>/.
 
@@ -51,8 +58,8 @@ set -euo pipefail
 
 usage="usage: rehearse-sepolia-fork.sh <out dir>"
 OUT_ARG="${1:?$usage}"
-: "${HOWL_CIRCUITS_DIR:?}" "${HOWL_CIRCOM_PROVER:?}" "${PROVER_SITE:?}" "${HOWL_NODE_BIN:?}" "${RAVEN_HOWL_DIR:?}" "${CHROMIUM:?}"
-: "${NOX_BIN_DIR:?}" "${NOX_SDK_DIR:?}"
+: "${PROVER_SITE:?}" "${HOWL_NODE_BIN:?}" "${RAVEN_HOWL_DIR:?}" "${CHROMIUM:?}"
+: "${NOX_BIN_DIR:?}" "${NOX_SDK_DIR:?}" "${NOX_WASM_DIR:?}"
 FORK_URLS="${FORK_URLS:-https://rpc.sepolia.ethpandaops.io https://gateway.tenderly.co/public/sepolia}"
 PORT_BASE="${PORT_BASE:-19280}"
 MESH_PORT_BASE="${MESH_PORT_BASE:-18800}"
@@ -70,13 +77,12 @@ NATIVE_PRICE_E8=200000000000
 FEE_ASSET_PRICE_E8=100000000
 # The exit's gas money, 10 ETH.
 EXIT_BALANCE=0x8ac7230489e80000
-# Returned by a step this checkout cannot run; the step leaves its reason in $WORK/not-run/<step>.
-NOT_RUN_RC=77
 
 mkdir -p "$OUT_ARG"
 OUT_DIR="$(cd "$OUT_ARG" && pwd)"
 cd "$(dirname "$0")/.."
-PKG_DIR="$(pwd)"
+HOWL_CIRCUITS_DIR="${HOWL_CIRCUITS_DIR:-$(cd ../circuits-circom && pwd)}"
+HOWL_CIRCOM_PROVER="${HOWL_CIRCOM_PROVER:-${HOWL_CIRCUITS_DIR}/.tools/howl-circom-prover}"
 if [ -n "${NODE_BIN_DIR:-}" ]; then
   export PATH="${NODE_BIN_DIR}:${PATH}"
 fi
@@ -92,7 +98,7 @@ RELAYER_URL="http://127.0.0.1:${RELAYER_PORT}"
 RAVEN_URL="http://127.0.0.1:${RAVEN_PORT}"
 
 WORK="${OUT_DIR}/work-$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$WORK/deployments" "$WORK/logs" "$WORK/pids" "$WORK/not-run"
+mkdir -p "$WORK/deployments" "$WORK/logs" "$WORK/pids"
 chmod 700 "$WORK"
 STATE="$WORK/state.env"
 STEPS="$WORK/steps.jsonl"
@@ -167,7 +173,6 @@ hh() {
 }
 
 FAILED=""
-NOT_RUN=()
 # run_step <name> <function> [always]: the function runs in a shell of its own that stops at its first failing
 # command. After a FAIL only a step marked `always` still runs.
 run_step() {
@@ -189,17 +194,12 @@ run_step() {
   set -e
   jq -cn --arg n "$name" --argjson rc "$rc" --arg began "$began" --arg ended "$(date +%s.%N)" \
     --arg from "$from" --arg to "$(load)" --argjson first "$first" --argjson last "$(head_block)" \
-    --argjson notRun "$NOT_RUN_RC" --arg why "$(cat "$WORK/not-run/${name}" 2>/dev/null || true)" \
-    '{step: $n, result: (if $rc == 0 then "PASS" elif $rc == $notRun then "NOT RUN" else "FAIL" end),
+    '{step: $n, result: (if $rc == 0 then "PASS" else "FAIL" end),
       seconds: (($ended | tonumber) - ($began | tonumber) | . * 10 | round / 10), loadAtStart: $from, loadAtEnd: $to}
-     + (if $first != null and $last != null then {blocks: {after: $first, through: $last}} else {} end)
-     + (if $rc == $notRun then {reason: $why} else {} end)' \
+     + (if $first != null and $last != null then {blocks: {after: $first, through: $last}} else {} end)' \
     >>"$STEPS"
   if [ "$rc" -eq 0 ]; then
     echo "PASS ${name}"
-  elif [ "$rc" -eq "$NOT_RUN_RC" ]; then
-    echo "NOT RUN ${name}: $(cat "$WORK/not-run/${name}")"
-    NOT_RUN+=("$name")
   else
     echo "FAIL ${name} (log: $WORK/logs/${name}.log)"
     FAILED="${FAILED:-$name}"
@@ -239,11 +239,12 @@ step_tools() {
     [ -x "$NOX_BIN_DIR/$tool" ] || fail "NOX_BIN_DIR holds no ${tool}"
   done
   [ -f "$NOX_SDK_DIR/packages/nox-client/dist/index.js" ] || fail "NOX_SDK_DIR holds no built nox-client"
+  [ -f "$NOX_WASM_DIR/nox_wasm_bg.wasm" ] || fail "NOX_WASM_DIR holds no web build of nox-wasm"
   [ -f "$HOWL_CIRCUITS_DIR/keys/manifest.json" ] || fail "HOWL_CIRCUITS_DIR holds no keys/manifest.json"
   [ -f "$PROVER_SITE/manifest.json" ] || fail "PROVER_SITE holds no manifest.json"
   [ -f "$RAVEN_HOWL_DIR/sdk/dist/index.js" ] || fail "RAVEN_HOWL_DIR holds no built sdk"
   [ -f "$RAVEN_HOWL_DIR/client-wasm/pkg-web/howl_client_wasm_bg.wasm" ] || fail "RAVEN_HOWL_DIR holds no web wasm"
-  for tool in prover wallets wallet-runtime nox-transport relayer; do
+  for tool in prover wallets adaptors wallet-runtime nox-transport relayer; do
     [ -d "../${tool}/dist" ] || fail "packages/${tool} is not built"
   done
   local port
@@ -264,18 +265,23 @@ step_tools() {
     --arg chromium "$("$CHROMIUM" --version 2>/dev/null || echo unknown)" \
     --arg howlNode "$(sha "$HOWL_NODE_BIN")" \
     --arg ravenRev "$(git -C "$RAVEN_HOWL_DIR" rev-parse HEAD 2>/dev/null || echo unknown)" \
+    --arg ravenHowlRev "$(git -C "$RAVEN_HOWL_DIR/../howl" rev-parse HEAD 2>/dev/null || echo unknown)" \
     --arg nativeProver "$(sha "$(realpath "$HOWL_CIRCOM_PROVER")")" \
     --arg nox "$(sha "$NOX_BIN_DIR/nox")" --arg noxMesh "$(sha "$NOX_BIN_DIR/nox_paid_mesh_server")" \
     --arg noxVersion "$("$NOX_BIN_DIR/nox" --version 2>/dev/null | head -1 || echo unknown)" \
+    --arg noxWasm "$(sha "$NOX_WASM_DIR/nox_wasm_bg.wasm")" \
+    --arg ravenWasm "$(sha "$RAVEN_HOWL_DIR/client-wasm/pkg-web/howl_client_wasm_bg.wasm")" \
+    --arg ravenSdk "$(jq -r '.version' "$RAVEN_HOWL_DIR/sdk/package.json")" \
     --arg noxSdk "$(jq -r '.version' "$NOX_SDK_DIR/packages/nox-client/package.json")" \
     --arg keys "$(sha "$HOWL_CIRCUITS_DIR/keys/manifest.json")" \
     --arg site "$(sha "$PROVER_SITE/manifest.json")" \
     --arg checkout "$(git rev-parse HEAD)" \
     --arg dirty "$(git status --porcelain | wc -l)" \
     '{anvil: $anvil, cast: $cast, node: $node, chromium: $chromium,
-      howlNode: {sha256: $howlNode, ravenCommit: $ravenRev},
+      raven: {commit: $ravenRev, howlCommit: $ravenHowlRev, howlNodeSha256: $howlNode, clientPackage: $ravenSdk, clientWasmSha256: $ravenWasm},
       nativeProver: {sha256: $nativeProver}, provingKeysManifestSha256: $keys, proverSiteManifestSha256: $site,
-      nox: {version: $noxVersion, sha256: $nox, paidMeshServerSha256: $noxMesh, clientPackage: $noxSdk},
+      nox: {version: $noxVersion, sha256: $nox, paidMeshServerSha256: $noxMesh, clientPackage: $noxSdk,
+        clientWasmSha256: $noxWasm},
       checkout: {commit: $checkout, changedFiles: ($dirty | tonumber)}}' >"$WORK/versions.json"
   cat "$WORK/versions.json"
 }
@@ -298,12 +304,11 @@ step_fork() {
   put FORK_BLOCK "$block"
   node -e 'process.stdout.write(require("ethers").Wallet.createRandom().mnemonic.phrase)' >"$WORK/mnemonic"
   chmod 600 "$WORK/mnemonic"
-  # --no-storage-caching: nothing of an earlier run is read from the home folder's cache. --steps-tracing: the paid
-  # mesh suite reads opcode traces.
+  # --no-storage-caching: nothing of an earlier run is read from the home folder's cache.
   (
     cd "$CLEAN"
     exec anvil --fork-url "$endpoint" --fork-block-number "$block" --port "$ANVIL_PORT" --chain-id "$CHAIN_ID" \
-      --hardfork prague --steps-tracing --accounts "$ACCOUNTS" --mnemonic "$(cat "$WORK/mnemonic")" \
+      --hardfork prague --accounts "$ACCOUNTS" --mnemonic "$(cat "$WORK/mnemonic")" \
       --retries 10 --fork-retry-backoff 1000 --timeout 60000 --no-storage-caching >"$WORK/logs/anvil.log" 2>&1
   ) &
   echo $! >"$WORK/pids/anvil"
@@ -553,24 +558,9 @@ step_mesh() {
     node scripts/fork-run/mesh-check.mjs "$data/mesh_info.json" "$record" "$WORK/mesh.json"
 }
 
-# The paid mesh suite's case of a private send, by the start of its title.
-PAID_SEND_CASE="a private send the wallet only proved lands"
-
 step_paid_send() {
-  if [ ! -f test/nox/NoxMixnetE2E.test.ts ]; then
-    echo "this checkout has no test/nox/NoxMixnetE2E.test.ts: its wallet cannot prove a fee withdraw" \
-      >"$WORK/not-run/paid-send"
-    exit "$NOT_RUN_RC"
-  fi
-  env -i "${RUN_ENV[@]}" "${NATIVE_ENV[@]}" "NODE_OPTIONS=--import tsx" REQUIRE_NOX_MESH=1 \
-    "MESH_INFO_PATH=${WORK}/mesh/mesh_info.json" "DEPLOYMENT_RECORD_PATH=${WORK}/nox.json" \
-    "NOX_SDK_DIR=${NOX_SDK_DIR}" NOX_E2E_TIMEOUT_MS=120000 \
-    npx hardhat test test/nox/NoxMixnetE2E.test.ts --network "$NETWORK" --no-compile --grep "$PAID_SEND_CASE" |
-    tee "$WORK/paid-send.out"
-  # A title that matches no case would pass with nothing run.
-  grep -Eq "^ +1 passing" "$WORK/paid-send.out" || fail "the suite did not run exactly its private send"
   env -i "${RUN_ENV[@]}" "FORK_RUN_RPC=${RPC}" \
-    node scripts/fork-run/paid-send.mjs "$WORK/nox.json" "$WORK/mesh.json" "$WORK/paid-send.json"
+    node scripts/fork-run/paid-send.mjs "$WORK/nox.json" "$WORK/mesh.json" "$WORK/browser.json" "$WORK/paid-send.json"
 }
 
 token_entry() {
@@ -584,10 +574,12 @@ token_entry() {
 drive() {
   local tokens
   tokens="$(token_entry "$(jq -r '.give' "$WORK/tokens.json")"),$(token_entry "$(jq -r '.want' "$WORK/tokens.json")")"
+  tokens+=",$(token_entry "$(jq -r '.fee' "$WORK/fee-token.json")")"
   env -i "${RUN_ENV[@]}" "HOWL_DEPLOYMENT=${RECORD}" "HOWL_LOCAL_RPC=${RPC}" \
     "HOWL_LOCAL_TOKENS=${tokens}" "PROVER_SITE=${PROVER_SITE}" "RAVEN_HOWL_DIR=${RAVEN_HOWL_DIR}" \
     "CHROMIUM=${CHROMIUM}" "FORK_RUN_RPC=${RPC}" "FORK_RUN_RELAYER=${RELAYER_URL}" "FORK_RUN_RAVEN=${RAVEN_URL}" \
     "FORK_RUN_DEAD_URL=http://127.0.0.1:${DEAD_PORT}" "FORK_RUN_PAGE_PORT=${PAGE_PORT}" \
+    "NOX_SDK_DIR=${NOX_SDK_DIR}" "NOX_WASM_DIR=${NOX_WASM_DIR}" \
     "FORK_RUN_STEPS=${STEPS}" "PLANT=${PLANT}" "$@" node scripts/fork-run/drive.mjs
 }
 
@@ -595,7 +587,8 @@ step_browser() {
   local native=()
   # The native prover is in the driver's reach only when it is planted in the page's place.
   if [ "$PLANT" = "native" ]; then native=("${NATIVE_ENV[@]}"); fi
-  drive "FORK_RUN_OUT=${WORK}/browser.json" "${native[@]}"
+  drive "FORK_RUN_OUT=${WORK}/browser.json" "FORK_RUN_MESH=${WORK}/mesh/mesh_info.json" \
+    "FORK_RUN_NOX_RECORD=${WORK}/nox.json" "${native[@]}"
 }
 
 step_restore() {
@@ -623,17 +616,13 @@ step_wallets() {
   rm -f "$WORK/pids/relayer" "$WORK/pids/mesh.group"
   rpc evm_setIntervalMining 0 >/dev/null
   rpc evm_setAutomine true >/dev/null
-  # The swap's order passes between the two wallets as the script's own wallets pass it.
-  if grep -q "encodeSwapOrder" scripts/rehearse-local-wallets.ts; then
-    put KAGE_ORDER "encoded"
-  else
-    put KAGE_ORDER "passed in the process, as this checkout's rehearsal passes it"
-  fi
   give="$(jq -r '.give' "$WORK/tokens.json")"
   before="$(uint_call "$give" "balanceOf(address)(uint256)" "$POOL")"
   hh scripts/rehearse-local-wallets.ts DEPLOYMENT_FILE="$RECORD" OWNER_KEYS_FILE="$WORK/owner-keys.json" \
     TOKENS_FILE="$WORK/tokens.json" WALLETS_OUT="$WORK/wallets.json" PHRASES_OUT="$WORK/phrases.json" | tee "$WORK/wallets.out"
   grep -q "WALLETS PASSED" "$WORK/wallets.out" || fail "the scripted wallets"
+  [ "$(jq '[.checks[] | select(.label | startswith("the encoded order"))] | length' "$WORK/wallets.json")" -gt 0 ] ||
+    fail "the Kage swap ran without the encoded order's checks"
   after="$(uint_call "$give" "balanceOf(address)(uint256)" "$POOL")"
   jq -n --arg b "$before" --arg a "$after" '{giveBefore: $b, giveAfter: $a}' >"$WORK/wallets-balance.json"
   raven_at_head 120 || fail "Raven's node did not follow the scripted wallets to the head"
@@ -670,9 +659,5 @@ echo "  Work dir: $WORK"
 if [ -n "$FAILED" ]; then
   echo "FORK RUN FAILED: ${FAILED}"
   exit 1
-fi
-if [ "${#NOT_RUN[@]}" -gt 0 ]; then
-  echo "FORK RUN PASSED WITHOUT: ${NOT_RUN[*]}"
-  exit 0
 fi
 echo "FORK RUN PASSED"

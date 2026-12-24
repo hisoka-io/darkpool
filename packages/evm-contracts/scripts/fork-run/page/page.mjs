@@ -1,7 +1,7 @@
 // The page of the fork run: one visitor's wallet in its worker (wallet.worker.mjs), reached through the Nox transport
-// with the switch off, so reads go to the local node and spends to the local relayer when one is named. The driver
+// with the switch off, so reads go to the local node and spends to the local relayer when one is named. A payment with a
+// fee leaves from the worker itself, through the mesh the page is given. The driver
 // (../drive.mjs) calls `forkRun` step by step.
-import "@hisoka/wallet-runtime/shims";
 import { openPageWallet } from "@hisoka/wallet-runtime/page";
 import { lendTransport, openTransport } from "@hisoka/nox-transport";
 import { NonceManager, Wallet } from "ethers";
@@ -33,7 +33,8 @@ const askWorker = (name, value) =>
   });
 
 globalThis.forkRun = {
-  /** setup: { rpc, relayer, raven, chainId, phrase, accountKey, plant } */
+  /** setup: { rpc, relayer, raven, chainId, phrase, accountKey, mesh, plant }; mesh, when the wallet may pay the exits
+   *  of one: { registry, entryPoint, adapter, feeToken } */
   async open(setup) {
     transport = openTransport({
       mode: "direct",
@@ -53,6 +54,8 @@ globalThis.forkRun = {
       name: JSON.stringify({
         channel: name,
         raven: setup.raven,
+        rpc: setup.rpc,
+        mesh: setup.mesh,
         plant: setup.plant,
       }),
     });
@@ -87,9 +90,14 @@ globalThis.forkRun = {
 
   /** One of the wallet's calls; amounts arrive as decimal text. */
   async call(name, ...args) {
-    const amounts = { shield: 1, pay: 1, cashOut: 1 };
+    const amounts = {
+      shield: [1],
+      pay: [1],
+      cashOut: [1],
+      payWithFee: [1, 3],
+    };
     const given = args.map((arg, i) =>
-      i === amounts[name] ? BigInt(arg) : arg,
+      amounts[name]?.includes(i) ? BigInt(arg) : arg,
     );
     const start = performance.now();
     try {

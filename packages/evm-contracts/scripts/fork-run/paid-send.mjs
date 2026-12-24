@@ -1,6 +1,6 @@
-// What the chain shows of the fork run's paid send: one settled execution at the run's EntryPoint, sent by the mesh's
-// exit, which landed a private send and took its fee from a note in the same transaction.
-// Usage: node scripts/fork-run/paid-send.mjs <nox record.json> <mesh.json> <out.json>
+// What the chain shows of the fork run's paid send: one settled execution at the run's EntryPoint, the transaction the
+// page's wallet named, sent by the mesh's exit, which landed a private send and took its fee from a note.
+// Usage: node scripts/fork-run/paid-send.mjs <nox record.json> <mesh.json> <browser.json> <out.json>
 // Env: FORK_RUN_RPC
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,11 +11,11 @@ class PaidSendError extends Error {
   name = "PaidSendError";
 }
 
-const [recordFile, meshFile, out] = process.argv.slice(2);
+const [recordFile, meshFile, browserFile, out] = process.argv.slice(2);
 const rpc = process.env.FORK_RUN_RPC;
-if (!recordFile || !meshFile || !out || !rpc)
+if (!recordFile || !meshFile || !browserFile || !out || !rpc)
   throw new PaidSendError(
-    "usage: FORK_RUN_RPC=<url> paid-send.mjs <nox record.json> <mesh.json> <out.json>",
+    "usage: FORK_RUN_RPC=<url> paid-send.mjs <nox record.json> <mesh.json> <browser.json> <out.json>",
   );
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 const artifacts = join(
@@ -33,6 +33,7 @@ function check(label, got, want) {
 
 const record = read(recordFile);
 const { exit } = read(meshFile);
+const { paidSend } = read(browserFile);
 const { noxEntryPoint, darkPool } = record.contracts;
 const entryPoint = abi("nox/NoxEntryPoint.sol/NoxEntryPoint.json");
 const pool = abi("DarkPool.sol/DarkPool.json");
@@ -46,6 +47,11 @@ try {
   });
   check("executions settled at the run's EntryPoint", settled.length, 1);
   const { args } = entryPoint.parseLog(settled[0]);
+  check(
+    "the settled transaction is the one the page's wallet named",
+    settled[0].transactionHash,
+    paidSend.txHash,
+  );
   const receipt = await chain.getTransactionReceipt(settled[0].transactionHash);
   check("the paid send: status", receipt.status, 1);
   check("the paid send's sender is the mesh's exit", receipt.from, exit);
@@ -66,6 +72,11 @@ try {
   );
   check("payments it made in the pool", count("NewPrivateMemo"), 1);
   check("notes it left as change", count("NewNote"), 2);
+  check(
+    "the exit's and the network's fee are what the wallet's note paid",
+    args.exitFee + args.networkFee,
+    paidSend.fee,
+  );
   writeFileSync(
     out,
     `${JSON.stringify(
@@ -76,7 +87,7 @@ try {
         gasUsed: receipt.gasUsed.toString(),
         exitFee: args.exitFee.toString(),
         networkFee: args.networkFee.toString(),
-        provedBy: "the native prover, in the suite's own wallet",
+        ...paidSend,
       },
       null,
       2,

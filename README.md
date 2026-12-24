@@ -79,6 +79,9 @@ bash scripts/ci/test-package.sh wallets          # one package at its pinned tes
 
 With the keys in place, `packages/evm-contracts/scripts/slice-local.sh` runs one payment end to end on a local chain:
 deploy, shield, send, scan, withdraw and the compliance opening.
+`packages/evm-contracts/scripts/rehearse-sepolia-fork.sh` runs everything on a local fork of Sepolia: the governed
+deployment, two browser wallets that prove in the page, a relayer, private reads through Raven, a payment through a Nox
+mesh, a swap, a group and the pool's books. Its header names the programs it needs.
 
 ## Security
 

@@ -2,13 +2,17 @@
 // its worker proving with the browser prover.
 //   visitors   A and B open their wallets; beside each a twin of the same phrase in a context of its own that reads
 //              plain logs, where the visitor's reads go through Raven's node
-//   shield     A shields from its own account
+//   shield     A shields from its own account, the token it pays with and the one the mesh's exit takes
 //   send       A pays B's fresh address through the relayer
 //   withdraw   B cashes out to a fresh public address through the relayer
-//   restore    both phrases opened once more in clean contexts
 //   relayer-refusals  a withdraw of B's proven and kept back; a false amount, root and nullifier refused by the
-//              relayer with the pool's error, then the honest call lands and an exact repeat is answered
+//              relayer with the pool's error, then the honest call lands and an exact repeat is answered with its
+//              transaction; a second kept withdraw lands from a stranger's account, and its repeat through the
+//              relayer, which never sent it, is refused with the pool's error
 //   pool-refusals     the same on a withdraw of A's without a relayer, each sent to the pool and mined
+//   paid-send  A pays B's fresh address through the Nox mesh: the wallet's own client in A's worker sends the packets
+//              to the mesh's entry node, the exit lands the payment and is paid from another note of A's
+//   restore    both phrases opened once more in clean contexts, after everything above
 //   provenance every proof the pool or its keystore took in these steps left this run's browser prover
 // After every action the acting and the receiving wallet are read both ways and must give one answer, the visitor's
 // served by "raven".
@@ -56,10 +60,21 @@ const STEPS = need("FORK_RUN_STEPS");
 const PLANT = process.env.PLANT ?? "";
 const WALLETS = process.env.FORK_RUN_WALLETS ?? "";
 const RAVEN_DIR = need("RAVEN_HOWL_DIR");
+const NOX_SDK = need("NOX_SDK_DIR");
+const NOX_WASM = need("NOX_WASM_DIR");
 const SITE = need("PROVER_SITE");
 
 /** What the visitors move, in whole tokens of the first token the page was built with. */
-const AMOUNT = { shield: 100n, send: 30n, withdraw: 20n, held: 5n };
+const AMOUNT = {
+  shield: 100n,
+  send: 30n,
+  withdraw: 20n,
+  held: 5n,
+  stranger: 2n,
+  paid: 7n,
+};
+/** What A shields of the token the mesh's exit takes, in whole tokens. */
+const FEE_SHIELD = 1_000n;
 const ETH_FOR_GAS = 10n ** 18n;
 /** How long the two readings of one wallet may take to show the block an action landed in. */
 const SAME_ANSWER_MS = 90_000;
@@ -95,6 +110,7 @@ const { howl } = await import(
     .href
 );
 const { POOL_STATEMENTS } = await import("@hisoka/wallet-runtime");
+const { decodeHowlPayment } = await import("@hisoka/adaptors");
 
 const artifact = (path) =>
   new Interface(
@@ -104,6 +120,7 @@ const artifact = (path) =>
   );
 const poolAbi = artifact("DarkPool.sol/DarkPool.json");
 const keystoreAbi = artifact("keystore/Keystore.sol/Keystore.json");
+const entryPointAbi = artifact("nox/NoxEntryPoint.sol/NoxEntryPoint.json");
 const CHECKPOINT = poolAbi.getFunction("checkpoint").selector;
 const erc20 = new Interface([
   "function balanceOf(address) view returns (uint256)",
@@ -120,6 +137,31 @@ const POOL = getAddress(record.contracts.darkPool);
 const KEYSTORE = getAddress(record.contracts.keystore);
 const [TOKEN] = local.tokens;
 const UNIT = 10n ** BigInt(TOKEN.decimals);
+
+/** The run's Nox mesh and the contracts its paid route goes through, for the steps that send through it. */
+function readMesh() {
+  const mesh = JSON.parse(readFileSync(need("FORK_RUN_MESH"), "utf8"));
+  const { contracts } = JSON.parse(
+    readFileSync(need("FORK_RUN_NOX_RECORD"), "utf8"),
+  );
+  const feeToken = local.tokens.find(
+    (t) => t.address === getAddress(contracts.stakingToken),
+  );
+  if (feeToken === undefined)
+    throw new DriveError("the page was built without the mesh's fee token");
+  return {
+    topology: mesh.topology_urls[0],
+    entry: mesh.entry_url,
+    exit: getAddress(mesh.selected_exit.address),
+    registry: getAddress(contracts.noxRegistry),
+    entryPoint: getAddress(contracts.noxEntryPoint),
+    adapter: getAddress(contracts.howlPaymentAdapter),
+    feeToken,
+  };
+}
+const MESH = WALLETS === "" ? readMesh() : null;
+const FEE_AMOUNT =
+  MESH === null ? 0n : FEE_SHIELD * 10n ** BigInt(MESH.feeToken.decimals);
 const chain = new JsonRpcProvider(RPC, undefined, {
   staticNetwork: true,
   cacheTimeout: -1,
@@ -192,6 +234,10 @@ async function buildPage(outDir) {
       alias: [
         ...howl.resolve.alias,
         {
+          find: "@hisoka/nox-transport/paid",
+          replacement: join(PACKAGES, "nox-transport/dist/paid.js"),
+        },
+        {
           find: "@hisoka/nox-transport",
           replacement: join(PACKAGES, "nox-transport/dist/index.js"),
         },
@@ -203,15 +249,37 @@ async function buildPage(outDir) {
           find: "@hisoka-io/howl-client-wasm-web",
           replacement: pkg("client-wasm/pkg-web/howl_client_wasm.js"),
         },
+        {
+          find: "@hisoka-io/nox-client",
+          replacement: join(NOX_SDK, "packages/nox-client/dist/index.js"),
+        },
+        {
+          find: "@hisoka-io/nox-wasm",
+          replacement: join(NOX_WASM, "nox_wasm.js"),
+        },
       ],
     },
     build: { target: "esnext", outDir, emptyOutDir: true },
   });
 }
 
-/** The page, the prover's files under /prover and Raven's client program, with the two isolation headers. */
+/** The page, the prover's files under /prover, Raven's and Nox's client programs and the mesh's topology, with the two
+ *  isolation headers. The mesh serves its topology without the header a page of another origin needs; the client checks
+ *  it against the registry on chain, whoever hands it over. */
 async function servePages(dist) {
   const asked = [];
+  const programs = {
+    "/raven/howl_client_wasm_bg.wasm": join(
+      RAVEN_DIR,
+      "client-wasm/pkg-web/howl_client_wasm_bg.wasm",
+    ),
+    "/nox/nox_wasm_bg.wasm": join(NOX_WASM, "nox_wasm_bg.wasm"),
+  };
+  const isolated = {
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-embedder-policy": "require-corp",
+    "cache-control": "no-store",
+  };
   const server = createServer((request, response) => {
     const path = normalize(new URL(request.url, "http://x").pathname).replace(
       /^\/$/,
@@ -219,9 +287,19 @@ async function servePages(dist) {
     );
     const file = path.startsWith("/prover/")
       ? join(SITE, path.slice("/prover/".length))
-      : path === "/raven/howl_client_wasm_bg.wasm"
-        ? join(RAVEN_DIR, "client-wasm/pkg-web/howl_client_wasm_bg.wasm")
-        : join(dist, path);
+      : (programs[path] ?? join(dist, path));
+    if (path === "/nox/topology" && MESH !== null) {
+      fetch(MESH.topology)
+        .then((answer) => answer.text())
+        .then(
+          (text) =>
+            response
+              .writeHead(200, { "content-type": TYPES[".json"], ...isolated })
+              .end(text),
+          () => response.writeHead(502).end(),
+        );
+      return;
+    }
     if (path.includes("..") || !existsSync(file) || !statSync(file).isFile()) {
       response.writeHead(404).end();
       return;
@@ -229,9 +307,7 @@ async function servePages(dist) {
     asked.push(path);
     response.writeHead(200, {
       "content-type": TYPES[extname(file)] ?? "application/octet-stream",
-      "cross-origin-opener-policy": "same-origin",
-      "cross-origin-embedder-policy": "require-corp",
-      "cache-control": "no-store",
+      ...isolated,
     });
     createReadStream(file).pipe(response);
   });
@@ -451,8 +527,8 @@ async function sameBothWays(label, visitor, twin, block) {
   return through;
 }
 
-const holds = (balance) =>
-  BigInt(balance.tokens.find((t) => t.address === TOKEN.address).total);
+const holds = (balance, token = TOKEN) =>
+  BigInt(balance.tokens.find((t) => t.address === token.address).total);
 
 /** Records an action the wallet reports as sent and returns its receipt. */
 async function landed(name, visitor, sent, ms) {
@@ -472,6 +548,36 @@ async function landed(name, visitor, sent, ms) {
   return found;
 }
 
+/** The names and proofs of the pool or keystore calls a transaction carries: its own call, or the fee withdraw and the
+ *  paired call inside a payment at the mesh's EntryPoint. */
+function provedCalls(tx) {
+  const read = (abi, data) => {
+    const call = abi.parseTransaction({ data });
+    if (call === null)
+      throw new DriveError(`${tx.hash} carries a call this run cannot read`);
+    return call;
+  };
+  const proofsIn = (call) =>
+    call.fragment.inputs.flatMap((input, i) =>
+      input.type === "bytes" && /proof/i.test(input.name)
+        ? [{ call: call.name, proof: call.args[i] }]
+        : [],
+    );
+  const to = getAddress(tx.to);
+  if (to === POOL || to === KEYSTORE)
+    return proofsIn(read(to === POOL ? poolAbi : keystoreAbi, tx.data));
+  if (to !== MESH.entryPoint)
+    throw new DriveError(
+      `${tx.hash} reached the pool through ${to}, which this run does not know`,
+    );
+  const { args } = read(entryPointAbi, tx.data);
+  const { paired, fee } = decodeHowlPayment(args.paymentData);
+  return [
+    ...proofsIn(read(poolAbi, paired.call)),
+    { call: "fee withdraw", proof: fee.proof },
+  ];
+}
+
 /** Every proof in a call the pool or its keystore took from `fromBlock` on must be one this run's browser made. */
 async function provenance(fromBlock, visitors) {
   await collectProofs(visitors);
@@ -482,24 +588,15 @@ async function provenance(fromBlock, visitors) {
   });
   let proofs = 0;
   for (const hash of new Set(logs.map((l) => l.transactionHash))) {
-    const tx = await chain.getTransaction(hash);
-    const abi = getAddress(tx.to ?? POOL) === KEYSTORE ? keystoreAbi : poolAbi;
-    let call;
-    try {
-      call = abi.parseTransaction({ data: tx.data });
-    } catch {
-      call = null;
-    }
-    if (call === null) continue;
-    for (const [i, input] of call.fragment.inputs.entries()) {
-      if (input.type !== "bytes" || !/proof/i.test(input.name)) continue;
+    for (const { call, proof } of provedCalls(
+      await chain.getTransaction(hash),
+    )) {
       const sha = createHash("sha256")
-        .update(Buffer.from(call.args[i].slice(2), "hex"))
+        .update(Buffer.from(proof.slice(2), "hex"))
         .digest("hex");
-      const made = madeInBrowser.get(sha);
-      if (made === undefined)
+      if (!madeInBrowser.has(sha))
         throw new DriveError(
-          `the ${call.name} in ${hash} carries a proof this run's browser prover did not make`,
+          `the ${call} in ${hash} carries a proof this run's browser prover did not make`,
         );
       proofs += 1;
     }
@@ -531,22 +628,38 @@ const WORD = {
   root: NULLIFIER_AT + 1,
 };
 
-/** The withdraw a wallet proved and did not send, checked to be the one asked for. */
+/** The one withdraw to `payee` a wallet proved and did not send, checked to be of the amount asked for. */
 function heldWithdraw(calls, amount, payee) {
+  const words = ({ data }) => poolAbi.parseTransaction({ data }).args[1];
   const withdraws = calls.filter(
     (c) =>
       getAddress(c.to) === POOL &&
-      poolAbi.parseTransaction({ data: c.data })?.name === "withdraw",
+      poolAbi.parseTransaction({ data: c.data })?.name === "withdraw" &&
+      getAddress(`0x${words(c)[WORD.amount - 1].slice(-40)}`) === payee,
   );
-  check("withdraws kept back", withdraws.length, 1);
-  const words = poolAbi.parseTransaction({ data: withdraws[0].data }).args[1];
-  check("its amount word", BigInt(words[WORD.amount]), amount);
-  check(
-    "its recipient word",
-    getAddress(`0x${words[WORD.amount - 1].slice(-40)}`),
-    payee,
-  );
+  check("withdraws to the payee kept back", withdraws.length, 1);
+  check("its amount word", BigInt(words(withdraws[0])[WORD.amount]), amount);
   return withdraws[0];
+}
+
+/** Has `visitor` prove a cash out that is kept from the relayer or the pool, and returns the call. */
+async function keptWithdraw(visitor, where, amount, payee) {
+  await visitor.hold(where, WITHDRAW);
+  const kept = await visitor.attempt("cashOut", TOKEN.symbol, amount, payee);
+  await visitor.hold(where, null);
+  result.refusals.push({
+    through:
+      where === "relayer" ? "kept from the relayer" : "kept from the pool",
+    walletSaid: kept.error ?? null,
+  });
+  check(
+    "the wallet says of the kept withdraw",
+    kept.error === undefined ? "sent" : "not sent",
+    "not sent",
+  );
+  const call = heldWithdraw(await visitor.held(), amount, payee);
+  await collectProofs([visitor]);
+  return call;
 }
 
 async function relayerSays(call) {
@@ -616,6 +729,7 @@ async function restoreScripted() {
             chainId,
             phrase,
             accountKey: Wallet.createRandom().privateKey,
+            mesh: null,
             plant: PLANT,
           },
         );
@@ -678,6 +792,7 @@ async function main() {
       chainId,
       phrase: phrases[who],
       accountKey: keys[who].privateKey,
+      mesh: null,
       plant: PLANT,
       ...over,
     });
@@ -702,22 +817,27 @@ async function main() {
         ]);
         result.visitors[who] = { account: keys[who].address };
       }
-      const mint = await chain.send("eth_sendTransaction", [
-        {
-          from: minter,
-          to: TOKEN.address,
-          data: erc20.encodeFunctionData("mint", [
-            keys.A.address,
-            AMOUNT.shield * UNIT,
-          ]),
-        },
-      ]);
-      check(
-        "test money minted to A's account: status",
-        (await receipt(mint)).status,
-        1,
-      );
-      A = await visitor("A", "A");
+      for (const [token, amount] of [
+        [TOKEN, AMOUNT.shield * UNIT],
+        [MESH.feeToken, FEE_AMOUNT],
+      ]) {
+        const mint = await chain.send("eth_sendTransaction", [
+          {
+            from: minter,
+            to: token.address,
+            data: erc20.encodeFunctionData("mint", [keys.A.address, amount]),
+          },
+        ]);
+        check(
+          `${token.symbol} minted to A's account: status`,
+          (await receipt(mint)).status,
+          1,
+        );
+      }
+      const { registry, entryPoint, adapter, feeToken } = MESH;
+      A = await visitor("A", "A", {
+        mesh: { registry, entryPoint, adapter, feeToken: feeToken.address },
+      });
       twinA = await visitor("A-logs", "A", { raven: null });
       B = await visitor("B", "B");
       twinB = await visitor("B-logs", "B", { raven: null });
@@ -741,6 +861,11 @@ async function main() {
           (await balanceOf(POOL)) - before,
           AMOUNT.shield * UNIT,
         );
+        // The note that pays the mesh's exit later. The account is this page's alone until then: the steps between
+        // send from it elsewhere.
+        const again = Date.now();
+        const fee = await A.call("shield", MESH.feeToken.symbol, FEE_AMOUNT);
+        await landed("shield of the fee token", A, fee, Date.now() - again);
       }
       const head = await chain.getBlockNumber();
       check(
@@ -810,57 +935,10 @@ async function main() {
       );
     });
 
-    await step("restore", async () => {
-      for (const [who, live] of [
-        ["A", A],
-        ["B", B],
-      ]) {
-        const before = await live.call("balance");
-        const again = await visitor(`${who}-restored`, who);
-        const after = await restoredBalance(again, before.block);
-        result.restores.push({
-          wallet: who,
-          servedBy: after.servedBy,
-          block: after.block,
-          tokens: JSON.parse(tokensOf(after)),
-        });
-        check(
-          `${who} restored from its phrase in a clean context is served by`,
-          after.servedBy,
-          "raven",
-        );
-        check(
-          `${who} restored holds what it held`,
-          tokensOf(after),
-          tokensOf(before),
-        );
-        check(
-          `${who} restored has nothing open`,
-          JSON.stringify(await again.call("pending")),
-          "null",
-        );
-        open.splice(open.indexOf(again), 1);
-        await again.close();
-      }
-    });
-
     await step("relayer-refusals", async () => {
       const payee = Wallet.createRandom().address;
       const amount = AMOUNT.held * UNIT;
-      await B.hold("relayer", WITHDRAW);
-      const kept = await B.attempt("cashOut", TOKEN.symbol, amount, payee);
-      await B.hold("relayer", null);
-      result.refusals.push({
-        through: "kept from the relayer",
-        walletSaid: kept.error ?? null,
-      });
-      check(
-        "the wallet says of the kept withdraw",
-        kept.error === undefined ? "sent" : "not sent",
-        "not sent",
-      );
-      const honest = heldWithdraw(await B.held(), amount, payee);
-      await collectProofs([B]);
+      const honest = await keptWithdraw(B, "relayer", amount, payee);
       const pool = await balanceOf(POOL);
       const before = await chain.getBlockNumber();
       for (const [what, name] of Object.entries(REFUSALS)) {
@@ -913,40 +991,67 @@ async function main() {
         await relayedAfter(relayer, before),
         1,
       );
-      let replayed = "passes";
-      try {
-        await chain.call({ from: relayer, to: honest.to, data: honest.data });
-      } catch (cause) {
-        replayed =
-          poolAbi.parseError(cause.data ?? cause.info?.error?.data ?? "0x")
-            ?.name ?? "no error of the pool";
-      }
+      const saysLanded = async () => {
+        const after = await B.call("pending");
+        result.refusals.push({
+          through: "kept from the relayer",
+          walletSaysAfterwards: after,
+        });
+        check(
+          "B's wallet says of the kept withdraw, once it has landed",
+          after?.status ?? "nothing open",
+          "landed",
+        );
+      };
+      await saysLanded();
+
+      // The relayer answers a repeat of its own call from its records; of a call a stranger landed it has none.
+      const small = AMOUNT.stranger * UNIT;
+      const other = Wallet.createRandom().address;
+      const lent = await keptWithdraw(B, "relayer", small, other);
+      const stranger = keys.A.connect(chain);
+      const landedBy = await landed(
+        "withdraw a stranger's account lands",
+        B,
+        {
+          txHash: (
+            await stranger.sendTransaction({ to: lent.to, data: lent.data })
+          ).hash,
+          transactions: 1,
+        },
+        0,
+      );
+      check("its sender is the stranger", landedBy.from, stranger.address);
+      check("the payee got", await balanceOf(other), small);
+      const refused = await relayerSays(lent);
       result.refusals.push({
-        through: "call as the relayer",
-        false: "repeat",
-        error: replayed,
+        through: "relayer",
+        false: "repeat of a call it did not send",
+        httpStatus: refused.status,
+        error: refused.error,
       });
       check(
-        "the exact repeat, called on the pool as the relayer",
-        replayed,
+        "the exact repeat of a call it did not send, through the relayer",
+        refused.error,
         REPEAT,
       );
-      const after = await B.call("pending");
-      result.refusals.push({
-        through: "kept from the relayer",
-        walletSaysAfterwards: after,
-      });
       check(
-        "B's wallet says of the kept withdraw, once it has landed",
-        after?.status ?? "nothing open",
-        "landed",
+        "the relayer sent nothing for that repeat",
+        await relayedAfter(relayer, landedBy.blockNumber),
+        0,
       );
+      await saysLanded();
       check(
         "B holds",
         holds(
-          await sameBothWays("relayer refusals", B, twinB, found.blockNumber),
+          await sameBothWays(
+            "relayer refusals",
+            B,
+            twinB,
+            landedBy.blockNumber,
+          ),
         ),
-        (AMOUNT.send - AMOUNT.withdraw - AMOUNT.held) * UNIT,
+        (AMOUNT.send - AMOUNT.withdraw - AMOUNT.held - AMOUNT.stranger) * UNIT,
       );
     });
 
@@ -960,20 +1065,7 @@ async function main() {
         "wallet",
       );
       await own.call("balance");
-      await own.hold("account", WITHDRAW);
-      const kept = await own.attempt("cashOut", TOKEN.symbol, amount, payee);
-      await own.hold("account", null);
-      result.refusals.push({
-        through: "kept from the pool",
-        walletSaid: kept.error ?? null,
-      });
-      check(
-        "the wallet says of the kept withdraw",
-        kept.error === undefined ? "sent" : "not sent",
-        "not sent",
-      );
-      const honest = heldWithdraw(await own.held(), amount, payee);
-      await collectProofs([own]);
+      const honest = await keptWithdraw(own, "account", amount, payee);
       const account = keys.A.connect(chain);
       const gasLimit =
         ((await chain.estimateGas({ from: account.address, ...honest })) * 3n) /
@@ -1033,6 +1125,135 @@ async function main() {
       );
     });
 
+    await step("paid-send", async () => {
+      const { exit, feeToken } = MESH;
+      const { token, fee: asked, max } = await A.call("estimateFee", "pay");
+      check("the exit takes its fee in", token.address, feeToken.address);
+      const to = await B.call("newAddress");
+      const nonce = await chain.getTransactionCount(keys.A.address);
+      const before = await chain.getBlockNumber();
+      const [pool, poolFees] = [
+        await balanceOf(POOL),
+        await balanceOf(POOL, feeToken.address),
+      ];
+      const from = Date.now();
+      // PLANT=relayed: the same payment through the relayer, which no fee note pays.
+      const sent =
+        PLANT === "relayed"
+          ? await A.call("pay", TOKEN.symbol, AMOUNT.paid * UNIT, to)
+          : await A.call(
+              "payWithFee",
+              TOKEN.symbol,
+              AMOUNT.paid * UNIT,
+              to,
+              max,
+            );
+      const found = await landed("paid send", A, sent, Date.now() - from);
+      check("the paid send's sender is the mesh's exit", found.from, exit);
+      check(
+        "it entered at the run's EntryPoint",
+        getAddress(found.to),
+        MESH.entryPoint,
+      );
+      const fee = BigInt(sent.fee);
+      check(
+        "its fee is over 0 and within the limit A agreed to",
+        fee > 0n && fee <= BigInt(max),
+        true,
+      );
+      const { progress } = await A.records();
+      check(
+        "A's wallet named that fee before anything was sent",
+        progress.filter((at) => at.step === "fee").at(-1)?.amount,
+        fee,
+      );
+      check(
+        "A's account sent nothing for it",
+        await chain.getTransactionCount(keys.A.address),
+        nonce,
+      );
+      check(
+        "the relayer sent no visitor's call for it",
+        await relayedAfter(relayer, before),
+        0,
+      );
+      check("the pool's balance moved by", (await balanceOf(POOL)) - pool, 0n);
+      check(
+        "the fee left the pool",
+        poolFees - (await balanceOf(POOL, feeToken.address)),
+        fee,
+      );
+      const { host } = new URL(MESH.entry);
+      check(
+        "A's page handed its packets to the mesh's entry node",
+        (result.hosts.A[host] ?? 0) > 0,
+        true,
+      );
+      const held = await sameBothWays("paid send", A, twinA, found.blockNumber);
+      check(
+        "A holds",
+        holds(held),
+        (AMOUNT.shield - AMOUNT.send - AMOUNT.held - AMOUNT.paid) * UNIT,
+      );
+      check("A's fee note paid", FEE_AMOUNT - holds(held, feeToken), fee);
+      check(
+        "B holds",
+        holds(await sameBothWays("paid send", B, twinB, found.blockNumber)),
+        (AMOUNT.send -
+          AMOUNT.withdraw -
+          AMOUNT.held -
+          AMOUNT.stranger +
+          AMOUNT.paid) *
+          UNIT,
+      );
+      result.paidSend = {
+        txHash: sent.txHash,
+        startedFrom:
+          "the page wallet's client in its worker, packets over HTTP to the entry node",
+        exit,
+        entry: MESH.entry,
+        feeAsked: asked,
+        feeLimit: max,
+        fee: fee.toString(),
+        requestsToTheEntryNode: result.hosts.A[host],
+        progress: progress.slice(-12),
+      };
+    });
+
+    await step("restore", async () => {
+      for (const [who, live] of [
+        ["A", A],
+        ["B", B],
+      ]) {
+        const before = await live.call("balance");
+        const again = await visitor(`${who}-restored`, who);
+        const after = await restoredBalance(again, before.block);
+        result.restores.push({
+          wallet: who,
+          servedBy: after.servedBy,
+          block: after.block,
+          tokens: JSON.parse(tokensOf(after)),
+        });
+        check(
+          `${who} restored from its phrase in a clean context is served by`,
+          after.servedBy,
+          "raven",
+        );
+        check(
+          `${who} restored holds what it held`,
+          tokensOf(after),
+          tokensOf(before),
+        );
+        check(
+          `${who} restored has nothing open`,
+          JSON.stringify(await again.call("pending")),
+          "null",
+        );
+        open.splice(open.indexOf(again), 1);
+        await again.close();
+      }
+    });
+
     await step("provenance", async () => {
       const proofs = await provenance(fromBlock, open);
       result.proverFiles = [
@@ -1065,11 +1286,14 @@ async function main() {
         ),
       ).add("");
       const node = new URL(RAVEN).host;
+      const entry = new URL(MESH.entry).host;
       for (const [name, hosts] of Object.entries(result.hosts)) {
         check(
           `hosts ${name}'s page asked beside the page, the fork, the relayer and Raven's node`,
-          Object.keys(hosts).filter((host) => !here.has(host)).length,
-          0,
+          Object.keys(hosts)
+            .filter((host) => !here.has(host))
+            .join(),
+          name === "A" ? entry : "",
         );
         check(
           `${name}'s page asked Raven's node`,

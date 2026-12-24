@@ -43,8 +43,12 @@ const [launch, browser, paidSend, wallets] = [
   json("wallets.json"),
 ];
 
+/** A gas row of a hardhat script, whose own `step` names the transaction. */
+const scripted =
+  (step) =>
+  ({ step: action, ...row }) => ({ step, action, ...row });
 const transactions = [
-  ...(launch?.gas ?? []).map((row) => ({ step: "launch", ...row })),
+  ...(launch?.gas ?? []).map(scripted("launch")),
   ...(browser?.actions ?? []).map(
     ({ action, txHash, gasUsed, from, blockNumber, visitor }) => ({
       step: "browser",
@@ -64,16 +68,7 @@ const transactions = [
       txHash: r.txHash,
       gasUsed: r.gasUsed,
     })),
-  ...(paidSend === null
-    ? []
-    : [
-        {
-          step: "paid-send",
-          action: "private send, fee from a note",
-          ...paidSend,
-        },
-      ]),
-  ...(wallets?.gas ?? []).map((row) => ({ step: "wallets", ...row })),
+  ...(wallets?.gas ?? []).map(scripted("wallets")),
 ];
 /** Gas and transactions of the blocks each step mined; left out when the fork no longer answers. */
 async function withGas() {
@@ -109,10 +104,6 @@ const report = {
     result: failed === undefined ? "PASSED" : "FAILED",
     failedStep: failed?.step ?? null,
     plant: state.PLANT || null,
-    notRun: steps
-      .filter((s) => s.result === "NOT RUN")
-      .map(({ step, reason }) => ({ step, reason })),
-    kageOrder: state.KAGE_ORDER ?? null,
     finishedAt: new Date().toISOString(),
     chainId: 31337,
     fork: {
@@ -139,12 +130,6 @@ const report = {
     route: json("nox.json")?.contracts ?? null,
     mesh: json("mesh.json"),
     paidSend,
-    // The paid mesh suite's own lines: its gas by frame and the time of each stage.
-    paidSendSuite: existsSync(join(work, "paid-send.out"))
-      ? readFileSync(join(work, "paid-send.out"), "utf8")
-          .split("\n")
-          .filter((line) => /^\[(gas|time)\]/.test(line))
-      : null,
   },
   transactions,
   proving: {
@@ -177,6 +162,9 @@ const report = {
   accounting: json("accounting.json"),
   wallets: wallets && {
     checks: wallets.checks.length,
+    encodedOrder: wallets.checks.filter(({ label }) =>
+      label.startsWith("the encoded order"),
+    ),
     poolGiveBalance: json("wallets-balance.json"),
   },
   checks: {
