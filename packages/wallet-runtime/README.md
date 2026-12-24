@@ -61,8 +61,16 @@ const sent = await wallet.payWithFee("hUSD", 30_000_000n, to, max); // sent.fee 
 - **The action and its fee are one transaction.** The wallet proves its action for the payment adapter alone, then the fee
   for the exit's quote. Both land or neither does, and a refused payment costs nothing.
 - **Paid once.** The payment id, the salt and the fee note are stored before the first exit is asked. `sendPending` goes
-  to the exits again with the same three, also after a reload, so no two tries can both settle. What landed is read from
-  the pool's own log, by the same rules as a relayed action, and `pending` then names the fee too.
+  to the exits again with the same three, also after a reload, so no two tries can both settle, and answers with the fee.
+  What landed is read from the pool's own log, by the same rules as a relayed action, and `pending` then names the fee
+  too.
+- **A repeat spends the same note.** The call names the payment adapter as its sender, not who pays the fee, so an exit
+  that saw it can land it later for a fee from a note of its own. Until it expires or its own note is spent, the wallet
+  takes that note first for a repeat, also when the fee note has gone elsewhere: one of the two lands at most.
+- **A refusal ends one try.** The exits' last answer is no word on an earlier one. Once a fee was proven for the call, an
+  error says that an exit may still send it. `sendPending` keeps an earlier execution on file and starts no other while it
+  may settle (`UNCONFIRMED`, with the time). When the price has risen above the limit agreed to (`FEE_TOO_HIGH`), the
+  action waits for a lower price or its expiry.
 - **The price follows the pool's size.** The gas limit holds until the pool has at least doubled. When it outgrew the
   limit before the payment landed, nothing was paid, and the wallet asks for a new quote with the same proof.
 - **Two notes.** The fee comes from another note than the payment. The wallet picks the smallest that fits each. With one
@@ -72,6 +80,9 @@ const sent = await wallet.payWithFee("hUSD", 30_000_000n, to, max); // sent.fee 
   on.
 - **Who sees what.** The exit learns that somebody asks for a price, then the whole transaction, as every sender does. The
   node behind `preflight` simulates it first and sees the same, so choose one the wallet trusts, such as `transport.rpc`.
+  The chain shows more than for a relayed action: the nullifiers of the action's note and of the fee note stand in one
+  transaction, so both notes are seen to belong to one wallet, and the exit, the fee's token and its exact amount are
+  public, beside one more sealed change note.
 
 ## In a page
 
@@ -169,6 +180,7 @@ that spent its note and compares every output, and a withdraw's recipient, with 
 | another action on that note                  | `NOTE_SPENT`, with that transaction, which may be an earlier attempt                  |
 | nothing, and it may yet land                 | `UNCONFIRMED`: the wallet starts nothing new until it shows or expires                |
 | nothing, and the relayer says it was refused | `SUBMISSION`; anyone who saw the call may still send it, so repeat from the same note |
+| another action on the note that pays the fee | `NOTE_SPENT`; the call itself may still land, so repeat from its own note             |
 | nothing, and the account's own one failed    | `SUBMISSION`, or `DECLINED` when the account turned it down                           |
 
 An action whose result was open stays in the store with its call, so a later session settles it, and a repeat of one that

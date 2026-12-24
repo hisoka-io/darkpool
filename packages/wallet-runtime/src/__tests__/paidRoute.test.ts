@@ -11,18 +11,30 @@ import type { PaidOrder, PaidResult } from "../submit/paid.js";
 import { DARK_POOL_INTERFACE } from "../abi.js";
 import { ClientError, feeStep, type WalletProgress } from "../client/index.js";
 import { PAYOUT, RELAYER, relayerOn, saveRoot } from "./fixtures/simCalls.js";
-import { ADAPTER, EXIT, exitsOn, FEE, type Turn } from "./fixtures/simExits.js";
+import {
+  ADAPTER,
+  EXIT,
+  exitsOn,
+  FEE,
+  strangerOn,
+  type Turn,
+} from "./fixtures/simExits.js";
 import { SIM_TOKEN, SimChain, simProver } from "./fixtures/simPool.js";
-import { openSimCalls, OTHER_PHRASE } from "./fixtures/simWallet.js";
+import { openSimCalls, OTHER_PHRASE, SIM_HUSD } from "./fixtures/simWallet.js";
 
 // Payments and cash outs an exit lands for a fee from another note: the exits of the simulated pool settle a payment
 // the way the EntryPoint and the payment adapter do, the action and its fee in one transaction or neither.
 const KEY = Wallet.createRandom().privateKey;
-const silent = (detail: string): PaidResult => ({
+const silent = (detail: string, validUntil = 5n): PaidResult => ({
   status: "unknown",
   detail,
-  pending: { executionId: toBeHex(1n, 32), validUntil: 5n },
+  pending: { executionId: toBeHex(1n, 32), validUntil },
 });
+type Stage = Extract<PaidResult, { status: "not-paid" }>["stage"];
+const refuses =
+  (stage: Stage, detail = "SIMULATION_FAILED: PaymentFailed"): Turn =>
+  () =>
+    Promise.resolve({ status: "not-paid", stage, detail });
 
 /** A wallet with a note of each value and a root over them, on exits that take `turns`. */
 async function shielded(
@@ -599,6 +611,350 @@ describe("the notes of a paid action", () => {
       do: "nothing",
       why: "no-fee-note",
     });
+  });
+});
+
+describe("a paid call somebody else holds", () => {
+  /** A wallet with notes of 50 and 100 and a payment of 30 whose first try takes `turn`; the 100 pays its fee. The
+   *  payee, and a stranger who can land the call for a fee of their own. */
+  async function tried(turn: Turn) {
+    const w = await shielded([50n, 100n], { turns: [turn], relayed: true });
+    const land = await strangerOn(w.chain, w.route.exits);
+    await saveRoot(w.chain);
+    const payee = await openSimCalls(w.chain, { phrase: OTHER_PHRASE });
+    const to = await payee.wallet.newAddress();
+    const err = await refusal(w.wallet.payWithFee("hUSD", 30n, to, 10n));
+    const [held] = w.payments;
+    return { ...w, to, err, land: () => land(held), payee: payee.wallet };
+  }
+  /** The same wallet on another device spends the 100 and keeps 40 of it. */
+  const otherDevice = async (chain: SimChain): Promise<void> => {
+    const other = await openSimCalls(chain, { submitter: relayerOn(chain) });
+    await other.wallet.cashOut("hUSD", 60n, RELAYER);
+    await saveRoot(chain);
+  };
+
+  it.each([
+    ["a cash out", 60n, null],
+    ["a cash out for a fee", 60n, 44n],
+    ["the fee of a cash out", 45n, 60n],
+  ] as const)(
+    "is still shut out by its repeat once %s took its fee note",
+    async (_: string, amount: bigint, maxFee: bigint | null) => {
+      const w = await tried(refuses("submit", "SimulationFailed"));
+      expect(w.err.code).toBe("SUBMISSION");
+      if (maxFee === null) await w.wallet.cashOut("hUSD", amount, PAYOUT);
+      else {
+        for (const more of [45n, 40n]) await w.wallet.shield("hUSD", more);
+        await saveRoot(w.chain);
+        await w.wallet.cashOutWithFee("hUSD", amount, PAYOUT, maxFee);
+      }
+      await saveRoot(w.chain);
+      await w.wallet.pay("hUSD", 30n, w.to);
+      expect((await w.land()).status).toBe("not-paid");
+      expect(await holds(w.payee)).toBe(30n);
+    },
+  );
+
+  it("is shut out by the wallet's own next pick when another device took the fee note", async () => {
+    let chain: SimChain | null = null;
+    const w = await shielded([50n, 100n], {
+      turns: [
+        async () => {
+          await otherDevice(chain as unknown as SimChain);
+          return {
+            status: "not-paid",
+            stage: "preflight",
+            detail: "SIMULATION_FAILED: PaymentFailed",
+          };
+        },
+      ],
+    });
+    ({ chain } = w);
+    const land = await strangerOn(w.chain, w.route.exits);
+    await saveRoot(w.chain);
+    const { fee } = await w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n);
+    expect(fee).toBe(FEE);
+    expect((await land(w.payments[0])).status).toBe("not-paid");
+    expect(w.chain.balanceOf(SIM_TOKEN, PAYOUT)).toBe(30n);
+  });
+
+  it("holds the wallet up no longer when its answer was lost and its fee note is gone, and its repeat shuts it out", async () => {
+    const w = await tried(() => Promise.resolve(silent("no settlement yet")));
+    expect(w.err.code).toBe("UNCONFIRMED");
+    expect((await w.wallet.pending())?.status).toBe("waiting");
+    await otherDevice(w.chain);
+    expect(await w.wallet.pending()).toBeNull();
+    await w.wallet.payWithFee("hUSD", 30n, w.to, 10n);
+    expect((await w.land()).status).toBe("not-paid");
+    expect(await holds(w.payee)).toBe(30n);
+  });
+
+  it("is told as landed when they land it after its fee note is gone, and its repeat is held back", async () => {
+    const w = await tried(refuses("submit", "SimulationFailed"));
+    await w.wallet.cashOut("hUSD", 60n, PAYOUT);
+    await saveRoot(w.chain);
+    expect((await w.land()).status).toBe("settled");
+    expect(
+      (await refusal(w.wallet.payWithFee("hUSD", 30n, w.to, 10n))).code,
+    ).toBe("EARLIER_LANDED");
+    expect(await holds(w.payee)).toBe(30n);
+    expect(await holds(w.wallet)).toBe(150n - 60n - 30n);
+  });
+
+  it("is shut out by a repeat for a fee though smaller notes came in meanwhile", async () => {
+    const w = await tried(refuses("submit", "SimulationFailed"));
+    // One that covers the payment and one that covers the fee, both before the refused call's own note.
+    for (const more of [40n, 45n]) await w.wallet.shield("hUSD", more);
+    await saveRoot(w.chain);
+    await w.wallet.payWithFee("hUSD", 30n, w.to, 10n);
+    expect((await w.land()).status).toBe("not-paid");
+    expect(await holds(w.payee)).toBe(30n);
+  });
+
+  it("is named to whoever names the notes, when only its fee note was taken", async () => {
+    let chain: SimChain | null = null;
+    const w = await shielded([50n, 100n], {
+      turns: [
+        async (settle) => {
+          await otherDevice(chain as unknown as SimChain);
+          return settle();
+        },
+      ],
+    });
+    ({ chain } = w);
+    const { client } = w.wallet;
+    const [action, fee] = (await client.sync()).restored.notes;
+    const err = await refusal(
+      client.withdraw(action.leafIndex, 30n, PAYOUT, {
+        leaf: fee.leafIndex,
+        max: 10n,
+      }),
+    );
+    expect(err.code).toBe("NOTE_SPENT");
+    expect(err.message).toMatch(
+      /the note that was to pay the fee was spent by another action.*repeat it from the same note/,
+    );
+  });
+});
+
+describe("what a refused try says", () => {
+  it("keeps an earlier execution on file while it may settle, and says so", async () => {
+    let late: (() => Promise<PaidResult>) | null = null;
+    const until = 99_999_999_999n;
+    const away = refuses("precheck", "CHAIN_READ_FAILED: rate limited");
+    const w = await shielded([100n, 50n], {
+      turns: [
+        (settle) => {
+          late = settle;
+          return Promise.resolve(silent("no settlement yet", until));
+        },
+        away,
+        away,
+      ],
+    });
+    await refusal(w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n));
+    for (let i = 0; i < 2; i++) {
+      const err = await refusal(w.wallet.sendPending());
+      expect(err.code).toBe("UNCONFIRMED");
+      expect(err.message).toMatch(
+        /the payment of an earlier try may still settle until 5138-11-16T09:46:39\.000Z.*rate limited/,
+      );
+      expect(err.message).not.toMatch(/nothing was sent|no fee was paid/);
+    }
+    expect(w.orders.map((o) => o.pending?.validUntil)).toEqual([
+      undefined,
+      until,
+      until,
+    ]);
+    await late!();
+    expect((await refusal(w.wallet.sendPending())).code).toBe("EARLIER_LANDED");
+    expect(w.chain.balanceOf(SIM_TOKEN, ADAPTER)).toBe(FEE);
+  });
+
+  it("takes an earlier execution as open while the chain's time cannot be read", async () => {
+    let clockAway = (): void => undefined;
+    const w = await shielded([100n, 50n], {
+      turns: [
+        () => Promise.resolve(silent("no settlement yet")),
+        (settle) => {
+          clockAway();
+          return refuses("precheck", "CHAIN_READ_FAILED: rate limited")(settle);
+        },
+      ],
+    });
+    await refusal(w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n));
+    clockAway = () => {
+      w.reads.fault = {
+        refuse: (method) =>
+          method === "eth_getBlockByNumber" ? new Error("rate limited") : null,
+      };
+    };
+    const err = await refusal(w.wallet.sendPending());
+    expect(err.code).toBe("UNCONFIRMED");
+    expect(err.message).toMatch(/an earlier try may still settle/);
+  });
+
+  it("does not call a second try's refusal the end of the first, and keeps the action open", async () => {
+    const w = await shielded([100n, 50n], {
+      turns: [
+        () => Promise.resolve(silent("no settlement yet")),
+        refuses("quote", "NO_PAID_EXIT: none"),
+      ],
+    });
+    await refusal(w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n));
+    const err = await refusal(w.wallet.sendPending());
+    expect(err.code).toBe("SUBMISSION");
+    expect(err.message).toMatch(
+      /this try was not paid \(NO_PAID_EXIT: none\); an earlier one may still land until \d{4}-/,
+    );
+    expect(err.message).not.toMatch(/nothing was sent|no fee was paid/);
+    expect((await w.wallet.pending())?.status).toBe("waiting");
+    expect(
+      (await refusal(w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n))).code,
+    ).toBe("ACTION_OPEN");
+  });
+
+  it.each([
+    ["quote", "SUBMISSION"],
+    ["fee-cap", "FEE_TOO_HIGH"],
+  ] as const)(
+    "warns that an exit saw the call when the next one stops at %s",
+    async (stage: Stage, code: string) => {
+      const w = await shielded([100n, 50n], {
+        turns: [refuses(stage, "Unprofitable: no")],
+      });
+      const err = await refusal(
+        w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n),
+      );
+      expect(w.payments).toHaveLength(1);
+      expect(err.code).toBe(code);
+      expect(err.message).toMatch(
+        /repeat it from the same note, .* anyone who saw the call may still send it/,
+      );
+      expect(err.message).not.toMatch(/nothing was sent/);
+    },
+  );
+
+  it("asks for a new price when the pool outgrew the first one, whichever exit stopped last", async () => {
+    let grow = async (): Promise<void> => undefined;
+    const w = await shielded([100n, 50n], {
+      turns: [
+        async (settle) => {
+          await grow();
+          return refuses("quote", "Unprofitable: no")(settle);
+        },
+      ],
+    });
+    grow = () => w.chain.foreignDeposit(w.chain.leafCount * 4);
+    await w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n);
+    expect(w.orders).toHaveLength(2);
+  });
+
+  it("asks for a price three times at most while the pool keeps growing", async () => {
+    let grow = async (): Promise<void> => undefined;
+    const outgrown: Turn = async (settle) => {
+      await grow();
+      return refuses("preflight")(settle);
+    };
+    const w = await shielded([100n, 50n], {
+      turns: [outgrown, outgrown, outgrown, outgrown],
+    });
+    // Just past what the last price covered: more blocks would outlive the action.
+    grow = () => {
+      const now = w.chain.leafCount;
+      return w.chain.foreignDeposit(2 ** (now.toString(2).length + 1) - now);
+    };
+    const err = await refusal(
+      w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n),
+    );
+    expect(err.code).toBe("SUBMISSION");
+    expect(w.orders).toHaveLength(3);
+  });
+
+  it("tells a user whose open action got too dear when it ends and what to do until then", async () => {
+    const w = await shielded([100n, 50n], {
+      turns: [
+        () => Promise.resolve(silent("no settlement yet")),
+        refuses("fee-cap", "quoted fee 12"),
+      ],
+    });
+    await refusal(w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n));
+    const err = await refusal(w.wallet.sendPending());
+    expect(err.code).toBe("FEE_TOO_HIGH");
+    expect(err.message).toMatch(
+      /asks more than the 10 agreed to, .*an earlier one may still land until \d{4}-.*send it again when the price has fallen/,
+    );
+    expect(err.message).not.toMatch(/ask for its fee again/);
+    const { fee } = await w.wallet.sendPending();
+    expect(fee).toBe(FEE);
+    expect(w.chain.balanceOf(SIM_TOKEN, PAYOUT)).toBe(30n);
+  });
+
+  it("names the exits, not the account, when they never answer", async () => {
+    let chain: SimChain | null = null;
+    const w = await shielded([100n, 50n], {
+      turns: [
+        () => {
+          (chain as unknown as SimChain).time += 4_000n;
+          return new Promise<never>(() => undefined);
+        },
+      ],
+    });
+    ({ chain } = w);
+    const err = await refusal(
+      w.wallet.cashOutWithFee("hUSD", 30n, PAYOUT, 10n),
+    );
+    expect(err.message).toMatch(/the exits gave no answer in time/);
+    expect(err.message).not.toMatch(/your account/);
+  });
+});
+
+describe("the note named for a fee", () => {
+  const other = {
+    symbol: "oUSD",
+    address: getAddress(`0x${"0e".repeat(20)}`),
+    decimals: 6,
+  };
+
+  it("is another one than the action spends, and of the token the exits take", async () => {
+    let transfers = 0;
+    const chain = await SimChain.start();
+    const { route, orders } = exitsOn(chain);
+    const { wallet, account } = await openSimCalls(chain, {
+      paid: route,
+      tokens: [SIM_HUSD, other],
+      prover: {
+        ...simProver,
+        transfer: (x) => (transfers++, simProver.transfer(x)),
+      },
+    });
+    chain.mint(other.address, account, 1_000n);
+    await wallet.shield("hUSD", 100n);
+    await wallet.shield("oUSD", 90n);
+    await saveRoot(chain);
+    const { client } = wallet;
+    const [first, second] = (await client.sync()).restored.notes;
+    const { address } = await client.newAddress();
+    const payFrom = (leaf: bigint) =>
+      refusal(
+        client.transfer(first.leafIndex, address, 30n, [0n, 0n], false, {
+          leaf,
+          max: 10n,
+        }),
+      );
+    expect((await payFrom(first.leafIndex)).code).toBe("NO_FEE_NOTE");
+    expect(transfers).toBe(0);
+    const err = await payFrom(second.leafIndex);
+    expect(err.code).toBe("NOTE_SELECTION");
+    expect(err.message).toMatch(/is not of the token the exits take/);
+    expect(orders).toEqual([]);
+  });
+
+  it("is of a token the wallet shows, or it does not open", async () => {
+    const chain = await SimChain.start();
+    const paid = { ...exitsOn(chain).route, feeToken: other.address };
+    expect((await refusal(openSimCalls(chain, { paid }))).code).toBe("CONFIG");
   });
 });
 

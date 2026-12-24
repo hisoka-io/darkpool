@@ -164,8 +164,8 @@ export interface WalletCalls {
   /** What became of the last action, when the wallet did not see its result: null when nothing is open. */
   pending(): Promise<PendingAction | null>;
   /** Sends the waiting action again, word for word, from the public account: the way out when a relayer is away. One an
-   *  exit was to land goes to the exits again, and is paid once at most. */
-  sendPending(): Promise<Sent>;
+   *  exit was to land goes to the exits again, is paid once at most, and the answer then names its fee. */
+  sendPending(): Promise<Sent & Partial<PaidFee>>;
 }
 
 /** How often a payment picks its note again after the pool said one was spent. */
@@ -444,12 +444,12 @@ export class HowlWallet implements WalletCalls {
     }
   }
 
-  sendPending(): Promise<Sent> {
+  sendPending(): Promise<Sent & Partial<PaidFee>> {
     return this.#alone("transaction", async (last) => {
       if (last?.now === "landed")
         throw await this.#alreadyLanded(last.action, last.landing);
-      const { txHash } = await this.client.sendOpenAction();
-      return { txHash, transactions: 1 };
+      const { txHash, fee } = await this.client.sendOpenAction();
+      return { txHash, transactions: 1, ...(fee === undefined ? {} : { fee }) };
     });
   }
 

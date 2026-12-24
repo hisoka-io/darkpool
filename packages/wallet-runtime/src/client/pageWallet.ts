@@ -143,7 +143,8 @@ export async function openPageWallet(
           CashedOut & PaidFee
         >,
       pending: () => wallet.ask("pending") as Promise<PendingAction | null>,
-      sendPending: () => wallet.ask("sendPending") as Promise<Sent>,
+      sendPending: () =>
+        wallet.ask("sendPending") as Promise<Sent & Partial<PaidFee>>,
       close: async () => {
         await Promise.race([
           wallet.ask("close").catch(() => undefined),

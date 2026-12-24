@@ -31,7 +31,7 @@ export type PaidResult =
     }
   | {
       readonly status: "not-paid";
-      /** Where it stopped. Before `preflight` nobody but the wallet has seen a proof of it. */
+      /** Where the last exit asked stopped. One asked before it may have been handed the payment. */
       readonly stage:
         | "precheck"
         | "quote"

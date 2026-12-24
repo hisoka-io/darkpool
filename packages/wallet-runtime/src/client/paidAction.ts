@@ -15,15 +15,8 @@ import { POOL_STATEMENTS, type PoolStatement } from "../submit/poolCall.js";
 import type { PoolCall, SubmissionOutcome } from "../submit/ports.js";
 import { RACE_ATTEMPTS } from "./config.js";
 import { ClientError } from "./errors.js";
+import { isoTime } from "./landing.js";
 import type { FeePayment } from "./rows.js";
-
-/** Where a paid action can stop before anybody but the wallet has seen a proof of it. */
-export const UNSEEN_STAGES: ReadonlySet<string> = new Set([
-  "precheck",
-  "quote",
-  "fee-cap",
-  "payment",
-]);
 
 /** The change leaf among the words of a withdraw. */
 const [CHANGE_LEAF] = POOL_STATEMENTS.withdraw.leaves;
@@ -45,11 +38,13 @@ export interface PayingWallet {
   readonly route: PaidRoute;
   readonly at: Pool;
   readonly fee: FeePayment;
-  /** The fee note as its spend names it. */
-  readonly feeNote: { readonly nullifier: bigint; readonly value: bigint };
+  /** What the fee note holds. */
+  readonly holds: bigint;
   /** The leaves the pool action inserts before the fee's change. */
   readonly leaves: number;
   readonly leafCount: () => Promise<bigint>;
+  /** The time of the chain's newest block. */
+  readonly chainTime: () => Promise<bigint>;
   /** Proves the fee an exit asked for. */
   readonly proveFee: (ask: HowlFeeRequest) => Promise<Proven>;
   readonly remember: (fields: Partial<FeePayment>) => Promise<void>;
@@ -60,7 +55,7 @@ function sourceOf(
   { route, at }: Pick<PayingWallet, "route" | "at">,
   paired: PairedAction,
   leafCount: bigint,
-  feeNote: PayingWallet["feeNote"],
+  feeNote: { readonly nullifier: bigint; readonly value: bigint },
   proveFeeWithdraw: PayingWallet["proveFee"],
 ): HowlPaymentSource {
   return howlPaymentSource({
@@ -123,11 +118,14 @@ export async function askFee(
 }
 
 /** What a paid action is remembered by, before the first exit is asked. */
-export const newFeePayment = (leaf: bigint, maxFee: bigint): FeePayment => {
+export const newFeePayment = (
+  note: Pick<FeePayment, "leaf" | "nullifier">,
+  maxFee: bigint,
+): FeePayment => {
   const random = () =>
     hexlify(globalThis.crypto.getRandomValues(new Uint8Array(32)));
   return {
-    leaf,
+    ...note,
     maxFee,
     salt: random(),
     paymentId: random(),
@@ -140,16 +138,16 @@ export const newFeePayment = (leaf: bigint, maxFee: bigint): FeePayment => {
  * Has an exit land `call`, a proven pool action bound to the payment adapter, for a fee from another note. The tree
  * allowance in the gas limit, and so the fee, is the one of the pool's size at the quote; when the tree outgrew it
  * before the payment landed, the payment took nothing and a new quote is asked for. Every try carries the same payment
- * id, salt and fee note, so no two of them can both settle.
+ * id, salt and fee note, so no two of them can both settle. While the execution of an earlier call may, a refusal says
+ * nothing about it, and the result stays open.
  */
 export async function payExit(
   wallet: PayingWallet,
   call: PoolCall,
 ): Promise<SubmissionOutcome> {
-  const { route, at, fee, feeNote, remember } = wallet;
+  const { route, at, fee, holds, remember } = wallet;
+  const { pending, maxFee } = fee;
   let quotes = fee.quotes;
-  let pending = fee.pending;
-  const maxFee = fee.maxFee < feeNote.value ? fee.maxFee : feeNote.value;
   for (let attempt = 1; ; attempt++) {
     let quoted: bigint;
     let payment: HowlPaymentSource;
@@ -160,7 +158,7 @@ export async function payExit(
           wallet,
           pairedPoolAction(at.pool, call.data),
           quoted,
-          feeNote,
+          { nullifier: fee.nullifier, value: holds },
           async (ask) => {
             const proven = await wallet.proveFee(ask);
             // On record before the exit can land it, so a later session still knows what was paid.
@@ -207,12 +205,16 @@ export async function payExit(
           resumeToken: null,
         };
       case "not-paid": {
-        const seen = !UNSEEN_STAGES.has(result.stage);
-        if (pending !== null) await remember({ pending: null });
-        pending = null;
-        const now = seen
-          ? await wallet.leafCount().catch(() => quoted)
-          : quoted;
+        if (
+          pending !== null &&
+          (await wallet.chainTime().catch(() => 0n)) <= pending.validUntil
+        )
+          return {
+            status: "unknown",
+            detail: `the payment of an earlier try may still settle until ${isoTime(pending.validUntil)}, and no other was made (${result.detail})`,
+            resumeToken: null,
+          };
+        const now = await wallet.leafCount().catch(() => quoted);
         if (
           attempt < RACE_ATTEMPTS &&
           howlTreeOutgrew(quoted, now + BigInt(wallet.leaves) + 1n)

@@ -417,7 +417,7 @@ export class FakeWallet implements PageWallet {
     };
   }
 
-  async sendPending(): Promise<Sent> {
+  async sendPending(): Promise<Sent & Partial<PaidFee>> {
     const open = this.#waiting;
     if (open === null)
       throw new ClientError("CHAIN_STATE", "no action is waiting");
@@ -433,7 +433,8 @@ export class FakeWallet implements PageWallet {
     await this.#step({ step: "confirming", action: "transfer" });
     this.#waiting = null;
     this.#land(open);
-    return { txHash: open.txHash, transactions: 1 };
+    const { txHash, fee } = open;
+    return { txHash, transactions: 1, ...(fee === undefined ? {} : { fee }) };
   }
 
   #land({ symbol, by, fee }: Pick<Waiting, "symbol" | "by" | "fee">): void {

@@ -1,7 +1,13 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
+import {
+  decodeHowlPayment,
+  howlCheckpointAction,
+  howlPaymentSource,
+} from "@hisoka/adaptors";
 import { SeedRoot } from "@hisoka/wallets/keys";
+import { assetId } from "@hisoka/wallets/note";
 import {
   type AccountSigner,
   type ClientProvider,
@@ -19,6 +25,7 @@ import {
   openQuote,
   signQuote,
 } from "../helpers/noxStack";
+import { PoolWallet } from "../helpers/poolWallet";
 import { RealProofPool } from "../helpers/realProofPool";
 
 // The wallet's calls with a fee, on the real EntryPoint, payment adapter and pool with real proofs: an exit quotes,
@@ -27,6 +34,7 @@ import { RealProofPool } from "../helpers/realProofPool";
 const VISITOR = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
 const PAYEE =
   "legal winner thank year wave sausage worth useful legal winner thank yellow";
+const STRANGER = "test test test test test test test test test test test junk";
 const EXIT_FEE = 3n;
 const NETWORK_FEE = 1n;
 const FEE = EXIT_FEE + NETWORK_FEE;
@@ -46,6 +54,7 @@ describe("A wallet's payment an exit lands for a fee", function () {
   let startBlock: number;
   const turns: Turn[] = [];
   const orders: PaidOrder[] = [];
+  const payments: Uint8Array[] = [];
   let nonce = 0n;
 
   const node = ethers.provider as unknown as ClientProvider;
@@ -83,6 +92,7 @@ describe("A wallet's payment an exit lands for a fee", function () {
           detail: cause instanceof Error ? cause.message : String(cause),
         };
       }
+      payments.push(paymentData);
       const execute = entryPoint.connect(exit).getFunction("execute");
       const args = [
         quote,
@@ -152,6 +162,7 @@ describe("A wallet's payment an exit lands for a fee", function () {
     await ethers.provider.send("hardhat_reset", []);
     turns.length = 0;
     orders.length = 0;
+    payments.length = 0;
     const [admin, pauser, upgrader, , hardPauser, user, sender, other] =
       await ethers.getSigners();
     [visitor, exit, anyone] = [user, sender, other];
@@ -261,6 +272,74 @@ describe("A wallet's payment an exit lands for a fee", function () {
     expect(await rewardPool.claimableExit(exit.address, token)).to.equal(
       2n * EXIT_FEE,
     );
+  });
+
+  it("pays the payee once when somebody lands the refused call for a fee of their own", async function () {
+    const wallet = await open(VISITOR);
+    await wallet.shield("REAL", 50n);
+    await wallet.shield("REAL", 100n);
+    const stranger = await PoolWallet.open(STRANGER, {
+      pool: rp.pool,
+      keystore: rp.keystore,
+      chainId: rp.chainId,
+      startBlock,
+    });
+    const [holder] = await ethers.getSigners();
+    const asset = assetId(BigInt(token), rp.chainId);
+    const note = await stranger.deposit(holder, asset, 500n);
+    await (await rp.pool.connect(anyone).checkpoint()).wait();
+    const payee = await open(PAYEE);
+    const to = await payee.newAddress();
+    /** Lands the call of the first payment, paid from the stranger's note. */
+    const landHeld = async (): Promise<PaidResult> =>
+      exits.execute({
+        action: howlCheckpointAction(
+          rp.addresses.pool,
+          await rp.pool.getNextLeafIndex(),
+        ),
+        payment: howlPaymentSource({
+          chainId: rp.chainId,
+          pool: rp.addresses.pool,
+          adapter,
+          feeAsset: token,
+          feeNoteNullifier: ethers.toBeHex(
+            await stranger.nullifierOf(note),
+            32,
+          ),
+          feeNoteValue: 500n,
+          paired: decodeHowlPayment(ethers.hexlify(payments[0])).paired,
+          proveFeeWithdraw: (ask) =>
+            stranger.proveFee(note, ask.amount, ask.adapter, ask.paired),
+        }),
+        maxFee: 500n,
+        salt: ethers.randomBytes(32),
+      });
+
+    turns.push(() =>
+      Promise.resolve({
+        status: "not-paid",
+        stage: "submit",
+        detail: "SimulationFailed",
+      }),
+    );
+    const refused = await wallet.payWithFee("REAL", 30n, to, 10n).then(
+      () => "",
+      (cause: Error) => cause.message,
+    );
+    expect(refused).to.match(/repeat it from the same note/);
+    const recipient = ethers.Wallet.createRandom().address;
+    await wallet.cashOut("REAL", 60n, recipient);
+    await (await rp.pool.connect(anyone).checkpoint()).wait();
+
+    const beforeRepeat = await ethers.provider.send("evm_snapshot", []);
+    await wallet.pay("REAL", 30n, to);
+    expect((await landHeld()).status).to.equal("not-paid");
+    expect((await payee.balance()).tokens[0].total).to.equal(30n);
+    expect((await wallet.balance()).tokens[0].total).to.equal(60n);
+
+    // Without the repeat the same call lands: it was held back by the repeat alone.
+    await ethers.provider.send("evm_revert", [beforeRepeat]);
+    expect((await landHeld()).status).to.equal("settled");
   });
 
   it("tells a wallet with one note what it needs, before anything is proven or sent", async function () {

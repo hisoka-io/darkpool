@@ -354,17 +354,20 @@ describe("the calls a page makes", () => {
 describe("the stand-in", () => {
   it("takes a fee from another call than the relayer's, and knows wallets without exits", async () => {
     const wallet = new FakeWallet({
-      holds: { hUSD: 100n },
+      holds: { hUSD: 108n },
       stepMs: 0,
       fee: 7n,
       account: null,
     });
     await wallet.cashOutWithFee("hUSD", 40n, PAYOUT, 9n);
-    expect((await wallet.balance()).tokens[0].total).toBe(53n);
+    expect((await wallet.balance()).tokens[0].total).toBe(61n);
     wallet.leaveOpen();
     await wallet.cashOutWithFee("hUSD", 40n, PAYOUT, 9n).catch(() => undefined);
     wallet.settle(true);
     expect(await wallet.pending()).toMatchObject({ status: "landed", fee: 7n });
+    wallet.leaveOpen();
+    await wallet.cashOutWithFee("hUSD", 1n, PAYOUT, 9n).catch(() => undefined);
+    expect((await wallet.sendPending()).fee).toBe(7n);
     expect((await wallet.balance()).tokens[0].total).toBe(6n);
     await expect(
       wallet.cashOutWithFee("hUSD", 1n, PAYOUT, 9n),

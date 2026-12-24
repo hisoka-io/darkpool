@@ -139,7 +139,7 @@ import { ReadNodes } from "./nodes.js";
 import { bookedLine, isoTime, isTaken, landingIn } from "./landing.js";
 import { assertProved, type ProvedStatement } from "./proved.js";
 import { Replaced, replacementOf } from "./replaced.js";
-import { askFee, newFeePayment, payExit, UNSEEN_STAGES } from "./paidAction.js";
+import { askFee, newFeePayment, payExit } from "./paidAction.js";
 import { RegistrationLog, type SentRegistration } from "./registrations.js";
 import { sendFrom } from "./sendFrom.js";
 import {
@@ -474,6 +474,38 @@ const noGas = (what: string, cause?: unknown): ClientError =>
 
 const outcomeText = (o: SubmissionOutcome): string =>
   `${o.status}${"detail" in o ? `: ${o.detail}` : ""}${"reason" in o ? `: ${o.reason}` : ""}`;
+
+const REPEAT_FROM_NOTE =
+  "repeat it from the same note, so that only one of the two can land, since anyone who saw the call may still send it";
+
+/** What a refusal of the exits means for `open`. The stage is the last exit's: an earlier one saw the call as soon as a
+ *  fee was proven for it, in this try or in one before it (`again`), whose result is still open. */
+function unpaid(
+  { action, expiry }: OpenAction,
+  { maxFee, quotes }: FeePayment,
+  { detail, stage }: Extract<SubmissionOutcome, { status: "not-sent" }>,
+  again: boolean,
+): ClientError {
+  const tooHigh = stage === "fee-cap";
+  const asked = `the exit asks more than the ${maxFee} agreed to`;
+  const told = again
+    ? `${tooHigh ? `${asked}, and ` : ""}this try was not paid (${detail}); an earlier one may still land until ${isoTime(expiry)}, and the wallet starts nothing new until then; send it again ${tooHigh ? "when the price has fallen" : "to have it landed sooner"}`
+    : quotes.length > 0
+      ? `${tooHigh ? asked : "it was not paid"}: ${detail}; ${REPEAT_FROM_NOTE}`
+      : tooHigh
+        ? `${asked}, and nothing was sent (${detail}); ask for its fee again`
+        : `nothing was sent and no fee was paid (${detail}); try again`;
+  return new ClientError(
+    tooHigh ? "FEE_TOO_HIGH" : "SUBMISSION",
+    `${action}: ${told}`,
+    {
+      statement: action,
+      status: "not-sent",
+      stage,
+      ...(tooHigh ? { maxFee: maxFee.toString() } : {}),
+    },
+  );
+}
 
 /** The readable start of every row this wallet keeps: the deployment and a public wallet id. */
 export const walletRowPrefix = (config: PoolConfig, walletId: string): string =>
@@ -1542,7 +1574,20 @@ export class HowlClient {
         continue;
       }
       const beaten = a.nullifiers.some((n) => spent.has(n));
-      if (!beaten && !this.#expired(a, state.block, chainTime)) continue;
+      if (!beaten && !this.#expired(a, state.block, chainTime)) {
+        if (
+          a.state === "open" &&
+          a.fee !== undefined &&
+          a.call.data !== this.#inHand &&
+          spent.has(a.fee.nullifier)
+        ) {
+          await this.#rows.refuse(a);
+          this.#deps.log(
+            `  the ${a.action} sent earlier lost the note that was to pay its fee; a repeat takes its own note first`,
+          );
+        }
+        continue;
+      }
       // Another read may have settled it, and a new deposit may hold its counter by now.
       if (await this.#rows.settle(a, null)) await this.#rows.free(a.reserved);
       this.#deps.log(
@@ -1561,9 +1606,9 @@ export class HowlClient {
     );
   }
 
-  /** `work`, or a failure once an action has lived its time: an account that never answers holds the wallet no longer
-   *  than that. Counted from now, since the device's clock may be off. */
-  #before<T>(work: Promise<T>): Promise<T> {
+  /** `work` of `who`, or a failure once an action has lived its time: an account or an exit that never answers holds the
+   *  wallet no longer than that. Counted from now, since the device's clock may be off. */
+  #before<T>(work: Promise<T>, who = "your account"): Promise<T> {
     const start = this.#now();
     let settled = false;
     const done = work.finally(() => {
@@ -1575,7 +1620,7 @@ export class HowlClient {
         this.#now() - start <= ACTION_LIFETIME_S + EXPIRY_GRID_S
       )
         await pause(this.#deps.receiptPollMs);
-      throw new Error("your account gave no answer in time");
+      throw new Error(`${who} gave no answer in time`);
     };
     return Promise.race([done, late()]);
   }
@@ -1914,8 +1959,7 @@ export class HowlClient {
       action: statement,
       call: prepared.call,
       leaves: prepared.commitments.map((c) => c.toBigInt()),
-      nullifiers:
-        paying === undefined ? nullifiers : [...nullifiers, paying.nullifier],
+      nullifiers,
       spends: about.spends ?? [],
       recipient:
         about.recipient === undefined ? null : getAddress(about.recipient),
@@ -1934,9 +1978,14 @@ export class HowlClient {
       takenOnce: about.takenOnce ?? false,
       state: "open",
       landedAt: null,
-      ...(about.fee === undefined
+      ...(about.fee === undefined || paying === undefined
         ? {}
-        : { fee: newFeePayment(about.fee.offer.leaf, about.fee.offer.max) }),
+        : {
+            fee: newFeePayment(
+              { leaf: about.fee.offer.leaf, nullifier: paying.nullifier },
+              about.fee.offer.max,
+            ),
+          }),
     };
     const relayer =
       paying !== undefined && about.fee !== undefined
@@ -1988,7 +2037,7 @@ export class HowlClient {
   #exits(
     state: ClientState,
     open: OpenAction,
-    paying: { readonly note: RestoredNote; readonly nullifier: bigint },
+    paying: { readonly note: RestoredNote },
     view: SpendChainView,
   ): SubmitterPort {
     const route = this.#paidRoute();
@@ -2005,13 +2054,11 @@ export class HowlClient {
             route,
             at,
             fee,
-            feeNote: {
-              nullifier: paying.nullifier,
-              value: paying.note.note.value,
-            },
+            holds: paying.note.note.value,
             leaves: open.leaves.length,
             leafCount: () =>
               this.#view<bigint>("getNextLeafIndex", [], "latest"),
+            chainTime: async () => this.#timeOf(await this.#headAtLeast(0)),
             proveFee: async (ask) => {
               this.#tell({
                 step: "fee",
@@ -2103,7 +2150,10 @@ export class HowlClient {
           ? await this.#before(this.#own().direct.submit(open.call, context))
           : open.fee === undefined
             ? await this.#answered(relayer.submit(open.call, context))
-            : await this.#before(relayer.submit(open.call, context));
+            : await this.#before(
+                relayer.submit(open.call, context),
+                "the exits",
+              );
     } catch (cause) {
       outcome = {
         status: "unknown",
@@ -2152,7 +2202,7 @@ export class HowlClient {
       isTaken(seen) ||
       (seen === null &&
         open.unspentAt !== undefined &&
-        (await this.#isBeaten(open)))
+        (await this.#taken(open)) === "own")
     )
       return this.#spentBefore(open);
     if (seen !== null) {
@@ -2180,14 +2230,17 @@ export class HowlClient {
     );
   }
 
-  /** Whether the chain shows a note of `open` as spent. */
-  async #isBeaten(open: OpenAction): Promise<boolean> {
+  /** What the chain shows as spent: a note of `open` itself, or only the one that was to pay its fee. */
+  async #taken(open: OpenAction): Promise<"own" | "fee" | null> {
     try {
       const { spentAt } = await this.#syncLogs();
-      return open.nullifiers.some((n) => spentAt.has(n));
+      if (open.nullifiers.some((n) => spentAt.has(n))) return "own";
+      return open.fee !== undefined && spentAt.has(open.fee.nullifier)
+        ? "fee"
+        : null;
     } catch (cause) {
       this.#deps.log(`  ${shortReason(cause)}`);
-      return false;
+      return null;
     }
   }
 
@@ -2204,11 +2257,17 @@ export class HowlClient {
         ? { errorName: outcome.errorName }
         : {};
     // An exit's refusal names no reason of the pool's: the EntryPoint drops it.
-    if (
-      errorName.errorName === "NullifierAlreadySpent" ||
-      (open.fee !== undefined && (await this.#isBeaten(open)))
-    )
+    const taken = open.fee === undefined ? null : await this.#taken(open);
+    if (errorName.errorName === "NullifierAlreadySpent" || taken === "own")
       return this.#spentBefore(open);
+    if (taken === "fee") {
+      await this.#rows.refuse(open);
+      throw new ClientError(
+        "NOTE_SPENT",
+        `${action}: the note that was to pay the fee was spent by another action, so this try was not paid; ${REPEAT_FROM_NOTE}`,
+        { statement: action },
+      );
+    }
     if (!again) {
       if (byRelayer) await this.#rows.update(open, { state: "refused" });
       else {
@@ -2234,24 +2293,11 @@ export class HowlClient {
         `${action}: your account did not send it (${outcome.detail})`,
         { statement: action },
       );
-    if (open.fee !== undefined && outcome.status === "not-sent") {
-      const { detail, stage } = outcome;
-      if (stage === "fee-cap")
-        throw new ClientError(
-          "FEE_TOO_HIGH",
-          `${action}: the exit asks more than the ${open.fee.maxFee} agreed to, and nothing was sent (${detail}); ask for its fee again`,
-          { statement: action, maxFee: open.fee.maxFee.toString() },
-        );
-      if (UNSEEN_STAGES.has(stage))
-        throw new ClientError(
-          "SUBMISSION",
-          `${action}: nothing was sent and no fee was paid (${detail}); try again`,
-          { statement: action, status: outcome.status, stage },
-        );
-    }
+    if (open.fee !== undefined && outcome.status === "not-sent")
+      throw unpaid(open, open.fee, outcome, again);
     throw new ClientError(
       "SUBMISSION",
-      `${action}: ${outcomeText(outcome)}${open.relayed ? "; repeat it from the same note, so that only one of the two can land, since anyone who saw the call may still send it" : ""}`,
+      `${action}: ${outcomeText(outcome)}${open.relayed ? `; ${REPEAT_FROM_NOTE}` : ""}`,
       { statement: action, status: outcome.status, ...errorName },
     );
   }
@@ -2446,7 +2492,7 @@ export class HowlClient {
       if (open === null)
         throw new ClientError(
           "CHAIN_STATE",
-          "no action is waiting: the last one landed or expired",
+          "no action is waiting: the last one landed, expired or lost the note that was to pay its fee",
         );
       if (open.fee !== undefined)
         return await this.#retrying(open.action, () => this.#payAgain(open));

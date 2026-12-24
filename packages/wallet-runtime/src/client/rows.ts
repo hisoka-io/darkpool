@@ -36,6 +36,9 @@ export interface Landing {
 export interface FeePayment {
   /** The leaf index of the note that pays. */
   readonly leaf: bigint;
+  /** That note as its spend names it. Once another action spent it this payment is over, and the call is not: whoever
+   *  saw it can land it for a fee of their own. */
+  readonly nullifier: bigint;
   /** The most the user agreed to. */
   readonly maxFee: bigint;
   /** 32 random bytes each, as hex. */
@@ -43,7 +46,7 @@ export interface FeePayment {
   readonly paymentId: string;
   /** Every fee proven so far with the change leaf its payment inserts, which tells the one that was paid. */
   readonly quotes: readonly { readonly fee: bigint; readonly change: bigint }[];
-  /** The execution of the last try while it may still settle. */
+  /** The execution of the last try whose result stayed open. It may settle until its `validUntil`. */
   readonly pending: PendingExecution | null;
 }
 
@@ -54,7 +57,8 @@ export interface OpenAction {
   readonly call: PoolCall;
   /** The leaves it inserts, all of them in one transaction. */
   readonly leaves: readonly bigint[];
-  /** The nullifiers it spends: once another action spent one, this one can never land. */
+  /** The nullifiers it spends, without the one of a note that pays a fee: once another action spent one, this one can
+   *  never land. */
   readonly nullifiers: readonly bigint[];
   /** The leaf indexes of the notes it spends, without the one that pays a fee. */
   readonly spends: readonly bigint[];
@@ -75,7 +79,8 @@ export interface OpenAction {
   readonly unspentAt?: number;
   /** Whether it only moves notes inside the wallet and pays nobody. */
   readonly internal: boolean;
-  /** `open`: its result is not known. `refused`: the relayer said it was not sent, which only its word vouches for.
+  /** `open`: its result is not known. `refused`: the relayer said it was not sent, which only its word vouches for, or
+   *  the note that was to pay its fee is gone; it may still land, and a repeat takes its notes first.
    *  `landed`: seen on chain, and watched until the block is old. */
   readonly state: "open" | "refused" | "landed";
   /** The block it landed in. */
@@ -100,6 +105,7 @@ const BIG = new Set([
   "value",
   "releaseAt",
   "leaf",
+  "nullifier",
   "maxFee",
   "fee",
   "change",
@@ -297,6 +303,15 @@ export class WalletRows {
     return this.#change((held) => ({
       actions: held.map((a) =>
         a.call.data === action.call.data ? { ...a, ...fields } : a,
+      ),
+    }));
+  }
+
+  /** Takes an open action as refused; one settled in the meantime stays settled. */
+  refuse(action: OpenAction): Promise<void> {
+    return this.#change((held) => ({
+      actions: held.map((a) =>
+        same(a, action) && a.state === "open" ? { ...a, state: "refused" } : a,
       ),
     }));
   }
