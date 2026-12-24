@@ -71,12 +71,10 @@
     "tsup": "^8.5.1",
     "typescript": "5.9.2",
     "vitest": "^1.6.0",
-    "esbuild": "0.27.7",
-    "buffer": "6.0.3"
+    "esbuild": "0.27.7"
   },
   "dependencies": {
     "@hisoka/howl-protocol": "workspace:*",
-    "@aztec/foundation": "2.1.11",
     "@noble/curves": "1.9.1",
     "ethers": "^6.15.0"
   }

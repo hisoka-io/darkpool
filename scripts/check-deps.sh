@@ -32,7 +32,6 @@ if [ -z "$NODE_MIN_MAJOR" ] || [ -z "$NODE_MAX_MAJOR" ] || [ -z "$REQ_RUST" ]; t
     echo "check-deps: could not read the Node range from scripts/check-node.sh or the Rust pin from .github/workflows/nox-paid-e2e.yml" >&2
     exit 1
 fi
-REQ_BBJS="5.3.0"
 REQ_BB_NATIVE="5.3.0"
 REQ_TS="5.9.2"
 REQ_OZ_CONTRACTS="5.6.1"
@@ -315,22 +314,6 @@ if [ "$POST_INSTALL" -eq 1 ]; then
             print_note "Expected pinned version $REQ_TS"
         else
             print_row "TypeScript" "Not Installed" "==$REQ_TS" "FAIL"
-        fi
-
-        BBJS_VER=$(cd "$PROJECT_ROOT" && node -e "
-            try {
-                const fs = require('fs');
-                const p = JSON.parse(fs.readFileSync('packages/evm-contracts/node_modules/@aztec/bb.js/package.json', 'utf8'));
-                console.log(p.version);
-            } catch { console.log(''); }
-        " 2>/dev/null || echo "")
-        if [ "$BBJS_VER" == "$REQ_BBJS" ]; then
-            print_row "@aztec/bb.js" "$BBJS_VER" "==$REQ_BBJS" "OK"
-        elif [ -n "$BBJS_VER" ]; then
-            print_row "@aztec/bb.js" "$BBJS_VER" "==$REQ_BBJS" "FAIL"
-            print_note "bb.js must match the native bb the forgery controls run ($REQ_BB_NATIVE)"
-        else
-            print_row "@aztec/bb.js" "Not Found" "==$REQ_BBJS" "FAIL"
         fi
 
         NOIRJS_VER=$(cd "$PROJECT_ROOT" && node -e "

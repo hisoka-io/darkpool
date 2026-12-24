@@ -1,10 +1,7 @@
 // Browser viability gate. Bundles the note core for a browser target, runs it in headless Chromium, and
 // asserts the note leaf it computes is byte-identical to the one node computes.
 //
-// It exists because "the SDK works in a browser" was an assumption nobody had executed. It does not: the
-// core needs three bundler shims, because `@aztec/foundation` imports node's `util` for `inspect.custom`,
-// reaches `tty` through a logger, and its `poseidon2Hash` is backed by Barretenberg WASM behind
-// `process.env.BB_WASM_PATH`. All three are build-time concerns, none is a code change, and this proves it.
+// The core bundles with no shim, no alias and no injected global; this keeps it so.
 //
 // Two modes. `--bundle-only` stops after the bundle: it needs no browser, runs in about a second, and
 // catches the regression that actually happens (a node-only import creeping into the crypto core, which
@@ -101,11 +98,6 @@ catch(e){ el.textContent="ERR:"+(e&&e.message?e.message:String(e)); }
     format: "esm",
     outfile: join(dir, "bundle.js"),
     logLevel: "silent",
-    alias: {
-      util: join(PKG, "browser-shims/util.js"),
-      tty: join(PKG, "browser-shims/tty.js"),
-    },
-    inject: [join(PKG, "browser-shims/globals.js")],
   });
 
   if (BUNDLE_ONLY) {
@@ -116,7 +108,6 @@ catch(e){ el.textContent="ERR:"+(e&&e.message?e.message:String(e)); }
     return;
   }
 
-  // COOP/COEP so the page is cross-origin isolated, which is what bb.js checks before using threads.
   const server = createServer((q, s) => {
     const f = join(
       dir,
@@ -128,12 +119,9 @@ catch(e){ el.textContent="ERR:"+(e&&e.message?e.message:String(e)); }
           {
             ".html": "text/html",
             ".js": "text/javascript",
-            ".wasm": "application/wasm",
           }[extname(f)] ?? "application/octet-stream";
         s.writeHead(200, {
           "Content-Type": mime,
-          "Cross-Origin-Opener-Policy": "same-origin",
-          "Cross-Origin-Embedder-Policy": "require-corp",
         });
         s.end(d);
       },

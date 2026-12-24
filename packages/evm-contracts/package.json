@@ -18,8 +18,6 @@
     "storage:check": "hardhat run scripts/snapshot-storage-layout.ts && git diff --exit-code -- .storage-layout"
   },
   "devDependencies": {
-    "@aztec/bb.js": "5.3.0",
-    "@aztec/foundation": "2.1.11",
     "@hisoka/prover": "workspace:^",
     "@hisoka/wallet-runtime": "workspace:^",
     "@hisoka/wallets": "workspace:^",
