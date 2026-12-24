@@ -5,6 +5,7 @@
 import { JsonRpcProvider } from "ethers";
 import {
   BrowserProver,
+  PROVER_CACHE,
   type BrowserProofData,
   type ProverManifest,
   type ProverWorker,
@@ -314,6 +315,34 @@ const howlCheck = {
         started,
         verified: next.verified,
       };
+    } finally {
+      await prover.close();
+      prover = main;
+    }
+  },
+
+  /** A first visit: an empty cache and a new prover as a page makes it, which proves `circuit` at once, or for
+   *  "none" only fetches. `witnessAt` is the time on the clock when the proof's witness was begun. */
+  async firstVisit(circuit: string) {
+    const prove = again.get(circuit);
+    if (circuit !== "none" && prove === undefined)
+      throw new Error(`${circuit} was not proved yet`);
+    let witnessAt: number | null = null;
+    const main = prover;
+    await main.close();
+    await caches.delete(PROVER_CACHE);
+    prover = new BrowserProver({
+      files: setup.files,
+      manifest: setup.manifest,
+      threads: setup.threads,
+      onProgress: (p) => {
+        if (p.stage === "witness") witnessAt ??= Date.now();
+      },
+    });
+    try {
+      const made = await prove?.();
+      await prover.warmUp();
+      return { witnessAt, verified: made?.verified ?? null };
     } finally {
       await prover.close();
       prover = main;

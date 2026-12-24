@@ -84,6 +84,8 @@ mod tests {
         }
         assert_eq!(verify(&vk, &proof, &words[..32]), Ok(false));
         assert!(verify(&vk, &proof[..511], &words).is_err());
+        let longer = [proof.as_slice(), &[0]].concat();
+        assert_eq!(verify(&vk, &longer, &words), Err("proof must be 512 bytes, got 513".into()));
         assert!(verify(&vk, &proof, &words[..33]).is_err());
         assert!(verify(&vk, &proof, &[0xff; 64]).is_err());
 

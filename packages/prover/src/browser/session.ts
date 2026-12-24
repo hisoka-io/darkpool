@@ -18,10 +18,11 @@ import type {
   WorkerProof,
 } from "./protocol.js";
 
-/** Threads past this add little to circuits of this size and cost memory. */
+/** Threads past this add little to circuits of this size and cost memory; a page that asks for more gets this many. */
 export const MAX_BROWSER_THREADS = 8;
 
 const WORD_BYTES = 32;
+const WORD = /^0x([0-9a-fA-F]{1,64})$/;
 
 export interface WasmProof {
   readonly proof: Uint8Array;
@@ -99,7 +100,8 @@ export class ProverSession {
   #loaded: LoadedKey | null = null;
   readonly #verifiers = new Map<string, WasmVerifier>();
   #fetching: Promise<void> | null = null;
-  #arrivals = new Map<string, Promise<void>>();
+  /** A kept copy went bad: the next fetch asks for every circuit's files again. */
+  #stale = false;
   #download = { loaded: 0, total: 0 };
 
   constructor(deps: SessionDeps) {
@@ -111,7 +113,7 @@ export class ProverSession {
     this.#manifest = manifest;
     this.#fetchUsed = options.fetch === "used";
     const files = new PinnedFiles({
-      base: options.files,
+      bases: [options.files, ...options.mirrors],
       fetch: this.#deps.fetch,
       store: await this.#deps.openStore(),
       stallMs: options.stallMs,
@@ -125,9 +127,11 @@ export class ProverSession {
       },
     });
     this.#files = files;
-    const asked =
-      options.threads ??
-      Math.min(this.#deps.hardwareThreads, MAX_BROWSER_THREADS);
+    const asked = Math.min(
+      options.threads ?? MAX_BROWSER_THREADS,
+      this.#deps.hardwareThreads,
+      MAX_BROWSER_THREADS,
+    );
     const build = this.#deps.isolated && asked > 1 ? "threads" : "single";
     await this.#expect([manifest[build].wasm]);
     const wasm = await files.read(manifest[build].wasm);
@@ -168,17 +172,8 @@ export class ProverSession {
    *  call. */
   fetchAll(): Promise<void> {
     if (this.#fetching === null) {
-      const files = this.#need(this.#files);
-      const all = this.#need(this.#manifest).circuits.flatMap(circuitFiles);
-      const arrivals = new Map<string, Promise<void>>();
-      let run = this.#expect(all);
-      for (const file of all) {
-        run = run.then(() => files.ensure(file));
-        run.catch(() => undefined);
-        arrivals.set(file.sha256, run);
-      }
+      const run = this.#sequence();
       this.#fetching = run;
-      this.#arrivals = arrivals;
       run.catch(() => {
         if (this.#fetching === run) this.#fetching = null;
       });
@@ -186,32 +181,57 @@ export class ProverSession {
     return this.#fetching;
   }
 
-  /** Settles once the circuit's own files are kept, while the fetch of the others goes on. */
-  async #arrived(c: CircuitFiles): Promise<void> {
+  /** A first visit that was cut short goes on where it stopped. A file missing between kept ones, or a kept copy
+   *  that went bad, is never fetched alone: the whole sequence is fetched again, so the requests name no circuit. */
+  async #sequence(): Promise<void> {
     const files = this.#need(this.#files);
-    if (this.#fetchUsed) {
-      await this.#expect(circuitFiles(c));
-      await files.ensureAll(circuitFiles(c));
-      return;
-    }
-    void this.fetchAll();
-    await this.#arrivals.get(c.bundle.sha256);
+    const all = this.#need(this.#manifest).circuits.flatMap(circuitFiles);
+    const held: boolean[] = [];
+    for (const file of all) held.push(await files.holds(file));
+    const missing = held.indexOf(false);
+    if (missing === -1 && !this.#stale) return;
+    const whole = this.#stale || held.includes(true, missing);
+    const due = whole ? all : all.slice(missing);
+    this.#download.total += due.reduce((sum, file) => sum + file.bytes, 0);
+    for (const file of due) await files.fetch(file);
+    this.#stale = false;
+  }
+
+  /** Settles once the circuit's files may be read: every circuit's, or its own when only those are fetched. */
+  async #arrived(c: CircuitFiles): Promise<void> {
+    if (!this.#fetchUsed) return this.fetchAll();
+    await this.#expect(circuitFiles(c));
+    await this.#need(this.#files).ensureAll(circuitFiles(c));
+  }
+
+  /** The checked bytes of a file that has arrived. */
+  async #bytes(file: PinnedFile): Promise<Uint8Array<ArrayBuffer>> {
+    const files = this.#need(this.#files);
+    if (this.#fetchUsed) return files.read(file);
+    const kept = await files.kept(file);
+    if (kept !== null) return kept;
+    this.#stale = true;
+    this.#fetching = null;
+    await this.fetchAll();
+    const fetched = await files.kept(file);
+    if (fetched === null)
+      throw new ProverFileError(
+        file.path,
+        "was fetched and checked, and the browser's cache then gave back other bytes",
+      );
+    return fetched;
   }
 
   async #load(c: CircuitFiles): Promise<LoadedKey> {
     if (this.#loaded?.circuit === c.name) return this.#loaded;
-    const files = this.#need(this.#files);
     const module = this.#need(this.#module);
     await this.#arrived(c);
+    const calculatorBytes = await this.#bytes(c.calculator);
+    const bundle = await this.#bytes(c.bundle);
     this.#loaded?.prover.free();
     this.#loaded = null;
-    const calculator = await CircomWitnessCalculator.load(
-      await files.read(c.calculator),
-    );
-    const prover = new module.Prover(
-      await files.read(c.bundle),
-      c.bundle.sha256,
-    );
+    const calculator = await CircomWitnessCalculator.load(calculatorBytes);
+    const prover = new module.Prover(bundle, c.bundle.sha256);
     this.#loaded = { circuit: c.name, calculator, prover };
     return this.#loaded;
   }
@@ -222,7 +242,7 @@ export class ProverSession {
     if (held !== undefined) return held;
     await this.#arrived(c);
     const verifier = new (this.#need(this.#module).Verifier)(
-      await this.#need(this.#files).read(c.vk),
+      await this.#bytes(c.vk),
       c.vk.sha256,
     );
     this.#verifiers.set(c.name, verifier);
@@ -238,26 +258,34 @@ export class ProverSession {
     return c;
   }
 
-  /** Whether another party's proof holds under this circuit's pinned key; bytes that are no proof at all are
-   *  refused like a proof that fails. */
+  /** Whether another party's proof holds under this circuit's pinned key. Words may be written in either case and
+   *  without leading zeros; one that is no 32-byte hex value is an error of the caller. Bytes that are no proof at
+   *  all, or another count of words, are refused like a proof that fails. */
   async verify(
     circuit: string,
     proof: Uint8Array,
     publicInputs: readonly string[],
   ): Promise<boolean> {
     const c = this.#circuit(circuit);
-    const verifier = await this.#verifier(c);
-    this.#deps.emit({ stage: "verify", circuit });
-    if (
-      publicInputs.length !== c.publicWords ||
-      !publicInputs.every((w) => WORD.test(w))
-    )
-      return false;
     const words = new Uint8Array(WORD_BYTES * publicInputs.length);
     publicInputs.forEach((w, i) => {
+      const digits = WORD.exec(w)?.[1];
+      if (digits === undefined)
+        throw failed(
+          circuit,
+          "input",
+          `public word ${i} is not a hex value of at most ${WORD_BYTES} bytes`,
+        );
+      const padded = digits.padStart(2 * WORD_BYTES, "0");
       for (let j = 0; j < WORD_BYTES; j++)
-        words[WORD_BYTES * i + j] = parseInt(w.slice(2 + 2 * j, 4 + 2 * j), 16);
+        words[WORD_BYTES * i + j] = parseInt(
+          padded.slice(2 * j, 2 * j + 2),
+          16,
+        );
     });
+    const verifier = await this.#verifier(c);
+    this.#deps.emit({ stage: "verify", circuit });
+    if (publicInputs.length !== c.publicWords) return false;
     try {
       return verifier.verify(proof, words);
     } catch {
@@ -345,8 +373,6 @@ export class ProverSession {
     };
   }
 }
-
-const WORD = /^0x[0-9a-f]{64}$/;
 
 /** The failure to send to the page for anything a session throws. */
 export function asFailure(err: unknown): WorkerFailure {

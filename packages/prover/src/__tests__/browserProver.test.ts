@@ -65,7 +65,11 @@ function prover(
     request: WorkerRequest,
     worker: FakeWorker,
   ) => WorkerReply | null)[],
-  options: { answerTimeoutMs?: number; fetch?: "all" | "used" } = {},
+  options: {
+    answerTimeoutMs?: number;
+    fetch?: "all" | "used";
+    mirrors?: readonly string[];
+  } = {},
 ) {
   const workers: FakeWorker[] = [];
   const progress: ProverProgress[] = [];
@@ -108,9 +112,27 @@ describe("the browser prover", () => {
     const [start, fetchAll] = workers[0].requests;
     expect(start).toMatchObject({
       command: "start",
-      options: { files: `${FILES}/`, fetch: "all", stallMs: 15_000 },
+      options: {
+        files: `${FILES}/`,
+        mirrors: [],
+        fetch: "all",
+        stallMs: 15_000,
+      },
     });
     expect(fetchAll.command).toBe("fetch");
+  });
+
+  it("names the further folders of the key files to its worker, each as a folder", async () => {
+    const { p, workers } = prover([honest], {
+      mirrors: ["https://keys.example/howl", "https://other.example/k/"],
+    });
+    await p.warmUp();
+    expect(workers[0].requests[0]).toMatchObject({
+      options: {
+        files: `${FILES}/`,
+        mirrors: ["https://keys.example/howl/", "https://other.example/k/"],
+      },
+    });
   });
 
   it("maps the witness to the circuit's inputs and returns the worker's proof as verified", async () => {
@@ -194,6 +216,23 @@ describe("the browser prover", () => {
     expect(await slow).toMatchObject({ verified: true });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(workers[0].terminated).toBe(false);
+  });
+
+  it("keeps an idle worker that still reports its downloads", async () => {
+    const { p, workers } = prover([honest], { answerTimeoutMs: 5_000 });
+    await p.deposit(deposit());
+    workers[0].say({
+      progress: {
+        stage: "download",
+        file: "keys/join.bundle",
+        loaded: 1,
+        total: 2,
+      },
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(workers[0].terminated).toBe(false);
+    await p.deposit(deposit());
+    expect(workers).toHaveLength(1);
   });
 
   it("ends the worker on close, fails the proof in hand and starts again after", async () => {

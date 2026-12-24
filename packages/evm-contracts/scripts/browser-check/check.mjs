@@ -1,7 +1,8 @@
 // The browser prover against the chain: a page with two wallets proves keystore_register, deposit, split, join,
 // transfer and withdraw in headless Chromium, once on a cross-origin isolated page with 8 threads and once on a plain
 // page with one. Every proof is sent to its generated Solidity verifier, the pool takes the shield, the send and the
-// withdraw, and a flipped proof byte and a changed word are refused by the page, the verifier and the pool.
+// withdraw, and a flipped proof byte and a changed word are refused by the page, the verifier and the pool. A first
+// visit that proves at once must show the server the same requests at the same pace as one that proves nothing.
 // Run by scripts/browser-check/run.sh, which lists the settings.
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -84,6 +85,13 @@ const POOL_CALLS = {
 const FLIPPED_BYTES = [40, 300, 500];
 const SAMPLE_MS = 100;
 const DEADLINE_MS = 5_000;
+/** The action of a first visit: none, the smallest circuit and the largest. */
+const FIRST_ACTIONS = ["none", "deposit", LARGEST];
+/** The pace of the key files on a first visit, so that the download outlasts a proof. */
+const FIRST_VISIT_BYTES_PER_SECOND = 12e6;
+const PACE_STEP_MS = 20;
+/** How much longer than on a visit without an action the server may wait for the next request. */
+const PAUSE_MARGIN_MS = 1_000;
 const TYPES = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -184,6 +192,8 @@ function bundlePage(dir) {
 
 async function serve(pageDir, isolated) {
   const asked = [];
+  /** While `on`, key files are sent at a set pace and `sent` notes when each was asked for and fully written. */
+  const paced = { on: false, sent: [] };
   const server = createServer((request, response) => {
     const path = normalize(
       new URL(request.url, "http://127.0.0.1").pathname,
@@ -205,13 +215,34 @@ async function serve(pageDir, isolated) {
       headers["cross-origin-embedder-policy"] = "require-corp";
     }
     response.writeHead(200, headers);
-    createReadStream(file).pipe(response);
+    if (!(paced.on && path.startsWith("/prover/keys/"))) {
+      createReadStream(file).pipe(response);
+      return;
+    }
+    const row = { path, askedAt: Date.now(), endedAt: null };
+    paced.sent.push(row);
+    const body = readFileSync(file);
+    const step = Math.ceil(
+      (FIRST_VISIT_BYTES_PER_SECOND * PACE_STEP_MS) / 1000,
+    );
+    let at = 0;
+    const send = () => {
+      if (at >= body.length) {
+        response.end(() => (row.endedAt = Date.now()));
+        return;
+      }
+      const drained = response.write(body.subarray(at, at + step));
+      at += step;
+      if (drained) setTimeout(send, PACE_STEP_MS);
+      else response.once("drain", () => setTimeout(send, PACE_STEP_MS));
+    };
+    send();
   });
   await new Promise((done, failed) => {
     server.once("error", failed);
     server.listen(port, "127.0.0.1", done);
   });
-  return { server, asked };
+  return { server, asked, paced };
 }
 
 const { chromium } = await import(
@@ -220,7 +251,7 @@ const { chromium } = await import(
 
 async function session(threads, pageDir) {
   const isolated = threads > 1;
-  const { server, asked } = await serve(pageDir, isolated);
+  const { server, asked, paced } = await serve(pageDir, isolated);
   const browser = await chromium.launch({
     executablePath: need("CHROMIUM"),
     headless: true,
@@ -506,9 +537,51 @@ async function session(threads, pageDir) {
     check("workers started, the second for the next proof", late.started, 2);
     check("the next proof, from the second worker", late.verified, true);
     report.peakRssMb = round(stopMemory().largestRssKb / 1024);
+
+    console.log(
+      "  7. a first visit that proves at once looks to the server like one that proves nothing",
+    );
+    paced.on = true;
+    report.firstAction = {};
+    for (const circuit of FIRST_ACTIONS) {
+      paced.sent.length = 0;
+      const visit = await ask("firstVisit", circuit);
+      const sent = [...paced.sent];
+      check(
+        `first action ${circuit}: key files asked for, in the manifest's order`,
+        sent.map((row) => row.path).join(" "),
+        keyFiles.join(" "),
+      );
+      const pauses = sent
+        .slice(1)
+        .map((row, i) => row.askedAt - sent[i].endedAt);
+      const longestPauseMs = Math.max(...pauses);
+      report.firstAction[circuit] = {
+        longestPauseMs,
+        fetchMs: sent.at(-1).endedAt - sent[0].askedAt,
+      };
+      if (circuit === "none") continue;
+      check(
+        `first action ${circuit}: the proof verified`,
+        visit.verified,
+        true,
+      );
+      check(
+        `first action ${circuit}: its witness begun after the last key file was sent`,
+        visit.witnessAt >= sent.at(-1).endedAt,
+        true,
+      );
+      check(
+        `first action ${circuit}: longest pause between two requests (${longestPauseMs} ms) within ${PAUSE_MARGIN_MS} ms of a visit without an action (${report.firstAction.none.longestPauseMs} ms)`,
+        longestPauseMs <=
+          report.firstAction.none.longestPauseMs + PAUSE_MARGIN_MS,
+        true,
+      );
+    }
+    paced.on = false;
     await page.close();
 
-    console.log("  7. a second visit: everything from the browser's cache");
+    console.log("  8. a second visit: everything from the browser's cache");
     const fetchedBefore = asked.filter((p) =>
       p.startsWith("/prover/keys/"),
     ).length;
@@ -554,6 +627,7 @@ const total = (paths, kind) =>
 const prover = (build) => [
   manifest.worker.path,
   manifest[build].script.path,
+  ...manifest[build].helpers.map((helper) => helper.path),
   manifest[build].wasm.path,
 ];
 const result = {

@@ -22,8 +22,9 @@ Without a network, from the cargo registry cache:
     cargo install --offline --locked --version 0.2.113 --root <tools> wasm-bindgen-cli
     CARGO_NET_OFFLINE=true WASM_BINDGEN=<tools>/bin/wasm-bindgen scripts/build.sh <out>
 
-`scripts/build.sh` prints the SHA-256 of both builds. A rebuild of the same checkout gives the same bytes, and every
-local path is rewritten, so a build names no folder of the machine it ran on.
+`scripts/build.sh` prints the SHA-256 of both builds. It builds the two crates from a copy under the target folder, as
+members of one workspace, and rewrites every local path, so the same commit gives the same bytes from any folder with
+the same toolchain, cargo registry and wasm-bindgen, and a build names no folder of the machine it ran on.
 
 | Path                         | Role                                                                                                                  |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -46,13 +47,17 @@ loads the `single` build:
     const { proof, publicWords } = prover.prove(wtns);
     const accepted = new m.Verifier(vkBytes, pinnedVkSha256).verify(proof, publicWords);
 
-`prove` fills `wtns` with zeros before it returns, and overwrites the witness values, the vectors of the FFT and the
-digits of the multiplications before it frees them. The bucket sums inside a multiplication are freed as they are.
+`prove` fills `wtns` with zeros before it returns, whatever the outcome (tested). The parsed witness values, the vectors
+of the FFT and the digits of the multiplications are held in `Zeroizing` wrappers, which overwrite them when they are
+freed; a test cannot read freed memory, so this part rests on the wrappers alone. The bucket sums inside a
+multiplication are freed as they are.
 
 A page takes all of this from `BrowserProver` (`@hisoka/prover/browser`, `packages/prover/src/browser.ts`): a worker
 with a deadline that is started again when it stops answering, every key file checked against a manifest the page
-builds in and kept in the browser's cache, all circuits fetched in one fixed order, and each proof verified before it is
-returned. `packages/prover/scripts/browser-site.mjs` writes the folder and the manifest; the check that proves in
+builds in and kept in the browser's cache, all circuits fetched in one fixed order before any key is loaded, further
+folders to fall back on when a host fails, and each proof verified before it is returned.
+`packages/prover/scripts/browser-site.mjs` writes the folder and the manifest, and with `--check` compares a served
+folder with its manifest, script files included; the check that proves in
 Chromium and sends every proof to the Solidity verifiers and the pool is `packages/evm-contracts/scripts/browser-check`.
 
 What an application that calls the wasm directly has to do itself:

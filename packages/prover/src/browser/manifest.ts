@@ -2,6 +2,20 @@ import { ProverFileError } from "../errors.js";
 
 export const PROVER_MANIFEST_FORMAT = "howl-browser-prover-v1";
 
+/** The circuits a wallet proves, in the order a site serves and a page fetches them. */
+export const USER_CIRCUITS = [
+  "deposit",
+  "transfer",
+  "withdraw",
+  "split",
+  "join",
+  "posting",
+  "keystore_register",
+  "keystore_rotate",
+  "kage_side",
+] as const;
+export type UserCircuit = (typeof USER_CIRCUITS)[number];
+
 /** One served file: where it is under the files folder, and the bytes the application pins for it. */
 export interface PinnedFile {
   readonly path: string;
@@ -12,6 +26,8 @@ export interface PinnedFile {
 export interface ProverBuild {
   /** The JavaScript module of the prover; code of the page, so it is served from the page's own origin. */
   readonly script: PinnedFile;
+  /** The script files `script` loads itself; code of the page like it. */
+  readonly helpers: readonly PinnedFile[];
   readonly wasm: PinnedFile;
 }
 
@@ -64,8 +80,13 @@ function pinned(v: unknown, what: string): PinnedFile {
 function build(v: unknown, what: string): ProverBuild {
   if (!isRecord(v))
     throw new ProverFileError(SOURCE, `${what} is not an object`);
+  if (!Array.isArray(v.helpers))
+    throw new ProverFileError(SOURCE, `${what}.helpers is not a list`);
   return {
     script: pinned(v.script, `${what}.script`),
+    helpers: v.helpers.map((h: unknown, i) =>
+      pinned(h, `${what}.helpers[${i}]`),
+    ),
     wasm: pinned(v.wasm, `${what}.wasm`),
   };
 }
@@ -118,4 +139,12 @@ export function parseProverManifest(doc: unknown): ProverManifest {
 /** The files a proof of `circuit` needs, in the order they are fetched. */
 export function circuitFiles(c: CircuitFiles): readonly PinnedFile[] {
   return [c.calculator, c.vk, c.bundle];
+}
+
+/** Every script file of the prover: the code a page serves from its own origin and its build compares with the pins. */
+export function scriptFiles(m: ProverManifest): readonly PinnedFile[] {
+  return [
+    m.worker,
+    ...[m.threads, m.single].flatMap((b) => [b.script, ...b.helpers]),
+  ];
 }

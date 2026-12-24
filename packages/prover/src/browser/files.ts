@@ -9,8 +9,9 @@ export interface FileStore {
 }
 
 export interface PinnedFilesDeps {
-  /** The folder the files are served from, ending in a slash. */
-  readonly base: string;
+  /** The folders the files are served from, each ending in a slash. A folder that stalls, answers with an error or
+   *  sends other bytes than the pin gives way to the next. */
+  readonly bases: readonly string[];
   readonly fetch: typeof fetch;
   /** Null keeps the files in memory for this session only. */
   readonly store: FileStore | null;
@@ -20,7 +21,12 @@ export interface PinnedFilesDeps {
   readonly received: (file: PinnedFile, bytes: number) => void;
 }
 
+/** The name of the browser cache the checked files are kept in. */
 export const PROVER_CACHE = "howl-prover";
+
+/** How long the thread runs freely after a limit has passed before the limit counts: a proof blocks its thread for
+ *  seconds, and what arrived meanwhile is only seen once the thread is free again. */
+const FREE_THREAD_MS = 1_000;
 
 /** Settles with `work`, or fails once `ms` pass without it. */
 export function within<T>(
@@ -32,7 +38,9 @@ export function within<T>(
   return Promise.race([
     work,
     new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(late()), ms);
+      timer = setTimeout(() => {
+        timer = setTimeout(() => reject(late()), FREE_THREAD_MS);
+      }, ms);
     }),
   ]).finally(() => clearTimeout(timer));
 }
@@ -69,6 +77,8 @@ class MemoryStore implements FileStore {
 export class PinnedFiles {
   readonly #deps: PinnedFilesDeps;
   readonly #store: FileStore;
+  /** Checked files the store refused to keep, held for this session so that they are not asked for again. */
+  readonly #refused = new Map<string, Uint8Array<ArrayBuffer>>();
 
   constructor(deps: PinnedFilesDeps) {
     this.#deps = deps;
@@ -89,8 +99,28 @@ export class PinnedFiles {
   }
 
   async #download(file: PinnedFile): Promise<Uint8Array<ArrayBuffer>> {
+    const failures: ProverFileError[] = [];
+    for (const base of this.#deps.bases) {
+      try {
+        return await this.#downloadFrom(base, file);
+      } catch (err) {
+        if (!(err instanceof ProverFileError)) throw err;
+        failures.push(err);
+      }
+    }
+    if (failures.length === 1) throw failures[0];
+    throw new ProverFileError(
+      file.path,
+      `none of ${failures.length} folders served it (${failures.map((f) => f.message).join("; ")})`,
+    );
+  }
+
+  async #downloadFrom(
+    base: string,
+    file: PinnedFile,
+  ): Promise<Uint8Array<ArrayBuffer>> {
     const { stallMs } = this.#deps;
-    const url = new URL(file.path, this.#deps.base).href;
+    const url = new URL(file.path, base).href;
     const quiet = () =>
       new ProverFileError(file.path, `${url} sent nothing for ${stallMs} ms`);
     const stop = new AbortController();
@@ -146,25 +176,31 @@ export class PinnedFiles {
     }
   }
 
-  async #fetchAndKeep(file: PinnedFile): Promise<Uint8Array<ArrayBuffer>> {
+  /** Downloads the file, kept copy or not, and keeps it; a store that refuses it leaves it held in memory. */
+  async fetch(file: PinnedFile): Promise<Uint8Array<ArrayBuffer>> {
     const body = await this.#download(file);
-    await this.#store
-      .put(this.#key(file), new Response(body))
-      .catch(() => undefined);
+    const key = this.#key(file);
+    try {
+      await this.#store.put(key, new Response(body));
+      this.#refused.delete(key);
+    } catch {
+      this.#refused.set(key, body);
+    }
     return body;
   }
 
   /** True when the file is kept from an earlier fetch; its bytes are checked when they are read. */
   async holds(file: PinnedFile): Promise<boolean> {
+    const key = this.#key(file);
     return (
-      (await this.#store.match(this.#key(file)).catch(() => undefined)) !==
-      undefined
+      this.#refused.has(key) ||
+      (await this.#store.match(key).catch(() => undefined)) !== undefined
     );
   }
 
   /** Fetches the file unless it is kept already. */
   async ensure(file: PinnedFile): Promise<void> {
-    if (!(await this.holds(file))) await this.#fetchAndKeep(file);
+    if (!(await this.holds(file))) await this.fetch(file);
   }
 
   /** Fetches, one after the other and in the order given, every file that is not kept yet. */
@@ -172,15 +208,21 @@ export class PinnedFiles {
     for (const file of files) await this.ensure(file);
   }
 
-  /** The pinned bytes; a kept copy that no longer matches its pin is dropped and fetched again. */
-  async read(file: PinnedFile): Promise<Uint8Array<ArrayBuffer>> {
+  /** The kept bytes when they match the pin; a kept copy that does not is dropped. Null when nothing is kept. */
+  async kept(file: PinnedFile): Promise<Uint8Array<ArrayBuffer> | null> {
     const key = this.#key(file);
+    const refused = this.#refused.get(key);
+    if (refused !== undefined) return refused;
     const held = await this.#store.match(key).catch(() => undefined);
-    if (held !== undefined) {
-      const body = new Uint8Array(await held.arrayBuffer());
-      if (await this.#matches(file, body)) return body;
-      await this.#store.delete(key).catch(() => false);
-    }
-    return this.#fetchAndKeep(file);
+    if (held === undefined) return null;
+    const body = new Uint8Array(await held.arrayBuffer());
+    if (await this.#matches(file, body)) return body;
+    await this.#store.delete(key).catch(() => false);
+    return null;
+  }
+
+  /** The pinned bytes, fetched when no good copy is kept. */
+  async read(file: PinnedFile): Promise<Uint8Array<ArrayBuffer>> {
+    return (await this.kept(file)) ?? this.fetch(file);
   }
 }

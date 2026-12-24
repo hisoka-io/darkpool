@@ -4,8 +4,9 @@
  * ends and starts again when it stops answering.
  *
  * `scripts/browser-site.mjs` writes the folder a page serves and its manifest. The page builds the manifest in, and
- * every key file is checked against it before use. The three script files are code of the page: serve them from the
- * page's own origin.
+ * every key file is checked against it before use. The script files (`scriptFiles` lists them) are code of the page:
+ * serve them from the page's own origin, and let the page's build run `scripts/browser-site.mjs --check <folder>`,
+ * which fails when a served file differs from its pin.
  *
  * A page served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
  * proves on several threads; any other page proves on one.
@@ -40,6 +41,7 @@ import {
 } from "./errors.js";
 import {
   type ProverManifest,
+  type UserCircuit,
   parseProverManifest,
 } from "./browser/manifest.js";
 import type {
@@ -61,14 +63,18 @@ export {
 } from "./errors.js";
 export {
   PROVER_MANIFEST_FORMAT,
+  USER_CIRCUITS,
   parseProverManifest,
+  scriptFiles,
 } from "./browser/manifest.js";
 export type {
   CircuitFiles,
   PinnedFile,
   ProverBuild,
   ProverManifest,
+  UserCircuit,
 } from "./browser/manifest.js";
+export { PROVER_CACHE } from "./browser/files.js";
 export { MAX_BROWSER_THREADS } from "./browser/session.js";
 export type {
   KeyFetch,
@@ -97,9 +103,14 @@ export interface BrowserProverOptions {
   readonly files: string;
   /** That folder's `manifest.json`, built into the page. */
   readonly manifest: ProverManifest;
-  /** Defaults to the machine's threads, `MAX_BROWSER_THREADS` at most; 1 on a page without cross-origin isolation. */
+  /** More folders that serve the same key files, for example on other hosts. One that stalls, answers with an error
+   *  or sends other bytes than the pin gives way to the next, file by file. The scripts always come from `files`. */
+  readonly mirrors?: readonly string[];
+  /** Never more than the machine's threads or `MAX_BROWSER_THREADS`, which is also the default; 1 on a page without
+   *  cross-origin isolation. */
   readonly threads?: number;
-  /** `all` unless set: every circuit's files are fetched in one fixed order, so the server cannot tell the action. */
+  /** `all` unless set: every circuit's files are fetched in one fixed order and nothing is proved before the last is
+   *  in, so the server cannot tell the action. The first proof of a first visit waits for the whole download. */
   readonly fetch?: KeyFetch;
   /** How long the worker may stay silent before it counts as gone; `ANSWER_TIMEOUT_MS` unless set. */
   readonly answerTimeoutMs?: number;
@@ -160,7 +171,7 @@ class Run {
     this.#gone = gone;
     worker.onmessage = ({ data }) => {
       if (this.#ended !== null) return;
-      this.#watch();
+      if (this.#waiting.size > 0) this.#watch();
       if ("progress" in data) {
         progress(data.progress);
         return;
@@ -235,15 +246,16 @@ export class BrowserProver {
     this.#manifest = parseProverManifest(options.manifest);
   }
 
-  #filesUrl(): string {
-    const { files } = this.#options;
-    const folder = files.endsWith("/") ? files : `${files}/`;
-    return new URL(folder, globalThis.location?.href).href;
+  #folderUrl(folder: string): string {
+    return new URL(
+      folder.endsWith("/") ? folder : `${folder}/`,
+      globalThis.location?.href,
+    ).href;
   }
 
   #start(): Promise<Run> {
     if (this.#started !== null) return this.#started;
-    const files = this.#filesUrl();
+    const files = this.#folderUrl(this.#options.files);
     const startWorker =
       this.#options.startWorker ??
       ((url: URL): ProverWorker =>
@@ -266,6 +278,7 @@ export class BrowserProver {
         options: {
           manifest: this.#manifest,
           files,
+          mirrors: (this.#options.mirrors ?? []).map((m) => this.#folderUrl(m)),
           threads: this.#options.threads,
           fetch: this.#options.fetch ?? "all",
           stallMs: this.#options.hostStallMs ?? HOST_STALL_MS,
@@ -293,7 +306,10 @@ export class BrowserProver {
     if ("failure" in reply) throw asError(reply.failure);
   }
 
-  async #prove(circuit: string, input: CircomInput): Promise<BrowserProofData> {
+  async #prove(
+    circuit: UserCircuit,
+    input: CircomInput,
+  ): Promise<BrowserProofData> {
     let reply: Reply;
     try {
       const run = await this.#start();

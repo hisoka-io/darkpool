@@ -1,8 +1,8 @@
 import type { CircomInput } from "../circom/witness.js";
 import type { ProverManifest } from "./manifest.js";
 
-/** `all`: every circuit's files are fetched in the manifest's order before the first proof, so whoever serves them
- *  sees the same requests for every action. `used`: only the files of a circuit when it is first proved, which tells
+/** `all`: every circuit's files are fetched in the manifest's order, and no key is loaded and nothing proved until
+ *  the last of them is in, so whoever serves them sees the same requests at the same pace for every action. `used`: only the files of a circuit when it is first proved, which tells
  *  the server the action. */
 export type KeyFetch = "all" | "used";
 
@@ -10,6 +10,8 @@ export interface StartOptions {
   readonly manifest: ProverManifest;
   /** The folder the files are served from, ending in a slash. */
   readonly files: string;
+  /** More folders with the same key files, each ending in a slash, asked in this order when the one before fails. */
+  readonly mirrors: readonly string[];
   readonly threads?: number;
   readonly fetch: KeyFetch;
   readonly stallMs: number;
