@@ -138,6 +138,10 @@ registration went off the chain, sends it again at the same slot and number, whi
 registration it sends in `store`, sealed like its other rows; pass a durable `RuntimeStore` to keep them across
 sessions. A registration whose transaction came back with an error is looked up on chain before it counts as lost, and one
 that landed without an answer is named once (`EARLIER_LANDED`) before `registerAccount` opens a further account.
+The client also keeps the hash of the transaction that carried a registration: while the account's node still holds that
+transaction outside a block, no second one is sent for the slot (`UNCONFIRMED`), and once the node has dropped it the
+registration is sent again. A transaction the account replaced or sped up under another hash is followed by its first
+hash only.
 
 **Roots under traffic.** A spend proves under the pool's latest saved root that covers its note. The client saves a
 checkpoint only when the note is newer, and reads the pool again after it, so leaves other users insert around it

@@ -107,6 +107,55 @@ describe("What the client reports of an action", function () {
       expect((await client.registerAccount()).n).to.equal(first.n + 1n);
     });
 
+    it("sends no second registration while the first is in no block yet", async function () {
+      const client = await p.open(p.user, USER_SEED, {
+        receiptTimeoutMs: 500,
+      });
+      const waiting = async (): Promise<number> =>
+        Number(
+          await provider.send("eth_getBlockTransactionCountByNumber", [
+            "pending",
+          ]),
+        );
+      await provider.send("evm_setAutomine", [false]);
+      try {
+        const first = await clientRefusal(client.registerAccount());
+        expect(first.code).to.equal("SUBMISSION");
+        expect(first.message).to.match(/is not in a block yet/);
+        expect(await waiting()).to.equal(1);
+        const second = await clientRefusal(client.registerAccount());
+        expect(second.code).to.equal("UNCONFIRMED");
+        expect(second.context.txHash).to.equal(first.context.txHash);
+        expect(await waiting()).to.equal(1);
+      } finally {
+        await provider.send("evm_setAutomine", [true]);
+      }
+      await provider.send("evm_mine", []);
+      const landed = await clientRefusal(client.registerAccount());
+      expect(landed.code).to.equal("EARLIER_LANDED");
+      expect((await client.sync()).restored.keystoreAccounts).to.have.length(1);
+    });
+
+    it("sends a registration again once the node has dropped its transaction", async function () {
+      const client = await p.open(p.user, USER_SEED, {
+        receiptTimeoutMs: 500,
+      });
+      await provider.send("evm_setAutomine", [false]);
+      let dropped = "";
+      try {
+        const first = await clientRefusal(client.registerAccount());
+        expect(first.code).to.equal("SUBMISSION");
+        dropped = first.context.txHash;
+        await provider.send("hardhat_dropTransaction", [dropped]);
+      } finally {
+        await provider.send("evm_setAutomine", [true]);
+      }
+      const done = await client.registerAccount();
+      expect(done.txHash).to.not.equal(dropped);
+      expect(done.n).to.equal(0n);
+      expect((await client.sync()).restored.keystoreAccounts).to.have.length(1);
+    });
+
     it("has the account on record before the prover sees it, and takes the same slot up again", async function () {
       const asked: bigint[] = [];
       const client = await p.open(p.user, USER_SEED, {

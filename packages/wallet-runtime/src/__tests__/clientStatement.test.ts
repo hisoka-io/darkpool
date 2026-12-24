@@ -67,6 +67,20 @@ describe("the registrations a wallet keeps", () => {
     n: 0n,
     accountId: 1n << 200n,
     landed: false,
+    txHash: null,
+  };
+  const TX = `0x${"ab".repeat(32)}`;
+  const keyOf = async (): Promise<string> => {
+    const keys: string[] = [];
+    await new RegistrationLog(
+      {
+        get: async (key) => (keys.push(key), null),
+        set: async () => undefined,
+        setMany: async () => undefined,
+      },
+      config,
+    ).all();
+    return keys[0];
   };
 
   it("read back as written, one row per account, per pool", async () => {
@@ -89,21 +103,35 @@ describe("the registrations a wallet keeps", () => {
   });
 
   it("refuse an entry they did not write instead of forgetting it", async () => {
-    for (const text of ["{", "{}", '[{"slot":"1"}]', "[null]"]) {
+    const row =
+      '{"keystore":"0x00000000000000000000000000000000000000A5","slot":"9","n":"0","accountId":"7","landed":false';
+    for (const text of [
+      "{",
+      "{}",
+      '[{"slot":"1"}]',
+      "[null]",
+      `[${row},"txHash":"0xab"}]`,
+      `[${row},"txHash":7}]`,
+    ]) {
       const store = new SessionStore();
       const log = new RegistrationLog(store, config);
-      const keys: string[] = [];
-      await new RegistrationLog(
-        {
-          get: async (key) => (keys.push(key), null),
-          set: async () => undefined,
-          setMany: async () => undefined,
-        },
-        config,
-      ).all();
-      await store.set(keys[0], text);
+      await store.set(await keyOf(), text);
       await expect(log.all()).rejects.toMatchObject({ code: "CONFIG" });
     }
+  });
+
+  it("keep the transaction that carried one, and read a row written before they did as having none", async () => {
+    const store = new SessionStore();
+    const log = new RegistrationLog(store, config);
+    await log.put({ ...first, txHash: TX });
+    expect(await log.all()).toEqual([{ ...first, txHash: TX }]);
+    await store.set(
+      await keyOf(),
+      '[{"keystore":"0x00000000000000000000000000000000000000A5","slot":"9","n":"0","accountId":"7","landed":true}]',
+    );
+    expect(await log.all()).toEqual([
+      { ...first, accountId: 7n, landed: true, txHash: null },
+    ]);
   });
 });
 

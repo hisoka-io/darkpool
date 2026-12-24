@@ -2568,6 +2568,7 @@ export class HowlClient {
             taken.push(r);
             continue;
           }
+          await this.#assertNotOnItsWay(state, r);
           this.#deps.log(
             `  registration ${r.n} at slot ${r.slot} is off the chain; registering it again`,
           );
@@ -2662,8 +2663,10 @@ export class HowlClient {
             tree.leaf(r.slot) === 0n &&
             (slot ?? r.slot) === r.slot &&
             (n ?? r.n) === r.n
-          )
+          ) {
+            await this.#assertNotOnItsWay(state, r);
             return this.#register(state, r.slot, r.n);
+          }
           await this.#registrations.drop(r);
         }
         let at = slot ?? randomSlot();
@@ -2671,6 +2674,39 @@ export class HowlClient {
         return this.#register(state, at, n);
       });
     });
+  }
+
+  /** Refuses to send registration `r` again while the transaction that carried it is in no block yet: both would land,
+   *  and the second would revert at the sender's cost. One the node no longer knows, or that reverted, is sent again. */
+  async #assertNotOnItsWay(
+    state: ClientState,
+    r: SentRegistration,
+  ): Promise<void> {
+    if (r.txHash === null) return;
+    const txHash = r.txHash;
+    const own = this.#own();
+    const receipt = await this.#ownAnswer(
+      own.node.getTransactionReceipt(txHash),
+      "the receipt of the earlier registration",
+    );
+    if (receipt !== null) {
+      if (receipt.status !== 1 || receipt.blockNumber <= state.block) return;
+      throw new ClientError(
+        "RACE",
+        `keystore register: transaction ${txHash} landed in block ${receipt.blockNumber}, after the state read at block ${state.block}`,
+        { txHash },
+      );
+    }
+    const known = await this.#ownAnswer(
+      own.node.getTransaction(txHash),
+      "the earlier registration",
+    );
+    if (known === null) return;
+    throw new ClientError(
+      "UNCONFIRMED",
+      `keystore register: transaction ${txHash}, which registers slot ${r.slot}, is not in a block yet; wait for it, then try again. No second one was sent`,
+      { txHash, slot: r.slot.toString() },
+    );
   }
 
   async #register(
@@ -2731,7 +2767,7 @@ export class HowlClient {
     const words = await registrationStatement(witness, leaf);
     const sending = { keystore, slot, n, accountId: leaf.accountId };
     // Before the prover is asked: one on another machine can send what it proves.
-    await this.#registrations.put({ ...sending, landed: false });
+    await this.#registrations.put({ ...sending, landed: false, txHash: null });
     const proof = await this.#prove(
       state,
       "keystore register",
@@ -2751,6 +2787,10 @@ export class HowlClient {
       );
     } catch (err) {
       if (err instanceof ClientError && err.code === "DECLINED") throw err;
+      const txHash =
+        err instanceof ClientError ? (err.context.txHash ?? null) : null;
+      if (txHash !== null)
+        await this.#registrations.put({ ...sending, landed: false, txHash });
       let after: ClientState;
       try {
         after = await this.sync(undefined, true);
@@ -2764,7 +2804,7 @@ export class HowlClient {
           (a) => a.leaf.accountId === leaf.accountId,
         )
       ) {
-        await this.#registrations.put({ ...sending, landed: true });
+        await this.#registrations.put({ ...sending, landed: true, txHash });
         throw new ClientError(
           "EARLIER_LANDED",
           `keystore register: account 0x${leaf.accountId.toString(16)} is registered at slot ${slot}, though its transaction came back with an error; do not register it again, run settleAccount for it (${why})`,
@@ -2781,7 +2821,11 @@ export class HowlClient {
         err,
       );
     }
-    await this.#registrations.put({ ...sending, landed: true });
+    await this.#registrations.put({
+      ...sending,
+      landed: true,
+      txHash: sent.txHash,
+    });
     return {
       action: "register",
       ...sent,

@@ -14,6 +14,8 @@ export interface SentRegistration {
   /** Whether a receipt showed it on chain: a landed one the chain no longer holds was displaced by a reorganisation,
    *  one that never landed is an attempt the next registration takes up. */
   readonly landed: boolean;
+  /** The transaction that carried it, once the node named one: while that one is in no block, no second is sent. */
+  readonly txHash: string | null;
 }
 
 /** The store of a session that is given none: it lasts as long as the client. */
@@ -38,6 +40,7 @@ export class SessionStore implements RuntimeStore {
 }
 
 const DECIMAL = /^(?:0|[1-9][0-9]*)$/;
+const TX_HASH = /^0x[0-9a-f]{64}$/;
 
 function parsed(value: unknown): SentRegistration {
   const r = (value ?? {}) as Record<string, unknown>;
@@ -49,12 +52,16 @@ function parsed(value: unknown): SentRegistration {
   };
   if (typeof r.keystore !== "string" || typeof r.landed !== "boolean")
     throw new TypeError("a registration lacks its keystore or landed flag");
+  const txHash = r.txHash ?? null;
+  if (txHash !== null && (typeof txHash !== "string" || !TX_HASH.test(txHash)))
+    throw new TypeError("txHash is not a transaction hash");
   return {
     keystore: getAddress(r.keystore),
     slot: word("slot"),
     n: word("n"),
     accountId: word("accountId"),
     landed: r.landed,
+    txHash,
   };
 }
 
