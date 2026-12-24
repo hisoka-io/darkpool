@@ -103,6 +103,7 @@ async function frostSign(
         msg,
         commitments,
         signers.length,
+        [...shares.keys()],
       ),
       publicShare: cs.scalarMul(share, GENERATOR),
     });
@@ -324,6 +325,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       msg,
       commitments,
       2,
+      IDS,
     );
     const z2 = await signShare(
       cs,
@@ -334,6 +336,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
       msg,
       commitments,
       2,
+      IDS,
     );
     const p1 = {
       id: 1n,
@@ -372,6 +375,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
         msg,
         commitments,
         2,
+        IDS,
       ),
     ).rejects.toThrow(/nonce reused/);
     const sig = await coordinatorAggregate(
@@ -402,7 +406,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
     const c1 = r1.commitment;
     const c2 = r2.commitment;
     const sign = (id: bigint, list: Commitment<AffinePoint>[], t: number) =>
-      signShare(cs, id, r1.nonces, share1, gpk, msg, list, t);
+      signShare(cs, id, r1.nonces, share1, gpk, msg, list, t, IDS);
     const notOwn = /does not hold signer \d+'s own commitment/;
     await expect(sign(1n, [stale.commitment, c2], 2)).rejects.toThrow(notOwn);
     await expect(sign(1n, [{ ...c1, D: c2.D }, c2], 2)).rejects.toThrow(notOwn);
@@ -425,6 +429,49 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
         [c1, c2],
       ),
     ).toBe(true);
+  });
+
+  it("a signer counts members of its own record only, and checks every element before it uses its nonces up", async () => {
+    const shares = dealerShares(GROUP_SECRET, A1, IDS);
+    const gpk = cs.scalarMul(GROUP_SECRET, GENERATOR);
+    const msg = encodeGrumpkinMessage(KAT_MESSAGE);
+    const share1 = shares.get(1n) ?? 0n;
+    const r1 = await commit(cs, 1n, share1, rand32(), rand32());
+    const c1 = r1.commitment;
+    const listed = async (id: bigint) =>
+      (await commit(cs, id, 7n, rand32(), rand32())).commitment;
+    const [c2, c3, stranger, other] = await Promise.all(
+      [2n, 3n, 900n, 901n].map(listed),
+    );
+    const sign = (
+      list: Commitment<AffinePoint>[],
+      t: number,
+      members = IDS,
+      key = gpk,
+    ) => signShare(cs, 1n, r1.nonces, share1, key, msg, list, t, members);
+    for (const [list, t, members, who] of [
+      [[c1, stranger, other], 3, IDS, 900n],
+      [[c1, c2, stranger], 2, IDS, 900n],
+      [[c1, c2], 2, [1n, 3n], 2n],
+      [[c1, c2], 2, [2n, 3n], 1n],
+      [[c1, c2], 2, [], 1n],
+    ] as const)
+      await expect(sign([...list], t, [...members])).rejects.toThrow(
+        `signer ${who} in the commitment list is no member of the group`,
+      );
+    for (const bad of [GRUMPKIN_IDENTITY, ORDER_TWO, offSubgroup(c2.D)]) {
+      for (const c of [
+        { ...c2, D: bad },
+        { ...c2, E: bad },
+      ])
+        await expect(sign([c1, c, c3], 2)).rejects.toThrow(
+          /commitment of signer 2 is not a valid group element/,
+        );
+      await expect(sign([c1, c2], 2, IDS, bad)).rejects.toThrow(
+        /signing key is not a valid group element/,
+      );
+    }
+    expect(await sign([c1, c2, c3], 3)).toBeTypeOf("bigint");
   });
 
   it("rejects identity, off-curve and duplicated commitments before hashing them", async () => {
@@ -520,6 +567,7 @@ describe("FROST-GRUMPKIN-POSEIDON2-v1", () => {
         msg,
         commitments,
         2,
+        IDS,
       ),
       publicShare: cs.scalarMul(shares.get(id) ?? 0n, GENERATOR),
     });

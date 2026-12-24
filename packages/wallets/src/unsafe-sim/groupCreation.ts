@@ -132,6 +132,7 @@ export async function localFrostSign(
         m,
         commitments,
         threshold,
+        [...key.verifyingShares.keys()],
       ),
       publicShare,
     });

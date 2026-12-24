@@ -154,6 +154,7 @@ async function frostSign(
         msg,
         commitments,
         T,
+        [...key.verifyingShares.keys()],
       ),
       publicShare,
     });

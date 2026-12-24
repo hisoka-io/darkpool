@@ -87,6 +87,16 @@ export async function bindingFactors<G>(
   return out;
 }
 
+function assertValidCommitment<G>(cs: Ciphersuite<G>, c: Commitment<G>): void {
+  if (
+    cs.isValidElement !== undefined &&
+    !(cs.isValidElement(c.D) && cs.isValidElement(c.E))
+  )
+    throw new Error(
+      `frost: commitment of signer ${c.id} is not a valid group element`,
+    );
+}
+
 export function groupCommitment<G>(
   cs: Ciphersuite<G>,
   commitments: Commitment<G>[],
@@ -97,13 +107,7 @@ export function groupCommitment<G>(
     const rho = rhos.get(c.id);
     if (rho === undefined)
       throw new Error(`frost: missing binding factor for ${c.id}`);
-    if (
-      cs.isValidElement !== undefined &&
-      !(cs.isValidElement(c.D) && cs.isValidElement(c.E))
-    )
-      throw new Error(
-        `frost: commitment of signer ${c.id} is not a valid group element`,
-      );
+    assertValidCommitment(cs, c);
     R = cs.add(R, cs.add(c.D, cs.scalarMul(rho, c.E)));
   }
   return R;
@@ -154,9 +158,10 @@ export async function signShareUnchecked<G>(
 }
 
 /**
- * A signer's answer in round 2. `threshold` is the group's, from the signer's own record and never from the
- * coordinator. The list must hold at least that many signers, each once, and for this signer exactly the commitment its
- * nonces were published under. A refusal leaves the nonces unused; an answer consumes them.
+ * A signer's answer in round 2. `threshold` and `members`, the ids of every member, are the group's, from the signer's
+ * own record and never from the coordinator. The list must hold at least that many members and no one else, each once
+ * and with a valid commitment, and for this signer exactly the commitment its nonces were published under. A refusal
+ * leaves the nonces unused; an answer consumes them.
  */
 export async function signShare<G>(
   cs: Ciphersuite<G>,
@@ -167,6 +172,7 @@ export async function signShare<G>(
   msg: Uint8Array,
   commitments: Commitment<G>[],
   threshold: number,
+  members: readonly bigint[],
 ): Promise<bigint> {
   if (!Number.isSafeInteger(threshold) || threshold < 1)
     throw new Error(`frost: threshold ${threshold} is not a positive integer`);
@@ -175,6 +181,12 @@ export async function signShare<G>(
   const signers = new Set(list.map((c) => c.id));
   if (signers.size !== list.length)
     throw new Error("frost: a signer appears twice in the commitment list");
+  const roster = new Set(members);
+  for (const { id: signer } of list)
+    if (!roster.has(signer))
+      throw new Error(
+        `frost: signer ${signer} in the commitment list is no member of the group`,
+      );
   if (signers.size < threshold)
     throw new Error(
       `frost: ${signers.size} signers in the commitment list, below threshold ${threshold}`,
@@ -190,6 +202,9 @@ export async function signShare<G>(
     throw new Error(
       `frost: the commitment list does not hold signer ${id}'s own commitment`,
     );
+  if (cs.isValidElement !== undefined && !cs.isValidElement(gpk))
+    throw new Error("frost: the signing key is not a valid group element");
+  for (const c of list) assertValidCommitment(cs, c);
   nonces.markConsumed();
   return signShareUnchecked(cs, id, nonces, secretShare, gpk, msg, list);
 }
