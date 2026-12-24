@@ -3,11 +3,7 @@ module.exports = {
   "**/*.sol": ["solhint --fix", "prettier --write"],
   "**/*.{js,cjs,mjs,json,md}": ["prettier --write"],
   "*": (filenames) => {
-    const ignoredPaths = [
-      "packages/prover/src/generated/",
-      "packages/circuits/target/",
-      "pnpm-lock.yaml",
-    ];
+    const ignoredPaths = ["packages/circuits/target/", "pnpm-lock.yaml"];
 
     const filesToScan = filenames.filter((file) => {
       return !ignoredPaths.some((ignored) => file.includes(ignored));

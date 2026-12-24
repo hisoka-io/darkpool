@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Source guards over the Noir circuits of packages/circuits, an earlier design kept as a second reading. The pool's
+# circuits have theirs in packages/circuits-circom/test.
 set -u
 
 CIRCUITS_DIR="${CIRCUITS_DIR:-packages/circuits}"

@@ -11,8 +11,7 @@
         "artifacts/**",
         "typechain-types/**",
         "cache/**",
-        "target/**",
-        "src/generated/**"
+        "target/**"
       ]
     },
     "lint:fix": {
@@ -38,10 +37,11 @@
       "dependsOn": ["^build"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/circuits/**/*.nr",
-        "$TURBO_ROOT$/packages/circuits/**/Nargo.toml"
+        "$TURBO_ROOT$/packages/circuits-circom/circuits/**/*.circom",
+        "$TURBO_ROOT$/packages/circuits-circom/circuits.json",
+        "$TURBO_ROOT$/packages/circuits-circom/keys/manifest.json"
       ],
-      "outputs": ["dist/**", "src/generated/**"],
+      "outputs": ["dist/**"],
       "cache": false
     },
     "evm-contracts#test": {

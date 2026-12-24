@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The forgery harnesses of the Noir circuits of packages/circuits, an earlier design kept as a second reading. They say
+# nothing about the pool's circuits, whose forged witnesses are in packages/circuits-circom/test.
+#
 # The OUTCOME of each step is asserted, not just its exit code. Step 3's real proof must VERIFY, which is what
 # makes step 2's rejects load-bearing rather than vacuous. This runner is the only place all three accept paths
 # are exercised. --reject-only runs steps 1 and 2 (anti-drift and the reject battery) without native bb.

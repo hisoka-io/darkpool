@@ -30,17 +30,20 @@ jobs:
       - name: Prettier format check
         run: pnpm run format:check
 
+  # packages/circuits is an earlier design in Noir, kept as a second reading. The pool runs on packages/circuits-circom.
   circuits:
     name: Circuits (Noir)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-nargo
-      - uses: ./.github/actions/setup-bb
       # Every step with logic runs a script under scripts/, so a local mirror runs the same code as this file.
       - name: Check circuit formatting
         working-directory: packages/circuits
         run: nargo fmt --check
+      - name: Compile circuits
+        working-directory: packages/circuits
+        run: nargo compile
       - name: Test circuits
         run: bash scripts/ci/circuits-test.sh
       - name: Circuit regression guards
@@ -97,7 +100,6 @@ jobs:
         with:
           node-version: "20"
           cache: "pnpm"
-      - uses: ./.github/actions/setup-nargo
       # @hisoka/prover depends on the circom package, so the build below compiles its circuits.
       - uses: ./.github/actions/setup-circom
       - name: Check Node version
@@ -133,6 +135,7 @@ jobs:
       - name: Test pss-server
         run: bash scripts/ci/test-package.sh pss-server
 
+  # The harnesses test the Noir circuits only; the forged witnesses of the pool's circuits are in the circom job.
   noir-forgery-controls:
     name: Noir forgery controls
     runs-on: ubuntu-latest
@@ -145,13 +148,9 @@ jobs:
           cache: "pnpm"
       - uses: ./.github/actions/setup-nargo
       - uses: ./.github/actions/setup-bb
-      # @hisoka/prover depends on the circom package, so the build below compiles its circuits.
-      - uses: ./.github/actions/setup-circom
       - run: pnpm install --frozen-lockfile
       - name: Toolchain and dependency pins
         run: bash scripts/check-deps.sh --ci --post-install
-      - name: Build prover
-        run: pnpm turbo run build --filter=@hisoka/wallets --filter=@hisoka/prover
       - name: Forgery accept-path controls, the MSM probe (must execute, never skip)
         run: bash scripts/ci/forgery-accept.sh
 
@@ -168,14 +167,11 @@ jobs:
         with:
           node-version: "20"
           cache: "pnpm"
-      - uses: ./.github/actions/setup-nargo
-      # The Kage settlement suite and its gas bench prove swap_settle on native bb.
-      - uses: ./.github/actions/setup-bb
       # @hisoka/prover depends on the circom package, so the build below compiles its circuits.
       - uses: ./.github/actions/setup-circom
       - run: pnpm install --frozen-lockfile
-      - name: Build all packages
-        run: pnpm turbo run build
+      - name: Build evm-contracts and every package it depends on
+        run: pnpm turbo run build --filter=evm-contracts...
       - name: Typecheck evm-contracts (scripts + tests)
         run: pnpm --filter evm-contracts run typecheck
       - name: Run Solidity tests

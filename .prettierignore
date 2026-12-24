@@ -15,8 +15,7 @@ packages/evm-contracts/cache
 packages/evm-contracts/typechain-types
 packages/circuits/**/target
 
-# Generated code (regenerated from circuits — never hand-format)
-packages/prover/src/generated
+# Generated code (regenerated from circuits, never hand-formatted)
 packages/evm-contracts/contracts/verifiers
 packages/evm-contracts/contracts/test/rule-examples
 packages/evm-contracts/.storage-layout

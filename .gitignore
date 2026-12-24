@@ -25,7 +25,6 @@ dist
 build-info
 target
 artifacts
-packages/prover/src/generated/
 packages/evm-contracts/typechain-types/
 packages/evm-contracts/cache
 packages/evm-contracts/coverage.json
