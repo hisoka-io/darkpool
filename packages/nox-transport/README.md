@@ -4,7 +4,7 @@ One switch for a wallet page on the Sepolia test pool. On: every read, private l
 
 ## Build
 
-From the repository root, once. It needs Node 20, pnpm 10.24 and nargo 1.0.0; the checks on a local fork also need Foundry's anvil.
+From the repository root, once. It needs Node 20, pnpm 10.24 and circom 2.2.3, linked as [the root README](../../README.md) shows; the checks on a local fork also need Foundry's anvil.
 
 ```bash
 pnpm install
