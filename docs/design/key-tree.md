@@ -574,7 +574,7 @@ Item `0x82` is decided and freezes with the format.
 Types `0x80` to `0xff` are must-understand (the ZIP 316 shape): a wallet that meets one it does not know refuses the
 address, so an address that asks for a behaviour such as an expiry is never paid by a wallet that would ignore it.
 Unknown types below `0x80` are skipped and kept, so the string re-encodes exactly. The decoder accepts only the
-string its encoder writes: a wrong prefix, a bad checksum, mixed case, another version (version 1 named addresses
+string its encoder writes, or the same string all in upper case: a wrong prefix, a bad checksum, mixed case, another version (version 1 named addresses
 of the four-word derivation of section 3), an `NK.x` or `V.x` that is the
 x of no point of the key curve (for both owner kinds), an authority x of p or more, a zero field or chain id, or items out of
 order are refused with a typed reason. A string of the removed `hiso_` and `hisopub_` formats is refused by its prefix
