@@ -7,9 +7,13 @@ use howl_circom_prover::{ceremony, circom, groth, solidity};
 use std::path::Path;
 use std::time::Instant;
 
+#[cfg(unix)]
+mod resident_transfer;
+
 const USAGE: &str = "usage:
   howl-circom-prover setup     <circuit.r1cs> <pk.bin> <vk.bin>                TEST KEY from OS randomness
   howl-circom-prover prove     <circuit.r1cs> <witness.wtns> <pk.bin> <proof.json>
+  howl-circom-prover resident-transfer <r1cs> <r1cs sha256> <pk> <pk sha256> <vk> <vk sha256>  Unix only
   howl-circom-prover verify    <vk.bin> <proof.json>                           exit 0 on accept, 1 on reject
   howl-circom-prover export-vk <vk.bin> <vk.json>                              EIP-2537 encoding
   howl-circom-prover verifier  <vk.json> <ContractName> <out.sol>              EIP-2537 Solidity verifier
@@ -140,6 +144,10 @@ fn main() {
             groth::write_bin(Path::new(arg(3)), &pk.vk).unwrap_or_else(|e| die(e));
             report(serde_json::json!({"command": "setup", "constraints": r.constraints.len(), "wires": r.n_wires,
                 "public": r.n_public(), "seconds": seconds, "key": TEST_KEY}));
+        }
+        #[cfg(unix)]
+        Some("resident-transfer") => {
+            resident_transfer::run(&args[1..]).unwrap_or_else(|err| die(err));
         }
         Some("prove") => {
             let t0 = Instant::now();

@@ -122,7 +122,7 @@ function word(command: string, h: string, i: number): Hex {
   return `0x${h}`;
 }
 
-function parseProofJson(command: string, text: string): Groth16Proof {
+export function parseProofJson(command: string, text: string): Groth16Proof {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -229,7 +229,7 @@ export async function prove(
 /** True when the proof verifies under vk.bin, false when it is rejected; throws when the inputs are malformed. */
 export async function verify(
   args: {
-    readonly vk: string;
+    readonly vk: string | Uint8Array;
     readonly proof: Groth16Proof;
   } & ProverBinaryOptions,
 ): Promise<boolean> {
@@ -257,7 +257,12 @@ export async function verify(
       public_inputs: words,
     };
     await writeFile(proofFile, JSON.stringify(doc));
-    const r = await runProver("verify", [args.vk, proofFile], args);
+    const r =
+      typeof args.vk === "string"
+        ? await runProver("verify", [args.vk, proofFile], args)
+        : await withUnnamedFile(dir, args.vk, (fd) =>
+            runProver("verify", [`/dev/fd/${WITNESS_FD}`, proofFile], args, fd),
+          );
     if (r.code === 0 || r.code === EXIT_REJECT) return acceptedInReport(r);
     throw new CircomProverError("verify", `exited ${r.code}`, r.code, r.stderr);
   });

@@ -13,6 +13,7 @@ import {
   proveTransfer,
   proveWithdraw,
   type ProofData,
+  type ResidentTransferSession,
   type SelfOutput,
   type WithdrawInputs,
 } from "@hisoka/prover";
@@ -466,7 +467,12 @@ export class RealProofPool {
     return { proof, change };
   }
 
-  async transferProof(input: Owned, payee: Spender, value: bigint) {
+  async transferProof(
+    input: Owned,
+    payee: Spender,
+    value: bigint,
+    session?: ResidentTransferSession,
+  ) {
     const s = input.owner;
     const b = this.bound(CIRCUIT.TRANSFER);
     const context = await this.context(b);
@@ -496,23 +502,26 @@ export class RealProofPool {
       await noteLeaf(change.note),
       b,
     );
-    const proof = await proveTransfer({
-      context,
-      spender: await this.spender(s, m),
-      input: this.mirror.input(input),
-      payment: {
-        note: payNote,
-        eph: payEph,
-        payeeIsAccount: false,
-        payeeAk: payee.ak,
-        payeeHandle: 0n,
-        payeeNkX: payee.nkPub.x,
-        payeeOwnerTag: payee.ownerTag,
-        payeeView: viewKey,
-        memo,
+    const proof = await proveTransfer(
+      {
+        context,
+        spender: await this.spender(s, m),
+        input: this.mirror.input(input),
+        payment: {
+          note: payNote,
+          eph: payEph,
+          payeeIsAccount: false,
+          payeeAk: payee.ak,
+          payeeHandle: 0n,
+          payeeNkX: payee.nkPub.x,
+          payeeOwnerTag: payee.ownerTag,
+          payeeView: viewKey,
+          memo,
+        },
+        change,
       },
-      change,
-    });
+      session,
+    );
     return { proof, payNote, change };
   }
 

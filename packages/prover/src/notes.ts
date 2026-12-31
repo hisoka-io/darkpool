@@ -21,7 +21,7 @@ import {
   transferInputs,
   withdrawInputs,
 } from "./circom/inputs.js";
-import { generateProof } from "./prover-base.js";
+import { generateProof, type ResidentTransferSession } from "./prover-base.js";
 import type { ProofData } from "./types.js";
 
 /** The witness shapes are declared once, by the wallet's spend assembly that builds them (`@hisoka/wallets/tx`). */
@@ -57,8 +57,12 @@ export async function proveWithdraw(i: WithdrawInputs): Promise<ProofData> {
 
 /** Public inputs: spend prefix [0..5], nullifier, root, payment leaf, eph_x, tag, cek_wrap, ciphertext x7, change
  *  leaf, eph_x, ciphertext x5. */
-export async function proveTransfer(i: TransferInputs): Promise<ProofData> {
-  return generateProof("transfer", transferInputs(i));
+export async function proveTransfer(
+  i: TransferInputs,
+  session?: ResidentTransferSession,
+): Promise<ProofData> {
+  const input = transferInputs(i);
+  return session ? session.prove(input) : generateProof("transfer", input);
 }
 
 /** Public inputs: spend prefix [0..5], nullifier, root, out1 leaf, eph_x, ciphertext x5, out2 leaf, eph_x,
