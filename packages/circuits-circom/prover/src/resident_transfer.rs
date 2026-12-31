@@ -15,6 +15,7 @@ use std::{
 use zeroize::Zeroizing;
 
 const MAX_ARTIFACT: u64 = 64 * 1024 * 1024;
+const MAX_REQUESTS: usize = 16;
 const MAX_WITNESS: usize = 2 * 1024 * 1024;
 const TRANSFER_PUBLIC_WORDS: usize = 26;
 
@@ -53,6 +54,11 @@ fn deserialize_checked<T: CanonicalDeserialize>(bytes: &[u8]) -> Result<T, Strin
     Ok(key)
 }
 
+enum RequestError {
+    InvalidWitness,
+    Integrity,
+}
+
 impl Transfer {
     fn load(
         r1cs: &str,
@@ -78,20 +84,23 @@ impl Transfer {
         Ok(Self { circuit, pk })
     }
 
-    fn prove(&self, bytes: Zeroizing<Vec<u8>>) -> Result<Value, &'static str> {
+    fn prove(&self, bytes: Zeroizing<Vec<u8>>) -> Result<Value, RequestError> {
         let witness =
-            circom::parse_wtns_zeroizing(&bytes).map_err(|_| "invalid witness encoding")?;
+            circom::parse_wtns_zeroizing(&bytes).map_err(|_| RequestError::InvalidWitness)?;
         drop(bytes);
         // The upstream prove function checks every constraint and samples fresh proof randomness.
-        let proof = groth::prove(&self.pk, &self.circuit, &witness)
-            .map_err(|_| "witness or proof rejected")?;
+        let proof =
+            groth::prove(&self.pk, &self.circuit, &witness).map_err(|error| match error {
+                groth::ProveError::InvalidWitness(_) => RequestError::InvalidWitness,
+                groth::ProveError::Backend(_) => RequestError::Integrity,
+            })?;
         let public = self
             .circuit
             .public_values(&witness)
-            .map_err(|_| "invalid public values")?;
+            .map_err(|_| RequestError::Integrity)?;
         drop(witness);
-        if !groth::verify(&self.pk.vk, &public, &proof).map_err(|_| "local verification failed")? {
-            return Err("local verification rejected proof");
+        if !groth::verify(&self.pk.vk, &public, &proof).map_err(|_| RequestError::Integrity)? {
+            return Err(RequestError::Integrity);
         }
         Ok(groth::proof_json(&proof, &public))
     }
@@ -143,14 +152,22 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let mut out = io::stdout().lock();
     write_line(&mut out, &json!({
         "type": "ready", "version": 1, "circuit": "transfer", "public_words": TRANSFER_PUBLIC_WORDS,
+        "max_requests": MAX_REQUESTS,
         "r1cs_sha256": r1cs_pin.to_ascii_lowercase(),
         "pk_sha256": pk_pin.to_ascii_lowercase(),
         "vk_sha256": vk_pin.to_ascii_lowercase(),
     })).map_err(|e| e.to_string())?;
-    while let Some(bytes) = frame(&mut reader).map_err(|e| e.to_string())? {
+    for _ in 0..MAX_REQUESTS {
+        let Some(bytes) = frame(&mut reader).map_err(|e| e.to_string())? else {
+            break;
+        };
         let response = match transfer.prove(bytes) {
             Ok(proof) => json!({"type": "proof", "result": proof}),
-            Err(message) => json!({"type": "error", "message": message}),
+            Err(RequestError::InvalidWitness) => json!({"type": "error"}),
+            Err(RequestError::Integrity) => {
+                write_line(&mut out, &json!({"type": "fatal"})).map_err(|e| e.to_string())?;
+                break;
+            }
         };
         write_line(&mut out, &response).map_err(|e| e.to_string())?;
     }

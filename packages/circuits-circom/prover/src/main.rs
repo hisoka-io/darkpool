@@ -156,7 +156,7 @@ fn main() {
             let pk: ProvingKey<Bls12_381> = groth::read_bin(Path::new(arg(3))).unwrap_or_else(|e| die(e));
             let load_seconds = t0.elapsed().as_secs_f64();
             let t = Instant::now();
-            let proof = groth::prove(&pk, &r, &w).unwrap_or_else(|e| die(e));
+            let proof = groth::prove(&pk, &r, &w).unwrap_or_else(|e| die(e.to_string()));
             let seconds = t.elapsed().as_secs_f64();
             let publics = r.public_values(&w).unwrap_or_else(|e| die(e));
             if !groth::verify(&pk.vk, &publics, &proof).unwrap_or_else(|e| die(e)) {

@@ -60,9 +60,10 @@ interface RunResult {
 function runProver(
   command: string,
   args: readonly string[],
-  opts: ProverBinaryOptions,
+  opts: ProverBinaryOptions & { readonly signal?: AbortSignal },
   witnessFd?: number,
 ): Promise<RunResult> {
+  opts.signal?.throwIfAborted();
   const bin = opts.prover ?? defaultProverPath();
   const timeoutMs = opts.timeoutMs ?? PROVER_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
@@ -80,6 +81,8 @@ function runProver(
       stopped ??= why;
       child.kill("SIGKILL");
     };
+    const abort = () => stop("cancelled");
+    opts.signal?.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(
       () => stop(`killed after ${timeoutMs} ms`),
       timeoutMs,
@@ -100,11 +103,11 @@ function runProver(
     const refuse = (why: string) =>
       reject(new CircomProverError(command, why, undefined, stderr()));
     child.once("error", (err: NodeJS.ErrnoException) => {
-      clearTimeout(timer);
-      refuse(`cannot run ${bin} (${err.code ?? err.message})`);
+      stopped ??= `cannot run ${bin} (${err.code ?? err.message})`;
     });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", abort);
       if (stopped !== null || code === null)
         refuse(stopped ?? `ended by ${signal}`);
       else resolve({ code, stdout: stdout(), stderr: stderr() });
@@ -231,8 +234,10 @@ export async function verify(
   args: {
     readonly vk: string | Uint8Array;
     readonly proof: Groth16Proof;
+    readonly signal?: AbortSignal;
   } & ProverBinaryOptions,
 ): Promise<boolean> {
+  args.signal?.throwIfAborted();
   const { proof, publicInputs } = args.proof;
   if (!PROOF_HEX.test(proof.slice(2)) || !proof.startsWith("0x")) {
     throw new CircomProverError(

@@ -56,32 +56,49 @@ async function witnessAndProve(
   files: { readonly wasm: Uint8Array; readonly publicWords: number },
   vk: string | Uint8Array,
   makeProof: (wtns: Uint8Array) => Promise<Groth16Proof>,
-  residentProver?: string,
+  resident?: {
+    binary: string;
+    signal: AbortSignal;
+    retire: () => void;
+  },
 ): Promise<ProofData> {
   let proof: Groth16Proof;
   let verified: boolean;
   try {
     const calculator = await CircomWitnessCalculator.load(files.wasm);
+    resident?.signal.throwIfAborted();
     const witness =
-      residentProver === undefined
+      resident === undefined
         ? await calculator.calculate(input)
         : await calculator.calculateForProof(input, files.publicWords);
     try {
+      resident?.signal.throwIfAborted();
       proof = await makeProof(witness.wtns);
     } finally {
       witness.wtns.fill(0);
     }
-    assertStatement(
-      circuit,
-      proof,
-      witness.values.slice(1, 1 + files.publicWords),
-    );
-    verified = await verify({ vk, proof, prover: residentProver });
+    resident?.signal.throwIfAborted();
+    try {
+      assertStatement(
+        circuit,
+        proof,
+        witness.values.slice(1, 1 + files.publicWords),
+      );
+      verified = await verify({
+        vk,
+        proof,
+        prover: resident?.binary,
+        signal: resident?.signal,
+      });
+      if (!verified) throw new UnverifiedProofError(circuit);
+    } catch (error) {
+      resident?.retire();
+      throw error;
+    }
   } catch (err) {
     if (err instanceof ProofError) throw err;
     throw asProofError(circuit, err);
   }
-  if (!verified) throw new UnverifiedProofError(circuit);
   return {
     proof: new Uint8Array(Buffer.from(proof.proof.slice(2), "hex")),
     publicInputs: [...proof.publicInputs],
@@ -97,7 +114,7 @@ export interface ResidentTransferSession {
 const RESIDENT_IDLE_MS = 30_000;
 const MAX_RESIDENT_IDLE_MS = 300_000;
 
-/** Pins one sequential Node transfer worker. After the idle deadline, open a new session. */
+/** Pins one sequential Node transfer worker. Open a new session after retirement. */
 export async function openResidentTransfer(
   binary: string = defaultProverPath(),
   circuitsDir: string = CIRCUITS_DIR,
@@ -120,18 +137,25 @@ export async function openResidentTransfer(
     files,
     worker: await ResidentTransferWorker.open(binary, files),
   };
-  let active: Promise<ProofData> | undefined;
+  let active:
+    | { task: Promise<ProofData>; cancellation: AbortController }
+    | undefined;
+  let requests = 0;
   let closing: Promise<void> | undefined;
   let idle: NodeJS.Timeout | undefined;
 
-  function close(): Promise<void> {
+  function close(killWorker = false): Promise<void> {
     clearTimeout(idle);
     if (closing) return closing;
     const worker = resource?.worker;
     resource = undefined;
+    const pending = active;
+    pending?.cancellation.abort(
+      new ProofError("transfer", "resident session closed during proving"),
+    );
     closing = Promise.allSettled([
-      worker?.close(active !== undefined),
-      active,
+      worker?.close(killWorker || pending !== undefined),
+      pending?.task,
     ]).then(([shutdown]) => {
       if (shutdown.status === "rejected") throw shutdown.reason;
     });
@@ -152,32 +176,44 @@ export async function openResidentTransfer(
         throw new ProofError("transfer", "resident session is busy or closed");
       clearTimeout(idle);
       const { files, worker } = resource;
-      active = witnessAndProve(
+      const cancellation = new AbortController();
+      let retireWorker = false;
+      const task = witnessAndProve(
         "transfer",
         input,
         files,
         files.vkBytes,
-        (wtns) => worker.prove(wtns),
-        binary,
+        (wtns) => {
+          requests += 1;
+          return worker.prove(wtns);
+        },
+        {
+          binary,
+          signal: cancellation.signal,
+          retire: () => {
+            retireWorker = true;
+          },
+        },
       );
+      active = { task, cancellation };
       try {
-        const result = await active;
-        if (!resource)
-          throw new ProofError(
-            "transfer",
-            "resident session closed during proving",
-          );
+        const result = await task;
+        cancellation.signal.throwIfAborted();
         return result;
+      } catch (error) {
+        cancellation.signal.throwIfAborted();
+        throw error;
       } finally {
         active = undefined;
-        if (resource?.worker.available) armIdle();
-        else if (resource) {
-          // A dead worker cannot serve this session. Release its pinned buffers.
-          void close().catch(() => {});
+        if (resource) {
+          const exhausted = requests >= worker.maxRequests;
+          const failed = retireWorker || (!exhausted && !worker.available);
+          if (failed || exhausted) await close(failed).catch(() => {});
+          else armIdle();
         }
       }
     },
-    close,
+    close: () => close(),
   };
 }
 

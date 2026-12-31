@@ -14,12 +14,14 @@ interface Reply {
   readonly version?: number;
   readonly circuit?: string;
   readonly public_words?: number;
+  readonly max_requests?: number;
   readonly r1cs_sha256?: string;
   readonly pk_sha256?: string;
   readonly vk_sha256?: string;
   readonly result?: unknown;
 }
 
+const MAX_REQUESTS = 16;
 const MAX_WITNESS_BYTES = 2 * 1024 * 1024;
 const MAX_REPLY_BYTES = 8192;
 const SHUTDOWN_TIMEOUT_MS = 2_000;
@@ -33,6 +35,8 @@ export class ResidentTransferWorker {
   private replyBytes = 0;
   private stopping = false;
   private spawnError?: Error;
+
+  readonly maxRequests = MAX_REQUESTS;
 
   get available(): boolean {
     return (
@@ -84,6 +88,7 @@ export class ResidentTransferWorker {
         reply.version !== 1 ||
         reply.circuit !== "transfer" ||
         reply.public_words !== 26 ||
+        reply.max_requests !== worker.maxRequests ||
         reply.r1cs_sha256 !== r1cs.sha256 ||
         reply.pk_sha256 !== pk.sha256 ||
         reply.vk_sha256 !== vk.sha256
@@ -172,6 +177,10 @@ export class ResidentTransferWorker {
       reply = await this.beforeTimeout(this.request(witness), "proving");
       if (reply.type === "proof")
         return parseProofJson("prove", JSON.stringify(reply.result));
+      if (reply.type === "fatal")
+        throw new Error(
+          "resident prover failed while producing or verifying a proof",
+        );
       if (reply.type !== "error")
         throw new Error("unexpected resident prover reply");
     } catch (error) {
