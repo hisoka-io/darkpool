@@ -60,9 +60,10 @@ interface RunResult {
 function runProver(
   command: string,
   args: readonly string[],
-  opts: ProverBinaryOptions,
+  opts: ProverBinaryOptions & { readonly signal?: AbortSignal },
   witnessFd?: number,
 ): Promise<RunResult> {
+  opts.signal?.throwIfAborted();
   const bin = opts.prover ?? defaultProverPath();
   const timeoutMs = opts.timeoutMs ?? PROVER_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
@@ -80,6 +81,8 @@ function runProver(
       stopped ??= why;
       child.kill("SIGKILL");
     };
+    const abort = () => stop("cancelled");
+    opts.signal?.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(
       () => stop(`killed after ${timeoutMs} ms`),
       timeoutMs,
@@ -100,11 +103,11 @@ function runProver(
     const refuse = (why: string) =>
       reject(new CircomProverError(command, why, undefined, stderr()));
     child.once("error", (err: NodeJS.ErrnoException) => {
-      clearTimeout(timer);
-      refuse(`cannot run ${bin} (${err.code ?? err.message})`);
+      stopped ??= `cannot run ${bin} (${err.code ?? err.message})`;
     });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", abort);
       if (stopped !== null || code === null)
         refuse(stopped ?? `ended by ${signal}`);
       else resolve({ code, stdout: stdout(), stderr: stderr() });
@@ -122,7 +125,7 @@ function word(command: string, h: string, i: number): Hex {
   return `0x${h}`;
 }
 
-function parseProofJson(command: string, text: string): Groth16Proof {
+export function parseProofJson(command: string, text: string): Groth16Proof {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -229,10 +232,12 @@ export async function prove(
 /** True when the proof verifies under vk.bin, false when it is rejected; throws when the inputs are malformed. */
 export async function verify(
   args: {
-    readonly vk: string;
+    readonly vk: string | Uint8Array;
     readonly proof: Groth16Proof;
+    readonly signal?: AbortSignal;
   } & ProverBinaryOptions,
 ): Promise<boolean> {
+  args.signal?.throwIfAborted();
   const { proof, publicInputs } = args.proof;
   if (!PROOF_HEX.test(proof.slice(2)) || !proof.startsWith("0x")) {
     throw new CircomProverError(
@@ -257,7 +262,12 @@ export async function verify(
       public_inputs: words,
     };
     await writeFile(proofFile, JSON.stringify(doc));
-    const r = await runProver("verify", [args.vk, proofFile], args);
+    const r =
+      typeof args.vk === "string"
+        ? await runProver("verify", [args.vk, proofFile], args)
+        : await withUnnamedFile(dir, args.vk, (fd) =>
+            runProver("verify", [`/dev/fd/${WITNESS_FD}`, proofFile], args, fd),
+          );
     if (r.code === 0 || r.code === EXIT_REJECT) return acceptedInReport(r);
     throw new CircomProverError("verify", `exited ${r.code}`, r.code, r.stderr);
   });

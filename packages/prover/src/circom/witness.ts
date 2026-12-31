@@ -198,12 +198,18 @@ function asExports(instance: WebAssembly.Instance): CalculatorExports {
 class Session {
   private errors = "";
   readonly x: CalculatorExports;
+  readonly memory: WebAssembly.Memory | undefined;
 
   private constructor(instance: WebAssembly.Instance) {
     this.x = asExports(instance);
+    const memory = instance.exports.memory;
+    this.memory = memory instanceof WebAssembly.Memory ? memory : undefined;
   }
 
-  static async open(module: WebAssembly.Module): Promise<Session> {
+  static async open(
+    module: WebAssembly.Module,
+    reportDetails = true,
+  ): Promise<Session> {
     const opened: { session?: Session } = {};
     const instance = await WebAssembly.instantiate(module, {
       runtime: {
@@ -215,11 +221,13 @@ class Session {
           fail(kind, message, opened.session?.errors.trim() || undefined);
         },
         printErrorMessage: () => {
-          if (opened.session)
+          if (!opened.session) return;
+          if (reportDetails)
             opened.session.errors += `${opened.session.message()}\n`;
+          else opened.session.drainMessage();
         },
         // log() output of the circuit may carry witness values: drained, never printed.
-        writeBufferMessage: () => opened.session?.message(),
+        writeBufferMessage: () => opened.session?.drainMessage(),
         showSharedRWMemory: () => undefined,
       },
     });
@@ -232,6 +240,12 @@ class Session {
     for (let c = this.x.getMessageChar(); c !== 0; c = this.x.getMessageChar())
       s += String.fromCharCode(c);
     return s;
+  }
+
+  private drainMessage(): void {
+    while (this.x.getMessageChar() !== 0) {
+      // Consume circuit logs without retaining their text.
+    }
   }
 
   readField(n32: number): bigint {
@@ -250,9 +264,9 @@ class Session {
   }
 }
 
-function wtnsBytes(n32: number, values: readonly bigint[]): Uint8Array {
+function wtnsEncoder(n32: number, count: number) {
   const n8 = n32 * 4;
-  const buf = new Uint8Array(12 + 12 + 4 + n8 + 4 + 12 + n8 * values.length);
+  const buf = new Uint8Array(12 + 12 + 4 + n8 + 4 + 12 + n8 * count);
   const dv = new DataView(buf.buffer);
   let off = 0;
   const u32 = (v: number) => {
@@ -276,11 +290,10 @@ function wtnsBytes(n32: number, values: readonly bigint[]): Uint8Array {
   u64(4 + n8 + 4);
   u32(n8);
   field(BLS12_381_R);
-  u32(values.length);
+  u32(count);
   u32(2);
-  u64(n8 * values.length);
-  values.forEach(field);
-  return buf;
+  u64(n8 * count);
+  return { wtns: buf, append: field };
 }
 
 /** Loader for the wasm witness calculator circom emits with --wasm; one fresh instance per witness. */
@@ -330,8 +343,40 @@ export class CircomWitnessCalculator {
   }
 
   async calculate(input: CircomInput): Promise<CircomWitness> {
+    return this.calculateWitness(input);
+  }
+
+  /** Node resident path: retain only the public prefix and clear the writable WASM memory. */
+  async calculateForProof(
+    input: CircomInput,
+    publicWords: number,
+  ): Promise<CircomWitness> {
+    if (
+      !Number.isSafeInteger(publicWords) ||
+      publicWords < 0 ||
+      publicWords >= this.witnessSize
+    )
+      fail(
+        "wrong-circuit",
+        "the public prefix exceeds the circuit's witness size",
+      );
+    return this.calculateWitness(input, publicWords + 1);
+  }
+
+  private async calculateWitness(
+    input: CircomInput,
+    publicPrefix?: number,
+  ): Promise<CircomWitness> {
     const signals = flattenCircomInput(input);
-    const s = await Session.open(this.module);
+    const resident = publicPrefix !== undefined;
+    const s = await Session.open(this.module, !resident);
+    const memory = resident ? s.memory : undefined;
+    if (resident && !memory)
+      fail(
+        "wrong-circuit",
+        "resident proving requires exported witness memory",
+      );
+    const { wtns, append } = wtnsEncoder(this.n32, this.witnessSize);
     try {
       s.x.init(0);
       let set = 0;
@@ -371,17 +416,21 @@ export class CircomWitnessCalculator {
             "runtime",
             `witness value ${i} is not reduced below the scalar order`,
           );
-        values.push(v);
+        if (i === 0 && v !== 1n) fail("runtime", "witness value 0 is not 1");
+        if (publicPrefix === undefined || i < publicPrefix) values.push(v);
+        append(v);
       }
-      if (values[0] !== 1n) fail("runtime", "witness value 0 is not 1");
-      return { values, wtns: wtnsBytes(this.n32, values) };
+      return { values, wtns };
     } catch (e) {
+      wtns.fill(0);
       if (e instanceof CircomWitnessError) throw e;
-      fail(
+      return fail(
         "runtime",
         "the witness calculator trapped",
-        e instanceof Error ? e.message : String(e),
+        resident ? undefined : e instanceof Error ? e.message : String(e),
       );
+    } finally {
+      if (memory) new Uint8Array(memory.buffer).fill(0);
     }
   }
 }

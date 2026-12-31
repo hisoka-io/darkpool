@@ -63,11 +63,26 @@ pub fn dev_setup(r: &R1cs) -> Result<ProvingKey<Bls12_381>, String> {
     Ok(pk)
 }
 
+#[derive(Debug)]
+pub enum ProveError {
+    InvalidWitness(String),
+    Backend(SynthesisError),
+}
+
+impl std::fmt::Display for ProveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidWitness(message) => f.write_str(message),
+            Self::Backend(error) => write!(f, "prove failed: {error}"),
+        }
+    }
+}
+
 /// Proves after checking the witness against every constraint: arkworks does not check satisfaction while proving.
-pub fn prove(pk: &ProvingKey<Bls12_381>, r: &R1cs, w: &[Fr]) -> Result<Proof<Bls12_381>, String> {
-    r.check_witness(w)?;
+pub fn prove(pk: &ProvingKey<Bls12_381>, r: &R1cs, w: &[Fr]) -> Result<Proof<Bls12_381>, ProveError> {
+    r.check_witness(w).map_err(ProveError::InvalidWitness)?;
     Groth16::<Bls12_381>::prove(pk, CircomCircuit { r1cs: r, witness: Some(w) }, &mut OsRng)
-        .map_err(|e| format!("prove failed: {e}"))
+        .map_err(ProveError::Backend)
 }
 
 pub fn verify(vk: &VerifyingKey<Bls12_381>, publics: &[Fr], proof: &Proof<Bls12_381>) -> Result<bool, String> {
@@ -255,7 +270,7 @@ mod tests {
         assert!(!verify(&pk.vk, &bad, &decoded).expect("verify"));
         assert!(!verify(&pk.vk, &publics[..1], &decoded).expect("verify"));
         let unsatisfied = parse_wtns(&files::wtns(&files::bls(), &[1, 10, 4, 3])).expect("wtns");
-        assert!(prove(&pk, &r, &unsatisfied).is_err());
+        assert!(matches!(prove(&pk, &r, &unsatisfied), Err(ProveError::InvalidWitness(_))));
     }
 
     #[test]

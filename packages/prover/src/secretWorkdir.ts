@@ -92,7 +92,11 @@ export async function withUnnamedFile<T>(
 /** Ties a child that reads a secret directory to it: a signal that removes the directory kills the child too. */
 export function ownChild(child: ChildProcess): void {
   liveChildren.add(child);
-  const forget = () => liveChildren.delete(child);
+  arm();
+  const forget = () => {
+    liveChildren.delete(child);
+    if (liveDirs.size === 0 && liveChildren.size === 0) disarm();
+  };
   child.once("close", forget);
   child.once("error", forget);
 }

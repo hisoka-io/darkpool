@@ -114,6 +114,30 @@ export async function circuitArtifacts(
   };
 }
 
+interface ArtifactPin {
+  readonly path: string;
+  readonly sha256: string;
+}
+
+/** Node resident transfer setup. Native code checks the R1CS and key pins. */
+export async function residentTransferArtifacts(dir: string = CIRCUITS_DIR) {
+  const { publicWords, files } = await manifestEntry("transfer", dir);
+  if (publicWords !== 26)
+    throw new ArtifactError(MANIFEST, "transfer must have 26 public words");
+  const pin = (key: "r1cs" | "pk" | "vk"): ArtifactPin => ({
+    path: path.resolve(dir, files[key].path),
+    sha256: files[key].sha256,
+  });
+  return {
+    publicWords,
+    wasm: await checked(dir, files.wasm),
+    vkBytes: await checked(dir, files.vk),
+    r1cs: pin("r1cs"),
+    pk: pin("pk"),
+    vk: pin("vk"),
+  };
+}
+
 /** The path of one circuit's verifying key, checked like the rest. */
 export async function verifyingKey(
   circuit: string,

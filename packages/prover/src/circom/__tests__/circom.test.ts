@@ -109,6 +109,39 @@ beforeAll(() => {
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
+it("retains only public witness values and wipes its fresh resident Wasm memory", async () => {
+  const calculator = await loadCalculator("toy_hash");
+  const fixture = { domain: 3n, secret: [1n, 2n] };
+  const standard = await calculator.calculate(fixture);
+  const instantiate = WebAssembly.instantiate;
+  let memory: WebAssembly.Memory | undefined;
+  const track = vi.spyOn(WebAssembly, "instantiate").mockImplementation((async (
+    module: WebAssembly.Module,
+    imports?: WebAssembly.Imports,
+  ) => {
+    const result = await instantiate(module, imports);
+    memory = result.exports.memory as WebAssembly.Memory;
+    return result;
+  }) as typeof instantiate);
+  try {
+    const resident = await calculator.calculateForProof(fixture, 1);
+    expect(resident.wtns).toEqual(standard.wtns);
+    expect(resident.values).toEqual(standard.values.slice(0, 2));
+    expect(memory).toBeDefined();
+    expect(new Uint8Array(memory!.buffer).some((byte) => byte !== 0)).toBe(
+      false,
+    );
+    await expect(
+      calculator.calculateForProof({ domain: 3n }, 1),
+    ).rejects.toThrow();
+    expect(new Uint8Array(memory!.buffer).some((byte) => byte !== 0)).toBe(
+      false,
+    );
+  } finally {
+    track.mockRestore();
+  }
+});
+
 describe("flattenCircomInput", () => {
   it("names buses with dots, bus arrays with indices, and keeps number arrays whole", () => {
     const flat = flattenCircomInput({

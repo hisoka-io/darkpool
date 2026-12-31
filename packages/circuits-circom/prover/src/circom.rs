@@ -224,6 +224,11 @@ pub fn parse_r1cs(buf: &[u8]) -> Result<R1cs, String> {
 }
 
 pub fn parse_wtns(buf: &[u8]) -> Result<Vec<Fr>, String> {
+    parse_wtns_zeroizing(buf).map(|mut witness| std::mem::take(&mut *witness))
+}
+
+/// Clears partially decoded fields on error and the completed witness on drop.
+pub fn parse_wtns_zeroizing(buf: &[u8]) -> Result<zeroize::Zeroizing<Vec<Fr>>, String> {
     let secs = sections(buf, b"wtns", WTNS_VERSION, "wtns")?;
     if let Some((t, _)) = secs.iter().find(|(t, _)| *t != SECTION_HEADER && *t != SECTION_WTNS_DATA) {
         return Err(format!("wtns: unexpected section type {t}"));
@@ -237,7 +242,11 @@ pub fn parse_wtns(buf: &[u8]) -> Result<Vec<Fr>, String> {
         return Err(format!("wtns: data section has {} bytes, the header promises {n} values", data.len()));
     }
     let mut d = Reader::new(data, "wtns values");
-    (0..n).map(|_| d.fr()).collect()
+    let mut witness = zeroize::Zeroizing::new(Vec::with_capacity(n));
+    for _ in 0..n {
+        witness.push(d.fr()?);
+    }
+    Ok(witness)
 }
 
 #[cfg(test)]
